@@ -8,6 +8,7 @@
 #include "ApexRadialContextMenu.h"
 #include "ApexPointerPolicy.h"
 #include "BeatMakingFeaturePolicy.h"
+#include "MobilePanelGeometry.h"
 #include "../TrackCore/Track.h"
 #include "../TrackCore/TrackReorderCore.h"
 #include "../ControlsCore/ModernControls.h"
@@ -2485,6 +2486,18 @@ public:
         {
             auto& theme = Theme::getInstance();
             auto& a = theme.apex;
+            if (compact_)
+            {
+                g.fillAll(a.color.deepestA);
+                g.setColour(a.color.textPrimary);
+                g.setFont(theme.fonts.bold);
+                auto text = getLocalBounds().reduced(7, 0).withTrimmedRight(43);
+                g.drawFittedText(clipEditInfo_.isNotEmpty() ? clipEditInfo_ : "TRACKS",
+                                 text, juce::Justification::centredLeft, 2, 0.7f);
+                g.setColour(a.color.borderSoftA);
+                g.fillRect(0, getHeight() - 1, getWidth(), 1);
+                return;
+            }
             // Top 48px — matches the ArrangementViewCore toolbar height.
             g.setColour(a.color.deepestB);
             g.fillRect(0, 0, getWidth(), 48);
@@ -2510,7 +2523,8 @@ public:
 
         void resized() override
         {
-            addBtn_.setBounds(getWidth() - 44, 10, 34, 28);
+            if (compact_) addBtn_.setBounds(juce::jmax(0, getWidth() - 44), 0, juce::jmin(44, getWidth()), getHeight());
+            else addBtn_.setBounds(getWidth() - 44, 10, 34, 28);
         }
 
         void setClipEditInfo(const juce::String& info)
@@ -2518,12 +2532,21 @@ public:
             if (clipEditInfo_ == info)
                 return;
             clipEditInfo_ = info;
-            repaint(0, 48, getWidth(), 32);
+            if (compact_) repaint();
+            else repaint(0, 48, getWidth(), 32);
         }
 
+        void setCompact(bool compact)
+        {
+            if (compact_ == compact) return;
+            compact_ = compact;
+            resized();
+            repaint();
+        }
         std::function<void()> onQuickAdd;
         QuickAddButton addBtn_;
     private:
+        bool compact_ = false;
         juce::String clipEditInfo_;
     };
 
@@ -2544,6 +2567,16 @@ public:
         headerBar_.setClipEditInfo(info);
     }
 
+    void setCompactPhoneHeader(bool compact)
+    {
+        if (compactPhoneHeader_ == compact) return;
+        compactPhoneHeader_ = compact;
+        headerBar_.setCompact(compact);
+        resized();
+        repaint();
+    }
+    int arrangementHeaderHeight() const noexcept { return mobile::arrangementHeaderHeight(compactPhoneHeader_); }
+
     void setScrollOffset(int y)
     {
         y = juce::jmax(0, y);
@@ -2552,7 +2585,8 @@ public:
         scrollOffsetY_ = y;
         TimelinePaintMetrics::inc(TimelinePaintMetrics::trackListScrollEvents);
         positionRowsForScroll();
-        repaint(0, 80, getWidth(), juce::jmax(0, getHeight() - 80));
+        const int header = arrangementHeaderHeight();
+        repaint(0, header, getWidth(), juce::jmax(0, getHeight() - header));
     }
 
     void beginTimelineHeightZoom()
@@ -2629,11 +2663,11 @@ public:
     void resized() override
     {
         // Pinned header bar — a real fixed overlay above the scrolling rows.
-        headerBar_.setBounds(0, 0, getWidth(), 80);
+        headerBar_.setBounds(0, 0, getWidth(), arrangementHeaderHeight());
         headerBar_.toFront(false);
 
         // Direct Y calculation — mirrors ArrangementViewCore::arrangementContentTop() exactly
-        int y = 80 - scrollOffsetY_;
+        int y = arrangementHeaderHeight() - scrollOffsetY_;
         for (auto* row : trackRows_)
         {
             TimelinePaintMetrics::inc(TimelinePaintMetrics::trackListScrollRowBoundsAssignments);
@@ -2652,7 +2686,7 @@ public:
             return;
         }
 
-        const auto visibleArea = getLocalBounds().withTrimmedTop(80);
+        const auto visibleArea = getLocalBounds().withTrimmedTop(arrangementHeaderHeight());
         for (auto* row : trackRows_)
         {
             if (row == nullptr || !row->isShowing()
@@ -2856,7 +2890,7 @@ public:
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
         // Double-click in empty list space (below the last track row) adds a new track.
-        if (e.y <= 80) return; // ignore header/ruler
+        if (e.y <= arrangementHeaderHeight()) return; // ignore header/ruler
         if (trackRows_.size() > 0)
         {
             auto bottom = trackRows_.getLast()->getBottom();
@@ -3180,6 +3214,7 @@ private:
     juce::OwnedArray<TrackRow> trackRows_;
     HeightZoomPaint heightZoomPaint_ { *this };
     bool directHeightZoomPaint_ = true;
+    bool compactPhoneHeader_ = false;
     TrackListHeaderBar headerBar_;   // pinned overlay with the real TRACKS "+"
     int  dragStartX_ = -1;
     bool dragHover_  = false;
@@ -3203,7 +3238,7 @@ private:
         geometry/topology change. */
     void positionRowsForScroll()
     {
-        int y = 80 - scrollOffsetY_;
+        int y = arrangementHeaderHeight() - scrollOffsetY_;
         for (auto* row : trackRows_)
         {
             if (row == nullptr)
@@ -3222,7 +3257,7 @@ private:
         if (!isShowing())
             return false;
 
-        const auto visibleArea = getLocalBounds().withTrimmedTop(80);
+        const auto visibleArea = getLocalBounds().withTrimmedTop(arrangementHeaderHeight());
         for (auto* row : trackRows_)
         {
             if (row != nullptr && row->isShowing()
@@ -3267,7 +3302,7 @@ private:
         }
 
         reorderPointerY_ = getLocalPoint(nullptr, screenPosition).y;
-        constexpr int kHeaderBottom = 80;
+        const int kHeaderBottom = arrangementHeaderHeight();
         constexpr int kEdgeZone = 64;
         const int bottom = getHeight();
         int delta = 0;
