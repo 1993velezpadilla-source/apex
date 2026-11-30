@@ -153,6 +153,57 @@ public:
             }
         }
 
+        beginTest("Automation copy shifts absolute samples, keeps local curves and isolates plugin targets");
+        {
+            DAW::AutomationManagerCore automation;
+            const juce::String own="clip.source.gain";
+            const juce::String foreign="clip.source-other.gain";
+            const juce::String fx="plugin.source_clipfx_1.gain";
+            const juce::String newFx="plugin.target_clipfx_1.gain";
+            automation.addPoint("old-track",own,100,0.5f);
+            automation.addPoint("old-track",foreign,100,0.8f);
+            automation.addPoint("old-track",fx,120,0.4f);
+            auto snapshot=automation.captureClipAutomationState("source",{"source_clipfx_1"});
+            expectEquals(snapshot.getNumChildren(),2);
+            juce::ValueTree region("AutomationClipRegion");
+            region.setProperty("regionId",juce::Uuid().toString(),nullptr);
+            region.setProperty("trackId","old-track",nullptr);
+            region.setProperty("parameterId",own,nullptr);
+            region.setProperty("startSample",(juce::int64)100,nullptr);
+            region.setProperty("lengthSamples",(juce::int64)60,nullptr);
+            juce::ValueTree point("Point");
+            point.setProperty("timeSamples",(juce::int64)17,nullptr);
+            point.setProperty("value",0.75f,nullptr);
+            point.setProperty("curveToNext",0,nullptr);
+            point.setProperty("tensionToNext",0.25f,nullptr);
+            region.addChild(point,-1,nullptr);
+            snapshot.addChild(region,-1,nullptr);
+            auto mapped=ArrangementEditor::remapClipAutomation(snapshot,"source","target",
+                "old-track","new-track",500,{{"source_clipfx_1","target_clipfx_1"}});
+            expect(mapped.isValid());
+            if(mapped.isValid())
+            {
+                auto copiedRegion=mapped.getChild(2);
+                expectEquals((juce::int64)copiedRegion.getProperty("startSample"),(juce::int64)600);
+                expect(copiedRegion.getChild(0).isEquivalentTo(point));
+                expect(copiedRegion.getProperty("regionId")!=region.getProperty("regionId"));
+                for(int cycle=0;cycle<32;++cycle)
+                {
+                    expect(automation.restoreClipAutomationState(mapped,{"target"},{"target_clipfx_1"}));
+                    auto restored=automation.captureClipAutomationState("target",{"target_clipfx_1"});
+                    expectEquals(restored.getNumChildren(),3);
+                    expect(automation.findLane("new-track","clip.target.gain")!=nullptr);
+                    expect(automation.findLane("new-track",newFx)!=nullptr);
+                    expect(automation.findLane("old-track",foreign)!=nullptr);
+                    automation.removeClipAutomationForIds({"target"},true,{"target_clipfx_1"});
+                    expectEquals(automation.captureClipAutomationState("target",{"target_clipfx_1"}).getNumChildren(),0);
+                    expectEquals(automation.captureClipAutomationState("source",{"source_clipfx_1"}).getNumChildren(),2);
+                }
+            }
+            expect(!ArrangementEditor::remapClipAutomation(snapshot,"source","target","old-track",
+                "new-track",-101,{{"source_clipfx_1","target_clipfx_1"}}).isValid());
+        }
+
         beginTest ("change generation bumps on share, unload, and clear");
         {
             // The audio thread validates its per-clip resolution cache against
