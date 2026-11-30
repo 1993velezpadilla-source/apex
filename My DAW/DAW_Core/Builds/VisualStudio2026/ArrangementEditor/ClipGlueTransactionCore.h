@@ -2,6 +2,7 @@
 #include "ClipGlueOfflineCore.h"
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/PluginHostCore/ClipRegionPluginCore.h"
+#include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
 #include <set>
 
 namespace ArrangementEditor::GlueRender
@@ -21,6 +22,7 @@ namespace ArrangementEditor::GlueRender
             // Optional edit-only payload. Glue itself still rejects Clip FX.
             std::shared_ptr<const DAW::ClipRegionPluginCore::ClipStateSnapshot> fx;
             juce::ValueTree automation;
+            std::shared_ptr<const apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot> tuning;
         };
 
         static std::vector<Original> capture(DAW::ClipManager& clips,
