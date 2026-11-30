@@ -6,6 +6,34 @@ namespace DAW::mobile
 {
 struct PanelBounds { int x, y, width, height; };
 
+// Shared mouse/touch gesture policy: a hold is help, never a command.
+struct ToolHintGesture
+{
+    bool down = false, cancelled = false, shown = false;
+    int source = -1;
+    constexpr void begin(int id) noexcept
+    {
+        if (down) { cancelled = true; return; }
+        down = true; cancelled = shown = false; source = id;
+    }
+    constexpr void move(int id, int dx, int dy) noexcept
+    {
+        if (id != source || dx < -8 || dx > 8 || dy < -8 || dy > 8) cancelled = true;
+    }
+    constexpr bool hold() noexcept
+    {
+        if (!down || cancelled || shown) return false;
+        shown = true; return true;
+    }
+    constexpr bool release(int id) noexcept
+    {
+        const bool tap = down && source == id && !cancelled && !shown;
+        reset(); return tap;
+    }
+    constexpr void reset() noexcept { down = cancelled = shown = false; source = -1; }
+};
+
+
 // Clip title bar: visible geometry and hit testing use the same calculation.
 // A narrow region never receives invisible M/S/V actions.
 struct ClipHeaderLayout
