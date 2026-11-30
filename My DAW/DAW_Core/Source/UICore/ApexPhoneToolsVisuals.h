@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <initializer_list>
+#include "MobilePanelGeometry.h"
 #include "../ThemeCore/Theme.h"
 
 namespace DAW::phoneui
@@ -108,7 +109,49 @@ inline void drawGlyph(juce::Graphics& g, Glyph glyph, juce::Rectangle<float> bou
     g.strokePath(p, juce::PathStrokeType(1.65f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
-class ToolButton final : public juce::TextButton
+// Contextual help describes the actual implemented behavior, not an aspirational feature.
+inline juce::String toolHint(const juce::String& label)
+{
+    const auto name = label.toLowerCase();
+    switch (glyphFor(label))
+    {
+        case Glyph::Select: return "Tap to select a clip. Drag a selected clip to move it; swipe or pinch to navigate.";
+        case Glyph::Split: return "Tap or click a clip to split it at the cursor, using the current Snap setting.";
+        case Glyph::Eraser: return "Tap or click a clip to delete it. Undo restores the edit.";
+        case Glyph::Draw: return "Add points to a visible, unmuted automation lane. Does not create empty audio clips.";
+        case Glyph::Glue: return "Audio consolidation requires a render. This operation is not available yet.";
+        case Glyph::Mute: return name.contains("metronome") || name.contains("click")
+            ? "Silence the metronome without changing its playback or recording mode."
+            : "Tap or click a clip to toggle its mute state without deleting it.";
+        case Glyph::Stretch: return "Select a clip, then drag its left or right edge to change its duration.";
+        case Glyph::Zoom: return "Tap or click to zoom into the timeline. Pinch on touch; Alt-click zooms out on desktop.";
+        case Glyph::ZoomIn: return "Increase horizontal timeline magnification.";
+        case Glyph::ZoomOut: return "Decrease horizontal timeline magnification.";
+        case Glyph::Scrub: return "Seek to a timeline position. This is playhead seeking, not audible scrub preview.";
+        case Glyph::Snap: return "Choose the grid resolution used for supported timing edits.";
+        case Glyph::Lock: return "Lock horizontal timeline navigation while keeping vertical navigation available.";
+        case Glyph::Eye: return "Navigate the arrangement without editing clips.";
+        case Glyph::SelectAll: return "Select the clips in the arrangement.";
+        case Glyph::Duplicate: return "Create a copy of the selected clip using the Edit command.";
+        case Glyph::Delete: return "Delete the selected clip or clips using the Edit command.";
+        case Glyph::Start: return "Move the playhead to the beginning of the project.";
+        case Glyph::Loop: return "Repeat playback inside the current loop range.";
+        case Glyph::Return: return "Return to the previous playback start position when stopping.";
+        case Glyph::Automation: return "Toggle the automation recording arm.";
+        case Glyph::Meter: return "Shows the project's current meter. Changing meter is not supported here yet.";
+        case Glyph::Metronome: return "Cycle the click between Off, recording only, and always on.";
+        case Glyph::CountIn: return "Choose zero, one, two or four count-in bars before recording.";
+        case Glyph::Volume: return "Adjust metronome loudness independently of the mix.";
+        case Glyph::Arm: return "Toggle the arranger's automatic arm behavior.";
+        case Glyph::Playlist: return "Toggle automatic playlist creation when recording takes.";
+        case Glyph::Fx: return "Open the effects browser.";
+        case Glyph::Normalize: return "Toggle peak normalization for this clip; the original source file is preserved.";
+        case Glyph::Tools: return "Open Editing and Transport tools.";
+        default: return {};
+    }
+}
+
+class ToolButton final : public juce::TextButton, private juce::Timer
 {
 public:
     explicit ToolButton(const juce::String& name = {}) : juce::TextButton(name) {}
@@ -116,6 +159,57 @@ public:
     juce::String activeToolLabel;
     void setActiveToolLabel(const juce::String& label) { if (activeToolLabel != label) { activeToolLabel = label; repaint(); } }
     bool editingGrid = false;
+    bool commandAvailable = true;
+    bool allowCommand() const noexcept { return commandAvailable && !suppressClick_; }
+    std::function<void(const juce::String&, const juce::String&)> onHint;
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (onHint && !e.mods.isRightButtonDown())
+        {
+            gesture_.begin(e.source.getIndex());
+            suppressClick_ = false;
+            startTimer(480);
+        }
+        juce::TextButton::mouseDown(e);
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (gesture_.down)
+        {
+            gesture_.move(e.source.getIndex(),e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
+            if (gesture_.cancelled) { stopTimer(); suppressClick_ = true; }
+        }
+        juce::TextButton::mouseDrag(e);
+    }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        stopTimer();
+        if (gesture_.down)
+        {
+            gesture_.move(e.source.getIndex(),e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
+            suppressClick_ = !gesture_.release(e.source.getIndex());
+        }
+        juce::Component::SafePointer<ToolButton> self(this);
+        juce::TextButton::mouseUp(e);
+        if (self) self->suppressClick_ = false;
+    }
+    void visibilityChanged() override
+    {
+        if (!isShowing()) { stopTimer(); gesture_.reset(); suppressClick_ = false; }
+    }
+    void timerCallback() override
+    {
+        stopTimer();
+        if (!isShowing() || !gesture_.hold()) return;
+        suppressClick_ = true;
+        const auto label = getButtonText().replace(" (Active)", "");
+        const auto description = toolHint(label);
+        if (onHint && description.isNotEmpty()) onHint(label,description);
+    }
+private:
+    mobile::ToolHintGesture gesture_;
+    bool suppressClick_ = false;
+public:
     void paintButton(juce::Graphics& g, bool hover, bool down) override
     {
         const auto& a = Theme::getInstance().apex;
@@ -128,13 +222,13 @@ public:
         auto name = state ? label.upToFirstOccurrenceOf(":", false, false) : label;
         auto value = state ? label.fromFirstOccurrenceOf(":", false, false).trim() : juce::String{};
         if (name == "Click") name = "Metronome";
-        const auto ink = !isEnabled() ? a.color.textSecondary.withAlpha(0.6f) : active ? a.color.magentaBright : a.color.textPrimary;
-        if (isEnabled() && (active || down || hover))
+        const auto ink = (!isEnabled() || !commandAvailable) ? a.color.textSecondary.withAlpha(0.6f) : active ? a.color.magentaBright : a.color.textPrimary;
+        if (isEnabled() && commandAvailable && (active || down || hover))
         {
             g.setColour(active ? a.color.magenta.withAlpha(0.12f) : a.color.panelB.brighter(0.08f));
             g.fillRoundedRectangle(r, 8.f);
         }
-        if (active && isEnabled())
+        if (active && isEnabled() && commandAvailable)
         {
             g.setColour(a.color.magenta);
             g.fillRoundedRectangle(r.withWidth(2.f).reduced(0.f, 7.f), 1.f);
@@ -150,9 +244,9 @@ public:
         else
         {
             auto icon = r.removeFromLeft(32.f);
-            drawGlyph(g, glyphFor(raw), icon.withSizeKeepingCentre(21.f,21.f), isEnabled() ? ink : a.color.textSecondary);
+            drawGlyph(g, glyphFor(raw), icon.withSizeKeepingCentre(21.f,21.f), (isEnabled() && commandAvailable) ? ink : a.color.textSecondary);
             auto text = r.reduced(3.f, 1.f);
-            g.setColour(isEnabled() ? a.color.textPrimary : a.color.textSecondary);
+            g.setColour((isEnabled() && commandAvailable) ? a.color.textPrimary : a.color.textSecondary);
             g.setFont(juce::Font(juce::FontOptions(12.f)));
             if(state)
             {
