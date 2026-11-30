@@ -1,7 +1,7 @@
 #include <JuceHeader.h>
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticDspCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueHistoryCore.h"
-#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueEligibilityCore.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticJobCore.h"
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/CommandCore/GeneralCommands.h"
@@ -445,6 +445,34 @@ public:
         expect(!preflight().valid(), "An unselected clip inside a gap must remain unaffected");
         clips.deleteClip(unrelated->getID());
         expect(preflight().valid());
+        beginTest("Selected-clip worker produces a verified stereo WAV with exact timeline gaps");
+        const auto jobFile = dir.getChildFile("worker.wav");
+        auto job = renderStaticSelection(preflight(), 48000.0, jobFile);
+        expect(job.valid(), job.error);
+        if (job.valid())
+        {
+            const auto& samples = job.prepared.decodedSource->getBufferRef();
+            expectEquals(samples.getNumChannels(), 2);
+            expectEquals(samples.getNumSamples(), 850);
+            float left=0.f,right=0.f;
+            DAW::SoundEngine::ApexClipGainFadeCore::panGains(0.f,false,left,right);
+            bool correct=true;
+            for(int s=0;s<850;++s)
+            {
+                const int i=s/250, local=s%250;
+                const float src=local<100?input[static_cast<std::size_t>(i)].audio->getBufferRef().getSample(0,25+i+local):0.f;
+                correct=correct && samples.getSample(0,s)==src*left && samples.getSample(1,s)==src*right;
+            }
+            expect(correct,"Rendered selection must preserve relative positions and silent gaps");
+        }
+        auto* pitchClip = dynamic_cast<DAW::AudioClip*>(clips.getClip(ids[0]));
+        expect(pitchClip != nullptr);
+        if (!pitchClip) return;
+        pitchClip->setPitchTargetSemitones(3.f);
+        const auto refusedJob = dir.getChildFile("unsupported.wav");
+        expect(!renderStaticSelection(preflight(),48000.0,refusedJob).valid());
+        expect(!refusedJob.exists());
+        pitchClip->setPitchTargetSemitones(0.f);
         beginTest("Real engine clips, stable IDs and exact undo/redo");
         const auto original = ClipGlueTransaction::capture(clips, files, ids);
         expectEquals(static_cast<int>(original.size()), 4);
