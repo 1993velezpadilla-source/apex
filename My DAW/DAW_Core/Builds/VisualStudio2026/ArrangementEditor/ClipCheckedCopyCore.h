@@ -197,7 +197,8 @@ namespace ArrangementEditor
     // Region objects are editable UI metadata; only wholly retained regions
     // can be copied without changing their original curve geometry.
     inline bool retainPlaylistAutomation(const juce::ValueTree& original,
-        const DAW::ClipID& id, int64_t lo, int64_t hi, juce::ValueTree& retained)
+        const DAW::ClipID& id, int64_t lo, int64_t hi, juce::ValueTree& retained,
+        const DAW::ClipRegionPluginCore::ClipStateSnapshot* inactiveFx=nullptr)
     {
         retained={};
         if (!original.isValid()) return true;
@@ -209,9 +210,14 @@ namespace ArrangementEditor
         {
             const auto child=retained.getChild(i);
             const auto parameter=child.getProperty("parameterId").toString();
-            if (parameter!=DAW::AutomationLaneCore::makeClipGainParameterId(id)
-                && parameter!=DAW::AutomationLaneCore::makeClipPanParameterId(id))
-                return false;
+            bool permitted=parameter==DAW::AutomationLaneCore::makeClipGainParameterId(id)
+                || parameter==DAW::AutomationLaneCore::makeClipPanParameterId(id);
+            if (inactiveFx)
+                for (const auto& entry:*inactiveFx)
+                    if ((entry.bypassed || entry.unresolved) && entry.instanceId.isNotEmpty()
+                        && parameter.contains("."+entry.instanceId+"."))
+                        permitted=true;
+            if (!permitted) return false;
             if (child.hasType("AutomationLane")) continue;
             if (!child.hasType("AutomationClipRegion")) return false;
             const auto start=(int64_t)(juce::int64)child.getProperty("startSample");
@@ -244,9 +250,15 @@ namespace ArrangementEditor
         if (begin<=a && end>=b) return true;
         // Same-rate identity reads are exact even at one-sample boundaries.
         // Non-identity reads can reset phase/state at the cut; fail closed.
+        // Inactive chains contribute no samples. Preserve the editable preset
+        // and parameter lanes; an active processor may need pre-roll/history
+        // and is not safe to restart independently at a retained edge.
+        if (original.fx)
+            for (const auto& entry:*original.fx)
+                if ((!entry.bypassed && !entry.unresolved) || entry.instanceId.isEmpty())
+                    return false;
         if (!std::isfinite(projectRate) || projectRate<=0.0
             || !std::isfinite(original.audio->sampleRate)
-            || (original.fx && !original.fx->empty())
             || clip.isPeakNormalizeActive() || clip.getTimeStretch()!=1.0f
             || clip.getPitch()!=0.0f || clip.getFineTuneCents()!=0.0f
             || clip.getFormantSemitones()!=0.0f || clip.getPreserveFormants()
@@ -286,7 +298,8 @@ namespace ArrangementEditor
                 || (lo==a && hi-a<fadeIn) || (hi==b && b-lo<fadeOut))
                 return false;
             auto piece=original;
-            if (!retainPlaylistAutomation(original.automation,original.id,lo,hi,piece.automation))
+            if (!retainPlaylistAutomation(original.automation,original.id,lo,hi,piece.automation,
+                original.fx.get()))
                 return false;
             piece.state=original.state.createCopy();
             const int64_t first=clip.isReversed()?sourceEnd-(hi-a)*step:sourceStart+(lo-a)*step;
