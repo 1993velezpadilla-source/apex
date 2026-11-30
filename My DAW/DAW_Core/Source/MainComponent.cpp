@@ -4103,6 +4103,11 @@ MainComponent::MainComponent()
     };
 
     // Mobile Tools selects the real editor modes; Blade is not a one-shot split.
+    transportBar_->phoneActiveTool = [this]() -> juce::String
+    {
+        if (!arrangement_ || !arrangement_->getCore()) return "Select";
+        return ArrangementEditor::toolName(arrangement_->getCore()->getToolState().getActiveTool());
+    };
     transportBar_->phoneEditingTools = [this]
     {
         std::vector<DAW::TransportBar::PhoneToolEntry> entries;
@@ -4111,7 +4116,7 @@ MainComponent::MainComponent()
         using Tool = ArrangementEditor::EditorTool;
         juce::Component::SafePointer<Core> core(arrangement_->getCore());
         const auto active = core->getToolState().getActiveTool();
-        for (const auto tool : {Tool::Select, Tool::Split, Tool::RazorEdit, Tool::Eraser,
+        for (const auto tool : {Tool::Select, Tool::Split, Tool::Eraser,
                                 Tool::Draw, Tool::Glue, Tool::Mute, Tool::Stretch, Tool::Zoom, Tool::TimeScrub})
         {
             auto label = juce::String(ArrangementEditor::toolName(tool));
