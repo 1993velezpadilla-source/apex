@@ -6175,6 +6175,42 @@ namespace ArrangementEditor
         cb.cutClip       = [this](ArrangementClipModel* c) { onClipCut(c);       };
         cb.copyClip      = [this](ArrangementClipModel* c) { onClipCopy(c);      };
         cb.duplicateClip = [this](ArrangementClipModel* c) { onClipDuplicate(c); };
+        cb.playlistDestinations = [weakOwner](ArrangementClipModel* c)
+        {
+            juce::PopupMenu menu;
+            if (!weakOwner || !c || c->locked || !weakOwner->m_engineClipManager
+                || !weakOwner->m_engineTrackManager || !weakOwner->glueTransportStopped
+                || !weakOwner->glueTransportStopped()) return menu;
+            const auto mapped = weakOwner->m_uuidToEngineId.find(c->id);
+            if (mapped == weakOwner->m_uuidToEngineId.end()) return menu;
+            auto* source = dynamic_cast<DAW::AudioClip*>(weakOwner->m_engineClipManager->getClip(mapped->second));
+            if (!source) return menu;
+            auto* track = weakOwner->m_engineTrackManager->getTrack(source->getTrackID());
+            if (!track) return menu;
+            const auto stableId = c->id;
+            const auto sourceId = source->getID();
+            const auto trackId = source->getTrackID();
+            const auto sourcePlaylist = source->getPlaylistId();
+            for (const auto& playlist : track->getPlaylists())
+            {
+                if (playlist.id == sourcePlaylist) continue;
+                juce::PopupMenu::Item item(playlist.name);
+                item.action = [weakOwner,stableId,sourceId,trackId,sourcePlaylist,id=playlist.id]
+                {
+                    if (!weakOwner || !weakOwner->m_engineClipManager) return;
+                    auto* current = weakOwner->m_clipState.findClip(stableId);
+                    auto* engine = weakOwner->m_engineClipManager->getClip(sourceId);
+                    if (!current || current->locked || !engine || engine->getTrackID()!=trackId
+                        || engine->getPlaylistId()!=sourcePlaylist) return;
+                    const auto mappedNow=weakOwner->m_uuidToEngineId.find(stableId);
+                    if (mappedNow==weakOwner->m_uuidToEngineId.end() || mappedNow->second!=sourceId) return;
+                    weakOwner->publishCopiedAudio(weakOwner->captureCopyAudio({*current}),
+                        {*current},"Add to Playlist",id);
+                };
+                menu.addItem(item);
+            }
+            return menu;
+        };
         cb.deleteClip    = [this](ArrangementClipModel* c) { onClipDelete(c);    };
         cb.renameClip    = [this](ArrangementClipModel* c) { onClipRename(c);    };
         cb.openClipProperties = [this](ArrangementClipModel* c) { openClipProperties(c); };
@@ -7447,7 +7483,8 @@ namespace ArrangementEditor
 
     bool ArrangementViewCore::publishCopiedAudio(
         const std::vector<ClipCheckedCopy::Snapshot>& sources,
-        const std::vector<ArrangementClipModel>& destinations, const juce::String& label)
+        const std::vector<ArrangementClipModel>& destinations, const juce::String& label,
+        const juce::String& playlistOverride)
     {
         auto fail = [this]()
         {
@@ -7469,8 +7506,24 @@ namespace ArrangementEditor
                 || !std::isfinite(model.startTime) || model.startTime<0) return fail();
             auto* track=m_engineTrackManager->getTrack(index);
             if (!track) return fail();
-            dest.push_back({juce::Uuid().toString(),track->getID(),track->getMainPlaylistId(),
-                (int64_t)std::llround(model.startTime*m_engineSampleRate)});
+            const auto& source = sources[dest.size()];
+            const auto playlist = playlistOverride.isEmpty() ? track->getMainPlaylistId() : playlistOverride;
+            auto start = (int64_t)std::llround(model.startTime*m_engineSampleRate);
+            if (playlistOverride.isNotEmpty())
+            {
+                if (source.state.getProperty("trackID").toString()!=track->getID()
+                    || source.state.getProperty("playlistId").toString()==playlist
+                    || std::none_of(track->getPlaylists().begin(),track->getPlaylists().end(),
+                        [&](const auto& p){return p.id==playlist;})) return fail();
+                start = (int64_t)(juce::int64)source.state.getProperty("startPosition");
+                const auto length = (int64_t)(juce::int64)source.state.getProperty("length");
+                if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length) return fail();
+                for (auto* other : m_engineClipManager->getClipsOnTrack(track->getID()))
+                    if (other && other->getPlaylistId()==playlist
+                        && other->getStartPosition()<start+length && other->getEndPosition()>start)
+                        return fail();
+            }
+            dest.push_back({juce::Uuid().toString(),track->getID(),playlist,start});
         }
         auto* manager=m_engineClipManager;
         auto* files=m_engineAudioFiles;
@@ -7478,8 +7531,18 @@ namespace ArrangementEditor
         const auto rate=m_engineSampleRate;
         const juce::Component::SafePointer<ArrangementViewCore> safe(this);
         auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
-        auto guard=[safe,project,rate,manager,files,tuning]()
+        auto guard=[safe,project,rate,manager,files,tuning,dest,playlistOverride]()
         {
+            if (safe && playlistOverride.isNotEmpty())
+            {
+                if (!safe->m_engineTrackManager) return false;
+                for (const auto& d:dest)
+                {
+                    auto* track=safe->m_engineTrackManager->getTrack(d.track);
+                    if (!track || std::none_of(track->getPlaylists().begin(),track->getPlaylists().end(),
+                        [&](const auto& p){return p.id==d.playlist;})) return false;
+                }
+            }
             return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy
                 && safe->m_engineClipManager==manager && safe->m_engineAudioFiles==files
                 && safe->m_engineSampleRate==rate && safe->glueProjectFile
@@ -7487,7 +7550,7 @@ namespace ArrangementEditor
                 && safe->glueTransportStopped()
                 && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
         };
-        auto changed=[safe,dest](bool applied)
+        auto changed=[safe,dest,playlistOverride](bool applied)
         {
             if (!safe) return;
             std::set<juce::Uuid> selected;
@@ -7495,8 +7558,10 @@ namespace ArrangementEditor
                 for (const auto& mapping:safe->m_uuidToEngineId)
                     for (const auto& d:dest)
                         if (mapping.second==d.id) selected.insert(mapping.first);
-            safe->m_selection.setSelection(selected);
+            if (playlistOverride.isEmpty()) safe->m_selection.setSelection(selected);
             safe->refreshAutoCrossfadesForAllTracks();
+            if (playlistOverride.isNotEmpty() && safe->onClipEditInfoChanged)
+                safe->onClipEditInfoChanged(applied ? "Added to playlist" : "Playlist copy undone");
         };
         if (!DAW::CommandManager::getInstance().executeChecked(std::make_unique<ClipCheckedCopy>(
             *manager,*files,sources,dest,label,guard,changed,
