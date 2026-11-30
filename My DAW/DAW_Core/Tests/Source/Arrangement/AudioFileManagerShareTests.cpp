@@ -781,6 +781,66 @@ public:
                 correct=correct && samples.getSample(0,s)==src*left && samples.getSample(1,s)==src*right;
             }
             expect(correct,"Rendered selection must preserve relative positions and silent gaps");
+            beginTest("Glue publishes loaded audio before clipAdded and replaces fragments; moved result is deletable");
+            struct PublishProbe : DAW::ClipManager::Listener
+            {
+                DAW::AudioFileManager& files;
+                DAW::ClipID target;
+                bool sawLoaded = false;
+                explicit PublishProbe(DAW::AudioFileManager& f) : files(f) {}
+                void clipAdded(DAW::Clip* c) override
+                {
+                    if (c && c->getID()==target)
+                    {
+                        const auto pcm=files.getCachedAudioSnapshot(target);
+                        sawLoaded=pcm && pcm->getBufferRef().getNumSamples()==850;
+                    }
+                }
+            } probe(files);
+            clips.addListener(&probe);
+            for(int cycle=0;cycle<32;++cycle)
+            {
+                const auto selection=preflight();
+                expect(selection.valid());
+                ClipGlueTransaction transaction(clips,files,selection.originals,job.staged,job.prepared);
+                probe.target=transaction.mergedId(); probe.sawLoaded=false;
+                expect(transaction.ready());
+                if(!transaction.apply()) { expect(false,"Glue apply failed"); break; }
+                expect(probe.sawLoaded,"Merged clip must have PCM at clipAdded");
+                auto* merged=clips.getClip(probe.target);
+                auto mergedPcm=files.getCachedAudioSnapshot(probe.target);
+                expect(merged!=nullptr && mergedPcm!=nullptr);
+                if(!merged || !mergedPcm)break;
+                const auto state=merged->getState().createCopy();
+                merged->setTrackID("other-lane");
+                merged->setStartPosition(5000);
+                for(const auto& id:ids)
+                    expect(!clips.getClip(id) && !files.getCachedAudioSnapshot(id),
+                        "Moving merged clip must not reveal original fragments");
+                bool nonzero=false, exact=true;
+                const auto& pcm=mergedPcm->getBufferRef();
+                for(int ch=0;ch<pcm.getNumChannels();++ch)
+                    for(int i=0;i<pcm.getNumSamples();++i)
+                    {
+                        nonzero=nonzero || pcm.getSample(ch,i)!=0.f;
+                        exact=exact && pcm.getSample(ch,i)==samples.getSample(ch,i);
+                    }
+                expect(nonzero && exact,"Moved merged clip must contain verified nonzero PCM");
+                auto captured=ClipGlueTransaction::capture(clips,files,{probe.target});
+                ArrangementEditor::ClipCheckedDelete erase(clips,files,captured,"Erase Clip",
+                    []{return true;},[](const DAW::ClipID&){return true;});
+                expect(erase.tryExecute());
+                expect(!clips.getClip(probe.target));
+                expect(erase.tryUndo());
+                auto* restored=clips.getClip(probe.target);
+                expect(restored!=nullptr);
+                if(!restored)break;
+                restored->restoreState(state);
+                restored->notifyStateRestored();
+                expect(transaction.undo());
+                for(const auto& id:ids) expect(clips.getClip(id)!=nullptr);
+            }
+            clips.removeListener(&probe);
         }
         beginTest("Tuned Glue renders committed PCM, silent gaps, and exact original snapshots through history");
         {
