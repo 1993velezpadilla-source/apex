@@ -48,7 +48,7 @@ struct ClipContextCallbacks
     std::function<void(ArrangementClipModel*)>    cutClip;
     std::function<void(ArrangementClipModel*)>    copyClip;
     std::function<void(ArrangementClipModel*)>    duplicateClip;
-    std::function<juce::PopupMenu(ArrangementClipModel*)> playlistDestinations;
+    std::function<juce::PopupMenu(ArrangementClipModel*, bool move)> playlistDestinations;
     std::function<void(ArrangementClipModel*)>    deleteClip;
     std::function<void(ArrangementClipModel*)>    renameClip;
     std::function<void(ArrangementClipModel*)>    openClipProperties;
@@ -144,19 +144,23 @@ public:
         menu.addItem(kIdDuplicate, "Duplicate", cb.duplicateClip != nullptr);
         if (cb.playlistDestinations)
         {
-            auto destinations = cb.playlistDestinations(clip);
-            if (destinations.getNumItems()==1)
+            for (const bool move : {true,false})
             {
-                juce::PopupMenu::MenuItemIterator it(destinations);
-                if (it.next())
+                const juce::String label = move ? "Move to Playlist" : "Copy to Playlist";
+                auto destinations = cb.playlistDestinations(clip,move);
+                if (destinations.getNumItems()==1)
                 {
-                    auto single=it.getItem();
-                    single.text="Add to Playlist: "+single.text;
-                    menu.addItem(single);
+                    juce::PopupMenu::MenuItemIterator it(destinations);
+                    if (it.next())
+                    {
+                        auto single=it.getItem();
+                        single.text=label+": "+single.text;
+                        menu.addItem(single);
+                    }
                 }
+                else
+                    menu.addSubMenu(label,destinations,destinations.getNumItems()>0);
             }
-            else
-                menu.addSubMenu("Add to Playlist", destinations, destinations.getNumItems()>0);
         }
         menu.addSeparator();
         menu.addItem(kIdPaste,     "Paste",
