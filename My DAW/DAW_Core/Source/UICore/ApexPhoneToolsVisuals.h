@@ -119,7 +119,7 @@ inline juce::String toolHint(const juce::String& label)
         case Glyph::Split: return name.startsWith("split touch") ? "Switch finger input between aim-and-swipe and direct tap. Mouse and pen remain direct." : "Mouse: click to cut. Touch: aim the scissors, then swipe down, or use direct tap mode. Snap applies.";
         case Glyph::Eraser: return "Tap or click a clip to delete it. Undo restores the edit.";
         case Glyph::Draw: return "Add points to a visible, unmuted automation lane. Does not create empty audio clips.";
-        case Glyph::Glue: return "Audio consolidation requires a render. This operation is not available yet.";
+        case Glyph::Glue: return "Select two or more loaded audio clips on one track, save the project and stop transport. Glue preserves gaps; unsupported processing is refused.";
         case Glyph::Mute: return name.contains("metronome") || name.contains("click")
             ? "Silence the metronome without changing its playback or recording mode."
             : "Tap or click a clip to toggle its mute state without deleting it.";
