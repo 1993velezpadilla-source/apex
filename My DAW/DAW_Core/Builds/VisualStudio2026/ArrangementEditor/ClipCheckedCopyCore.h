@@ -1,5 +1,6 @@
 #pragma once
 #include "ClipCheckedDeleteCore.h"
+#include "ClipAutomationCopyCore.h"
 
 namespace ArrangementEditor
 {
@@ -40,7 +41,20 @@ namespace ArrangementEditor
                 if (chain)
                     for (auto& entry : *chain)
                         entry.instanceId = d.id + "_clipfx_clone_" + entry.instanceId;
-                copies_.push_back({d.id,std::move(state),source[i].audio,std::move(chain)});
+                juce::ValueTree automation;
+                if (source[i].automation.isValid())
+                {
+                    std::vector<std::pair<juce::String,juce::String>> map;
+                    if(chain)
+                        for(size_t j=0;j<chain->size();++j)
+                            map.emplace_back((*source[i].fx)[j].instanceId,(*chain)[j].instanceId);
+                    const auto oldStart=(int64_t)(juce::int64)source[i].state.getProperty("startPosition");
+                    if(oldStart<0) { copies_.clear(); return; }
+                    automation=remapClipAutomation(source[i].automation,source[i].id,d.id,
+                        source[i].state.getProperty("trackID").toString(),d.track,d.start-oldStart,map);
+                    if(!automation.isValid()) { copies_.clear(); return; }
+                }
+                copies_.push_back({d.id,std::move(state),source[i].audio,std::move(chain),std::move(automation)});
             }
         }
 
@@ -57,7 +71,7 @@ namespace ArrangementEditor
             {
                 if (!restore(c))
                 {
-                    while (count>0) { --count; (void)remove(copies_[count].id); }
+                    while (count>0) { --count; (void)remove(copies_[count]); }
                     return false;
                 }
                 ++count;
@@ -83,7 +97,7 @@ namespace ArrangementEditor
             size_t count=0;
             for (const auto& c:copies_)
             {
-                if(!remove(c.id))
+                if(!remove(c))
                 {
                     while(count>0) { --count; (void)restore(copies_[count]); }
                     return false;
@@ -95,10 +109,11 @@ namespace ArrangementEditor
             return true;
         }
     private:
-        bool remove(const DAW::ClipID& id)
+        bool remove(const Snapshot& s)
         {
+            const auto& id=s.id;
             if(!clips_.deleteClip(id)) return false;
-            fx_.remove(id);
+            fx_.remove(s);
             if(files_.getCachedAudioSnapshot(id)) files_.unloadClip(id);
             return true;
         }
@@ -107,7 +122,7 @@ namespace ArrangementEditor
             auto* clip=clips_.recreateClipFromStateWithId(s.state,s.id);
             if(!clip) return false;
             files_.shareSnapshotForClip(s.audio,s.id);
-            if(!files_.getCachedAudioSnapshot(s.id)) { (void)remove(s.id); return false; }
+            if(!files_.getCachedAudioSnapshot(s.id)) { (void)remove(s); return false; }
             if (!fx_.restore(s)) { (void)remove(s.id); return false; }
             clip->notifyStateRestored();
             return true;
