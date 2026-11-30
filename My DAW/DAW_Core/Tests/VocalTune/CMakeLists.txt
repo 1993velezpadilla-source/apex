@@ -57,3 +57,16 @@ target_include_directories(VocalTuneTimeMapRegression SYSTEM PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty/signalsmith-stretch")
 target_link_libraries(VocalTuneTimeMapRegression PRIVATE vocal_tune_juce_core)
 add_test(NAME vocal-tune-time-map COMMAND VocalTuneTimeMapRegression)
+
+add_executable(VocalTuneVoiceProbe render_timing_voice.cpp
+    ../../Source/VocalTuneCore/ApexTuneRenderCore.cpp
+    ../../Source/VocalTuneCore/ApexPitchCurveCore.cpp
+    ../../Source/VocalTuneCore/ApexFormantCore.cpp
+    ../../Source/VocalTuneCore/ApexPitchDetectionCore.cpp
+    ../../Source/VocalTuneCore/ApexNoteSegmentationCore.cpp
+    ../../Source/VocalTuneCore/ApexSibilantDetectorCore.cpp)
+target_include_directories(VocalTuneVoiceProbe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(VocalTuneVoiceProbe SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty/signalsmith-stretch")
+target_link_libraries(VocalTuneVoiceProbe PRIVATE vocal_tune_juce_core)

@@ -96,5 +96,13 @@ int main() {
             check(!r.success && r.audio.empty(),"invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM");
         }
     }
+    for(int n : {8,31,129,511}) {
+        std::vector<float> tiny((size_t)n,0.f); tiny[(size_t)n/2]=.5f;
+        ApexTuneRenderCore::Params p;p.timeAnchors={{0,0},{n/2,3*n/4},{n,n}};
+        ApexTuneAnalysis empty;
+        const auto r=ApexTuneRenderCore::renderClipMono(tiny.data(),n,48000.,empty,{}, {},p);
+        double energy=0.;for(float sample:r.audio)energy+=sample*sample;
+        check(r.success && r.audio.size()==tiny.size() && std::isfinite(energy) && energy>1.e-9,"sub-window timed clips retain nonzero finite output and exact length");
+    }
     std::cout<<"TIME_MAP_CHECKS "<<checks<<" failures="<<failed<<'\n'; return failed?1:0;
 }

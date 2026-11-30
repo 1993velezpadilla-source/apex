@@ -15,7 +15,9 @@ in source-file coordinates.
 The message thread now owns a separate fixed-length, strictly increasing map.
 Its source sample is the persistent anchor key. Alt-drag translates both chosen
 boundaries by one constrained delta; edge-drag moves one shared boundary.
-Neighboring spans stretch/compress to keep connections. Endpoint anchors remain
+Neighboring spans stretch/compress to keep connections. Ctrl/Command edge-drag
+retains the original correction-region boundary editing without changing timing.
+The trace tooltip explains these gestures. Endpoint anchors remain
 fixed, and local output/input ratios stay between 0.25 and 4.0. Edits that cannot
 respect these limits stop at the constraint; reversal/overlap is not supported.
 Pitch decisions, note IDs and source segmentation stay intact when time changes.
@@ -56,10 +58,10 @@ Actual pinned JUCE 8.0.12 and Signalsmith dependencies; GCC 14.2, Release.
 .codex/build-tools/cmake/data/bin/ctest --test-dir .codex/build-vocal --output-on-failure
 ```
 
-All four local suites pass: the previous 98 checks and 76 new map/audio/XML
+All four local suites pass: the previous 98 checks and 80 new map/audio/XML
 checks. The new suite covers connected movement, common group delta, inverse
 mapping, repeat gesture, split compatibility, fixed endpoints, schema 1/2,
-value snapshots, invalid maps and real PCM stretching at 44.1/48/96 kHz with
+value snapshots, invalid maps, sub-window clips and real PCM stretching at 44.1/48/96 kHz with
 32/257/512-sample calls. Impulses at two moved boundaries and near the file tail
 retain the requested frame count and pass the unchanged 2-ms location gate.
 A separate interpolated zero-crossing estimate measures 220-Hz time-only output
@@ -88,3 +90,23 @@ Observable target references: official Celemony timing manual/training, not
 proprietary algorithms:
 https://helpcenter.celemony.com/M5/doc/melodyneStudio5Training/en/HC2-Training_R3T7_Timing_Wortanfaenge_M5?env=standAlone
 https://helpcenter.celemony.com/M5/doc/melodyneStudio5/en/M5tour_MacroTiming?env=logic
+
+## Licensed real-singing reproduction
+
+`VocalTuneVoiceProbe` runs the actual YIN analysis, note segmentation, consonant
+detection, correction and time renderer on the full pinned singer-24 phrase.
+`create_timing_voice_audition.py` retains the original 44.1-kHz rate and generates
+source/time/pitch_and_time WAVs plus map, descriptive PCM metrics and attribution.
+The central span moves 80 ms (3,528 samples); the third file also raises detected
+notes by two semitones. Local output retained all 650,820 samples, with 44 detected
+notes and 29 protected consonant regions. All outputs are finite, have altered
+PCM when edited, and are retained for listening; no perceptual pass is claimed.
+A separate GitHub workflow rebuilds the real renderer and packages these files.
+The archive MD5 and author/license details are verified against the official
+Zenodo record, and no reference-commercial recording is substituted.
+
+Local ASan/UBSan passed the map regression with leak detection disabled under
+this ptrace environment, as in the previous iteration. The four new short-buffer
+cases are also checked under sanitizers. Linux syntax checks compile the actual
+modified UI, integration, launcher and injected-event test against real JUCE;
+this does not substitute for the Windows linked/runtime gate.

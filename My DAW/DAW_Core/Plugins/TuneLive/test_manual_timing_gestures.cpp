@@ -102,6 +102,13 @@ int main() {
     trace->mouseDrag(event(*trace,460,460,alt,true));
     trace->mouseUp(event(*trace,460,460,0,true));
     check(state.timeAnchors==moved,"returning pointer to mouse-down restores map exactly");
+    const int separation=juce::ModifierKeys::leftButtonModifier|juce::ModifierKeys::ctrlModifier;
+    trace->mouseDown(event(*trace,360,360,separation,false));
+    trace->mouseDrag(event(*trace,380,360,separation,true));
+    trace->mouseUp(event(*trace,380,360,0,true));
+    check(state.notes[1].startSample==320 && state.timeAnchors==moved,"Ctrl edge gesture preserves original correction-region editing without retiming audio");
+    check(editor.keyPressed(juce::KeyPress('z',ctrl,'z')) && state.notes[1].startSample==300 && state.timeAnchors==moved,"separation edit has independent undo");
+    trace->setSize(1000,490);
     // Render the actual canvas with mapped waveform/trace/notes/playhead.
     trace->setPlayheadSample(360);
     juce::Image image(juce::Image::ARGB,1000,490,true); juce::Graphics graphics(image); trace->paint(graphics);

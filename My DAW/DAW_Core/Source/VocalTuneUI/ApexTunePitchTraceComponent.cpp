@@ -32,6 +32,7 @@ namespace apex { namespace vocaltune {
 // -----------------------------------------------------------------------------
 ApexTunePitchTraceComponent::ApexTunePitchTraceComponent()
 {
+    setTooltip("Drag up/down to tune. Alt-drag a note to move its audio; drag an edge to stretch. Ctrl-drag an edge to adjust only the correction region.");
     setMouseCursor (DAW::CursorThemeCore::getStandard (juce::MouseCursor::NormalCursor));
 }
 
@@ -741,6 +742,10 @@ void ApexTunePitchTraceComponent::mouseDown (const juce::MouseEvent& e)
                                       : state_->notes[(size_t)edgeIdx].endSample};
         dragMode_      = isLeft ? DragMode::TrimLeft : DragMode::TrimRight;
         trimNoteIndex_ = edgeIdx;
+        if (e.mods.isCtrlDown() || e.mods.isCommandDown())
+            dragMode_ = isLeft ? DragMode::SeparationLeft : DragMode::SeparationRight;
+        trimOrigStart_ = state_->notes[(size_t)edgeIdx].startSample;
+        trimOrigEnd_ = state_->notes[(size_t)edgeIdx].endSample;
         trimStartX_    = e.position.x;
         selectSingleNote (edgeIdx);
         if (onNoteSelected) onNoteSelected (selectedNoteIndex_);
@@ -807,6 +812,28 @@ void ApexTunePitchTraceComponent::mouseDrag (const juce::MouseEvent& e)
         viewEndFrac_ = viewStartFrac_ + visible;
         if (viewStartFrac_ < 0.0f) { viewEndFrac_ -= viewStartFrac_; viewStartFrac_ = 0.0f; }
         if (viewEndFrac_ > 1.0f) { const float over = viewEndFrac_ - 1.0f; viewStartFrac_ -= over; viewEndFrac_ = 1.0f; }
+        repaint();
+        return;
+    }
+
+    if (dragMode_ == DragMode::SeparationLeft || dragMode_ == DragMode::SeparationRight)
+    {
+        if (!state_ || trimNoteIndex_ < 0 || trimNoteIndex_ >= (int)state_->notes.size()
+            || trimOrigStart_ < 0 || trimOrigEnd_ > sourceLen_ || trimOrigEnd_-trimOrigStart_ < 8) return;
+        auto& note = state_->notes[(size_t)trimNoteIndex_];
+        const int64_t delta = xToSample(e.position.x)-xToSample(trimStartX_);
+        const bool left = dragMode_ == DragMode::SeparationLeft;
+        const int64_t value = left ? std::clamp(trimOrigStart_+delta, int64_t(0), trimOrigEnd_-8)
+                                   : std::clamp(trimOrigEnd_+delta, trimOrigStart_+8, int64_t(sourceLen_));
+        auto& boundary = left ? note.startSample : note.endSample;
+        if (boundary == value) return;
+        if (!dragUndoStarted_)
+        {
+            if (onNoteEditStarted) onNoteEditStarted();
+            dragUndoStarted_ = true;
+        }
+        boundary = value;
+        if (onNoteEdited) onNoteEdited();
         repaint();
         return;
     }

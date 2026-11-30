@@ -1,0 +1,52 @@
+{
+  "sample_rate": 44100,
+  "samples": 650820,
+  "notes": 44,
+  "consonant_regions": 29,
+  "shift_samples": 3528,
+  "anchors": [
+    [
+      0,
+      0
+    ],
+    [
+      162705,
+      166233
+    ],
+    [
+      488115,
+      491643
+    ],
+    [
+      650820,
+      650820
+    ]
+  ],
+  "archive_md5": "dea40fd18f14d899643c4ba221b33a46",
+  "archive_entry": "Audio/vocadito_24.wav",
+  "numpy_version": "2.3.5",
+  "descriptive_pcm_metrics": {
+    "source": {
+      "clipped_samples_in_pcm16": 0,
+      "peak": 0.556488037109375,
+      "rms": 0.07922323450675957,
+      "max_adjacent_step": 0.096435546875,
+      "float_sha256": "616b30ee6a975087049307a24f887b7c1f95b91b4b5b1e534c392c50eefed006"
+    },
+    "time": {
+      "clipped_samples_in_pcm16": 0,
+      "peak": 0.5534209609031677,
+      "rms": 0.07897536460175288,
+      "max_adjacent_step": 0.08486011624336243,
+      "float_sha256": "478c507e5770c613bf17725d141cd7cb1bede02fd29ae3be124033ad9fe89b5b"
+    },
+    "pitch_and_time": {
+      "clipped_samples_in_pcm16": 0,
+      "peak": 0.542582094669342,
+      "rms": 0.07576644671595512,
+      "max_adjacent_step": 0.08454552292823792,
+      "float_sha256": "48f6cb0660346750cc123e00e37218d3ee4aa5f5cd2ad3564d423f1fd4ab0d19"
+    }
+  },
+  "limits": "No automatic perceptual, commercial-parity or glitch-free certification; listen to source/time/pitch_and_time at matched level. Timing edit shifts central span by 80 ms; pitch_and_time additionally raises detected notes by 2 semitones, with source-domain consonant protection."
+}

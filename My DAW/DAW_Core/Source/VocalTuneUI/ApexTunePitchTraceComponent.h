@@ -25,7 +25,7 @@
 
 namespace apex { namespace vocaltune {
 
-class ApexTunePitchTraceComponent : public juce::Component
+class ApexTunePitchTraceComponent : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     ApexTunePitchTraceComponent();
@@ -97,9 +97,10 @@ private:
     juce::Point<float> marqueeStart_;
     juce::Point<float> marqueeCurrent_;
 
-    enum class DragMode { None, NotePitch, NoteTime, TrimLeft, TrimRight, Marquee, Scrollbar };
+    enum class DragMode { None, NotePitch, NoteTime, TrimLeft, TrimRight, SeparationLeft, SeparationRight, Marquee, Scrollbar };
     DragMode  dragMode_      = DragMode::None;
     int       trimNoteIndex_ = -1;
+    int64_t trimOrigStart_ = 0, trimOrigEnd_ = 0;
     float     trimStartX_    = 0.0f;
     std::vector<ApexTuneTimeAnchor> dragStartTimeMap_;
     std::vector<int64_t> dragTimeBoundaries_;
