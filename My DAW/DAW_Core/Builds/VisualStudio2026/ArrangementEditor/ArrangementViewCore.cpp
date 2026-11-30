@@ -5019,17 +5019,38 @@ namespace ArrangementEditor
         if (!applySplit({}))
             return;
 
-        const auto redoFn = [applySplit, restoreOriginal, ctx]() mutable
+        // Vocal Tune edits can occur outside the arrangement history. A
+        // subsequent Undo/Redo must not delete or overwrite those edits.
+        const auto safe = juce::Component::SafePointer<ArrangementViewCore>(this);
+        auto* manager = m_engineClipManager;
+        auto* files = m_engineAudioFiles;
+        const auto project = glueProjectFile ? glueProjectFile() : juce::File();
+        const bool hasProjectScope = bool(glueProjectFile);
+        const auto canReplay = [safe, ctx, manager, files, project, hasProjectScope](bool undo)
         {
-            if (!applySplit(ctx->rightEngineId))
-                (void)restoreOriginal();
+            if (!safe || safe->m_viewOnlyMode) return false;
+            if (!ctx->hasEngine) return true;
+            if (safe->m_engineClipManager != manager || safe->m_engineAudioFiles != files
+                || (hasProjectScope && (!safe->glueProjectFile || safe->glueProjectFile() != project))
+                || (safe->glueTransportStopped && !safe->glueTransportStopped())
+                || !safe->glueHasVocalTuneState
+                || safe->glueHasVocalTuneState(ctx->origEngineId)
+                || safe->glueHasVocalTuneState(ctx->rightEngineId))
+                return false;
+            if (!manager || !manager->getClip(ctx->origEngineId)) return false;
+            const bool rightExists = manager->getClip(ctx->rightEngineId) != nullptr;
+            return rightExists == undo;
         };
-        const auto undoFn = [restoreOriginal]() mutable
+        const auto redoFn = [applySplit, ctx, canReplay]() mutable
         {
-            (void)restoreOriginal();
+            return canReplay(false) && applySplit(ctx->rightEngineId);
+        };
+        const auto undoFn = [restoreOriginal, canReplay]() mutable
+        {
+            return canReplay(true) && restoreOriginal();
         };
 
-        m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
+        m_undo.executeCommand(std::make_unique<CheckedLambdaArrangementCommand>(
             "Split Clip", redoFn, undoFn, /*alreadyApplied*/ true));
         repaint();
     }
