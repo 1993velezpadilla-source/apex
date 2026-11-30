@@ -943,6 +943,41 @@ public:
                     }
                 }
 
+                beginTest("Add to Playlist copies tuned source at exact sample position without replacing Main");
+                {
+                    using Copy = ArrangementEditor::ClipCheckedCopy;
+                    const juce::String target = "playlist-copy-test";
+                    auto source = selection.originals[0];
+                    const auto sourceStart = (int64_t)(juce::int64)source.state.getProperty("startPosition");
+                    const auto originalPlaylist = clips.getClip(ids[0])->getPlaylistId();
+                    bool allowed=true;
+                    Copy command(clips,files,{source},{{target,"vocal-track","alternate",sourceStart}},
+                        "Add to Playlist",[&]{return allowed;},Copy::Changed{},
+                        ArrangementEditor::CheckedClipFx{nullptr,nullptr,nullptr,&tuning});
+                    for(int cycle=0;cycle<32;++cycle)
+                    {
+                        expect(command.tryExecute());
+                        auto* clone=clips.getClip(target);
+                        auto* original=clips.getClip(ids[0]);
+                        expect(clone && original);
+                        if(!clone || !original) break;
+                        expect(clone->getPlaylistId()=="alternate");
+                        expect(original->getPlaylistId()==originalPlaylist);
+                        expect(clone->getStartPosition()==sourceStart);
+                        expect(clone->getLength()==original->getLength());
+                        auto cached=files.getCachedAudioSnapshot(target);
+                        expect(cached && &cached->getBufferRef()==&source.audio->getBufferRef());
+                        expect(tuning.matchesEditSnapshot(target,snapshots[0]));
+                        expect(tuning.matchesEditSnapshot(ids[0],snapshots[0]));
+                        expect(command.tryUndo());
+                        expect(!clips.getClip(target) && !files.getCachedAudioSnapshot(target));
+                        expect(!tuning.hasEditingState(target));
+                        allowed=false;
+                        expect(!command.tryExecute());
+                        allowed=true;
+                        expect(clips.getClip(ids[0])!=nullptr);
+                    }
+                }
                 beginTest("Cross-tool tuned Glue, Duplicate, Eraser, Cut and Paste share checked history");
                 using Copy = ArrangementEditor::ClipCheckedCopy;
                 using Delete = ArrangementEditor::ClipCheckedDelete;
