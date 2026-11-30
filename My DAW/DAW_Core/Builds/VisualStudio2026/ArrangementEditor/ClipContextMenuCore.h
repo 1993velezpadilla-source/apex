@@ -207,7 +207,7 @@ public:
                 // popup can NEVER dereference a deleted/rebuilt clip.
                 auto* current = cb.resolveClipById ? cb.resolveClipById(stableId) : clip;
                 if (current != nullptr) handleResult(result, current, cb);
-            });
+            }, "Clip Edit");
     }
 
     // showOnEmptyTrack — right-click on empty arrangement space (no clip)
