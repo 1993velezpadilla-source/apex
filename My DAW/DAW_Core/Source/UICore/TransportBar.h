@@ -228,6 +228,8 @@ public:
         phoneHeader_.repaint();
     }
 
+    int premiumPhoneHeaderHeight() const noexcept { return premiumPhone_ ? phoneHeader_.getHeight() : 0; }
+
     /** Fired when the user picks a new project key. Wired from MainComponent. */
     std::function<void(const juce::String&)> onProjectKeyChanged;
 
