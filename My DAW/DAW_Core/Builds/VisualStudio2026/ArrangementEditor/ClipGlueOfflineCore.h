@@ -111,8 +111,10 @@ namespace ArrangementEditor::GlueRender
         // Reopen the exact bytes that a saved/reloaded project would see.
         // Refuse quantization, clipping, truncation, or a bad WAV header.
         {
+            auto inputStream = temporary.createInputStream();
+            if (!inputStream) return fail("Glue: cannot reopen staged audio");
             auto reader = std::unique_ptr<juce::AudioFormatReader>(
-                wav.createReaderFor(temporary.createInputStream().release(), true));
+                wav.createReaderFor(inputStream.release(), true));
             if (!reader || reader->sampleRate != sampleRate
                 || reader->numChannels != static_cast<unsigned int>(channels)
                 || reader->lengthInSamples != result.plan.length)
