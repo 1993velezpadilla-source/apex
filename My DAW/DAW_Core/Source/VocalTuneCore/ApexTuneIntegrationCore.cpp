@@ -365,8 +365,8 @@ void ApexTuneIntegrationCore::publishAudioSnapshot()
         snap->clips[id] = cs;
     }
     // Publish with a release store — the audio thread acquires lock-free.
-    // (lock releases before the store so the snapshot never publishes under recordsMutex_)
-    lock.unlock();
+    // Serialize the publication with record changes: unlocking before the
+    // store allowed a delayed worker to overwrite a newer deletion snapshot.
     const std::shared_ptr<const AudioSnapshot> immutableSnap = std::move (snap);
     std::atomic_store_explicit (&publishedAudioSnapshot_, std::move (immutableSnap), std::memory_order_release);
 }
