@@ -81,6 +81,21 @@ static bool glueRenderRegression()
 static bool glueGainFadeRegression()
 {
     using Core = DAW::SoundEngine::ApexClipGainFadeCore;
+    for (int i=-1000;i<=1000;++i)
+    {
+        const float pan=float(i)/1000.f;
+        float left=0.f,right=0.f;
+        Core::panGains(pan,false,left,right);
+        const float angle=(pan+1.f)*0.25f*3.14159265358979323846f;
+        if(left!=std::cos(angle)||right!=std::sin(angle))return false;
+        Core::panGains(pan,true,left,right);
+        if(left!=(pan>0.f?1.f-pan:1.f)||right!=(pan<0.f?1.f+pan:1.f))return false;
+    }
+    if(Core::initialGain(1.f,true)!=1.f||Core::initialGain(1.f,false)!=0.f)return false;
+    float bakedGain=Core::initialGain(1.f,true);
+    float bakedRamp[128]{};
+    Core::gainRamp(bakedGain,1.f,48000.,bakedRamp,128);
+    for(float v:bakedRamp)if(v!=1.f)return false;
     // Independent reference of the previous live engine implementation.
     auto oldCurve = [](float x, int curve)
     {
