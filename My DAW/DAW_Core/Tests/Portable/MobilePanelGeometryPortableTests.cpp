@@ -3612,3 +3612,39 @@ static_assert(premiumToolsPanelSweep());
 static_assert(DAW::mobile::premiumPhoneToolsColumns(279,true) == 3);
 static_assert(DAW::mobile::premiumPhoneToolsColumns(280,true) == 4);
 static_assert(DAW::mobile::premiumPhoneToolsColumns(393,false) == 2);
+
+
+// The visual M/S/V controls and their hit rectangles remain identical
+// at every LOD boundary, and never occupy the name or waveform area.
+constexpr bool clipHeaderTouchTargetsRegression()
+{
+    using namespace DAW::mobile;
+    for (bool phone : {false,true})
+        for (bool detail : {false,true})
+            for (int w : {0,1,20,33,34,40,41,55,56,69,70,78,79,97,98,99,120,400,4000})
+                for (int h : {0,1,8,16,24,35,36,39,40,48,80,240})
+                {
+                    const auto r=clipHeaderLayout(w,h,phone,detail);
+                    if (r.height < 0 || r.height > h || r.buttonCount < 0 || r.buttonCount > 3) return false;
+                    if (!detail && r.buttonCount != 0) return false;
+                    int lastEnd=0;
+                    for (int i=0;i<3;++i)
+                    {
+                        const auto b=r.button(i);
+                        if (!inside(b,w,h)) return false;
+                        if (i>=r.buttonCount)
+                        {
+                            if(b.width || b.height) return false;
+                            continue;
+                        }
+                        if (b.x < lastEnd || b.x+b.width >= r.nameX || b.height != r.height) return false;
+                        if (phone && (b.width != 27 || b.height < 20)) return false;
+                        lastEnd=b.x+b.width;
+                    }
+                }
+    return true;
+}
+static_assert(clipHeaderTouchTargetsRegression());
+static_assert(DAW::mobile::clipHeaderLayout(99,80,true,true).buttonCount == 3);
+static_assert(DAW::mobile::clipHeaderLayout(98,80,true,true).buttonCount == 2);
+static_assert(DAW::mobile::clipHeaderLayout(400,80,true,false).buttonCount == 0);
