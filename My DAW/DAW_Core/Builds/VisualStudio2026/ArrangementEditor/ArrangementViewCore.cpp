@@ -4643,6 +4643,9 @@ namespace ArrangementEditor
             const auto rightEngineLength = origLength - leftEngineLength;
             const auto leftTimelineLength = (DAW::SamplePosition)std::llround(
                 (double)origTimelineLength * splitFraction);
+            if (leftEngineLength <= 0 || rightEngineLength <= 0
+                || leftTimelineLength <= 0 || leftTimelineLength >= origTimelineLength)
+                return;
             const auto splitSample = origStart + leftTimelineLength;
             const auto rightSourceOffset = origSourceOffset
                 + (DAW::SamplePosition)std::llround(
@@ -4667,10 +4670,23 @@ namespace ArrangementEditor
                 leftSourceEnd = rightSourceStart;
             }
 
+            auto leftOffset = origSourceOffset;
+            auto rightOffset = rightSourceOffset;
+            if (audioClip != nullptr && audioClip->isReversed())
+            {
+                if (leftSourceEnd <= leftSourceStart || rightSourceEnd <= rightSourceStart
+                    || leftSourceStart != rightSourceEnd
+                    || rightSourceStart != juce::jmax<int64_t>(origSourceOffset, audioClip->getSourceStartSample())
+                    || (sourceTotalSamples > 0 && leftSourceEnd > sourceTotalSamples))
+                    return;
+                leftOffset = leftSourceStart;
+                rightOffset = rightSourceStart;
+            }
+            leftState.setProperty("sourceOffset", (juce::int64)leftOffset, nullptr);
             leftState.setProperty("length", (juce::int64)leftEngineLength, nullptr);
             rightState.setProperty("startPosition", (juce::int64)splitSample, nullptr);
             rightState.setProperty("length", (juce::int64)rightEngineLength, nullptr);
-            rightState.setProperty("sourceOffset", (juce::int64)rightSourceOffset, nullptr);
+            rightState.setProperty("sourceOffset", (juce::int64)rightOffset, nullptr);
             if (audioClip != nullptr)
             {
                 leftState.setProperty("sourceStartSample", (juce::int64)leftSourceStart, nullptr);
