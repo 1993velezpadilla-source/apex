@@ -13,7 +13,8 @@
 #include "../../../Source/AutomationCore/AutomationMacroVst3TargetCore.h"
 #include "../../../Source/PluginHostCore/PluginChainCore.h"
 #include "ClipSplitCore.h"
-#include "ClipGlueCore.h"
+#include "ClipGlueStaticJobCore.h"
+#include "ClipGlueHistoryCore.h"
 #include "ClipMuteCore.h"
 #include "ClipEraserCore.h"
 #include "ClipTimePitchBridgeCore.h"
@@ -5039,60 +5040,126 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::handleGlueTool(const juce::MouseEvent& e)
     {
-        auto* clip = findClipAt(e.getPosition());
-        if (!clip) return;
+        auto* hit = findClipAt(e.getPosition());
+        if (!hit || !m_selection.isSelected(hit->id)) return;
+        requestGlueSelected();
+    }
 
-        if (m_engineClipManager != nullptr)
+    void ArrangementViewCore::requestGlueSelected()
+    {
+        using namespace GlueRender;
+        auto message = [this](const juce::String& text)
         {
-            if (onClipEditInfoChanged)
-                onClipEditInfoChanged("Glue: audio render not available");
+            if (onClipEditInfoChanged) onClipEditInfoChanged(text);
+            juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, "APEX Glue", text);
+        };
+        if (m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy) return;
+        if (!m_engineClipManager || !m_engineAudioFiles || !glueTransportStopped
+            || !glueProjectFile || !glueHasVocalTuneState || !glueTransportStopped())
+        {
+            message("Stop playback and recording before consolidating.");
+            return;
+        }
+        const auto project = glueProjectFile();
+        if (!project.existsAsFile())
+        {
+            message("Save the project before consolidating audio.");
+            return;
+        }
+        std::vector<DAW::ClipID> ids;
+        for (const auto& uuid : m_selection.getSelectedIds())
+        {
+            const auto mapped = m_uuidToEngineId.find(uuid);
+            if (mapped == m_uuidToEngineId.end())
+            {
+                message("Every selected clip must contain loaded audio.");
+                return;
+            }
+            ids.push_back(mapped->second);
+        }
+        auto locked = [this](const DAW::ClipID& id)
+        {
+            for (const auto& mapping : m_uuidToEngineId)
+                if (mapping.second == id)
+                    if (auto* model = m_clipState.findClip(mapping.first))
+                        return model->locked;
+            return true;
+        };
+        const auto selection = preflightSelection(*m_engineClipManager, *m_engineAudioFiles,
+            ids, locked, glueHasVocalTuneState, m_automationManager, m_clipRegionPlugins,
+            staticJobFrameLimit);
+        if (!selection.valid())
+        {
+            message(selection.error);
             return;
         }
 
-        // Find adjacent clip on the same track
-        ArrangementClipModel* adjacent = nullptr;
-        double minDist = 0.1; // max gap tolerance
-
-        for (auto& c : m_clipState.allClips())
+        const auto rate = m_engineSampleRate;
+        const auto output = project.getParentDirectory().getChildFile("_APEX_Processed")
+            .getChildFile("Glue_" + juce::Uuid().toString() + ".wav");
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        glueRenderBusy = true;
+        if (onClipEditInfoChanged) onClipEditInfoChanged("Glue: rendering selection...");
+        std::thread([safe, project, rate, ids, selection, output]()
         {
-            if (c.id == clip->id) continue;
-            if (c.trackIndex != clip->trackIndex) continue;
-            double gap = std::abs(c.startTime - clip->endTime());
-            if (gap < minDist)
+            auto result = std::make_shared<StaticJobResult>();
+            try { *result = renderStaticSelection(selection, rate, output); }
+            catch (...) { result->error = "Glue: offline render failed. Original clips unchanged."; }
+            const bool posted = juce::MessageManager::callAsync([safe, project, rate, ids, selection, output, result]()
             {
-                minDist = gap;
-                adjacent = const_cast<ArrangementClipModel*>(&c);
-            }
-        }
-
-        if (adjacent)
-        {
-            const ArrangementClipModel leftSnap  = *clip;
-            const ArrangementClipModel rightSnap = *adjacent;
-
-            auto result = ClipGlueCore::glueClips(*clip, *adjacent);
-            if (result.valid)
-            {
-                const ArrangementClipModel merged = result.merged;
-                m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
-                    "Glue Clips",
-                    [this, leftSnap, rightSnap, merged]()
-                    {
-                        m_selection.deselectAll();
-                        m_clipState.removeClip(leftSnap.id);
-                        m_clipState.removeClip(rightSnap.id);
-                        m_clipState.addClip(merged);
-                        m_selection.selectClip(merged.id);
-                    },
-                    [this, leftSnap, rightSnap, merged]()
-                    {
-                        m_selection.deselectAll();
-                        m_clipState.removeClip(merged.id);
-                        m_clipState.addClip(leftSnap);
-                        m_clipState.addClip(rightSnap);
-                    }));
-            }
-        }
+                if (!safe) { output.deleteFile(); return; }
+                auto& view = *safe.getComponent();
+                view.glueRenderBusy = false;
+                auto fail = [&](const juce::String& error)
+                {
+                    output.deleteFile();
+                    if (view.onClipEditInfoChanged) view.onClipEditInfoChanged(error);
+                    juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, "APEX Glue", error);
+                };
+                auto guard = [safe, project, rate]()
+                {
+                    return safe && !safe->m_viewOnlyMode && safe->glueTransportStopped
+                        && safe->glueTransportStopped() && safe->glueProjectFile
+                        && safe->glueProjectFile() == project && safe->m_engineSampleRate == rate;
+                };
+                if (!result->valid()) { fail(result->error); return; }
+                if (!guard() || !view.m_engineClipManager || !view.m_engineAudioFiles)
+                {
+                    fail("Glue: project or transport changed during rendering.");
+                    return;
+                }
+                auto lockedNow = [&view](const DAW::ClipID& id)
+                {
+                    for (const auto& mapping : view.m_uuidToEngineId)
+                        if (mapping.second == id)
+                            if (auto* model = view.m_clipState.findClip(mapping.first)) return model->locked;
+                    return true;
+                };
+                const auto current = preflightSelection(*view.m_engineClipManager,
+                    *view.m_engineAudioFiles, ids, lockedNow, view.glueHasVocalTuneState,
+                    view.m_automationManager, view.m_clipRegionPlugins, staticJobFrameLimit);
+                if (!current.valid()) { fail(current.error); return; }
+                auto transaction = std::make_unique<ClipGlueTransaction>(*view.m_engineClipManager,
+                    *view.m_engineAudioFiles, selection.originals, result->staged, result->prepared);
+                auto changed = [safe, ids](bool applied, const DAW::ClipID& merged)
+                {
+                    if (!safe) return;
+                    std::set<juce::Uuid> selected;
+                    for (const auto& mapping : safe->m_uuidToEngineId)
+                        if (applied ? mapping.second == merged
+                                    : std::find(ids.begin(), ids.end(), mapping.second) != ids.end())
+                            selected.insert(mapping.first);
+                    safe->m_selection.setSelection(selected);
+                    safe->refreshAutoCrossfadesForAllTracks();
+                    if (safe->onClipEditInfoChanged)
+                        safe->onClipEditInfoChanged(applied ? "Glue: consolidated audio" : "Glue: original clips restored");
+                };
+                auto command = std::make_unique<GlueHistoryCommand>(std::move(transaction), guard, changed);
+                if (!DAW::CommandManager::getInstance().executeChecked(std::move(command)))
+                    fail("Glue: clips changed during rendering. Original audio preserved.");
+            });
+            if (!posted) output.deleteFile();
+        }).detach();
     }
 
     void ArrangementViewCore::handleMuteTool(const juce::MouseEvent& e)
