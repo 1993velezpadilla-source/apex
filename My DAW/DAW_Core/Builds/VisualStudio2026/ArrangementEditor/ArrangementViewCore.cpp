@@ -6194,7 +6194,15 @@ namespace ArrangementEditor
             for (const auto& playlist : track->getPlaylists())
             {
                 if (playlist.id == sourcePlaylist) continue;
-                juce::PopupMenu::Item item(playlist.name);
+                // Role labels distinguish a visible Main from the comp
+                // destination, without reordering the saved take identities.
+                juce::String label=playlist.name;
+                const bool main=playlist.id==track->getMainPlaylistId();
+                const bool target=playlist.id==track->getTargetPlaylistId();
+                if (main && target) label+=" (Main / Target)";
+                else if (main) label+=" (Main)";
+                else if (target) label+=" (Target)";
+                juce::PopupMenu::Item item(label);
                 item.action = [weakOwner,stableId,sourceId,trackId,sourcePlaylist,id=playlist.id,move]
                 {
                     if (!weakOwner || !weakOwner->m_engineClipManager) return;
