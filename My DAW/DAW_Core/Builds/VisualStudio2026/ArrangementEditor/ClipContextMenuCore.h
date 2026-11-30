@@ -145,7 +145,18 @@ public:
         if (cb.playlistDestinations)
         {
             auto destinations = cb.playlistDestinations(clip);
-            menu.addSubMenu("Add to Playlist", destinations, destinations.getNumItems() > 0);
+            if (destinations.getNumItems()==1)
+            {
+                juce::PopupMenu::MenuItemIterator it(destinations);
+                if (it.next())
+                {
+                    auto single=it.getItem();
+                    single.text="Add to Playlist: "+single.text;
+                    menu.addItem(single);
+                }
+            }
+            else
+                menu.addSubMenu("Add to Playlist", destinations, destinations.getNumItems()>0);
         }
         menu.addSeparator();
         menu.addItem(kIdPaste,     "Paste",
