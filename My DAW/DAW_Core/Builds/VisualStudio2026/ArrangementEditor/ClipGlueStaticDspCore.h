@@ -94,8 +94,10 @@ namespace ArrangementEditor::GlueRender
                         : source.getSample(std::min(ch, source.getNumChannels() - 1),
                             static_cast<int>(read.sourceIndex));
                     if (!std::isfinite(sample)) { ready_ = false; return false; }
-                    output.setSample(ch, s, (sample * gain_[static_cast<std::size_t>(s)]
-                        * (ch == 0 ? panLeft_ : panRight_)) * fade);
+                    const float mixed = DAW::SoundEngine::ApexClipGainFadeCore::mixIdentitySample(
+                        sample, gain_[static_cast<std::size_t>(s)], ch == 0 ? panLeft_ : panRight_, fade);
+                    if (!std::isfinite(mixed)) { ready_ = false; return false; }
+                    output.setSample(ch, s, mixed);
                 }
             }
             cursor_ += count;
