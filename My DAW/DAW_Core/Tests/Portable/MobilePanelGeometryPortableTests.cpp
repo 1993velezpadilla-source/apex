@@ -75,8 +75,69 @@ static bool glueRenderRegression()
         && out[0] == 0.0f && out[1] == 0.0f;
 }
 
+
+#include "../../Source/SoundEngineCore/ApexClipGainFadeCore.h"
+
+static bool glueGainFadeRegression()
+{
+    using Core = DAW::SoundEngine::ApexClipGainFadeCore;
+    // Independent reference of the previous live engine implementation.
+    auto oldCurve = [](float x, int curve)
+    {
+        x = std::max(0.f, std::min(1.f, x));
+        switch (std::max(0, std::min(3, curve)))
+        {
+            case 1: return x*x;
+            case 2: return 1.f-(1.f-x)*(1.f-x);
+            case 3: return x*x*(3.f-2.f*x);
+            default: return x;
+        }
+    };
+    for (int length : {1, 17, 128, 513})
+        for (int in : {0, 1, 16, 128, 513})
+            for (int out : {0, 1, 16, 128, 513})
+                for (int ic = 0; ic < 4; ++ic)
+                    for (int oc = 0; oc < 4; ++oc)
+                        for (int pos = 0; pos < length; ++pos)
+                        {
+                            float expected = 1.f;
+                            if (in > 0 && pos < in) expected *= oldCurve(float(pos)/float(std::max(1,in)),ic);
+                            const int start = std::max(0,length-out);
+                            if (out > 0 && pos >= start)
+                                expected *= oldCurve(std::max(0.f,std::min(1.f,1.f-float(pos-start)/float(std::max(1,out)))),oc);
+                            if (Core::fade(pos,length,in,out,ic,oc) != expected) return false;
+                        }
+    for (double rate : {44100.,48000.,96000.})
+        for (float initial : {0.f,0.25f,1.f,2.f})
+            for (float target : {0.f,0.25f,1.f,2.f})
+                for (int block : {1,7,64,512})
+                {
+                    constexpr int total = 8193;
+                    std::vector<float> full(total), chunked(total);
+                    float wholeLast=initial, blockLast=initial;
+                    Core::gainRamp(wholeLast,target,rate,full.data(),total);
+                    for (int offset=0; offset<total; offset+=block)
+                        Core::gainRamp(blockLast,target,rate,chunked.data()+offset,std::min(block,total-offset));
+                    if (full != chunked || wholeLast != blockLast) return false;
+                    float reference=initial;
+                    const auto coeff=float(1.0-std::exp(-1.0/std::max(1.0,rate*0.010)));
+                    for (int s=0;s<total;++s)
+                    {
+                        if (std::abs(reference-target)>0.0001f)
+                        {
+                            reference+=(target-reference)*coeff;
+                            if (std::abs(reference-target)<0.0001f) reference=target;
+                        }
+                        else reference=target;
+                        if (full[static_cast<std::size_t>(s)]!=reference) return false;
+                    }
+                }
+    return true;
+}
+
 int main()
 {
+    if (!glueGainFadeRegression()) return 96;
     if (!glueRenderRegression()) return 95;
     // Sends placement: adversarial anchor/inset sweep across portrait,
     // landscape and collapsed split-screen. A nonempty panel must remain
