@@ -1266,6 +1266,90 @@ public:
     void runTest() override
     {
         using namespace ArrangementEditor::GlueRender;
+        beginTest("Tuned Split to Glue null test with harmonic signal, transients and independent blocks");
+        constexpr int frames=2048, first=37;
+        for(double rate:{44100.0,48000.0,96000.0})
+            for(bool reverse:{false,true})
+                for(int cut:{97,255,511,1024,1777})
+                    for(int shape:{0,1,2,3})
+                    {
+                        auto dry=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+                        dry->sampleRate=rate;
+                        dry->buffer.setSize(2,frames+first+16);
+                        dry->buffer.clear();
+                        auto signal=std::make_shared<std::vector<float>>(frames+first+16);
+                        for(int i=0;i<int(signal->size());++i)
+                        {
+                            const double t=double(i)/rate;
+                            const double phase=2.0*juce::MathConstants<double>::pi*220.0*t+0.2*std::sin(35.0*t);
+                            (*signal)[i]=float(0.22*std::sin(phase)+0.11*std::sin(2*phase)
+                                +0.05*std::sin(3*phase)+(i%251==0?0.15:0.0));
+                        }
+                        DAW::AudioClip original("null-whole","Original");
+                        original.setTimePitchMode(DAW::TimePitchModeIds::PitchOnly);
+                        original.setPreserveFormants(false);
+                        original.setLength(frames);
+                        original.setSourceOffset(first);
+                        original.setSourceStartSample(first);
+                        original.setSourceEndSample(first+frames);
+                        original.setReversed(reverse);
+                        original.setGain(0.73f);
+                        original.setClipPan(0.35f);
+                        original.setFadeInLength(64);
+                        original.setFadeOutLength(128);
+                        original.setFadeInCurve(shape);
+                        original.setFadeOutCurve(shape);
+                        DAW::AudioClip left("null-left","Left"), right("null-right","Right");
+                        left.restoreState(original.getState());
+                        right.restoreState(original.getState());
+                        left.setLength(cut);
+                        right.setLength(frames-cut);
+                        left.setFadeOutLength(0);
+                        right.setFadeInLength(0);
+                        const int boundary=reverse?first+frames-cut:first+cut;
+                        left.setSourceOffset(reverse?boundary:first);
+                        left.setSourceStartSample(reverse?boundary:first);
+                        left.setSourceEndSample(reverse?first+frames:boundary);
+                        right.setSourceOffset(reverse?first:boundary);
+                        right.setSourceStartSample(reverse?first:boundary);
+                        right.setSourceEndSample(reverse?boundary:first+frames);
+                        StaticClipDsp whole, a, b;
+                        if(!whole.prepare(original,dry,rate,0.73f,signal)
+                            || !a.prepare(left,dry,rate,0.73f,signal)
+                            || !b.prepare(right,dry,rate,0.73f,signal))
+                        { expect(false,"Tuned identity render preparation failed"); continue; }
+                        juce::AudioBuffer<float> reference(2,frames), joined(2,frames), block(2,113);
+                        if(!whole.renderNext(reference,frames)) {expect(false);continue;}
+                        bool rendered=true;
+                        for(int pos=0;pos<frames;)
+                        {
+                            const bool isLeft=pos<cut;
+                            const int n=std::min(113,(isLeft?cut:frames)-pos);
+                            if(!(isLeft?a:b).renderNext(block,n)){rendered=false;break;}
+                            for(int ch=0;ch<2;++ch) joined.copyFrom(ch,pos,block,ch,0,n);
+                            pos+=n;
+                        }
+                        expect(rendered);
+                        if(!rendered)continue;
+                        double maxNull=0.0,energy=0.0,maxDeltaError=0.0;
+                        for(int ch=0;ch<2;++ch)
+                            for(int i=0;i<frames;++i)
+                            {
+                                const double diff=double(joined.getSample(ch,i))-reference.getSample(ch,i);
+                                maxNull=std::max(maxNull,std::abs(diff));
+                                energy+=diff*diff;
+                                if(i>0)
+                                {
+                                    const double d=double(joined.getSample(ch,i))-joined.getSample(ch,i-1);
+                                    const double ref=double(reference.getSample(ch,i))-reference.getSample(ch,i-1);
+                                    maxDeltaError=std::max(maxDeltaError,std::abs(d-ref));
+                                }
+                            }
+                        expect(maxNull==0.0,"Split adds no PCM error");
+                        expect(energy==0.0,"Null residual is exactly silent");
+                        expect(maxDeltaError==0.0,"Split adds no sample-edge discontinuity");
+                    }
+
         for (double rate : {44100.0, 48000.0, 96000.0})
             for (bool reversed : {false,true})
                 for (bool muted : {false,true})
