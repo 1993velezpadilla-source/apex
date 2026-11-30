@@ -150,8 +150,43 @@ static bool glueGainFadeRegression()
     return true;
 }
 
+
+#include "../../Builds/VisualStudio2026/ArrangementEditor/ClipGroupMoveCore.h"
+
+static bool groupMoveBoundaryRegression()
+{
+    using Move = ArrangementEditor::ClipGroupMoveCore;
+    for (int64_t earliest : {0,1,17,999,48000})
+        for (int64_t gap : {1,19,127,48000,1234567})
+            for (int64_t requested : {-2000000,-48001,-17,0,19,48001,2000000})
+                for (int first : {1,2,3})
+                    for (int span : {0,1,2,3})
+                        for (int trackRequest : {-10,-3,-1,0,1,3,10})
+                        {
+                            const int64_t last = earliest+gap;
+                            const auto delta = Move::clamp(requested,trackRequest,earliest,last,
+                                first,first+span,1,8);
+                            if (delta.samples != std::max(requested,-earliest)
+                                || earliest+delta.samples < 0
+                                || (last+delta.samples)-(earliest+delta.samples) != gap
+                                || first+delta.tracks < 1
+                                || first+span+delta.tracks > 8
+                                || delta.tracks != std::clamp(trackRequest,1-first,8-first-span))
+                                return false;
+                            // Undo returns every original integer sample/track.
+                            if ((earliest+delta.samples)-delta.samples != earliest
+                                || (last+delta.samples)-delta.samples != last
+                                || (first+delta.tracks)-delta.tracks != first) return false;
+                        }
+    const auto nearEnd = Move::clamp(100,0,0,std::numeric_limits<int64_t>::max()-5,1,1,1,8);
+    if (nearEnd.samples != 5) return false;
+    const auto invalid = Move::clamp(100,2,0,50,0,3,1,8);
+    return invalid.samples == 0 && invalid.tracks == 0;
+}
+
 int main()
 {
+    if (!groupMoveBoundaryRegression()) return 97;
     if (!glueGainFadeRegression()) return 96;
     if (!glueRenderRegression()) return 95;
     // Sends placement: adversarial anchor/inset sweep across portrait,
