@@ -1338,6 +1338,14 @@ MainComponent::MainComponent()
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleSettings);
     });
+    menuBar_->setMenuAction("Settings", "Tools: Show Zoom In / Out", [this]
+    {
+        if (transportBar_) transportBar_->setPhoneZoomButtonsVisible(true);
+    });
+    menuBar_->setMenuAction("Settings", "Tools: Hide Zoom In / Out", [this]
+    {
+        if (transportBar_) transportBar_->setPhoneZoomButtonsVisible(false);
+    });
     // Directly accessible from Settings, not buried in the Preferences window.
     menuBar_->setMenuAction("Settings", "Right-click Menu: Radial Wheel", []
     {
@@ -4147,7 +4155,7 @@ MainComponent::MainComponent()
             entries.push_back({label, [core, tool] { if (core) core->getToolState().setActiveTool(tool); }});
         }
         entries.push_back({core->getToolState().useTouchBladeSwipe() ? "Split touch: Swipe" : "Split touch: Tap",
-            [core] { if (core) { auto& state=core->getToolState(); state.setTouchBladeSwipe(!state.useTouchBladeSwipe()); } }});
+            [core] { if (core) { auto& state=core->getToolState(); state.setTouchBladeSwipe(!state.useTouchBladeSwipe()); } }, true});
         auto& toolbar = core->getToolbar();
         entries.push_back({"Snap: " + toolbar.snapLabel(toolbar.getSelectedSnapModeIndex()), [core]
         {
@@ -4160,9 +4168,9 @@ MainComponent::MainComponent()
             {
                 if (core && id > 0) core->getToolbar().chooseSnapMode(id - 1);
             });
-        }});
+        }, true});
         entries.push_back({core->isHorizontalLocked() ? "Lock X: On" : "Lock X: Off",
-                           [core] { if (core) core->toggleHorizontalLock(); }});
+                           [core] { if (core) core->toggleHorizontalLock(); }, true});
         entries.push_back({core->isViewOnly() ? "Free view: On" : "Free view: Off",
                            [core] { if (core) core->toggleViewOnly(); }});
         return entries;
