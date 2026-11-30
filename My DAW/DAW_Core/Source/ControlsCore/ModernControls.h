@@ -281,7 +281,23 @@ public:
                 case TransportIcon::Stop:     Icons::drawStop(g, glyph, ink); break;
                 case TransportIcon::Record:   Icons::drawRecord(g, glyph, ink); break;
                 case TransportIcon::SkipBack: Icons::drawSkipBack(g, glyph, ink); break;
-                case TransportIcon::Loop:     Icons::drawLoop(g, glyph, ink); break;
+                case TransportIcon::Loop:
+                {
+                    // Standard repeat symbol: two directional arrows, not a
+                    // power button or the legacy circular loop approximation.
+                    const auto c = glyph.getCentre();
+                    const float x = c.x, y = c.y;
+                    juce::Path p;
+                    p.startNewSubPath(x-8.f,y+1.f); p.lineTo(x-8.f,y-5.f);
+                    p.lineTo(x+8.f,y-5.f);
+                    p.startNewSubPath(x+4.f,y-9.f); p.lineTo(x+8.f,y-5.f); p.lineTo(x+4.f,y-1.f);
+                    p.startNewSubPath(x+8.f,y-1.f); p.lineTo(x+8.f,y+5.f);
+                    p.lineTo(x-8.f,y+5.f);
+                    p.startNewSubPath(x-4.f,y+1.f); p.lineTo(x-8.f,y+5.f); p.lineTo(x-4.f,y+9.f);
+                    g.setColour(ink);
+                    g.strokePath(p,juce::PathStrokeType(1.8f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+                    break;
+                }
                 case TransportIcon::Return:   Icons::drawReturn(g, glyph, ink); break;
                 case TransportIcon::Undo:
                 case TransportIcon::Redo:
