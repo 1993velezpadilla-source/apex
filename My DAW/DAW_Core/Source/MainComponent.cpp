@@ -9117,6 +9117,11 @@ void MainComponent::resized()
     // Desktop and iPad keep their original layout. Phone transport stays at
     // the bottom for thumb reach and leaves the Arrangement dominant.
     const bool phoneLayout = usesPhoneMixerPresentation();
+    const bool compactHeader = phoneLayout && getHeight() >= getWidth()
+        && getHeight() >= 254 && getWidth() >= 220
+        && !DAW::BeatMakingFeaturePolicy::kPianoRollEnabled;
+    if (arrangement_ && arrangement_->getCore()) arrangement_->getCore()->setCompactPhoneHeader(compactHeader);
+    if (trackList_) trackList_->setCompactPhoneHeader(compactHeader);
     if (menuBar_)
         menuBar_->setBounds(area.removeFromTop(phoneLayout ? 50 : kMenuH));
 
@@ -9463,7 +9468,7 @@ void MainComponent::sizeTimelineContent(bool updateHeight)
     int height = arrangement_->getHeight();
     if (updateHeight)
     {
-        int contentHeight = 80;
+        int contentHeight = arrangement_->getCore() ? arrangement_->getCore()->arrangementContentTop() : 80;
         const int trackCount = juce::jmax(1, arrangement_->getNumLanes());
         for (int i = 0; i < trackCount; ++i)
             contentHeight += arrangement_->getLaneHeight(i);
