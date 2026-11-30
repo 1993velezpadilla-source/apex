@@ -9,8 +9,75 @@ constexpr bool inside(DAW::mobile::PanelBounds p, int w, int h)
         && static_cast<long long>(p.x) + p.width <= w
         && static_cast<long long>(p.y) + p.height <= h;
 }
+#include "../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueRenderPlan.h"
+
+static bool glueRenderRegression()
+{
+    using namespace ArrangementEditor::GlueRender;
+    for (int origin : {0, 1, 44100, 192000})
+        for (int gap : {0, 1, 17, 441, 2048})
+            for (int block : {1, 7, 64, 257})
+                for (int channel : {0, 1})
+                {
+                    // Reverse selection order deliberately; four regions with
+                    // unequal lengths and three independently preserved gaps.
+                    const std::vector<Region> regions{
+                        {origin + 46 + 3 * gap, 13, 2, false},
+                        {origin + 11 + gap, 19, 2, false},
+                        {origin, 11, 2, false},
+                        {origin + 30 + 2 * gap, 16, 2, false}};
+                    const auto p = makePlan(regions, 100000);
+                    if (!p.valid() || p.start != origin || p.length != 59 + 3 * gap
+                        || p.slices.size() != regions.size()) return false;
+                    auto value = [&](std::size_t i, std::int64_t sample)
+                    {
+                        return float((i + 1) * 100 + sample + 1) * (channel ? -1.0f : 1.0f);
+                    };
+                    for (std::int64_t pos = 0; pos < p.length; pos += block)
+                    {
+                        const auto n = std::min<std::int64_t>(block, p.length - pos);
+                        std::vector<float> out(static_cast<std::size_t>(n), 9999.0f);
+                        if (!renderBlock(p, pos, out.data(), n,
+                            [&](std::size_t i, std::int64_t off, float* dest, std::int64_t count)
+                            {
+                                if (i >= regions.size() || off < 0 || count > regions[i].length - off)
+                                    return false;
+                                for (std::int64_t j = 0; j < count; ++j) dest[j] = value(i, off + j);
+                                return true;
+                            })) return false;
+                        for (std::int64_t j = 0; j < n; ++j)
+                        {
+                            float expected = 0.0f;
+                            for (std::size_t i = 0; i < regions.size(); ++i)
+                            {
+                                const auto local = origin + pos + j - regions[i].start;
+                                if (local >= 0 && local < regions[i].length) expected = value(i, local);
+                            }
+                            if (out[static_cast<std::size_t>(j)] != expected) return false;
+                        }
+                    }
+                }
+    if (makePlan({}, 100).error != Error::tooFew
+        || makePlan({{0, 3, 0, false}, {5, 3, 1, false}}, 100).error != Error::differentTrack
+        || makePlan({{0, 3, 0, false}, {5, 3, 0, true}}, 100).error != Error::locked
+        || makePlan({{0, 3, 0, false}, {2, 3, 0, false}}, 100).error != Error::overlap
+        || makePlan({{0, 3, 0, false}, {5, 3, 0, false}}, 7).error != Error::tooLong
+        || makePlan({{-1, 3, 0, false}, {5, 3, 0, false}}, 100).error != Error::invalidRange
+        || makePlan({{0, 3, 0, false}, {std::numeric_limits<std::int64_t>::max(), 1, 0, false}}, 100).error != Error::invalidRange)
+        return false;
+    const auto p = makePlan({{0, 3, 0, false}, {5, 3, 0, false}}, 100);
+    float out[8]{};
+    auto missing = [](std::size_t, std::int64_t, float*, std::int64_t) { return false; };
+    return !renderBlock(p, 0, out, 8, missing)
+        && !renderBlock(p, -1, out, 1, missing)
+        && !renderBlock(p, 7, out, 2, missing)
+        && renderBlock(p, 3, out, 2, missing)
+        && out[0] == 0.0f && out[1] == 0.0f;
+}
+
 int main()
 {
+    if (!glueRenderRegression()) return 95;
     // Sends placement: adversarial anchor/inset sweep across portrait,
     // landscape and collapsed split-screen. A nonempty panel must remain
     // entirely between the APEX header and persistent phone Transport.
