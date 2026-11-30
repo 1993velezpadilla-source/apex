@@ -425,8 +425,33 @@ namespace ArrangementEditor
         }
     }
 
+    void ClipRenderCore::cancelPointerEdit()
+    {
+        const bool editing = m_gainDragActive || getActiveGroupEditKind() != ClipGroupEditCore::Kind::None;
+        m_cancelledPointerEdit = true;
+        m_toolTapPending = false;
+        m_toolTapCancelled = true;
+        m_touchBlade.cancel();
+        m_bladePreviewX.store(-1, std::memory_order_relaxed);
+        m_touchMenuPending = false;
+        m_headerTouchPending = false;
+        m_touchPanFromUnselected = false;
+        m_gainDragActive = false;
+        m_activeZone = Zone::None;
+        m_showTrimTooltip = false;
+        m_trimTooltipText = {};
+        repaint();
+        // The callback may replace this renderer. No member access afterwards.
+        if (editing)
+        {
+            auto rollback = onEditCancel;
+            if (rollback) rollback();
+        }
+    }
+
     void ClipRenderCore::mouseDown(const juce::MouseEvent& e)
     {
+        m_cancelledPointerEdit = false;
         m_touchPanFromUnselected = false;
         m_touchMenuPending = false;
         m_headerTouchPending = false;
@@ -633,6 +658,7 @@ namespace ArrangementEditor
 
     void ClipRenderCore::mouseDrag(const juce::MouseEvent& e)
     {
+        if (m_cancelledPointerEdit) return;
         if (m_toolTapPending)
         {
             if (m_toolTapMode == (int)EditorTool::Split && m_touchBlade.active)
@@ -894,6 +920,7 @@ namespace ArrangementEditor
 
     void ClipRenderCore::mouseUp(const juce::MouseEvent& e)
     {
+        if (m_cancelledPointerEdit) return;
         if (m_toolTapPending)
         {
             m_toolTapPending = false;
