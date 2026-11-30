@@ -9,11 +9,12 @@ namespace DAW::phoneui
 enum class Glyph { Select, Split, Razor, Eraser, Draw, Glue, Mute, Stretch, Zoom,
     Scrub, Snap, Lock, Eye, SelectAll, Duplicate, Delete, ZoomIn, ZoomOut, Start,
     Loop, Return, Automation, Meter, Metronome, CountIn, Volume, Arm, Playlist,
-    Fx, Mixer, Sends, Tools, Close };
+    Fx, Mixer, Sends, Tools, Close, Normalize };
 
 inline Glyph glyphFor(const juce::String& label)
 {
     const auto s = label.toLowerCase();
+    if (s.startsWith("normalize")) return Glyph::Normalize;
     if (s.startsWith("select all")) return Glyph::SelectAll;
     if (s.startsWith("select")) return Glyph::Select;
     if (s.startsWith("split") || s.startsWith("cut")) return Glyph::Split;
@@ -102,6 +103,7 @@ inline void drawGlyph(juce::Graphics& g, Glyph glyph, juce::Rectangle<float> bou
         case Glyph::Sends: circle(5,12,2); chain({{7,12},{12,12},{12,5},{19,5}}); chain({{12,12},{12,19},{19,19}}); chain({{16,2},{19,5},{16,8}}); chain({{16,16},{19,19},{16,22}}); break;
         case Glyph::Tools: chain({{14,3},{10,7},{10,10},{3,17},{7,21},{14,14},{17,14},{21,10},{21,6},{17,10},{14,7},{14,3}}); break;
         case Glyph::Close: line(6,6,18,18); line(18,6,6,18); break;
+        case Glyph::Normalize: line(3,3,21,3); line(3,21,21,21); chain({{3,12},{6,12},{8,7},{11,18},{14,6},{17,12},{21,12}}); break;
     }
     g.strokePath(p, juce::PathStrokeType(1.65f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
@@ -126,13 +128,13 @@ public:
         auto name = state ? label.upToFirstOccurrenceOf(":", false, false) : label;
         auto value = state ? label.fromFirstOccurrenceOf(":", false, false).trim() : juce::String{};
         if (name == "Click") name = "Metronome";
-        const auto ink = active ? a.color.magentaBright : a.color.textPrimary;
-        if (active || down || hover)
+        const auto ink = !isEnabled() ? a.color.textSecondary.withAlpha(0.6f) : active ? a.color.magentaBright : a.color.textPrimary;
+        if (isEnabled() && (active || down || hover))
         {
             g.setColour(active ? a.color.magenta.withAlpha(0.12f) : a.color.panelB.brighter(0.08f));
             g.fillRoundedRectangle(r, 8.f);
         }
-        if (active)
+        if (active && isEnabled())
         {
             g.setColour(a.color.magenta);
             g.fillRoundedRectangle(r.withWidth(2.f).reduced(0.f, 7.f), 1.f);
@@ -184,17 +186,18 @@ public:
             g.setColour(colour);
             g.strokePath(p,juce::PathStrokeType(5.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         };
-        g.setColour(a.color.panelB); g.fillEllipse(cx-radius+9.f,cy-radius+9.f,2.f*(radius-9.f),2.f*(radius-9.f));
+        const float inner = juce::jmax(0.f,radius-9.f);
+        g.setColour(a.color.panelB); g.fillEllipse(cx-inner,cy-inner,2.f*inner,2.f*inner);
         arc(start,end,a.color.borderSoftA);
         arc(juce::jmin(zero,angle),juce::jmax(zero,angle),slider.getValue()<0.0 ? a.color.cyan : a.color.magenta);
         const auto point = [&](float r,float theta) { return juce::Point<float>(cx+r*std::sin(theta),cy-r*std::cos(theta)); };
         g.setColour(a.color.textSecondary); g.drawLine(juce::Line<float>(point(radius+5.f,zero),point(radius+9.f,zero)),1.5f);
         const auto tip=point(radius,angle); g.setColour(a.color.textPrimary); g.fillEllipse(tip.x-3.5f,tip.y-3.5f,7.f,7.f);
         g.setColour(a.color.textPrimary); g.setFont(juce::Font(juce::FontOptions(18.f,juce::Font::bold)));
-        const auto text=juce::String(slider.getValue(),1);
-        g.drawFittedText(text,juce::Rectangle<int>(x+12,(int)cy-15,w-24,21),juce::Justification::centred,1,0.7f);
-        g.setColour(a.color.textSecondary); g.setFont(juce::Font(juce::FontOptions(10.f)));
-        g.drawText("dB",juce::Rectangle<int>(x,(int)cy+7,w,14),juce::Justification::centred);
+        const auto text=std::abs(slider.getValue()) < 0.05 ? "UNITY" : (slider.getValue() < 0.0 ? "CUT" : "BOOST");
+        g.setColour(a.color.textSecondary);
+        g.setFont(juce::Font(juce::FontOptions(11.f,juce::Font::bold)));
+        g.drawFittedText(text,juce::Rectangle<int>(x+12,(int)cy-10,w-24,20),juce::Justification::centred,1,0.7f);
     }
     void drawCallOutBoxBackground(juce::CallOutBox&, juce::Graphics& g,
                                   const juce::Path& path, juce::Image&) override
