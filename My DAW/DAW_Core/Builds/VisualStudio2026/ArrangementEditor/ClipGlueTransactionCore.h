@@ -159,17 +159,23 @@ namespace ArrangementEditor::GlueRender
                     return false;
             }
 
-            // Publish the replacement before removing anything. All calls
-            // execute on the message thread with playback stopped.
-            auto* merged = clips_.recreateClipFromStateWithId(mergedState_, mergedId_);
-            if (!merged) return false;
+            // Publish verified PCM before clipAdded notifies the UI/engine.
+            // A replacement must never appear as a source-less visual clip.
             if (!files_.publishPreparedForClip(mergedId_, prepared_).success)
+                return false;
+            publishedAudio_ = files_.getCachedAudioSnapshot(mergedId_);
+            if (!publishedAudio_ || publishedAudio_->getBufferRef().getNumSamples()
+                    != prepared_.result.numSamples)
             {
-                remove(mergedId_);
+                files_.unloadClip(mergedId_);
                 return false;
             }
-            publishedAudio_ = files_.getCachedAudioSnapshot(mergedId_);
-            if (!publishedAudio_) { remove(mergedId_); return false; }
+            auto* merged = clips_.recreateClipFromStateWithId(mergedState_, mergedId_);
+            if (!merged)
+            {
+                files_.unloadClip(mergedId_);
+                return false;
+            }
             merged->notifyStateRestored();
 
             std::vector<const Original*> removed;
@@ -182,6 +188,19 @@ namespace ArrangementEditor::GlueRender
                     return false;
                 }
                 removed.push_back(&o);
+            }
+            // Verify the actual engine transaction, not just listener return
+            // values. No original may remain under the merged region.
+            bool replaced = clips_.getClip(mergedId_) != nullptr
+                && files_.getCachedAudioSnapshot(mergedId_) != nullptr;
+            for (const auto& o : originals_)
+                replaced = replaced && !clips_.getClip(o.id) && !files_.getCachedAudioSnapshot(o.id);
+            if (!replaced)
+            {
+                remove(mergedId_);
+                for (const auto* old : removed)
+                    if (!clips_.getClip(old->id)) restore(*old);
+                return false;
             }
             applied_ = true;
             return true;
