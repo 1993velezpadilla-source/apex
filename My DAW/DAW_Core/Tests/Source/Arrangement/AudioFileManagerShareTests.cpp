@@ -943,7 +943,51 @@ public:
                     }
                 }
 
-                beginTest("Add to Playlist copies tuned source at exact sample position without replacing Main");
+                beginTest("Move to Playlist preserves one engine identity, PCM and tuning through undo and redo");
+                {
+                    auto* original=clips.getClip(ids[0]);
+                    if (!original) return;
+                    const auto from=original->getPlaylistId();
+                    const juce::String to="alternate-move";
+                    const auto before=original->getState().createCopy();
+                    const auto pcm=files.getCachedAudioSnapshot(ids[0]);
+                    bool allowed=true, exists=true;
+                    ArrangementEditor::ClipCheckedPlaylistMove move(clips,ids[0],original->getTrackID(),from,to,
+                        [&]{return allowed;},[&](const DAW::TrackID&,const juce::String& p)
+                        {return p==from || (exists && p==to);});
+                    for(int cycle=0;cycle<32;++cycle)
+                    {
+                        exists=false;
+                        expect(!move.tryExecute());
+                        exists=true;
+                        expect(move.tryExecute());
+                        expect(clips.getClip(ids[0])==original);
+                        expect(original->getPlaylistId()==to);
+                        expect(files.getCachedAudioSnapshot(ids[0])==pcm);
+                        expect(tuning.matchesEditSnapshot(ids[0],snapshots[0]));
+                        auto moved=original->getState().createCopy();
+                        moved.setProperty("playlistId",from,nullptr);
+                        expect(moved.isEquivalentTo(before));
+                        allowed=false;
+                        expect(!move.tryUndo());
+                        allowed=true;
+                        expect(move.tryUndo());
+                        expect(original->getState().isEquivalentTo(before));
+                    }
+                    auto* blocker=clips.createAudioClip("Playlist collision",juce::File());
+                    expect(blocker!=nullptr);
+                    if (blocker)
+                    {
+                        blocker->setTrackID(original->getTrackID());
+                        blocker->setPlaylistId(to);
+                        blocker->setStartPosition(original->getStartPosition());
+                        blocker->setLength(original->getLength());
+                        expect(!move.tryExecute());
+                        expect(original->getPlaylistId()==from);
+                        clips.deleteClip(blocker->getID());
+                    }
+                }
+                beginTest("Copy to Playlist copies tuned source at exact sample position without replacing Main");
                 {
                     using Copy = ArrangementEditor::ClipCheckedCopy;
                     const juce::String target = "playlist-copy-test";
