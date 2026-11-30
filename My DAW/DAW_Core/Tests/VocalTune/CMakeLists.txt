@@ -22,7 +22,8 @@ add_executable(VocalTuneRenderRegression test_render_alignment.cpp
     ../../Source/VocalTuneCore/ApexPitchCurveCore.cpp
     ../../Source/VocalTuneCore/ApexFormantCore.cpp)
 target_include_directories(VocalTuneRenderRegression PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(VocalTuneRenderRegression SYSTEM PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty/signalsmith-stretch")
 target_link_libraries(VocalTuneRenderRegression PRIVATE vocal_tune_juce_core)

@@ -213,9 +213,20 @@ ApexTuneRenderCore::renderClipMono (const float*                            sour
     Result result;
     result.sampleRate = sampleRate;
 
-    if (source == nullptr || numSamples <= 0 || sampleRate <= 0.0)
+    if (source == nullptr || numSamples <= 0 || ! std::isfinite (sampleRate) || sampleRate <= 0.0)
     {
         result.errorMessage = "Invalid source buffer.";
+        return result;
+    }
+    // A failed worker render must not publish poisoned PCM over a valid cache.
+    if (! std::all_of (source, source + numSamples, [] (float x) { return std::isfinite (x); }))
+    {
+        result.errorMessage = "Source contains non-finite audio.";
+        return result;
+    }
+    if (! std::isfinite (params.sibilantFadeMs) || params.sibilantFadeMs < 0.0f)
+    {
+        result.errorMessage = "Invalid consonant fade duration.";
         return result;
     }
     if (analysis.hopSamples <= 0 || analysis.frames.empty())
@@ -238,6 +249,16 @@ ApexTuneRenderCore::renderClipMono (const float*                            sour
     const auto formantCurve = ApexFormantCore::buildFormantCurve (analysis, notes, formantP);
     const auto gainCurve    = ApexFormantCore::buildGainCurve    (analysis, notes, formantP);
 
+    const bool validCurves = std::all_of (pitchCurve.begin(), pitchCurve.end(),
+        [] (const auto& point) { return std::isfinite (point.ratio) && point.ratio > 0; })
+        && std::all_of (formantCurve.begin(), formantCurve.end(), [] (float x) { return std::isfinite (x); })
+        && std::all_of (gainCurve.begin(), gainCurve.end(), [] (float x) { return std::isfinite (x); });
+    if (! validCurves)
+    {
+        result.errorMessage = "Invalid note control curve.";
+        return result;
+    }
+
     // -------------------------------------------------------------------------
     // 2. Run source through SignalSmith with per-block ratio + formant.
     // -------------------------------------------------------------------------
@@ -248,7 +269,7 @@ ApexTuneRenderCore::renderClipMono (const float*                            sour
     const auto wet = needsSpectral
         ? renderThroughStretcher (source, numSamples, sampleRate,
                                   pitchCurve, formantCurve, analysis.hopSamples,
-                                  juce::jmax (32, params.processingBlockSize), params.preserveFormants)
+                                  juce::jlimit (32, 8192, params.processingBlockSize), params.preserveFormants)
         : std::vector<float>{};
 
     if (needsSpectral && (int) wet.size() != numSamples)
@@ -276,7 +297,14 @@ ApexTuneRenderCore::renderClipMono (const float*                            sour
                           : m >= 1.0f ? wet[(size_t) i]
                           : m * wet[(size_t) i] + (1.0f - m) * source[i];
         const float gain    = sampleControlFloat (gainCurve, analysis.hopSamples, (int64_t) i);
-        result.audio[(size_t) i] = mixed * gain;
+        const float value = mixed * gain;
+        if (! std::isfinite (value))
+        {
+            result.audio.clear();
+            result.errorMessage = "Render produced non-finite audio.";
+            return result;
+        }
+        result.audio[(size_t) i] = value;
     }
 
     result.success = true;
