@@ -1177,7 +1177,16 @@ private:
     {
         const int w = getWidth(), h = getHeight();
         if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible())
-            phoneToolsOverlay_->setVisible(false);
+        {
+            auto* host = phoneHeader_.getParentComponent();
+            const int top = phoneHeader_.getBottom();
+            // A normal arranger repaint/resize must not unpin the panel.
+            // Only a changed host or invalid safe band closes it.
+            if (!host || phoneToolsOverlay_->getParentComponent() != host || getY() <= top)
+                phoneToolsOverlay_->setVisible(false);
+            else
+                phoneToolsOverlay_->setBounds(0,top,host->getWidth(),getY()-top);
+        }
         posReadoutBounds_ = {};
         brBtnBounds_ = {};
         automArmBtn_.setVisible(false);
