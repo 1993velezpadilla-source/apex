@@ -12,6 +12,7 @@
 #include "ApexNoteSegmentationCore.h"
 #include "ApexSibilantDetectorCore.h"
 #include "ApexTuneRenderCore.h"
+#include "ApexTuneProjectStateCore.h"
 
 namespace apex { namespace vocaltune {
 
@@ -380,6 +381,56 @@ bool ApexTuneIntegrationCore::restoreEditSnapshot(const juce::String& clipId,con
         rec.tunedSampleRate=snapshot.render.sampleRate;
         rec.cachedRenderVersion=snapshot.cachedRenderVersion;
         rec.lastAvailabilityReason={};
+    }
+    publishAudioSnapshot();
+    return true;
+}
+
+bool ApexTuneIntegrationCore::matchesEditSnapshot(const juce::String& clipId,
+                                                  const EditSnapshot& snapshot) const
+{
+    EditSnapshot current;
+    if (!captureEditSnapshot(clipId, current)) return false;
+    auto expected = snapshot.state;
+    expected.clipId = clipId;
+    return ApexTuneProjectStateCore::toValueTree(current.state).isEquivalentTo(
+               ApexTuneProjectStateCore::toValueTree(expected))
+        && current.render.audio == snapshot.render.audio
+        && current.render.sampleRate == snapshot.render.sampleRate
+        && current.cachedRenderVersion == snapshot.cachedRenderVersion;
+}
+
+bool ApexTuneIntegrationCore::cloneEditSnapshotForSplit(const juce::String& sourceId,
+    const juce::String& destinationId, const EditSnapshot& snapshot)
+{
+    if (destinationId.isEmpty() || sourceId == destinationId) return false;
+    {
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        const auto* source = findRecord(sourceId);
+        if (!source || findRecord(destinationId) || source->activeSession
+            || source->analysisPending || !source->state.analyzed
+            || source->bypassed != snapshot.state.bypassed
+            || source->tunedAudio != snapshot.render.audio
+            || source->tunedSampleRate != snapshot.render.sampleRate
+            || source->cachedRenderVersion != snapshot.cachedRenderVersion
+            || (!source->bypassed && !source->state.notes.empty()
+                && (!snapshot.render.valid()
+                    || source->cachedRenderVersion != source->state.renderVersion)))
+            return false;
+        auto expected = snapshot.state;
+        expected.clipId = sourceId;
+        if (!ApexTuneProjectStateCore::toValueTree(source->state).isEquivalentTo(
+                ApexTuneProjectStateCore::toValueTree(expected))) return false;
+
+        // Independent note values; immutable full-source PCM shared by ownership.
+        auto& dest = getOrCreateRecord(destinationId);
+        dest.generation = nextGeneration_++;
+        dest.state = snapshot.state;
+        dest.state.clipId = destinationId;
+        dest.bypassed = dest.state.bypassed;
+        dest.tunedAudio = snapshot.render.audio;
+        dest.tunedSampleRate = snapshot.render.sampleRate;
+        dest.cachedRenderVersion = snapshot.cachedRenderVersion;
     }
     publishAudioSnapshot();
     return true;
