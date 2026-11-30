@@ -97,13 +97,14 @@ public:
         if (!cachedWheel_.isValid() || cachedBounds_!=bounds)
         {
             cachedBounds_=bounds;
-            cachedWheel_=juce::Image(juce::Image::ARGB,bounds.getWidth(),bounds.getHeight(),true);
+            // Supersample only the small wheel, not the full DAW window.
+            cachedWheel_=juce::Image(juce::Image::ARGB,bounds.getWidth()*2,bounds.getHeight()*2,true);
             juce::Graphics cg(cachedWheel_);
-            cg.setOrigin(-bounds.getX(),-bounds.getY());
+            cg.addTransform(juce::AffineTransform::translation(float(-bounds.getX()),float(-bounds.getY())).scaled(2.f));
             paintWheel(cg);
         }
         g.setOpacity(opacity_);
-        g.drawImageAt(cachedWheel_,bounds.getX(),bounds.getY());
+        g.drawImageTransformed(cachedWheel_,juce::AffineTransform::scale(0.5f).translated(float(bounds.getX()),float(bounds.getY())));
     }
 
     void paintWheel(juce::Graphics& g)
@@ -226,7 +227,7 @@ public:
             g.setColour(c.textSecondary.withAlpha(appear));
             g.setFont(juce::Font(juce::FontOptions(11.0f)));
             g.drawFittedText(levels_.back().title + "  ·  " + juce::String(levels_.back().page+1)
-                    + "/" + juce::String(juce::jmax(1, int((levels_.back().items.size()+kPageSize-1)/kPageSize))),
+                    + "/" + juce::String(ApexRadialGeometry::pageCount(int(levels_.back().items.size()),kPageSize)),
                 juce::Rectangle<int>((int)(centre.x - radius_), (int)(centre.y + radius_ + 5),
                                      (int)(radius_ * 2), 18),
                 juce::Justification::centred, 1);
@@ -296,8 +297,7 @@ private:
         if (index >= (int) items.size())
         {
             ++levels_.back().page;
-            hovered_ = -1;
-            repaintWheel();
+            pageChanged();
             return;
         }
         const auto* item = items[(size_t) index];
@@ -306,8 +306,7 @@ private:
         {
             levels_.push_back({item->subMenu.get(), 0, item->text,
                                collectItems(*item->subMenu)});
-            hovered_ = -1;
-            repaintWheel();
+            pageChanged();
             return;
         }
 
@@ -401,6 +400,7 @@ private:
     {
         transitionStart_=juce::Time::getMillisecondCounterHiRes();
         transitionDuration_=ms;
+        transitionFrom_=opacity_;
         startTimerHz(60);
     }
 
@@ -422,16 +422,21 @@ private:
         if (levels_.back().page > 0)
         {
             --levels_.back().page;
-            hovered_ = -1;
-            repaintWheel();
+            pageChanged();
         }
         else if (levels_.size() > 1)
         {
             levels_.pop_back();
-            hovered_ = -1;
-            repaintWheel();
+            pageChanged();
         }
         else closeMenu();
+    }
+    void pageChanged()
+    {
+        hovered_=-1;
+        opacity_=0.82f;
+        repaintWheel();
+        beginTransition(85.f);
     }
     void detachFlickSource()
     {
@@ -455,7 +460,6 @@ private:
         giveAwayKeyboardFocus();
         if (animate && getParentComponent()!=nullptr && opacity_>0.05f)
         {
-            closeStartOpacity_=opacity_;
             beginTransition(90.f);
         }
         else finishClose();
@@ -463,6 +467,8 @@ private:
     }
     void finishClose()
     {
+        if (disposalScheduled_) return;
+        disposalScheduled_=true;
         stopTimer();
         if (auto* parent = getParentComponent())
             parent->removeChildComponent(this);
@@ -475,8 +481,7 @@ private:
     void timerCallback() override
     {
         const auto t=juce::jlimit(0.f,1.f,float((juce::Time::getMillisecondCounterHiRes()-transitionStart_)/transitionDuration_));
-        const float ease=1.f-(1.f-t)*(1.f-t)*(1.f-t);
-        opacity_=closing_ ? closeStartOpacity_*(1.f-ease) : ease;
+        opacity_=float(ApexRadialGeometry::opacityAt(transitionFrom_,closing_ ? 0.f : 1.f,t));
         repaint(wheelPaintBounds()); // cached pixels only, no new text/path layout
         if (t>=1.f)
         {
@@ -497,8 +502,8 @@ private:
     juce::Image cachedWheel_;
     juce::Rectangle<int> cachedBounds_;
     double transitionStart_=0.0;
-    float transitionDuration_=120.f, opacity_=0.f, closeStartOpacity_=1.f;
-    bool closing_=false;
+    float transitionDuration_=120.f, opacity_=0.35f, transitionFrom_=0.35f;
+    bool closing_=false, disposalScheduled_=false;
     int hovered_ = -1;
     bool pressed_ = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ApexRadialContextMenu)
