@@ -3551,3 +3551,41 @@ static_assert(DAW::mobile::arrangementHeaderHeight(false) == 80);
 static_assert(DAW::mobile::arrangementToolbarHeight(true) == 0);
 static_assert(DAW::mobile::arrangementHeaderHeight(true) == 44);
 static_assert(DAW::mobile::arrangementHeaderHeight(false) - DAW::mobile::arrangementHeaderHeight(true) == 36);
+
+
+// Regression: compact portrait removed 36 units from the pinned header.
+// Every physical lane, clip and touch coordinate must move together.
+constexpr bool premiumLaneAlignmentRegression()
+{
+    using namespace DAW::mobile;
+    for (bool compact : {false, true})
+        for (int h : {24, 48, 72, 80, 108, 180, 300})
+            for (int expanded : {-1, 0, 1, 4})
+                for (int extra : {0, 40, 132, 600})
+                {
+                    const int origin = arrangementHeaderHeight(compact);
+                    if (physicalLaneAtY(origin - 1, h, expanded, extra, origin) != -1)
+                        return false;
+                    int trackHeaderY = origin;
+                    for (int lane = 0; lane < 12; ++lane)
+                    {
+                        const int y = physicalLaneTop(lane, h, expanded, extra, origin);
+                        if (y != trackHeaderY
+                            || physicalLaneAtY(y, h, expanded, extra, origin) != lane
+                            || physicalLaneAtY(y + h - 1, h, expanded, extra, origin) != lane)
+                            return false;
+                        // Virtual takes belong to the owning track, never the next one.
+                        if (lane == expanded && extra > 0)
+                        {
+                            if (physicalLaneAtY(y + h, h, expanded, extra, origin) != -1
+                                || physicalLaneAtY(y + h + extra - 1, h, expanded, extra, origin) != -1)
+                                return false;
+                        }
+                        trackHeaderY += h + (lane == expanded ? extra : 0);
+                    }
+                }
+    return true;
+}
+static_assert(premiumLaneAlignmentRegression());
+static_assert(DAW::mobile::physicalLaneTop(0, 100, -1, 0, 44) == 44);
+static_assert(DAW::mobile::physicalLaneTop(1, 100, -1, 0, 44) == 144);
