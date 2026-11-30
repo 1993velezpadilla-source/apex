@@ -260,6 +260,7 @@ public:
     std::function<void(TrackRow*)> onQuickSendDeleteTargetRequested;
     std::function<void()> onQuickSendExitRequested;
     std::function<void()> onPresentationDemandChanged;
+    std::function<bool(int)> onPhoneRowScroll;
 
     // Multi-selection context callbacks (set by TrackList)
     std::function<bool(const TrackID&)> onGetIsMultiSelected;
@@ -275,6 +276,8 @@ public:
     {
         if (compactPhoneRow_ == compact) return;
         compactPhoneRow_ = compact;
+        phoneRowTap_.invalidate();
+        phoneRowTracking_ = false;
         resized();
         repaint();
     }
@@ -877,6 +880,16 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        // Compact phone controls act only on a completed stationary tap.
+        // A swipe beginning on a button scrolls the shared timeline instead.
+        if (compactPhoneRow_ && !track_.isMaster() && ApexPointerPolicy::isDirect(e)
+            && (phoneRowTracking_ || phoneControlAt(e.position) != 0))
+        {
+            if (!phoneRowTracking_) phoneRowLastScreen_ = e.getScreenPosition();
+            phoneRowTracking_ = true;
+            phoneRowTap_.begin(phoneControlAt(e.position), e.source.getIndex());
+            return;
+        }
         if (!track_.isMaster() && playlistExtraHeight_ > 0
             && e.y >= getPrimaryHeight() && e.y < getHeight())
         {
@@ -1174,6 +1187,16 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if (phoneRowTracking_ && ApexPointerPolicy::isDirect(e))
+        {
+            phoneRowTap_.move(e.source.getIndex(), e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
+            const auto now = e.getScreenPosition();
+            if (!phoneRowTap_.eligible && !phoneRowTap_.blocked
+                && phoneRowTap_.activeCount == 1 && onPhoneRowScroll)
+                onPhoneRowScroll(phoneRowLastScreen_.y - now.y);
+            phoneRowLastScreen_ = now;
+            return;
+        }
         if (touchRowCandidate_ || touchRowScrolling_)
         {
             const auto screen = e.getScreenPosition();
@@ -1220,6 +1243,15 @@ public:
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if (phoneRowTracking_ && ApexPointerPolicy::isDirect(e))
+        {
+            const int control = phoneControlAt(e.position);
+            const bool activate = phoneRowTap_.release(e.source.getIndex(), control,
+                e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
+            phoneRowTracking_ = phoneRowTap_.activeCount > 0 || phoneRowTap_.overflowCount > 0;
+            if (activate) activatePhoneControl(control, e.mods);
+            return;
+        }
         const bool showTouchMenu = touchRowCandidate_
             && ApexPointerPolicy::isDirect(e)
             && juce::Time::getMillisecondCounterHiRes() - touchRowDownMs_ >= 320.0
@@ -1943,7 +1975,40 @@ public:
     juce::Rectangle<float> pianoRollBounds_, muteBounds_, soloBounds_, monitorBounds_, armBounds_, trimBounds_;
     juce::Rectangle<float> preFaderBounds_;
     bool compactPhoneRow_ = false;
+    mobile::PhoneTransportTapState phoneRowTap_;
+    bool phoneRowTracking_ = false;
+    juce::Point<int> phoneRowLastScreen_;
     juce::Rectangle<float> phoneMenuBounds_;
+    int phoneControlAt(juce::Point<float> p) const noexcept
+    {
+        if (phoneMenuBounds_.contains(p)) return 1;
+        if (muteBounds_.contains(p)) return 2;
+        if (soloBounds_.contains(p)) return 3;
+        if (armBounds_.contains(p)) return 4;
+        return 0;
+    }
+    void activatePhoneControl(int control, const juce::ModifierKeys& mods)
+    {
+        switch (control)
+        {
+            case 1:
+                contextScreenPoint_ = localPointToGlobal(phoneMenuBounds_.toNearestInt().getCentre());
+                notifySelectionForInteraction(mods);
+                showContextMenu();
+                break;
+            case 2:
+                if (onToggleMute) onToggleMute(track_.getID()); else track_.setMuted(!track_.isMuted());
+                break;
+            case 3:
+                if (onToggleSolo) onToggleSolo(track_.getID()); else track_.setSoloed(!track_.isSoloed());
+                break;
+            case 4:
+                if (onToggleArm) onToggleArm(track_.getID()); else track_.setArmed(!track_.isArmed());
+                break;
+            default: return;
+        }
+        repaint();
+    }
     juce::Rectangle<float> inputBounds_;
     juce::Rectangle<float> automationBounds_;
     juce::Rectangle<float> automationTargetBounds_;
@@ -3664,6 +3729,7 @@ private:
                 const int visibleRowIndex = trackRows_.size() - (trackManager_.hasMasterTrack() ? 1 : 0);
                 auto* row = new TrackRow(*track);
                 row->setCompactPhoneRow(compactPhoneHeader_);
+                row->onPhoneRowScroll = [this](int dy) { return onReorderAutoScroll && onReorderAutoScroll(dy); };
                 row->setSelected(selectedTrackIds_.count(row->getTrackID()) > 0);
                 row->setIndentLevel(depth);
                 row->onPresentationDemandChanged = [this]
