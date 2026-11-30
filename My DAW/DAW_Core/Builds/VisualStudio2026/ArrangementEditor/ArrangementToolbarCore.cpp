@@ -58,7 +58,6 @@ namespace ArrangementEditor
         const struct { EditorTool tool; juce::String label; juce::String icon; } tools[] = {
             { EditorTool::Select,    "Select",    juce::CharPointer_UTF8("\xe2\x86\x92") },
             { EditorTool::Split,     "Blade",     juce::CharPointer_UTF8("\xe2\x9c\x82") },
-            { EditorTool::RazorEdit, "Razor",     juce::CharPointer_UTF8("\xe2\x96\xb0") },
             { EditorTool::Eraser,    "Eraser",    juce::CharPointer_UTF8("") }, // custom classic eraser
             { EditorTool::Draw,      "Draw",      juce::CharPointer_UTF8("\xe2\x9c\x8e") },
             { EditorTool::Glue,      "Glue",      juce::CharPointer_UTF8("\xe2\x8a\x95") },
