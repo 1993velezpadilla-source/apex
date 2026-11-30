@@ -3,6 +3,7 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueHistoryCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticJobCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipCheckedDeleteCore.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipCheckedCopyCore.h"
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/CommandCore/GeneralCommands.h"
@@ -513,6 +514,46 @@ public:
             }
         }
         expect(preflight().valid(), "Restored selection remains eligible for Glue");
+
+        beginTest("Clipboard snapshot -> paste -> undo/redo preserves exact source state and cache");
+        using Copy = ArrangementEditor::ClipCheckedCopy;
+        std::vector<Copy::Destination> destinations;
+        for (size_t i=0;i<original.size();++i)
+            destinations.push_back({juce::Uuid().toString(),"vocal-track","main",
+                4000+static_cast<int64_t>(i)*250});
+        Copy copy(clips,files,original,destinations,"Paste Clips",[&]{return permitted;});
+        for(int cycle=0;cycle<32;++cycle)
+        {
+            permitted=false;
+            expect(!copy.tryExecute());
+            permitted=true;
+            expect(copy.tryExecute());
+            for(size_t i=0;i<destinations.size();++i)
+            {
+                auto* pasted=clips.getClip(destinations[i].id);
+                auto cache=files.getCachedAudioSnapshot(destinations[i].id);
+                expect(pasted!=nullptr && cache!=nullptr);
+                if(pasted && cache)
+                {
+                    auto expected=original[i].state.createCopy();
+                    expected.setProperty("id",destinations[i].id,nullptr);
+                    expected.setProperty("trackID",destinations[i].track,nullptr);
+                    expected.setProperty("playlistId",destinations[i].playlist,nullptr);
+                    expected.setProperty("startPosition",(juce::int64)destinations[i].start,nullptr);
+                    expected.setProperty("selected",true,nullptr);
+                    expect(pasted->getState().isEquivalentTo(expected));
+                    expect(&cache->getBufferRef()==&original[i].audio->getBufferRef());
+                }
+            }
+            expect(copy.tryUndo());
+            for(const auto& d:destinations)
+            {
+                expect(clips.getClip(d.id)==nullptr);
+                expect(!files.getCachedAudioSnapshot(d.id));
+            }
+        }
+        expect(preflight().valid());
+
 
         const auto staged = stageAudio(input, 48000.0, dir.getChildFile("consolidated.wav"));
         expect(staged.success, staged.error);
