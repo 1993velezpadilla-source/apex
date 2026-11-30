@@ -2789,7 +2789,7 @@ MainComponent::MainComponent()
         if (usesPhoneMixerPresentation())
         {
             const auto fit = DAW::mobile::fitPhoneClipProperties(
-                getWidth(), getHeight(), 50,
+                getWidth(), getHeight(), 50 + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0),
                 transportBar_ ? transportBar_->getHeight() : 0);
             if (fit.window.width > 0 && fit.window.height > 0)
                 clipPropertiesWindow_->setBounds(
@@ -9249,7 +9249,7 @@ void MainComponent::resized()
         {
             // On Android/iPhone, preserve manual size and position if they
             // still fit above the bottom Transport after rotation.
-            const int safeTop = juce::jmin(getHeight() / 3, kMenuH + 8);
+            const int safeTop = juce::jmin(getHeight() / 3, juce::jmax(50, kMenuH + 8) + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0));
             const auto fit = DAW::mobile::fitFloatingMixer(
                 getWidth(), getHeight(), safeTop,
                 transportBar_ ? transportBar_->getHeight() : 0);
@@ -9309,7 +9309,7 @@ void MainComponent::resized()
     if (phoneLayout && clipPropertiesWindow_ && clipPropertiesWindow_->isVisible())
     {
         const auto fit = DAW::mobile::fitPhoneClipProperties(
-            getWidth(), getHeight(), 50,
+            getWidth(), getHeight(), 50 + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0),
             transportBar_ ? transportBar_->getHeight() : 0);
         if (fit.window.width > 0 && fit.window.height > 0)
         {
@@ -9340,7 +9340,7 @@ void MainComponent::resized()
             // through portrait/landscape and split-window resize.
             const auto current = browserChrome_->getBounds();
             const auto bounds = DAW::mobile::fitPhonePluginBrowserPlacement(
-                getWidth(), getHeight(), 50,
+                getWidth(), getHeight(), 50 + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0),
                 transportBar_ ? transportBar_->getHeight() : 0,
                 { current.getX(), current.getY(), current.getWidth(), current.getHeight() },
                 browserChrome_->isMaximized());
@@ -9378,7 +9378,7 @@ void MainComponent::resized()
         // The Sends panel shares the same header/Transport reservations as
         // the floating Mixer and FX Browser, including after phone rotation.
         bubblegumPanel_->setPhoneSafeInsets(
-            50, transportBar_ ? transportBar_->getHeight() : 0);
+            50 + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0), transportBar_ ? transportBar_->getHeight() : 0);
         bubblegumPanel_->constrainPhonePanelToParent();
     }
    #endif
@@ -9396,7 +9396,7 @@ void MainComponent::setDefaultMixerWindowBounds()
     {
         // Keep the floating mixer inside the live phone viewport and ABOVE
         // the persistent bottom Transport. iPad/desktop keep original chrome.
-        const int safeTop = juce::jmin(getHeight() / 3, kMenuH + 8);
+        const int safeTop = juce::jmin(getHeight() / 3, juce::jmax(50, kMenuH + 8) + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0));
         const auto fit = DAW::mobile::fitFloatingMixer(
             getWidth(), getHeight(), safeTop,
             transportBar_ ? transportBar_->getHeight() : 0);
