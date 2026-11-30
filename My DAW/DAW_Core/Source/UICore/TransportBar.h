@@ -790,6 +790,7 @@ private:
             viewport_.setScrollBarThickness(4);
             addChildComponent(hint_);
             hint_.setAlwaysOnTop(true);
+            hint_.onDismiss = [this] { hintAnchor_ = nullptr; resized(); };
             viewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::all);
             const auto& a = Theme::getInstance().apex;
             viewport_.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId, a.color.magenta.withAlpha(0.65f));
@@ -817,15 +818,19 @@ private:
             button->editingGrid = editing_;
             auto* ptr = button.get();
             ptr->commandAvailable = static_cast<bool>(action);
-            ptr->onHint = [this](const juce::String& title, const juce::String& description)
+            ptr->onHint = [this, ptr](const juce::String& title, const juce::String& description)
             {
+                const auto fit = mobile::phoneToolHintLayout(getWidth(), getHeight(), true);
+                if (fit.hint.height <= 0) return;
+                hintAnchor_ = ptr;
                 hint_.show(title, description);
+                resized();
                 hint_.toFront(false);
             };
             ptr->onClick = [this, ptr, action = std::move(action)]
             {
                 if (!ptr->allowCommand() || !action) return;
-                hint_.setVisible(false);
+                clearHint();
                 action(*ptr);
             };
             content_.addAndMakeVisible(*ptr);
@@ -850,8 +855,9 @@ private:
         }
         void resized() override
         {
-            viewport_.setBounds(getLocalBounds());
-            hint_.setBounds(getLocalBounds().reduced(6).removeFromBottom(juce::jmin(86,juce::jmax(0,getHeight()-12))));
+            const auto layout = mobile::phoneToolHintLayout(getWidth(), getHeight(), hint_.isVisible());
+            viewport_.setBounds(layout.grid.x, layout.grid.y, layout.grid.width, layout.grid.height);
+            hint_.setBounds(layout.hint.x, layout.hint.y, layout.hint.width, layout.hint.height);
             const int columns = mobile::premiumPhoneToolsColumns(getWidth(), editing_);
             const int cellH = editing_ ? 60 : 50;
             int row = 0, col = 0;
@@ -861,8 +867,8 @@ private:
                 else if (++col == columns) { ++row; col = 0; }
             }
             const int contentH = (row + (col != 0 ? 1 : 0)) * cellH + 8;
-            const int contentW = juce::jmax(0, getWidth() - (contentH > getHeight() ? viewport_.getScrollBarThickness() : 0));
-            content_.setSize(contentW, juce::jmax(getHeight(), contentH));
+            const int contentW = juce::jmax(0, getWidth() - (contentH > viewport_.getHeight() ? viewport_.getScrollBarThickness() : 0));
+            content_.setSize(contentW, juce::jmax(viewport_.getHeight(), contentH));
             const int cellW = juce::jmax(0, (contentW - 8) / columns);
             row = col = 0;
             for (auto& item : controls_)
@@ -879,40 +885,96 @@ private:
                     if (++col == columns) { ++row; col = 0; }
                 }
             }
+            if (hint_.isVisible() && hintAnchor_ && layout.hint.height > 0)
+            {
+                const auto anchor = getLocalArea(hintAnchor_, hintAnchor_->getLocalBounds());
+                // Only point at an actual adjacent tool; never point at a
+                // different first-row button when help belongs to a lower row.
+                const bool adjacent = anchor.getY() >= layout.grid.y
+                    && anchor.getY() <= layout.grid.y + 10;
+                hint_.setAnchor(adjacent ? anchor.getCentreX() - layout.hint.x : -1);
+            }
         }
-        void clearHint() { hint_.setVisible(false); }
+        void clearHint() { hint_.dismiss(); }
     private:
         class Hint final : public juce::Component, private juce::Timer
         {
         public:
+            std::function<void()> onDismiss;
             void show(const juce::String& name, const juce::String& explanation)
             {
-                title_ = name; text_ = explanation;
+                title_ = name; text_ = explanation; anchorX_ = -1;
+                setTitle(name); setDescription(explanation);
                 setVisible(true); repaint(); startTimer(5000);
+            }
+            void setAnchor(int x) { if (anchorX_ != x) { anchorX_ = x; repaint(); } }
+            void dismiss()
+            {
+                stopTimer();
+                if (!isVisible()) return;
+                setVisible(false);
+                if (onDismiss) onDismiss();
             }
             void paint(juce::Graphics& g) override
             {
                 const auto& a = Theme::getInstance().apex;
-                auto r = getLocalBounds().toFloat().reduced(1.f);
-                g.setColour(a.color.panelB); g.fillRoundedRectangle(r,9.f);
-                g.setColour(a.color.borderSoftB); g.drawRoundedRectangle(r,9.f,1.f);
-                g.setColour(a.color.magenta); g.fillRoundedRectangle(r.withWidth(3.f).reduced(0.f,8.f),1.5f);
-                auto content = getLocalBounds().reduced(12,7);
-                auto heading = content.removeFromTop(23);
-                phoneui::drawGlyph(g,phoneui::glyphFor(title_),heading.removeFromLeft(24).toFloat().reduced(3.f),a.color.magentaBright);
+                if (getWidth() < 100 || getHeight() < 40) return;
+                const auto r = getLocalBounds().toFloat().reduced(5.f,4.f).withTrimmedBottom(8.f);
+                const auto violet = juce::Colour::fromRGB(157, 91, 210);
+                juce::Path shape;
+                shape.addRoundedRectangle(r, 12.f);
+                if (anchorX_ >= 0)
+                {
+                    const auto x = juce::jlimit(r.getX()+15.f, r.getRight()-15.f, float(anchorX_));
+                    // Join the tip to the interior so the outline has no
+                    // horizontal seam through its base.
+                    juce::Path tail;
+                    tail.addTriangle(x-7.f,r.getBottom()-2.f,x+7.f,r.getBottom()-2.f,x,r.getBottom()+7.f);
+                    shape.addPath(tail);
+                }
+                // Lightweight vector-only glow: no blur images, allocation
+                // caches, or animation invalidation on the arranger.
+                for (int stroke = 7; stroke >= 3; stroke -= 2)
+                {
+                    g.setColour(a.color.magenta.withAlpha(0.045f));
+                    g.strokePath(shape,juce::PathStrokeType(float(stroke)));
+                }
+                juce::ColourGradient fill(a.color.magenta.darker(0.78f).withAlpha(1.f),
+                    r.getX(),r.getY(),a.color.deepestA,r.getRight(),r.getBottom(),false);
+                fill.addColour(0.27,a.color.panelB.interpolatedWith(violet,0.15f));
+                g.setGradientFill(fill); g.fillPath(shape);
+                juce::ColourGradient rim(a.color.magentaBright,r.getX(),r.getBottom(),
+                    violet,r.getRight(),r.getY(),false);
+                g.setGradientFill(rim); g.strokePath(shape,juce::PathStrokeType(1.15f));
+                auto content = r.reduced(9.f,5.f);
+                auto badge = content.removeFromLeft(38.f).withSizeKeepingCentre(32.f,32.f);
+                g.setColour(a.color.magenta.withAlpha(0.12f)); g.fillRoundedRectangle(badge,8.f);
+                g.setColour(a.color.magenta.withAlpha(0.38f)); g.drawRoundedRectangle(badge,8.f,0.8f);
+                phoneui::drawGlyph(g,phoneui::glyphFor(title_),badge.reduced(6.f),a.color.magentaBright);
+                content.removeFromLeft(4.f);
+                g.setColour(violet.withAlpha(0.42f));
+                g.drawVerticalLine(int(content.getX()),content.getY()+3.f,content.getBottom()-3.f);
+                content.removeFromLeft(7.f);
+                auto closeZone = content.removeFromRight(20.f);
+                auto close = closeZone.withHeight(20.f).withSizeKeepingCentre(16.f,16.f);
+                g.setColour(a.color.textSecondary.withAlpha(0.16f)); g.fillEllipse(close);
+                phoneui::drawGlyph(g,phoneui::Glyph::Close,close.reduced(2.f),a.color.textPrimary);
+                auto heading = content.removeFromTop(17.f);
                 g.setFont(juce::Font(juce::FontOptions(13.f,juce::Font::bold)));
                 g.setColour(a.color.textPrimary);
-                g.drawFittedText(title_,heading.withTrimmedLeft(5),juce::Justification::centredLeft,1,0.75f);
-                g.setColour(a.color.textSecondary);
-                g.setFont(juce::Font(juce::FontOptions(12.f)));
-                g.drawFittedText(text_,content,juce::Justification::topLeft,3,0.8f);
+                g.drawFittedText(title_,heading.toNearestInt(),juce::Justification::centredLeft,1,0.78f);
+                g.setColour(a.color.textPrimary.interpolatedWith(a.color.cyan,0.23f));
+                g.setFont(juce::Font(juce::FontOptions(11.f)));
+                g.drawFittedText(text_,content.toNearestInt(),juce::Justification::topLeft,3,0.78f);
             }
-            void mouseDown(const juce::MouseEvent&) override { setVisible(false); }
-            void timerCallback() override { stopTimer(); setVisible(false); }
+            void mouseDown(const juce::MouseEvent&) override { dismiss(); }
+            void timerCallback() override { dismiss(); }
         private:
             juce::String title_, text_;
+            int anchorX_ = -1;
         };
         Hint hint_;
+        juce::Component* hintAnchor_ = nullptr;
         struct Item { std::unique_ptr<juce::Component> component; bool fullWidth; };
         phoneui::VolumeLook volumeLook_;
         juce::Component content_;
@@ -940,6 +1002,10 @@ private:
             close_.onClick = [this] { setVisible(false); };
             edit_.onCommand = transport_.onCommand = [this] { setVisible(false); };
             showTransport(false);
+        }
+        void visibilityChanged() override
+        {
+            if (!isVisible()) { edit_.clearHint(); transport_.clearHint(); }
         }
         PhoneToolsPage& editPage() noexcept { return edit_; }
         PhoneToolsPage& transportPage() noexcept { return transport_; }
