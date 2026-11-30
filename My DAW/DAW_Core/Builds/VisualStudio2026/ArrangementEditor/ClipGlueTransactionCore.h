@@ -86,6 +86,7 @@ namespace ArrangementEditor::GlueRender
             merged.setSourceEndSample(staged.plan.length);
             merged.setGain(1.0f);
             merged.setClipPan(0.0f);
+            merged.setBakedStereoMix(true);
             merged.setTimeStretch(1.0f);
             merged.setPitchTargetSemitones(0.0f);
             merged.setFadeInLength(0);
