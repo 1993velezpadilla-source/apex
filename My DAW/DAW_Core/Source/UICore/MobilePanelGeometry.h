@@ -6,6 +6,14 @@ namespace DAW::mobile
 {
 struct PanelBounds { int x, y, width, height; };
 
+// Shared by the arranger, track list and viewport extent calculations.
+constexpr int arrangementToolbarHeight(bool compact) noexcept { return compact ? 0 : 48; }
+constexpr int arrangementRulerHeight(bool compact) noexcept { return compact ? 44 : 32; }
+constexpr int arrangementHeaderHeight(bool compact) noexcept
+{
+    return arrangementToolbarHeight(compact) + arrangementRulerHeight(compact);
+}
+
 // Phone Arrangement keeps programmatic/swipe navigation without showing the
 // desktop scrollbar/zoom chrome. Desktop and iPad retain both scrollbars.
 struct TimelineViewportChrome
