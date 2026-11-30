@@ -25,6 +25,20 @@ namespace ArrangementEditor
 
         juce::String getTooltip() override { return m_currentTooltip; }
 
+        // Mobile Tools uses the same canonical state and callbacks as the desktop strip.
+        bool isAutoArmEnabled() const { return m_isAutoArmEnabled && m_isAutoArmEnabled(); }
+        bool isAutoPlaylistEnabled() const { return m_isAutoPlaylistEnabled && m_isAutoPlaylistEnabled(); }
+        void toggleAutoArm() { if (m_toggleAutoArm) m_toggleAutoArm(); repaint(); }
+        void toggleAutoPlaylist() { if (m_toggleAutoPlaylist) m_toggleAutoPlaylist(); repaint(); }
+        void requestAddTrack() { if (onAddTrackRequested) onAddTrackRequested(); }
+        void chooseSnapMode(int index)
+        {
+            if (index < 0 || index > 8) return;
+            setSelectedSnapModeIndex(index);
+            if (onSnapModeSelected) onSnapModeSelected(index);
+        }
+        static juce::String snapLabel(int index) { return snapModeLabelForIndex(index); }
+
         void setSelectedSnapModeIndex(int index);
         int getSelectedSnapModeIndex() const noexcept { return m_selectedSnapModeIndex; }
 
