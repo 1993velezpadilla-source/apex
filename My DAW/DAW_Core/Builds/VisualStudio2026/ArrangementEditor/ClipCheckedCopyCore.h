@@ -4,6 +4,54 @@
 
 namespace ArrangementEditor
 {
+    // Move changes membership only, preserving the engine ID, audio cache,
+    // clip FX, automation and Vocal Tune state. It never deletes/recreates PCM.
+    class ClipCheckedPlaylistMove final : public DAW::Command
+    {
+    public:
+        using Guard = std::function<bool()>;
+        using PlaylistExists = std::function<bool(const DAW::TrackID&,const juce::String&)>;
+        using Changed = std::function<void(bool)>;
+        ClipCheckedPlaylistMove(DAW::ClipManager& clips, DAW::ClipID id,
+            DAW::TrackID track, juce::String from, juce::String to,
+            Guard guard, PlaylistExists exists, Changed changed = {})
+            : clips_(clips), id_(std::move(id)), track_(std::move(track)),
+              from_(std::move(from)), to_(std::move(to)), guard_(std::move(guard)),
+              exists_(std::move(exists)), changed_(std::move(changed)) {}
+        juce::String getDescription() const override { return "Move to Playlist"; }
+        juce::String getCategory() const override { return "Clip"; }
+        void execute() override { (void)tryExecute(); }
+        void undo() override { (void)tryUndo(); }
+        bool tryExecute() override { return !applied_ && transfer(from_,to_,true); }
+        bool tryUndo() override { return applied_ && transfer(to_,from_,false); }
+    private:
+        bool transfer(const juce::String& from,const juce::String& to,bool apply)
+        {
+            if (!guard_ || !guard_() || !exists_ || from==to || from.isEmpty() || to.isEmpty()
+                || !exists_(track_,from) || !exists_(track_,to)) return false;
+            auto* clip=dynamic_cast<DAW::AudioClip*>(clips_.getClip(id_));
+            if (!clip || clip->getTrackID()!=track_ || clip->getPlaylistId()!=from) return false;
+            const auto start=clip->getStartPosition(), end=clip->getEndPosition();
+            if (start<0 || end<=start) return false;
+            for (auto* other:clips_.getClipsOnTrack(track_))
+                if (other && other->getID()!=id_ && other->getPlaylistId()==to
+                    && other->getStartPosition()<end && other->getEndPosition()>start)
+                    return false;
+            clip->setPlaylistId(to);
+            applied_=apply;
+            if (changed_) changed_(apply);
+            return true;
+        }
+        DAW::ClipManager& clips_;
+        DAW::ClipID id_;
+        DAW::TrackID track_;
+        juce::String from_,to_;
+        Guard guard_;
+        PlaylistExists exists_;
+        Changed changed_;
+        bool applied_=false;
+    };
+
     // A clipboard owns immutable engine state and pinned audio, not a visual
     // model or a pointer to a live region that might subsequently be deleted.
     class ClipCheckedCopy final : public DAW::Command
