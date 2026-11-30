@@ -782,6 +782,86 @@ public:
             }
             expect(correct,"Rendered selection must preserve relative positions and silent gaps");
         }
+        beginTest("Tuned Glue renders committed PCM, silent gaps, and exact original snapshots through history");
+        {
+            using namespace apex::vocaltune;
+            struct Adapter final : IApexTuneEngineAdapter
+            {
+                ApexTuneAudioPayload loadClipMonoAudio(const juce::String&) override { return {}; }
+                void scheduleBackgroundJob(std::function<void()>) override {}
+                void postToMessageThread(std::function<void()>) override {}
+                void showEditorWindow(std::unique_ptr<juce::Component>,const juce::String&) override {}
+                void markProjectDirty() override {}
+                void showError(const juce::String&,const juce::String&) override {}
+            } adapter;
+            ApexTuneIntegrationCore tuning(adapter);
+            std::vector<ApexTuneIntegrationCore::EditSnapshot> snapshots;
+            for (std::size_t i=0;i<ids.size();++i)
+            {
+                ApexTuneIntegrationCore::EditSnapshot snapshot;
+                snapshot.state.clipId=ids[i]; snapshot.state.analyzed=true;
+                snapshot.state.renderVersion=9;
+                snapshot.state.sourceFile=dynamic_cast<DAW::AudioClip*>(clips.getClip(ids[i]))->getSourceFile();
+                ApexTuneNote note;
+                note.noteId="note"; note.startSample=17; note.endSample=133;
+                note.targetMidi=62.5f+float(i); note.formantShift=-0.5f;
+                snapshot.state.notes.push_back(note);
+                snapshot.render={std::make_shared<const std::vector<float>>(200,0.0625f*float(i+1)),48000.0};
+                snapshot.cachedRenderVersion=9;
+                expect(tuning.restoreEditSnapshot(ids[i],snapshot));
+                snapshots.push_back(snapshot);
+            }
+            auto hasTune=[&](const DAW::ClipID& id){ return tuning.hasEditingState(id); };
+            auto tunedPreflight=[&] { return preflightSelection(clips,files,ids,clear,hasTune,
+                &automation,&plugins,100000,&tuning); };
+            tuning.setBypassedForClip(ids[0],true);
+            expect(!tunedPreflight().valid());
+            tuning.setBypassedForClip(ids[0],false);
+            auto selection=tunedPreflight();
+            expect(selection.valid(),selection.error);
+            const auto tunedFile=dir.getChildFile("tuned-worker.wav");
+            auto tunedJob=renderStaticSelection(selection,48000.0,tunedFile);
+            expect(tunedJob.valid(),tunedJob.error);
+            if (tunedJob.valid())
+            {
+                const auto& rendered=tunedJob.prepared.decodedSource->getBufferRef();
+                float left=0.f,right=0.f;
+                DAW::SoundEngine::ApexClipGainFadeCore::panGains(0.f,false,left,right);
+                bool correct=rendered.getNumSamples()==850 && rendered.getNumChannels()==2;
+                if(correct)
+                    for(int sample=0;sample<850;++sample)
+                    {
+                        const auto i=sample/250;
+                        const float expected=sample%250<100?0.0625f*float(i+1):0.f;
+                        correct=correct && rendered.getSample(0,sample)==expected*left
+                            && rendered.getSample(1,sample)==expected*right;
+                    }
+                expect(correct,"Committed PCM must replace dry PCM without shifting gaps");
+                ClipGlueTransaction transaction(clips,files,selection.originals,tunedJob.staged,
+                    tunedJob.prepared,&tuning);
+                expect(transaction.ready());
+                auto changed=snapshots[0];
+                changed.state.notes.front().targetMidi+=1.f;
+                expect(tuning.restoreEditSnapshot(ids[0],changed));
+                expect(!transaction.apply());
+                expect(tuning.restoreEditSnapshot(ids[0],snapshots[0]));
+                for(int cycle=0;cycle<32;++cycle)
+                {
+                    expect(transaction.apply());
+                    for(const auto& id:ids) expect(!tuning.hasEditingState(id));
+                    expect(!tuning.hasEditingState(transaction.mergedId()));
+                    expect(tuning.restoreEditSnapshot(transaction.mergedId(),snapshots[0]));
+                    expect(!transaction.undo());
+                    tuning.onClipDeleted(transaction.mergedId());
+                    expect(transaction.undo());
+                    for(std::size_t i=0;i<ids.size();++i)
+                    {
+                        expect(clips.getClip(ids[i])!=nullptr);
+                        expect(tuning.matchesEditSnapshot(ids[i],snapshots[i]));
+                    }
+                }
+            }
+        }
         auto* pitchClip = dynamic_cast<DAW::AudioClip*>(clips.getClip(ids[0]));
         expect(pitchClip != nullptr);
         if (!pitchClip) return;
