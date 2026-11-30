@@ -29,7 +29,8 @@ namespace ArrangementEditor::GlueRender
         }
         for (const auto& original : selection.originals)
         {
-            if (!ClipGlueTransaction::supportsDryConsolidation(original))
+            if (!ClipGlueTransaction::supportsDryConsolidation(original)
+                && (!selection.allowCommittedTuning || !ClipGlueTransaction::supportsTunedConsolidation(original)))
             {
                 result.error = "Glue: captured Vocal Tune, clip effects or automation require an isolated DSP render. Original clips unchanged.";
                 return result;
@@ -50,7 +51,8 @@ namespace ArrangementEditor::GlueRender
             StaticClipDsp dsp;
             // A file represents steady-state clip settings, not a transient
             // UI gain change or the live engine's first-play ramp history.
-            if (!dsp.prepare(clip, original.audio, rate, clip.getGain()))
+            if (!dsp.prepare(clip, original.audio, rate, clip.getGain(),
+                    original.tuning ? original.tuning->render.audio : nullptr))
             {
                 result.error = "Glue: active pitch, time stretch or unsupported clip DSP. Original clips unchanged.";
                 return result;
