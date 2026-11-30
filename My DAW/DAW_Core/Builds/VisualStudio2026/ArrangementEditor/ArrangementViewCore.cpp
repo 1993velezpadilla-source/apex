@@ -6264,8 +6264,7 @@ namespace ArrangementEditor
                     {
                         if (!other || other->getPlaylistId()!=id
                             || other->getStartPosition()>=last || other->getEndPosition()<=first) continue;
-                        if (other->getStartPosition()<first || other->getEndPosition()>last
-                            || !dynamic_cast<DAW::AudioClip*>(other)) { failMove(); return; }
+                        if (!dynamic_cast<DAW::AudioClip*>(other)) { failMove(); return; }
                         const ArrangementClipModel* found=nullptr;
                         for (const auto& mapping:weakOwner->m_uuidToEngineId)
                             if (mapping.second==other->getID())
@@ -6307,11 +6306,28 @@ namespace ArrangementEditor
                                         return !m->locked;
                             return false;
                         };
+                        std::vector<ClipCheckedCopy::Snapshot> tails;
+                        std::vector<ClipCheckedCopy::Destination> tailDest;
+                        for (const auto& old:covered)
+                            if (!planPlaylistReplacementTails(old,first,last,weakOwner->m_engineSampleRate,
+                                tails,tailDest)) { failMove(); return; }
                         auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
                             "Replace covered playlist clips",replacementGuard,validate,
                             ClipCheckedDelete::Changed{},fx);
-                        auto transfer=std::make_unique<ClipCheckedPlaylistMove>(*manager,sourceId,trackId,
-                            sourcePlaylist,id,replacementGuard,exists);
+                        std::unique_ptr<DAW::Command> transfer=std::make_unique<ClipCheckedPlaylistMove>(
+                            *manager,sourceId,trackId,sourcePlaylist,id,replacementGuard,exists);
+                        if (!tails.empty())
+                        {
+                            auto tailGuard=[replacementGuard,manager,tails,tailDest]()
+                            {
+                                return replacementGuard()
+                                    && playlistTailDestinationsClear(*manager,tails,tailDest);
+                            };
+                            auto retain=std::make_unique<ClipCheckedCopy>(*manager,*files,tails,tailDest,
+                                "Retain playlist edges",tailGuard,ClipCheckedCopy::Changed{},fx);
+                            transfer=std::make_unique<ClipCheckedPlaylistReplace>(std::move(transfer),
+                                std::move(retain),"Move and retain edges");
+                        }
                         action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),
                             std::move(transfer),"Move to Playlist",changed);
                     }
@@ -7635,11 +7651,9 @@ namespace ArrangementEditor
                     if (!other || other->getPlaylistId()!=playlist
                         || other->getStartPosition()>=start+length || other->getEndPosition()<=start)
                         continue;
-                    // Full coverage can be replaced using the existing checked
-                    // snapshot protocol. Partial cuts require independent
-                    // attachment-aware slicing; never silently delete tails.
-                    if (other->getStartPosition()<start || other->getEndPosition()>start+length
-                        || !dynamic_cast<DAW::AudioClip*>(other)) return fail();
+                    // A partial intersection must be planned from the full
+                    // captured snapshot before any destination audio is removed.
+                    if (sources.size()!=1 || !dynamic_cast<DAW::AudioClip*>(other)) return fail();
                     if (!coveredIds.insert(other->getID()).second) continue;
                     const ArrangementClipModel* found=nullptr;
                     for (const auto& mapping:m_uuidToEngineId)
@@ -7724,10 +7738,37 @@ namespace ArrangementEditor
                             return !m->locked;
                 return false;
             };
+            std::vector<ClipCheckedCopy::Snapshot> tails;
+            std::vector<ClipCheckedCopy::Destination> tailDest;
+            for (const auto& old:covered)
+                if (!planPlaylistReplacementTails(old,dest.front().start,
+                    dest.front().start+lengths.front(),rate,tails,tailDest)) return fail();
+            auto targetGuard=[baseGuard,safe,dest]()
+            {
+                if (!baseGuard() || !safe->m_engineTrackManager) return false;
+                for (const auto& d:dest)
+                {
+                    auto* t=safe->m_engineTrackManager->getTrack(d.track);
+                    if (!t || std::none_of(t->getPlaylists().begin(),t->getPlaylists().end(),
+                        [&](const auto& p){return p.id==d.playlist;})) return false;
+                }
+                return true;
+            };
             auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
-                "Replace covered playlist clips",baseGuard,validate,ClipCheckedDelete::Changed{},fx);
-            auto copy=std::make_unique<ClipCheckedCopy>(*manager,*files,sources,dest,label,guard,
-                ClipCheckedCopy::Changed{},fx);
+                "Replace covered playlist clips",targetGuard,validate,ClipCheckedDelete::Changed{},fx);
+            std::unique_ptr<DAW::Command> copy=std::make_unique<ClipCheckedCopy>(*manager,*files,
+                sources,dest,label,guard,ClipCheckedCopy::Changed{},fx);
+            if (!tails.empty())
+            {
+                auto tailGuard=[targetGuard,manager,tails,tailDest]()
+                {
+                    return targetGuard() && playlistTailDestinationsClear(*manager,tails,tailDest);
+                };
+                auto retain=std::make_unique<ClipCheckedCopy>(*manager,*files,tails,tailDest,
+                    "Retain playlist edges",tailGuard,ClipCheckedCopy::Changed{},fx);
+                copy=std::make_unique<ClipCheckedPlaylistReplace>(std::move(copy),
+                    std::move(retain),"Copy and retain edges");
+            }
             action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),std::move(copy),label,changed);
         }
         if (!DAW::CommandManager::getInstance().executeChecked(std::move(action))) return fail();
