@@ -1022,6 +1022,56 @@ public:
                         expect(clips.getClip(ids[0])!=nullptr);
                     }
                 }
+                beginTest("Partial playlist replacement retains exact source edges, including reverse");
+                {
+                    using Copy=ArrangementEditor::ClipCheckedCopy;
+                    auto original=selection.originals[0];
+                    original.tuning.reset();
+                    original.fx.reset();
+                    original.automation={};
+                    auto state=original.state.createCopy();
+                    original.state=state;
+                    state.setProperty("startPosition",(juce::int64)1000,nullptr);
+                    state.setProperty("length",(juce::int64)100,nullptr);
+                    state.setProperty("sourceOffset",(juce::int64)20,nullptr);
+                    state.setProperty("sourceStartSample",(juce::int64)20,nullptr);
+                    state.setProperty("sourceEndSample",(juce::int64)120,nullptr);
+                    state.setProperty("fadeInLength",(juce::int64)5,nullptr);
+                    state.setProperty("fadeOutLength",(juce::int64)7,nullptr);
+                    state.setProperty("pitch",0.f,nullptr);
+                    state.setProperty("fineTuneCents",0.f,nullptr);
+                    state.setProperty("formantSemitones",0.f,nullptr);
+                    state.setProperty("timeStretch",1.f,nullptr);
+                    state.setProperty("timePitchMode",DAW::TimePitchModeIds::PitchOnly,nullptr);
+                    state.setProperty("peakNormalizeActive",false,nullptr);
+                    for (bool reverse:{false,true})
+                    {
+                        state.setProperty("reversed",reverse,nullptr);
+                        std::vector<Copy::Snapshot> pieces;
+                        std::vector<Copy::Destination> positions;
+                        expect(ArrangementEditor::planPlaylistReplacementTails(original,1030,1070,
+                            original.audio->sampleRate,pieces,positions));
+                        expectEquals(int(pieces.size()),2);
+                        if(pieces.size()!=2) continue;
+                        expectEquals((int)positions[0].start,1000);
+                        expectEquals((int)positions[1].start,1070);
+                        expectEquals((int)pieces[0].state.getProperty("sourceStartSample"),reverse?90:20);
+                        expectEquals((int)pieces[1].state.getProperty("sourceStartSample"),reverse?20:90);
+                        expectEquals((int)pieces[0].state.getProperty("length"),30);
+                        expectEquals((int)pieces[1].state.getProperty("length"),30);
+                        expectEquals((int)pieces[0].state.getProperty("fadeInLength"),5);
+                        expectEquals((int)pieces[0].state.getProperty("fadeOutLength"),0);
+                        expectEquals((int)pieces[1].state.getProperty("fadeInLength"),0);
+                        expectEquals((int)pieces[1].state.getProperty("fadeOutLength"),7);
+                        expect(pieces[0].audio==original.audio && pieces[1].audio==original.audio);
+                        expect(!ArrangementEditor::planPlaylistReplacementTails(original,1002,1070,
+                            original.audio->sampleRate,pieces,positions));
+                        expectEquals(int(pieces.size()),2);
+                        expectEquals(int(positions.size()),2);
+                        expect(!ArrangementEditor::planPlaylistReplacementTails(original,1030,1070,
+                            original.audio->sampleRate*2,pieces,positions));
+                    }
+                }
                 beginTest("Covered playlist replacement preserves both tuned takes and one undo step");
                 {
                     using Copy = ArrangementEditor::ClipCheckedCopy;
