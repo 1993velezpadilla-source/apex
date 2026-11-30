@@ -2624,6 +2624,17 @@ namespace ArrangementEditor
             onZoomPresented();
     }
 
+    void ArrangementViewCore::setCompactPhoneHeader(bool compact)
+    {
+        if (m_compactPhoneHeader == compact) return;
+        m_compactPhoneHeader = compact;
+        updatePinnedViewportControls(true);
+        m_clipVisibilityGuard = {};
+        updateClipRendererVisibility(ClipBoundsUpdate::all);
+        updateAutomationLayout();
+        repaint();
+    }
+
     void ArrangementViewCore::updatePinnedViewportControls(bool restack)
     {
         const auto viewportWidth = [this]() -> int
@@ -2634,14 +2645,15 @@ namespace ArrangementEditor
         }();
 
         int w = getWidth();
-        int toolbarH = 48;
-        int rulerH = 32;
+        const int toolbarH = DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
+        const int rulerH = DAW::mobile::arrangementRulerHeight(m_compactPhoneHeader);
 
         // This is an explicit occlusion boundary for all scrollable content.
         // It moves with the pinned controls in content coordinates, therefore
         // the Viewport presents it at a fixed screen-space top edge.
         m_headerClipGuard.setBounds(m_viewportScrollX, m_viewportScrollY,
                                     viewportWidth, toolbarH + rulerH);
+        m_toolbar.setVisible(!m_compactPhoneHeader);
         m_toolbar.setBounds(m_viewportScrollX, m_viewportScrollY, juce::jmax(120, viewportWidth - 140), toolbarH);
 
         // Lock button (horizontal lock) — sits left of piano roll button
@@ -2649,6 +2661,11 @@ namespace ArrangementEditor
 
         // Free View Mode button — sits left of the lock button
         m_viewOnlyBtnBounds = juce::Rectangle<int>(m_viewportScrollX + viewportWidth - 144, m_viewportScrollY + 10, 28, 28);
+        if (m_compactPhoneHeader)
+        {
+            m_lockBtnBounds = {};
+            m_viewOnlyBtnBounds = {};
+        }
 
         // Shield over the pinned-button cluster: clips scroll underneath it,
         // so without this they swallow the clicks meant for the buttons.
@@ -2660,8 +2677,9 @@ namespace ArrangementEditor
         // The hidden Piano Roll must not leave a transparent mouse/touch
         // interception region. Shield only the two active buttons (Free View
         // and Lock), preserving the right-hand arranger interaction area.
-        m_headerButtonShield->setBounds(m_viewportScrollX + viewportWidth - 152,
-                                        m_viewportScrollY + 6, 80, 36);
+        m_headerButtonShield->setVisible(!m_compactPhoneHeader);
+        m_headerButtonShield->setBounds(m_compactPhoneHeader ? juce::Rectangle<int>{}
+            : juce::Rectangle<int>(m_viewportScrollX + viewportWidth - 152, m_viewportScrollY + 6, 80, 36));
         if (restack)
         {
             m_headerButtonShield->toFront(false);
@@ -2669,7 +2687,7 @@ namespace ArrangementEditor
         }
 
         // Keep Piano Roll code intact but hide/disable its actual widget.
-        if (DAW::BeatMakingFeaturePolicy::kPianoRollEnabled)
+        if (DAW::BeatMakingFeaturePolicy::kPianoRollEnabled && !m_compactPhoneHeader)
         {
             m_pianoRollBtn.setBounds(m_viewportScrollX + viewportWidth - 56, m_viewportScrollY + 10, 48, 28);
             m_pianoRollBtn.setVisible(true);
@@ -3755,7 +3773,7 @@ namespace ArrangementEditor
         // strip-area press.
         {
             const int stripTop = m_viewportScrollY;
-            const int stripBottom = m_viewportScrollY + 48; // toolbar height
+            const int stripBottom = m_viewportScrollY + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader); // toolbar height
             if (e.getPosition().y >= stripTop && e.getPosition().y < stripBottom)
             {
                 // The lock button is painted and hit-tested here (it is not
@@ -4030,7 +4048,7 @@ namespace ArrangementEditor
         // below and is still active.
         {
             const int stripTop = m_viewportScrollY;
-            const int stripBottom = m_viewportScrollY + 48;
+            const int stripBottom = m_viewportScrollY + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
             if (e.getPosition().y >= stripTop && e.getPosition().y < stripBottom
                 && !m_drag.active && !m_drag.pending)
                 return;
@@ -4910,10 +4928,8 @@ namespace ArrangementEditor
             return;
 
         // Calculate which track was clicked
-        int toolbarH = 48;
-        int rulerH = 32;
-        int trackH = (int)m_zoom.getTrackHeightPx();
-        int trackIndex = (e.y - toolbarH - rulerH) / trackH;
+        const int trackH = juce::jmax(1, (int)m_zoom.getTrackHeightPx());
+        const int trackIndex = (e.y - arrangementContentTop()) / trackH;
 
         if (trackIndex < 0 || trackIndex >= 3) return;
 
@@ -5315,7 +5331,7 @@ namespace ArrangementEditor
 
     int ArrangementViewCore::arrangementContentTop() const
     {
-        return 48 + 32;
+        return DAW::mobile::arrangementHeaderHeight(m_compactPhoneHeader);
     }
 
     int ArrangementViewCore::computeClampedDragAnchorX() const
