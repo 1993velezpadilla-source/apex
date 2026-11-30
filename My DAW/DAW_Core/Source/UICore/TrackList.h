@@ -271,6 +271,13 @@ public:
     std::function<void(const TrackID&)> onMultiColorRequested;
 
     bool isMasterRow() const { return track_.isMaster(); }
+    void setCompactPhoneRow(bool compact)
+    {
+        if (compactPhoneRow_ == compact) return;
+        compactPhoneRow_ = compact;
+        resized();
+        repaint();
+    }
 
     bool needsPresentationTick() const
     {
@@ -611,9 +618,16 @@ public:
             nameBounds.removeFromLeft(16.f);
         nameBounds = nameBounds.reduced(8, 0);
         nameBounds = nameBounds.removeFromTop(nameBounds.getHeight() * 0.5f);
-        if (!master) nameBounds.removeFromRight(67);
+        if (!master) nameBounds.removeFromRight(compactPhoneRow_ ? 40.f : 67.f);
         g.drawText(track_.getName(), nameBounds, juce::Justification::centredLeft);
-        if (!master)
+        if (!master && compactPhoneRow_)
+        {
+            playlistBounds_ = {};
+            g.setColour(track_.isMonitoring() ? a.color.activeGreen : a.color.textSecondary);
+            const auto c = phoneMenuBounds_.getCentre();
+            for (int i = -1; i <= 1; ++i) g.fillEllipse(c.x + i * 6.f - 1.5f, c.y - 1.5f, 3.f, 3.f);
+        }
+        else if (!master)
         {
             playlistBounds_ = { (float)getWidth() - 71.f, 7.f, 64.f, 21.f };
             g.setColour(juce::Colour(0xff2f2944));
@@ -755,6 +769,23 @@ public:
         const bool showPiano = BeatMakingFeaturePolicy::kPianoRollEnabled;
         const bool showTarget = !isMaster && track_.isAutomationVisible();
         const bool showInput  = !isMaster && track_.getRole() == TrackRole::Audio;
+
+        phoneMenuBounds_ = {};
+        if (compactPhoneRow_ && !isMaster)
+        {
+            const float half = bounds.getHeight() * 0.5f;
+            phoneMenuBounds_ = juce::Rectangle<float>((float)juce::jmax(0, getWidth() - 40), 0.f,
+                (float)juce::jmin(40, getWidth()), half);
+            const float slot = juce::jmax(0.f, bounds.getWidth() / 3.f);
+            const float top = bounds.getY() + half;
+            muteBounds_ = {bounds.getX(), top, slot, half};
+            soloBounds_ = {bounds.getX() + slot, top, slot, half};
+            armBounds_ = {bounds.getX() + 2.f * slot, top, slot, half};
+            pianoRollBounds_ = monitorBounds_ = automationBounds_ = automationTargetBounds_
+                = inputBounds_ = trimBounds_ = preFaderBounds_ = {};
+            playlistBounds_ = {};
+            return;
+        }
 
         // Bottom half for buttons
         const float h = bounds.getHeight();
@@ -925,6 +956,13 @@ public:
                 }
                 return; // virtual takes have no track reorder/resize
             }
+            return;
+        }
+        if (!track_.isMaster() && compactPhoneRow_ && phoneMenuBounds_.contains(e.position))
+        {
+            contextScreenPoint_ = localPointToGlobal(phoneMenuBounds_.toNearestInt().getCentre());
+            notifySelectionForInteraction(e.mods);
+            showContextMenu();
             return;
         }
         if (!track_.isMaster() && playlistBounds_.contains(e.position))
@@ -1420,7 +1458,7 @@ private:
             menu.addItem(item);
         }
         ApexRadialContextMenu::show(std::move(menu), this,
-            localPointToGlobal(playlistBounds_.toNearestInt().getCentre()));
+            localPointToGlobal((compactPhoneRow_ ? phoneMenuBounds_ : playlistBounds_).toNearestInt().getCentre()));
     }
 
     void showContextMenu()
@@ -1467,6 +1505,25 @@ private:
         }
 
         // ── Single-track section ───────────────────────────────────────────
+
+        if (compactPhoneRow_)
+        {
+            if (track_.getRole() == TrackRole::Audio)
+                menu.addItem("Input source...", true, false, [safeThis] { if (safeThis) safeThis->showInputSourceMenu(); });
+            menu.addItem("Playlists...", true, false, [safeThis] { if (safeThis) safeThis->showPlaylistSelectorMenu(); });
+            menu.addItem("Automation lane", true, track_.isAutomationVisible(), [safeThis]
+            {
+                if (!safeThis) return;
+                safeThis->track_.setAutomationVisible(!safeThis->track_.isAutomationVisible());
+                if (safeThis->onAutomationLaneStateChanged) safeThis->onAutomationLaneStateChanged(safeThis->track_.getID());
+                safeThis->resized();
+                safeThis->repaint();
+            });
+            menu.addItem("Automation settings...", true, false, [safeThis] { if (safeThis) safeThis->showAutomationMenu(); });
+            if (track_.isAutomationVisible())
+                menu.addItem("Automation target...", true, false, [safeThis] { if (safeThis) safeThis->showAutomationTargetMenu(); });
+            menu.addSeparator();
+        }
 
         // Arm / Monitor toggles
         {
@@ -1885,6 +1942,8 @@ public:
 
     juce::Rectangle<float> pianoRollBounds_, muteBounds_, soloBounds_, monitorBounds_, armBounds_, trimBounds_;
     juce::Rectangle<float> preFaderBounds_;
+    bool compactPhoneRow_ = false;
+    juce::Rectangle<float> phoneMenuBounds_;
     juce::Rectangle<float> inputBounds_;
     juce::Rectangle<float> automationBounds_;
     juce::Rectangle<float> automationTargetBounds_;
@@ -1895,8 +1954,25 @@ public:
     void drawMSRButton(juce::Graphics& g, const juce::Rectangle<float>& bounds,
                        const juce::String& text, bool isOn, bool hovered, juce::Colour color)
     {
+        if (bounds.isEmpty()) return;
         auto& t = Theme::getInstance();
         auto& a = t.apex;
+        if (compactPhoneRow_ && !track_.isMaster())
+        {
+            g.setColour(isOn ? color : a.color.textSecondary);
+            if (text == "R")
+            {
+                const auto c = bounds.getCentre();
+                if (isOn) g.fillEllipse(c.x - 5.f, c.y - 5.f, 10.f, 10.f);
+                else g.drawEllipse(c.x - 5.f, c.y - 5.f, 10.f, 10.f, 1.5f);
+            }
+            else
+            {
+                g.setFont(t.fonts.bold);
+                g.drawText(text, bounds, juce::Justification::centred);
+            }
+            return;
+        }
 
         // Background: idle dark / hover lift / active semantic fill
         if (isOn)
@@ -2071,7 +2147,7 @@ public:
         }
 
         ApexRadialContextMenu::show(std::move(menu), this,
-            localPointToGlobal(inputBounds_.toNearestInt().getCentre()));
+            localPointToGlobal((compactPhoneRow_ ? phoneMenuBounds_ : inputBounds_).toNearestInt().getCentre()));
     }
 
     void drawAutomationButton(juce::Graphics& g, const juce::Rectangle<float>& bounds,
@@ -2572,6 +2648,7 @@ public:
         if (compactPhoneHeader_ == compact) return;
         compactPhoneHeader_ = compact;
         headerBar_.setCompact(compact);
+        for (auto* row : trackRows_) if (row) row->setCompactPhoneRow(compact);
         resized();
         repaint();
     }
@@ -3586,6 +3663,7 @@ private:
             {
                 const int visibleRowIndex = trackRows_.size() - (trackManager_.hasMasterTrack() ? 1 : 0);
                 auto* row = new TrackRow(*track);
+                row->setCompactPhoneRow(compactPhoneHeader_);
                 row->setSelected(selectedTrackIds_.count(row->getTrackID()) > 0);
                 row->setIndentLevel(depth);
                 row->onPresentationDemandChanged = [this]
