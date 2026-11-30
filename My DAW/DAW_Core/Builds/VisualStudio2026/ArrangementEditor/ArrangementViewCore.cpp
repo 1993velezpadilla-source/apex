@@ -6250,11 +6250,68 @@ namespace ArrangementEditor
                         if (weakOwner->onClipEditInfoChanged)
                             weakOwner->onClipEditInfoChanged(applied ? "Moved to playlist" : "Playlist move undone");
                     };
-                    if (!DAW::CommandManager::getInstance().executeChecked(
-                        std::make_unique<ClipCheckedPlaylistMove>(*manager,sourceId,trackId,
-                            sourcePlaylist,id,guard,exists,changed)))
+                    auto failMove=[]
+                    {
                         juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
-                            "APEX Playlists","Cannot move clip safely. Check the destination for overlapping audio.");
+                            "APEX Playlists","Cannot safely replace this destination. Check locked or partially covered clips.");
+                    };
+                    if (!guard() || !exists(trackId,id) || !exists(trackId,sourcePlaylist)
+                        || !weakOwner->m_engineAudioFiles) { failMove(); return; }
+                    const auto first=engine->getStartPosition(), last=engine->getEndPosition();
+                    if (first<0 || last<=first) { failMove(); return; }
+                    std::vector<ArrangementClipModel> coveredModels;
+                    for (auto* other:manager->getClipsOnTrack(trackId))
+                    {
+                        if (!other || other->getPlaylistId()!=id
+                            || other->getStartPosition()>=last || other->getEndPosition()<=first) continue;
+                        if (other->getStartPosition()<first || other->getEndPosition()>last
+                            || !dynamic_cast<DAW::AudioClip*>(other)) { failMove(); return; }
+                        const ArrangementClipModel* found=nullptr;
+                        for (const auto& mapping:weakOwner->m_uuidToEngineId)
+                            if (mapping.second==other->getID())
+                                if (const auto* m=weakOwner->m_clipState.findClip(mapping.first))
+                                    { found=m; break; }
+                        if (!found || found->locked) { failMove(); return; }
+                        coveredModels.push_back(*found);
+                    }
+                    std::unique_ptr<DAW::Command> action;
+                    if (coveredModels.empty())
+                        action=std::make_unique<ClipCheckedPlaylistMove>(*manager,sourceId,trackId,
+                            sourcePlaylist,id,guard,exists,changed);
+                    else
+                    {
+                        auto covered=weakOwner->captureCopyAudio(coveredModels);
+                        if (covered.size()!=coveredModels.size()) { failMove(); return; }
+                        auto* files=weakOwner->m_engineAudioFiles;
+                        auto* tuning=weakOwner->editVocalTuneIntegration
+                            ? weakOwner->editVocalTuneIntegration():nullptr;
+                        const CheckedClipFx fx{weakOwner->m_clipRegionPlugins,weakOwner->m_pluginFormatManager,
+                            weakOwner->m_automationManager,tuning};
+                        auto replacementGuard=[weakOwner,guard,files,tuning,exists,trackId,id,sourcePlaylist]()
+                        {
+                            return guard() && weakOwner && weakOwner->m_engineAudioFiles==files
+                                && exists(trackId,id) && exists(trackId,sourcePlaylist)
+                                && (!tuning || (weakOwner->editVocalTuneIntegration
+                                    && weakOwner->editVocalTuneIntegration()==tuning));
+                        };
+                        auto validate=[weakOwner,manager](const DAW::ClipID& clipId)
+                        {
+                            if (!weakOwner || !manager->getClip(clipId)) return false;
+                            for (const auto& mapping:weakOwner->m_uuidToEngineId)
+                                if (mapping.second==clipId)
+                                    if (const auto* m=weakOwner->m_clipState.findClip(mapping.first))
+                                        return !m->locked;
+                            return false;
+                        };
+                        auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
+                            "Replace covered playlist clips",replacementGuard,validate,
+                            ClipCheckedDelete::Changed{},fx);
+                        auto transfer=std::make_unique<ClipCheckedPlaylistMove>(*manager,sourceId,trackId,
+                            sourcePlaylist,id,replacementGuard,exists);
+                        action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),
+                            std::move(transfer),"Move to Playlist",changed);
+                    }
+                    if (!DAW::CommandManager::getInstance().executeChecked(std::move(action))) failMove();
                 };
                 menu.addItem(item);
             }
