@@ -7405,8 +7405,7 @@ namespace ArrangementEditor
             if (mapped == m_uuidToEngineId.end()) return {};
             const auto& id = mapped->second;
             auto* audio = dynamic_cast<DAW::AudioClip*>(m_engineClipManager->getClip(id));
-            if (!audio || !audio->isPlaylistAudible()
-                )
+            if (!audio)
                 return {};
             auto cache=m_engineAudioFiles->getCachedAudioSnapshot(id);
             if (!cache || (audio->isPeakNormalizeActive()
@@ -7537,7 +7536,7 @@ namespace ArrangementEditor
             if (!safe || !safe->m_clipRegionPlugins || !safe->m_automationManager
                 || !safe->glueHasVocalTuneState) return false;
             auto* audio = dynamic_cast<DAW::AudioClip*>(manager->getClip(id));
-            if (!audio || !audio->isPlaylistAudible()
+            if (!audio
                  || (audio->isPeakNormalizeActive() && (!safe->m_engineAudioFiles
                     || !safe->m_engineAudioFiles->getCachedAudioSnapshot(id)
                     || !safe->m_engineAudioFiles->getCachedAudioSnapshot(id)->hasReversibleNormalization())))
@@ -7556,8 +7555,15 @@ namespace ArrangementEditor
         for (const auto& snapshot : snapshots)
         {
             const auto found = m_uuidToEngineId.find(snapshot.id);
-            if (found == m_uuidToEngineId.end() || !validate(found->second))
-                return fail("Selection contains locked, unloaded or externally processed clips. No clips changed.");
+            if (found == m_uuidToEngineId.end())
+                return fail("Clip identity is missing. No clips changed.");
+            if (!manager->getClip(found->second))
+                return fail("Clip is no longer in the project. No clips changed.");
+            if (snapshot.locked) return fail("Unlock the selected clip before editing.");
+            if (!files->getCachedAudioSnapshot(found->second))
+                return fail("The clip audio is not loaded. No clips changed.");
+            if (!validate(found->second))
+                return fail("Clip processing cannot be restored safely. No clips changed.");
             ids.push_back(found->second);
         }
         auto captured = captureCopyAudio(snapshots);
