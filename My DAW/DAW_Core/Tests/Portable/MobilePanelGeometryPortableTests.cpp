@@ -186,6 +186,16 @@ static bool groupMoveBoundaryRegression()
 
 int main()
 {
+    // All combinations of tab, pin, action policy and command suppression.
+    for (bool editing : {false,true})
+        for (bool pinned : {false,true})
+            for (bool keepOpen : {false,true})
+                for (bool executed : {false,true})
+                {
+                    const bool expected = editing && !pinned && !keepOpen && executed;
+                    if (DAW::mobile::smartToolsAutoClose(editing,pinned,keepOpen,executed)!=expected
+                        || DAW::mobile::smartToolsInterceptOutside(pinned)==pinned) return 93;
+                }
     // Every visible tool receives an independent floating hint ABOVE its
     // original bounds. Test all columns and rows, including narrow phones.
     for (int w : {160, 240, 280, 320, 354, 390, 852})
