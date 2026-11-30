@@ -9,6 +9,7 @@
 #include "ClickToolbarStrip.h"
 #include "MobileTransportPortrait.h"
 #include "MobilePanelGeometry.h"
+#include "../CommandCore/CommandManager.h"
 #include "../Automation/AutomationSystemCore.h"
 #include "../AutomationCore/PluginAutomationRecorderCore.h"
 
@@ -314,8 +315,8 @@ public:
         redoBtn_.setFlatPhoneStyle(true);
         undoBtn_.tooltipText = "Undo";
         redoBtn_.tooltipText = "Redo";
-        undoBtn_.onClick = []{ ActionManager::getInstance().dispatch(ActionID::EditUndo); };
-        redoBtn_.onClick = []{ ActionManager::getInstance().dispatch(ActionID::EditRedo); };
+        undoBtn_.onClick = []{ if (CommandManager::getInstance().canUndo()) ActionManager::getInstance().dispatch(ActionID::EditUndo); };
+        redoBtn_.onClick = []{ if (CommandManager::getInstance().canRedo()) ActionManager::getInstance().dispatch(ActionID::EditRedo); };
         addChildComponent(undoBtn_);
         addChildComponent(redoBtn_);
         phoneTools_.setButtonText("Tools");
@@ -697,8 +698,16 @@ public:
 
     juce::String getTooltip() override { return transportTooltip_; }
 
+    void updatePhoneHistoryState()
+    {
+        const auto& cm = CommandManager::getInstance();
+        undoBtn_.setEnabled(cm.canUndo());
+        redoBtn_.setEnabled(cm.canRedo());
+    }
+
     void timerCallback() override
     {
+        if (premiumPhone_) updatePhoneHistoryState();
         if (playBtn_)  playBtn_->setActive(transport_.isPlaying());
         if (recBtn_)   recBtn_->setActive(transport_.isRecording());
         if (loopBtn_)  loopBtn_->setActive(transport_.isLooping());
@@ -802,34 +811,34 @@ private:
     void layoutPremiumDeck()
     {
         const int w = getWidth(), h = getHeight();
-        const int rowH = h / 2;
         posReadoutBounds_ = {};
         brBtnBounds_ = {};
         automArmBtn_.setVisible(false);
         if (clickStrip_) clickStrip_->setVisible(false);
         for (auto* btn : buttons_)
             if (btn) { btn->setFlatPhoneStyle(true); btn->setVisible(false); btn->setBounds({}); }
-        // Undo and Redo remain available even when the viewport is too narrow
-        // for Skip/Loop. Those commands are also available in Tools.
-        std::vector<TransportButton*> order{&undoBtn_, &redoBtn_};
+        const auto deck = mobile::premiumPhoneDeck(w, h);
+        const auto rect = [](mobile::PortraitTransportBounds r) { return juce::Rectangle<int>(r.x, r.y, r.width, r.height); };
+        const auto place = [&](TransportButton* button, mobile::PortraitTransportBounds r)
+        {
+            if (!button) return;
+            button->setBounds(rect(r));
+            button->setVisible(r.width > 0 && r.height > 0);
+        };
+        place(&undoBtn_, deck.undo);
+        place(&redoBtn_, deck.redo);
         if (buttons_.size() >= 6)
         {
-            if (w >= 336) order.push_back(buttons_[0]); // Skip
-            order.push_back(buttons_[1]); // Play
-            order.push_back(buttons_[2]); // Stop
-            order.push_back(buttons_[3]); // Record
-            if (w >= 288) order.push_back(buttons_[4]); // Loop
+            place(buttons_[0], deck.skip);
+            place(buttons_[1], deck.play);
+            place(buttons_[2], deck.stop);
+            place(buttons_[3], deck.record);
+            place(buttons_[4], deck.loop);
         }
-        const int n = (int)order.size();
-        for (int i = 0; i < n; ++i)
-        {
-            const int x = i * w / n, right = (i + 1) * w / n;
-            order[(size_t)i]->setBounds(x, 0, right - x, rowH);
-            order[(size_t)i]->setVisible(true);
-        }
-        mobileMixerBounds_ = {0, rowH, w / 3, h - rowH};
-        fxBtnBounds_ = {w / 3, rowH, 2 * w / 3 - w / 3, h - rowH};
-        mobileSendsBounds_ = {2 * w / 3, rowH, w - 2 * w / 3, h - rowH};
+        mobileMixerBounds_ = rect(deck.mixer);
+        fxBtnBounds_ = rect(deck.fx);
+        mobileSendsBounds_ = rect(deck.sends);
+        updatePhoneHistoryState();
         repaint();
     }
 
