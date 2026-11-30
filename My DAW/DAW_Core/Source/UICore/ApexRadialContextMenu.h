@@ -159,9 +159,27 @@ public:
             const bool useIcon = radius_ >= 105.f && slots >= 3;
             if (useIcon)
             {
-                auto glyph = more ? phoneui::Glyph::Tools : phoneui::glyphFor(item->text);
-                if (!more && item->subMenu) glyph = phoneui::Glyph::Playlist;
-                phoneui::drawGlyph(g,glyph,{pos.x-10.f,pos.y-23.f,20.f,20.f},ink);
+                const auto labelLower = label.toLowerCase();
+                auto glyph = more ? phoneui::Glyph::Tools : phoneui::glyphFor(label);
+                if (labelLower.contains("playlist") || labelLower.contains("takes")
+                    || levels_.back().title == "Add to Playlist") glyph = phoneui::Glyph::Playlist;
+                else if (labelLower.startsWith("rename")) glyph = phoneui::Glyph::Draw;
+                else if (labelLower.startsWith("copy")) glyph = phoneui::Glyph::Duplicate;
+                else if (labelLower.startsWith("paste")) glyph = phoneui::Glyph::SelectAll;
+                else if (labelLower.contains("monitor") || labelLower.contains("solo")) glyph = phoneui::Glyph::Volume;
+                else if (labelLower.startsWith("record arm")) glyph = phoneui::Glyph::Arm;
+                else if (labelLower.startsWith("input")) glyph = phoneui::Glyph::Sends;
+                else if (labelLower.contains("target")) glyph = phoneui::Glyph::Snap;
+                else if (labelLower.startsWith("show") || labelLower.startsWith("hide")) glyph = phoneui::Glyph::Eye;
+                else if (labelLower.startsWith("promote")) glyph = phoneui::Glyph::Return;
+                const auto iconBounds = juce::Rectangle<float>(pos.x-10.f,pos.y-23.f,20.f,20.f);
+                if (more)
+                {
+                    g.setColour(ink);
+                    for (int dot=-1;dot<=1;++dot)
+                        g.fillEllipse(pos.x+dot*5.f-1.5f,pos.y-15.f,3.f,3.f);
+                }
+                else phoneui::drawGlyph(g,glyph,iconBounds,ink);
             }
             g.setColour(ink);
             g.setFont(juce::Font(juce::FontOptions(juce::jlimit(10.f,13.f,radius_*0.085f))));
@@ -181,6 +199,11 @@ public:
                                               (int)(centre.y - inner * 0.55f),
                                               (int)(inner * 2.0f), (int)inner),
                          juce::Justification::centred, 1);
+        g.setColour(c.textSecondary.withAlpha(0.75f*appear));
+        g.setFont(juce::Font(juce::FontOptions(juce::jlimit(8.f,10.f,inner*0.22f))));
+        g.drawFittedText(levels_.size()>1 ? levels_.back().title : "APEX",
+            {int(centre.x-inner+5),int(centre.y+inner*0.23f),int(inner*2-10),int(inner*0.45f)},
+            juce::Justification::centred,1,0.7f);
         // Breadcrumb is informative and never steals a wedge/gesture.
         if (levels_.size() > 1)
         {
