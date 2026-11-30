@@ -116,6 +116,43 @@ public:
             expect(dryExact,"Copied normalized clip reverts to its exact dry source");
         }
 
+        beginTest("Clip FX restore and clone preserve historical identities and unresolved state on failure");
+        {
+            ClipRegionPluginCore plugins;
+            juce::AudioPluginFormatManager formats;
+            plugins.prepare(48000.0,256);
+            ClipRegionPluginCore::EntryStateSnapshot missing;
+            missing.instanceId="legacy-instance-id";
+            missing.description.name="Unavailable test processor";
+            missing.description.pluginFormatName="Unavailable";
+            missing.description.fileOrIdentifier="fixture";
+            const unsigned char bytes[]{1,7,23,99,0,255};
+            missing.state=juce::MemoryBlock(bytes,sizeof(bytes));
+            missing.bypassed=true;
+            missing.unresolved=true;
+            expect(plugins.restoreClipState("left",{missing},formats));
+            for(int cycle=0;cycle<32;++cycle)
+            {
+                expect(plugins.cloneClipState("left","right",formats));
+                auto right=plugins.captureClipState("right");
+                expectEquals((int)right.size(),1);
+                if(right.size()!=1) break;
+                expectEquals(right[0].instanceId,juce::String("right_clipfx_clone_legacy-instance-id"));
+                expect(right[0].unresolved && right[0].bypassed && right[0].state==missing.state);
+                auto invalid=missing;
+                invalid.instanceId.clear();
+                expect(!plugins.restoreClipState("right",{missing,invalid},formats));
+                auto after=plugins.captureClipState("right");
+                expectEquals((int)after.size(),1);
+                if(after.size()!=1) break;
+                expect(after[0].instanceId==right[0].instanceId && after[0].state==right[0].state);
+                plugins.removeAllEntriesForClip("right");
+                expect(plugins.restoreClipState("left",{missing},formats));
+                auto left=plugins.captureClipState("left");
+                expect(left.size()==1 && left[0].instanceId==missing.instanceId && left[0].state==missing.state);
+            }
+        }
+
         beginTest ("change generation bumps on share, unload, and clear");
         {
             // The audio thread validates its per-clip resolution cache against
