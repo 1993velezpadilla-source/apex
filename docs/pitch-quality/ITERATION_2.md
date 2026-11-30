@@ -146,3 +146,25 @@ generator/QA repair does not change the DSP or VST3 modules in this archive.
 Local ASan/UBSan passed the new gain/formant continuity and stereo handoff
 reproductions; leak detection remained disabled due to the environment's
 ptrace/LSan limitation documented in VALIDATION.md.
+
+## Final real-singer CI result
+
+**PASS** in run https://github.com/1993velezpadilla-source/apex/actions/runs/46517113105
+at QA checkpoint `609d55bc9576f0c5f23de47bb4a593dbd7c080ba`. This follow-up
+changes the generator/QA only; production DSP and both preview modules remain
+the verified runtime checkpoint above. All human-job steps completed, including
+pinned singer #24, low/high register excerpts, the eight-case OFF identity test,
+real-voice processing/metric reports and `HUMAN_HQ40_BIT_EXACT_GOLDEN_PASS`.
+The first guard's source/processed pitch metrics and research comparisons are
+retained in the CI artifacts; the selected success evidence is committed beside
+this report. These checks do not compare audio against Antares or Celemony.
+
+Licensed singer A/B artifact (includes attribution, research outputs and reports):
+https://github.com/1993velezpadilla-source/apex/actions/runs/46517113105/artifacts/15424244233
+
+Do not interpret a research renderer's descriptive metrics as promotion to the
+production plugin. Current delivery: reproducible fixes, focused verified
+Studio/Tracking VST3 previews, real-singer regression evidence and a durable
+remaining-feature checklist. Melodyne/Antares full functional and perceptual
+equivalence, true manual timing/ARA/polyphonic work and physical device
+certification remain open.

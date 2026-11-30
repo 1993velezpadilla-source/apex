@@ -1,0 +1,17 @@
+2026-11-30T21:31:54.6957306Z \nREAL_HUMAN_HQ_REGRESSION_GUARD_PASS: exemplar #24, HQ40 <=12 cents median, >=10 cents paired median improvement, >=300 stable pairs, <=6 octave disagreements. Not a general human-voice fidelity certificate.\nHUMAN_VOICE_F0_METRICS_PASS
+2026-11-30T21:31:59.4939305Z \nEXPLORATORY_REGISTER_METRICS_PASS (descriptive only): no fixed singer-specific threshold.\nHUMAN_VOICE_F0_METRICS_PASS
+2026-11-30T21:32:01.5699240Z \nEXPLORATORY_REGISTER_METRICS_PASS (descriptive only): no fixed singer-specific threshold.\nHUMAN_VOICE_F0_METRICS_PASS
+2026-11-30T21:32:38.5244533Z REAL_SINGER_HALF_CYCLE_LOCAL_GATE prefix=vocadito_human different_samples=899 full_signal_rms_difference=0.0001 largest_5ms_difference_rms=0.0063 candidate_max_sample_step=0.0964 reference_max_sample_step=0.0964 low_register_bit_exact=1 localized_nonsafety_regression=1 accepted=1 NOT_PERCEPTUAL_CERTIFICATE=1
+2026-11-30T21:32:38.5260056Z REAL_SINGER_HALF_CYCLE_LOCAL_GATE prefix=vocadito_low different_samples=0 full_signal_rms_difference=0.0000 largest_5ms_difference_rms=0.0000 candidate_max_sample_step=0.1667 reference_max_sample_step=0.1667 low_register_bit_exact=1 localized_nonsafety_regression=1 accepted=1 NOT_PERCEPTUAL_CERTIFICATE=1
+2026-11-30T21:32:38.7731270Z REAL_SINGER_HALF_CYCLE_LOCAL_GATE prefix=vocadito_high different_samples=960 full_signal_rms_difference=0.0003 largest_5ms_difference_rms=0.0118 candidate_max_sample_step=0.1784 reference_max_sample_step=0.1784 low_register_bit_exact=1 localized_nonsafety_regression=1 accepted=1 NOT_PERCEPTUAL_CERTIFICATE=1
+2026-11-30T21:32:41.2221981Z RESEARCH_TWIN_IDENTITY rate=44100 channels=1 mobile=0 resume=1 exact=1
+2026-11-30T21:32:41.2222571Z RESEARCH_TWIN_IDENTITY rate=44100 channels=1 mobile=1 resume=1 exact=1
+2026-11-30T21:32:41.2223203Z RESEARCH_TWIN_IDENTITY rate=44100 channels=2 mobile=0 resume=1 exact=1
+2026-11-30T21:32:41.2223635Z RESEARCH_TWIN_IDENTITY rate=44100 channels=2 mobile=1 resume=1 exact=1
+2026-11-30T21:32:41.2224071Z RESEARCH_TWIN_IDENTITY rate=48000 channels=1 mobile=0 resume=1 exact=1
+2026-11-30T21:32:41.2224552Z RESEARCH_TWIN_IDENTITY rate=48000 channels=1 mobile=1 resume=1 exact=1
+2026-11-30T21:32:41.2224999Z RESEARCH_TWIN_IDENTITY rate=48000 channels=2 mobile=0 resume=1 exact=1
+2026-11-30T21:32:41.2225445Z RESEARCH_TWIN_IDENTITY rate=48000 channels=2 mobile=1 resume=1 exact=1
+2026-11-30T21:32:41.2225819Z cases=8 failures=0
+2026-11-30T21:32:54.5426306Z [36;1mecho 'HUMAN_HQ40_BIT_EXACT_GOLDEN_PASS'[0m
+2026-11-30T21:32:54.5926283Z HUMAN_HQ40_BIT_EXACT_GOLDEN_PASS

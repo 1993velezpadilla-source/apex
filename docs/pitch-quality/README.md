@@ -59,13 +59,13 @@ acquisition and device roundtrip. See ITERATION_2.md for full limits.
 
 ## Work queue and acceptance
 
-1. Reproduce and repair offline renderer alignment/tail loss. Current code primes
-   zeros and discards their output rather than compensating input+output latency.
+1. **Completed:** repair offline renderer alignment/tail loss. The baseline primed
+   zeros and discarded their output rather than compensating input+output latency.
    Check identity reconstruction, finite audio, retained duration/tail and actual
    shifted F0 through the real pinned Signalsmith implementation.
-2. Preserve original audio exactly when no pitch/formant edit is active. Verify
+2. **Completed:** preserve original audio exactly when no pitch/formant edit is active. Verify
    independent gain edits and protected consonants, including overlapping regions.
-3. Package the existing live processor as an actual VST3 without a second DSP
+3. **Completed:** package Studio and causal Tracking as actual VST3 modules without a second DSP
    implementation. Keep native identities/automation state backward compatible.
 4. Manual editor gaps: true note timing/stretch, breath/amplitude workflow,
    multi-track/ARA and polyphonic editing require explicit implementation and evidence.
@@ -101,5 +101,8 @@ The original baseline results below remain preserved for comparison.
 - See [VALIDATION.md](VALIDATION.md) for exact commands, baseline and limits.
 - Pull request: https://github.com/1993velezpadilla-source/apex/pull/185
 
-Next priority: refine the measured Studio pitch residual and audit true manual timing (correction regions currently move separately from
-source audio) and run real vocal/device comparisons. No 1:1 parity is certified.
+Next priority: true source-audio timing and note-separation behavior in the manual
+editor; then full native Windows/Android integration, physical monitoring and
+level-matched commercial-reference listening. Studio residual refinement remains
+open. The real-singer workflow passed at QA checkpoint 609d55bc; see ITERATION_2.md.
+No 1:1 parity is certified.
