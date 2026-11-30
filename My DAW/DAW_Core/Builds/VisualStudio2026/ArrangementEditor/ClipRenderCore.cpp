@@ -460,6 +460,17 @@ namespace ArrangementEditor
             {
                 if (DAW::ApexPointerPolicy::isDirect(e))
                 {
+                    // Scrub is continuous seeking rather than a destructive tap.
+                    // Pinch remains owned by the global two-finger navigation.
+                    if (tool == EditorTool::TimeScrub)
+                    {
+                        m_toolTapPending = true;
+                        m_toolTapEpoch = view->getTouchGestureEpoch();
+                        m_toolTapMode = (int)tool;
+                        m_toolTapScreen = e.getScreenPosition();
+                        view->mouseDown(e.getEventRelativeTo(view));
+                        return;
+                    }
                     m_toolTapPending = true;
                     m_toolTapEpoch = view->getTouchGestureEpoch();
                     m_toolTapMode = (int)tool;
@@ -596,6 +607,15 @@ namespace ArrangementEditor
     {
         if (m_toolTapPending)
         {
+            if (m_toolTapMode == (int)EditorTool::TimeScrub)
+            {
+                if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
+                    if (!s_viewOnlyMode.load(std::memory_order_relaxed)
+                        && view->getTouchGestureEpoch() == m_toolTapEpoch
+                        && view->getToolState().getActiveTool() == EditorTool::TimeScrub)
+                        view->mouseDrag(e.getEventRelativeTo(view));
+                return;
+            }
             if (!TouchNavigationMath::withinTapSlop(m_toolTapScreen.x,m_toolTapScreen.y,
                 e.getScreenPosition().x,e.getScreenPosition().y))
                 m_toolTapCancelled = true;
@@ -832,6 +852,7 @@ namespace ArrangementEditor
         if (m_toolTapPending)
         {
             m_toolTapPending = false;
+            if (m_toolTapMode == (int)EditorTool::TimeScrub) return;
             if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
                 if (!m_toolTapCancelled && !s_viewOnlyMode.load(std::memory_order_relaxed)
                     && view->getTouchGestureEpoch() == m_toolTapEpoch
