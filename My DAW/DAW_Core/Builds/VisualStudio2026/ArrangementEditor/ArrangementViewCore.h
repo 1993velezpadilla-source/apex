@@ -518,6 +518,7 @@ namespace ArrangementEditor
         bool m_viewOnlyBtnHovered = false;
         // Applies/removes the view-only mouse guards on clips and lanes.
         void applyViewOnlyMode();
+        void cancelOutstandingClipEdits();
 
         // ── Empty-space gesture state: 1-finger drag = scroll, hold = marquee ──
         juce::Point<int> m_gestureDownPos;
