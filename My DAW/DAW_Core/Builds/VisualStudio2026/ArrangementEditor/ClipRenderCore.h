@@ -144,6 +144,10 @@ namespace ArrangementEditor
         std::function<void()> onEditBegin;
         std::function<void()> onEditLive;
         std::function<void()> onEditCommit;
+        std::function<void()> onEditCancel;
+        // Invalidate a captured pointer without committing a partial edit.
+        void cancelPointerEdit();
+
         std::function<void()> onVolumeButtonClicked;
         std::function<void()> onMuteButtonClicked;
     std::function<void()> onSoloButtonClicked;
@@ -295,6 +299,7 @@ namespace ArrangementEditor
         // Explicit edit mode owns the gesture, not Select's first-tap guard.
         DAW::mobile::TouchBladeGesture m_touchBlade;
         std::atomic<int> m_bladePreviewX {-1};
+        bool m_cancelledPointerEdit = false;
         bool m_toolTapPending = false;
         bool m_toolTapCancelled = false;
         int m_toolTapMode = -1;
