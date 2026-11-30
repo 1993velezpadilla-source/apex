@@ -39,6 +39,7 @@ jobs:
           retention-days: 30
   offline-render:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2022]
     runs-on: ${{ matrix.os }}
@@ -72,7 +73,7 @@ jobs:
       - name: Fetch JUCE 8.0.12
         run: git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git juce-pitch-sdk
       - name: Configure VST3 and actual host
-        run: cmake -S "My DAW/DAW_Core/Plugins/TuneLive" -B build-pitch-plugin -A x64 -D JUCE_SOURCE_DIR="${{ github.workspace }}/juce-pitch-sdk"
+        run: cmake -S "My DAW/DAW_Core/Plugins/TuneLive" -B build-pitch-plugin -G "Visual Studio 17 2022" -A x64 -D JUCE_SOURCE_DIR="${{ github.workspace }}/juce-pitch-sdk" -D CMAKE_POLICY_VERSION_MINIMUM=3.5
       - name: Build VST3 and actual host
         run: cmake --build build-pitch-plugin --config Release --target ApexTuneLive_VST3 PitchPluginHost --parallel 2
       - name: Exercise compiled external VST3
