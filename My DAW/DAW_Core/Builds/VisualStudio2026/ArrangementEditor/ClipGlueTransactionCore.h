@@ -1,6 +1,7 @@
 #pragma once
 #include "ClipGlueOfflineCore.h"
 #include "../../../Source/ClipCore/Clip.h"
+#include "../../../Source/PluginHostCore/ClipRegionPluginCore.h"
 #include <set>
 
 namespace ArrangementEditor::GlueRender
@@ -17,6 +18,8 @@ namespace ArrangementEditor::GlueRender
             DAW::ClipID id;
             juce::ValueTree state;
             DAW::AudioFileManager::CachedAudioHandle audio;
+            // Optional edit-only payload. Glue itself still rejects Clip FX.
+            std::shared_ptr<const DAW::ClipRegionPluginCore::ClipStateSnapshot> fx;
         };
 
         static std::vector<Original> capture(DAW::ClipManager& clips,
