@@ -233,7 +233,7 @@ namespace Icons
 } // namespace Icons
 
 // ─── Transport icon type ──────────────────────────────────────────────────────
-enum class TransportIcon { Play, Stop, Record, SkipBack, Loop, Return, None };
+enum class TransportIcon { Play, Stop, Record, SkipBack, Loop, Return, None, Undo, Redo };
 
 // ─── TransportButton ──────────────────────────────────────────────────────────
 // Draws icon as a path — NO font/Unicode dependency
@@ -257,6 +257,8 @@ public:
         rule that the primary action must be findable without searching. */
     void setIdentityAccent(bool shouldUseIdentity) { identityAccent_ = shouldUseIdentity; repaint(); }
 
+    void setFlatPhoneStyle(bool flat) { if (flatPhoneStyle_ != flat) { flatPhoneStyle_ = flat; repaint(); } }
+
     juce::String tooltipText;
     juce::String getTooltip() override { return tooltipText; }
 
@@ -266,6 +268,39 @@ public:
         auto& a  = t.apex;
         auto  b  = getLocalBounds().toFloat().reduced(1.f);
         const float cr = a.metric.radiusControl;
+
+        if (flatPhoneStyle_)
+        {
+            const auto glyph = b.withSizeKeepingCentre(juce::jmin(32.f, b.getWidth()), juce::jmin(32.f, b.getHeight()));
+            auto ink = icon_ == TransportIcon::Record ? color_ : (isActive_ ? color_.brighter(0.25f) : a.color.textPrimary);
+            if (isPressed_) ink = ink.withAlpha(0.65f);
+            switch (icon_)
+            {
+                case TransportIcon::Play:     Icons::drawPlay(g, glyph, ink); break;
+                case TransportIcon::Stop:     Icons::drawStop(g, glyph, ink); break;
+                case TransportIcon::Record:   Icons::drawRecord(g, glyph, ink); break;
+                case TransportIcon::SkipBack: Icons::drawSkipBack(g, glyph, ink); break;
+                case TransportIcon::Loop:     Icons::drawLoop(g, glyph, ink); break;
+                case TransportIcon::Return:   Icons::drawReturn(g, glyph, ink); break;
+                case TransportIcon::Undo:
+                case TransportIcon::Redo:
+                {
+                    const auto c = glyph.getCentre();
+                    const float dir = icon_ == TransportIcon::Undo ? 1.f : -1.f;
+                    juce::Path p;
+                    p.startNewSubPath(c.x - dir * 8.f, c.y - 3.f);
+                    p.cubicTo(c.x + dir * 9.f, c.y - 13.f, c.x + dir * 14.f, c.y + 8.f, c.x + dir * 1.f, c.y + 8.f);
+                    p.startNewSubPath(c.x - dir * 3.f, c.y - 10.f);
+                    p.lineTo(c.x - dir * 9.f, c.y - 3.f);
+                    p.lineTo(c.x - dir * 1.f, c.y + 1.f);
+                    g.setColour(ink);
+                    g.strokePath(p, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    break;
+                }
+                default: break;
+            }
+            return;
+        }
 
         // Background: semantic state ladder — idle dark, hover lift,
         // active accent tint, pressed deepened. Identity-accent buttons
@@ -330,11 +365,12 @@ public:
     void mouseEnter(const juce::MouseEvent&) override { isHovered_ = true;  repaint(); }
     void mouseExit (const juce::MouseEvent&) override { isHovered_ = false; isPressed_ = false; repaint(); }
     void mouseDown (const juce::MouseEvent&) override { isPressed_ = true;  repaint(); }
-    void mouseUp   (const juce::MouseEvent&) override
+    void mouseUp   (const juce::MouseEvent& e) override
     {
+        const bool trigger = !flatPhoneStyle_ || (isPressed_ && getLocalBounds().contains(e.getPosition()) && !e.mouseWasDraggedSinceMouseDown());
         isPressed_ = false;
         repaint();
-        if (onClick) onClick();
+        if (trigger && onClick) onClick();
     }
 
     std::function<void()> onClick;
@@ -347,6 +383,7 @@ private:
     bool isHovered_      = false;
     bool isPressed_      = false;
     bool identityAccent_ = false;
+    bool flatPhoneStyle_ = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TransportButton)
 };
