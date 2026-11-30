@@ -807,6 +807,7 @@ private:
                 if (onCommand) onCommand();
                 action();
             });
+            controls_.back().component->setEnabled(static_cast<bool>(entry.action));
         }
         void add(const juce::String& label, std::function<void(juce::TextButton&)> action)
         {
@@ -1064,21 +1065,22 @@ private:
                 state.activeMode.store(((int)state.getActiveMode() + 1) % 3, std::memory_order_relaxed);
                 b.setButtonText(clickLabel(state));
             });
-            transport->add("Count-in: " + juce::String((int)clickState_->getCountInBars()) + " bars", [self](juce::TextButton& b)
+            const auto countInLabel = [](int bars) { return bars == 0 ? juce::String("Count-in: Off") : "Count-in: " + juce::String(bars) + (bars == 1 ? " bar" : " bars"); };
+            transport->add(countInLabel((int)clickState_->getCountInBars()), [self, countInLabel](juce::TextButton& b)
             {
                 if (!self || !self->clickState_) return;
                 auto& state = *self->clickState_;
                 const int current = (int)state.getCountInBars();
                 const int next = current == 0 ? 1 : current == 1 ? 2 : current == 2 ? 4 : 0;
                 state.countInBars.store(next, std::memory_order_relaxed);
-                b.setButtonText("Count-in: " + juce::String(next) + " bars");
+                b.setButtonText(countInLabel(next));
             });
-            transport->add(clickState_->muted.load() ? "Click mute: On" : "Click mute: Off", [self](juce::TextButton& b)
+            transport->add(clickState_->muted.load() ? "Metronome mute: On" : "Metronome mute: Off", [self](juce::TextButton& b)
             {
                 if (!self || !self->clickState_) return;
                 auto& muted = self->clickState_->muted;
                 muted.store(!muted.load(std::memory_order_relaxed), std::memory_order_relaxed);
-                b.setButtonText(muted.load() ? "Click mute: On" : "Click mute: Off");
+                b.setButtonText(muted.load() ? "Metronome mute: On" : "Metronome mute: Off");
             });
         }
         if (clickState_)
