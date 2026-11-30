@@ -2,6 +2,7 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementUndoCore.h"
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticDspCore.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipWaveformCacheCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueHistoryCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticJobCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipCheckedDeleteCore.h"
@@ -781,6 +782,25 @@ public:
                 correct=correct && samples.getSample(0,s)==src*left && samples.getSample(1,s)==src*right;
             }
             expect(correct,"Rendered selection must preserve relative positions and silent gaps");
+            const auto verifyWaveform = [this](const DAW::AudioFileManager::CachedAudioHandle& audio)
+            {
+                ArrangementEditor::ClipWaveformCacheCore cache;
+                const bool adopted = cache.setPeaksFromCachedOverview(audio);
+                expect(adopted, "Glue must supply waveform peaks without file fallback");
+                const auto peaks = cache.getPeaksSnapshot();
+                expect(peaks && peaks->valid);
+                if (!peaks || !peaks->valid) return;
+                expectEquals(static_cast<int>(peaks->totalSamples), 850);
+                expectEquals(peaks->sourceSampleRate, 48000.0);
+                const auto& lo = peaks->minimums();
+                const auto& hi = peaks->maximums();
+                expect(!lo.empty() && lo.size()==hi.size());
+                bool hasSignal=false;
+                for (std::size_t i=0;i<lo.size() && i<hi.size();++i)
+                    hasSignal = hasSignal || lo[i]!=0.f || hi[i]!=0.f;
+                expect(hasSignal, "Audible Glue output must have visible nonzero peaks");
+            };
+            verifyWaveform(job.prepared.decodedSource);
             beginTest("Glue publishes loaded audio before clipAdded and replaces fragments; moved result is deletable");
             struct PublishProbe : DAW::ClipManager::Listener
             {
@@ -811,6 +831,7 @@ public:
                 auto mergedPcm=files.getCachedAudioSnapshot(probe.target);
                 expect(merged!=nullptr && mergedPcm!=nullptr);
                 if(!merged || !mergedPcm)break;
+                verifyWaveform(mergedPcm);
                 const auto state=merged->getState().createCopy();
                 merged->setTrackID("other-lane");
                 merged->setStartPosition(5000);
@@ -835,6 +856,7 @@ public:
                 auto* restored=clips.getClip(probe.target);
                 expect(restored!=nullptr);
                 if(!restored)break;
+                verifyWaveform(files.getCachedAudioSnapshot(probe.target));
                 restored->restoreState(state);
                 restored->notifyStateRestored();
                 expect(transaction.undo());
