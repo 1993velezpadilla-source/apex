@@ -4119,7 +4119,14 @@ MainComponent::MainComponent()
         for (const auto tool : {Tool::Select, Tool::Split, Tool::Eraser,
                                 Tool::Draw, Tool::Glue, Tool::Mute, Tool::Stretch, Tool::Zoom, Tool::TimeScrub})
         {
+            if (tool == Tool::Glue)
+            {
+                entries.push_back({"Glue (render pending)", {}});
+                continue;
+            }
             auto label = juce::String(ArrangementEditor::toolName(tool));
+            if (tool == Tool::Draw) label = "Draw automation";
+            if (tool == Tool::TimeScrub) label = "Time Scrub (seek)";
             if (active == tool) label += " (Active)";
             entries.push_back({label, [core, tool] { if (core) core->getToolState().setActiveTool(tool); }});
         }
