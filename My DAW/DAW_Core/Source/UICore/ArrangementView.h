@@ -908,7 +908,7 @@ private:
         // plugin destinations.  Unlike file import, plugin drops must never
         // fall back to the selected or armed track when the pointer is over an
         // invalid area.
-        if (y < 80)
+        if (y < (core_ ? core_->arrangementContentTop() : 80))
             return {};
 
         const auto target = getTrackAtY(y);
