@@ -78,9 +78,9 @@ do not merge or overwrite PR #184 from this independent branch.
 ## Current checkpoint
 
 - Renderer alignment/tail drain, exact neutral/gain-only PCM and overlapping
-  consonant protection implemented; 72 focused Release checks passed locally.
+  consonant protection implemented; 72 focused Release checks passed locally and in Windows/Linux CI.
 - Multi-note split selection and persistent-ID collision fixed through a shared
-  edit plan used by the UI; 11 focused core checks passed locally.
+  edit plan used by the UI; 11 focused core checks passed locally and in Windows/Linux CI.
 - Studio external VST3 target and real scan/load/process/state/editor host test
   added. Windows CI result must be read from PR #185 / Actions before claiming a
   downloadable, working VST3. Hardware and perceptual quality remain pending.

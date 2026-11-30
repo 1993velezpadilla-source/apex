@@ -82,9 +82,17 @@ Windows, existing live DSP gates, then builds an actual Windows x64 VST3 and
 scans/loads it through JUCE's VST3 host. The host checks PDC, parameters, saved
 state, processed audio and the actual editor before uploading a preview bundle.
 
-At this checkpoint, Windows jobs are **queued**, not certified. Read current
-Actions and job logs from PR #185; fix actual failures before advertising a
-downloadable plugin. Full APEX Windows/Android builds, GUI interactions, device
+On code checkpoint `54ed16189079cb2ca3abe8310b9dbb18163ea0b5`, run
+https://github.com/1993velezpadilla-source/apex/actions/runs/46508563031
+has confirmed **PASS** for Linux offline rendering, Windows offline rendering
+and the live DSP matrix/allocation test. The earlier Windows configure failure
+was a backslash-path escape in CMake, repaired by converting SDK paths with
+`file(TO_CMAKE_PATH ...)`. The same run compiled both the actual VST3 module and the host successfully.
+Its runtime step failed because the workflow used the console product label
+instead of the real output filename `PitchPluginHost.exe`; that path was fixed
+in code checkpoint `054b4db074b718af042fb47a33b1b298bbef99c1`. The new host
+execution must pass before a preview is advertised. Read the latest job's
+actual conclusion before claiming success. Full APEX Windows/Android builds, GUI interactions, device
 monitoring, CPU deadlines and listening comparisons remain pending. Artifact
 retention is 30 days; source/build/test instructions remain in Git indefinitely.
 
