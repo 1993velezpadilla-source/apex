@@ -3515,24 +3515,18 @@ private:
             // per clip per block (previously 2x per clip per block).
             const auto& clipAudio = resolveClipAudio(clip->getID());
             const juce::AudioBuffer<float>* srcBuf = clipAudio.buffer;
-            std::shared_ptr<const std::vector<float>> tunedAudio;
-            const float* tunedSrc = nullptr;
-            if (vocalTuneIntegration_ != nullptr)
-            {
-                tunedAudio = vocalTuneIntegration_->getTunedAudioForClip(clip->getID());
-                if (tunedAudio != nullptr && !tunedAudio->empty())
-                    tunedSrc = tunedAudio->data();
-            }
+            const auto tuned = vocalTuneIntegration_ != nullptr
+                ? vocalTuneIntegration_->readTunedAudio(clip->getID())
+                : apex::vocaltune::ApexTuneIntegrationCore::TunedAudioRead{};
+            const auto& tunedAudio = tuned.audio;
+            const bool useTunedAudio = tuned.valid();
+            const float* tunedSrc = useTunedAudio ? tunedAudio->data() : nullptr;
 
-            if ((tunedSrc != nullptr) || (srcBuf != nullptr && srcBuf->getNumSamples() > 0))
+            if (useTunedAudio || (srcBuf != nullptr && srcBuf->getNumSamples() > 0))
             {
-                const bool useTunedAudio = tunedSrc != nullptr
-                    && vocalTuneIntegration_->getTunedAudioSampleRate(clip->getID()) > 0.0;
                 int srcTotal = useTunedAudio ? (int)tunedAudio->size() : srcBuf->getNumSamples();
                 int srcChans = useTunedAudio ? 1 : srcBuf->getNumChannels();
-                double srcRate = useTunedAudio
-                    ? vocalTuneIntegration_->getTunedAudioSampleRate(clip->getID())
-                    : clipAudio.sourceRate;
+                double srcRate = useTunedAudio ? tuned.sampleRate : clipAudio.sourceRate;
 
                 const auto tunedStateIt = lastClipUsingTunedAudio_.find(clip->getID());
                 const auto srcRateIt = lastClipSourceSampleRate_.find(clip->getID());
