@@ -1088,6 +1088,94 @@ public:
                         }
                     }
                 }
+                beginTest("Partial playlist replacement preserves missing FX preset and parameter ownership");
+                {
+                    using Copy=ArrangementEditor::ClipCheckedCopy;
+                    using Delete=ArrangementEditor::ClipCheckedDelete;
+                    using Replace=ArrangementEditor::ClipCheckedPlaylistReplace;
+                    auto original=selection.originals[0];
+                    original.tuning.reset();
+                    original.state=original.state.createCopy();
+                    auto st=original.state;
+                    st.setProperty("startPosition",(juce::int64)1000,nullptr);
+                    st.setProperty("length",(juce::int64)100,nullptr);
+                    st.setProperty("sourceOffset",(juce::int64)20,nullptr);
+                    st.setProperty("sourceStartSample",(juce::int64)20,nullptr);
+                    st.setProperty("sourceEndSample",(juce::int64)120,nullptr);
+                    st.setProperty("fadeInLength",(juce::int64)0,nullptr);
+                    st.setProperty("fadeOutLength",(juce::int64)0,nullptr);
+                    st.setProperty("pitch",0.f,nullptr);
+                    st.setProperty("fineTuneCents",0.f,nullptr);
+                    st.setProperty("formantSemitones",0.f,nullptr);
+                    st.setProperty("preserveFormants",false,nullptr);
+                    st.setProperty("timeStretch",1.f,nullptr);
+                    st.setProperty("timePitchMode",DAW::TimePitchModeIds::PitchOnly,nullptr);
+                    st.setProperty("peakNormalizeActive",false,nullptr);
+                    st.setProperty("reversed",false,nullptr);
+                    DAW::ClipRegionPluginCore::EntryStateSnapshot missing;
+                    missing.instanceId="playlist-missing-fx";
+                    missing.description.name="Missing processor fixture";
+                    missing.description.pluginFormatName="Unavailable";
+                    missing.description.fileOrIdentifier="fixture";
+                    const unsigned char bytes[]{1,7,23,99,0,255};
+                    missing.state=juce::MemoryBlock(bytes,sizeof(bytes));
+                    missing.unresolved=true;
+                    auto chain=std::make_shared<DAW::ClipRegionPluginCore::ClipStateSnapshot>();
+                    chain->push_back(missing);
+                    original.fx=chain;
+                    original.automation={};
+                    DAW::ClipRegionPluginCore pluginHost;
+                    juce::AudioPluginFormatManager formats;
+                    pluginHost.prepare(48000.0,256);
+                    ArrangementEditor::CheckedClipFx fx{&pluginHost,&formats,nullptr,nullptr};
+                    auto allow=[] {return true;};
+                    auto validate=[](const DAW::ClipID&) {return true;};
+                    const juce::String oldId="partial-fx-original";
+                    Copy seed(clips,files,{original},{{oldId,"vocal-track","partial-fx",1000}},
+                        "Seed FX target",allow,Copy::Changed{},fx);
+                    if(!seed.tryExecute()) {expect(false); return;}
+                    auto saved=ClipGlueTransaction::capture(clips,files,{oldId});
+                    if(saved.size()!=1) {expect(false); return;}
+                    saved[0].fx=std::make_shared<const DAW::ClipRegionPluginCore::ClipStateSnapshot>(
+                        pluginHost.captureClipState(oldId));
+                    std::vector<Copy::Snapshot> tails;
+                    std::vector<Copy::Destination> dest;
+                    const auto rate=original.audio->sampleRate;
+                    auto active=saved[0];
+                    auto activeChain=std::make_shared<DAW::ClipRegionPluginCore::ClipStateSnapshot>(*active.fx);
+                    activeChain->front().unresolved=false;
+                    activeChain->front().bypassed=false;
+                    active.fx=activeChain;
+                    expect(!ArrangementEditor::planPlaylistReplacementTails(active,1030,1070,rate,tails,dest));
+                    expect(tails.empty() && dest.empty());
+                    if(!ArrangementEditor::planPlaylistReplacementTails(saved[0],1030,1070,rate,tails,dest))
+                        {expect(false); return;}
+                    expectEquals(int(dest.size()),2);
+                    auto remove=std::make_unique<Delete>(clips,files,saved,"Remove FX target",
+                        allow,validate,Delete::Changed{},fx);
+                    auto retain=std::make_unique<Copy>(clips,files,tails,dest,
+                        "Retain FX edges",allow,Copy::Changed{},fx);
+                    Replace replace(std::move(remove),std::move(retain),"Retain FX edges");
+                    for(int cycle=0;cycle<32;++cycle)
+                    {
+                        if(!replace.tryExecute()) {expect(false); return;}
+                        expect(!pluginHost.hasPluginsForClip(oldId));
+                        for(const auto& d:dest)
+                        {
+                            const auto entries=pluginHost.captureClipState(d.id);
+                            expectEquals(int(entries.size()),1);
+                            if(entries.size()==1)
+                            {
+                                expect(entries[0].unresolved && entries[0].state==missing.state);
+                                expectEquals(entries[0].instanceId,d.id+"_clipfx_clone_"+saved[0].fx->front().instanceId);
+                            }
+                        }
+                        if(!replace.tryUndo()) {expect(false); return;}
+                        expect(fx.matches(saved[0]));
+                        for(const auto& d:dest) expect(!pluginHost.hasPluginsForClip(d.id));
+                    }
+                    expect(seed.tryUndo());
+                }
                 beginTest("Playlist tail automation retains curved gain and pan without shifting points");
                 {
                     const auto id=ids[0];
