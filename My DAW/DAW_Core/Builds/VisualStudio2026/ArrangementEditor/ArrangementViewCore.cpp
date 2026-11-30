@@ -4196,7 +4196,7 @@ namespace ArrangementEditor
         // Touchscreen fingers use the selected-clip second-tap context
         // action instead. Guard the parent too: JUCE may dispatch a synthetic
         // mouseDoubleClick directly here instead of via ClipRenderCore.
-        if (m_viewOnlyMode
+        if (m_viewOnlyMode || m_toolState.getActiveTool() != EditorTool::Select
             || !TouchNavigationMath::mouseDoubleClickMayOpenProperties(
                 e.source.getType() == juce::MouseInputSource::InputSourceType::touch,
                 e.mods.isRightButtonDown()))
@@ -4535,6 +4535,19 @@ namespace ArrangementEditor
     {
         auto* clip = m_clipState.findClip(clipSnapshot.id);
         if (clip == nullptr || clip->locked || m_viewOnlyMode)
+            return;
+
+        // The deferred blade command is tied to the source and geometry
+        // the user actually aimed at, not a moved/replaced clip.
+        if (clip->trackIndex != clipSnapshot.trackIndex
+            || clip->startTime != clipSnapshot.startTime
+            || clip->length != clipSnapshot.length
+            || clip->sourcePath != clipSnapshot.sourcePath
+            || clip->sourceOffset != clipSnapshot.sourceOffset
+            || clip->sourceStartSample != clipSnapshot.sourceStartSample
+            || clip->sourceEndSample != clipSnapshot.sourceEndSample
+            || clip->timePitch.stretchRatio != clipSnapshot.timePitch.stretchRatio
+            || clip->reversed != clipSnapshot.reversed)
             return;
 
         const auto splitResult = ClipSplitCore::splitClip(*clip, splitTime);
