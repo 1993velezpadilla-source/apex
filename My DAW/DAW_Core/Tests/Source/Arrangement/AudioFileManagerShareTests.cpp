@@ -2,6 +2,7 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticDspCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueHistoryCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticJobCore.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipCheckedDeleteCore.h"
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/CommandCore/GeneralCommands.h"
@@ -477,6 +478,42 @@ public:
         const auto original = ClipGlueTransaction::capture(clips, files, ids);
         expectEquals(static_cast<int>(original.size()), 4);
         if (original.size() != 4) return;
+
+        beginTest("Checked Cut/Delete -> Undo preserves Glue source identities and cached audio");
+        bool permitted = true;
+        bool protectedClip = false;
+        ArrangementEditor::ClipCheckedDelete deletion(clips,files,original,"Cut Clips",
+            [&]{ return permitted; }, [&](const DAW::ClipID& id){ return !protectedClip || id != ids[1]; });
+        protectedClip = true;
+        expect(!deletion.tryExecute());
+        for (const auto& id : ids) expect(clips.getClip(id) != nullptr);
+        protectedClip = false;
+        for (int cycle=0;cycle<32;++cycle)
+        {
+            expect(deletion.tryExecute());
+            for (const auto& id : ids)
+            {
+                expect(clips.getClip(id) == nullptr);
+                expect(!files.getCachedAudioSnapshot(id));
+            }
+            permitted = false;
+            expect(!deletion.tryUndo());
+            permitted = true;
+            expect(deletion.tryUndo());
+            for (const auto& entry : original)
+            {
+                auto* restored = clips.getClip(entry.id);
+                auto cache = files.getCachedAudioSnapshot(entry.id);
+                expect(restored != nullptr && cache != nullptr);
+                if (restored && cache)
+                {
+                    expect(restored->getState().isEquivalentTo(entry.state));
+                    expect(&cache->getBufferRef() == &entry.audio->getBufferRef());
+                }
+            }
+        }
+        expect(preflight().valid(), "Restored selection remains eligible for Glue");
+
         const auto staged = stageAudio(input, 48000.0, dir.getChildFile("consolidated.wav"));
         expect(staged.success, staged.error);
         if (!staged.success) return;
