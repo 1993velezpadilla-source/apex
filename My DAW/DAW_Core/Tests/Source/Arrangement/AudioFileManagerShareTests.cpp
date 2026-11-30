@@ -1072,6 +1072,83 @@ public:
                             original.audio->sampleRate*2,pieces,positions));
                     }
                 }
+                beginTest("Tuned partial replacement keeps editable render on both retained edges");
+                {
+                    using Copy=ArrangementEditor::ClipCheckedCopy;
+                    using Delete=ArrangementEditor::ClipCheckedDelete;
+                    using Replace=ArrangementEditor::ClipCheckedPlaylistReplace;
+                    auto original=selection.originals[0];
+                    auto st=original.state.createCopy();
+                    original.state=st;
+                    st.setProperty("startPosition",(juce::int64)1000,nullptr);
+                    st.setProperty("length",(juce::int64)100,nullptr);
+                    st.setProperty("sourceOffset",(juce::int64)0,nullptr);
+                    st.setProperty("sourceStartSample",(juce::int64)0,nullptr);
+                    st.setProperty("sourceEndSample",(juce::int64)100,nullptr);
+                    st.setProperty("fadeInLength",(juce::int64)0,nullptr);
+                    st.setProperty("fadeOutLength",(juce::int64)0,nullptr);
+                    st.setProperty("pitch",0.f,nullptr);
+                    st.setProperty("fineTuneCents",0.f,nullptr);
+                    st.setProperty("formantSemitones",0.f,nullptr);
+                    st.setProperty("preserveFormants",false,nullptr);
+                    st.setProperty("timeStretch",1.f,nullptr);
+                    st.setProperty("timePitchMode",DAW::TimePitchModeIds::PitchOnly,nullptr);
+                    st.setProperty("peakNormalizeActive",false,nullptr);
+                    st.setProperty("bakedStereoMix",false,nullptr);
+                    st.setProperty("gain",1.f,nullptr);
+                    st.setProperty("clipPan",0.f,nullptr);
+                    st.setProperty("reversed",false,nullptr);
+                    const juce::String oldId="partial-tuned-original";
+                    ArrangementEditor::CheckedClipFx fx{nullptr,nullptr,nullptr,&tuning};
+                    auto allow=[] {return true;};
+                    auto validate=[](const DAW::ClipID&) {return true;};
+                    Copy seed(clips,files,{original},{{oldId,"vocal-track","partial-tuned",1000}},
+                        "Seed tuned target",allow,Copy::Changed{},fx);
+                    if (!seed.tryExecute()) {expect(false); return;}
+                    auto saved=ClipGlueTransaction::capture(clips,files,{oldId});
+                    if(saved.size()!=1) {expect(false); return;}
+                    auto tune=std::make_shared<apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot>();
+                    if (!tuning.captureEditSnapshot(oldId,*tune)) {expect(false); return;}
+                    saved[0].tuning=tune;
+                    std::vector<Copy::Snapshot> tails;
+                    std::vector<Copy::Destination> dest;
+                    const auto rate=saved[0].audio->sampleRate;
+                    if (!ArrangementEditor::planPlaylistReplacementTails(saved[0],1030,1070,
+                        rate,tails,dest)) {expect(false); return;}
+                    expectEquals(int(tails.size()),2);
+                    expectEquals(int(dest.size()),2);
+                    if (tails.size()!=2 || dest.size()!=2) return;
+                    expect(tails[0].tuning==tune && tails[1].tuning==tune);
+                    auto stale=saved[0];
+                    auto outdated=std::make_shared<apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot>(*tune);
+                    --outdated->cachedRenderVersion;
+                    stale.tuning=outdated;
+                    expect(!ArrangementEditor::planPlaylistReplacementTails(stale,1030,1070,
+                        rate,tails,dest));
+                    auto remove=std::make_unique<Delete>(clips,files,saved,"Remove target",
+                        allow,validate,Delete::Changed{},fx);
+                    auto retain=std::make_unique<Copy>(clips,files,tails,dest,
+                        "Retain tuned edges",allow,Copy::Changed{},fx);
+                    Replace replace(std::move(remove),std::move(retain),"Retain tuned edges");
+                    for(int cycle=0;cycle<32;++cycle)
+                    {
+                        if (!replace.tryExecute()) {expect(false); return;}
+                        expect(!clips.getClip(oldId));
+                        for (const auto& d:dest)
+                        {
+                            expect(clips.getClip(d.id)!=nullptr);
+                            expect(tuning.matchesEditSnapshot(d.id,*tune));
+                            auto pcm=files.getCachedAudioSnapshot(d.id);
+                            expect(pcm && &pcm->getBufferRef()==&saved[0].audio->getBufferRef());
+                        }
+                        if (!replace.tryUndo()) {expect(false); return;}
+                        expect(tuning.matchesEditSnapshot(oldId,*tune));
+                        expect(clips.getClip(oldId)!=nullptr);
+                        for (const auto& d:dest)
+                            expect(!clips.getClip(d.id) && !tuning.hasEditingState(d.id));
+                    }
+                    expect(seed.tryUndo());
+                }
                 beginTest("Covered playlist replacement preserves both tuned takes and one undo step");
                 {
                     using Copy = ArrangementEditor::ClipCheckedCopy;
