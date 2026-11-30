@@ -325,26 +325,64 @@ void ApexTuneIntegrationCore::renderForSession (ApexTuneSessionCore& session)
 // RT-safe audio-thread accessors — read from prebuilt snapshot, no recordsMutex_
 // -----------------------------------------------------------------------------
 
+ApexTuneIntegrationCore::TunedAudioRead
+ApexTuneIntegrationCore::readTunedAudio (const juce::String& clipId) const noexcept
+{
+    auto published=std::atomic_load_explicit(&publishedAudioSnapshot_,std::memory_order_acquire);
+    if (!published) return {};
+    auto it=published->clips.find(clipId);
+    if(it==published->clips.end() || it->second.bypassed) return {};
+    TunedAudioRead result{it->second.tunedAudio,it->second.tunedSampleRate};
+    return result.valid()?result:TunedAudioRead{};
+}
+
 std::shared_ptr<const std::vector<float>>
 ApexTuneIntegrationCore::getTunedAudioForClip (const juce::String& clipId) const noexcept
 {
-    auto published = std::atomic_load_explicit (&publishedAudioSnapshot_, std::memory_order_acquire);
-    if (!published) return nullptr;
-    auto it = published->clips.find (clipId);
-    if (it == published->clips.end()) return nullptr;
-    const auto& snap = it->second;
-    if (snap.bypassed || snap.tunedAudio == nullptr || snap.tunedSampleRate <= 0.0)
-        return nullptr;
-    return snap.tunedAudio;
+    return readTunedAudio(clipId).audio;
 }
 
 double ApexTuneIntegrationCore::getTunedAudioSampleRate (const juce::String& clipId) const
 {
-    auto published = std::atomic_load_explicit (&publishedAudioSnapshot_, std::memory_order_acquire);
-    if (!published) return 0.0;
-    auto it = published->clips.find (clipId);
-    if (it == published->clips.end()) return 0.0;
-    return it->second.tunedSampleRate;
+    return readTunedAudio(clipId).sampleRate;
+}
+
+bool ApexTuneIntegrationCore::captureEditSnapshot(const juce::String& clipId, EditSnapshot& out) const
+{
+    std::lock_guard<std::mutex> lock(recordsMutex_);
+    const auto* rec=findRecord(clipId);
+    if(!rec || rec->analysisPending || rec->activeSession || !rec->state.analyzed) return false;
+    TunedAudioRead render{rec->tunedAudio,rec->tunedSampleRate};
+    // A non-bypassed edited clip must never become dry during copy/undo.
+    if(!rec->bypassed && !rec->state.notes.empty()
+        && (!render.valid() || rec->cachedRenderVersion!=rec->state.renderVersion)) return false;
+    out={rec->state,std::move(render),rec->cachedRenderVersion};
+    return true;
+}
+
+bool ApexTuneIntegrationCore::restoreEditSnapshot(const juce::String& clipId,const EditSnapshot& snapshot)
+{
+    if(clipId.isEmpty() || !snapshot.state.analyzed
+        || (!snapshot.state.bypassed && !snapshot.state.notes.empty()
+            && (!snapshot.render.valid() || snapshot.cachedRenderVersion!=snapshot.state.renderVersion)))
+        return false;
+    {
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        auto* existing=findRecord(clipId);
+        if(existing && (existing->activeSession || existing->analysisPending)) return false;
+        auto& rec=getOrCreateRecord(clipId);
+        rec.generation=nextGeneration_++;
+        rec.renderTicket=0;
+        rec.state=snapshot.state;
+        rec.state.clipId=clipId;
+        rec.bypassed=rec.state.bypassed;
+        rec.tunedAudio=snapshot.render.audio;
+        rec.tunedSampleRate=snapshot.render.sampleRate;
+        rec.cachedRenderVersion=snapshot.cachedRenderVersion;
+        rec.lastAvailabilityReason={};
+    }
+    publishAudioSnapshot();
+    return true;
 }
 
 // -----------------------------------------------------------------------------
