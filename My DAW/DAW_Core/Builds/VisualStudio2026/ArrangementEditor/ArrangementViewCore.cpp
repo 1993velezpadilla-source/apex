@@ -4072,6 +4072,8 @@ namespace ArrangementEditor
             return;
         }
 
+        if (m_viewOnlyMode) return;
+
         // Pinned-strip guard (mirror of mouseDown): a release inside the
         // strip layer never finalizes lane interactions (rubber band,
         // clip drags, context menus) unless a real drag began on the lanes
@@ -4315,7 +4317,7 @@ namespace ArrangementEditor
             if (c == 'R') { m_toolState.setActiveTool(EditorTool::Select); return true; }
             if (c == 'E') { m_toolState.setActiveTool(EditorTool::Eraser); return true; }
             if (c == 'D') { m_toolState.setActiveTool(EditorTool::Draw); return true; }
-            if (c == 'G') { m_toolState.setActiveTool(EditorTool::Glue); return true; }
+            // Glue shortcut is reserved until real audio consolidation is implemented.
             if (c == 'X') { m_toolState.setActiveTool(EditorTool::Stretch); return true; }
             if (c == 'M') { m_toolState.setActiveTool(EditorTool::Mute); return true; }
             if (c == 'Z') { m_toolState.setActiveTool(EditorTool::Zoom); return true; }
