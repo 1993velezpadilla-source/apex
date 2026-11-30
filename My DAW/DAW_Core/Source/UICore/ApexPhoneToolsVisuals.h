@@ -116,7 +116,7 @@ inline juce::String toolHint(const juce::String& label)
     switch (glyphFor(label))
     {
         case Glyph::Select: return "Tap to select a clip. Drag a selected clip to move it; swipe or pinch to navigate.";
-        case Glyph::Split: return "Tap or click a clip to split it at the cursor, using the current Snap setting.";
+        case Glyph::Split: return name.startsWith("split touch") ? "Switch finger input between aim-and-swipe and direct tap. Mouse and pen remain direct." : "Mouse: click to cut. Touch: aim the scissors, then swipe down, or use direct tap mode. Snap applies.";
         case Glyph::Eraser: return "Tap or click a clip to delete it. Undo restores the edit.";
         case Glyph::Draw: return "Add points to a visible, unmuted automation lane. Does not create empty audio clips.";
         case Glyph::Glue: return "Audio consolidation requires a render. This operation is not available yet.";
