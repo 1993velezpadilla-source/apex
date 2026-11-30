@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "ApexContextMenuStyle.h"
 #include "ApexRadialGeometry.h"
+#include "ApexPhoneToolsVisuals.h"
 #include <functional>
 #include <cstddef>
 #include <vector>
@@ -101,9 +102,11 @@ public:
         // Lightweight opening animation; no entire-screen alpha compositing.
         const float appear = juce::jlimit(0.0f, 1.0f, age_ / 0.15f);
         const float scale = 0.95f + 0.05f * appear;
-        const float outer = radius_ * scale;
+        const float outer = radius_; // match hit geometry throughout entrance
+        juce::ignoreUnused(scale);
+        const auto& c = Theme::getInstance().apex.color;
 
-        g.setColour(juce::Colour(0xff0c1421).withAlpha(0.88f * appear));
+        g.setColour(c.deepestA.withAlpha(0.96f * appear));
         g.fillEllipse(centre.x - outer - 5.0f, centre.y - outer - 5.0f,
                       2.0f * (outer + 5.0f), 2.0f * (outer + 5.0f));
 
@@ -130,35 +133,48 @@ public:
                                 a0 + (a1 - a0) * (float) j / 12.0f));
             sector.closeSubPath();
 
-            const auto dark = juce::Colour(0xff18273b);
-            const auto bright = juce::Colour(0xff64e5da);
-            g.setColour((selected ? bright.withAlpha(0.30f) :
-                         dark.withAlpha(enabled ? 0.97f : 0.42f))
-                            .withMultipliedAlpha(appear));
+            const bool active = enabled && (selected || (!more && item->isTicked));
+            const auto accent = !more && item->subMenu ? c.violetBright : c.magentaBright;
+            const auto base = c.panelB.interpolatedWith(accent, active ? 0.23f : 0.035f);
+            juce::ColourGradient surface(base.brighter(active ? 0.20f : 0.045f),
+                centre.x,centre.y-outer,c.deepestA.interpolatedWith(accent,active ? 0.16f : 0.025f),
+                centre.x,centre.y+outer,false);
+            g.setGradientFill(surface);
             g.fillPath(sector);
-            g.setColour((selected ? bright : juce::Colour(0xff42647b))
-                            .withAlpha(appear * (selected ? 0.95f : 0.5f)));
-            g.strokePath(sector, juce::PathStrokeType(selected ? 2.2f : 1.0f));
+            if (active)
+            {
+                g.setColour(accent.withAlpha(0.12f*appear));
+                g.strokePath(sector,juce::PathStrokeType(5.f));
+            }
+            g.setColour((active ? accent : c.borderSoftB).withAlpha(enabled ? 0.95f : 0.45f));
+            g.strokePath(sector,juce::PathStrokeType(active ? 1.8f : 1.f));
 
             const float mid = (a0 + a1) / 2.0f;
             const auto pos = point((inner + outer) * 0.53f, mid);
-            const float box = juce::jlimit(46.0f, 96.0f, radius_ * 0.59f);
-            juce::String label = more ? "MORE >" : item->text;
+            const float box = juce::jlimit(42.f,104.f,radius_*0.62f);
+            juce::String label = more ? "More" : item->text;
             if (!more && item->subMenu != nullptr) label << " >";
-            if (!more && item->isTicked) label = juce::String::charToString((juce::juce_wchar) 0x2713) + " " + label;
-            g.setColour(juce::Colours::white.withAlpha(
-                appear * (enabled ? 0.96f : 0.38f)));
-            g.setFont(juce::Font(juce::FontOptions(juce::jlimit(10.0f, 13.0f, radius_ * 0.085f))));
-            g.drawFittedText(label, juce::Rectangle<int>(
-                (int) (pos.x - box * 0.5f), (int) (pos.y - 22.0f),
-                (int) box, 44), juce::Justification::centred, 2, 0.7f);
+            if (!more && item->isTicked) label = juce::String::charToString((juce::juce_wchar)0x2713) + " " + label;
+            const auto ink = (active ? accent : c.textPrimary).withAlpha(enabled ? 0.96f : 0.35f);
+            const bool useIcon = radius_ >= 105.f && slots >= 3;
+            if (useIcon)
+            {
+                auto glyph = more ? phoneui::Glyph::Tools : phoneui::glyphFor(item->text);
+                if (!more && item->subMenu) glyph = phoneui::Glyph::Playlist;
+                phoneui::drawGlyph(g,glyph,{pos.x-10.f,pos.y-23.f,20.f,20.f},ink);
+            }
+            g.setColour(ink);
+            g.setFont(juce::Font(juce::FontOptions(juce::jlimit(10.f,13.f,radius_*0.085f))));
+            g.drawFittedText(label,{int(pos.x-box*0.5f),int(pos.y+(useIcon ? 0.f : -20.f)),
+                int(box),useIcon ? 31 : 40},juce::Justification::centred,2,0.75f);
         }
 
-        g.setColour(juce::Colour(0xff07121d).withAlpha(appear));
+        g.setColour(c.deepestA.withAlpha(appear));
         g.fillEllipse(centre.x - inner, centre.y - inner, inner * 2.0f, inner * 2.0f);
-        g.setColour(juce::Colour(0xff67ebd7).withAlpha(appear * 0.95f));
+        g.setColour(c.magentaBright.withAlpha(appear * 0.95f));
         g.drawEllipse(centre.x - inner, centre.y - inner, inner * 2.0f, inner * 2.0f, 2.0f);
-        g.setFont(juce::Font(juce::FontOptions(juce::jlimit(10.0f, 13.0f, inner * 0.35f))));
+        g.setColour(c.textPrimary.withAlpha(appear));
+        g.setFont(juce::Font(juce::FontOptions(juce::jlimit(10.0f, 13.0f, inner * 0.35f),juce::Font::bold)));
         g.drawFittedText((levels_.size() > 1 || levels_.back().page > 0)
                              ? "BACK" : "CLOSE",
                          juce::Rectangle<int>((int)(centre.x - inner),
@@ -168,7 +184,7 @@ public:
         // Breadcrumb is informative and never steals a wedge/gesture.
         if (levels_.size() > 1)
         {
-            g.setColour(juce::Colour(0xffb7e1e4).withAlpha(appear));
+            g.setColour(c.textSecondary.withAlpha(appear));
             g.setFont(juce::Font(juce::FontOptions(11.0f)));
             g.drawFittedText(levels_.back().title,
                 juce::Rectangle<int>((int)(centre.x - radius_), (int)(centre.y + radius_ + 5),
