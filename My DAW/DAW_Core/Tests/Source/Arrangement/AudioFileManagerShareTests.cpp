@@ -269,6 +269,54 @@ public:
                 expect(tune.readTunedAudio("pending").audio==original.render.audio);
                 tune.onClipDeleted("pending");
             }
+            beginTest("Tuned Split clone preserves exact PCM, independent notes, and refuses stale or occupied IDs");
+            for (double rate : {44100.0, 48000.0, 96000.0})
+            {
+                ApexTuneIntegrationCore::EditSnapshot original;
+                original.state.clipId = "split-left";
+                original.state.analyzed = true;
+                original.state.renderVersion = 11;
+                ApexTuneNote note;
+                note.noteId = "cross-boundary"; note.startSample = 17; note.endSample = 110;
+                note.targetMidi = 67.5f; note.formantShift = -1.25f;
+                original.state.notes.push_back(note);
+                std::vector<float> samples(128);
+                for (int i = 0; i < 128; ++i) samples[i] = float((i % 31) - 15) / 32.f;
+                original.render = {std::make_shared<const std::vector<float>>(samples), rate};
+                original.cachedRenderVersion = 11;
+                expect(tune.restoreEditSnapshot("split-left", original));
+                for (int cycle = 0; cycle < 32; ++cycle)
+                {
+                    auto stale = original;
+                    stale.state.notes.front().targetMidi += 1.f;
+                    expect(!tune.cloneEditSnapshotForSplit("split-left", "split-right", stale));
+                    expect(!tune.hasEditingState("split-right"));
+                    expect(tune.cloneEditSnapshotForSplit("split-left", "split-right", original));
+                    expect(!tune.cloneEditSnapshotForSplit("split-left", "split-right", original));
+                    expect(tune.matchesEditSnapshot("split-left", original));
+                    expect(tune.matchesEditSnapshot("split-right", original));
+                    const auto left = tune.readTunedAudio("split-left");
+                    const auto right = tune.readTunedAudio("split-right");
+                    expect(left.audio == original.render.audio && right.audio == original.render.audio);
+                    if (left.valid() && right.valid())
+                    {
+                        const int cut = 18 + cycle;
+                        bool same = true;
+                        for (int i = 0; i < 128; ++i)
+                            same = same && (i < cut ? (*left.audio)[i] : (*right.audio)[i]) == samples[i];
+                        expect(same, "Full-source PCM is unchanged across the cut");
+                    }
+                    auto edited = original;
+                    edited.state.notes.front().formantShift = 2.0f;
+                    expect(tune.restoreEditSnapshot("split-right", edited));
+                    expect(!tune.matchesEditSnapshot("split-right", original));
+                    expect(tune.matchesEditSnapshot("split-left", original));
+                    tune.onClipDeleted("split-right");
+                    expect(!tune.hasEditingState("split-right"));
+                    expect(tune.matchesEditSnapshot("split-left", original));
+                }
+                tune.onClipDeleted("split-left");
+            }
             beginTest("Checked Cut/Paste of tuned audio retains full-source render and original identity");
             DAW::ClipManager clips;
             DAW::AudioFileManager files;
