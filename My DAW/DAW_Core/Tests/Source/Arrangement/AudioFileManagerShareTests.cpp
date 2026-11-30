@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/ClipCore/Clip.h"
+#include "../../../Source/CommandCore/GeneralCommands.h"
 #include "../../../Source/UtilityCore/Types.h"
 #include <cmath>
 #include <vector>
@@ -232,3 +233,76 @@ public:
 };
 
 static AudioFileManagerShareTests audioFileManagerShareTests;
+
+
+// Exercise the same engine command used by the Eraser tool, not a copy of it.
+class DeleteClipHistoryAudioTests final : public juce::UnitTest
+{
+public:
+    DeleteClipHistoryAudioTests() : juce::UnitTest("delete-clip.history-audio.v1", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Repeated deletion undo restores exact clip identity, state and source samples");
+        DAW::AudioFileManager files;
+        DAW::ClipManager clips;
+        clips.onClipRemoved = [&files](const DAW::ClipID& id) { files.unloadClip(id); };
+        auto* clip = clips.createAudioClip("Eraser fixture", juce::File());
+        expect(clip != nullptr);
+        if (!clip) return;
+        const auto id = clip->getID();
+        clip->setStartPosition(2048);
+        clip->setLength(1024);
+        clip->setSourceOffset(128);
+        clip->setGain(0.37f);
+        clip->setMuted(true);
+        clip->setFadeInLength(17);
+        clip->setFadeOutLength(31);
+        const auto original = clip->getState().createCopy();
+        auto audio = std::make_shared<DAW::AudioFileManager::CachedAudio>();
+        audio->sampleRate = 48000.0;
+        audio->buffer.setSize(2, 2048);
+        for (int c=0; c<2; ++c)
+            for (int i=0; i<2048; ++i)
+                audio->buffer.setSample(c,i,std::sin((float)i*0.025f + c*0.6f)*0.5f);
+        files.shareSnapshotForClip(audio,id);
+        DAW::DeleteClipCommand command(clips,id,&files);
+        for (int iteration=0; iteration<32; ++iteration)
+        {
+            command.execute();
+            expect(clips.getClip(id)==nullptr);
+            expect(files.getCachedAudioSnapshot(id)==nullptr);
+            command.undo();
+            auto* restored = clips.getClip(id);
+            expect(restored != nullptr);
+            if (!restored) break;
+            expect(original.isEquivalentTo(restored->getState()),"Restored clip state must equal original");
+            const auto cache = files.getCachedAudioSnapshot(id);
+            expect(cache != nullptr);
+            if (!cache) break;
+            const auto& buffer = cache->getBufferRef();
+            expectEquals(buffer.getNumChannels(),2);
+            expectEquals(buffer.getNumSamples(),2048);
+            bool identical = buffer.getNumChannels()==2 && buffer.getNumSamples()==2048;
+            if (identical)
+                for (int c=0;c<2 && identical;++c)
+                    for (int i=0;i<2048 && identical;++i)
+                        identical = buffer.getSample(c,i)==audio->buffer.getSample(c,i);
+            expect(identical,"Undo must restore identical source samples");
+        }
+        beginTest("Bulk delete restores the same original IDs");
+        auto* second = clips.createAudioClip("Second fixture",juce::File());
+        expect(second != nullptr);
+        if (!second) return;
+        const auto secondId=second->getID();
+        DAW::MultiDeleteClipCommand bulk(clips,{id,secondId},&files);
+        bulk.execute();
+        expect(clips.getClip(id)==nullptr && clips.getClip(secondId)==nullptr);
+        bulk.undo();
+        expect(clips.getClip(id)!=nullptr && clips.getClip(secondId)!=nullptr);
+        bulk.execute();
+        expect(clips.getClip(id)==nullptr && clips.getClip(secondId)==nullptr);
+        bulk.undo();
+        expect(clips.getClip(id)!=nullptr && clips.getClip(secondId)!=nullptr);
+    }
+};
+static DeleteClipHistoryAudioTests deleteClipHistoryAudioTests;
