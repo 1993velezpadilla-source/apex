@@ -26,27 +26,9 @@
 #include "../../../Source/Bubblegum/BubblegumSendStateCore.h"
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
 
-namespace apex {
-namespace vocaltune {
+// Vocal Tune is linked from the production implementation in APEXTests.jucer.
+// Do not provide duplicate test-only definitions of its playback methods.
 
-// ── Test stubs (documented, safe) ──────────────────────────────────────────
-// The AudioEngine calls these through a nullptr-guarded integration pointer
-// (AudioEngine::renderClipInternal checks vocalTuneIntegration_ != nullptr
-// before use). Tests never set the integration, so the guarded path is never
-// taken; these stubs satisfy the linker without dragging the full
-// VocalTune analysis/editor dependency chain into the test binary.
-std::shared_ptr<const std::vector<float>> ApexTuneIntegrationCore::getTunedAudioForClip (const juce::String&) const noexcept
-{
-    return nullptr;
-}
-
-double ApexTuneIntegrationCore::getTunedAudioSampleRate (const juce::String&) const
-{
-    return 0.0;
-}
-
-} // namespace vocaltune
-} // namespace apex
 
 namespace
 {
