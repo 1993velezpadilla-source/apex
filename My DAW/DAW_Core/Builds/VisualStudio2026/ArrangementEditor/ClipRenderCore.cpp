@@ -419,6 +419,7 @@ namespace ArrangementEditor
         m_touchPanFromUnselected = false;
         m_touchMenuPending = false;
         m_headerTouchPending = false;
+        m_toolTapPending = m_toolTapCancelled = false;
         if (!m_model)
         {
             if (auto* parent = getParentComponent())
@@ -448,6 +449,27 @@ namespace ArrangementEditor
         }
 
         const Zone z = hitTestZone(e.getPosition());
+
+        // Explicit tools take precedence over the Select tool's first-tap
+        // selection and edge handles. Destructive touch edits wait for release.
+        if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
+        {
+            const auto tool = view->getToolState().getActiveTool();
+            const bool header = z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn;
+            if (!header && tool != EditorTool::Select && tool != EditorTool::Stretch)
+            {
+                if (DAW::ApexPointerPolicy::isDirect(e))
+                {
+                    m_toolTapPending = true;
+                    m_toolTapEpoch = view->getTouchGestureEpoch();
+                    m_toolTapMode = (int)tool;
+                    m_toolTapScreen = e.getScreenPosition();
+                    return;
+                }
+                view->mouseDown(e.getEventRelativeTo(view));
+                return;
+            }
+        }
 
         // Preset curve toggle: the pitch/stretch/mode badges in the name bar
         // act as the button. Consume the click so it does not start a drag.
@@ -572,6 +594,13 @@ namespace ArrangementEditor
 
     void ClipRenderCore::mouseDrag(const juce::MouseEvent& e)
     {
+        if (m_toolTapPending)
+        {
+            if (!TouchNavigationMath::withinTapSlop(m_toolTapScreen.x,m_toolTapScreen.y,
+                e.getScreenPosition().x,e.getScreenPosition().y))
+                m_toolTapCancelled = true;
+            return;
+        }
         if (m_headerTouchPending) return;
         if (m_touchMenuPending && ! TouchNavigationMath::withinTapSlop(
                 m_touchMenuDownScreen.x, m_touchMenuDownScreen.y,
@@ -800,6 +829,18 @@ namespace ArrangementEditor
 
     void ClipRenderCore::mouseUp(const juce::MouseEvent& e)
     {
+        if (m_toolTapPending)
+        {
+            m_toolTapPending = false;
+            if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
+                if (!m_toolTapCancelled && !s_viewOnlyMode.load(std::memory_order_relaxed)
+                    && view->getTouchGestureEpoch() == m_toolTapEpoch
+                    && (int)view->getToolState().getActiveTool() == m_toolTapMode
+                    && TouchNavigationMath::withinTapSlop(m_toolTapScreen.x,m_toolTapScreen.y,
+                        e.getScreenPosition().x,e.getScreenPosition().y))
+                    view->mouseDown(e.getEventRelativeTo(view));
+            return;
+        }
         if (m_headerTouchPending)
         {
             const auto zone = m_activeZone;
