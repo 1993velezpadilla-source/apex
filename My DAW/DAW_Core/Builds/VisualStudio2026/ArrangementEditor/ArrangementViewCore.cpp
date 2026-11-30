@@ -16,6 +16,7 @@
 #include "ClipGroupMoveCore.h"
 #include "ClipGlueStaticJobCore.h"
 #include "ClipGlueHistoryCore.h"
+#include "ClipCheckedDeleteCore.h"
 #include "ClipMuteCore.h"
 #include "ClipEraserCore.h"
 #include "ClipTimePitchBridgeCore.h"
@@ -4423,6 +4424,11 @@ namespace ArrangementEditor
                 if (auto* c = m_clipState.findClip(id))
                     snapshots.push_back(*c);
 
+            if (!snapshots.empty() && m_engineClipManager)
+            {
+                deleteAudioSnapshotsChecked(snapshots, snapshots.size() > 1 ? "Delete Clips" : "Delete Clip");
+                return true;
+            }
             if (!snapshots.empty())
             {
                 m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
@@ -7317,6 +7323,76 @@ namespace ArrangementEditor
     // Standard DAW clip operations
     // =========================================================================
 
+    bool ArrangementViewCore::deleteAudioSnapshotsChecked(
+        const std::vector<ArrangementClipModel>& snapshots, const juce::String& label)
+    {
+        auto fail = [this](const juce::String& why)
+        {
+            if (onClipEditInfoChanged) onClipEditInfoChanged(why);
+            juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, "APEX " + juce::String("Edit"), why);
+            return false;
+        };
+        if (snapshots.empty() || m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy)
+            return false;
+        if (!m_engineClipManager || !m_engineAudioFiles || !glueProjectFile || !glueTransportStopped
+            || !glueTransportStopped() || !m_automationManager || !m_clipRegionPlugins || !glueHasVocalTuneState)
+            return fail("Stop playback/recording. The complete clip state must be available.");
+        const auto project = glueProjectFile();
+        auto* manager = m_engineClipManager;
+        auto* files = m_engineAudioFiles;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto guard = [safe, project, manager, files]
+        {
+            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy
+                && safe->m_engineClipManager == manager && safe->m_engineAudioFiles == files
+                && safe->glueProjectFile && safe->glueProjectFile() == project
+                && safe->glueTransportStopped && safe->glueTransportStopped();
+        };
+        auto validate = [safe, manager, label](const DAW::ClipID& id)
+        {
+            if (!safe || !safe->m_clipRegionPlugins || !safe->m_automationManager
+                || !safe->glueHasVocalTuneState) return false;
+            auto* audio = dynamic_cast<DAW::AudioClip*>(manager->getClip(id));
+            if (!audio || !audio->isPlaylistAudible()
+                || safe->m_clipRegionPlugins->hasPluginsForClip(id)
+                || safe->m_automationManager->captureClipAutomationState(id).getNumChildren() > 0
+                || safe->glueHasVocalTuneState(id)
+                || (label.startsWith("Cut") && audio->isPeakNormalizeActive()))
+                return false;
+            for (const auto& mapping : safe->m_uuidToEngineId)
+                if (mapping.second == id)
+                    if (const auto* model = safe->m_clipState.findClip(mapping.first))
+                        return !model->locked;
+            return false;
+        };
+        std::vector<DAW::ClipID> ids;
+        for (const auto& snapshot : snapshots)
+        {
+            const auto found = m_uuidToEngineId.find(snapshot.id);
+            if (found == m_uuidToEngineId.end() || !validate(found->second))
+                return fail("Selection contains locked, unloaded or externally processed clips. No clips changed.");
+            ids.push_back(found->second);
+        }
+        auto captured = GlueRender::ClipGlueTransaction::capture(*manager, *files, ids);
+        if (captured.size() != ids.size())
+            return fail("Could not preserve the selected audio. No clips changed.");
+        auto changed = [safe, ids](bool deleted)
+        {
+            if (!safe) return;
+            std::set<juce::Uuid> selected;
+            if (!deleted)
+                for (const auto& mapping : safe->m_uuidToEngineId)
+                    if (std::find(ids.begin(),ids.end(),mapping.second) != ids.end())
+                        selected.insert(mapping.first);
+            safe->m_selection.setSelection(selected);
+            safe->refreshAutoCrossfadesForAllTracks();
+        };
+        if (!DAW::CommandManager::getInstance().executeChecked(std::make_unique<ClipCheckedDelete>(
+                *manager,*files,std::move(captured),label,guard,validate,changed)))
+            return fail("Edit could not be safely committed.");
+        return true;
+    }
+
     void ArrangementViewCore::onClipCut(ArrangementClipModel* clip)
     {
         purgeInvalidSelectedClips();
@@ -7328,10 +7404,20 @@ namespace ArrangementEditor
         }
         DBG("[CRASH TRACE] action=clip_cut file=ArrangementViewCore track=" << clip->trackIndex
             << " clip=" << formatUuidShort(clip->id));
-        m_clipboardClips.assign(1, *clip);
+        ArrangementClipModel snapshot = *clip;
+        if (m_engineClipManager)
+        {
+            if (deleteAudioSnapshotsChecked({snapshot}, "Cut Clip"))
+            {
+                m_clipboardClips.assign(1, snapshot);
+                m_clipboardWasCut = true;
+            }
+            return;
+        }
+        if (snapshot.locked || m_viewOnlyMode) return;
+        m_clipboardClips.assign(1, snapshot);
         m_clipboardWasCut = true;
 
-        ArrangementClipModel snapshot = *clip;
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             "Cut Clip",
             [this, snapshot]() { m_clipState.removeClip(snapshot.id); m_selection.deselectAll(); },
@@ -7368,6 +7454,17 @@ namespace ArrangementEditor
 
         if (snapshots.empty()) return;
 
+        if (cut && m_engineClipManager)
+        {
+            if (deleteAudioSnapshotsChecked(snapshots, snapshots.size() > 1 ? "Cut Clips" : "Cut Clip"))
+            {
+                m_clipboardClips = snapshots;
+                m_clipboardWasCut = true;
+            }
+            return;
+        }
+        if (cut && (m_viewOnlyMode || std::any_of(snapshots.begin(),snapshots.end(),
+            [](const auto& clip) { return clip.locked; }))) return;
         m_clipboardClips = snapshots;
         m_clipboardWasCut = cut;
 
@@ -7469,6 +7566,12 @@ namespace ArrangementEditor
             << " clip=" << formatUuidShort(clip->id));
 
         ArrangementClipModel snapshot = *clip;
+        if (m_engineClipManager)
+        {
+            deleteAudioSnapshotsChecked({snapshot}, "Delete Clip");
+            return;
+        }
+        if (snapshot.locked || m_viewOnlyMode) return;
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             "Delete Clip",
             [this, snapshot]() { m_selection.deselectClip(snapshot.id); m_clipState.removeClip(snapshot.id); },
