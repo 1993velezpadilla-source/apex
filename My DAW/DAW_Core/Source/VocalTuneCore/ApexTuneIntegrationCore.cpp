@@ -332,9 +332,14 @@ ApexTuneIntegrationCore::readTunedAudio (const juce::String& clipId) const noexc
     auto published=std::atomic_load_explicit(&publishedAudioSnapshot_,std::memory_order_acquire);
     if (!published) return {};
     auto it=published->clips.find(clipId);
-    if(it==published->clips.end() || it->second.bypassed) return {};
+    if(it==published->clips.end()) return {};
     TunedAudioRead result{it->second.tunedAudio,it->second.tunedSampleRate};
-    return result.valid()?result:TunedAudioRead{};
+    if (!result.valid()) return {};
+    result.hasRenderedSource = true;
+    // Bypass still selects the dry source, but does not reintroduce the
+    // artificial per-fragment gain attack on a committed tuned source.
+    if (it->second.bypassed) return {nullptr, 0.0, true};
+    return result;
 }
 
 std::shared_ptr<const std::vector<float>>
