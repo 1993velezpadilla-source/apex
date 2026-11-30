@@ -194,8 +194,8 @@ public:
             g.setFont(juce::Font(10.f));
             g.setColour(juce::Colour(0xffa393c9));
             if (rowHeight >= 54)
-                g.drawText(main ? "MAIN" : target ? "TARGET" : "TAKE",
-                           18, y + rowHeight - 27, 62, 16,
+                g.drawText(main && target ? "MAIN / TARGET" : main ? "MAIN" : target ? "TARGET" : "TAKE",
+                           18, y + rowHeight - 27, 105, 16,
                            juce::Justification::centredLeft);
             auto soloRect = juce::Rectangle<int>(126,
                 y + juce::jmax(0, (rowHeight - 25) / 2), 27, 25);
@@ -336,6 +336,11 @@ public:
         const int contentY = y + (inlineMode_ ? 0 : scrollY_) - firstY;
         if (contentY < 0) return nullptr;
         int targetRow = contentY / rowHeight;
+        // Match the rendered lane cap and do not hit hidden rows below the viewport.
+        if (y < 0 || y >= getHeight() - (inlineMode_ ? 0 : 22)
+            || (!inlineMode_ && y < firstY)
+            || (inlineMode_ && targetRow >= 128))
+            return nullptr;
         for (const auto& p : track->getPlaylists())
         {
             if (inlineMode_ && p.id == track->getMainPlaylistId())
@@ -484,6 +489,7 @@ private:
         renamePlaylistId_.clear();
         const auto text = renameEditor_.getText().trim();
         renameEditor_.setVisible(false);
+        if (!modificationAllowed()) return;
         if (auto* track = tracks_.getTrack(trackId_))
             if (track->renamePlaylist(id, text))
                 notifyMutation();
@@ -676,7 +682,8 @@ private:
             false, [weakThis, validContext, selectedAtOpen, startAtOpen, endAtOpen, targetAtOpen]
             {
                 if (auto* t = validContext())
-                    if (weakThis->selectedPlaylist_ == selectedAtOpen
+                    if (selectedAtOpen.isNotEmpty() && startAtOpen >= 0 && endAtOpen > startAtOpen
+                        && weakThis->selectedPlaylist_ == selectedAtOpen
                         && weakThis->selectionStart_ == startAtOpen
                         && weakThis->selectionEnd_ == endAtOpen
                         && t->getTargetPlaylistId() == targetAtOpen)
