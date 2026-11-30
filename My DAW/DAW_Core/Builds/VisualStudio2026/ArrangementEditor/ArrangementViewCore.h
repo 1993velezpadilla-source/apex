@@ -13,6 +13,7 @@
 #include "ArrangementSelectionCore.h"
 #include "ArrangementZoomCore.h"
 #include "ArrangementUndoCore.h"
+#include "ClipCheckedCopyCore.h"
 #include <optional>
 #include "EditorToolCore.h"
 #include "EditorToolSelectorCore.h"
@@ -787,6 +788,12 @@ namespace ArrangementEditor
         // Clipboard — holds every copied/cut clip (multi-clip capable).
         // Relative startTime/trackIndex offsets are preserved on paste.
         std::vector<ArrangementClipModel> m_clipboardClips;
+        std::vector<ClipCheckedCopy::Snapshot> m_clipboardAudio;
+        juce::File m_clipboardProject;
+        double m_clipboardRate = 0.0;
+        std::vector<ClipCheckedCopy::Snapshot> captureCopyAudio(const std::vector<ArrangementClipModel>& models);
+        bool publishCopiedAudio(const std::vector<ClipCheckedCopy::Snapshot>& sources,
+            const std::vector<ArrangementClipModel>& destinations, const juce::String& label);
         bool                              m_clipboardWasCut = false;
 
         // ── Clip drag / ghost ─────────────────────────────────────────────
