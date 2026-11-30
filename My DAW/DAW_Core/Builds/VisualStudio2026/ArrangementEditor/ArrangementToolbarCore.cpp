@@ -1,6 +1,7 @@
 // ===========================================================================
 // ArrangementToolbarCore.cpp
 // ===========================================================================
+#include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
 #include "ArrangementToolbarCore.h"
 
 namespace ArrangementEditor
@@ -404,6 +405,7 @@ namespace ArrangementEditor
         {
             if (btn.bounds.contains(e.getPosition()))
             {
+                if (btn.tool == EditorTool::Glue) return; // pending real audio consolidation
                 DBG("[Toolbar] Button clicked: " << toolName(btn.tool));
                 m_toolState.setActiveTool(btn.tool);
                 if (onToolChanged) onToolChanged(btn.tool);
@@ -432,62 +434,8 @@ namespace ArrangementEditor
                     ? (juce::String(" [") + juce::String::charToString(key) + juce::String("]"))
                     : juce::String();
 
-                switch (btn.tool)
-                {
-                case EditorTool::Select:
-                    tip = "Select Tool" + keyStr
-                        + "\nClick to select clips. Drag to move selected clips."
-                        + "\nHold Shift for multi-select. Hold Ctrl to marquee-select.";
-                    break;
-                case EditorTool::Split:
-                    tip = "Blade Tool" + keyStr
-                        + "\nClick on a clip to split it at the cursor position."
-                        + "\nHold Shift to snap the split to the grid.";
-                    break;
-                case EditorTool::RazorEdit:
-                    tip = "Razor Edit" + keyStr
-                        + "\nClick and drag across tracks to define a time range."
-                        + "\nThe selected region can then be deleted or moved.";
-                    break;
-                case EditorTool::Eraser:
-                    tip = "Eraser Tool" + keyStr
-                        + "\nClick on a clip to delete it."
-                        + "\nDrag across multiple clips to delete them all at once.";
-                    break;
-                case EditorTool::Draw:
-                    tip = "Draw Tool" + keyStr
-                        + "\nClick on an empty track lane to create a new clip."
-                        + "\nIn automation lanes, drag to draw automation curves.";
-                    break;
-                case EditorTool::Glue:
-                    tip = "Glue Tool" + keyStr
-                        + "\nClick on a clip to merge it with its adjacent clip."
-                        + "\nAdjacent clips must be on the same track and touching.";
-                    break;
-                case EditorTool::Mute:
-                    tip = "Mute Tool" + keyStr
-                        + "\nClick on a clip to toggle mute on or off."
-                        + "\nMuted clips are silent during playback but remain in place.";
-                    break;
-                case EditorTool::Stretch:
-                    tip = "Stretch Tool" + keyStr
-                        + "\nDrag the edge of a clip to time-stretch or compress it."
-                        + "\nHold Alt to preserve pitch during stretch.";
-                    break;
-                case EditorTool::Zoom:
-                    tip = "Zoom Tool" + keyStr
-                        + "\nClick to zoom in on the timeline."
-                        + "\nAlt+Click to zoom out. Drag to zoom into a region.";
-                    break;
-                case EditorTool::TimeScrub:
-                    tip = "Scrub Tool" + keyStr
-                        + "\nDrag across the timeline to scrub through audio."
-                        + "\nThe playhead follows your cursor at variable speed.";
-                    break;
-                default:
-                    tip = btn.label + keyStr;
-                    break;
-                }
+                tip = toolName(btn.tool) + (btn.tool == EditorTool::Glue ? juce::String{} : keyStr)
+                    + "\n" + DAW::phoneui::toolHint(toolName(btn.tool));
                 m_currentTooltip = tip;
                 return;
             }
