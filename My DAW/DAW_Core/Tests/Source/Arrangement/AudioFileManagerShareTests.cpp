@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueOfflineCore.h"
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/CommandCore/GeneralCommands.h"
@@ -306,3 +307,72 @@ public:
     }
 };
 static DeleteClipHistoryAudioTests deleteClipHistoryAudioTests;
+
+class GlueOfflineAudioTests final : public juce::UnitTest
+{
+public:
+    GlueOfflineAudioTests() : juce::UnitTest("glue.offline.wav.v1", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor::GlueRender;
+        const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("apex-glue-test-" + juce::Uuid().toString());
+        struct Cleanup { juce::File dir; ~Cleanup() { dir.deleteRecursively(); } } cleanup{dir};
+        for (double rate : {44100.0, 48000.0, 96000.0})
+        {
+            beginTest("Trimmed mono/stereo sources, gaps, and cross-block readback at " + juce::String(rate));
+            auto mono = std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            mono->sampleRate = rate;
+            mono->buffer.setSize(1, 5000);
+            auto stereo = std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            stereo->sampleRate = rate;
+            stereo->buffer.setSize(2, 5000);
+            for (int s = 0; s < 5000; ++s)
+            {
+                mono->buffer.setSample(0, s, float(s % 97 - 48) / 128.0f);
+                stereo->buffer.setSample(0, s, float(s % 31 - 15) / 32.0f);
+                stereo->buffer.setSample(1, s, float(s % 53 - 26) / 64.0f);
+            }
+            std::vector<AudioSlice> input{
+                {{19000, 250, 1, false}, stereo, 87, false},
+                {{10000, 4200, 1, false}, mono, 123, false},
+                {{16000, 31, 1, false}, stereo, 0, true}};
+            const auto out = dir.getChildFile("merge-" + juce::String(rate) + ".wav");
+            const auto result = stageAudio(input, rate, out);
+            expect(result.success, result.error);
+            if (!result.success) continue;
+            expectEquals(result.plan.start, std::int64_t(10000));
+            expectEquals(result.plan.length, std::int64_t(9250));
+            juce::WavAudioFormat wav;
+            auto stream = out.createInputStream();
+            expect(stream != nullptr);
+            if (!stream) continue;
+            auto reader = std::unique_ptr<juce::AudioFormatReader>(wav.createReaderFor(stream.release(), true));
+            expect(reader != nullptr);
+            if (!reader) continue;
+            juce::AudioBuffer<float> decoded(2, 9250);
+            expect(reader->read(&decoded, 0, 9250, 0, true, true));
+            bool equal = true;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int s = 0; s < 9250; ++s)
+                {
+                    const float expected = s < 4200 ? mono->buffer.getSample(0, s + 123)
+                        : s >= 9000 ? stereo->buffer.getSample(ch, s - 9000 + 87) : 0.0f;
+                    equal = equal && decoded.getSample(ch, s) == expected;
+                }
+            expect(equal, "Timeline offsets, trim, stereo and digital silence must round-trip exactly");
+            reader.reset();
+            beginTest("Reject invalid source ranges and existing destination without changing any file");
+            expect(!stageAudio(input, rate, out).success);
+            auto invalid = input;
+            invalid[0].firstSample = 4999;
+            const auto refused = dir.getChildFile("refused-" + juce::String(rate) + ".wav");
+            expect(!stageAudio(invalid, rate, refused).success);
+            expect(!refused.exists());
+            expect(out.existsAsFile());
+            expect(!stageAudio(input, rate + 1.0, refused).success);
+            expect(!refused.exists());
+        }
+    }
+};
+static GlueOfflineAudioTests glueOfflineAudioTests;
