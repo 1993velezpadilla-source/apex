@@ -50,10 +50,8 @@ namespace ArrangementEditor::GlueRender
             engineRate_ = engineRate;
             lastGain_ = initialGain;
             targetGain_ = clip.getGain();
-            const float angle = (juce::jlimit(-1.0f, 1.0f, clip.getClipPan()) + 1.0f)
-                * 0.25f * juce::MathConstants<float>::pi;
-            panLeft_ = std::cos(angle);
-            panRight_ = std::sin(angle);
+            DAW::SoundEngine::ApexClipGainFadeCore::panGains(clip.getClipPan(),
+                clip.hasBakedStereoMix(), panLeft_, panRight_);
             length_ = static_cast<int>(clip.getLength());
             fadeIn_ = static_cast<int>(clip.getFadeInLength());
             fadeOut_ = static_cast<int>(clip.getFadeOutLength());
