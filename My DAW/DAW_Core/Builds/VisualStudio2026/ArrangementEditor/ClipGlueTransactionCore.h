@@ -112,7 +112,7 @@ namespace ArrangementEditor::GlueRender
                 if (!clip || !audio || !o.audio
                     || &audio->getBufferRef() != &o.audio->getBufferRef()
                     || audio->sampleRate != o.audio->sampleRate
-                    || !clip->getState().isEquivalentTo(o.state))
+                    || !sameEditState(clip->getState(), o.state))
                     return false;
             }
 
@@ -168,6 +168,17 @@ namespace ArrangementEditor::GlueRender
         }
 
     private:
+        static bool sameEditState(juce::ValueTree current, const juce::ValueTree& original)
+        {
+            auto expected = original.createCopy();
+            current = current.createCopy();
+            // Selection is UI focus, not an audio edit. Undo/redo should
+            // remain valid after clicking a different clip.
+            current.removeProperty(DAW::IDs::SELECTED, nullptr);
+            expected.removeProperty(DAW::IDs::SELECTED, nullptr);
+            return current.isEquivalentTo(expected);
+        }
+
         bool remove(const DAW::ClipID& id)
         {
             if (!clips_.deleteClip(id)) return false;
