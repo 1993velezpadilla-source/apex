@@ -291,6 +291,7 @@ juce::ValueTree AudioClip::getState() const
     state.setProperty("peakNormalizeEndSample", (juce::int64)peakNormalizeEndSample_, nullptr);
     state.setProperty("peakNormalizeTargetDb", peakNormalizeTargetDb_, nullptr);
     state.setProperty(IDs::GAIN, gain_, nullptr);
+    state.setProperty("bakedStereoMix", hasBakedStereoMix(), nullptr);
     state.setProperty(IDs::CLIP_PAN, clipPan_.load(std::memory_order_relaxed), nullptr);
     state.setProperty(IDs::REVERSED, reversed_, nullptr);
     state.setProperty("pitch", pitchTargetSemitones_.load(std::memory_order_relaxed), nullptr);
@@ -331,6 +332,7 @@ void AudioClip::restoreState(const juce::ValueTree& state)
         peakNormalizeTargetDb_ = 0.0f;
     }
     gain_ = state.getProperty(IDs::GAIN, 1.0f);
+    bakedStereoMix_.store(static_cast<bool>(state.getProperty("bakedStereoMix", false)), std::memory_order_relaxed);
     clipPan_.store(juce::jlimit(-1.0f, 1.0f, (float)state.getProperty(IDs::CLIP_PAN, 0.0f)), std::memory_order_relaxed);
     reversed_ = static_cast<bool>(state.getProperty(IDs::REVERSED, false));
     pitchTargetSemitones_.store(juce::jlimit(-36.f, 36.f,
