@@ -206,6 +206,32 @@ int main()
         }
     for (int count=0;count<=128;++count)
         if (Radial::pageCount(count)!=(count==0?1:(count+6)/7)) return 92;
+    for (int count=0;count<=128;++count)
+    {
+        const int slots=Radial::slotCount(count);
+        if (count>7 && slots!=8) return 92;
+        int seen=0;
+        for(int page=0;page<Radial::pageCount(count);++page)
+            for(int slot=0;slot<slots;++slot)
+            {
+                const int item=Radial::actionAtSlot(slot,count,page);
+                if (item==-2 && (slot!=7 || page+1>=Radial::pageCount(count))) return 92;
+                if (item>=0 && item!=seen++) return 92;
+                if (item<0 && slot<7 && page*7+slot<count) return 92;
+            }
+        if (seen!=count) return 92;
+    }
+    constexpr double pi=3.14159265358979323846;
+    for(int slots=2;slots<=8;++slots)
+        for(int slot=0;slot<slots;++slot)
+        {
+            const double boundary=-pi/2+slot*2*pi/slots;
+            const double mid=boundary+pi/slots;
+            if (Radial::safeSectorAt(70*std::cos(boundary),70*std::sin(boundary),0,0,34,100,slots)!=-1
+                || Radial::safeSectorAt(70*std::cos(mid),70*std::sin(mid),0,0,34,100,slots)!=slot
+                || Radial::safeSectorAt(35*std::cos(mid),35*std::sin(mid),0,0,34,100,slots)!=-1) return 92;
+        }
+
     if (Radial::pageCount(7)!=1 || Radial::pageCount(8)!=2
         || Radial::opacityAt(0.82,1.0,0.0)!=0.82
         || Radial::opacityAt(0.82,1.0,1.0)!=1.0) return 92;
