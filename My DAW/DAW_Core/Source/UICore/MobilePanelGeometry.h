@@ -7,6 +7,36 @@ namespace DAW::mobile
 {
 struct PanelBounds { int x, y, width, height; };
 
+// Logic-style touch blade: aim freely in X, then lock the cut position
+// on a downward swipe. Release commits only a completed downward stroke.
+struct TouchBladeGesture
+{
+    bool active = false, armed = false;
+    int source = -1, startY = 0, aimX = 0;
+    constexpr void begin(int id, int x, int y) noexcept
+    { active = true; armed = false; source = id; startY = y; aimX = x; }
+    constexpr void move(int id, int x, int y) noexcept
+    {
+        if (!active) return;
+        if (id != source) { cancel(); return; }
+        const int dy = y - startY;
+        if (!armed)
+        {
+            if (dy >= 24) armed = true;
+            else if (dy <= -24) { cancel(); return; }
+            else aimX = x;
+        }
+        else if (dy < 12) armed = false;
+    }
+    constexpr bool release(int id, int y) noexcept
+    {
+        const bool commit = active && armed && id == source && y - startY >= 24;
+        cancel(); return commit;
+    }
+    constexpr void cancel() noexcept { active = armed = false; source = -1; }
+};
+
+
 // Direct-pointer scissors: horizontal positioning is reversible; a downward
 // gesture freezes the cut coordinate. Only release beyond the commit threshold
 // performs the edit. A second finger or changed navigation epoch cancels it.
