@@ -35,6 +35,29 @@ namespace DAW::SoundEngine
             return g;
         }
 
+        // Ordinary clips retain equal-power pan. A baked stereo source already
+        // contains that pan law, so its new center position must be unity.
+        // Subsequent pan edits remain available using a stereo balance law.
+        static void panGains(float pan, bool bakedStereo, float& left, float& right) noexcept
+        {
+            pan = std::clamp(pan, -1.0f, 1.0f);
+            if (bakedStereo)
+            {
+                left = pan > 0.0f ? 1.0f - pan : 1.0f;
+                right = pan < 0.0f ? 1.0f + pan : 1.0f;
+                return;
+            }
+            constexpr float pi = 3.14159265358979323846f;
+            const float angle = (pan + 1.0f) * 0.25f * pi;
+            left = std::cos(angle);
+            right = std::sin(angle);
+        }
+
+        static float initialGain(float target, bool bakedStereo) noexcept
+        {
+            return bakedStereo ? target : 0.0f;
+        }
+
         static float smoothingCoefficient(double sampleRate) noexcept
         {
             return float(1.0 - std::exp(-1.0 / std::max(1.0, sampleRate * 0.010)));
