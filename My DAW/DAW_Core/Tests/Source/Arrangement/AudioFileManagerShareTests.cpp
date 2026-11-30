@@ -860,6 +860,86 @@ public:
                         expect(tuning.matchesEditSnapshot(ids[i],snapshots[i]));
                     }
                 }
+
+                beginTest("Cross-tool tuned Glue, Duplicate, Eraser, Cut and Paste share checked history");
+                using Copy = ArrangementEditor::ClipCheckedCopy;
+                using Delete = ArrangementEditor::ClipCheckedDelete;
+                auto& history = DAW::CommandManager::getInstance();
+                history.clearHistory();
+                struct ResetHistory { DAW::CommandManager& h; ~ResetHistory(){h.clearHistory();} } reset{history};
+                ArrangementEditor::CheckedClipFx attachments{nullptr,nullptr,nullptr,&tuning};
+                auto allow=[] { return true; };
+                auto validate=[](const DAW::ClipID&) { return true; };
+                const juce::String duplicate="cross-tool-duplicate", pasted="cross-tool-paste";
+                for (int cycle=0;cycle<32;++cycle)
+                {
+                    history.clearHistory();
+                    auto merged = std::make_unique<ClipGlueTransaction>(clips,files,selection.originals,
+                        tunedJob.staged,tunedJob.prepared,&tuning);
+                    const auto mergedId=merged->mergedId();
+                    expect(history.executeChecked(std::make_unique<GlueHistoryCommand>(
+                        std::move(merged),allow)));
+                    auto mergedSnapshot=ClipGlueTransaction::capture(clips,files,{mergedId});
+                    expectEquals(int(mergedSnapshot.size()),1);
+                    if(mergedSnapshot.size()!=1) return;
+                    auto baked=files.getCachedAudioSnapshot(mergedId);
+                    expect(baked!=nullptr);
+                    expect(history.executeChecked(std::make_unique<Copy>(clips,files,mergedSnapshot,
+                        std::vector<Copy::Destination>{{duplicate,"vocal-track","main",2500}},
+                        "Duplicate",allow,Copy::Changed{},attachments)));
+                    auto dup=ClipGlueTransaction::capture(clips,files,{duplicate});
+                    expectEquals(int(dup.size()),1);
+                    if(dup.size()!=1) return;
+                    expect(history.executeChecked(std::make_unique<Delete>(clips,files,dup,
+                        "Eraser",allow,validate,Delete::Changed{},attachments)));
+                    expect(history.executeChecked(std::make_unique<Delete>(clips,files,mergedSnapshot,
+                        "Cut",allow,validate,Delete::Changed{},attachments)));
+                    expect(tuning.restoreEditSnapshot(pasted,snapshots[0]));
+                    expect(!history.executeChecked(std::make_unique<Copy>(clips,files,mergedSnapshot,
+                        std::vector<Copy::Destination>{{pasted,"vocal-track","main",3500}},
+                        "Paste",allow,Copy::Changed{},attachments)));
+                    expect(tuning.matchesEditSnapshot(pasted,snapshots[0]));
+                    tuning.onClipDeleted(pasted);
+                    expect(history.executeChecked(std::make_unique<Copy>(clips,files,mergedSnapshot,
+                        std::vector<Copy::Destination>{{pasted,"vocal-track","main",3500}},
+                        "Paste",allow,Copy::Changed{},attachments)));
+                    expectEquals(history.getUndoCount(),5);
+                    expect(history.undo()); // paste
+                    expect(tuning.restoreEditSnapshot(mergedId,snapshots[0]));
+                    expect(!history.undo()); // cut: orphaned tuning must survive
+                    expectEquals(history.getUndoCount(),4);
+                    expect(tuning.matchesEditSnapshot(mergedId,snapshots[0]));
+                    tuning.onClipDeleted(mergedId);
+                    expect(history.undo()); // cut
+                    expect(history.undo()); // eraser
+                    expect(history.undo()); // duplicate
+                    expect(history.undo()); // glue
+                    expectEquals(history.getRedoCount(),5);
+                    for(std::size_t i=0;i<ids.size();++i)
+                        expect(tuning.matchesEditSnapshot(ids[i],snapshots[i]));
+                    auto* blocker=clips.createAudioClip("Gap blocker",juce::File());
+                    expect(blocker!=nullptr);
+                    if(!blocker) return;
+                    blocker->setTrackID("vocal-track");
+                    blocker->setPlaylistId("main");
+                    blocker->setStartPosition(1150);
+                    blocker->setLength(20);
+                    const auto blockerId=blocker->getID();
+                    expect(!history.redo());
+                    expectEquals(history.getRedoCount(),5);
+                    clips.deleteClip(blockerId);
+                    for(int i=0;i<5;++i) expect(history.redo());
+                    auto finalAudio=files.getCachedAudioSnapshot(pasted);
+                    expect(finalAudio && baked && &finalAudio->getBufferRef()==&baked->getBufferRef());
+                    for(int i=0;i<5;++i) expect(history.undo());
+                    expectEquals(history.getUndoCount(),0);
+                    for(std::size_t i=0;i<ids.size();++i)
+                    {
+                        expect(clips.getClip(ids[i])!=nullptr);
+                        expect(tuning.matchesEditSnapshot(ids[i],snapshots[i]));
+                    }
+                }
+                history.clearHistory();
             }
         }
         auto* pitchClip = dynamic_cast<DAW::AudioClip*>(clips.getClip(ids[0]));
