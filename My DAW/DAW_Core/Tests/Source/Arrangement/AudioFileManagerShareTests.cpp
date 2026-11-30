@@ -1101,6 +1101,10 @@ public:
                         lane.addPoint(1000,0.2f);
                         lane.addPoint(1050,0.8f);
                         lane.addPoint(1100,0.4f);
+                        lane.setCurveToNext(0,DAW::AutomationCurveType::Smooth);
+                        lane.setTensionToNext(0,0.73f);
+                        lane.setCurveToNext(1,DAW::AutomationCurveType::Wave);
+                        lane.setTensionToNext(1,-0.45f);
                         auto state=lane.getState();
                         state.setProperty("trackId",track,nullptr);
                         state.setProperty("parameterId",parameter,nullptr);
