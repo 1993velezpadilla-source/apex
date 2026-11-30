@@ -788,9 +788,8 @@ private:
             viewport_.setViewedComponent(&content_, false);
             viewport_.setScrollBarsShown(true, false);
             viewport_.setScrollBarThickness(4);
-            addChildComponent(hint_);
             hint_.setAlwaysOnTop(true);
-            hint_.onDismiss = [this] { hintAnchor_ = nullptr; resized(); };
+            hint_.onDismiss = [this] { hintAnchor_ = nullptr; };
             viewport_.onVisibleAreaChanged = [this] { updateHintAnchor(); };
             viewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::all);
             const auto& a = Theme::getInstance().apex;
@@ -803,6 +802,11 @@ private:
             hint_.onDismiss = {};
             viewport_.setViewedComponent(nullptr, false);
             for (auto& item : controls_) item.component->setLookAndFeel(nullptr);
+        }
+        void attachHintHost(juce::Component& host)
+        {
+            clearHint();
+            host.addChildComponent(hint_);
         }
         std::function<void()> onCommand;
         void addCommand(const PhoneToolEntry& entry)
@@ -823,11 +827,9 @@ private:
             ptr->commandAvailable = static_cast<bool>(action);
             ptr->onHint = [this, ptr](const juce::String& title, const juce::String& description)
             {
-                const auto fit = mobile::phoneToolHintLayout(getWidth(), getHeight(), true);
-                if (fit.hint.height <= 0) return;
                 hintAnchor_ = ptr;
+                if (!positionHint()) { clearHint(); hintAnchor_ = nullptr; return; }
                 hint_.show(title, description);
-                resized();
                 hint_.toFront(false);
             };
             ptr->onClick = [this, ptr, action = std::move(action)]
@@ -858,9 +860,7 @@ private:
         }
         void resized() override
         {
-            const auto layout = mobile::phoneToolHintLayout(getWidth(), getHeight(), hint_.isVisible());
-            viewport_.setBounds(layout.grid.x, layout.grid.y, layout.grid.width, layout.grid.height);
-            hint_.setBounds(layout.hint.x, layout.hint.y, layout.hint.width, layout.hint.height);
+            viewport_.setBounds(getLocalBounds());
             const int columns = mobile::premiumPhoneToolsColumns(getWidth(), editing_);
             const int cellH = editing_ ? 60 : 50;
             int row = 0, col = 0;
@@ -892,20 +892,23 @@ private:
         }
         void clearHint() { hint_.dismiss(); }
     private:
+        bool positionHint()
+        {
+            auto* host = hint_.getParentComponent();
+            if (!host || !hintAnchor_ || !isShowing() || !hintAnchor_->isShowing()) return false;
+            const auto anchor = host->getLocalArea(hintAnchor_, hintAnchor_->getLocalBounds());
+            const auto grid = host->getLocalArea(&viewport_, viewport_.getLocalBounds());
+            if (!grid.contains(anchor)) return false;
+            const auto fit = mobile::phoneFloatingToolHint(host->getWidth(), host->getHeight(),
+                {anchor.getX(), anchor.getY(), anchor.getWidth(), anchor.getHeight()});
+            if (fit.bounds.height <= 0) return false;
+            hint_.setBounds(fit.bounds.x, fit.bounds.y, fit.bounds.width, fit.bounds.height);
+            hint_.setAnchor(fit.tipX);
+            return true;
+        }
         void updateHintAnchor()
         {
-            if (!hint_.isVisible() || !hintAnchor_ || hint_.getHeight() <= 0) return;
-            const auto anchor = getLocalArea(hintAnchor_, hintAnchor_->getLocalBounds());
-            const auto grid = viewport_.getBounds();
-            const int tip = anchor.getCentreX() - hint_.getX();
-            // A scrolling page must never leave the tail pointing at a
-            // different tool. Suppress the tail if its exact centre is
-            // outside the drawable contour rather than clamping sideways.
-            const bool adjacent = anchor.getY() >= grid.getY()
-                && anchor.getY() <= grid.getY() + 10
-                && grid.contains(anchor.getCentreX(), anchor.getY())
-                && tip >= 24 && tip <= hint_.getWidth() - 24;
-            hint_.setAnchor(adjacent ? tip : -1);
+            if (hint_.isVisible() && !positionHint()) clearHint();
         }
         class HintViewport final : public juce::Viewport
         {
@@ -922,7 +925,7 @@ private:
             std::function<void()> onDismiss;
             void show(const juce::String& name, const juce::String& explanation)
             {
-                title_ = name; text_ = explanation; anchorX_ = -1;
+                title_ = name; text_ = explanation;
                 setTitle(name); setDescription(explanation);
                 setVisible(true); repaint(); startTimer(5000);
             }
@@ -994,10 +997,7 @@ private:
             void mouseDown(const juce::MouseEvent&) override { dismiss(); }
             void timerCallback() override
             {
-                // Do not reflow the grid under a pressed mouse/finger.
-                // Auto-close remains armed and completes once released.
-                if (juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
-                { startTimer(100); return; }
+                // No grid reflow, so timeout is safe during pressed input.
                 dismiss();
             }
         private:
@@ -1037,6 +1037,11 @@ private:
         void visibilityChanged() override
         {
             if (!isVisible()) { edit_.clearHint(); transport_.clearHint(); }
+        }
+        void attachHintHost(juce::Component& host)
+        {
+            edit_.attachHintHost(host);
+            transport_.attachHintHost(host);
         }
         PhoneToolsPage& editPage() noexcept { return edit_; }
         PhoneToolsPage& transportPage() noexcept { return transport_; }
@@ -1245,6 +1250,7 @@ private:
         phoneToolsParentBounds_ = parent->getLocalBounds();
         phoneToolsOverlay_ = std::move(overlay);
         parent->addAndMakeVisible(*phoneToolsOverlay_);
+        phoneToolsOverlay_->attachHintHost(*parent);
         phoneToolsOverlay_->setBounds(0, top, parent->getWidth(), bottom - top);
         phoneToolsOverlay_->toFront(false);
     }
