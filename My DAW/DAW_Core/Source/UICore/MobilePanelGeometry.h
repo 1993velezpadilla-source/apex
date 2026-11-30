@@ -158,28 +158,37 @@ constexpr int premiumPhoneToolsColumns(int width, bool editing) noexcept
 }
 
 
-// Contextual help is a compact top band, never an overlay over the tool
-// hit targets. Closing it returns the entire page to the scrollable grid.
-struct PhoneToolHintLayout
+// True floating tooltip in the host's coordinates. Tool grid geometry is
+// deliberately not an output of this function. Showing help cannot reflow it.
+struct PhoneFloatingToolHint
 {
-    PanelBounds hint{}, grid{};
+    PanelBounds bounds{};
+    int tipX = -1;
 };
-constexpr PhoneToolHintLayout phoneToolHintLayout(int width, int height, bool visible) noexcept
+constexpr PhoneFloatingToolHint phoneFloatingToolHint(int width, int height,
+    PanelBounds tool) noexcept
 {
-    if (width <= 0 || height <= 0) return {};
-    const int band = visible && width >= 160 && height >= 124
-        ? (height >= 220 ? 76 : 64) : 0;
-    const int cardWidth = width - 16 < 300 ? width - 16 : 300;
-    return {band > 0 ? PanelBounds{(width-cardWidth)/2, 0, cardWidth, band}
-                     : PanelBounds{},
-            {0, band, width, height-band}};
+    constexpr int margin = 4, cardH = 76, tailInset = 24;
+    if (width < 160 || height < cardH + margin || tool.width <= 0 || tool.height <= 0
+        || tool.x < 0 || tool.y < cardH + margin
+        || static_cast<long long>(tool.x) + tool.width > width
+        || static_cast<long long>(tool.y) + tool.height > height)
+        return {};
+    const int cardW = width - 2*margin < 300 ? width - 2*margin : 300;
+    const int centre = tool.x + tool.width/2;
+    const int preferred = centre - cardW/2;
+    const int left = preferred < margin ? margin
+        : preferred > width-cardW-margin ? width-cardW-margin : preferred;
+    const int tip = centre-left;
+    if (tip < tailInset || tip > cardW-tailInset) return {};
+    return {{left,tool.y-cardH,cardW,cardH},tip};
 }
-static_assert(phoneToolHintLayout(340,310,true).hint.y == 0);
-static_assert(phoneToolHintLayout(340,310,true).grid.y == 76);
-static_assert(phoneToolHintLayout(340,310,false).grid.height == 310);
-static_assert(phoneToolHintLayout(150,310,true).hint.height == 0);
-static_assert(phoneToolHintLayout(340,100,true).grid.height == 100);
+static_assert(phoneFloatingToolHint(390,844,{120,150,80,60}).bounds.y == 74);
+static_assert(phoneFloatingToolHint(390,844,{120,150,80,60}).tipX
+    + phoneFloatingToolHint(390,844,{120,150,80,60}).bounds.x == 160);
+static_assert(phoneFloatingToolHint(390,844,{120,30,80,60}).bounds.height == 0);
 
+// The existing Tools panel and viewport never depend on hint visibility.
 // Shared by the arranger, track list and viewport extent calculations.
 constexpr int arrangementToolbarHeight(bool compact) noexcept { return compact ? 0 : 48; }
 constexpr int arrangementRulerHeight(bool compact) noexcept { return compact ? 44 : 32; }
