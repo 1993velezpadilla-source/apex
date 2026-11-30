@@ -6,6 +6,8 @@
 #include "../../../Source/SoundEngineCore/ApexIdentityFallbackReadPlanCore.h"
 #include "../../../Source/SoundEngineCore/ApexClipGainFadeCore.h"
 #include <cmath>
+#include <vector>
+#include <algorithm>
 #include <limits>
 
 using namespace ArrangementEditor;
@@ -94,6 +96,33 @@ public:
                             expect(!ClipSplitCore::preservesIdentityReadAtSplit(start,end,end+7,
                                 ls,le-1,rs,re,cut,frames-cut,engineRate*ratio,engineRate,reversed,fadeIn,fadeOut));
                         }
+
+        beginTest("Committed tuned Split starts at stable gain while parameter changes remain smoothed");
+        for (double rate : {44100.0, 48000.0, 96000.0, 192000.0})
+            for (int cut : {1, 16, 63, 128, 255, 511})
+                for (float target : {0.125f, 0.5f, 1.0f, 1.5f})
+                {
+                    constexpr int frames = 512;
+                    std::vector<float> whole(frames), split(frames);
+                    float originalGain = Gain::initialGain(target, false, true);
+                    float leftGain = Gain::initialGain(target, false, true);
+                    float rightGain = Gain::initialGain(target, false, true);
+                    Gain::gainRamp(originalGain, target, rate, whole.data(), frames);
+                    Gain::gainRamp(leftGain, target, rate, split.data(), cut);
+                    Gain::gainRamp(rightGain, target, rate, split.data()+cut, frames-cut);
+                    expect(whole == split);
+                    expect(std::all_of(split.begin(),split.end(),[&](float g){ return g == target; }));
+                    expect(Gain::initialGain(target,false,false) == 0.0f);
+                    expect(Gain::initialGain(target,true,false) == target);
+                    const float next = target * 0.25f;
+                    Gain::gainRamp(rightGain,next,rate,split.data(),frames);
+                    expect(split.front() < target && split.front() > next);
+                    expect(split.back() < split.front() && split.back() >= next);
+                    bool monotonic = true;
+                    for (int i=1;i<frames;++i)
+                        monotonic = monotonic && split[i] <= split[i-1] && split[i] >= next;
+                    expect(monotonic);
+                }
 
         beginTest("Explicit source windows never yield zero-sample fragments");
         for (double rate : {44100.0, 48000.0, 96000.0})
