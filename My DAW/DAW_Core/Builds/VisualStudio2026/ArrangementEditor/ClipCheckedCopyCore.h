@@ -54,7 +54,7 @@ namespace ArrangementEditor
                         source[i].state.getProperty("trackID").toString(),d.track,d.start-oldStart,map);
                     if(!automation.isValid()) { copies_.clear(); return; }
                 }
-                copies_.push_back({d.id,std::move(state),source[i].audio,std::move(chain),std::move(automation)});
+                copies_.push_back({d.id,std::move(state),source[i].audio,std::move(chain),std::move(automation),source[i].tuning});
             }
         }
 
@@ -123,7 +123,7 @@ namespace ArrangementEditor
             if(!clip) return false;
             files_.shareSnapshotForClip(s.audio,s.id);
             if(!files_.getCachedAudioSnapshot(s.id)) { (void)remove(s); return false; }
-            if (!fx_.restore(s)) { (void)remove(s.id); return false; }
+            if (!fx_.restore(s)) { (void)remove(s); return false; }
             clip->notifyStateRestored();
             return true;
         }
