@@ -2,6 +2,7 @@
 // ArrangementViewCore.cpp
 // ===========================================================================
 #include "ArrangementViewCore.h"
+#include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
 #include "TouchNavigationMath.h"
 #include "ArrangementHorizontalRingCore.h"
 #include "../../../Source/UICore/BeatMakingFeaturePolicy.h"
@@ -3176,15 +3177,19 @@ namespace ArrangementEditor
                 QuickGainPopup(ArrangementViewCore& v, juce::Uuid anchorId)
                     : view(v), uuid(anchorId)
                 {
-                    setSize(154, 183);
+                    setSize(184, 220);
                     title.setText("Clip Volume", juce::dontSendNotification);
                     title.setJustificationType(juce::Justification::centred);
-                    title.setFont(juce::Font("Segoe UI", 12.0f, juce::Font::bold));
+                    title.setFont(juce::Font(juce::FontOptions(13.f, juce::Font::bold)));
+                    title.setColour(juce::Label::textColourId, DAW::Theme::getInstance().apex.color.textPrimary);
                     addAndMakeVisible(title);
 
                     knob.setSliderStyle(juce::Slider::RotaryVerticalDrag);
-                    knob.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 80, 20);
-                    knob.setRange(-60.0, 12.0, 0.0);
+                    knob.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+                    knob.setRange(-60.0, 12.0, 0.1);
+                    knob.setSkewFactorFromMidPoint(0.0);
+                    knob.setRotaryParameters(juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+                    knob.setLookAndFeel(&DAW::phoneui::clipGainLook());
                     knob.textFromValueFunction = [](double v)
                     {
                         return juce::String(v, 1) + " dB";
@@ -3193,7 +3198,7 @@ namespace ArrangementEditor
                     knob.addListener(this);
                     addAndMakeVisible(knob);
 
-                    normalizeBtn.setButtonText("N");
+                    normalizeBtn.setButtonText("Normalize: Off");
                     normalizeBtn.setTooltip("Normalize / Revert Normalize (synced with Clip Properties)");
                     normalizeBtn.setColour(juce::TextButton::buttonOnColourId,
                                            juce::Colour(0xFF2FC58C));
@@ -3212,7 +3217,7 @@ namespace ArrangementEditor
 
                     normalizeLabel.setJustificationType(juce::Justification::centredLeft);
                     normalizeLabel.setFont(juce::Font(juce::FontOptions(11.0f)));
-                    addAndMakeVisible(normalizeLabel);
+                    // State is shown by the custom Normalize control itself.
                     captureBaseline();
                     refreshNormalizeButton();
                     startTimerHz(10);
@@ -3222,17 +3227,16 @@ namespace ArrangementEditor
                 {
                     stopTimer();
                     knob.removeListener(this);
+                    knob.setLookAndFeel(nullptr);
                     commitGainGesture();
                 }
 
                 void resized() override
                 {
-                    auto area = getLocalBounds().reduced(6);
-                    title.setBounds(area.removeFromTop(21));
-                    auto footer = area.removeFromBottom(34);
+                    auto area = getLocalBounds().reduced(8);
+                    title.setBounds(area.removeFromTop(24));
+                    normalizeBtn.setBounds(area.removeFromBottom(48));
                     knob.setBounds(area);
-                    normalizeBtn.setBounds(footer.removeFromLeft(31).reduced(1));
-                    normalizeLabel.setBounds(footer.reduced(2, 0));
                 }
 
             private:
@@ -3244,8 +3248,7 @@ namespace ArrangementEditor
                     const bool normalized = valid && view.isClipPeakNormalized(uuid);
                     normalizeBtn.setEnabled(valid);
                     normalizeBtn.setToggleState(normalized, juce::dontSendNotification);
-                    normalizeLabel.setText(normalized ? "Normalized" : "Normalize",
-                                            juce::dontSendNotification);
+                    normalizeBtn.setButtonText(normalized ? "Normalize: On" : "Normalize: Off");
                 }
 
                 void captureBaseline()
@@ -3359,14 +3362,15 @@ namespace ArrangementEditor
                 juce::Uuid uuid;
                 juce::Slider knob;
                 juce::Label title, normalizeLabel;
-                juce::TextButton normalizeBtn;
+                DAW::phoneui::ToolButton normalizeBtn;
                 float initialDb = 0.0f;
                 bool gainGestureTouched = false;
                 std::vector<std::pair<juce::Uuid, float>> before;
             };
 
             auto popup = std::make_unique<QuickGainPopup>(*this, clipUuid);
-            juce::CallOutBox::launchAsynchronously(std::move(popup), anchor->getScreenBounds(), nullptr);
+            auto& callout = juce::CallOutBox::launchAsynchronously(std::move(popup), anchor->getScreenBounds(), nullptr);
+            callout.setLookAndFeel(&DAW::phoneui::clipGainLook());
         };
 
         rendererPtr->onMuteButtonClicked = [this, clipUuid]()
