@@ -1123,11 +1123,21 @@ public:
                     auto chain=std::make_shared<DAW::ClipRegionPluginCore::ClipStateSnapshot>();
                     chain->push_back(missing);
                     original.fx=chain;
-                    original.automation={};
+                    juce::ValueTree automationState("ClipAutomationSnapshot");
+                    automationState.setProperty("clipId",original.id,nullptr);
+                    DAW::AutomationLaneCore lane("vocal-track","plugin."+missing.instanceId+".0");
+                    lane.addPoint(1000,0.2f);
+                    lane.addPoint(1100,0.8f);
+                    auto laneState=lane.getState();
+                    laneState.setProperty("trackId","vocal-track",nullptr);
+                    laneState.setProperty("parameterId",lane.parameterId,nullptr);
+                    automationState.addChild(laneState,-1,nullptr);
+                    original.automation=automationState;
+                    DAW::AutomationManagerCore clipAutomation;
                     DAW::ClipRegionPluginCore pluginHost;
                     juce::AudioPluginFormatManager formats;
                     pluginHost.prepare(48000.0,256);
-                    ArrangementEditor::CheckedClipFx fx{&pluginHost,&formats,nullptr,nullptr};
+                    ArrangementEditor::CheckedClipFx fx{&pluginHost,&formats,&clipAutomation,nullptr};
                     auto allow=[] {return true;};
                     auto validate=[](const DAW::ClipID&) {return true;};
                     const juce::String oldId="partial-fx-original";
@@ -1138,6 +1148,9 @@ public:
                     if(saved.size()!=1) {expect(false); return;}
                     saved[0].fx=std::make_shared<const DAW::ClipRegionPluginCore::ClipStateSnapshot>(
                         pluginHost.captureClipState(oldId));
+                    saved[0].automation=clipAutomation.captureClipAutomationState(oldId,
+                        ArrangementEditor::CheckedClipFx::pluginIds(saved[0]));
+                    expectEquals(saved[0].automation.getNumChildren(),1);
                     std::vector<Copy::Snapshot> tails;
                     std::vector<Copy::Destination> dest;
                     const auto rate=original.audio->sampleRate;
@@ -1168,6 +1181,17 @@ public:
                             {
                                 expect(entries[0].unresolved && entries[0].state==missing.state);
                                 expectEquals(entries[0].instanceId,d.id+"_clipfx_clone_"+saved[0].fx->front().instanceId);
+                                const auto retained=clipAutomation.captureClipAutomationState(d.id,{entries[0].instanceId});
+                                expectEquals(retained.getNumChildren(),1);
+                                if(retained.getNumChildren()==1)
+                                {
+                                    const auto node=retained.getChild(0);
+                                    expectEquals(node.getProperty("parameterId").toString(),
+                                        "plugin."+entries[0].instanceId+".0");
+                                    DAW::AutomationLaneCore envelope("vocal-track",node.getProperty("parameterId").toString());
+                                    envelope.restoreState(node);
+                                    expectEquals(envelope.getValueAtSample(d.start,0.f),lane.getValueAtSample(d.start,0.f));
+                                }
                             }
                         }
                         if(!replace.tryUndo()) {expect(false); return;}
