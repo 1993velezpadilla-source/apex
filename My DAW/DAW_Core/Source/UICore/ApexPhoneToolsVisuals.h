@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include <initializer_list>
 #include "../ThemeCore/Theme.h"
 
 namespace DAW::phoneui
@@ -159,6 +160,26 @@ public:
             }
             else g.drawFittedText(name, text.toNearestInt(), juce::Justification::centredLeft, 2, 0.78f);
         }
+    }
+};
+
+class KeyLook final : public juce::LookAndFeel_V4
+{
+public:
+    void drawComboBox(juce::Graphics& g, int width, int height, bool,
+                      int, int, int, int, juce::ComboBox&) override
+    {
+        const auto& a = Theme::getInstance().apex;
+        const float x = (float)width - 11.f, y = (float)height * 0.5f;
+        juce::Path p; p.startNewSubPath(x - 3.f, y - 2.f); p.lineTo(x, y + 2.f); p.lineTo(x + 3.f, y - 2.f);
+        g.setColour(a.color.textSecondary);
+        g.strokePath(p, juce::PathStrokeType(1.3f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+    }
+    juce::Font getComboBoxFont(juce::ComboBox&) override { return juce::Font(juce::FontOptions(12.f)); }
+    void positionComboBoxText(juce::ComboBox& box, juce::Label& label) override
+    {
+        label.setBounds(2, 0, juce::jmax(0,box.getWidth()-20),box.getHeight());
+        label.setFont(getComboBoxFont(box));
     }
 };
 
