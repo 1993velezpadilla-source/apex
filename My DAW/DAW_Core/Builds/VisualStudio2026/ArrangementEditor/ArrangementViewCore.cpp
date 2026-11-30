@@ -6257,6 +6257,9 @@ namespace ArrangementEditor
                     };
                     if (!guard() || !exists(trackId,id) || !exists(trackId,sourcePlaylist)
                         || !weakOwner->m_engineAudioFiles) { failMove(); return; }
+                    const auto* sourceAudio=dynamic_cast<DAW::AudioClip*>(engine);
+                    if (!sourceAudio || sourceAudio->getProcessedTimelineLength()!=sourceAudio->getLength())
+                        { failMove(); return; }
                     const auto first=engine->getStartPosition(), last=engine->getEndPosition();
                     if (first<0 || last<=first) { failMove(); return; }
                     std::vector<ArrangementClipModel> coveredModels;
@@ -7649,6 +7652,9 @@ namespace ArrangementEditor
                     || source.state.getProperty("playlistId").toString()==playlist
                     || std::none_of(track->getPlaylists().begin(),track->getPlaylists().end(),
                         [&](const auto& p){return p.id==playlist;})) return fail();
+                DAW::AudioClip sourceShape(source.id,"Playlist copy span");
+                sourceShape.restoreState(source.state);
+                if (sourceShape.getProcessedTimelineLength()!=sourceShape.getLength()) return fail();
                 start = (int64_t)(juce::int64)source.state.getProperty("startPosition");
                 const auto length = (int64_t)(juce::int64)source.state.getProperty("length");
                 if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length) return fail();
