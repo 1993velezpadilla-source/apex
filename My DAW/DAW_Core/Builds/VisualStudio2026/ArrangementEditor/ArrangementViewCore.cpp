@@ -3075,7 +3075,7 @@ namespace ArrangementEditor
                     {
                         if (id == clipUuid) continue;
                         if (auto* other = m_clipState.findClip(id))
-                            preEdit->push_back(*other);
+                            if (!other->locked) preEdit->push_back(*other);
                     }
                 }
             }
@@ -3146,6 +3146,7 @@ namespace ArrangementEditor
                                 const auto& original = (*preEdit)[i];
                                 if (auto* other = m_clipState.findClip(original.id))
                                 {
+                                    if (other->locked) continue;
                                     auto changed = ClipGroupEditCore::apply(original, kind, dx, stretch);
                                     changed.bumpWaveformVisualVersion();
                                     {
@@ -7574,7 +7575,7 @@ namespace ArrangementEditor
                                              juce::Point<int> localPos,
                                              juce::ModifierKeys mods)
     {
-        if (!clip) return;
+        if (!clip || clip->locked || m_viewOnlyMode) return;
         auto* renderer = findClipRendererFor(clip->id);
         if (!renderer) return;
 
@@ -7598,6 +7599,7 @@ namespace ArrangementEditor
 
         auto addDragItem = [this](const ArrangementClipModel& sourceClip)
         {
+            if (sourceClip.locked) return;
             for (const auto& existing : m_drag.items)
                 if (existing.clipId == sourceClip.id)
                     return;
@@ -7741,6 +7743,18 @@ namespace ArrangementEditor
             return;
         }
         purgeInvalidSelectedClips();
+        // Reject the entire move if any captured target became locked, was
+        // deleted, or moved while the pointer was held.
+        for (const auto& item : m_drag.items)
+        {
+            const auto* current = m_clipState.findClip(item.clipId);
+            if (!current || current->locked || current->trackIndex != item.clip.trackIndex
+                || current->startTime != item.clip.startTime || current->length != item.clip.length)
+            {
+                cancelClipDragForTouchNavigation();
+                return;
+            }
+        }
 
         // Compute delta in pixels
         const int newAnchorX  = computeSnappedDragAnchorX();
