@@ -80,7 +80,8 @@ jobs:
         shell: pwsh
         run: |
           $bundle=(Resolve-Path 'build-pitch-plugin/ApexTuneLive_artefacts/Release/VST3/APEX Tune Live.vst3').Path
-          & 'build-pitch-plugin/PitchPluginHost_artefacts/Release/APEX Pitch Plugin Host Test.exe' $bundle
+          $hostExe=(Resolve-Path 'build-pitch-plugin/PitchPluginHost_artefacts/Release/PitchPluginHost.exe').Path
+          & $hostExe $bundle
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package preview only after hosted regression passes
         uses: actions/upload-artifact@v4
