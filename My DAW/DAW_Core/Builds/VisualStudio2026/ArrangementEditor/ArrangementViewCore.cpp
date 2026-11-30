@@ -3,6 +3,7 @@
 // ===========================================================================
 #include "ArrangementViewCore.h"
 #include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
+#include "../../../Source/CommandCore/GeneralCommands.h"
 #include "TouchNavigationMath.h"
 #include "ArrangementHorizontalRingCore.h"
 #include "../../../Source/UICore/BeatMakingFeaturePolicy.h"
@@ -3175,7 +3176,7 @@ namespace ArrangementEditor
             {
             public:
                 QuickGainPopup(ArrangementViewCore& v, juce::Uuid anchorId)
-                    : view(v), uuid(anchorId)
+                    : view(v), safeView(&v), uuid(anchorId)
                 {
                     setSize(184, 220);
                     title.setText("Clip Volume", juce::dontSendNotification);
@@ -3205,6 +3206,7 @@ namespace ArrangementEditor
                     normalizeBtn.setClickingTogglesState(false);
                     normalizeBtn.onClick = [this]
                     {
+                        if (!safeView) return;
                         // Finish any in-progress gain gesture before N resets
                         // clip gain to 1x. An old popup baseline must NEVER
                         // undo that reset when the popup closes.
@@ -3228,7 +3230,7 @@ namespace ArrangementEditor
                     stopTimer();
                     knob.removeListener(this);
                     knob.setLookAndFeel(nullptr);
-                    commitGainGesture();
+                    if (safeView) commitGainGesture();
                 }
 
                 void resized() override
@@ -3242,6 +3244,7 @@ namespace ArrangementEditor
             private:
                 void refreshNormalizeButton()
                 {
+                    if (!safeView) return;
                     const bool valid = view.m_engineAudioFiles != nullptr
                         && view.m_engineClipManager != nullptr
                         && view.m_clipState.findClip(uuid) != nullptr;
@@ -3254,6 +3257,7 @@ namespace ArrangementEditor
                 void captureBaseline()
                 {
                     before.clear();
+                    if (!safeView) return;
                     if (auto* c = view.m_clipState.findClip(uuid))
                     {
                         const float engineGain = view.getCanonicalClipGain(uuid);
@@ -3273,7 +3277,7 @@ namespace ArrangementEditor
 
                 void commitGainGesture()
                 {
-                    if (!gainGestureTouched || before.empty())
+                    if (!safeView || !gainGestureTouched || before.empty())
                         return;
                     std::vector<std::pair<juce::Uuid, float>> after;
                     bool changed = false;
@@ -3285,7 +3289,7 @@ namespace ArrangementEditor
                         after.emplace_back(entry.first, gain);
                         changed = changed || std::abs(gain - entry.second) > 1.0e-5f;
                     }
-                    if (!changed) return;
+                    if (!changed) { gainGestureTouched = false; return; }
                     auto apply = [&v = view](const std::vector<std::pair<juce::Uuid, float>>& values)
                     {
                         {
@@ -3311,9 +3315,23 @@ namespace ArrangementEditor
                     gainGestureTouched = false;
                 }
 
+                void sliderDragStarted(juce::Slider* slider) override
+                {
+                    if (slider != &knob || !safeView) return;
+                    commitGainGesture();
+                    captureBaseline();
+                }
+
+                void sliderDragEnded(juce::Slider* slider) override
+                {
+                    if (slider != &knob || !safeView) return;
+                    commitGainGesture();
+                    captureBaseline();
+                }
+
                 void sliderValueChanged(juce::Slider* slider) override
                 {
-                    if (slider != &knob || before.empty())
+                    if (!safeView || slider != &knob || before.empty())
                         return;
                     gainGestureTouched = true;
                     const float deltaDb = (float)knob.getValue() - initialDb;
@@ -3342,9 +3360,11 @@ namespace ArrangementEditor
 
                 void timerCallback() override
                 {
-                    if (view.m_clipState.findClip(uuid) == nullptr)
+                    if (!safeView || view.m_clipState.findClip(uuid) == nullptr)
                     {
                         stopTimer();
+                        knob.setEnabled(false);
+                        normalizeBtn.setEnabled(false);
                         return;
                     }
                     refreshNormalizeButton();
@@ -3359,6 +3379,7 @@ namespace ArrangementEditor
                 }
 
                 ArrangementViewCore& view;
+                juce::Component::SafePointer<ArrangementViewCore> safeView;
                 juce::Uuid uuid;
                 juce::Slider knob;
                 juce::Label title, normalizeLabel;
@@ -4939,6 +4960,17 @@ namespace ArrangementEditor
         auto* clip = findClipAt(e.getPosition());
         if (clip)
         {
+            if (clip->locked) return;
+            if (m_engineClipManager != nullptr)
+            {
+                const auto mapped = m_uuidToEngineId.find(clip->id);
+                if (mapped == m_uuidToEngineId.end()) return;
+                // Use the same engine-level Delete command as the Edit menu,
+                // rather than reconstructing audio from an incomplete visual model.
+                DAW::CommandManager::getInstance().execute(
+                    std::make_unique<DAW::DeleteClipCommand>(*m_engineClipManager, mapped->second));
+                return;
+            }
             const ArrangementClipModel snapshot = *clip;
             m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
                 "Erase Clip",
