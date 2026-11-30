@@ -188,6 +188,20 @@ static_assert(phoneFloatingToolHint(390,844,{120,150,80,60}).tipX
     + phoneFloatingToolHint(390,844,{120,150,80,60}).bounds.x == 160);
 static_assert(phoneFloatingToolHint(390,844,{120,30,80,60}).bounds.height == 0);
 
+// Only completed tool-selection actions close Smart mode. Pin and Transport
+// are independent of help visibility; a hold must never dispatch a command.
+constexpr bool smartToolsAutoClose(bool editing, bool pinned, bool keepOpen,
+                                   bool commandExecuted) noexcept
+{
+    return editing && !pinned && !keepOpen && commandExecuted;
+}
+constexpr bool smartToolsInterceptOutside(bool pinned) noexcept { return !pinned; }
+static_assert(smartToolsAutoClose(true,false,false,true));
+static_assert(!smartToolsAutoClose(true,true,false,true));
+static_assert(!smartToolsAutoClose(true,false,true,true));
+static_assert(!smartToolsAutoClose(false,false,false,true));
+static_assert(!smartToolsAutoClose(true,false,false,false));
+
 // The existing Tools panel and viewport never depend on hint visibility.
 // Shared by the arranger, track list and viewport extent calculations.
 constexpr int arrangementToolbarHeight(bool compact) noexcept { return compact ? 0 : 48; }
