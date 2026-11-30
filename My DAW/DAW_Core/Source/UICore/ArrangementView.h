@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include <functional>
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -624,8 +625,10 @@ trackManager_.addListener(this);
         if (core_ == nullptr)
             return {};
 
-        auto it = engineClipIdsToArrangementIds_.find(clipId);
-        return it != engineClipIdsToArrangementIds_.end() ? core_->getClipBounds(it->second) : juce::Rectangle<int>();
+        const auto ids = visualIdsForEngine(clipId);
+        for (const auto& id : ids)
+            if (core_->getClipState().findClip(id)) return core_->getClipBounds(id);
+        return {};
     }
 
     TrackID getTrackAtY(int y) const
@@ -749,9 +752,8 @@ trackManager_.addListener(this);
         if (core_ == nullptr)
             return;
 
-        auto it = engineClipIdsToArrangementIds_.find(clipId);
-        if (it != engineClipIdsToArrangementIds_.end())
-            core_->repaintClip(it->second);
+        for (const auto& id : visualIdsForEngine(clipId))
+            core_->repaintClip(id);
     }
 
     void paint(juce::Graphics& g) override
@@ -1602,14 +1604,13 @@ void trackPropertyChanged(Track* track) override
             || clip->getPlaylistId() == owningTrack->getMainPlaylistId();
         if (!belongsToDisplayedMain)
         {
-            const auto it = engineClipIdsToArrangementIds_.find(clip->getID());
-            if (it != engineClipIdsToArrangementIds_.end())
+            const auto aliases = visualIdsForEngine(clip->getID());
+            engineClipIdsToArrangementIds_.erase(clip->getID());
+            for (const auto& id : aliases)
             {
-                const auto arrangementId = it->second;
-                core_->m_uuidToEngineId.erase(arrangementId);
-                core_->m_selection.deselectClip(arrangementId);
-                core_->m_clipState.removeClip(arrangementId);
-                engineClipIdsToArrangementIds_.erase(it);
+                core_->m_uuidToEngineId.erase(id);
+                core_->m_selection.deselectClip(id);
+                core_->m_clipState.removeClip(id);
             }
             return;
         }
@@ -1619,7 +1620,12 @@ void trackPropertyChanged(Track* track) override
         const auto aliases = visualIdsForEngine(clip->getID());
         auto& uuid = engineClipIdsToArrangementIds_[clip->getID()];
         // Prefer an existing core identity over a newly generated one.
-        if (!aliases.empty()) uuid = aliases.front();
+        if (!aliases.empty())
+        {
+            const auto live = std::find_if(aliases.begin(),aliases.end(),
+                [this](const juce::Uuid& id){ return core_->getClipState().findClip(id)!=nullptr; });
+            uuid = live != aliases.end() ? *live : aliases.front();
+        }
         else if (const auto restored = deletedClipVisualIds_.find(clip->getID());
                  restored != deletedClipVisualIds_.end())
             uuid = restored->second;
