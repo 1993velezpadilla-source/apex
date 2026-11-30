@@ -11,6 +11,7 @@
 #include "ClipFadeRenderCore.h"
 #include "ClipGroupEditCore.h"
 #include "ArrangementZoomCore.h"
+#include "../../../Source/UICore/MobilePanelGeometry.h"
 #include "PianoRollButtonCore.h"
 #include <memory>
 #include <cstdint>
@@ -271,27 +272,26 @@ namespace ArrangementEditor
 
         // NAME_H: height reserved at top for clip name label
         // Waveform starts below this so name never overlaps waveform.
-        // Larger fixed touch targets, independent of horizontal zoom.
+        // The same portable geometry determines painting and touch zones.
        #if JUCE_ANDROID || JUCE_IOS
-        static constexpr int kNameH = 24;
+        static constexpr bool kPhoneClipHeader = true;
         static constexpr int kHeaderButtonW = 27;
        #else
-        static constexpr int kNameH = 20;
+        static constexpr bool kPhoneClipHeader = false;
         static constexpr int kHeaderButtonW = 20;
        #endif
-        static constexpr int headerButtonThreshold(int count) noexcept
+        DAW::mobile::ClipHeaderLayout headerLayout() const noexcept
         {
-            return 12 + count * (kHeaderButtonW + 2);
+            return DAW::mobile::clipHeaderLayout(getWidth(),getHeight(),kPhoneClipHeader,
+                ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(),getHeight()));
         }
-        int visibleHeaderButtons() const noexcept
+        int visibleHeaderButtons() const noexcept { return headerLayout().buttonCount; }
+        int clipHeaderHeight() const noexcept { return headerLayout().height; }
+        juce::Rectangle<int> headerButtonRect(int index) const noexcept
         {
-            if (!ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(),getHeight())
-                || getHeight() < kNameH + 16) return 0;
-            return getWidth() >= headerButtonThreshold(3) ? 3 :
-                   getWidth() >= headerButtonThreshold(2) ? 2 :
-                   getWidth() >= headerButtonThreshold(1) ? 1 : 0;
+            const auto b = headerLayout().button(index);
+            return {b.x,b.y,b.width,b.height};
         }
-        int clipHeaderHeight() const noexcept { return juce::jmin(kNameH, juce::jmax(8, getHeight()/2)); }
         // Explicit edit mode owns the gesture, not Select's first-tap guard.
         bool m_toolTapPending = false;
         bool m_toolTapCancelled = false;
