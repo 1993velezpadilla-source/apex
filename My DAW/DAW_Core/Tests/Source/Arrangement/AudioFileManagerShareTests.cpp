@@ -474,6 +474,14 @@ public:
             expect(merged != nullptr);
             if (!merged) return;
             expect(merged->getStartPosition() == 1000 && merged->getLength() == 850);
+            expect(merged->hasBakedStereoMix());
+            DAW::AudioClip reloaded("reload", "Reload");
+            reloaded.restoreState(merged->getState());
+            expect(reloaded.hasBakedStereoMix(), "Baked playback survives project reload");
+            auto legacy = merged->getState().createCopy();
+            legacy.removeProperty("bakedStereoMix", nullptr);
+            reloaded.restoreState(legacy);
+            expect(!reloaded.hasBakedStereoMix(), "Old projects retain ordinary pan law");
             expect(merged->getSourceOffset() == 0 && merged->getSourceEndSample() == 850);
             expectEquals(merged->getTrackID(), juce::String("vocal-track"));
             for (const auto& id : ids)
@@ -625,6 +633,22 @@ public:
                         }
                         expect(equal,"Static gain, fades, pan, reverse and rate mapping match reference");
                         expect(!chunked.renderNext(block,1));
+                        // Re-gluing a baked clip must never attenuate its center again.
+                        clip.setBakedStereoMix(true);
+                        clip.setClipPan(0.f);
+                        clip.setGain(1.f);
+                        clip.setFadeInLength(0);
+                        clip.setFadeOutLength(0);
+                        clip.setMuted(false);
+                        clip.setReversed(false);
+                        expect(full.prepare(clip,source,rate,1.f));
+                        expect(full.renderNext(entire,1000));
+                        bool unity = true;
+                        for (int ch=0;ch<2;++ch)
+                            for (int s=0;s<1000;++s)
+                                unity = unity && entire.getSample(ch,s)==source->buffer.getSample(ch,
+                                    90+static_cast<int>(std::llround(double(s)*48000.0/rate)));
+                        expect(unity,"Already rendered stereo at unity must be sample exact");
                         clip.setPitchTargetSemitones(3.f);
                         expect(!full.prepare(clip,source,rate,0.f),"Pitch DSP must not silently use identity renderer");
                     }
