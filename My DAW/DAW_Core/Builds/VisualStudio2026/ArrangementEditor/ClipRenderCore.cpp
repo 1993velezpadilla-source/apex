@@ -428,6 +428,8 @@ namespace ArrangementEditor
     void ClipRenderCore::cancelPointerEdit()
     {
         const bool editing = m_gainDragActive || getActiveGroupEditKind() != ClipGroupEditCore::Kind::None;
+        const bool visibleGesture = editing || m_toolTapPending || m_headerTouchPending
+            || m_touchMenuPending || m_showTrimTooltip || m_activeZone != Zone::None;
         m_cancelledPointerEdit = true;
         m_toolTapPending = false;
         m_toolTapCancelled = true;
@@ -440,7 +442,7 @@ namespace ArrangementEditor
         m_activeZone = Zone::None;
         m_showTrimTooltip = false;
         m_trimTooltipText = {};
-        repaint();
+        if (visibleGesture) repaint();
         // The callback may replace this renderer. No member access afterwards.
         if (editing)
         {
@@ -624,6 +626,10 @@ namespace ArrangementEditor
         // it conflicted with the expected waveform interactions. The dedicated
         // gain handle remains the way to adjust clip gain.
 
+        // A locked clip remains selectable but its edge and fade controls
+        // cannot mutate the underlying source window.
+        if (m_model->locked && z != Zone::None) return;
+
         // Fade / resize handles begin an interactive edit
         if (z != Zone::None)
         {
@@ -722,6 +728,7 @@ namespace ArrangementEditor
             return;
         }
 
+        if (m_model->locked) return;
         const double pps     = juce::jmax(1.0, m_zoom.getPixelsPerSecond());
         // Use SCREEN x for the drag delta. Left-edge trim calls setBounds() on
         // this component every frame (the clip's left edge / local origin moves),
