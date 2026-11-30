@@ -4739,27 +4739,27 @@ namespace ArrangementEditor
                 leftSourceEnd = rightSourceStart;
             }
 
-            // First supported tuned Split path: exact, same-rate source
-            // windows with no independent DSP or fades to restart at the cut.
+            // Only allow splits whose source traversal and outer fades
+            // remain identical under the modern identity playback path.
             if (ctx->tuning)
             {
                 const auto& t = *ctx->tuning;
                 const bool exact = audioClip && ctx->audioSnapshot && t.render.valid()
                     && t.cachedRenderVersion == t.state.renderVersion
-                    && t.render.sampleRate == sourceRate && sourceRate == m_engineSampleRate
+                    && t.render.sampleRate == sourceRate
                     && sourceTotalSamples > 0
                     && t.render.audio->size() == static_cast<std::size_t>(sourceTotalSamples)
                     && t.state.sourceFile == audioClip->getSourceFile()
                     && audioClip->getSourceStartSample() == origSourceOffset
-                    && audioClip->getSourceEndSample() == origSourceOffset + origLength
                     && origTimelineLength == origLength
-                    && leftSourceStart == origSourceOffset && leftSourceEnd == rightSourceOffset
-                    && rightSourceStart == rightSourceOffset
-                    && rightSourceEnd == origSourceOffset + origLength
-                    && rightSourceEnd <= sourceTotalSamples
-                    && !audioClip->isReversed() && !audioClip->hasBakedStereoMix()
+                    && ClipSplitCore::preservesIdentityReadAtSplit(
+                        origSourceOffset, audioClip->getSourceEndSample(), sourceTotalSamples,
+                        leftSourceStart, leftSourceEnd, rightSourceStart, rightSourceEnd,
+                        leftEngineLength, rightEngineLength, sourceRate, m_engineSampleRate,
+                        audioClip->isReversed(), audioClip->getFadeInLength(), audioClip->getFadeOutLength())
+                    && (audioClip->isReversed() || rightSourceStart == rightSourceOffset)
+                    && !audioClip->hasBakedStereoMix()
                     && audioClip->getGain() == 1.0f && audioClip->getClipPan() == 0.0f
-                    && audioClip->getFadeInLength() == 0 && audioClip->getFadeOutLength() == 0
                     && !audioClip->getAutoCrossfadeState().hasAnyRange()
                     && audioClip->getTimePitchMode() != DAW::TimePitchModeIds::Resample
                     && DAW::SoundEngine::ApexFallbackTimePitchContractCore::isIdentityModernMode(
