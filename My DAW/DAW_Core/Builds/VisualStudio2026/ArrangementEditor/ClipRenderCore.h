@@ -271,7 +271,30 @@ namespace ArrangementEditor
 
         // NAME_H: height reserved at top for clip name label
         // Waveform starts below this so name never overlaps waveform.
-        static constexpr int kNameH = 16;
+        // Larger fixed touch targets, independent of horizontal zoom.
+       #if JUCE_ANDROID || JUCE_IOS
+        static constexpr int kNameH = 24;
+        static constexpr int kHeaderButtonW = 27;
+       #else
+        static constexpr int kNameH = 20;
+        static constexpr int kHeaderButtonW = 20;
+       #endif
+        static constexpr int headerButtonThreshold(int count) noexcept
+        {
+            return 12 + count * (kHeaderButtonW + 2);
+        }
+        int visibleHeaderButtons() const noexcept
+        {
+            if (!ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(),getHeight())
+                || getHeight() < kNameH + 16) return 0;
+            return getWidth() >= headerButtonThreshold(3) ? 3 :
+                   getWidth() >= headerButtonThreshold(2) ? 2 :
+                   getWidth() >= headerButtonThreshold(1) ? 1 : 0;
+        }
+        int clipHeaderHeight() const noexcept { return juce::jmin(kNameH, juce::jmax(8, getHeight()/2)); }
+        bool m_headerTouchPending = false;
+        int m_headerTouchSource = -1;
+        std::uint64_t m_headerTouchEpoch = 0;
 
         juce::String measuredClipName;
         int measuredClipNameWidth = 0;
