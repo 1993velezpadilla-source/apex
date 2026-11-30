@@ -5542,9 +5542,6 @@ namespace ArrangementEditor
         audioClip->setSourceOffset(juce::jmax((DAW::SamplePosition) 0,
                                    (DAW::SamplePosition) std::llround(clip.sourceOffset * srcRate)));
         audioClip->setGain(clip.gain);
-        if (audioClip->getClipPan() != clip.clipPan) audioClip->setClipPan(clip.clipPan);
-        if (audioClip->hasBakedStereoMix() != clip.bakedStereoMix) audioClip->setBakedStereoMix(clip.bakedStereoMix);
-        if (audioClip->isReversed() != clip.reversed) audioClip->setReversed(clip.reversed);
         audioClip->setMuted(clip.muted
             || (!m_clipAuditionSoloId.isNull() && clip.id != m_clipAuditionSoloId));
         audioClip->setFadeInLength((DAW::SamplePosition) std::llround(clip.fadeInLength * m_engineSampleRate));
