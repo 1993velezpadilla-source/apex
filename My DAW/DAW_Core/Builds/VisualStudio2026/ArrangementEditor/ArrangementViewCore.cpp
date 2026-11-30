@@ -7531,16 +7531,27 @@ namespace ArrangementEditor
         const auto rate=m_engineSampleRate;
         const juce::Component::SafePointer<ArrangementViewCore> safe(this);
         auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
-        auto guard=[safe,project,rate,manager,files,tuning,dest,playlistOverride]()
+        std::vector<int64_t> lengths;
+        for (const auto& source : sources) lengths.push_back((int64_t)(juce::int64)source.state.getProperty("length"));
+        auto guard=[safe,project,rate,manager,files,tuning,dest,playlistOverride,lengths]()
         {
             if (safe && playlistOverride.isNotEmpty())
             {
                 if (!safe->m_engineTrackManager) return false;
-                for (const auto& d:dest)
+                if (safe->m_engineClipManager!=manager) return false;
+                for (std::size_t i=0;i<dest.size();++i)
                 {
+                    const auto& d=dest[i];
                     auto* track=safe->m_engineTrackManager->getTrack(d.track);
                     if (!track || std::none_of(track->getPlaylists().begin(),track->getPlaylists().end(),
                         [&](const auto& p){return p.id==d.playlist;})) return false;
+                    // Undo removes our own clip; initial apply and redo must
+                    // not place a duplicate over audio added in the meantime.
+                    if (!manager->getClip(d.id))
+                        for (auto* other:manager->getClipsOnTrack(d.track))
+                            if (other && other->getPlaylistId()==d.playlist
+                                && other->getStartPosition()<d.start+lengths[i]
+                                && other->getEndPosition()>d.start) return false;
                 }
             }
             return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy
