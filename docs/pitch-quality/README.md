@@ -67,7 +67,8 @@ acquisition and device roundtrip. See ITERATION_2.md for full limits.
    independent gain edits and protected consonants, including overlapping regions.
 3. **Completed:** package Studio and causal Tracking as actual VST3 modules without a second DSP
    implementation. Keep native identities/automation state backward compatible.
-4. Manual editor gaps: true note timing/stretch, breath/amplitude workflow,
+4. Manual timing/stretch is implemented in iteration 3 with fixed source duration;
+   validate its Windows GUI/audio gate before promoting it. Breath/amplitude workflow,
    multi-track/ARA and polyphonic editing require explicit implementation and evidence.
    Note split/merge and boundary/move gestures already exist; moving a correction
    region is not evidence that the source audio is time-stretched. Existing monophonic editing does not establish Melodyne Studio parity.
@@ -85,7 +86,8 @@ do not merge or overwrite PR #184 from this independent branch.
 
 ## Current checkpoint
 
-Read [ITERATION_2.md](ITERATION_2.md) first for the continued stereo dropout,
+Read [ITERATION_3.md](ITERATION_3.md) first for source-audio timing and its
+current validation gates. Then [ITERATION_2.md](ITERATION_2.md) for stereo dropout,
 manual edit-continuity and Tracking VST3 work, including actual REA evidence.
 The original baseline results below remain preserved for comparison.
 
@@ -101,8 +103,9 @@ The original baseline results below remain preserved for comparison.
 - See [VALIDATION.md](VALIDATION.md) for exact commands, baseline and limits.
 - Pull request: https://github.com/1993velezpadilla-source/apex/pull/185
 
-Next priority: true source-audio timing and note-separation behavior in the manual
-editor; then full native Windows/Android integration, physical monitoring and
+Next priority: finish the iteration-3 Windows manual timing/undo gate and real
+sung-phrase evaluation; then note-separation behavior, native Windows/Android
+integration, physical monitoring and
 level-matched commercial-reference listening. Studio residual refinement remains
 open. The real-singer workflow passed at QA checkpoint 609d55bc; see ITERATION_2.md.
 No 1:1 parity is certified.

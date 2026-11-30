@@ -31,6 +31,7 @@ class ApexTuneRenderCore
 public:
     struct Params
     {
+        std::vector<ApexTuneTimeAnchor> timeAnchors; // source-domain controls, fixed output length
         int   processingBlockSize = 512;    // samples per SignalSmith call
         float sibilantFadeMs      = 20.0f;  // raised-cosine ramp at sibilant edges
         bool  preserveFormants    = true;   // drive SignalSmith formant control

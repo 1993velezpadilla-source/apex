@@ -11,7 +11,9 @@ endif()
 add_library(vocal_tune_juce_core STATIC
     "${JUCE_SOURCE_DIR}/modules/juce_core/juce_core.cpp"
     "${JUCE_SOURCE_DIR}/modules/juce_core/juce_core_CompilationTime.cpp"
-    "${JUCE_SOURCE_DIR}/modules/juce_audio_basics/juce_audio_basics.cpp")
+    "${JUCE_SOURCE_DIR}/modules/juce_audio_basics/juce_audio_basics.cpp"
+    "${JUCE_SOURCE_DIR}/modules/juce_data_structures/juce_data_structures.cpp"
+    "${JUCE_SOURCE_DIR}/modules/juce_events/juce_events.cpp")
 target_include_directories(vocal_tune_juce_core PUBLIC "${JUCE_SOURCE_DIR}/modules")
 target_compile_definitions(vocal_tune_juce_core PUBLIC
     JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
@@ -43,3 +45,15 @@ if(MSVC)
 else()
     target_compile_options(VocalTuneRenderRegression PRIVATE -Wall -Wextra -Werror)
 endif()
+
+add_executable(VocalTuneTimeMapRegression test_time_map.cpp
+    ../../Source/VocalTuneCore/ApexTuneRenderCore.cpp
+    ../../Source/VocalTuneCore/ApexPitchCurveCore.cpp
+    ../../Source/VocalTuneCore/ApexFormantCore.cpp
+    ../../Source/VocalTuneCore/ApexTuneProjectStateCore.cpp)
+target_include_directories(VocalTuneTimeMapRegression PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(VocalTuneTimeMapRegression SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty/signalsmith-stretch")
+target_link_libraries(VocalTuneTimeMapRegression PRIVATE vocal_tune_juce_core)
+add_test(NAME vocal-tune-time-map COMMAND VocalTuneTimeMapRegression)

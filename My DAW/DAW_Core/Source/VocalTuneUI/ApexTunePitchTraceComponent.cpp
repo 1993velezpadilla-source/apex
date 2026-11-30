@@ -22,6 +22,7 @@
 #include "ApexTuneColors.h"
 #include "../VocalTuneCore/ApexScaleSnapCore.h"
 #include "../VocalTuneCore/ApexTuneNoteEditCore.h"
+#include "../VocalTuneCore/ApexTuneTimeMapCore.h"
 #include "../UICore/CursorThemeCore.h"
 #include <algorithm>
 #include <cmath>
@@ -40,6 +41,7 @@ ApexTunePitchTraceComponent::~ApexTunePitchTraceComponent() = default;
 void ApexTunePitchTraceComponent::setClipState (ApexTuneClipState* state)
 {
     state_ = state;
+    timeMapUsable_ = state_ && ApexTuneTimeMapCore::valid(state_->timeAnchors, sourceLen_);
     selectedNoteIndex_ = -1;
     draggedNoteIndex_  = -1;
     repaint();
@@ -56,6 +58,7 @@ void ApexTunePitchTraceComponent::setSourceAudio (const float* mono, int numSamp
     sourceAudio_ = mono;
     sourceLen_   = numSamples;
     sourceSr_    = sampleRate;
+    timeMapUsable_ = state_ && ApexTuneTimeMapCore::valid(state_->timeAnchors, sourceLen_);
     resized();   // rebuild waveform peaks at current width
     repaint();
 }
@@ -287,6 +290,11 @@ float ApexTunePitchTraceComponent::yToMidi (float y) const noexcept
 
 float ApexTunePitchTraceComponent::sampleToX (int64_t s) const noexcept
 {
+    return outputSampleToX(timeMapUsable_ ? ApexTuneTimeMapCore::toOutput(state_->timeAnchors, (double)s) : (double)s);
+}
+
+float ApexTunePitchTraceComponent::outputSampleToX (double s) const noexcept
+{
     if (sourceLen_ <= 0 || getWidth() <= 0) return 0.0f;
     const double fullFrac = juce::jlimit (0.0, 1.0, (double) s / (double) sourceLen_);
     const double visible = juce::jmax (0.001, (double) viewEndFrac_ - (double) viewStartFrac_);
@@ -295,6 +303,12 @@ float ApexTunePitchTraceComponent::sampleToX (int64_t s) const noexcept
 }
 
 int64_t ApexTunePitchTraceComponent::xToSample (float x) const noexcept
+{
+    const auto output = xToOutputSample(x);
+    return timeMapUsable_ ? (int64_t)std::llround(ApexTuneTimeMapCore::toSource(state_->timeAnchors, (double)output)) : output;
+}
+
+int64_t ApexTunePitchTraceComponent::xToOutputSample (float x) const noexcept
 {
     if (sourceLen_ <= 0 || getWidth() <= 0) return 0;
     const double visible = juce::jmax (0.001, (double) viewEndFrac_ - (double) viewStartFrac_);
@@ -443,8 +457,10 @@ void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
         const float miniScale = mini.getHeight() * 0.42f;
         for (int x = 0; x < (int) w; ++x)
         {
-            const int64_t s0 = (int64_t) x * (int64_t) sourceLen_ / (int64_t) juce::jmax (1, (int) w);
-            const int64_t s1 = (int64_t) (x + 1) * (int64_t) sourceLen_ / (int64_t) juce::jmax (1, (int) w);
+            const double o0 = (double)x * sourceLen_ / juce::jmax(1, (int)w);
+            const double o1 = (double)(x+1) * sourceLen_ / juce::jmax(1, (int)w);
+            const int64_t s0 = (int64_t)(timeMapUsable_ ? ApexTuneTimeMapCore::toSource(state_->timeAnchors, o0) : o0);
+            const int64_t s1 = (int64_t)(timeMapUsable_ ? ApexTuneTimeMapCore::toSource(state_->timeAnchors, o1) : o1);
             float peak = 0.0f;
             for (int64_t s = s0; s < juce::jmin ((int64_t) sourceLen_, s1); ++s)
                 peak = juce::jmax (peak, std::abs (sourceAudio_[s]));
@@ -649,7 +665,7 @@ void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
 
     if (playheadSample_ >= 0 && sourceLen_ > 0)
     {
-        const float x = sampleToX (playheadSample_);
+        const float x = outputSampleToX ((double)playheadSample_);
         if (x >= 0.0f && x <= w)
         {
             g.setColour (Col::VocalTune::playhead());
@@ -718,11 +734,13 @@ void ApexTunePitchTraceComponent::mouseDown (const juce::MouseEvent& e)
     const int edgeIdx = findEdgeAt (e.position, isLeft);
     if (edgeIdx >= 0)
     {
-        if (onNoteEditStarted) onNoteEditStarted();
+        if (!timeMapUsable_) return;
+        dragUndoStarted_ = false;
+        dragStartTimeMap_ = state_->timeAnchors;
+        dragTimeBoundaries_ = {isLeft ? state_->notes[(size_t)edgeIdx].startSample
+                                      : state_->notes[(size_t)edgeIdx].endSample};
         dragMode_      = isLeft ? DragMode::TrimLeft : DragMode::TrimRight;
         trimNoteIndex_ = edgeIdx;
-        trimOrigStart_ = state_->notes[(size_t) edgeIdx].startSample;
-        trimOrigEnd_   = state_->notes[(size_t) edgeIdx].endSample;
         trimStartX_    = e.position.x;
         selectSingleNote (edgeIdx);
         if (onNoteSelected) onNoteSelected (selectedNoteIndex_);
@@ -763,14 +781,14 @@ void ApexTunePitchTraceComponent::mouseDown (const juce::MouseEvent& e)
     dragStartMouseMidi_    = yToMidi (e.position.y);
     dragUndoStarted_       = false;
     dragStartTargetMidis_.clear();
-    dragStartNoteStarts_.clear();
-    dragStartNoteEnds_.clear();
+    dragStartTimeMap_ = state_->timeAnchors;
+    dragTimeBoundaries_.clear();
     for (int selected : selectedNoteIndices_)
         if (selected >= 0 && selected < (int) state_->notes.size())
         {
             dragStartTargetMidis_.push_back (state_->notes[(size_t) selected].targetMidi);
-            dragStartNoteStarts_.push_back (state_->notes[(size_t) selected].startSample);
-            dragStartNoteEnds_.push_back (state_->notes[(size_t) selected].endSample);
+            dragTimeBoundaries_.push_back (state_->notes[(size_t) selected].startSample);
+            dragTimeBoundaries_.push_back (state_->notes[(size_t) selected].endSample);
         }
     timeDragStartX_ = e.position.x;
 
@@ -796,22 +814,7 @@ void ApexTunePitchTraceComponent::mouseDrag (const juce::MouseEvent& e)
     if (dragMode_ == DragMode::TrimLeft || dragMode_ == DragMode::TrimRight)
     {
         if (state_ == nullptr || trimNoteIndex_ < 0 || trimNoteIndex_ >= (int) state_->notes.size()) return;
-        auto& note = state_->notes[(size_t) trimNoteIndex_];
-        const float dx = e.position.x - trimStartX_;
-        const int64_t deltaSamples = xToSample (std::max (0.0f, trimStartX_ + dx)) - xToSample (trimStartX_);
-
-        if (dragMode_ == DragMode::TrimLeft)
-        {
-            const int64_t newStart = juce::jlimit ((int64_t) 0, trimOrigEnd_ - 8, trimOrigStart_ + deltaSamples);
-            note.startSample = newStart;
-        }
-        else
-        {
-            const int64_t newEnd = juce::jlimit (trimOrigStart_ + 8, (int64_t) sourceLen_, trimOrigEnd_ + deltaSamples);
-            note.endSample = newEnd;
-        }
-        if (onNoteEdited) onNoteEdited();
-        repaint();
+        dragTimeTo(e.position.x, trimStartX_);
         return;
     }
 
@@ -829,30 +832,7 @@ void ApexTunePitchTraceComponent::mouseDrag (const juce::MouseEvent& e)
 
     if (dragMode_ == DragMode::NoteTime)
     {
-        bool changed = false;
-        const int64_t deltaSamples = xToSample (e.position.x) - xToSample (timeDragStartX_);
-        if (selectedNoteIndices_.empty()) selectSingleNote (draggedNoteIndex_);
-        for (size_t i = 0; i < selectedNoteIndices_.size(); ++i)
-        {
-            const int idx = selectedNoteIndices_[i];
-            if (idx < 0 || idx >= (int) state_->notes.size()) continue;
-            auto& note = state_->notes[(size_t) idx];
-            const int64_t start0 = i < dragStartNoteStarts_.size() ? dragStartNoteStarts_[i] : note.startSample;
-            const int64_t end0   = i < dragStartNoteEnds_.size()   ? dragStartNoteEnds_[i]   : note.endSample;
-            const int64_t len = juce::jmax ((int64_t) 8, end0 - start0);
-            const int64_t newStart = juce::jlimit ((int64_t) 0, (int64_t) sourceLen_ - len, start0 + deltaSamples);
-            if (newStart == note.startSample) continue;
-            if (! changed && ! dragUndoStarted_ && onNoteEditStarted)
-            {
-                onNoteEditStarted();
-                dragUndoStarted_ = true;
-            }
-            note.startSample = newStart;
-            note.endSample = newStart + len;
-            changed = true;
-        }
-        if (changed && onNoteEdited) onNoteEdited();
-        repaint();
+        dragTimeTo(e.position.x, timeDragStartX_);
         return;
     }
 
@@ -895,6 +875,22 @@ void ApexTunePitchTraceComponent::mouseDrag (const juce::MouseEvent& e)
 }
 
 // -----------------------------------------------------------------------------
+void ApexTunePitchTraceComponent::dragTimeTo(float x, float startX)
+{
+    if (!state_ || !timeMapUsable_) return;
+    auto map = ApexTuneTimeMapCore::moveBoundaries(dragStartTimeMap_, state_->notes,
+        sourceLen_, dragTimeBoundaries_, xToOutputSample(x)-xToOutputSample(startX));
+    if (map == state_->timeAnchors) return;
+    if (!dragUndoStarted_)
+    {
+        if (onNoteEditStarted) onNoteEditStarted();
+        dragUndoStarted_ = true;
+    }
+    state_->timeAnchors = std::move(map);
+    if (onNoteEdited) onNoteEdited();
+    repaint();
+}
+
 void ApexTunePitchTraceComponent::mouseUp (const juce::MouseEvent&)
 {
     if (dragMode_ == DragMode::Marquee || marqueeActive_)
@@ -909,8 +905,8 @@ void ApexTunePitchTraceComponent::mouseUp (const juce::MouseEvent&)
     draggedNoteIndex_ = -1;
     dragUndoStarted_ = false;
     dragStartTargetMidis_.clear();
-    dragStartNoteStarts_.clear();
-    dragStartNoteEnds_.clear();
+    dragStartTimeMap_.clear();
+    dragTimeBoundaries_.clear();
 }
 
 // -----------------------------------------------------------------------------

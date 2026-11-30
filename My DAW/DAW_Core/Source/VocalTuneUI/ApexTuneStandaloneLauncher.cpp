@@ -59,9 +59,11 @@ namespace
             {
                 DBG ("[ApexTune SmokeTest] render requested...");
 
+                ApexTuneRenderCore::Params params;
+                params.timeAnchors = state_.timeAnchors;
                 auto res = ApexTuneRenderCore::renderClipMono (
                     mono_.data(), (int) mono_.size(), sampleRate_,
-                    analysis_, state_.notes, sibilants_);
+                    analysis_, state_.notes, sibilants_, params);
 
                 if (res.success)
                 {

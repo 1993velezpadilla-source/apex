@@ -154,6 +154,15 @@ juce::ValueTree ApexTuneProjectStateCore::toValueTree (const ApexTuneClipState& 
         notes.appendChild (noteToTree (n), nullptr);
 
     tree.appendChild (notes, nullptr);
+    juce::ValueTree timing ("TimeMap");
+    for (const auto& anchor : state.timeAnchors)
+    {
+        juce::ValueTree point ("Anchor");
+        point.setProperty ("sourceSample", juce::var ((juce::int64) anchor.sourceSample), nullptr);
+        point.setProperty ("outputSample", juce::var ((juce::int64) anchor.outputSample), nullptr);
+        timing.appendChild (point, nullptr);
+    }
+    tree.appendChild (timing, nullptr);
     return tree;
 }
 
@@ -171,7 +180,7 @@ bool ApexTuneProjectStateCore::fromValueTree (const juce::ValueTree& tree,
         // by the defensive readers below. We do NOT bail out, because that
         // would silently lose the user's edits.
     }
-    // (When we add V2, insert per-property migration logic here.)
+    // V1 has no TimeMap: an empty map is exact identity.
 
     // ---- Root properties ---------------------------------------------------
     const ApexTuneClipState defaults {};
@@ -189,6 +198,17 @@ bool ApexTuneProjectStateCore::fromValueTree (const juce::ValueTree& tree,
     out.analysisVersion = readInt    (tree, propAnalysisVer, defaults.analysisVersion);
     out.renderVersion   = readInt    (tree, propRenderVer,   defaults.renderVersion);
     out.bypassed        = readBool   (tree, propBypassed,    defaults.bypassed);
+
+    // Keep anchors verbatim. The renderer validates against the actual source
+    // length and refuses an invalid map without replacing the previous cache.
+    const auto timing = tree.getChildWithName ("TimeMap");
+    for (int i = 0; i < timing.getNumChildren(); ++i)
+    {
+        const auto point = timing.getChild (i);
+        if (point.hasType ("Anchor"))
+            out.timeAnchors.push_back ({readInt64 (point, "sourceSample", -1),
+                                       readInt64 (point, "outputSample", -1)});
+    }
 
     // ---- Notes -------------------------------------------------------------
     const auto notesTree = tree.getChildWithName (idNotes);

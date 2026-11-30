@@ -64,6 +64,16 @@ struct ApexTuneNote
 };
 
 // -----------------------------------------------------------------------------
+// Fixed-length source-to-output timing anchor. Source position is its stable key.
+// A nonempty map includes (0,0) and (sourceLength,sourceLength).
+struct ApexTuneTimeAnchor
+{
+    int64_t sourceSample = 0;
+    int64_t outputSample = 0;
+    bool operator==(const ApexTuneTimeAnchor& other) const noexcept
+    { return sourceSample == other.sourceSample && outputSample == other.outputSample; }
+};
+
 // Per-clip state. This is what gets serialized to the APEX project.
 // -----------------------------------------------------------------------------
 struct ApexTuneClipState
@@ -72,6 +82,7 @@ struct ApexTuneClipState
     juce::File   sourceFile;
 
     std::vector<ApexTuneNote> notes;
+    std::vector<ApexTuneTimeAnchor> timeAnchors; // empty = legacy identity
 
     juce::String scaleRoot = "C";
     juce::String scaleType = "Chromatic";

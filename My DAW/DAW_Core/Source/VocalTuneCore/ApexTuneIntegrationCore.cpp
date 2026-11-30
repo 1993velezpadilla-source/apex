@@ -265,6 +265,8 @@ void ApexTuneIntegrationCore::renderForSession (ApexTuneSessionCore& session)
     const double       sr           = session.getSampleRate();
     const int          ver          = session.getState().renderVersion;
     const auto         notes        = session.getState().notes;
+    ApexTuneRenderCore::Params renderParams;
+    renderParams.timeAnchors = session.getState().timeAnchors;
     auto               monoPtr      = session.getMonoPtr();
     auto               analysisPtr  = session.getAnalysisPtr();
     auto               sibilantsPtr = session.getSibilantsPtr();
@@ -279,11 +281,11 @@ void ApexTuneIntegrationCore::renderForSession (ApexTuneSessionCore& session)
     session.getEditor().setRenderInProgress (true);
 
     adapter_.scheduleBackgroundJob (
-        [this, clipId, sr, ver, notes, monoPtr, analysisPtr, sibilantsPtr, generation, ticket]
+        [this, clipId, sr, ver, notes, renderParams, monoPtr, analysisPtr, sibilantsPtr, generation, ticket]
         {
             auto res = ApexTuneRenderCore::renderClipMono (
                 monoPtr->data(), (int) monoPtr->size(), sr,
-                *analysisPtr, notes, *sibilantsPtr);
+                *analysisPtr, notes, *sibilantsPtr, renderParams);
 
             if (! res.success)
             {
@@ -471,11 +473,13 @@ void ApexTuneIntegrationCore::scheduleRerenderAfterLoad (const juce::String& cli
         std::vector<ApexTuneNote>     notes;
         std::vector<ApexSibilantRegion> sibilants;
         int renderVer = 0;
+        ApexTuneRenderCore::Params renderParams;
         {
             std::lock_guard<std::mutex> lock (recordsMutex_);
             auto* rec = findRecord (clipId);
             if (!rec || rec->generation!=generation || rec->renderTicket!=ticket) return;
             notes     = rec->state.notes;
+            renderParams.timeAnchors = rec->state.timeAnchors;
             renderVer = rec->state.renderVersion;
         }
 
@@ -486,7 +490,7 @@ void ApexTuneIntegrationCore::scheduleRerenderAfterLoad (const juce::String& cli
 
         auto res = ApexTuneRenderCore::renderClipMono (
                        payload.samples.data(), (int) payload.samples.size(),
-                       payload.sampleRate, analysis, notes, sibilants);
+                       payload.sampleRate, analysis, notes, sibilants, renderParams);
 
         if (! res.success) return;
 

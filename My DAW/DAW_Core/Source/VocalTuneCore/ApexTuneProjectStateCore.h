@@ -10,11 +10,11 @@
 //
 //  Schema versioning:
 //   currentSchemaVersion is bumped on incompatible changes. fromValueTree
-//   handles older versions transparently (V1 has no migrations yet).
+//   handles older versions transparently (V1 migrates to an empty identity time map).
 //
 //  XML shape produced by toValueTree():
 //
-//    <ApexTuneClipState schemaVersion="1" clipId="..." sourceFile="..."
+//    <ApexTuneClipState schemaVersion="2" clipId="..." sourceFile="..."
 //                       scaleRoot="C" scaleType="Chromatic"
 //                       analyzed="1" analysisVersion="3" renderVersion="7">
 //      <Notes>
@@ -45,7 +45,7 @@ class ApexTuneProjectStateCore
 {
 public:
     // Bump on incompatible changes. Add a migration block in fromValueTree.
-    static constexpr int currentSchemaVersion = 1;
+    static constexpr int currentSchemaVersion = 2;
 
     // ---- Primary ValueTree interface ---------------------------------------
     static juce::ValueTree toValueTree   (const ApexTuneClipState& state);

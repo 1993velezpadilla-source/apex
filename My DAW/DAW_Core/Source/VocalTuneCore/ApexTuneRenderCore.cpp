@@ -9,6 +9,7 @@
 #include "ApexTuneRenderCore.h"
 #include "ApexPitchCurveCore.h"
 #include "ApexFormantCore.h"
+#include "ApexTuneTimeMapCore.h"
 
 // -----------------------------------------------------------------------------
 //  SignalSmith Stretch integration.
@@ -139,6 +140,57 @@ namespace
         return wet;
     }
 
+    // A second offline pass keeps note controls/protected consonants in their
+    // original source domain. No time edit means no extra spectral processing.
+    // Seek by inputLatency, consume the inverse map at absolute output endpoints
+    // (no accumulating block rounding), then drain outputLatency with flush.
+    bool applyTimeMap(std::vector<float>& audio, double rate,
+                      const std::vector<ApexTuneTimeAnchor>& map, int blockSize)
+    {
+        if (ApexTuneTimeMapCore::identity(map)) return true;
+        const int count = (int)audio.size();
+        SmithStretch stretch;
+        stretch.presetDefault(1, (float)rate);
+        stretch.reset();
+        const int pre = stretch.inputLatency(), post = stretch.outputLatency();
+        std::vector<float> input((size_t)std::max(pre, blockSize*4+2), 0.0f);
+        std::vector<float> output((size_t)std::max(post, blockSize), 0.0f);
+        std::vector<float> timed(audio.size(), 0.0f);
+        std::copy_n(audio.data(), std::min(count, pre), input.data());
+        const float* in[1] = {input.data()}; float* out[1] = {output.data()};
+        stretch.seek(in, pre, (float)(ApexTuneTimeMapCore::toSource(map, 1.0)));
+        auto retain = [&](int64_t streamStart, int frames)
+        {
+            const int64_t start = std::max<int64_t>(streamStart, post);
+            const int64_t end = std::min<int64_t>(streamStart+frames, (int64_t)post+count);
+            if (end > start)
+                std::copy_n(output.data()+(start-streamStart), (size_t)(end-start), timed.data()+(start-post));
+        };
+        int64_t consumed = 0;
+        for (int pos = 0; pos < count;)
+        {
+            const int frames = std::min(blockSize, count-pos);
+            const int64_t end = (int64_t)std::llround(ApexTuneTimeMapCore::toSource(map, double(pos)+frames));
+            const int take = (int)(end-consumed);
+            if (take < 0 || take > (int)input.size()) return false;
+            std::fill(input.begin(), input.end(), 0.0f);
+            const int64_t begin = consumed+pre;
+            if (begin < count)
+                std::copy_n(audio.data()+begin, (size_t)std::min<int64_t>(take, count-begin), input.data());
+            stretch.process(in, take, out, frames);
+            retain(pos, frames);
+            consumed = end;
+            pos += frames;
+        }
+        const auto& last = map.back(); const auto& before = map[map.size()-2];
+        const float tailRate = (float)double(last.sourceSample-before.sourceSample) / (float)double(last.outputSample-before.outputSample);
+        stretch.flush(out, post, tailRate);
+        retain(count, post);
+        if (!std::all_of(timed.begin(), timed.end(), [](float x) {return std::isfinite(x);})) return false;
+        audio = std::move(timed);
+        return true;
+    }
+
     // -------------------------------------------------------------------------
     // Raised-cosine ramp from `from` to `to` over `len` samples, inclusive
     // of `to` at index len-1.
@@ -229,11 +281,18 @@ ApexTuneRenderCore::renderClipMono (const float*                            sour
         result.errorMessage = "Invalid consonant fade duration.";
         return result;
     }
+    if (!ApexTuneTimeMapCore::valid(params.timeAnchors, numSamples))
+    {
+        result.errorMessage = "Invalid vocal timing map.";
+        return result;
+    }
     if (analysis.hopSamples <= 0 || analysis.frames.empty())
     {
         // Nothing to render -- return dry source unchanged.
         result.audio.assign (source, source + numSamples);
-        result.success = true;
+        result.success = applyTimeMap(result.audio, sampleRate, params.timeAnchors,
+                                     juce::jlimit(32, 8192, params.processingBlockSize));
+        if (!result.success) { result.audio.clear(); result.errorMessage = "Timing render failed."; }
         return result;
     }
 
@@ -307,7 +366,9 @@ ApexTuneRenderCore::renderClipMono (const float*                            sour
         result.audio[(size_t) i] = value;
     }
 
-    result.success = true;
+    result.success = applyTimeMap(result.audio, sampleRate, params.timeAnchors,
+                                 juce::jlimit(32, 8192, params.processingBlockSize));
+    if (!result.success) { result.audio.clear(); result.errorMessage = "Timing render failed."; }
     return result;
 }
 

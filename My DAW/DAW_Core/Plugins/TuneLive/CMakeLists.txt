@@ -61,3 +61,24 @@ if(MSVC)
     target_compile_options(ApexTuneLive PRIVATE /bigobj /utf-8)
     target_compile_options(PitchPluginHost PRIVATE /bigobj /utf-8)
 endif()
+
+# Compile the actual native manual editor and integration, then inject real JUCE
+# pointer/key events. This is not a replacement UI or a model-only gesture test.
+juce_add_console_app(VocalTuneGestureRegression PRODUCT_NAME "APEX Manual Timing Gesture Test")
+juce_generate_juce_header(VocalTuneGestureRegression)
+file(GLOB manual_core_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/VocalTuneCore/*.cpp")
+target_sources(VocalTuneGestureRegression PRIVATE test_manual_timing_gestures.cpp
+    ${manual_core_sources}
+    ../../Source/VocalTuneUI/ApexTuneEditorComponent.cpp
+    ../../Source/VocalTuneUI/ApexTunePitchTraceComponent.cpp
+    ../../Source/VocalTuneUI/ApexTunePianoGridComponent.cpp
+    ../../Source/VocalTuneUI/ApexTuneToolBarComponent.cpp
+    ../../Source/VocalTuneUI/ApexTuneStandaloneLauncher.cpp)
+target_include_directories(VocalTuneGestureRegression PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty/signalsmith-stretch")
+target_compile_definitions(VocalTuneGestureRegression PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+target_link_libraries(VocalTuneGestureRegression PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
+if(MSVC)
+    target_compile_options(VocalTuneGestureRegression PRIVATE /bigobj /utf-8)
+endif()
