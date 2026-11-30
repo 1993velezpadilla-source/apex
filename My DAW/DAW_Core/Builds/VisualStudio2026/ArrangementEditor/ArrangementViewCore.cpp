@@ -3186,7 +3186,12 @@ namespace ArrangementEditor
                     addAndMakeVisible(title);
 
                     knob.setSliderStyle(juce::Slider::RotaryVerticalDrag);
-                    knob.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+                    knob.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 110, 26);
+                    const auto& colours = DAW::Theme::getInstance().apex.color;
+                    knob.setColour(juce::Slider::textBoxTextColourId, colours.textPrimary);
+                    knob.setColour(juce::Slider::textBoxBackgroundColourId, colours.deepestA);
+                    knob.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+                    knob.setColour(juce::Slider::textBoxHighlightColourId, colours.magenta.withAlpha(0.3f));
                     knob.setRange(-60.0, 12.0, 0.1);
                     knob.setSkewFactorFromMidPoint(0.0);
                     knob.setRotaryParameters(juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
@@ -5014,6 +5019,13 @@ namespace ArrangementEditor
         auto* clip = findClipAt(e.getPosition());
         if (!clip) return;
 
+        if (m_engineClipManager != nullptr)
+        {
+            if (onClipEditInfoChanged)
+                onClipEditInfoChanged("Glue: audio render not available");
+            return;
+        }
+
         // Find adjacent clip on the same track
         ArrangementClipModel* adjacent = nullptr;
         double minDist = 0.1; // max gap tolerance
@@ -5022,9 +5034,6 @@ namespace ArrangementEditor
         {
             if (c.id == clip->id) continue;
             if (c.trackIndex != clip->trackIndex) continue;
-            // Legacy glue merges metadata, not audio. Never silently replace
-            // a distinct audio source with the first clip's source.
-            if (m_engineClipManager != nullptr) continue;
             double gap = std::abs(c.startTime - clip->endTime());
             if (gap < minDist)
             {
