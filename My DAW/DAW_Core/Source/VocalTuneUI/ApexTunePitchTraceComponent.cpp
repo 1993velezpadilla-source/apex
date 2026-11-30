@@ -21,6 +21,7 @@
 #include "ApexTunePitchTraceComponent.h"
 #include "ApexTuneColors.h"
 #include "../VocalTuneCore/ApexScaleSnapCore.h"
+#include "../VocalTuneCore/ApexTuneNoteEditCore.h"
 #include "../UICore/CursorThemeCore.h"
 #include <algorithm>
 #include <cmath>
@@ -149,39 +150,12 @@ bool ApexTunePitchTraceComponent::splitSelectedNotes()
 {
     if (state_ == nullptr || selectedNoteIndices_.empty()) return false;
 
-    auto indices = selectedNoteIndices_;
-    std::sort (indices.begin(), indices.end(), std::greater<int>());
+    auto plan = planNoteSplit (state_->notes, selectedNoteIndices_);
+    if (! plan.changed) return false;
 
-    bool changed = false;
     if (onNoteEditStarted) onNoteEditStarted();
-    for (int idx : indices)
-    {
-        if (idx < 0 || idx >= (int) state_->notes.size()) continue;
-        auto& note = state_->notes[(size_t) idx];
-        const int64_t len = note.endSample - note.startSample;
-        if (len < 8) continue;
-
-        ApexTuneNote right = note;
-        const int64_t mid = note.startSample + len / 2;
-        note.endSample = mid;
-        right.startSample = mid;
-        right.noteId = note.noteId + "_b";
-        state_->notes.insert (state_->notes.begin() + idx + 1, right);
-        changed = true;
-    }
-
-    if (! changed) return false;
-
-    selectedNoteIndices_.clear();
-    for (int originalIdx : indices)
-    {
-        if (originalIdx < 0) continue;
-        selectedNoteIndices_.push_back (originalIdx);
-        if (originalIdx + 1 < (int) state_->notes.size())
-            selectedNoteIndices_.push_back (originalIdx + 1);
-    }
-    std::sort (selectedNoteIndices_.begin(), selectedNoteIndices_.end());
-    selectedNoteIndices_.erase (std::unique (selectedNoteIndices_.begin(), selectedNoteIndices_.end()), selectedNoteIndices_.end());
+    state_->notes = std::move (plan.notes);
+    selectedNoteIndices_ = std::move (plan.selectedIndices);
     selectedNoteIndex_ = selectedNoteIndices_.empty() ? -1 : selectedNoteIndices_.front();
     if (onNoteEdited) onNoteEdited();
     if (onNoteSelected) onNoteSelected (selectedNoteIndex_);
