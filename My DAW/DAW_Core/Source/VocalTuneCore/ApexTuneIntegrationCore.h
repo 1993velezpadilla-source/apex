@@ -115,6 +115,10 @@ public:
     };
     bool captureEditSnapshot (const juce::String& clipId, EditSnapshot& out) const;
     bool restoreEditSnapshot (const juce::String& clipId, const EditSnapshot& snapshot);
+    bool matchesEditSnapshot (const juce::String& clipId, const EditSnapshot& snapshot) const;
+    // Clone only to an unused ID; do not overwrite a session or newer edits.
+    bool cloneEditSnapshotForSplit (const juce::String& sourceId, const juce::String& destinationId,
+                                    const EditSnapshot& snapshot);
 
 
     // Sample rate of the cached tuned audio for `clipId`.
