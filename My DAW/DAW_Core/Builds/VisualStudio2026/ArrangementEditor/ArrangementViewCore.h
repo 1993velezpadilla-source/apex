@@ -17,6 +17,7 @@
 #include "EditorToolCore.h"
 #include "EditorToolSelectorCore.h"
 #include "ArrangementToolbarCore.h"
+#include "../../../Source/UICore/MobilePanelGeometry.h"
 #include "ArrangementRulerCore.h"
 #include "ClipRenderCore.h"
 #include "RubberBandSelectCore.h"
@@ -278,6 +279,8 @@ namespace ArrangementEditor
         void stopTouchMomentumOnClipPress() noexcept;
         void finishUnselectedClipTouchPan() noexcept;
         ArrangementToolbarCore& getToolbar() { return m_toolbar; }
+        void setCompactPhoneHeader(bool compact);
+        bool isCompactPhoneHeader() const noexcept { return m_compactPhoneHeader; }
         bool isHorizontalLocked() const noexcept { return m_lockHorizontal; }
         bool isViewOnly() const noexcept { return m_viewOnlyMode; }
         void toggleHorizontalLock() { m_lockHorizontal = !m_lockHorizontal; repaint(); }
@@ -482,6 +485,7 @@ namespace ArrangementEditor
         // -----------------------------------------------------------------------
         // UI components
         // -----------------------------------------------------------------------
+        bool m_compactPhoneHeader = false;
         ArrangementToolbarCore   m_toolbar;      // NEW: Visible tool buttons
         ArrangementRulerCore     m_ruler;
         HeaderClipGuard          m_headerClipGuard;
