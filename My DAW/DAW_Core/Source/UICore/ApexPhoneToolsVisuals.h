@@ -1,0 +1,186 @@
+#pragma once
+#include <JuceHeader.h>
+#include "../ThemeCore/Theme.h"
+
+namespace DAW::phoneui
+{
+// Original, resolution-independent APEX line glyphs. No emoji, bitmap or OS icons.
+enum class Glyph { Select, Split, Razor, Eraser, Draw, Glue, Mute, Stretch, Zoom,
+    Scrub, Snap, Lock, Eye, SelectAll, Duplicate, Delete, ZoomIn, ZoomOut, Start,
+    Loop, Return, Automation, Meter, Metronome, CountIn, Volume, Arm, Playlist,
+    Fx, Mixer, Sends, Tools, Close };
+
+inline Glyph glyphFor(const juce::String& label)
+{
+    const auto s = label.toLowerCase();
+    if (s.startsWith("select all")) return Glyph::SelectAll;
+    if (s.startsWith("select")) return Glyph::Select;
+    if (s.startsWith("split") || s.startsWith("cut")) return Glyph::Split;
+    if (s.startsWith("razor")) return Glyph::Razor;
+    if (s.startsWith("eraser")) return Glyph::Eraser;
+    if (s.startsWith("draw")) return Glyph::Draw;
+    if (s.startsWith("glue")) return Glyph::Glue;
+    if (s.startsWith("mute") || s.startsWith("click mute") || s.startsWith("metronome mute")) return Glyph::Mute;
+    if (s.startsWith("stretch")) return Glyph::Stretch;
+    if (s.startsWith("zoom in")) return Glyph::ZoomIn;
+    if (s.startsWith("zoom out")) return Glyph::ZoomOut;
+    if (s.startsWith("zoom")) return Glyph::Zoom;
+    if (s.startsWith("time scrub") || s.startsWith("scrub")) return Glyph::Scrub;
+    if (s.startsWith("snap")) return Glyph::Snap;
+    if (s.startsWith("lock")) return Glyph::Lock;
+    if (s.startsWith("free view")) return Glyph::Eye;
+    if (s.startsWith("duplicate")) return Glyph::Duplicate;
+    if (s.startsWith("delete")) return Glyph::Delete;
+    if (s.startsWith("go to start")) return Glyph::Start;
+    if (s.startsWith("loop")) return Glyph::Loop;
+    if (s.startsWith("return")) return Glyph::Return;
+    if (s.startsWith("automation")) return Glyph::Automation;
+    if (s.startsWith("time signature")) return Glyph::Meter;
+    if (s.startsWith("count-in")) return Glyph::CountIn;
+    if (s.startsWith("click volume") || s.startsWith("metronome volume")) return Glyph::Volume;
+    if (s.startsWith("click") || s.startsWith("metronome")) return Glyph::Metronome;
+    if (s.startsWith("auto arm")) return Glyph::Arm;
+    if (s.startsWith("auto playlist")) return Glyph::Playlist;
+    if (s.startsWith("fx")) return Glyph::Fx;
+    if (s.startsWith("mixer")) return Glyph::Mixer;
+    if (s.startsWith("sends")) return Glyph::Sends;
+    if (s.startsWith("close")) return Glyph::Close;
+    return Glyph::Tools;
+}
+
+inline void drawGlyph(juce::Graphics& g, Glyph glyph, juce::Rectangle<float> bounds, juce::Colour ink)
+{
+    const float size = juce::jmin(bounds.getWidth(), bounds.getHeight());
+    if (size <= 0.f) return;
+    const auto b = bounds.withSizeKeepingCentre(size, size);
+    juce::Graphics::ScopedSaveState save(g);
+    g.addTransform(juce::AffineTransform::scale(size / 24.f).translated(b.getX(), b.getY()));
+    g.setColour(ink);
+    juce::Path p;
+    const auto line = [&](float x1,float y1,float x2,float y2) { p.startNewSubPath(x1,y1); p.lineTo(x2,y2); };
+    const auto chain = [&](std::initializer_list<juce::Point<float>> points) {
+        bool first=true; for (const auto pt:points) { if(first) p.startNewSubPath(pt); else p.lineTo(pt); first=false; }
+    };
+    const auto circle = [&](float x,float y,float r) { p.addEllipse(x-r,y-r,2*r,2*r); };
+    const auto box = [&](float x,float y,float w,float h) { p.addRoundedRectangle(x,y,w,h,1.5f); };
+    const auto speaker = [&] { chain({{3,9},{7,9},{11,5},{11,19},{7,15},{3,15},{3,9}}); };
+    switch(glyph)
+    {
+        case Glyph::Select: chain({{5,3},{19,12},{12,13},{9,20},{5,3}}); break;
+        case Glyph::Split: circle(6,18,3); circle(18,18,3); chain({{8,16},{19,3}}); chain({{16,16},{5,3}}); break;
+        case Glyph::Razor: chain({{3,15},{15,3},{21,9},{9,21},{3,15}}); line(8,12,12,16); line(12,8,16,12); break;
+        case Glyph::Eraser: chain({{3,14},{13,4},{21,12},{13,20},{9,20},{3,14}}); line(8,9,16,17); line(13,20,22,20); break;
+        case Glyph::Draw: chain({{4,20},{5,15},{16,4},{20,8},{9,19},{4,20}}); line(14,6,18,10); break;
+        case Glyph::Glue: chain({{9,15},{6,18},{3,15},{9,9},{12,12}}); chain({{12,12},{15,6},{18,3},{21,6},{15,12},{12,12}}); line(8,16,16,8); break;
+        case Glyph::Mute: speaker(); line(15,9,21,15); line(21,9,15,15); break;
+        case Glyph::Stretch: line(3,5,3,19); line(21,5,21,19); line(5,12,19,12); chain({{8,8},{4,12},{8,16}}); chain({{16,8},{20,12},{16,16}}); break;
+        case Glyph::Zoom: case Glyph::ZoomIn: case Glyph::ZoomOut:
+            circle(10,10,6); line(14.5f,14.5f,21,21);
+            if(glyph!=Glyph::Zoom) line(7,10,13,10);
+            if(glyph==Glyph::ZoomIn) line(10,7,10,13);
+            break;
+        case Glyph::Scrub: chain({{2,12},{5,12},{7,5},{10,19},{13,8},{16,15},{18,12},{22,12}}); line(12,2,12,22); break;
+        case Glyph::Snap: chain({{5,4},{10,4},{10,13},{14,13},{14,4},{19,4},{19,14},{16,19},{8,19},{5,14},{5,4}}); line(5,8,10,8); line(14,8,19,8); break;
+        case Glyph::Lock: box(5,10,14,11); p.startNewSubPath(8,10); p.lineTo(8,7); p.cubicTo(8,1,16,1,16,7); p.lineTo(16,10); line(12,14,12,17); break;
+        case Glyph::Eye: p.startNewSubPath(2,12); p.quadraticTo(12,0,22,12); p.quadraticTo(12,24,2,12); circle(12,12,3); break;
+        case Glyph::SelectAll: chain({{3,8},{3,3},{8,3}}); chain({{16,3},{21,3},{21,8}}); chain({{21,16},{21,21},{16,21}}); chain({{8,21},{3,21},{3,16}}); box(8,8,8,8); break;
+        case Glyph::Duplicate: box(8,8,12,12); chain({{5,16},{4,16},{4,4},{16,4},{16,5}}); break;
+        case Glyph::Delete: line(3,6,21,6); chain({{6,6},{7,21},{17,21},{18,6}}); chain({{9,6},{9,3},{15,3},{15,6}}); line(10,10,10,17); line(14,10,14,17); break;
+        case Glyph::Start: line(5,4,5,20); chain({{19,5},{8,12},{19,19},{19,5}}); break;
+        case Glyph::Loop: chain({{4,11},{4,7},{19,7},{16,4}}); line(19,7,16,10); chain({{20,13},{20,17},{5,17},{8,20}}); line(5,17,8,14); break;
+        case Glyph::Return: chain({{8,4},{3,9},{8,14}}); p.startNewSubPath(3,9); p.lineTo(15,9); p.cubicTo(24,9,23,20,15,20); p.lineTo(10,20); break;
+        case Glyph::Automation: chain({{3,18},{9,7},{15,14},{21,4}}); circle(3,18,1.5f); circle(9,7,1.5f); circle(15,14,1.5f); circle(21,4,1.5f); break;
+        case Glyph::Meter: chain({{7,3},{4,8},{10,8}}); line(9,3,9,11); line(3,13,21,13); chain({{16,15},{13,19},{20,19}}); line(18,15,18,22); break;
+        case Glyph::Metronome: chain({{8,4},{16,4},{21,21},{3,21},{8,4}}); line(12,17,19,5); circle(12,17,1.4f); line(16,8,20,10); break;
+        case Glyph::CountIn: circle(12,13,8); line(12,13,12,8); line(12,13,16,13); line(9,2,15,2); break;
+        case Glyph::Volume: speaker(); p.startNewSubPath(14,8); p.quadraticTo(19,12,14,16); p.startNewSubPath(17,5); p.quadraticTo(25,12,17,19); break;
+        case Glyph::Arm: circle(12,12,9); g.fillEllipse(8.f,8.f,8.f,8.f); break;
+        case Glyph::Playlist: box(4,5,16,4); box(4,11,12,4); box(4,17,9,4); break;
+        case Glyph::Fx: chain({{4,18},{8,18},{12,6},{17,6}}); line(7,11,15,11); chain({{16,12},{21,19}}); line(21,12,16,19); break;
+        case Glyph::Mixer: for(float x : {5.f,12.f,19.f}) line(x,3,x,21); box(3,7,4,4); box(10,13,4,4); box(17,5,4,4); break;
+        case Glyph::Sends: circle(5,12,2); chain({{7,12},{12,12},{12,5},{19,5}}); chain({{12,12},{12,19},{19,19}}); chain({{16,2},{19,5},{16,8}}); chain({{16,16},{19,19},{16,22}}); break;
+        case Glyph::Tools: chain({{14,3},{10,7},{10,10},{3,17},{7,21},{14,14},{17,14},{21,10},{21,6},{17,10},{14,7},{14,3}}); break;
+        case Glyph::Close: line(6,6,18,18); line(18,6,6,18); break;
+    }
+    g.strokePath(p, juce::PathStrokeType(1.65f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+class ToolButton final : public juce::TextButton
+{
+public:
+    explicit ToolButton(const juce::String& name = {}) : juce::TextButton(name) {}
+    bool compactHeader = false;
+    bool editingGrid = false;
+    void paintButton(juce::Graphics& g, bool hover, bool down) override
+    {
+        const auto& a = Theme::getInstance().apex;
+        auto r = getLocalBounds().toFloat().reduced(2.f);
+        const auto raw = getButtonText();
+        const bool active = raw.endsWith(" (Active)") || raw.endsWith(": On")
+            || raw == "Click: Record" || raw == "Click: All" || raw == "Metronome: Record" || raw == "Metronome: All";
+        const auto label = raw.replace(" (Active)", "");
+        const bool state = label.containsChar(':');
+        auto name = state ? label.upToFirstOccurrenceOf(":", false, false) : label;
+        auto value = state ? label.fromFirstOccurrenceOf(":", false, false).trim() : juce::String{};
+        if (name == "Click") name = "Metronome";
+        const auto ink = active ? a.color.magentaBright : a.color.textPrimary;
+        if (active || down || hover)
+        {
+            g.setColour(active ? a.color.magenta.withAlpha(0.12f) : a.color.panelB.brighter(0.08f));
+            g.fillRoundedRectangle(r, 8.f);
+        }
+        if (active)
+        {
+            g.setColour(a.color.magenta);
+            g.fillRoundedRectangle(r.withWidth(2.f).reduced(0.f, 7.f), 1.f);
+        }
+        if (editingGrid || compactHeader)
+        {
+            const auto icon = r.removeFromTop(compactHeader ? 23.f : 29.f);
+            drawGlyph(g, glyphFor(raw), icon.withSizeKeepingCentre(compactHeader ? 18.f : 23.f, compactHeader ? 18.f : 23.f), ink);
+            g.setColour(ink);
+            g.setFont(juce::Font(juce::FontOptions(compactHeader ? 10.f : 11.f)));
+            g.drawFittedText(label, r.toNearestInt(), juce::Justification::centred, 2, 0.80f);
+        }
+        else
+        {
+            auto icon = r.removeFromLeft(32.f);
+            drawGlyph(g, glyphFor(raw), icon.withSizeKeepingCentre(21.f,21.f), isEnabled() ? ink : a.color.textSecondary);
+            auto text = r.reduced(3.f, 1.f);
+            g.setColour(isEnabled() ? a.color.textPrimary : a.color.textSecondary);
+            g.setFont(juce::Font(juce::FontOptions(12.f)));
+            if(state)
+            {
+                auto top = text.removeFromTop(text.getHeight()*0.53f);
+                g.drawFittedText(name, top.toNearestInt(), juce::Justification::centredLeft, 1, 0.78f);
+                g.setColour(active ? a.color.magentaBright : a.color.textSecondary);
+                g.setFont(juce::Font(juce::FontOptions(11.f)));
+                g.drawFittedText(value, text.toNearestInt(), juce::Justification::centredLeft, 1, 0.78f);
+            }
+            else g.drawFittedText(name, text.toNearestInt(), juce::Justification::centredLeft, 2, 0.78f);
+        }
+    }
+};
+
+class VolumeLook final : public juce::LookAndFeel_V4
+{
+public:
+    void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
+                          float sliderPos, float, float, juce::Slider::SliderStyle,
+                          juce::Slider& slider) override
+    {
+        const auto& a = Theme::getInstance().apex;
+        const float cy = y + height * 0.68f;
+        const float left = (float)x + 10.f, right = (float)(x + width) - 10.f;
+        if (right <= left) return;
+        const float pos = juce::jlimit(left,right,sliderPos);
+        g.setColour(a.color.borderSoftA); g.fillRoundedRectangle(left,cy-2.f,right-left,4.f,2.f);
+        g.setColour(a.color.magenta); g.fillRoundedRectangle(left,cy-2.f,pos-left,4.f,2.f);
+        g.fillEllipse(pos-5.f,cy-5.f,10.f,10.f);
+        g.setColour(a.color.textSecondary); g.setFont(juce::Font(juce::FontOptions(11.f)));
+        g.drawText("Metronome volume", x+8,y,width-60,height/2,juce::Justification::centredLeft);
+        g.setColour(a.color.textPrimary);
+        g.drawText(juce::String((int)slider.getValue())+"%",x+width-50,y,42,height/2,juce::Justification::centredRight);
+    }
+};
+} // namespace DAW::phoneui
