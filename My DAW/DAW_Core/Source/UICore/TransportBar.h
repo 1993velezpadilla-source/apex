@@ -227,7 +227,14 @@ public:
     {
         juce::String label;
         std::function<void()> action;
+        bool keepOpen = false;
     };
+    void setPhoneZoomButtonsVisible(bool visible)
+    {
+        if (phoneZoomButtonsVisible_ == visible) return;
+        phoneZoomButtonsVisible_ = visible;
+        if (phoneToolsOverlay_) phoneToolsOverlay_->setVisible(false);
+    }
     std::function<std::vector<PhoneToolEntry>()> phoneEditingTools;
     std::function<juce::String()> phoneActiveTool;
     std::function<std::vector<PhoneToolEntry>()> phoneTransportTools;
@@ -756,7 +763,13 @@ public:
 
     void timerCallback() override
     {
-        if (premiumPhone_) { updatePhoneHistoryState(); if (phoneActiveTool) phoneTools_.setActiveToolLabel(phoneActiveTool()); }
+        if (premiumPhone_)
+        {
+            updatePhoneHistoryState();
+            if (phoneActiveTool) phoneTools_.setActiveToolLabel(phoneActiveTool());
+            if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible() && ++phoneToolsRefreshTick_ >= 12)
+            { phoneToolsRefreshTick_ = 0; phoneToolsOverlay_->refreshLabels(); }
+        }
         if (playBtn_)  playBtn_->setActive(transport_.isPlaying());
         if (recBtn_)   recBtn_->setActive(transport_.isRecording());
         if (loopBtn_)  loopBtn_->setActive(transport_.isLooping());
@@ -808,14 +821,36 @@ private:
             clearHint();
             host.addChildComponent(hint_);
         }
-        std::function<void()> onCommand;
+        std::function<void(bool)> onCommand;
+        void setDynamicEntries(std::function<std::vector<PhoneToolEntry>()> source)
+        {
+            dynamicStart_ = controls_.size();
+            dynamicSource_ = std::move(source);
+            if (dynamicSource_) for (const auto& entry : dynamicSource_()) addCommand(entry);
+            dynamicCount_ = controls_.size() - dynamicStart_;
+        }
+        void refreshDynamicLabels()
+        {
+            if (!dynamicSource_ || !isShowing()) return;
+            const auto entries = dynamicSource_();
+            if (entries.size() != dynamicCount_) return;
+            for (std::size_t i=0; i<entries.size(); ++i)
+            {
+                auto* button = static_cast<phoneui::ToolButton*>(controls_[dynamicStart_+i].component.get());
+                if (button->getButtonText() != entries[i].label) button->setButtonText(entries[i].label);
+                const bool available = static_cast<bool>(entries[i].action);
+                if (button->commandAvailable != available) { button->commandAvailable = available; button->repaint(); }
+            }
+        }
         void addCommand(const PhoneToolEntry& entry)
         {
-            add(entry.label, [this, action = entry.action](juce::TextButton&)
+            add(entry.label, [this, action = entry.action, keepOpen = entry.keepOpen](juce::TextButton&)
             {
                 if (!action) return;
-                if (onCommand) onCommand();
+                juce::Component::SafePointer<PhoneToolsPage> safe(this);
+                if (onCommand) onCommand(keepOpen);
                 action();
+                if (safe) safe->refreshDynamicLabels();
             });
             static_cast<phoneui::ToolButton*>(controls_.back().component.get())->commandAvailable = static_cast<bool>(entry.action);
         }
@@ -1012,18 +1047,32 @@ private:
         HintViewport viewport_;
         std::vector<Item> controls_;
         bool editing_;
+        std::function<std::vector<PhoneToolEntry>()> dynamicSource_;
+        std::size_t dynamicStart_ = 0, dynamicCount_ = 0;
     };
 
     class PhoneToolsOverlay final : public juce::Component
     {
     public:
-        PhoneToolsOverlay()
+        explicit PhoneToolsOverlay(bool pinned, std::function<void(bool)> onPinChanged)
+            : pinned_(pinned), onPinChanged_(std::move(onPinChanged))
         {
             addAndMakeVisible(edit_);
             addChildComponent(transport_);
             addAndMakeVisible(editTab_);
             addAndMakeVisible(transportTab_);
             addAndMakeVisible(close_);
+            addAndMakeVisible(pin_);
+            pin_.compactHeader = true;
+            pin_.setButtonText(pinned_ ? "Pinned" : "Pin");
+            pin_.onClick = [this]
+            {
+                pinned_ = !pinned_;
+                edit_.clearHint(); transport_.clearHint();
+                pin_.setButtonText(pinned_ ? "Pinned" : "Pin");
+                if (onPinChanged_) onPinChanged_(pinned_);
+                repaint();
+            };
             close_.setButtonText("Close");
             close_.compactHeader = true;
             editTab_.setButtonText("Editing");
@@ -1031,7 +1080,9 @@ private:
             editTab_.onClick = [this] { showTransport(false); };
             transportTab_.onClick = [this] { showTransport(true); };
             close_.onClick = [this] { setVisible(false); };
-            edit_.onCommand = transport_.onCommand = [this] { setVisible(false); };
+            edit_.onCommand = [this](bool keepOpen)
+            { if (mobile::smartToolsAutoClose(true,pinned_,keepOpen,true)) setVisible(false); };
+            transport_.onCommand = [](bool) {};
             showTransport(false);
         }
         void visibilityChanged() override
@@ -1048,7 +1099,7 @@ private:
         void paint(juce::Graphics& g) override
         {
             const auto& a = Theme::getInstance().apex;
-            g.fillAll(juce::Colours::black.withAlpha(0.26f));
+            if (!pinned_) g.fillAll(juce::Colours::black.withAlpha(0.26f));
             auto b = panel_.toFloat();
             g.setColour(a.color.deepestA); g.fillRoundedRectangle(b, 12.f);
             g.setColour(a.color.borderSoftA); g.drawRoundedRectangle(b.reduced(0.5f),12.f,1.f);
@@ -1063,15 +1114,21 @@ private:
             panel_ = {fit.x,fit.y,fit.width,fit.height};
             auto tabs = panel_.withHeight(44).reduced(5,0);
             close_.setBounds(tabs.removeFromRight(44));
+            pin_.setBounds(tabs.removeFromRight(40));
             editTab_.setBounds(tabs.removeFromLeft(tabs.getWidth()/2));
             transportTab_.setBounds(tabs);
             auto page = panel_.withTrimmedTop(46).reduced(3,3);
             edit_.setBounds(page); transport_.setBounds(page);
         }
+        bool hitTest(int x, int y) override
+        {
+            return panel_.contains(x,y) || mobile::smartToolsInterceptOutside(pinned_);
+        }
         void mouseDown(const juce::MouseEvent& e) override
         {
-            if (!panel_.contains(e.getPosition())) setVisible(false);
+            if (!panel_.contains(e.getPosition()) && !pinned_) setVisible(false);
         }
+        void refreshLabels() { edit_.refreshDynamicLabels(); transport_.refreshDynamicLabels(); }
     private:
         class Tab final : public juce::TextButton
         {
@@ -1097,9 +1154,11 @@ private:
         }
         PhoneToolsPage edit_{true}, transport_{false};
         Tab editTab_, transportTab_;
-        phoneui::ToolButton close_;
+        phoneui::ToolButton close_, pin_;
         juce::Rectangle<int> panel_;
         bool transportSelected_ = false;
+        bool pinned_ = false;
+        std::function<void(bool)> onPinChanged_;
     };
 
     void layoutPremiumHeader()
@@ -1160,20 +1219,24 @@ private:
         }
         auto* parent = phoneHeader_.getParentComponent();
         if (!parent) return;
-        auto overlay = std::make_unique<PhoneToolsOverlay>();
+        const juce::Component::SafePointer<TransportBar> pinOwner(this);
+        auto overlay = std::make_unique<PhoneToolsOverlay>(phoneToolsPinned_, [pinOwner](bool pinned)
+        { if (pinOwner) pinOwner->phoneToolsPinned_ = pinned; });
         auto* edit = &overlay->editPage();
         auto* transport = &overlay->transportPage();
         const auto dispatch = [](ActionID id)
         {
             return [id](juce::TextButton&) { ActionManager::getInstance().dispatch(id); };
         };
-        if (phoneEditingTools)
-            for (const auto& entry : phoneEditingTools()) edit->addCommand(entry);
-        edit->addCommand({"Select all", []{ ActionManager::getInstance().dispatch(ActionID::EditSelectAll); }});
-        edit->addCommand({"Duplicate clip", []{ ActionManager::getInstance().dispatch(ActionID::ClipDuplicate); }});
+        edit->setDynamicEntries(phoneEditingTools);
+        edit->addCommand({"Select all", []{ ActionManager::getInstance().dispatch(ActionID::EditSelectAll); }, true});
+        edit->addCommand({"Duplicate clip", []{ ActionManager::getInstance().dispatch(ActionID::ClipDuplicate); }, true});
         edit->addCommand({"Delete clip", []{ ActionManager::getInstance().dispatch(ActionID::ClipDelete); }});
-        edit->addCommand({"Zoom in", []{ ActionManager::getInstance().dispatch(ActionID::ZoomIn); }});
-        edit->addCommand({"Zoom out", []{ ActionManager::getInstance().dispatch(ActionID::ZoomOut); }});
+        if (phoneZoomButtonsVisible_)
+        {
+            edit->addCommand({"Zoom in", []{ ActionManager::getInstance().dispatch(ActionID::ZoomIn); }, true});
+            edit->addCommand({"Zoom out", []{ ActionManager::getInstance().dispatch(ActionID::ZoomOut); }, true});
+        }
         const juce::Component::SafePointer<TransportBar> self(this);
         transport->add("Go to start", dispatch(ActionID::TransportJumpStart));
         transport->add(transport_.isLooping() ? "Loop: On" : "Loop: Off", [self](juce::TextButton& b)
@@ -1241,8 +1304,7 @@ private:
                         self->clickState_->volumeLinear.store((float)(percent / 100.0), std::memory_order_relaxed);
                 });
         }
-        if (phoneTransportTools)
-            for (const auto& entry : phoneTransportTools()) transport->addCommand(entry);
+        transport->setDynamicEntries(phoneTransportTools);
         transport->addCommand({"FX Browser", [self]{ if (self && self->onQuickAccessFxBrowser) self->onQuickAccessFxBrowser(); }});
         const int top = phoneHeader_.getBottom();
         const int bottom = getY();
@@ -1338,6 +1400,8 @@ private:
     PhoneHeader phoneHeader_;
     phoneui::ToolButton phoneTools_;
     std::unique_ptr<PhoneToolsOverlay> phoneToolsOverlay_;
+    bool phoneToolsPinned_ = false, phoneZoomButtonsVisible_ = false;
+    unsigned phoneToolsRefreshTick_ = 0;
     juce::Rectangle<int> phoneToolsParentBounds_;
     TransportButton undoBtn_{"Undo", juce::Colours::white, TransportIcon::Undo};
     TransportButton redoBtn_{"Redo", juce::Colours::white, TransportIcon::Redo};
