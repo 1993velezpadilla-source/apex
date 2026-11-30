@@ -1,0 +1,2 @@
+STEREO_HANDOFF stable_unvoiced=0 changing_unvoiced=648 observed=1875 stable_step=0.0109348 changing_step=0.010931
+FAIL stable pitch on opposite-polarity stereo level crossings

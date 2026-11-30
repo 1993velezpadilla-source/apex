@@ -18,6 +18,7 @@ void ApexFormantCore::writeRampedSlice (std::vector<float>& curve,
                                         int rampPts)
 {
     const int N = (int) curve.size();
+    if (N == 0) return;
     firstPt = juce::jlimit (0, N - 1, firstPt);
     lastPt  = juce::jlimit (0, N - 1, lastPt);
     if (lastPt < firstPt) return;
@@ -52,7 +53,43 @@ void ApexFormantCore::writeRampedSlice (std::vector<float>& curve,
 static int numControlPointsFor (const ApexTuneAnalysis& a, int controlHopSamples)
 {
     if (a.numSourceSamples <= 0 || controlHopSamples <= 0) return 0;
-    return (a.numSourceSamples + controlHopSamples - 1) / controlHopSamples;
+    return (int) (((int64_t) a.numSourceSamples + controlHopSamples - 1) / controlHopSamples);
+}
+
+namespace
+{
+    struct ControlSpan { int64_t start, end; float value; };
+    template<typename ReadValue>
+    std::vector<ControlSpan> continuousSpans(const std::vector<ApexTuneNote>& notes,
+                                            int sampleCount, ReadValue readValue)
+    {
+        std::vector<ControlSpan> spans;
+        for (const auto& note : notes)
+        {
+            const int64_t start = std::max<int64_t>(0, note.startSample);
+            const int64_t end = std::min<int64_t>(sampleCount, note.endSample);
+            if (end <= start) continue;
+            spans.push_back({start, end, readValue(note)});
+        }
+        auto sorted = spans;
+        std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+            return a.start < b.start;
+        });
+        std::vector<ControlSpan> runs;
+        for (const auto& span : sorted)
+        {
+            if (!runs.empty() && span.start <= runs.back().end && span.value == runs.back().value)
+                runs.back().end = std::max(runs.back().end, span.end);
+            else
+            {
+                // Keep the existing last-note-wins order for conflicting
+                // overlapping edits. Coalescing must not invent a new policy.
+                if (!runs.empty() && span.start < runs.back().end) return spans;
+                runs.push_back(span);
+            }
+        }
+        return runs;
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -68,17 +105,17 @@ std::vector<float> ApexFormantCore::buildFormantCurve (const ApexTuneAnalysis& a
     const float ptsPerMs = (float) a.sampleRate / (float) p.controlHopSamples / 1000.0f;
     const int   rampPts  = juce::jmax (1, (int) std::round (p.rampMs * ptsPerMs));
 
-    for (const auto& n : notes)
+    // Splitting one note with an unchanged formant value must not create
+    // new neutral ramps at every internal cut. Ramp only the run's outside.
+    const auto spans = continuousSpans(notes, a.numSourceSamples, [&](const auto& n) {
+        return juce::jlimit(p.minShift, p.maxShift, n.formantShift);
+    });
+    for (const auto& span : spans)
     {
-        if (n.endSample <= n.startSample) continue;
-
-        const float clamped = juce::jlimit (p.minShift, p.maxShift, n.formantShift);
-        if (std::abs (clamped) < 1.0e-4f) continue;   // skip neutral notes
-
-        const int firstPt = (int) (n.startSample / (int64_t) p.controlHopSamples);
-        const int lastPt  = (int) ((n.endSample - 1) / (int64_t) p.controlHopSamples);
-
-        writeRampedSlice (curve, firstPt, lastPt, clamped, /*outOfRange*/ 0.0f, rampPts);
+        if (std::abs(span.value) < 1.0e-4f) continue;
+        const int firstPt = (int) (span.start / p.controlHopSamples);
+        const int lastPt = (int) ((span.end - 1) / p.controlHopSamples);
+        writeRampedSlice(curve, firstPt, lastPt, span.value, 0.0f, rampPts);
     }
 
     return curve;
@@ -97,16 +134,15 @@ std::vector<float> ApexFormantCore::buildGainCurve (const ApexTuneAnalysis& a,
     const float ptsPerMs = (float) a.sampleRate / (float) p.controlHopSamples / 1000.0f;
     const int   rampPts  = juce::jmax (1, (int) std::round (p.rampMs * ptsPerMs));
 
-    for (const auto& n : notes)
+    const auto spans = continuousSpans(notes, a.numSourceSamples, [](const auto& n) {
+        return juce::Decibels::decibelsToGain(n.gainDb);
+    });
+    for (const auto& span : spans)
     {
-        if (n.endSample <= n.startSample) continue;
-        if (std::abs (n.gainDb) < 1.0e-4f) continue;
-
-        const float linGain = juce::Decibels::decibelsToGain (n.gainDb);
-        const int firstPt = (int) (n.startSample / (int64_t) p.controlHopSamples);
-        const int lastPt  = (int) ((n.endSample - 1) / (int64_t) p.controlHopSamples);
-
-        writeRampedSlice (curve, firstPt, lastPt, linGain, /*outOfRange*/ 1.0f, rampPts);
+        if (span.value == 1.0f) continue;
+        const int firstPt = (int) (span.start / p.controlHopSamples);
+        const int lastPt = (int) ((span.end - 1) / p.controlHopSamples);
+        writeRampedSlice(curve, firstPt, lastPt, span.value, 1.0f, rampPts);
     }
 
     return curve;

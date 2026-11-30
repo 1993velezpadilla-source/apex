@@ -23,15 +23,31 @@ juce_add_plugin(ApexTuneLive
     IS_MIDI_EFFECT FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE
     VST3_CATEGORIES Fx PitchShift)
-juce_generate_juce_header(ApexTuneLive)
-target_sources(ApexTuneLive PRIVATE PluginEntry.cpp)
-target_include_directories(ApexTuneLive PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty/signalsmith-stretch")
-target_compile_definitions(ApexTuneLive PUBLIC
-    JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_VST3_CAN_REPLACE_VST2=0)
-target_link_libraries(ApexTuneLive PRIVATE juce::juce_audio_utils
-    juce::juce_recommended_config_flags)
+juce_add_plugin(ApexTuneTracking
+    COMPANY_NAME "APEX"
+    BUNDLE_ID "com.xziel.apex.tunelivetracking"
+    PLUGIN_MANUFACTURER_CODE ApXL
+    PLUGIN_CODE AtL2
+    FORMATS VST3
+    PRODUCT_NAME "APEX Tune Live Tracking"
+    IS_SYNTH FALSE NEEDS_MIDI_INPUT FALSE NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE COPY_PLUGIN_AFTER_BUILD FALSE
+    VST3_CATEGORIES Fx PitchShift)
+target_compile_definitions(ApexTuneTracking PRIVATE APEX_TUNE_TRACKING_VST=1)
+foreach(pitch_target IN ITEMS ApexTuneLive ApexTuneTracking)
+    juce_generate_juce_header(${pitch_target})
+    target_sources(${pitch_target} PRIVATE PluginEntry.cpp)
+    target_include_directories(${pitch_target} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty/signalsmith-stretch")
+    target_compile_definitions(${pitch_target} PUBLIC
+        JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+    target_link_libraries(${pitch_target} PRIVATE juce::juce_audio_utils
+        juce::juce_recommended_config_flags)
+    if(MSVC)
+        target_compile_options(${pitch_target} PRIVATE /bigobj /utf-8)
+    endif()
+endforeach()
 
 # Load the built VST3 through JUCE's real VST3 host, not the native factory.
 juce_add_console_app(PitchPluginHost PRODUCT_NAME "APEX Pitch Plugin Host Test")

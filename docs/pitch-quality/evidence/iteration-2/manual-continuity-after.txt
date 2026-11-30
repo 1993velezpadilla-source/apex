@@ -1,0 +1,16 @@
+EDIT_CONTINUITY rate=44100 notes=2 order=0 gain_error=0 formant_error=0 pass=1
+EDIT_CONTINUITY rate=44100 notes=2 order=1 gain_error=0 formant_error=0 pass=1
+EDIT_CONTINUITY rate=44100 notes=4 order=0 gain_error=0 formant_error=0 pass=1
+EDIT_CONTINUITY rate=44100 notes=4 order=1 gain_error=0 formant_error=0 pass=1
+PASS out-of-source note controls remain neutral
+EDIT_CONTINUITY rate=48000 notes=2 order=0 gain_error=0 formant_error=0 pass=1
+EDIT_CONTINUITY rate=48000 notes=2 order=1 gain_error=0 formant_error=0 pass=1
+EDIT_CONTINUITY rate=48000 notes=4 order=0 gain_error=0 formant_error=0 pass=1
+EDIT_CONTINUITY rate=48000 notes=4 order=1 gain_error=0 formant_error=0 pass=1
+PASS out-of-source note controls remain neutral
+EDIT_CONTINUITY rate=96000 notes=2 order=0 gain_error=0 formant_error=0 pass=1
+EDIT_CONTINUITY rate=96000 notes=2 order=1 gain_error=0 formant_error=0 pass=1
+EDIT_CONTINUITY rate=96000 notes=4 order=0 gain_error=0 formant_error=0 pass=1
+EDIT_CONTINUITY rate=96000 notes=4 order=1 gain_error=0 formant_error=0 pass=1
+PASS out-of-source note controls remain neutral
+failures=0
