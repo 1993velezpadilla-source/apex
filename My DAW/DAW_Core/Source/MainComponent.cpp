@@ -9077,13 +9077,21 @@ void MainComponent::resized()
         if (phoneLayout)
         {
             const bool portrait = getHeight() >= getWidth();
-            const int wanted = portrait ? 144 : 96;
+            // Preserve the compact landscape fallback. A normal portrait
+            // viewport gets a 44-unit readout header and two 44-unit bottom rows.
+            const bool premiumPortrait = portrait && area.getHeight() >= 204 && area.getWidth() >= 220;
+            transportBar_->setPremiumPhoneHeader(*this,
+                premiumPortrait ? area.removeFromTop(44) : juce::Rectangle<int>{});
+            const int wanted = premiumPortrait ? 88 : (portrait ? 144 : 96);
             const int available = juce::jmax(0, area.getHeight() - 72);
             const int actual = juce::jmin(wanted, available);
             transportBar_->setBounds(area.removeFromBottom(actual));
         }
         else
+        {
+            transportBar_->setPremiumPhoneHeader(*this, {});
             transportBar_->setBounds(area.removeFromTop(kTransportH));
+        }
     }
 
     if (bubblegumTaskbar_)
