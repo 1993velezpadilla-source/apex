@@ -86,7 +86,10 @@ namespace ArrangementEditor::GlueRender
         // Decode through an independent manager: no worker access to live
         // project caches or format manager. Publication occurs later on UI.
         DAW::AudioFileManager localFiles;
-        result.prepared = localFiles.prepareAudioFile(result.staged.file);
+        // Engine-owned clip renderers deliberately cannot fall back to
+        // reading files. Generate the shared min/max overview on this
+        // worker BEFORE publishing the new clip, alongside its verified PCM.
+        result.prepared = localFiles.prepareAudioFile(result.staged.file, true);
         if (!result.prepared.result.success)
         {
             result.staged.file.deleteFile();
