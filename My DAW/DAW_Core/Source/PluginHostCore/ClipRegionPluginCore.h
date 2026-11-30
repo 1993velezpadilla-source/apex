@@ -63,6 +63,7 @@ public:
         juce::PluginDescription description;
         juce::MemoryBlock state;
         bool bypassed = false;
+        bool unresolved = false;
     };
 
     using ClipStateSnapshot = std::vector<EntryStateSnapshot>;
@@ -298,7 +299,11 @@ public:
             saved.description = entry->description;
             saved.bypassed = entry->bypassed.load(std::memory_order_acquire);
             if (entry->instance) entry->instance->getStateInformation(saved.state);
-            else saved.state = entry->unresolvedState;
+            else
+            {
+                saved.state = entry->unresolvedState;
+                saved.unresolved = true;
+            }
             snapshot.push_back(std::move(saved));
         }
         return snapshot;
@@ -773,6 +778,23 @@ private:
                 || saved.state.getSize() > static_cast<size_t>(std::numeric_limits<int>::max()))
                 return false;
             ids.add(saved.instanceId);
+            const auto prefix = clipId + "_clipfx_";
+            const auto desired = preserveInstanceIds
+                ? saved.instanceId : prefix + "clone_" + saved.instanceId;
+            if (findEntryById(clipId, desired)) return false;
+            // An already missing plugin is a lossless placeholder. Editing
+            // its clip must not discard the opaque preset or automation ID.
+            if (saved.unresolved)
+            {
+                auto entry = std::make_shared<Entry>();
+                entry->clipId = clipId;
+                entry->instanceId = desired;
+                entry->description = saved.description;
+                entry->unresolvedState = saved.state;
+                entry->bypassed.store(saved.bypassed, std::memory_order_release);
+                entriesByClip_[clipId].push_back(std::move(entry));
+                continue;
+            }
             auto loaded = loadForClip(clipId, saved.description, formatManager, false);
             if (!loaded.success || !loaded.instance) return false;
             if (saved.state.getSize() > 0)
@@ -783,9 +805,6 @@ private:
 
             // Historical IDs belong to their original clip. A split/clone
             // needs a different, deterministic ID for its own automation.
-            const auto prefix = clipId + "_clipfx_";
-            const auto desired = preserveInstanceIds
-                ? saved.instanceId : prefix + "clone_" + saved.instanceId;
             if (auto* collision = findEntryById(clipId, desired); collision && collision != entry)
                 return false;
             entry->instanceId = desired;
