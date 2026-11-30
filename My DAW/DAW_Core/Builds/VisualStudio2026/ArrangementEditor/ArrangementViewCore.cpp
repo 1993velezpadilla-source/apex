@@ -7341,6 +7341,9 @@ namespace ArrangementEditor
                 || m_automationManager->captureClipAutomationState(id).getNumChildren()>0
                 || glueHasVocalTuneState(id))
                 return {};
+            auto cache=m_engineAudioFiles->getCachedAudioSnapshot(id);
+            if (!cache || (audio->isPeakNormalizeActive()
+                && !cache->hasReversibleNormalization())) return {};
             ids.push_back(id);
         }
         return GlueRender::ClipGlueTransaction::capture(*m_engineClipManager,*m_engineAudioFiles,ids);
@@ -7427,7 +7430,7 @@ namespace ArrangementEditor
                 && safe->glueProjectFile && safe->glueProjectFile() == project
                 && safe->glueTransportStopped && safe->glueTransportStopped();
         };
-        auto validate = [safe, manager, label](const DAW::ClipID& id)
+        auto validate = [safe, manager](const DAW::ClipID& id)
         {
             if (!safe || !safe->m_clipRegionPlugins || !safe->m_automationManager
                 || !safe->glueHasVocalTuneState) return false;
@@ -7436,7 +7439,9 @@ namespace ArrangementEditor
                 || safe->m_clipRegionPlugins->hasPluginsForClip(id)
                 || safe->m_automationManager->captureClipAutomationState(id).getNumChildren() > 0
                 || safe->glueHasVocalTuneState(id)
-                || (label.startsWith("Cut") && audio->isPeakNormalizeActive()))
+                || (audio->isPeakNormalizeActive() && (!safe->m_engineAudioFiles
+                    || !safe->m_engineAudioFiles->getCachedAudioSnapshot(id)
+                    || !safe->m_engineAudioFiles->getCachedAudioSnapshot(id)->hasReversibleNormalization())))
                 return false;
             for (const auto& mapping : safe->m_uuidToEngineId)
                 if (mapping.second == id)
