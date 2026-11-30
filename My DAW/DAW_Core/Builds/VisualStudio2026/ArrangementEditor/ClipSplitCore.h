@@ -66,11 +66,20 @@ namespace ArrangementEditor
             // sourceOffset and sourceStartSample stay the same
             if (hasExplicitSourceBounds)
             {
-                const double srcLen = (double)(sourceEnd - sourceStart);
-                const double frac   = splitFraction;
+                if (sourceStart < 0
+                    || (clip.sourceTotalSamples > 0 && sourceEnd > clip.sourceTotalSamples))
+                    return {};
+                const auto span = sourceEnd - sourceStart;
+                const double rounded = std::round(double(span) * splitFraction);
+                // An interior timeline cut can round to the first or last
+                // source sample. Never let the engine fallback invent a range
+                // for an empty fragment (especially after cross-rate trims).
+                if (!std::isfinite(rounded) || rounded <= 0.0
+                    || rounded >= double(span)
+                    || rounded >= double(std::numeric_limits<int64_t>::max()))
+                    return {};
                 result.left.sourceStartSample = sourceStart;
-                result.left.sourceEndSample = sourceStart
-                    + (int64_t)std::round(srcLen * frac);
+                result.left.sourceEndSample = sourceStart + static_cast<int64_t>(rounded);
             }
 
             // Right clip — starts at splitTime, offset moves forward
