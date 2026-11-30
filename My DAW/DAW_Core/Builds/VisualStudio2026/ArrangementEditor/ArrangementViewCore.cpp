@@ -7311,7 +7311,7 @@ namespace ArrangementEditor
             const auto& id = mapped->second;
             auto* audio = dynamic_cast<DAW::AudioClip*>(m_engineClipManager->getClip(id));
             if (!audio || !audio->isPlaylistAudible()
-                || glueHasVocalTuneState(id))
+                )
                 return {};
             auto cache=m_engineAudioFiles->getCachedAudioSnapshot(id);
             if (!cache || (audio->isPeakNormalizeActive()
@@ -7329,6 +7329,18 @@ namespace ArrangementEditor
                 auto chain=m_clipRegionPlugins->captureClipState(snapshot.id);
                 std::vector<juce::String> pluginIds;
                 for (const auto& entry:chain) pluginIds.push_back(entry.instanceId);
+                if (glueHasVocalTuneState(snapshot.id))
+                {
+                    auto* integration=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+                    auto saved=std::make_shared<apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot>();
+                    if (!integration || !integration->captureEditSnapshot(snapshot.id,*saved)) return {};
+                    auto* clip=dynamic_cast<DAW::AudioClip*>(m_engineClipManager->getClip(snapshot.id));
+                    if (!clip || saved->state.sourceFile!=clip->getSourceFile()) return {};
+                    if (saved->render.valid() && (saved->render.sampleRate!=snapshot.audio->sampleRate
+                        || saved->render.audio->size()!=static_cast<size_t>(snapshot.audio->getBufferRef().getNumSamples())))
+                        return {};
+                    snapshot.tuning=std::move(saved);
+                }
                 snapshot.automation=m_automationManager->captureClipAutomationState(snapshot.id,pluginIds);
                 if (!snapshot.automation.isValid()) return {};
                 if (!chain.empty())
@@ -7371,13 +7383,15 @@ namespace ArrangementEditor
         const auto project=glueProjectFile();
         const auto rate=m_engineSampleRate;
         const juce::Component::SafePointer<ArrangementViewCore> safe(this);
-        auto guard=[safe,project,rate,manager,files]()
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        auto guard=[safe,project,rate,manager,files,tuning]()
         {
             return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy
                 && safe->m_engineClipManager==manager && safe->m_engineAudioFiles==files
                 && safe->m_engineSampleRate==rate && safe->glueProjectFile
                 && safe->glueProjectFile()==project && safe->glueTransportStopped
-                && safe->glueTransportStopped();
+                && safe->glueTransportStopped()
+                && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
         };
         auto changed=[safe,dest](bool applied)
         {
@@ -7392,7 +7406,7 @@ namespace ArrangementEditor
         };
         if (!DAW::CommandManager::getInstance().executeChecked(std::make_unique<ClipCheckedCopy>(
             *manager,*files,sources,dest,label,guard,changed,
-            CheckedClipFx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager}))) return fail();
+            CheckedClipFx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning}))) return fail();
         return true;
     }
 
@@ -7414,12 +7428,14 @@ namespace ArrangementEditor
         auto* manager = m_engineClipManager;
         auto* files = m_engineAudioFiles;
         const juce::Component::SafePointer<ArrangementViewCore> safe(this);
-        auto guard = [safe, project, manager, files]
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        auto guard = [safe, project, manager, files, tuning]
         {
             return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy
                 && safe->m_engineClipManager == manager && safe->m_engineAudioFiles == files
                 && safe->glueProjectFile && safe->glueProjectFile() == project
-                && safe->glueTransportStopped && safe->glueTransportStopped();
+                && safe->glueTransportStopped && safe->glueTransportStopped()
+                && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
         };
         auto validate = [safe, manager](const DAW::ClipID& id)
         {
@@ -7427,8 +7443,7 @@ namespace ArrangementEditor
                 || !safe->glueHasVocalTuneState) return false;
             auto* audio = dynamic_cast<DAW::AudioClip*>(manager->getClip(id));
             if (!audio || !audio->isPlaylistAudible()
-                || safe->glueHasVocalTuneState(id)
-                || (audio->isPeakNormalizeActive() && (!safe->m_engineAudioFiles
+                 || (audio->isPeakNormalizeActive() && (!safe->m_engineAudioFiles
                     || !safe->m_engineAudioFiles->getCachedAudioSnapshot(id)
                     || !safe->m_engineAudioFiles->getCachedAudioSnapshot(id)->hasReversibleNormalization())))
                 return false;
@@ -7466,7 +7481,7 @@ namespace ArrangementEditor
         };
         if (!DAW::CommandManager::getInstance().executeChecked(std::make_unique<ClipCheckedDelete>(
                 *manager,*files,std::move(captured),label,guard,validate,changed,
-                CheckedClipFx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager})))
+                CheckedClipFx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning})))
             return fail("Edit could not be safely committed.");
         return true;
     }
