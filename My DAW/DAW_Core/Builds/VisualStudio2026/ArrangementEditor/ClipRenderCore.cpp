@@ -199,7 +199,7 @@ namespace ArrangementEditor
         // The four outer edges still paint normally, but no offscreen
         // decoration should allocate a font/path for a central stripe.
         const auto dirty = g.getClipBounds().getIntersection(getLocalBounds());
-        const bool headerVisible = dirty.getY() < kNameH && !dirty.isEmpty();
+        const bool headerVisible = dirty.getY() < clipHeaderHeight() && !dirty.isEmpty();
 
         // Layer 7: Lock icon occupies (4,4)-(20,20) even below the header.
         if (m_model->locked && dirty.intersects(juce::Rectangle<int>(4, 4, 16, 16)))
@@ -235,7 +235,7 @@ namespace ArrangementEditor
         // M / S / V occupy x=2..48 at the LEFT edge. The header
         // remains visible on every horizontal pan, but those buttons do
         // not need to be rebuilt when we repaint a distant clip column.
-        if (headerVisible && dirty.intersects(juce::Rectangle<int>(0, 0, juce::jmin(getWidth(), 50), kNameH)))
+        if (headerVisible && dirty.intersects(juce::Rectangle<int>(0, 0, juce::jmin(getWidth(), 3 * (kHeaderButtonW + 2) + 2), clipHeaderHeight())))
         {
             drawMuteButton(g);
             drawSoloButton(g);
@@ -282,8 +282,6 @@ namespace ArrangementEditor
     // Edge zones do TRIM (left-edge trim does not slip the audio inside).
     static constexpr int kHandleSize = 14;
     static constexpr int kEdgeWidth  = 10;
-    static constexpr int kVolBtnSize = 14;
-    static constexpr int kMuteBtnSize = 14;
 
     juce::Rectangle<int> ClipRenderCore::fadeInHandleRect() const
     {
@@ -296,7 +294,7 @@ namespace ArrangementEditor
         int fadePx = juce::jlimit(0, juce::jmax(0, getWidth() - 1),
                                    (int)std::lround(m_model->fadeInLength * pps));
         const int x = juce::jmax(0, fadePx - kHandleSize);
-        return { x, kNameH, kHandleSize, kHandleSize };
+        return { x, clipHeaderHeight(), kHandleSize, kHandleSize };
     }
 
     juce::Rectangle<int> ClipRenderCore::fadeOutHandleRect() const
@@ -307,14 +305,14 @@ namespace ArrangementEditor
                                    (int)std::lround(m_model->fadeOutLength * pps));
         const int x = juce::jlimit(0, juce::jmax(0, getWidth() - kHandleSize),
                                     getWidth() - fadePx);
-        return { x, kNameH, kHandleSize, kHandleSize };
+        return { x, clipHeaderHeight(), kHandleSize, kHandleSize };
     }
 
     // The full fade band (header bottom â†’ green divider line). Hit-testing in
     // this band is reserved exclusively for fades.
     juce::Rectangle<int> ClipRenderCore::fadeBandRect() const
     {
-        return { 0, kNameH, getWidth(), kHandleSize };
+        return { 0, clipHeaderHeight(), getWidth(), kHandleSize };
     }
 
     juce::Rectangle<int> ClipRenderCore::leftEdgeRect() const
@@ -323,14 +321,14 @@ namespace ArrangementEditor
         // the band directly under the header is reserved exclusively for the
         // fade in/out handles. This stops the edge zone from stealing grabs
         // meant for the fade triangles.
-        const int top = kNameH + kHandleSize;
+        const int top = clipHeaderHeight() + kHandleSize;
         return { 0, top, kEdgeWidth,
                  juce::jmax(0, getHeight() - top) };
     }
 
     juce::Rectangle<int> ClipRenderCore::rightEdgeRect() const
     {
-        const int top = kNameH + kHandleSize;
+        const int top = clipHeaderHeight() + kHandleSize;
         return { getWidth() - kEdgeWidth, top, kEdgeWidth,
                  juce::jmax(0, getHeight() - top) };
     }
@@ -339,26 +337,26 @@ namespace ArrangementEditor
     {
         // Third small pill after M/S. All three controls remain in the
         // 16-pixel clip header, not over the waveform or text.
-        return { 6 + 2 * kMuteBtnSize, 2, kVolBtnSize, kNameH - 4 };
+        return visibleHeaderButtons() >= 3 ? juce::Rectangle<int>(2 + 2 * (kHeaderButtonW + 2), 0, kHeaderButtonW, clipHeaderHeight()) : juce::Rectangle<int>{};
     }
 
     juce::Rectangle<int> ClipRenderCore::muteButtonRect() const
     {
-        return { 2, 2, kMuteBtnSize, kNameH - 4 };
+        return visibleHeaderButtons() >= 1 ? juce::Rectangle<int>(2, 0, kHeaderButtonW, clipHeaderHeight()) : juce::Rectangle<int>{};
     }
 
     juce::Rectangle<int> ClipRenderCore::soloButtonRect() const
     {
-        return { 4 + kMuteBtnSize, 2, kMuteBtnSize, kNameH - 4 };
+        return visibleHeaderButtons() >= 2 ? juce::Rectangle<int>(2 + kHeaderButtonW + 2, 0, kHeaderButtonW, clipHeaderHeight()) : juce::Rectangle<int>{};
     }
 
     ClipRenderCore::Zone ClipRenderCore::hitTestZone(juce::Point<int> pos) const
     {
         if (!m_model) return Zone::None;
 
-        if (getWidth() >= 44 && muteButtonRect().contains(pos)) return Zone::MuteBtn;
-        if (getWidth() >= 62 && soloButtonRect().contains(pos)) return Zone::SoloBtn;
-        if (getWidth() >= 82 && volumeButtonRect().contains(pos)) return Zone::VolumeBtn;
+        if (muteButtonRect().contains(pos)) return Zone::MuteBtn;
+        if (soloButtonRect().contains(pos)) return Zone::SoloBtn;
+        if (volumeButtonRect().contains(pos)) return Zone::VolumeBtn;
 
         // The fade band (header bottom â†’ green divider line) is reserved
         // exclusively for fade in/out. The left half grows fade-in, the right
@@ -420,6 +418,7 @@ namespace ArrangementEditor
     {
         m_touchPanFromUnselected = false;
         m_touchMenuPending = false;
+        m_headerTouchPending = false;
         if (!m_model)
         {
             if (auto* parent = getParentComponent())
@@ -458,6 +457,18 @@ namespace ArrangementEditor
             onPresetCurveToggle();
             m_activeZone = Zone::VolumeBtn; // marks the gesture as consumed
             return;
+        }
+
+        if (DAW::ApexPointerPolicy::isDirect(e) && (z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn))
+        {
+            if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
+            {
+                m_headerTouchPending = true;
+                m_headerTouchEpoch = view->getTouchGestureEpoch();
+                m_headerTouchSource = e.source.getIndex();
+                m_activeZone = z;
+                return;
+            }
         }
 
         // Volume / Mute buttons â†’ fire callback and consume
@@ -561,6 +572,7 @@ namespace ArrangementEditor
 
     void ClipRenderCore::mouseDrag(const juce::MouseEvent& e)
     {
+        if (m_headerTouchPending) return;
         if (m_touchMenuPending && ! TouchNavigationMath::withinTapSlop(
                 m_touchMenuDownScreen.x, m_touchMenuDownScreen.y,
                 e.getScreenPosition().x, e.getScreenPosition().y))
@@ -788,6 +800,23 @@ namespace ArrangementEditor
 
     void ClipRenderCore::mouseUp(const juce::MouseEvent& e)
     {
+        if (m_headerTouchPending)
+        {
+            const auto zone = m_activeZone;
+            m_headerTouchPending = false;
+            m_activeZone = Zone::None;
+            auto* view = findParentComponentOfClass<ArrangementViewCore>();
+            if (view && !s_viewOnlyMode.load(std::memory_order_relaxed)
+                && e.source.getIndex() == m_headerTouchSource
+                && view->getTouchGestureEpoch() == m_headerTouchEpoch
+                && !e.mouseWasDraggedSinceMouseDown() && hitTestZone(e.getPosition()) == zone)
+            {
+                if (zone == Zone::VolumeBtn && onVolumeButtonClicked) onVolumeButtonClicked();
+                else if (zone == Zone::MuteBtn && onMuteButtonClicked) onMuteButtonClicked();
+                else if (zone == Zone::SoloBtn && onSoloButtonClicked) onSoloButtonClicked();
+            }
+            return;
+        }
         const auto* touchView = findParentComponentOfClass<ArrangementViewCore>();
         const bool requestTouchMenu = m_touchMenuPending
             && touchView != nullptr && touchView->getTouchGestureEpoch() == m_touchMenuGestureEpoch
@@ -906,8 +935,8 @@ namespace ArrangementEditor
             g.fillRoundedRectangle(b, 4.f);
 
         // Header strip (solid colour, same as clip colour)
-        juce::Rectangle<float> header(b.getX(), b.getY(), b.getWidth(), (float)kNameH);
-        if (dirty.getY() < kNameH)
+        juce::Rectangle<float> header(b.getX(), b.getY(), b.getWidth(), (float)clipHeaderHeight());
+        if (dirty.getY() < clipHeaderHeight())
         {
             const auto visibleHeader = header.getIntersection(dirty.toFloat());
             g.setColour(headerCol);
@@ -942,7 +971,7 @@ namespace ArrangementEditor
             return;
 
         const auto full = getLocalBounds();
-        const auto dirty = g.getClipBounds().getIntersection(full.withTrimmedTop(kNameH));
+        const auto dirty = g.getClipBounds().getIntersection(full.withTrimmedTop(clipHeaderHeight()));
         if (dirty.isEmpty())
             return;
 
@@ -958,7 +987,7 @@ namespace ArrangementEditor
             return;
 
         // Waveform area starts BELOW the name bar so they never overlap.
-        const float areaTop   = (float)(full.getY() + kNameH);
+        const float areaTop   = (float)(full.getY() + clipHeaderHeight());
         const float areaBot   = (float)full.getBottom();
         const float areaH     = areaBot - areaTop;
         if (areaH < 4.f) return;
@@ -1235,7 +1264,7 @@ namespace ArrangementEditor
 
         // Keep fade visuals strictly below the header strip so the dim wedge
         // and ramp line never paint over the V/M buttons or clip name.
-        auto b = getLocalBounds().toFloat().withTop((float)kNameH);
+        auto b = getLocalBounds().toFloat().withTop((float)clipHeaderHeight());
         if (b.getHeight() <= 1.f) return;
 
         juce::Colour fadeCol = m_model->colour.brighter(0.2f);
@@ -1286,16 +1315,14 @@ namespace ArrangementEditor
         if (!ArrangementClipLodPolicy::drawClipName(getWidth(), getHeight()))
             return;
 
-        // â”€â”€ Name bar: sits at the very top of the clip, kNameH pixels tall.
+        // â”€â”€ Name bar: sits at the very top of the clip, clipHeaderHeight() pixels tall.
         // A semi-opaque background strip guarantees text never overlaps waveform.
-        // The waveform drawWaveform() starts its bounds at kNameH, so they can
+        // The waveform drawWaveform() starts its bounds at clipHeaderHeight(), so they can
         // never intersect.
         const auto b   = getLocalBounds();
         const int  bx  = b.getX();
         const int  bw  = b.getWidth();
-        const int  textX = bx + (bw >= 82 ? 8 + 2 * kMuteBtnSize + kVolBtnSize
-                                         : bw >= 62 ? 5 + 2 * (kMuteBtnSize + 2)
-                                         : bw >= 44 ? 5 + kMuteBtnSize + 2 : 5);
+        const int  textX = bx + 5 + visibleHeaderButtons() * (kHeaderButtonW + 2);
         const int  textW = bw - (textX - bx) - 5;
 
         if (textW <= 0)
@@ -1309,7 +1336,7 @@ namespace ArrangementEditor
         // updateClipData invalidates the measurement on every rename.
         const int labelExtent = measuredClipNameWidth > 0
             ? juce::jmin(textW, measuredClipNameWidth + 4) : textW;
-        if (!g.clipRegionIntersects({ textX, 1, labelExtent, kNameH - 2 }))
+        if (!g.clipRegionIntersects({ textX, 1, labelExtent, clipHeaderHeight() - 2 }))
             return;
         TimelinePaintMetrics::ScopedTimer nameTimer(TimelinePaintMetrics::clipNameDurationNs);
         const juce::String name(m_model->clipName.empty() ? "(unnamed)" : m_model->clipName);
@@ -1329,11 +1356,11 @@ namespace ArrangementEditor
         }
         if (measuredClipNameWidth > 0)
             labelWidth = juce::jmin(textW, measuredClipNameWidth + 4);
-        if (!g.clipRegionIntersects({ textX, 1, labelWidth, kNameH - 2 }))
+        if (!g.clipRegionIntersects({ textX, 1, labelWidth, clipHeaderHeight() - 2 }))
             return;
         g.setColour(juce::Colours::white.withAlpha(0.92f));
         g.setFont(font);
-        g.drawText(name, textX, 1, labelWidth, kNameH - 2,
+        g.drawText(name, textX, 1, labelWidth, clipHeaderHeight() - 2,
                    juce::Justification::centredLeft, true);
     }
 
@@ -1346,7 +1373,7 @@ namespace ArrangementEditor
         // 300px guard covers even multiple long pitch/stretch labels; do
         // not set up typefaces for an offscreen edge of a long clip.
         const auto rightEdge = juce::jmax(0, getWidth() - 300);
-        if (!g.clipRegionIntersects({ rightEdge, 0, getWidth() - rightEdge, kNameH }))
+        if (!g.clipRegionIntersects({ rightEdge, 0, getWidth() - rightEdge, clipHeaderHeight() }))
             return;
 
         const auto& tp   = m_model->timePitch;
@@ -1396,14 +1423,16 @@ namespace ArrangementEditor
             && getWidth() >= 40;
         int x = bx + getWidth() - (pianoRollVisible ? 28 : 4);
         const int badgeRight = x;
+        const int minBadgeX = 5 + visibleHeaderButtons() * (kHeaderButtonW + 2);
         const int badgeY = 1;
-        const int badgeH = kNameH - 2;
+        const int badgeH = clipHeaderHeight() - 2;
 
         auto drawBadge = [&](const char* txt, juce::Colour col)
         {
             if (txt[0] == '\0') return;
             const juce::String s(txt);
             const int tw = g.getCurrentFont().getStringWidth(s) + 6;
+            if (x - tw < minBadgeX) return;
             x -= tw;
             // pill background
             g.setColour(col.withAlpha(0.82f));
@@ -1584,7 +1613,7 @@ namespace ArrangementEditor
         const int textH = 18;
         int x = juce::jlimit(2, juce::jmax(2, getWidth() - textW - 2),
                               (getWidth() - textW) / 2);
-        int y = juce::jmax(kNameH + 2, getHeight() - textH - 4);
+        int y = juce::jmax(clipHeaderHeight() + 2, getHeight() - textH - 4);
         juce::Rectangle<int> r(x, y, textW, textH);
         g.setColour(juce::Colours::black.withAlpha(0.85f));
         g.fillRoundedRectangle(r.toFloat(), 3.f);
@@ -1594,28 +1623,26 @@ namespace ArrangementEditor
 
     void ClipRenderCore::drawVolumeButton(juce::Graphics& g)
     {
-        if (getWidth() < 82
-            || !ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
+        if (visibleHeaderButtons() < 3)
             return; // no overlapping M/S/name on tiny clips
 
-        auto r = volumeButtonRect().toFloat();
+        auto r = volumeButtonRect().toFloat().reduced(1.f,2.f);
         const bool hot = (m_hoveredZone == Zone::VolumeBtn);
 
         g.setColour(juce::Colours::black.withAlpha(hot ? 0.55f : 0.35f));
         g.fillRoundedRectangle(r, 2.f);
 
         g.setColour(juce::Colours::white.withAlpha(hot ? 0.95f : 0.78f));
-        g.setFont(juce::Font("Segoe UI", (float)(kNameH - 6), juce::Font::bold));
+        g.setFont(juce::Font(juce::FontOptions(juce::jmin(14.f, (float)(clipHeaderHeight() - 5)), juce::Font::bold)));
         g.drawText("V", r.toNearestInt(), juce::Justification::centred, false);
     }
 
     void ClipRenderCore::drawMuteButton(juce::Graphics& g)
     {
-        if (getWidth() < 44
-            || !ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
+        if (visibleHeaderButtons() < 1)
             return; // need room for the second pill and a usable lane height
 
-        auto r = muteButtonRect().toFloat();
+        auto r = muteButtonRect().toFloat().reduced(1.f,2.f);
         const bool hot   = (m_hoveredZone == Zone::MuteBtn);
         const bool muted = m_model && m_model->muted;
 
@@ -1627,23 +1654,22 @@ namespace ArrangementEditor
         g.fillRoundedRectangle(r, 2.f);
 
         g.setColour(juce::Colours::white.withAlpha(muted ? 1.0f : (hot ? 0.95f : 0.78f)));
-        g.setFont(juce::Font("Segoe UI", (float)(kNameH - 6), juce::Font::bold));
+        g.setFont(juce::Font(juce::FontOptions(juce::jmin(14.f, (float)(clipHeaderHeight() - 5)), juce::Font::bold)));
         g.drawText("M", r.toNearestInt(), juce::Justification::centred, false);
     }
 
     void ClipRenderCore::drawSoloButton(juce::Graphics& g)
     {
-        if (getWidth() < 62
-            || !ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
+        if (visibleHeaderButtons() < 2)
             return;
-        const auto r = soloButtonRect().toFloat();
+        const auto r = soloButtonRect().toFloat().reduced(1.f,2.f);
         const bool hot = (m_hoveredZone == Zone::SoloBtn);
         g.setColour(m_soloActive ? juce::Colour(0xFFFFCC49)
                                  : juce::Colours::black.withAlpha(hot ? 0.55f : 0.35f));
         g.fillRoundedRectangle(r, 2.0f);
         g.setColour(m_soloActive ? juce::Colours::black
                                  : juce::Colours::white.withAlpha(0.86f));
-        g.setFont(juce::Font("Segoe UI", (float)(kNameH - 6), juce::Font::bold));
+        g.setFont(juce::Font(juce::FontOptions(juce::jmin(14.f, (float)(clipHeaderHeight() - 5)), juce::Font::bold)));
         g.drawText("S", r.toNearestInt(), juce::Justification::centred, false);
     }
 
