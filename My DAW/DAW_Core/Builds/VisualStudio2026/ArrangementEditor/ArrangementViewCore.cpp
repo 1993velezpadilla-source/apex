@@ -7322,8 +7322,8 @@ namespace ArrangementEditor
                 auto chain=m_clipRegionPlugins->captureClipState(snapshot.id);
                 std::vector<juce::String> pluginIds;
                 for (const auto& entry:chain) pluginIds.push_back(entry.instanceId);
-                if (m_automationManager->captureClipAutomationState(snapshot.id,pluginIds).getNumChildren()>0)
-                    return {}; // automated chains need timeline and parameter remapping
+                snapshot.automation=m_automationManager->captureClipAutomationState(snapshot.id,pluginIds);
+                if (!snapshot.automation.isValid()) return {};
                 if (!chain.empty())
                     snapshot.fx=std::make_shared<const DAW::ClipRegionPluginCore::ClipStateSnapshot>(std::move(chain));
             }
@@ -7385,7 +7385,7 @@ namespace ArrangementEditor
         };
         if (!DAW::CommandManager::getInstance().executeChecked(std::make_unique<ClipCheckedCopy>(
             *manager,*files,sources,dest,label,guard,changed,
-            CheckedClipFx{m_clipRegionPlugins,m_pluginFormatManager}))) return fail();
+            CheckedClipFx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager}))) return fail();
         return true;
     }
 
@@ -7428,9 +7428,7 @@ namespace ArrangementEditor
             std::vector<juce::String> pluginIds;
             for (const auto& entry:safe->m_clipRegionPlugins->getEntriesForClip(id))
                 pluginIds.push_back(entry.instanceId);
-            if ((!pluginIds.empty() && !safe->m_pluginFormatManager)
-                || safe->m_automationManager->captureClipAutomationState(id,pluginIds).getNumChildren()>0)
-                return false;
+            if (!pluginIds.empty() && !safe->m_pluginFormatManager) return false;
             for (const auto& mapping : safe->m_uuidToEngineId)
                 if (mapping.second == id)
                     if (const auto* model = safe->m_clipState.findClip(mapping.first))
@@ -7461,7 +7459,7 @@ namespace ArrangementEditor
         };
         if (!DAW::CommandManager::getInstance().executeChecked(std::make_unique<ClipCheckedDelete>(
                 *manager,*files,std::move(captured),label,guard,validate,changed,
-                CheckedClipFx{m_clipRegionPlugins,m_pluginFormatManager})))
+                CheckedClipFx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager})))
             return fail("Edit could not be safely committed.");
         return true;
     }
