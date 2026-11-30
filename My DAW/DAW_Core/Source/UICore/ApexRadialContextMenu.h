@@ -70,7 +70,8 @@ public:
         // menu during right-button DOWN, the original JUCE component still
         // owns the mouse capture. Listen to that same captured source
         // (not globally) so a quick drag toward a wedge works on release.
-        if (juce::ModifierKeys::getCurrentModifiersRealtime().isRightButtonDown())
+        if (juce::ModifierKeys::getCurrentModifiersRealtime().isRightButtonDown()
+            && overlay->anchor_.getDistanceFrom(overlay->centre_) <= 8)
         {
             overlay->flickSource_ = target;
             overlay->watchSourceFlick_ = true;
@@ -85,6 +86,20 @@ public:
         if (key == juce::KeyPress::escapeKey || key == juce::KeyPress::backspaceKey)
         {
             backOrClose();
+            return true;
+        }
+        if (key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey)
+        { if (hovered_>=0) activateSlot(hovered_); return true; }
+        const int direction=(key==juce::KeyPress::rightKey || key==juce::KeyPress::downKey) ? 1
+            : (key==juce::KeyPress::leftKey || key==juce::KeyPress::upKey) ? -1 : 0;
+        if (direction!=0)
+        {
+            int next=hovered_<0 ? (direction>0 ? -1 : 0) : hovered_;
+            for (int i=0;i<slotCount();++i)
+            {
+                next=(next+direction+slotCount())%slotCount();
+                if (slotEnabled(next)) { hovered_=next; repaintWheel(); break; }
+            }
             return true;
         }
         return false;
@@ -109,8 +124,7 @@ public:
 
     void paintWheel(juce::Graphics& g)
     {
-        auto items = pageItems();
-        const int slots = (int) items.size() + (hasMore() ? 1 : 0);
+        const int slots = slotCount();
         if (slots <= 0) return;
 
         const auto centre = centre_.toFloat();
@@ -129,8 +143,9 @@ public:
 
         for (int i = 0; i < slots; ++i)
         {
-            const bool more = i == (int) items.size();
-            const auto* item = more ? nullptr : items[(size_t) i];
+            const bool more = isMoreSlot(i);
+            const auto* item = itemAtSlot(i);
+            if (!more && !item) continue; // vacant slots are neutral, not resized
             const bool enabled = more || (item != nullptr && item->isEnabled);
             const bool selected = hovered_ == i;
             const float a0 = -pi / 2.0f + i * step + 0.012f;
@@ -289,18 +304,20 @@ private:
             backOrClose();
             return;
         }
-        const auto items = pageItems();
-        const int slots = (int) items.size() + (hasMore() ? 1 : 0);
-        const int index = ApexRadialGeometry::sectorAt(pos.x, pos.y,
-                        centre_.x, centre_.y, inner, radius_, slots);
-        if (index < 0) return; // safe neutral zone
-        if (index >= (int) items.size())
+        const int index = ApexRadialGeometry::safeSectorAt(pos.x,pos.y,
+                        centre_.x,centre_.y,inner,radius_,slotCount());
+        activateSlot(index);
+    }
+    void activateSlot(int index)
+    {
+        if (closing_ || index<0) return;
+        if (isMoreSlot(index))
         {
             ++levels_.back().page;
             pageChanged();
             return;
         }
-        const auto* item = items[(size_t) index];
+        const auto* item = itemAtSlot(index);
         if (item == nullptr || ! item->isEnabled) return;
         if (item->subMenu != nullptr)
         {
@@ -363,13 +380,25 @@ private:
         }
         return found;
     }
-    std::vector<const juce::PopupMenu::Item*> pageItems() const
+    int slotCount() const
     {
-        const auto& all = levels_.back().items;
-        const size_t first = (size_t) levels_.back().page * kPageSize;
-        if (first >= all.size()) return {};
-        return {all.begin() + (std::ptrdiff_t) first,
-                all.begin() + (std::ptrdiff_t) juce::jmin(all.size(), first + kPageSize)};
+        return ApexRadialGeometry::slotCount(int(levels_.back().items.size()),kPageSize);
+    }
+    int actionIndex(int slot) const
+    {
+        return ApexRadialGeometry::actionAtSlot(slot,int(levels_.back().items.size()),
+                                               levels_.back().page,kPageSize);
+    }
+    bool isMoreSlot(int slot) const { return actionIndex(slot)==-2; }
+    const juce::PopupMenu::Item* itemAtSlot(int slot) const
+    {
+        const int index=actionIndex(slot);
+        return index>=0 ? levels_.back().items[size_t(index)] : nullptr;
+    }
+    bool slotEnabled(int slot) const
+    {
+        const auto* item=itemAtSlot(slot);
+        return isMoreSlot(slot) || (item && item->isEnabled);
     }
     bool hasMore() const
     {
@@ -381,9 +410,11 @@ private:
         // a compact phone the same control adapts rather than clipping.
         radius_ = juce::jlimit(58.0f, 172.0f,
                        juce::jmin(getWidth(), getHeight()) * 0.43f);
+        const auto previous=wheelPaintBounds();
         const float margin = radius_ + 10.0f;
         centre_ = { juce::jlimit((int)margin, juce::jmax((int)margin, getWidth() - (int)margin), anchor_.x),
                     juce::jlimit((int)margin, juce::jmax((int)margin, getHeight() - (int)margin), anchor_.y) };
+        repaint(previous);
         repaintWheel();
     }
     juce::Rectangle<int> wheelPaintBounds() const
@@ -406,10 +437,9 @@ private:
 
     void updateHovered(juce::Point<int> pos)
     {
-        const auto items = pageItems();
-        const int slots = (int)items.size() + (hasMore() ? 1 : 0);
-        const int next = ApexRadialGeometry::sectorAt(pos.x, pos.y, centre_.x,
-                        centre_.y, radius_ * 0.34f, radius_, slots);
+        const int candidate=ApexRadialGeometry::safeSectorAt(pos.x,pos.y,centre_.x,
+                        centre_.y,radius_*0.34f,radius_,slotCount());
+        const int next=slotEnabled(candidate) ? candidate : -1;
         if (closing_) return;
         if (next != hovered_)
         {
