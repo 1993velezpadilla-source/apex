@@ -698,6 +698,10 @@ namespace ArrangementEditor
         };
 
         m_toolbar.setSelectedSnapModeIndex(getSnapModeIndex());
+        m_toolbar.onToolChanged = [this](EditorTool tool)
+        {
+            if (tool == EditorTool::Glue) requestGlueSelected();
+        };
         m_toolbar.onSnapModeSelected = [this](int index)
         {
             switch (index)
@@ -4318,7 +4322,7 @@ namespace ArrangementEditor
             if (c == 'R') { m_toolState.setActiveTool(EditorTool::Select); return true; }
             if (c == 'E') { m_toolState.setActiveTool(EditorTool::Eraser); return true; }
             if (c == 'D') { m_toolState.setActiveTool(EditorTool::Draw); return true; }
-            // Glue shortcut is reserved until real audio consolidation is implemented.
+            if (c == 'G') { requestGlueSelected(); return true; }
             if (c == 'X') { m_toolState.setActiveTool(EditorTool::Stretch); return true; }
             if (c == 'M') { m_toolState.setActiveTool(EditorTool::Mute); return true; }
             if (c == 'Z') { m_toolState.setActiveTool(EditorTool::Zoom); return true; }
