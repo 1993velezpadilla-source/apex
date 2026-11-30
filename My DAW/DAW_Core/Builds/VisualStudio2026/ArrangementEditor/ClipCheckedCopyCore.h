@@ -15,9 +15,9 @@ namespace ArrangementEditor
 
         ClipCheckedCopy(DAW::ClipManager& clips, DAW::AudioFileManager& files,
             const std::vector<Snapshot>& source, const std::vector<Destination>& dest,
-            juce::String label, Guard guard, Changed changed = {})
+            juce::String label, Guard guard, Changed changed = {}, CheckedClipFx fx = {})
             : clips_(clips), files_(files), label_(std::move(label)),
-              guard_(std::move(guard)), changed_(std::move(changed))
+              guard_(std::move(guard)), changed_(std::move(changed)), fx_(fx)
         {
             if (source.empty() || source.size() != dest.size()) return;
             std::set<DAW::ClipID> ids;
@@ -34,7 +34,13 @@ namespace ArrangementEditor
                 state.setProperty("playlistId", d.playlist, nullptr);
                 state.setProperty("startPosition", (juce::int64)d.start, nullptr);
                 state.setProperty("selected", true, nullptr);
-                copies_.push_back({d.id,std::move(state),source[i].audio});
+                auto chain = source[i].fx
+                    ? std::make_shared<DAW::ClipRegionPluginCore::ClipStateSnapshot>(*source[i].fx)
+                    : nullptr;
+                if (chain)
+                    for (auto& entry : *chain)
+                        entry.instanceId = d.id + "_clipfx_clone_" + entry.instanceId;
+                copies_.push_back({d.id,std::move(state),source[i].audio,std::move(chain)});
             }
         }
 
@@ -67,7 +73,7 @@ namespace ArrangementEditor
             {
                 auto* clip=clips_.getClip(c.id);
                 auto cache=files_.getCachedAudioSnapshot(c.id);
-                if(!clip || !cache || &cache->getBufferRef()!=&c.audio->getBufferRef()) return false;
+                if(!clip || !cache || !fx_.matches(c) || &cache->getBufferRef()!=&c.audio->getBufferRef()) return false;
                 auto actual=clip->getState().createCopy();
                 auto expected=c.state.createCopy();
                 actual.removeProperty("selected",nullptr);
@@ -92,6 +98,7 @@ namespace ArrangementEditor
         bool remove(const DAW::ClipID& id)
         {
             if(!clips_.deleteClip(id)) return false;
+            fx_.remove(id);
             if(files_.getCachedAudioSnapshot(id)) files_.unloadClip(id);
             return true;
         }
@@ -101,6 +108,7 @@ namespace ArrangementEditor
             if(!clip) return false;
             files_.shareSnapshotForClip(s.audio,s.id);
             if(!files_.getCachedAudioSnapshot(s.id)) { (void)remove(s.id); return false; }
+            if (!fx_.restore(s)) { (void)remove(s.id); return false; }
             clip->notifyStateRestored();
             return true;
         }
@@ -110,6 +118,7 @@ namespace ArrangementEditor
         juce::String label_;
         Guard guard_;
         Changed changed_;
+        CheckedClipFx fx_;
         bool applied_=false;
     };
 }
