@@ -19,7 +19,8 @@ namespace ArrangementEditor::GlueRender
     {
     public:
         bool prepare(const DAW::AudioClip& clip, DAW::AudioFileManager::CachedAudioHandle audio,
-                     double engineRate, float initialGain)
+                     double engineRate, float initialGain,
+                     std::shared_ptr<const std::vector<float>> tunedMono = {})
         {
             ready_ = false;
             if (!audio || !std::isfinite(engineRate) || engineRate <= 0.0
@@ -38,6 +39,9 @@ namespace ArrangementEditor::GlueRender
             const auto& b = audio->getBufferRef();
             if (b.getNumChannels() < 1 || b.getNumChannels() > 2 || b.getNumSamples() <= 0)
                 return false;
+            if (tunedMono && (tunedMono->size() != static_cast<std::size_t>(b.getNumSamples())
+                || clip.hasBakedStereoMix())) return false;
+            tunedMono_ = std::move(tunedMono);
             bounds_ = DAW::SoundEngine::ApexSourceReadContractCore::makeSourceBounds(
                 clip.getSourceOffset(), clip.getSourceStartSample(), clip.getSourceEndSample(), b.getNumSamples());
             if (!bounds_.valid || bounds_.sourceStartBound < 0)
@@ -86,8 +90,9 @@ namespace ArrangementEditor::GlueRender
                     read.posInClip, length_, fadeIn_, fadeOut_, fadeInCurve_, fadeOutCurve_);
                 for (int ch = 0; ch < 2; ++ch)
                 {
-                    const float sample = source.getSample(std::min(ch, source.getNumChannels() - 1),
-                        static_cast<int>(read.sourceIndex));
+                    const float sample = tunedMono_ ? (*tunedMono_)[static_cast<std::size_t>(read.sourceIndex)]
+                        : source.getSample(std::min(ch, source.getNumChannels() - 1),
+                            static_cast<int>(read.sourceIndex));
                     if (!std::isfinite(sample)) { ready_ = false; return false; }
                     output.setSample(ch, s, (sample * gain_[static_cast<std::size_t>(s)]
                         * (ch == 0 ? panLeft_ : panRight_)) * fade);
@@ -99,6 +104,7 @@ namespace ArrangementEditor::GlueRender
 
     private:
         DAW::AudioFileManager::CachedAudioHandle audio_;
+        std::shared_ptr<const std::vector<float>> tunedMono_;
         DAW::SoundEngine::SourceBoundsPlan bounds_;
         std::vector<float> gain_;
         double engineRate_ = 0.0, ratio_ = 1.0;
