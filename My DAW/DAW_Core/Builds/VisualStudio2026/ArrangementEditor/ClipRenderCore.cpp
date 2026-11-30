@@ -921,7 +921,14 @@ namespace ArrangementEditor
                     && (int)view->getToolState().getActiveTool() == m_toolTapMode
                     && TouchNavigationMath::withinTapSlop(m_toolTapScreen.x,m_toolTapScreen.y,
                         e.getScreenPosition().x,e.getScreenPosition().y))
-                    view->mouseDown(e.getEventRelativeTo(view));
+                {
+                    // A short tap on a narrow clip must not edit the adjacent
+                    // clip just because the finger drifted across its edge.
+                    const auto event = e.getEventRelativeTo(view);
+                    const auto* target = view->findClipAt(event.getPosition());
+                    if (target != nullptr && target->id == m_clipId)
+                        view->mouseDown(event);
+                }
             return;
         }
         if (m_headerTouchPending)
