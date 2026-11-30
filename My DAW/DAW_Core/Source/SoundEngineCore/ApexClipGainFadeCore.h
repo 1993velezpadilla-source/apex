@@ -53,9 +53,13 @@ namespace DAW::SoundEngine
             right = std::sin(angle);
         }
 
-        static float initialGain(float target, bool bakedStereo) noexcept
+        static float initialGain(float target, bool bakedStereo,
+                                 bool hasRenderedVocalSource = false) noexcept
         {
-            return bakedStereo ? target : 0.0f;
+            // A tuned source can be split into independent clip IDs. A new
+            // ID is not a volume change: ramping from zero would create a
+            // gain hole at the cut. Explicit region fades still apply.
+            return (bakedStereo || hasRenderedVocalSource) ? target : 0.0f;
         }
 
         static float smoothingCoefficient(double sampleRate) noexcept
