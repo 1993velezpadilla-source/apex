@@ -3834,7 +3834,7 @@ namespace ArrangementEditor
                         const auto activeParameterId = track->getActiveAutomationParameterId().isNotEmpty()
                             ? track->getActiveAutomationParameterId()
                             : juce::String(DAW::AutomationLaneCore::trackVolumeParameterId);
-                        const float yTop = (float)(arrangementContentTop() + trackIndex * trackH);
+                        const float yTop = (float)getLaneTopForIndex(trackIndex);
                         const auto laneBounds = juce::Rectangle<float>(0.0f, yTop, (float)getWidth(), (float)trackH).reduced(0.0f, 7.0f);
 
                         if (laneBounds.contains(e.position))
@@ -4927,9 +4927,9 @@ namespace ArrangementEditor
         if (isAutomationComponentAt(e.getPosition()) || isAutomationInteractionBlockingClipAt(e.getPosition()))
             return;
 
-        // Calculate which track was clicked
-        const int trackH = juce::jmax(1, (int)m_zoom.getTrackHeightPx());
-        const int trackIndex = (e.y - arrangementContentTop()) / trackH;
+        // Use the same coordinate mapping as the rendered lanes. A virtual
+        // playlist take or a click above the ruler cannot create a new clip.
+        const int trackIndex = getLaneIndexForY(e.y);
 
         if (trackIndex < 0 || trackIndex >= 3) return;
 
@@ -7365,11 +7365,9 @@ namespace ArrangementEditor
             }
             else
             {
-                const int trackH = (int)m_zoom.getTrackHeightPx();
-                const int x = timeToScreenX(sourceClip.startTime);
-                const int y = arrangementContentTop() + sourceClip.trackIndex * trackH;
-                const int w = juce::jmax(4, timeToScreenX(sourceClip.visualLength()));
-                bounds = { x, y, w, trackH - 2 };
+                // Offscreen clips must use the same lane origin and playlist
+                // expansion as rendered clips when a group drag starts.
+                bounds = projectClipBounds(sourceClip);
             }
 
             m_drag.clipIds.push_back(sourceClip.id);
