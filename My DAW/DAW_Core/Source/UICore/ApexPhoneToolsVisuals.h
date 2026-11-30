@@ -10,11 +10,12 @@ namespace DAW::phoneui
 enum class Glyph { Select, Split, Razor, Eraser, Draw, Glue, Mute, Stretch, Zoom,
     Scrub, Snap, Lock, Eye, SelectAll, Duplicate, Delete, ZoomIn, ZoomOut, Start,
     Loop, Return, Automation, Meter, Metronome, CountIn, Volume, Arm, Playlist,
-    Fx, Mixer, Sends, Tools, Close, Normalize };
+    Fx, Mixer, Sends, Tools, Close, Normalize, Pin };
 
 inline Glyph glyphFor(const juce::String& label)
 {
     const auto s = label.toLowerCase();
+    if (s == "pin" || s == "pinned") return Glyph::Pin;
     if (s.startsWith("normalize")) return Glyph::Normalize;
     if (s.startsWith("select all")) return Glyph::SelectAll;
     if (s.startsWith("select")) return Glyph::Select;
@@ -103,6 +104,7 @@ inline void drawGlyph(juce::Graphics& g, Glyph glyph, juce::Rectangle<float> bou
         case Glyph::Mixer: for(float x : {5.f,12.f,19.f}) line(x,3,x,21); box(3,7,4,4); box(10,13,4,4); box(17,5,4,4); break;
         case Glyph::Sends: circle(5,12,2); chain({{7,12},{12,12},{12,5},{19,5}}); chain({{12,12},{12,19},{19,19}}); chain({{16,2},{19,5},{16,8}}); chain({{16,16},{19,19},{16,22}}); break;
         case Glyph::Tools: chain({{14,3},{10,7},{10,10},{3,17},{7,21},{14,14},{17,14},{21,10},{21,6},{17,10},{14,7},{14,3}}); break;
+        case Glyph::Pin: chain({{9,3},{19,13},{15,13},{11,17},{7,17},{7,13},{11,9},{9,3}}); line(7,17,3,21); break;
         case Glyph::Close: line(6,6,18,18); line(18,6,6,18); break;
         case Glyph::Normalize: line(3,3,21,3); line(3,21,21,21); chain({{3,12},{6,12},{8,7},{11,18},{14,6},{17,12},{21,12}}); break;
     }
@@ -215,7 +217,7 @@ public:
         const auto& a = Theme::getInstance().apex;
         auto r = getLocalBounds().toFloat().reduced(2.f);
         const auto raw = getButtonText();
-        const bool active = raw.endsWith(" (Active)") || raw.endsWith(": On")
+        const bool active = raw == "Pinned" || raw.endsWith(" (Active)") || raw.endsWith(": On")
             || raw == "Click: Record" || raw == "Click: All" || raw == "Metronome: Record" || raw == "Metronome: All";
         const auto label = raw.replace(" (Active)", "");
         const bool state = label.containsChar(':');
