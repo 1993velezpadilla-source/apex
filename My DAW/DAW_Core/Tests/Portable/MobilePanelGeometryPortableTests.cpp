@@ -186,23 +186,38 @@ static bool groupMoveBoundaryRegression()
 
 int main()
 {
-    // Compact contextual hint must occupy the top only; opening or timing
-    // out the hint cannot leave any invisible overlay across the tool grid.
-    for (int w : {0, 1, 159, 160, 240, 280, 320, 354, 390, 852})
-        for (int h : {0, 1, 123, 124, 180, 219, 220, 310, 390, 844})
-            for (bool visible : {false, true})
-            {
-                const auto fit = DAW::mobile::phoneToolHintLayout(w,h,visible);
-                if (!inside(fit.hint,w,h) || !inside(fit.grid,w,h)) return 94;
-                if (w==0 || h==0) continue;
-                if (fit.grid.y!=fit.hint.height || fit.grid.y+fit.grid.height!=h
-                    || fit.grid.width!=w || fit.hint.y!=0) return 94;
-                const bool expected=visible && w>=160 && h>=124;
-                if ((fit.hint.height>0)!=expected) return 94;
-                if (expected && (fit.hint.width>300 || fit.hint.width+16>w
-                    || fit.grid.height<60 || fit.hint.height>76)) return 94;
-                if (!expected && (fit.grid.y!=0 || fit.grid.height!=h)) return 94;
-            }
+    // Every visible tool receives an independent floating hint ABOVE its
+    // original bounds. Test all columns and rows, including narrow phones.
+    for (int w : {160, 240, 280, 320, 354, 390, 852})
+        for (int h : {320, 390, 568, 844})
+            for (int columns : {2, 3, 4})
+                for (int col=0; col<columns; ++col)
+                    for (int row=0; row<5; ++row)
+                    {
+                        const int cellW=(w-16)/columns;
+                        const DAW::mobile::PanelBounds tool{8+col*cellW,100+row*60,cellW,60};
+                        const auto fit=DAW::mobile::phoneFloatingToolHint(w,h,tool);
+                        if (!inside(fit.bounds,w,h)) return 94;
+                        if (tool.y+tool.height>h || tool.x+tool.width/2<28
+                            || tool.x+tool.width/2>w-28)
+                        {
+                            if (fit.bounds.height!=0) return 94;
+                            continue;
+                        }
+                        if (fit.bounds.height!=76 || fit.bounds.y+fit.bounds.height!=tool.y
+                            || fit.bounds.x+fit.tipX!=tool.x+tool.width/2
+                            || fit.bounds.width>300 || fit.tipX<24
+                            || fit.tipX>fit.bounds.width-24) return 94;
+                        // Geometry is deterministic; repeated show/hide
+                        // cannot mutate any of the original tile coordinates.
+                        const auto repeat=DAW::mobile::phoneFloatingToolHint(w,h,tool);
+                        if (repeat.bounds.x!=fit.bounds.x || repeat.bounds.y!=fit.bounds.y
+                            || repeat.tipX!=fit.tipX) return 94;
+                    }
+    if (DAW::mobile::phoneFloatingToolHint(390,844,{120,20,80,60}).bounds.height!=0
+        || DAW::mobile::phoneFloatingToolHint(0,0,{}).bounds.height!=0
+        || DAW::mobile::phoneFloatingToolHint(390,844,{-1,120,80,60}).bounds.height!=0)
+        return 94;
     if (!groupMoveBoundaryRegression()) return 97;
     if (!glueGainFadeRegression()) return 96;
     if (!glueRenderRegression()) return 95;
