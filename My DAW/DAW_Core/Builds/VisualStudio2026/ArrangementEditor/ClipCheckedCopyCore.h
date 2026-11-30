@@ -190,6 +190,41 @@ namespace ArrangementEditor
         bool applied_=false;
     };
 
+    // Retain the absolute gain/pan envelope, including points outside the
+    // retained interval. Clipping a curved segment at an arbitrary sample
+    // would reparameterize it and change its values inside the audible tail.
+    // The clone's parameter ID is remapped by ClipCheckedCopy, with delta=0.
+    // Region objects are editable UI metadata; only wholly retained regions
+    // can be copied without changing their original curve geometry.
+    inline bool retainPlaylistAutomation(const juce::ValueTree& original,
+        const DAW::ClipID& id, int64_t lo, int64_t hi, juce::ValueTree& retained)
+    {
+        retained={};
+        if (!original.isValid()) return true;
+        if (!original.hasType("ClipAutomationSnapshot")
+            || original.getProperty("clipId").toString()!=id || lo<0 || hi<=lo)
+            return false;
+        retained=original.createCopy();
+        for (int i=retained.getNumChildren()-1;i>=0;--i)
+        {
+            const auto child=retained.getChild(i);
+            const auto parameter=child.getProperty("parameterId").toString();
+            if (parameter!=DAW::AutomationLaneCore::makeClipGainParameterId(id)
+                && parameter!=DAW::AutomationLaneCore::makeClipPanParameterId(id))
+                return false;
+            if (child.hasType("AutomationLane")) continue;
+            if (!child.hasType("AutomationClipRegion")) return false;
+            const auto start=(int64_t)(juce::int64)child.getProperty("startSample");
+            const auto length=(int64_t)(juce::int64)child.getProperty("lengthSamples");
+            if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length)
+                return false;
+            const auto end=start+length;
+            if (end<=lo || start>=hi) retained.removeChild(i,nullptr);
+            else if (start<lo || end>hi) return false;
+        }
+        return true;
+    }
+
     // Build retained destination pieces in project samples. No mutation occurs
     // until every slice has been proven safe. Complex DSP/automation needs a
     // separate verified slicing contract (never silently discard attachments).
@@ -212,10 +247,9 @@ namespace ArrangementEditor
         if (!std::isfinite(projectRate) || projectRate<=0.0
             || !std::isfinite(original.audio->sampleRate)
             || (original.fx && !original.fx->empty())
-            || original.automation.getNumChildren()!=0
             || clip.isPeakNormalizeActive() || clip.getTimeStretch()!=1.0f
             || clip.getPitch()!=0.0f || clip.getFineTuneCents()!=0.0f
-            || clip.getFormantSemitones()!=0.0f
+            || clip.getFormantSemitones()!=0.0f || clip.getPreserveFormants()
             || clip.getTimePitchMode()==DAW::TimePitchModeIds::Resample)
             return false;
         const double ratio=original.audio->sampleRate/projectRate;
@@ -234,7 +268,7 @@ namespace ArrangementEditor
             // Vocal Tune uses full-source coordinates; cloning a committed
             // render keeps the notes editable and shares immutable PCM.
             const auto& t=*original.tuning;
-            if (!t.render.valid() || t.cachedRenderVersion!=t.state.renderVersion
+            if (original.automation.getNumChildren()!=0 || !t.render.valid() || t.cachedRenderVersion!=t.state.renderVersion
                 || t.render.sampleRate!=original.audio->sampleRate
                 || t.render.audio->size()!=static_cast<size_t>(total)
                 || t.state.sourceFile!=clip.getSourceFile()
@@ -252,6 +286,8 @@ namespace ArrangementEditor
                 || (lo==a && hi-a<fadeIn) || (hi==b && b-lo<fadeOut))
                 return false;
             auto piece=original;
+            if (!retainPlaylistAutomation(original.automation,original.id,lo,hi,piece.automation))
+                return false;
             piece.state=original.state.createCopy();
             const int64_t first=clip.isReversed()?sourceEnd-(hi-a)*step:sourceStart+(lo-a)*step;
             const int64_t last=clip.isReversed()?sourceEnd-(lo-a)*step:sourceStart+(hi-a)*step;
