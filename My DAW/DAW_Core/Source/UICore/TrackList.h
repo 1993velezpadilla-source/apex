@@ -955,7 +955,7 @@ public:
                         if (weak && weak->onPromotePlaylistTake)
                             weak->onPromotePlaylistTake(weak->track_.getID(),id);
                     });
-                    ApexRadialContextMenu::show(std::move(menu), this, e.getScreenPosition());
+                    ApexRadialContextMenu::show(std::move(menu), this, e.getScreenPosition(), {}, lane.name);
                 }
                 else
                 {
@@ -1455,81 +1455,65 @@ private:
 
     void showPlaylistSelectorMenu()
     {
-        juce::PopupMenu menu;
-        juce::Component::SafePointer<TrackRow> weakThis(this);
-        menu.addSectionHeader("Track View");
-        menu.addItem("Hide Takes / Waveform", playlistExtraHeight_>0, false, [weakThis]
+        juce::PopupMenu menu, mainMenu, targetMenu, renameMenu, recordingMenu;
+        juce::Component::SafePointer<TrackRow> weak(this);
+        const bool canEdit = !onCanModifyPlaylists || onCanModifyPlaylists();
+        const auto mayEdit = [weak] { return weak && (!weak->onCanModifyPlaylists || weak->onCanModifyPlaylists()); };
+        const bool expanded = playlistExtraHeight_>0;
+        menu.addItem(expanded ? "Hide Takes" : "Show Takes",true,false,[weak,expanded]
         {
-            if (weakThis && weakThis->onShowWaveformView)
-                weakThis->onShowWaveformView(weakThis->track_.getID());
+            if (!weak) return;
+            if (expanded && weak->onShowWaveformView) weak->onShowWaveformView(weak->track_.getID());
+            else if (!expanded && weak->onOpenPlaylistView) weak->onOpenPlaylistView(weak->track_.getID());
         });
-        menu.addItem("Show Takes", playlistExtraHeight_==0, false, [weakThis]
+        menu.addItem("New Playlist",canEdit,false,[weak,mayEdit]
         {
-            if (weakThis && weakThis->onOpenPlaylistView)
-                weakThis->onOpenPlaylistView(weakThis->track_.getID());
+            if (mayEdit() && weak->onCreatePlaylist) weak->onCreatePlaylist(weak->track_.getID(),false);
         });
-        menu.addSeparator();
-        menu.addItem("+ New Playlist", true, false, [weakThis]
+        menu.addItem("Duplicate Main",canEdit,false,[weak,mayEdit]
         {
-            if (weakThis && (!weakThis->onCanModifyPlaylists || weakThis->onCanModifyPlaylists())
-                && weakThis->onCreatePlaylist)
-                weakThis->onCreatePlaylist(weakThis->track_.getID(), false);
+            if (mayEdit() && weak->onCreatePlaylist) weak->onCreatePlaylist(weak->track_.getID(),true);
         });
-        menu.addItem("Duplicate Main Playlist", true, false, [weakThis]
+        for (const auto& p:track_.getPlaylists())
         {
-            if (weakThis && (!weakThis->onCanModifyPlaylists || weakThis->onCanModifyPlaylists())
-                && weakThis->onCreatePlaylist)
-                weakThis->onCreatePlaylist(weakThis->track_.getID(), true);
-        });
-        juce::PopupMenu renameMenu;
-        for (const auto& playlist : track_.getPlaylists())
-        {
-            juce::PopupMenu::Item item(playlist.name);
-            item.action = [weakThis,id=playlist.id] { if (weakThis) weakThis->promptRenamePlaylist(id); };
-            renameMenu.addItem(item);
+            const auto id=p.id;
+            mainMenu.addItem(p.name,canEdit,id==track_.getMainPlaylistId(),[weak,mayEdit,id]
+            {
+                if (mayEdit() && weak->track_.showPlaylistAsMain(id) && weak->onPlaylistStateChanged)
+                    weak->onPlaylistStateChanged(weak->track_.getID());
+            });
+            targetMenu.addItem(p.name,canEdit,id==track_.getTargetPlaylistId(),[weak,mayEdit,id]
+            {
+                if (mayEdit() && weak->track_.setTargetPlaylist(id) && weak->onPlaylistStateChanged)
+                    weak->onPlaylistStateChanged(weak->track_.getID());
+            });
+            renameMenu.addItem(p.name,canEdit,false,[weak,mayEdit,id]
+            {
+                if (mayEdit()) weak->promptRenamePlaylist(id);
+            });
         }
-        menu.addSubMenu("Rename Playlist",renameMenu,renameMenu.getNumItems()>0);
-        menu.addSeparator();
-        const bool autoEnabled = onGetAutoPlaylists && onGetAutoPlaylists();
-        menu.addItem("Auto Playlists (top toolbar)", true, autoEnabled,
-            [weakThis, autoEnabled]
-            {
-                if (weakThis && weakThis->onSetAutoPlaylists)
-                    weakThis->onSetAutoPlaylists(!autoEnabled);
-            });
-        menu.addSectionHeader(autoEnabled ? "Automatic recording options"
-                                           : "Manual: select New before recording");
-        const bool autoLoop = onGetAutoLoopPlaylists && onGetAutoLoopPlaylists();
-        menu.addItem("Auto-create Playlists on Loop Record", autoEnabled, autoLoop,
-            [weakThis, autoLoop]
-            {
-                if (weakThis && weakThis->onSetAutoLoopPlaylists)
-                    weakThis->onSetAutoLoopPlaylists(!autoLoop);
-            });
-        const bool autoTakes = onGetAutoTakePlaylists && onGetAutoTakePlaylists();
-        menu.addItem("Auto-save Repeat Takes (No Loop Needed)", autoEnabled, autoTakes,
-            [weakThis, autoTakes]
-            {
-                if (weakThis && weakThis->onSetAutoTakePlaylists)
-                    weakThis->onSetAutoTakePlaylists(!autoTakes);
-            });
-        menu.addSeparator();
-        menu.addSectionHeader("Main Playlist");
-        for (const auto& playlist : track_.getPlaylists())
+        menu.addSubMenu("Show as Main",mainMenu,canEdit && mainMenu.getNumItems()>0);
+        menu.addSubMenu("Set Comp Target",targetMenu,canEdit && targetMenu.getNumItems()>0);
+        menu.addSubMenu("Rename Playlist",renameMenu,canEdit && renameMenu.getNumItems()>0);
+        const bool autoEnabled=onGetAutoPlaylists && onGetAutoPlaylists();
+        const bool autoLoop=onGetAutoLoopPlaylists && onGetAutoLoopPlaylists();
+        const bool autoTakes=onGetAutoTakePlaylists && onGetAutoTakePlaylists();
+        recordingMenu.addItem("Auto Playlists",canEdit,autoEnabled,[weak,mayEdit,autoEnabled]
         {
-            juce::PopupMenu::Item item(playlist.name);
-            item.isTicked = playlist.id == track_.getMainPlaylistId();
-            item.action = [weakThis, id = playlist.id]
-            {
-                if (weakThis && (!weakThis->onCanModifyPlaylists || weakThis->onCanModifyPlaylists())
-                    && weakThis->track_.showPlaylistAsMain(id))
-                    if (weakThis->onPlaylistStateChanged)
-                        weakThis->onPlaylistStateChanged(weakThis->track_.getID());
-            };
-            menu.addItem(item);
-        }
-        ApexRadialContextMenu::show(std::move(menu), this,
-            localPointToGlobal((compactPhoneRow_ ? phoneMenuBounds_ : playlistBounds_).toNearestInt().getCentre()));
+            if (mayEdit() && weak->onSetAutoPlaylists) weak->onSetAutoPlaylists(!autoEnabled);
+        });
+        recordingMenu.addItem("Loop Record Takes",canEdit && autoEnabled,autoLoop,[weak,mayEdit,autoLoop]
+        {
+            if (mayEdit() && weak->onSetAutoLoopPlaylists) weak->onSetAutoLoopPlaylists(!autoLoop);
+        });
+        recordingMenu.addItem("Repeat Record Takes",canEdit && autoEnabled,autoTakes,[weak,mayEdit,autoTakes]
+        {
+            if (mayEdit() && weak->onSetAutoTakePlaylists) weak->onSetAutoTakePlaylists(!autoTakes);
+        });
+        menu.addSubMenu("Recording Options",recordingMenu,true);
+        ApexRadialContextMenu::show(std::move(menu),this,
+            localPointToGlobal((compactPhoneRow_ ? phoneMenuBounds_ : playlistBounds_).toNearestInt().getCentre()),
+            {}, "Playlists");
     }
 
     void showContextMenu()
