@@ -7,6 +7,7 @@
 #include "../RoutingCore/RoutingSnapshot.h"
 #include "../RoutingCore/RoutingSnapshotPublisher.h"
 #include "../SoundEngineCore/ApexSoundEngineNucleus.h"
+#include "../SoundEngineCore/ApexClipGainFadeCore.h"
 #include "AudioFileManager.h"
 #include "VolumeRampCore.h"
 #include "ConnectionGainRampCore.h"
@@ -82,14 +83,7 @@ namespace DAW {
 
 static inline float applyClipFadeCurve(float x, int curve = 0) noexcept
 {
-    x = juce::jlimit(0.0f, 1.0f, x);
-    switch (juce::jlimit(0, 3, curve))
-    {
-        case 1:  return x * x;
-        case 2:  return 1.0f - (1.0f - x) * (1.0f - x);
-        case 3:  return x * x * (3.0f - 2.0f * x);
-        default: return x;
-    }
+    return SoundEngine::ApexClipGainFadeCore::curve(x, curve);
 }
 
 static inline void sanitizeStereoBuffer(juce::AudioBuffer<float>& buffer, int numSamples) noexcept
@@ -2011,16 +2005,8 @@ private:
                           int fadeInLen, int fadeOutLen,
                           int fadeInCurve = 0, int fadeOutCurve = 0) const noexcept
     {
-        float g = 1.0f;
-        if (fadeInLen > 0 && posInClip < fadeInLen)
-            g *= applyClipFadeCurve((float)posInClip / (float)juce::jmax(1, fadeInLen), fadeInCurve);
-        const int fadeOutStart = juce::jmax(0, clipLength - fadeOutLen);
-        if (fadeOutLen > 0 && posInClip >= fadeOutStart)
-        {
-            const float x = (float)(posInClip - fadeOutStart) / (float)juce::jmax(1, fadeOutLen);
-            g *= applyClipFadeCurve(juce::jlimit(0.f, 1.f, 1.f - x), fadeOutCurve);
-        }
-        return g;
+        return SoundEngine::ApexClipGainFadeCore::fade(posInClip, clipLength, fadeInLen, fadeOutLen,
+                                                      fadeInCurve, fadeOutCurve);
     }
 
     std::pair<const float*, const float*> generateClipPanGainRamps(const ClipID& clipId, float targetPan, int numSamples)
@@ -3750,26 +3736,8 @@ private:
                     const float gainTarget = clipGain;
                     // Buffer is pre-allocated to worstCaseBlock in prepare(). Never resize in audio callback.
                     jassert((int)clipGainRamp_.size() >= count);
-                    if (std::abs(lastGain - gainTarget) > 0.0001f)
-                    {
-                        const float clipGainCoeff = (float)(1.0 - std::exp(-1.0 / juce::jmax(1.0, sampleRate_ * 0.010)));
-                        for (int s = 0; s < count; ++s)
-                        {
-                            lastGain += (gainTarget - lastGain) * clipGainCoeff;
-                            if (std::abs(lastGain - gainTarget) < 0.0001f)
-                            {   lastGain = gainTarget;
-                                for (int r = s; r < count; ++r)
-                                    clipGainRamp_[(size_t)r] = gainTarget;
-                                break;
-                            }
-                            clipGainRamp_[(size_t)s] = lastGain;
-                        }
-                    }
-                    else
-                    {
-                        lastGain = gainTarget;
-                        std::fill(clipGainRamp_.begin(), clipGainRamp_.begin() + count, gainTarget);
-                    }
+                    SoundEngine::ApexClipGainFadeCore::gainRamp(lastGain, gainTarget, sampleRate_,
+                        clipGainRamp_.data(), count);
                 }
 
                 // ═══════════════════════════════════════════════════════════════════
