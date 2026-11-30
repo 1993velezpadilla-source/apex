@@ -2009,7 +2009,7 @@ private:
                                                       fadeInCurve, fadeOutCurve);
     }
 
-    std::pair<const float*, const float*> generateClipPanGainRamps(const ClipID& clipId, float targetPan, int numSamples)
+    std::pair<const float*, const float*> generateClipPanGainRamps(const ClipID& clipId, float targetPan, int numSamples, bool bakedStereo)
     {
         // Buffers are pre-allocated to worstCaseBlock in prepare(). Never resize in audio callback.
         jassert((int)clipPanLeftRamp_.size() >= numSamples);
@@ -2035,9 +2035,8 @@ private:
         for (int s = 0; s < numSamples; ++s)
         {
             state.smoothedPan += (targetPan - state.smoothedPan) * coeff;
-            const float angle = (state.smoothedPan + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
-            clipPanLeftRamp_[(size_t)s] = std::cos(angle);
-            clipPanRightRamp_[(size_t)s] = std::sin(angle);
+            SoundEngine::ApexClipGainFadeCore::panGains(state.smoothedPan, bakedStereo,
+                clipPanLeftRamp_[(size_t)s], clipPanRightRamp_[(size_t)s]);
         }
 
         return { clipPanLeftRamp_.data(), clipPanRightRamp_.data() };
@@ -3718,7 +3717,8 @@ private:
                     << " stretchActive=" << (stretchActive ? "true" : "false")
                     << " independentPitchMode=" << (independentPitchMode ? "true" : "false"));
 
-                const auto clipPanGains = generateClipPanGainRamps(clip->getID(), clipPan, count);
+                const bool bakedStereo = ac != nullptr && ac->hasBakedStereoMix();
+                const auto clipPanGains = generateClipPanGainRamps(clip->getID(), clipPan, count, bakedStereo);
 
                 // Per-sample clip gain ramp — prevents zipper noise when clip
                 // gain automation or the gain slider changes between blocks.
@@ -3729,7 +3729,7 @@ private:
                     auto gainIt = lastClipGain_.find(clip->getID());
                     if (gainIt == lastClipGain_.end())
                     {
-                        auto [ins, _] = lastClipGain_.emplace(clip->getID(), 0.0f);
+                        auto [ins, _] = lastClipGain_.emplace(clip->getID(), SoundEngine::ApexClipGainFadeCore::initialGain(clipGain, bakedStereo));
                         gainIt = ins;
                     }
                     float& lastGain = gainIt->second;
