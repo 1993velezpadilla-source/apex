@@ -14,6 +14,7 @@ namespace ArrangementEditor::GlueRender
         juce::String error;
         std::vector<ClipGlueTransaction::Original> originals;
         Plan plan;
+        bool allowCommittedTuning = false;
         bool valid() const { return error.isEmpty() && plan.valid(); }
     };
 
@@ -23,7 +24,8 @@ namespace ArrangementEditor::GlueRender
         const std::function<bool(const DAW::ClipID&)>& hasVocalTuneState,
         DAW::AutomationManagerCore* automation,
         DAW::ClipRegionPluginCore* plugins,
-        std::int64_t maxFrames)
+        std::int64_t maxFrames,
+        apex::vocaltune::ApexTuneIntegrationCore* tuning = nullptr)
     {
         SelectionPreflight result;
         auto reject = [&](const char* reason)
@@ -37,6 +39,7 @@ namespace ArrangementEditor::GlueRender
         // Unknown external state must never be interpreted as safe.
         if (!isLocked || !hasVocalTuneState || !automation || !plugins)
             return reject("Clip state cannot be verified.");
+        result.allowCommittedTuning = tuning != nullptr;
         result.originals = ClipGlueTransaction::capture(clips, files, ids);
         if (result.originals.size() != ids.size())
             return reject("All selected clips must contain loaded audio.");
@@ -45,8 +48,9 @@ namespace ArrangementEditor::GlueRender
         juce::String playlist;
         std::vector<Region> regions;
         std::set<DAW::ClipID> selected(ids.begin(), ids.end());
-        for (const auto& id : ids)
+        for (std::size_t index = 0; index < ids.size(); ++index)
         {
+            const auto& id = ids[index];
             auto* clip = dynamic_cast<DAW::AudioClip*>(clips.getClip(id));
             if (!clip || isLocked(id) || !clip->isPlaylistAudible())
                 return reject("Locked or hidden clips cannot be consolidated.");
@@ -55,9 +59,17 @@ namespace ArrangementEditor::GlueRender
                 || clip->getPlaylistId() != playlist)
                 return reject("Select clips on one track and one playlist.");
             if (plugins->hasPluginsForClip(id)
-                || automation->captureClipAutomationState(id).getNumChildren() > 0
-                || hasVocalTuneState(id))
-                return reject("Clip effects, tuning or automation need an isolated DSP render.");
+                || automation->captureClipAutomationState(id).getNumChildren() > 0)
+                return reject("Clip effects or automation need an isolated DSP render.");
+            if (hasVocalTuneState(id) || (tuning && tuning->hasEditingState(id)))
+            {
+                auto snapshot = std::make_shared<apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot>();
+                if (!tuning || !tuning->captureEditSnapshot(id, *snapshot))
+                    return reject("Close Vocal Tune and wait for the current render before consolidating.");
+                result.originals[index].tuning = std::move(snapshot);
+                if (!ClipGlueTransaction::supportsTunedConsolidation(result.originals[index]))
+                    return reject("This Vocal Tune source cannot yet be consolidated safely.");
+            }
             if (clip->getAutoCrossfadeState().hasAnyRange())
                 return reject("Crossfaded clips need an isolated DSP render.");
             regions.push_back({clip->getStartPosition(), clip->getProcessedTimelineLength(), 0, false});
