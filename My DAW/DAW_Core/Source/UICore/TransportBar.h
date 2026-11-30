@@ -880,7 +880,9 @@ private:
         {
             addAndMakeVisible(edit_);
             addChildComponent(transport_);
-            for (auto* button : { &editTab_, &transportTab_, &close_ }) addAndMakeVisible(*button);
+            addAndMakeVisible(editTab_);
+            addAndMakeVisible(transportTab_);
+            addAndMakeVisible(close_);
             close_.setButtonText("Close");
             close_.compactHeader = true;
             editTab_.setButtonText("Editing");
