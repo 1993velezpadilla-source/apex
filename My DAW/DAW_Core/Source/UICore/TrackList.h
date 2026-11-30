@@ -162,6 +162,19 @@ public:
         return juce::jmax(24, getHeight() - playlistExtraHeight_);
     }
 
+    juce::Rectangle<int> takeMenuBounds(int y, int h) const
+    {
+        return {juce::jmax(0,getWidth()-31),y+2,28,juce::jmin(25,h-4)};
+    }
+    juce::Rectangle<int> takeSoloBounds(int y, int h) const
+    {
+        return {juce::jmax(0,getWidth()-(h>=54?42:61)),y+(h>=54?h-27:juce::jmax(0,(h-25)/2)),27,25};
+    }
+    juce::Rectangle<int> takePromoteBounds(int y, int h) const
+    {
+        return {juce::jmax(0,getWidth()-(h>=54?81:91)),y+(h>=54?h-27:juce::jmax(0,(h-25)/2)),27,25};
+    }
+
     void setSelected(bool s)
     {
         if (selected_ == s)
@@ -691,7 +704,7 @@ public:
                 g.setColour(juce::Colours::white);
                 g.drawFittedText(lane.name, 18,
                     y + juce::jmax(3, takeHeight / 10),
-                    juce::jmax(40, getWidth() - 109),
+                    juce::jmax(0, getWidth() - (takeHeight>=54?53:109)),
                     juce::jmin(23, takeHeight / 2),
                     juce::Justification::centredLeft, 1);
                 g.setColour(target ? juce::Colour(0xffb985ff)
@@ -702,8 +715,11 @@ public:
                         18, y + takeHeight - 26,
                         juce::jmax(0, getWidth() - 70), 18,
                         juce::Justification::centredLeft);
-                const auto solo = juce::Rectangle<int>(getWidth() - 42,
-                    y + juce::jmax(0, (takeHeight - 25) / 2), 29, 25);
+                const auto menuRect = takeMenuBounds(y,takeHeight);
+                g.setColour(a.color.textSecondary);
+                for (int dot=-1;dot<=1;++dot)
+                    g.fillEllipse(float(menuRect.getCentreX()+dot*5)-1.5f,float(menuRect.getCentreY())-1.5f,3.f,3.f);
+                const auto solo = takeSoloBounds(y,takeHeight);
                 g.setColour(audition ? juce::Colour(0xff33db9a)
                                      : juce::Colour(0xff423959));
                 g.fillRoundedRectangle(solo.toFloat(), 4.f);
@@ -713,8 +729,7 @@ public:
                 // The inline waveform editor is a scrolled content child.
                 // Its old promotion arrow at x=getWidth()-49 is offscreen
                 // on long timelines: pin an accessible arrow to the header.
-                const auto arrow = juce::Rectangle<int>(getWidth() - 81,
-                    y + juce::jmax(0, (takeHeight - 25) / 2), 29, 25);
+                const auto arrow = takePromoteBounds(y,takeHeight);
                 const bool canPromote = onCanPromotePlaylistTake
                     && onCanPromotePlaylistTake(track_.getID(), lane.id);
                 g.setColour(canPromote ? juce::Colour(0xffb88cff)
@@ -899,7 +914,9 @@ public:
                 if (lane.id == track_.getMainPlaylistId()) continue;
                 if (alt-- != 0) continue;
                 const auto id = lane.id;
-                if (e.mods.isPopupMenu())
+                const int takeHeight = getVirtualTakeHeight();
+                const int rowY = getPrimaryHeight()+((e.y-getPrimaryHeight())/takeHeight)*takeHeight;
+                if (e.mods.isPopupMenu() || takeMenuBounds(rowY,takeHeight).contains(e.getPosition()))
                 {
                     if (onCanModifyPlaylists && !onCanModifyPlaylists()) return;
                     juce::PopupMenu menu;
@@ -945,23 +962,28 @@ public:
                                             weak->onPlaylistStateChanged(weak->track_.getID());
                             }), true);
                     });
+                    menu.addItem("Hide Playlists", true, false, [weak]
+                    {
+                        if (weak && weak->onShowWaveformView)
+                            weak->onShowWaveformView(weak->track_.getID());
+                    });
+                    menu.addItem("Promote Selection", onCanPromotePlaylistTake
+                        && onCanPromotePlaylistTake(track_.getID(),id), false, [weak,id]
+                    {
+                        if (weak && weak->onPromotePlaylistTake)
+                            weak->onPromotePlaylistTake(weak->track_.getID(),id);
+                    });
                     ApexRadialContextMenu::show(std::move(menu), this, e.getScreenPosition());
                 }
                 else
                 {
                     if (onCanModifyPlaylists && !onCanModifyPlaylists()) return;
-                    const int takeHeight = getVirtualTakeHeight();
-                    const int buttonTop = getPrimaryHeight()
-                        + ((e.y - getPrimaryHeight()) / takeHeight) * takeHeight
-                        + juce::jmax(0, (takeHeight - 25) / 2);
-                    if (juce::Rectangle<int>(getWidth() - 42,
-                            buttonTop, 29, 25).contains(e.getPosition()))
+                    if (takeSoloBounds(rowY,takeHeight).contains(e.getPosition()))
                     {
                         if (track_.soloPlaylistLane(id) && onPlaylistStateChanged)
                             onPlaylistStateChanged(track_.getID());
                     }
-                    else if (juce::Rectangle<int>(getWidth() - 81,
-                                 buttonTop, 29, 25).contains(e.getPosition()))
+                    else if (takePromoteBounds(rowY,takeHeight).contains(e.getPosition()))
                     {
                         if (onPromotePlaylistTake)
                             onPromotePlaylistTake(track_.getID(), id);
@@ -1427,12 +1449,12 @@ private:
         juce::PopupMenu menu;
         juce::Component::SafePointer<TrackRow> weakThis(this);
         menu.addSectionHeader("Track View");
-        menu.addItem("Waveform", true, false, [weakThis]
+        menu.addItem("Hide Takes / Waveform", playlistExtraHeight_>0, false, [weakThis]
         {
             if (weakThis && weakThis->onShowWaveformView)
                 weakThis->onShowWaveformView(weakThis->track_.getID());
         });
-        menu.addItem("Playlists - Show Takes", true, false, [weakThis]
+        menu.addItem("Show Takes", playlistExtraHeight_==0, false, [weakThis]
         {
             if (weakThis && weakThis->onOpenPlaylistView)
                 weakThis->onOpenPlaylistView(weakThis->track_.getID());
@@ -1543,6 +1565,16 @@ private:
             if (track_.getRole() == TrackRole::Audio)
                 menu.addItem("Input source...", true, false, [safeThis] { if (safeThis) safeThis->showInputSourceMenu(); });
             menu.addItem("Playlists...", true, false, [safeThis] { if (safeThis) safeThis->showPlaylistSelectorMenu(); });
+            if (track_.getPlaylists().size()>1)
+                menu.addItem(playlistExtraHeight_>0 ? "Hide Takes" : "Show Takes", true, false, [safeThis]
+                {
+                    if (!safeThis) return;
+                    if (safeThis->playlistExtraHeight_>0)
+                    {
+                        if (safeThis->onShowWaveformView) safeThis->onShowWaveformView(safeThis->track_.getID());
+                    }
+                    else if (safeThis->onOpenPlaylistView) safeThis->onOpenPlaylistView(safeThis->track_.getID());
+                });
             menu.addItem("Automation lane", true, track_.isAutomationVisible(), [safeThis]
             {
                 if (!safeThis) return;
