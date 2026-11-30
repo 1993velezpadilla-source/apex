@@ -6,6 +6,34 @@ namespace DAW::mobile
 {
 struct PanelBounds { int x, y, width, height; };
 
+// Clip title bar: visible geometry and hit testing use the same calculation.
+// A narrow region never receives invisible M/S/V actions.
+struct ClipHeaderLayout
+{
+    int height, buttonWidth, buttonCount, nameX;
+    constexpr PanelBounds button(int index) const noexcept
+    {
+        return index >= 0 && index < buttonCount
+            ? PanelBounds{2 + index * (buttonWidth + 2), 0, buttonWidth, height}
+            : PanelBounds{};
+    }
+};
+constexpr ClipHeaderLayout clipHeaderLayout(int width, int height, bool phone, bool detailed) noexcept
+{
+    if (width <= 0 || height <= 0) return {};
+    const int wantedH = phone ? 24 : 20;
+    const int cell = phone ? 27 : 20;
+    const int half = height / 2 > 8 ? height / 2 : 8;
+    const int cap = half < wantedH ? half : wantedH;
+    const int head = cap < height ? cap : height;
+    int count = 0;
+    if (detailed && height >= wantedH + 16)
+        for (int n = 1; n <= 3; ++n)
+            if (width >= 12 + n * (cell + 2)) count = n;
+    return {head,cell,count,5+count*(cell+2)};
+}
+
+
 // Tools occupies only the available arranger band; the time/transport
 // controls remain outside its overlay. The grid adapts to narrow phones.
 constexpr PanelBounds premiumPhoneToolsPanel(int width, int height) noexcept
