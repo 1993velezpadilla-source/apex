@@ -1022,6 +1022,61 @@ public:
                         expect(clips.getClip(ids[0])!=nullptr);
                     }
                 }
+                beginTest("Covered playlist replacement preserves both tuned takes and one undo step");
+                {
+                    using Copy = ArrangementEditor::ClipCheckedCopy;
+                    using Delete = ArrangementEditor::ClipCheckedDelete;
+                    using Replace = ArrangementEditor::ClipCheckedPlaylistReplace;
+                    auto source=selection.originals[0];
+                    const auto at=(int64_t)(juce::int64)source.state.getProperty("startPosition");
+                    const juce::String oldId="covered-original", newId="covered-replacement";
+                    ArrangementEditor::CheckedClipFx fx{nullptr,nullptr,nullptr,&tuning};
+                    auto allow=[] { return true; };
+                    auto validate=[](const DAW::ClipID&) { return true; };
+                    Copy seed(clips,files,{source},{{oldId,"vocal-track","covered-take",at}},
+                        "Seed target",allow,Copy::Changed{},fx);
+                    expect(seed.tryExecute());
+                    auto saved=ClipGlueTransaction::capture(clips,files,{oldId});
+                    if(saved.size()!=1) { expect(false); return; }
+                    auto tune=std::make_shared<apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot>();
+                    expect(tuning.captureEditSnapshot(oldId,*tune));
+                    saved[0].tuning=tune;
+                    bool transferAllowed=true;
+                    auto remove=std::make_unique<Delete>(clips,files,saved,"Remove covered",
+                        allow,validate,Delete::Changed{},fx);
+                    auto copy=std::make_unique<Copy>(clips,files,
+                        std::vector<Copy::Snapshot>{source},
+                        std::vector<Copy::Destination>{{newId,"vocal-track","covered-take",at}},
+                        "Copy to Playlist",[&]{return transferAllowed;},Copy::Changed{},fx);
+                    auto replacement=std::make_unique<Replace>(std::move(remove),std::move(copy),"Copy to Playlist");
+                    auto& h=DAW::CommandManager::getInstance();
+                    h.clearHistory();
+                    transferAllowed=false;
+                    expect(!replacement->tryExecute());
+                    expect(clips.getClip(oldId)!=nullptr && !clips.getClip(newId));
+                    expect(tuning.matchesEditSnapshot(oldId,*tune));
+                    transferAllowed=true;
+                    expect(h.executeChecked(std::move(replacement)));
+                    for(int cycle=0;cycle<32;++cycle)
+                    {
+                        expectEquals(h.getUndoCount(),1);
+                        expect(!clips.getClip(oldId) && clips.getClip(newId)!=nullptr);
+                        expect(tuning.matchesEditSnapshot(newId,snapshots[0]));
+                        expect(tuning.matchesEditSnapshot(ids[0],snapshots[0]));
+                        expect(h.undo());
+                        expectEquals(h.getUndoCount(),0);
+                        auto* restored=clips.getClip(oldId);
+                        expect(restored && restored->getState().isEquivalentTo(saved[0].state));
+                        expect(!clips.getClip(newId) && !tuning.hasEditingState(newId));
+                        expect(tuning.matchesEditSnapshot(oldId,*tune));
+                        auto pcm=files.getCachedAudioSnapshot(oldId);
+                        expect(pcm && &pcm->getBufferRef()==&saved[0].audio->getBufferRef());
+                        expect(h.redo());
+                    }
+                    expect(h.undo());
+                    h.clearHistory();
+                    expect(seed.tryUndo());
+                }
                 beginTest("Cross-tool tuned Glue, Duplicate, Eraser, Cut and Paste share checked history");
                 using Copy = ArrangementEditor::ClipCheckedCopy;
                 using Delete = ArrangementEditor::ClipCheckedDelete;
