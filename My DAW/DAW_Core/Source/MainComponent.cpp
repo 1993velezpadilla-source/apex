@@ -4136,7 +4136,7 @@ MainComponent::MainComponent()
         {
             if (tool == Tool::Glue)
             {
-                entries.push_back({"Glue (render pending)", {}});
+                entries.push_back({"Glue selected clips", [core] { if (core) core->requestGlueSelected(); }});
                 continue;
             }
             auto label = juce::String(ArrangementEditor::toolName(tool));
