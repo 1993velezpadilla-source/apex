@@ -4102,6 +4102,54 @@ MainComponent::MainComponent()
         }
     };
 
+    // Mobile Tools selects the real editor modes; Blade is not a one-shot split.
+    transportBar_->phoneEditingTools = [this]
+    {
+        std::vector<DAW::TransportBar::PhoneToolEntry> entries;
+        if (!arrangement_ || !arrangement_->getCore()) return entries;
+        using Core = ArrangementEditor::ArrangementViewCore;
+        using Tool = ArrangementEditor::EditorTool;
+        juce::Component::SafePointer<Core> core(arrangement_->getCore());
+        const auto active = core->getToolState().getActiveTool();
+        for (const auto tool : {Tool::Select, Tool::Split, Tool::RazorEdit, Tool::Eraser,
+                                Tool::Draw, Tool::Glue, Tool::Mute, Tool::Stretch, Tool::Zoom, Tool::TimeScrub})
+        {
+            auto label = juce::String(ArrangementEditor::toolName(tool));
+            if (active == tool) label += " (Active)";
+            entries.push_back({label, [core, tool] { if (core) core->getToolState().setActiveTool(tool); }});
+        }
+        auto& toolbar = core->getToolbar();
+        entries.push_back({"Snap: " + toolbar.snapLabel(toolbar.getSelectedSnapModeIndex()), [core]
+        {
+            if (!core) return;
+            juce::PopupMenu menu;
+            auto& bar = core->getToolbar();
+            for (int i = 0; i <= 8; ++i)
+                menu.addItem(i + 1, bar.snapLabel(i), true, i == bar.getSelectedSnapModeIndex());
+            menu.showMenuAsync(juce::PopupMenu::Options(), [core](int id)
+            {
+                if (core && id > 0) core->getToolbar().chooseSnapMode(id - 1);
+            });
+        }});
+        entries.push_back({core->isHorizontalLocked() ? "Lock X: On" : "Lock X: Off",
+                           [core] { if (core) core->toggleHorizontalLock(); }});
+        entries.push_back({core->isViewOnly() ? "Free view: On" : "Free view: Off",
+                           [core] { if (core) core->toggleViewOnly(); }});
+        return entries;
+    };
+    transportBar_->phoneTransportTools = [this]
+    {
+        std::vector<DAW::TransportBar::PhoneToolEntry> entries;
+        if (!arrangement_ || !arrangement_->getCore()) return entries;
+        juce::Component::SafePointer<ArrangementEditor::ArrangementViewCore> core(arrangement_->getCore());
+        auto& toolbar = core->getToolbar();
+        entries.push_back({toolbar.isAutoArmEnabled() ? "Auto arm: On" : "Auto arm: Off",
+                           [core] { if (core) core->getToolbar().toggleAutoArm(); }});
+        entries.push_back({toolbar.isAutoPlaylistEnabled() ? "Auto playlist: On" : "Auto playlist: Off",
+                           [core] { if (core) core->getToolbar().toggleAutoPlaylist(); }});
+        return entries;
+    };
+
     // Wire same quick-access to ArrangementView timeline toolbar
     if (arrangement_)
     {
