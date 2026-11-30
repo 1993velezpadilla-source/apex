@@ -269,6 +269,26 @@ public:
                 expect(tune.readTunedAudio("pending").audio==original.render.audio);
                 tune.onClipDeleted("pending");
             }
+            beginTest("Rendered Vocal Tune source presence survives bypass without exposing tuned PCM");
+            {
+                ApexTuneIntegrationCore::EditSnapshot committed;
+                committed.state.clipId = "gain-policy";
+                committed.state.analyzed = true;
+                committed.state.renderVersion = 1;
+                committed.render = {std::make_shared<const std::vector<float>>(64, 0.25f), 48000.0};
+                committed.cachedRenderVersion = 1;
+                expect(tune.restoreEditSnapshot("gain-policy", committed));
+                auto active = tune.readTunedAudio("gain-policy");
+                expect(active.valid() && active.hasRenderedSource);
+                tune.setBypassedForClip("gain-policy", true);
+                auto bypass = tune.readTunedAudio("gain-policy");
+                expect(!bypass.valid() && !bypass.audio && bypass.hasRenderedSource);
+                tune.setBypassedForClip("gain-policy", false);
+                expect(tune.readTunedAudio("gain-policy").audio == committed.render.audio);
+                tune.onClipDeleted("gain-policy");
+                expect(!tune.readTunedAudio("gain-policy").hasRenderedSource);
+            }
+
             beginTest("Tuned Split clone preserves exact PCM, independent notes, and refuses stale or occupied IDs");
             for (double rate : {44100.0, 48000.0, 96000.0})
             {
