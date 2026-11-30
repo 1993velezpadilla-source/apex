@@ -1,6 +1,7 @@
 #pragma once
 #include "ClipGlueTransactionCore.h"
 #include "../../../Source/CommandCore/Command.h"
+#include "../../../Source/AutomationCore/AutomationManagerCore.h"
 #include <functional>
 
 namespace ArrangementEditor
@@ -12,36 +13,53 @@ namespace ArrangementEditor
         using Snapshot = GlueRender::ClipGlueTransaction::Original;
         DAW::ClipRegionPluginCore* plugins = nullptr;
         juce::AudioPluginFormatManager* formats = nullptr;
+        DAW::AutomationManagerCore* automation = nullptr;
 
+        static std::vector<juce::String> pluginIds(const Snapshot& s)
+        {
+            std::vector<juce::String> result;
+            if (s.fx) for(const auto& e:*s.fx) result.push_back(e.instanceId);
+            return result;
+        }
         bool matches(const Snapshot& s) const
         {
-            if (!plugins) return !s.fx || s.fx->empty();
             try
             {
-                const auto current = plugins->captureClipState(s.id);
-                if (!s.fx) return current.empty();
-                if (current.size() != s.fx->size()) return false;
-                for (size_t i=0;i<current.size();++i)
+                if (!plugins && s.fx && !s.fx->empty()) return false;
+                if (plugins)
                 {
-                    const auto& a=current[i];
-                    const auto& b=(*s.fx)[i];
-                    if (a.instanceId!=b.instanceId || a.bypassed!=b.bypassed
-                        || a.unresolved!=b.unresolved || a.state!=b.state
-                        || a.description.createIdentifierString()!=b.description.createIdentifierString())
-                        return false;
+                    const auto current=plugins->captureClipState(s.id);
+                    if (current.size()!=(s.fx?s.fx->size():0)) return false;
+                    for(size_t i=0;i<current.size();++i)
+                    {
+                        const auto& a=current[i];
+                        const auto& b=(*s.fx)[i];
+                        if(a.instanceId!=b.instanceId || a.bypassed!=b.bypassed
+                            || a.unresolved!=b.unresolved || a.state!=b.state
+                            || a.description.createIdentifierString()!=b.description.createIdentifierString())
+                            return false;
+                    }
                 }
-                return true;
+                if (!automation) return !s.automation.isValid() || s.automation.getNumChildren()==0;
+                const auto current=automation->captureClipAutomationState(s.id,pluginIds(s));
+                return s.automation.isValid() ? current.isEquivalentTo(s.automation)
+                    : current.getNumChildren()==0;
             }
             catch (...) { return false; }
         }
         bool restore(const Snapshot& s) const
         {
-            if (!s.fx || s.fx->empty()) return true;
-            return plugins && formats && plugins->restoreClipState(s.id,*s.fx,*formats);
+            if (s.fx && !s.fx->empty()
+                && (!plugins || !formats || !plugins->restoreClipState(s.id,*s.fx,*formats))) return false;
+            if (s.automation.isValid() && s.automation.getNumChildren()>0
+                && (!automation || !automation->restoreClipAutomationState(s.automation,{s.id},pluginIds(s))))
+                return false;
+            return true;
         }
-        void remove(const DAW::ClipID& id) const
+        void remove(const Snapshot& s) const
         {
-            if (plugins) plugins->removeAllEntriesForClip(id);
+            if (automation) automation->removeClipAutomationForIds({s.id},true,pluginIds(s));
+            if (plugins) plugins->removeAllEntriesForClip(s.id);
         }
     };
 
@@ -88,7 +106,7 @@ namespace ArrangementEditor
             std::size_t count = 0;
             for (const auto& s : snapshots_)
             {
-                if (!remove(s.id))
+                if (!remove(s))
                 {
                     while (count > 0) { --count; (void)restore(snapshots_[count]); }
                     return false;
@@ -110,7 +128,7 @@ namespace ArrangementEditor
             {
                 if (!restore(s))
                 {
-                    while (count > 0) { --count; (void)remove(snapshots_[count].id); }
+                    while (count > 0) { --count; (void)remove(snapshots_[count]); }
                     return false;
                 }
                 ++count;
@@ -120,10 +138,11 @@ namespace ArrangementEditor
             return true;
         }
     private:
-        bool remove(const DAW::ClipID& id)
+        bool remove(const Snapshot& s)
         {
+            const auto& id=s.id;
             if (!clips_.deleteClip(id)) return false;
-            fx_.remove(id);
+            fx_.remove(s);
             if (files_.getCachedAudioSnapshot(id)) files_.unloadClip(id);
             return true;
         }
@@ -134,10 +153,10 @@ namespace ArrangementEditor
             files_.shareSnapshotForClip(s.audio,s.id);
             if (!files_.getCachedAudioSnapshot(s.id))
             {
-                (void)remove(s.id);
+                (void)remove(s);
                 return false;
             }
-            if (!fx_.restore(s)) { (void)remove(s.id); return false; }
+            if (!fx_.restore(s)) { (void)remove(s); return false; }
             clip->notifyStateRestored();
             return true;
         }
