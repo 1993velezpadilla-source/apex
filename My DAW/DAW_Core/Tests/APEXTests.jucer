@@ -135,6 +135,70 @@
         <FILE id="TH_CPP3" name="ApexLivingSealTests.cpp" compile="1" resource="0"
               file="Source/Theme/ApexLivingSealTests.cpp"/>
       </GROUP>
+      <GROUP id="{A1A1A1A1-0000-0000-0000-00000000003C}" name="VocalTuneCore">
+        <FILE id="VT_H001" name="ApexTuneIntegrationCore.h" compile="0" resource="0"
+              file="../Source/VocalTuneCore/ApexTuneIntegrationCore.h"/>
+        <FILE id="VT_CPP1" name="ApexTuneIntegrationCore.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneCore/ApexTuneIntegrationCore.cpp"/>
+        <FILE id="VT_H002" name="ApexTuneProjectStateCore.h" compile="0" resource="0"
+              file="../Source/VocalTuneCore/ApexTuneProjectStateCore.h"/>
+        <FILE id="VT_CPP2" name="ApexTuneProjectStateCore.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneCore/ApexTuneProjectStateCore.cpp"/>
+        <FILE id="VT_H003" name="ApexTuneRenderCore.h" compile="0" resource="0"
+              file="../Source/VocalTuneCore/ApexTuneRenderCore.h"/>
+        <FILE id="VT_CPP3" name="ApexTuneRenderCore.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneCore/ApexTuneRenderCore.cpp"/>
+        <FILE id="VT_H004" name="ApexTuneSessionCore.h" compile="0" resource="0"
+              file="../Source/VocalTuneCore/ApexTuneSessionCore.h"/>
+        <FILE id="VT_CPP4" name="ApexTuneSessionCore.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneCore/ApexTuneSessionCore.cpp"/>
+        <FILE id="VT_H005" name="ApexSibilantDetectorCore.h" compile="0" resource="0"
+              file="../Source/VocalTuneCore/ApexSibilantDetectorCore.h"/>
+        <FILE id="VT_CPP5" name="ApexSibilantDetectorCore.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneCore/ApexSibilantDetectorCore.cpp"/>
+        <FILE id="VT_H006" name="ApexPitchDetectionCore.h" compile="0" resource="0"
+              file="../Source/VocalTuneCore/ApexPitchDetectionCore.h"/>
+        <FILE id="VT_CPP6" name="ApexPitchDetectionCore.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneCore/ApexPitchDetectionCore.cpp"/>
+        <FILE id="VT_H007" name="ApexFormantCore.h" compile="0" resource="0"
+              file="../Source/VocalTuneCore/ApexFormantCore.h"/>
+        <FILE id="VT_CPP7" name="ApexFormantCore.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneCore/ApexFormantCore.cpp"/>
+        <FILE id="VT_H008" name="ApexNoteSegmentationCore.h" compile="0" resource="0"
+              file="../Source/VocalTuneCore/ApexNoteSegmentationCore.h"/>
+        <FILE id="VT_CPP8" name="ApexNoteSegmentationCore.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneCore/ApexNoteSegmentationCore.cpp"/>
+        <FILE id="VT_H009" name="ApexPitchCurveCore.h" compile="0" resource="0"
+              file="../Source/VocalTuneCore/ApexPitchCurveCore.h"/>
+        <FILE id="VT_CPP9" name="ApexPitchCurveCore.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneCore/ApexPitchCurveCore.cpp"/>
+        <FILE id="VT_H010" name="ApexScaleSnapCore.h" compile="0" resource="0"
+              file="../Source/VocalTuneCore/ApexScaleSnapCore.h"/>
+        <FILE id="VT_CPP10" name="ApexScaleSnapCore.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneCore/ApexScaleSnapCore.cpp"/>
+        <FILE id="VT_H011" name="ApexTuneCacheCore.h" compile="0" resource="0"
+              file="../Source/VocalTuneCore/ApexTuneCacheCore.h"/>
+        <FILE id="VT_CPP11" name="ApexTuneCacheCore.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneCore/ApexTuneCacheCore.cpp"/>
+      </GROUP>
+      <GROUP id="{A1A1A1A1-0000-0000-0000-00000000003D}" name="VocalTuneUI">
+        <FILE id="VU_H001" name="ApexTuneEditorComponent.h" compile="0" resource="0"
+              file="../Source/VocalTuneUI/ApexTuneEditorComponent.h"/>
+        <FILE id="VU_CPP1" name="ApexTuneEditorComponent.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneUI/ApexTuneEditorComponent.cpp"/>
+        <FILE id="VU_H002" name="ApexTunePianoGridComponent.h" compile="0" resource="0"
+              file="../Source/VocalTuneUI/ApexTunePianoGridComponent.h"/>
+        <FILE id="VU_CPP2" name="ApexTunePianoGridComponent.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneUI/ApexTunePianoGridComponent.cpp"/>
+        <FILE id="VU_H003" name="ApexTunePitchTraceComponent.h" compile="0" resource="0"
+              file="../Source/VocalTuneUI/ApexTunePitchTraceComponent.h"/>
+        <FILE id="VU_CPP3" name="ApexTunePitchTraceComponent.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneUI/ApexTunePitchTraceComponent.cpp"/>
+        <FILE id="VU_H005" name="ApexTuneToolBarComponent.h" compile="0" resource="0"
+              file="../Source/VocalTuneUI/ApexTuneToolBarComponent.h"/>
+        <FILE id="VU_CPP5" name="ApexTuneToolBarComponent.cpp" compile="1" resource="0"
+              file="../Source/VocalTuneUI/ApexTuneToolBarComponent.cpp"/>
+      </GROUP>
       <GROUP id="{A1A1A1A1-0000-0000-0000-000000000030}" name="EngineDeps">
         <FILE id="ED_CPP1" name="ArrangementClipStateCore.cpp" compile="1"
               resource="0" file="../Builds/VisualStudio2026/ArrangementEditor/ArrangementClipStateCore.cpp"/>
