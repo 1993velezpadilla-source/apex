@@ -1,0 +1,49 @@
+FAIL neutral edits preserve exact source including tail
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=44100 block=32 impulse_offset=5292 tail_offset=-5476
+FAIL spectral transient stays on its source sample
+FAIL spectral tail is drained and aligned
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=44100 block=257 impulse_offset=5292 tail_offset=-5476
+FAIL spectral transient stays on its source sample
+FAIL spectral tail is drained and aligned
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=44100 block=512 impulse_offset=5292 tail_offset=-5476
+FAIL spectral transient stays on its source sample
+FAIL spectral tail is drained and aligned
+FAIL neutral edits preserve exact source including tail
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=48000 block=32 impulse_offset=5760 tail_offset=-5963
+FAIL spectral transient stays on its source sample
+FAIL spectral tail is drained and aligned
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=48000 block=257 impulse_offset=5760 tail_offset=-5963
+FAIL spectral transient stays on its source sample
+FAIL spectral tail is drained and aligned
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=48000 block=512 impulse_offset=5760 tail_offset=-5963
+FAIL spectral transient stays on its source sample
+FAIL spectral tail is drained and aligned
+FAIL neutral edits preserve exact source including tail
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=96000 block=32 impulse_offset=11520 tail_offset=-11963
+FAIL spectral transient stays on its source sample
+FAIL spectral tail is drained and aligned
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=96000 block=257 impulse_offset=11520 tail_offset=-11963
+FAIL spectral transient stays on its source sample
+FAIL spectral tail is drained and aligned
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=96000 block=512 impulse_offset=11520 tail_offset=-11963
+FAIL spectral transient stays on its source sample
+FAIL spectral tail is drained and aligned
+failures=21

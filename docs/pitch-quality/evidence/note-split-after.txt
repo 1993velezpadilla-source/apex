@@ -1,0 +1,12 @@
+PASS two selected notes split once despite duplicate/invalid indices
+PASS selection follows inserted notes rather than stale input indices
+PASS planning leaves original state intact for undo snapshot
+PASS left halves keep persistent identity
+PASS odd-length split has exact boundaries and no lost samples
+PASS new right note keeps every pitch/formant/gain decision
+PASS repeated split creates unique persistent IDs
+PASS existing right-note identity survives further cuts
+PASS short-note split is a no-op
+PASS short selected note stays selected when another selected note splits
+PASS empty selection starts no edit transaction
+failures=0

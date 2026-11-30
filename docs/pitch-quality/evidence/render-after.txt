@@ -1,0 +1,85 @@
+PASS neutral edits preserve exact source including tail
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=44100 block=32 impulse_offset=0 tail_offset=0
+PASS spectral transient stays on its source sample
+PASS spectral tail is drained and aligned
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=44100 block=257 impulse_offset=0 tail_offset=0
+PASS spectral transient stays on its source sample
+PASS spectral tail is drained and aligned
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=44100 block=512 impulse_offset=0 tail_offset=0
+PASS spectral transient stays on its source sample
+PASS spectral tail is drained and aligned
+PASS gain-only edit retains source position and requested gain
+PASS no-note render preserves original PCM
+PASS actual octave render succeeds
+octave_output_hz=440.991
+PASS independent output estimator confirms actual pitch shift
+PASS overlapping consonants stay exactly dry in either interval order
+PASS overlapping consonants stay exactly dry in either interval order
+PASS clip shorter than spectral latency drains safely
+PASS clip shorter than spectral latency drains safely
+PASS clip shorter than spectral latency drains safely
+PASS poisoned source cannot replace valid cached audio
+PASS non-finite sample rate is rejected
+PASS neutral edits preserve exact source including tail
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=48000 block=32 impulse_offset=0 tail_offset=0
+PASS spectral transient stays on its source sample
+PASS spectral tail is drained and aligned
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=48000 block=257 impulse_offset=0 tail_offset=0
+PASS spectral transient stays on its source sample
+PASS spectral tail is drained and aligned
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=48000 block=512 impulse_offset=0 tail_offset=0
+PASS spectral transient stays on its source sample
+PASS spectral tail is drained and aligned
+PASS gain-only edit retains source position and requested gain
+PASS no-note render preserves original PCM
+PASS actual octave render succeeds
+octave_output_hz=439.482
+PASS independent output estimator confirms actual pitch shift
+PASS overlapping consonants stay exactly dry in either interval order
+PASS overlapping consonants stay exactly dry in either interval order
+PASS clip shorter than spectral latency drains safely
+PASS clip shorter than spectral latency drains safely
+PASS clip shorter than spectral latency drains safely
+PASS poisoned source cannot replace valid cached audio
+PASS non-finite sample rate is rejected
+PASS neutral edits preserve exact source including tail
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=96000 block=32 impulse_offset=0 tail_offset=0
+PASS spectral transient stays on its source sample
+PASS spectral tail is drained and aligned
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=96000 block=257 impulse_offset=0 tail_offset=0
+PASS spectral transient stays on its source sample
+PASS spectral tail is drained and aligned
+PASS spectral duration is retained
+PASS spectral output is finite
+rate=96000 block=512 impulse_offset=0 tail_offset=0
+PASS spectral transient stays on its source sample
+PASS spectral tail is drained and aligned
+PASS gain-only edit retains source position and requested gain
+PASS no-note render preserves original PCM
+PASS actual octave render succeeds
+octave_output_hz=439.481
+PASS independent output estimator confirms actual pitch shift
+PASS overlapping consonants stay exactly dry in either interval order
+PASS overlapping consonants stay exactly dry in either interval order
+PASS clip shorter than spectral latency drains safely
+PASS clip shorter than spectral latency drains safely
+PASS clip shorter than spectral latency drains safely
+PASS poisoned source cannot replace valid cached audio
+PASS non-finite sample rate is rejected
+failures=0

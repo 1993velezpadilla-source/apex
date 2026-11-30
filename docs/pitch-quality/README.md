@@ -59,9 +59,10 @@ All paths below are relative to `My DAW/DAW_Core`:
    independent gain edits and protected consonants, including overlapping regions.
 3. Package the existing live processor as an actual VST3 without a second DSP
    implementation. Keep native identities/automation state backward compatible.
-4. Manual editor gaps: note timing/stretch, separation/merge, breath/amplitude
-   workflow, multi-track/ARA and polyphonic editing require explicit implementation
-   and evidence. Existing monophonic editing does not establish Melodyne Studio parity.
+4. Manual editor gaps: true note timing/stretch, breath/amplitude workflow,
+   multi-track/ARA and polyphonic editing require explicit implementation and evidence.
+   Note split/merge and boundary/move gestures already exist; moving a correction
+   region is not evidence that the source audio is time-stretched. Existing monophonic editing does not establish Melodyne Studio parity.
 5. Live gaps: source/processed real sung vowels, consonants, glides and vibrato;
    parameter/bypass transitions; CPU deadline tails; multiple instances; physical
    Pixel Fold/USB and Windows interface loopback; level-matched authorized reference
@@ -74,4 +75,18 @@ this branch before editing. Record exact reproduction, commands, outcomes and
 limits in `VALIDATION.md`; keep this queue current. Preserve other active PRs;
 do not merge or overwrite PR #184 from this independent branch.
 
-Status at initial checkpoint: audit completed; implementation and validation pending.
+## Current checkpoint
+
+- Renderer alignment/tail drain, exact neutral/gain-only PCM and overlapping
+  consonant protection implemented; 72 focused Release checks passed locally.
+- Multi-note split selection and persistent-ID collision fixed through a shared
+  edit plan used by the UI; 11 focused core checks passed locally.
+- Studio external VST3 target and real scan/load/process/state/editor host test
+  added. Windows CI result must be read from PR #185 / Actions before claiming a
+  downloadable, working VST3. Hardware and perceptual quality remain pending.
+- See [VALIDATION.md](VALIDATION.md) for exact commands, baseline and limits.
+- Pull request: https://github.com/1993velezpadilla-source/apex/pull/185
+
+Next priority: finish Windows VST3 build/host gate, fix any observed CI failures,
+then audit true manual timing (correction regions currently move separately from
+source audio) and run real vocal/device comparisons. No 1:1 parity is certified.
