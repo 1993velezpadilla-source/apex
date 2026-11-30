@@ -77,6 +77,45 @@ public:
             expect (identical, "clip C buffer must match original source data");
         }
 
+        beginTest("Normalize -> Split/Copy -> Revert preserves exact dry audio without altering siblings");
+        for (double rate : {44100.0,48000.0,96000.0})
+        {
+            AudioFileManager mgr;
+            auto dry = std::make_shared<AudioFileManager::CachedAudio>();
+            dry->sampleRate=rate;
+            dry->buffer.setSize(2,512);
+            for(int ch=0;ch<2;++ch)
+                for(int s=0;s<512;++s) dry->buffer.setSample(ch,s,float((s+ch)%31-15)/64.f);
+            mgr.shareSnapshotForClip(dry,"normalize-original");
+            expect(mgr.normalizePeak("normalize-original",31,480,-1.f)==AudioFileManager::NormalizeResult::Applied);
+            auto normalized=mgr.getCachedAudioSnapshot("normalize-original");
+            expect(normalized && normalized->hasReversibleNormalization());
+            if(!normalized) continue;
+            expect(mgr.normalizePeak("normalize-original",31,480,-1.f)==AudioFileManager::NormalizeResult::Applied);
+            auto repeated=mgr.getCachedAudioSnapshot("normalize-original");
+            bool equal=true;
+            for(int ch=0;ch<2;++ch)
+                for(int s=0;s<512;++s) equal=equal && repeated->getBufferRef().getSample(ch,s)==normalized->getBufferRef().getSample(ch,s);
+            expect(equal,"Repeated Normalize must not compound gains");
+            auto previous=repeated;
+            for(int i=0;i<128;++i)
+            {
+                mgr.shareSnapshotForClip(previous,"normalize-copy");
+                previous=mgr.getCachedAudioSnapshot("normalize-copy");
+                expect(previous && previous->source_ && !previous->source_->source_);
+                expect(previous->hasReversibleNormalization());
+            }
+            expect(mgr.togglePeakNormalize("normalize-copy")==AudioFileManager::NormalizeResult::Applied);
+            auto reverted=mgr.getCachedAudioSnapshot("normalize-copy");
+            expect(reverted && !reverted->normalizeActive);
+            expect(mgr.isPeakNormalized("normalize-original"));
+            bool dryExact=reverted && reverted->getBufferRef().getNumSamples()==512;
+            if(dryExact)
+                for(int ch=0;ch<2;++ch)
+                    for(int s=0;s<512;++s) dryExact=dryExact && reverted->getBufferRef().getSample(ch,s)==dry->buffer.getSample(ch,s);
+            expect(dryExact,"Copied normalized clip reverts to its exact dry source");
+        }
+
         beginTest ("change generation bumps on share, unload, and clear");
         {
             // The audio thread validates its per-clip resolution cache against
