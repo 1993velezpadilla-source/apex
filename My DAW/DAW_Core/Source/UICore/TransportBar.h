@@ -188,6 +188,13 @@ public:
     std::function<void()> onQuickAccessFxBrowser;
     std::function<void()> onOpenFloatingMixer;
     std::function<void()> onOpenBubblegumSends;
+    struct PhoneToolEntry
+    {
+        juce::String label;
+        std::function<void()> action;
+    };
+    std::function<std::vector<PhoneToolEntry>()> phoneEditingTools;
+    std::function<std::vector<PhoneToolEntry>()> phoneTransportTools;
 
     void setPhoneLayout(bool enabled)
     {
@@ -715,12 +722,30 @@ private:
     class PhoneToolsPage final : public juce::Component
     {
     public:
+        PhoneToolsPage()
+        {
+            addAndMakeVisible(viewport_);
+            viewport_.setViewedComponent(&content_, false);
+            viewport_.setScrollBarsShown(true, false);
+            viewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::all);
+        }
+        ~PhoneToolsPage() override { viewport_.setViewedComponent(nullptr, false); }
+        void addCommand(const PhoneToolEntry& entry)
+        {
+            add(entry.label, [action = entry.action](juce::TextButton& b)
+            {
+                if (!action) return;
+                juce::Component::SafePointer<juce::CallOutBox> box(b.findParentComponentOfClass<juce::CallOutBox>());
+                action();
+                if (box) box->dismiss();
+            });
+        }
         void add(const juce::String& label, std::function<void(juce::TextButton&)> action)
         {
             auto button = std::make_unique<juce::TextButton>(label);
             auto* ptr = button.get();
             ptr->onClick = [ptr, action = std::move(action)] { if (action) action(*ptr); };
-            addAndMakeVisible(*ptr);
+            content_.addAndMakeVisible(*ptr);
             controls_.push_back(std::move(button));
         }
         void addReadout(const juce::String& text)
@@ -738,21 +763,25 @@ private:
             slider->setName("Metronome volume");
             auto* ptr = slider.get();
             ptr->onValueChange = [ptr, onChange = std::move(onChange)] { if (onChange) onChange(ptr->getValue()); };
-            addAndMakeVisible(*ptr);
+            content_.addAndMakeVisible(*ptr);
             controls_.push_back(std::move(slider));
         }
         void resized() override
         {
-            auto area = getLocalBounds().reduced(4);
-            const int columns = 2;
+            viewport_.setBounds(getLocalBounds());
+            constexpr int columns = 2, cellH = 52;
             const int rows = ((int)controls_.size() + columns - 1) / columns;
-            const int cellW = area.getWidth() / columns;
-            const int cellH = rows > 0 ? juce::jmin(48, area.getHeight() / rows) : 0;
+            const int contentH = rows * cellH + 8;
+            const int contentW = juce::jmax(0, getWidth() - (contentH > getHeight() ? viewport_.getScrollBarThickness() : 0));
+            content_.setSize(contentW, juce::jmax(getHeight(), contentH));
+            const int cellW = juce::jmax(0, (contentW - 8) / columns);
             for (int i = 0; i < (int)controls_.size(); ++i)
-                controls_[(size_t)i]->setBounds(area.getX() + (i % columns) * cellW + 2,
-                    area.getY() + (i / columns) * cellH + 2, cellW - 4, juce::jmax(0, cellH - 4));
+                controls_[(size_t)i]->setBounds(6 + (i % columns) * cellW,
+                    6 + (i / columns) * cellH, juce::jmax(0, cellW - 4), cellH - 4);
         }
     private:
+        juce::Component content_;
+        juce::Viewport viewport_;
         std::vector<std::unique_ptr<juce::Component>> controls_;
     };
 
@@ -814,14 +843,13 @@ private:
         {
             return [id](juce::TextButton&) { ActionManager::getInstance().dispatch(id); };
         };
-        edit->add("Select all", dispatch(ActionID::EditSelectAll));
-        edit->add("Cut / Split", dispatch(ActionID::ClipSplit));
-        edit->add("Duplicate", dispatch(ActionID::ClipDuplicate));
-        edit->add("Delete clip", dispatch(ActionID::ClipDelete));
-        edit->add("Undo", dispatch(ActionID::EditUndo));
-        edit->add("Redo", dispatch(ActionID::EditRedo));
-        edit->add("Zoom in", dispatch(ActionID::ZoomIn));
-        edit->add("Zoom out", dispatch(ActionID::ZoomOut));
+        if (phoneEditingTools)
+            for (const auto& entry : phoneEditingTools()) edit->addCommand(entry);
+        edit->addCommand({"Select all", []{ ActionManager::getInstance().dispatch(ActionID::EditSelectAll); }});
+        edit->addCommand({"Duplicate clip", []{ ActionManager::getInstance().dispatch(ActionID::ClipDuplicate); }});
+        edit->addCommand({"Delete clip", []{ ActionManager::getInstance().dispatch(ActionID::ClipDelete); }});
+        edit->addCommand({"Zoom in", []{ ActionManager::getInstance().dispatch(ActionID::ZoomIn); }});
+        edit->addCommand({"Zoom out", []{ ActionManager::getInstance().dispatch(ActionID::ZoomOut); }});
         const juce::Component::SafePointer<TransportBar> self(this);
         transport->add("Go to start", dispatch(ActionID::TransportJumpStart));
         transport->add(transport_.isLooping() ? "Loop: On" : "Loop: Off", [self](juce::TextButton& b)
@@ -889,7 +917,9 @@ private:
                         self->clickState_->volumeLinear.store((float)(percent / 100.0), std::memory_order_relaxed);
                 });
         }
-        transport->add("FX Browser", [self](juce::TextButton&) { if (self && self->onQuickAccessFxBrowser) self->onQuickAccessFxBrowser(); });
+        if (phoneTransportTools)
+            for (const auto& entry : phoneTransportTools()) transport->addCommand(entry);
+        transport->addCommand({"FX Browser", [self]{ if (self && self->onQuickAccessFxBrowser) self->onQuickAccessFxBrowser(); }});
         tabs->addTab("Editing", theme.color.panelB, edit, true);
         tabs->addTab("Transport", theme.color.panelB, transport, true);
         auto* parent = phoneHeader_.getParentComponent();
