@@ -1,4 +1,5 @@
 #include "../../Source/UICore/MobilePanelGeometry.h"
+#include "../../Source/UICore/ApexRadialGeometry.h"
 #include <initializer_list>
 #include <limits>
 using DAW::mobile::fitBubblegumSends;
@@ -186,6 +187,28 @@ static bool groupMoveBoundaryRegression()
 
 int main()
 {
+    // Radial wheel uses elapsed time, not frame count. Irregular timer
+    // delivery must still reach the same final opacity without overshoot.
+    using Radial = DAW::ApexRadialGeometry;
+    for (int duration : {85,90,120})
+        for (int frameStep : {1,8,16,33,67,250})
+        {
+            double previousOpen=0.35, previousClose=1.0;
+            for (int elapsed=0;elapsed<=duration+frameStep;elapsed+=frameStep)
+            {
+                const double t=double(elapsed)/duration;
+                const auto open=Radial::opacityAt(0.35,1.0,t);
+                const auto close=Radial::opacityAt(1.0,0.0,t);
+                if (open<previousOpen || open>1.0 || close>previousClose || close<0.0) return 92;
+                previousOpen=open; previousClose=close;
+            }
+            if (previousOpen!=1.0 || previousClose!=0.0) return 92;
+        }
+    for (int count=0;count<=128;++count)
+        if (Radial::pageCount(count)!=(count==0?1:(count+6)/7)) return 92;
+    if (Radial::pageCount(7)!=1 || Radial::pageCount(8)!=2
+        || Radial::opacityAt(0.82,1.0,0.0)!=0.82
+        || Radial::opacityAt(0.82,1.0,1.0)!=1.0) return 92;
     // All combinations of tab, pin, action policy and command suppression.
     for (bool editing : {false,true})
         for (bool pinned : {false,true})
