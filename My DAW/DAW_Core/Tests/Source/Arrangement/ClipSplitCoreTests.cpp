@@ -2,6 +2,7 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipSplitCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementClipModel.h"
 #include <cmath>
+#include <limits>
 
 using namespace ArrangementEditor;
 
@@ -47,6 +48,39 @@ public:
 
         beginTest ("three repeated splits preserve original union");
         testRepeatedSplitsUnion();
+
+        beginTest ("reverse split preserves exact high-to-low source traversal");
+        for (double rate : {44100.0, 48000.0, 96000.0})
+            for (int cut : {1, 17, 64, 257, 511, 999})
+            {
+                constexpr int64_t first = 100;
+                constexpr int64_t count = 1000;
+                auto clip = makeClip(0.0, double(count)/rate, double(first)/rate,
+                    first, first+count, 0, 0, rate);
+                clip.reversed = true;
+                clip.sourceTotalSamples = first+count+30;
+                const auto split = ClipSplitCore::splitClip(clip, double(cut)/rate);
+                expect(split.valid);
+                if (!split.valid) continue;
+                expect(split.left.reversed && split.right.reversed);
+                expectEquals(split.left.sourceEndSample, first+count);
+                expectEquals(split.left.sourceStartSample, first+count-cut);
+                expectEquals(split.right.sourceEndSample, first+count-cut);
+                expectEquals(split.right.sourceStartSample, first);
+                bool identical = true;
+                for (int64_t i=0;i<count;++i)
+                {
+                    const auto index = i<cut ? split.left.sourceEndSample-1-i
+                        : split.right.sourceEndSample-1-(i-cut);
+                    identical = identical && index == first+count-1-i;
+                }
+                expect(identical, "No reordered, omitted or repeated samples");
+            }
+        auto invalid = makeClip(0.0, 1.0, 0.0, 0, 48000, 0, 0, 48000);
+        invalid.reversed = true;
+        expect(!ClipSplitCore::splitClip(invalid, std::numeric_limits<double>::quiet_NaN()).valid);
+        expect(!ClipSplitCore::splitClip(invalid, 0.1/48000.0).valid);
+
     }
 
 private:
