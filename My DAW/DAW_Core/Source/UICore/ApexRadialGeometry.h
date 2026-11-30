@@ -7,6 +7,21 @@ namespace DAW
 // Wedges start at 12 o'clock and proceed clockwise.
 struct ApexRadialGeometry
 {
+    // Wall-clock animation, independent of missed frames or timer jitter.
+    static constexpr double easeOut(double t) noexcept
+    {
+        t = t<0.0 ? 0.0 : t>1.0 ? 1.0 : t;
+        const double remaining=1.0-t;
+        return 1.0-remaining*remaining*remaining;
+    }
+    static constexpr double opacityAt(double start,double end,double progress) noexcept
+    {
+        return start+(end-start)*easeOut(progress);
+    }
+    static constexpr int pageCount(int actions,int pageSize=7) noexcept
+    {
+        return actions<=0 || pageSize<=0 ? 1 : 1+(actions-1)/pageSize;
+    }
     static int sectorAt(double x, double y, double cx, double cy,
                         double innerRadius, double outerRadius, int sectors) noexcept
     {
