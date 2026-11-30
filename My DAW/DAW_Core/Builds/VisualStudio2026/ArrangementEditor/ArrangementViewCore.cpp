@@ -5231,9 +5231,12 @@ namespace ArrangementEditor
                         return model->locked;
             return true;
         };
+        auto* tuning = editVocalTuneIntegration ? editVocalTuneIntegration() : nullptr;
+        auto* clips = m_engineClipManager;
+        auto* files = m_engineAudioFiles;
         const auto selection = preflightSelection(*m_engineClipManager, *m_engineAudioFiles,
             ids, locked, glueHasVocalTuneState, m_automationManager, m_clipRegionPlugins,
-            staticJobFrameLimit);
+            staticJobFrameLimit, tuning);
         if (!selection.valid())
         {
             message(selection.error);
@@ -5246,12 +5249,12 @@ namespace ArrangementEditor
         const juce::Component::SafePointer<ArrangementViewCore> safe(this);
         glueRenderBusy = true;
         if (onClipEditInfoChanged) onClipEditInfoChanged("Glue: rendering selection...");
-        std::thread([safe, project, rate, ids, selection, output]()
+        std::thread([safe, project, rate, ids, selection, output, tuning, clips, files]()
         {
             auto result = std::make_shared<StaticJobResult>();
             try { *result = renderStaticSelection(selection, rate, output); }
             catch (...) { result->error = "Glue: offline render failed. Original clips unchanged."; }
-            const bool posted = juce::MessageManager::callAsync([safe, project, rate, ids, selection, output, result]()
+            const bool posted = juce::MessageManager::callAsync([safe, project, rate, ids, selection, output, result, tuning, clips, files]()
             {
                 if (!safe) { output.deleteFile(); return; }
                 auto& view = *safe.getComponent();
@@ -5262,11 +5265,13 @@ namespace ArrangementEditor
                     if (view.onClipEditInfoChanged) view.onClipEditInfoChanged(error);
                     juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, "APEX Glue", error);
                 };
-                auto guard = [safe, project, rate]()
+                auto guard = [safe, project, rate, tuning, clips, files]()
                 {
                     return safe && !safe->m_viewOnlyMode && safe->glueTransportStopped
                         && safe->glueTransportStopped() && safe->glueProjectFile
-                        && safe->glueProjectFile() == project && safe->m_engineSampleRate == rate;
+                        && safe->glueProjectFile() == project && safe->m_engineSampleRate == rate
+                        && safe->m_engineClipManager == clips && safe->m_engineAudioFiles == files
+                        && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration() == tuning));
                 };
                 if (!result->valid()) { fail(result->error); return; }
                 if (!guard() || !view.m_engineClipManager || !view.m_engineAudioFiles)
@@ -5283,10 +5288,17 @@ namespace ArrangementEditor
                 };
                 const auto current = preflightSelection(*view.m_engineClipManager,
                     *view.m_engineAudioFiles, ids, lockedNow, view.glueHasVocalTuneState,
-                    view.m_automationManager, view.m_clipRegionPlugins, staticJobFrameLimit);
+                    view.m_automationManager, view.m_clipRegionPlugins, staticJobFrameLimit, tuning);
                 if (!current.valid()) { fail(current.error); return; }
+                auto noExternalEffects = [safe](const DAW::ClipID& id)
+                {
+                    return safe && safe->m_clipRegionPlugins && safe->m_automationManager
+                        && !safe->m_clipRegionPlugins->hasPluginsForClip(id)
+                        && safe->m_automationManager->captureClipAutomationState(id).getNumChildren() == 0;
+                };
                 auto transaction = std::make_unique<ClipGlueTransaction>(*view.m_engineClipManager,
-                    *view.m_engineAudioFiles, selection.originals, result->staged, result->prepared);
+                    *view.m_engineAudioFiles, selection.originals, result->staged, result->prepared,
+                    tuning, noExternalEffects);
                 auto changed = [safe, ids](bool applied, const DAW::ClipID& merged)
                 {
                     if (!safe) return;
