@@ -12,6 +12,8 @@
 #pragma once
 #include "ArrangementClipModel.h"
 #include "TimePitchSerializationCore.h"
+#include <cmath>
+#include <limits>
 
 namespace ArrangementEditor
 {
@@ -32,6 +34,10 @@ namespace ArrangementEditor
         {
             SplitResult result;
 
+            if (!std::isfinite(splitTime) || !std::isfinite(clip.startTime)
+                || !std::isfinite(clip.length) || clip.length <= 0.0
+                || !std::isfinite(clip.visualLength()) || clip.visualLength() <= 0.0)
+                return result;
             const double visualLength = juce::jmax(0.000001, clip.visualLength());
             const double visualEndTime = clip.startTime + visualLength;
 
@@ -79,6 +85,31 @@ namespace ArrangementEditor
             {
                 result.right.sourceStartSample = result.left.sourceEndSample;
                 result.right.sourceEndSample = sourceEnd;
+            }
+
+            // Reverse consumes the high end of the source first.
+            if (clip.reversed)
+            {
+                const double rate = clip.sourceSampleRate;
+                if (!std::isfinite(rate) || rate <= 0.0 || !std::isfinite(clip.sourceOffset)
+                    || clip.sourceOffset < 0.0
+                    || clip.sourceOffset * rate >= double(std::numeric_limits<int64_t>::max()))
+                    return {};
+                const auto start = juce::jmax<int64_t>(sourceStart,
+                    (int64_t)std::llround(clip.sourceOffset * rate));
+                const auto end = sourceEnd > start ? sourceEnd : clip.sourceTotalSamples;
+                if (start < 0 || end <= start
+                    || (clip.sourceTotalSamples > 0 && end > clip.sourceTotalSamples))
+                    return {};
+                const auto consumed = (int64_t)std::llround(double(end-start) * splitFraction);
+                if (consumed <= 0 || consumed >= end-start) return {};
+                const auto boundary = end-consumed;
+                result.left.sourceStartSample = boundary;
+                result.left.sourceEndSample = end;
+                result.left.sourceOffset = double(boundary)/rate;
+                result.right.sourceStartSample = start;
+                result.right.sourceEndSample = boundary;
+                result.right.sourceOffset = double(start)/rate;
             }
 
             // TimePitchState: both halves get EXACT copy — no modification
