@@ -244,10 +244,17 @@ public:
         //      playback or overview rendering.
         auto next = std::make_shared<CachedAudio>();
         next->sampleRate = current->sampleRate;
-        next->normalizeActive = current->normalizeActive;
+        if (current->normalizeActive && !current->hasReversibleNormalization())
+            return NormalizeResult::MissingAudio;
+        next->normalizeActive = true;
         // Copy the decoded audio we need to modify — this IS the
         // normalized buffer that will be used for playback.
-        next->buffer.makeCopyOf(current->getBufferRef());
+        // Explicit Normalize (including reload) is idempotent against the
+        // original dry source, not a previously normalized version.
+        const auto& dry = current->normalizeActive
+            ? current->getPreNormalizeBufferRef() : current->getBufferRef();
+        next->buffer.makeCopyOf(dry);
+        next->preNormalizeBuffer.makeCopyOf(dry);
         // overviewImage/dynamicImage left invalid — rebuilt lazily by drawWaveform()
 
         auto& cached = *next;
