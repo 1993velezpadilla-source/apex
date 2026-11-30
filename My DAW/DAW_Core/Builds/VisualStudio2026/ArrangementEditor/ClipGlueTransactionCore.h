@@ -20,6 +20,7 @@ namespace ArrangementEditor::GlueRender
             DAW::AudioFileManager::CachedAudioHandle audio;
             // Optional edit-only payload. Glue itself still rejects Clip FX.
             std::shared_ptr<const DAW::ClipRegionPluginCore::ClipStateSnapshot> fx;
+            juce::ValueTree automation;
         };
 
         static std::vector<Original> capture(DAW::ClipManager& clips,
