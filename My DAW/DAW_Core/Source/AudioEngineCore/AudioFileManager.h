@@ -81,6 +81,20 @@ public:
             return source_ ? source_->getBufferRef() : buffer;
         }
 
+        const juce::AudioBuffer<float>& getPreNormalizeBufferRef() const
+        {
+            return source_ ? source_->getPreNormalizeBufferRef() : preNormalizeBuffer;
+        }
+
+        bool hasReversibleNormalization() const
+        {
+            const auto& dry = getPreNormalizeBufferRef();
+            const auto& wet = getBufferRef();
+            return normalizeActive && dry.getNumSamples() > 0
+                && dry.getNumSamples() == wet.getNumSamples()
+                && dry.getNumChannels() == wet.getNumChannels();
+        }
+
         const std::vector<float>& getRawMinRef() const
         {
             return (!rawMin.empty() || !source_) ? rawMin : source_->getRawMinRef();
@@ -301,7 +315,9 @@ public:
         // restores from it, so without this the new entry restores an EMPTY
         // buffer: the waveform vanished from clip properties and playback
         // produced garbage/noise.
-        next->preNormalizeBuffer.makeCopyOf(current->preNormalizeBuffer);
+        if (current->normalizeActive && !current->hasReversibleNormalization())
+            return NormalizeResult::MissingAudio;
+        next->preNormalizeBuffer.makeCopyOf(current->getPreNormalizeBufferRef());
 
         auto& cached = *next;
         if (cached.normalizeActive)
@@ -660,7 +676,11 @@ public:
         // The mutable image caches (overviewImage, dynamicImage) are left invalid
         // so each clip lazily rebuilds its own on first paint — cheap and correct.
         auto newEntry = std::make_shared<CachedAudio>();
-        newEntry->source_ = existing;   // point to original — no buffer copy
+        // Keep a single hop to the immutable backing allocation. Repeated
+        // split / duplicate / undo must not grow recursive reference chains.
+        auto backing = existing;
+        while (backing->source_) backing = backing->source_;
+        newEntry->source_ = std::move(backing);
         newEntry->sampleRate = existing->sampleRate;
         newEntry->normalizeActive = existing->normalizeActive;
         // rawMin/rawMax left empty — getRawMinRef()/getRawMaxRef() dereference through source_
