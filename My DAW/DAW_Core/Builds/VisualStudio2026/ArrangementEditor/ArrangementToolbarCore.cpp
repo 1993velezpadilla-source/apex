@@ -374,6 +374,16 @@ namespace ArrangementEditor
         {
             if (btn.bounds.contains(e.getPosition()))
             {
+                if (btn.tool == EditorTool::Split && e.mods.isRightButtonDown())
+                {
+                    juce::PopupMenu menu;
+                    menu.addItem(1,"Touch Split: aim and swipe down",true,m_toolState.useTouchBladeSwipe());
+                    menu.addItem(2,"Touch Split: direct tap",true,!m_toolState.useTouchBladeSwipe());
+                    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+                        [safe=juce::Component::SafePointer<ArrangementToolbarCore>(this)](int result)
+                        { if (safe && result != 0) safe->m_toolState.setTouchBladeSwipe(result == 1); });
+                    return;
+                }
                 if (btn.tool == EditorTool::Glue) return; // pending real audio consolidation
                 DBG("[Toolbar] Button clicked: " << toolName(btn.tool));
                 m_toolState.setActiveTool(btn.tool);
@@ -406,6 +416,7 @@ namespace ArrangementEditor
                 const juce::String name(toolName(btn.tool));
                 tip = name + (btn.tool == EditorTool::Glue ? juce::String{} : keyStr)
                     + "\n" + DAW::phoneui::toolHint(name);
+                if (btn.tool == EditorTool::Split) tip += "\nRight-click Split to choose touch behavior.";
                 m_currentTooltip = tip;
                 return;
             }
