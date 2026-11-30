@@ -1225,6 +1225,9 @@ private:
                 core_->m_clipState.removeClip(arrangementId);
             }
 
+            // Stable engine IDs are recreated by Undo. Retain their visual
+            // UUID for prior arrangement history, not just the current clip.
+            deletedClipVisualIds_[clipID] = arrangementId;
             engineClipIdsToArrangementIds_.erase(it);
         }
 
@@ -1237,6 +1240,7 @@ private:
             return;
 
         engineClipIdsToArrangementIds_.clear();
+        deletedClipVisualIds_.clear();
         core_->beginEngineClipBatch(true);
         attachClipListeners();
         mirrorAllEngineClipsIntoArrangement();
@@ -1609,8 +1613,13 @@ void trackPropertyChanged(Track* track) override
         juce::ScopedValueSetter<bool> mirrorGuard(isMirroringToArrangement_, true);
         ArrangementEditor::ArrangementClipModel model;
         auto& uuid = engineClipIdsToArrangementIds_[clip->getID()];
-        if (uuid.isNull())
-            uuid = juce::Uuid();
+        if (const auto restored = deletedClipVisualIds_.find(clip->getID());
+            restored != deletedClipVisualIds_.end())
+        {
+            uuid = restored->second;
+            deletedClipVisualIds_.erase(restored);
+        }
+        if (uuid.isNull()) uuid = juce::Uuid();
 
         model.id = uuid;
         model.trackIndex = getTrackIndexForClip(*clip);
@@ -1809,6 +1818,7 @@ void trackPropertyChanged(Track* track) override
     std::function<RoutingGraph*()> routingGraphProvider_;
 
 std::unordered_map<juce::String, juce::Uuid> engineClipIdsToArrangementIds_;
+    std::unordered_map<juce::String, juce::Uuid> deletedClipVisualIds_;
     std::unordered_set<juce::String> multiSelectedClipIDs_;
     std::unordered_set<TrackID> collapsedFolders_;
     std::unordered_map<TrackID, LiveRecordingVisual> liveRecordingVisuals_;
