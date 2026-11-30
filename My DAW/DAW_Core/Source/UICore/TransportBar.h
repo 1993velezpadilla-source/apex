@@ -26,12 +26,24 @@ public:
         : transport_(transport) { setSize(140, 44); }
 
     void setShowLabel(bool shouldShow) { showLabel_ = shouldShow; repaint(); }
+    void setCompactPhoneStyle(bool compact) { if (compactPhone_ != compact) { compactPhone_ = compact; repaint(); } }
 
     void paint(juce::Graphics& g) override
     {
         auto& t = Theme::getInstance();
         auto& a = t.apex;
         auto b  = getLocalBounds().toFloat().reduced(2.f, 4.f);
+        if (compactPhone_)
+        {
+            auto value = b.removeFromTop(b.getHeight()*0.62f);
+            g.setFont(juce::Font(juce::FontOptions(16.f, juce::Font::bold)));
+            g.setColour(a.color.textPrimary);
+            g.drawFittedText(juce::String(transport_.getTempo(),1), value.toNearestInt(),juce::Justification::centred,1,0.8f);
+            g.setColour(a.color.textSecondary);
+            g.setFont(juce::Font(juce::FontOptions(10.f)));
+            g.drawText("BPM",b,juce::Justification::centred);
+            return;
+        }
 
         g.setColour(a.color.deepestB);
         g.fillRoundedRectangle(b, a.metric.radiusControl);
@@ -94,12 +106,25 @@ private:
     int          tapCount_  = 0;
     juce::int64  lastTapMs_ = 0;
     bool         showLabel_ = true;
+    bool         compactPhone_ = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TempoDisplay)
 };
 
 class ProjectKeyDisplay : public juce::Component
 {
 public:
+    ~ProjectKeyDisplay() override { keyBox_.setLookAndFeel(nullptr); }
+    void setCompactPhoneStyle(bool compact)
+    {
+        if (compactPhone_ == compact) return;
+        compactPhone_ = compact;
+        const auto& a = Theme::getInstance().apex;
+        keyBox_.setLookAndFeel(compact ? &keyLook_ : nullptr);
+        if (compact) keyBox_.setColour(juce::ComboBox::textColourId,a.color.textPrimary);
+        else keyBox_.removeColour(juce::ComboBox::textColourId);
+        keyBox_.setTextWhenNothingSelected(compact ? "Scale" : (showLabel_ ? "Key" : ""));
+        resized(); repaint();
+    }
     ProjectKeyDisplay()
     {
         addAndMakeVisible(keyBox_);
@@ -125,6 +150,12 @@ public:
         auto& t = Theme::getInstance();
         auto& a = t.apex;
         auto b = getLocalBounds().toFloat().reduced(2.f, 4.f);
+        if (compactPhone_)
+        {
+            g.setColour(a.color.borderSoftB);
+            g.fillRect(b.getX(),b.getY()+3.f,1.f,juce::jmax(0.f,b.getHeight()-6.f));
+            return;
+        }
 
         g.setColour(a.color.deepestB);
         g.fillRoundedRectangle(b, a.metric.radiusControl);
@@ -134,7 +165,7 @@ public:
 
     void resized() override
     {
-        keyBox_.setBounds(getLocalBounds().reduced(8, 8));
+        keyBox_.setBounds(getLocalBounds().reduced(compactPhone_ ? 5 : 8, compactPhone_ ? 2 : 8));
     }
 
     juce::String getSelectedKeyText() const
@@ -169,13 +200,15 @@ public:
     void setShowLabel(bool shouldShow)
     {
         showLabel_ = shouldShow;
-        keyBox_.setTextWhenNothingSelected(showLabel_ ? "Key" : "");
+        keyBox_.setTextWhenNothingSelected(compactPhone_ ? "Scale" : (showLabel_ ? "Key" : ""));
         repaint();
     }
 
 private:
+    phoneui::KeyLook keyLook_;
     juce::ComboBox keyBox_;
     bool showLabel_ = true;
+    bool compactPhone_ = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ProjectKeyDisplay)
 };
 
@@ -217,10 +250,14 @@ public:
                 phoneHeader_.getParentComponent()->removeChildComponent(&phoneHeader_);
             if (tempo_.getParentComponent() != this) addAndMakeVisible(tempo_);
             if (projectKey_.getParentComponent() != this) addAndMakeVisible(projectKey_);
+            tempo_.setCompactPhoneStyle(false);
+            projectKey_.setCompactPhoneStyle(false);
             tempo_.setShowLabel(false);
             return;
         }
         premiumPhone_ = true;
+        tempo_.setCompactPhoneStyle(true);
+        projectKey_.setCompactPhoneStyle(true);
         if (phoneHeader_.getParentComponent() != &parent)
             parent.addAndMakeVisible(phoneHeader_);
         if (tempo_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(tempo_);
@@ -928,6 +965,8 @@ private:
     void layoutPremiumDeck()
     {
         const int w = getWidth(), h = getHeight();
+        if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible())
+            phoneToolsOverlay_->setVisible(false);
         posReadoutBounds_ = {};
         brBtnBounds_ = {};
         automArmBtn_.setVisible(false);
