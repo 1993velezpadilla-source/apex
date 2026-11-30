@@ -187,4 +187,54 @@ namespace ArrangementEditor
         CheckedClipFx fx_;
         bool applied_=false;
     };
+
+    // One history entry for removing covered destination clips and applying
+    // a checked Copy/Move. Child operations have no UI completion callbacks;
+    // notify only after the entire edit has succeeded.
+    class ClipCheckedPlaylistReplace final : public DAW::Command
+    {
+    public:
+        using Changed = ClipCheckedDelete::Changed;
+        ClipCheckedPlaylistReplace(std::unique_ptr<DAW::Command> remove,
+            std::unique_ptr<DAW::Command> transfer, juce::String label, Changed changed = {})
+            : remove_(std::move(remove)), transfer_(std::move(transfer)),
+              label_(std::move(label)), changed_(std::move(changed)) {}
+        juce::String getDescription() const override { return label_; }
+        juce::String getCategory() const override { return "Comping"; }
+        void execute() override { (void)tryExecute(); }
+        void undo() override { (void)tryUndo(); }
+        bool tryExecute() override
+        {
+            if (applied_ || !remove_ || !transfer_ || !remove_->tryExecute()) return false;
+            if (!transfer_->tryExecute())
+            {
+                const bool restored = remove_->tryUndo();
+                jassert(restored);
+                juce::ignoreUnused(restored);
+                return false;
+            }
+            applied_ = true;
+            if (changed_) changed_(true);
+            return true;
+        }
+        bool tryUndo() override
+        {
+            if (!applied_ || !transfer_->tryUndo()) return false;
+            if (!remove_->tryUndo())
+            {
+                const bool restored = transfer_->tryExecute();
+                jassert(restored);
+                juce::ignoreUnused(restored);
+                return false;
+            }
+            applied_ = false;
+            if (changed_) changed_(false);
+            return true;
+        }
+    private:
+        std::unique_ptr<DAW::Command> remove_, transfer_;
+        juce::String label_;
+        Changed changed_;
+        bool applied_ = false;
+    };
 }
