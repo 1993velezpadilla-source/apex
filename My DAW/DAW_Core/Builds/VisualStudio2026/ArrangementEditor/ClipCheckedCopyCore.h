@@ -1,6 +1,8 @@
 #pragma once
 #include "ClipCheckedDeleteCore.h"
 #include "ClipAutomationCopyCore.h"
+#include <cmath>
+#include <limits>
 
 namespace ArrangementEditor
 {
@@ -187,6 +189,74 @@ namespace ArrangementEditor
         CheckedClipFx fx_;
         bool applied_=false;
     };
+
+    // Build retained destination pieces in project samples. No mutation occurs
+    // until every slice has been proven safe. Complex DSP/automation needs a
+    // separate verified slicing contract (never silently discard attachments).
+    inline bool planPlaylistReplacementTails(
+        const ClipCheckedCopy::Snapshot& original, int64_t begin, int64_t end,
+        double projectRate, std::vector<ClipCheckedCopy::Snapshot>& sources,
+        std::vector<ClipCheckedCopy::Destination>& destinations)
+    {
+        if (!original.audio || !original.state.hasType("AudioClip") || begin<0 || end<=begin)
+            return false;
+        DAW::AudioClip clip(original.id,"Playlist destination");
+        clip.restoreState(original.state);
+        const int64_t a=clip.getStartPosition(), length=clip.getLength();
+        if (a<0 || length<=0 || a>std::numeric_limits<int64_t>::max()-length) return false;
+        const int64_t b=a+length;
+        if (b<=begin || a>=end) return false;
+        if (begin<=a && end>=b) return true;
+        // Same-rate identity reads are exact even at one-sample boundaries.
+        // Non-identity reads can reset phase/state at the cut; fail closed.
+        if (!std::isfinite(projectRate) || projectRate<=0.0
+            || original.audio->sampleRate!=projectRate
+            || original.tuning || (original.fx && !original.fx->empty())
+            || original.automation.getNumChildren()!=0
+            || clip.isPeakNormalizeActive() || clip.getTimeStretch()!=1.0f
+            || clip.getPitch()!=0.0f || clip.getFineTuneCents()!=0.0f
+            || clip.getFormantSemitones()!=0.0f
+            || clip.getTimePitchMode()==DAW::TimePitchModeIds::Resample)
+            return false;
+        const int64_t offset=clip.getSourceOffset(), sourceStart=clip.getSourceStartSample();
+        const int64_t sourceEnd=clip.getSourceEndSample();
+        const int64_t total=original.audio->getBufferRef().getNumSamples();
+        if (offset<0 || offset!=sourceStart || sourceEnd<=sourceStart
+            || sourceEnd>total || sourceEnd-sourceStart!=length) return false;
+        const int64_t fadeIn=clip.getFadeInLength(), fadeOut=clip.getFadeOutLength();
+        if (fadeIn<0 || fadeOut<0 || fadeIn>length || fadeOut>length) return false;
+        // Do not re-anchor a partially retained fade; that changes its gain.
+        auto append=[&](int64_t lo,int64_t hi)
+        {
+            if (lo>=hi) return true;
+            if ((lo>a && lo<a+fadeIn) || (hi<b && hi>b-fadeOut)
+                || (lo==a && hi-a<fadeIn) || (hi==b && b-lo<fadeOut))
+                return false;
+            auto piece=original;
+            piece.state=original.state.createCopy();
+            const int64_t first=clip.isReversed()?sourceEnd-(hi-a):sourceStart+(lo-a);
+            const int64_t last=clip.isReversed()?sourceEnd-(lo-a):sourceStart+(hi-a);
+            piece.state.setProperty("startPosition",(juce::int64)lo,nullptr);
+            piece.state.setProperty("length",(juce::int64)(hi-lo),nullptr);
+            piece.state.setProperty("sourceOffset",(juce::int64)first,nullptr);
+            piece.state.setProperty("sourceStartSample",(juce::int64)first,nullptr);
+            piece.state.setProperty("sourceEndSample",(juce::int64)last,nullptr);
+            piece.state.setProperty("fadeInLength",(juce::int64)(lo==a?fadeIn:0),nullptr);
+            piece.state.setProperty("fadeOutLength",(juce::int64)(hi==b?fadeOut:0),nullptr);
+            sources.push_back(std::move(piece));
+            destinations.push_back({juce::Uuid().toString(),clip.getTrackID(),clip.getPlaylistId(),lo});
+            return true;
+        };
+        const auto count=sources.size();
+        const auto destCount=destinations.size();
+        if (!append(a,juce::jmin(b,begin)) || !append(juce::jmax(a,end),b))
+        {
+            sources.resize(count);
+            destinations.resize(destCount);
+            return false;
+        }
+        return true;
+    }
 
     // One history entry for removing covered destination clips and applying
     // a checked Copy/Move. Child operations have no UI completion callbacks;
