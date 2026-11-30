@@ -3912,6 +3912,22 @@ namespace ArrangementEditor
             handleMuteTool(e);
             break;
 
+        case EditorTool::Zoom:
+        {
+            auto scale = requestedZoom();
+            scale.pixelsPerSecond *= e.mods.isAltDown() || e.mods.isShiftDown() ? 0.8 : 1.25;
+            zoomTo(scale, zoomFocus(e), true);
+            break;
+        }
+
+        case EditorTool::TimeScrub:
+        {
+            const auto time = juce::jmax(0.0, screenXToTime(e.x));
+            setPlayheadPosition(time);
+            if (onPlayheadMoved) onPlayheadMoved(time);
+            break;
+        }
+
         default:
             break;
         }
@@ -3982,6 +3998,13 @@ namespace ArrangementEditor
             && (isAutomationComponentAt(e.getPosition()) || isAutomationInteractionBlockingClipAt(e.getPosition())))
             return;
 
+        if (m_toolState.getActiveTool() == EditorTool::TimeScrub)
+        {
+            const auto time = juce::jmax(0.0, screenXToTime(e.x));
+            setPlayheadPosition(time);
+            if (onPlayheadMoved) onPlayheadMoved(time);
+            return;
+        }
         if (m_toolState.getActiveTool() == EditorTool::Select)
         {
             if (m_drag.active || m_drag.pending)
@@ -4290,6 +4313,7 @@ namespace ArrangementEditor
             if (c == 'E') { m_toolState.setActiveTool(EditorTool::Eraser); return true; }
             if (c == 'D') { m_toolState.setActiveTool(EditorTool::Draw); return true; }
             if (c == 'G') { m_toolState.setActiveTool(EditorTool::Glue); return true; }
+            if (c == 'X') { m_toolState.setActiveTool(EditorTool::Stretch); return true; }
             if (c == 'M') { m_toolState.setActiveTool(EditorTool::Mute); return true; }
             if (c == 'Z') { m_toolState.setActiveTool(EditorTool::Zoom); return true; }
             if (c == 'T') { m_toolState.setActiveTool(EditorTool::TimeScrub); return true; }
@@ -4488,7 +4512,7 @@ namespace ArrangementEditor
         if (!clip) return;
 
         const auto clipSnapshot = *clip;
-        const double splitTime = screenXToTime(e.x);
+        const double splitTime = snapTimeToGrid(screenXToTime(e.x));
 
         juce::MessageManager::callAsync([safe = juce::Component::SafePointer<ArrangementViewCore>(this), clipSnapshot, splitTime]() mutable
         {
@@ -4935,9 +4959,12 @@ namespace ArrangementEditor
         // playlist take or a click above the ruler cannot create a new clip.
         const int trackIndex = getLaneIndexForY(e.y);
 
-        if (trackIndex < 0 || trackIndex >= 3) return;
+        const int firstTrack = m_engineTrackManager && m_engineTrackManager->hasMasterTrack() ? 1 : 0;
+        const int laneCount = m_engineTrackManager ? m_engineTrackManager->getNumTracks() + firstTrack : getArrangementTrackCount();
+        if (trackIndex < firstTrack || trackIndex >= laneCount || findClipAt(e.getPosition())) return;
+        if (m_engineClipManager != nullptr) return; // no phantom source-less audio clip
 
-        double startTime = screenXToTime(e.x);
+        double startTime = juce::jmax(0.0, snapTimeToGrid(screenXToTime(e.x)));
         double length = 4.0; // default 4 seconds
 
         auto newClip = ArrangementClipModel::createNew(trackIndex, startTime, length);
@@ -4963,7 +4990,9 @@ namespace ArrangementEditor
         {
             if (c.id == clip->id) continue;
             if (c.trackIndex != clip->trackIndex) continue;
-
+            // Legacy glue merges metadata, not audio. Never silently replace
+            // a distinct audio source with the first clip's source.
+            if (m_engineClipManager != nullptr) continue;
             double gap = std::abs(c.startTime - clip->endTime());
             if (gap < minDist)
             {
