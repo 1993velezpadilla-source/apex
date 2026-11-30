@@ -653,6 +653,7 @@ public:
         clipPitchCoreMap_.reserve(kMaxClips);
         clipPitchSmootherMap_.reserve(kMaxClips);
         clipPanRampMap_.reserve(kMaxClips);
+        lastClipGain_.reserve(kMaxClips);
         clipTapeStopStateMap_.reserve(kMaxClips);
         resampleReadStateMap_.reserve(kMaxClips);
         liveInputMonitorGainByTrack_.reserve(kMaxTracks);
@@ -806,6 +807,7 @@ public:
         clipTapeStopStateMap_.clear();
         resampleReadStateMap_.clear();
         clipPanRampMap_.clear();
+        lastClipGain_.clear();
         trackVolumeRampMap_.clear();
         muteFadeMap_.clear();
         lastClipRenderEndOffset_.clear();
@@ -3723,7 +3725,7 @@ private:
                     auto gainIt = lastClipGain_.find(clip->getID());
                     if (gainIt == lastClipGain_.end())
                     {
-                        auto [ins, _] = lastClipGain_.emplace(clip->getID(), SoundEngine::ApexClipGainFadeCore::initialGain(clipGain, bakedStereo));
+                        auto [ins, _] = lastClipGain_.emplace(clip->getID(), SoundEngine::ApexClipGainFadeCore::initialGain(clipGain, bakedStereo, tuned.hasRenderedSource));
                         gainIt = ins;
                     }
                     float& lastGain = gainIt->second;
