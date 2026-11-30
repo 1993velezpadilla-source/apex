@@ -486,7 +486,8 @@ public:
     /** Restore one clip's chain from a detached snapshot. */
     bool restoreClipState(const ClipID& clipId,
                           const ClipStateSnapshot& snapshot,
-                          juce::AudioPluginFormatManager& formatManager)
+                          juce::AudioPluginFormatManager& formatManager,
+                          bool preserveInstanceIds = true)
     {
         // Keep the actual previous processors alive. Do not publish any
         // partially restored chain or attempt to reload the old plugins on failure.
@@ -497,7 +498,7 @@ public:
             entriesByClip_.erase(it);
         }
         bool success = false;
-        try { success = appendSnapshotEntries(clipId, snapshot, formatManager); }
+        try { success = appendSnapshotEntries(clipId, snapshot, formatManager, preserveInstanceIds); }
         catch (...) { success = false; }
         if (!success)
         {
@@ -513,7 +514,7 @@ public:
                         const ClipID& targetClipId,
                         juce::AudioPluginFormatManager& formatManager)
     {
-        return restoreClipState(targetClipId, captureClipState(sourceClipId), formatManager);
+        return restoreClipState(targetClipId, captureClipState(sourceClipId), formatManager, false);
     }
 
     /** Return source-instance to target-instance IDs in chain order. */
@@ -762,7 +763,8 @@ private:
 
     bool appendSnapshotEntries(const ClipID& clipId,
                                const ClipStateSnapshot& snapshot,
-                               juce::AudioPluginFormatManager& formatManager)
+                               juce::AudioPluginFormatManager& formatManager,
+                               bool preserveInstanceIds)
     {
         juce::StringArray ids;
         for (const auto& saved : snapshot)
@@ -782,7 +784,7 @@ private:
             // Historical IDs belong to their original clip. A split/clone
             // needs a different, deterministic ID for its own automation.
             const auto prefix = clipId + "_clipfx_";
-            const auto desired = saved.instanceId.startsWith(prefix)
+            const auto desired = preserveInstanceIds
                 ? saved.instanceId : prefix + "clone_" + saved.instanceId;
             if (auto* collision = findEntryById(clipId, desired); collision && collision != entry)
                 return false;
