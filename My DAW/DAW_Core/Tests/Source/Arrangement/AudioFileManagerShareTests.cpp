@@ -856,6 +856,37 @@ public:
         expect(prepared.result.success);
         if (!prepared.result.success) return;
 
+        beginTest("Dry Glue rejects captured Vocal Tune even when a caller bypasses preflight");
+        auto tuneSelection = preflight();
+        expect(tuneSelection.valid());
+        if (!tuneSelection.valid()) return;
+        using Tune = apex::vocaltune::ApexTuneIntegrationCore;
+        auto tune = std::make_shared<Tune::EditSnapshot>();
+        tune->state.clipId = ids[1];
+        tune->state.analyzed = true;
+        tune->state.renderVersion = 1;
+        tune->render = {std::make_shared<const std::vector<float>>(200, 0.5f), 48000.0};
+        tune->cachedRenderVersion = 1;
+        tuneSelection.originals[1].tuning = tune;
+        const auto protectedFile = dir.getChildFile("must-not-render-tune.wav");
+        for (int attempt = 0; attempt < 32; ++attempt)
+        {
+            expect(!renderStaticSelection(tuneSelection, 48000.0, protectedFile).valid());
+            expect(!protectedFile.exists());
+            ClipGlueTransaction rejected(clips, files, tuneSelection.originals, staged, prepared);
+            expect(!rejected.ready());
+            expect(!rejected.apply());
+            expect(!rejected.undo());
+            expect(clips.getClip(rejected.mergedId()) == nullptr);
+            for (const auto& saved : original)
+            {
+                const auto* current = clips.getClip(saved.id);
+                expect(current != nullptr && current->getState().isEquivalentTo(saved.state));
+                auto cached = files.getCachedAudioSnapshot(saved.id);
+                expect(cached && &cached->getBufferRef() == &saved.audio->getBufferRef());
+            }
+        }
+
         ClipGlueTransaction tx(clips, files, original, staged, prepared);
         expect(tx.ready());
         if (!tx.ready()) return;
