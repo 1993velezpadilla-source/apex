@@ -452,6 +452,7 @@ namespace ArrangementEditor
         std::function<bool()> glueTransportStopped;
         std::function<juce::File()> glueProjectFile;
         std::function<bool(const DAW::ClipID&)> glueHasVocalTuneState;
+        std::function<apex::vocaltune::ApexTuneIntegrationCore*()> editVocalTuneIntegration;
         bool glueRenderBusy = false;
         void requestGlueSelected();
         bool deleteAudioSnapshotsChecked(const std::vector<ArrangementClipModel>& snapshots, const juce::String& label);
