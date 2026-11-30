@@ -22,6 +22,34 @@ struct ApexRadialGeometry
     {
         return actions<=0 || pageSize<=0 ? 1 : 1+(actions-1)/pageSize;
     }
+    // Paginated menus keep their directions on the last page, even if
+    // only one action remains. Slot seven is reserved for More.
+    static constexpr int slotCount(int actions,int pageSize=7) noexcept
+    {
+        return actions>pageSize ? pageSize+1 : actions>0 ? actions : 1;
+    }
+    static constexpr int actionAtSlot(int slot,int actions,int page,int pageSize=7) noexcept
+    {
+        if (slot<0 || actions<=0 || page<0 || pageSize<=0
+            || page>=pageCount(actions,pageSize) || slot>=slotCount(actions,pageSize)) return -1;
+        if (slot==pageSize) return page+1<pageCount(actions,pageSize) ? -2 : -1;
+        const int index=page*pageSize+slot;
+        return index<actions ? index : -1;
+    }
+    // Visible seams and the gap between centre and wedges are neutral.
+    // Do not execute a command from an ambiguous border pixel.
+    static int safeSectorAt(double x,double y,double cx,double cy,
+                            double inner,double outer,int sectors) noexcept
+    {
+        const int index=sectorAt(x,y,cx,cy,inner+2.0,outer,sectors);
+        if (index<0 || sectors==1) return index;
+        constexpr double pi=3.1415926535897932384626433832795;
+        double angle=std::atan2(y-cy,x-cx)+pi/2.0;
+        if (angle<0.0) angle+=2.0*pi;
+        const double step=2.0*pi/sectors;
+        const double within=angle-index*step;
+        return within<0.012 || within>step-0.012 ? -1 : index;
+    }
     static int sectorAt(double x, double y, double cx, double cy,
                         double innerRadius, double outerRadius, int sectors) noexcept
     {
