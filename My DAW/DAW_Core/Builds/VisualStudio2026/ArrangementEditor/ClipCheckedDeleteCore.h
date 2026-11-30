@@ -2,18 +2,19 @@
 #include "ClipGlueTransactionCore.h"
 #include "../../../Source/CommandCore/Command.h"
 #include "../../../Source/AutomationCore/AutomationManagerCore.h"
+#include "../../../Source/VocalTuneCore/ApexTuneProjectStateCore.h"
 #include <functional>
 
 namespace ArrangementEditor
 {
-    // Shared attachment checks for checked copy/delete; automation and tuning
-    // are still rejected by caller until their full remapping is available.
+    // Shared attachment checks for checked copy/delete.
     struct CheckedClipFx
     {
         using Snapshot = GlueRender::ClipGlueTransaction::Original;
         DAW::ClipRegionPluginCore* plugins = nullptr;
         juce::AudioPluginFormatManager* formats = nullptr;
         DAW::AutomationManagerCore* automation = nullptr;
+        apex::vocaltune::ApexTuneIntegrationCore* tuning = nullptr;
 
         static std::vector<juce::String> pluginIds(const Snapshot& s)
         {
@@ -40,6 +41,20 @@ namespace ArrangementEditor
                             return false;
                     }
                 }
+                if (s.tuning)
+                {
+                    if (!tuning) return false;
+                    apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot current;
+                    if (!tuning->captureEditSnapshot(s.id,current)) return false;
+                    auto expected=s.tuning->state;
+                    expected.clipId=s.id;
+                    using Serializer=apex::vocaltune::ApexTuneProjectStateCore;
+                    if (!Serializer::toValueTree(current.state).isEquivalentTo(Serializer::toValueTree(expected))
+                        || current.render.audio!=s.tuning->render.audio
+                        || current.render.sampleRate!=s.tuning->render.sampleRate
+                        || current.cachedRenderVersion!=s.tuning->cachedRenderVersion) return false;
+                }
+                else if (tuning && tuning->hasEditingState(s.id)) return false;
                 if (!automation) return !s.automation.isValid() || s.automation.getNumChildren()==0;
                 const auto current=automation->captureClipAutomationState(s.id,pluginIds(s));
                 return s.automation.isValid() ? current.isEquivalentTo(s.automation)
@@ -54,12 +69,14 @@ namespace ArrangementEditor
             if (s.automation.isValid() && s.automation.getNumChildren()>0
                 && (!automation || !automation->restoreClipAutomationState(s.automation,{s.id},pluginIds(s))))
                 return false;
+            if (s.tuning && (!tuning || !tuning->restoreEditSnapshot(s.id,*s.tuning))) return false;
             return true;
         }
         void remove(const Snapshot& s) const
         {
             if (automation) automation->removeClipAutomationForIds({s.id},true,pluginIds(s));
             if (plugins) plugins->removeAllEntriesForClip(s.id);
+            if (tuning) tuning->onClipDeleted(s.id);
         }
     };
 
