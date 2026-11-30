@@ -6287,9 +6287,13 @@ namespace ArrangementEditor
                             ? weakOwner->editVocalTuneIntegration():nullptr;
                         const CheckedClipFx fx{weakOwner->m_clipRegionPlugins,weakOwner->m_pluginFormatManager,
                             weakOwner->m_automationManager,tuning};
-                        auto replacementGuard=[weakOwner,guard,files,tuning,exists,trackId,id,sourcePlaylist]()
+                        auto replacementGuard=[weakOwner,guard,files,tuning,exists,trackId,id,sourcePlaylist,
+                            manager,sourceId,first,last]()
                         {
-                            return guard() && weakOwner && weakOwner->m_engineAudioFiles==files
+                            if (!guard() || !weakOwner) return false;
+                            const auto* live=manager->getClip(sourceId);
+                            return live && live->getStartPosition()==first && live->getEndPosition()==last
+                                && weakOwner->m_engineAudioFiles==files
                                 && exists(trackId,id) && exists(trackId,sourcePlaylist)
                                 && (!tuning || (weakOwner->editVocalTuneIntegration
                                     && weakOwner->editVocalTuneIntegration()==tuning));
