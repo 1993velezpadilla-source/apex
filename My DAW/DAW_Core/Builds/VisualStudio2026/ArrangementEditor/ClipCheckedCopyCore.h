@@ -210,19 +210,38 @@ namespace ArrangementEditor
         // Same-rate identity reads are exact even at one-sample boundaries.
         // Non-identity reads can reset phase/state at the cut; fail closed.
         if (!std::isfinite(projectRate) || projectRate<=0.0
-            || original.audio->sampleRate!=projectRate
-            || original.tuning || (original.fx && !original.fx->empty())
+            || !std::isfinite(original.audio->sampleRate)
+            || (original.fx && !original.fx->empty())
             || original.automation.getNumChildren()!=0
             || clip.isPeakNormalizeActive() || clip.getTimeStretch()!=1.0f
             || clip.getPitch()!=0.0f || clip.getFineTuneCents()!=0.0f
             || clip.getFormantSemitones()!=0.0f
             || clip.getTimePitchMode()==DAW::TimePitchModeIds::Resample)
             return false;
+        const double ratio=original.audio->sampleRate/projectRate;
+        // Integral source strides preserve the source reader phase across cuts.
+        if (!std::isfinite(ratio) || ratio<1.0 || ratio>16.0 || std::floor(ratio)!=ratio)
+            return false;
+        const auto step=static_cast<int64_t>(ratio);
         const int64_t offset=clip.getSourceOffset(), sourceStart=clip.getSourceStartSample();
         const int64_t sourceEnd=clip.getSourceEndSample();
         const int64_t total=original.audio->getBufferRef().getNumSamples();
         if (offset<0 || offset!=sourceStart || sourceEnd<=sourceStart
-            || sourceEnd>total || sourceEnd-sourceStart!=length) return false;
+            || sourceEnd>total || length>(sourceEnd-sourceStart)/step
+            || sourceEnd-sourceStart!=length*step) return false;
+        if (original.tuning)
+        {
+            // Vocal Tune uses full-source coordinates; cloning a committed
+            // render keeps the notes editable and shares immutable PCM.
+            const auto& t=*original.tuning;
+            if (!t.render.valid() || t.cachedRenderVersion!=t.state.renderVersion
+                || t.render.sampleRate!=original.audio->sampleRate
+                || t.render.audio->size()!=static_cast<size_t>(total)
+                || t.state.sourceFile!=clip.getSourceFile()
+                || clip.hasBakedStereoMix() || clip.getGain()!=1.0f
+                || clip.getClipPan()!=0.0f || clip.getPreserveFormants()
+                || original.audio->hasReversibleNormalization()) return false;
+        }
         const int64_t fadeIn=clip.getFadeInLength(), fadeOut=clip.getFadeOutLength();
         if (fadeIn<0 || fadeOut<0 || fadeIn>length || fadeOut>length) return false;
         // Do not re-anchor a partially retained fade; that changes its gain.
@@ -234,8 +253,8 @@ namespace ArrangementEditor
                 return false;
             auto piece=original;
             piece.state=original.state.createCopy();
-            const int64_t first=clip.isReversed()?sourceEnd-(hi-a):sourceStart+(lo-a);
-            const int64_t last=clip.isReversed()?sourceEnd-(lo-a):sourceStart+(hi-a);
+            const int64_t first=clip.isReversed()?sourceEnd-(hi-a)*step:sourceStart+(lo-a)*step;
+            const int64_t last=clip.isReversed()?sourceEnd-(lo-a)*step:sourceStart+(hi-a)*step;
             piece.state.setProperty("startPosition",(juce::int64)lo,nullptr);
             piece.state.setProperty("length",(juce::int64)(hi-lo),nullptr);
             piece.state.setProperty("sourceOffset",(juce::int64)first,nullptr);
