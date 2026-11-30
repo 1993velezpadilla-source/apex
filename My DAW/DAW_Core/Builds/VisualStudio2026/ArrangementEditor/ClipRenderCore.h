@@ -292,6 +292,12 @@ namespace ArrangementEditor
                    getWidth() >= headerButtonThreshold(1) ? 1 : 0;
         }
         int clipHeaderHeight() const noexcept { return juce::jmin(kNameH, juce::jmax(8, getHeight()/2)); }
+        // Explicit edit mode owns the gesture, not Select's first-tap guard.
+        bool m_toolTapPending = false;
+        bool m_toolTapCancelled = false;
+        int m_toolTapMode = -1;
+        std::uint64_t m_toolTapEpoch = 0;
+        juce::Point<int> m_toolTapScreen;
         bool m_headerTouchPending = false;
         int m_headerTouchSource = -1;
         std::uint64_t m_headerTouchEpoch = 0;
