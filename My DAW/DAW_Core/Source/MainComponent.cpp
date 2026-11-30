@@ -2558,6 +2558,7 @@ MainComponent::MainComponent()
                 && !appCore_.getRecordingEngine().isRecording();
         };
         core->glueProjectFile = [this] { return appCore_.getProjectManager().getProjectFile(); };
+        core->editVocalTuneIntegration = [this] { return appCore_.getVocalTuneIntegrationPtr(); };
         core->glueHasVocalTuneState = [this](const DAW::ClipID& id)
         {
             auto* integration = appCore_.getVocalTuneIntegrationPtr();
