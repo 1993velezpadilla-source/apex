@@ -4130,6 +4130,8 @@ MainComponent::MainComponent()
             if (active == tool) label += " (Active)";
             entries.push_back({label, [core, tool] { if (core) core->getToolState().setActiveTool(tool); }});
         }
+        entries.push_back({core->getToolState().useTouchBladeSwipe() ? "Split touch: Swipe" : "Split touch: Tap",
+            [core] { if (core) { auto& state=core->getToolState(); state.setTouchBladeSwipe(!state.useTouchBladeSwipe()); } }});
         auto& toolbar = core->getToolbar();
         entries.push_back({"Snap: " + toolbar.snapLabel(toolbar.getSelectedSnapModeIndex()), [core]
         {
