@@ -186,6 +186,23 @@ static bool groupMoveBoundaryRegression()
 
 int main()
 {
+    // Compact contextual hint must occupy the top only; opening or timing
+    // out the hint cannot leave any invisible overlay across the tool grid.
+    for (int w : {0, 1, 159, 160, 240, 280, 320, 354, 390, 852})
+        for (int h : {0, 1, 123, 124, 180, 219, 220, 310, 390, 844})
+            for (bool visible : {false, true})
+            {
+                const auto fit = DAW::mobile::phoneToolHintLayout(w,h,visible);
+                if (!inside(fit.hint,w,h) || !inside(fit.grid,w,h)) return 94;
+                if (w==0 || h==0) continue;
+                if (fit.grid.y!=fit.hint.height || fit.grid.y+fit.grid.height!=h
+                    || fit.grid.width!=w || fit.hint.y!=0) return 94;
+                const bool expected=visible && w>=160 && h>=124;
+                if ((fit.hint.height>0)!=expected) return 94;
+                if (expected && (fit.hint.width>300 || fit.hint.width+16>w
+                    || fit.grid.height<60 || fit.hint.height>76)) return 94;
+                if (!expected && (fit.grid.y!=0 || fit.grid.height!=h)) return 94;
+            }
     if (!groupMoveBoundaryRegression()) return 97;
     if (!glueGainFadeRegression()) return 96;
     if (!glueRenderRegression()) return 95;
