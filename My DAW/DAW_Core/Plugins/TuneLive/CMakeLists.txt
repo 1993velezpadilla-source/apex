@@ -1,0 +1,46 @@
+cmake_minimum_required(VERSION 3.22)
+project(ApexTuneLivePlugin VERSION 0.1.0 LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT EXISTS "${JUCE_SOURCE_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "Set JUCE_SOURCE_DIR to a real JUCE 8.0.12 checkout")
+endif()
+add_subdirectory("${JUCE_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/_juce" EXCLUDE_FROM_ALL)
+
+# Reuse the existing native Studio processor, editor and stable parameter IDs.
+# Fixed 40-ms Studio path; this package makes no live-monitor latency claim.
+juce_add_plugin(ApexTuneLive
+    COMPANY_NAME "APEX"
+    BUNDLE_ID "com.xziel.apex.tunelive"
+    PLUGIN_MANUFACTURER_CODE ApXL
+    PLUGIN_CODE AtL1
+    FORMATS VST3
+    PRODUCT_NAME "APEX Tune Live"
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    COPY_PLUGIN_AFTER_BUILD FALSE
+    VST3_CATEGORIES Fx PitchShift)
+juce_generate_juce_header(ApexTuneLive)
+target_sources(ApexTuneLive PRIVATE PluginEntry.cpp)
+target_include_directories(ApexTuneLive PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty/signalsmith-stretch")
+target_compile_definitions(ApexTuneLive PUBLIC
+    JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+target_link_libraries(ApexTuneLive PRIVATE juce::juce_audio_utils
+    juce::juce_recommended_config_flags)
+
+# Load the built VST3 through JUCE's real VST3 host, not the native factory.
+juce_add_console_app(PitchPluginHost PRODUCT_NAME "APEX Pitch Plugin Host Test")
+juce_generate_juce_header(PitchPluginHost)
+target_sources(PitchPluginHost PRIVATE test_vst3_host.cpp)
+target_compile_definitions(PitchPluginHost PRIVATE
+    JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_PLUGINHOST_VST3=1)
+target_link_libraries(PitchPluginHost PRIVATE juce::juce_audio_utils
+    juce::juce_recommended_config_flags)
+if(MSVC)
+    target_compile_options(ApexTuneLive PRIVATE /bigobj /utf-8)
+    target_compile_options(PitchPluginHost PRIVATE /bigobj /utf-8)
+endif()

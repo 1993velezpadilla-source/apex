@@ -92,49 +92,47 @@ namespace
         stretch.presetDefault (1, (float) sampleRate);
         stretch.reset();
 
-        const int latency = stretch.inputLatency();
+        const int inputLatency = stretch.inputLatency();
+        const int latency = inputLatency + stretch.outputLatency();
 
-        // ---- Prime with `latency` zeros so output is sample-aligned ---------
-        // We feed `latency` zero-input samples and discard the output. After
-        // this, the stretcher's pipeline is full and subsequent process()
-        // calls yield latency-compensated audio.
-        if (latency > 0)
+        // Offline output sample zero is stream output sample `latency`.
+        // Priming with zeros does not remove a delay: feed the source first,
+        // drain the entire pending tail, then retain exactly the aligned span.
+        // Scratch belongs to this worker, never to the realtime callback.
+        std::vector<float> input ((size_t) blockSize, 0.0f);
+        std::vector<float> output ((size_t) blockSize, 0.0f);
+        const int64_t streamEnd = (int64_t) numSamples + latency;
+        for (int64_t pos = 0; pos < streamEnd;)
         {
-            std::vector<float> priming ((size_t) latency, 0.0f);
-            std::vector<float> trash   ((size_t) latency, 0.0f);
+            const int thisBlock = (int) std::min<int64_t> (blockSize, streamEnd - pos);
+            std::fill (input.begin(), input.end(), 0.0f);
+            if (pos < numSamples)
+            {
+                const int available = (int) std::min<int64_t> (thisBlock, numSamples - pos);
+                std::copy_n (source + pos, available, input.data());
+            }
 
-            stretch.setTransposeFactor (1.0f);
-            if (preserveFormants) stretch.setFormantSemitones (0.0f);
-
-            const float* primingPtr[1] = { priming.data() };
-            float*       trashPtr  [1] = { trash.data()   };
-            stretch.process (primingPtr, latency, trashPtr, latency);
-        }
-
-        // ---- Main processing loop ------------------------------------------
-        int  pos = 0;
-        while (pos < numSamples)
-        {
-            const int thisBlock = juce::jmin (blockSize, numSamples - pos);
-
-            // Use the block's MIDPOINT for ratio / formant evaluation -- gives
-            // smoother behavior than the start, and the linear-interp curves
-            // average out across the block.
-            const int64_t evalPos = (int64_t) pos + thisBlock / 2;
-
+            // Signalsmith centres its control at input time - inputLatency.
+            // Both pre-roll and drain hold the closest valid endpoint value.
+            const int64_t evalPos = juce::jlimit<int64_t>
+                (0, numSamples - 1, pos - inputLatency + thisBlock / 2);
             const float ratio = sampleControlRatio (pitchCurve, controlHopSamples, evalPos);
             stretch.setTransposeFactor (juce::jlimit (0.25f, 4.0f, ratio));
-
             if (preserveFormants)
             {
                 const float formant = sampleControlFloat (formantCurve, controlHopSamples, evalPos);
                 stretch.setFormantSemitones (juce::jlimit (-12.0f, 12.0f, formant));
             }
 
-            const float* inPtr [1] = { source + pos };
-            float*       outPtr[1] = { wet.data() + pos };
+            const float* inPtr[1] = { input.data() };
+            float* outPtr[1] = { output.data() };
             stretch.process (inPtr, thisBlock, outPtr, thisBlock);
-
+            const int64_t copyStart = std::max<int64_t> (pos, latency);
+            const int64_t copyEnd = std::min<int64_t> (pos + thisBlock, streamEnd);
+            if (copyEnd > copyStart)
+                std::copy_n (output.data() + (copyStart - pos),
+                             (size_t) (copyEnd - copyStart),
+                             wet.data() + (copyStart - latency));
             pos += thisBlock;
         }
 
@@ -162,7 +160,9 @@ namespace
             const float t = (float) i / (float) juce::jmax (1, len - 1);
             // raised cosine: 0.5 * (1 - cos(pi * t)) -> 0..1 smoothly
             const float w = 0.5f * (1.0f - std::cos (juce::MathConstants<float>::pi * t));
-            buf[(size_t) idx] = fromVal + (toVal - fromVal) * w;
+            // Overlapping protection regions combine by union: a later ramp
+            // must never overwrite an already dry consonant from another region.
+            buf[(size_t) idx] = std::min (buf[(size_t) idx], fromVal + (toVal - fromVal) * w);
         }
     }
 
@@ -182,9 +182,10 @@ namespace
 
     for (const auto& r : sibilants)
     {
-        const int s = juce::jlimit (0, numSamples - 1, (int) r.startSample);
-        const int e = juce::jlimit (0, numSamples - 1, (int) (r.endSample - 1));
-        if (e < s) continue;
+        if (r.endSample <= r.startSample || r.endSample <= 0 || r.startSample >= numSamples)
+            continue;
+        const int s = (int) std::max<int64_t> (0, r.startSample);
+        const int e = (int) std::min<int64_t> (numSamples - 1, r.endSample - 1);
 
         // Inside region: dry (0.0).
         for (int i = s; i <= e; ++i) mix[(size_t) i] = 0.0f;
@@ -240,13 +241,17 @@ ApexTuneRenderCore::renderClipMono (const float*                            sour
     // -------------------------------------------------------------------------
     // 2. Run source through SignalSmith with per-block ratio + formant.
     // -------------------------------------------------------------------------
-    const auto wet = renderThroughStretcher (source, numSamples, sampleRate,
-                                             pitchCurve, formantCurve,
-                                             analysis.hopSamples,
-                                             juce::jmax (32, params.processingBlockSize),
-                                             params.preserveFormants);
+    const bool needsSpectral = std::any_of (pitchCurve.begin(), pitchCurve.end(),
+        [] (const auto& point) { return std::abs (point.ratio - 1.0f) > 1.0e-6f; })
+        || (params.preserveFormants && std::any_of (formantCurve.begin(), formantCurve.end(),
+            [] (float value) { return std::abs (value) > 1.0e-6f; }));
+    const auto wet = needsSpectral
+        ? renderThroughStretcher (source, numSamples, sampleRate,
+                                  pitchCurve, formantCurve, analysis.hopSamples,
+                                  juce::jmax (32, params.processingBlockSize), params.preserveFormants)
+        : std::vector<float>{};
 
-    if ((int) wet.size() != numSamples)
+    if (needsSpectral && (int) wet.size() != numSamples)
     {
         result.errorMessage = "Stretcher output length mismatch.";
         return result;
@@ -265,7 +270,11 @@ ApexTuneRenderCore::renderClipMono (const float*                            sour
     for (int i = 0; i < numSamples; ++i)
     {
         const float m       = mixCurve[(size_t) i];
-        const float mixed   = m * wet[(size_t) i] + (1.0f - m) * source[i];
+        // Preserve dry PCM exactly for neutral edits and protected consonants.
+        // Gain-only changes still apply below, without spectral coloration.
+        const float mixed = ! needsSpectral || m <= 0.0f ? source[i]
+                          : m >= 1.0f ? wet[(size_t) i]
+                          : m * wet[(size_t) i] + (1.0f - m) * source[i];
         const float gain    = sampleControlFloat (gainCurve, analysis.hopSamples, (int64_t) i);
         result.audio[(size_t) i] = mixed * gain;
     }
