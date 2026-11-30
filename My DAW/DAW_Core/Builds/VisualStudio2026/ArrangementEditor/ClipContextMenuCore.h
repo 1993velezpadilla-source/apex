@@ -48,6 +48,7 @@ struct ClipContextCallbacks
     std::function<void(ArrangementClipModel*)>    cutClip;
     std::function<void(ArrangementClipModel*)>    copyClip;
     std::function<void(ArrangementClipModel*)>    duplicateClip;
+    std::function<juce::PopupMenu(ArrangementClipModel*)> playlistDestinations;
     std::function<void(ArrangementClipModel*)>    deleteClip;
     std::function<void(ArrangementClipModel*)>    renameClip;
     std::function<void(ArrangementClipModel*)>    openClipProperties;
@@ -141,6 +142,11 @@ public:
         menu.addItem(kIdCut,       "Cut",       cb.cutClip       != nullptr);
         menu.addItem(kIdCopy,      "Copy",      cb.copyClip      != nullptr);
         menu.addItem(kIdDuplicate, "Duplicate", cb.duplicateClip != nullptr);
+        if (cb.playlistDestinations)
+        {
+            auto destinations = cb.playlistDestinations(clip);
+            menu.addSubMenu("Add to Playlist", destinations, destinations.getNumItems() > 0);
+        }
         menu.addSeparator();
         menu.addItem(kIdPaste,     "Paste",
                      cb.pasteClip != nullptr && cb.canPaste && cb.canPaste());
