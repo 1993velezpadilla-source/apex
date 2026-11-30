@@ -529,8 +529,9 @@ public:
 
     void execute() override
     {
-        if (!clipManager_.getClip(clipId_)) return;
-        captureState();
+        if (!clipManager_.getClip(clipId_) || !clipState_.isValid()) return;
+        // Redo replays the original transaction. Re-capturing a shared
+        // audio cache here would build another reference-chain on every cycle.
         deleted_ = clipManager_.deleteClip(clipId_);
     }
 
