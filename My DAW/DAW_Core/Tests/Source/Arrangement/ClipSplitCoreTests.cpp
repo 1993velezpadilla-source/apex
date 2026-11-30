@@ -1,5 +1,6 @@
 #include <JuceHeader.h>
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipSplitCore.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGroupEditCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementClipModel.h"
 #include <cmath>
 #include <limits>
@@ -48,6 +49,34 @@ public:
 
         beginTest ("three repeated splits preserve original union");
         testRepeatedSplitsUnion();
+
+        beginTest("Group edits never change a locked clip, including a recently split region");
+        auto original = makeClip(2.0, 2.0, 0.5, 24000, 120000, 0.1f, 0.2f, 48000.0);
+        original.sourceTotalSamples = 160000;
+        const auto pieces = ClipSplitCore::splitClip(original, 3.0);
+        expect(pieces.valid);
+        if (pieces.valid)
+        {
+            auto locked = pieces.right;
+            locked.locked = true;
+            using Kind = ClipGroupEditCore::Kind;
+            for (auto kind : {Kind::FadeIn, Kind::FadeOut, Kind::TrimLeft, Kind::TrimRight})
+                for (bool stretch : {false, true})
+                    for (double delta : {-2.0,-0.1,0.0,0.1,2.0,
+                                         std::numeric_limits<double>::quiet_NaN()})
+                    {
+                        const auto edited = ClipGroupEditCore::apply(locked,kind,delta,stretch);
+                        expect(edited.id == locked.id && edited.locked);
+                        expect(edited.startTime == locked.startTime && edited.length == locked.length);
+                        expect(edited.sourceOffset == locked.sourceOffset
+                            && edited.sourceStartSample == locked.sourceStartSample
+                            && edited.sourceEndSample == locked.sourceEndSample);
+                        expect(edited.fadeInLength == locked.fadeInLength
+                            && edited.fadeOutLength == locked.fadeOutLength
+                            && edited.timePitch.stretchRatio == locked.timePitch.stretchRatio);
+                    }
+        }
+
 
         beginTest ("reverse split preserves exact high-to-low source traversal");
         for (double rate : {44100.0, 48000.0, 96000.0})
