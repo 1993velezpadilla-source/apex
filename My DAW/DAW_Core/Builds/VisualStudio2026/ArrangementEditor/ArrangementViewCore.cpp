@@ -4965,7 +4965,7 @@ namespace ArrangementEditor
                 if (m_pluginFormatManager != nullptr)
                     success = m_clipRegionPlugins->restoreClipState(
                         ctx->rightEngineId, ctx->origPluginState,
-                        *m_pluginFormatManager);
+                        *m_pluginFormatManager, false);
                 else if (!ctx->origPluginState.empty())
                     success = false;
                 else
