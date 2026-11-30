@@ -97,6 +97,26 @@ public:
     //  shared_ptr keeps the audio alive for the duration of the block.
     std::shared_ptr<const std::vector<float>> getTunedAudioForClip (const juce::String& clipId) const noexcept;
 
+    // The audio and its sample rate MUST come from the same published version.
+    struct TunedAudioRead
+    {
+        std::shared_ptr<const std::vector<float>> audio;
+        double sampleRate = 0.0;
+        bool valid() const noexcept { return audio && !audio->empty() && sampleRate > 0.0; }
+    };
+    TunedAudioRead readTunedAudio (const juce::String& clipId) const noexcept;
+
+    // Full-source coordinates: never shift note positions by timeline offset.
+    struct EditSnapshot
+    {
+        ApexTuneClipState state;
+        TunedAudioRead render;
+        int cachedRenderVersion = -1;
+    };
+    bool captureEditSnapshot (const juce::String& clipId, EditSnapshot& out) const;
+    bool restoreEditSnapshot (const juce::String& clipId, const EditSnapshot& snapshot);
+
+
     // Sample rate of the cached tuned audio for `clipId`.
     // Returns 0.0 if no tuned audio is available.
     double getTunedAudioSampleRate (const juce::String& clipId) const;
