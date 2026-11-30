@@ -2548,7 +2548,22 @@ MainComponent::MainComponent()
     // created its own fallback manager: timeline lanes were empty (no dots to
     // edit) and preset curves written by the view never reached the engine.
     if (arrangement_ && arrangement_->getCore() != nullptr)
-        arrangement_->getCore()->setAutomationManager(&appCore_.getAutomationManager());
+    {
+        auto* core = arrangement_->getCore();
+        core->setAutomationManager(&appCore_.getAutomationManager());
+        core->glueTransportStopped = [this]
+        {
+            return !appCore_.getTransport().isPlaying()
+                && !appCore_.getTransport().isRecording()
+                && !appCore_.getRecordingEngine().isRecording();
+        };
+        core->glueProjectFile = [this] { return appCore_.getProjectManager().getProjectFile(); };
+        core->glueHasVocalTuneState = [this](const DAW::ClipID& id)
+        {
+            auto* integration = appCore_.getVocalTuneIntegrationPtr();
+            return integration != nullptr && integration->getClipState(id) != nullptr;
+        };
+    }
 
     // Unified pinned value box: clip edit has first priority; otherwise show
     // the last touched host/VST3 parameter for 3.5 seconds (normalized value).
