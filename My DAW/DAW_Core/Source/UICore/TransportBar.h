@@ -8,6 +8,7 @@
 #include "../ActionCore/ActionID.h"
 #include "ClickToolbarStrip.h"
 #include "MobileTransportPortrait.h"
+#include "ApexPhoneToolsVisuals.h"
 #include "MobilePanelGeometry.h"
 #include "../CommandCore/CommandManager.h"
 #include "../Automation/AutomationSystemCore.h"
@@ -211,6 +212,7 @@ public:
         if (bounds.isEmpty())
         {
             premiumPhone_ = false;
+            if (phoneToolsOverlay_) phoneToolsOverlay_->setVisible(false);
             if (phoneHeader_.getParentComponent())
                 phoneHeader_.getParentComponent()->removeChildComponent(&phoneHeader_);
             if (tempo_.getParentComponent() != this) addAndMakeVisible(tempo_);
@@ -224,6 +226,7 @@ public:
         if (tempo_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(tempo_);
         if (projectKey_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(projectKey_);
         if (phoneTools_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(phoneTools_);
+        if (phoneToolsOverlay_ && phoneHeader_.getBounds() != bounds) phoneToolsOverlay_->setVisible(false);
         phoneHeader_.setBounds(bounds);
         layoutPremiumHeader();
         phoneHeader_.repaint();
@@ -320,6 +323,7 @@ public:
         addChildComponent(undoBtn_);
         addChildComponent(redoBtn_);
         phoneTools_.setButtonText("Tools");
+        phoneTools_.compactHeader = true;
         phoneTools_.onClick = [this]{ openPhoneTools(); };
         phoneHeader_.draw = [this](juce::Graphics& g)
         {
@@ -367,11 +371,18 @@ public:
             {
                 g.setColour(a.color.borderSoftB);
                 g.fillRect(0, getHeight() / 2, getWidth(), 1);
-                g.setFont(juce::Font(juce::FontOptions(13.f, juce::Font::bold)));
-                g.setColour(a.color.textPrimary);
-                g.drawText("Mixer", mobileMixerBounds_, juce::Justification::centred);
-                g.drawText("FX", fxBtnBounds_, juce::Justification::centred);
-                g.drawText("Sends", mobileSendsBounds_, juce::Justification::centred);
+                const auto nav = [&](juce::Rectangle<int> bounds, const juce::String& name, phoneui::Glyph glyph)
+                {
+                    if (bounds.isEmpty()) return;
+                    auto r = bounds.toFloat().reduced(0.f, 3.f);
+                    phoneui::drawGlyph(g, glyph, r.removeFromTop(22.f).withSizeKeepingCentre(19.f,19.f), a.color.textPrimary);
+                    g.setColour(a.color.textSecondary);
+                    g.setFont(juce::Font(juce::FontOptions(10.f)));
+                    g.drawText(name, r, juce::Justification::centred);
+                };
+                nav(mobileMixerBounds_, "Mixer", phoneui::Glyph::Mixer);
+                nav(fxBtnBounds_, "FX", phoneui::Glyph::Fx);
+                nav(mobileSendsBounds_, "Sends", phoneui::Glyph::Sends);
             }
             else
             {
@@ -729,71 +740,177 @@ private:
         void paint(juce::Graphics& g) override { if (draw) draw(g); }
     };
 
-    // Two genuinely separate pages. Each command invokes the existing action/state.
+    // Native APEX controls; no stock JUCE tab, window or callout chrome.
     class PhoneToolsPage final : public juce::Component
     {
     public:
-        PhoneToolsPage()
+        explicit PhoneToolsPage(bool editing) : editing_(editing)
         {
             addAndMakeVisible(viewport_);
             viewport_.setViewedComponent(&content_, false);
             viewport_.setScrollBarsShown(true, false);
+            viewport_.setScrollBarThickness(4);
             viewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::all);
+            const auto& a = Theme::getInstance().apex;
+            viewport_.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId, a.color.magenta.withAlpha(0.65f));
+            viewport_.getVerticalScrollBar().setColour(juce::ScrollBar::backgroundColourId, a.color.deepestA);
         }
-        ~PhoneToolsPage() override { viewport_.setViewedComponent(nullptr, false); }
+        ~PhoneToolsPage() override
+        {
+            viewport_.setViewedComponent(nullptr, false);
+            for (auto& item : controls_) item.component->setLookAndFeel(nullptr);
+        }
+        std::function<void()> onCommand;
         void addCommand(const PhoneToolEntry& entry)
         {
-            add(entry.label, [action = entry.action](juce::TextButton& b)
+            add(entry.label, [this, action = entry.action](juce::TextButton&)
             {
                 if (!action) return;
-                juce::Component::SafePointer<juce::CallOutBox> box(b.findParentComponentOfClass<juce::CallOutBox>());
+                if (onCommand) onCommand();
                 action();
-                if (box) box->dismiss();
             });
         }
         void add(const juce::String& label, std::function<void(juce::TextButton&)> action)
         {
-            auto button = std::make_unique<juce::TextButton>(label);
+            auto button = std::make_unique<phoneui::ToolButton>(label);
+            button->editingGrid = editing_;
             auto* ptr = button.get();
             ptr->onClick = [ptr, action = std::move(action)] { if (action) action(*ptr); };
             content_.addAndMakeVisible(*ptr);
-            controls_.push_back(std::move(button));
+            controls_.push_back({std::move(button), false});
         }
         void addReadout(const juce::String& text)
         {
             add(text, {});
-            controls_.back()->setEnabled(false);
+            controls_.back().component->setEnabled(false);
         }
         void addVolume(double value, std::function<void(double)> onChange)
         {
-            auto slider = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
+            auto slider = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::NoTextBox);
+            slider->setLookAndFeel(&volumeLook_);
             slider->setRange(0.0, 100.0, 1.0);
-            slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 48, 24);
-            slider->setTextValueSuffix("%");
             slider->setValue(value, juce::dontSendNotification);
             slider->setName("Metronome volume");
             auto* ptr = slider.get();
             ptr->onValueChange = [ptr, onChange = std::move(onChange)] { if (onChange) onChange(ptr->getValue()); };
             content_.addAndMakeVisible(*ptr);
-            controls_.push_back(std::move(slider));
+            controls_.push_back({std::move(slider), true});
         }
         void resized() override
         {
             viewport_.setBounds(getLocalBounds());
-            constexpr int columns = 2, cellH = 52;
-            const int rows = ((int)controls_.size() + columns - 1) / columns;
-            const int contentH = rows * cellH + 8;
+            const int columns = editing_ ? (getWidth() >= 280 ? 4 : 3) : 2;
+            const int cellH = editing_ ? 60 : 50;
+            int row = 0, col = 0;
+            for (const auto& item : controls_)
+            {
+                if (item.fullWidth) { if (col != 0) { ++row; col = 0; } ++row; }
+                else if (++col == columns) { ++row; col = 0; }
+            }
+            const int contentH = (row + (col != 0 ? 1 : 0)) * cellH + 8;
             const int contentW = juce::jmax(0, getWidth() - (contentH > getHeight() ? viewport_.getScrollBarThickness() : 0));
             content_.setSize(contentW, juce::jmax(getHeight(), contentH));
             const int cellW = juce::jmax(0, (contentW - 8) / columns);
-            for (int i = 0; i < (int)controls_.size(); ++i)
-                controls_[(size_t)i]->setBounds(6 + (i % columns) * cellW,
-                    6 + (i / columns) * cellH, juce::jmax(0, cellW - 4), cellH - 4);
+            row = col = 0;
+            for (auto& item : controls_)
+            {
+                if (item.fullWidth)
+                {
+                    if (col != 0) { ++row; col = 0; }
+                    item.component->setBounds(4, 4 + row * cellH, juce::jmax(0,contentW - 8),cellH);
+                    ++row;
+                }
+                else
+                {
+                    item.component->setBounds(4 + col * cellW,4 + row * cellH,cellW,cellH);
+                    if (++col == columns) { ++row; col = 0; }
+                }
+            }
         }
     private:
+        struct Item { std::unique_ptr<juce::Component> component; bool fullWidth; };
+        phoneui::VolumeLook volumeLook_;
         juce::Component content_;
         juce::Viewport viewport_;
-        std::vector<std::unique_ptr<juce::Component>> controls_;
+        std::vector<Item> controls_;
+        bool editing_;
+    };
+
+    class PhoneToolsOverlay final : public juce::Component
+    {
+    public:
+        PhoneToolsOverlay()
+        {
+            addAndMakeVisible(edit_);
+            addChildComponent(transport_);
+            for (auto* button : { &editTab_, &transportTab_, &close_ }) addAndMakeVisible(*button);
+            close_.setButtonText("Close");
+            close_.compactHeader = true;
+            editTab_.setButtonText("Editing");
+            transportTab_.setButtonText("Transport");
+            editTab_.onClick = [this] { showTransport(false); };
+            transportTab_.onClick = [this] { showTransport(true); };
+            close_.onClick = [this] { setVisible(false); };
+            edit_.onCommand = transport_.onCommand = [this] { setVisible(false); };
+            showTransport(false);
+        }
+        PhoneToolsPage& editPage() noexcept { return edit_; }
+        PhoneToolsPage& transportPage() noexcept { return transport_; }
+        void paint(juce::Graphics& g) override
+        {
+            const auto& a = Theme::getInstance().apex;
+            g.fillAll(juce::Colours::black.withAlpha(0.26f));
+            auto b = panel_.toFloat();
+            g.setColour(a.color.deepestA); g.fillRoundedRectangle(b, 12.f);
+            g.setColour(a.color.borderSoftA); g.drawRoundedRectangle(b.reduced(0.5f),12.f,1.f);
+            g.setColour(a.color.borderSoftB); g.fillRect(panel_.getX()+8,panel_.getY()+44,panel_.getWidth()-16,1);
+            const auto active = transportSelected_ ? transportTab_.getBounds() : editTab_.getBounds();
+            g.setColour(a.color.magenta);
+            g.fillRoundedRectangle(active.toFloat().reduced(9.f,0.f).withTrimmedTop(40.f).withHeight(2.f),1.f);
+        }
+        void resized() override
+        {
+            const int w = juce::jmax(0,juce::jmin(360,getWidth()-12));
+            const int h = juce::jmax(0,juce::jmin(368,getHeight()-12));
+            panel_ = {getWidth()-w-6,6,w,h};
+            auto tabs = panel_.withHeight(44).reduced(5,0);
+            close_.setBounds(tabs.removeFromRight(44));
+            editTab_.setBounds(tabs.removeFromLeft(tabs.getWidth()/2));
+            transportTab_.setBounds(tabs);
+            auto page = panel_.withTrimmedTop(46).reduced(3,3);
+            edit_.setBounds(page); transport_.setBounds(page);
+        }
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (!panel_.contains(e.getPosition())) setVisible(false);
+        }
+    private:
+        class Tab final : public juce::TextButton
+        {
+        public:
+            bool selected = false;
+            void paintButton(juce::Graphics& g,bool hover,bool down) override
+            {
+                const auto& a = Theme::getInstance().apex;
+                if (hover || down)
+                { g.setColour(a.color.panelB); g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(4.f),6.f); }
+                g.setColour(selected ? a.color.magentaBright : a.color.textSecondary);
+                g.setFont(juce::Font(juce::FontOptions(13.f,juce::Font::bold)));
+                g.drawText(getButtonText(),getLocalBounds(),juce::Justification::centred);
+            }
+        };
+        void showTransport(bool on)
+        {
+            transportSelected_ = on;
+            edit_.setVisible(!on); transport_.setVisible(on);
+            editTab_.selected = !on; transportTab_.selected = on;
+            editTab_.repaint(); transportTab_.repaint(); repaint();
+        }
+        PhoneToolsPage edit_{true}, transport_{false};
+        Tab editTab_, transportTab_;
+        phoneui::ToolButton close_;
+        juce::Rectangle<int> panel_;
+        bool transportSelected_ = false;
     };
 
     void layoutPremiumHeader()
@@ -845,11 +962,16 @@ private:
     void openPhoneTools()
     {
         if (!premiumPhone_) return;
-        auto tabs = std::make_unique<juce::TabbedComponent>(juce::TabbedButtonBar::TabsAtTop);
-        tabs->setTabBarDepth(42);
-        const auto& theme = Theme::getInstance().apex;
-        auto* edit = new PhoneToolsPage();
-        auto* transport = new PhoneToolsPage();
+        if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible())
+        {
+            phoneToolsOverlay_->setVisible(false);
+            return;
+        }
+        auto* parent = phoneHeader_.getParentComponent();
+        if (!parent) return;
+        auto overlay = std::make_unique<PhoneToolsOverlay>();
+        auto* edit = &overlay->editPage();
+        auto* transport = &overlay->transportPage();
         const auto dispatch = [](ActionID id)
         {
             return [id](juce::TextButton&) { ActionManager::getInstance().dispatch(id); };
@@ -920,7 +1042,6 @@ private:
         }
         if (clickState_)
         {
-            transport->addReadout("Click volume");
             transport->addVolume(clickState_->volumeLinear.load(std::memory_order_relaxed) * 100.0,
                 [self](double percent)
                 {
@@ -931,13 +1052,13 @@ private:
         if (phoneTransportTools)
             for (const auto& entry : phoneTransportTools()) transport->addCommand(entry);
         transport->addCommand({"FX Browser", [self]{ if (self && self->onQuickAccessFxBrowser) self->onQuickAccessFxBrowser(); }});
-        tabs->addTab("Editing", theme.color.panelB, edit, true);
-        tabs->addTab("Transport", theme.color.panelB, transport, true);
-        auto* parent = phoneHeader_.getParentComponent();
-        if (!parent) return;
-        tabs->setSize(juce::jmax(180, juce::jmin(330, phoneHeader_.getWidth() - 16)),
-                      juce::jmin(340, juce::jmax(200, parent->getHeight() - 110)));
-        juce::CallOutBox::launchAsynchronously(std::move(tabs), parent->getLocalArea(&phoneTools_, phoneTools_.getLocalBounds()), parent);
+        const int top = phoneHeader_.getBottom();
+        const int bottom = getY();
+        if (bottom <= top) return;
+        phoneToolsOverlay_ = std::move(overlay);
+        parent->addAndMakeVisible(*phoneToolsOverlay_);
+        phoneToolsOverlay_->setBounds(0, top, parent->getWidth(), bottom - top);
+        phoneToolsOverlay_->toFront(false);
     }
 
     void paintPosition(juce::Graphics& g, juce::Rectangle<int> bounds, bool compact)
@@ -1023,7 +1144,8 @@ private:
     bool premiumPhone_ = false;
     ClickStateModel* clickState_ = nullptr;
     PhoneHeader phoneHeader_;
-    juce::TextButton phoneTools_;
+    phoneui::ToolButton phoneTools_;
+    std::unique_ptr<PhoneToolsOverlay> phoneToolsOverlay_;
     TransportButton undoBtn_{"Undo", juce::Colours::white, TransportIcon::Undo};
     TransportButton redoBtn_{"Redo", juce::Colours::white, TransportIcon::Redo};
     juce::Rectangle<int> headerClockBounds_;
