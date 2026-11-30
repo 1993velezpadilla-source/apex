@@ -21,23 +21,24 @@ struct TrackPlaylistInlineLayoutCore final
     }
 
     static int topOfLane(int physicalLaneIndex, int trackHeight,
-                         int expandedLaneIndex, int expandedPixels) noexcept
+                         int expandedLaneIndex, int expandedPixels, int headerHeight = 80) noexcept
     {
         const int safeHeight = juce::jmax(1, trackHeight);
         const int extra = juce::jmax(0, expandedPixels);
-        return 80 + juce::jmax(0, physicalLaneIndex) * safeHeight
+        return juce::jmax(0, headerHeight) + juce::jmax(0, physicalLaneIndex) * safeHeight
                + (expandedLaneIndex >= 0
                   && physicalLaneIndex > expandedLaneIndex ? extra : 0);
     }
 
     static int laneAtY(int contentY, int trackHeight,
-                       int expandedLaneIndex, int expandedPixels) noexcept
+                       int expandedLaneIndex, int expandedPixels, int headerHeight = 80) noexcept
     {
-        if (contentY < 80)
+        const int header = juce::jmax(0, headerHeight);
+        if (contentY < header)
             return -1;
         const int h = juce::jmax(1, trackHeight);
         const int extra = juce::jmax(0, expandedPixels);
-        int y = contentY - 80;
+        int y = contentY - header;
         if (expandedLaneIndex >= 0 && extra > 0)
         {
             const int insertedAt = (expandedLaneIndex + 1) * h;
@@ -49,9 +50,9 @@ struct TrackPlaylistInlineLayoutCore final
         return y / h;
     }
 
-    static int takeY(int expandedLaneIndex, int trackHeight) noexcept
+    static int takeY(int expandedLaneIndex, int trackHeight, int headerHeight = 80) noexcept
     {
-        return topOfLane(expandedLaneIndex + 1, trackHeight, -1, 0);
+        return topOfLane(expandedLaneIndex + 1, trackHeight, -1, 0, headerHeight);
     }
 };
 } // namespace DAW
