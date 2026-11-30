@@ -258,6 +258,28 @@ namespace ArrangementEditor
         return true;
     }
 
+    // Tail IDs and spans are fixed for all redo cycles. Reject unrelated
+    // material that appeared in a retained interval before replay.
+    inline bool playlistTailDestinationsClear(DAW::ClipManager& clips,
+        const std::vector<ClipCheckedCopy::Snapshot>& sources,
+        const std::vector<ClipCheckedCopy::Destination>& destinations)
+    {
+        if (sources.size()!=destinations.size()) return false;
+        for (size_t i=0;i<destinations.size();++i)
+        {
+            const auto& d=destinations[i];
+            const auto length=(int64_t)(juce::int64)sources[i].state.getProperty("length");
+            if (length<=0 || d.start<0 || d.start>std::numeric_limits<int64_t>::max()-length)
+                return false;
+            if (clips.getClip(d.id)) continue; // undo validates its exact snapshot
+            for (auto* other:clips.getClipsOnTrack(d.track))
+                if (other && other->getPlaylistId()==d.playlist
+                    && other->getStartPosition()<d.start+length && other->getEndPosition()>d.start)
+                    return false;
+        }
+        return true;
+    }
+
     // One history entry for removing covered destination clips and applying
     // a checked Copy/Move. Child operations have no UI completion callbacks;
     // notify only after the entire edit has succeeded.
