@@ -174,8 +174,10 @@ namespace ArrangementEditor::GlueRender
             current = current.createCopy();
             // Selection is UI focus, not an audio edit. Undo/redo should
             // remain valid after clicking a different clip.
-            current.removeProperty(DAW::IDs::SELECTED, nullptr);
-            expected.removeProperty(DAW::IDs::SELECTED, nullptr);
+            // Clip.cpp owns its serialization identifiers privately.
+            const juce::Identifier selected("selected");
+            current.removeProperty(selected, nullptr);
+            expected.removeProperty(selected, nullptr);
             return current.isEquivalentTo(expected);
         }
 
