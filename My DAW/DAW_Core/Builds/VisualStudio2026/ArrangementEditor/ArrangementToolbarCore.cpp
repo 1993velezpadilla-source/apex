@@ -195,44 +195,13 @@ namespace ArrangementEditor
             g.setColour(fromU32(isActive ? Col::accent : Col::border));
             g.drawRoundedRectangle(btn.bounds.toFloat().reduced(0.5f), 4.f, 1.f);
 
-            // Icon — same size as before (20px), only the button box shrank.
-            if (btn.tool == EditorTool::Eraser)
-            {
-                // Classic half-pink / half-white eraser: a tilted rounded
-                // rectangle split horizontally — pink top, white bottom.
-                const auto r = btn.bounds.toFloat().reduced(7.f, 6.f);
-                const float tilt = 0.18f;
-                juce::Path eraser;
-                eraser.addRoundedRectangle(r.getX() + r.getHeight() * tilt, r.getY(),
-                                           r.getWidth() - r.getHeight() * tilt, r.getHeight(),
-                                           3.f, 3.f, true, true, false, false);
-                // Top half — pink
-                juce::Path topHalf;
-                topHalf.addRoundedRectangle(r.getX() + r.getHeight() * tilt, r.getY(),
-                                            r.getWidth() - r.getHeight() * tilt, r.getHeight() * 0.5f,
-                                            3.f, 3.f, true, true, false, false);
-                g.setColour(isActive ? juce::Colours::white : fromU32(Col::pink));
-                g.fillPath(topHalf);
-                // Bottom half — white
-                juce::Path bottomHalf;
-                bottomHalf.addRoundedRectangle(r.getX() + r.getHeight() * tilt, r.getY() + r.getHeight() * 0.5f,
-                                               r.getWidth() - r.getHeight() * tilt, r.getHeight() * 0.5f,
-                                               3.f, 3.f, false, false, true, true);
-                g.setColour(isActive ? fromU32(Col::pink) : juce::Colours::white);
-                g.fillPath(bottomHalf);
-                // Outline
-                g.setColour(fromU32(isActive ? 0xFFFFFFFF : Col::border));
-                g.strokePath(eraser, juce::PathStrokeType(1.f));
-            }
-            else
-            {
-                g.setColour(fromU32(isActive ? 0xFFFFFFFF : Col::text));
-                g.setFont(juce::Font("Segoe UI", 20.f, juce::Font::plain));
-                g.drawText(btn.icon, btn.bounds, juce::Justification::centred);
-            }
+            const auto iconInk = fromU32(isActive ? 0xFFFFFFFF : Col::text)
+                .withAlpha(btn.tool == EditorTool::Glue ? 0.32f : 1.f);
+            DAW::phoneui::drawGlyph(g, DAW::phoneui::glyphFor(juce::String(toolName(btn.tool))),
+                btn.bounds.toFloat().withSizeKeepingCentre(20.f,20.f), iconInk);
 
             // Keyboard shortcut hint
-            char key = toolShortcut(btn.tool);
+            char key = btn.tool == EditorTool::Glue ? ' ' : toolShortcut(btn.tool);
             if (key != ' ')
             {
                 g.setColour(fromU32(Col::text).withAlpha(0.5f));
@@ -434,8 +403,9 @@ namespace ArrangementEditor
                     ? (juce::String(" [") + juce::String::charToString(key) + juce::String("]"))
                     : juce::String();
 
-                tip = toolName(btn.tool) + (btn.tool == EditorTool::Glue ? juce::String{} : keyStr)
-                    + "\n" + DAW::phoneui::toolHint(toolName(btn.tool));
+                const juce::String name(toolName(btn.tool));
+                tip = name + (btn.tool == EditorTool::Glue ? juce::String{} : keyStr)
+                    + "\n" + DAW::phoneui::toolHint(name);
                 m_currentTooltip = tip;
                 return;
             }
