@@ -922,15 +922,20 @@ private:
                 const auto r = getLocalBounds().toFloat().reduced(5.f,4.f).withTrimmedBottom(8.f);
                 const auto violet = juce::Colour::fromRGB(157, 91, 210);
                 juce::Path shape;
-                shape.addRoundedRectangle(r, 12.f);
-                if (anchorX_ >= 0)
+                if (anchorX_ < 0)
+                    shape.addRoundedRectangle(r, 12.f);
+                else
                 {
-                    const auto x = juce::jlimit(r.getX()+15.f, r.getRight()-15.f, float(anchorX_));
-                    // Join the tip to the interior so the outline has no
-                    // horizontal seam through its base.
-                    juce::Path tail;
-                    tail.addTriangle(x-7.f,r.getBottom()-2.f,x+7.f,r.getBottom()-2.f,x,r.getBottom()+7.f);
-                    shape.addPath(tail);
+                    const auto l = r.getX(), t = r.getY(), rr = r.getRight(), b = r.getBottom();
+                    constexpr float c = 12.f;
+                    const auto x = juce::jlimit(l+c+7.f, rr-c-7.f, float(anchorX_));
+                    shape.startNewSubPath(l+c,t);
+                    shape.lineTo(rr-c,t); shape.quadraticTo(rr,t,rr,t+c);
+                    shape.lineTo(rr,b-c); shape.quadraticTo(rr,b,rr-c,b);
+                    shape.lineTo(x+7.f,b); shape.lineTo(x,b+7.f); shape.lineTo(x-7.f,b);
+                    shape.lineTo(l+c,b); shape.quadraticTo(l,b,l,b-c);
+                    shape.lineTo(l,t+c); shape.quadraticTo(l,t,l+c,t);
+                    shape.closeSubPath();
                 }
                 // Lightweight vector-only glow: no blur images, allocation
                 // caches, or animation invalidation on the arranger.
