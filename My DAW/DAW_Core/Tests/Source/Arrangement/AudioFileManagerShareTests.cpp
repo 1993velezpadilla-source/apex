@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticDspCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueHistoryCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticJobCore.h"
@@ -202,6 +203,71 @@ public:
             }
             expect(!ArrangementEditor::remapClipAutomation(snapshot,"source","target","old-track",
                 "new-track",-101,{{"source_clipfx_1","target_clipfx_1"}}).isValid());
+        }
+
+        beginTest("Vocal Tune full-source snapshots preserve sample rate, notes and render through deletion and copy");
+        {
+            using namespace apex::vocaltune;
+            struct Adapter final : IApexTuneEngineAdapter
+            {
+                std::vector<std::function<void()>> workers, messages;
+                int errors=0;
+                ApexTuneAudioPayload loadClipMonoAudio(const juce::String&) override { return {}; }
+                void scheduleBackgroundJob(std::function<void()> j) override { workers.push_back(std::move(j)); }
+                void postToMessageThread(std::function<void()> j) override { messages.push_back(std::move(j)); }
+                void showEditorWindow(std::unique_ptr<juce::Component>,const juce::String&) override {}
+                void markProjectDirty() override {}
+                void showError(const juce::String&,const juce::String&) override { ++errors; }
+            } adapter;
+            ApexTuneIntegrationCore tune(adapter);
+            for(double rate:{44100.0,48000.0,96000.0})
+            {
+                ApexTuneIntegrationCore::EditSnapshot original;
+                original.state.clipId="original";
+                original.state.analyzed=true;
+                original.state.renderVersion=7;
+                ApexTuneNote note;
+                note.noteId="n0"; note.startSample=17; note.endSample=91;
+                note.targetMidi=63.5f; note.formantShift=-0.5f;
+                original.state.notes.push_back(note);
+                original.render={std::make_shared<const std::vector<float>>(128,0.125f),rate};
+                original.cachedRenderVersion=7;
+                for(int i=0;i<32;++i)
+                {
+                    expect(tune.restoreEditSnapshot("original",original));
+                    ApexTuneIntegrationCore::EditSnapshot captured;
+                    expect(tune.captureEditSnapshot("original",captured));
+                    tune.onClipDeleted("original");
+                    expect(!tune.readTunedAudio("original").valid());
+                    expect(tune.restoreEditSnapshot("copy",captured));
+                    auto audio=tune.readTunedAudio("copy");
+                    expect(audio.valid() && audio.audio==original.render.audio && audio.sampleRate==rate);
+                    ApexTuneIntegrationCore::EditSnapshot cloned;
+                    expect(tune.captureEditSnapshot("copy",cloned));
+                    expect(cloned.state.clipId=="copy" && cloned.state.notes.size()==1);
+                    if(cloned.state.notes.size()==1)
+                    {
+                        const auto& n=cloned.state.notes.front();
+                        expect(n.startSample==17 && n.endSample==91 && n.targetMidi==63.5f && n.formantShift==-0.5f);
+                    }
+                    tune.onClipDeleted("copy");
+                }
+                auto stale=original; stale.cachedRenderVersion=6;
+                expect(!tune.restoreEditSnapshot("stale",stale));
+                tune.openEditorForClip("pending");
+                tune.openEditorForClip("pending");
+                expectEquals((int)adapter.workers.size(),1);
+                expect(tune.hasEditingState("pending"));
+                tune.onClipDeleted("pending");
+                expect(tune.restoreEditSnapshot("pending",original));
+                for(auto& work:adapter.workers) work();
+                adapter.workers.clear();
+                for(auto& message:adapter.messages) message();
+                adapter.messages.clear();
+                expectEquals(adapter.errors,0);
+                expect(tune.readTunedAudio("pending").audio==original.render.audio);
+                tune.onClipDeleted("pending");
+            }
         }
 
         beginTest ("change generation bumps on share, unload, and clear");
