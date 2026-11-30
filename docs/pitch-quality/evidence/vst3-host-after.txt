@@ -1,0 +1,3 @@
+2026-11-30T20:59:57.9414963Z hosted_output_hz=444 energy=879.939
+2026-11-30T20:59:57.9415620Z PASS real VST3 scan/load/PDC/controls/state/wet/editor
+2026-11-30T20:59:59.2403985Z Artifact download URL: https://github.com/1993velezpadilla-source/apex/actions/runs/46510055296/artifacts/15421978472

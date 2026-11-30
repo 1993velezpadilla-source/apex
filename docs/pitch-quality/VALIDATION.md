@@ -96,6 +96,32 @@ actual conclusion before claiming success. Full APEX Windows/Android builds, GUI
 monitoring, CPU deadlines and listening comparisons remain pending. Artifact
 retention is 30 days; source/build/test instructions remain in Git indefinitely.
 
+
+### Final external VST3 result
+
+**PASS**, all four jobs in run
+https://github.com/1993velezpadilla-source/apex/actions/runs/46510055296
+at code checkpoint `054b4db074b718af042fb47a33b1b298bbef99c1`:
+Linux offline render, Windows offline render, live DSP and Windows external VST3.
+The actual compiled module passed scan/load, 1920-sample PDC, hosted controls,
+state restoration, wet output and editor construction.
+
+Preview download:
+https://github.com/1993velezpadilla-source/apex/actions/runs/46510055296/artifacts/15421978472
+
+Archive SHA-256 reported by GitHub:
+`a7a80c20892c6aea7bd4a67dfc6eb12d61ceb49a3b2dce7ef60f57254b1d3178`.
+Size: 2,854,982 bytes. GitHub artifact expires 2026-12-30; source and rebuild
+instructions remain committed. No production release or merge was performed.
+
+The external-host test estimated **444 Hz** from a +30-cent source
+(approximately 447.69 Hz) targeting 440 Hz. This is a coarse one-second crossing
+count with a ±6 Hz gate; **it confirms actual pitch-changing output, not exact
+intonation or Antares parity**. The remaining approximately 16-cent residual
+(and estimator quantization) requires finer spectral/real-voice evaluation and
+further DSP work. Native PDC remains 40 ms. The raw host success lines are in
+`evidence/vst3-host-after.txt`.
+
 ## Remaining feature and quality gaps
 
 - Existing manual note boundary/move gestures change correction regions; the

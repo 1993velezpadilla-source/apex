@@ -82,11 +82,12 @@ do not merge or overwrite PR #184 from this independent branch.
 - Multi-note split selection and persistent-ID collision fixed through a shared
   edit plan used by the UI; 11 focused core checks passed locally and in Windows/Linux CI.
 - Studio external VST3 target and real scan/load/process/state/editor host test
-  added. Windows CI result must be read from PR #185 / Actions before claiming a
-  downloadable, working VST3. Hardware and perceptual quality remain pending.
+  added. Windows external VST3 host validation passed in run 46510055296; the preview
+  is available as artifact 15421978472. Its coarse output estimate was 444 Hz
+  toward a 440 Hz target, so intonation refinement remains open. Hardware and
+  perceptual quality remain pending.
 - See [VALIDATION.md](VALIDATION.md) for exact commands, baseline and limits.
 - Pull request: https://github.com/1993velezpadilla-source/apex/pull/185
 
-Next priority: finish Windows VST3 build/host gate, fix any observed CI failures,
-then audit true manual timing (correction regions currently move separately from
+Next priority: refine the measured Studio pitch residual and audit true manual timing (correction regions currently move separately from
 source audio) and run real vocal/device comparisons. No 1:1 parity is certified.
