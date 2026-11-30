@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "MobilePanelGeometry.h"
 
 namespace DAW
 {
@@ -23,31 +24,15 @@ struct TrackPlaylistInlineLayoutCore final
     static int topOfLane(int physicalLaneIndex, int trackHeight,
                          int expandedLaneIndex, int expandedPixels, int headerHeight = 80) noexcept
     {
-        const int safeHeight = juce::jmax(1, trackHeight);
-        const int extra = juce::jmax(0, expandedPixels);
-        return juce::jmax(0, headerHeight) + juce::jmax(0, physicalLaneIndex) * safeHeight
-               + (expandedLaneIndex >= 0
-                  && physicalLaneIndex > expandedLaneIndex ? extra : 0);
+        return mobile::physicalLaneTop(physicalLaneIndex, trackHeight,
+                                       expandedLaneIndex, expandedPixels, headerHeight);
     }
 
     static int laneAtY(int contentY, int trackHeight,
                        int expandedLaneIndex, int expandedPixels, int headerHeight = 80) noexcept
     {
-        const int header = juce::jmax(0, headerHeight);
-        if (contentY < header)
-            return -1;
-        const int h = juce::jmax(1, trackHeight);
-        const int extra = juce::jmax(0, expandedPixels);
-        int y = contentY - header;
-        if (expandedLaneIndex >= 0 && extra > 0)
-        {
-            const int insertedAt = (expandedLaneIndex + 1) * h;
-            if (y >= insertedAt && y < insertedAt + extra)
-                return -1; // a take lane is never a DIFFERENT routing track
-            if (y >= insertedAt + extra)
-                y -= extra;
-        }
-        return y / h;
+        return mobile::physicalLaneAtY(contentY, trackHeight,
+                                       expandedLaneIndex, expandedPixels, headerHeight);
     }
 
     static int takeY(int expandedLaneIndex, int trackHeight, int headerHeight = 80) noexcept
