@@ -27,6 +27,38 @@ namespace ArrangementEditor
     class ClipSplitCore
     {
     public:
+        // Exact steady-state identity playback: prove that resetting the
+        // source reader at the cut does not change its sample sequence.
+        // Integer ratios are intentional; fractional phase needs a separate
+        // persistent source-phase contract before it can be split safely.
+        static bool preservesIdentityReadAtSplit(
+            int64_t sourceStart, int64_t sourceEnd, int64_t totalSamples,
+            int64_t leftStart, int64_t leftEnd, int64_t rightStart, int64_t rightEnd,
+            int64_t leftFrames, int64_t rightFrames, double sourceRate, double engineRate,
+            bool reversed, int64_t fadeIn, int64_t fadeOut) noexcept
+        {
+            if (!std::isfinite(sourceRate) || !std::isfinite(engineRate)
+                || sourceRate <= 0.0 || engineRate <= 0.0
+                || sourceStart < 0 || sourceEnd <= sourceStart || sourceEnd > totalSamples
+                || leftFrames <= 0 || rightFrames <= 0
+                || fadeIn < 0 || fadeOut < 0 || fadeIn > leftFrames || fadeOut > rightFrames)
+                return false;
+            const double ratio = sourceRate / engineRate;
+            if (!std::isfinite(ratio) || ratio < 1.0 || ratio > 16.0
+                || std::floor(ratio) != ratio) return false;
+            const auto step = static_cast<int64_t>(ratio);
+            const auto span = sourceEnd - sourceStart;
+            if (leftFrames > span / step || rightFrames > span / step) return false;
+            const auto leftSpan = leftFrames * step;
+            const auto rightSpan = rightFrames * step;
+            if (leftSpan != span - rightSpan) return false;
+            return reversed
+                ? leftStart == sourceEnd - leftSpan && leftEnd == sourceEnd
+                    && rightStart == sourceStart && rightEnd == leftStart
+                : leftStart == sourceStart && leftEnd == sourceStart + leftSpan
+                    && rightStart == leftEnd && rightEnd == sourceEnd;
+        }
+
         // Split a clip at splitTime (project time, not clip-relative).
         // Returns two new clips with correct offsets and lengths.
         // Fades are reset on the cut edges.
