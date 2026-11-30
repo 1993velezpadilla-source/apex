@@ -3684,3 +3684,29 @@ constexpr bool toolHintGestureRegression()
     return true;
 }
 static_assert(toolHintGestureRegression());
+
+
+// The UI must not display stale bar 001:1 while audio playback advances.
+constexpr bool transportClockRegression()
+{
+    using DAW::mobile::transportClockReadout;
+    for (int rate : {44100,48000,96000,192000})
+        for (int n=0; n<256; ++n)
+        {
+            const std::int64_t boundary = static_cast<std::int64_t>(rate) * n / 2;
+            const auto at = transportClockReadout(boundary,rate,120.0);
+            if (at.bar != n/4+1 || at.beat != n%4+1 || at.milliseconds != n*500) return false;
+            if (n>0)
+            {
+                const auto before=transportClockReadout(boundary-1,rate,120.0);
+                if (before.bar != (n-1)/4+1 || before.beat != (n-1)%4+1) return false;
+            }
+        }
+    const auto seek=transportClockReadout(378288,48000.0,120.0);
+    if (seek.bar!=4 || seek.beat!=4 || seek.milliseconds!=7881) return false;
+    const auto tempoChanged=transportClockReadout(48000*8,48000,60.0);
+    if (tempoChanged.bar!=3 || tempoChanged.beat!=1 || tempoChanged.milliseconds!=8000) return false;
+    const auto invalid=transportClockReadout(48000,0,120);
+    return invalid.bar==1 && invalid.beat==1 && invalid.milliseconds==0;
+}
+static_assert(transportClockRegression());
