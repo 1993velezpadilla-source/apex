@@ -453,6 +453,7 @@ namespace ArrangementEditor
         std::function<bool(const DAW::ClipID&)> glueHasVocalTuneState;
         bool glueRenderBusy = false;
         void requestGlueSelected();
+        bool deleteAudioSnapshotsChecked(const std::vector<ArrangementClipModel>& snapshots, const juce::String& label);
         std::function<void(DAW::MidiClip&)> onEngineMidiClipDoubleClicked;
         std::function<void()> onOpenPianoRollRequested;
         std::function<void(double)> onPlayheadMoved;
