@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementUndoCore.h"
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticDspCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueHistoryCore.h"
@@ -988,6 +989,43 @@ public:
         expect(history.undo());
         expectEquals(notifications, 4);
         for (const auto& id : ids) expect(clips.getClip(id) != nullptr);
+
+        beginTest("Checked arrangement Split history retains entries while a fragment is protected");
+        history.clearHistory();
+        ArrangementEditor::ArrangementUndoCore arrangementHistory;
+        bool protectedFragment = false;
+        bool splitApplied = true;
+        int appliedCount = 0, undoneCount = 0;
+        arrangementHistory.executeCommand(
+            std::make_unique<ArrangementEditor::CheckedLambdaArrangementCommand>("Split Clip",
+                [&] { if (protectedFragment || splitApplied) return false;
+                      splitApplied = true; ++appliedCount; return true; },
+                [&] { if (protectedFragment || !splitApplied) return false;
+                      splitApplied = false; ++undoneCount; return true; }, true));
+        expectEquals(history.getUndoCount(), 1);
+        expectEquals(appliedCount, 0);
+        for (int cycle = 0; cycle < 32; ++cycle)
+        {
+            protectedFragment = true;
+            expect(!arrangementHistory.undo());
+            expect(splitApplied);
+            expectEquals(history.getUndoCount(), 1);
+            expectEquals(history.getRedoCount(), 0);
+            protectedFragment = false;
+            expect(arrangementHistory.undo());
+            expect(!splitApplied);
+            protectedFragment = true;
+            expect(!arrangementHistory.redo());
+            expect(!splitApplied);
+            expectEquals(history.getUndoCount(), 0);
+            expectEquals(history.getRedoCount(), 1);
+            protectedFragment = false;
+            expect(arrangementHistory.redo());
+            expect(splitApplied);
+        }
+        expectEquals(appliedCount, 32);
+        expectEquals(undoneCount, 32);
+        history.clearHistory();
 
     }
 };
