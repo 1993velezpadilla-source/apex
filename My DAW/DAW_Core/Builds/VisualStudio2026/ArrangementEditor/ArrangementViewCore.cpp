@@ -6175,7 +6175,7 @@ namespace ArrangementEditor
         cb.cutClip       = [this](ArrangementClipModel* c) { onClipCut(c);       };
         cb.copyClip      = [this](ArrangementClipModel* c) { onClipCopy(c);      };
         cb.duplicateClip = [this](ArrangementClipModel* c) { onClipDuplicate(c); };
-        cb.playlistDestinations = [weakOwner](ArrangementClipModel* c)
+        cb.playlistDestinations = [weakOwner](ArrangementClipModel* c, bool move)
         {
             juce::PopupMenu menu;
             if (!weakOwner || !c || c->locked || !weakOwner->m_engineClipManager
@@ -6195,7 +6195,7 @@ namespace ArrangementEditor
             {
                 if (playlist.id == sourcePlaylist) continue;
                 juce::PopupMenu::Item item(playlist.name);
-                item.action = [weakOwner,stableId,sourceId,trackId,sourcePlaylist,id=playlist.id]
+                item.action = [weakOwner,stableId,sourceId,trackId,sourcePlaylist,id=playlist.id,move]
                 {
                     if (!weakOwner || !weakOwner->m_engineClipManager) return;
                     auto* current = weakOwner->m_clipState.findClip(stableId);
@@ -6204,8 +6204,49 @@ namespace ArrangementEditor
                         || engine->getPlaylistId()!=sourcePlaylist) return;
                     const auto mappedNow=weakOwner->m_uuidToEngineId.find(stableId);
                     if (mappedNow==weakOwner->m_uuidToEngineId.end() || mappedNow->second!=sourceId) return;
-                    weakOwner->publishCopiedAudio(weakOwner->captureCopyAudio({*current}),
-                        {*current},"Add to Playlist",id);
+                    if (!move)
+                    {
+                        weakOwner->publishCopiedAudio(weakOwner->captureCopyAudio({*current}),
+                            {*current},"Copy to Playlist",id);
+                        return;
+                    }
+                    if (!weakOwner->glueProjectFile || !weakOwner->glueTransportStopped
+                        || !weakOwner->glueTransportStopped()) return;
+                    const auto project=weakOwner->glueProjectFile();
+                    auto* manager=weakOwner->m_engineClipManager;
+                    auto* tracks=weakOwner->m_engineTrackManager;
+                    auto guard=[weakOwner,project,manager,tracks,sourceId]()
+                    {
+                        if (!weakOwner || weakOwner->m_viewOnlyMode || weakOwner->glueRenderBusy
+                            || weakOwner->m_voiceCleanerBusy || weakOwner->m_engineClipManager!=manager
+                            || weakOwner->m_engineTrackManager!=tracks || !weakOwner->glueProjectFile
+                            || weakOwner->glueProjectFile()!=project || !weakOwner->glueTransportStopped
+                            || !weakOwner->glueTransportStopped()) return false;
+                        for (const auto& mapping:weakOwner->m_uuidToEngineId)
+                            if (mapping.second==sourceId)
+                                if (auto* model=weakOwner->m_clipState.findClip(mapping.first))
+                                    if (model->locked) return false;
+                        return true;
+                    };
+                    auto exists=[tracks](const DAW::TrackID& tid,const juce::String& pid)
+                    {
+                        auto* t=tracks ? tracks->getTrack(tid) : nullptr;
+                        return t && std::any_of(t->getPlaylists().begin(),t->getPlaylists().end(),
+                            [&](const auto& p){return p.id==pid;});
+                    };
+                    auto changed=[weakOwner](bool applied)
+                    {
+                        if (!weakOwner) return;
+                        weakOwner->refreshAutoCrossfadesForAllTracks();
+                        weakOwner->repaint();
+                        if (weakOwner->onClipEditInfoChanged)
+                            weakOwner->onClipEditInfoChanged(applied ? "Moved to playlist" : "Playlist move undone");
+                    };
+                    if (!DAW::CommandManager::getInstance().executeChecked(
+                        std::make_unique<ClipCheckedPlaylistMove>(*manager,sourceId,trackId,
+                            sourcePlaylist,id,guard,exists,changed)))
+                        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
+                            "APEX Playlists","Cannot move clip safely. Check the destination for overlapping audio.");
                 };
                 menu.addItem(item);
             }
@@ -7572,7 +7613,7 @@ namespace ArrangementEditor
             if (playlistOverride.isEmpty()) safe->m_selection.setSelection(selected);
             safe->refreshAutoCrossfadesForAllTracks();
             if (playlistOverride.isNotEmpty() && safe->onClipEditInfoChanged)
-                safe->onClipEditInfoChanged(applied ? "Added to playlist" : "Playlist copy undone");
+                safe->onClipEditInfoChanged(applied ? "Copied to playlist" : "Playlist copy undone");
         };
         if (!DAW::CommandManager::getInstance().executeChecked(std::make_unique<ClipCheckedCopy>(
             *manager,*files,sources,dest,label,guard,changed,
