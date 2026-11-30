@@ -337,17 +337,17 @@ namespace ArrangementEditor
     {
         // Third small pill after M/S. All three controls remain in the
         // 16-pixel clip header, not over the waveform or text.
-        return visibleHeaderButtons() >= 3 ? juce::Rectangle<int>(2 + 2 * (kHeaderButtonW + 2), 0, kHeaderButtonW, clipHeaderHeight()) : juce::Rectangle<int>{};
+        return headerButtonRect(2);
     }
 
     juce::Rectangle<int> ClipRenderCore::muteButtonRect() const
     {
-        return visibleHeaderButtons() >= 1 ? juce::Rectangle<int>(2, 0, kHeaderButtonW, clipHeaderHeight()) : juce::Rectangle<int>{};
+        return headerButtonRect(0);
     }
 
     juce::Rectangle<int> ClipRenderCore::soloButtonRect() const
     {
-        return visibleHeaderButtons() >= 2 ? juce::Rectangle<int>(2 + kHeaderButtonW + 2, 0, kHeaderButtonW, clipHeaderHeight()) : juce::Rectangle<int>{};
+        return headerButtonRect(1);
     }
 
     ClipRenderCore::Zone ClipRenderCore::hitTestZone(juce::Point<int> pos) const
@@ -1363,7 +1363,7 @@ namespace ArrangementEditor
         const auto b   = getLocalBounds();
         const int  bx  = b.getX();
         const int  bw  = b.getWidth();
-        const int  textX = bx + 5 + visibleHeaderButtons() * (kHeaderButtonW + 2);
+        const int  textX = bx + headerLayout().nameX;
         const int  textW = bw - (textX - bx) - 5;
 
         if (textW <= 0)
@@ -1464,7 +1464,7 @@ namespace ArrangementEditor
             && getWidth() >= 40;
         int x = bx + getWidth() - (pianoRollVisible ? 28 : 4);
         const int badgeRight = x;
-        const int minBadgeX = 5 + visibleHeaderButtons() * (kHeaderButtonW + 2);
+        const int minBadgeX = headerLayout().nameX;
         const int badgeY = 1;
         const int badgeH = clipHeaderHeight() - 2;
 
