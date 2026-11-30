@@ -49,6 +49,14 @@ All paths below are relative to `My DAW/DAW_Core`:
 | Desktop Tracking | `Source/TuneLiveCore/ApexTuneLiveRealtimeCore.h` | Causal harmonic renderer; reported zero PDC is not zero wet reaction time |
 | Android Tracking | `Processor::prepareToPlay` spectral path | Current base has an explicitly experimental 18-ms candidate; do not certify it |
 
+## Latest preview
+
+[Studio + zero-PDC Tracking Windows VST3 preview](https://github.com/1993velezpadilla-source/apex/actions/runs/46515307556/artifacts/15426051989).
+Runtime checkpoint `8c5fdf03e1420bd2e3b0bb721aafdf5c724a45a7` passed the real
+external-host gate for both modules. Tracking's independent A440 probe measured
+440.035 Hz and same-sample transient gain 1.0. Zero PDC is separate from pitch
+acquisition and device roundtrip. See ITERATION_2.md for full limits.
+
 ## Work queue and acceptance
 
 1. Reproduce and repair offline renderer alignment/tail loss. Current code primes

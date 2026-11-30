@@ -117,3 +117,32 @@ OFF twin at 44.1/48 kHz, mono/stereo, 40/18-ms profiles, both control clocks,
 phase offsets, long silence/resume and 1..521-sample callbacks: **8 / 8 exact
 output comparisons passed**. The human CI keeps its original bit-exact PCM24
 and audio-quality guards, and now runs this additional identity matrix first.
+
+## Verified external VST3 result
+
+All four focused jobs passed in run 46515307556 at runtime code checkpoint
+`8c5fdf03e1420bd2e3b0bb721aafdf5c724a45a7`: Linux/Windows manual suites,
+live DSP regressions, and both compiled external VST3 modules through the
+real JUCE VST3 host.
+
+| Module | Reported PDC at 48 kHz | Independent interpolated crossing result for 447.69 Hz input targeting A440 |
+| --- | --- | --- |
+| Studio | 1920 samples / 40 ms | 443.785 Hz, +14.8301 cents |
+| Tracking | 0 samples | 440.035 Hz, +0.1385 cents |
+
+Tracking's injected 0.25-FS transient had **same-sample gain 1.0** during active
+tuning. Both modules passed scan/load, parameter/state restoration and actual
+editor construction. These are specified synthetic tests, not a listening,
+end-to-end latency or commercial equivalence certificate.
+
+Download both preview modules:
+https://github.com/1993velezpadilla-source/apex/actions/runs/46515307556/artifacts/15426051989
+
+Archive: 5,707,050 bytes. GitHub SHA-256:
+`0d9fad45301307f96e424dd9b8e5d5ede0f8330d0217fa650056f51dba63d6f5`.
+Expires 2026-12-30. Source and rebuild instructions remain in Git. The subsequent
+generator/QA repair does not change the DSP or VST3 modules in this archive.
+
+Local ASan/UBSan passed the new gain/formant continuity and stereo handoff
+reproductions; leak detection remained disabled due to the environment's
+ptrace/LSan limitation documented in VALIDATION.md.
