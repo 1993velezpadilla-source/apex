@@ -654,7 +654,8 @@ private:
         const bool isMain = id == track->getMainPlaylistId();
         const bool isTarget = id == targetAtOpen;
         const bool isAuditioned = id == track->getAuditionPlaylistId();
-        menu.addItem("Show as Main", !isMain, isMain, [weakThis, id, validContext]
+        menu.addItem("Show as Main", !isMain || track->getAuditionPlaylistId().isNotEmpty(), isMain,
+                     [weakThis, id, validContext]
         {
             if (auto* t = validContext())
                 if (weakThis->modificationAllowed() && t->showPlaylistAsMain(id))
