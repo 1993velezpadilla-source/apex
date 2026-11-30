@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipSplitCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGroupEditCore.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipTimePitchBridgeCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementClipModel.h"
 #include <cmath>
 #include <limits>
@@ -49,6 +50,42 @@ public:
 
         beginTest ("three repeated splits preserve original union");
         testRepeatedSplitsUnion();
+
+        beginTest("Split and copy preserve baked stereo, pan and reverse through real audio clip bridge");
+        for (bool baked : {false,true})
+            for (bool reversed : {false,true})
+                for (float pan : {-1.f,-0.5f,0.f,0.5f,1.f})
+                {
+                    DAW::AudioClip source("source-bridge", "Source");
+                    source.setBakedStereoMix(baked);
+                    source.setClipPan(pan);
+                    source.setReversed(reversed);
+                    source.setSourceStartSample(24000);
+                    source.setSourceEndSample(120000);
+                    auto model = makeClip(2.0,2.0,0.5,24000,120000,0.f,0.f,48000.0);
+                    model.sourceTotalSamples = 160000;
+                    ClipTimePitchBridgeCore::pullFromAudioClip(model,&source);
+                    expect(model.bakedStereoMix == baked && model.reversed == reversed);
+                    expectEquals(model.clipPan,pan);
+                    const auto split = ClipSplitCore::splitClip(model,3.0);
+                    expect(split.valid);
+                    if (!split.valid) continue;
+                    for (auto piece : {split.left,split.right})
+                    {
+                        piece.id = juce::Uuid(); // duplicate / paste model copy
+                        DAW::AudioClip destination("copy-bridge", "Copy");
+                        ClipTimePitchBridgeCore::pushToAudioClip(piece,&destination);
+                        expect(destination.hasBakedStereoMix() == baked);
+                        expect(destination.isReversed() == reversed);
+                        expectEquals(destination.getClipPan(),pan);
+                        DAW::AudioClip reopened("reopen-bridge", "Reopened");
+                        reopened.restoreState(destination.getState());
+                        expect(reopened.hasBakedStereoMix() == baked);
+                        expect(reopened.isReversed() == reversed);
+                        expectEquals(reopened.getClipPan(),pan);
+                    }
+                }
+
 
         beginTest("Group edits never change a locked clip, including a recently split region");
         auto original = makeClip(2.0, 2.0, 0.5, 24000, 120000, 0.1f, 0.2f, 48000.0);
