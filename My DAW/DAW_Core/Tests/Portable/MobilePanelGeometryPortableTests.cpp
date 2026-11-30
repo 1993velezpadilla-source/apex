@@ -3589,3 +3589,26 @@ constexpr bool premiumLaneAlignmentRegression()
 static_assert(premiumLaneAlignmentRegression());
 static_assert(DAW::mobile::physicalLaneTop(0, 100, -1, 0, 44) == 44);
 static_assert(DAW::mobile::physicalLaneTop(1, 100, -1, 0, 44) == 144);
+
+
+// Native Tools overlay is bounded by the arranger band, not the full screen.
+// It never consumes the clock or the permanent Undo/Redo transport.
+constexpr bool premiumToolsPanelSweep()
+{
+    for (int w : {0,1,12,13,44,220,240,280,320,360,393,852})
+        for (int h : {0,1,12,13,44,72,180,320,368,852})
+        {
+            const auto p = DAW::mobile::premiumPhoneToolsPanel(w,h);
+            if (!inside(p,w,h)) return false;
+            if (p.width > 360 || p.height > 368) return false;
+            if (w > 12 && h > 12)
+                if (p.width < 1 || p.height < 1 || p.x < 6 || p.y < 6
+                    || p.x + p.width != w - 6 || p.y + p.height > h - 6)
+                    return false;
+        }
+    return true;
+}
+static_assert(premiumToolsPanelSweep());
+static_assert(DAW::mobile::premiumPhoneToolsColumns(279,true) == 3);
+static_assert(DAW::mobile::premiumPhoneToolsColumns(280,true) == 4);
+static_assert(DAW::mobile::premiumPhoneToolsColumns(393,false) == 2);
