@@ -196,12 +196,12 @@ namespace ArrangementEditor
             g.drawRoundedRectangle(btn.bounds.toFloat().reduced(0.5f), 4.f, 1.f);
 
             const auto iconInk = fromU32(isActive ? 0xFFFFFFFF : Col::text)
-                .withAlpha(btn.tool == EditorTool::Glue ? 0.32f : 1.f);
+                .withAlpha(1.f);
             DAW::phoneui::drawGlyph(g, DAW::phoneui::glyphFor(juce::String(toolName(btn.tool))),
                 btn.bounds.toFloat().withSizeKeepingCentre(20.f,20.f), iconInk);
 
             // Keyboard shortcut hint
-            char key = btn.tool == EditorTool::Glue ? ' ' : toolShortcut(btn.tool);
+            char key = toolShortcut(btn.tool);
             if (key != ' ')
             {
                 g.setColour(fromU32(Col::text).withAlpha(0.5f));
@@ -384,7 +384,11 @@ namespace ArrangementEditor
                         { if (safe && result != 0) safe->m_toolState.setTouchBladeSwipe(result == 1); });
                     return;
                 }
-                if (btn.tool == EditorTool::Glue) return; // pending real audio consolidation
+                if (btn.tool == EditorTool::Glue)
+                {
+                    if (onToolChanged) onToolChanged(btn.tool);
+                    return; // one-shot command, never changes the selection tool
+                }
                 DBG("[Toolbar] Button clicked: " << toolName(btn.tool));
                 m_toolState.setActiveTool(btn.tool);
                 if (onToolChanged) onToolChanged(btn.tool);
@@ -414,7 +418,7 @@ namespace ArrangementEditor
                     : juce::String();
 
                 const juce::String name(toolName(btn.tool));
-                tip = name + (btn.tool == EditorTool::Glue ? juce::String{} : keyStr)
+                tip = name + keyStr
                     + "\n" + DAW::phoneui::toolHint(name);
                 if (btn.tool == EditorTool::Split) tip += "\nRight-click Split to choose touch behavior.";
                 m_currentTooltip = tip;
