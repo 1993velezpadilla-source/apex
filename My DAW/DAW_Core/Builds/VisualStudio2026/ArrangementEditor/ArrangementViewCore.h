@@ -447,6 +447,12 @@ namespace ArrangementEditor
         std::function<void(DAW::Clip&)> onEngineClipVocalTuneRequested;
         std::function<void(DAW::Clip&)> onEngineClipVocalTuneBypassToggled;
         std::function<bool(const DAW::Clip&)> onEngineClipIsVocalTuneBypassed;
+        // Glue requires host-owned project and transport authority.
+        std::function<bool()> glueTransportStopped;
+        std::function<juce::File()> glueProjectFile;
+        std::function<bool(const DAW::ClipID&)> glueHasVocalTuneState;
+        bool glueRenderBusy = false;
+        void requestGlueSelected();
         std::function<void(DAW::MidiClip&)> onEngineMidiClipDoubleClicked;
         std::function<void()> onOpenPianoRollRequested;
         std::function<void(double)> onPlayheadMoved;
