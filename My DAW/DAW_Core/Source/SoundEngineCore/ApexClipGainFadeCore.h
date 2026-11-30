@@ -53,6 +53,13 @@ namespace DAW::SoundEngine
             right = std::sin(angle);
         }
 
+        // Exact same multiplication order for the modern identity realtime
+        // path and offline Glue, avoiding a different rounding at the cut.
+        static float mixIdentitySample(float sample, float gain, float pan, float fade) noexcept
+        {
+            return ((sample * gain) * pan) * fade;
+        }
+
         static float initialGain(float target, bool bakedStereo,
                                  bool hasRenderedVocalSource = false) noexcept
         {
