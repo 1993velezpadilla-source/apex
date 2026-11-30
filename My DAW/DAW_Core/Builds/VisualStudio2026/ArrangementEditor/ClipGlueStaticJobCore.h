@@ -27,6 +27,14 @@ namespace ArrangementEditor::GlueRender
             result.error = "Glue: invalid selection or current render memory limit exceeded.";
             return result;
         }
+        for (const auto& original : selection.originals)
+        {
+            if (!ClipGlueTransaction::supportsDryConsolidation(original))
+            {
+                result.error = "Glue: captured Vocal Tune, clip effects or automation require an isolated DSP render. Original clips unchanged.";
+                return result;
+            }
+        }
         std::vector<AudioSlice> rendered(selection.originals.size());
         for (const auto& slice : selection.plan.slices)
         {
