@@ -5049,41 +5049,8 @@ namespace ArrangementEditor
                     const auto mapping = safe->m_uuidToEngineId.find(id);
                     if (!model || model->locked || mapping == safe->m_uuidToEngineId.end()
                         || mapping->second != engineId) return;
-                    auto command = std::make_shared<DAW::DeleteClipCommand>(
-                        *safe->m_engineClipManager, engineId, safe->m_engineAudioFiles);
-                    auto plugins = std::make_shared<DAW::ClipRegionPluginCore::ClipStateSnapshot>();
-                    if (safe->m_clipRegionPlugins)
-                        *plugins = safe->m_clipRegionPlugins->captureClipState(engineId);
-                    if (!plugins->empty() && !safe->m_pluginFormatManager)
-                    {
-                        if (safe->onClipEditInfoChanged) safe->onClipEditInfoChanged("Cannot safely restore clip FX");
-                        return;
-                    }
-                    std::vector<juce::String> pluginIds;
-                    for (const auto& entry : *plugins) pluginIds.push_back(entry.instanceId);
-                    const auto automation = safe->m_automationManager
-                        ? safe->m_automationManager->captureClipAutomationState(engineId, pluginIds)
-                        : juce::ValueTree{};
-                    auto* manager = safe->m_engineClipManager;
-                    safe->m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
-                        "Erase Clip",
-                        [safe,command,manager]
-                        {
-                            if (safe && safe->m_engineClipManager == manager) command->execute();
-                        },
-                        [safe,command,manager,engineId,plugins,automation]
-                        {
-                            if (!safe || safe->m_engineClipManager != manager) return;
-                            command->undo();
-                            if (!manager->getClip(engineId)) return;
-                            bool ok = true;
-                            if (safe->m_clipRegionPlugins && safe->m_pluginFormatManager && !plugins->empty())
-                                ok = safe->m_clipRegionPlugins->restoreClipState(engineId,*plugins,*safe->m_pluginFormatManager);
-                            if (safe->m_automationManager && automation.isValid())
-                                ok = safe->m_automationManager->restoreClipAutomationState(automation,{engineId}) && ok;
-                            if (!ok && safe->onClipEditInfoChanged)
-                                safe->onClipEditInfoChanged("Undo: clip restored; FX or automation restore incomplete");
-                        }));
+                    // Eraser and keyboard Delete use one checked transaction.
+                    safe->deleteAudioSnapshotsChecked({*model},"Erase Clip");
                 });
                 return;
             }
@@ -7337,8 +7304,6 @@ namespace ArrangementEditor
             const auto& id = mapped->second;
             auto* audio = dynamic_cast<DAW::AudioClip*>(m_engineClipManager->getClip(id));
             if (!audio || !audio->isPlaylistAudible()
-                || m_clipRegionPlugins->hasPluginsForClip(id)
-                || m_automationManager->captureClipAutomationState(id).getNumChildren()>0
                 || glueHasVocalTuneState(id))
                 return {};
             auto cache=m_engineAudioFiles->getCachedAudioSnapshot(id);
@@ -7346,7 +7311,25 @@ namespace ArrangementEditor
                 && !cache->hasReversibleNormalization())) return {};
             ids.push_back(id);
         }
-        return GlueRender::ClipGlueTransaction::capture(*m_engineClipManager,*m_engineAudioFiles,ids);
+        auto snapshots=GlueRender::ClipGlueTransaction::capture(*m_engineClipManager,*m_engineAudioFiles,ids);
+        if (snapshots.size()!=ids.size()) return {};
+        try
+        {
+            for (auto& snapshot:snapshots)
+            {
+                if (m_clipRegionPlugins->hasPluginsForClip(snapshot.id)
+                    && (!m_pluginFormatManager || !glueTransportStopped || !glueTransportStopped())) return {};
+                auto chain=m_clipRegionPlugins->captureClipState(snapshot.id);
+                std::vector<juce::String> pluginIds;
+                for (const auto& entry:chain) pluginIds.push_back(entry.instanceId);
+                if (m_automationManager->captureClipAutomationState(snapshot.id,pluginIds).getNumChildren()>0)
+                    return {}; // automated chains need timeline and parameter remapping
+                if (!chain.empty())
+                    snapshot.fx=std::make_shared<const DAW::ClipRegionPluginCore::ClipStateSnapshot>(std::move(chain));
+            }
+        }
+        catch (...) { return {}; }
+        return snapshots;
     }
 
     bool ArrangementViewCore::publishCopiedAudio(
@@ -7401,7 +7384,8 @@ namespace ArrangementEditor
             safe->refreshAutoCrossfadesForAllTracks();
         };
         if (!DAW::CommandManager::getInstance().executeChecked(std::make_unique<ClipCheckedCopy>(
-            *manager,*files,sources,dest,label,guard,changed))) return fail();
+            *manager,*files,sources,dest,label,guard,changed,
+            CheckedClipFx{m_clipRegionPlugins,m_pluginFormatManager}))) return fail();
         return true;
     }
 
@@ -7436,12 +7420,16 @@ namespace ArrangementEditor
                 || !safe->glueHasVocalTuneState) return false;
             auto* audio = dynamic_cast<DAW::AudioClip*>(manager->getClip(id));
             if (!audio || !audio->isPlaylistAudible()
-                || safe->m_clipRegionPlugins->hasPluginsForClip(id)
-                || safe->m_automationManager->captureClipAutomationState(id).getNumChildren() > 0
                 || safe->glueHasVocalTuneState(id)
                 || (audio->isPeakNormalizeActive() && (!safe->m_engineAudioFiles
                     || !safe->m_engineAudioFiles->getCachedAudioSnapshot(id)
                     || !safe->m_engineAudioFiles->getCachedAudioSnapshot(id)->hasReversibleNormalization())))
+                return false;
+            std::vector<juce::String> pluginIds;
+            for (const auto& entry:safe->m_clipRegionPlugins->getEntriesForClip(id))
+                pluginIds.push_back(entry.instanceId);
+            if ((!pluginIds.empty() && !safe->m_pluginFormatManager)
+                || safe->m_automationManager->captureClipAutomationState(id,pluginIds).getNumChildren()>0)
                 return false;
             for (const auto& mapping : safe->m_uuidToEngineId)
                 if (mapping.second == id)
@@ -7457,7 +7445,7 @@ namespace ArrangementEditor
                 return fail("Selection contains locked, unloaded or externally processed clips. No clips changed.");
             ids.push_back(found->second);
         }
-        auto captured = GlueRender::ClipGlueTransaction::capture(*manager, *files, ids);
+        auto captured = captureCopyAudio(snapshots);
         if (captured.size() != ids.size())
             return fail("Could not preserve the selected audio. No clips changed.");
         auto changed = [safe, ids](bool deleted)
@@ -7472,7 +7460,8 @@ namespace ArrangementEditor
             safe->refreshAutoCrossfadesForAllTracks();
         };
         if (!DAW::CommandManager::getInstance().executeChecked(std::make_unique<ClipCheckedDelete>(
-                *manager,*files,std::move(captured),label,guard,validate,changed)))
+                *manager,*files,std::move(captured),label,guard,validate,changed,
+                CheckedClipFx{m_clipRegionPlugins,m_pluginFormatManager})))
             return fail("Edit could not be safely committed.");
         return true;
     }
