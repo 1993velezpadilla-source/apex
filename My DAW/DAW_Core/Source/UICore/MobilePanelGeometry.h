@@ -6,6 +6,21 @@ namespace DAW::mobile
 {
 struct PanelBounds { int x, y, width, height; };
 
+// Tools occupies only the available arranger band; the time/transport
+// controls remain outside its overlay. The grid adapts to narrow phones.
+constexpr PanelBounds premiumPhoneToolsPanel(int width, int height) noexcept
+{
+    if (width <= 12 || height <= 12) return {};
+    const int w = width - 12 > 360 ? 360 : width - 12;
+    const int h = height - 12 > 368 ? 368 : height - 12;
+    return {width - w - 6, 6, w, h};
+}
+constexpr int premiumPhoneToolsColumns(int width, bool editing) noexcept
+{
+    return editing ? (width >= 280 ? 4 : 3) : 2;
+}
+
+
 // Shared by the arranger, track list and viewport extent calculations.
 constexpr int arrangementToolbarHeight(bool compact) noexcept { return compact ? 0 : 48; }
 constexpr int arrangementRulerHeight(bool compact) noexcept { return compact ? 44 : 32; }
