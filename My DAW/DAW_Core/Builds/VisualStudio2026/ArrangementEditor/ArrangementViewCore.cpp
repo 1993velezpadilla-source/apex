@@ -3793,37 +3793,25 @@ namespace ArrangementEditor
             return;
         }
 
-        // ── Pinned-strip guard (Quick New Track click-through fix) ────────
-        // The toolbar strip is pinned INSIDE the scrollable content at
-        // [scrollY, scrollY + 48]. Pointer-down events in the strip belong
-        // exclusively to the strip layer (real toolbar children, piano-roll
-        // button, lock button, or dead gaps). They must NEVER be interpreted
-        // as lane interactions with content scrolled underneath — no track
-        // selection, rubber band, clip edit, or automation point from a
-        // strip-area press.
+        // Pinned controls are never lane edit targets, even after vertical scrolling.
+        const int stripTop = m_viewportScrollY;
+        const int stripBottom = stripTop + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
+        if (m_viewOnlyBtnBounds.contains(e.getPosition()))
         {
-            const int stripTop = m_viewportScrollY;
-            const int stripBottom = m_viewportScrollY + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader); // toolbar height
-            if (e.getPosition().y >= stripTop && e.getPosition().y < stripBottom)
-            {
-                // The lock button is painted and hit-tested here (it is not
-                // a child component); everything else in the strip is owned
-                // by the toolbar layer or is an inert gap.
-                if (m_viewOnlyBtnBounds.contains(e.getPosition()))
-        {
-            m_viewOnlyMode = ! m_viewOnlyMode;
-            applyViewOnlyMode();
-            repaint();
+            toggleViewOnly();
             return;
         }
-
-        // Free View Mode: view only — no selection, no drags, no marquee.
-        if (m_viewOnlyMode)
+        if (m_lockBtnBounds.contains(e.getPosition()))
+        {
+            toggleHorizontalLock();
             return;
+        }
+        if (e.y >= stripTop && e.y < stripBottom) return;
 
-        // Empty-space gesture setup. Industry model (Logic/Cubasis/GarageBand):
-        // a MOUSE drag starts the marquee immediately; a TOUCH drag scrolls the
-        // timeline. No hold delay — no DAW does that, it just feels laggy.
+        // Free View applies everywhere, not just inside the desktop toolbar.
+        if (m_viewOnlyMode || e.mods.isRightButtonDown()) return;
+        if (e.y < m_viewportScrollY + arrangementContentTop()) return;
+
         m_gestureDownPos = e.getPosition();
         m_holdFired = false;
         m_gestureMoved = false;
@@ -3831,17 +3819,6 @@ namespace ArrangementEditor
         {
             m_gestureStartViewX = viewport->getViewPositionX();
             m_gestureStartViewY = viewport->getViewPositionY();
-        }
-
-        if (m_lockBtnBounds.contains(e.getPosition()))
-                {
-                    m_lockHorizontal = !m_lockHorizontal;
-                    repaint();
-                    return;
-                }
-                appendDebugLog("[mouseDown] pinned-strip guard: consumed by strip layer");
-                return;
-            }
         }
 
         if (m_automationManager != nullptr && m_engineTrackManager != nullptr && m_toolState.getActiveTool() == EditorTool::Draw)
@@ -3964,6 +3941,13 @@ namespace ArrangementEditor
         // Touch navigation (pan / pinch) works in EVERY mode — Free View's
         // whole purpose is free navigation, so this must come before the
         // view-only guard below.
+        if (!m_viewOnlyMode && m_toolState.getActiveTool() == EditorTool::TimeScrub)
+        {
+            const auto time = juce::jmax(0.0, screenXToTime(e.x));
+            setPlayheadPosition(time);
+            if (onPlayheadMoved) onPlayheadMoved(time);
+            return;
+        }
         if (e.source.getType() == juce::MouseInputSource::InputSourceType::touch)
         {
             // Logic iPad: first drag of an unselected clip pans; after
@@ -4024,13 +4008,6 @@ namespace ArrangementEditor
             && (isAutomationComponentAt(e.getPosition()) || isAutomationInteractionBlockingClipAt(e.getPosition())))
             return;
 
-        if (m_toolState.getActiveTool() == EditorTool::TimeScrub)
-        {
-            const auto time = juce::jmax(0.0, screenXToTime(e.x));
-            setPlayheadPosition(time);
-            if (onPlayheadMoved) onPlayheadMoved(time);
-            return;
-        }
         if (m_toolState.getActiveTool() == EditorTool::Select)
         {
             if (m_drag.active || m_drag.pending)
