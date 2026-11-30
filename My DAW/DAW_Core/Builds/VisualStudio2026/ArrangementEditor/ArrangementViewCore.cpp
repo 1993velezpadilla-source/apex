@@ -4620,6 +4620,8 @@ namespace ArrangementEditor
             juce::ValueTree origAutomationState;
             DAW::ClipRegionPluginCore::ClipStateSnapshot origPluginState;
             DAW::AudioFileManager::CachedAudioHandle audioSnapshot;
+            std::shared_ptr<const apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot> tuning;
+            apex::vocaltune::ApexTuneIntegrationCore* integration = nullptr;
             DAW::ClipID origEngineId;
             DAW::ClipID rightEngineId;
             int64_t splitSample = 0;
@@ -4647,12 +4649,18 @@ namespace ArrangementEditor
             if (mapIt == m_uuidToEngineId.end())
                 return;
 
-            // A tuned render/analysis uses its source window. Until the note
-            // partition transaction exists, never silently split tuned audio.
-            if (!glueHasVocalTuneState || glueHasVocalTuneState(mapIt->second))
+            if (!glueHasVocalTuneState) return;
+            if (glueHasVocalTuneState(mapIt->second))
             {
-                if (onClipEditInfoChanged) onClipEditInfoChanged("Split: Vocal Tune state requires preservation.");
-                return;
+                ctx->integration = editVocalTuneIntegration ? editVocalTuneIntegration() : nullptr;
+                auto snapshot = std::make_shared<apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot>();
+                if (!ctx->integration || !glueTransportStopped || !glueTransportStopped()
+                    || !ctx->integration->captureEditSnapshot(mapIt->second, *snapshot))
+                {
+                    if (onClipEditInfoChanged) onClipEditInfoChanged("Split: close Vocal Tune and finish its render first.");
+                    return;
+                }
+                ctx->tuning = std::move(snapshot);
             }
             auto* original = m_engineClipManager->getClip(mapIt->second);
             if (original == nullptr)
@@ -4729,6 +4737,42 @@ namespace ArrangementEditor
                                                            (int64_t)sourceTotalSamples,
                                                            rightSourceEnd);
                 leftSourceEnd = rightSourceStart;
+            }
+
+            // First supported tuned Split path: exact, same-rate source
+            // windows with no independent DSP or fades to restart at the cut.
+            if (ctx->tuning)
+            {
+                const auto& t = *ctx->tuning;
+                const bool exact = audioClip && ctx->audioSnapshot && t.render.valid()
+                    && t.cachedRenderVersion == t.state.renderVersion
+                    && t.render.sampleRate == sourceRate && sourceRate == m_engineSampleRate
+                    && sourceTotalSamples > 0
+                    && t.render.audio->size() == static_cast<std::size_t>(sourceTotalSamples)
+                    && t.state.sourceFile == audioClip->getSourceFile()
+                    && audioClip->getSourceStartSample() == origSourceOffset
+                    && audioClip->getSourceEndSample() == origSourceOffset + origLength
+                    && origTimelineLength == origLength
+                    && leftSourceStart == origSourceOffset && leftSourceEnd == rightSourceOffset
+                    && rightSourceStart == rightSourceOffset
+                    && rightSourceEnd == origSourceOffset + origLength
+                    && rightSourceEnd <= sourceTotalSamples
+                    && !audioClip->isReversed() && !audioClip->hasBakedStereoMix()
+                    && audioClip->getGain() == 1.0f && audioClip->getClipPan() == 0.0f
+                    && audioClip->getFadeInLength() == 0 && audioClip->getFadeOutLength() == 0
+                    && !audioClip->getAutoCrossfadeState().hasAnyRange()
+                    && audioClip->getTimePitchMode() != DAW::TimePitchModeIds::Resample
+                    && DAW::SoundEngine::ApexFallbackTimePitchContractCore::isIdentityModernMode(
+                        audioClip->getPitch(), audioClip->getFineTuneCents(), audioClip->getTimeStretch(),
+                        audioClip->getFormantSemitones(), audioClip->getPreserveFormants())
+                    && ctx->origPluginState.empty()
+                    && ctx->origAutomationState.getNumChildren() == 0
+                    && !ctx->audioSnapshot->hasReversibleNormalization();
+                if (!exact)
+                {
+                    if (onClipEditInfoChanged) onClipEditInfoChanged("Split: this tuned clip needs the extended DSP path.");
+                    return;
+                }
             }
 
             auto leftOffset = origSourceOffset;
@@ -4825,6 +4869,8 @@ namespace ArrangementEditor
                     if (m_engineClipManager->getClip(ctx->rightEngineId) != nullptr
                         && !m_engineClipManager->deleteClip(ctx->rightEngineId))
                         success = false;
+                    if (ctx->tuning && !m_engineClipManager->getClip(ctx->rightEngineId))
+                        ctx->integration->onClipDeleted(ctx->rightEngineId);
                     m_engineAudioFiles->unloadClip(ctx->rightEngineId);
                 }
 
@@ -4999,6 +5045,12 @@ namespace ArrangementEditor
             if (success && shouldFail("automation"))
                 success = false;
 
+            if (success && ctx->tuning)
+                success = ctx->integration->cloneEditSnapshotForSplit(
+                    ctx->origEngineId, ctx->rightEngineId, *ctx->tuning);
+            if (success && shouldFail("tuning"))
+                success = false;
+
             if (success)
             {
                 m_uuidToEngineId[ctx->origVisual.id] = ctx->origEngineId;
@@ -5033,9 +5085,19 @@ namespace ArrangementEditor
             if (safe->m_engineClipManager != manager || safe->m_engineAudioFiles != files
                 || (hasProjectScope && (!safe->glueProjectFile || safe->glueProjectFile() != project))
                 || (safe->glueTransportStopped && !safe->glueTransportStopped())
-                || !safe->glueHasVocalTuneState
-                || safe->glueHasVocalTuneState(ctx->origEngineId)
-                || safe->glueHasVocalTuneState(ctx->rightEngineId))
+                || !safe->glueHasVocalTuneState)
+                return false;
+            if (ctx->tuning)
+            {
+                if (!safe->editVocalTuneIntegration || safe->editVocalTuneIntegration() != ctx->integration
+                    || !safe->glueTransportStopped
+                    || !ctx->integration->matchesEditSnapshot(ctx->origEngineId, *ctx->tuning)
+                    || (undo ? !ctx->integration->matchesEditSnapshot(ctx->rightEngineId, *ctx->tuning)
+                             : ctx->integration->hasEditingState(ctx->rightEngineId)))
+                    return false;
+            }
+            else if (safe->glueHasVocalTuneState(ctx->origEngineId)
+                     || safe->glueHasVocalTuneState(ctx->rightEngineId))
                 return false;
             if (!manager || !manager->getClip(ctx->origEngineId)) return false;
             const bool rightExists = manager->getClip(ctx->rightEngineId) != nullptr;
