@@ -36,7 +36,8 @@ public:
     }
 
     static void show(juce::PopupMenu menu, juce::Component* target,
-                     juce::Point<int> globalScreenPos, Completion completion = {})
+                     juce::Point<int> globalScreenPos, Completion completion = {},
+                     juce::String rootTitle = "APEX")
     {
         auto* top = target != nullptr ? target->getTopLevelComponent() : nullptr;
         if (ApexContextMenuStyle::get().getMode() == ApexContextMenuStyle::Mode::Classic
@@ -53,17 +54,17 @@ public:
         // Never leave stacked input-blocking overlays behind.
         for (int i = top->getNumChildComponents() - 1; i >= 0; --i)
             if (auto* old = dynamic_cast<ApexRadialContextMenu*>(top->getChildComponent(i)))
-                old->closeMenu();
+                old->closeMenu(true, false);
 
         auto* overlay = new ApexRadialContextMenu(std::move(menu),
-                                                   std::move(completion));
+                                                   std::move(completion),std::move(rootTitle));
         top->addAndMakeVisible(overlay);
         overlay->setBounds(top->getLocalBounds());
         overlay->anchor_ = top->getLocalPoint(nullptr, globalScreenPos);
         overlay->computeGeometry();
         overlay->toFront(true);
         overlay->grabKeyboardFocus();
-        overlay->startTimerHz(60); // stops itself after entrance glow settles
+        overlay->beginTransition(120.f);
 
         // MorningDAW-style press/flick/release: when the caller opens the
         // menu during right-button DOWN, the original JUCE component still
@@ -80,6 +81,7 @@ public:
     void resized() override { computeGeometry(); }
     bool keyPressed(const juce::KeyPress& key) override
     {
+        if (closing_) return false;
         if (key == juce::KeyPress::escapeKey || key == juce::KeyPress::backspaceKey)
         {
             backOrClose();
@@ -89,6 +91,22 @@ public:
     }
 
     void paint(juce::Graphics& g) override
+    {
+        const auto bounds=wheelPaintBounds().getIntersection(getLocalBounds());
+        if (bounds.isEmpty()) return;
+        if (!cachedWheel_.isValid() || cachedBounds_!=bounds)
+        {
+            cachedBounds_=bounds;
+            cachedWheel_=juce::Image(juce::Image::ARGB,bounds.getWidth(),bounds.getHeight(),true);
+            juce::Graphics cg(cachedWheel_);
+            cg.setOrigin(-bounds.getX(),-bounds.getY());
+            paintWheel(cg);
+        }
+        g.setOpacity(opacity_);
+        g.drawImageAt(cachedWheel_,bounds.getX(),bounds.getY());
+    }
+
+    void paintWheel(juce::Graphics& g)
     {
         auto items = pageItems();
         const int slots = (int) items.size() + (hasMore() ? 1 : 0);
@@ -100,10 +118,8 @@ public:
         const float step = 2.0f * pi / (float) slots;
 
         // Lightweight opening animation; no entire-screen alpha compositing.
-        const float appear = juce::jlimit(0.0f, 1.0f, age_ / 0.15f);
-        const float scale = 0.95f + 0.05f * appear;
-        const float outer = radius_; // match hit geometry throughout entrance
-        juce::ignoreUnused(scale);
+        constexpr float appear = 1.f; // opacity applied once to cached wheel
+        const float outer = radius_;
         const auto& c = Theme::getInstance().apex.color;
 
         g.setColour(c.deepestA.withAlpha(0.96f * appear));
@@ -162,7 +178,7 @@ public:
                 const auto labelLower = label.toLowerCase();
                 auto glyph = more ? phoneui::Glyph::Tools : phoneui::glyphFor(label);
                 if (labelLower.contains("playlist") || labelLower.contains("takes")
-                    || levels_.back().title == "Add to Playlist") glyph = phoneui::Glyph::Playlist;
+                    || levels_.back().title.contains("to Playlist")) glyph = phoneui::Glyph::Playlist;
                 else if (labelLower.startsWith("rename")) glyph = phoneui::Glyph::Draw;
                 else if (labelLower.startsWith("copy")) glyph = phoneui::Glyph::Duplicate;
                 else if (labelLower.startsWith("paste")) glyph = phoneui::Glyph::SelectAll;
@@ -201,15 +217,16 @@ public:
                          juce::Justification::centred, 1);
         g.setColour(c.textSecondary.withAlpha(0.75f*appear));
         g.setFont(juce::Font(juce::FontOptions(juce::jlimit(8.f,10.f,inner*0.22f))));
-        g.drawFittedText(levels_.size()>1 ? levels_.back().title : "APEX",
+        g.drawFittedText(levels_.back().title,
             {int(centre.x-inner+5),int(centre.y+inner*0.23f),int(inner*2-10),int(inner*0.45f)},
             juce::Justification::centred,1,0.7f);
         // Breadcrumb is informative and never steals a wedge/gesture.
-        if (levels_.size() > 1)
+        if (levels_.size() > 1 || hasMore() || levels_.back().page>0)
         {
             g.setColour(c.textSecondary.withAlpha(appear));
             g.setFont(juce::Font(juce::FontOptions(11.0f)));
-            g.drawFittedText(levels_.back().title,
+            g.drawFittedText(levels_.back().title + "  ·  " + juce::String(levels_.back().page+1)
+                    + "/" + juce::String(juce::jmax(1, int((levels_.back().items.size()+kPageSize-1)/kPageSize))),
                 juce::Rectangle<int>((int)(centre.x - radius_), (int)(centre.y + radius_ + 5),
                                      (int)(radius_ * 2), 18),
                 juce::Justification::centred, 1);
@@ -230,7 +247,7 @@ public:
     }
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (e.eventComponent != this) return; // observed source's original down
+        if (closing_ || e.eventComponent != this) return; // observed source's original down
         pressed_ = true;
         down_ = e.getPosition();
         updateHovered(down_);
@@ -243,6 +260,7 @@ public:
     }
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if (closing_) return;
         if (e.eventComponent != this)
         {
             if (!watchSourceFlick_) return;
@@ -263,6 +281,7 @@ public:
 private:
     void activateAt(juce::Point<int> pos)
     {
+        if (closing_) return;
         const float inner = radius_ * 0.34f;
         if (ApexRadialGeometry::isCentre(pos.x, pos.y, centre_.x, centre_.y, inner))
         {
@@ -308,10 +327,10 @@ private:
         juce::String title;
         std::vector<const juce::PopupMenu::Item*> items;
     };
-    explicit ApexRadialContextMenu(juce::PopupMenu menu, Completion completion)
+    explicit ApexRadialContextMenu(juce::PopupMenu menu, Completion completion, juce::String title)
         : menu_(std::move(menu)), completion_(std::move(completion))
     {
-        levels_.push_back({ &menu_, 0, "APEX", collectItems(menu_) });
+        levels_.push_back({ &menu_, 0, std::move(title), collectItems(menu_) });
         setWantsKeyboardFocus(true);
         setInterceptsMouseClicks(true, true);
         setOpaque(false);
@@ -368,12 +387,21 @@ private:
                     juce::jlimit((int)margin, juce::jmax((int)margin, getHeight() - (int)margin), anchor_.y) };
         repaintWheel();
     }
+    juce::Rectangle<int> wheelPaintBounds() const
+    {
+        const int r=(int)std::ceil(radius_)+32;
+        return {centre_.x-r,centre_.y-r,r*2,r*2};
+    }
     void repaintWheel()
     {
-        // Never invalidate the entire top-level DAW window for hover or
-        // the 180ms opening animation; only the actual pie paint bounds.
-        const int r = (int) std::ceil(radius_) + 40;
-        repaint(centre_.x - r, centre_.y - r, r * 2, r * 2);
+        cachedWheel_={};
+        repaint(wheelPaintBounds());
+    }
+    void beginTransition(float ms)
+    {
+        transitionStart_=juce::Time::getMillisecondCounterHiRes();
+        transitionDuration_=ms;
+        startTimerHz(60);
     }
 
     void updateHovered(juce::Point<int> pos)
@@ -382,6 +410,7 @@ private:
         const int slots = (int)items.size() + (hasMore() ? 1 : 0);
         const int next = ApexRadialGeometry::sectorAt(pos.x, pos.y, centre_.x,
                         centre_.y, radius_ * 0.34f, radius_, slots);
+        if (closing_) return;
         if (next != hovered_)
         {
             hovered_ = next;
@@ -411,14 +440,30 @@ private:
         watchSourceFlick_ = false;
         flickSource_ = nullptr;
     }
-    void closeMenu(bool notifyDismiss = true)
+    void closeMenu(bool notifyDismiss = true, bool animate = true)
     {
+        if (closing_) { if (!animate) finishClose(); return; }
         stopTimer();
         detachFlickSource();
         // JUCE's showMenuAsync always completes with 0 on cancellation.
         // Preserve that contract: mixer/browser components clear their
         // "menu open" state even when the user taps outside or presses Esc.
         auto completion = std::move(completion_);
+        closing_=true;
+        pressed_=false;
+        setInterceptsMouseClicks(false,false);
+        giveAwayKeyboardFocus();
+        if (animate && getParentComponent()!=nullptr && opacity_>0.05f)
+        {
+            closeStartOpacity_=opacity_;
+            beginTransition(90.f);
+        }
+        else finishClose();
+        if (notifyDismiss && completion) completion(0);
+    }
+    void finishClose()
+    {
+        stopTimer();
         if (auto* parent = getParentComponent())
             parent->removeChildComponent(this);
         juce::Component::SafePointer<ApexRadialContextMenu> safe(this);
@@ -426,13 +471,18 @@ private:
         {
             if (safe != nullptr) delete safe.getComponent();
         });
-        if (notifyDismiss && completion) completion(0);
     }
     void timerCallback() override
     {
-        age_ += 1.0f / 60.0f;
-        repaintWheel();
-        if (age_ >= 0.18f) stopTimer();
+        const auto t=juce::jlimit(0.f,1.f,float((juce::Time::getMillisecondCounterHiRes()-transitionStart_)/transitionDuration_));
+        const float ease=1.f-(1.f-t)*(1.f-t)*(1.f-t);
+        opacity_=closing_ ? closeStartOpacity_*(1.f-ease) : ease;
+        repaint(wheelPaintBounds()); // cached pixels only, no new text/path layout
+        if (t>=1.f)
+        {
+            stopTimer();
+            if (closing_) finishClose();
+        }
     }
 
     juce::PopupMenu menu_;
@@ -444,7 +494,11 @@ private:
     juce::Component::SafePointer<juce::Component> flickSource_;
     bool watchSourceFlick_ = false;
     float radius_ = 150.0f;
-    float age_ = 0.0f;
+    juce::Image cachedWheel_;
+    juce::Rectangle<int> cachedBounds_;
+    double transitionStart_=0.0;
+    float transitionDuration_=120.f, opacity_=0.f, closeStartOpacity_=1.f;
+    bool closing_=false;
     int hovered_ = -1;
     bool pressed_ = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ApexRadialContextMenu)
