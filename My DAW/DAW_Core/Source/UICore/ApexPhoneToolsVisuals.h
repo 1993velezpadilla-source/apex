@@ -111,6 +111,8 @@ class ToolButton final : public juce::TextButton
 public:
     explicit ToolButton(const juce::String& name = {}) : juce::TextButton(name) {}
     bool compactHeader = false;
+    juce::String activeToolLabel;
+    void setActiveToolLabel(const juce::String& label) { if (activeToolLabel != label) { activeToolLabel = label; repaint(); } }
     bool editingGrid = false;
     void paintButton(juce::Graphics& g, bool hover, bool down) override
     {
@@ -138,7 +140,7 @@ public:
         if (editingGrid || compactHeader)
         {
             const auto icon = r.removeFromTop(compactHeader ? 23.f : 29.f);
-            drawGlyph(g, glyphFor(raw), icon.withSizeKeepingCentre(compactHeader ? 18.f : 23.f, compactHeader ? 18.f : 23.f), ink);
+            drawGlyph(g, glyphFor(compactHeader && activeToolLabel.isNotEmpty() ? activeToolLabel : raw), icon.withSizeKeepingCentre(compactHeader ? 18.f : 23.f, compactHeader ? 18.f : 23.f), ink);
             g.setColour(ink);
             g.setFont(juce::Font(juce::FontOptions(compactHeader ? 10.f : 11.f)));
             g.drawFittedText(label, r.toNearestInt(), juce::Justification::centred, 2, 0.80f);
