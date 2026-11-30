@@ -2561,7 +2561,7 @@ MainComponent::MainComponent()
         core->glueHasVocalTuneState = [this](const DAW::ClipID& id)
         {
             auto* integration = appCore_.getVocalTuneIntegrationPtr();
-            return integration != nullptr && integration->getClipState(id) != nullptr;
+            return integration != nullptr && integration->hasEditingState(id);
         };
     }
 
