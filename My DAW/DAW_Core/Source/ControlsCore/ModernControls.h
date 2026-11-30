@@ -273,7 +273,8 @@ public:
         {
             const auto glyph = b.withSizeKeepingCentre(juce::jmin(32.f, b.getWidth()), juce::jmin(32.f, b.getHeight()));
             auto ink = icon_ == TransportIcon::Record ? color_ : (isActive_ ? color_.brighter(0.25f) : a.color.textPrimary);
-            if (isPressed_) ink = ink.withAlpha(0.65f);
+            if (!isEnabled()) ink = ink.withAlpha(0.30f);
+            else if (isPressed_) ink = ink.withAlpha(0.65f);
             switch (icon_)
             {
                 case TransportIcon::Play:     Icons::drawPlay(g, glyph, ink); break;
@@ -367,7 +368,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override { isPressed_ = true;  repaint(); }
     void mouseUp   (const juce::MouseEvent& e) override
     {
-        const bool trigger = !flatPhoneStyle_ || (isPressed_ && getLocalBounds().contains(e.getPosition()) && !e.mouseWasDraggedSinceMouseDown());
+        const bool trigger = isEnabled() && (!flatPhoneStyle_ || (isPressed_ && getLocalBounds().contains(e.getPosition()) && !e.mouseWasDraggedSinceMouseDown()));
         isPressed_ = false;
         repaint();
         if (trigger && onClick) onClick();
