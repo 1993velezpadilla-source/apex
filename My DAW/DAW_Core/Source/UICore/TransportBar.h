@@ -791,6 +791,7 @@ private:
             addChildComponent(hint_);
             hint_.setAlwaysOnTop(true);
             hint_.onDismiss = [this] { hintAnchor_ = nullptr; resized(); };
+            viewport_.onVisibleAreaChanged = [this] { updateHintAnchor(); };
             viewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::all);
             const auto& a = Theme::getInstance().apex;
             viewport_.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId, a.color.magenta.withAlpha(0.65f));
@@ -798,6 +799,8 @@ private:
         }
         ~PhoneToolsPage() override
         {
+            viewport_.onVisibleAreaChanged = {};
+            hint_.onDismiss = {};
             viewport_.setViewedComponent(nullptr, false);
             for (auto& item : controls_) item.component->setLookAndFeel(nullptr);
         }
@@ -885,18 +888,34 @@ private:
                     if (++col == columns) { ++row; col = 0; }
                 }
             }
-            if (hint_.isVisible() && hintAnchor_ && layout.hint.height > 0)
-            {
-                const auto anchor = getLocalArea(hintAnchor_, hintAnchor_->getLocalBounds());
-                // Only point at an actual adjacent tool; never point at a
-                // different first-row button when help belongs to a lower row.
-                const bool adjacent = anchor.getY() >= layout.grid.y
-                    && anchor.getY() <= layout.grid.y + 10;
-                hint_.setAnchor(adjacent ? anchor.getCentreX() - layout.hint.x : -1);
-            }
+            updateHintAnchor();
         }
         void clearHint() { hint_.dismiss(); }
     private:
+        void updateHintAnchor()
+        {
+            if (!hint_.isVisible() || !hintAnchor_ || hint_.getHeight() <= 0) return;
+            const auto anchor = getLocalArea(hintAnchor_, hintAnchor_->getLocalBounds());
+            const auto grid = viewport_.getBounds();
+            const int tip = anchor.getCentreX() - hint_.getX();
+            // A scrolling page must never leave the tail pointing at a
+            // different tool. Suppress the tail if its exact centre is
+            // outside the drawable contour rather than clamping sideways.
+            const bool adjacent = anchor.getY() >= grid.getY()
+                && anchor.getY() <= grid.getY() + 10
+                && grid.contains(anchor.getCentreX(), anchor.getY())
+                && tip >= 24 && tip <= hint_.getWidth() - 24;
+            hint_.setAnchor(adjacent ? tip : -1);
+        }
+        class HintViewport final : public juce::Viewport
+        {
+        public:
+            std::function<void()> onVisibleAreaChanged;
+            void visibleAreaChanged(const juce::Rectangle<int>&) override
+            {
+                if (onVisibleAreaChanged) onVisibleAreaChanged();
+            }
+        };
         class Hint final : public juce::Component, private juce::Timer
         {
         public:
@@ -973,7 +992,14 @@ private:
                 g.drawFittedText(text_,content.toNearestInt(),juce::Justification::topLeft,3,0.78f);
             }
             void mouseDown(const juce::MouseEvent&) override { dismiss(); }
-            void timerCallback() override { dismiss(); }
+            void timerCallback() override
+            {
+                // Do not reflow the grid under a pressed mouse/finger.
+                // Auto-close remains armed and completes once released.
+                if (juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
+                { startTimer(100); return; }
+                dismiss();
+            }
         private:
             juce::String title_, text_;
             int anchorX_ = -1;
@@ -983,7 +1009,7 @@ private:
         struct Item { std::unique_ptr<juce::Component> component; bool fullWidth; };
         phoneui::VolumeLook volumeLook_;
         juce::Component content_;
-        juce::Viewport viewport_;
+        HintViewport viewport_;
         std::vector<Item> controls_;
         bool editing_;
     };
