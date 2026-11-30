@@ -940,27 +940,9 @@ public:
                                     weak->onPlaylistStateChanged(weak->track_.getID());
                         });
                     menu.addSeparator();
-                    menu.addItem("Rename Playlist...", true, false, [weak, id]
+                    menu.addItem("Rename Playlist...", true, false, [weak,id]
                     {
-                        if (!weak) return;
-                        juce::String originalName = id;
-                        for (const auto& pl : weak->track_.getPlaylists())
-                            if (pl.id == id) { originalName = pl.name; break; }
-                        auto* prompt = new juce::AlertWindow(
-                            "Rename Playlist", "Enter a new name for this take.",
-                            juce::MessageBoxIconType::QuestionIcon);
-                        prompt->addTextEditor("name", originalName, "Playlist name:");
-                        prompt->addButton("Rename", 1, juce::KeyPress(juce::KeyPress::returnKey));
-                        prompt->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-                        prompt->enterModalState(true, juce::ModalCallbackFunction::create(
-                            [weak, prompt, id](int result)
-                            {
-                                if (result == 1 && weak)
-                                    if (weak->track_.renamePlaylist(
-                                            id, prompt->getTextEditorContents("name").trim()))
-                                        if (weak->onPlaylistStateChanged)
-                                            weak->onPlaylistStateChanged(weak->track_.getID());
-                            }), true);
+                        if (weak) weak->promptRenamePlaylist(id);
                     });
                     menu.addItem("Hide Playlists", true, false, [weak]
                     {
@@ -1444,6 +1426,33 @@ private:
             onSelected(this);
     }
 
+    void promptRenamePlaylist(const juce::String& id)
+    {
+        if (onCanModifyPlaylists && !onCanModifyPlaylists()) return;
+        juce::String name;
+        for (const auto& p : track_.getPlaylists()) if (p.id==id) { name=p.name; break; }
+        if (name.isEmpty()) return;
+        juce::Component::SafePointer<TrackRow> weak(this);
+        auto* prompt = new juce::AlertWindow("Rename Playlist","Enter a new name for this playlist.",
+            juce::MessageBoxIconType::NoIcon);
+        prompt->addTextEditor("name",name,"Playlist name:");
+        prompt->addButton("Rename",1,juce::KeyPress(juce::KeyPress::returnKey));
+        prompt->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+        prompt->enterModalState(true,juce::ModalCallbackFunction::create([weak,prompt,id](int result)
+        {
+            const auto next = result==1 ? prompt->getTextEditorContents("name").trim() : juce::String();
+            if (auto* editor=prompt->getTextEditor("name"))
+            { editor->setWantsKeyboardFocus(false); editor->giveAwayKeyboardFocus(); }
+            prompt->giveAwayKeyboardFocus();
+            juce::Component::SafePointer<juce::AlertWindow> safePrompt(prompt);
+            juce::MessageManager::callAsync([safePrompt]() mutable
+            { if (safePrompt) delete safePrompt.getComponent(); });
+            if (weak && next.isNotEmpty() && (!weak->onCanModifyPlaylists || weak->onCanModifyPlaylists())
+                && weak->track_.renamePlaylist(id,next) && weak->onPlaylistStateChanged)
+                weak->onPlaylistStateChanged(weak->track_.getID());
+        }),false);
+    }
+
     void showPlaylistSelectorMenu()
     {
         juce::PopupMenu menu;
@@ -1472,6 +1481,14 @@ private:
                 && weakThis->onCreatePlaylist)
                 weakThis->onCreatePlaylist(weakThis->track_.getID(), true);
         });
+        juce::PopupMenu renameMenu;
+        for (const auto& playlist : track_.getPlaylists())
+        {
+            juce::PopupMenu::Item item(playlist.name);
+            item.action = [weakThis,id=playlist.id] { if (weakThis) weakThis->promptRenamePlaylist(id); };
+            renameMenu.addItem(item);
+        }
+        menu.addSubMenu("Rename Playlist",renameMenu,renameMenu.getNumItems()>0);
         menu.addSeparator();
         const bool autoEnabled = onGetAutoPlaylists && onGetAutoPlaylists();
         menu.addItem("Auto Playlists (top toolbar)", true, autoEnabled,
