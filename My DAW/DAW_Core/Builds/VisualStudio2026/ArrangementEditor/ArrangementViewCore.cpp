@@ -8958,14 +8958,14 @@ int ArrangementViewCore::getLaneTopForIndex(int laneIndex) const noexcept
 {
     return DAW::TrackPlaylistInlineLayoutCore::topOfLane(
         laneIndex, juce::jmax(1, (int)m_zoom.getTrackHeightPx()),
-        getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels);
+        getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels, arrangementContentTop());
 }
 
 int ArrangementViewCore::getLaneIndexForY(int y) const noexcept
 {
     return DAW::TrackPlaylistInlineLayoutCore::laneAtY(
         y, juce::jmax(1, (int)m_zoom.getTrackHeightPx()),
-        getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels);
+        getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels, arrangementContentTop());
 }
 
 void ArrangementViewCore::setInlinePlaylistExpansion(
