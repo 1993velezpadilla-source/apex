@@ -7,6 +7,33 @@ namespace DAW::mobile
 {
 struct PanelBounds { int x, y, width, height; };
 
+// Direct-pointer scissors: horizontal positioning is reversible; a downward
+// gesture freezes the cut coordinate. Only release beyond the commit threshold
+// performs the edit. A second finger or changed navigation epoch cancels it.
+struct SplitSwipeGesture
+{
+    int anchorX = 0, startY = 0, targetX = 0, source = -1;
+    bool down = false, vertical = false, cancelled = false;
+    constexpr void begin(int x, int y, int id) noexcept
+    { anchorX = targetX = x; startY = y; source = id; down = true; vertical = cancelled = false; }
+    constexpr void move(int x, int y, int id, bool valid) noexcept
+    {
+        if (!down || !valid || id != source) { cancelled = true; return; }
+        const int dx = x - anchorX, dy = y - startY;
+        const int absX = dx < 0 ? -dx : dx;
+        if (!vertical && dy >= 12 && dy > absX)
+            vertical = true;
+        if (!vertical) { targetX = x; anchorX = x; }
+    }
+    constexpr bool release(int x, int y, int id, bool valid) noexcept
+    {
+        move(x,y,id,valid);
+        const bool commit = down && !cancelled && vertical && y-startY >= 26;
+        down = false; return commit;
+    }
+};
+
+
 // Use a single atomic sample-position snapshot for both musical and elapsed
 // time. The existing transport and ruler use a fixed four-beat meter.
 struct TransportClockReadout
