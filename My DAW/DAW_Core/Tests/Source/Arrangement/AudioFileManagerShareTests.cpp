@@ -1,5 +1,5 @@
 #include <JuceHeader.h>
-#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueOfflineCore.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueTransactionCore.h"
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/CommandCore/GeneralCommands.h"
@@ -376,3 +376,112 @@ public:
     }
 };
 static GlueOfflineAudioTests glueOfflineAudioTests;
+
+class GlueTransactionTests final : public juce::UnitTest
+{
+public:
+    GlueTransactionTests() : juce::UnitTest("glue.transaction.engine.v1", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor::GlueRender;
+        beginTest("Real engine clips, stable IDs, exact undo/redo and stale selection refusal");
+        DAW::AudioFileManager files;
+        DAW::ClipManager clips;
+        clips.onClipRemoved = [&files](const DAW::ClipID& id) { files.unloadClip(id); };
+        const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("apex-glue-transaction-" + juce::Uuid().toString());
+        struct Cleanup { juce::File dir; ~Cleanup() { dir.deleteRecursively(); } } cleanup{dir};
+
+        std::vector<AudioSlice> input;
+        std::vector<DAW::ClipID> ids;
+        for (int i = 0; i < 4; ++i)
+        {
+            auto* clip = clips.createAudioClip("Vocal take " + juce::String(i), juce::File());
+            expect(clip != nullptr);
+            if (!clip) return;
+            clip->setTrackID("vocal-track");
+            clip->setStartPosition(1000 + i * 250);
+            clip->setLength(100);
+            clip->setSourceOffset(25 + i);
+            clip->setSourceStartSample(25 + i);
+            clip->setSourceEndSample(125 + i);
+            clip->setSelected(true);
+            auto audio = std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            audio->sampleRate = 48000.0;
+            audio->buffer.setSize(1, 200);
+            for (int s = 0; s < 200; ++s)
+                audio->buffer.setSample(0, s, float((s + i) % 64 - 32) / 64.0f);
+            const auto id = clip->getID();
+            ids.push_back(id);
+            files.shareSnapshotForClip(audio, id);
+            input.push_back({{1000 + i * 250, 100, 0, false},
+                files.getCachedAudioSnapshot(id), 25 + i, false});
+        }
+        const auto original = ClipGlueTransaction::capture(clips, files, ids);
+        expectEquals(static_cast<int>(original.size()), 4);
+        if (original.size() != 4) return;
+        const auto staged = stageAudio(input, 48000.0, dir.getChildFile("consolidated.wav"));
+        expect(staged.success, staged.error);
+        if (!staged.success) return;
+        auto prepared = files.prepareAudioFile(staged.file);
+        expect(prepared.result.success);
+        if (!prepared.result.success) return;
+
+        ClipGlueTransaction tx(clips, files, original, staged, prepared);
+        expect(tx.ready());
+        if (!tx.ready()) return;
+        auto* edited = clips.getClip(ids[1]);
+        edited->setStartPosition(9999);
+        expect(!tx.apply(), "A stale offline render may not delete edited clips");
+        expect(clips.getClip(tx.mergedId()) == nullptr);
+        for (const auto& id : ids) expect(clips.getClip(id) != nullptr);
+        edited->setStartPosition(1250);
+
+        for (int cycle = 0; cycle < 32; ++cycle)
+        {
+            expect(tx.apply());
+            if (!tx.isApplied()) return;
+            auto* merged = dynamic_cast<DAW::AudioClip*>(clips.getClip(tx.mergedId()));
+            expect(merged != nullptr);
+            if (!merged) return;
+            expect(merged->getStartPosition() == 1000 && merged->getLength() == 850);
+            expect(merged->getSourceOffset() == 0 && merged->getSourceEndSample() == 850);
+            expectEquals(merged->getTrackID(), juce::String("vocal-track"));
+            for (const auto& id : ids)
+            {
+                expect(clips.getClip(id) == nullptr);
+                expect(!files.getCachedAudioSnapshot(id));
+            }
+            auto mergedAudio = files.getCachedAudioSnapshot(tx.mergedId());
+            expect(mergedAudio != nullptr);
+            if (!mergedAudio) return;
+            bool audioCorrect = true;
+            const auto& buf = mergedAudio->getBufferRef();
+            for (int s = 0; s < 850; ++s)
+            {
+                const int i = s / 250, local = s % 250;
+                const float expected = local < 100
+                    ? original[static_cast<std::size_t>(i)].audio->getBufferRef().getSample(0, 25 + i + local)
+                    : 0.0f;
+                audioCorrect = audioCorrect && buf.getSample(0, s) == expected;
+            }
+            expect(audioCorrect);
+            expect(tx.undo());
+            expect(!tx.isApplied());
+            if (tx.isApplied()) return;
+            expect(clips.getClip(tx.mergedId()) == nullptr);
+            expect(!files.getCachedAudioSnapshot(tx.mergedId()));
+            for (const auto& o : original)
+            {
+                auto* restored = clips.getClip(o.id);
+                expect(restored != nullptr);
+                if (!restored) return;
+                expect(restored->getState().isEquivalentTo(o.state));
+                auto cache = files.getCachedAudioSnapshot(o.id);
+                expect(cache && &cache->getBufferRef() == &o.audio->getBufferRef());
+            }
+        }
+        expect(staged.file.existsAsFile(), "Redo must retain its verified render on disk");
+    }
+};
+static GlueTransactionTests glueTransactionTests;
