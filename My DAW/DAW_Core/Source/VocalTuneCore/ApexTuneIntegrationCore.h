@@ -61,6 +61,7 @@
 
 #include <unordered_map>
 #include <mutex>
+#include <cstdint>
 
 namespace apex { namespace vocaltune {
 
@@ -105,6 +106,7 @@ public:
     //  Returns the stored state or nullopt if this clip has none.
     // -------------------------------------------------------------------------
     const ApexTuneClipState* getClipState (const juce::String& clipId) const;
+    bool hasEditingState (const juce::String& clipId) const;
 
     // -------------------------------------------------------------------------
     //  Entry point [6]: project load restores per-clip state.
@@ -136,6 +138,9 @@ private:
     struct ClipRecord
     {
         ApexTuneClipState   state;
+        std::uint64_t generation = 0;
+        std::uint64_t renderTicket = 0;
+        bool analysisPending = false;
         std::shared_ptr<const std::vector<float>> tunedAudio;   // last render output (shared ownership)
         double              tunedSampleRate = 0.0;
         int                 cachedRenderVersion = -1;
@@ -149,6 +154,7 @@ private:
     IApexTuneEngineAdapter& adapter_;
 
     mutable std::mutex                            recordsMutex_;
+    std::uint64_t nextGeneration_ = 1; // guarded by recordsMutex_
     std::unordered_map<juce::String, ClipRecord>  records_;
     mutable std::unordered_map<juce::String, juce::String> missingAvailabilityReasons_;
 
