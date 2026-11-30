@@ -35,6 +35,24 @@ namespace ArrangementEditor::GlueRender
                 && (!original.automation.isValid() || original.automation.getNumChildren() == 0);
         }
 
+        // A committed, current full-source render is required. Bypassed,
+        // stale, active or unsupported source transforms remain fail-closed.
+        static bool supportsTunedConsolidation(const Original& original)
+        {
+            if (!original.tuning || !original.audio
+                || (original.fx && !original.fx->empty())
+                || original.automation.getNumChildren() != 0) return false;
+            const auto& t = *original.tuning;
+            DAW::AudioClip clip(original.id, "Glue source");
+            clip.restoreState(original.state);
+            return t.state.analyzed && !t.state.bypassed && t.render.valid()
+                && t.cachedRenderVersion == t.state.renderVersion
+                && t.state.sourceFile == clip.getSourceFile()
+                && t.render.sampleRate == original.audio->sampleRate
+                && t.render.audio->size() == static_cast<std::size_t>(original.audio->getBufferRef().getNumSamples())
+                && !clip.hasBakedStereoMix() && !clip.isPeakNormalizeActive();
+        }
+
         static std::vector<Original> capture(DAW::ClipManager& clips,
             DAW::AudioFileManager& files, const std::vector<DAW::ClipID>& ids)
         {
@@ -53,10 +71,11 @@ namespace ArrangementEditor::GlueRender
 
         ClipGlueTransaction(DAW::ClipManager& clips, DAW::AudioFileManager& files,
             std::vector<Original> originals, const StagedAudio& staged,
-            DAW::AudioFileManager::PreparedAudio prepared)
+            DAW::AudioFileManager::PreparedAudio prepared,
+            apex::vocaltune::ApexTuneIntegrationCore* tuning = nullptr)
             : clips_(clips), files_(files), originals_(std::move(originals)),
               prepared_(std::move(prepared)), file_(staged.file),
-              mergedId_(juce::Uuid().toString())
+              mergedId_(juce::Uuid().toString()), tuning_(tuning)
         {
             if (!staged.success || !staged.plan.valid() || originals_.size() < 2
                 || staged.plan.slices.size() != originals_.size()
@@ -65,7 +84,8 @@ namespace ArrangementEditor::GlueRender
                 || !file_.existsAsFile())
                 return;
             for (const auto& original : originals_)
-                if (!supportsDryConsolidation(original)) return;
+                if (!supportsDryConsolidation(original)
+                    && (!tuning_ || !supportsTunedConsolidation(original))) return;
             const auto& buffer = prepared_.decodedSource->getBufferRef();
             if (buffer.getNumSamples() != staged.plan.length
                 || buffer.getNumChannels() < 1 || buffer.getNumChannels() > 2
@@ -130,7 +150,8 @@ namespace ArrangementEditor::GlueRender
                 if (!clip || !audio || !o.audio
                     || &audio->getBufferRef() != &o.audio->getBufferRef()
                     || audio->sampleRate != o.audio->sampleRate
-                    || !sameEditState(clip->getState(), o.state))
+                    || !sameEditState(clip->getState(), o.state)
+                    || !matchesTuning(o))
                     return false;
             }
 
@@ -162,9 +183,11 @@ namespace ArrangementEditor::GlueRender
 
         bool undo()
         {
-            if (!applied_ || !clips_.getClip(mergedId_)) return false;
+            if (!applied_ || !clips_.getClip(mergedId_)
+                || !sameEditState(clips_.getClip(mergedId_)->getState(), mergedState_)
+                || (tuning_ && tuning_->hasEditingState(mergedId_))) return false;
             for (const auto& o : originals_)
-                if (clips_.getClip(o.id)) return false;
+                if (clips_.getClip(o.id) || (tuning_ && tuning_->hasEditingState(o.id))) return false;
 
             std::vector<const Original*> restored;
             for (const auto& o : originals_)
@@ -199,10 +222,18 @@ namespace ArrangementEditor::GlueRender
             return current.isEquivalentTo(expected);
         }
 
+        bool matchesTuning(const Original& original) const
+        {
+            if (original.tuning)
+                return tuning_ && tuning_->matchesEditSnapshot(original.id, *original.tuning);
+            return !tuning_ || !tuning_->hasEditingState(original.id);
+        }
+
         bool remove(const DAW::ClipID& id)
         {
             if (!clips_.deleteClip(id)) return false;
             if (files_.getCachedAudioSnapshot(id)) files_.unloadClip(id);
+            if (tuning_) tuning_->onClipDeleted(id);
             return true;
         }
 
@@ -211,6 +242,11 @@ namespace ArrangementEditor::GlueRender
             auto* clip = clips_.recreateClipFromStateWithId(o.state, o.id);
             if (!clip) return false;
             files_.shareSnapshotForClip(o.audio, o.id);
+            if (o.tuning && (!tuning_ || !tuning_->restoreEditSnapshot(o.id, *o.tuning)))
+            {
+                remove(o.id);
+                return false;
+            }
             clip->notifyStateRestored();
             return true;
         }
@@ -222,6 +258,7 @@ namespace ArrangementEditor::GlueRender
         juce::File file_;
         DAW::ClipID mergedId_;
         juce::ValueTree mergedState_;
+        apex::vocaltune::ApexTuneIntegrationCore* tuning_ = nullptr;
         bool applied_ = false;
     };
 }
