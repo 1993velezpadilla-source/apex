@@ -4,6 +4,7 @@
 #include "../../../Source/PluginHostCore/ClipRegionPluginCore.h"
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
 #include <set>
+#include <functional>
 
 namespace ArrangementEditor::GlueRender
 {
@@ -72,10 +73,11 @@ namespace ArrangementEditor::GlueRender
         ClipGlueTransaction(DAW::ClipManager& clips, DAW::AudioFileManager& files,
             std::vector<Original> originals, const StagedAudio& staged,
             DAW::AudioFileManager::PreparedAudio prepared,
-            apex::vocaltune::ApexTuneIntegrationCore* tuning = nullptr)
+            apex::vocaltune::ApexTuneIntegrationCore* tuning = nullptr,
+            std::function<bool(const DAW::ClipID&)> noExternalEffects = {})
             : clips_(clips), files_(files), originals_(std::move(originals)),
               prepared_(std::move(prepared)), file_(staged.file),
-              mergedId_(juce::Uuid().toString()), tuning_(tuning)
+              mergedId_(juce::Uuid().toString()), tuning_(tuning), noExternalEffects_(std::move(noExternalEffects))
         {
             if (!staged.success || !staged.plan.valid() || originals_.size() < 2
                 || staged.plan.slices.size() != originals_.size()
@@ -151,7 +153,8 @@ namespace ArrangementEditor::GlueRender
                     || &audio->getBufferRef() != &o.audio->getBufferRef()
                     || audio->sampleRate != o.audio->sampleRate
                     || !sameEditState(clip->getState(), o.state)
-                    || !matchesTuning(o))
+                    || !matchesTuning(o)
+                    || (noExternalEffects_ && !noExternalEffects_(o.id)))
                     return false;
             }
 
@@ -185,7 +188,8 @@ namespace ArrangementEditor::GlueRender
         {
             if (!applied_ || !clips_.getClip(mergedId_)
                 || !sameEditState(clips_.getClip(mergedId_)->getState(), mergedState_)
-                || (tuning_ && tuning_->hasEditingState(mergedId_))) return false;
+                || (tuning_ && tuning_->hasEditingState(mergedId_))
+                || (noExternalEffects_ && !noExternalEffects_(mergedId_))) return false;
             for (const auto& o : originals_)
                 if (clips_.getClip(o.id) || (tuning_ && tuning_->hasEditingState(o.id))) return false;
 
@@ -259,6 +263,7 @@ namespace ArrangementEditor::GlueRender
         DAW::ClipID mergedId_;
         juce::ValueTree mergedState_;
         apex::vocaltune::ApexTuneIntegrationCore* tuning_ = nullptr;
+        std::function<bool(const DAW::ClipID&)> noExternalEffects_;
         bool applied_ = false;
     };
 }
