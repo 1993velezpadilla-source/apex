@@ -158,6 +158,28 @@ constexpr int premiumPhoneToolsColumns(int width, bool editing) noexcept
 }
 
 
+// Contextual help is a compact top band, never an overlay over the tool
+// hit targets. Closing it returns the entire page to the scrollable grid.
+struct PhoneToolHintLayout
+{
+    PanelBounds hint{}, grid{};
+};
+constexpr PhoneToolHintLayout phoneToolHintLayout(int width, int height, bool visible) noexcept
+{
+    if (width <= 0 || height <= 0) return {};
+    const int band = visible && width >= 160 && height >= 124
+        ? (height >= 220 ? 76 : 64) : 0;
+    const int cardWidth = width - 16 < 300 ? width - 16 : 300;
+    return {band > 0 ? PanelBounds{(width-cardWidth)/2, 0, cardWidth, band}
+                     : PanelBounds{},
+            {0, band, width, height-band}};
+}
+static_assert(phoneToolHintLayout(340,310,true).hint.y == 0);
+static_assert(phoneToolHintLayout(340,310,true).grid.y == 76);
+static_assert(phoneToolHintLayout(340,310,false).grid.height == 310);
+static_assert(phoneToolHintLayout(150,310,true).hint.height == 0);
+static_assert(phoneToolHintLayout(340,100,true).grid.height == 100);
+
 // Shared by the arranger, track list and viewport extent calculations.
 constexpr int arrangementToolbarHeight(bool compact) noexcept { return compact ? 0 : 48; }
 constexpr int arrangementRulerHeight(bool compact) noexcept { return compact ? 44 : 32; }
