@@ -1602,9 +1602,14 @@ void trackPropertyChanged(Track* track) override
         const auto* owningTrack = trackManager_.getTrack(clip->getTrackID());
         const bool belongsToDisplayedMain = owningTrack == nullptr
             || clip->getPlaylistId() == owningTrack->getMainPlaylistId();
+        if (inlinePlaylistPanel_ && inlinePlaylistTrackId_==clip->getTrackID())
+            inlinePlaylistPanel_->repaint();
         if (!belongsToDisplayedMain)
         {
             const auto aliases = visualIdsForEngine(clip->getID());
+            // A hidden playlist is not deletion. Preserve visual identity
+            // so switching back or undoing a membership move is stable.
+            if (!aliases.empty()) deletedClipVisualIds_[clip->getID()] = aliases.front();
             engineClipIdsToArrangementIds_.erase(clip->getID());
             for (const auto& id : aliases)
             {
