@@ -4,6 +4,7 @@
 #include "TrackPlaylistInlineLayoutCore.h"
 #include <map>
 #include <cmath>
+#include <cstdint>
 #include "../TrackCore/TrackPlaylistCompCore.h"
 #include "../CommandCore/CommandManager.h"
 
@@ -95,6 +96,11 @@ public:
 
     void showForTrack(const TrackID& id, double engineRate)
     {
+        // Invalidate delayed context actions and inline rename from the previous view.
+        ++contextGeneration_;
+        renamePlaylistId_.clear();
+        renameEditor_.setVisible(false);
+        selectionDragging_ = false;
         trackId_ = id;
         sampleRate_ = engineRate > 0 ? engineRate : 44100.0;
         selectedPlaylist_.clear();
@@ -362,7 +368,7 @@ public:
         const auto playlistId = playlist->id;
         if (e.mods.isPopupMenu())
         {
-            openPlaylistMenu(playlistId);
+            openPlaylistMenu(playlistId, e.getScreenPosition());
             return;
         }
         if (juce::Rectangle<int>(126, y + juce::jmax(0,
@@ -613,7 +619,7 @@ private:
         CommandManager::getInstance().execute(std::move(action));
         notifyMutation();
     }
-    void openPlaylistMenu(const juce::String& id)
+    void openPlaylistMenu(const juce::String& id, juce::Point<int> anchor)
     {
         auto* track = tracks_.getTrack(trackId_);
         if (!track) return;
@@ -621,47 +627,74 @@ private:
         // PopupMenu callbacks run asynchronously, and the user can close the
         // project (destroying the panel) while a menu is still open.
         juce::Component::SafePointer<TrackPlaylistPanel> weakThis(this);
-        const bool isMain = id == track->getMainPlaylistId();
-        const bool isTarget = id == track->getTargetPlaylistId();
-        menu.addItem("Show as Main", true, isMain, [weakThis, id]
+        // Bind asynchronous menu actions to the originating view and track.
+        // A newer wheel, project/view switch or deleted lane invalidates them.
+        const auto originTrack = trackId_;
+        const auto generation = ++contextGeneration_;
+        const auto validContext = [weakThis, originTrack, generation, id]() -> Track*
         {
-            if (!weakThis) return;
-            if (auto* t = weakThis->tracks_.getTrack(weakThis->trackId_))
+            if (!weakThis || weakThis->contextGeneration_ != generation
+                || weakThis->trackId_ != originTrack) return nullptr;
+            auto* t = weakThis->tracks_.getTrack(originTrack);
+            if (!t) return nullptr;
+            for (const auto& lane : t->getPlaylists())
+                if (lane.id == id) return t;
+            return nullptr;
+        };
+        const auto selectedAtOpen = selectedPlaylist_;
+        const auto startAtOpen = selectionStart_;
+        const auto endAtOpen = selectionEnd_;
+        const auto targetAtOpen = track->getTargetPlaylistId();
+        const bool isMain = id == track->getMainPlaylistId();
+        const bool isTarget = id == targetAtOpen;
+        const bool isAuditioned = id == track->getAuditionPlaylistId();
+        menu.addItem("Show as Main", !isMain, isMain, [weakThis, id, validContext]
+        {
+            if (auto* t = validContext())
                 if (weakThis->modificationAllowed() && t->showPlaylistAsMain(id))
                     weakThis->notifyMutation();
         });
-        menu.addItem("Set as Comp Target", true, isTarget, [weakThis, id]
+        menu.addItem("Set as Comp Target", !isTarget, isTarget, [weakThis, id, validContext]
         {
-            if (!weakThis) return;
-            if (auto* t = weakThis->tracks_.getTrack(weakThis->trackId_))
+            if (auto* t = validContext())
                 if (weakThis->modificationAllowed() && t->setTargetPlaylist(id))
                     weakThis->notifyMutation();
         });
-        menu.addItem("Solo / Audition", true, false, [weakThis, id]
+        menu.addItem(isAuditioned ? "Stop Audition" : "Solo / Audition", true, isAuditioned,
+                     [weakThis, id, validContext, isAuditioned]
         {
-            if (!weakThis) return;
-            if (auto* t = weakThis->tracks_.getTrack(weakThis->trackId_))
+            if (auto* t = validContext())
+            {
+                // Do not toggle a newly changed audition state by mistake.
+                if ((t->getAuditionPlaylistId() == id) != isAuditioned) return;
                 if (t->soloPlaylistLane(id)) weakThis->notifyMutation();
+            }
         });
         menu.addSeparator();
         menu.addItem("Promote Highlight to Target", id != track->getTargetPlaylistId()
             && selectedPlaylist_ == id && selectionEnd_ > selectionStart_,
-            false, [weakThis, id]
+            false, [weakThis, validContext, selectedAtOpen, startAtOpen, endAtOpen, targetAtOpen]
             {
-                if (!weakThis) return;
-                weakThis->selectedPlaylist_ = id;
-                weakThis->promote();
+                if (auto* t = validContext())
+                    if (weakThis->selectedPlaylist_ == selectedAtOpen
+                        && weakThis->selectionStart_ == startAtOpen
+                        && weakThis->selectionEnd_ == endAtOpen
+                        && t->getTargetPlaylistId() == targetAtOpen)
+                        weakThis->promote();
             });
-        menu.addItem("New Playlist", true, false, [weakThis]
+        menu.addItem("New Playlist", true, false, [weakThis, validContext]
         {
-            if (weakThis) weakThis->createNew(false);
+            if (validContext()) weakThis->createNew(false);
         });
-        menu.addItem("Duplicate Main", true, false, [weakThis]
+        const auto mainAtOpen = track->getMainPlaylistId();
+        menu.addItem("Duplicate Main", true, false, [weakThis, validContext, mainAtOpen]
         {
-            if (weakThis) weakThis->createNew(true);
+            if (auto* t = validContext())
+                if (t->getMainPlaylistId() == mainAtOpen)
+                    weakThis->createNew(true);
         });
         ApexRadialContextMenu::show(std::move(menu), this,
-            getScreenBounds().getCentre(),
+            anchor,
             [weakThis](int) { juce::ignoreUnused(weakThis); });
     }
 
@@ -669,6 +702,7 @@ private:
     ClipManager& clips_;
     AudioFileManager& audioFiles_;
     TrackID trackId_;
+    uint64_t contextGeneration_ = 0;
     double sampleRate_ = 44100.0, viewStart_ = 0.0, viewEnd_ = 44100.0 * 12.0;
     double viewMaxEnd_ = 44100.0 * 12.0;
     juce::String selectedPlaylist_;
