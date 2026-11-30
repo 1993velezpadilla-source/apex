@@ -77,6 +77,10 @@ do not merge or overwrite PR #184 from this independent branch.
 
 ## Current checkpoint
 
+Read [ITERATION_2.md](ITERATION_2.md) first for the continued stereo dropout,
+manual edit-continuity and Tracking VST3 work, including actual REA evidence.
+The original baseline results below remain preserved for comparison.
+
 - Renderer alignment/tail drain, exact neutral/gain-only PCM and overlapping
   consonant protection implemented; 72 focused Release checks passed locally and in Windows/Linux CI.
 - Multi-note split selection and persistent-ID collision fixed through a shared

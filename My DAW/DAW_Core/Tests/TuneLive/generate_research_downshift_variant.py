@@ -18,35 +18,35 @@ original = core.read_text(encoding="utf-8")
 modified = original
 
 
-def exactly_one(old, new):
+def exactly(old, new, expected=1):
     global modified
     count = modified.count(old)
-    if count != 1:
-        raise RuntimeError(f"Expected unique production DSP anchor, found {count}: {old[:100]}")
-    modified = modified.replace(old, new, 1)
+    if count != expected:
+        raise RuntimeError(f"Expected {expected} production DSP anchor(s), found {count}: {old[:100]}")
+    modified = modified.replace(old, new, expected)
 
 
 for header in ("ApexTuneLiveSettings.h", "ApexTuneLiveVoiceControl.h"):
-    exactly_one(f'#include "{header}"', f'#include "../../Source/TuneLiveCore/{header}"')
-exactly_one("namespace APEX { namespace TuneLive {",
+    exactly(f'#include "{header}"', f'#include "../../Source/TuneLiveCore/{header}"')
+exactly("namespace APEX { namespace TuneLive {",
             "namespace APEX { namespace TuneLiveResearch {\nusing namespace APEX::TuneLive;")
-exactly_one("class DspCore final {", "class ResearchCompensatedDspCore final {")
-exactly_one(
+exactly("class DspCore final {", "class ResearchCompensatedDspCore final {")
+exactly(
     "    void prepare(double sampleRate,int maxBlockSize,int numChannels,",
     """    // Explicitly non-shipping opt-in for OFFLINE research only. OFF is
     // required to reproduce shipping output with a byte-identical WAV.
     void setResearchCompensationEnabled(bool value) noexcept {enabled_=value;}
     void prepare(double sampleRate,int maxBlockSize,int numChannels,""")
-exactly_one(
+exactly(
     "                stretch_.setTransposeFactor(std::pow(2.0f,smooth_/12.0f));",
     """                const float corrected=enabled_?experimentalDownshift(smooth_,frequency_):smooth_;
                 stretch_.setTransposeFactor(std::pow(2.0f,corrected/12.0f));""")
-exactly_one(
+exactly(
     "                stretch_.setTransposeFactor(std::exp2(smooth_/12.0f));",
     """                const float corrected=enabled_?experimentalDownshift(smooth_,frequency_):smooth_;
-                stretch_.setTransposeFactor(std::exp2(corrected/12.0f));""")
-exactly_one("private:\n    PitchTracker tracker_;",
-"""private:
+                stretch_.setTransposeFactor(std::exp2(corrected/12.0f));""", expected=2)
+exactly("    PitchTracker tracker_;",
+"""
     // Measured direct-shifter transfer inverse. These knots apply ONLY to
     // stationary synthetic A3/A4, +25/+30c, 48kHz, 40ms, not human voice.
     // Avoid extrapolating either shift amount or vocal pitch to A2/soprano.
