@@ -144,7 +144,8 @@ namespace ArrangementEditor::GlueRender
         bool apply()
         {
             if (applied_ || !ready() || !file_.existsAsFile()
-                || clips_.getClip(mergedId_)) return false;
+                || !vacant(mergedId_)) return false;
+            if (!spanIsClear()) return false;
             for (const auto& o : originals_)
             {
                 auto* clip = clips_.getClip(o.id);
@@ -167,6 +168,8 @@ namespace ArrangementEditor::GlueRender
                 remove(mergedId_);
                 return false;
             }
+            publishedAudio_ = files_.getCachedAudioSnapshot(mergedId_);
+            if (!publishedAudio_) { remove(mergedId_); return false; }
             merged->notifyStateRestored();
 
             std::vector<const Original*> removed;
@@ -186,12 +189,16 @@ namespace ArrangementEditor::GlueRender
 
         bool undo()
         {
+            const auto mergedAudio = files_.getCachedAudioSnapshot(mergedId_);
             if (!applied_ || !clips_.getClip(mergedId_)
+                || !mergedAudio || !publishedAudio_
+                || &mergedAudio->getBufferRef() != &publishedAudio_->getBufferRef()
+                || mergedAudio->sampleRate != publishedAudio_->sampleRate
                 || !sameEditState(clips_.getClip(mergedId_)->getState(), mergedState_)
                 || (tuning_ && tuning_->hasEditingState(mergedId_))
                 || (noExternalEffects_ && !noExternalEffects_(mergedId_))) return false;
             for (const auto& o : originals_)
-                if (clips_.getClip(o.id) || (tuning_ && tuning_->hasEditingState(o.id))) return false;
+                if (!vacant(o.id)) return false;
 
             std::vector<const Original*> restored;
             for (const auto& o : originals_)
@@ -224,6 +231,36 @@ namespace ArrangementEditor::GlueRender
             current.removeProperty(selected, nullptr);
             expected.removeProperty(selected, nullptr);
             return current.isEquivalentTo(expected);
+        }
+
+        bool vacant(const DAW::ClipID& id) const
+        {
+            return !clips_.getClip(id) && !files_.getCachedAudioSnapshot(id)
+                && (!tuning_ || !tuning_->hasEditingState(id))
+                && (!noExternalEffects_ || noExternalEffects_(id));
+        }
+
+        bool spanIsClear() const
+        {
+            DAW::AudioClip merged(mergedId_, "Glue span");
+            merged.restoreState(mergedState_);
+            const auto start = merged.getStartPosition();
+            const auto end = start + merged.getLength();
+            for (auto* other : clips_.getAllClips())
+            {
+                if (!other || other->getTrackID() != merged.getTrackID()
+                    || other->getPlaylistId() != merged.getPlaylistId()
+                    || !other->isPlaylistAudible()) continue;
+                bool selected = false;
+                for (const auto& o : originals_) if (o.id == other->getID()) { selected = true; break; }
+                if (selected) continue;
+                auto length = other->getLength();
+                if (auto* ac = dynamic_cast<DAW::AudioClip*>(other)) length = ac->getProcessedTimelineLength();
+                const auto position = other->getStartPosition();
+                if (position < 0 || length <= 0 || position > std::numeric_limits<std::int64_t>::max() - length
+                    || (position < end && position + length > start)) return false;
+            }
+            return true;
         }
 
         bool matchesTuning(const Original& original) const
@@ -259,6 +296,7 @@ namespace ArrangementEditor::GlueRender
         DAW::AudioFileManager& files_;
         std::vector<Original> originals_;
         DAW::AudioFileManager::PreparedAudio prepared_;
+        DAW::AudioFileManager::CachedAudioHandle publishedAudio_;
         juce::File file_;
         DAW::ClipID mergedId_;
         juce::ValueTree mergedState_;
