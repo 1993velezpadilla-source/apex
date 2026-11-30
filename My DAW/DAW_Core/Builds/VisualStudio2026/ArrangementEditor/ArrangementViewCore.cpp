@@ -6309,8 +6309,14 @@ namespace ArrangementEditor
                         std::vector<ClipCheckedCopy::Snapshot> tails;
                         std::vector<ClipCheckedCopy::Destination> tailDest;
                         for (const auto& old:covered)
-                            if (!planPlaylistReplacementTails(old,first,last,weakOwner->m_engineSampleRate,
-                                tails,tailDest)) { failMove(); return; }
+                        {
+                            const auto* live=dynamic_cast<DAW::AudioClip*>(manager->getClip(old.id));
+                            if (!live || live->getProcessedTimelineLength()!=live->getLength()
+                                || ((live->getStartPosition()<first || live->getEndPosition()>last)
+                                    && live->getAutoCrossfadeState().hasAnyRange())
+                                || !planPlaylistReplacementTails(old,first,last,weakOwner->m_engineSampleRate,
+                                    tails,tailDest)) { failMove(); return; }
+                        }
                         auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
                             "Replace covered playlist clips",replacementGuard,validate,
                             ClipCheckedDelete::Changed{},fx);
@@ -7741,8 +7747,14 @@ namespace ArrangementEditor
             std::vector<ClipCheckedCopy::Snapshot> tails;
             std::vector<ClipCheckedCopy::Destination> tailDest;
             for (const auto& old:covered)
-                if (!planPlaylistReplacementTails(old,dest.front().start,
-                    dest.front().start+lengths.front(),rate,tails,tailDest)) return fail();
+            {
+                const auto* live=dynamic_cast<DAW::AudioClip*>(manager->getClip(old.id));
+                const auto first=dest.front().start, last=first+lengths.front();
+                if (!live || live->getProcessedTimelineLength()!=live->getLength()
+                    || ((live->getStartPosition()<first || live->getEndPosition()>last)
+                        && live->getAutoCrossfadeState().hasAnyRange())
+                    || !planPlaylistReplacementTails(old,first,last,rate,tails,tailDest)) return fail();
+            }
             auto targetGuard=[baseGuard,safe,dest]()
             {
                 if (!baseGuard() || !safe->m_engineTrackManager) return false;
