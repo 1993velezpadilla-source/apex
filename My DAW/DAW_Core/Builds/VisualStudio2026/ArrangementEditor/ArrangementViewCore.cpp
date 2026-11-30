@@ -13,6 +13,7 @@
 #include "../../../Source/AutomationCore/AutomationMacroVst3TargetCore.h"
 #include "../../../Source/PluginHostCore/PluginChainCore.h"
 #include "ClipSplitCore.h"
+#include "ClipGroupMoveCore.h"
 #include "ClipGlueStaticJobCore.h"
 #include "ClipGlueHistoryCore.h"
 #include "ClipMuteCore.h"
@@ -5599,6 +5600,47 @@ namespace ArrangementEditor
         return juce::jmax(0, timeToScreenX(snapTimeToGrid(screenXToTime(clampedAnchorX))));
     }
 
+    double ArrangementViewCore::translatedDragTime(double originalTime, int64_t deltaSamples) const
+    {
+        if (deltaSamples == 0) return originalTime;
+        const double rate = juce::jmax(1.0, m_engineSampleRate);
+        return double((int64_t)std::llround(originalTime * rate) + deltaSamples) / rate;
+    }
+
+    std::pair<int64_t, int> ArrangementViewCore::computeGroupDragDelta() const
+    {
+        if (m_drag.items.empty()) return {};
+        const double rate = juce::jmax(1.0, m_engineSampleRate);
+        int64_t earliest = std::numeric_limits<int64_t>::max(), latest = 0;
+        int first = std::numeric_limits<int>::max(), last = 0;
+        double anchorTime = m_drag.items.front().clip.startTime;
+        for (const auto& item : m_drag.items)
+        {
+            const auto sample = (int64_t)std::llround(item.clip.startTime * rate);
+            earliest = std::min(earliest, sample);
+            latest = std::max(latest, sample);
+            first = std::min(first, item.clip.trackIndex);
+            last = std::max(last, item.clip.trackIndex);
+            if (item.clipId == m_drag.clipId) anchorTime = item.clip.startTime;
+        }
+        const int anchorX = m_drag.currentMouse.x - m_drag.mouseOffsetX;
+        const double rawTime = anchorTime + double(anchorX - m_drag.anchorOriginalBounds.getX())
+            / juce::jmax(1.0, m_zoom.getPixelsPerSecond());
+        const double targetTime = m_snapMode == SnapMode::Free ? rawTime : snapTimeToGrid(rawTime);
+        const auto requested = m_lockHorizontal ? int64_t(0)
+            : (int64_t)std::llround(targetTime * rate) - (int64_t)std::llround(anchorTime * rate);
+        const int h = juce::jmax(1, (int)m_zoom.getTrackHeightPx());
+        const int dy = m_drag.currentMouse.y - m_drag.mouseOffsetY - m_drag.anchorOriginalBounds.getY();
+        const int requestedTracks = getInlineExpandedLaneIndex() >= 0 ? 0
+            : (dy + (dy >= 0 ? h/2 : -h/2))/h;
+        const int firstAllowed = m_engineTrackManager && m_engineTrackManager->hasMasterTrack() ? 1 : 0;
+        const int lastAllowed = m_engineTrackManager ? firstAllowed + m_engineTrackManager->getNumTracks()-1
+            : getArrangementTrackCount()-1;
+        const auto delta = ClipGroupMoveCore::clamp(requested, requestedTracks,
+            earliest, latest, first, last, firstAllowed, lastAllowed);
+        return {delta.samples, delta.tracks};
+    }
+
     int ArrangementViewCore::trackIndexAt(juce::Point<int> pos) const
     {
         const int trackHeight = juce::jmax(1, (int)m_zoom.getTrackHeightPx());
@@ -7706,23 +7748,15 @@ namespace ArrangementEditor
         // Duplicate drags keep their original renderers in place and show a ghost.
         if (m_drag.active && !m_drag.duplicate)
         {
-            const int newAnchorX = computeSnappedDragAnchorX();
-            const int newAnchorY = m_drag.currentMouse.y - m_drag.mouseOffsetY;
-            const int rawDx = newAnchorX - m_drag.anchorOriginalBounds.getX();
-            const int dx = m_lockHorizontal ? 0 : rawDx;
-            const int dy = newAnchorY - m_drag.anchorOriginalBounds.getY();
-
-            const int trackH    = (int)m_zoom.getTrackHeightPx();
-            const int trackDelta = (getInlineExpandedLaneIndex() >= 0 ? 0
-            : (dy + (dy >= 0 ? trackH / 2 : -(trackH / 2))) / trackH);
-            const int snappedDy  = trackDelta * trackH;
+            const auto delta = computeGroupDragDelta();
 
             for (const auto& item : m_drag.items)
             {
                 if (auto* renderer = findClipRendererFor(item.clipId))
                 {
-                    renderer->setBounds(item.bounds.getX() + dx,
-                                        item.bounds.getY() + snappedDy,
+                    renderer->setBounds(timeToScreenX(translatedDragTime(item.clip.startTime, delta.first)),
+                                        item.bounds.getY() + getLaneTopForIndex(item.clip.trackIndex + delta.second)
+                                            - getLaneTopForIndex(item.clip.trackIndex),
                                         item.bounds.getWidth(),
                                         item.bounds.getHeight());
                 }
@@ -7756,26 +7790,15 @@ namespace ArrangementEditor
             }
         }
 
-        // Compute delta in pixels
-        const int newAnchorX  = computeSnappedDragAnchorX();
-        const int newAnchorY  = m_drag.currentMouse.y - m_drag.mouseOffsetY;
-        const int rawDx = newAnchorX - m_drag.anchorOriginalBounds.getX();
-        const int dx = m_lockHorizontal ? 0 : rawDx;
-        const int dy = newAnchorY - m_drag.anchorOriginalBounds.getY();
-
-        const int trackH     = (int)m_zoom.getTrackHeightPx();
-        const int contentTop = arrangementContentTop();
-        const int trackDelta  = (getInlineExpandedLaneIndex() >= 0 ? 0
-            : (dy + (dy >= 0 ? trackH / 2 : -(trackH / 2))) / trackH);
-        const int snappedDy   = trackDelta * trackH;
+        const auto delta = computeGroupDragDelta();
+        const int trackDelta = delta.second;
         std::vector<juce::Uuid> committedIds;
 
         const bool shouldDuplicateOnCommit = m_drag.duplicate;
 
         appendDebugLog("[commitDrag] duplicate=" + juce::String(shouldDuplicateOnCommit ? "true" : "false")
             + " itemCount=" + juce::String((int)m_drag.items.size())
-            + " dx=" + juce::String(dx)
-            + " dy=" + juce::String(dy)
+            + " deltaSamples=" + juce::String((juce::int64)delta.first)
             + " trackDelta=" + juce::String(trackDelta));
 
         // Move or duplicate every captured clip by the same delta.
@@ -7793,9 +7816,8 @@ namespace ArrangementEditor
                 auto* c = m_clipState.findClip(item.clipId);
                 if (c == nullptr) continue;
 
-                const int newX       = juce::jmax(0, item.bounds.getX() + dx);
-                const double newTime = juce::jmax(0.0, screenXToTime(newX));
-                const int newTrack   = clampTrackIndex(item.clip.trackIndex + trackDelta);
+                const double newTime = translatedDragTime(item.clip.startTime, delta.first);
+                const int newTrack = item.clip.trackIndex + trackDelta;
 
                 if (shouldDuplicateOnCommit)
                 {
@@ -7956,21 +7978,19 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::drawGhost(juce::Graphics& g)
     {
-        // Compute pixel delta from drag anchor
-        const int newAnchorX  = computeSnappedDragAnchorX();
-        const int newAnchorY  = m_drag.currentMouse.y - m_drag.mouseOffsetY;
-        const int rawDx = newAnchorX - m_drag.anchorOriginalBounds.getX();
-        const int dx = m_lockHorizontal ? 0 : rawDx;
-        const int dy = newAnchorY - m_drag.anchorOriginalBounds.getY();
-
-        const int trackH     = (int)m_zoom.getTrackHeightPx();
+        const auto delta = computeGroupDragDelta();
+        const int trackDelta = delta.second;
+        const int trackH = juce::jmax(1, (int)m_zoom.getTrackHeightPx());
         const int contentTop = arrangementContentTop();
         const int trackCount = getArrangementTrackCount();
-
-        // Snap dy to nearest track lane increment
-        const int trackDelta  = (getInlineExpandedLaneIndex() >= 0 ? 0
-            : (dy + (dy >= 0 ? trackH / 2 : -(trackH / 2))) / trackH);
-        const int snappedDy   = trackDelta * trackH;
+        const auto* anchor = m_clipState.findClip(m_drag.clipId);
+        const int newAnchorX = anchor ? timeToScreenX(translatedDragTime(anchor->startTime, delta.first))
+                                      : m_drag.anchorOriginalBounds.getX();
+        auto translatedY = [&](const auto& item)
+        {
+            return item.bounds.getY() + getLaneTopForIndex(item.clip.trackIndex + trackDelta)
+                - getLaneTopForIndex(item.clip.trackIndex);
+        };
 
         appendDebugLog("[drawGhost] active=" + juce::String(m_drag.active ? "true" : "false")
             + " duplicate=" + juce::String(m_drag.duplicate ? "true" : "false")
@@ -7978,8 +7998,7 @@ namespace ArrangementEditor
 
         // One-time draw of the drop-lane highlight for the anchor clip
         {
-            const int destTrack = clampTrackIndex(getLaneIndexForY(
-                m_drag.anchorOriginalBounds.getY() + snappedDy));
+            const int destTrack = anchor ? anchor->trackIndex + trackDelta : 0;
             const int laneY = getLaneTopForIndex(destTrack);
             const auto* anchorClip = m_clipState.findClip(m_drag.clipId);
             if (anchorClip)
@@ -8000,15 +8019,14 @@ namespace ArrangementEditor
         for (const auto& item : m_drag.items)
         {
             const auto& clip = item.clip;
-            const int origX  = item.bounds.getX();
             const int clipW  = juce::jmax(4, item.bounds.getWidth());
             const int clipH  = juce::jmax(8, item.bounds.getHeight());
 
             // Use the captured renderer Y so ghosts follow the exact visual rows
             // where the selected clips started, including cross-track selections.
-            const int ghostY = item.bounds.getY() + snappedDy;
-            const int destTrack = clampTrackIndex(getLaneIndexForY(ghostY));
-            const int ghostX = origX + dx;
+            const int ghostY = translatedY(item);
+            const int destTrack = item.clip.trackIndex + trackDelta;
+            const int ghostX = timeToScreenX(translatedDragTime(item.clip.startTime, delta.first));
 
             const juce::Rectangle<float> ghostRect((float)ghostX,
                                                    (float)ghostY + 1.f,
@@ -8153,9 +8171,9 @@ namespace ArrangementEditor
             m_lastGhostLogSignature = ghostLogSignature;
             for (const auto& item : m_drag.items)
             {
-                const int ghostY = item.bounds.getY() + snappedDy;
-                const int destTrack = clampTrackIndex(getLaneIndexForY(ghostY));
-                const int ghostX = item.bounds.getX() + dx;
+                const int ghostY = translatedY(item);
+                const int destTrack = item.clip.trackIndex + trackDelta;
+                const int ghostX = timeToScreenX(translatedDragTime(item.clip.startTime, delta.first));
                 const juce::Rectangle<int> ghostRect(ghostX, ghostY + 1,
                     juce::jmax(4, item.bounds.getWidth()), juce::jmax(8, item.bounds.getHeight()) - 3);
                 const bool visible = ghostRect.getWidth() >= 4 && ghostRect.getHeight() >= 4;
@@ -8174,7 +8192,7 @@ namespace ArrangementEditor
             {
                 for (const auto& item : m_drag.items)
                 {
-                    const int rawDestY = item.bounds.getY() + snappedDy;
+                    const int rawDestY = translatedY(item);
                     if (((rawDestY - contentTop) / trackH) > 2)
                     {
                         appendDebugLog("[WARNING] BUG: hardcoded 3-track clamp");
