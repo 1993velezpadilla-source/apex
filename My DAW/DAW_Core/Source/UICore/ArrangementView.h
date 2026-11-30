@@ -1643,6 +1643,8 @@ void trackPropertyChanged(Track* track) override
             }
             model.sourcePath = audioClip->getSourceFile().getFullPathName().toStdString();
             model.gain = audioClip->getGain();
+            model.clipPan = audioClip->getClipPan();
+            model.bakedStereoMix = audioClip->hasBakedStereoMix();
             model.sourceOffset = (double)audioClip->getSourceOffset() / juce::jmax(1.0, sourceRate);
             model.sourceStartSample = audioClip->getSourceStartSample();
             model.sourceEndSample = audioClip->getSourceEndSample();
@@ -1676,6 +1678,8 @@ void trackPropertyChanged(Track* track) override
 
             model.timePitch.pitchSemitones = audioClip->getPitchTargetSemitones();
             model.timePitch.stretchRatio = audioClip->getTimeStretch();
+            model.timePitch.formantSemitones = audioClip->getFormantSemitones();
+            model.timePitch.preserveFormants = audioClip->getPreserveFormants();
             model.timePitch.fineTuneCents = audioClip->getFineTuneCents();
             model.timePitch.mode = static_cast<ArrangementEditor::TimePitchMode>(audioClip->getTimePitchMode());
             model.reversed = audioClip->isReversed();
