@@ -591,6 +591,54 @@ public:
         }
         expect(preflight().valid(), "Restored selection remains eligible for Glue");
 
+        beginTest("Checked FX Cut/Undo and Copy/Undo preserve chain identity and opaque state");
+        {
+            juce::AudioPluginFormatManager formats;
+            plugins.prepare(48000.0,256);
+            DAW::ClipRegionPluginCore::EntryStateSnapshot fx;
+            fx.instanceId=ids[0]+"_clipfx_fixture";
+            fx.description.name="Unavailable fixture";
+            fx.description.pluginFormatName="Unavailable";
+            fx.description.fileOrIdentifier="fixture";
+            fx.unresolved=true;
+            fx.bypassed=true;
+            const unsigned char bytes[]{3,1,4,1,5,9};
+            fx.state=juce::MemoryBlock(bytes,sizeof(bytes));
+            expect(plugins.restoreClipState(ids[0],{fx},formats));
+            auto attached=original;
+            attached[0].fx=std::make_shared<const DAW::ClipRegionPluginCore::ClipStateSnapshot>(
+                plugins.captureClipState(ids[0]));
+            ArrangementEditor::CheckedClipFx fxAccess{&plugins,&formats};
+            ArrangementEditor::ClipCheckedDelete cutFx(clips,files,attached,"Cut Clips",
+                []{return true;},[](const DAW::ClipID&){return true;},{},fxAccess);
+            using FxCopy=ArrangementEditor::ClipCheckedCopy;
+            std::vector<FxCopy::Destination> targets;
+            for(size_t i=0;i<attached.size();++i)
+                targets.push_back({juce::Uuid().toString(),"vocal-track","main",6000+static_cast<int64_t>(i)*250});
+            FxCopy pasteFx(clips,files,attached,targets,"Paste Clips",[]{return true;},{},fxAccess);
+            for(int cycle=0;cycle<16;++cycle)
+            {
+                expect(cutFx.tryExecute());
+                expect(!plugins.hasPluginsForClip(ids[0]));
+                expect(pasteFx.tryExecute());
+                auto cloned=plugins.captureClipState(targets[0].id);
+                expect(cloned.size()==1);
+                if(cloned.size()==1)
+                {
+                    expect(cloned[0].instanceId!=fx.instanceId);
+                    expect(cloned[0].state==fx.state && cloned[0].bypassed && cloned[0].unresolved);
+                }
+                expect(pasteFx.tryUndo());
+                expect(!plugins.hasPluginsForClip(targets[0].id));
+                expect(cutFx.tryUndo());
+                auto restored=plugins.captureClipState(ids[0]);
+                expect(restored.size()==1 && restored[0].instanceId==fx.instanceId
+                    && restored[0].state==fx.state);
+            }
+            plugins.removeAllEntriesForClip(ids[0]);
+        }
+
+
         beginTest("Clipboard snapshot -> paste -> undo/redo preserves exact source state and cache");
         using Copy = ArrangementEditor::ClipCheckedCopy;
         std::vector<Copy::Destination> destinations;
