@@ -62,6 +62,14 @@ namespace ArrangementEditor
             }
             catch (...) { return false; }
         }
+        // A missing engine clip is not sufficient to prove its ID is vacant.
+        // Never overwrite orphaned attachments left by a delayed worker.
+        bool vacant(const Snapshot& s) const
+        {
+            if (tuning && tuning->hasEditingState(s.id)) return false;
+            if (plugins && plugins->hasPluginsForClip(s.id)) return false;
+            return !automation || automation->captureClipAutomationState(s.id,pluginIds(s)).getNumChildren()==0;
+        }
         bool restore(const Snapshot& s) const
         {
             if (s.fx && !s.fx->empty()
@@ -112,7 +120,8 @@ namespace ArrangementEditor
                 auto* clip = clips_.getClip(s.id);
                 auto audio = files_.getCachedAudioSnapshot(s.id);
                 if (!clip || !audio || !s.audio || !seen.insert(s.id).second
-                    || !validate_(s.id) || !fx_.matches(s) || &audio->getBufferRef() != &s.audio->getBufferRef())
+                    || !validate_(s.id) || !fx_.matches(s) || &audio->getBufferRef() != &s.audio->getBufferRef()
+                    || audio->sampleRate != s.audio->sampleRate)
                     return false;
                 auto now = clip->getState().createCopy();
                 auto before = s.state.createCopy();
@@ -139,7 +148,8 @@ namespace ArrangementEditor
         {
             if (!deleted_ || !guard_ || !guard_()) return false;
             for (const auto& s : snapshots_)
-                if (clips_.getClip(s.id) || !s.audio) return false;
+                if (clips_.getClip(s.id) || !s.audio || files_.getCachedAudioSnapshot(s.id)
+                    || !fx_.vacant(s)) return false;
             std::size_t count = 0;
             for (const auto& s : snapshots_)
             {
