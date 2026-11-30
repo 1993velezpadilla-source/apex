@@ -794,7 +794,8 @@ namespace ArrangementEditor
         double m_clipboardRate = 0.0;
         std::vector<ClipCheckedCopy::Snapshot> captureCopyAudio(const std::vector<ArrangementClipModel>& models);
         bool publishCopiedAudio(const std::vector<ClipCheckedCopy::Snapshot>& sources,
-            const std::vector<ArrangementClipModel>& destinations, const juce::String& label);
+            const std::vector<ArrangementClipModel>& destinations, const juce::String& label,
+            const juce::String& playlistOverride = {});
         bool                              m_clipboardWasCut = false;
 
         // ── Clip drag / ghost ─────────────────────────────────────────────
