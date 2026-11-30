@@ -4349,11 +4349,11 @@ private:
                                     renderChannels,
                                     clipPanGains.first[s],
                                     clipPanGains.second[s]);
-                                float sample = src[(int) readPlan.sourceIndex] * clipGainRamp_[(size_t)s] * panGain;
                                 float fadeGain = computeFadeGain(readPlan.posInClip, (int) clipTimelineLength,
                                                                  fadeInLength, fadeOutLength,
                                                                  fadeInCurve, fadeOutCurve);
-                                dst[s] += sample * fadeGain;
+                                dst[s] += SoundEngine::ApexClipGainFadeCore::mixIdentitySample(
+                                    src[(int) readPlan.sourceIndex], clipGainRamp_[(size_t)s], panGain, fadeGain);
                             }
 
                             // This direct-read path advances no DSP cursor. Mark prior continuity
