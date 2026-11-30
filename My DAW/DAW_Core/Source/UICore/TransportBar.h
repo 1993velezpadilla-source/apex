@@ -263,7 +263,7 @@ public:
         if (tempo_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(tempo_);
         if (projectKey_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(projectKey_);
         if (phoneTools_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(phoneTools_);
-        if (phoneToolsOverlay_ && phoneHeader_.getBounds() != bounds) phoneToolsOverlay_->setVisible(false);
+        if (phoneToolsOverlay_ && (phoneHeader_.getBounds() != bounds || phoneToolsParentBounds_ != parent.getLocalBounds())) phoneToolsOverlay_->setVisible(false);
         phoneHeader_.setBounds(bounds);
         layoutPremiumHeader();
         phoneHeader_.repaint();
@@ -836,7 +836,7 @@ private:
         void resized() override
         {
             viewport_.setBounds(getLocalBounds());
-            const int columns = editing_ ? (getWidth() >= 280 ? 4 : 3) : 2;
+            const int columns = mobile::premiumPhoneToolsColumns(getWidth(), editing_);
             const int cellH = editing_ ? 60 : 50;
             int row = 0, col = 0;
             for (const auto& item : controls_)
@@ -907,9 +907,8 @@ private:
         }
         void resized() override
         {
-            const int w = juce::jmax(0,juce::jmin(360,getWidth()-12));
-            const int h = juce::jmax(0,juce::jmin(368,getHeight()-12));
-            panel_ = {getWidth()-w-6,6,w,h};
+            const auto fit = mobile::premiumPhoneToolsPanel(getWidth(),getHeight());
+            panel_ = {fit.x,fit.y,fit.width,fit.height};
             auto tabs = panel_.withHeight(44).reduced(5,0);
             close_.setBounds(tabs.removeFromRight(44));
             editTab_.setBounds(tabs.removeFromLeft(tabs.getWidth()/2));
@@ -1094,6 +1093,7 @@ private:
         const int top = phoneHeader_.getBottom();
         const int bottom = getY();
         if (bottom <= top) return;
+        phoneToolsParentBounds_ = parent->getLocalBounds();
         phoneToolsOverlay_ = std::move(overlay);
         parent->addAndMakeVisible(*phoneToolsOverlay_);
         phoneToolsOverlay_->setBounds(0, top, parent->getWidth(), bottom - top);
@@ -1185,6 +1185,7 @@ private:
     PhoneHeader phoneHeader_;
     phoneui::ToolButton phoneTools_;
     std::unique_ptr<PhoneToolsOverlay> phoneToolsOverlay_;
+    juce::Rectangle<int> phoneToolsParentBounds_;
     TransportButton undoBtn_{"Undo", juce::Colours::white, TransportIcon::Undo};
     TransportButton redoBtn_{"Redo", juce::Colours::white, TransportIcon::Redo};
     juce::Rectangle<int> headerClockBounds_;
