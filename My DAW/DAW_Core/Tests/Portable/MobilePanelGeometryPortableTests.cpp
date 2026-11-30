@@ -3648,3 +3648,39 @@ static_assert(clipHeaderTouchTargetsRegression());
 static_assert(DAW::mobile::clipHeaderLayout(99,80,true,true).buttonCount == 3);
 static_assert(DAW::mobile::clipHeaderLayout(98,80,true,true).buttonCount == 2);
 static_assert(DAW::mobile::clipHeaderLayout(400,80,true,false).buttonCount == 0);
+
+
+// A hint and an edit must be mutually exclusive. A swipe or a second
+// touch invalidates a pending long press, and each hold can fire only once.
+constexpr bool toolHintGestureRegression()
+{
+    using DAW::mobile::ToolHintGesture;
+    for (int source : {0,1,5,20})
+        for (int dx : {-20,-9,-8,-1,0,1,8,9,20})
+            for (int dy : {-20,-9,-8,-1,0,1,8,9,20})
+                for (bool longPress : {false,true})
+                {
+                    ToolHintGesture g;
+                    g.begin(source);
+                    g.move(source,dx,dy);
+                    const bool stationary = dx >= -8 && dx <= 8 && dy >= -8 && dy <= 8;
+                    if (longPress)
+                    {
+                        if (g.hold() != stationary) return false;
+                        if (g.hold()) return false;
+                    }
+                    if (g.release(source) != (stationary && !longPress)) return false;
+                    if (g.hold() || g.release(source)) return false;
+                    g.begin(source);
+                    g.begin(source+1);
+                    if (g.hold() || g.release(source)) return false;
+                    g.begin(source);
+                    g.move(source+1,0,0);
+                    if (g.hold() || g.release(source)) return false;
+                    g.begin(source);
+                    g.reset();
+                    if (g.hold() || g.release(source)) return false;
+                }
+    return true;
+}
+static_assert(toolHintGestureRegression());
