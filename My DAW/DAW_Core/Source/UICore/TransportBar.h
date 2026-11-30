@@ -229,6 +229,7 @@ public:
         std::function<void()> action;
     };
     std::function<std::vector<PhoneToolEntry>()> phoneEditingTools;
+    std::function<juce::String()> phoneActiveTool;
     std::function<std::vector<PhoneToolEntry>()> phoneTransportTools;
 
     void setPhoneLayout(bool enabled)
@@ -755,7 +756,7 @@ public:
 
     void timerCallback() override
     {
-        if (premiumPhone_) updatePhoneHistoryState();
+        if (premiumPhone_) { updatePhoneHistoryState(); if (phoneActiveTool) phoneTools_.setActiveToolLabel(phoneActiveTool()); }
         if (playBtn_)  playBtn_->setActive(transport_.isPlaying());
         if (recBtn_)   recBtn_->setActive(transport_.isRecording());
         if (loopBtn_)  loopBtn_->setActive(transport_.isLooping());
