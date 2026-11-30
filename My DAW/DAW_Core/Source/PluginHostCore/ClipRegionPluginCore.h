@@ -194,7 +194,8 @@ public:
 
     LoadResult loadForClip(const ClipID& clipId,
                            const juce::PluginDescription& desc,
-                           juce::AudioPluginFormatManager& formatManager)
+                           juce::AudioPluginFormatManager& formatManager,
+                           bool publishImmediately = true)
     {
         jassert(sampleRate_ > 0.0 && "sampleRate_ read before prepareToPlay");
         jassert(blockSize_  > 0   && "blockSize_ read before prepareToPlay");
@@ -240,7 +241,7 @@ public:
 
         auto* raw = entry.get();
         entriesByClip_[clipId].push_back(std::move(entry));
-        publishEntries();
+        if (publishImmediately) publishEntries();
 
         DBG("[ClipRegionPlugin] loaded dedicated plugin=" << desc.name << " clipId=" << clipId);
         return { true, {}, raw->instance.get(), false };
@@ -290,14 +291,14 @@ public:
         snapshot.reserve(it->second.size());
         for (const auto& entry : it->second)
         {
-            if (!entry || !entry->instance)
-                continue;
+            if (!entry) continue;
 
             EntryStateSnapshot saved;
             saved.instanceId = entry->instanceId;
             saved.description = entry->description;
             saved.bypassed = entry->bypassed.load(std::memory_order_acquire);
-            entry->instance->getStateInformation(saved.state);
+            if (entry->instance) entry->instance->getStateInformation(saved.state);
+            else saved.state = entry->unresolvedState;
             snapshot.push_back(std::move(saved));
         }
         return snapshot;
@@ -487,15 +488,24 @@ public:
                           const ClipStateSnapshot& snapshot,
                           juce::AudioPluginFormatManager& formatManager)
     {
-        const auto previous = captureClipState(clipId);
-        removeAllEntriesForClip(clipId);
-
-        if (appendSnapshotEntries(clipId, snapshot, formatManager))
-            return true;
-
-        removeAllEntriesForClip(clipId);
-        (void) appendSnapshotEntries(clipId, previous, formatManager);
-        return false;
+        // Keep the actual previous processors alive. Do not publish any
+        // partially restored chain or attempt to reload the old plugins on failure.
+        std::vector<std::shared_ptr<Entry>> previous;
+        if (auto it = entriesByClip_.find(clipId); it != entriesByClip_.end())
+        {
+            previous = std::move(it->second);
+            entriesByClip_.erase(it);
+        }
+        bool success = false;
+        try { success = appendSnapshotEntries(clipId, snapshot, formatManager); }
+        catch (...) { success = false; }
+        if (!success)
+        {
+            entriesByClip_.erase(clipId);
+            if (!previous.empty()) entriesByClip_[clipId] = std::move(previous);
+        }
+        publishEntries();
+        return success;
     }
 
     /** Clone a chain into a distinct clip-keyed runtime chain. */
@@ -754,22 +764,31 @@ private:
                                const ClipStateSnapshot& snapshot,
                                juce::AudioPluginFormatManager& formatManager)
     {
+        juce::StringArray ids;
         for (const auto& saved : snapshot)
         {
-            auto loaded = loadForClip(clipId, saved.description, formatManager);
-            if (!loaded.success || loaded.instance == nullptr)
+            if (saved.instanceId.isEmpty() || ids.contains(saved.instanceId)
+                || saved.state.getSize() > static_cast<size_t>(std::numeric_limits<int>::max()))
                 return false;
+            ids.add(saved.instanceId);
+            auto loaded = loadForClip(clipId, saved.description, formatManager, false);
+            if (!loaded.success || !loaded.instance) return false;
+            if (saved.state.getSize() > 0)
+                loaded.instance->setStateInformation(saved.state.getData(),
+                    static_cast<int>(saved.state.getSize()));
+            auto* entry = findEntryByInstance(clipId, loaded.instance);
+            if (!entry) return false;
 
-            const auto stateSize = juce::jmin<size_t>(saved.state.getSize(),
-                                                       static_cast<size_t>(std::numeric_limits<int>::max()));
-            if (stateSize > 0)
-                loaded.instance->setStateInformation(saved.state.getData(), static_cast<int>(stateSize));
-
-            if (auto* entry = findEntryByInstance(clipId, loaded.instance))
-                entry->bypassed.store(saved.bypassed, std::memory_order_release);
+            // Historical IDs belong to their original clip. A split/clone
+            // needs a different, deterministic ID for its own automation.
+            const auto prefix = clipId + "_clipfx_";
+            const auto desired = saved.instanceId.startsWith(prefix)
+                ? saved.instanceId : prefix + "clone_" + saved.instanceId;
+            if (auto* collision = findEntryById(clipId, desired); collision && collision != entry)
+                return false;
+            entry->instanceId = desired;
+            entry->bypassed.store(saved.bypassed, std::memory_order_release);
         }
-
-        publishEntries();
         return true;
     }
 
