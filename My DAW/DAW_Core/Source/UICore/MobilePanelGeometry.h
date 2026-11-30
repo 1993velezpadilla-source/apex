@@ -14,6 +14,31 @@ constexpr int arrangementHeaderHeight(bool compact) noexcept
     return arrangementToolbarHeight(compact) + arrangementRulerHeight(compact);
 }
 
+// Physical lane positions and hit tests must share the same header origin.
+// Expanded playlist pixels are virtual takes, not additional routing tracks.
+constexpr int physicalLaneTop(int lane, int height, int expandedLane,
+                              int expandedPixels, int header) noexcept
+{
+    return (header > 0 ? header : 0) + (lane > 0 ? lane : 0) * (height > 0 ? height : 1)
+        + (expandedLane >= 0 && lane > expandedLane && expandedPixels > 0 ? expandedPixels : 0);
+}
+constexpr int physicalLaneAtY(int y, int height, int expandedLane,
+                              int expandedPixels, int header) noexcept
+{
+    const int origin = header > 0 ? header : 0;
+    if (y < origin) return -1;
+    y -= origin;
+    const int h = height > 0 ? height : 1;
+    if (expandedLane >= 0 && expandedPixels > 0)
+    {
+        const int insertedAt = (expandedLane + 1) * h;
+        if (y >= insertedAt && y < insertedAt + expandedPixels) return -1;
+        if (y >= insertedAt + expandedPixels) y -= expandedPixels;
+    }
+    return y / h;
+}
+
+
 // Phone Arrangement keeps programmatic/swipe navigation without showing the
 // desktop scrollbar/zoom chrome. Desktop and iPad retain both scrollbars.
 struct TimelineViewportChrome
