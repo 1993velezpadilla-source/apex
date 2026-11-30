@@ -11,6 +11,7 @@
 #include "ClipBodyColourCore.h"
 #include "ArrangementViewCore.h"
 #include "EditorToolCore.h"
+#include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
 #include "PatternClipRenderer.h"
 #include "../../../Source/DiagnosticsCore/TimelinePaintMetrics.h"
 #include "../../../Source/UICore/CursorThemeCore.h"
@@ -244,6 +245,16 @@ namespace ArrangementEditor
         // Drag status is now painted in the pinned ruler by ArrangementViewCore.
         // Never cover waveform pixels with the opaque trim/fade information.
 
+        const int bladeX = m_bladePreviewX.load(std::memory_order_relaxed);
+        if (bladeX >= 0)
+        {
+            const auto accent = juce::Colour(Col::accent);
+            g.setColour(accent); g.drawVerticalLine(bladeX,0.f,(float)getHeight());
+            auto marker = juce::Rectangle<float>(juce::jlimit(0.f,juce::jmax(0.f,(float)getWidth()-30.f),(float)bladeX-15.f),0.f,30.f,30.f);
+            g.setColour(juce::Colour(Col::bg)); g.fillRoundedRectangle(marker,6.f);
+            DAW::phoneui::drawGlyph(g,DAW::phoneui::Glyph::Split,marker.reduced(5.f),accent);
+        }
+
         // Layer 12: Automation-active dim overlay
         if (m_automationActive)
         {
@@ -420,6 +431,9 @@ namespace ArrangementEditor
         m_touchMenuPending = false;
         m_headerTouchPending = false;
         m_toolTapPending = m_toolTapCancelled = false;
+        m_touchBlade.cancel();
+        m_bladePreviewX.store(-1, std::memory_order_relaxed);
+        repaint();
         if (!m_model)
         {
             if (auto* parent = getParentComponent())
@@ -460,6 +474,20 @@ namespace ArrangementEditor
             {
                 if (DAW::ApexPointerPolicy::isDirect(e))
                 {
+                    if (tool == EditorTool::Split && m_model->locked) return;
+                    if (tool == EditorTool::Split && DAW::ApexPointerPolicy::shouldKineticPan(e)
+                        && view->getToolState().useTouchBladeSwipe())
+                    {
+                        m_toolTapPending = true;
+                        m_toolTapEpoch = view->getTouchGestureEpoch();
+                        m_toolTapMode = (int)tool;
+                        m_touchBlade.begin(e.source.getIndex(), e.getScreenX(), e.getScreenY());
+                        const auto time = view->snapTimeToGrid(view->screenXToTime(e.getEventRelativeTo(view).x));
+                        const int x = juce::roundToInt((time-m_model->startTime)*view->getZoom().getPixelsPerSecond());
+                        m_bladePreviewX.store(juce::jlimit(0,juce::jmax(0,getWidth()-1),x),std::memory_order_relaxed);
+                        repaint();
+                        return;
+                    }
                     // Scrub is continuous seeking rather than a destructive tap.
                     // Pinch remains owned by the global two-finger navigation.
                     if (tool == EditorTool::TimeScrub)
@@ -607,6 +635,23 @@ namespace ArrangementEditor
     {
         if (m_toolTapPending)
         {
+            if (m_toolTapMode == (int)EditorTool::Split && m_touchBlade.active)
+            {
+                auto* view = findParentComponentOfClass<ArrangementViewCore>();
+                if (!view || view->getTouchGestureEpoch() != m_toolTapEpoch || view->getToolState().getActiveTool() != EditorTool::Split
+                    || s_viewOnlyMode.load(std::memory_order_relaxed))
+                    m_touchBlade.cancel();
+                else m_touchBlade.move(e.source.getIndex(),e.getScreenX(),e.getScreenY());
+                if (m_touchBlade.active && m_model && view)
+                {
+                    const auto p = view->getLocalPoint(nullptr,juce::Point<int>(m_touchBlade.aimX,e.getScreenY()));
+                    const auto time = view->snapTimeToGrid(view->screenXToTime(p.x));
+                    const int x = juce::roundToInt((time-m_model->startTime)*view->getZoom().getPixelsPerSecond());
+                    m_bladePreviewX.store(juce::jlimit(0,juce::jmax(0,getWidth()-1),x),std::memory_order_relaxed);
+                }
+                else { m_toolTapCancelled = true; m_bladePreviewX.store(-1,std::memory_order_relaxed); }
+                repaint(); return;
+            }
             if (m_toolTapMode == (int)EditorTool::TimeScrub)
             {
                 if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
@@ -852,6 +897,23 @@ namespace ArrangementEditor
         if (m_toolTapPending)
         {
             m_toolTapPending = false;
+            if (m_toolTapMode == (int)EditorTool::Split && m_touchBlade.active)
+            {
+                const int aim = m_touchBlade.aimX;
+                const bool cut = m_touchBlade.release(e.source.getIndex(),e.getScreenY());
+                m_bladePreviewX.store(-1,std::memory_order_relaxed); repaint();
+                auto* view = findParentComponentOfClass<ArrangementViewCore>();
+                if (cut && view && m_model && !m_model->locked && !s_viewOnlyMode.load(std::memory_order_relaxed)
+                    && view->getTouchGestureEpoch() == m_toolTapEpoch && view->getToolState().getActiveTool() == EditorTool::Split)
+                {
+                    const auto p = view->getLocalPoint(nullptr,juce::Point<int>(aim,e.getScreenY()));
+                    const auto time = view->snapTimeToGrid(view->screenXToTime(p.x));
+                    const auto snapshot = *m_model;
+                    juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ArrangementViewCore>(view),snapshot,time]
+                    { if (safe) safe->performSplit(snapshot,time); });
+                }
+                return;
+            }
             if (m_toolTapMode == (int)EditorTool::TimeScrub) return;
             if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
                 if (!m_toolTapCancelled && !s_viewOnlyMode.load(std::memory_order_relaxed)
