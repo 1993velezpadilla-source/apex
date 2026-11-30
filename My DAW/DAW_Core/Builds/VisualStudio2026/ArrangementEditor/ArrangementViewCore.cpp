@@ -7323,6 +7323,85 @@ namespace ArrangementEditor
     // Standard DAW clip operations
     // =========================================================================
 
+    std::vector<ClipCheckedCopy::Snapshot> ArrangementViewCore::captureCopyAudio(
+        const std::vector<ArrangementClipModel>& models)
+    {
+        std::vector<DAW::ClipID> ids;
+        if (!m_engineClipManager || !m_engineAudioFiles || !m_automationManager
+            || !m_clipRegionPlugins || !glueHasVocalTuneState || !glueProjectFile)
+            return {};
+        for (const auto& model : models)
+        {
+            const auto mapped = m_uuidToEngineId.find(model.id);
+            if (mapped == m_uuidToEngineId.end()) return {};
+            const auto& id = mapped->second;
+            auto* audio = dynamic_cast<DAW::AudioClip*>(m_engineClipManager->getClip(id));
+            if (!audio || !audio->isPlaylistAudible()
+                || m_clipRegionPlugins->hasPluginsForClip(id)
+                || m_automationManager->captureClipAutomationState(id).getNumChildren()>0
+                || glueHasVocalTuneState(id))
+                return {};
+            ids.push_back(id);
+        }
+        return GlueRender::ClipGlueTransaction::capture(*m_engineClipManager,*m_engineAudioFiles,ids);
+    }
+
+    bool ArrangementViewCore::publishCopiedAudio(
+        const std::vector<ClipCheckedCopy::Snapshot>& sources,
+        const std::vector<ArrangementClipModel>& destinations, const juce::String& label)
+    {
+        auto fail = [this]()
+        {
+            const juce::String message = "Cannot safely copy selected audio. Stop playback and verify clip processing and destination tracks.";
+            if (onClipEditInfoChanged) onClipEditInfoChanged(message);
+            juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"APEX Edit",message);
+            return false;
+        };
+        if (sources.empty() || sources.size()!=destinations.size() || m_viewOnlyMode
+            || glueRenderBusy || m_voiceCleanerBusy || !m_engineTrackManager
+            || !m_engineClipManager || !m_engineAudioFiles || !glueTransportStopped
+            || !glueTransportStopped() || !glueProjectFile) return fail();
+        const int master = m_engineTrackManager->hasMasterTrack()?1:0;
+        std::vector<ClipCheckedCopy::Destination> dest;
+        for (const auto& model : destinations)
+        {
+            const int index=model.trackIndex-master;
+            if (index<0 || index>=m_engineTrackManager->getNumTracks()
+                || !std::isfinite(model.startTime) || model.startTime<0) return fail();
+            auto* track=m_engineTrackManager->getTrack(index);
+            if (!track) return fail();
+            dest.push_back({juce::Uuid().toString(),track->getID(),track->getMainPlaylistId(),
+                (int64_t)std::llround(model.startTime*m_engineSampleRate)});
+        }
+        auto* manager=m_engineClipManager;
+        auto* files=m_engineAudioFiles;
+        const auto project=glueProjectFile();
+        const auto rate=m_engineSampleRate;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto guard=[safe,project,rate,manager,files]()
+        {
+            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy
+                && safe->m_engineClipManager==manager && safe->m_engineAudioFiles==files
+                && safe->m_engineSampleRate==rate && safe->glueProjectFile
+                && safe->glueProjectFile()==project && safe->glueTransportStopped
+                && safe->glueTransportStopped();
+        };
+        auto changed=[safe,dest](bool applied)
+        {
+            if (!safe) return;
+            std::set<juce::Uuid> selected;
+            if (applied)
+                for (const auto& mapping:safe->m_uuidToEngineId)
+                    for (const auto& d:dest)
+                        if (mapping.second==d.id) selected.insert(mapping.first);
+            safe->m_selection.setSelection(selected);
+            safe->refreshAutoCrossfadesForAllTracks();
+        };
+        if (!DAW::CommandManager::getInstance().executeChecked(std::make_unique<ClipCheckedCopy>(
+            *manager,*files,sources,dest,label,guard,changed))) return fail();
+        return true;
+    }
+
     bool ArrangementViewCore::deleteAudioSnapshotsChecked(
         const std::vector<ArrangementClipModel>& snapshots, const juce::String& label)
     {
@@ -7407,8 +7486,12 @@ namespace ArrangementEditor
         ArrangementClipModel snapshot = *clip;
         if (m_engineClipManager)
         {
-            if (deleteAudioSnapshotsChecked({snapshot}, "Cut Clip"))
+            auto audio = captureCopyAudio({snapshot});
+            if (audio.size()==1 && deleteAudioSnapshotsChecked({snapshot}, "Cut Clip"))
             {
+                m_clipboardAudio=std::move(audio);
+                m_clipboardProject=glueProjectFile();
+                m_clipboardRate=m_engineSampleRate;
                 m_clipboardClips.assign(1, snapshot);
                 m_clipboardWasCut = true;
             }
@@ -7435,6 +7518,14 @@ namespace ArrangementEditor
         }
         DBG("[CRASH TRACE] action=clip_copy file=ArrangementViewCore track=" << clip->trackIndex
             << " clip=" << formatUuidShort(clip->id));
+        if (m_engineClipManager)
+        {
+            auto audio=captureCopyAudio({*clip});
+            if (audio.size()!=1) { if(onClipEditInfoChanged) onClipEditInfoChanged("Copy: unsupported clip state."); return; }
+            m_clipboardAudio=std::move(audio);
+            m_clipboardProject=glueProjectFile();
+            m_clipboardRate=m_engineSampleRate;
+        }
         m_clipboardClips.assign(1, *clip);
         m_clipboardWasCut = false;
     }
@@ -7454,13 +7545,21 @@ namespace ArrangementEditor
 
         if (snapshots.empty()) return;
 
-        if (cut && m_engineClipManager)
+        if (m_engineClipManager)
         {
-            if (deleteAudioSnapshotsChecked(snapshots, snapshots.size() > 1 ? "Cut Clips" : "Cut Clip"))
+            auto audio=captureCopyAudio(snapshots);
+            if (audio.size()!=snapshots.size())
             {
-                m_clipboardClips = snapshots;
-                m_clipboardWasCut = true;
+                juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"APEX Edit",
+                    "Copy/Cut cannot preserve the selected clip processing. Nothing changed.");
+                return;
             }
+            if (cut && !deleteAudioSnapshotsChecked(snapshots,snapshots.size()>1?"Cut Clips":"Cut Clip")) return;
+            m_clipboardAudio=std::move(audio);
+            m_clipboardProject=glueProjectFile();
+            m_clipboardRate=m_engineSampleRate;
+            m_clipboardClips=snapshots;
+            m_clipboardWasCut=cut;
             return;
         }
         if (cut && (m_viewOnlyMode || std::any_of(snapshots.begin(),snapshots.end(),
@@ -7522,6 +7621,13 @@ namespace ArrangementEditor
         }
 
         if (dupes.empty()) return;
+        if (m_engineClipManager)
+        {
+            std::vector<ArrangementClipModel> originals;
+            for(const auto& id:selected) if(auto* clip=m_clipState.findClip(id)) originals.push_back(*clip);
+            publishCopiedAudio(captureCopyAudio(originals),dupes,dupes.size()>1?"Duplicate Clips":"Duplicate Clip");
+            return;
+        }
 
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             dupes.size() > 1 ? "Duplicate Clips" : "Duplicate Clip",
@@ -7551,6 +7657,11 @@ namespace ArrangementEditor
         ArrangementClipModel dupe = *clip;
         dupe.id        = juce::Uuid();          // new unique ID
         dupe.startTime = clip->startTime + clip->visualLength();
+        if (m_engineClipManager)
+        {
+            publishCopiedAudio(captureCopyAudio({*clip}),{dupe},"Duplicate Clip");
+            return;
+        }
 
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             "Duplicate Clip",
@@ -7712,6 +7823,22 @@ namespace ArrangementEditor
             pastedClips.push_back(pasted);
         }
 
+        if (m_engineClipManager)
+        {
+            if (!glueProjectFile || glueProjectFile()!=m_clipboardProject || m_engineSampleRate!=m_clipboardRate)
+            {
+                if(onClipEditInfoChanged) onClipEditInfoChanged("Clipboard belongs to another project or sample rate.");
+                return;
+            }
+            if (publishCopiedAudio(m_clipboardAudio,pastedClips,pastedClips.size()>1?"Paste Clips":"Paste Clip")
+                && m_clipboardWasCut)
+            {
+                m_clipboardClips.clear();
+                m_clipboardAudio.clear();
+                m_clipboardWasCut=false;
+            }
+            return;
+        }
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             pastedClips.size() > 1 ? "Paste Clips" : "Paste Clip",
             [this, pastedClips]()
@@ -7924,6 +8051,22 @@ namespace ArrangementEditor
         std::vector<juce::Uuid> committedIds;
 
         const bool shouldDuplicateOnCommit = m_drag.duplicate;
+        if (shouldDuplicateOnCommit && m_engineClipManager)
+        {
+            std::vector<ArrangementClipModel> originals, copies;
+            for (const auto& item:m_drag.items)
+            {
+                originals.push_back(item.clip);
+                auto copy=item.clip;
+                copy.id=juce::Uuid();
+                copy.startTime=translatedDragTime(copy.startTime,delta.first);
+                copy.trackIndex+=delta.second;
+                copies.push_back(copy);
+            }
+            cancelClipDragForTouchNavigation();
+            publishCopiedAudio(captureCopyAudio(originals),copies,copies.size()>1?"Duplicate Clips":"Duplicate Clip");
+            return;
+        }
 
         appendDebugLog("[commitDrag] duplicate=" + juce::String(shouldDuplicateOnCommit ? "true" : "false")
             + " itemCount=" + juce::String((int)m_drag.items.size())
