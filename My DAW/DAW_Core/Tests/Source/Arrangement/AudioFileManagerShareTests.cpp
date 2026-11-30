@@ -1070,6 +1070,22 @@ public:
                         expectEquals(int(positions.size()),2);
                         expect(!ArrangementEditor::planPlaylistReplacementTails(original,1030,1070,
                             original.audio->sampleRate*2,pieces,positions));
+                        // 48 kHz source into 24 kHz project: exact two-sample stride.
+                        auto halfRate=original;
+                        halfRate.state=state.createCopy();
+                        halfRate.state.setProperty("length",(juce::int64)50,nullptr);
+                        std::vector<Copy::Snapshot> halfPieces;
+                        std::vector<Copy::Destination> halfDest;
+                        expect(ArrangementEditor::planPlaylistReplacementTails(halfRate,1015,1035,
+                            original.audio->sampleRate/2,halfPieces,halfDest));
+                        expectEquals(int(halfPieces.size()),2);
+                        if(halfPieces.size()==2)
+                        {
+                            expectEquals((int)halfPieces[0].state.getProperty("sourceStartSample"),reverse?90:20);
+                            expectEquals((int)halfPieces[1].state.getProperty("sourceStartSample"),reverse?20:90);
+                            expectEquals((int)halfPieces[0].state.getProperty("length"),15);
+                            expectEquals((int)halfPieces[1].state.getProperty("length"),15);
+                        }
                     }
                 }
                 beginTest("Tuned partial replacement keeps editable render on both retained edges");
