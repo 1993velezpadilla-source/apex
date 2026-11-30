@@ -5542,6 +5542,9 @@ namespace ArrangementEditor
         audioClip->setSourceOffset(juce::jmax((DAW::SamplePosition) 0,
                                    (DAW::SamplePosition) std::llround(clip.sourceOffset * srcRate)));
         audioClip->setGain(clip.gain);
+        if (audioClip->getClipPan() != clip.clipPan) audioClip->setClipPan(clip.clipPan);
+        if (audioClip->hasBakedStereoMix() != clip.bakedStereoMix) audioClip->setBakedStereoMix(clip.bakedStereoMix);
+        if (audioClip->isReversed() != clip.reversed) audioClip->setReversed(clip.reversed);
         audioClip->setMuted(clip.muted
             || (!m_clipAuditionSoloId.isNull() && clip.id != m_clipAuditionSoloId));
         audioClip->setFadeInLength((DAW::SamplePosition) std::llround(clip.fadeInLength * m_engineSampleRate));
@@ -7399,7 +7402,18 @@ namespace ArrangementEditor
         auto selected = m_selection.getSelectedIds();
         if (selected.empty()) return;
 
-        // Duplicate EVERY selected clip, each placed right after its source.
+        // Duplicate the selection as a single arrangement, including gaps.
+        double earliest = std::numeric_limits<double>::max(), latest = 0.0;
+        for (const auto& id : selected)
+            if (auto* clip = m_clipState.findClip(id))
+            {
+                earliest = std::min(earliest, clip->startTime);
+                latest = std::max(latest, clip->startTime + clip->visualLength());
+            }
+        if (!std::isfinite(earliest) || latest <= earliest) return;
+        const auto rate = juce::jmax(1.0, m_engineSampleRate);
+        const auto displacement = (int64_t)std::llround(latest * rate)
+            - (int64_t)std::llround(earliest * rate);
         std::vector<ArrangementClipModel> dupes;
         dupes.reserve(selected.size());
         for (auto& id : selected)
@@ -7408,7 +7422,7 @@ namespace ArrangementEditor
             {
                 ArrangementClipModel dupe = *c;
                 dupe.id        = juce::Uuid();          // new unique ID
-                dupe.startTime = c->startTime + c->length;
+                dupe.startTime = translatedDragTime(c->startTime, displacement);
                 dupes.push_back(dupe);
             }
         }
@@ -7442,7 +7456,7 @@ namespace ArrangementEditor
             << " clip=" << formatUuidShort(clip->id));
         ArrangementClipModel dupe = *clip;
         dupe.id        = juce::Uuid();          // new unique ID
-        dupe.startTime = clip->startTime + clip->length;
+        dupe.startTime = clip->startTime + clip->visualLength();
 
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             "Duplicate Clip",
@@ -7569,8 +7583,23 @@ namespace ArrangementEditor
             anchorTrack = juce::jmin(anchorTrack, c.trackIndex);
         }
 
-        const double timeDelta  = time - anchorTime;
-        const int    trackDelta = trackIndex - anchorTrack;
+        if (!std::isfinite(time)) return;
+        const double rate = juce::jmax(1.0, m_engineSampleRate);
+        const auto first = (int64_t)std::llround(anchorTime * rate);
+        int64_t last = first;
+        int lastTrack = anchorTrack;
+        for (const auto& clip : m_clipboardClips)
+        {
+            last = std::max(last, (int64_t)std::llround(clip.startTime * rate));
+            lastTrack = std::max(lastTrack, clip.trackIndex);
+        }
+        const int firstAllowed = m_engineTrackManager && m_engineTrackManager->hasMasterTrack() ? 1 : 0;
+        const int lastAllowed = m_engineTrackManager ? firstAllowed + m_engineTrackManager->getNumTracks()-1
+            : getArrangementTrackCount()-1;
+        if (lastTrack - anchorTrack > lastAllowed - firstAllowed
+            || anchorTrack < firstAllowed || lastTrack > lastAllowed) return;
+        const auto delta = ClipGroupMoveCore::clamp((int64_t)std::llround(time * rate)-first,
+            trackIndex-anchorTrack, first, last, anchorTrack, lastTrack, firstAllowed, lastAllowed);
 
         std::vector<ArrangementClipModel> pastedClips;
         pastedClips.reserve(m_clipboardClips.size());
@@ -7578,8 +7607,8 @@ namespace ArrangementEditor
         {
             ArrangementClipModel pasted = c;
             pasted.id         = juce::Uuid();      // fresh ID
-            pasted.startTime  = c.startTime + timeDelta;
-            pasted.trackIndex = clampTrackIndex(c.trackIndex + trackDelta);
+            pasted.startTime  = translatedDragTime(c.startTime, delta.samples);
+            pasted.trackIndex = c.trackIndex + delta.tracks;
             pastedClips.push_back(pasted);
         }
 
