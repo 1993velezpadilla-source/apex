@@ -3710,3 +3710,47 @@ constexpr bool transportClockRegression()
     return invalid.bar==1 && invalid.beat==1 && invalid.milliseconds==0;
 }
 static_assert(transportClockRegression());
+
+
+// The touch blade is an explicit confirmation gesture, never a tap-to-cut
+// when swipe mode is selected. Horizontal aim does not execute a command.
+constexpr bool touchBladeGestureRegression()
+{
+    using DAW::mobile::TouchBladeGesture;
+    for (int source : {0,1,5})
+        for (int x : {-100,0,48,200,1024})
+            for (int y : {0,100,600})
+            {
+                TouchBladeGesture g;
+                g.begin(source,x,y);
+                if (g.release(source,y)) return false;
+                g.begin(source,x,y);
+                g.move(source,x+50,y+2);
+                if (g.aimX!=x+50 || g.armed) return false;
+                g.move(source,x+50,y+23);
+                if (g.armed || g.release(source,y+23)) return false;
+                g.begin(source,x,y);
+                g.move(source,x+50,y);
+                g.move(source,x+54,y+24);
+                if (!g.armed || g.aimX!=x+50) return false;
+                g.move(source,x+100,y+48);
+                if (g.aimX!=x+50 || !g.release(source,y+48)) return false;
+                if (g.release(source,y+48)) return false;
+                g.begin(source,x,y);
+                g.move(source,x,y-24);
+                if (g.active || g.release(source,y+48)) return false;
+                g.begin(source,x,y);
+                g.move(source,x,y+48);
+                g.move(source,x,y);
+                if (g.release(source,y)) return false;
+                g.begin(source,x,y);
+                g.move(source+1,x,y+48);
+                if (g.release(source,y+48)) return false;
+                g.begin(source,x,y);
+                g.move(source,x,y+48);
+                g.cancel();
+                if (g.release(source,y+48)) return false;
+            }
+    return true;
+}
+static_assert(touchBladeGestureRegression());
