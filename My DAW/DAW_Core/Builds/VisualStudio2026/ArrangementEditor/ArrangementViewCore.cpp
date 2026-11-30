@@ -4647,6 +4647,13 @@ namespace ArrangementEditor
             if (mapIt == m_uuidToEngineId.end())
                 return;
 
+            // A tuned render/analysis uses its source window. Until the note
+            // partition transaction exists, never silently split tuned audio.
+            if (!glueHasVocalTuneState || glueHasVocalTuneState(mapIt->second))
+            {
+                if (onClipEditInfoChanged) onClipEditInfoChanged("Split: Vocal Tune state requires preservation.");
+                return;
+            }
             auto* original = m_engineClipManager->getClip(mapIt->second);
             if (original == nullptr)
                 return;
