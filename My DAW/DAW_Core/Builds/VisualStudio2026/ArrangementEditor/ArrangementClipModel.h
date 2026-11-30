@@ -22,6 +22,8 @@ namespace ArrangementEditor
         double       sourceOffset    = 0.0;      // trim start into source file
         double       referenceBpm    = 120.0;    // BPM at which this clip was created (for tempo-relative playback)
         float        gain            = 1.f;      // linear, 0..4 (shown as dB)
+        float        clipPan         = 0.f;
+        bool         bakedStereoMix  = false; // preserve unity playback on copies of Glue audio
 
         // --- Legacy pitch/rate fields (kept for backward compat) ---
         // Estos campos se reemplazan por timePitch.pitchSemitones y
