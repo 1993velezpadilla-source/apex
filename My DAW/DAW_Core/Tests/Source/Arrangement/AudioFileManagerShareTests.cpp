@@ -1,5 +1,6 @@
 #include <JuceHeader.h>
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueHistoryCore.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueEligibilityCore.h"
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/CommandCore/GeneralCommands.h"
@@ -417,6 +418,33 @@ public:
             input.push_back({{1000 + i * 250, 100, 0, false},
                 files.getCachedAudioSnapshot(id), 25 + i, false});
         }
+        beginTest("Glue preflight protects locked, tuned, cross-playlist and unselected regions");
+        DAW::AutomationManagerCore automation;
+        DAW::ClipRegionPluginCore plugins;
+        auto clear = [](const DAW::ClipID&) { return false; };
+        auto locked = [&](const DAW::ClipID& id) { return id == ids[1]; };
+        auto preflight = [&]()
+        {
+            return preflightSelection(clips, files, ids, clear, clear, &automation, &plugins, 100000);
+        };
+        expect(preflight().valid());
+        expect(!preflightSelection(clips, files, ids, locked, clear, &automation, &plugins, 100000).valid());
+        expect(!preflightSelection(clips, files, ids, clear, locked, &automation, &plugins, 100000).valid());
+        expect(!preflightSelection(clips, files, ids, clear, clear, nullptr, &plugins, 100000).valid());
+        auto* changedClip = clips.getClip(ids[1]);
+        changedClip->setPlaylistId("alternate");
+        expect(!preflight().valid());
+        changedClip->setPlaylistId("main");
+        auto* unrelated = clips.createAudioClip("Unselected", juce::File());
+        expect(unrelated != nullptr);
+        if (!unrelated) return;
+        unrelated->setTrackID("vocal-track");
+        unrelated->setStartPosition(1150);
+        unrelated->setLength(25);
+        expect(!preflight().valid(), "An unselected clip inside a gap must remain unaffected");
+        clips.deleteClip(unrelated->getID());
+        expect(preflight().valid());
+        beginTest("Real engine clips, stable IDs and exact undo/redo");
         const auto original = ClipGlueTransaction::capture(clips, files, ids);
         expectEquals(static_cast<int>(original.size()), 4);
         if (original.size() != 4) return;
