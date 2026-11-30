@@ -1088,6 +1088,51 @@ public:
                         }
                     }
                 }
+                beginTest("Playlist tail automation retains curved gain and pan without shifting points");
+                {
+                    const auto id=ids[0];
+                    const juce::String track="vocal-track";
+                    juce::ValueTree snapshot("ClipAutomationSnapshot");
+                    snapshot.setProperty("clipId",id,nullptr);
+                    for (const auto& parameter:{DAW::AutomationLaneCore::makeClipGainParameterId(id),
+                        DAW::AutomationLaneCore::makeClipPanParameterId(id)})
+                    {
+                        DAW::AutomationLaneCore lane(track,parameter);
+                        lane.addPoint(1000,0.2f);
+                        lane.addPoint(1050,0.8f);
+                        lane.addPoint(1100,0.4f);
+                        auto state=lane.getState();
+                        state.setProperty("trackId",track,nullptr);
+                        state.setProperty("parameterId",parameter,nullptr);
+                        snapshot.addChild(state,-1,nullptr);
+                    }
+                    for (const auto lo:{1000,1070})
+                    {
+                        const auto hi=lo+30;
+                        juce::ValueTree retained;
+                        expect(ArrangementEditor::retainPlaylistAutomation(snapshot,id,lo,hi,retained));
+                        expect(retained.isEquivalentTo(snapshot));
+                        const auto copy=ArrangementEditor::remapClipAutomation(retained,id,
+                            "automation-tail",track,track,0,{});
+                        expect(copy.isValid());
+                        expectEquals(copy.getNumChildren(),2);
+                        if(copy.getNumChildren()!=2) continue;
+                        for(int i=0;i<2;++i)
+                        {
+                            auto a=snapshot.getChild(i), b=copy.getChild(i);
+                            DAW::AutomationLaneCore source(track,a.getProperty("parameterId").toString());
+                            DAW::AutomationLaneCore dest(track,b.getProperty("parameterId").toString());
+                            source.restoreState(a); dest.restoreState(b);
+                            for(int sample=lo;sample<hi;++sample)
+                                expectEquals(dest.getValueAtSample(sample,0.f),source.getValueAtSample(sample,0.f));
+                        }
+                    }
+                    auto unsafe=snapshot.createCopy();
+                    unsafe.getChild(0).setProperty("parameterId",
+                        DAW::AutomationLaneCore::makeClipStretchParameterId(id),nullptr);
+                    juce::ValueTree rejected;
+                    expect(!ArrangementEditor::retainPlaylistAutomation(unsafe,id,1000,1030,rejected));
+                }
                 beginTest("Tuned partial replacement keeps editable render on both retained edges");
                 {
                     using Copy=ArrangementEditor::ClipCheckedCopy;
