@@ -53,11 +53,16 @@ namespace
         {
             apex::vocaltune::ApexTuneAudioPayload payload;
 
-            auto* clip = dynamic_cast<AudioClip*>(owner_.getClipManager().getClip(clipId));
-            if (clip == nullptr)
-                return payload;
-
-            const auto sourceFile = clip->getSourceFile();
+            juce::File sourceFile;
+            {
+                // The worker must not retain a raw clip pointer while the
+                // message thread deletes or restores that clip.
+                auto& clips=owner_.getClipManager();
+                const juce::ScopedLock lock(clips.getLock());
+                auto* clip=dynamic_cast<AudioClip*>(clips.getClip(clipId));
+                if(!clip) return payload;
+                sourceFile=clip->getSourceFile();
+            }
             if (!sourceFile.existsAsFile())
                 return payload;
 
@@ -65,11 +70,14 @@ namespace
             formatManager.registerBasicFormats();
 
             std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(sourceFile));
-            if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels <= 0)
+            if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels <= 0
+                || reader->lengthInSamples > std::numeric_limits<int>::max()
+                || !std::isfinite(reader->sampleRate) || reader->sampleRate <= 0)
                 return payload;
 
             juce::AudioBuffer<float> buffer((int) reader->numChannels, (int) reader->lengthInSamples);
-            reader->read(&buffer, 0, (int) reader->lengthInSamples, 0, true, true);
+            if (!reader->read(&buffer, 0, (int) reader->lengthInSamples, 0, true, true))
+                return payload;
 
             payload.samples.assign((size_t) reader->lengthInSamples, 0.0f);
             if (reader->numChannels == 1)
