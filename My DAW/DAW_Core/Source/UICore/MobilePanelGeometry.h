@@ -1,10 +1,34 @@
 #pragma once
 #include <limits>
+#include <cstdint>
 
 // JUCE-independent panel sizing logic (owning component logical units).
 namespace DAW::mobile
 {
 struct PanelBounds { int x, y, width, height; };
+
+// Use a single atomic sample-position snapshot for both musical and elapsed
+// time. The existing transport and ruler use a fixed four-beat meter.
+struct TransportClockReadout
+{
+    int bar = 1;
+    int beat = 1;
+    std::int64_t milliseconds = 0;
+};
+constexpr TransportClockReadout transportClockReadout(std::int64_t samples, double sampleRate, double bpm) noexcept
+{
+    if (samples <= 0 || !(sampleRate >= 1.0 && sampleRate <= 768000.0)
+        || !(bpm >= 20.0 && bpm <= 999.0)) return {};
+    const double seconds = static_cast<double>(samples) / sampleRate;
+    const double beats = seconds * bpm / 60.0;
+    constexpr auto maxBeats = static_cast<double>((std::numeric_limits<int>::max)() - 1) * 4.0;
+    const auto wholeBeats = static_cast<std::int64_t>(beats >= maxBeats ? maxBeats : beats);
+    const double ms = seconds * 1000.0;
+    constexpr auto maxMs = (std::numeric_limits<std::int64_t>::max)();
+    return {static_cast<int>(wholeBeats / 4) + 1, static_cast<int>(wholeBeats % 4) + 1,
+        ms >= static_cast<double>(maxMs) ? maxMs : static_cast<std::int64_t>(ms)};
+}
+
 
 // Shared mouse/touch gesture policy: a hold is help, never a command.
 struct ToolHintGesture
