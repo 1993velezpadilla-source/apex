@@ -3,6 +3,8 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGroupEditCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipTimePitchBridgeCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementClipModel.h"
+#include "../../../Source/SoundEngineCore/ApexIdentityFallbackReadPlanCore.h"
+#include "../../../Source/SoundEngineCore/ApexClipGainFadeCore.h"
 #include <cmath>
 #include <limits>
 
@@ -47,6 +49,51 @@ public:
 
         beginTest ("invalid start/end split rejected");
         testInvalidSplitsRejected();
+
+        beginTest("Tuned Split preserves production identity reads and outer fade gain");
+        using Read = DAW::SoundEngine::ApexIdentityFallbackReadPlanCore;
+        using Gain = DAW::SoundEngine::ApexClipGainFadeCore;
+        for (double engineRate : {44100.0, 48000.0})
+            for (int ratio : {1, 2, 4})
+                for (bool reversed : {false, true})
+                    for (int cut : {17, 64, 127, 191})
+                        for (int shape : {0, 1, 2, 3})
+                        {
+                            constexpr int frames = 256, start = 37;
+                            const int end = start + frames * ratio;
+                            const int boundary = reversed ? end - cut * ratio : start + cut * ratio;
+                            const int ls = reversed ? boundary : start;
+                            const int le = reversed ? end : boundary;
+                            const int rs = reversed ? start : boundary;
+                            const int re = reversed ? boundary : end;
+                            constexpr int fadeIn = 16, fadeOut = 32;
+                            expect(ClipSplitCore::preservesIdentityReadAtSplit(start, end, end+7,
+                                ls, le, rs, re, cut, frames-cut, engineRate*ratio, engineRate,
+                                reversed, fadeIn, fadeOut));
+                            bool same = true;
+                            for (int i = 0; i < frames; ++i)
+                            {
+                                const bool left = i < cut;
+                                const int local = left ? i : i-cut;
+                                const auto original = Read::makeReadPlan(0,i,double(ratio),reversed,start,end,end+7);
+                                const auto split = Read::makeReadPlan(0,local,double(ratio),reversed,
+                                    left?ls:rs,left?le:re,end+7);
+                                const float originalGain = Gain::fade(i,frames,fadeIn,fadeOut,shape,shape);
+                                const float splitGain = Gain::fade(local,left?cut:frames-cut,
+                                    left?fadeIn:0,left?0:fadeOut,shape,shape);
+                                same = same && original.valid && split.valid
+                                    && original.sourceIndex == split.sourceIndex && originalGain == splitGain;
+                            }
+                            expect(same,"Every steady-state source sample and fade coefficient must match");
+                            expect(!ClipSplitCore::preservesIdentityReadAtSplit(start,end,end+7,
+                                ls,le,rs,re,cut,frames-cut,engineRate*ratio,engineRate,reversed,cut+1,fadeOut));
+                            expect(!ClipSplitCore::preservesIdentityReadAtSplit(start,end,end+7,
+                                ls,le,rs,re,cut,frames-cut,engineRate*ratio,engineRate,reversed,fadeIn,frames-cut+1));
+                            expect(!ClipSplitCore::preservesIdentityReadAtSplit(start,end,end+7,
+                                ls,le,rs,re,cut,frames-cut,44100.0,48000.0,reversed,fadeIn,fadeOut));
+                            expect(!ClipSplitCore::preservesIdentityReadAtSplit(start,end,end+7,
+                                ls,le-1,rs,re,cut,frames-cut,engineRate*ratio,engineRate,reversed,fadeIn,fadeOut));
+                        }
 
         beginTest("Explicit source windows never yield zero-sample fragments");
         for (double rate : {44100.0, 48000.0, 96000.0})
