@@ -278,6 +278,10 @@ namespace ArrangementEditor
         void stopTouchMomentumOnClipPress() noexcept;
         void finishUnselectedClipTouchPan() noexcept;
         ArrangementToolbarCore& getToolbar() { return m_toolbar; }
+        bool isHorizontalLocked() const noexcept { return m_lockHorizontal; }
+        bool isViewOnly() const noexcept { return m_viewOnlyMode; }
+        void toggleHorizontalLock() { m_lockHorizontal = !m_lockHorizontal; repaint(); }
+        void toggleViewOnly() { m_viewOnlyMode = !m_viewOnlyMode; applyViewOnlyMode(); repaint(); }
 
         // ── Diagnostics / benchmark access ──────────────────────────────────
         /** Benchmark and diagnostics use ONLY — do not bypass production authority.
