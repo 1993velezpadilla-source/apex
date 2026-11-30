@@ -25,6 +25,16 @@ namespace ArrangementEditor::GlueRender
             std::shared_ptr<const apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot> tuning;
         };
 
+        // The current static renderer consumes dry cached PCM only. An edit
+        // snapshot with attachments must never reach that renderer or the
+        // destructive replacement transaction, even through a new caller.
+        static bool supportsDryConsolidation(const Original& original)
+        {
+            return !original.tuning
+                && (!original.fx || original.fx->empty())
+                && (!original.automation.isValid() || original.automation.getNumChildren() == 0);
+        }
+
         static std::vector<Original> capture(DAW::ClipManager& clips,
             DAW::AudioFileManager& files, const std::vector<DAW::ClipID>& ids)
         {
@@ -54,6 +64,8 @@ namespace ArrangementEditor::GlueRender
                 || prepared_.result.numSamples != staged.plan.length
                 || !file_.existsAsFile())
                 return;
+            for (const auto& original : originals_)
+                if (!supportsDryConsolidation(original)) return;
             const auto& buffer = prepared_.decodedSource->getBufferRef();
             if (buffer.getNumSamples() != staged.plan.length
                 || buffer.getNumChannels() < 1 || buffer.getNumChannels() > 2
