@@ -268,6 +268,59 @@ public:
                 expect(tune.readTunedAudio("pending").audio==original.render.audio);
                 tune.onClipDeleted("pending");
             }
+            beginTest("Checked Cut/Paste of tuned audio retains full-source render and original identity");
+            DAW::ClipManager clips;
+            DAW::AudioFileManager files;
+            clips.onClipRemoved=[&](const DAW::ClipID& id){ files.unloadClip(id); tune.onClipDeleted(id); };
+            auto* source=clips.createAudioClip("Tuned source",juce::File());
+            expect(source!=nullptr);
+            if(source)
+            {
+                const auto id=source->getID();
+                source->setTrackID("vocal-track");
+                source->setStartPosition(100);
+                source->setLength(64);
+                auto audio=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+                audio->sampleRate=48000;
+                audio->buffer.setSize(1,128);
+                audio->buffer.clear();
+                files.shareSnapshotForClip(audio,id);
+                ApexTuneIntegrationCore::EditSnapshot tuned;
+                tuned.state.clipId=id;
+                tuned.state.analyzed=true;
+                tuned.state.renderVersion=2;
+                ApexTuneNote note;
+                note.noteId="note"; note.startSample=5; note.endSample=80;
+                tuned.state.notes.push_back(note);
+                tuned.render={std::make_shared<const std::vector<float>>(128,0.25f),48000};
+                tuned.cachedRenderVersion=2;
+                expect(tune.restoreEditSnapshot(id,tuned));
+                auto saved=ArrangementEditor::GlueRender::ClipGlueTransaction::capture(clips,files,{id});
+                expectEquals((int)saved.size(),1);
+                if(saved.size()==1)
+                {
+                    saved[0].tuning=std::make_shared<const ApexTuneIntegrationCore::EditSnapshot>(tuned);
+                    ArrangementEditor::CheckedClipFx attachments{nullptr,nullptr,nullptr,&tune};
+                    ArrangementEditor::ClipCheckedDelete cut(clips,files,saved,"Cut",[]{return true;},
+                        [](const DAW::ClipID&){return true;},{},attachments);
+                    using Copy=ArrangementEditor::ClipCheckedCopy;
+                    const juce::String target="tuned-copy";
+                    Copy paste(clips,files,saved,{{target,"vocal-track","main",512}},
+                        "Paste",[]{return true;},{},attachments);
+                    for(int cycle=0;cycle<32;++cycle)
+                    {
+                        expect(cut.tryExecute());
+                        expect(!tune.hasEditingState(id));
+                        expect(paste.tryExecute());
+                        expect(tune.readTunedAudio(target).audio==tuned.render.audio);
+                        expect(paste.tryUndo());
+                        expect(!tune.hasEditingState(target));
+                        expect(cut.tryUndo());
+                        expect(tune.readTunedAudio(id).audio==tuned.render.audio);
+                    }
+                }
+                clips.deleteClip(id);
+            }
         }
 
         beginTest ("change generation bumps on share, unload, and clear");
