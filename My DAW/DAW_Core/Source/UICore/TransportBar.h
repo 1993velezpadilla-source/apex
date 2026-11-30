@@ -788,6 +788,8 @@ private:
             viewport_.setViewedComponent(&content_, false);
             viewport_.setScrollBarsShown(true, false);
             viewport_.setScrollBarThickness(4);
+            addChildComponent(hint_);
+            hint_.setAlwaysOnTop(true);
             viewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::all);
             const auto& a = Theme::getInstance().apex;
             viewport_.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId, a.color.magenta.withAlpha(0.65f));
@@ -807,21 +809,32 @@ private:
                 if (onCommand) onCommand();
                 action();
             });
-            controls_.back().component->setEnabled(static_cast<bool>(entry.action));
+            static_cast<phoneui::ToolButton*>(controls_.back().component.get())->commandAvailable = static_cast<bool>(entry.action);
         }
         void add(const juce::String& label, std::function<void(juce::TextButton&)> action)
         {
             auto button = std::make_unique<phoneui::ToolButton>(label);
             button->editingGrid = editing_;
             auto* ptr = button.get();
-            ptr->onClick = [ptr, action = std::move(action)] { if (action) action(*ptr); };
+            ptr->commandAvailable = static_cast<bool>(action);
+            ptr->onHint = [this](const juce::String& title, const juce::String& description)
+            {
+                hint_.show(title, description);
+                hint_.toFront(false);
+            };
+            ptr->onClick = [this, ptr, action = std::move(action)]
+            {
+                if (!ptr->allowCommand() || !action) return;
+                hint_.setVisible(false);
+                action(*ptr);
+            };
             content_.addAndMakeVisible(*ptr);
             controls_.push_back({std::move(button), false});
         }
         void addReadout(const juce::String& text)
         {
             add(text, {});
-            controls_.back().component->setEnabled(false);
+            static_cast<phoneui::ToolButton*>(controls_.back().component.get())->commandAvailable = false;
         }
         void addVolume(double value, std::function<void(double)> onChange)
         {
@@ -838,6 +851,7 @@ private:
         void resized() override
         {
             viewport_.setBounds(getLocalBounds());
+            hint_.setBounds(getLocalBounds().reduced(6).removeFromBottom(juce::jmin(86,juce::jmax(0,getHeight()-12))));
             const int columns = mobile::premiumPhoneToolsColumns(getWidth(), editing_);
             const int cellH = editing_ ? 60 : 50;
             int row = 0, col = 0;
@@ -866,7 +880,39 @@ private:
                 }
             }
         }
+        void clearHint() { hint_.setVisible(false); }
     private:
+        class Hint final : public juce::Component, private juce::Timer
+        {
+        public:
+            void show(const juce::String& name, const juce::String& explanation)
+            {
+                title_ = name; text_ = explanation;
+                setVisible(true); repaint(); startTimer(5000);
+            }
+            void paint(juce::Graphics& g) override
+            {
+                const auto& a = Theme::getInstance().apex;
+                auto r = getLocalBounds().toFloat().reduced(1.f);
+                g.setColour(a.color.panelB); g.fillRoundedRectangle(r,9.f);
+                g.setColour(a.color.borderSoftB); g.drawRoundedRectangle(r,9.f,1.f);
+                g.setColour(a.color.magenta); g.fillRoundedRectangle(r.withWidth(3.f).reduced(0.f,8.f),1.5f);
+                auto content = getLocalBounds().reduced(12,7);
+                auto heading = content.removeFromTop(23);
+                phoneui::drawGlyph(g,phoneui::glyphFor(title_),heading.removeFromLeft(24).toFloat().reduced(3.f),a.color.magentaBright);
+                g.setFont(juce::Font(juce::FontOptions(13.f,juce::Font::bold)));
+                g.setColour(a.color.textPrimary);
+                g.drawFittedText(title_,heading.withTrimmedLeft(5),juce::Justification::centredLeft,1,0.75f);
+                g.setColour(a.color.textSecondary);
+                g.setFont(juce::Font(juce::FontOptions(12.f)));
+                g.drawFittedText(text_,content,juce::Justification::topLeft,3,0.8f);
+            }
+            void mouseDown(const juce::MouseEvent&) override { setVisible(false); }
+            void timerCallback() override { stopTimer(); setVisible(false); }
+        private:
+            juce::String title_, text_;
+        };
+        Hint hint_;
         struct Item { std::unique_ptr<juce::Component> component; bool fullWidth; };
         phoneui::VolumeLook volumeLook_;
         juce::Component content_;
@@ -942,6 +988,7 @@ private:
         void showTransport(bool on)
         {
             transportSelected_ = on;
+            edit_.clearHint(); transport_.clearHint();
             edit_.setVisible(!on); transport_.setVisible(on);
             editTab_.selected = !on; transportTab_.selected = on;
             editTab_.repaint(); transportTab_.repaint(); repaint();
