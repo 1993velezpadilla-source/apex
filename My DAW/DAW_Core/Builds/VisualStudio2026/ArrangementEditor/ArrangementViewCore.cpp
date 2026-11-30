@@ -7548,6 +7548,8 @@ namespace ArrangementEditor
             || !glueTransportStopped() || !glueProjectFile) return fail();
         const int master = m_engineTrackManager->hasMasterTrack()?1:0;
         std::vector<ClipCheckedCopy::Destination> dest;
+        std::vector<ArrangementClipModel> coveredModels;
+        std::set<DAW::ClipID> coveredIds;
         for (const auto& model : destinations)
         {
             const int index=model.trackIndex-master;
@@ -7568,9 +7570,23 @@ namespace ArrangementEditor
                 const auto length = (int64_t)(juce::int64)source.state.getProperty("length");
                 if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length) return fail();
                 for (auto* other : m_engineClipManager->getClipsOnTrack(track->getID()))
-                    if (other && other->getPlaylistId()==playlist
-                        && other->getStartPosition()<start+length && other->getEndPosition()>start)
-                        return fail();
+                {
+                    if (!other || other->getPlaylistId()!=playlist
+                        || other->getStartPosition()>=start+length || other->getEndPosition()<=start)
+                        continue;
+                    // Full coverage can be replaced using the existing checked
+                    // snapshot protocol. Partial cuts require independent
+                    // attachment-aware slicing; never silently delete tails.
+                    if (other->getStartPosition()<start || other->getEndPosition()>start+length
+                        || !dynamic_cast<DAW::AudioClip*>(other)) return fail();
+                    if (!coveredIds.insert(other->getID()).second) continue;
+                    const ArrangementClipModel* found=nullptr;
+                    for (const auto& mapping:m_uuidToEngineId)
+                        if (mapping.second==other->getID())
+                            if (const auto* m=m_clipState.findClip(mapping.first)) { found=m; break; }
+                    if (!found || found->locked) return fail();
+                    coveredModels.push_back(*found);
+                }
             }
             dest.push_back({juce::Uuid().toString(),track->getID(),playlist,start});
         }
@@ -7582,8 +7598,19 @@ namespace ArrangementEditor
         auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
         std::vector<int64_t> lengths;
         for (const auto& source : sources) lengths.push_back((int64_t)(juce::int64)source.state.getProperty("length"));
-        auto guard=[safe,project,rate,manager,files,tuning,dest,playlistOverride,lengths]()
+        auto baseGuard=[safe,project,rate,manager,files,tuning]()
         {
+            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy
+                && !safe->m_voiceCleanerBusy
+                && safe->m_engineClipManager==manager && safe->m_engineAudioFiles==files
+                && safe->m_engineSampleRate==rate && safe->glueProjectFile
+                && safe->glueProjectFile()==project && safe->glueTransportStopped
+                && safe->glueTransportStopped()
+                && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
+        };
+        auto guard=[safe,manager,dest,playlistOverride,lengths,baseGuard]()
+        {
+            if (!baseGuard()) return false;
             if (safe && playlistOverride.isNotEmpty())
             {
                 if (!safe->m_engineTrackManager) return false;
@@ -7603,12 +7630,7 @@ namespace ArrangementEditor
                                 && other->getEndPosition()>d.start) return false;
                 }
             }
-            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy
-                && safe->m_engineClipManager==manager && safe->m_engineAudioFiles==files
-                && safe->m_engineSampleRate==rate && safe->glueProjectFile
-                && safe->glueProjectFile()==project && safe->glueTransportStopped
-                && safe->glueTransportStopped()
-                && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
+            return true;
         };
         auto changed=[safe,dest,playlistOverride](bool applied)
         {
@@ -7623,9 +7645,31 @@ namespace ArrangementEditor
             if (playlistOverride.isNotEmpty() && safe->onClipEditInfoChanged)
                 safe->onClipEditInfoChanged(applied ? "Copied to playlist" : "Playlist copy undone");
         };
-        if (!DAW::CommandManager::getInstance().executeChecked(std::make_unique<ClipCheckedCopy>(
-            *manager,*files,sources,dest,label,guard,changed,
-            CheckedClipFx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning}))) return fail();
+        const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
+        std::unique_ptr<DAW::Command> action;
+        if (coveredModels.empty())
+            action=std::make_unique<ClipCheckedCopy>(*manager,*files,sources,dest,label,guard,changed,fx);
+        else
+        {
+            // Capture target attachments before making any modification.
+            auto covered=captureCopyAudio(coveredModels);
+            if (covered.size()!=coveredModels.size()) return fail();
+            auto validate=[safe,manager](const DAW::ClipID& id)
+            {
+                if (!safe || !manager->getClip(id)) return false;
+                for (const auto& mapping:safe->m_uuidToEngineId)
+                    if (mapping.second==id)
+                        if (const auto* m=safe->m_clipState.findClip(mapping.first))
+                            return !m->locked;
+                return false;
+            };
+            auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
+                "Replace covered playlist clips",baseGuard,validate,ClipCheckedDelete::Changed{},fx);
+            auto copy=std::make_unique<ClipCheckedCopy>(*manager,*files,sources,dest,label,guard,
+                ClipCheckedCopy::Changed{},fx);
+            action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),std::move(copy),label,changed);
+        }
+        if (!DAW::CommandManager::getInstance().executeChecked(std::move(action))) return fail();
         return true;
     }
 
