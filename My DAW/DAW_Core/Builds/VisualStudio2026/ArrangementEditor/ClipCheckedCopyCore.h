@@ -65,7 +65,9 @@ namespace ArrangementEditor
         bool tryExecute() override
         {
             if (applied_ || copies_.empty() || !guard_ || !guard_()) return false;
-            for (const auto& c:copies_) if (clips_.getClip(c.id)) return false;
+            for (const auto& c:copies_)
+                if (clips_.getClip(c.id) || files_.getCachedAudioSnapshot(c.id)
+                    || !fx_.vacant(c)) return false;
             size_t count=0;
             for (const auto& c:copies_)
             {
@@ -87,7 +89,8 @@ namespace ArrangementEditor
             {
                 auto* clip=clips_.getClip(c.id);
                 auto cache=files_.getCachedAudioSnapshot(c.id);
-                if(!clip || !cache || !fx_.matches(c) || &cache->getBufferRef()!=&c.audio->getBufferRef()) return false;
+                if(!clip || !cache || !fx_.matches(c) || &cache->getBufferRef()!=&c.audio->getBufferRef()
+                    || cache->sampleRate != c.audio->sampleRate) return false;
                 auto actual=clip->getState().createCopy();
                 auto expected=c.state.createCopy();
                 actual.removeProperty("selected",nullptr);
