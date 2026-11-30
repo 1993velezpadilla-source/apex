@@ -1586,7 +1586,7 @@ namespace ArrangementEditor
             const TimelineZoomController::Point distance{ b.x - a.x, b.y - a.y };
             if (!m_twoFingerGestureActive)
             {
-                ++m_touchGestureEpoch;
+                cancelOutstandingClipEdits();
                 m_twoFingerGestureActive = true;
                 m_zoomPinch.begin(centre, distance);
                 return true;
@@ -1890,6 +1890,7 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::applyViewOnlyMode()
     {
+        if (m_viewOnlyMode) cancelOutstandingClipEdits();
         // Publish to the global flag FIRST: every clip renderer reads it live,
         // so the guard applies even to renderers not in the local list.
         ClipRenderCore::s_viewOnlyMode.store(m_viewOnlyMode, std::memory_order_relaxed);
@@ -3511,6 +3512,30 @@ namespace ArrangementEditor
             repaint();
         };
 
+        rendererPtr->onEditCancel = [this, preEdit]()
+        {
+            const auto before = std::move(*preEdit);
+            preEdit->clear();
+            std::set<int> tracks;
+            {
+                juce::ScopedValueSetter<bool> syncGuard(m_syncingArrangementToEngine, true);
+                for (const auto& original : before)
+                    if (auto* current = m_clipState.findClip(original.id))
+                    {
+                        *current = original;
+                        current->bumpWaveformVisualVersion();
+                        m_clipState.updateClip(*current);
+                        syncClipToEngine(*current);
+                        tracks.insert(current->trackIndex);
+                    }
+            }
+            for (int track : tracks) refreshAutoCrossfadesForTrack(track);
+            for (const auto& original : before) upsertClipRenderer(original.id);
+            m_activeClipEditInfo.clear();
+            if (onClipEditInfoChanged) onClipEditInfoChanged({});
+            repaint();
+        };
+
         rendererPtr->onEditCommit = [this, preEdit]()
         {
             m_activeClipEditInfo.clear();
@@ -3721,8 +3746,29 @@ namespace ArrangementEditor
     // Tool state listener
     // -----------------------------------------------------------------------
 
+    void ArrangementViewCore::cancelOutstandingClipEdits()
+    {
+        ++m_touchGestureEpoch;
+        cancelClipDragForTouchNavigation();
+        m_pendingExclusiveOnRelease.reset();
+        m_marqueePending = false;
+        m_holdActive = false;
+        m_holdDragging = false;
+        if (m_rubberBand.isVisible()) m_rubberBand.endDrag();
+
+        // Rollback callbacks may update renderer membership. Never keep an
+        // iterator into that container across the callback.
+        std::vector<juce::Component::SafePointer<ClipRenderCore>> pending;
+        pending.reserve(m_clipRenderers.size());
+        for (const auto& renderer : m_clipRenderers)
+            if (renderer) pending.emplace_back(renderer.get());
+        for (const auto& renderer : pending)
+            if (renderer) renderer->cancelPointerEdit();
+    }
+
     void ArrangementViewCore::activeToolChanged(EditorTool newTool)
     {
+        cancelOutstandingClipEdits();
         DBG("[ArrangementView] Active tool changed to: " << toolName(newTool));
         setMouseCursorForActiveTool();
         repaint();
@@ -5087,6 +5133,8 @@ namespace ArrangementEditor
             juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, "APEX Glue", text);
         };
         if (m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy) return;
+        // Glue snapshots only committed edit state, not a half-finished trim.
+        cancelOutstandingClipEdits();
         if (!m_engineClipManager || !m_engineAudioFiles || !glueTransportStopped
             || !glueProjectFile || !glueHasVocalTuneState || !glueTransportStopped())
         {
