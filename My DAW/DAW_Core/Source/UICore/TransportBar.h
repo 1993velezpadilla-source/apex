@@ -205,16 +205,17 @@ public:
             premiumPhone_ = false;
             if (phoneHeader_.getParentComponent())
                 phoneHeader_.getParentComponent()->removeChildComponent(&phoneHeader_);
-            addAndMakeVisible(tempo_);
-            addAndMakeVisible(projectKey_);
+            if (tempo_.getParentComponent() != this) addAndMakeVisible(tempo_);
+            if (projectKey_.getParentComponent() != this) addAndMakeVisible(projectKey_);
+            tempo_.setShowLabel(false);
             return;
         }
         premiumPhone_ = true;
         if (phoneHeader_.getParentComponent() != &parent)
             parent.addAndMakeVisible(phoneHeader_);
-        phoneHeader_.addAndMakeVisible(tempo_);
-        phoneHeader_.addAndMakeVisible(projectKey_);
-        phoneHeader_.addAndMakeVisible(phoneTools_);
+        if (tempo_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(tempo_);
+        if (projectKey_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(projectKey_);
+        if (phoneTools_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(phoneTools_);
         phoneHeader_.setBounds(bounds);
         layoutPremiumHeader();
         phoneHeader_.repaint();
@@ -727,6 +728,19 @@ private:
             add(text, {});
             controls_.back()->setEnabled(false);
         }
+        void addVolume(double value, std::function<void(double)> onChange)
+        {
+            auto slider = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
+            slider->setRange(0.0, 100.0, 1.0);
+            slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 48, 24);
+            slider->setTextValueSuffix("%");
+            slider->setValue(value, juce::dontSendNotification);
+            slider->setName("Metronome volume");
+            auto* ptr = slider.get();
+            ptr->onValueChange = [ptr, onChange = std::move(onChange)] { if (onChange) onChange(ptr->getValue()); };
+            addAndMakeVisible(*ptr);
+            controls_.push_back(std::move(slider));
+        }
         void resized() override
         {
             auto area = getLocalBounds().reduced(4);
@@ -739,13 +753,13 @@ private:
                     area.getY() + (i / columns) * cellH + 2, cellW - 4, juce::jmax(0, cellH - 4));
         }
     private:
-        std::vector<std::unique_ptr<juce::TextButton>> controls_;
+        std::vector<std::unique_ptr<juce::Component>> controls_;
     };
 
     void layoutPremiumHeader()
     {
         auto b = phoneHeader_.getLocalBounds().reduced(3, 0);
-        phoneTools_.setBounds(b.removeFromRight(juce::jmin(54, b.getWidth())).reduced(1, 3));
+        phoneTools_.setBounds(b.removeFromRight(juce::jmin(52, b.getWidth())));
         const int clockW = juce::jmin(112, juce::jmax(0, b.getWidth() / 2));
         headerClockBounds_ = b.removeFromLeft(clockW);
         tempo_.setBounds(b.removeFromLeft(b.getWidth() / 2));
@@ -769,11 +783,11 @@ private:
         std::vector<TransportButton*> order{&undoBtn_, &redoBtn_};
         if (buttons_.size() >= 6)
         {
-            if (w >= 308) order.push_back(buttons_[0]); // Skip
+            if (w >= 336) order.push_back(buttons_[0]); // Skip
             order.push_back(buttons_[1]); // Play
             order.push_back(buttons_[2]); // Stop
             order.push_back(buttons_[3]); // Record
-            if (w >= 264) order.push_back(buttons_[4]); // Loop
+            if (w >= 288) order.push_back(buttons_[4]); // Loop
         }
         const int n = (int)order.size();
         for (int i = 0; i < n; ++i)
@@ -865,11 +879,24 @@ private:
                 b.setButtonText(muted.load() ? "Click mute: On" : "Click mute: Off");
             });
         }
+        if (clickState_)
+        {
+            transport->addReadout("Click volume");
+            transport->addVolume(clickState_->volumeLinear.load(std::memory_order_relaxed) * 100.0,
+                [self](double percent)
+                {
+                    if (self && self->clickState_)
+                        self->clickState_->volumeLinear.store((float)(percent / 100.0), std::memory_order_relaxed);
+                });
+        }
         transport->add("FX Browser", [self](juce::TextButton&) { if (self && self->onQuickAccessFxBrowser) self->onQuickAccessFxBrowser(); });
         tabs->addTab("Editing", theme.color.panelB, edit, true);
         tabs->addTab("Transport", theme.color.panelB, transport, true);
-        tabs->setSize(juce::jmax(180, juce::jmin(330, phoneHeader_.getWidth() - 16)), 300);
-        juce::CallOutBox::launchAsynchronously(std::move(tabs), phoneTools_.getScreenBounds(), nullptr);
+        auto* parent = phoneHeader_.getParentComponent();
+        if (!parent) return;
+        tabs->setSize(juce::jmax(180, juce::jmin(330, phoneHeader_.getWidth() - 16)),
+                      juce::jmin(340, juce::jmax(200, parent->getHeight() - 110)));
+        juce::CallOutBox::launchAsynchronously(std::move(tabs), parent->getLocalArea(&phoneTools_, phoneTools_.getLocalBounds()), parent);
     }
 
     void paintPosition(juce::Graphics& g, juce::Rectangle<int> bounds, bool compact)
