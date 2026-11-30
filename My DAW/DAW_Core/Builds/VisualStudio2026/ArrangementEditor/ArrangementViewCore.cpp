@@ -4514,7 +4514,7 @@ namespace ArrangementEditor
     void ArrangementViewCore::handleSplitTool(const juce::MouseEvent& e)
     {
         auto* clip = findClipAt(e.getPosition());
-        if (!clip) return;
+        if (!clip || clip->locked || m_viewOnlyMode) return;
 
         const auto clipSnapshot = *clip;
         const double splitTime = snapTimeToGrid(screenXToTime(e.x));
@@ -4529,7 +4529,7 @@ namespace ArrangementEditor
     void ArrangementViewCore::performSplit(const ArrangementClipModel& clipSnapshot, double splitTime)
     {
         auto* clip = m_clipState.findClip(clipSnapshot.id);
-        if (clip == nullptr)
+        if (clip == nullptr || clip->locked || m_viewOnlyMode)
             return;
 
         const auto splitResult = ClipSplitCore::splitClip(*clip, splitTime);
@@ -4951,8 +4951,52 @@ namespace ArrangementEditor
                 if (mapped == m_uuidToEngineId.end()) return;
                 // Use the same engine-level Delete command as the Edit menu,
                 // rather than reconstructing audio from an incomplete visual model.
-                DAW::CommandManager::getInstance().execute(
-                    std::make_unique<DAW::DeleteClipCommand>(*m_engineClipManager, mapped->second));
+                // Defer removal until the renderer's pointer handler has returned.
+                const auto id = clip->id;
+                const auto engineId = mapped->second;
+                juce::MessageManager::callAsync([safe = juce::Component::SafePointer<ArrangementViewCore>(this), id, engineId]
+                {
+                    if (!safe || safe->m_viewOnlyMode || !safe->m_engineClipManager) return;
+                    auto* model = safe->m_clipState.findClip(id);
+                    const auto mapping = safe->m_uuidToEngineId.find(id);
+                    if (!model || model->locked || mapping == safe->m_uuidToEngineId.end()
+                        || mapping->second != engineId) return;
+                    auto command = std::make_shared<DAW::DeleteClipCommand>(
+                        *safe->m_engineClipManager, engineId, safe->m_engineAudioFiles);
+                    auto plugins = std::make_shared<DAW::ClipRegionPluginCore::ClipStateSnapshot>();
+                    if (safe->m_clipRegionPlugins)
+                        *plugins = safe->m_clipRegionPlugins->captureClipState(engineId);
+                    if (!plugins->empty() && !safe->m_pluginFormatManager)
+                    {
+                        if (safe->onClipEditInfoChanged) safe->onClipEditInfoChanged("Cannot safely restore clip FX");
+                        return;
+                    }
+                    std::vector<juce::String> pluginIds;
+                    for (const auto& entry : *plugins) pluginIds.push_back(entry.instanceId);
+                    const auto automation = safe->m_automationManager
+                        ? safe->m_automationManager->captureClipAutomationState(engineId, pluginIds)
+                        : juce::ValueTree{};
+                    auto* manager = safe->m_engineClipManager;
+                    safe->m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
+                        "Erase Clip",
+                        [safe,command,manager]
+                        {
+                            if (safe && safe->m_engineClipManager == manager) command->execute();
+                        },
+                        [safe,command,manager,engineId,plugins,automation]
+                        {
+                            if (!safe || safe->m_engineClipManager != manager) return;
+                            command->undo();
+                            if (!manager->getClip(engineId)) return;
+                            bool ok = true;
+                            if (safe->m_clipRegionPlugins && safe->m_pluginFormatManager && !plugins->empty())
+                                ok = safe->m_clipRegionPlugins->restoreClipState(engineId,*plugins,*safe->m_pluginFormatManager);
+                            if (safe->m_automationManager && automation.isValid())
+                                ok = safe->m_automationManager->restoreClipAutomationState(automation,{engineId}) && ok;
+                            if (!ok && safe->onClipEditInfoChanged)
+                                safe->onClipEditInfoChanged("Undo: clip restored; FX or automation restore incomplete");
+                        }));
+                });
                 return;
             }
             const ArrangementClipModel snapshot = *clip;
@@ -5054,7 +5098,7 @@ namespace ArrangementEditor
     void ArrangementViewCore::handleMuteTool(const juce::MouseEvent& e)
     {
         auto* clip = findClipAt(e.getPosition());
-        if (clip)
+        if (clip && !clip->locked && !m_viewOnlyMode)
         {
             const bool before = clip->muted;
             const bool after  = !before;
