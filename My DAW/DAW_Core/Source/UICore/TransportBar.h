@@ -1216,12 +1216,10 @@ private:
 
     PositionReadout readoutPosition() const
     {
-        const auto pos = transport_.getPositionBarBeat();
-        const auto wholeBars = static_cast<int>(pos);
+        const auto samples = transport_.getPosition();
         const auto sampleRate = sampleRateProvider ? sampleRateProvider() : 44100.0;
-        const auto milliseconds = static_cast<int64_t>(juce::jmax(0.0,
-            static_cast<double>(transport_.getPosition()) / juce::jmax(1.0, sampleRate) * 1000.0));
-        return { wholeBars + 1, static_cast<int>((pos - wholeBars) * 4.0) + 1, milliseconds };
+        const auto clock = mobile::transportClockReadout(samples, sampleRate, transport_.getTempo());
+        return {clock.bar, clock.beat, clock.milliseconds};
     }
 
     PositionReadout lastReadout_;
