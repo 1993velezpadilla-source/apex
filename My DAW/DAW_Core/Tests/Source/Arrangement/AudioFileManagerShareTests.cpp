@@ -1,5 +1,5 @@
 #include <JuceHeader.h>
-#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueTransactionCore.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueHistoryCore.h"
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/CommandCore/GeneralCommands.h"
@@ -482,6 +482,45 @@ public:
             }
         }
         expect(staged.file.existsAsFile(), "Redo must retain its verified render on disk");
+
+        beginTest("Unified history rejects blocked Glue and retains failed undo/redo entries");
+        auto& history = DAW::CommandManager::getInstance();
+        history.clearHistory();
+        struct HistoryCleanup { DAW::CommandManager& h; ~HistoryCleanup() { h.clearHistory(); } } historyCleanup{history};
+        bool allow = false;
+        int notifications = 0;
+        auto makeCommand = [&]()
+        {
+            auto transaction = std::make_unique<ClipGlueTransaction>(clips, files, original, staged, prepared);
+            return std::make_unique<GlueHistoryCommand>(std::move(transaction),
+                [&] { return allow; }, [&](bool, const DAW::ClipID&) { ++notifications; });
+        };
+        expect(!history.executeChecked(makeCommand()));
+        expectEquals(history.getUndoCount(), 0);
+        expectEquals(history.getRedoCount(), 0);
+        expectEquals(notifications, 0);
+        allow = true;
+        expect(history.executeChecked(makeCommand()));
+        expectEquals(history.getUndoCount(), 1);
+        expectEquals(notifications, 1);
+        allow = false;
+        expect(!history.undo());
+        expectEquals(history.getUndoCount(), 1);
+        expectEquals(history.getRedoCount(), 0);
+        expectEquals(notifications, 1);
+        allow = true;
+        expect(history.undo());
+        expectEquals(history.getRedoCount(), 1);
+        allow = false;
+        expect(!history.redo());
+        expectEquals(history.getUndoCount(), 0);
+        expectEquals(history.getRedoCount(), 1);
+        allow = true;
+        expect(history.redo());
+        expect(history.undo());
+        expectEquals(notifications, 4);
+        for (const auto& id : ids) expect(clips.getClip(id) != nullptr);
+
     }
 };
 static GlueTransactionTests glueTransactionTests;
