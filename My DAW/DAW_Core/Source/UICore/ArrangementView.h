@@ -1196,41 +1196,45 @@ private:
             mirrorEngineClipIntoArrangement(clip);
     }
 
+    // Split publishes the core's UUID mapping while the normal listener
+    // is suppressed. The reverse mirror cache is only a hint, not authority.
+    std::vector<juce::Uuid> visualIdsForEngine(const ClipID& id) const
+    {
+        std::vector<juce::Uuid> ids;
+        if (core_)
+            for (const auto& mapping : core_->m_uuidToEngineId)
+                if (mapping.second == id) ids.push_back(mapping.first);
+        const auto cached = engineClipIdsToArrangementIds_.find(id);
+        if (cached != engineClipIdsToArrangementIds_.end() && !cached->second.isNull()
+            && std::find(ids.begin(),ids.end(),cached->second)==ids.end())
+        {
+            if (!core_ || core_->m_uuidToEngineId.find(cached->second)==core_->m_uuidToEngineId.end())
+                ids.push_back(cached->second);
+        }
+        return ids;
+    }
+
     void clipRemoved(const ClipID& clipID) override
     {
-        if (onClipDeleted)
-            onClipDeleted(clipID);
+        if (onClipDeleted) onClipDeleted(clipID);
+        const auto ids = visualIdsForEngine(clipID);
+        engineClipIdsToArrangementIds_.erase(clipID);
+        multiSelectedClipIDs_.erase(clipID);
+        if (!ids.empty()) deletedClipVisualIds_[clipID] = ids.front();
 
-        if (core_ != nullptr && core_->isSyncingArrangementToEngine())
-        {
-            engineClipIdsToArrangementIds_.erase(clipID);
-            repaint();
-            return;
-        }
+        // Core-owned Split rollback already publishes its visual transaction.
+        if (core_ && core_->isSyncingArrangementToEngine())
+        { repaint(); return; }
 
-        if (auto* clip = clipManager_.getClip(clipID))
-            clip->removeListener(this);
-
-        auto it = engineClipIdsToArrangementIds_.find(clipID);
-        if (it != engineClipIdsToArrangementIds_.end())
-        {
-            const auto arrangementId = it->second;
-            DBG("[TIMELINE-RECOVERY] clipRemoved engine=" << clipID
-                << " arrangement=" << arrangementId.toString());
-
-            if (core_ != nullptr && !arrangementId.isNull())
+        if (core_)
+            for (const auto& id : ids)
             {
-                core_->m_uuidToEngineId.erase(arrangementId);
-                core_->m_selection.deselectClip(arrangementId);
-                core_->m_clipState.removeClip(arrangementId);
+                // Erase mapping BEFORE removing the visual: the reverse
+                // callback must not try to delete an engine clip again.
+                core_->m_uuidToEngineId.erase(id);
+                core_->m_selection.deselectClip(id);
+                core_->m_clipState.removeClip(id);
             }
-
-            // Stable engine IDs are recreated by Undo. Retain their visual
-            // UUID for prior arrangement history, not just the current clip.
-            deletedClipVisualIds_[clipID] = arrangementId;
-            engineClipIdsToArrangementIds_.erase(it);
-        }
-
         repaint();
     }
 
@@ -1612,14 +1616,22 @@ void trackPropertyChanged(Track* track) override
 
         juce::ScopedValueSetter<bool> mirrorGuard(isMirroringToArrangement_, true);
         ArrangementEditor::ArrangementClipModel model;
+        const auto aliases = visualIdsForEngine(clip->getID());
         auto& uuid = engineClipIdsToArrangementIds_[clip->getID()];
-        if (const auto restored = deletedClipVisualIds_.find(clip->getID());
-            restored != deletedClipVisualIds_.end())
-        {
+        // Prefer an existing core identity over a newly generated one.
+        if (!aliases.empty()) uuid = aliases.front();
+        else if (const auto restored = deletedClipVisualIds_.find(clip->getID());
+                 restored != deletedClipVisualIds_.end())
             uuid = restored->second;
-            deletedClipVisualIds_.erase(restored);
-        }
+        deletedClipVisualIds_.erase(clip->getID());
         if (uuid.isNull()) uuid = juce::Uuid();
+        for (const auto& alias : aliases)
+            if (alias != uuid)
+            {
+                core_->m_uuidToEngineId.erase(alias);
+                core_->m_selection.deselectClip(alias);
+                core_->m_clipState.removeClip(alias);
+            }
 
         model.id = uuid;
         model.trackIndex = getTrackIndexForClip(*clip);
