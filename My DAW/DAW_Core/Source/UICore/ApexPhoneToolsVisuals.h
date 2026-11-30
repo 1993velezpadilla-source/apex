@@ -165,6 +165,47 @@ public:
     }
 };
 
+// Clip gain is bipolar around unity, not a percentage knob.
+class ClipGainLook final : public juce::LookAndFeel_V4
+{
+public:
+    void drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h,
+                          float pos, float start, float end, juce::Slider& slider) override
+    {
+        const auto& a = Theme::getInstance().apex;
+        const float cx = x + w * 0.5f, cy = y + h * 0.5f;
+        const float radius = juce::jmax(1.f, juce::jmin(w,h)*0.5f-12.f);
+        const float zero = start + (end-start)*0.5f;
+        const float angle = start + (end-start)*pos;
+        const auto arc = [&](float from, float to, juce::Colour colour)
+        {
+            if (to-from < 0.001f) return;
+            juce::Path p; p.addCentredArc(cx,cy,radius,radius,0.f,from,to,true);
+            g.setColour(colour);
+            g.strokePath(p,juce::PathStrokeType(5.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        };
+        g.setColour(a.color.panelB); g.fillEllipse(cx-radius+9.f,cy-radius+9.f,2.f*(radius-9.f),2.f*(radius-9.f));
+        arc(start,end,a.color.borderSoftA);
+        arc(juce::jmin(zero,angle),juce::jmax(zero,angle),slider.getValue()<0.0 ? a.color.cyan : a.color.magenta);
+        const auto point = [&](float r,float theta) { return juce::Point<float>(cx+r*std::sin(theta),cy-r*std::cos(theta)); };
+        g.setColour(a.color.textSecondary); g.drawLine(juce::Line<float>(point(radius+5.f,zero),point(radius+9.f,zero)),1.5f);
+        const auto tip=point(radius,angle); g.setColour(a.color.textPrimary); g.fillEllipse(tip.x-3.5f,tip.y-3.5f,7.f,7.f);
+        g.setColour(a.color.textPrimary); g.setFont(juce::Font(juce::FontOptions(18.f,juce::Font::bold)));
+        const auto text=juce::String(slider.getValue(),1);
+        g.drawFittedText(text,juce::Rectangle<int>(x+12,(int)cy-15,w-24,21),juce::Justification::centred,1,0.7f);
+        g.setColour(a.color.textSecondary); g.setFont(juce::Font(juce::FontOptions(10.f)));
+        g.drawText("dB",juce::Rectangle<int>(x,(int)cy+7,w,14),juce::Justification::centred);
+    }
+    void drawCallOutBoxBackground(juce::CallOutBox&, juce::Graphics& g,
+                                  const juce::Path& path, juce::Image&) override
+    {
+        const auto& a=Theme::getInstance().apex;
+        g.setColour(a.color.deepestA); g.fillPath(path);
+        g.setColour(a.color.borderSoftA); g.strokePath(path,juce::PathStrokeType(1.f));
+    }
+};
+inline ClipGainLook& clipGainLook() { static ClipGainLook look; return look; }
+
 class KeyLook final : public juce::LookAndFeel_V4
 {
 public:
