@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticDspCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueHistoryCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueEligibilityCore.h"
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
@@ -552,3 +553,81 @@ public:
     }
 };
 static GlueTransactionTests glueTransactionTests;
+
+class GlueStaticDspTests final : public juce::UnitTest
+{
+public:
+    GlueStaticDspTests() : juce::UnitTest("glue.static-dsp.v1", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor::GlueRender;
+        for (double rate : {44100.0, 48000.0, 96000.0})
+            for (bool reversed : {false,true})
+                for (bool muted : {false,true})
+                    for (float pan : {-1.0f,0.0f,0.65f,1.0f})
+                    {
+                        beginTest("Static DSP reference, arbitrary block partition and source bounds");
+                        auto source = std::make_shared<DAW::AudioFileManager::CachedAudio>();
+                        source->sampleRate = 48000.0;
+                        source->buffer.setSize(2, 2048);
+                        for (int ch=0;ch<2;++ch)
+                            for(int s=0;s<2048;++s)
+                                source->buffer.setSample(ch,s,float((s+ch*17)%97-48)/128.0f);
+                        DAW::AudioClip clip("glue-dsp","Vocal");
+                        clip.setTimePitchMode(DAW::TimePitchModeIds::PitchOnly);
+                        clip.setPreserveFormants(false);
+                        clip.setTimeStretch(1.f);
+                        clip.setLength(1000);
+                        clip.setSourceOffset(70);
+                        clip.setSourceStartSample(90);
+                        clip.setSourceEndSample(1990);
+                        clip.setGain(0.73f);
+                        clip.setClipPan(pan);
+                        clip.setFadeInLength(111);
+                        clip.setFadeOutLength(173);
+                        clip.setFadeInCurve(2);
+                        clip.setFadeOutCurve(3);
+                        clip.setReversed(reversed);
+                        clip.setMuted(muted);
+                        StaticClipDsp full, chunked;
+                        expect(full.prepare(clip,source,rate,0.f));
+                        expect(chunked.prepare(clip,source,rate,0.f));
+                        juce::AudioBuffer<float> entire(2,1000), block(2,97);
+                        if (!full.renderNext(entire,1000)) { expect(false); continue; }
+                        bool equal=true;
+                        for(int pos=0;pos<1000;pos+=97)
+                        {
+                            const int n=std::min(97,1000-pos);
+                            if(!chunked.renderNext(block,n)) { equal=false; break; }
+                            for(int ch=0;ch<2;++ch)
+                                for(int s=0;s<n;++s)
+                                    equal=equal && block.getSample(ch,s)==entire.getSample(ch,pos+s);
+                        }
+                        expect(equal,"DSP must not change at block boundaries");
+                        const float angle=(pan+1.f)*0.25f*juce::MathConstants<float>::pi;
+                        float gain=0.f;
+                        const float coeff=float(1.-std::exp(-1./(rate*0.010)));
+                        for(int s=0;s<1000;++s)
+                        {
+                            gain+=(0.73f-gain)*coeff;
+                            if(std::abs(gain-0.73f)<0.0001f)gain=0.73f;
+                            float fade=1.f;
+                            if(s<111){ const float x=float(s)/111.f;fade*=1.f-(1.f-x)*(1.f-x); }
+                            if(s>=827){const float x=1.f-float(s-827)/173.f;fade*=x*x*(3.f-2.f*x);}
+                            const auto delta=static_cast<int>(std::llround(double(s)*48000.0/rate));
+                            const auto index=reversed?1989-delta:90+delta;
+                            for(int ch=0;ch<2;++ch)
+                            {
+                                const float expected=muted?0.f:
+                                    (source->buffer.getSample(ch,index)*gain*(ch==0?std::cos(angle):std::sin(angle)))*fade;
+                                equal=equal && std::abs(entire.getSample(ch,s)-expected)<1.e-6f;
+                            }
+                        }
+                        expect(equal,"Static gain, fades, pan, reverse and rate mapping match reference");
+                        expect(!chunked.renderNext(block,1));
+                        clip.setPitchTargetSemitones(3.f);
+                        expect(!full.prepare(clip,source,rate,0.f),"Pitch DSP must not silently use identity renderer");
+                    }
+    }
+};
+static GlueStaticDspTests glueStaticDspTests;
