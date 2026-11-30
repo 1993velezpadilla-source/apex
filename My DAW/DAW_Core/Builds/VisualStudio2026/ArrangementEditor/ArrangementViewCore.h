@@ -672,6 +672,8 @@ namespace ArrangementEditor
         int arrangementContentTop() const;
         int computeClampedDragAnchorX() const;
         int computeSnappedDragAnchorX() const;
+        std::pair<int64_t, int> computeGroupDragDelta() const;
+        double translatedDragTime(double originalTime, int64_t deltaSamples) const;
         double snapTimeToGrid(double time) const;
         int trackIndexAt(juce::Point<int> pos) const;
         int getArrangementTrackCount() const;
