@@ -7,6 +7,7 @@ PASS group clamp preserves relative positions
 PASS fixed source endpoints cannot be displaced
 PASS second gesture uses previously edited map
 PASS zero delta preserves snapshot exactly
+PASS whole-note movement preserves timing anchors inside previously merged notes
 PASS note split retains source-to-output timing
 PASS schema2 XML roundtrip retains timing and source decisions
 PASS schema1 projects migrate to identity
@@ -117,4 +118,4 @@ PASS sub-window timed clips retain nonzero finite output and exact length
 PASS sub-window timed clips retain nonzero finite output and exact length
 PASS sub-window timed clips retain nonzero finite output and exact length
 PASS sub-window timed clips retain nonzero finite output and exact length
-TIME_MAP_CHECKS 80 failures=0
+TIME_MAP_CHECKS 81 failures=0

@@ -2,6 +2,7 @@
 #include "ApexTuneTypes.h"
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace apex { namespace vocaltune {
 
@@ -61,6 +62,29 @@ public:
         keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
         std::vector<Anchor> result;
         for (auto key : keys) result.push_back({key, (int64_t)std::llround(toOutput(original, double(key)))});
+        // A whole-note move translates its internal anchors too. Such anchors
+        // can survive earlier splits/merges or previous timing gestures. Leaving
+        // them fixed would silently stretch the inside of the moved syllable.
+        std::vector<std::pair<int64_t,int64_t>> spans;
+        for (const auto& n : notes)
+            if (n.endSample > n.startSample
+                && std::binary_search(chosen.begin(), chosen.end(), n.startSample)
+                && std::binary_search(chosen.begin(), chosen.end(), n.endSample))
+                spans.push_back({n.startSample, n.endSample});
+        std::sort(spans.begin(), spans.end());
+        std::vector<std::pair<int64_t,int64_t>> runs;
+        for (auto span : spans)
+            if (!runs.empty() && span.first <= runs.back().second)
+                runs.back().second = std::max(runs.back().second, span.second);
+            else runs.push_back(span);
+        size_t run = 0;
+        for (const auto& p : result)
+        {
+            while (run < runs.size() && p.sourceSample > runs[run].second) ++run;
+            if (run < runs.size() && p.sourceSample >= runs[run].first) chosen.push_back(p.sourceSample);
+        }
+        std::sort(chosen.begin(), chosen.end());
+        chosen.erase(std::unique(chosen.begin(), chosen.end()), chosen.end());
         int64_t low = -length, high = length;
         for (size_t i = 1; i < result.size(); ++i)
         {

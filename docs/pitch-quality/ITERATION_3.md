@@ -58,10 +58,10 @@ Actual pinned JUCE 8.0.12 and Signalsmith dependencies; GCC 14.2, Release.
 .codex/build-tools/cmake/data/bin/ctest --test-dir .codex/build-vocal --output-on-failure
 ```
 
-All four local suites pass: the previous 98 checks and 80 new map/audio/XML
+All four local suites pass: the previous 98 checks and 81 new map/audio/XML
 checks. The new suite covers connected movement, common group delta, inverse
 mapping, repeat gesture, split compatibility, fixed endpoints, schema 1/2,
-value snapshots, invalid maps, sub-window clips and real PCM stretching at 44.1/48/96 kHz with
+value snapshots, preserved interior timing when moving merged notes, invalid maps, sub-window clips and real PCM stretching at 44.1/48/96 kHz with
 32/257/512-sample calls. Impulses at two moved boundaries and near the file tail
 retain the requested frame count and pass the unchanged 2-ms location gate.
 A separate interpolated zero-crossing estimate measures 220-Hz time-only output

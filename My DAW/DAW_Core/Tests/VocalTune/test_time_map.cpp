@@ -34,6 +34,10 @@ int main() {
     auto repeated=ApexTuneTimeMapCore::moveBoundaries(move,notes,1000,{300,500},-20);
     check(ApexTuneTimeMapCore::toOutput(repeated,300)==340,"second gesture uses previously edited map");
     check(ApexTuneTimeMapCore::moveBoundaries(move,notes,1000,{300},0)==move,"zero delta preserves snapshot exactly");
+    auto joined=notes.front();joined.endSample=700;
+    auto movedMerged=ApexTuneTimeMapCore::moveBoundaries(move,{joined},1000,{100,700},10);
+    check(ApexTuneTimeMapCore::toOutput(movedMerged,300)==370 && ApexTuneTimeMapCore::toOutput(movedMerged,500)==570,
+          "whole-note movement preserves timing anchors inside previously merged notes");
     auto split=planNoteSplit(notes,{1});
     check(split.changed && ApexTuneTimeMapCore::toOutput(move,split.notes[1].endSample)==460,"note split retains source-to-output timing");
     ApexTuneClipState state; state.clipId="timing"; state.notes=notes; state.timeAnchors=move;
