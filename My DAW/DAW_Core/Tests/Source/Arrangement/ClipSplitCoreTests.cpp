@@ -48,6 +48,32 @@ public:
         beginTest ("invalid start/end split rejected");
         testInvalidSplitsRejected();
 
+        beginTest("Explicit source windows never yield zero-sample fragments");
+        for (double rate : {44100.0, 48000.0, 96000.0})
+            for (bool reversed : {false, true})
+                for (int span : {1, 2, 17, 1000})
+                {
+                    auto clip = makeClip(0.0, double(span)/rate, 100.0/rate,
+                        100, 100+span, 0.f, 0.f, rate);
+                    clip.sourceTotalSamples = 100+span;
+                    clip.reversed = reversed;
+                    expect(!ClipSplitCore::splitClip(clip, 0.1/rate).valid);
+                    expect(!ClipSplitCore::splitClip(clip, (span-0.1)/rate).valid);
+                    if (span > 1)
+                    {
+                        const auto valid = ClipSplitCore::splitClip(clip, 1.0/rate);
+                        expect(valid.valid);
+                        if (valid.valid)
+                        {
+                            expect(valid.left.sourceEndSample > valid.left.sourceStartSample);
+                            expect(valid.right.sourceEndSample > valid.right.sourceStartSample);
+                            expectEquals((valid.left.sourceEndSample-valid.left.sourceStartSample)
+                                + (valid.right.sourceEndSample-valid.right.sourceStartSample),
+                                static_cast<int64_t>(span));
+                        }
+                    }
+                }
+
         beginTest ("three repeated splits preserve original union");
         testRepeatedSplitsUnion();
 
