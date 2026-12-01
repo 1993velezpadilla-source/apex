@@ -7,6 +7,11 @@ on:
       - 'tools/rea/prism-spectral/native_resolution_benchmark.cpp'
       - 'My DAW/DAW_Core/Source/ParametricEQCore/ParametricEQSpectral*.h'
       - '.github/workflows/prism-spectral-native-benchmark.yml'
+  pull_request:
+    paths:
+      - 'tools/rea/prism-spectral/native_resolution_benchmark.cpp'
+      - 'My DAW/DAW_Core/Source/ParametricEQCore/ParametricEQSpectral*.h'
+      - '.github/workflows/prism-spectral-native-benchmark.yml'
   workflow_dispatch:
 permissions:
   contents: read
