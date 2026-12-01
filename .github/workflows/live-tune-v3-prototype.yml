@@ -29,3 +29,9 @@ jobs:
           set -euo pipefail
           g++ -std=c++17 -O2 -Wall -Wextra -Werror RealtimeBudget.cpp -o /tmp/RealtimeBudget
           /tmp/RealtimeBudget
+      - name: Measure combined experimental vocal profiles (optimized, diagnostic only)
+        working-directory: Research/LiveTuneV3/Prototype
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror CombinedRealtimeBudget.cpp -o /tmp/CombinedRealtimeBudget
+          /tmp/CombinedRealtimeBudget
