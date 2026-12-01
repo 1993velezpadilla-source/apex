@@ -1,0 +1,32 @@
+# REJECTED: fails 54/90 hot-automation cases; not a production patch.
+--- a/My DAW/DAW_Core/Source/TuneLiveCore/ApexTuneLiveRealtimeCore.h
++++ b/My DAW/DAW_Core/Source/TuneLiveCore/ApexTuneLiveRealtimeCore.h
+@@ -246,7 +246,10 @@
+                     std::abs(drySlope) + 0.010 * slopeScale);
+                 const bool anomaly = std::abs(correctionSlope) > 0.040 * slopeScale &&
+                     std::abs(requestedOutputSlope) > naturalCap + 0.008 * slopeScale;
+-                if (anomaly)
++                const bool stableHarmonic = bank_.size > 0 && decayLeft_ <= 0 &&
++                    incomingWeight == 1.0 && bank_.cleanModel[channel] &&
++                    wet_ > 0.999 && confidence_ > 0.999;
++                if (anomaly && !stableHarmonic)
+                     correction += std::clamp(requestedOutputSlope,
+                         -naturalCap, naturalCap) - requestedOutputSlope;
+                 data[c][i] = static_cast<float>(std::clamp(input[channel] + correction, -8.0, 8.0));
+@@ -280,6 +283,7 @@
+         std::array<double, kPartials> gain{}, targetGain{}, weight{}, targetWeight{};
+         Phase source, destination, sourceStep, destinationStep;
+         Sample residualPower{}, correctionGain{1.0, 1.0};
++        std::array<bool, 2> cleanModel{};
+         double hz = 0.0, ratio = 1.0, learningStep = 0.0;
+         int size = 0;
+     };
+@@ -597,6 +601,8 @@
+             const double fade = std::clamp((mismatch - tolerance) / transitionWidth, 0.0, 1.0);
+             const double requestedGain = 1.0 - fade * fade * (3.0 - 2.0 * fade);
+             auto& correctionGain = bank_.correctionGain[channel];
++            bank_.cleanModel[channel] = correctionGain > 0.999 && requestedGain > 0.999 &&
++                residual * residual < 0.05 * std::max(1.0e-9, envelope_[channel]);
+             // Keep protective attenuation immediate: slowing the attack
+             // created oversized peaks on abrupt real note transitions.
+             // Only the recovery is slewed, preventing rapid upward zipper.

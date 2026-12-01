@@ -6,6 +6,8 @@
     1.75
   ],
   "audible_artifacts_verified": false,
+  "method": "Hann-weighted joint sinusoidal least squares",
+  "limitation": "Frequency drift can project into source band; this is not phase attribution or a chorus diagnosis.",
   "antares_compared": false,
   "rows": [
     {
@@ -14,10 +16,11 @@
       "partials": 1,
       "input_sha256": "133a0ac434d46cb793a1e4bc7c105fbd0e68e5b9c85f4a47184345b83cd89ddf",
       "output_sha256": "45b92d61227301e9ec8f0e884d9c35753783dd51a2e5ea4003231bf29074d106",
-      "projection_matrix_condition": 1.475876949858422,
-      "source_band_amplitude": 7.34395272056451e-06,
-      "target_band_amplitude": 0.21997016895181357,
-      "source_to_target_db": -89.52867832214196
+      "projection_matrix_condition": 3.1998199582405746,
+      "detuned_target_only_control_projection_db": 7.935065371353932,
+      "source_band_amplitude": 7.145531300606329e-06,
+      "target_band_amplitude": 0.21996743031407623,
+      "source_to_target_db": -89.76647710782748
     },
     {
       "source_hz": 55.7,
@@ -25,10 +28,11 @@
       "partials": 4,
       "input_sha256": "6b721537792967285904eb32a1d623b7a774dc29dc99ef95fc350aec7aae6ada",
       "output_sha256": "57a20d06157763973abcff913aaf120ba2c790377ef89f4c4eb6001a995702ff",
-      "projection_matrix_condition": 1.476195923920255,
-      "source_band_amplitude": 3.9926923196215984e-05,
-      "target_band_amplitude": 0.2624547240121445,
-      "source_to_target_db": -76.35577099639406
+      "projection_matrix_condition": 3.199819958240577,
+      "detuned_target_only_control_projection_db": 8.255458108552657,
+      "source_band_amplitude": 4.0479622291329174e-05,
+      "target_band_amplitude": 0.2624395826225631,
+      "source_to_target_db": -76.23585773748052
     },
     {
       "source_hz": 83.8,
@@ -36,10 +40,11 @@
       "partials": 1,
       "input_sha256": "6181a429fcf3736ff1b06683d1ed4d3bd5f5ad7f81fbc2acfa80d9944f7051c2",
       "output_sha256": "46ed6260361669e5ebc95c3de706cf037cad9f1361fd96e7ccd41c23e2df7fc3",
-      "projection_matrix_condition": 1.24645869374466,
-      "source_band_amplitude": 1.894380599115384e-06,
-      "target_band_amplitude": 0.21997156417031666,
-      "source_to_target_db": -101.29798611321675
+      "projection_matrix_condition": 1.6144642306309556,
+      "detuned_target_only_control_projection_db": -5.157722992868994,
+      "source_band_amplitude": 1.038138250688628e-05,
+      "target_band_amplitude": 0.21997609562244516,
+      "source_to_target_db": -86.52240592646132
     },
     {
       "source_hz": 83.8,
@@ -47,10 +52,11 @@
       "partials": 4,
       "input_sha256": "c51502241f3575beaca7484d0c18dd3433562a36bb88ff57d456fa67606c0825",
       "output_sha256": "564aad51bfa6388cb6e0b52e28b92544fa1b52d43f6c851f80ed66ebd5ce87f3",
-      "projection_matrix_condition": 1.2465948814985603,
-      "source_band_amplitude": 2.2718737144401016e-05,
-      "target_band_amplitude": 0.26246452501807954,
-      "source_to_target_db": -81.25372850437408
+      "projection_matrix_condition": 1.6144642306309558,
+      "detuned_target_only_control_projection_db": -5.723528592612888,
+      "source_band_amplitude": 4.173103865352544e-05,
+      "target_band_amplitude": 0.26247910940837227,
+      "source_to_target_db": -75.97271099433434
     },
     {
       "source_hz": 110.9,
@@ -58,10 +64,11 @@
       "partials": 1,
       "input_sha256": "fbc4abea73a8a71bd1e2263308ee1abe9c66be5ff7f91ce68e1951a91bf381c4",
       "output_sha256": "134e6caa8a778e563bbfa8a7799f60e800f4e9e0d556f149d14a071b1bdf41f6",
-      "projection_matrix_condition": 1.1165338455433924,
-      "source_band_amplitude": 5.1509141957936384e-05,
-      "target_band_amplitude": 0.21997099667497,
-      "source_to_target_db": -72.60962214270207
+      "projection_matrix_condition": 2.4851550155722286,
+      "detuned_target_only_control_projection_db": 1.9343751516499603,
+      "source_band_amplitude": 5.335430587948968e-05,
+      "target_band_amplitude": 0.2200030617059461,
+      "source_to_target_db": -72.30518501054989
     },
     {
       "source_hz": 110.9,
@@ -69,10 +76,11 @@
       "partials": 4,
       "input_sha256": "1e292ed848ffe009d6ed9d723dde7f8647076f8e07c9bc18c7be0ad82b24a979",
       "output_sha256": "797a3727a9221d4eb84c20b6a760865c86886283f1d6203cc0ab22dd348dc3e9",
-      "projection_matrix_condition": 1.1170890233355113,
-      "source_band_amplitude": 0.00031697656993309996,
-      "target_band_amplitude": 0.26249972128342974,
-      "source_to_target_db": -58.36203370218308
+      "projection_matrix_condition": 2.485155015572229,
+      "detuned_target_only_control_projection_db": 2.0886821213298044,
+      "source_band_amplitude": 0.0003271579536614471,
+      "target_band_amplitude": 0.2626675718497143,
+      "source_to_target_db": -58.092979526815604
     },
     {
       "source_hz": 227,
@@ -80,10 +88,11 @@
       "partials": 1,
       "input_sha256": "f214ca8069fa096d348c8e2160ee78c229a4aa6cf87327118192b5f980245e55",
       "output_sha256": "66b14386580ab095f98ef9d80f51e33f304f1e59f24032dff6ccaebad2fc4618",
-      "projection_matrix_condition": 1.0135821290522957,
-      "source_band_amplitude": 0.00017586699595624068,
-      "target_band_amplitude": 0.21995298821872847,
-      "source_to_target_db": -61.942910424703854
+      "projection_matrix_condition": 1.0000447979265579,
+      "detuned_target_only_control_projection_db": -82.00412896671867,
+      "source_band_amplitude": 2.7835139173514493e-05,
+      "target_band_amplitude": 0.2199591979406992,
+      "source_to_target_db": -77.95497460628818
     },
     {
       "source_hz": 227,
@@ -91,10 +100,11 @@
       "partials": 4,
       "input_sha256": "d948e4c7685f91be6ac9989975c10aa9c61c8b5652c1377cc6a2cbbaab438cd9",
       "output_sha256": "675517b22980bc3f3006ce1e384ba1ce4127865870c070fcae985200c6faa584",
-      "projection_matrix_condition": 1.0141637229163263,
-      "source_band_amplitude": 0.0010740012592847367,
-      "target_band_amplitude": 0.26165326309107484,
-      "source_to_target_db": -47.73442729272803
+      "projection_matrix_condition": 1.0000447979265579,
+      "detuned_target_only_control_projection_db": -82.63923493544536,
+      "source_band_amplitude": 0.00028005014133922397,
+      "target_band_amplitude": 0.2622586161152333,
+      "source_to_target_db": -59.42987938013384
     },
     {
       "source_hz": 449,
@@ -102,10 +112,11 @@
       "partials": 1,
       "input_sha256": "15bf9c23b47ccb0e59b183b5e93cbc83d366dfdf7d76f44f3c959d784cf2e225",
       "output_sha256": "1c8a7a2ccda41f765811649554aab230ddec16a3043c7007c4cedfd815ec7713",
-      "projection_matrix_condition": 1.0000000000000002,
-      "source_band_amplitude": 0.001108003334547618,
-      "target_band_amplitude": 0.2191215032570878,
-      "source_to_target_db": -45.92287862547509
+      "projection_matrix_condition": 1.0000000135295843,
+      "detuned_target_only_control_projection_db": -89.36743924047235,
+      "source_band_amplitude": 0.00013356482785794054,
+      "target_band_amplitude": 0.21977531510927045,
+      "source_to_target_db": -64.32573605315837
     },
     {
       "source_hz": 449,
@@ -113,10 +124,11 @@
       "partials": 4,
       "input_sha256": "b5ca98b15d0cb5e034477d82045ecfabcc62ed2d351376cb2cfd9592c0fc66fc",
       "output_sha256": "3ef050a6e1605e7ae003d1c73489bc2c88f9642cf05164f92f2607f134f6d854",
-      "projection_matrix_condition": 1.000000000000003,
-      "source_band_amplitude": 0.006295312642621403,
-      "target_band_amplitude": 0.22221908948138636,
-      "source_to_target_db": -30.955281210874624
+      "projection_matrix_condition": 1.0000000135295846,
+      "detuned_target_only_control_projection_db": -90.00477947185409,
+      "source_band_amplitude": 0.002415218140401494,
+      "target_band_amplitude": 0.24877115761271287,
+      "source_to_target_db": -40.25687330244067
     },
     {
       "source_hz": 997,
@@ -124,10 +136,11 @@
       "partials": 1,
       "input_sha256": "ff5fba29b66df8ec5e6ef4d5d11f94b5ba2f1875faece3d666bdc43ad9b3e421",
       "output_sha256": "60b05cee1b36ca824835298de726ea507952721fc1ba7078010bd91af38d361c",
-      "projection_matrix_condition": 1.0234534844713696,
-      "source_band_amplitude": 0.0025564272450218977,
-      "target_band_amplitude": 0.21113815342662998,
-      "source_to_target_db": -38.338665632053775
+      "projection_matrix_condition": 1.0000134729288963,
+      "detuned_target_only_control_projection_db": -89.00067766144574,
+      "source_band_amplitude": 0.00020743382941770558,
+      "target_band_amplitude": 0.21779882695029132,
+      "source_to_target_db": -60.42351902901591
     },
     {
       "source_hz": 997,
@@ -135,10 +148,11 @@
       "partials": 4,
       "input_sha256": "ec73c4d81f81b1ea6e2bca825025b03c86a6c59df5779c0569bd8e620456df73",
       "output_sha256": "2fd9f6d64c00a061c2289fd9473d8654a0a355cb3478fef21d80cb64b1ccfabb",
-      "projection_matrix_condition": 1.0234578071257303,
-      "source_band_amplitude": 0.01633025915089826,
-      "target_band_amplitude": 0.16670355041918689,
-      "source_to_target_db": -20.179035453477113
+      "projection_matrix_condition": 1.0000134729288956,
+      "detuned_target_only_control_projection_db": -89.63653005487929,
+      "source_band_amplitude": 0.018038693303921178,
+      "target_band_amplitude": 0.20349814293731788,
+      "source_to_target_db": -21.04710751278074
     }
   ]
 }

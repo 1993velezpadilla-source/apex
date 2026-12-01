@@ -1,0 +1,18 @@
+{
+  "status": "rejected_not_shipping",
+  "source_signal": "997 Hz, four harmonics, 48 kHz, mono, full correction/wet, fastest retune, formants off",
+  "analysis": "Hann-weighted joint source/target sinusoidal fit, 0.75..1.75 seconds",
+  "current_source_projection_db": -21.047107512780435,
+  "excess_slope_guard_disabled_projection_db": -38.46097330887265,
+  "clean_model_gated_candidate_projection_db": -38.46097330887265,
+  "current_and_guard_disabled_peak": 0.34148091077804565,
+  "candidate_tracking_regression_exit": 0,
+  "candidate_hot_automation_cases": 90,
+  "candidate_hot_automation_failed": 54,
+  "candidate_hot_automation_exit": 1,
+  "candidate_promoted": false,
+  "production_core_changed": false,
+  "regression_thresholds_relaxed": false,
+  "antares_compared": false,
+  "scope": "Synthetic ablation and rejected prototype only, not a perceptual artifact verdict"
+}
