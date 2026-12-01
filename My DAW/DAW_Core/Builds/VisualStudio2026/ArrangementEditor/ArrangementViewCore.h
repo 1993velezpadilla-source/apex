@@ -244,6 +244,7 @@ namespace ArrangementEditor
 
         // Access to subsystems
         ArrangementClipStateCore& getClipState() { return m_clipState; }
+        bool editPlaylistChecked(const DAW::TrackID&,const juce::StringArray& lanes,const juce::String& renameTo);
         bool createPlaylistChecked(const DAW::TrackID&,const juce::String& duplicateSource);
         bool promotePlaylistRangeChecked(const DAW::TrackID&,const juce::String& source,
             const juce::String& target,int64_t begin,int64_t end);
