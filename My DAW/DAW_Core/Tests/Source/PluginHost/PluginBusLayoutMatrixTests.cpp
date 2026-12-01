@@ -2950,6 +2950,27 @@ public:
             for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
                 finite = finite && std::isfinite(buffer.getSample(ch, sample));
         expect(finite, "third-party VST3 DSP produced NaN/Inf");
+
+        beginTest("active third-party reverb and delay retain actual processor instances");
+        for (int cycle=0;cycle<8;++cycle)
+        {
+            const auto held=chain.retainEditChain(clipId);
+            expectEquals((int)held.entries.size(),2);
+            chain.removeAllEntriesForClip(clipId);
+            expect(!chain.hasPluginsForClip(clipId));
+            if (!chain.restoreRetainedEditChain(held)) {expect(false); return;}
+            expect(chain.retainEditChain(clipId).entries==held.entries);
+            const auto* first=chain.findEntryById(clipId,reverbId);
+            const auto* second=chain.findEntryById(clipId,delayId);
+            expect(first && first->instance.get()==reverb.instance);
+            expect(second && second->instance.get()==delay.instance);
+            if (!first || !second) return;
+            buffer.clear();
+            chain.processClipBlock(clipId,buffer,128);
+            for(int ch=0;ch<2;++ch)
+                for(int n=0;n<128;++n)
+                    expect(std::isfinite(buffer.getSample(ch,n)));
+        }
         chain.setBypassed(clipId, delayId, true);
 
         beginTest("save binary state, identity, order and bypass into project XML");
