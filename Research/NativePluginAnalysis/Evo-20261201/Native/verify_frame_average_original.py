@@ -9,6 +9,7 @@ import platform
 import random
 import struct
 import subprocess
+from native_trace_build import TraceBuild, add_arguments
 import tempfile
 
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
@@ -74,7 +75,9 @@ def main():
     parser.add_argument("--dll", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--precision", type=int, choices=(53, 64), default=64)
+    add_arguments(parser, custom_compiler=False)
     args = parser.parse_args()
+    build = TraceBuild(args)
     pe = pe_module.PE(args.dll)
     fixtures = list(scenarios())
     original = emulate(pe, fixtures, args.precision)
@@ -87,9 +90,8 @@ def main():
             for count, reset, values in commands:
                 records.append(struct.pack("<2I", count, reset)+doubles(values))
         inp.write_bytes(b"".join(records))
-        subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-pedantic",
-                        "-ffp-contract=off", str(HERE/"frame_average_trace.cpp"), "-o", str(executable)], check=True)
-        subprocess.run([str(executable), str(inp), str(out)], check=True)
+        build.compile(HERE/"frame_average_trace.cpp", executable)
+        build.run(executable, inp, out)
         native = out.read_bytes()
     if len(original) != len(native) or len(original) != RECORD_SIZE*512*len(fixtures):
         raise RuntimeError("Averaging trace size mismatch")
@@ -109,13 +111,16 @@ def main():
                              first_value=next((i for i in range(1332) if a[16+i*8:24+i*8] != b[16+i*8:24+i*8]), None))
     report = dict(dll_sha256=pe_module.EXPECTED, function=hex(FUNCTION), precision_bits=args.precision,
                   native_host_architecture=platform.machine(),
-                  compiler=subprocess.check_output(["g++", "--version"], text=True).splitlines()[0],
+                  compiler=build.metadata()["compiler"],
                   windows=[x[0] for x in fixtures], processed_frames=len(fixtures)*512,
                   compared_binary64_values=len(fixtures)*512*1332, state_record_mismatches=mismatches,
                   first_mismatch=first, max_absolute_error=maximum, passed=mismatches == 0,
                   original_code_page_sha256=hashlib.sha256(pe.read(0x10035000, 0x1000)).hexdigest(),
                   oracle="Unicorn 2.1.4 executes supplied bytes; no stubs",
-                  scope="Vector averaging only; no complete pitch engine, host or ARM64 parity")
+                  scope="Vector averaging only; no complete pitch engine, host or physical ARM64 parity")
+    report.update(build.metadata())
+    report.update(original_trace_sha256=hashlib.sha256(original).hexdigest(),
+                  native_trace_sha256=hashlib.sha256(native).hexdigest())
     args.report.write_text(json.dumps(report, indent=2)+"\n")
     print(json.dumps(report))
     if not report["passed"]:

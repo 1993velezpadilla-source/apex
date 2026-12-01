@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import struct
 import subprocess
+from native_trace_build import TraceBuild, add_arguments
 import sys
 import tempfile
 
@@ -85,7 +86,9 @@ def main():
     parser.add_argument("--dll", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--precision", type=int, choices=(53, 64), default=64)
+    add_arguments(parser, custom_compiler=False)
     args = parser.parse_args()
+    build = TraceBuild(args)
     pe = pe_module.PE(args.dll)
     fixtures = list(cases())
     original = emulate(pe, fixtures, args.precision)
@@ -96,9 +99,8 @@ def main():
         for order, correlation, reflection in fixtures:
             data += [struct.pack("<i", order), pack(correlation), pack(reflection)]
         input_path.write_bytes(b"".join(data))
-        subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-pedantic",
-                        "-ffp-contract=off", str(HERE/"lpc_analysis_trace.cpp"), "-o", str(executable)], check=True)
-        subprocess.run([str(executable), str(input_path), str(output_path)], check=True)
+        build.compile(HERE/"lpc_analysis_trace.cpp", executable)
+        build.run(executable, input_path, output_path)
         native = output_path.read_bytes()
     if len(original) != len(native):
         raise RuntimeError("Coefficient traces have different lengths")
@@ -123,7 +125,7 @@ def main():
                     first = dict(case=c, order=fixtures[c][0], array=i//SIZE, index=i % SIZE, original=a, native=b)
     report = dict(dll_sha256=pe_module.EXPECTED, precision_bits=args.precision,
                   native_host_architecture=platform.machine(),
-                  compiler=subprocess.check_output(["g++", "--version"], text=True).splitlines()[0],
+                  compiler=build.metadata()["compiler"],
                   cases=len(fixtures), original_statuses=statuses, status_mismatches=status_mismatches,
                   compared_binary64_values=len(fixtures)*7*SIZE, value_bit_mismatches=value_mismatches,
                   max_absolute_error=maximum, first_mismatch=first,
@@ -131,7 +133,10 @@ def main():
                   routines=[hex(x) for x in (SOLVE, TO_GAIN, FROM_GAIN, TO_COEFFICIENTS)],
                   original_code_page_sha256=hashlib.sha256(pe.read(0x10035000, 0x1000)).hexdigest(),
                   oracle="Unicorn 2.1.4, supplied original bytes, no math stubs; controlled autocorrelation/reflection arrays",
-                  scope="Coefficient math only; no original analysis-window builder, pitch detector, full VST or ARM64 parity")
+                  scope="Coefficient math only; no original analysis-window builder, pitch detector, full VST or physical ARM64 parity")
+    report.update(build.metadata())
+    report.update(original_trace_sha256=hashlib.sha256(original).hexdigest(),
+                  native_trace_sha256=hashlib.sha256(native).hexdigest())
     args.report.write_text(json.dumps(report, indent=2)+"\n")
     print(json.dumps(report))
     if not report["passed"]:

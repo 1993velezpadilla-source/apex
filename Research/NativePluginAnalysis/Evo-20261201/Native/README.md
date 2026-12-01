@@ -88,3 +88,15 @@ Repeat with `--precision 53` for the other recorded mode. Reports are saved
 beside the verifiers. The original analysis-window builder, pitch detector,
 retune/scale policy, rate conversion and complete host state are still needed
 before these components can form an APEX pitch-correction plugin.
+
+## ARM64 and repeatable regression
+
+`ARM64_STATUS.md` documents the new native aarch64 Linux/QEMU comparison.
+The LPC components pass the recorded PC53 fixtures. The binary64 biquad
+recurrence has a measured subnormal/signed-zero mismatch and remains failed.
+No complete ARM64 plugin is implied.
+
+`native_fixture_replay.py` verifies compiled output against original-instruction
+trace digests without requiring the original DLL. The dedicated GitHub workflow
+runs both extended precision modes and the passing ARM64 LPC components.
+Input hashes protect the recorded oracle when fixture generators change.

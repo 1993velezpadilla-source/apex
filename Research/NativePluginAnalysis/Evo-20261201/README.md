@@ -86,3 +86,11 @@ frame averaging. Thirteen original numeric/state routines have native C++
 reconstructions, plus the mapped history-offset leaf. See
 `Native/README.md`, `Native/LPC_LAYOUT.md` and the new component parity
 reports. A complete native pitch engine is still under reconstruction.
+
+## ARM64 continuation
+
+Native aarch64 Linux/QEMU fixtures now pass for the LPC sample, coefficient
+and averaging components. Strict binary64 biquad parity still fails for
+subnormal state and signed zero. See `Native/ARM64_STATUS.md` for exact results,
+reproduction and DLL-free original-digest CI. This is partial component work;
+the Android pitch-correction plugin is not complete.

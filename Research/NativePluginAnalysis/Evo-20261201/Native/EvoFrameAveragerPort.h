@@ -1,4 +1,5 @@
 #pragma once
+#include "EvoArithmetic.h"
 // Original 0x10035610 with typed, pre-owned storage. Research only.
 #include <array>
 #include <cstddef>
@@ -27,17 +28,17 @@ public:
         if (filled == window)
             for (int i = 0; i < count; ++i) {
                 const auto at = static_cast<std::size_t>(i);
-                sum[at] = static_cast<double>(static_cast<long double>(sum[at]) - slot[at]);
+                sum[at] = static_cast<double>(static_cast<Accumulator>(sum[at]) - slot[at]);
             }
         for (int i = 0; i < count; ++i) {
             const auto at = static_cast<std::size_t>(i);
             slot[at] = input[i];
-            sum[at] = static_cast<double>(static_cast<long double>(sum[at]) + input[i]);
+            sum[at] = static_cast<double>(static_cast<Accumulator>(sum[at]) + input[i]);
         }
         if (filled < window) ++filled;
-        const long double reciprocal = 1.0L / filled;
+        const Accumulator reciprocal = Accumulator{1.0} / filled;
         for (int i = 0; i < count; ++i)
-            input[i] = static_cast<double>(static_cast<long double>(sum[static_cast<std::size_t>(i)]) * reciprocal);
+            input[i] = static_cast<double>(static_cast<Accumulator>(sum[static_cast<std::size_t>(i)]) * reciprocal);
         if (++position == window) position = 0;
     }
 };

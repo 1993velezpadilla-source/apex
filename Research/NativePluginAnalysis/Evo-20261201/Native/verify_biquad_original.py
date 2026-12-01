@@ -15,6 +15,7 @@ from pathlib import Path
 import random
 import struct
 import subprocess
+from native_trace_build import TraceBuild, add_arguments
 import tempfile
 
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
@@ -135,7 +136,9 @@ def main():
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--compiler", default="g++")
     parser.add_argument("--precision", type=int, choices=(53, 64), default=64)
+    add_arguments(parser, custom_compiler=True)
     args = parser.parse_args()
+    build = TraceBuild(args)
     codes = original_code(args.dll)
     scenarios = list(cases(4096))
     original = emulate(codes, scenarios, args.precision)
@@ -148,10 +151,8 @@ def main():
             for initial, coeff, signal in scenarios:
                 out.write(struct.pack("<10d", *initial, *coeff))
                 out.write(struct.pack(f"<{len(signal)}d", *signal))
-        subprocess.run([args.compiler, "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
-                        "-pedantic", "-ffp-contract=off", str(here/"biquad_trace.cpp"),
-                        "-o", str(executable)], check=True)
-        subprocess.run([str(executable), str(fixture), str(trace), str(args.precision)], check=True)
+        build.compile(here/"biquad_trace.cpp", executable)
+        build.run(executable, fixture, trace, args.precision)
         native = trace.read_bytes()
     if len(original) != len(native):
         raise RuntimeError("Native/original trace size mismatch")
@@ -179,9 +180,19 @@ def main():
                      for offset in audio_start_offsets for i in range(offset, offset+32, 8))
     audio_mismatches = sum(original[i+32:i+36] != native[i+32:i+36]
                            for i in audio_start_offsets)
+    first_state = next((dict(case=row//4096, sample=row % 4096, field=field,
+                             original=struct.unpack_from("<d", original, at+field*8)[0],
+                             native=struct.unpack_from("<d", native, at+field*8)[0])
+                        for row, at in enumerate(audio_start_offsets) for field in range(4)
+                        if original[at+field*8:at+field*8+8] != native[at+field*8:at+field*8+8]), None)
+    first_audio = next((dict(case=row//4096, sample=row % 4096,
+                             original_bits=original[at+32:at+36].hex(),
+                             native_bits=native[at+32:at+36].hex())
+                        for row, at in enumerate(audio_start_offsets)
+                        if original[at+32:at+36] != native[at+32:at+36]), None)
     report = {"dll_sha256": EXPECTED_DLL, "function": hex(FUNCTION),
               "native_host_architecture": platform.machine(),
-              "compiler": subprocess.check_output([args.compiler, "--version"], text=True).splitlines()[0],
+              "compiler": build.metadata()["compiler"],
               "fp_contract": "off",
               "original_code_sha256": {hex(address): hashlib.sha256(code).hexdigest()
                                        for address, code in codes.items()},
@@ -194,8 +205,12 @@ def main():
               "binary64_state_values": len(audio_start_offsets)*4, "state_bit_mismatches": mismatches,
               "binary32_audio_values": len(audio_start_offsets), "audio_bit_mismatches": audio_mismatches,
               "max_absolute_error": maximum, "finite": finite,
+              "first_state_mismatch": first_state, "first_audio_mismatch": first_audio,
               "pass": finite and prefix_mismatches == 0 and mismatches == 0 and audio_mismatches == 0,
-              "scope": "Isolated filter history and binary32 output; not full plugin or hardware x87/ARM64 parity"}
+              "scope": "Isolated filter history and binary32 output; not full plugin or hardware x87/physical ARM64 parity"}
+    report.update(build.metadata())
+    report.update(original_trace_sha256=hashlib.sha256(original).hexdigest(),
+                  native_trace_sha256=hashlib.sha256(native).hexdigest())
     args.report.write_text(json.dumps(report, indent=2)+"\n")
     print(json.dumps(report))
     if not report["pass"]:

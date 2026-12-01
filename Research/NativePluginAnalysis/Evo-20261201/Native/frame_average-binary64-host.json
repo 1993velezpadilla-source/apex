@@ -1,0 +1,28 @@
+{
+  "dll_sha256": "278d03b4a88fe6ef59b48e5c1f70bc921b3ae530ea672879ef2ae21f0ce873d5",
+  "function": "0x10035610",
+  "precision_bits": 53,
+  "native_host_architecture": "x86_64",
+  "compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+  "windows": [
+    1,
+    2,
+    10
+  ],
+  "processed_frames": 1536,
+  "compared_binary64_values": 2045952,
+  "state_record_mismatches": 0,
+  "first_mismatch": null,
+  "max_absolute_error": 0.0,
+  "passed": true,
+  "original_code_page_sha256": "1890280eb955ae049c952928614dbfea0801c60412d6b913a5a480d583a92ae9",
+  "oracle": "Unicorn 2.1.4 executes supplied bytes; no stubs",
+  "scope": "Vector averaging only; no complete pitch engine, host or physical ARM64 parity",
+  "verification_host_architecture": "x86_64",
+  "native_target": "host",
+  "accumulator": "binary64",
+  "fp_contract": "off",
+  "execution": "host process",
+  "original_trace_sha256": "55948c445370b8925481f3be4a2f7afb90bcbac0b1646c00b9205897a5ebdc5e",
+  "native_trace_sha256": "55948c445370b8925481f3be4a2f7afb90bcbac0b1646c00b9205897a5ebdc5e"
+}

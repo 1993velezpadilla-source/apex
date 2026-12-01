@@ -1,4 +1,5 @@
 #pragma once
+#include "EvoArithmetic.h"
 // Typed source reconstruction of supplied Evo LPC state/math. Research only.
 // No APEX registration, pitch detector, coefficient estimator or GUI here.
 #include <algorithm>
@@ -29,14 +30,14 @@ public:
     void preEmphasize(int position, int channel) noexcept {
         const auto c = static_cast<std::size_t>(channel);
         const auto previous = static_cast<std::size_t>(wrap(position - 1));
-        const long double weighted = static_cast<long double>(input[c][previous]) * emphasis;
+        const Accumulator weighted = static_cast<Accumulator>(input[c][previous]) * emphasis;
         analysisHistory[c][static_cast<std::size_t>(position)] =
-            static_cast<double>(static_cast<long double>(input[c][static_cast<std::size_t>(position)]) - weighted);
+            static_cast<double>(static_cast<Accumulator>(input[c][static_cast<std::size_t>(position)]) - weighted);
     }
 
     // Original 0x10031ac0. Assembly keeps one extended accumulator across
     // every tap; the decompiler's reordered/unrolled expression is not used.
-    long double synthesize(double excitation, int position, Selection selection, int channel) noexcept {
+    Accumulator synthesize(double excitation, int position, Selection selection, int channel) noexcept {
         const auto current = static_cast<std::size_t>(selection.current);
         const auto previous = static_cast<std::size_t>(selection.previous);
         int count = orders[current];
@@ -45,18 +46,18 @@ public:
             count = std::max(count, orders[previous]);
             for (int i = 0; i < count; ++i) {
                 const auto tap = static_cast<std::size_t>(i);
-                const long double oldWeight = 1.0L - selection.blend;
+                const Accumulator oldWeight = Accumulator{1.0} - selection.blend;
                 scratch[tap] = static_cast<double>(
-                    static_cast<long double>(synthesisBanks[current][tap]) * selection.blend
-                    + static_cast<long double>(synthesisBanks[previous][tap]) * oldWeight);
+                    static_cast<Accumulator>(synthesisBanks[current][tap]) * selection.blend
+                    + static_cast<Accumulator>(synthesisBanks[previous][tap]) * oldWeight);
             }
             coefficients = scratch.data();
         }
-        long double sum = excitation;
+        Accumulator sum = excitation;
         int index = position - 1;
         for (int tap = 0; tap < count; ++tap) {
             index = wrap(index);
-            const long double product = static_cast<long double>(coefficients[tap])
+            const Accumulator product = static_cast<Accumulator>(coefficients[tap])
                 * synthesisHistory[static_cast<std::size_t>(channel)][static_cast<std::size_t>(index)];
             sum += product;
             --index;
@@ -67,7 +68,7 @@ public:
     }
 
     // Original 0x10031910 and its 0x100318c0 latency leaf.
-    long double restore(int position, int channel) noexcept {
+    Accumulator restore(int position, int channel) noexcept {
         const auto current = static_cast<std::size_t>(analysisSelection.current);
         const auto previous = static_cast<std::size_t>(analysisSelection.previous);
         const double* coefficients = analysisBanks[current].data();
@@ -75,23 +76,23 @@ public:
             for (int i = 0; i < analysisOrder; ++i) {
                 const auto tap = static_cast<std::size_t>(i);
                 scratch[tap] = static_cast<double>(
-                    static_cast<long double>(analysisBanks[current][tap]) * analysisSelection.blend
-                    + (1.0L - analysisSelection.blend) * analysisBanks[previous][tap]);
+                    static_cast<Accumulator>(analysisBanks[current][tap]) * analysisSelection.blend
+                    + (Accumulator{1.0} - analysisSelection.blend) * analysisBanks[previous][tap]);
             }
             coefficients = scratch.data();
         }
         const auto c = static_cast<std::size_t>(channel);
         int index = wrap(position - historyOffset);
-        long double sum = analysisHistory[c][static_cast<std::size_t>(index)];
+        Accumulator sum = analysisHistory[c][static_cast<std::size_t>(index)];
         --index;
         for (int tap = 0; tap < analysisOrder; ++tap) {
             index = wrap(index);
-            const long double product = static_cast<long double>(coefficients[tap])
+            const Accumulator product = static_cast<Accumulator>(coefficients[tap])
                 * analysisHistory[c][static_cast<std::size_t>(index)];
             sum -= product;
             --index;
         }
-        sum += static_cast<long double>(outputHistory[c]) * emphasis;
+        sum += static_cast<Accumulator>(outputHistory[c]) * emphasis;
         outputHistory[c] = static_cast<double>(sum);
         return sum;
     }

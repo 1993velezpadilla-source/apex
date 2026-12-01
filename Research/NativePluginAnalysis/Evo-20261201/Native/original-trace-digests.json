@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "dll_sha256": "278d03b4a88fe6ef59b48e5c1f70bc921b3ae530ea672879ef2ae21f0ce873d5",
+  "source": "Original user-supplied x86 instruction execution under Unicorn 2.1.4. See the pc53/pc64 component reports. Never renew these digests from native output.",
+  "components": {
+    "biquad": {
+      "53": {
+        "fixture_sha256": "dd557e5abdd23cf74080c4e54ceedc8c41fb2a467dede8136295868c4d412c10",
+        "original_trace_sha256": "3d685b7487305ee5cf70d274ad0448297f84f2cee3e7235537662dbf66f9ea3a",
+        "source_report": "biquad-pc53.json"
+      },
+      "64": {
+        "fixture_sha256": "dd557e5abdd23cf74080c4e54ceedc8c41fb2a467dede8136295868c4d412c10",
+        "original_trace_sha256": "dbbfd11823c66c351c3cc1d61600c6ac9e307211394662bf4141c099a3d3f50e",
+        "source_report": "biquad-pc64.json"
+      }
+    },
+    "lpc": {
+      "53": {
+        "fixture_sha256": "b8aaf7ba0f8f087c5a69f5f0674a29741ea65aab2efb6efd1f937f0e0dd4e467",
+        "original_trace_sha256": "22a67e45c84421d49b705bc5c34a0255194d11486cb7022acb8e3115fa3c2a73",
+        "source_report": "lpc-pc53.json"
+      },
+      "64": {
+        "fixture_sha256": "7741aea3605a76355820b4e1cb13080a233671f331d35e8ef7ebda471567a1ac",
+        "original_trace_sha256": "5e8091d432e0797f6d6e76cc66563e9a4a109786a4aab04035f6276f591952af",
+        "source_report": "lpc-pc64.json"
+      }
+    },
+    "lpc_analysis": {
+      "53": {
+        "fixture_sha256": "cba3ebbf01d805cd615e94acce4da3af8387ee8ad8b3513794451f307d357e9c",
+        "original_trace_sha256": "bd8df2a59d8160adf0a25ccb4479c2eb761b9d56a855dc746dc4785130931655",
+        "source_report": "lpc_analysis-pc53.json"
+      },
+      "64": {
+        "fixture_sha256": "449a664a6057448ab420e430480cd5b8a319518c4f550c55707bef9a225381c4",
+        "original_trace_sha256": "52d40b049868e31ad3602fdee009374aef522b00e84e89aa1970833d4527dd0c",
+        "source_report": "lpc_analysis-pc64.json"
+      }
+    },
+    "frame_average": {
+      "53": {
+        "fixture_sha256": "af63b91b9f97ce6752cfd157797052864db211ab96dd7067d4c82356b1b08c97",
+        "original_trace_sha256": "55948c445370b8925481f3be4a2f7afb90bcbac0b1646c00b9205897a5ebdc5e",
+        "source_report": "frame_average-pc53.json"
+      },
+      "64": {
+        "fixture_sha256": "b79aa446d545ee056b3d53a30e2f1823690841d8b7b561b50531832e92892f77",
+        "original_trace_sha256": "f2b2dab52c0a1d8ef2342f36e76dee55971ccbcebbd61629951ec3f30739e01b",
+        "source_report": "frame_average-pc64.json"
+      }
+    }
+  }
+}

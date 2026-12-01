@@ -21,11 +21,20 @@ This is the continuation authority for the supplied Evo reconstruction.
 
 ## Next work
 
+ARM64 continuation: `Native/ARM64_STATUS.md` records actual static aarch64
+Linux execution under QEMU. Nine LPC/averaging routines match the PC53
+original-byte fixtures exactly using an explicit binary64 scalar. The biquad
+sample recurrence fails strict binary64 parity at subnormal magnitudes; its
+4,013 state differences and one signed-zero output difference are preserved
+in reports. Both extended precision modes still pass for all 13 routines.
+`evo-native-components.yml` adds DLL-free native replay against original trace
+digests. This does not complete Android integration or resolve the full engine.
+
 1. Reconstruct DT_DSPObject state construction/configuration and its pointer-owned arrays from 0x10032070, 0x10030ef0 and 0x10032410; retain explicit original offsets in evidence.
 2. Resolve remaining indirect and named-runtime dependencies before treating the 57-function report as a linkable engine.
 3. Port detector/retune/resampling stages incrementally and compare each against actual supplied instructions. Ghidra signatures are hypotheses: 0x10035000 was incorrectly inferred void even though it returns ST0.
 4. Preserve callback safety when designing the native owner: 0x10035900 calls 0x10031750, which frees/reallocates four float buffers when a callback exceeds current capacity. Move equivalent capacity preparation off the audio thread; test variable/oversized buffers without changing processed sample order.
-5. Add independent Windows x64 and ARM64 adapters and parity/performance tests. long double precision differs across targets. No ARM64 or whole-plugin parity claim follows from Linux x86_64 results.
+5. Resolve the binary64 filter's subnormal differences before claiming strict parity; add Windows x64 and physical ARM64 tests/performance measurements. Partial emulated ARM64 LPC parity does not establish whole-plugin or Android parity.
 6. Register an APEX Live Tune V2 engine/editor only after its whole processing path compiles and passes actual PCM/continuity, bypass, latency, automation and persistence tests.
 
 ## Current limits

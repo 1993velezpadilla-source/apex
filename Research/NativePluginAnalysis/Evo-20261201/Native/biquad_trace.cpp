@@ -7,7 +7,9 @@
 
 int main(int argc, char** argv) {
     if (argc != 4 || (std::strcmp(argv[3], "53") && std::strcmp(argv[3], "64"))) return 2;
-#if defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__))
+#if defined(APEX_EVO_BINARY64) && APEX_EVO_BINARY64
+    if (!(!std::strcmp(argv[3], "53"))) return 14;
+#elif defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__))
     // Test process only: reproduce the oracle's caller-selected x87 precision.
     // The portable filter class itself never changes a host floating environment.
     const std::uint16_t control = !std::strcmp(argv[3], "53") ? 0x027f : 0x037f;

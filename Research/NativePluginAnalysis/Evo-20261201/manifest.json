@@ -248,5 +248,22 @@
       "Native/frame-average-parity-x86_64-pc53.json"
     ],
     "scope": "Controlled component state only; original analysis-window builder, detector, policy and full host remain unported."
+  },
+  "arm64_component_experiment": {
+    "target": "aarch64-linux-musl",
+    "execution": "QEMU user 7.2.0, not physical Android",
+    "compiler": "Zig 0.15.2 / Clang 20.1.2",
+    "scalar": "Explicit IEEE binary64, original oracle x87 PC53",
+    "passing_components": [
+      "LPC sample stages",
+      "LPC coefficient math",
+      "vector averaging"
+    ],
+    "failing_component": "Biquad sample recurrence: 4,013 subnormal history differences and one signed-zero binary32 output difference",
+    "status_document": "Native/ARM64_STATUS.md",
+    "replay": "Native/native_fixture_replay.py",
+    "workflow": ".github/workflows/evo-native-components.yml",
+    "android_apk": false,
+    "full_engine": false
   }
 }

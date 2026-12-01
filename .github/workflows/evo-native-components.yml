@@ -1,0 +1,60 @@
+name: Evo research component parity
+on:
+  push:
+    branches: [research/evo-native-analysis-20261201]
+    paths:
+      - 'Research/NativePluginAnalysis/Evo-20261201/**'
+      - '.github/workflows/evo-native-components.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: evo-components-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  EVO_NATIVE: Research/NativePluginAnalysis/Evo-20261201/Native
+jobs:
+  x87-components:
+    name: x86 extended arithmetic PC${{ matrix.precision }}
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        precision: [53, 64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install unicorn==2.1.4
+      - run: python "$EVO_NATIVE/native_fixture_replay.py" --precision ${{ matrix.precision }} --report replay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x87-component-replay-PC${{ matrix.precision }}
+          path: replay.json
+  arm64-lpc-components:
+    name: ARM64 Linux LPC components (QEMU, binary64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install unicorn==2.1.4 ziglang==0.15.2
+      - name: Prepare pinned offline execution adapter
+        run: |
+          curl --fail --location --silent --show-error --max-time 120 -o qemu.tar.gz https://github.com/multiarch/qemu-user-static/releases/download/v7.2.0-1/qemu-aarch64-static.tar.gz
+          echo 'b5dd968d522fd5d615d27c77fb1ca0847455d0b8badd7492647e7ab674339247  qemu.tar.gz' | sha256sum --check
+          tar -xzf qemu.tar.gz
+      - name: Compare LPC samples, coefficients and averaging
+        # Biquad binary64 is excluded because recorded subnormal parity fails;
+        # its original extended path is covered by both x87 jobs above.
+        run: |
+          python "$EVO_NATIVE/native_fixture_replay.py" --precision 53 --binary64 \
+            --native-target aarch64-linux-musl --runner "$GITHUB_WORKSPACE/qemu-aarch64-static" \
+            --component lpc lpc_analysis frame_average --report replay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm64-linux-emulated-lpc-replay
+          path: replay.json

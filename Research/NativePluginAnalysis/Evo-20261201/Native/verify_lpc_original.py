@@ -15,6 +15,7 @@ import platform
 import random
 import struct
 import subprocess
+from native_trace_build import TraceBuild, add_arguments
 import tempfile
 
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
@@ -186,7 +187,9 @@ def main():
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--precision", type=int, choices=(53, 64), default=64)
     parser.add_argument("--samples", type=int, default=6144)
+    add_arguments(parser, custom_compiler=False)
     args = parser.parse_args()
+    build = TraceBuild(args)
     if not 1 <= args.samples <= 100000:
         raise ValueError("Expected 1..100000 samples")
     pe = pe_module.PE(args.dll)
@@ -197,20 +200,22 @@ def main():
         temp = Path(temp)
         input_path, output_path, executable = temp/"input.bin", temp/"output.bin", temp/"lpc_trace"
         input_path.write_bytes(fixture(scenarios_, args.samples, args.precision, rotations))
-        subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-pedantic",
-                        "-ffp-contract=off", str(HERE/"lpc_trace.cpp"), "-o", str(executable)], check=True)
-        subprocess.run([str(executable), str(input_path), str(output_path)], check=True)
+        build.compile(HERE/"lpc_trace.cpp", executable)
+        build.run(executable, input_path, output_path)
         native = output_path.read_bytes()
     result = compare(reference, native, count, args.samples, rotations)
     result.update(dll_sha256=pe_module.EXPECTED, native_host_architecture=platform.machine(),
-                  compiler=subprocess.check_output(["g++", "--version"], text=True).splitlines()[0],
+                  compiler=build.metadata()["compiler"],
                   precision_bits=args.precision, cases=count, samples_per_case=args.samples,
                   processed_samples=count*args.samples, state_values=count*args.samples*3,
                   binary32_outputs=count*args.samples*2, rotation_snapshots=count*rotations,
                   original_routines=[hex(x) for x in (PREEMPHASIS, SYNTHESIZE, RESTORE, ROTATE, 0x100318c0)],
                   original_code_page_sha256=hashlib.sha256(pe.read(0x10031000, 0x1000)).hexdigest(),
                   oracle="Unicorn 2.1.4 executes supplied LPC bytes; controlled component state, no math stubs",
-                  scope="LPC component only; no coefficient estimator, detector, pitch policy, full VST or ARM64 parity")
+                  scope="LPC component only; no coefficient estimator, detector, pitch policy, full VST or physical ARM64 parity")
+    result.update(build.metadata())
+    result.update(original_trace_sha256=hashlib.sha256(reference).hexdigest(),
+                  native_trace_sha256=hashlib.sha256(native).hexdigest())
     args.report.write_text(json.dumps(result, indent=2)+"\n")
     print(json.dumps(result))
     if not result["passed"]:

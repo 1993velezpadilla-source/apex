@@ -13,7 +13,9 @@ int main(int argc, char** argv) {
     std::array<std::uint32_t, 3> header{};
     if (!read(in, header) || header[0] != 0x414e4131 || header[1] > 10000
         || (header[2] != 53 && header[2] != 64)) return 4;
-#if defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__))
+#if defined(APEX_EVO_BINARY64) && APEX_EVO_BINARY64
+    if (!(header[2] == 53)) return 14;
+#elif defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__))
     const std::uint16_t control = header[2] == 53 ? 0x027f : 0x037f;
     __asm__ volatile("fldcw %0" : : "m"(control));
 #else
