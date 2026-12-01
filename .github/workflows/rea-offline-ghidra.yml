@@ -30,7 +30,24 @@ jobs:
           ls -lh offline-provider
       - uses: actions/upload-artifact@v4
         with:
-          name: rea-offline-ghidra-jdk25
-          path: ${{ runner.temp }}/offline-provider/
+          name: rea-ghidra-chunks-a
+          path: ${{ runner.temp }}/offline-provider/ghidra.part-0[0-3]
           compression-level: 0
           retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rea-ghidra-chunks-b
+          path: ${{ runner.temp }}/offline-provider/ghidra.part-0[4-9]
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rea-jdk25-chunks
+          path: |
+            ${{ runner.temp }}/offline-provider/jdk25.part-*
+            ${{ runner.temp }}/offline-provider/SHA256SUMS
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
