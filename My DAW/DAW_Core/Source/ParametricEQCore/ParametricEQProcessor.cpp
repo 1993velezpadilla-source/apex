@@ -710,6 +710,12 @@ Processor::Processor()
         add (spectralOverrideParameterIndex (band, SpectralOverrideOffset::Tilt),
              ParametricEQParameter::Kind::Toggle, prefix + " Spectral Tilt", 0.0f, 1.0f, 1.0f);
     }
+    for (int band = 0; band < kMaxBands; ++band)
+    {
+        const auto prefix = "Band " + juce::String (band + 1).paddedLeft ('0', 2);
+        add (spectralAdaptiveTimingParameterIndex (band),
+             ParametricEQParameter::Kind::Toggle, prefix + " Spectral Adaptive Timing", 0.0f, 1.0f, 0.0f);
+    }
     jassert (getParameters().size() == kNumParameters);
 }
 
@@ -1163,7 +1169,10 @@ juce::String Processor::getParameterId (int index)
         return "peq.spectral.density";
     if (index == kSpectralTiltParameter)
         return "peq.spectral.tilt";
-    if (index >= kFirstSpectralOverrideParameter && index < kNumParameters)
+    if (index >= kFirstSpectralAdaptiveTimingParameter && index < kNumParameters)
+        return "peq.band" + juce::String (index - kFirstSpectralAdaptiveTimingParameter + 1)
+            .paddedLeft ('0', 2) + ".spectral.adaptiveTiming";
+    if (index >= kFirstSpectralOverrideParameter && index < kFirstSpectralAdaptiveTimingParameter)
     {
         const int offset = index - kFirstSpectralOverrideParameter;
         static constexpr const char* suffixes[] = { "densityOverride", "density", "tiltOverride", "tilt" };
@@ -1833,6 +1842,8 @@ void Processor::adoptDynamicParameters() noexcept
         spectralBand.q = spectrumSettings.q;
         spectralBand.dynamic = next;
         spectralBand.autoThreshold = autoThreshold;
+        spectralBand.adaptiveTiming = parameters_[static_cast<std::size_t> (
+            spectralAdaptiveTimingParameterIndex (band))]->getBool();
         const auto spectralParam = [this, band] (SpectralOverrideOffset offset)
         {
             return parameters_[static_cast<std::size_t> (spectralOverrideParameterIndex (band, offset))];

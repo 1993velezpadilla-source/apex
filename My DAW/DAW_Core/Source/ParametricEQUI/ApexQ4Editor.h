@@ -2707,6 +2707,12 @@ private:
             dynamicSliders_[0].setTooltip (autoThreshold
                 ? "Automatic threshold active (per FFT bin in spectral mode). Adjust to switch to manual."
                 : "Manual threshold. Restore AUTO from the band menu.");
+            const bool adaptiveTiming = param (spectralBandParameterIndex (selected_))->getBool()
+                && param (spectralAdaptiveTimingParameterIndex (selected_))->getBool();
+            dynamicNames_[2].setText (adaptiveTiming ? "ATTACK BASE" : "ATTACK", juce::dontSendNotification);
+            dynamicNames_[3].setText (adaptiveTiming ? "RELEASE BASE" : "RELEASE", juce::dontSendNotification);
+            dynamicSliders_[2].setTooltip (adaptiveTiming ? "Base attack time; spectral timing adapts per frequency." : "Manual attack time.");
+            dynamicSliders_[3].setTooltip (adaptiveTiming ? "Base release time; spectral timing adapts per frequency." : "Manual release time.");
             dynamic_.setButtonText (isDynamic ? "DYN EDIT" : "DYN");
             dynToggle_.setButtonText (isDynamic ? "DYN ON" : "DYN OFF");
             dynSpectral_.setButtonText (
@@ -2813,6 +2819,7 @@ private:
         // New bands start with spectral tilt enabled even when a legacy global setting is off.
         setUnits (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::TiltOverride), 1.0f);
         setUnits (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::Tilt), 1.0f);
+        setUnits (spectralAdaptiveTimingParameterIndex (slot), 0.0f);
         // Only newly authored/reused slots receive the AUTO default.
         // Do not change the processor default: old projects rely on manual.
         setUnits (dynamicAutoThresholdParameterIndex (slot), 1.0f);
@@ -3893,6 +3900,11 @@ private:
         menu.addItem (3, "Tilt off", true, tiltLocal && ! tilt);
         menu.addItem (4, "Tilt on (+3 dB/oct)", true, tiltLocal && tilt);
         menu.addSeparator();
+        menu.addSectionHeader ("SPECTRAL ATTACK / RELEASE");
+        const bool adaptive = param (spectralAdaptiveTimingParameterIndex (band))->getBool();
+        menu.addItem (6, "Manual timing", true, ! adaptive);
+        menu.addItem (7, "Adaptive timing", true, adaptive);
+        menu.addSeparator();
         menu.addItem (5, "Spectral processing needs host reprepare", false);
         auto* target = dynFilter_.isVisible() ? static_cast<juce::Component*> (&dynFilter_)
                                             : static_cast<juce::Component*> (&advanced_);
@@ -3923,6 +3935,15 @@ private:
             {
                 write (SpectralOverrideOffset::Tilt, id == 4 ? 1.0f : 0.0f);
                 write (SpectralOverrideOffset::TiltOverride, 1.0f);
+            }
+            if (id == 6 || id == 7)
+            {
+                auto* p = e->param (spectralAdaptiveTimingParameterIndex (band));
+                const float next = id == 7 ? 1.0f : 0.0f;
+                if (p->getValue() != next)
+                {
+                    p->beginChangeGesture(); p->setValueNotifyingHost (next); p->endChangeGesture();
+                }
             }
             e->commitHistory(); e->sync(); e->repaint();
         });

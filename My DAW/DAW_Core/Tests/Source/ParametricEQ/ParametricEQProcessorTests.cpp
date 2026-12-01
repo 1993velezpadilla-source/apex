@@ -63,6 +63,7 @@ public:
         testRealtimeAllocation();
         testSpectralEngineStandalone();
         testSpectralAdaptiveThreshold();
+        testSpectralAdaptiveTiming();
         testSpectralAlignedBlend();
         testSpectralHostGate();
         testIndependentSpectralControls();
@@ -736,6 +737,57 @@ private:
                 "spectral engine must not publish nonfinite audio");
     }
 
+    void testSpectralAdaptiveTiming()
+    {
+        beginTest ("adaptive spectral timing changes response by frequency; manual is preserved");
+        const auto render = [] (int bin, bool adaptive)
+        {
+            auto engine = std::make_unique<SpectralDynamicsCore>();
+            engine->prepare (48000.0);
+            std::array<SpectralDynamicsCore::Band, kMaxBands> bands {};
+            auto& band = bands[0];
+            band.enabled = true;
+            band.frequencyHz = bin * 48000.0 / SpectralDynamicsCore::kFftSize;
+            band.q = 2.0;
+            band.tilt = false;
+            band.dynamic.enabled = true;
+            band.dynamic.rangeDb = 12.0;
+            band.dynamic.thresholdDb = -60.0;
+            band.dynamic.attackSeconds = 0.04;
+            band.dynamic.releaseSeconds = 0.1;
+            band.adaptiveTiming = adaptive;
+            engine->setActivityBand (0);
+            std::array<float, 128> block {};
+            float* channels[] { block.data() };
+            int sample = 0;
+            for (int b = 0; b < 8; ++b)
+            {
+                for (auto& value : block)
+                    value = static_cast<float> (0.3 * std::sin (2.0 * juce::MathConstants<double>::pi
+                        * bin * sample++ / SpectralDynamicsCore::kFftSize));
+                engine->process (channels, 1, 128, bands);
+            }
+            return std::abs (engine->activity().gainDb[static_cast<std::size_t> (bin)]);
+        };
+        const float lowManual = render (4, false);
+        const float highManual = render (160, false);
+        const float lowAdaptive = render (4, true);
+        const float highAdaptive = render (160, true);
+        expectWithinAbsoluteError (lowManual, highManual, 0.1f);
+        expect (lowAdaptive < lowManual && highAdaptive > highManual);
+        auto processor = std::make_unique<Processor>();
+        auto* parameter = processor->getParametricEQParameter (spectralAdaptiveTimingParameterIndex (23));
+        expect (! parameter->getBool());
+        expectEquals (Processor::getParameterId (spectralAdaptiveTimingParameterIndex (23)),
+                      juce::String ("peq.band24.spectral.adaptiveTiming"));
+        setUnits (*processor, spectralAdaptiveTimingParameterIndex (23), 1.0f);
+        auto bytes = serialise (*processor);
+        auto restored = std::make_unique<Processor>();
+        restored->setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
+        expect (restored->getParametricEQParameter (spectralAdaptiveTimingParameterIndex (23))->getBool());
+        expect (! restored->getParametricEQParameter (spectralAdaptiveTimingParameterIndex (22))->getBool());
+    }
+
     void testSpectralAdaptiveThreshold()
     {
         beginTest ("spectral AUTO follows the baseline but reacts to an emerging resonance");
@@ -1122,8 +1174,10 @@ private:
                       "Per-band source ends at index 422");
         expectEquals (kFirstSpectralOverrideParameter, 495,
                       "Custom detector ends at index 494");
-        expectEquals (kNumParameters, 591,
-                      "Spectral overrides append 96 IDs");
+        expectEquals (kFirstSpectralAdaptiveTimingParameter, 591,
+                      "Spectral overrides end at index 590");
+        expectEquals (kNumParameters, 615,
+                      "Adaptive timing appends 24 IDs");
         expectEquals (processor.getLatencySamples(), 0,
                       "existing sessions never inherit spectral lookahead");
         expect (! processor.isSpectralModeArmedForTesting());

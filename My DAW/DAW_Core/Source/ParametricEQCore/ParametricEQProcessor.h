@@ -82,8 +82,13 @@ constexpr int spectralOverrideParameterIndex (int band, SpectralOverrideOffset o
     return kFirstSpectralOverrideParameter + band * kSpectralOverrideParametersPerBand
            + static_cast<int> (offset);
 }
-constexpr int kNumParameters = kFirstSpectralOverrideParameter
+constexpr int kFirstSpectralAdaptiveTimingParameter = kFirstSpectralOverrideParameter
                                + kMaxBands * kSpectralOverrideParametersPerBand;
+constexpr int spectralAdaptiveTimingParameterIndex (int band) noexcept
+{
+    return kFirstSpectralAdaptiveTimingParameter + band;
+}
+constexpr int kNumParameters = kFirstSpectralAdaptiveTimingParameter + kMaxBands;
 enum class DynamicSourceOverride : int { Inherit = 0, Internal, External };
 constexpr int dynamicSourceOverrideParameterIndex (int band) noexcept
 {
@@ -153,8 +158,9 @@ static_assert (kSpectralArmParameter == 348
                && kFirstDynamicSourceOverrideParameter == 399
                && kFirstDynamicFreeKeyParameter == 423
                && kFirstSpectralOverrideParameter == 495
-               && kNumParameters == 591,
-               "Spectral overrides append after all 495 frozen parameters");
+               && kFirstSpectralAdaptiveTimingParameter == 591
+               && kNumParameters == 615,
+               "Adaptive timing appends after all 591 frozen parameters");
 
 class ParametricEQParameter final : public juce::AudioProcessorParameterWithID
 {

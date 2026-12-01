@@ -2,6 +2,7 @@
 
 #include "ParametricEQTypes.h"
 #include "ParametricEQSpectralAutoThreshold.h"
+#include "ParametricEQSpectralBallistics.h"
 
 #include <algorithm>
 #include <array>
@@ -61,6 +62,7 @@ public:
         double q = 2.0;
         DynamicBandParameters dynamic {};
         bool autoThreshold = false;
+        bool adaptiveTiming = false;
         double density = 0.5;  // [0,1]; higher means tighter spectral focus
         bool tilt = true;       // +3 dB/oct detector weighting
     };
@@ -244,7 +246,8 @@ private:
                          Complex& component,
                          const DynamicBandParameters& params,
                          double attackCoefficient, double releaseCoefficient,
-                         double weightForBin, double tiltDb) noexcept
+                         double weightForBin, double tiltDb,
+                         const SpectralBallistics* adaptive) noexcept
     {
         if (weightForBin < 1.0e-5)
             return;
@@ -263,8 +266,9 @@ private:
             [static_cast<std::size_t> (envelopeChannel)]
             [static_cast<std::size_t> (bin)];
         const bool attack = std::abs (target) > std::abs (state);
-        const double smoothing = attack ? attackCoefficient
-                                         : releaseCoefficient;
+        const double smoothing = adaptive != nullptr
+            ? adaptive->coefficient (target, state, bin * sampleRate_ / kFftSize, attack)
+            : (attack ? attackCoefficient : releaseCoefficient);
         const double next = smoothing * state + (1.0 - smoothing) * target;
         state = std::isfinite (next) ? next : 0.0;
         const double gainDb = std::clamp (state * weightForBin, -24.0, 24.0);
@@ -370,6 +374,11 @@ private:
             const double releaseCoefficient = std::exp (
                 -static_cast<double> (kHopSize)
                     / (sampleRate_ * params.releaseSeconds));
+            const auto adaptive = band.adaptiveTiming
+                ? SpectralBallistics::prepare (static_cast<double> (kHopSize) / sampleRate_,
+                                               params.attackSeconds, params.releaseSeconds)
+                : SpectralBallistics {};
+            const auto* timing = band.adaptiveTiming ? &adaptive : nullptr;
 
             for (int bin = 1; bin < kBins; ++bin)
             {
@@ -396,7 +405,7 @@ private:
                         && band.placement != ChannelPlacement::Side)
                         applyComponent (bandIndex, bin, 0, left, params,
                                         attackCoefficient, releaseCoefficient,
-                                        spectralWeight, tiltDb);
+                                        spectralWeight, tiltDb, timing);
                     continue;
                 }
                 auto& right = spectrum_[1][static_cast<std::size_t> (bin)];
@@ -405,20 +414,20 @@ private:
                     case ChannelPlacement::Stereo:
                         applyComponent (bandIndex, bin, 0, left, params,
                                         attackCoefficient, releaseCoefficient,
-                                        spectralWeight, tiltDb);
+                                        spectralWeight, tiltDb, timing);
                         applyComponent (bandIndex, bin, 1, right, params,
                                         attackCoefficient, releaseCoefficient,
-                                        spectralWeight, tiltDb);
+                                        spectralWeight, tiltDb, timing);
                         break;
                     case ChannelPlacement::Left:
                         applyComponent (bandIndex, bin, 0, left, params,
                                         attackCoefficient, releaseCoefficient,
-                                        spectralWeight, tiltDb);
+                                        spectralWeight, tiltDb, timing);
                         break;
                     case ChannelPlacement::Right:
                         applyComponent (bandIndex, bin, 1, right, params,
                                         attackCoefficient, releaseCoefficient,
-                                        spectralWeight, tiltDb);
+                                        spectralWeight, tiltDb, timing);
                         break;
                     case ChannelPlacement::Mid:
                     case ChannelPlacement::Side:
@@ -428,11 +437,11 @@ private:
                         if (band.placement == ChannelPlacement::Mid)
                             applyComponent (bandIndex, bin, 0, mid, params,
                                             attackCoefficient, releaseCoefficient,
-                                            spectralWeight, tiltDb);
+                                            spectralWeight, tiltDb, timing);
                         else
                             applyComponent (bandIndex, bin, 1, side, params,
                                             attackCoefficient, releaseCoefficient,
-                                            spectralWeight, tiltDb);
+                                            spectralWeight, tiltDb, timing);
                         left = mid + side;
                         right = mid - side;
                         break;
