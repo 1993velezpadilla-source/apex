@@ -1,0 +1,5 @@
+# Phase 61 — opt-in reduced transport delay
+
+Phase 60 CI 46735961361 job 142959770006 passed. Impulse delays 25.011/25/25 ms wet and 27.007/27/27 ms guarded at 44.1/48/96 kHz. Stationary 55 Hz ratio 2.0 at 96 kHz reached minimum active tap center 6.826 ms with nominal 25 ms; maximum active center 38.637 ms in 44.1 kHz 55 Hz ratio 0.5 scenario. Weighted centers are not group delay. Detector acquisition 40 ms, fastest 90% correction around 42.3 ms from onset, not 1 ms transport. 
+
+Introduce an explicit research-only 20 ms transport profile selected at prepare, with 25 ms unchanged by default. Both full prototypes accept it. Test six integrated impulse responses and 150 paired stationary/dynamic scenarios across three sample rates, five pitches and five ratios, logging active boundary centers, energy and sample-step ratios against the 25 ms baseline. Finite output and impulse equality are deterministic gates; boundary and quality metrics require review before promoting the profile. No new REA claims, no native integration, no fixed PDC, no reduction in detector acquisition time. CI pending, real voices and device verification outstanding.

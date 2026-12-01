@@ -2,6 +2,8 @@
 #include "CorrectionController.h"
 
 namespace apex::v3 {
+// Research-only transport profile, selected at prepare; not fixed PDC.
+enum class TransportProfile { Standard25ms, Experimental20ms };
 // Original experimental pitch-synchronous delay-splice processor.
 // Mono, fully wet output, variable effective delay; not production PDC.
 // No heap allocations. Caller serializes configuration and audio processing.
@@ -75,9 +77,10 @@ public:
     // Research A/B selection, fixed at construction; default remains aligned.
     PitchShifter() noexcept = default;
     explicit PitchShifter(bool align) noexcept : localAlignment(align) {}
-    bool prepare(double rate) noexcept {
+    bool prepare(double rate,TransportProfile profile=TransportProfile::Standard25ms) noexcept {
         if(!std::isfinite(rate)||rate<8000||rate>96000) return false;
-        sr=rate; nominal=int(std::round(sr*0.025));
+        if(profile!=TransportProfile::Standard25ms&&profile!=TransportProfile::Experimental20ms)return false;
+        sr=rate; nominal=int(std::round(sr*(profile==TransportProfile::Standard25ms?.025:.020)));
         delay=other=nominal; period=sr/220;
         write=fadePos=fadeLength=filled=0; history.fill(0);
         return true;
@@ -131,7 +134,7 @@ class VocalCorrectionPrototype {
 public:
     bool prepare(double rate) noexcept {
         if(!controller.prepare(rate)) return false;
-        ready=shifter.prepare(rate);
+        ready=shifter.prepare(rate,profile);
         return ready;
     }
     bool setControls(Controls c) noexcept { return controller.setControls(c); }
