@@ -73,6 +73,7 @@ public:
     std::function<void(float)> onTimelinePan;
     std::function<void(float)> onTimelineVerticalScroll;
     std::function<void()> onSelectionChanged;
+    std::function<bool(const TrackID&,const juce::StringArray&,const juce::String&)> onEditChecked;
     std::function<bool(const TrackID&,const juce::String&)> onCreateChecked;
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t)> onPromoteChecked;
 
@@ -492,9 +493,8 @@ private:
         const auto text = renameEditor_.getText().trim();
         renameEditor_.setVisible(false);
         if (!modificationAllowed()) return;
-        if (auto* track = tracks_.getTrack(trackId_))
-            if (track->renamePlaylist(id, text))
-                notifyMutation();
+        if (text.isNotEmpty() && onEditChecked && onEditChecked(trackId_,{id},text))
+            notifyMutation();
     }
     void recalculateView(bool resetViewport = true)
     {
@@ -685,6 +685,29 @@ private:
                     weakThis->selectionStart_=weakThis->selectionEnd_=-1;
                     weakThis->notifyMutation();
                 }
+            });
+        if (id!="main" && !isMain && !isTarget)
+            menu.addItem("Delete Playlist", track->getAuditionPlaylistId().isEmpty(), false,
+                [weakThis,validContext,id]
+            {
+                if(!validContext() || !weakThis->modificationAllowed()) return;
+                juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::WarningIcon,
+                    "Delete Playlist", "Remove this take and its clips from the session? Audio files will remain on disk. You can undo this edit.",
+                    "Delete", "Cancel", weakThis.getComponent(),
+                    juce::ModalCallbackFunction::create([weakThis,validContext,id](int result)
+                    {
+                        if(result!=1 || !validContext() || !weakThis->modificationAllowed()
+                            || !weakThis->onEditChecked) return;
+                        if(weakThis->onEditChecked(weakThis->trackId_,{id},{}))
+                        {
+                            if(weakThis->selectedPlaylist_==id)
+                            {
+                                weakThis->selectedPlaylist_.clear();
+                                weakThis->selectionStart_=weakThis->selectionEnd_=-1;
+                            }
+                            weakThis->notifyMutation();
+                        }
+                    }));
             });
         const auto mainAtOpen = track->getMainPlaylistId();
         menu.addItem("Duplicate Main", true, false, [weakThis, validContext, mainAtOpen]
