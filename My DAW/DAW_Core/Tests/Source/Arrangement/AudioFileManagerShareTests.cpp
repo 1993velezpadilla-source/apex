@@ -119,6 +119,35 @@ public:
             expect(dryExact,"Copied normalized clip reverts to its exact dry source");
         }
 
+        beginTest("Retained Clip FX runtime chains reject collisions and engine reconfiguration");
+        {
+            ClipRegionPluginCore host;
+            juce::AudioPluginFormatManager formats;
+            host.prepare(48000.0,256);
+            ClipRegionPluginCore::EntryStateSnapshot missing;
+            missing.instanceId="retained-fx";
+            missing.description.name="Missing fixture";
+            missing.description.pluginFormatName="Unavailable";
+            missing.description.fileOrIdentifier="fixture";
+            missing.unresolved=true;
+            expect(host.restoreClipState("owner",{missing},formats));
+            auto held=host.retainEditChain("owner");
+            expectEquals(int(held.entries.size()),1);
+            expect(!host.canRestoreRetainedEditChain(held));
+            host.removeAllEntriesForClip("owner");
+            expect(host.canRestoreRetainedEditChain(held));
+            expect(host.restoreRetainedEditChain(held));
+            expect(host.retainEditChain("owner").entries==held.entries);
+            expect(!host.restoreRetainedEditChain(held));
+            host.removeAllEntriesForClip("owner");
+            host.prepare(48000.0,256);
+            expect(!host.canRestoreRetainedEditChain(held));
+            expect(!host.restoreRetainedEditChain(held));
+            expect(!host.hasPluginsForClip("owner"));
+            expect(host.restoreClipState("owner",{missing},formats));
+            expect(host.retainEditChain("owner").entries!=held.entries);
+        }
+
         beginTest("Clip FX restore and clone preserve historical identities and unresolved state on failure");
         {
             ClipRegionPluginCore plugins;
@@ -1164,8 +1193,10 @@ public:
                     if(!ArrangementEditor::planPlaylistReplacementTails(saved[0],1030,1070,rate,tails,dest))
                         {expect(false); return;}
                     expectEquals(int(dest.size()),2);
+                    const auto retainedOriginal=pluginHost.retainEditChain(oldId);
+                    expectEquals(int(retainedOriginal.entries.size()),1);
                     auto remove=std::make_unique<Delete>(clips,files,saved,"Remove FX target",
-                        allow,validate,Delete::Changed{},fx);
+                        allow,validate,Delete::Changed{},fx,true);
                     auto retain=std::make_unique<Copy>(clips,files,tails,dest,
                         "Retain FX edges",allow,Copy::Changed{},fx);
                     Replace replace(std::move(remove),std::move(retain),"Retain FX edges");
@@ -1196,6 +1227,9 @@ public:
                         }
                         if(!replace.tryUndo()) {expect(false); return;}
                         expect(fx.matches(saved[0]));
+                        const auto restored=pluginHost.retainEditChain(oldId);
+                        expect(restored.entries==retainedOriginal.entries,
+                            "Undo must restore the same prepared runtime objects, not reload presets");
                         for(const auto& d:dest) expect(!pluginHost.hasPluginsForClip(d.id));
                     }
                     expect(seed.tryUndo());
