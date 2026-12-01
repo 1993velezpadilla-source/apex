@@ -73,6 +73,7 @@ public:
     std::function<void(float)> onTimelinePan;
     std::function<void(float)> onTimelineVerticalScroll;
     std::function<void()> onSelectionChanged;
+    std::function<bool(const TrackID&,const juce::String&)> onCreateChecked;
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t)> onPromoteChecked;
 
     // Clicking the always-visible arrow in the owning TrackList header must
@@ -590,25 +591,7 @@ private:
         auto* track = tracks_.getTrack(trackId_);
         if (!track || !modificationAllowed()) return;
         const auto previous = track->getMainPlaylistId();
-        const auto oldClips = clips_.getClipsOnTrack(trackId_);
-        std::vector<juce::ValueTree> copied;
-        if (duplicate)
-            for (auto* clip : oldClips)
-                if (clip && clip->getPlaylistId() == previous)
-                    copied.push_back(clip->getState().createCopy());
-        const auto newId = track->createPlaylist();
-        for (auto& state : copied)
-        {
-            state.setProperty("playlistId", newId, nullptr);
-            auto oldId = state.getProperty("id").toString();
-            if (auto* clone = clips_.recreateClipFromState(state))
-            {
-                audioFiles_.shareForClip(oldId, clone->getID());
-                if (auto* audio = dynamic_cast<AudioClip*>(clone))
-                    if (!audioFiles_.hasAudio(clone->getID()))
-                        audioFiles_.loadForClip(clone->getID(), audio->getSourceFile(), false);
-            }
-        }
+        if (!onCreateChecked || !onCreateChecked(trackId_,duplicate?previous:juce::String())) return;
         selectedPlaylist_ = previous;
         selectionStart_ = selectionEnd_ = -1;
         notifyMutation();
@@ -692,6 +675,17 @@ private:
         {
             if (validContext()) weakThis->createNew(false);
         });
+        if (!isMain)
+            menu.addItem("Duplicate This Playlist", true, false,[weakThis,validContext,id]
+            {
+                if(validContext() && weakThis->modificationAllowed() && weakThis->onCreateChecked
+                    && weakThis->onCreateChecked(weakThis->trackId_,id))
+                {
+                    weakThis->selectedPlaylist_=id;
+                    weakThis->selectionStart_=weakThis->selectionEnd_=-1;
+                    weakThis->notifyMutation();
+                }
+            });
         const auto mainAtOpen = track->getMainPlaylistId();
         menu.addItem("Duplicate Main", true, false, [weakThis, validContext, mainAtOpen]
         {
