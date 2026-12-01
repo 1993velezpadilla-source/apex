@@ -14,7 +14,28 @@ int main(){
     retune->setValueNotifyingHost(.1f);p->setStateInformation(state.getData(),int(state.getSize()));
     if(std::abs(retune->getValue()-.4f)>1e-5f)return 2;
     std::unique_ptr<juce::AudioProcessorEditor> editor(p->createEditor());
-    if(!editor)return 3;
+    if(!editor||dynamic_cast<apex::v3::native::ResearchEditor*>(editor.get())==nullptr)return 3;
+    for(auto size:{juce::Point<int>{320,460},juce::Point<int>{420,520},juce::Point<int>{1000,760}}){
+        editor->setSize(size.x,size.y);
+        for(auto* child:editor->getChildren())
+            if(child->isVisible()&&!editor->getLocalBounds().contains(child->getBounds()))return 12;
+    }
+    juce::Slider* retuneKnob=nullptr;
+    juce::ComboBox* rangeBox=nullptr;
+    for(auto* child:editor->getChildren()){
+        if(child->getComponentID()=="retune")retuneKnob=dynamic_cast<juce::Slider*>(child);
+        if(child->getComponentID()=="range")rangeBox=dynamic_cast<juce::ComboBox*>(child);
+    }
+    if(!retuneKnob||!rangeBox||rangeBox->getNumItems()!=4)return 13;
+    retuneKnob->setValue(40.,juce::sendNotificationSync);
+    if(std::abs(retune->getValue()-.1f)>1e-5f)return 14;
+    rangeBox->setSelectedId(4,juce::sendNotificationSync);
+    bool rangeMapped=false;
+    for(auto* parameter:p->getParameters())
+        if(auto* id=dynamic_cast<juce::AudioProcessorParameterWithID*>(parameter))
+            if(id->paramID=="range")rangeMapped=std::abs(id->getValue()-1.f)<1e-5f;
+    if(!rangeMapped)return 15;
+    rangeBox->setSelectedId(1,juce::sendNotificationSync);
     editor.reset();
     juce::MidiBuffer midi;
     for(double sr:{44100.,48000.,96000.}){

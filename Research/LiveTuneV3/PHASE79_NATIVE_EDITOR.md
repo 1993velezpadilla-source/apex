@@ -1,0 +1,5 @@
+# Phase 79 — compact APEX research editor
+
+Phase 77 linked JUCE 8.0.12 Windows x64 workflow 46749226156 job 143007389230 completed successfully: identity, parameter state, generic editor, mono processing and active/initial bypass unity impulse latency at 44.1/48/96k. Phase 78 linked run 46749619309 still building at inspection, no result claimed.
+
+Replace generic V3-only editor with independent responsive JUCE research UI: existing Tune Live midnight/surface/cyan/gold/ivory palette, four rotary controls and three selectors, APVTS attachments, accessible component names, reset defaults, explicit research/mono/100% wet and nominal transport disclosure. Width 320–1000, height 460–760. No new DSP or registry edits, no claims of a final premium design. Add linked tests at three sizes for visible child bounds, actual knob and range parameter mapping. No image capture or physical touch validation yet. CI pending. V1/V2 untouched; formants, Android, dynamic PDC and real listening remain uncertified.

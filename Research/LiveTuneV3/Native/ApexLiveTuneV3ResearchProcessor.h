@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "../Prototype/PitchShifter.h"
+#include "ResearchEditor.h"
 #include <memory>
 
 // Isolated JUCE research insert. Not registered in APEX Native.
@@ -59,7 +60,7 @@ public:
     const juce::String getProgramName(int) override{return {};}
     void changeProgramName(int,const juce::String&) override{}
     bool hasEditor() const override{return true;}
-    juce::AudioProcessorEditor* createEditor() override{return new juce::GenericAudioProcessorEditor(*this);}
+    juce::AudioProcessorEditor* createEditor() override{return new ResearchEditor(*this,state);}
     void getStateInformation(juce::MemoryBlock& dest) override{
         if(auto xml=state.copyState().createXml())copyXmlToBinary(*xml,dest);
     }
