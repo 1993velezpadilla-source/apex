@@ -34,7 +34,7 @@ struct Controls {
     VocalRange vocalRange = VocalRange::Full;
 };
 // Research-only acquisition profile; no change to audio transport delay.
-enum class AcquisitionProfile { Standard40ms, ExperimentalRangeAware, ExperimentalFilteredRangeAware, ExperimentalOctaveAware };
+enum class AcquisitionProfile { Standard40ms, ExperimentalRangeAware, ExperimentalFilteredRangeAware, ExperimentalOctaveAware, ExperimentalConservativeOctave, ExperimentalStrictVoicing, ExperimentalFiltered40ms };
 class CorrectionController {
     PitchDetector detector;
     std::array<float,4096> ring{}, frame{}, filtered{};
@@ -53,7 +53,7 @@ class CorrectionController {
         coeff = -std::expm1(-1000.0 / (sr * tau));
     }
     int activeWindow() const noexcept {
-        if(acquisition==AcquisitionProfile::Standard40ms||sr==0)return length;
+        if(acquisition==AcquisitionProfile::Standard40ms||acquisition==AcquisitionProfile::ExperimentalFiltered40ms||sr==0)return length;
         const auto range=rangeLimits(controls.vocalRange);
         return std::min(length,std::max(int(std::ceil(sr*.020)),
                             2*int(std::ceil(sr/range.low))+2));
@@ -62,7 +62,7 @@ class CorrectionController {
         for(int i=0;i<window;++i)frame[i]=ring[(write+length-window+i)%length];
         const auto range=rangeLimits(controls.vocalRange);
         const float* analysis=frame.data();
-        if(acquisition==AcquisitionProfile::ExperimentalFilteredRangeAware||acquisition==AcquisitionProfile::ExperimentalOctaveAware){
+        if(acquisition!=AcquisitionProfile::Standard40ms&&acquisition!=AcquisitionProfile::ExperimentalRangeAware){
             // Centered, truncated moving average over existing frame only.
             // Suppress broadband noise without filtering the audible signal.
             const int radius=std::max(1,int(std::round(sr*.0002)));
@@ -77,7 +77,10 @@ class CorrectionController {
             }
             analysis=filtered.data();
         }
-        const auto p=detector.analyze(analysis,window,sr,range.low,range.high,acquisition==AcquisitionProfile::ExperimentalOctaveAware);
+        const bool conservative=acquisition==AcquisitionProfile::ExperimentalConservativeOctave||acquisition==AcquisitionProfile::ExperimentalStrictVoicing;
+        auto p=detector.analyze(analysis,window,sr,range.low,range.high,acquisition==AcquisitionProfile::ExperimentalOctaveAware||conservative,conservative?.012:.004);
+        // Research-only confidence rejection. No change to audible input.
+        if(acquisition==AcquisitionProfile::ExperimentalStrictVoicing&&p.confidence<.90)p={false,0,0};
         fundamental=p.voiced?p.hz:0;
         const auto t=p.voiced ? selectTarget(p.hz,controls.a4,controls.root,controls.mask)
                               : Target{false,-1,0,1};
@@ -105,7 +108,7 @@ public:
     }
     bool prepare(double rate,AcquisitionProfile profile=AcquisitionProfile::Standard40ms) noexcept {
         if(!std::isfinite(rate)||rate<8000||rate>96000) return false;
-        if(profile!=AcquisitionProfile::Standard40ms&&profile!=AcquisitionProfile::ExperimentalRangeAware&&profile!=AcquisitionProfile::ExperimentalFilteredRangeAware&&profile!=AcquisitionProfile::ExperimentalOctaveAware)return false;
+        if(static_cast<unsigned>(profile)>static_cast<unsigned>(AcquisitionProfile::ExperimentalFiltered40ms))return false;
         acquisition=profile; analyzed=false; sr=rate;
         length=std::max(int(std::ceil(sr*0.04)),2*int(std::ceil(sr/55))+2);
         hop=std::max(1,int(std::round(sr*0.02)));

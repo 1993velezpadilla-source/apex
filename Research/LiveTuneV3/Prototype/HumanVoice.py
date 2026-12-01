@@ -48,7 +48,7 @@ def wav(path, rate, values):
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(pcm.tobytes())
 
-def evaluate(rows, reference, key):
+def evaluate(rows, reference, key, stable_only=False):
     times = [t for t,_ in reference]
     correct = voiced = false_voiced = missed = octave = unvoiced = 0
     errors = []
@@ -61,6 +61,13 @@ def evaluate(rows, reference, key):
         k = min(candidates, key=lambda i:abs(times[i]-t))
         if abs(times[k]-t) > .02: continue
         target = reference[k][1]
+        if stable_only:
+            lo, hi = bisect.bisect_left(times, t-.03), bisect.bisect_right(times, t+.03)
+            if lo>=hi or times[lo]>t-.02 or times[hi-1]<t+.02: continue
+            neighbors = [f for _,f in reference[lo:hi]]
+            if target<=0:
+                if any(f>0 for f in neighbors): continue
+            elif any(f<=0 or abs(1200*math.log2(f/target))>50 for f in neighbors): continue
         if target <= 0:
             unvoiced += 1; false_voiced += int(f>0); continue
         if not 55 <= target <= 1000: continue
@@ -77,7 +84,7 @@ report = {"source":"https://zenodo.org/records/5578807",
           "authors":"Rachel M. Bittner, Katherine Pasalo, Juan Jose Bosch, Gabriel Meseguer-Brocal, David Rubinstein",
           "license":"CC BY 4.0 https://creativecommons.org/licenses/by/4.0/",
           "archive_md5":"dea40fd18f14d899643c4ba221b33a46",
-          "method":"First 15 seconds; mono PCM; causal 10 ms estimate observations compared to closest annotation within 20 ms, no retrospective shift. Descriptive only, not output pitch or perceptual certification.",
+          "method":"First 15 seconds; mono PCM; causal 10 ms estimate observations compared to closest annotation within 20 ms, no retrospective shift. Descriptive only, not output pitch or perceptual certification. Stable subset excludes reference changes exceeding 50 cents or voiced/unvoiced changes within +/-30 ms; no fitted alignment.",
           "takes":[]}
 with zipfile.ZipFile(archive_path) as z:
     names = z.namelist()
@@ -107,6 +114,9 @@ with zipfile.ZipFile(archive_path) as z:
         with open(str(prefix)+"_pitch.csv") as f: rows=list(csv.DictReader(f))
         take = {"take":base,"rate":rate,"seconds":len(x)/rate,"median_reference_f0":median,
                 "standard":evaluate(rows,ref,"standard"),"candidate":evaluate(rows,ref,"experimental")}
+        profiles=("standard","short_raw","short_filtered","experimental","conservative","strict_voicing","long_filtered")
+        take["ablation"]={key:evaluate(rows,ref,key) for key in profiles}
+        take["stable_ablation"]={key:evaluate(rows,ref,key,True) for key in profiles}
         assert take["standard"]["reference_voiced"]>0
         for suffix in ("standard","candidate","candidate_formant"):
             p = pathlib.Path(str(prefix)+"_"+suffix+".f32")

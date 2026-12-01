@@ -5,6 +5,7 @@
 #include <iostream>
 #include <iomanip>
 #include <string>
+#include <array>
 using namespace apex::v3;
 template<class Engine>
 bool render(const std::vector<float>& x,double sr,bool experimental,const std::string& path){
@@ -31,18 +32,32 @@ int main(int argc,char** argv){
     if(!in)return 2;
     for(float v:x)if(!std::isfinite(v))return 2;
     const std::string prefix=argv[3];
-    auto a=std::make_unique<CorrectionController>(),b=std::make_unique<CorrectionController>();
-    if(!a->prepare(sr)||!b->prepare(sr,AcquisitionProfile::ExperimentalOctaveAware))return 2;
+    constexpr std::array<AcquisitionProfile,7> profiles{
+        AcquisitionProfile::Standard40ms,AcquisitionProfile::ExperimentalRangeAware,
+        AcquisitionProfile::ExperimentalFilteredRangeAware,AcquisitionProfile::ExperimentalOctaveAware,
+        AcquisitionProfile::ExperimentalConservativeOctave,AcquisitionProfile::ExperimentalStrictVoicing,
+        AcquisitionProfile::ExperimentalFiltered40ms};
+    std::array<std::unique_ptr<CorrectionController>,profiles.size()> controllers;
     Controls c{};c.retuneMs=0;
-    if(!a->setControls(c)||!b->setControls(c))return 2;
+    for(size_t j=0;j<profiles.size();++j){
+        controllers[j]=std::make_unique<CorrectionController>();
+        if(!controllers[j]->prepare(sr,profiles[j])||!controllers[j]->setControls(c))return 2;
+    }
     std::ofstream csv(prefix+"_pitch.csv");
-    csv<<"time,standard,experimental\n"<<std::setprecision(12);
+    csv<<"time,standard,short_raw,short_filtered,experimental,conservative,strict_voicing,long_filtered\n"<<std::setprecision(12);
     const int step=std::max(1,int(std::round(sr*.01)));
     for(size_t i=0;i<x.size();++i){
-        double ra=1,rb=1,fa=0,fb=0;
-        a->process(&x[i],&ra,1,&fa);b->process(&x[i],&rb,1,&fb);
-        if(!std::isfinite(fa)||!std::isfinite(fb))return 3;
-        if(i%step==0)csv<<i/sr<<','<<fa<<','<<fb<<'\n';
+        std::array<double,profiles.size()> pitches{};
+        for(size_t j=0;j<profiles.size();++j){
+            double ratio=1;
+            controllers[j]->process(&x[i],&ratio,1,&pitches[j]);
+            if(!std::isfinite(pitches[j])||!std::isfinite(ratio))return 3;
+        }
+        if(i%step==0){
+            csv<<i/sr;
+            for(double f:pitches)csv<<','<<f;
+            csv<<'\n';
+        }
     }
     if(!csv)return 3;
     return !(render<VocalCorrectionPrototype>(x,sr,false,prefix+"_standard.f32")&&

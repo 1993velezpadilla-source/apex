@@ -100,7 +100,7 @@ public:
     }
     // Frame-based normalized autocorrelation. No heap allocation, no host calls.
     // One instance per processing stream; not safe for concurrent calls.
-    PitchEstimate analyze(const float* x, int n, double sr, double low = 55, double high = 1000, bool octaveGuard = false) noexcept {
+    PitchEstimate analyze(const float* x, int n, double sr, double low = 55, double high = 1000, bool octaveGuard = false, double octaveMargin = .004) noexcept {
         constexpr PitchEstimate invalid{false, 0, 0};
         if (!x || n < 32 || n > 8192 || !std::isfinite(sr) || sr < 8000 || sr > 96000 ||
             !std::isfinite(low) || !std::isfinite(high) || low < 40 || high <= low || high > sr / 4) return invalid;
@@ -167,7 +167,7 @@ public:
                     const int from=std::max(lo,int(std::floor(doubled*.98)));
                     const int to=std::min(hi,int(std::ceil(doubled*1.02)));
                     int candidate=-1;
-                    double strength=b+.004;
+                    double strength=b+octaveMargin;
                     for(int k=from;k<=to;++k){
                         if(corr[k]>=corr[k-1]&&corr[k]>=corr[k+1]&&corr[k]>strength){
                             candidate=k;strength=corr[k];
