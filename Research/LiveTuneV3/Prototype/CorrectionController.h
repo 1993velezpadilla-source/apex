@@ -105,7 +105,7 @@ class CorrectionController {
             analysis=filtered.data();
         }
         const bool conservative=acquisition==AcquisitionProfile::ExperimentalConservativeOctave||acquisition==AcquisitionProfile::ExperimentalStrictVoicing;
-        auto p=detector.analyze(analysis,window,sr,range.low,range.high,acquisition==AcquisitionProfile::ExperimentalOctaveAware||conservative,conservative?.012:.004);
+        auto p=detector.analyze(analysis,window,sr,range.low,range.high,acquisition==AcquisitionProfile::ExperimentalOctaveAware||conservative,conservative?.012:.004,fastClock());
         // Research-only confidence rejection. No change to audible input.
         if(acquisition==AcquisitionProfile::ExperimentalStrictVoicing&&p.confidence<.90)p={false,0,0};
         if(useRecentVoicing()&&p.voiced&&!recentVoicing(window,p.hz))p={false,0,0};
@@ -140,7 +140,7 @@ public:
         acquisition=profile; analyzed=false; sr=rate;
         length=std::max(int(std::ceil(sr*0.04)),2*int(std::ceil(sr/55))+2);
         hop=std::max(1,int(std::round(sr*(fastClock()?.010:.020))));
-        if(sr>48000)detector.prepare(length);
+        if(sr>48000||fastClock())detector.prepare(length);
         write=count=since=held=0; note=-1; desired=logRatio=fundamental=0;
         ring.fill(0); frame.fill(0);
         updateCoefficient();

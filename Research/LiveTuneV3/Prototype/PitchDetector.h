@@ -100,7 +100,7 @@ public:
     }
     // Frame-based normalized autocorrelation. No heap allocation, no host calls.
     // One instance per processing stream; not safe for concurrent calls.
-    PitchEstimate analyze(const float* x, int n, double sr, double low = 55, double high = 1000, bool octaveGuard = false, double octaveMargin = .004) noexcept {
+    PitchEstimate analyze(const float* x, int n, double sr, double low = 55, double high = 1000, bool octaveGuard = false, double octaveMargin = .004, bool adaptiveFFT = false) noexcept {
         constexpr PitchEstimate invalid{false, 0, 0};
         if (!x || n < 32 || n > 8192 || !std::isfinite(sr) || sr < 8000 || sr > 96000 ||
             !std::isfinite(low) || !std::isfinite(high) || low < 40 || high <= low || high > sr / 4) return invalid;
@@ -117,7 +117,10 @@ public:
         if (vx <= span * 1e-10) return invalid;
         // High-rate FFT path preserves the reference span and lag grid.
         // Centering avoids loss of precision for DC-offset input.
-        const bool fast=fftEnabled&&sr>48000&&n>=3000&&vx>xx*1e-5;
+        // Optional workload-based FFT selection for the fast-clock experiment.
+        // Keep the original path for all other profiles.
+        const bool largeDirectWork=adaptiveFFT&&sr>=44100&&span*(hi-lo+3)>=350000;
+        const bool fast=fftEnabled&&((sr>48000&&n>=3000)||largeDirectWork)&&vx>xx*1e-5;
         const double mean=sx/span;
         if(fast)correlate(x,n,span,mean);
         // Rolling window moments: exact same sample set at each lag.
