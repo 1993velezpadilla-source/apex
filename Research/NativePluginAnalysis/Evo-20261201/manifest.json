@@ -1,0 +1,197 @@
+{
+  "input": {
+    "name": "Auto-Tune_Evo_VST.dll",
+    "sha256": "278d03b4a88fe6ef59b48e5c1f70bc921b3ae530ea672879ef2ae21f0ce873d5",
+    "format": "PE32",
+    "architecture": "x86",
+    "bytes": 8790016
+  },
+  "other_supplied_input": {
+    "name": "Auto-Tune Pro.vst3",
+    "sha256": "38c42d0b4b260fa72e7ed4af58cb9e271cc48c9fc72372463254f040bbbf76f3",
+    "format": "PE32+",
+    "architecture": "x86_64",
+    "decompiled": false
+  },
+  "tools": {
+    "rea": "7.0.0",
+    "ghidra": "12.2",
+    "jdk": "Temurin 25.0.5.1+2"
+  },
+  "rea_result": {
+    "static_artifact_inventory": "success for both inputs",
+    "evo_import_table": "success",
+    "deep_bridge": "Ghidra analysis completed, then UnixDomainSockets.socket0 failed: Operation not permitted",
+    "fallback": "Ghidra analyzeHeadless pseudocode export from saved analysis database; original DLL unchanged"
+  },
+  "function_inventory": {
+    "pseudocode": 1549,
+    "unresolved": 25
+  },
+  "inventory_count": 1574,
+  "unresolved": [
+    {
+      "address": "10037000",
+      "name": "FUN_10037000",
+      "size": "34",
+      "status": "unresolved"
+    },
+    {
+      "address": "100370cc",
+      "name": "FUN_100370cc",
+      "size": "34",
+      "status": "unresolved"
+    },
+    {
+      "address": "1003711c",
+      "name": "FUN_1003711c",
+      "size": "34",
+      "status": "unresolved"
+    },
+    {
+      "address": "10037160",
+      "name": "FUN_10037160",
+      "size": "34",
+      "status": "unresolved"
+    },
+    {
+      "address": "100371a0",
+      "name": "FUN_100371a0",
+      "size": "34",
+      "status": "unresolved"
+    },
+    {
+      "address": "10037274",
+      "name": "FUN_10037274",
+      "size": "8",
+      "status": "unresolved"
+    },
+    {
+      "address": "1003727c",
+      "name": "FUN_1003727c",
+      "size": "26",
+      "status": "unresolved"
+    },
+    {
+      "address": "100372a0",
+      "name": "FUN_100372a0",
+      "size": "34",
+      "status": "unresolved"
+    },
+    {
+      "address": "1003f6dd",
+      "name": "FUN_1003f6dd",
+      "size": "34",
+      "status": "unresolved"
+    },
+    {
+      "address": "1003f7d7",
+      "name": "FUN_1003f7d7",
+      "size": "34",
+      "status": "unresolved"
+    },
+    {
+      "address": "1003f8f8",
+      "name": "FUN_1003f8f8",
+      "size": "22",
+      "status": "unresolved"
+    },
+    {
+      "address": "1003f90f",
+      "name": "FUN_1003f90f",
+      "size": "6",
+      "status": "unresolved"
+    },
+    {
+      "address": "1003f915",
+      "name": "FUN_1003f915",
+      "size": "28",
+      "status": "unresolved"
+    },
+    {
+      "address": "1003f944",
+      "name": "FUN_1003f944",
+      "size": "34",
+      "status": "unresolved"
+    },
+    {
+      "address": "1003f9df",
+      "name": "FUN_1003f9df",
+      "size": "34",
+      "status": "unresolved"
+    },
+    {
+      "address": "1003fa98",
+      "name": "FUN_1003fa98",
+      "size": "34",
+      "status": "unresolved"
+    },
+    {
+      "address": "1003fad6",
+      "name": "FUN_1003fad6",
+      "size": "34",
+      "status": "unresolved"
+    },
+    {
+      "address": "1003fb01",
+      "name": "FUN_1003fb01",
+      "size": "34",
+      "status": "unresolved"
+    },
+    {
+      "address": "10044052",
+      "name": "FUN_10044052",
+      "size": "31",
+      "status": "unresolved"
+    },
+    {
+      "address": "1004439e",
+      "name": "FUN_1004439e",
+      "size": "173",
+      "status": "unresolved"
+    },
+    {
+      "address": "1004558f",
+      "name": "FUN_1004558f",
+      "size": "184",
+      "status": "unresolved"
+    },
+    {
+      "address": "10046282",
+      "name": "FUN_10046282",
+      "size": "226",
+      "status": "unresolved"
+    },
+    {
+      "address": "1004672d",
+      "name": "FUN_1004672d",
+      "size": "303",
+      "status": "unresolved"
+    },
+    {
+      "address": "10047022",
+      "name": "FUN_10047022",
+      "size": "323",
+      "status": "unresolved"
+    },
+    {
+      "address": "10049212",
+      "name": "FUN_10049212",
+      "size": "50",
+      "status": "unresolved"
+    }
+  ],
+  "archive": {
+    "path": "evo-pseudocode.tar.gz",
+    "sha256": "d117d19681588a9cc89394349329dfb0b954903564f9aabf713f10b4d11a66d5",
+    "bytes": 279521
+  },
+  "runtime_status": {
+    "original_plugin_executed": false,
+    "recovered_source_compiled": false,
+    "windows_native_port": false,
+    "android_native_port": false,
+    "pitch_or_artifact_parity": false
+  },
+  "status": "Analysis checkpoint, not original C++ source recovery or a completed native APEX plugin."
+}
