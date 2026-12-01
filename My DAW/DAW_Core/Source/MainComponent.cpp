@@ -1565,6 +1565,18 @@ MainComponent::MainComponent()
         appCore_.getProjectManager().markDirty();
         if (trackList_) trackList_->repaint();
     };
+    trackList_->onIsBatchPlaylistSelectedRequested = [this](const DAW::TrackID& track,const juce::String& lane)
+    {
+        return playlistPanel_ && playlistPanel_->isBatchSelected(track,lane);
+    };
+    trackList_->onOpenPlaylistTakeMenuRequested = [this](const DAW::TrackID& track,const juce::String& lane,juce::Point<int> point)
+    {
+        if(playlistPanel_) playlistPanel_->openMenuFromTrackHeader(track,lane,point);
+    };
+    trackList_->onSelectPlaylistTakeRequested = [this](const DAW::TrackID& track,const juce::String& lane,juce::ModifierKeys mods)
+    {
+        if(playlistPanel_) playlistPanel_->selectFromTrackHeader(track,lane,mods);
+    };
     trackList_->onCanPromotePlaylistTakeRequested =
         [this](const DAW::TrackID& trackId, const juce::String& laneId)
     {
