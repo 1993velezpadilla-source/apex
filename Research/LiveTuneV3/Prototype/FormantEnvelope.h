@@ -84,8 +84,9 @@ class FormantCorrectionPrototype {
     OutputGuard guard;
     bool ready=false;
 public:
-    bool prepare(double rate,TransportProfile profile=TransportProfile::Standard25ms) noexcept {
-        ready=controller.prepare(rate)&&shifter.prepare(rate,profile)&&envelope.prepare(rate)&&guard.prepare(rate);
+    bool prepare(double rate,TransportProfile profile=TransportProfile::Standard25ms,
+                 AcquisitionProfile acquisition=AcquisitionProfile::Standard40ms) noexcept {
+        ready=controller.prepare(rate,acquisition)&&shifter.prepare(rate,profile)&&envelope.prepare(rate)&&guard.prepare(rate);
         return ready;
     }
     bool setControls(Controls c) noexcept{return controller.setControls(c);}
