@@ -44,9 +44,9 @@ public:
     }
     void reset() override{
         ready=engine->prepare(sr,TransportProfile::Standard25ms,AcquisitionProfile::ExperimentalRecent10ms);
-        bypassHistory.fill(0);bypassWrite=0;
+        bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;
     }
-    void releaseResources() override{ready=false;bypassHistory.fill(0);bypassWrite=0;}
+    void releaseResources() override{ready=false;bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;}
     void processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,false);}
     void processBlockBypassed(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,true);}
     double getTailLengthSeconds() const override{return .06;}
@@ -84,31 +84,49 @@ private:
     std::atomic<float>* speed=nullptr,*human=nullptr,*flex=nullptr,*a4=nullptr,*range=nullptr,*key=nullptr,*scale=nullptr;
     std::array<float,4096> bypassHistory{};
     int bypassWrite=0;
+    bool bypassInitialized=false;
+    double bypassBlend=0;
     double sr=0;
     bool ready=false;
-    static float read(const std::atomic<float>* p) noexcept{return p->load(std::memory_order_relaxed);}
+    static float read(const std::atomic<float>* p,float fallback,float lo,float hi) noexcept{
+        const float v=p->load(std::memory_order_relaxed);
+        return std::isfinite(v)?std::clamp(v,lo,hi):fallback;
+    }
     void render(juce::AudioBuffer<float>& buffer,bool bypass) noexcept{
         if(!ready||buffer.getNumChannels()!=1){buffer.clear();return;}
         Controls c{};
-        c.retuneMs=read(speed);c.humanize=read(human);c.flexTune=read(flex);c.a4=read(a4);
-        c.vocalRange=static_cast<VocalRange>(int(read(range)));
-        c.root=unsigned(read(key));
-        const int mode=int(read(scale));
+        c.retuneMs=read(speed,20,0,400);c.humanize=read(human,0,0,1);c.flexTune=read(flex,0,0,1);c.a4=read(a4,440,400,480);
+        c.vocalRange=static_cast<VocalRange>(int(std::lround(read(range,0,0,3))));
+        c.root=unsigned(std::lround(read(key,0,0,11)));
+        const int mode=int(std::lround(read(scale,0,0,2)));
         c.mask=mode==1?0xAB5:mode==2?0x5AD:0xFFF;
         if(!engine->setControls(c)){buffer.clear();return;}
         float* x=buffer.getWritePointer(0);
         const int delay=engine->nominalDelaySamples();
-        // Keep wet engine and dry history running in bypass. No parallel
-        // dry contribution while active. Host bypass transitions are not
-        // click-certified and must be tested before any registry integration.
-        for(int i=0;i<buffer.getNumSamples();++i){
-            const float input=std::isfinite(x[i])?x[i]:0.f;
-            const float delayed=bypassHistory[(bypassWrite+int(bypassHistory.size())-delay)%int(bypassHistory.size())];
-            bypassHistory[bypassWrite]=input;
-            bypassWrite=(bypassWrite+1)%int(bypassHistory.size());
-            float wet=0;
-            engine->process(&input,&wet,1);
-            x[i]=bypass?delayed:wet;
+        // Fixed-size chunks; no allocation or per-sample engine dispatch.
+        // Initial bypass state is immediate after reset. Subsequent changes
+        // crossfade over 5 ms; only the transition mixes wet and delayed dry.
+        const double target=bypass?1.:0.;
+        if(!bypassInitialized){bypassBlend=target;bypassInitialized=true;}
+        const double step=1./std::max(1,int(std::round(sr*.005)));
+        std::array<float,256> delayed{};
+        for(int offset=0;offset<buffer.getNumSamples();){
+            const int count=std::min(256,buffer.getNumSamples()-offset);
+            for(int i=0;i<count;++i){
+                float& sample=x[offset+i];
+                if(!std::isfinite(sample))sample=0;
+                delayed[i]=bypassHistory[(bypassWrite+int(bypassHistory.size())-delay)%int(bypassHistory.size())];
+                bypassHistory[bypassWrite]=sample;
+                bypassWrite=(bypassWrite+1)%int(bypassHistory.size());
+            }
+            engine->process(x+offset,x+offset,count);
+            for(int i=0;i<count;++i){
+                if(bypassBlend<target)bypassBlend=std::min(target,bypassBlend+step);
+                else if(bypassBlend>target)bypassBlend=std::max(target,bypassBlend-step);
+                if(bypassBlend>=1.)x[offset+i]=delayed[i];
+                else if(bypassBlend>0.)x[offset+i]=float((1.-bypassBlend)*x[offset+i]+bypassBlend*delayed[i]);
+            }
+            offset+=count;
         }
     }
 };
