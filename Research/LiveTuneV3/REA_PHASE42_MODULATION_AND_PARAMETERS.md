@@ -1,0 +1,7 @@
+# Phase 42 — Modulation and parameter connections
+
+Original Evo DLL SHA-256 verified: 278d03b4a88fe6ef59b48e5c1f70bc921b3ae530ea672879ef2ae21f0ce873d5. Six pending internal non-thunk entries were queried using local REA/Ghidra and returned nonempty pseudocode. Totals: 370 body bytes, 109 assembly entries, 7 direct callee records and zero unresolved calls within these queries.
+
+Observations: three modulation waveform candidates and their downstream DSP connections; nonlinear parameter mapping and additional parameter setters. Exact units, timing and audible effect remain unverified. Do not equate structural similarity with behavioral parity.
+
+Coverage: 108/1510 individually queried internal non-thunks (7.15231788%), 1402 pending, 40 directly referenced pending. Private evidence archive APEX/LiveTuneV3/APEX_LiveTuneV3_REA_Phase42_private.zip, 44322 bytes, SHA-256 110d1f0f7b21f758b0bde8e1c445bd687050de96d84e0b460e9b68fda7f569cb. ZIP integrity tested. Updated coverage ledger included. No vendor code published and no changes to existing native plugins. DSP-only coverage and reference audio parity remain unmeasured. Continue independent engineering and authorized reference-host behavioral validation.
