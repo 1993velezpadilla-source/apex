@@ -11,6 +11,7 @@
 #include <cmath>
 #include <vector>
 #include <algorithm>
+#include "bridge_protocol.h"
 
 #if !defined(_M_IX86) && !defined(__i386__)
 #error Build this helper as Win32 (x86).
@@ -107,7 +108,70 @@ static bool smoke(Effect* e) {
     }
     return ok;
 }
+// Offline IPC certification worker; not yet a real-time DAW endpoint.
+static int runWorker(const wchar_t* mapping, const wchar_t* dll) {
+    using namespace apex::evo;
+    HANDLE h=OpenFileMappingW(FILE_MAP_ALL_ACCESS,FALSE,mapping);
+    if(!h) return 10;
+    auto* m=static_cast<Shared*>(MapViewOfFile(h,FILE_MAP_ALL_ACCESS,0,0,sizeof(Shared)));
+    if(!m){CloseHandle(h);return 11;}
+    auto cleanup=[&]{UnmapViewOfFile(m);CloseHandle(h);};
+    if(!valid(*m)){cleanup();return 12;}
+    HMODULE module=nullptr; Effect* e=nullptr;
+    bool opened=false, active=false;
+    auto closePlugin=[&]{
+        if(active)e->dispatcher(e,12,0,0,nullptr,0);
+        if(opened)e->dispatcher(e,1,0,0,nullptr,0);
+        if(module)FreeLibrary(module);
+    };
+    auto fail=[&](int code){InterlockedExchange(&m->workerStatus,-code);closePlugin();cleanup();return code;};
+    sampleRate=static_cast<int32_t>(m->sampleRate);
+    blockSize=static_cast<int32_t>(m->blockSize);
+    if(dll){
+        module=LoadLibraryExW(dll,nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        if(!module)return fail(13);
+        auto entry=reinterpret_cast<Entry>(GetProcAddress(module,"VSTPluginMain"));
+        if(!entry)entry=reinterpret_cast<Entry>(GetProcAddress(module,"main"));
+        if(!entry)return fail(14);
+        e=entry(host);
+        if(!e||e->magic!=0x56737450||!e->dispatcher)return fail(15);
+        e->dispatcher(e,0,0,0,nullptr,0);opened=true;
+        if(!(e->flags&(1<<4))||!e->processReplacing||e->numInputs<1||e->numInputs>2||
+            e->numInputs!=e->numOutputs)return fail(16);
+        e->dispatcher(e,10,0,0,nullptr,static_cast<float>(sampleRate));
+        e->dispatcher(e,11,0,blockSize,nullptr,0);
+        e->dispatcher(e,12,0,1,nullptr,0);active=true;
+        m->inputChannels=static_cast<uint32_t>(e->numInputs);
+        m->outputChannels=static_cast<uint32_t>(e->numOutputs);
+        m->pluginDelay=static_cast<uint32_t>(std::max(0,e->initialDelay));
+    }else{
+        // Explicit test-only mode, never presented as pitch correction.
+        m->inputChannels=m->outputChannels=2;m->pluginDelay=0;
+    }
+    InterlockedExchange(&m->workerStatus,1);
+    uint32_t seq=0;
+    while(InterlockedCompareExchange(&m->stopRequested,0,0)==0){
+        auto* slot=claim(*m,seq);
+        if(!slot){Sleep(1);continue;}
+        int result=0;
+        if(slot->channels!=m->inputChannels)result=-4;
+        else {
+            float* in[2]={slot->input[0],slot->input[1]};
+            float* out[2]={slot->output[0],slot->output[1]};
+            for(uint32_t c=0;c<slot->channels;++c)std::fill_n(out[c],slot->frames,0.0f);
+            if(e)e->processReplacing(e,in,out,static_cast<int32_t>(slot->frames));
+            else for(uint32_t c=0;c<slot->channels;++c)
+                for(uint32_t i=0;i<slot->frames;++i)out[c][i]=in[c][i]*0.5f;
+            for(uint32_t c=0;c<slot->channels;++c)
+                for(uint32_t i=0;i<slot->frames;++i)if(!std::isfinite(out[c][i]))result=-5;
+        }
+        finish(*slot,result);++seq;
+    }
+    closePlugin();InterlockedExchange(&m->workerStatus,2);cleanup();return 0;
+}
 int wmain(int argc, wchar_t** argv) {
+    if(argc==3 && std::wcscmp(argv[1],L"--bridge-test")==0)return runWorker(argv[2],nullptr);
+    if(argc==4 && std::wcscmp(argv[1],L"--bridge")==0)return runWorker(argv[2],argv[3]);
     if(argc != 2 && !(argc==3 && std::wcscmp(argv[2],L"--smoke")==0)) { std::fprintf(stderr,"Usage: evo_probe.exe <installed licensed VST2 DLL> [--smoke]\n"); return 2; }
     HMODULE module = LoadLibraryExW(argv[1],nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if(!module) { std::fprintf(stderr,"LoadLibraryExW failed: %lu\n",GetLastError()); return 3; }
