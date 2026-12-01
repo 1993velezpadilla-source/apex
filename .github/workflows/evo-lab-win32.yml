@@ -1,0 +1,26 @@
+name: EVO Lab Win32 build
+on:
+  push:
+    branches: [experiment/apex-evo-lab]
+    paths:
+      - 'experiments/evo-lab/**'
+      - '.github/workflows/evo-lab-win32.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Win32 helper
+        run: cmake -S experiments/evo-lab -B build/evo-lab -A Win32
+      - name: Build release
+        run: cmake --build build/evo-lab --config Release
+      - name: Publish helper only
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-live-tune-v2-win32-probe
+          path: build/evo-lab/Release/evo_probe.exe
+          if-no-files-found: error
