@@ -73,6 +73,7 @@ public:
         testNativeMultiSelectionRelativeGroupedDragAndHistory();
         testTouchModeGroupLinkingAndOuterDynamicRing();
         testGainDialDynamicRingAndBandLimitedTriggerWorkflow();
+        testContextualMenuGroupAndStaleSelection();
         testPopoverFollowsSelectedNodeWithoutOccludingSpectrum();
         testKeyboardGroupedEditingAndDynamicTooltip();
         testExpandedDynamicPanelAndHostAutomation();
@@ -98,6 +99,56 @@ public:
     }
 
 private:
+    void testContextualMenuGroupAndStaleSelection()
+    {
+        beginTest ("contextual band commands edit the selected group and reject stale menus");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 930.0f, 5.0f, 1.5f);
+        enableBell (*processor, 1, 2700.0f, -4.0f, 2.0f);
+        enableBell (*processor, 2, 7000.0f, 2.0f, 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (1280, 720);
+        editor->selectBandForTesting (0);
+        const juce::ModifierKeys ctrl (juce::ModifierKeys::ctrlModifier);
+        const auto node = editor->nodeHitAreaForTesting (1).getCentre().toFloat();
+        editor->injectGraphPointerForTesting (node, 0, ctrl);
+        editor->injectGraphPointerForTesting (node, 2, ctrl);
+        expectEquals (editor->selectedBandCountForTesting(), 2);
+        const auto primary = editor->selectedBandForTesting();
+        std::array<bool, kMaxBands> mask {};
+        mask[0] = mask[1] = true;
+        auto units = [&] (int index)
+        {
+            return processor->getParametricEQParameter (index)->getUnitsValue();
+        };
+        const auto unrelatedSlope = units (parameterIndex (2, BandParameterOffset::Slope));
+        editor->applyBandMenuChoiceForTesting (primary, mask, 0,
+                                               static_cast<float> (FilterShape::LowShelf));
+        editor->applyBandMenuChoiceForTesting (primary, mask, 1, 24.0f);
+        editor->applyBandMenuChoiceForTesting (primary, mask, 2, 1.0f);
+        for (int band = 0; band < 2; ++band)
+        {
+            expectWithinAbsoluteError (units (parameterIndex (band, BandParameterOffset::Shape)),
+                                      static_cast<float> (FilterShape::LowShelf), 0.01f);
+            expectWithinAbsoluteError (units (parameterIndex (band, BandParameterOffset::Slope)),
+                                      24.0f, 0.01f);
+            expectWithinAbsoluteError (units (placementParameterIndex (band)), 1.0f, 0.01f);
+        }
+        expectWithinAbsoluteError (units (parameterIndex (2, BandParameterOffset::Shape)),
+                                  static_cast<float> (FilterShape::Bell), 0.01f);
+        expectWithinAbsoluteError (units (parameterIndex (2, BandParameterOffset::Slope)),
+                                  unrelatedSlope, 0.01f);
+        editor->undoForTesting();
+        expectWithinAbsoluteError (units (placementParameterIndex (0)), 0.0f, 0.01f);
+        expectWithinAbsoluteError (units (placementParameterIndex (1)), 0.0f, 0.01f);
+        editor->selectBandForTesting (2);
+        editor->applyBandMenuChoiceForTesting (primary, mask, 1, 48.0f);
+        expectWithinAbsoluteError (units (parameterIndex (0, BandParameterOffset::Slope)), 24.0f, 0.01f);
+        expectWithinAbsoluteError (units (parameterIndex (1, BandParameterOffset::Slope)), 24.0f, 0.01f);
+        expectWithinAbsoluteError (units (parameterIndex (2, BandParameterOffset::Slope)), unrelatedSlope, 0.01f);
+    }
+
     void testGainDialDynamicRingAndBandLimitedTriggerWorkflow()
     {
         beginTest ("manual dynamic GAIN ring: drag creates real hosted"
