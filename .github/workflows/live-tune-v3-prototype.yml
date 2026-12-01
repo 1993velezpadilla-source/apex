@@ -23,3 +23,9 @@ jobs:
             g++ -std=c++17 -O1 -g -fsanitize=undefined -fno-sanitize-recover=all -Wall -Wextra -Werror "$src.cpp" -o "/tmp/${src}_ubsan"
             "/tmp/${src}_ubsan"
           done
+      - name: Measure realtime callback cost (optimized, diagnostic only)
+        working-directory: Research/LiveTuneV3/Prototype
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror RealtimeBudget.cpp -o /tmp/RealtimeBudget
+          /tmp/RealtimeBudget
