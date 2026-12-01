@@ -1,0 +1,78 @@
+#pragma once
+#include "PitchDetector.h"
+#include "TonalTarget.h"
+
+namespace apex::v3 {
+// Independent experimental control stream, not a pitch shifter.
+// Single audio-thread instance; prepare/setControls require external serialization.
+struct Controls {
+    double a4 = 440, retuneMs = 20, humanize = 0;
+    unsigned root = 0;
+    std::uint16_t mask = 0xfff;
+};
+class CorrectionController {
+    PitchDetector detector;
+    std::array<float,4096> ring{}, frame{};
+    Controls controls{};
+    double sr = 0, logRatio = 0, desired = 0;
+    int length = 0, hop = 0, write = 0, count = 0, since = 0;
+    int note = -1, held = 0;
+    double coeff = 0;
+    void updateCoefficient() noexcept {
+        // Original prototype policy: increase time constant on sustained notes.
+        // A 1 ms minimum is a safety floor, not a latency claim.
+        const double sustain = held >= int(sr * 0.12) ? controls.humanize : 0;
+        const double tau = std::max(1.0, controls.retuneMs + 120.0 * sustain);
+        coeff = -std::expm1(-1000.0 / (sr * tau));
+    }
+    void analyze() noexcept {
+        for (int i=0;i<length;++i) frame[i]=ring[(write+i)%length];
+        const auto p=detector.analyze(frame.data(),length,sr);
+        const auto t=p.voiced ? selectTarget(p.hz,controls.a4,controls.root,controls.mask)
+                              : Target{false,-1,0,1};
+        if (!t.valid) { note=-1; held=0; desired=0; }
+        else {
+            held = t.midi==note ? std::min(held+hop,int(sr)) : 0;
+            note=t.midi;
+            desired=std::clamp(std::log2(t.ratio),-1.0,1.0);
+        }
+        updateCoefficient();
+    }
+public:
+    bool setControls(Controls c) noexcept {
+        if(!std::isfinite(c.a4)||c.a4<400||c.a4>480||
+           !std::isfinite(c.retuneMs)||c.retuneMs<0||c.retuneMs>400||
+           !std::isfinite(c.humanize)||c.humanize<0||c.humanize>1||
+           c.root>=12||!(c.mask&0xfff)) return false;
+        controls=c;
+        if(sr>0) updateCoefficient();
+        return true;
+    }
+    bool prepare(double rate) noexcept {
+        if(!std::isfinite(rate)||rate<8000||rate>96000) return false;
+        sr=rate;
+        length=std::max(int(std::ceil(sr*0.04)),2*int(std::ceil(sr/55))+2);
+        hop=std::max(1,int(std::round(sr*0.02)));
+        write=count=since=held=0; note=-1; desired=logRatio=0;
+        ring.fill(0); frame.fill(0);
+        updateCoefficient();
+        return true;
+    }
+    // Output is a per-sample frequency ratio, NOT corrected audio.
+    void process(const float* input,double* ratio,int n) noexcept {
+        if(!input||!ratio||n<=0||sr==0) return;
+        for(int i=0;i<n;++i) {
+            const float x=input[i];
+            ring[write]=std::isfinite(x)?x:0.f;
+            write=(write+1)%length;
+            if(count<length) {
+                if(++count==length) { analyze(); since=0; }
+            } else if(++since==hop) { analyze(); since=0; }
+            logRatio+=coeff*(desired-logRatio);
+            ratio[i]=std::exp2(logRatio);
+        }
+    }
+    int targetNote() const noexcept { return note; }
+    int analysisWindow() const noexcept { return length; }
+};
+}

@@ -1,0 +1,25 @@
+name: Live Tune V3 prototype tests
+on:
+  push:
+    branches: [experiment/apex-live-tune-v3-isolated]
+    paths:
+      - 'Research/LiveTuneV3/Prototype/**'
+      - '.github/workflows/live-tune-v3-prototype.yml'
+permissions:
+  contents: read
+jobs:
+  standalone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test independent prototype (optimized and UBSan)
+        working-directory: Research/LiveTuneV3/Prototype
+        run: |
+          set -euo pipefail
+          for src in TonalTarget PitchDetector CorrectionController; do
+            g++ -std=c++17 -O2 -Wall -Wextra -Werror "$src.cpp" -o "/tmp/$src"
+            "/tmp/$src"
+            g++ -std=c++17 -O1 -g -fsanitize=undefined -fno-sanitize-recover=all -Wall -Wextra -Werror "$src.cpp" -o "/tmp/${src}_ubsan"
+            "/tmp/${src}_ubsan"
+          done
