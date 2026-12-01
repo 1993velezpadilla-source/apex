@@ -268,6 +268,11 @@ public:
     const ParametricEQParameter* getParametricEQParameter (int index) const noexcept;
     static juce::String getParameterId (int index);
 
+    void setSpectralActivityBand (int band) noexcept
+    {
+        spectralActivityRequested_.store (band >= 0 && band < kMaxBands ? band : -1,
+                                         std::memory_order_relaxed);
+    }
     void setAnalyzerMode (Analysis::SpectrumTapMode mode) noexcept;
     Analysis::SpectrumTapMode getAnalyzerMode() const noexcept;
     Analysis::SpectrumAnalyzerCore& getAnalyzer() noexcept { return analyzer_; }
@@ -460,6 +465,10 @@ private:
     std::atomic<bool> spectralPreparedEnabled_ { false };
     bool spectralAnyBandActive_ = false;
     SpectralAlignedBlend spectralBlend_;
+    std::atomic<int> spectralActivityRequested_ { -1 };
+    int spectralActivityBand_ = -1;
+    int spectralActivityCountdown_ = 0;
+    bool spectralActivityValid_ = false;
     std::array<SpectralDynamicsCore::Band, kMaxBands> spectralBands_ {};
 
 

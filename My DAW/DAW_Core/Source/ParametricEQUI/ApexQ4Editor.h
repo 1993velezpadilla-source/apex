@@ -511,6 +511,7 @@ public:
     ~ApexQ4Editor() override
     {
         stopTimer();
+        processor_.setSpectralActivityBand (-1);
         detectorGraphMode_ = false;
         invalidateDetectorMenu();
         endSlopeEdit();
@@ -846,6 +847,7 @@ public:
                 getWidth() - 43, y - 10, 38, 18, juce::Justification::centredRight);
         }
         drawSpectrum (g);
+        if (! detectorGraphMode_) drawSpectralActivity (g);
         if (curveDirty_)
             rebuildResponse();
         for (int band = 0; band < kMaxBands; ++band)
@@ -4124,13 +4126,55 @@ private:
             }
         });
     }
+    void drawSpectralActivity (juce::Graphics& g) const
+    {
+        if (selected_ < 0 || spectralActivity_.band != selected_
+            || spectralActivityEpoch_ != processor_.getResponseCore().getPrepareEpoch()
+            || ! param (spectralBandParameterIndex (selected_))->getBool()
+            || ! param (dynamicParameterIndex (selected_, DynamicBandOffset::Enable))->getBool()
+            || param (kGlobalBypassParameter)->getBool()
+            || spectralMeterAge_ > 8) return;
+        juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (graph_);
+        // Discrete FFT bins, not a fabricated high-resolution transfer curve.
+        // A narrow bar encodes the signed gain applied inside the wet STFT.
+        const auto zeroY = dbToY (0.0);
+        for (int bin = 1; bin < SpectralDynamicsCore::kBins; ++bin)
+        {
+            const double hz = bin * spectralActivityRate_ / SpectralDynamicsCore::kFftSize;
+            if (hz < 20.0 || hz > 30000.0) continue;
+            const auto db = spectralActivity_.gainDb[static_cast<std::size_t> (bin)];
+            if (! std::isfinite (db) || std::abs (db) < 0.05f) continue;
+            const float y = dbToY (std::clamp (db, -rangeDb_, rangeDb_));
+            g.setColour ((db < 0.0f ? juce::Colour (0xffe77b9e)
+                                   : juce::Colour (0xff79d5b2)).withAlpha (0.65f));
+            g.drawLine (hzToX (hz), zeroY, hzToX (hz), y, 1.5f);
+        }
+        const auto legend = juce::Rectangle<int> (graph_.getRight() - 166, graph_.getY() + 5, 160, 20);
+        if (graph_.getWidth() >= 320)
+        {
+            g.setColour (juce::Colour (0xff24202a).withAlpha (0.92f));
+            g.fillRoundedRectangle (legend.toFloat(), 4.0f);
+            g.setColour (juce::Colour (0xffd5b6ef));
+            g.setFont (juce::FontOptions (10.0f));
+            g.drawFittedText ("SPECTRAL GAIN · WET FFT", legend.reduced (4),
+                              juce::Justification::centred, 1);
+        }
+    }
     void updateMeasuredDynamics()
     {
         // The audio thread publishes gain reduction in a coherent fixed-size
         // SPSC ResponseFrame. Never read audio-owned doubles directly!
         ResponseFrame frame;
         if (! processor_.getResponseCore().consumeLatest (frame))
+        {
+            spectralMeterAge_ = std::min (9, spectralMeterAge_ + 1);
             return;
+        }
+        spectralActivity_ = frame.spectralActivity;
+        spectralActivityRate_ = frame.sampleRate;
+        spectralActivityEpoch_ = frame.prepareEpoch;
+        spectralMeterAge_ = 0;
         lastDynamicActiveMask_ = frame.dynamicActiveMask;
         dynamicMeterValid_ = true;
         for (int band = 0; band < kMaxBands; ++band)
@@ -4152,6 +4196,8 @@ private:
         if (detectorGraphMode_ && ! canEditDetector (selected_)) invalidateDetectorMenu();
         if (spectralDensityEditBand_ >= 0 && ! canEditSpectralDensity (spectralDensityEditBand_))
             invalidateDetectorMenu();
+        processor_.setSpectralActivityBand (selected_ >= 0
+            && param (spectralBandParameterIndex (selected_))->getBool() ? selected_ : -1);
         updateMeasuredDynamics();
         // Visual freeze must not block the FFT worker or the DSP meter.
         if (! analyzerFrozen_)
@@ -4240,6 +4286,10 @@ private:
     std::array<float, kMaxBands> dynamicGainDbDisplay_ {};
     std::uint32_t lastDynamicActiveMask_ = 0;
     bool dynamicMeterValid_ = false;
+    SpectralDynamicsCore::Activity spectralActivity_ {};
+    double spectralActivityRate_ = 48000.0;
+    std::uint64_t spectralActivityEpoch_ = 0;
+    int spectralMeterAge_ = 9;
     int rangeDragBand_ = -1;
     int gainRingGestureBand_ = -1;
     float gainRingInitialDb_ = 0.0f;

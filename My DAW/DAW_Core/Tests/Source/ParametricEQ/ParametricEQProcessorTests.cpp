@@ -624,12 +624,23 @@ private:
         selected.dynamic.rangeDb = 18.0;
         selected.dynamic.attackSeconds = 0.002;
         selected.dynamic.releaseSeconds = 0.03;
+        engine->setActivityBand (0);
         output = input;
         for (int offset = 0; offset < length; offset += 128)
         {
             float* channels[] { output.data() + offset };
             engine->process (channels, 1, std::min (128, length - offset), bands);
         }
+        expectEquals (engine->activity().band, 0);
+        const auto& measured = engine->activity().gainDb;
+        const auto nearBin = static_cast<std::size_t> (std::round (1000.0 * SpectralDynamicsCore::kFftSize / rate));
+        const auto farBin = static_cast<std::size_t> (std::round (5000.0 * SpectralDynamicsCore::kFftSize / rate));
+        expect (measured[nearBin] < -1.0f, "actual resonance-bin gain is reported");
+        expect (std::abs (measured[farBin]) < 0.1f, "unrelated bin has no spectral gain");
+        engine->setActivityBand (1);
+        expectEquals (engine->activity().band, -1, "selection invalidates old meter immediately");
+        engine->reset();
+        expectEquals (engine->activity().band, -1);
         auto amplitude = [] (const std::vector<float>& audio, int start,
                              int count, double hz)
         {

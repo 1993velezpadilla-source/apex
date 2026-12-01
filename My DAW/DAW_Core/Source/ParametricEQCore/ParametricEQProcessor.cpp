@@ -754,6 +754,9 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
     spectralPreparedEnabled_ = parameters_[static_cast<std::size_t> (
         kSpectralArmParameter)]->getBool();
     spectralBlend_.prepare (rate);
+    spectralActivityBand_ = -1;
+    spectralActivityCountdown_ = 0;
+    spectralActivityValid_ = false;
     spectralAnyBandActive_ = false;
     kernelStep_ = 1.0 / std::max (1.0, rate * 0.010);
     for (auto& convolver : { &convolverCurrentL_, &convolverCurrentR_,
@@ -984,7 +987,33 @@ void Processor::processSpectralMode (juce::AudioBuffer<float>& buffer,
     const int count = std::clamp (channels, 0, SpectralDynamicsCore::kChannels);
     for (int channel = 0; channel < count; ++channel)
         pointers[channel] = buffer.getWritePointer (channel);
+    const int requested = spectralActivityRequested_.load (std::memory_order_relaxed);
+    if (requested != spectralActivityBand_)
+    {
+        spectralActivityBand_ = requested;
+        spectralActivityCountdown_ = 0;
+        responseDirty_ = true;
+    }
+    spectralBlend_.setActivityBand (wetTarget ? requested : -1);
     spectralBlend_.process (pointers, count, samples, spectralBands_, wetTarget);
+    const bool valid = requested >= 0 && wetTarget && spectralBlend_.isActivityAudible()
+        && spectralBlend_.activity().band == requested;
+    if (valid != spectralActivityValid_)
+    {
+        spectralActivityValid_ = valid;
+        responseDirty_ = true;
+    }
+    // At most one meter-driven publication per roughly 1/30 s, plus
+    // selection/validity transitions. Normal response publications stay intact.
+    if (valid)
+    {
+        spectralActivityCountdown_ -= samples;
+        if (spectralActivityCountdown_ <= 0)
+        {
+            responseDirty_ = true;
+            spectralActivityCountdown_ = std::max (1, static_cast<int> (getSampleRate() / 30.0));
+        }
+    }
 }
 
 bool Processor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -2308,6 +2337,9 @@ void Processor::publishResponseFrame() noexcept
     frame.auditionMix = auditionMix_;
     frame.dynamicActiveMask = dynamicActiveMask_;
     frame.dynamicGainDb = publishedDynamicGainDb_;
+    if (spectralPreparedEnabled_ && spectralActivityValid_
+        && spectralBlend_.activity().band == spectralActivityBand_)
+        frame.spectralActivity = spectralBlend_.activity();
     frame.generation = ++responseGeneration_;
     frame.prepareEpoch = responsePrepareEpoch_;
     if (responseCore_.push (frame))

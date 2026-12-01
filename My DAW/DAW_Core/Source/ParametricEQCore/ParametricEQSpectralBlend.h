@@ -57,6 +57,9 @@ public:
     }
 
     double wetMixForTesting() const noexcept { return mix_; }
+    void setActivityBand (int band) noexcept { wet_.setActivityBand (band); }
+    const SpectralDynamicsCore::Activity& activity() const noexcept { return wet_.activity(); }
+    bool isActivityAudible() const noexcept { return mix_ >= 1.0; }
 
     void process (float* const* samples, int channels, int count,
                   const std::array<SpectralDynamicsCore::Band,

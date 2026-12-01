@@ -33,6 +33,24 @@ public:
     static constexpr int kOutputRing = 4096;
     static constexpr int kLatencySamples = kFftSize;
 
+    // Audio-thread-only meter: actual gain applied to FFT components,
+    // strongest signed magnitude across the active stereo components.
+    struct Activity
+    {
+        int band = -1;
+        std::array<float, kBins> gainDb {};
+    };
+    void setActivityBand (int band) noexcept
+    {
+        const int next = band >= 0 && band < kMaxBands ? band : -1;
+        if (next != activityBand_)
+        {
+            activityBand_ = next;
+            activity_.band = -1;
+        }
+    }
+    const Activity& activity() const noexcept { return activity_; }
+
     struct Band
     {
         bool enabled = false;
@@ -84,6 +102,7 @@ public:
             for (auto& channel : band)
                 channel.fill (0.0);
         sampleCounter_ = 0;
+        activity_ = {};
         engaged_.fill (false);
     }
 
@@ -239,6 +258,12 @@ private:
         const double gainDb = std::clamp (state * weightForBin, -24.0, 24.0);
         const double linearGain = std::pow (10.0, gainDb / 20.0);
         component *= linearGain;
+        if (bandIndex == activityBand_)
+        {
+            activity_.band = bandIndex;
+            auto& displayed = activity_.gainDb[static_cast<std::size_t> (bin)];
+            if (std::abs (gainDb) > std::abs (displayed)) displayed = static_cast<float> (gainDb);
+        }
     }
 
 
@@ -428,6 +453,8 @@ private:
             }
             fft (spectrum, false);
         }
+        activity_.band = -1;
+        if (activityBand_ >= 0) activity_.gainDb.fill (0.0f);
         applySpectralBands (channelCount, bands);
         for (int channel = 0; channel < channelCount; ++channel)
         {
@@ -447,6 +474,8 @@ private:
         }
     }
 
+    int activityBand_ = -1;
+    Activity activity_ {};
     double sampleRate_ = 48000.0;
     double binAmplitudeScale_ = 1.0;
     std::uint64_t sampleCounter_ = 0;
