@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "ApexRadialContextMenu.h"
+#include "ApexPointerPolicy.h"
 #include "TrackPlaylistInlineLayoutCore.h"
 #include <map>
 #include <set>
@@ -46,6 +47,7 @@ public:
     {
         if (inlineMode_ == inlineMode) return;
         // A pending radial action belongs to the old lane layout.
+        touchTap_.cancel();
         ++contextGeneration_;
         renamePlaylistId_.clear();
         renameEditor_.setVisible(false);
@@ -81,6 +83,7 @@ public:
     void visibilityChanged() override
     {
         if (isVisible()) return;
+        touchTap_.cancel();
         ++contextGeneration_;
         renamePlaylistId_.clear();
         renameEditor_.setVisible(false);
@@ -96,6 +99,8 @@ public:
                                        TrackPlaylistInlineLayoutCore::maxTakeHeight, pixels);
         if (inlineTakeHeight_ == height) return;
         inlineTakeHeight_ = height;
+        touchTap_.cancel();
+        if(selectionDragging_) { selectionDragging_=false; selectionStart_=selectionEnd_=-1; if(onSelectionChanged) onSelectionChanged(); }
         repaint();
     }
 
@@ -170,6 +175,7 @@ public:
     void showForTrack(const TrackID& id, double engineRate)
     {
         // Invalidate delayed context actions and inline rename from the previous view.
+        touchTap_.cancel();
         ++contextGeneration_;
         renamePlaylistId_.clear();
         renameEditor_.setVisible(false);
@@ -461,6 +467,7 @@ public:
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
+        if (ApexPointerPolicy::isDirect(e)) return; // rename via the explicit wheel action
         if (e.x < 12 || e.x >= 126 || batch_.mode || e.mods.isShiftDown()
             || e.mods.isCtrlDown() || e.mods.isCommandDown()) return;
         int y = 0;
@@ -468,7 +475,52 @@ public:
             beginRename(playlist->id, playlist->name, y);
     }
 
+    int touchControlAt(const juce::MouseEvent& e,juce::String& lane) const
+    {
+        int y=0;
+        const auto* playlist=playlistAtY(e.y,y);
+        if(!playlist) return 0;
+        lane=playlist->id;
+        if(e.mods.isPopupMenu()) return 4;
+        if(juce::Rectangle<int>(126,y+juce::jmax(0,
+            ((inlineMode_?inlineTakeHeight_:66)-25)/2),27,25).contains(e.getPosition())) return 2;
+        if(getArrowBounds(y).contains(e.getPosition())) return 3;
+        if(e.x<158) return 1;
+        return 0;
+    }
+
     void mouseDown(const juce::MouseEvent& e) override
+    {
+        if(ApexPointerPolicy::isDirect(e))
+        {
+            juce::String lane;
+            const int control=touchControlAt(e,lane);
+            const bool first=!touchTap_.active();
+            if(first)
+            {
+                touchGeneration_=contextGeneration_;
+                touchLastScreen_=e.getScreenPosition();
+                touchControl_=control;
+            }
+            touchTap_.begin(lane,control,e.source.getIndex());
+            if(!first)
+            {
+                if(selectionDragging_)
+                {
+                    selectionDragging_=false;
+                    selectionStart_=selectionEnd_=-1;
+                    ++contextGeneration_;
+                    if(onSelectionChanged) onSelectionChanged();
+                    repaint();
+                }
+                return;
+            }
+            if(control!=0) return; // commit controls on release, never on press
+        }
+        handlePlaylistPress(e);
+    }
+
+    void handlePlaylistPress(const juce::MouseEvent& e)
     {
         auto* track = tracks_.getTrack(trackId_);
         if (!track) return;
@@ -527,6 +579,30 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if(ApexPointerPolicy::isDirect(e) && touchTap_.active())
+        {
+            touchTap_.move(e.source.getIndex(),e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
+            const auto now=e.getScreenPosition();
+            if(touchControl_!=0)
+            {
+                if(!touchTap_.gate.eligible && !touchTap_.gate.blocked
+                    && touchTap_.gate.activeCount==1 && ApexPointerPolicy::shouldKineticPan(e))
+                {
+                    const int delta=now.y-touchLastScreen_.y;
+                    if(inlineMode_ && onTimelineVerticalScroll)
+                        onTimelineVerticalScroll(float(delta)/120.f);
+                    else if(auto* track=tracks_.getTrack(trackId_))
+                    {
+                        const int available=juce::jmax(0,(int)track->getPlaylists().size()*66-(getHeight()-105));
+                        scrollY_=juce::jlimit(0,available,scrollY_-delta);
+                        repaint();
+                    }
+                }
+                touchLastScreen_=now;
+                return;
+            }
+            if(touchTap_.gate.blocked || touchTap_.gate.sourceIndex!=e.source.getIndex()) return;
+        }
         if (!selectionDragging_) return;
         const auto current = sampleForX(e.x);
         selectionStart_ = juce::jmin(dragAnchor_, current);
@@ -534,8 +610,26 @@ public:
         if (onSelectionChanged) onSelectionChanged();
         repaint();
     }
-    void mouseUp(const juce::MouseEvent&) override
+    void mouseUp(const juce::MouseEvent& e) override
     {
+        if(ApexPointerPolicy::isDirect(e) && touchTap_.active())
+        {
+            juce::String lane;
+            const int control=touchControlAt(e,lane);
+            const bool phrase=touchControl_==0 && !touchTap_.gate.blocked
+                && touchTap_.gate.sourceIndex==e.source.getIndex();
+            const bool activate=touchTap_.release(lane,control,e.source.getIndex(),
+                e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
+            if(activate && touchGeneration_==contextGeneration_ && isVisible())
+                handlePlaylistPress(e);
+            if(!phrase) return;
+            if(selectionDragging_)
+            {
+                const auto current=sampleForX(e.x);
+                selectionStart_=juce::jmin(dragAnchor_,current);
+                selectionEnd_=juce::jmax(dragAnchor_,current);
+            }
+        }
         if (!selectionDragging_) return;
         selectionDragging_ = false;
         if (onSelectionChanged) onSelectionChanged();
@@ -1027,6 +1121,10 @@ private:
     juce::String selectedPlaylist_;
     TrackPlaylistBatchSelection batch_;
     int64_t selectionStart_ = -1, selectionEnd_ = -1, dragAnchor_ = -1;
+    TrackPlaylistTouchTap touchTap_;
+    uint64_t touchGeneration_=0;
+    int touchControl_=0;
+    juce::Point<int> touchLastScreen_;
     bool selectionDragging_ = false;
     bool followingArrangement_ = false;
     bool inlineMode_ = false;

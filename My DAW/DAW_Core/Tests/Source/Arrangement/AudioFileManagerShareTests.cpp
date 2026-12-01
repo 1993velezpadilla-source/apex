@@ -11,6 +11,7 @@
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/TrackCore/TrackPlaylistCompCore.h"
+#include "../../../Source/UICore/TrackPlaylistInlineLayoutCore.h"
 #include "../../../Source/CommandCore/GeneralCommands.h"
 #include "../../../Source/UtilityCore/Types.h"
 #include <cmath>
@@ -106,6 +107,38 @@ public:
     }
 };
 static PlaylistManagementHistoryTests playlistManagementHistoryTests;
+
+class PlaylistTouchGestureTests final : public juce::UnitTest
+{
+public:
+    PlaylistTouchGestureTests():UnitTest("playlist.touch.gesture.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Take controls commit only on a stationary same-lane same-control release");
+        DAW::TrackPlaylistTouchTap tap;
+        for(int cycle=0;cycle<32;++cycle)
+        {
+            tap.begin("take-a",3,0);
+            expect(tap.release("take-a",3,0,0,0));
+            tap.begin("take-a",3,0);
+            expect(!tap.release("take-b",3,0,0,0));
+            tap.begin("take-a",3,0);
+            expect(!tap.release("take-a",2,0,0,0));
+            tap.begin("take-a",3,0);
+            tap.move(0,0,40);
+            expect(!tap.release("take-a",3,0,0,0));
+            tap.begin("take-a",3,0);
+            tap.begin("take-a",3,1);
+            expect(!tap.release("take-a",3,1,0,0));
+            expect(!tap.release("take-a",3,0,0,0));
+            tap.begin("take-a",3,0);
+            tap.cancel();
+            expect(!tap.release("take-a",3,0,0,0));
+            expect(!tap.active());
+        }
+    }
+};
+static PlaylistTouchGestureTests playlistTouchGestureTests;
 
 class PlaylistSessionRoundtripTests final : public juce::UnitTest
 {

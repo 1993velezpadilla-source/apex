@@ -40,6 +40,31 @@ struct TrackPlaylistInlineLayoutCore final
         return topOfLane(expandedLaneIndex + 1, trackHeight, -1, 0, headerHeight);
     }
 };
+// Reuse the platform-neutral transport tap gate, but also bind a tap to
+// the original stable playlist ID (same button in a different row is unsafe).
+struct TrackPlaylistTouchTap final
+{
+    mobile::PhoneTransportTapState gate;
+    juce::String lane;
+    bool active() const noexcept
+    {
+        return gate.activeCount>0 || gate.overflowCount>0 || gate.untrackedOverflow;
+    }
+    void begin(const juce::String& id,int control,int source)
+    {
+        if(!active()) lane=id;
+        gate.begin(control,source);
+    }
+    void cancel() noexcept { gate.eligible=false; if(active()) gate.blocked=true; }
+    void move(int source,int dx,int dy) noexcept { gate.move(source,dx,dy); }
+    bool release(const juce::String& id,int control,int source,int dx,int dy)
+    {
+        if(id!=lane) cancel();
+        const bool result=gate.release(source,control,dx,dy);
+        if(!active()) lane.clear();
+        return result;
+    }
+};
 // Batch selection is deliberately independent of a highlighted audio phrase.
 // Both desktop modifier clicks and touch selection mode use stable lane IDs.
 struct TrackPlaylistBatchSelection final

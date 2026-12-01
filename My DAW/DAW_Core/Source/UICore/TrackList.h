@@ -7,6 +7,7 @@
 #include "CursorThemeCore.h"
 #include "ApexRadialContextMenu.h"
 #include "ApexPointerPolicy.h"
+#include "TrackPlaylistInlineLayoutCore.h"
 #include "BeatMakingFeaturePolicy.h"
 #include "MobilePanelGeometry.h"
 #include "../TrackCore/Track.h"
@@ -149,6 +150,7 @@ public:
         const int safe = juce::jmax(0, extra);
         if (playlistExtraHeight_ == safe) return;
         playlistExtraHeight_ = safe;
+        takeTouchTap_.cancel();
         resized();
         repaint();
     }
@@ -897,7 +899,48 @@ public:
         vu_.setBounds({});
     }
 
+    int takeTouchControlAt(const juce::MouseEvent& e,juce::String& id) const
+    {
+        if(track_.isMaster() || playlistExtraHeight_<=0
+            || e.y<getPrimaryHeight() || e.y>=getHeight()) return 0;
+        const int h=getVirtualTakeHeight();
+        int alt=(e.y-getPrimaryHeight())/h;
+        const int y=getPrimaryHeight()+alt*h;
+        for(const auto& lane:track_.getPlaylists())
+        {
+            if(lane.id==track_.getMainPlaylistId()) continue;
+            if(alt--!=0) continue;
+            id=lane.id;
+            if(e.mods.isPopupMenu() || takeMenuBounds(y,h).contains(e.getPosition())) return 4;
+            if(takeSoloBounds(y,h).contains(e.getPosition())) return 2;
+            if(takePromoteBounds(y,h).contains(e.getPosition())) return 3;
+            return 1;
+        }
+        return 0;
+    }
+
     void mouseDown(const juce::MouseEvent& e) override
+    {
+        if(ApexPointerPolicy::isDirect(e))
+        {
+            juce::String lane;
+            const int control=takeTouchControlAt(e,lane);
+            if(control!=0 || takeTouchTap_.active())
+            {
+                if(!takeTouchTap_.active())
+                {
+                    takeTouchManifest_=track_.getPlaylistState();
+                    takeTouchAudition_=track_.getAuditionPlaylistId();
+                    takeTouchLastScreen_=e.getScreenPosition();
+                }
+                takeTouchTap_.begin(lane,control,e.source.getIndex());
+                return;
+            }
+        }
+        handleTrackPress(e);
+    }
+
+    void handleTrackPress(const juce::MouseEvent& e)
     {
         // Compact phone controls act only on a completed stationary tap.
         // A swipe beginning on a button scrolls the shared timeline instead.
@@ -1210,6 +1253,17 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if(takeTouchTap_.active() && ApexPointerPolicy::isDirect(e))
+        {
+            takeTouchTap_.move(e.source.getIndex(),e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
+            const auto now=e.getScreenPosition();
+            if(!takeTouchTap_.gate.eligible && !takeTouchTap_.gate.blocked
+                && takeTouchTap_.gate.activeCount==1 && onPhoneRowScroll
+                && ApexPointerPolicy::shouldKineticPan(e))
+                onPhoneRowScroll(takeTouchLastScreen_.y-now.y);
+            takeTouchLastScreen_=now;
+            return;
+        }
         if (phoneRowTracking_ && ApexPointerPolicy::isDirect(e))
         {
             phoneRowTap_.move(e.source.getIndex(), e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
@@ -1266,6 +1320,17 @@ public:
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if(takeTouchTap_.active() && ApexPointerPolicy::isDirect(e))
+        {
+            juce::String lane;
+            const int control=takeTouchControlAt(e,lane);
+            const bool activate=takeTouchTap_.release(lane,control,e.source.getIndex(),
+                e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
+            if(activate && track_.getPlaylistState().isEquivalentTo(takeTouchManifest_)
+                && track_.getAuditionPlaylistId()==takeTouchAudition_)
+                handleTrackPress(e);
+            return;
+        }
         if (phoneRowTracking_ && ApexPointerPolicy::isDirect(e))
         {
             const int control = phoneControlAt(e.position);
@@ -2034,6 +2099,10 @@ public:
     juce::Rectangle<float> pianoRollBounds_, muteBounds_, soloBounds_, monitorBounds_, armBounds_, trimBounds_;
     juce::Rectangle<float> preFaderBounds_;
     bool compactPhoneRow_ = false;
+    TrackPlaylistTouchTap takeTouchTap_;
+    juce::ValueTree takeTouchManifest_;
+    juce::String takeTouchAudition_;
+    juce::Point<int> takeTouchLastScreen_;
     mobile::PhoneTransportTapState phoneRowTap_;
     bool phoneRowTracking_ = false;
     juce::Point<int> phoneRowLastScreen_;
