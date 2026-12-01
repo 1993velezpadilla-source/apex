@@ -1,5 +1,6 @@
 #include <JuceHeader.h>
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementUndoCore.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementViewCore.h"
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticDspCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipWaveformCacheCore.h"
@@ -1498,7 +1499,7 @@ public:
                     h.clearHistory();
                     expect(seed.tryUndo());
                 }
-                beginTest("Cross-tool tuned Copy Move Promote Cut Paste and Eraser share one reversible timeline");
+                beginTest("Cross-tool tuned Copy Move Promote Cut Paste Eraser Glue and Split share one reversible timeline");
                 {
                     using Copy=ArrangementEditor::ClipCheckedCopy;
                     using Delete=ArrangementEditor::ClipCheckedDelete;
@@ -1581,8 +1582,53 @@ public:
                     const auto gluedId=tx->mergedId();
                     if(!h.executeChecked(std::make_unique<GlueHistoryCommand>(std::move(tx),allow)))
                         {expect(false); return;}
+                    // Exercise the production Split entry point, not a simulated
+                    // pair of copy commands. Its undo adapter shares this stack.
+                    juce::ScopedJuceInitialiser_GUI gui;
+                    ArrangementEditor::ArrangementViewCore blade;
+                    blade.setAudioEngineBridge(&clips,&files,nullptr,rate);
+                    blade.glueHasVocalTuneState=hasTune;
+                    blade.glueTransportStopped=allow;
+                    blade.glueProjectFile=[&]{return dir.getChildFile("stress.apex");};
+                    ArrangementEditor::ArrangementClipModel model;
+                    model.id=juce::Uuid();
+                    auto* liveGlue=dynamic_cast<DAW::AudioClip*>(clips.getClip(gluedId));
+                    if(!liveGlue) {expect(false); return;}
+                    model.startTime=double(liveGlue->getStartPosition())/rate;
+                    model.length=double(liveGlue->getLength())/rate;
+                    model.sourceOffset=0.0;
+                    model.sourceStartSample=0;
+                    model.sourceEndSample=liveGlue->getLength();
+                    model.sourceTotalSamples=liveGlue->getLength();
+                    model.sourceSampleRate=rate;
+                    model.sourcePath=liveGlue->getSourceFile().getFullPathName().toStdString();
+                    model.bakedStereoMix=true;
+                    blade.addOrUpdateEngineClipModel(model,gluedId);
+                    const auto cutAt=liveGlue->getStartPosition()+50;
+                    blade.performSplit(model,double(cutAt)/rate);
+                    DAW::ClipID rightId;
+                    for(const auto& mapping:blade.m_uuidToEngineId)
+                        if(mapping.second!=gluedId) rightId=mapping.second;
+                    if(rightId.isEmpty() || h.getUndoCount()!=10) {expect(false,"Production Split failed"); return;}
+                    // History retains callbacks into blade; clear before blade is destroyed.
+                    struct BladeHistoryGuard { DAW::CommandManager& h; ~BladeHistoryGuard(){h.clearHistory();} } bladeGuard{h};
                     for (int cycle=0;cycle<32;++cycle)
                     {
+                        expectEquals(h.getUndoCount(),10);
+                        const auto* left=dynamic_cast<const DAW::AudioClip*>(clips.getClip(gluedId));
+                        const auto* right=dynamic_cast<const DAW::AudioClip*>(clips.getClip(rightId));
+                        if(!left || !right) {expect(false); return;}
+                        expectEquals((int)left->getEndPosition(),(int)cutAt);
+                        expectEquals((int)right->getStartPosition(),(int)cutAt);
+                        expectEquals((int)left->getSourceEndSample(),50);
+                        expectEquals((int)right->getSourceStartSample(),50);
+                        expectEquals(left->getPlaylistId(),target);
+                        expectEquals(right->getPlaylistId(),target);
+                        auto lpcm=files.getCachedAudioSnapshot(gluedId);
+                        auto rpcm=files.getCachedAudioSnapshot(rightId);
+                        expect(lpcm && rpcm && &lpcm->getBufferRef()==&rpcm->getBufferRef());
+                        if(!h.undo()) {expect(false,"Split undo failed"); return;}
+                        expect(!clips.getClip(rightId) && !files.getCachedAudioSnapshot(rightId));
                         expectEquals(h.getUndoCount(),9);
                         const auto glued=files.getCachedAudioSnapshot(gluedId);
                         expect(glued && clips.getClip(gluedId));
@@ -1615,14 +1661,14 @@ public:
                         }
                         for(int i=0;i<8;++i) if(!h.undo()) {expect(false,"Cross-tool undo failed"); return;}
                         expectEquals(h.getUndoCount(),0);
-                        expectEquals(h.getRedoCount(),9);
+                        expectEquals(h.getRedoCount(),10);
                         for (const auto& d:dest)
                             expect(!clips.getClip(d.id) && !files.getCachedAudioSnapshot(d.id) && !tuning.hasEditingState(d.id));
                         expect(!clips.getClip(old) && !clips.getClip(take));
                         for(size_t i=0;i<ids.size();++i)
                             expect(tuning.matchesEditSnapshot(ids[i],snapshots[i]));
                         if(cycle<31)
-                            for(int i=0;i<9;++i) if(!h.redo()) {expect(false,"Cross-tool redo failed"); return;}
+                            for(int i=0;i<10;++i) if(!h.redo()) {expect(false,"Cross-tool redo failed"); return;}
                     }
                 }
                 beginTest("Cross-tool tuned Glue, Duplicate, Eraser, Cut and Paste share checked history");
