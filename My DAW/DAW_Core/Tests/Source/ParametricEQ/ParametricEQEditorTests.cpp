@@ -545,19 +545,13 @@ private:
 
             expect (editor->gainRingEditableForTesting(),
                 "Bell selected => outer gain dial dynamic ring is interactive");
-            const auto gainBounds = editor->gainKnobBoundsForTesting();
-            const float diameter = static_cast<float> (
-                std::min (gainBounds.getWidth() - 12,
-                          gainBounds.getHeight() - 39));
-            const float radius = std::max (12.0f, diameter * 0.5f);
+            const auto dial = editor->gainDialGeometryForTesting();
             expect (editor->gainRingTouchTargetForTesting ({
-                    gainBounds.getWidth() * 0.5f + radius + 7.0f,
-                    std::max (17.0f, radius + 2.0f) }),
+                    dial.centre.x + dial.radius + 7.0f, dial.centre.y }),
                 "real mouse hit-test catches the OUTER annulus separately"
                 " from normal static gain knob at each tested viewport");
             expect (! editor->gainRingTouchTargetForTesting ({
-                    gainBounds.getWidth() * 0.5f,
-                    std::max (17.0f, radius + 2.0f) }),
+                    dial.centre.x, dial.centre.y }),
                 "inner static GAIN drag is not captured by dynamic ring");
 
             editor->dragGainRangeForTesting (-7.0f);
@@ -1170,7 +1164,7 @@ private:
                 "dynamic controls stay within window on desktop and mobile");
             expect (editor->graphBoundsForTesting().contains (area),
                 "expanded controls must not obscure header or footer");
-            expect (area.getHeight() >= 180);
+            expect (area.getHeight() >= 148 && area.getHeight() <= 172);
             expect (! area.expanded (8).intersects (
                         editor->nodeHitAreaForTesting (0)),
                 "expanded dynamics must keep the selected frequency node"
@@ -1192,9 +1186,9 @@ private:
                     "whole unified card stays inside the actual FFT graph");
                 expect (shell.contains (hud) && shell.contains (area),
                     "both static and Dynamic EQ controls belong to one shell");
-                expectEquals (shell.getHeight(), 180,
+                expectEquals (shell.getHeight(), 172,
                     "unified desktop card is compact rather than 272px high");
-                expect (shell.getWidth() >= 780 && shell.getWidth() <= 825,
+                expect (shell.getWidth() >= 680 && shell.getWidth() <= 700,
                     "unified card hosts all original interactive band controls");
                 expect (! shell.intersects (
                     editor->selectedTagBoundsForTesting()),
@@ -1257,8 +1251,13 @@ private:
                 expect (slider->isVisible(), "all four controls accessible");
                 expect (area.contains (slider->getBounds()),
                     "each dynamic slider must fit within open panel");
-                expect (slider->getWidth() >= 160);
-                expect (slider->getHeight() >= 20);
+                expectEquals (static_cast<int> (slider->getSliderStyle()),
+                    static_cast<int> (juce::Slider::RotaryHorizontalVerticalDrag));
+                expect (slider->getWidth() >= 60);
+                expect (slider->getHeight() >= 60);
+                for (auto* other : dials)
+                    if (other != slider) expect (! slider->getBounds().intersects (other->getBounds()),
+                        "rotary dynamic controls do not overlap");
             }
             editor->expandDynamicForTesting (false);
             expect (! editor->dynamicPanelVisibleForTesting(),
@@ -1878,7 +1877,7 @@ private:
                     "canonical APEX boot eye remains entirely inside header");
             expect (! bootEye.intersects (editor->presetBoundsForTesting()),
                     "boot logo may never cover the actual preset control");
-            expect (popover.getHeight() <= 136,
+            expect (popover.getHeight() <= 146 && popover.getWidth() <= 382,
                     "no giant inspector covering the entire EQ");
             // Adversarial critic: geometry-only snapshots previously hid
             // collisions between tiny SOLOS, MORE, channel and filter icons.
@@ -1893,7 +1892,7 @@ private:
                         expect (! controls[i].intersects (controls[j]),
                             "no contextual filter, dynamic or SOLO targets overlap");
             }
-            expect (popover.getHeight() <= (size.x < 460 ? 136 : 116),
+            expect (popover.getHeight() <= 146,
                     "contextual strip remains compact across layouts");
             // A visual green status is meaningless if the contextual panel
             // still masks the EQ node being edited, or another active band.

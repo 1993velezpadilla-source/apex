@@ -34,6 +34,23 @@ public:
     }
 };
 
+// Shared paint/hit geometry uses JUCE's actual rotary area, which already
+// excludes the editable text box. Reserve only the title and outer ring.
+struct ApexQ4DialGeometry
+{
+    juce::Point<float> centre;
+    float radius;
+    static ApexQ4DialGeometry from (juce::Rectangle<int> bounds, bool ring) noexcept
+    {
+        const float inset = ring ? 22.0f : 8.0f;
+        const float available = std::min (bounds.getWidth() - inset,
+                                          bounds.getHeight() - 16.0f - inset);
+        return {{ bounds.getCentreX() * 1.0f,
+                  bounds.getY() + (bounds.getHeight() - 16.0f) * 0.5f },
+                std::clamp (available * 0.5f, 5.0f, 31.0f)};
+    }
+};
+
 // APEX-native version of the quick dynamic range ring surrounding Gain.
 // Drag the OUTER ring to write the existing hosted per-band Range parameter;
 // drag the inner knob normally to change static gain. No audio-thread calls.
@@ -48,12 +65,10 @@ public:
     bool isOnRangeRing (juce::Point<float> at) const noexcept
     {
         if (! ringEditable) return false;
-        const float diameter = static_cast<float> (
-            std::min (getWidth() - 12, getHeight() - 39));
-        const float radius = std::max (12.0f, diameter * 0.5f);
-        const float cx = getWidth() * 0.5f;
-        const float cy = std::max (17.0f, radius + 2.0f);
-        const float d = at.getDistanceFrom ({ cx, cy });
+        const auto geometry = ApexQ4DialGeometry::from (
+            getLookAndFeel().getSliderLayout (*const_cast<ApexQ4DynamicGainDial*> (this)).sliderBounds, true);
+        const float radius = geometry.radius;
+        const float d = at.getDistanceFrom (geometry.centre);
         // The outermost annulus is reserved for dynamics. The inner arc
         // and center preserve all ordinary static-gain edit gestures.
         return d >= radius + 2.0f && d <= radius + 12.5f;
@@ -416,6 +431,7 @@ public:
             addAndMakeVisible (dynamicNames_[static_cast<std::size_t> (i)]);
             setupDynamicSlider (
                 dynamicSliders_[static_cast<std::size_t> (i)], offsets[i]);
+            dynamicSliders_[static_cast<std::size_t> (i)].setTitle (names[i]);
         }
         dynToggle_.onClick = [this]
         {
@@ -590,9 +606,8 @@ public:
         // contextual strip, never a large persistent parameter sheet.
         // Preserve 44px+ touch controls and a fully-visible 20px text box.
         const int controlWidth = std::min (
-            narrow ? 338 : (phone ? 390 : 450), w - 18);
-        const int controlHeight = narrow ? 126
-                                 : (h < 400 ? 104 : 116);
+            narrow ? 302 : (phone ? 344 : 382), w - 18);
+        const int controlHeight = h < 400 ? 128 : 146;
         // PASS 11 screenshot review: at 480x800 and 1280x720 the old
         // placement scoring forced the band controls to the very BOTTOM
         // of the graph, hundreds of pixels from the selected EQ point.
@@ -687,8 +702,8 @@ public:
         // where the whole 804x180 card may sit.
         if (isWideUnifiedDynamics())
         {
-            constexpr int spacing = 8, dynamicsWidth = 346;
-            constexpr int unitedHeight = 180;
+            constexpr int spacing = 8, dynamicsWidth = 306;
+            constexpr int unitedHeight = 172;
             const int unitedWidth = controlWidth + spacing + dynamicsWidth;
             const int leftMax = std::max (9, w - unitedWidth - 9);
             const int topMin = graph_.getY() + 8;
@@ -771,26 +786,26 @@ public:
         }
         else if (phone)
         {
-            bandPower_.setBounds (px + 5, py + 5, 39, 36);
-            shape_.setBounds (px + 46, py + 5, 90, 36);
-            slope_.setBounds (px + 138, py + 5, 80, 36);
-            soloHold_.setBounds (px + 220, py + 5, 56, 36);
-            advanced_.setBounds (px + 278, py + 5, 65, 36);
-            closeBand_.setBounds (px + 345, py + 5, 37, 36);
+            bandPower_.setBounds (px + 4, py + 5, 35, 36);
+            shape_.setBounds (px + 41, py + 5, 70, 36);
+            slope_.setBounds (px + 113, py + 5, 73, 36);
+            soloHold_.setBounds (px + 188, py + 5, 49, 36);
+            advanced_.setBounds (px + 239, py + 5, 57, 36);
+            closeBand_.setBounds (px + 298, py + 5, 42, 36);
             placement_.setVisible (false);
             dynamic_.setVisible (false);
         }
         else
         {
-            // 450px desktop: one 30px header row, no floating widget overlap.
-            bandPower_.setBounds (px + 7, py + 7, 28, 30);
-            shape_.setBounds (px + 37, py + 7, 88, 30);
-            slope_.setBounds (px + 127, py + 7, 87, 30);
-            placement_.setBounds (px + 216, py + 7, 70, 30);
-            dynamic_.setBounds (px + 288, py + 7, 44, 30);
-            soloHold_.setBounds (px + 334, py + 7, 46, 30);
-            advanced_.setBounds (px + 382, py + 7, 33, 30);
-            closeBand_.setBounds (px + 417, py + 7, 26, 30);
+            // Compact desktop strip, retaining all eight original actions.
+            bandPower_.setBounds (px + 4, py + 7, 28, 30);
+            shape_.setBounds (px + 34, py + 7, 62, 30);
+            slope_.setBounds (px + 98, py + 7, 72, 30);
+            placement_.setBounds (px + 172, py + 7, 53, 30);
+            dynamic_.setBounds (px + 227, py + 7, 47, 30);
+            soloHold_.setBounds (px + 276, py + 7, 38, 30);
+            advanced_.setBounds (px + 316, py + 7, 34, 30);
+            closeBand_.setBounds (px + 352, py + 7, 26, 30);
             dynamic_.setVisible (selected_ >= 0);
         }
         const int sliderY = py + (narrow ? 49 : 43);
@@ -906,13 +921,14 @@ public:
             const auto& s = cachedBands_[static_cast<std::size_t> (band)];
             if (! s.enabled) continue;
             const auto pt = nodePoint (band);
-            g.setColour (juce::Colours::black.withAlpha (0.63f));
-            g.fillEllipse (pt.x - 10.0f, pt.y - 10.0f, 20.0f, 20.0f);
-            g.setColour (s.bypassed ? juce::Colours::grey : bandColour (band));
-            g.fillEllipse (pt.x - (band == selected_ ? 6.0f : 4.5f),
-                           pt.y - (band == selected_ ? 6.0f : 4.5f),
-                           band == selected_ ? 12.0f : 9.0f,
-                           band == selected_ ? 12.0f : 9.0f);
+            const float nodeRadius = band == selected_ ? 8.5f : 7.0f;
+            g.setColour (juce::Colour (0xff14131a).withAlpha (0.92f));
+            g.fillEllipse (pt.x - 11.0f, pt.y - 11.0f, 22.0f, 22.0f);
+            const auto colour = s.bypassed ? juce::Colour (0xff8a8492) : bandColour (band);
+            g.setColour (colour);
+            g.fillEllipse (pt.x - nodeRadius, pt.y - nodeRadius, nodeRadius * 2, nodeRadius * 2);
+            g.setColour (colour.brighter (0.35f).withAlpha (0.85f));
+            g.drawEllipse (pt.x - 10.0f, pt.y - 10.0f, 20.0f, 20.0f, 1.3f);
             if (param (dynamicParameterIndex (
                     band, DynamicBandOffset::Enable))->getBool()
                 && ! s.bypassed)
@@ -1705,6 +1721,10 @@ public:
     {
         return gain_.isOnRangeRing (p);
     }
+    ApexQ4DialGeometry gainDialGeometryForTesting()
+    {
+        return ApexQ4DialGeometry::from (gain_.getLookAndFeel().getSliderLayout (gain_).sliderBounds, true);
+    }
     juce::Rectangle<int> gainKnobBoundsForTesting() const noexcept
     {
         return gain_.getBounds();
@@ -1864,11 +1884,12 @@ private:
                                float value, float start, float end,
                                juce::Slider& slider) override
         {
-            const float diameter = static_cast<float> (
-                std::min (w - 12, h - 39));
-            const float radius = std::max (12.0f, diameter * 0.5f);
-            const auto cx = static_cast<float> (x) + w * 0.5f;
-            const auto cy = static_cast<float> (y) + std::max (17.0f, radius + 2.0f);
+            auto* rangeDial = dynamic_cast<ApexQ4DynamicGainDial*> (&slider);
+            const auto geometry = ApexQ4DialGeometry::from ({ x, y, w, h },
+                                                            rangeDial != nullptr && rangeDial->ringEditable);
+            const float radius = geometry.radius;
+            const auto cx = geometry.centre.x;
+            const auto cy = geometry.centre.y;
             juce::Path track, arc;
             track.addCentredArc (cx, cy, radius, radius, 0,
                                  start, end, true);
@@ -1885,17 +1906,18 @@ private:
             g.strokePath (arc, juce::PathStrokeType (3.1f));
             const float angle = start + value * (end - start);
             g.setColour (juce::Colour (0xff292531));
-            g.fillEllipse (cx - radius + 5, cy - radius + 5,
-                           (radius - 5) * 2, (radius - 5) * 2);
+            const float inner = std::max (1.0f, radius - 4.0f);
+            g.fillEllipse (cx - inner, cy - inner, inner * 2.0f, inner * 2.0f);
             g.setColour (juce::Colour (0xfff1eaf2));
-            g.drawLine (cx, cy, cx + std::sin (angle) * (radius - 8),
-                        cy - std::cos (angle) * (radius - 8), 2.0f);
+            const float needle = std::max (2.0f, radius - 6.0f);
+            g.drawLine (cx, cy, cx + std::sin (angle) * needle,
+                        cy - std::cos (angle) * needle, 2.0f);
 
             // Visible on the selected GAIN knob: editable DYN range ring
             // (red attenuation / magenta expansion) + a yellow *measured*
             // gain-change needle. The yellow meter NEVER runs without a
             // valid coherent audio-thread ResponseFrame.
-            if (auto* gainDial = dynamic_cast<ApexQ4DynamicGainDial*> (&slider))
+            if (auto* gainDial = rangeDial)
             {
                 if (gainDial->ringEditable)
                 {
@@ -1932,21 +1954,10 @@ private:
                                           juce::PathStrokeType (2.5f));
                         }
                     }
-                    if (h >= 65 && gainDial->rangeEnabled
-                        && std::abs (gainDial->rangeDb) > 0.01f)
-                    {
-                        g.setColour (juce::Colour (0xffe7d9e2));
-                        g.setFont (juce::FontOptions (9.2f,
-                                                     juce::Font::bold));
-                        g.drawFittedText (
-                            "DYN " + juce::String (
-                                gainDial->rangeDb >= 0.0f ? "+" : "")
-                                + juce::String (gainDial->rangeDb, 1),
-                            x + 10, y + h - 30, w - 20, 14,
-                            juce::Justification::centred, 1);
-                    }
+
                 }
             }
+            g.setColour (juce::Colour (0xffe8e1ed));
             g.setFont (juce::FontOptions (10.0f));
             g.drawFittedText (slider.getTitle(), x, y + h - 15, w, 14,
                               juce::Justification::centred, 1);
@@ -2076,9 +2087,10 @@ private:
     void setupDynamicSlider (juce::Slider& slider,
                              DynamicBandOffset offset)
     {
-        slider.setSliderStyle (juce::Slider::LinearHorizontal);
-        slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 83, 26);
+        slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 65, 22);
         slider.setRange (0.0, 1.0);
+        slider.setMouseDragSensitivity (160);
         slider.onDragStart = [this, offset]
         {
             if (selected_ >= 0)
@@ -2233,7 +2245,7 @@ private:
             widget->setVisible (visible);
         for (int i = 0; i < 4; ++i)
         {
-            dynamicNames_[static_cast<std::size_t> (i)].setVisible (visible);
+            dynamicNames_[static_cast<std::size_t> (i)].setVisible (false);
             dynamicSliders_[static_cast<std::size_t> (i)].setVisible (visible);
         }
     }
@@ -2272,8 +2284,8 @@ private:
         if (! visible) return;
         if (isWideUnifiedDynamics())
         {
-            constexpr int dynamicsWidth = 346;
-            constexpr int unitedHeight = 180;
+            constexpr int dynamicsWidth = 306;
+            constexpr int unitedHeight = 172;
             dynamicPanel_ = { panel_.getRight() + 8,
                 panel_.getCentreY() - unitedHeight / 2,
                 dynamicsWidth, unitedHeight };
@@ -2291,9 +2303,9 @@ private:
         // Four dynamic sliders still retain >=160px edit targets.
         const bool shortLandscape = w >= 720 && graph_.getHeight() < 260;
         const int panelWidth = std::min (
-            w - 18, w < 460 ? 302 : (shortLandscape ? 260 : 346));
+            w - 18, w < 460 ? 302 : (shortLandscape ? 286 : 306));
         const int panelHeight = std::min (
-            272, std::max (180, graph_.getHeight() - 16));
+            172, std::max (148, graph_.getHeight() - 16));
         const int minX = 9;
         const int maxX = std::max (minX, w - panelWidth - 9);
         const int minY = graph_.getY() + 8;
@@ -2418,16 +2430,15 @@ private:
         dynToggle_.setBounds (px + 9, py + 38, 72, 35);
         dynSpectral_.setBounds (px + 84, py + 38, 89, 35);
         dynFilter_.setBounds (px + 176, py + 38, pw - 185, 35);
-        const int rowTop = py + 81;
-        const int rowHeight = std::max (24,
-            (dynamicPanel_.getHeight() - 88) / 4);
-        for (int row = 0; row < 4; ++row)
+        const int knobTop = py + 77;
+        const int knobWidth = (pw - 12) / 4;
+        for (int i = 0; i < 4; ++i)
         {
-            const int yy = rowTop + row * rowHeight;
-            dynamicNames_[static_cast<std::size_t> (row)].setBounds (
-                px + 9, yy, 80, rowHeight - 2);
-            dynamicSliders_[static_cast<std::size_t> (row)].setBounds (
-                px + 89, yy + 1, pw - 98, rowHeight - 3);
+            auto& knob = dynamicSliders_[static_cast<std::size_t> (i)];
+            knob.setTextBoxStyle (juce::Slider::TextBoxBelow, false,
+                                  std::min (65, knobWidth - 2), 22);
+            knob.setBounds (px + 6 + i * knobWidth, knobTop, knobWidth,
+                            dynamicPanel_.getBottom() - knobTop - 5);
         }
         // These controls must remain accessible when the main band HUD
         // occupies another part of the graph.
@@ -2702,15 +2713,14 @@ private:
                 static_cast<std::size_t> (selected_)];
             const bool autoThreshold = param (
                 dynamicAutoThresholdParameterIndex (selected_))->getBool();
-            dynamicNames_[0].setText (autoThreshold ? "THR AUTO" : "THRESHOLD",
-                                      juce::dontSendNotification);
+            dynamicSliders_[0].setTitle (autoThreshold ? "THR AUTO" : "THRESHOLD");
             dynamicSliders_[0].setTooltip (autoThreshold
                 ? "Automatic threshold active (per FFT bin in spectral mode). Adjust to switch to manual."
                 : "Manual threshold. Restore AUTO from the band menu.");
             const bool adaptiveTiming = param (spectralBandParameterIndex (selected_))->getBool()
                 && param (spectralAdaptiveTimingParameterIndex (selected_))->getBool();
-            dynamicNames_[2].setText (adaptiveTiming ? "ATTACK BASE" : "ATTACK", juce::dontSendNotification);
-            dynamicNames_[3].setText (adaptiveTiming ? "RELEASE BASE" : "RELEASE", juce::dontSendNotification);
+            dynamicSliders_[2].setTitle (adaptiveTiming ? "ATK BASE" : "ATTACK");
+            dynamicSliders_[3].setTitle (adaptiveTiming ? "REL BASE" : "RELEASE");
             dynamicSliders_[2].setTooltip (adaptiveTiming ? "Base attack time; spectral timing adapts per frequency." : "Manual attack time.");
             dynamicSliders_[3].setTooltip (adaptiveTiming ? "Base release time; spectral timing adapts per frequency." : "Manual release time.");
             dynamic_.setButtonText (isDynamic ? "DYN EDIT" : "DYN");
@@ -2915,6 +2925,8 @@ private:
     }
     int hitBand (juce::Point<float> pt) const
     {
+        int best = -1;
+        float nearest = std::numeric_limits<float>::infinity();
         for (int b = kMaxBands - 1; b >= 0; --b)
         {
             if (! param (parameterIndex (b, BandParameterOffset::Enabled))->getBool())
@@ -2925,10 +2937,15 @@ private:
             const bool dynamic = param (dynamicParameterIndex (
                 b, DynamicBandOffset::Enable))->getBool();
             const float radius = dynamic ? 24.0f : 22.0f;
-            if (pt.getDistanceFrom (nodePoint (b).toFloat()) <= radius)
-                return b;
+            const float distance = pt.getDistanceFrom (nodePoint (b).toFloat());
+            if (distance <= radius && (distance < nearest
+                || (distance == nearest && b == selected_)))
+            {
+                best = b;
+                nearest = distance;
+            }
         }
-        return -1;
+        return best;
     }
     BandSettings settingsForBand (int band) const
     {
