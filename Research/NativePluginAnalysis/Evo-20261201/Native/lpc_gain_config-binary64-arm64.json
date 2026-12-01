@@ -1,0 +1,30 @@
+{
+  "verification_host_architecture": "x86_64",
+  "native_host_architecture": "aarch64",
+  "native_target": "aarch64-linux-musl",
+  "accumulator": "binary64",
+  "compiler": "clang version 20.1.2 (https://github.com/ziglang/zig-bootstrap 7ef74e656cf8ddbd6bf891a8475892aa1afa6891)",
+  "fp_contract": "off",
+  "execution": "QEMU user emulation",
+  "runner_version": "qemu-aarch64 version 7.2.0 (Debian 1:7.2+dfsg-1~bpo11+2)",
+  "dll_sha256": "278d03b4a88fe6ef59b48e5c1f70bc921b3ae530ea672879ef2ae21f0ce873d5",
+  "precision_bits": 53,
+  "routines": [
+    "0x10031ef0",
+    "0x10031fc0",
+    "0x10031fe0"
+  ],
+  "cases": 604,
+  "compared_binary64_values": 200528,
+  "compared_integer_values": 3624,
+  "mismatched_records": 0,
+  "first_mismatch": null,
+  "passed": true,
+  "fixture_sha256": "b64617857ffcca07bf9453a52d2472fc76089cd050d4e05274897f9653d15c8e",
+  "original_trace_sha256": "f88fbdeec8d4cb9f9804d6eac8890ba3014324337b246626b130d275e0ca3e3f",
+  "native_trace_sha256": "f88fbdeec8d4cb9f9804d6eac8890ba3014324337b246626b130d275e0ca3e3f",
+  "original_code_pages_sha256": "76b682e5705ac5b30a6aa8e425c213db83333d62f66fbf0073a471839d113a5c",
+  "original_constants_page_sha256": "3ce65d5de0f70d1c40824fec408554854a3a23469e150220cbfbaef552875be8",
+  "oracle": "Actual supplied x86 config and remapping instructions, both conversion helper paths; no math stubs",
+  "scope": "Valid finite positive configuration giving at least two positions; not full window builder or pitch engine"
+}

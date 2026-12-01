@@ -194,7 +194,7 @@
     "pitch_or_artifact_parity": false,
     "native_filter_component_compiled": true
   },
-  "status": "Native reconstruction checkpoint: 13 numeric/state routines plus a latency leaf mapped to a constant; full pitch engine not built.",
+  "status": "Native reconstruction checkpoint: 16 numeric/configuration/state routines plus a history-offset leaf constant; full pitch engine not built.",
   "native_component": {
     "function": "0x10035000",
     "implementation": "Native/EvoBiquadPort.h",
@@ -257,7 +257,9 @@
     "passing_components": [
       "LPC sample stages",
       "LPC coefficient math",
-      "vector averaging"
+      "vector averaging",
+      "gain position configuration and rate scale setter",
+      "gain profile remapping"
     ],
     "failing_component": "Biquad sample recurrence: 4,013 subnormal history differences and one signed-zero binary32 output difference",
     "status_document": "Native/ARM64_STATUS.md",
@@ -265,5 +267,34 @@
     "workflow": ".github/workflows/evo-native-components.yml",
     "android_apk": false,
     "full_engine": false
+  },
+  "lpc_gain_mapping": {
+    "functions": [
+      "0x10031ef0",
+      "0x10031fc0",
+      "0x10031fe0"
+    ],
+    "header": "Native/EvoLpcGainMapperPort.h",
+    "prepared_profile_cases_per_mode": 224,
+    "configuration_and_remap_cases_per_mode": 604,
+    "compared_binary64_values_per_mode": 274448,
+    "compared_integer_values_per_mode": 4072,
+    "modes": [
+      "x86 extended PC53",
+      "x86 extended PC64",
+      "x86 binary64 / original PC53",
+      "aarch64 Linux QEMU binary64 / original PC53"
+    ],
+    "contract": "Finite positive configuration producing at least two positions; upper count clamp preserved. Invalid original zero/one/negative count behavior excluded.",
+    "reports": [
+      "Native/lpc_gain-pc53.json",
+      "Native/lpc_gain-pc64.json",
+      "Native/lpc_gain-binary64-host.json",
+      "Native/lpc_gain-binary64-arm64.json",
+      "Native/lpc_gain_config-pc53.json",
+      "Native/lpc_gain_config-pc64.json",
+      "Native/lpc_gain_config-binary64-host.json",
+      "Native/lpc_gain_config-binary64-arm64.json"
+    ]
   }
 }

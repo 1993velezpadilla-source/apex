@@ -52,7 +52,7 @@ jobs:
         run: |
           python "$EVO_NATIVE/native_fixture_replay.py" --precision 53 --binary64 \
             --native-target aarch64-linux-musl --runner "$GITHUB_WORKSPACE/qemu-aarch64-static" \
-            --component lpc lpc_analysis frame_average --report replay.json
+            --component lpc lpc_analysis frame_average lpc_gain lpc_gain_config --report replay.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -50,6 +50,30 @@
         "original_trace_sha256": "f2b2dab52c0a1d8ef2342f36e76dee55971ccbcebbd61629951ec3f30739e01b",
         "source_report": "frame_average-pc64.json"
       }
+    },
+    "lpc_gain": {
+      "53": {
+        "fixture_sha256": "530406c6d0afdc951f634cbeaf11fe47cf804d9c2fce12859159c1b461bdaf0a",
+        "original_trace_sha256": "10dcbba0b7baeb007fc8c47ca11319b77ee2135b73c5de9310886af899911fa5",
+        "source_report": "lpc_gain-pc53.json"
+      },
+      "64": {
+        "fixture_sha256": "a446c8709f73120e0f9ede1128750a93685ce1d8cbf8ef5ade6423a0378b86ac",
+        "original_trace_sha256": "5ed0df6588db3726d8837a62c63c0e335421587d617115819d575ae0ed225d65",
+        "source_report": "lpc_gain-pc64.json"
+      }
+    },
+    "lpc_gain_config": {
+      "53": {
+        "fixture_sha256": "b64617857ffcca07bf9453a52d2472fc76089cd050d4e05274897f9653d15c8e",
+        "original_trace_sha256": "f88fbdeec8d4cb9f9804d6eac8890ba3014324337b246626b130d275e0ca3e3f",
+        "source_report": "lpc_gain_config-pc53.json"
+      },
+      "64": {
+        "fixture_sha256": "4596b5c43fe70e5ff47fd4012e9960064276ff987523f29bd8be01f47afaf558",
+        "original_trace_sha256": "3feea61b85b96bb2e245d1579645c981a202942c3fbcd4018864eb59e7847063",
+        "source_report": "lpc_gain_config-pc64.json"
+      }
     }
   }
 }

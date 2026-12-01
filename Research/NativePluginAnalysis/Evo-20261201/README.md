@@ -94,3 +94,8 @@ and averaging components. Strict binary64 biquad parity still fails for
 subnormal state and signed zero. See `Native/ARM64_STATUS.md` for exact results,
 reproduction and DLL-free original-digest CI. This is partial component work;
 the Android pitch-correction plugin is not complete.
+
+Gain profile configuration and remapping now also match original instruction
+traces, including both integer-conversion helper branches. The native total
+is 16 routines plus the history-offset constant; 12 have passing emulated
+ARM64 PC53 component fixtures. Whole-engine integration remains pending.

@@ -16,12 +16,18 @@ import verify_biquad_original as biquad
 import verify_lpc_original as lpc
 import verify_lpc_analysis_original as analysis
 import verify_frame_average_original as average
+import verify_lpc_gain_original as gain
+import verify_lpc_gain_config_original as gain_config
 
 HERE = Path(__file__).resolve().parent
-COMPONENTS = ("biquad", "lpc", "lpc_analysis", "frame_average")
+COMPONENTS = ("biquad", "lpc", "lpc_analysis", "frame_average", "lpc_gain", "lpc_gain_config")
 
 
 def fixture(name, precision):
+    if name == "lpc_gain_config":
+        return gain_config.fixture(list(gain_config.cases()), precision)
+    if name == "lpc_gain":
+        return gain.fixture(list(gain.cases()), precision)
     if name == "biquad":
         scenarios = list(biquad.cases(4096))
         records = [struct.pack("<3I", 0x45564f31, len(scenarios), 4096)]

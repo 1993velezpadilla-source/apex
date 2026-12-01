@@ -22,13 +22,23 @@ This is the continuation authority for the supplied Evo reconstruction.
 ## Next work
 
 ARM64 continuation: `Native/ARM64_STATUS.md` records actual static aarch64
-Linux execution under QEMU. Nine LPC/averaging routines match the PC53
+Linux execution under QEMU. Twelve LPC/averaging/configuration routines match the PC53
 original-byte fixtures exactly using an explicit binary64 scalar. The biquad
 sample recurrence fails strict binary64 parity at subnormal magnitudes; its
 4,013 state differences and one signed-zero output difference are preserved
-in reports. Both extended precision modes still pass for all 13 routines.
+in reports. Both extended precision modes still pass for all 16 routines.
 `evo-native-components.yml` adds DLL-free native replay against original trace
 digests. This does not complete Android integration or resolve the full engine.
+
+Gain configuration continuation: `Native/EvoLpcGainMapperPort.h` now also
+reconstructs 0x10031ef0, 0x10031fc0 and 0x10031fe0. Original SSE/x87 conversion
+branches execute in the oracle. For each mode, 224 prepared-profile and 604
+configuration/remapping cases match exactly (274,448 binary64 and 4,072
+integer values). PC53/PC64 extended and binary64 host/ARM64 runs pass.
+Position setup is now ported for documented finite positive factors yielding
+at least two positions; the complete original analysis-window builder remains
+the next major dependency. This is 16 reconstructed routines plus the
+history-offset constant, still outside the production plugin registry.
 
 1. Reconstruct DT_DSPObject state construction/configuration and its pointer-owned arrays from 0x10032070, 0x10030ef0 and 0x10032410; retain explicit original offsets in evidence.
 2. Resolve remaining indirect and named-runtime dependencies before treating the 57-function report as a linkable engine.

@@ -100,3 +100,10 @@ No complete ARM64 plugin is implied.
 trace digests without requiring the original DLL. The dedicated GitHub workflow
 runs both extended precision modes and the passing ARM64 LPC components.
 Input hashes protect the recorded oracle when fixture generators change.
+
+`EvoLpcGainMapperPort.h` adds the original position/configuration setters and
+gain interpolation (`0x10031ef0`, `0x10031fc0`, `0x10031fe0`). Both original
+integer-conversion branches execute in the oracle. The prepared-profile and
+configuration-plus-remapping fixtures pass in extended PC53/PC64 and binary64
+host/ARM64 modes. See `ARM64_STATUS.md` for the exact valid-input contract and
+case/value counts; the full LPC window builder is still missing.
