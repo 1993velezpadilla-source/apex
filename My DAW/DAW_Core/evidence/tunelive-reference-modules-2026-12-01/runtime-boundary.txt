@@ -1,0 +1,6 @@
+Environment: Linux x86-64, selected task workspace.
+Alternative tried: privately unpacked Debian Wine 8.0~repack-4 x64 runtime.
+Action: initialize an isolated scratch Wine prefix with wineboot.exe --init.
+Result: exit 1, wineserver: socket: Operation not permitted
+Target boundary: Antares and the Windows capture executable were not launched.
+No license, activation, or vendor instructions were modified.
