@@ -5,6 +5,8 @@ namespace apex::v3 {
 // Original experimental pitch-synchronous delay-splice processor.
 // Mono, fully wet output, variable effective delay; not production PDC.
 // No heap allocations. Caller serializes configuration and audio processing.
+// Optional per-sample research observation of the interpolation tap centers.
+struct DelayObservation { double primary=0, secondary=0, secondaryWeight=0; };
 class PitchShifter {
     static constexpr int capacity=8192;
     std::array<float,capacity> history{};
@@ -81,7 +83,7 @@ public:
         return true;
     }
     int nominalDelaySamples() const noexcept { return nominal; }
-    float processSample(float input,double ratio,double hz) noexcept {
+    float processSample(float input,double ratio,double hz,DelayObservation* observation=nullptr) noexcept {
         if(sr==0) return 0;
         history[write]=std::isfinite(input)?input:0;
         filled=std::min(capacity,filled+1);
@@ -96,11 +98,20 @@ public:
             fadeLength=std::max(8,int(std::round(period*0.5)));
             fadePos=0;
         }
+        if(observation){
+            observation->primary=std::clamp(delay,2.0,double(capacity-3));
+            observation->secondary=observation->primary;
+            observation->secondaryWeight=0;
+        }
         double y=read(delay);
         if(fadeLength>0) {
             const double t=double(fadePos)/double(fadeLength-1);
             // Complementary raised-cosine weights; no undelayed dry path.
             const double w=0.5-0.5*std::cos(3.14159265358979323846*t);
+            if(observation){
+                observation->secondary=std::clamp(other,2.0,double(capacity-3));
+                observation->secondaryWeight=w;
+            }
             y+=(read(other)-y)*w;
             other+=drift;
             if(++fadePos==fadeLength){
