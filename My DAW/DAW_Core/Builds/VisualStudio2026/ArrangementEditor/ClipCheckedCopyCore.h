@@ -338,6 +338,19 @@ namespace ArrangementEditor
         return true;
     }
 
+    // Treat stretched playback as its actual timeline footprint, not the dry
+    // clip length. Malformed intervals fail closed instead of wrapping.
+    inline bool playlistClipSpan(const DAW::Clip& clip,int64_t& start,int64_t& end)
+    {
+        start=clip.getStartPosition();
+        const auto* audio=dynamic_cast<const DAW::AudioClip*>(&clip);
+        const int64_t length=audio?audio->getProcessedTimelineLength():clip.getLength();
+        if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length)
+            return false;
+        end=start+length;
+        return true;
+    }
+
     // Tail IDs and spans are fixed for all redo cycles. Reject unrelated
     // material that appeared in a retained interval before replay.
     inline bool playlistTailDestinationsClear(DAW::ClipManager& clips,
@@ -353,9 +366,12 @@ namespace ArrangementEditor
                 return false;
             if (clips.getClip(d.id)) continue; // undo validates its exact snapshot
             for (auto* other:clips.getClipsOnTrack(d.track))
-                if (other && other->getPlaylistId()==d.playlist
-                    && other->getStartPosition()<d.start+length && other->getEndPosition()>d.start)
-                    return false;
+            {
+                if (!other || other->getPlaylistId()!=d.playlist) continue;
+                int64_t first=0,last=0;
+                if (!playlistClipSpan(*other,first,last)
+                    || (first<d.start+length && last>d.start)) return false;
+            }
         }
         return true;
     }
