@@ -73,4 +73,50 @@ struct ApexRadialGeometry
         return dx * dx + dy * dy <= innerRadius * innerRadius;
     }
 };
+// Pointer ownership is independent of painting and menu actions. No
+// secondary contact may commit a gesture until all known contacts lift.
+struct ApexRadialGesture final
+{
+    static constexpr int neutral=-1, centre=-2, outside=-3;
+    static constexpr int capacity=32;
+    int sources[capacity]{};
+    int count=0;
+    int origin=neutral;
+    bool blocked=false, overflow=false;
+
+    constexpr bool active() const noexcept { return count>0 || overflow; }
+    constexpr void cancel() noexcept { if(active()) blocked=true; }
+    constexpr void begin(int source,int region) noexcept
+    {
+        for(int i=0;i<count;++i)
+            if(sources[i]==source) {blocked=true;return;}
+        if(count==capacity) {overflow=true;blocked=true;return;}
+        sources[count++]=source;
+        if(count==1 && !blocked && !overflow) origin=region;
+        else blocked=true;
+    }
+    constexpr bool owns(int source) const noexcept
+    {
+        return count==1 && !blocked && !overflow && sources[0]==source;
+    }
+    constexpr int release(int source,int region) noexcept
+    {
+        const bool valid=owns(source);
+        int i=0;
+        for(;i<count;++i) if(sources[i]==source) break;
+        if(i==count) {cancel();return neutral;}
+        sources[i]=sources[--count];
+        int result=neutral;
+        if(valid)
+        {
+            // A deliberate centre press may mark a wedge; dragging a wedge
+            // to the centre is cancellation, not a Back/Close command.
+            if(origin==centre && (region==centre || region>=0)) result=region;
+            else if(origin>=0 && region>=0) result=region;
+            else if(origin==outside && region==outside) result=outside;
+        }
+        if(count==0 && !overflow) {blocked=false;origin=neutral;}
+        return result;
+    }
+};
 } // namespace DAW

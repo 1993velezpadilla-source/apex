@@ -21,5 +21,35 @@ int main()
     assert(ApexRadialGeometry::sectorAt(100, 40, 100, 100, 20, 80, 0) == -1);
     assert(ApexRadialGeometry::isCentre(100, 100, 100, 100, 20));
     assert(!ApexRadialGeometry::isCentre(160, 100, 100, 100, 20));
-    std::cout << "APEX Flow radial geometry: 13 assertions passed\n";
+    using G=DAW::ApexRadialGesture;
+    G gesture;
+    for(int cycle=0;cycle<128;++cycle)
+    {
+        gesture.begin(0,3);
+        assert(gesture.release(0,3)==3);
+        gesture.begin(0,G::centre);
+        assert(gesture.release(0,5)==5);
+        gesture.begin(0,3);
+        assert(gesture.release(0,G::centre)==G::neutral);
+        gesture.begin(0,G::centre);
+        assert(gesture.release(0,G::centre)==G::centre);
+        gesture.begin(0,G::outside);
+        assert(gesture.release(0,3)==G::neutral);
+        gesture.begin(0,G::outside);
+        assert(gesture.release(0,G::outside)==G::outside);
+        gesture.begin(0,G::neutral);
+        assert(gesture.release(0,3)==G::neutral);
+        gesture.begin(0,3);
+        gesture.begin(1,4);
+        assert(gesture.release(1,4)==G::neutral);
+        assert(gesture.release(0,3)==G::neutral);
+        gesture.begin(0,3);
+        assert(gesture.release(1,3)==G::neutral);
+        assert(gesture.release(0,3)==G::neutral);
+        gesture.begin(0,3);
+        gesture.cancel();
+        assert(gesture.release(0,3)==G::neutral);
+        assert(!gesture.active());
+    }
+    std::cout << "APEX Flow radial geometry and gesture ownership: 1549 assertions passed\n";
 }

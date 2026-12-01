@@ -79,21 +79,23 @@ public:
         }
     }
 
-    void resized() override { computeGeometry(); }
+    void resized() override { gesture_.cancel(); detachFlickSource(); computeGeometry(); }
     bool keyPressed(const juce::KeyPress& key) override
     {
         if (closing_) return false;
         if (key == juce::KeyPress::escapeKey || key == juce::KeyPress::backspaceKey)
         {
+            gesture_.cancel(); detachFlickSource();
             backOrClose();
             return true;
         }
         if (key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey)
-        { if (hovered_>=0) activateSlot(hovered_); return true; }
+        { if (!gesture_.active() && !watchSourceFlick_ && hovered_>=0) activateSlot(hovered_); return true; }
         const int direction=(key==juce::KeyPress::rightKey || key==juce::KeyPress::downKey) ? 1
             : (key==juce::KeyPress::leftKey || key==juce::KeyPress::upKey) ? -1 : 0;
         if (direction!=0)
         {
+            if(gesture_.active() || watchSourceFlick_) return true;
             int next=hovered_<0 ? (direction>0 ? -1 : 0) : hovered_;
             for (int i=0;i<slotCount();++i)
             {
@@ -251,62 +253,68 @@ public:
 
     void mouseMove(const juce::MouseEvent& e) override
     {
-        if (e.eventComponent == this)
+        if (e.eventComponent == this && !gesture_.active() && !watchSourceFlick_)
             updateHovered(e.getPosition());
     }
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (e.eventComponent == this)
+        if (e.eventComponent == this && gesture_.owns(pointerToken(e)))
             updateHovered(e.getPosition());
-        else if (watchSourceFlick_)
+        else if (watchSourceFlick_ && isFlickEvent(e))
             updateHovered(getLocalPoint(nullptr, e.getScreenPosition()));
     }
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (closing_ || e.eventComponent != this) return; // observed source's original down
-        pressed_ = true;
-        down_ = e.getPosition();
-        updateHovered(down_);
-        const auto delta = down_.toFloat() - centre_.toFloat();
-        if (delta.getDistanceFromOrigin() > radius_ + 9.0f)
-        {
-            closeMenu(); // outside tap dismisses, never clicks through
-            return;
-        }
+        if (closing_ || e.eventComponent != this) return;
+        detachFlickSource();
+        gesture_.begin(pointerToken(e),regionAt(e.getPosition()));
+        if(gesture_.owns(pointerToken(e))) updateHovered(e.getPosition());
+        else { hovered_=-1; repaintWheel(); }
     }
     void mouseUp(const juce::MouseEvent& e) override
     {
         if (closing_) return;
         if (e.eventComponent != this)
         {
-            if (!watchSourceFlick_) return;
+            if (!watchSourceFlick_ || !isFlickEvent(e)) return;
             const auto position = getLocalPoint(nullptr, e.getScreenPosition());
             const float travel = position.toFloat().getDistanceFrom(anchor_.toFloat());
             detachFlickSource();
-            // A stationary right click leaves the wheel available for
-            // click-to-choose. Only an intentional flick commits a command.
+            // A stationary right click leaves the wheel open. The original
+            // captured mouse may only commit a real wedge, not Back/Close.
             if (travel > radius_ * 0.39f && travel <= radius_ + 8.0f)
-                activateAt(position);
+                activateSlot(regionAt(position));
             return;
         }
-        if (!pressed_) return;
-        pressed_ = false;
-        activateAt(e.getPosition());
+        const int region=gesture_.release(pointerToken(e),regionAt(e.getPosition()));
+        hovered_=-1;
+        repaintWheel();
+        if(region==ApexRadialGesture::centre) backOrClose();
+        else if(region==ApexRadialGesture::outside) closeMenu();
+        else if(region>=0) activateSlot(region);
     }
 
 private:
-    void activateAt(juce::Point<int> pos)
+    static int pointerToken(const juce::MouseEvent& e) noexcept
     {
-        if (closing_) return;
-        const float inner = radius_ * 0.34f;
-        if (ApexRadialGeometry::isCentre(pos.x, pos.y, centre_.x, centre_.y, inner))
-        {
-            backOrClose();
-            return;
-        }
-        const int index = ApexRadialGeometry::safeSectorAt(pos.x,pos.y,
-                        centre_.x,centre_.y,inner,radius_,slotCount());
-        activateSlot(index);
+        // A pen and a finger can both report source index zero.
+        return e.source.getIndex()*4+static_cast<int>(e.source.getType());
+    }
+    bool isFlickEvent(const juce::MouseEvent& e) const noexcept
+    {
+        return flickSource_!=nullptr && e.eventComponent==flickSource_.getComponent()
+            && e.source.getType()==juce::MouseInputSource::InputSourceType::mouse;
+    }
+    int regionAt(juce::Point<int> pos) const noexcept
+    {
+        const float inner=radius_*0.34f;
+        if(ApexRadialGeometry::isCentre(pos.x,pos.y,centre_.x,centre_.y,inner))
+            return ApexRadialGesture::centre;
+        if(pos.toFloat().getDistanceFrom(centre_.toFloat())>radius_+9.0f)
+            return ApexRadialGesture::outside;
+        const int index=ApexRadialGeometry::safeSectorAt(pos.x,pos.y,centre_.x,centre_.y,
+            inner,radius_,slotCount());
+        return slotEnabled(index)?index:ApexRadialGesture::neutral;
     }
     void activateSlot(int index)
     {
@@ -463,6 +471,7 @@ private:
     }
     void pageChanged()
     {
+        gesture_.cancel(); detachFlickSource();
         hovered_=-1;
         opacity_=0.82f;
         repaintWheel();
@@ -485,7 +494,7 @@ private:
         // "menu open" state even when the user taps outside or presses Esc.
         auto completion = std::move(completion_);
         closing_=true;
-        pressed_=false;
+        gesture_.cancel();
         setInterceptsMouseClicks(false,false);
         giveAwayKeyboardFocus();
         if (animate && getParentComponent()!=nullptr && opacity_>0.05f)
@@ -525,7 +534,6 @@ private:
     std::vector<Level> levels_;
     juce::Point<int> anchor_;
     juce::Point<int> centre_;
-    juce::Point<int> down_;
     juce::Component::SafePointer<juce::Component> flickSource_;
     bool watchSourceFlick_ = false;
     float radius_ = 150.0f;
@@ -535,7 +543,7 @@ private:
     float transitionDuration_=120.f, opacity_=0.35f, transitionFrom_=0.35f;
     bool closing_=false, disposalScheduled_=false;
     int hovered_ = -1;
-    bool pressed_ = false;
+    ApexRadialGesture gesture_;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ApexRadialContextMenu)
 };
 } // namespace DAW
