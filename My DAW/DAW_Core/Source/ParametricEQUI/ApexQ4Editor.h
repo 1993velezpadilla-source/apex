@@ -247,6 +247,67 @@ private:
     bool pointerActive_ = false;
 };
 
+class ApexQ4DetectorFrequencyRow final : public juce::PopupMenu::CustomComponent
+{
+public:
+    std::function<std::uint64_t()> begin;
+    std::function<float(std::uint64_t, float)> update;
+    std::function<void(std::uint64_t)> finish;
+
+    ApexQ4DetectorFrequencyRow (float initial, const juce::String& title)
+        : juce::PopupMenu::CustomComponent (false)
+    {
+        slider_.setSliderStyle (juce::Slider::LinearHorizontal);
+        slider_.setTextBoxStyle (juce::Slider::TextBoxRight, false, 91, 30);
+        slider_.setRange (5.0, 40000.0, 0.1);
+        slider_.setSkewFactorFromMidPoint (std::sqrt (5.0 * 40000.0));
+        slider_.setTextValueSuffix (" Hz");
+        slider_.setNumDecimalPlacesToDisplay (1);
+        slider_.setTitle (title);
+        slider_.setValue (initial, juce::dontSendNotification);
+        addAndMakeVisible (slider_);
+        slider_.onDragStart = [this]
+        {
+            pointerActive_ = true;
+            token_ = begin ? begin() : 0;
+        };
+        slider_.onValueChange = [this]
+        {
+            if (pointerActive_)
+            {
+                if (token_ != 0 && update)
+                    slider_.setValue (update (token_, static_cast<float> (slider_.getValue())), juce::dontSendNotification);
+                return;
+            }
+            // Typed values and wheel changes are single transactions.
+            const auto token = begin ? begin() : 0;
+            if (token != 0)
+            {
+                if (update) slider_.setValue (update (token, static_cast<float> (slider_.getValue())), juce::dontSendNotification);
+                if (finish) finish (token);
+            }
+        };
+        slider_.onDragEnd = [this] { closeGesture(); };
+    }
+    ~ApexQ4DetectorFrequencyRow() override { closeGesture(); }
+    void getIdealSize (int& width, int& height) override
+    {
+        width = 254; height = 48;
+    }
+    void resized() override { slider_.setBounds (getLocalBounds().reduced (6, 4)); }
+private:
+    void closeGesture()
+    {
+        const auto token = token_;
+        token_ = 0;
+        pointerActive_ = false;
+        if (token != 0 && finish) finish (token);
+    }
+    juce::Slider slider_;
+    std::uint64_t token_ = 0;
+    bool pointerActive_ = false;
+};
+
 class ApexQ4Editor final : public juce::AudioProcessorEditor,
                            private juce::Timer
 {
@@ -433,6 +494,7 @@ public:
     ~ApexQ4Editor() override
     {
         stopTimer();
+        invalidateDetectorMenu();
         endSlopeEdit();
         if (dragBand_ >= 0)
             finishGestures();
@@ -1680,6 +1742,12 @@ public:
         return result;
     }
     void selectBandForTesting (int band) { select (band); }
+    std::uint64_t beginDetectorEditForTesting (DynamicFreeKeyOffset offset)
+    { return beginDetectorEdit (offset); }
+    float updateDetectorEditForTesting (std::uint64_t token, float hz)
+    { return updateDetectorEdit (token, hz); }
+    void finishDetectorEditForTesting (std::uint64_t token)
+    { finishDetectorEdit (token); }
     bool beginSlopeEditForTesting() { return beginSlopeEdit(); }
     void updateSlopeEditForTesting (float pixels, bool fine) { updateSlopeEdit (pixels, fine); }
     void endSlopeEditForTesting() { endSlopeEdit(); }
@@ -2112,6 +2180,7 @@ private:
     }
     void setDynamicExpanded (bool expanded)
     {
+        if (! expanded) invalidateDetectorMenu();
         dynamicExpanded_ = expanded && selected_ >= 0;
         setDynamicControlsVisible (dynamicExpanded_);
         resized();
@@ -2336,6 +2405,7 @@ private:
     }
     void select (int index, bool retainGroup = false)
     {
+        invalidateDetectorMenu();
         ++slopeMenuSerial_;
         slope_.cancelPointer();
         endSlopeEdit();
@@ -2374,6 +2444,7 @@ private:
     }
     void resetToFlat()
     {
+        invalidateDetectorMenu();
         ++slopeMenuSerial_;
         slope_.cancelPointer();
         endSlopeEdit();
@@ -2399,6 +2470,7 @@ private:
     }
     void deleteSelectedBands()
     {
+        invalidateDetectorMenu();
         if (selected_ < 0) return;
         if (auditionHolding_)
         {
@@ -2471,6 +2543,7 @@ private:
     }
     void toggleSelectedBand (int band)
     {
+        invalidateDetectorMenu();
         ++slopeMenuSerial_;
         slope_.cancelPointer();
         endSlopeEdit();
@@ -3315,6 +3388,7 @@ private:
     }
     void clearSelectedDynamics()
     {
+        invalidateDetectorMenu();
         if (selected_ < 0) return;
         // The official selected-band workflow clears ALL linked bands in
         // one undo step, while touching no static EQ gain/frequency/Q.
@@ -3340,9 +3414,78 @@ private:
         sync();
         repaint();
     }
+    // One hosted gesture per endpoint and one undo snapshot per drag.
+    bool canEditDetector (int band) const
+    {
+        return band >= 0 && band < kMaxBands && selected_ == band
+            && param (parameterIndex (band, BandParameterOffset::Enabled))->getBool()
+            && ! param (spectralBandParameterIndex (band))->getBool();
+    }
+    void finishDetectorEdit (std::uint64_t token)
+    {
+        if (detectorEditBand_ < 0 || token == 0 || token != detectorGestureSerial_) return;
+        const int band = detectorEditBand_;
+        param (dynamicFreeKeyParameterIndex (band, detectorEditOffset_))->endChangeGesture();
+        if (detectorEnableGesture_)
+            param (dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::Enable))->endChangeGesture();
+        detectorEditBand_ = -1;
+        detectorEnableGesture_ = false;
+        commitHistory();
+    }
+    void invalidateDetectorMenu()
+    {
+        ++detectorMenuSerial_;
+        finishDetectorEdit (detectorGestureSerial_);
+    }
+    std::uint64_t beginDetectorEdit (DynamicFreeKeyOffset offset)
+    {
+        finishDetectorEdit (detectorGestureSerial_);
+        if (! canEditDetector (selected_)
+            || (offset != DynamicFreeKeyOffset::LowHz && offset != DynamicFreeKeyOffset::HighHz)) return 0;
+        detectorEditBand_ = selected_;
+        detectorEditOffset_ = offset;
+        auto* endpoint = param (dynamicFreeKeyParameterIndex (selected_, offset));
+        endpoint->beginChangeGesture();
+        if (++detectorGestureSerial_ == 0) ++detectorGestureSerial_;
+        return detectorGestureSerial_;
+    }
+    float updateDetectorEdit (std::uint64_t token, float value)
+    {
+        if (token == 0 || token != detectorGestureSerial_ || detectorEditBand_ < 0)
+            return value;
+        const auto band = detectorEditBand_;
+        auto* endpoint = param (dynamicFreeKeyParameterIndex (band, detectorEditOffset_));
+        const auto old = endpoint->getUnitsValue();
+        if (! canEditDetector (band) || ! std::isfinite (value)) return old;
+        const bool low = detectorEditOffset_ == DynamicFreeKeyOffset::LowHz;
+        const auto other = param (dynamicFreeKeyParameterIndex (band,
+            low ? DynamicFreeKeyOffset::HighHz : DynamicFreeKeyOffset::LowHz))->getUnitsValue();
+        const float min = low ? 5.0f : other + 0.1f;
+        const float max = low ? other - 0.1f : 40000.0f;
+        if (min > max) return old;
+        const auto next = endpoint->toNormalised (std::clamp (value, min, max));
+        if (std::abs (next - endpoint->getValue()) > 0.0000001f)
+        {
+            auto* enable = param (dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::Enable));
+            if (! enable->getBool())
+            {
+                if (! detectorEnableGesture_)
+                {
+                    enable->beginChangeGesture();
+                    detectorEnableGesture_ = true;
+                }
+                enable->setValueNotifyingHost (1.0f);
+            }
+            endpoint->setValueNotifyingHost (next);
+            sync(); repaint();
+        }
+        return endpoint->getUnitsValue();
+    }
     void showDynamicsTriggerMenu()
     {
         if (selected_ < 0) return;
+        invalidateDetectorMenu();
+        const auto context = detectorMenuSerial_;
         const int primary = selected_;
         const auto mask = selectedMask_;
         const bool filter = param (dynamicFilterParameterIndex (primary))->getBool();
@@ -3371,6 +3514,35 @@ private:
         }
         menu.addSubMenu ("Low cut: " + juce::String (low, 0) + " Hz", loMenu, ! spectral);
         menu.addSubMenu ("High cut: " + juce::String (high, 0) + " Hz", hiMenu, ! spectral);
+        juce::Component::SafePointer<ApexQ4Editor> safe (this);
+        if (! spectral)
+        {
+            menu.addSectionHeader ("Low cut — drag / type Hz");
+            auto addEndpoint = [&] (int id, DynamicFreeKeyOffset offset, float initial, const juce::String& title)
+            {
+                auto row = std::make_unique<ApexQ4DetectorFrequencyRow> (initial, title);
+                row->begin = [safe, primary, mask, context, offset]() -> std::uint64_t
+                {
+                    auto* e = safe.getComponent();
+                    if (e == nullptr || e->detectorMenuSerial_ != context
+                        || e->selected_ != primary || e->selectedMask_ != mask) return 0;
+                    return e->beginDetectorEdit (offset);
+                };
+                row->update = [safe] (std::uint64_t token, float value)
+                {
+                    if (auto* e = safe.getComponent()) return e->updateDetectorEdit (token, value);
+                    return value;
+                };
+                row->finish = [safe] (std::uint64_t token)
+                {
+                    if (auto* e = safe.getComponent()) e->finishDetectorEdit (token);
+                };
+                menu.addCustomItem (id, std::move (row));
+            };
+            addEndpoint (301, DynamicFreeKeyOffset::LowHz, low, "Detector low cut");
+            menu.addSectionHeader ("High cut — drag / type Hz");
+            addEndpoint (302, DynamicFreeKeyOffset::HighHz, high, "Detector high cut");
+        }
         menu.addSeparator();
         menu.addSectionHeader ("DYNAMIC EQ SOURCE — THIS BAND");
         menu.addItem (6, "Inherit global source", ! spectral, source == 0);
@@ -3380,14 +3552,15 @@ private:
             menu.addItem (7, "Spectral source routing is separate", false);
         menu.addSeparator();
         menu.addItem (5, "Clear selected band's dynamics");
-        juce::Component::SafePointer<ApexQ4Editor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&dynFilter_), [safe, primary, mask] (int id)
+            .withTargetComponent (&dynFilter_), [safe, primary, mask, context] (int id)
         {
             auto* e = safe.getComponent();
-            if (e == nullptr || e->selected_ != primary || e->selectedMask_ != mask
+            if (e == nullptr || e->detectorMenuSerial_ != context
+                || e->selected_ != primary || e->selectedMask_ != mask
                 || ! e->param (parameterIndex (primary, BandParameterOffset::Enabled))->getBool())
                 return;
+            e->invalidateDetectorMenu();
             const bool isSpectral = e->param (spectralBandParameterIndex (primary))->getBool();
             auto write = [e] (int index, float units)
             {
@@ -3430,8 +3603,8 @@ private:
             if ((id == 3 || id == 4 || id == 6)
                 && ! e->param (spectralBandParameterIndex (primary))->getBool())
             {
-                e->setUnits (dynamicSourceOverrideParameterIndex (primary),
-                             id == 6 ? 0.0f : id == 3 ? 1.0f : 2.0f);
+                write (dynamicSourceOverrideParameterIndex (primary),
+                       id == 6 ? 0.0f : id == 3 ? 1.0f : 2.0f);
                 e->commitHistory();
             }
             if (id == 5) e->clearSelectedDynamics();
@@ -3589,6 +3762,7 @@ private:
     }
     void historyStep (int offset)
     {
+        invalidateDetectorMenu();
         ++slopeMenuSerial_;
         slope_.cancelPointer();
         endSlopeEdit();
@@ -3604,6 +3778,7 @@ private:
     }
     void switchCompare()
     {
+        invalidateDetectorMenu();
         ++slopeMenuSerial_;
         slope_.cancelPointer();
         endSlopeEdit();
@@ -3720,6 +3895,10 @@ private:
         advanced_, closeBand_;
     ApexQ4SlopeButton slope_;
     std::uint64_t slopeGestureSerial_ = 0, slopeMenuSerial_ = 0;
+    std::uint64_t detectorGestureSerial_ = 0, detectorMenuSerial_ = 0;
+    int detectorEditBand_ = -1;
+    DynamicFreeKeyOffset detectorEditOffset_ = DynamicFreeKeyOffset::LowHz;
+    bool detectorEnableGesture_ = false;
     std::array<bool, kMaxBands> slopeEditMask_ {};
     std::array<float, kMaxBands> slopeStart_ {};
     ApexQ4SoloHold soloHold_, keyHold_;

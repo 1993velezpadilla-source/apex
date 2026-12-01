@@ -78,6 +78,7 @@ public:
         testFractionalSlopeAudioAndEditor();
         testDirectSlopeGestureAndSelectionSafety();
         testFractionalSlopePopupGestureTokens();
+        testDetectorFrequencyGestures();
         testPopoverFollowsSelectedNodeWithoutOccludingSpectrum();
         testKeyboardGroupedEditingAndDynamicTooltip();
         testExpandedDynamicPanelAndHostAutomation();
@@ -103,6 +104,52 @@ public:
     }
 
 private:
+    void testDetectorFrequencyGestures()
+    {
+        beginTest ("independent detector drag, crossing guard, undo and stale gesture safety");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 1000.0f, 0.0f, 1.0f);
+        enableBell (*processor, 1, 4000.0f, 0.0f, 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (480, 800);
+        auto units = [&] (int band, DynamicFreeKeyOffset offset)
+        {
+            return processor->getParametricEQParameter (
+                dynamicFreeKeyParameterIndex (band, offset))->getUnitsValue();
+        };
+        editor->selectBandForTesting (0);
+        const auto token = editor->beginDetectorEditForTesting (DynamicFreeKeyOffset::LowHz);
+        expect (token != 0);
+        editor->updateDetectorEditForTesting (token, 237.4f);
+        editor->updateDetectorEditForTesting (token, 321.7f);
+        editor->finishDetectorEditForTesting (token);
+        expectWithinAbsoluteError (units (0, DynamicFreeKeyOffset::LowHz), 321.7f, 0.01f);
+        expectWithinAbsoluteError (units (0, DynamicFreeKeyOffset::Enable), 1.0f, 0.001f);
+        expectWithinAbsoluteError (units (1, DynamicFreeKeyOffset::LowHz), 100.0f, 0.01f);
+        editor->undoForTesting();
+        expectWithinAbsoluteError (units (0, DynamicFreeKeyOffset::LowHz), 100.0f, 0.01f);
+        expectWithinAbsoluteError (units (0, DynamicFreeKeyOffset::Enable), 0.0f, 0.001f);
+        editor->redoForTesting();
+        expectWithinAbsoluteError (units (0, DynamicFreeKeyOffset::LowHz), 321.7f, 0.01f);
+        const auto high = editor->beginDetectorEditForTesting (DynamicFreeKeyOffset::HighHz);
+        editor->updateDetectorEditForTesting (high, 20.0f);
+        expect (units (0, DynamicFreeKeyOffset::HighHz) > units (0, DynamicFreeKeyOffset::LowHz));
+        editor->selectBandForTesting (1);
+        const auto fresh = editor->beginDetectorEditForTesting (DynamicFreeKeyOffset::LowHz);
+        expect (fresh != 0 && fresh != high);
+        editor->updateDetectorEditForTesting (high, 20000.0f);
+        editor->finishDetectorEditForTesting (high);
+        expectWithinAbsoluteError (units (1, DynamicFreeKeyOffset::LowHz), 100.0f, 0.01f);
+        editor->updateDetectorEditForTesting (fresh, 567.8f);
+        editor->finishDetectorEditForTesting (fresh);
+        expectWithinAbsoluteError (units (1, DynamicFreeKeyOffset::LowHz), 567.8f, 0.01f);
+        expectWithinAbsoluteError (processor->getParametricEQParameter (
+            parameterIndex (1, BandParameterOffset::Frequency))->getUnitsValue(), 4000.0f, 0.01f);
+        setUnits (*processor, spectralBandParameterIndex (1), 1.0f);
+        expect (editor->beginDetectorEditForTesting (DynamicFreeKeyOffset::LowHz) == 0);
+    }
+
     void testFractionalSlopePopupGestureTokens()
     {
         beginTest ("fractional popup changes actual slope; stale events cannot alter a later gesture");
