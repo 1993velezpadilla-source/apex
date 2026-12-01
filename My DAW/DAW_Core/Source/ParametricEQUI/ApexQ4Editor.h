@@ -124,6 +124,65 @@ private:
     float originY_ = 0.0f;
 };
 
+// Direct slope editing: click opens choices, drag/wheel edits the filter.
+class ApexQ4SlopeButton final : public juce::TextButton
+{
+public:
+    std::function<bool()> beginEdit;
+    std::function<void(float, bool)> editDelta;
+    std::function<void()> endEdit;
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! isEnabled() || ! e.mods.isLeftButtonDown()) return;
+        pressed_ = true;
+        dragged_ = false;
+        origin_ = e.getScreenPosition().toFloat();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! pressed_) return;
+        const auto displacement = e.getScreenPosition().toFloat() - origin_;
+        if (! dragged_)
+        {
+            if (displacement.getDistanceFromOrigin() < 4.0f) return;
+            dragged_ = true;
+            if (! beginEdit || ! beginEdit()) { pressed_ = false; return; }
+        }
+        if (editDelta)
+            editDelta (displacement.x - displacement.y, e.mods.isShiftDown());
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (! pressed_) return;
+        const bool wasDragged = dragged_;
+        pressed_ = dragged_ = false;
+        if (wasDragged)
+        {
+            if (endEdit) endEdit();
+        }
+        else if (getLocalBounds().contains (e.getPosition()))
+            triggerClick();
+    }
+    void mouseWheelMove (const juce::MouseEvent& e,
+                         const juce::MouseWheelDetails& wheel) override
+    {
+        if (pressed_ || ! isEnabled() || std::abs (wheel.deltaY) < 1.0e-6f)
+            return;
+        if (beginEdit && beginEdit())
+        {
+            const bool fine = e.mods.isShiftDown();
+            if (editDelta)
+                editDelta (fine ? wheel.deltaY * 12.0f
+                                : std::copysign (12.0f, wheel.deltaY), fine);
+            if (endEdit) endEdit();
+        }
+    }
+    void cancelPointer() noexcept { pressed_ = dragged_ = false; }
+private:
+    bool pressed_ = false, dragged_ = false;
+    juce::Point<float> origin_;
+};
+
 class ApexQ4Editor final : public juce::AudioProcessorEditor,
                            private juce::Timer
 {
@@ -255,6 +314,10 @@ public:
         };
         shape_.onClick = [this] { showShapeMenu(); };
         slope_.onClick = [this] { showSlopeMenu(); };
+        slope_.setTooltip ("Click for slope choices. Drag or scroll for fixed slopes; Shift for fine adjustment.");
+        slope_.beginEdit = [this] { return beginSlopeEdit(); };
+        slope_.editDelta = [this] (float pixels, bool fine) { updateSlopeEdit (pixels, fine); };
+        slope_.endEdit = [this] { endSlopeEdit(); };
         placement_.onClick = [this] { showPlacementMenu(); };
         dynamic_.onClick = [this] { setDynamicExpanded (! dynamicExpanded_); };
         advanced_.onClick = [this] { showAdvancedMenu(); };
@@ -288,6 +351,7 @@ public:
     ~ApexQ4Editor() override
     {
         stopTimer();
+        endSlopeEdit();
         if (dragBand_ >= 0)
             finishGestures();
         // Closing the plugin mid-ring-drag must balance the hosted
@@ -1527,6 +1591,9 @@ public:
         return result;
     }
     void selectBandForTesting (int band) { select (band); }
+    bool beginSlopeEditForTesting() { return beginSlopeEdit(); }
+    void updateSlopeEditForTesting (float pixels, bool fine) { updateSlopeEdit (pixels, fine); }
+    void endSlopeEditForTesting() { endSlopeEdit(); }
     void applyBandMenuChoiceForTesting (int primary, const std::array<bool, kMaxBands>& mask,
                                         int kind, float value)
     {
@@ -2173,6 +2240,8 @@ private:
     }
     void select (int index, bool retainGroup = false)
     {
+        slope_.cancelPointer();
+        endSlopeEdit();
         if (index < 0 || index >= kMaxBands
             || ! param (parameterIndex (
                 index, BandParameterOffset::Enabled))->getBool())
@@ -2959,6 +3028,80 @@ private:
                 e->applyBandMenuChoice (primary, mask, 0, static_cast<float> (id - 1));
         });
     }
+    bool beginSlopeEdit()
+    {
+        endSlopeEdit();
+        if (selected_ < 0) return false;
+        slopeEditMask_.fill (false);
+        for (int band = 0; band < kMaxBands; ++band)
+        {
+            const auto slot = static_cast<std::size_t> (band);
+            if (! selectedMask_[slot]
+                || ! param (parameterIndex (band, BandParameterOffset::Enabled))->getBool())
+                continue;
+            const auto shape = static_cast<FilterShape> (param (parameterIndex (
+                band, BandParameterOffset::Shape))->getChoiceIndex());
+            if (! isCutShape (shape)) continue;
+            auto* p = param (parameterIndex (band, BandParameterOffset::Slope));
+            slopeEditMask_[slot] = true;
+            slopeStart_[slot] = p->getUnitsValue();
+            p->beginChangeGesture();
+        }
+        return std::any_of (slopeEditMask_.begin(), slopeEditMask_.end(),
+                            [] (bool active) { return active; });
+    }
+    void updateSlopeEdit (float pixels, bool fine)
+    {
+        if (! std::isfinite (pixels)) return;
+        constexpr std::array<float, 10> steps {{ 0, 6, 12, 18, 24, 30, 36, 48, 72, 96 }};
+        for (int band = 0; band < kMaxBands; ++band)
+        {
+            const auto slot = static_cast<std::size_t> (band);
+            if (! slopeEditMask_[slot]) continue;
+            if (! param (parameterIndex (band, BandParameterOffset::Enabled))->getBool())
+                continue;
+            const auto shape = static_cast<FilterShape> (param (parameterIndex (
+                band, BandParameterOffset::Shape))->getChoiceIndex());
+            if (! isCutShape (shape)) continue;
+            float target = slopeStart_[slot];
+            if (fine)
+                target = std::clamp (target + pixels * 0.1f, 0.0f, 96.0f);
+            else
+            {
+                const auto delta = static_cast<int> (std::round (std::clamp (
+                    pixels / 12.0f, -10.0f, 10.0f)));
+                if (delta > 0)
+                {
+                    const auto it = std::upper_bound (steps.begin(), steps.end(), target + 0.001f);
+                    const int index = static_cast<int> (it - steps.begin()) + delta - 1;
+                    target = steps[static_cast<std::size_t> (std::clamp (index, 0, 9))];
+                }
+                else if (delta < 0)
+                {
+                    const auto it = std::lower_bound (steps.begin(), steps.end(), target - 0.001f);
+                    const int index = static_cast<int> (it - steps.begin()) + delta;
+                    target = steps[static_cast<std::size_t> (std::clamp (index, 0, 9))];
+                }
+            }
+            auto* p = param (parameterIndex (band, BandParameterOffset::Slope));
+            p->setValueNotifyingHost (p->toNormalised (target));
+        }
+        curveDirty_ = true; sync(); repaint();
+    }
+    void endSlopeEdit()
+    {
+        bool changed = false;
+        for (int band = 0; band < kMaxBands; ++band)
+        {
+            const auto slot = static_cast<std::size_t> (band);
+            if (! slopeEditMask_[slot]) continue;
+            auto* p = param (parameterIndex (band, BandParameterOffset::Slope));
+            p->endChangeGesture();
+            changed |= std::abs (p->getUnitsValue() - slopeStart_[slot]) > 0.0001f;
+            slopeEditMask_[slot] = false;
+        }
+        if (changed) commitHistory();
+    }
     void showSlopeMenu()
     {
         if (selected_ < 0) return;
@@ -3372,8 +3515,11 @@ private:
                          unifiedDynamicBounds_ {}, bootEyeBounds_ {};
     juce::TextButton undo_, redo_, compare_, copy_, preset_, phase_,
         analyzer_, displayRange_, globalBypass_, autoGain_;
-    juce::TextButton bandPower_, shape_, slope_, placement_, dynamic_,
+    juce::TextButton bandPower_, shape_, placement_, dynamic_,
         advanced_, closeBand_;
+    ApexQ4SlopeButton slope_;
+    std::array<bool, kMaxBands> slopeEditMask_ {};
+    std::array<float, kMaxBands> slopeStart_ {};
     ApexQ4SoloHold soloHold_;
     juce::Slider freq_, q_;
     ApexQ4DynamicGainDial gain_;
