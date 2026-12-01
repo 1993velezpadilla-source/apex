@@ -7,13 +7,80 @@
 #include <cstdio>
 #include <cstdint>
 #include <limits>
+#include <complex>
 
 namespace apex::v3 {
 struct PitchEstimate { bool voiced; double hz; double confidence; };
 class PitchDetector {
     static constexpr int maxLag = 2048;
     std::array<double, maxLag + 2> corr{};
+    static constexpr int fftCapacity=16384;
+    using Complex=std::complex<double>;
+    std::array<Complex,fftCapacity> work{};
+    std::array<Complex,fftCapacity/2> twiddle{};
+    std::array<int,fftCapacity> reversal{};
+    int planned=0;
+    bool fftEnabled=true;
+    static int transformSize(int n,int span) noexcept {
+        int size=1;
+        while(size<n+span-1)size*=2;
+        return size;
+    }
+    void plan(int size) noexcept {
+        if(size==planned)return;
+        planned=size;
+        int bits=0;
+        for(int k=size;k>1;k/=2)++bits;
+        reversal[0]=0;
+        for(int k=1;k<size;++k)
+            reversal[k]=(reversal[k>>1]>>1)|((k&1)<<(bits-1));
+        for(int k=0;k<size/2;++k){
+            const double angle=-6.2831853071795864769*k/size;
+            twiddle[k]=Complex(std::cos(angle),std::sin(angle));
+        }
+    }
+    void transform(bool inverse) noexcept {
+        const int n=planned;
+        for(int i=0;i<n;++i)if(i<reversal[i])std::swap(work[i],work[reversal[i]]);
+        for(int width=2;width<=n;width*=2){
+            const int half=width/2, stride=n/width;
+            for(int base=0;base<n;base+=width){
+                for(int j=0;j<half;++j){
+                    const auto w=twiddle[j*stride];
+                    const auto a=work[base+j];
+                    const auto b=work[base+j+half]*(inverse?std::conj(w):w);
+                    work[base+j]=a+b;work[base+j+half]=a-b;
+                }
+            }
+        }
+        if(inverse)for(int i=0;i<n;++i)work[i]/=n;
+    }
+    void correlate(const float* x,int n,int span,double mean) noexcept {
+        plan(transformSize(n,span));
+        for(int i=0;i<planned;++i){
+            const double a=i<n?double(x[i])-mean:0.;
+            work[i]=Complex(a,i<span?a:0.);
+        }
+        transform(false);
+        // Packed real transforms: A is the whole frame, B the reference span.
+        // Inverse(A*conj(B))[lag] is the same linear cross-dot as the direct loop.
+        for(int k=0;k<=planned/2;++k){
+            const int mirror=(planned-k)%planned;
+            const auto z=work[k], zMirror=std::conj(work[mirror]);
+            const auto a=(z+zMirror)*.5;
+            const auto b=(z-zMirror)*Complex(0.,-.5);
+            const auto product=a*std::conj(b);
+            work[k]=product;work[mirror]=std::conj(product);
+        }
+        transform(true);
+    }
 public:
+    PitchDetector() noexcept = default;
+    explicit PitchDetector(bool enableFFT) noexcept : fftEnabled(enableFFT) {}
+    // Preplan the maximum required transform off the audio thread.
+    void prepare(int n) noexcept {
+        if(n>=32&&n<=8192)plan(transformSize(n,n));
+    }
     // Frame-based normalized autocorrelation. No heap allocation, no host calls.
     // One instance per processing stream; not safe for concurrent calls.
     PitchEstimate analyze(const float* x, int n, double sr, double low = 55, double high = 1000) noexcept {
@@ -31,6 +98,11 @@ public:
         }
         const double vx = xx - sx * sx / span;
         if (vx <= span * 1e-10) return invalid;
+        // High-rate FFT path preserves the reference span and lag grid.
+        // Centering avoids loss of precision for DC-offset input.
+        const bool fast=fftEnabled&&sr>48000&&n>=3000&&vx>xx*1e-5;
+        const double mean=sx/span;
+        if(fast)correlate(x,n,span,mean);
         // Rolling window moments: exact same sample set at each lag.
         // Separate dot accumulators shorten the dependency chain.
         double sy = 0, yy = 0;
@@ -38,18 +110,22 @@ public:
             const double b=x[i+lo-1]; sy+=b; yy+=b*b;
         }
         for (int lag=lo-1; lag<=hi+1; ++lag) {
-            double xy0=0,xy1=0,xy2=0,xy3=0;
-            int i=0;
-            for (; i+3<span; i+=4) {
-                xy0+=double(x[i])*x[i+lag];
-                xy1+=double(x[i+1])*x[i+lag+1];
-                xy2+=double(x[i+2])*x[i+lag+2];
-                xy3+=double(x[i+3])*x[i+lag+3];
+            double centered=0;
+            if(fast) centered=work[lag].real();
+            else {
+                double xy0=0,xy1=0,xy2=0,xy3=0;
+                int i=0;
+                for (; i+3<span; i+=4) {
+                    xy0+=double(x[i])*x[i+lag];
+                    xy1+=double(x[i+1])*x[i+lag+1];
+                    xy2+=double(x[i+2])*x[i+lag+2];
+                    xy3+=double(x[i+3])*x[i+lag+3];
+                }
+                for (; i<span; ++i) xy0+=double(x[i])*x[i+lag];
+                centered=(xy0+xy1)+(xy2+xy3)-sx*sy/span;
             }
-            for (; i<span; ++i) xy0+=double(x[i])*x[i+lag];
-            const double xy=(xy0+xy1)+(xy2+xy3);
             const double vy=yy-sy*sy/span;
-            corr[lag]=vy>span*1e-10?std::clamp((xy-sx*sy/span)/std::sqrt(vx*vy),-1.0,1.0):0;
+            corr[lag]=vy>span*1e-10?std::clamp(centered/std::sqrt(vx*vy),-1.0,1.0):0;
             if(lag<hi+1){
                 const double outgoing=x[lag],incoming=x[lag+span];
                 sy+=incoming-outgoing; yy+=incoming*incoming-outgoing*outgoing;

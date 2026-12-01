@@ -79,6 +79,7 @@ public:
         sr=rate;
         length=std::max(int(std::ceil(sr*0.04)),2*int(std::ceil(sr/55))+2);
         hop=std::max(1,int(std::round(sr*0.02)));
+        if(sr>48000)detector.prepare(length);
         write=count=since=held=0; note=-1; desired=logRatio=fundamental=0;
         ring.fill(0); frame.fill(0);
         updateCoefficient();
