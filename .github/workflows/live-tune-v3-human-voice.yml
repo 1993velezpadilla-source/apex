@@ -1,0 +1,43 @@
+name: Live Tune V3 licensed voice research
+on:
+  push:
+    branches: [experiment/apex-live-tune-v3-isolated]
+    paths:
+      - 'Research/LiveTuneV3/Prototype/HumanVoice*'
+      - '.github/workflows/live-tune-v3-human-voice.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  human-voice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: vocadito.zip
+          key: vocadito-zenodo-5578807-dea40fd18f14d899643c4ba221b33a46-v1
+      - name: Obtain pinned licensed fixture
+        run: |
+          set -euo pipefail
+          if ! echo 'dea40fd18f14d899643c4ba221b33a46  vocadito.zip' | md5sum -c -; then
+            for url in 'https://zenodo.org/records/5578807/files/vocadito.zip?download=1' 'https://zenodo.org/api/records/5578807/files/vocadito.zip/content'; do
+              if curl -fL --retry 2 --max-time 240 "$url" -o vocadito.zip.part && echo 'dea40fd18f14d899643c4ba221b33a46  vocadito.zip.part' | md5sum -c -; then
+                mv vocadito.zip.part vocadito.zip
+                break
+              fi
+            done
+          fi
+          echo 'dea40fd18f14d899643c4ba221b33a46  vocadito.zip' | md5sum -c -
+      - name: Render and evaluate V3 voices
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror Research/LiveTuneV3/Prototype/HumanVoice.cpp -o /tmp/v3-human
+          python3 Research/LiveTuneV3/Prototype/HumanVoice.py vocadito.zip v3-human-results /tmp/v3-human
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APEX-V3-licensed-voice-research
+          path: v3-human-results/
+          if-no-files-found: error
+          retention-days: 7
