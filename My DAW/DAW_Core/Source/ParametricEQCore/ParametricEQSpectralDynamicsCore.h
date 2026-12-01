@@ -25,7 +25,7 @@ namespace APEX::ParametricEQ
 //
 // Embedded in Processor behind the prepareToPlay-latched spectral ARM and
 // host PDC gate. This core alone does not communicate latency to the host.
-template <int FftSize, bool Staged = false>
+template <int FftSize, bool Staged = false, bool CachedMasks = false>
 class SpectralDynamicsCoreT final
 {
 public:
@@ -300,8 +300,15 @@ private:
         const double next = smoothing * state + (1.0 - smoothing) * target;
         state = std::isfinite (next) ? next : 0.0;
         const double gainDb = std::clamp (state * weightForBin, -24.0, 24.0);
-        const double linearGain = std::pow (10.0, gainDb / 20.0);
-        component *= linearGain;
+        if constexpr (CachedMasks)
+        {
+            if (gainDb != 0.0) component *= std::pow (10.0, gainDb / 20.0);
+        }
+        else
+        {
+            const double linearGain = std::pow (10.0, gainDb / 20.0);
+            component *= linearGain;
+        }
         if (bandIndex == activityBand_)
         {
             activity_.band = bandIndex;
@@ -321,6 +328,7 @@ private:
         bool tiltEnabled = false;
         std::array<double, kBins> mask {};
         std::array<double, kBins> tilt {};
+        std::array<double, CachedMasks ? kBins : 0> octave {};
     };
 
     void updateMaskCaches (
@@ -337,12 +345,53 @@ private:
                 && cache.q == band.q && cache.density == band.density
                 && cache.tiltEnabled == band.tilt)
                 continue;
+            const bool centerChanged = ! cache.valid || cache.frequencyHz != band.frequencyHz;
+            const bool tiltChanged = centerChanged || cache.tiltEnabled != band.tilt;
+            if constexpr (CachedMasks)
+            {
+                // Exactly the same arithmetic as weight(), but Q/density-only
+                // automation no longer recalculates octave or detector tilt.
+                const bool centerValid = std::isfinite (band.frequencyHz) && band.frequencyHz > 0.0;
+                const bool qValid = std::isfinite (band.q);
+                const double q = std::clamp (band.q, 0.1, 100.0);
+                const double bandwidthOctaves = std::clamp (
+                    2.0 * std::asinh (1.0 / (2.0 * q)) / std::log (2.0), 0.10, 6.0);
+                const double density = std::clamp (
+                    std::isfinite (band.density) ? band.density : 0.5, 0.0, 1.0);
+                const double sigma = std::clamp (
+                    bandwidthOctaves * (1.25 - 0.95 * density), 0.03, 8.0);
+                for (int bin = 0; bin < kBins; ++bin)
+                {
+                    const auto i = static_cast<std::size_t> (bin);
+                    const double frequencyHz = bin * sampleRate_ / kFftSize;
+                    if (centerChanged)
+                        cache.octave[i] = centerValid && frequencyHz > 0.0
+                            ? std::log2 (frequencyHz / band.frequencyHz) : 0.0;
+                    if (tiltChanged)
+                        cache.tilt[i] = band.tilt && centerValid && frequencyHz > 0.0
+                            ? std::clamp (3.0 * std::log2 (frequencyHz /
+                                std::max (20.0, band.frequencyHz)), -18.0, 18.0) : 0.0;
+                    double value = 0.0;
+                    if (centerValid && qValid && frequencyHz > 0.0)
+                    {
+                        const double x = cache.octave[i] / sigma;
+                        if (band.shape == FilterShape::Bell)
+                            value = std::abs (x) > 9.0 ? 0.0 : std::exp (-0.5 * x * x);
+                        else if (band.shape == FilterShape::LowShelf)
+                            value = 0.5 * (1.0 - std::tanh (x));
+                        else if (band.shape == FilterShape::HighShelf)
+                            value = 0.5 * (1.0 + std::tanh (x));
+                    }
+                    cache.mask[i] = value;
+                }
+            }
             cache.valid = true;
             cache.shape = band.shape;
             cache.frequencyHz = band.frequencyHz;
             cache.q = band.q;
             cache.density = band.density;
             cache.tiltEnabled = band.tilt;
+            if constexpr (CachedMasks) continue;
             for (int bin = 0; bin < kBins; ++bin)
             {
                 const double frequencyHz = bin * sampleRate_ / kFftSize;

@@ -14,9 +14,9 @@ constexpr double pi = 3.14159265358979323846;
 static void require(bool ok, const char* message) {
     if (!ok) { std::cerr << "FAIL: " << message << '\n'; std::exit(1); }
 }
-template<int N, bool Staged> void run(double rate, int block, int mode) {
-    using Core = SpectralDynamicsCoreT<N, Staged>;
-    using Blend = SpectralAlignedBlendT<N, Staged>;
+template<int N, bool Staged, bool Cached = false> void run(double rate, int block, int mode) {
+    using Core = SpectralDynamicsCoreT<N, Staged, Cached>;
+    using Blend = SpectralAlignedBlendT<N, Staged, Cached>;
     constexpr int latency = Blend::kLatencySamples;
     auto engine = std::make_unique<Blend>();
     engine->prepare(rate);
@@ -70,14 +70,14 @@ template<int N, bool Staged> void run(double rate, int block, int mode) {
     double max=elapsed.back();
     int misses=0;for(double v:elapsed)misses+=v>budget;
     std::cout<<N<<','<<rate<<','<<block<<','<<mode<<','<<sizeof(Blend)<<','<<measured<<','
-        <<total/elapsed.size()<<','<<p95<<','<<max<<','<<budget<<','<<misses<<','<<peak<<','<<err<<','<<Staged<<','<<latency<<'\n';
+        <<total/elapsed.size()<<','<<p95<<','<<max<<','<<budget<<','<<misses<<','<<peak<<','<<err<<','<<Staged<<','<<latency<<','<<Cached<<'\n';
 }
-template<int N> void all(){for(double rate:{44100.,48000.,96000.,192000.})for(int block:{64,128,512})for(int mode=0;mode<4;++mode){run<N,false>(rate,block,mode);run<N,true>(rate,block,mode);}}
+template<int N> void all(){for(double rate:{44100.,48000.,96000.,192000.})for(int block:{64,128,512})for(int mode=0;mode<4;++mode){run<N,false>(rate,block,mode);run<N,true>(rate,block,mode);run<N,true,true>(rate,block,mode);}}
 // Compare the actual native active-band signal, after removing the explicit
 // extra hop of latency. Static settings and variable callback sizes.
-template<int N> void equivalence(double rate) {
-    using A = SpectralDynamicsCoreT<N,false>;
-    using B = SpectralDynamicsCoreT<N,true>;
+template<int N, bool CompareCached = false> void equivalence(double rate) {
+    using A = SpectralDynamicsCoreT<N,CompareCached,false>;
+    using B = SpectralDynamicsCoreT<N,true,CompareCached>;
     auto a=std::make_unique<A>(); auto b=std::make_unique<B>();
     a->prepare(rate); b->prepare(rate);
     std::array<typename A::Band,kMaxBands> aa{};
@@ -93,18 +93,29 @@ template<int N> void equivalence(double rate) {
         y.autoThreshold=x.autoThreshold; y.adaptiveTiming=x.adaptiveTiming;
         y.placement=x.placement;
     }
-    constexpr int count=N*10, extra=N/4;
+    constexpr int count=N*10, extra=CompareCached?0:N/4;
     std::vector<float> l(count),r(count),sl(count),sr(count);
     for(int i=0;i<count;++i){l[i]=.12f*std::sin(i*.137)+.04f*std::cos(i*.03);r[i]=.10f*std::cos(i*.219)+.03f*std::sin(i*.091);}
     sl=l;sr=r;
     for(int i=0,k=0;i<count;++k){
         int n=std::min(count-i,k%3==0?17:k%3==1?128:777);
+        if constexpr (CompareCached) {
+            // Exercise each cache key, and repeated density-only updates.
+            for(int band=0;band<kMaxBands;++band) {
+                auto& x=aa[band];auto& y=bb[band];
+                x.density=y.density=(k%5)*0.2;
+                x.q=y.q=0.7+(k/5%3)*0.3;
+                x.tilt=y.tilt=(k/7%2)==0;
+                x.frequencyHz=y.frequencyHz=100*std::pow(100.,band/23.)*(1.0+0.02*(k/11%3));
+                x.shape=y.shape= k/13%3==0?FilterShape::Bell:k/13%3==1?FilterShape::LowShelf:FilterShape::HighShelf;
+            }
+        }
         float* x[]={l.data()+i,r.data()+i};float* y[]={sl.data()+i,sr.data()+i};
         a->process(x,2,n,aa);b->process(y,2,n,bb);i+=n;
     }
     double maxError=0;
     for(int i=0;i<count-extra;++i)maxError=std::max({maxError,std::abs(double(l[i])-sl[i+extra]),std::abs(double(r[i])-sr[i+extra])});
     require(maxError<1e-6,"staged active audio equivalence");
-    std::cerr<<"EQUIVALENCE fft="<<N<<" rate="<<rate<<" maxError="<<maxError<<'\n';
+    std::cerr<<"EQUIVALENCE fft="<<N<<" rate="<<rate<<" cached="<<CompareCached<<" maxError="<<maxError<<'\n';
 }
-int main(){for(double rate:{44100.,48000.,96000.,192000.}){equivalence<1024>(rate);equivalence<2048>(rate);equivalence<4096>(rate);}std::cout<<std::setprecision(9)<<"fft,rate,block,mode,bytes,blocks,mean_us,p95_us,max_us,budget_us,deadline_misses,peak,neutral_error,staged,latency_samples\n";all<1024>();all<2048>();all<4096>();std::cerr<<"PASS: 288 native cases and 12 active equivalence cases\n";}
+int main(){for(double rate:{44100.,48000.,96000.,192000.}){equivalence<1024>(rate);equivalence<2048>(rate);equivalence<4096>(rate);equivalence<1024,true>(rate);equivalence<2048,true>(rate);equivalence<4096,true>(rate);}std::cout<<std::setprecision(9)<<"fft,rate,block,mode,bytes,blocks,mean_us,p95_us,max_us,budget_us,deadline_misses,peak,neutral_error,staged,latency_samples,cached_masks\n";all<1024>();all<2048>();all<4096>();std::cerr<<"PASS: 432 native cases and 24 active equivalence cases\n";}
