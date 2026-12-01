@@ -92,6 +92,33 @@ public:
         return track != nullptr && laneId != track->getTargetPlaylistId();
     }
 
+    bool isBatchSelected(const TrackID& id,const juce::String& lane) const
+    {
+        auto* track=tracks_.getTrack(id);
+        return track && id==trackId_ && isBatchEligible(*track,lane) && batch_.ids.contains(lane);
+    }
+    void openMenuFromTrackHeader(const TrackID& id,const juce::String& lane,juce::Point<int> screen)
+    {
+        if(id==trackId_) openPlaylistMenu(lane,screen);
+    }
+    void selectFromTrackHeader(const TrackID& id,const juce::String& lane,juce::ModifierKeys mods)
+    {
+        auto* track=tracks_.getTrack(id);
+        if(!track || id!=trackId_) return;
+        if(batch_.mode || mods.isCtrlDown() || mods.isCommandDown() || mods.isShiftDown())
+        {
+            batch_.toggle(lane,eligibleBatchLanes(*track),mods.isShiftDown());
+            ++contextGeneration_;
+        }
+        else if(selectedPlaylist_!=lane)
+        {
+            selectedPlaylist_=lane;
+            selectionStart_=selectionEnd_=-1;
+        }
+        if(onSelectionChanged) onSelectionChanged();
+        repaint();
+    }
+
     void promoteFromTrackHeader(const TrackID& id, const juce::String& laneId)
     {
         if (canPromoteForLane(id, laneId))
@@ -307,6 +334,7 @@ public:
             {
                 batch_.clear();
                 ++contextGeneration_;
+                if(onSelectionChanged) onSelectionChanged();
                 repaint();
                 return true;
             }
@@ -416,6 +444,7 @@ public:
             {
                 batch_.toggle(playlistId,eligibleBatchLanes(*track),e.mods.isShiftDown());
                 ++contextGeneration_;
+                if(onSelectionChanged) onSelectionChanged();
                 grabKeyboardFocus();
                 repaint();
                 return;
@@ -749,6 +778,30 @@ private:
             }
         });
         menu.addSeparator();
+        menu.addItem("Rename Playlist...",true,false,[weakThis,validContext,id]
+        {
+            auto* t=validContext();
+            if(!t || !weakThis->modificationAllowed()) return;
+            juce::String name;
+            for(const auto& p:t->getPlaylists()) if(p.id==id) name=p.name;
+            auto* dialog=new juce::AlertWindow("Rename Playlist","Enter a name for this take.",juce::MessageBoxIconType::NoIcon);
+            dialog->addTextEditor("name",name,"Name");
+            dialog->addButton("Rename",1,juce::KeyPress(juce::KeyPress::returnKey));
+            dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+            dialog->enterModalState(true,juce::ModalCallbackFunction::create([weakThis,validContext,id,dialog,name](int result)
+            {
+                auto* current=validContext();
+                if(result!=1 || !current || !weakThis->modificationAllowed() || !weakThis->onEditChecked) return;
+                for(const auto& p:current->getPlaylists())
+                    if(p.id==id && p.name==name)
+                    {
+                        const auto next=dialog->getTextEditorContents("name").trim();
+                        if(next.isNotEmpty() && weakThis->onEditChecked(weakThis->trackId_,{id},next))
+                            weakThis->notifyMutation();
+                        break;
+                    }
+            }),true);
+        });
         menu.addItem("Promote Highlight to Target", id != track->getTargetPlaylistId()
             && selectedPlaylist_ == id && selectionEnd_ > selectionStart_,
             false, [weakThis, validContext, selectedAtOpen, startAtOpen, endAtOpen, targetAtOpen]
@@ -808,6 +861,7 @@ private:
                     weakThis->batch_.mode=true;
                     weakThis->batch_.toggle(id,eligibleBatchLanes(*t),false);
                     ++weakThis->contextGeneration_;
+                    if(weakThis->onSelectionChanged) weakThis->onSelectionChanged();
                     weakThis->repaint();
                 }
             });
@@ -827,6 +881,7 @@ private:
                 {
                     weakThis->batch_.clear();
                     ++weakThis->contextGeneration_;
+                    if(weakThis->onSelectionChanged) weakThis->onSelectionChanged();
                     weakThis->repaint();
                 }
             });
@@ -837,6 +892,11 @@ private:
                 if (t->getMainPlaylistId() == mainAtOpen)
                     weakThis->createNew(true);
         });
+        if(inlineMode_)
+            menu.addItem("Hide Playlists",true,false,[weakThis,validContext]
+            {
+                if(validContext() && weakThis->onClose) weakThis->onClose();
+            });
         ApexRadialContextMenu::show(std::move(menu), this,
             anchor,
             [weakThis](int) { juce::ignoreUnused(weakThis); });
