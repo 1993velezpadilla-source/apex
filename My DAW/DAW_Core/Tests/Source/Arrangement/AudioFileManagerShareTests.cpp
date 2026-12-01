@@ -97,6 +97,76 @@ public:
         juce::String diagnostic;
         if(!fx.captureProjectState(fxState,diagnostic)) {expect(false,diagnostic); return;}
         project.addChild(fxState,-1,nullptr);
+        beginTest("Duplicate playlist is one reversible manifest and audio transaction");
+        {
+            using Copy=ArrangementEditor::ClipCheckedCopy;
+            using Create=ArrangementEditor::ClipCheckedCreatePlaylist;
+            DAW::AudioFileManager files;
+            auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            pcm->sampleRate=48000.0;
+            pcm->buffer.setSize(1,200);
+            pcm->buffer.clear();
+            files.shareSnapshotForClip(pcm,ids[3]);
+            auto sources=ArrangementEditor::GlueRender::ClipGlueTransaction::capture(clips,files,{ids[3]});
+            if(sources.size()!=1) {expect(false); return;}
+            sources[0].fx=std::make_shared<const DAW::ClipRegionPluginCore::ClipStateSnapshot>(
+                fx.captureClipState(ids[3]));
+            sources[0].automation=automationBefore;
+            ArrangementEditor::CheckedClipFx attachments{&fx,&formats,&automation,nullptr};
+            const juce::String newLane="duplicated-lane",newClip="duplicated-clip";
+            auto before=track->getPlaylistState();
+            auto after=before.createCopy();
+            juce::ValueTree duplicateLane("Playlist");
+            duplicateLane.setProperty("id",newLane,nullptr);
+            duplicateLane.setProperty("name","Duplicate Take",nullptr);
+            after.addChild(duplicateLane,-1,nullptr);
+            after.setProperty("main",newLane,nullptr);
+            after.setProperty("target",newLane,nullptr);
+            bool allowed=true;
+            auto guard=[&]{return allowed;};
+            auto copy=std::make_unique<Copy>(clips,files,sources,
+                std::vector<Copy::Destination>{{newClip,trackId,newLane,1000}},
+                "Duplicate clips",guard,Copy::Changed{},attachments);
+            Create command(tracks,clips,trackId,before,after,track->getAuditionPlaylistId(),
+                newLane,{newClip},std::move(copy),guard,
+                [&](bool){DAW::TrackPlaylistCompCore::publishPlaybackVisibility(tracks,clips);},
+                "Duplicate Playlist");
+            for(int cycle=0;cycle<32;++cycle)
+            {
+                allowed=false;
+                expect(!command.tryExecute());
+                expect(track->getPlaylistState().isEquivalentTo(before));
+                allowed=true;
+                if(!command.tryExecute()) {expect(false); return;}
+                expect(track->getPlaylistState().isEquivalentTo(after));
+                expect(track->getAuditionPlaylistId().isEmpty());
+                const auto* clone=clips.getClip(newClip);
+                expect(clone && clone->getPlaylistId()==newLane && clone->isPlaylistAudible());
+                const auto cache=files.getCachedAudioSnapshot(newClip);
+                expect(cache && &cache->getBufferRef()==&pcm->getBufferRef());
+                const auto chain=fx.captureClipState(newClip);
+                expectEquals((int)chain.size(),1);
+                if(chain.size()==1)
+                {
+                    expect(chain[0].state==slot.state);
+                    expect(chain[0].instanceId!=slot.instanceId);
+                }
+                auto* late=clips.createAudioClip("Unexpected later take",juce::File());
+                if(!late) {expect(false); return;}
+                late->setTrackID(trackId);
+                late->setPlaylistId(newLane);
+                expect(!command.tryUndo());
+                expect(clips.getClip(newClip)==clone);
+                expect(track->getPlaylistState().isEquivalentTo(after));
+                clips.deleteClip(late->getID());
+                if(!command.tryUndo()) {expect(false); return;}
+                expect(track->getPlaylistState().isEquivalentTo(before));
+                expectEquals(track->getAuditionPlaylistId(),juce::String("main"));
+                expect(!clips.getClip(newClip) && !files.getCachedAudioSnapshot(newClip)
+                    && !fx.hasPluginsForClip(newClip));
+                expect(automation.captureClipAutomationState(ids[3]).isEquivalentTo(automationBefore));
+            }
+        }
         beginTest("32 XML reloads keep Main Target and all take owners with missing lane recovery");
         for(int cycle=0;cycle<32;++cycle)
         {
