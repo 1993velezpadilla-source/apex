@@ -44,11 +44,37 @@ public:
 
     void setInlineMode(bool inlineMode)
     {
+        if (inlineMode_ == inlineMode) return;
+        // A pending radial action belongs to the old lane layout.
+        ++contextGeneration_;
+        renamePlaylistId_.clear();
+        renameEditor_.setVisible(false);
+        if (selectionDragging_)
+        {
+            selectionDragging_ = false;
+            selectionStart_ = selectionEnd_ = -1;
+        }
         inlineMode_ = inlineMode;
+        if (auto* track = tracks_.getTrack(trackId_))
+        {
+            batch_.prune(eligibleBatchLanes(*track));
+            if (!visiblePlaylistIds(*track).contains(selectedPlaylist_))
+            {
+                selectedPlaylist_.clear();
+                selectionStart_ = selectionEnd_ = -1;
+            }
+        }
+        else
+        {
+            batch_.clear();
+            selectedPlaylist_.clear();
+            selectionStart_ = selectionEnd_ = -1;
+        }
         newButton_.setVisible(!inlineMode_);
         duplicateButton_.setVisible(!inlineMode_);
         closeButton_.setVisible(!inlineMode_);
         scrollY_ = 0;
+        if (onSelectionChanged) onSelectionChanged();
         repaint();
     }
 
@@ -85,7 +111,7 @@ public:
 
     bool canPromoteForLane(const TrackID& id, const juce::String& laneId) const
     {
-        if (trackId_ != id || laneId.isEmpty() || selectedPlaylist_ != laneId
+        if (selectionDragging_ || trackId_ != id || laneId.isEmpty() || selectedPlaylist_ != laneId
             || selectionStart_ < 0 || selectionEnd_ <= selectionStart_)
             return false;
         auto* track = tracks_.getTrack(trackId_);
@@ -332,7 +358,14 @@ public:
         if (key.getKeyCode() == juce::KeyPress::escapeKey)
         {
             if (selectionDragging_)
+            {
                 selectionDragging_ = false;
+                selectionStart_ = selectionEnd_ = -1;
+                ++contextGeneration_;
+                if (onSelectionChanged) onSelectionChanged();
+                repaint();
+                return true;
+            }
             if(batch_.mode || !batch_.ids.isEmpty())
             {
                 batch_.clear();
@@ -485,7 +518,13 @@ public:
         if (onSelectionChanged) onSelectionChanged();
         repaint();
     }
-    void mouseUp(const juce::MouseEvent&) override { selectionDragging_ = false; }
+    void mouseUp(const juce::MouseEvent&) override
+    {
+        if (!selectionDragging_) return;
+        selectionDragging_ = false;
+        if (onSelectionChanged) onSelectionChanged();
+        repaint();
+    }
     void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& w) override
     {
         auto* track = tracks_.getTrack(trackId_);
@@ -794,9 +833,7 @@ private:
                 || weakThis->trackId_ != originTrack) return nullptr;
             auto* t = weakThis->tracks_.getTrack(originTrack);
             if (!t || !t->getPlaylistState().isEquivalentTo(manifestAtOpen)) return nullptr;
-            for (const auto& lane : t->getPlaylists())
-                if (lane.id == id) return t;
-            return nullptr;
+            return weakThis->visiblePlaylistIds(*t).contains(id) ? t : nullptr;
         };
         const auto selectedAtOpen = selectedPlaylist_;
         const auto startAtOpen = selectionStart_;
@@ -853,8 +890,7 @@ private:
                     }
             }),true);
         });
-        menu.addItem("Promote Highlight to Target", id != track->getTargetPlaylistId()
-            && selectedPlaylist_ == id && selectionEnd_ > selectionStart_,
+        menu.addItem("Promote Highlight to Target", canPromoteForLane(trackId_,id),
             false, [weakThis, validContext, selectedAtOpen, startAtOpen, endAtOpen, targetAtOpen]
             {
                 if (auto* t = validContext())
