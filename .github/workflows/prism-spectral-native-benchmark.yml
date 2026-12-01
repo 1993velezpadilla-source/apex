@@ -1,0 +1,37 @@
+name: Prism spectral native benchmark
+on:
+  push:
+    branches:
+      - experiment/prism-eq-proq4-rea
+    paths:
+      - 'tools/rea/prism-spectral/native_resolution_benchmark.cpp'
+      - 'My DAW/DAW_Core/Source/ParametricEQCore/ParametricEQSpectral*.h'
+      - '.github/workflows/prism-spectral-native-benchmark.yml'
+  pull_request:
+    paths:
+      - 'tools/rea/prism-spectral/native_resolution_benchmark.cpp'
+      - 'My DAW/DAW_Core/Source/ParametricEQCore/ParametricEQSpectral*.h'
+      - '.github/workflows/prism-spectral-native-benchmark.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile native engine
+        run: |
+          g++ --version
+          lscpu
+          g++ -std=c++17 -O3 -DNDEBUG -Wall -Wextra -I"My DAW/DAW_Core/Source/ParametricEQCore" tools/rea/prism-spectral/native_resolution_benchmark.cpp -o /tmp/prism-spectral
+      - name: Execute actual DSP
+        run: |
+          set -o pipefail
+          /tmp/prism-spectral | tee prism-spectral-benchmark.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prism-spectral-native-benchmark
+          path: prism-spectral-benchmark.csv

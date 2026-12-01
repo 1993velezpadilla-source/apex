@@ -341,6 +341,8 @@ juce::String ParametricEQParameter::getText (float normalisedValue,
             return normalisedValue >= 0.5f ? "RMS" : "Peak";
         case Kind::SourceChoice:
             return normalisedValue >= 0.5f ? "External" : "Internal";
+        case Kind::DynamicSourceOverrideChoice:
+            return value < 0.5f ? "Inherit" : value < 1.5f ? "Internal" : "External";
         case Kind::PhaseModeChoice:
             return normalisedValue >= 0.5f ? "Linear Phase" : "Minimum Phase";
         case Kind::CharacterChoice:
@@ -394,6 +396,11 @@ float ParametricEQParameter::getValueForText (const juce::String& source) const
         case Kind::SourceChoice:
             return text.containsIgnoreCase ("external")
                 || text.getFloatValue() >= 0.5f ? 1.0f : 0.0f;
+        case Kind::DynamicSourceOverrideChoice:
+            if (text.containsIgnoreCase ("external")) return 1.0f;
+            if (text.containsIgnoreCase ("internal")) return 0.5f;
+            if (text.containsIgnoreCase ("inherit")) return 0.0f;
+            return toNormalised (text.getFloatValue());
         case Kind::PhaseModeChoice:
             return text.containsIgnoreCase ("linear")
                 || text.getFloatValue() >= 0.5f ? 1.0f : 0.0f;
@@ -431,6 +438,8 @@ int ParametricEQParameter::getNumSteps() const
         return kChannelPlacementCount;
     if (kind_ == Kind::CharacterChoice)
         return kCharacterModeCount;
+    if (kind_ == Kind::DynamicSourceOverrideChoice)
+        return 3;
     if (kind_ == Kind::Toggle || kind_ == Kind::DesignMode
         || kind_ == Kind::DetectorChoice || kind_ == Kind::SourceChoice
         || kind_ == Kind::PhaseModeChoice)
@@ -442,6 +451,7 @@ bool ParametricEQParameter::isDiscrete() const
 {
     return kind_ == Kind::Shape || kind_ == Kind::Placement
         || kind_ == Kind::CharacterChoice
+        || kind_ == Kind::DynamicSourceOverrideChoice
         || kind_ == Kind::Toggle || kind_ == Kind::DesignMode
         || kind_ == Kind::DetectorChoice || kind_ == Kind::SourceChoice
         || kind_ == Kind::PhaseModeChoice;
@@ -487,7 +497,8 @@ float ParametricEQParameter::toNormalised (float units) const noexcept
         return units >= 0.5f ? 1.0f : 0.0f;
 
     if (kind_ == Kind::Shape || kind_ == Kind::Placement
-        || kind_ == Kind::CharacterChoice)
+        || kind_ == Kind::CharacterChoice
+        || kind_ == Kind::DynamicSourceOverrideChoice)
         return std::clamp (std::round (units), minimumUnits_, maximumUnits_)
              / std::max (1.0f, maximumUnits_);
 
@@ -510,7 +521,8 @@ float ParametricEQParameter::fromNormalised (float normalised) const noexcept
         || kind_ == Kind::PhaseModeChoice)
         return normalised >= 0.5f ? 1.0f : 0.0f;
     if (kind_ == Kind::Shape || kind_ == Kind::Placement
-        || kind_ == Kind::CharacterChoice)
+        || kind_ == Kind::CharacterChoice
+        || kind_ == Kind::DynamicSourceOverrideChoice)
         return static_cast<float> (std::clamp (
             static_cast<int> (std::lround (normalised * maximumUnits_)),
             0, static_cast<int> (maximumUnits_)));
@@ -667,6 +679,43 @@ Processor::Processor()
              "Band " + number + " Dynamic Auto Threshold", 0.0f, 1.0f, 0.0f);
     }
 
+    for (int band = 0; band < kMaxBands; ++band)
+    {
+        const auto number = juce::String (band + 1).paddedLeft ('0', 2);
+        add (dynamicSourceOverrideParameterIndex (band),
+             ParametricEQParameter::Kind::DynamicSourceOverrideChoice,
+             "Band " + number + " Dynamic Source", 0.0f, 2.0f, 0.0f);
+    }
+    for (int band = 0; band < kMaxBands; ++band)
+    {
+        const auto prefix = "Band " + juce::String (band + 1).paddedLeft ('0', 2);
+        add (dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::Enable),
+             ParametricEQParameter::Kind::Toggle, prefix + " Free Detector", 0.0f, 1.0f, 0.0f);
+        add (dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::LowHz),
+             ParametricEQParameter::Kind::Frequency, prefix + " Detector Low Cut",
+             5.0f, 40000.0f, 100.0f);
+        add (dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::HighHz),
+             ParametricEQParameter::Kind::Frequency, prefix + " Detector High Cut",
+             5.0f, 40000.0f, 8000.0f);
+    }
+    for (int band = 0; band < kMaxBands; ++band)
+    {
+        const auto prefix = "Band " + juce::String (band + 1).paddedLeft ('0', 2);
+        add (spectralOverrideParameterIndex (band, SpectralOverrideOffset::DensityOverride),
+             ParametricEQParameter::Kind::Toggle, prefix + " Spectral Density Override", 0.0f, 1.0f, 0.0f);
+        add (spectralOverrideParameterIndex (band, SpectralOverrideOffset::Density),
+             ParametricEQParameter::Kind::GainScale, prefix + " Spectral Density", 0.0f, 1.0f, 0.5f);
+        add (spectralOverrideParameterIndex (band, SpectralOverrideOffset::TiltOverride),
+             ParametricEQParameter::Kind::Toggle, prefix + " Spectral Tilt Override", 0.0f, 1.0f, 0.0f);
+        add (spectralOverrideParameterIndex (band, SpectralOverrideOffset::Tilt),
+             ParametricEQParameter::Kind::Toggle, prefix + " Spectral Tilt", 0.0f, 1.0f, 1.0f);
+    }
+    for (int band = 0; band < kMaxBands; ++band)
+    {
+        const auto prefix = "Band " + juce::String (band + 1).paddedLeft ('0', 2);
+        add (spectralAdaptiveTimingParameterIndex (band),
+             ParametricEQParameter::Kind::Toggle, prefix + " Spectral Adaptive Timing", 0.0f, 1.0f, 0.0f);
+    }
     jassert (getParameters().size() == kNumParameters);
 }
 
@@ -711,6 +760,9 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
     spectralPreparedEnabled_ = parameters_[static_cast<std::size_t> (
         kSpectralArmParameter)]->getBool();
     spectralBlend_.prepare (rate);
+    spectralActivityBand_ = -1;
+    spectralActivityCountdown_ = 0;
+    spectralActivityValid_ = false;
     spectralAnyBandActive_ = false;
     kernelStep_ = 1.0 / std::max (1.0, rate * 0.010);
     for (auto& convolver : { &convolverCurrentL_, &convolverCurrentR_,
@@ -752,6 +804,7 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
             = BiquadCoefficients::identity();
         dynamicKeyFilterFrequencyHz_[static_cast<std::size_t> (band)] = 0.0;
         dynamicKeyFilterQ_[static_cast<std::size_t> (band)] = 0.0;
+        dynamicFreeKey_[static_cast<std::size_t> (band)] = {};
         for (auto& state : dynamicKeyFilterStates_[static_cast<std::size_t> (band)])
             state.reset();
     }
@@ -788,6 +841,7 @@ void Processor::releaseResources()
     for (auto& bandStates : dynamicKeyFilterStates_)
         for (auto& state : bandStates)
             state.reset();
+    for (auto& filter : dynamicFreeKey_) filter.reset();
     publishedDynamicGainDb_.fill (0.0);
     dynamicSmoothedGainDb_.fill (0.0);
     dynamicAutoBaselineDb_.fill (-144.0);
@@ -816,6 +870,7 @@ void Processor::reset()
     for (auto& bandStates : dynamicKeyFilterStates_)
         for (auto& state : bandStates)
             state.reset();
+    for (auto& filter : dynamicFreeKey_) filter.reset();
     publishedDynamicGainDb_.fill (0.0);
     dynamicSmoothedGainDb_.fill (0.0);
     characterCore_.reset();
@@ -860,6 +915,9 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer,
     adoptAuditionCommand();
 
     if (bypassTarget && auditionHold_)
+        auditionHold_ = false;
+    if (auditionDetectorKey_ && (linearPhaseTarget_ || modeMix_ > 0.0 || spectralPreparedEnabled_
+        || auditionBandIndex_ < 0 || (dynamicActiveMask_ & (1u << auditionBandIndex_)) == 0))
         auditionHold_ = false;
 
     if (bypassTarget && bypassMix_ >= 1.0 && ! transitionActive_)
@@ -935,7 +993,33 @@ void Processor::processSpectralMode (juce::AudioBuffer<float>& buffer,
     const int count = std::clamp (channels, 0, SpectralDynamicsCore::kChannels);
     for (int channel = 0; channel < count; ++channel)
         pointers[channel] = buffer.getWritePointer (channel);
+    const int requested = spectralActivityRequested_.load (std::memory_order_relaxed);
+    if (requested != spectralActivityBand_)
+    {
+        spectralActivityBand_ = requested;
+        spectralActivityCountdown_ = 0;
+        responseDirty_ = true;
+    }
+    spectralBlend_.setActivityBand (wetTarget ? requested : -1);
     spectralBlend_.process (pointers, count, samples, spectralBands_, wetTarget);
+    const bool valid = requested >= 0 && wetTarget && spectralBlend_.isActivityAudible()
+        && spectralBlend_.activity().band == requested;
+    if (valid != spectralActivityValid_)
+    {
+        spectralActivityValid_ = valid;
+        responseDirty_ = true;
+    }
+    // At most one meter-driven publication per roughly 1/30 s, plus
+    // selection/validity transitions. Normal response publications stay intact.
+    if (valid)
+    {
+        spectralActivityCountdown_ -= samples;
+        if (spectralActivityCountdown_ <= 0)
+        {
+            responseDirty_ = true;
+            spectralActivityCountdown_ = std::max (1, static_cast<int> (getSampleRate() / 30.0));
+        }
+    }
 }
 
 bool Processor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -1085,8 +1169,31 @@ juce::String Processor::getParameterId (int index)
         return "peq.spectral.density";
     if (index == kSpectralTiltParameter)
         return "peq.spectral.tilt";
+    if (index >= kFirstSpectralAdaptiveTimingParameter && index < kNumParameters)
+        return "peq.band" + juce::String (index - kFirstSpectralAdaptiveTimingParameter + 1)
+            .paddedLeft ('0', 2) + ".spectral.adaptiveTiming";
+    if (index >= kFirstSpectralOverrideParameter && index < kFirstSpectralAdaptiveTimingParameter)
+    {
+        const int offset = index - kFirstSpectralOverrideParameter;
+        static constexpr const char* suffixes[] = { "densityOverride", "density", "tiltOverride", "tilt" };
+        return "peq.band" + juce::String (offset / kSpectralOverrideParametersPerBand + 1)
+            .paddedLeft ('0', 2) + ".spectral." + suffixes[offset % kSpectralOverrideParametersPerBand];
+    }
+    if (index >= kFirstDynamicFreeKeyParameter && index < kFirstSpectralOverrideParameter)
+    {
+        const int offset = index - kFirstDynamicFreeKeyParameter;
+        static constexpr const char* suffixes[] = { "enabled", "lowHz", "highHz" };
+        return "peq.band" + juce::String (offset / kDynamicFreeKeyParametersPerBand + 1)
+                .paddedLeft ('0', 2) + ".dynamic.freeKey."
+                + suffixes[offset % kDynamicFreeKeyParametersPerBand];
+    }
+    if (index >= kFirstDynamicSourceOverrideParameter && index < kFirstDynamicFreeKeyParameter)
+        return "peq.band"
+            + juce::String (index - kFirstDynamicSourceOverrideParameter + 1)
+                .paddedLeft ('0', 2)
+            + ".dynamic.source";
     if (index >= kFirstDynamicAutoThresholdParameter
-        && index < kNumParameters)
+        && index < kFirstDynamicSourceOverrideParameter)
         return "peq.band"
             + juce::String (index - kFirstDynamicAutoThresholdParameter + 1)
                 .paddedLeft ('0', 2)
@@ -1455,6 +1562,7 @@ void Processor::processChunk (juce::AudioBuffer<float>& buffer,
     for (int channel = 0; channel < numberOfChannels; ++channel)
         dryScratch_.copyFrom (channel, 0, chunk, channel, 0, numberOfSamples);
 
+    detectorTapReady_ = false;
     computeDynamicGains (numberOfChannels, numberOfSamples);
     const bool applyDynamics = dynamicAnyActive_
         && dynamicGainScratch_.getNumSamples() >= numberOfSamples;
@@ -1500,7 +1608,7 @@ void Processor::processChunk (juce::AudioBuffer<float>& buffer,
                                                 applyDynamics ? dynamicGainChannels : nullptr);
     }
 
-    if (auditionReady_ && (auditionHold_ || auditionMix_ > 0.0))
+    if (auditionReady_ && ! auditionDetectorKey_ && (auditionHold_ || auditionMix_ > 0.0))
         processAudition (chunk, numberOfChannels, numberOfSamples);
 
     // Linear-phase mixing: the linear path runs from the moment the target
@@ -1539,6 +1647,10 @@ void Processor::processChunk (juce::AudioBuffer<float>& buffer,
     // Character is part of the wet path, before the global bypass blend.
     characterCore_.process (chunk.getArrayOfWritePointers(),
                             numberOfChannels, numberOfSamples);
+    // Key monitoring taps the real detector after character, never feeding
+    // monitoring audio back through EQ, character or detector states.
+    if (auditionReady_ && auditionDetectorKey_ && (auditionHold_ || auditionMix_ > 0.0))
+        processAudition (chunk, numberOfChannels, numberOfSamples);
 
     if (bypassMix_ > 0.0 || bypassTarget)
     {
@@ -1635,7 +1747,53 @@ void Processor::adoptDynamicParameters() noexcept
         dynamicAutoThresholdEnabled_[static_cast<std::size_t> (band)]
             = autoThreshold;
 
-        const auto& previous = dynamicParameters_[static_cast<std::size_t> (band)];
+        const auto slot = static_cast<std::size_t> (band);
+        const auto sourceOverride = static_cast<DynamicSourceOverride> (
+            parameters_[static_cast<std::size_t> (
+                dynamicSourceOverrideParameterIndex (band))]->getChoiceIndex());
+        const auto source = sourceOverride == DynamicSourceOverride::Internal
+            ? DetectorSource::Internal
+            : sourceOverride == DynamicSourceOverride::External
+                ? DetectorSource::External : dynamicSource_;
+        if (source != dynamicBandSource_[slot])
+        {
+            dynamicBandSource_[slot] = source;
+            // Reset the old key's detector memory, not the smoothed gain:
+            // the existing attack/release envelope remains continuous.
+            dynamicDetectors_[slot].reset();
+            dynamicAutoBaselineDb_[slot] = -144.0;
+            for (auto& state : dynamicKeyFilterStates_[slot]) state.reset();
+            dynamicFreeKey_[slot].reset();
+        }
+        auto& freeKey = dynamicFreeKey_[slot];
+        const bool freeEnabled = parameters_[static_cast<std::size_t> (
+            dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::Enable))]->getBool();
+        if (freeEnabled)
+        {
+            const auto lo = static_cast<double> (parameters_[static_cast<std::size_t> (
+                dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::LowHz))]->getUnitsValue());
+            const auto hi = static_cast<double> (parameters_[static_cast<std::size_t> (
+                dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::HighHz))]->getUnitsValue());
+            const auto limit = maximumUsableFrequency (getSampleRate());
+            const auto low = std::clamp (std::min (lo, hi), kMinimumFrequencyHz, limit);
+            const auto high = std::clamp (std::max (lo, hi), kMinimumFrequencyHz, limit);
+            if (! freeKey.enabled || low != freeKey.lowHz || high != freeKey.highHz)
+            {
+                constexpr double q = 0.7071067811865476;
+                freeKey.hp = FilterDesigner::designRbj (FilterShape::LowCut, low, q, 0.0, getSampleRate());
+                freeKey.lp = FilterDesigner::designRbj (FilterShape::HighCut, high, q, 0.0, getSampleRate());
+                freeKey.lowHz = low; freeKey.highHz = high;
+                // Reset detector-only history on retarget; keep gain smoothing.
+                freeKey.reset();
+            }
+        }
+        else if (freeKey.enabled)
+        {
+            freeKey.reset();
+            for (auto& state : dynamicKeyFilterStates_[slot]) state.reset();
+        }
+        freeKey.enabled = freeEnabled;
+        const auto& previous = dynamicParameters_[slot];
         const auto& detectorBand = targetSettings_[static_cast<std::size_t> (band)];
         const bool detectorBandChanged
             = dynamicKeyFilterFrequencyHz_[static_cast<std::size_t> (band)]
@@ -1683,8 +1841,17 @@ void Processor::adoptDynamicParameters() noexcept
         spectralBand.frequencyHz = spectrumSettings.frequencyHz;
         spectralBand.q = spectrumSettings.q;
         spectralBand.dynamic = next;
-        spectralBand.density = spectralDensity;
-        spectralBand.tilt = spectralTilt;
+        spectralBand.autoThreshold = autoThreshold;
+        spectralBand.adaptiveTiming = parameters_[static_cast<std::size_t> (
+            spectralAdaptiveTimingParameterIndex (band))]->getBool();
+        const auto spectralParam = [this, band] (SpectralOverrideOffset offset)
+        {
+            return parameters_[static_cast<std::size_t> (spectralOverrideParameterIndex (band, offset))];
+        };
+        spectralBand.density = spectralParam (SpectralOverrideOffset::DensityOverride)->getBool()
+            ? spectralParam (SpectralOverrideOffset::Density)->getUnitsValue() : spectralDensity;
+        spectralBand.tilt = spectralParam (SpectralOverrideOffset::TiltOverride)->getBool()
+            ? spectralParam (SpectralOverrideOffset::Tilt)->getBool() : spectralTilt;
         if (spectral)
             spectralAnyBandActive_ = true;
 
@@ -1697,6 +1864,7 @@ void Processor::adoptDynamicParameters() noexcept
 
         if (next.enabled != previous.enabled)
         {
+            if (freeKey.enabled) freeKey.reset();
             // Engagement edge: begin/end from a known detector and envelope
             // state (no stale reduction after re-enable).
             dynamicDetectors_[static_cast<std::size_t> (band)].reset();
@@ -1740,23 +1908,23 @@ void Processor::computeDynamicGains (int numberOfChannels,
     const bool stereo = numberOfChannels >= 2;
     const auto* left = dryScratch_.getReadPointer (0);
     const auto* right = stereo ? dryScratch_.getReadPointer (1) : left;
-    const bool useExternalKey = dynamicSource_ == DetectorSource::External
-                                && externalKeyValid_;
-    const bool externalUnavailable = dynamicSource_ == DetectorSource::External
-                                     && ! externalKeyValid_;
-    const auto* keyLeft = useExternalKey
-                        ? externalKeyScratch_.getReadPointer (0) : left;
-    const auto* keyRight = useExternalKey
-                         ? (stereo ? externalKeyScratch_.getReadPointer (1)
-                                   : externalKeyScratch_.getReadPointer (0))
-                         : right;
-
+    const auto* externalLeft = externalKeyScratch_.getReadPointer (0);
+    const auto* externalRight = stereo ? externalKeyScratch_.getReadPointer (1)
+                                      : externalLeft;
     for (int band = 0; band < kMaxBands; ++band)
     {
         if ((dynamicActiveMask_ & (1u << band)) == 0)
             continue;
+        const bool external = dynamicBandSource_[static_cast<std::size_t> (band)]
+                              == DetectorSource::External;
+        const bool useExternalKey = external && externalKeyValid_;
+        const bool externalUnavailable = external && ! externalKeyValid_;
+        const auto* keyLeft = useExternalKey ? externalLeft : left;
+        const auto* keyRight = useExternalKey ? externalRight : right;
         const auto& parameters = dynamicParameters_[static_cast<std::size_t> (band)];
         const auto placement = targetSettings_[static_cast<std::size_t> (band)].placement;
+        const bool tap = auditionReady_ && auditionDetectorKey_ && auditionBandIndex_ == band;
+        if (tap) detectorTapReady_ = true;
         auto& detector = dynamicDetectors_[static_cast<std::size_t> (band)];
         auto& envelope = dynamicEnvelopes_[static_cast<std::size_t> (band)];
         auto* gains = dynamicGainScratch_.getWritePointer (band);
@@ -1764,9 +1932,13 @@ void Processor::computeDynamicGains (int numberOfChannels,
         const auto& keyCoefficients
             = dynamicKeyFilterCoefficients_[static_cast<std::size_t> (band)];
 
-        if (externalUnavailable && parameters.sidechainFilter)
-            for (auto& state : keyStates)
-                state.reset();
+        auto& freeKey = dynamicFreeKey_[static_cast<std::size_t> (band)];
+        if (externalUnavailable)
+        {
+            if (parameters.sidechainFilter)
+                for (auto& state : keyStates) state.reset();
+            if (freeKey.enabled) freeKey.reset();
+        }
 
         for (int sample = 0; sample < numberOfSamples; ++sample)
         {
@@ -1778,16 +1950,28 @@ void Processor::computeDynamicGains (int numberOfChannels,
             const double keyR = externalUnavailable ? 0.0
                               : (std::isfinite (keyRight[sample])
                                  ? static_cast<double> (keyRight[sample]) : 0.0);
-            const double detectorL = parameters.sidechainFilter
-                                     && ! externalUnavailable
-                ? static_cast<double> (keyStates[0].process (
-                    static_cast<float> (keyL), keyCoefficients))
-                : keyL;
-            const double detectorR = parameters.sidechainFilter
-                                     && ! externalUnavailable
-                ? static_cast<double> (keyStates[1].process (
-                    static_cast<float> (keyR), keyCoefficients))
-                : keyR;
+            const double detectorL = externalUnavailable ? 0.0
+                : freeKey.enabled ? static_cast<double> (freeKey.process (0, static_cast<float> (keyL)))
+                : parameters.sidechainFilter ? static_cast<double> (keyStates[0].process (
+                    static_cast<float> (keyL), keyCoefficients)) : keyL;
+            const double detectorR = externalUnavailable ? 0.0
+                : freeKey.enabled ? static_cast<double> (freeKey.process (1, static_cast<float> (keyR)))
+                : parameters.sidechainFilter ? static_cast<double> (keyStates[1].process (
+                    static_cast<float> (keyR), keyCoefficients)) : keyR;
+            if (tap)
+            {
+                double monitorL = detectorL, monitorR = detectorR;
+                if (placement == ChannelPlacement::Left) monitorR = monitorL;
+                if (placement == ChannelPlacement::Right) monitorL = monitorR;
+                if (placement == ChannelPlacement::Mid || placement == ChannelPlacement::Side)
+                {
+                    double mid = 0.0, side = 0.0;
+                    encodeMidSide (detectorL, detectorR, mid, side);
+                    monitorL = monitorR = placement == ChannelPlacement::Mid ? mid : side;
+                }
+                auditionScratch_.setSample (0, sample, static_cast<float> (monitorL));
+                if (stereo) auditionScratch_.setSample (1, sample, static_cast<float> (monitorR));
+            }
             double levelDb = -144.0;
             switch (placement)
             {
@@ -1901,7 +2085,7 @@ double Processor::getDynamicGainDbForTesting (int band) const noexcept
     return publishedDynamicGainDb_[static_cast<std::size_t> (band)];
 }
 
-bool Processor::beginAudition (int band, std::uint32_t token) noexcept
+bool Processor::beginAudition (int band, std::uint32_t token, bool detectorKey) noexcept
 {
     if (band < 0 || band >= kMaxBands || ! prepared_)
         return false;
@@ -1910,7 +2094,7 @@ bool Processor::beginAudition (int band, std::uint32_t token) noexcept
     if (linearPhaseMode_ && modeMix_ >= 1.0)
         return false;
     const auto sequence = auditionSequence_.fetch_add (1, std::memory_order_acq_rel) + 1;
-    auditionMailbox_.store (AuditionCommand::begin (band, token, sequence).bits,
+    auditionMailbox_.store (AuditionCommand::begin (band, token, sequence, detectorKey).bits,
                             std::memory_order_release);
     return true;
 }
@@ -1938,6 +2122,8 @@ void Processor::invalidateAudition (bool incrementEpoch) noexcept
     auditionHold_ = false;
     auditionMix_ = 0.0;
     auditionReady_ = false;
+    auditionDetectorKey_ = false;
+    detectorTapReady_ = false;
     auditionToken_ = 0;
     auditionBand_.reset();
     auditionBandIndex_ = -1;
@@ -1952,6 +2138,8 @@ void Processor::adoptAuditionCommand() noexcept
         auditionHold_ = false;
         auditionMix_ = 0.0;
         auditionReady_ = false;
+        auditionDetectorKey_ = false;
+        detectorTapReady_ = false;
         auditionToken_ = 0;
         auditionBand_.reset();
         auditionBandIndex_ = -1;
@@ -1971,11 +2159,24 @@ void Processor::adoptAuditionCommand() noexcept
         auditionLastSequence_ = command.sequence();
 
         const auto settings = readBandParameters (band);
-        if (! settings.enabled || settings.bypassed)
+        if (! settings.enabled || settings.bypassed
+            || (command.isDetectorKey()
+                && ((dynamicActiveMask_ & (1u << band)) == 0
+                    || spectralPreparedEnabled_ || linearPhaseTarget_ || modeMix_ > 0.0)))
         {
             auditionHold_ = false;
             return;
         }
+        // Never swap an audible monitor lane mid-fade. Release and press
+        // again once the old lane is silent.
+        if (auditionReady_ && auditionMix_ > 0.0
+            && (auditionDetectorKey_ || command.isDetectorKey())
+            && (auditionBandIndex_ != band || auditionDetectorKey_ != command.isDetectorKey()))
+        {
+            auditionHold_ = false;
+            return;
+        }
+        auditionDetectorKey_ = command.isDetectorKey();
         auditionBand_.configure (settings, readDesignModeParameter(),
                                  getSampleRate(), true);
         auditionToken_ = command.token();
@@ -2000,6 +2201,33 @@ void Processor::processAudition (juce::AudioBuffer<float>& buffer,
 
     const int channels = std::min (numberOfChannels,
                                    auditionScratch_.getNumChannels());
+    if (auditionDetectorKey_)
+    {
+        if (! detectorTapReady_) auditionHold_ = false;
+        for (int sample = 0; sample < numberOfSamples; ++sample)
+        {
+            const auto mix = static_cast<float> (auditionMix_);
+            for (int ch = 0; ch < channels; ++ch)
+            {
+                auto* dst = buffer.getWritePointer (ch);
+                // When the detector disappears, do not read a stale chunk.
+                if (detectorTapReady_)
+                    dst[sample] += mix * (auditionScratch_.getSample (ch, sample) - dst[sample]);
+            }
+            auditionMix_ = auditionHold_ ? std::min (1.0, auditionMix_ + auditionStep_)
+                                        : std::max (0.0, auditionMix_ - auditionStep_);
+        }
+        responseDirty_ = true;
+        if (! auditionHold_ && auditionMix_ <= 0.0)
+        {
+            auditionReady_ = false;
+            auditionDetectorKey_ = false;
+            auditionBand_.reset();
+            auditionBandIndex_ = -1;
+            auditionToken_ = 0;
+        }
+        return;
+    }
     for (int channel = 0; channel < channels; ++channel)
         auditionScratch_.clear (channel, 0, numberOfSamples);
 
@@ -2121,6 +2349,9 @@ void Processor::publishResponseFrame() noexcept
     frame.auditionMix = auditionMix_;
     frame.dynamicActiveMask = dynamicActiveMask_;
     frame.dynamicGainDb = publishedDynamicGainDb_;
+    if (spectralPreparedEnabled_ && spectralActivityValid_
+        && spectralBlend_.activity().band == spectralActivityBand_)
+        frame.spectralActivity = spectralBlend_.activity();
     frame.generation = ++responseGeneration_;
     frame.prepareEpoch = responsePrepareEpoch_;
     if (responseCore_.push (frame))

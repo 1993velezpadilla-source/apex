@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ParametricEQEngine.h"
+#include "ParametricEQSpectralDynamicsCore.h"
 
 #include <array>
 #include <atomic>
@@ -73,6 +74,7 @@ struct ResponseFrame
     double auditionMix = 0.0;
     std::uint32_t dynamicActiveMask = 0;
     std::array<double, kMaxBands> dynamicGainDb {};
+    SpectralDynamicsCore::Activity spectralActivity {};
     std::uint64_t generation = 0;
     std::uint64_t prepareEpoch = 0;
 };

@@ -73,6 +73,14 @@ public:
         testNativeMultiSelectionRelativeGroupedDragAndHistory();
         testTouchModeGroupLinkingAndOuterDynamicRing();
         testGainDialDynamicRingAndBandLimitedTriggerWorkflow();
+        testContextualMenuGroupAndStaleSelection();
+        testNewBandAutoThresholdAndManualOverride();
+        testFractionalSlopeAudioAndEditor();
+        testDirectSlopeGestureAndSelectionSafety();
+        testFractionalSlopePopupGestureTokens();
+        testDetectorFrequencyGestures();
+        testDetectorGraphGestures();
+        testSpectralDensityGestures();
         testPopoverFollowsSelectedNodeWithoutOccludingSpectrum();
         testKeyboardGroupedEditingAndDynamicTooltip();
         testExpandedDynamicPanelAndHostAutomation();
@@ -98,6 +106,414 @@ public:
     }
 
 private:
+    void testSpectralDensityGestures()
+    {
+        beginTest ("continuous spectral density inherits until changed; undo and stale gestures");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 1000.0f, 0.0f, 1.0f);
+        enableBell (*processor, 1, 4000.0f, 0.0f, 1.0f);
+        setUnits (*processor, kSpectralDensityParameter, 0.35f);
+        for (int band = 0; band < 2; ++band)
+            setUnits (*processor, spectralBandParameterIndex (band), 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (320, 640);
+        auto local = [&] (int band, SpectralOverrideOffset offset)
+        { return processor->getParametricEQParameter (spectralOverrideParameterIndex (band, offset)); };
+        editor->selectBandForTesting (0);
+        const auto token = editor->beginSpectralDensityEditForTesting();
+        expect (token != 0);
+        editor->updateSpectralDensityEditForTesting (token, 35.0f);
+        expect (! local (0, SpectralOverrideOffset::DensityOverride)->getBool());
+        editor->updateSpectralDensityEditForTesting (token, 42.7f);
+        editor->updateSpectralDensityEditForTesting (token, 63.2f);
+        editor->finishSpectralDensityEditForTesting (token);
+        expect (local (0, SpectralOverrideOffset::DensityOverride)->getBool());
+        expectWithinAbsoluteError (local (0, SpectralOverrideOffset::Density)->getUnitsValue(), 0.632f, 0.00001f);
+        expect (! local (1, SpectralOverrideOffset::DensityOverride)->getBool());
+        editor->undoForTesting();
+        expect (! local (0, SpectralOverrideOffset::DensityOverride)->getBool());
+        editor->redoForTesting();
+        expectWithinAbsoluteError (local (0, SpectralOverrideOffset::Density)->getUnitsValue(), 0.632f, 0.00001f);
+        const auto old = editor->beginSpectralDensityEditForTesting();
+        editor->selectBandForTesting (1);
+        const auto fresh = editor->beginSpectralDensityEditForTesting();
+        expect (fresh != 0 && fresh != old);
+        editor->updateSpectralDensityEditForTesting (old, 99.9f);
+        editor->finishSpectralDensityEditForTesting (old);
+        expect (! local (1, SpectralOverrideOffset::DensityOverride)->getBool());
+        editor->updateSpectralDensityEditForTesting (fresh, 17.8f);
+        editor->finishSpectralDensityEditForTesting (fresh);
+        expectWithinAbsoluteError (local (1, SpectralOverrideOffset::Density)->getUnitsValue(), 0.178f, 0.00001f);
+        expectWithinAbsoluteError (local (0, SpectralOverrideOffset::Density)->getUnitsValue(), 0.632f, 0.00001f);
+        setUnits (*processor, spectralBandParameterIndex (1), 0.0f);
+        expect (editor->beginSpectralDensityEditForTesting() == 0);
+    }
+
+    void testDetectorGraphGestures()
+    {
+        beginTest ("detector graph has distinct touch targets and edits only selected key");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 1000.0f, 0.0f, 1.0f);
+        enableBell (*processor, 1, 4000.0f, 0.0f, 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (320, 640);
+        editor->selectBandForTesting (0);
+        expect (editor->enterDetectorGraphForTesting());
+        auto low = editor->detectorHandleForTesting (DynamicFreeKeyOffset::LowHz);
+        auto high = editor->detectorHandleForTesting (DynamicFreeKeyOffset::HighHz);
+        expectEquals (low.getWidth(), 44);
+        expectEquals (high.getHeight(), 44);
+        expect (! low.intersects (high));
+        const auto start = low.getCentre().toFloat();
+        auto getLow = [&] (int band)
+        {
+            return processor->getParametricEQParameter (
+                dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::LowHz))->getUnitsValue();
+        };
+        expect (editor->beginDetectorGraphPointerForTesting (start));
+        editor->dragDetectorGraphPointerForTesting (start.x + 0.0f, false);
+        expectWithinAbsoluteError (getLow (0), 100.0f, 0.01f);
+        editor->dragDetectorGraphPointerForTesting (start.x + 40.0f, false);
+        const auto moved = getLow (0);
+        expect (moved > 200.0f);
+        editor->finishDetectorGraphPointerForTesting();
+        expectWithinAbsoluteError (getLow (1), 100.0f, 0.01f);
+        expectWithinAbsoluteError (processor->getParametricEQParameter (
+            parameterIndex (0, BandParameterOffset::Frequency))->getUnitsValue(), 1000.0f, 0.01f);
+        editor->undoForTesting();
+        expect (! editor->detectorGraphModeForTesting());
+        expectWithinAbsoluteError (getLow (0), 100.0f, 0.01f);
+        editor->redoForTesting();
+        expectWithinAbsoluteError (getLow (0), moved, 0.01f);
+        editor->selectBandForTesting (0);
+        expect (editor->enterDetectorGraphForTesting());
+        low = editor->detectorHandleForTesting (DynamicFreeKeyOffset::LowHz);
+        expect (editor->beginDetectorGraphPointerForTesting (low.getCentre().toFloat()));
+        editor->selectBandForTesting (1);
+        editor->dragDetectorGraphPointerForTesting (300.0f, false);
+        editor->finishDetectorGraphPointerForTesting();
+        expect (! editor->detectorGraphModeForTesting());
+        expectWithinAbsoluteError (getLow (1), 100.0f, 0.01f);
+        expectEquals (editor->activeBandsForTesting(), 2);
+    }
+
+    void testDetectorFrequencyGestures()
+    {
+        beginTest ("independent detector drag, crossing guard, undo and stale gesture safety");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 1000.0f, 0.0f, 1.0f);
+        enableBell (*processor, 1, 4000.0f, 0.0f, 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (480, 800);
+        auto units = [&] (int band, DynamicFreeKeyOffset offset)
+        {
+            return processor->getParametricEQParameter (
+                dynamicFreeKeyParameterIndex (band, offset))->getUnitsValue();
+        };
+        editor->selectBandForTesting (0);
+        const auto token = editor->beginDetectorEditForTesting (DynamicFreeKeyOffset::LowHz);
+        expect (token != 0);
+        editor->updateDetectorEditForTesting (token, 237.4f);
+        editor->updateDetectorEditForTesting (token, 321.7f);
+        editor->finishDetectorEditForTesting (token);
+        expectWithinAbsoluteError (units (0, DynamicFreeKeyOffset::LowHz), 321.7f, 0.01f);
+        expectWithinAbsoluteError (units (0, DynamicFreeKeyOffset::Enable), 1.0f, 0.001f);
+        expectWithinAbsoluteError (units (1, DynamicFreeKeyOffset::LowHz), 100.0f, 0.01f);
+        editor->undoForTesting();
+        expectWithinAbsoluteError (units (0, DynamicFreeKeyOffset::LowHz), 100.0f, 0.01f);
+        expectWithinAbsoluteError (units (0, DynamicFreeKeyOffset::Enable), 0.0f, 0.001f);
+        editor->redoForTesting();
+        expectWithinAbsoluteError (units (0, DynamicFreeKeyOffset::LowHz), 321.7f, 0.01f);
+        const auto high = editor->beginDetectorEditForTesting (DynamicFreeKeyOffset::HighHz);
+        editor->updateDetectorEditForTesting (high, 20.0f);
+        expect (units (0, DynamicFreeKeyOffset::HighHz) > units (0, DynamicFreeKeyOffset::LowHz));
+        editor->selectBandForTesting (1);
+        const auto fresh = editor->beginDetectorEditForTesting (DynamicFreeKeyOffset::LowHz);
+        expect (fresh != 0 && fresh != high);
+        editor->updateDetectorEditForTesting (high, 20000.0f);
+        editor->finishDetectorEditForTesting (high);
+        expectWithinAbsoluteError (units (1, DynamicFreeKeyOffset::LowHz), 100.0f, 0.01f);
+        editor->updateDetectorEditForTesting (fresh, 567.8f);
+        editor->finishDetectorEditForTesting (fresh);
+        expectWithinAbsoluteError (units (1, DynamicFreeKeyOffset::LowHz), 567.8f, 0.01f);
+        expectWithinAbsoluteError (processor->getParametricEQParameter (
+            parameterIndex (1, BandParameterOffset::Frequency))->getUnitsValue(), 4000.0f, 0.01f);
+        setUnits (*processor, spectralBandParameterIndex (1), 1.0f);
+        expect (editor->beginDetectorEditForTesting (DynamicFreeKeyOffset::LowHz) == 0);
+    }
+
+    void testFractionalSlopePopupGestureTokens()
+    {
+        beginTest ("fractional popup changes actual slope; stale events cannot alter a later gesture");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 1000.0f, 0.0f, 1.0f);
+        enableBell (*processor, 1, 4000.0f, 0.0f, 1.0f);
+        for (int band = 0; band < 2; ++band)
+        {
+            setUnits (*processor, parameterIndex (band, BandParameterOffset::Shape),
+                      static_cast<float> (FilterShape::HighCut));
+            setUnits (*processor, parameterIndex (band, BandParameterOffset::Slope), 12.0f);
+        }
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (480, 800);
+        auto slope = [&] (int band)
+        {
+            return processor->getParametricEQParameter (
+                parameterIndex (band, BandParameterOffset::Slope))->getUnitsValue();
+        };
+        editor->selectBandForTesting (0);
+        expect (editor->beginSlopeEditForTesting());
+        const auto oldToken = editor->slopeGestureTokenForTesting();
+        editor->updateSlopeAbsoluteForTesting (oldToken, 17.3f);
+        editor->updateSlopeAbsoluteForTesting (oldToken, 23.7f);
+        expectWithinAbsoluteError (slope (0), 23.7f, 0.001f);
+        editor->finishSlopeTokenForTesting (oldToken);
+        editor->undoForTesting();
+        expectWithinAbsoluteError (slope (0), 12.0f, 0.001f);
+        editor->redoForTesting();
+        expectWithinAbsoluteError (slope (0), 23.7f, 0.001f);
+
+        editor->selectBandForTesting (1);
+        expect (editor->beginSlopeEditForTesting());
+        const auto newToken = editor->slopeGestureTokenForTesting();
+        expect (oldToken != newToken);
+        editor->updateSlopeAbsoluteForTesting (oldToken, 90.0f);
+        editor->finishSlopeTokenForTesting (oldToken);
+        expectWithinAbsoluteError (slope (1), 12.0f, 0.001f);
+        editor->updateSlopeAbsoluteForTesting (newToken, 41.2f);
+        expectWithinAbsoluteError (slope (1), 41.2f, 0.001f);
+        editor->selectBandForTesting (0);
+        editor->updateSlopeAbsoluteForTesting (newToken, 96.0f);
+        editor->finishSlopeTokenForTesting (newToken);
+        expectWithinAbsoluteError (slope (0), 23.7f, 0.001f);
+        expectWithinAbsoluteError (slope (1), 41.2f, 0.001f);
+    }
+
+    void testDirectSlopeGestureAndSelectionSafety()
+    {
+        beginTest ("slope drag snaps normally, Shift is continuous, and selection closes host gesture");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 1000.0f, 0.0f, 1.0f);
+        enableBell (*processor, 1, 4000.0f, 0.0f, 1.0f);
+        setUnits (*processor, parameterIndex (0, BandParameterOffset::Shape),
+                  static_cast<float> (FilterShape::HighCut));
+        setUnits (*processor, parameterIndex (0, BandParameterOffset::Slope), 12.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (1280, 720);
+        editor->selectBandForTesting (0);
+        auto slope = [&] (int band)
+        {
+            return processor->getParametricEQParameter (
+                parameterIndex (band, BandParameterOffset::Slope))->getUnitsValue();
+        };
+        expect (editor->beginSlopeEditForTesting());
+        editor->updateSlopeEditForTesting (12.0f, false);
+        expectWithinAbsoluteError (slope (0), 18.0f, 0.001f);
+        editor->updateSlopeEditForTesting (24.0f, false);
+        expectWithinAbsoluteError (slope (0), 24.0f, 0.001f);
+        editor->endSlopeEditForTesting();
+        editor->undoForTesting();
+        expectWithinAbsoluteError (slope (0), 12.0f, 0.001f);
+        editor->redoForTesting();
+        expectWithinAbsoluteError (slope (0), 24.0f, 0.001f);
+        editor->selectBandForTesting (0);
+        expect (editor->beginSlopeEditForTesting());
+        editor->updateSlopeEditForTesting (5.0f, true);
+        expectWithinAbsoluteError (slope (0), 24.5f, 0.001f);
+        editor->selectBandForTesting (1);
+        editor->updateSlopeEditForTesting (90.0f, true);
+        expectWithinAbsoluteError (slope (0), 24.5f, 0.001f);
+        expect (! editor->beginSlopeEditForTesting(), "non-cut band cannot start slope drag");
+        expectWithinAbsoluteError (slope (1), 12.0f, 0.001f);
+        editor->selectBandForTesting (0);
+        expect (editor->beginSlopeEditForTesting());
+        editor->updateSlopeEditForTesting (-12.0f, false);
+        expectWithinAbsoluteError (slope (0), 24.0f, 0.001f);
+        editor->updateSlopeEditForTesting (5000.0f, true);
+        expectWithinAbsoluteError (slope (0), 96.0f, 0.001f);
+        editor->updateSlopeEditForTesting (-5000.0f, true);
+        expectWithinAbsoluteError (slope (0), 0.0f, 0.001f);
+        editor->endSlopeEditForTesting();
+    }
+
+    void testFractionalSlopeAudioAndEditor()
+    {
+        beginTest ("fractional cut slope reaches hosted parameter and measured audio");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 1000.0f, 0.0f, 1.0f);
+        setUnits (*processor, parameterIndex (0, BandParameterOffset::Shape),
+                  static_cast<float> (FilterShape::HighCut));
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (1280, 720);
+        editor->selectBandForTesting (0);
+        std::array<bool, kMaxBands> mask {};
+        mask[0] = true;
+        editor->applyBandMenuChoiceForTesting (0, mask, 1, 12.5f);
+        expectWithinAbsoluteError (processor->getParametricEQParameter (
+            parameterIndex (0, BandParameterOffset::Slope))->getUnitsValue(), 12.5f, 0.001f);
+        editor->undoForTesting();
+        expectWithinAbsoluteError (processor->getParametricEQParameter (
+            parameterIndex (0, BandParameterOffset::Slope))->getUnitsValue(), 12.0f, 0.001f);
+        editor->redoForTesting();
+        expectWithinAbsoluteError (processor->getParametricEQParameter (
+            parameterIndex (0, BandParameterOffset::Slope))->getUnitsValue(), 12.5f, 0.001f);
+
+        for (auto shape : { FilterShape::LowCut, FilterShape::HighCut })
+        {
+            const double tone = shape == FilterShape::HighCut ? 2000.0 : 500.0;
+            double previousMagnitude = -1.0;
+            for (double slope : { 12.0, 12.5, 18.0, 47.5, 96.0 })
+            {
+                auto engine = std::make_unique<Engine>();
+                engine->prepare (48000.0, 128, 1);
+                BandSettings settings;
+                settings.enabled = true;
+                settings.shape = shape;
+                settings.frequencyHz = 1000.0;
+                settings.slopeDbPerOctave = slope;
+                expect (engine->setBand (0, settings));
+                std::array<float, 128> samples {};
+                float* channels[] = { samples.data() };
+                double inputPower = 0.0, outputPower = 0.0;
+                bool finite = true;
+                for (int block = 0; block < 384; ++block)
+                {
+                    for (int i = 0; i < 128; ++i)
+                    {
+                        const auto x = std::sin (2.0 * kPi * tone
+                            * (block * 128 + i) / 48000.0);
+                        samples[static_cast<std::size_t> (i)] = static_cast<float> (x);
+                        if (block >= 192) inputPower += x * x;
+                    }
+                    engine->process (channels, 1, 128);
+                    for (float y : samples)
+                    {
+                        finite = finite && std::isfinite (y);
+                        if (block >= 192) outputPower += static_cast<double> (y) * y;
+                    }
+                }
+                expect (finite, "all processed samples are finite");
+                const auto measured = std::sqrt (outputPower / inputPower);
+                const auto predicted = std::abs (ResponseCore::bandResponse (
+                    settings, DesignMode::Realtime, 48000.0, tone));
+                expectWithinAbsoluteError (measured, predicted, 0.001,
+                    "measured cut response matches the APEX curve");
+                if (slope == 12.5)
+                    expect (std::abs (measured - previousMagnitude) > 0.0001,
+                        "fractional slope is audible DSP, not rounded to 12 dB/oct");
+                previousMagnitude = measured;
+            }
+        }
+    }
+
+    void testNewBandAutoThresholdAndManualOverride()
+    {
+        beginTest ("new bands default to AUTO; manual edit and old sessions retain intent");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 880.0f, 3.0f, 1.0f);
+        setUnits (*processor, dynamicAutoThresholdParameterIndex (0), 0.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (1280, 720);
+        auto autoMode = [&] (int band)
+        {
+            return processor->getParametricEQParameter (
+                dynamicAutoThresholdParameterIndex (band))->getBool();
+        };
+        editor->selectBandForTesting (0);
+        editor->expandDynamicForTesting (true);
+        editor->refreshForTesting();
+        expect (! autoMode (0), "opening old manual band cannot enable AUTO");
+        editor->createBandForTesting (editor->graphBoundsForTesting().getCentre().toFloat());
+        expectEquals (editor->selectedBandForTesting(), 1);
+        expect (autoMode (1), "new band defaults to automatic threshold");
+        expect (! autoMode (0), "new band does not modify prior band");
+        expect (! processor->getParametricEQParameter (
+            dynamicParameterIndex (1, DynamicBandOffset::Enable))->getBool(),
+            "ordinary new band remains static");
+        editor->expandDynamicForTesting (true);
+        editor->refreshForTesting();
+        expect (autoMode (1), "UI synchronization preserves AUTO");
+        auto* slider = editor->dynamicSlidersForTesting()[0];
+        const auto newValue = slider->getValue() > 0.5 ? 0.25 : 0.75;
+        slider->setValue (newValue, juce::sendNotificationSync);
+        expect (! autoMode (1), "explicit threshold edit selects manual");
+        expectWithinAbsoluteError (processor->getParametricEQParameter (
+            dynamicParameterIndex (1, DynamicBandOffset::Threshold))->getValue(),
+            static_cast<float> (newValue), 0.0001f);
+        editor->undoForTesting();
+        expect (autoMode (1), "undo restores automatic threshold");
+        editor->redoForTesting();
+        expect (! autoMode (1), "redo restores manual threshold");
+        editor.reset();
+        auto reopened = std::make_unique<ApexQ4Editor> (*processor);
+        reopened->setSize (1280, 720);
+        reopened->selectBandForTesting (1);
+        reopened->refreshForTesting();
+        expect (! autoMode (1), "reopen preserves manual threshold");
+        setUnits (*processor, parameterIndex (1, BandParameterOffset::Enabled), 0.0f);
+        reopened->createBandForTesting (reopened->graphBoundsForTesting().getCentre().toFloat());
+        expectEquals (reopened->selectedBandForTesting(), 1);
+        expect (autoMode (1), "recycled slots get the new band AUTO default");
+        expect (! autoMode (0), "unrelated manual band stays unchanged");
+    }
+
+    void testContextualMenuGroupAndStaleSelection()
+    {
+        beginTest ("contextual band commands edit the selected group and reject stale menus");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 930.0f, 5.0f, 1.5f);
+        enableBell (*processor, 1, 2700.0f, -4.0f, 2.0f);
+        enableBell (*processor, 2, 7000.0f, 2.0f, 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (1280, 720);
+        editor->selectBandForTesting (0);
+        const juce::ModifierKeys ctrl (juce::ModifierKeys::ctrlModifier);
+        const auto node = editor->nodeHitAreaForTesting (1).getCentre().toFloat();
+        editor->injectGraphPointerForTesting (node, 0, ctrl);
+        editor->injectGraphPointerForTesting (node, 2, ctrl);
+        expectEquals (editor->selectedBandCountForTesting(), 2);
+        const auto primary = editor->selectedBandForTesting();
+        std::array<bool, kMaxBands> mask {};
+        mask[0] = mask[1] = true;
+        auto units = [&] (int index)
+        {
+            return processor->getParametricEQParameter (index)->getUnitsValue();
+        };
+        const auto unrelatedSlope = units (parameterIndex (2, BandParameterOffset::Slope));
+        editor->applyBandMenuChoiceForTesting (primary, mask, 0,
+                                               static_cast<float> (FilterShape::LowShelf));
+        editor->applyBandMenuChoiceForTesting (primary, mask, 1, 24.0f);
+        editor->applyBandMenuChoiceForTesting (primary, mask, 2, 1.0f);
+        for (int band = 0; band < 2; ++band)
+        {
+            expectWithinAbsoluteError (units (parameterIndex (band, BandParameterOffset::Shape)),
+                                      static_cast<float> (FilterShape::LowShelf), 0.01f);
+            expectWithinAbsoluteError (units (parameterIndex (band, BandParameterOffset::Slope)),
+                                      24.0f, 0.01f);
+            expectWithinAbsoluteError (units (placementParameterIndex (band)), 1.0f, 0.01f);
+        }
+        expectWithinAbsoluteError (units (parameterIndex (2, BandParameterOffset::Shape)),
+                                  static_cast<float> (FilterShape::Bell), 0.01f);
+        expectWithinAbsoluteError (units (parameterIndex (2, BandParameterOffset::Slope)),
+                                  unrelatedSlope, 0.01f);
+        editor->undoForTesting();
+        expectWithinAbsoluteError (units (placementParameterIndex (0)), 0.0f, 0.01f);
+        expectWithinAbsoluteError (units (placementParameterIndex (1)), 0.0f, 0.01f);
+        editor->selectBandForTesting (2);
+        editor->applyBandMenuChoiceForTesting (primary, mask, 1, 48.0f);
+        expectWithinAbsoluteError (units (parameterIndex (0, BandParameterOffset::Slope)), 24.0f, 0.01f);
+        expectWithinAbsoluteError (units (parameterIndex (1, BandParameterOffset::Slope)), 24.0f, 0.01f);
+        expectWithinAbsoluteError (units (parameterIndex (2, BandParameterOffset::Slope)), unrelatedSlope, 0.01f);
+    }
+
     void testGainDialDynamicRingAndBandLimitedTriggerWorkflow()
     {
         beginTest ("manual dynamic GAIN ring: drag creates real hosted"
@@ -129,19 +545,13 @@ private:
 
             expect (editor->gainRingEditableForTesting(),
                 "Bell selected => outer gain dial dynamic ring is interactive");
-            const auto gainBounds = editor->gainKnobBoundsForTesting();
-            const float diameter = static_cast<float> (
-                std::min (gainBounds.getWidth() - 12,
-                          gainBounds.getHeight() - 39));
-            const float radius = std::max (12.0f, diameter * 0.5f);
+            const auto dial = editor->gainDialGeometryForTesting();
             expect (editor->gainRingTouchTargetForTesting ({
-                    gainBounds.getWidth() * 0.5f + radius + 7.0f,
-                    std::max (17.0f, radius + 2.0f) }),
+                    dial.centre.x + dial.radius + 7.0f, dial.centre.y }),
                 "real mouse hit-test catches the OUTER annulus separately"
                 " from normal static gain knob at each tested viewport");
             expect (! editor->gainRingTouchTargetForTesting ({
-                    gainBounds.getWidth() * 0.5f,
-                    std::max (17.0f, radius + 2.0f) }),
+                    dial.centre.x, dial.centre.y }),
                 "inner static GAIN drag is not captured by dynamic ring");
 
             editor->dragGainRangeForTesting (-7.0f);
@@ -754,7 +1164,7 @@ private:
                 "dynamic controls stay within window on desktop and mobile");
             expect (editor->graphBoundsForTesting().contains (area),
                 "expanded controls must not obscure header or footer");
-            expect (area.getHeight() >= 180);
+            expect (area.getHeight() >= 148 && area.getHeight() <= 172);
             expect (! area.expanded (8).intersects (
                         editor->nodeHitAreaForTesting (0)),
                 "expanded dynamics must keep the selected frequency node"
@@ -776,9 +1186,9 @@ private:
                     "whole unified card stays inside the actual FFT graph");
                 expect (shell.contains (hud) && shell.contains (area),
                     "both static and Dynamic EQ controls belong to one shell");
-                expectEquals (shell.getHeight(), 180,
+                expectEquals (shell.getHeight(), 172,
                     "unified desktop card is compact rather than 272px high");
-                expect (shell.getWidth() >= 780 && shell.getWidth() <= 825,
+                expect (shell.getWidth() >= 680 && shell.getWidth() <= 700,
                     "unified card hosts all original interactive band controls");
                 expect (! shell.intersects (
                     editor->selectedTagBoundsForTesting()),
@@ -822,6 +1232,10 @@ private:
                     "compact portrait / short landscape Dynamics temporarily"
                     " replaces the FREQ/GAIN/Q HUD rather than hiding it");
             }
+            const auto listen = editor->detectorListenBoundsForTesting();
+            expect (area.contains (listen) && listen.getWidth() >= 60
+                    && listen.getHeight() >= 30,
+                    "detector LISTEN remains accessible within dynamic panel");
             const auto reset = editor->dynamicResetBoundsForTesting();
             if (! reset.isEmpty())
             {
@@ -837,8 +1251,13 @@ private:
                 expect (slider->isVisible(), "all four controls accessible");
                 expect (area.contains (slider->getBounds()),
                     "each dynamic slider must fit within open panel");
-                expect (slider->getWidth() >= 160);
-                expect (slider->getHeight() >= 20);
+                expectEquals (static_cast<int> (slider->getSliderStyle()),
+                    static_cast<int> (juce::Slider::RotaryHorizontalVerticalDrag));
+                expect (slider->getWidth() >= 60);
+                expect (slider->getHeight() >= 60);
+                for (auto* other : dials)
+                    if (other != slider) expect (! slider->getBounds().intersects (other->getBounds()),
+                        "rotary dynamic controls do not overlap");
             }
             editor->expandDynamicForTesting (false);
             expect (! editor->dynamicPanelVisibleForTesting(),
@@ -1458,7 +1877,7 @@ private:
                     "canonical APEX boot eye remains entirely inside header");
             expect (! bootEye.intersects (editor->presetBoundsForTesting()),
                     "boot logo may never cover the actual preset control");
-            expect (popover.getHeight() <= 136,
+            expect (popover.getHeight() <= 146 && popover.getWidth() <= 382,
                     "no giant inspector covering the entire EQ");
             // Adversarial critic: geometry-only snapshots previously hid
             // collisions between tiny SOLOS, MORE, channel and filter icons.
@@ -1473,7 +1892,7 @@ private:
                         expect (! controls[i].intersects (controls[j]),
                             "no contextual filter, dynamic or SOLO targets overlap");
             }
-            expect (popover.getHeight() <= (size.x < 460 ? 136 : 116),
+            expect (popover.getHeight() <= 146,
                     "contextual strip remains compact across layouts");
             // A visual green status is meaningless if the contextual panel
             // still masks the EQ node being edited, or another active band.

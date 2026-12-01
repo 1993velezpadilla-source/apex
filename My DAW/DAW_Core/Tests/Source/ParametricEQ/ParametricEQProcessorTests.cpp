@@ -62,8 +62,17 @@ public:
         testOutputStageAndPhase9Abi();
         testRealtimeAllocation();
         testSpectralEngineStandalone();
+        testSpectralAdaptiveThreshold();
+        testSpectralAdaptiveTiming();
+        testSpectralResolutionPrototype<1024>();
+        testSpectralResolutionPrototype<2048>();
+        testSpectralResolutionPrototype<4096>();
         testSpectralAlignedBlend();
         testSpectralHostGate();
+        testIndependentSpectralControls();
+        testIndependentDynamicSources();
+        testFreeDetectorFrequencyIsolation();
+        testDetectorKeyAudition();
     }
 
 private:
@@ -620,12 +629,23 @@ private:
         selected.dynamic.rangeDb = 18.0;
         selected.dynamic.attackSeconds = 0.002;
         selected.dynamic.releaseSeconds = 0.03;
+        engine->setActivityBand (0);
         output = input;
         for (int offset = 0; offset < length; offset += 128)
         {
             float* channels[] { output.data() + offset };
             engine->process (channels, 1, std::min (128, length - offset), bands);
         }
+        expectEquals (engine->activity().band, 0);
+        const auto& measured = engine->activity().gainDb;
+        const auto nearBin = static_cast<std::size_t> (std::round (1000.0 * SpectralDynamicsCore::kFftSize / rate));
+        const auto farBin = static_cast<std::size_t> (std::round (5000.0 * SpectralDynamicsCore::kFftSize / rate));
+        expect (measured[nearBin] < -1.0f, "actual resonance-bin gain is reported");
+        expect (std::abs (measured[farBin]) < 0.1f, "unrelated bin has no spectral gain");
+        engine->setActivityBand (1);
+        expectEquals (engine->activity().band, -1, "selection invalidates old meter immediately");
+        engine->reset();
+        expectEquals (engine->activity().band, -1);
         auto amplitude = [] (const std::vector<float>& audio, int start,
                              int count, double hz)
         {
@@ -718,6 +738,155 @@ private:
             expect (std::isfinite (l[static_cast<std::size_t> (i)])
                 && std::isfinite (r[static_cast<std::size_t> (i)]),
                 "spectral engine must not publish nonfinite audio");
+    }
+
+    template <int N>
+    void testSpectralResolutionPrototype()
+    {
+        using Core = SpectralDynamicsCoreT<N>;
+        using Blend = SpectralAlignedBlendT<N>;
+        beginTest ("spectral resolution prototype " + juce::String (N)
+                   + ": exact latency, reconstruction and wet/dry alignment");
+        std::array<typename Core::Band, kMaxBands> bands {};
+        for (double rate : { 44100.0, 48000.0, 96000.0, 192000.0 })
+        {
+            auto blend = std::make_unique<Blend>();
+            blend->prepare (rate);
+            expectEquals (Blend::latencySamples(), N);
+            constexpr int length = N * 5;
+            std::vector<float> input (length), audio (length);
+            for (int i = 0; i < length; ++i)
+                input[static_cast<std::size_t> (i)] = static_cast<float> (
+                    0.17 * std::sin (i * 0.217) + 0.11 * std::sin (i * 0.063));
+            input[0] = 0.5f;
+            audio = input;
+            bool finite = true;
+            for (int i = 0, block = 0; i < length; ++block)
+            {
+                const int count = std::min (length - i, block % 3 == 0 ? 17 : block % 3 == 1 ? 128 : 777);
+                float* ptr[] { audio.data() + i };
+                blend->process (ptr, 1, count, bands, (block / 7) % 2 == 0);
+                i += count;
+            }
+            double error = 0.0;
+            for (int i = 0; i < length; ++i)
+            {
+                finite &= std::isfinite (audio[static_cast<std::size_t> (i)]);
+                const double expected = i < N ? 0.0 : input[static_cast<std::size_t> (i - N)];
+                error = std::max (error, std::abs (audio[static_cast<std::size_t> (i)] - expected));
+            }
+            expect (finite);
+            expect (error < 1.0e-4, "neutral wet/dry transition preserves exact delay");
+            blend->reset();
+            std::fill (audio.begin(), audio.end(), 0.0f);
+            audio[0] = 1.0f;
+            float* ptr[] { audio.data() };
+            blend->process (ptr, 1, length, bands, true);
+            expectWithinAbsoluteError (audio[static_cast<std::size_t> (N)], 1.0f, 0.0001f);
+            expect (std::abs (audio[static_cast<std::size_t> (N-1)]) < 0.0001f);
+            expect (std::abs (audio[static_cast<std::size_t> (N+1)]) < 0.0001f);
+        }
+    }
+
+    void testSpectralAdaptiveTiming()
+    {
+        beginTest ("adaptive spectral timing changes response by frequency; manual is preserved");
+        const auto render = [] (int bin, bool adaptive)
+        {
+            auto engine = std::make_unique<SpectralDynamicsCore>();
+            engine->prepare (48000.0);
+            std::array<SpectralDynamicsCore::Band, kMaxBands> bands {};
+            auto& band = bands[0];
+            band.enabled = true;
+            band.frequencyHz = bin * 48000.0 / SpectralDynamicsCore::kFftSize;
+            band.q = 2.0;
+            band.tilt = false;
+            band.dynamic.enabled = true;
+            band.dynamic.rangeDb = 12.0;
+            band.dynamic.thresholdDb = -60.0;
+            band.dynamic.attackSeconds = 0.04;
+            band.dynamic.releaseSeconds = 0.1;
+            band.adaptiveTiming = adaptive;
+            engine->setActivityBand (0);
+            std::array<float, 128> block {};
+            float* channels[] { block.data() };
+            int sample = 0;
+            for (int b = 0; b < 8; ++b)
+            {
+                for (auto& value : block)
+                    value = static_cast<float> (0.3 * std::sin (2.0 * juce::MathConstants<double>::pi
+                        * bin * sample++ / SpectralDynamicsCore::kFftSize));
+                engine->process (channels, 1, 128, bands);
+            }
+            return std::abs (engine->activity().gainDb[static_cast<std::size_t> (bin)]);
+        };
+        const float lowManual = render (4, false);
+        const float highManual = render (160, false);
+        const float lowAdaptive = render (4, true);
+        const float highAdaptive = render (160, true);
+        expectWithinAbsoluteError (lowManual, highManual, 0.1f);
+        expect (lowAdaptive < lowManual && highAdaptive > highManual);
+        auto processor = std::make_unique<Processor>();
+        auto* parameter = processor->getParametricEQParameter (spectralAdaptiveTimingParameterIndex (23));
+        expect (! parameter->getBool());
+        expectEquals (Processor::getParameterId (spectralAdaptiveTimingParameterIndex (23)),
+                      juce::String ("peq.band24.spectral.adaptiveTiming"));
+        setUnits (*processor, spectralAdaptiveTimingParameterIndex (23), 1.0f);
+        auto bytes = serialise (*processor);
+        auto restored = std::make_unique<Processor>();
+        restored->setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
+        expect (restored->getParametricEQParameter (spectralAdaptiveTimingParameterIndex (23))->getBool());
+        expect (! restored->getParametricEQParameter (spectralAdaptiveTimingParameterIndex (22))->getBool());
+    }
+
+    void testSpectralAdaptiveThreshold()
+    {
+        beginTest ("spectral AUTO follows the baseline but reacts to an emerging resonance");
+        auto engine = std::make_unique<SpectralDynamicsCore>();
+        engine->prepare (48000.0);
+        std::array<SpectralDynamicsCore::Band, kMaxBands> bands {};
+        auto& band = bands[0];
+        band.enabled = true;
+        band.frequencyHz = 1125.0; // exactly bin 24
+        band.q = 2.0;
+        band.density = 0.5;
+        band.tilt = false;
+        band.dynamic.enabled = true;
+        band.dynamic.rangeDb = 12.0;
+        band.dynamic.thresholdDb = -60.0;
+        band.dynamic.attackSeconds = 0.002;
+        band.dynamic.releaseSeconds = 0.03;
+        band.autoThreshold = true;
+        engine->setActivityBand (0);
+        int64_t sample = 0;
+        std::array<float, 128> block {};
+        float* channels[] { block.data() };
+        auto render = [&] (double amplitude, int blocks)
+        {
+            bool finite = true;
+            for (int b = 0; b < blocks; ++b)
+            {
+                for (auto& value : block)
+                    value = static_cast<float> (amplitude * std::sin (
+                        2.0 * juce::MathConstants<double>::pi * 1125.0 * sample++ / 48000.0));
+                engine->process (channels, 1, 128, bands);
+                for (auto v : block) finite &= std::isfinite (v);
+            }
+            expect (finite);
+            return engine->activity().gainDb[24];
+        };
+        expect (std::abs (render (0.02, 1500)) < 0.25f);
+        expect (render (0.20, 24) < -5.0f);
+        expect (std::abs (render (0.20, 1500)) < 0.25f);
+        band.autoThreshold = false;
+        expect (render (0.20, 100) < -5.0f, "manual threshold remains absolute");
+        band.autoThreshold = true;
+        band.dynamic.rangeDb = -12.0;
+        render (0.20, 1500);
+        expect (render (0.02, 24) > 5.0f);
+        expect (std::abs (render (0.0, 300)) < 0.25f, "AUTO does not boost silence");
+        engine->reset();
+        expectEquals (engine->activity().band, -1);
     }
 
     void testSpectralAlignedBlend()
@@ -823,6 +992,224 @@ private:
         }
     }
 
+    void testDetectorKeyAudition()
+    {
+        beginTest ("key audition monitors external detector signal and releases");
+        auto storage = std::make_unique<Processor>();
+        auto& processor = *storage;
+        processor.prepareToPlay (48000.0, 128);
+        configureBell (processor, 0, 1000.0f, 0.0f, 1.0f);
+        setUnits (processor, dynamicParameterIndex (0, DynamicBandOffset::Enable), 1.0f);
+        setUnits (processor, dynamicFilterParameterIndex (0), 0.0f);
+        setUnits (processor, dynamicSourceOverrideParameterIndex (0), 2.0f);
+        juce::AudioBuffer<float> audio (2, 128), key (2, 128);
+        juce::MidiBuffer midi;
+        auto run = [&] (bool submit)
+        {
+            for (int b = 0; b < 20; ++b)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < 128; ++i)
+                    {
+                        audio.setSample (ch, i, 0.0f);
+                        key.setSample (ch, i, 0.2f);
+                    }
+                if (submit) processor.submitExternalDetectorKey (key);
+                else processor.clearExternalDetectorKey();
+                processor.processBlock (audio, midi);
+            }
+            return audio.getSample (0, 127);
+        };
+        run (true);
+        expect (processor.beginAudition (0, 19, true));
+        expectWithinAbsoluteError (run (true), 0.2f, 0.001f);
+        expectWithinAbsoluteError (run (false), 0.0f, 0.001f);
+        processor.endAudition (19);
+        expectWithinAbsoluteError (run (true), 0.0f, 0.001f);
+        expect (! processor.isAuditionHoldingForTesting());
+    }
+
+    void testFreeDetectorFrequencyIsolation()
+    {
+        beginTest ("free detector selects independent frequency range without changing static EQ");
+        auto storage = std::make_unique<Processor>();
+        auto& processor = *storage;
+        processor.prepareToPlay (48000.0, 128);
+        configureBell (processor, 0, 4000.0f, 3.0f, 1.0f);
+        setUnits (processor, dynamicParameterIndex (0, DynamicBandOffset::Enable), 1.0f);
+        setUnits (processor, dynamicParameterIndex (0, DynamicBandOffset::Threshold), -26.0f);
+        setUnits (processor, dynamicParameterIndex (0, DynamicBandOffset::Range), 12.0f);
+        setUnits (processor, dynamicParameterIndex (0, DynamicBandOffset::Attack), 0.001f);
+        setUnits (processor, dynamicParameterIndex (0, DynamicBandOffset::Release), 0.01f);
+        setUnits (processor, dynamicFreeKeyParameterIndex (0, DynamicFreeKeyOffset::Enable), 1.0f);
+        setUnits (processor, dynamicFreeKeyParameterIndex (0, DynamicFreeKeyOffset::LowHz), 600.0f);
+        setUnits (processor, dynamicFreeKeyParameterIndex (0, DynamicFreeKeyOffset::HighHz), 1400.0f);
+        juce::AudioBuffer<float> audio (2, 128);
+        juce::MidiBuffer midi;
+        auto run = [&] (double hz)
+        {
+            bool finite = true;
+            for (int b = 0; b < 300; ++b)
+            {
+                for (int i = 0; i < 128; ++i)
+                {
+                    const auto x = static_cast<float> (0.5 * std::sin (
+                        2.0 * kPi * hz * (b * 128 + i) / 48000.0));
+                    audio.setSample (0, i, x); audio.setSample (1, i, x);
+                }
+                processor.processBlock (audio, midi);
+                for (int i = 0; i < 128; ++i) finite &= std::isfinite (audio.getSample (0, i));
+            }
+            expect (finite);
+            return std::abs (processor.getDynamicGainDbForTesting (0));
+        };
+        expect (run (1000.0) > 1.0, "inside free detector passband");
+        expect (run (80.0) < 0.1, "below free detector passband");
+        expect (run (12000.0) < 0.1, "above free detector passband");
+        expectWithinAbsoluteError (processor.getParametricEQParameter (
+            parameterIndex (0, BandParameterOffset::Frequency))->getUnitsValue(), 4000.0f, 0.01f);
+        expectEquals (Processor::getParameterId (dynamicFreeKeyParameterIndex (23, DynamicFreeKeyOffset::HighHz)),
+                      juce::String ("peq.band24.dynamic.freeKey.highHz"));
+        auto bytes = serialise (processor);
+        auto restored = std::make_unique<Processor>();
+        restored->setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
+        expect (restored->getParametricEQParameter (
+            dynamicFreeKeyParameterIndex (0, DynamicFreeKeyOffset::Enable))->getBool());
+        expectWithinAbsoluteError (restored->getParametricEQParameter (
+            dynamicFreeKeyParameterIndex (0, DynamicFreeKeyOffset::LowHz))->getUnitsValue(), 600.0f, 0.01f);
+        setUnits (processor, dynamicFreeKeyParameterIndex (0, DynamicFreeKeyOffset::Enable), 0.0f);
+        setUnits (processor, dynamicFilterParameterIndex (0), 0.0f);
+        expect (run (80.0) > 1.0, "full-band legacy path restored");
+    }
+
+    void testIndependentDynamicSources()
+    {
+        beginTest ("per-band dynamic source routes internal and external keys independently");
+        auto storage = std::make_unique<Processor>();
+        auto& processor = *storage;
+        processor.prepareToPlay (48000.0, 128);
+        for (int band = 0; band < 2; ++band)
+        {
+            configureBell (processor, band, 1000.0f, 0.0f, 1.0f);
+            setUnits (processor, dynamicParameterIndex (band, DynamicBandOffset::Enable), 1.0f);
+            setUnits (processor, dynamicParameterIndex (band, DynamicBandOffset::Threshold), -30.0f);
+            setUnits (processor, dynamicParameterIndex (band, DynamicBandOffset::Range), 12.0f);
+            setUnits (processor, dynamicParameterIndex (band, DynamicBandOffset::Attack), 0.001f);
+            setUnits (processor, dynamicParameterIndex (band, DynamicBandOffset::Release), 0.01f);
+            setUnits (processor, dynamicFilterParameterIndex (band), 0.0f);
+        }
+        auto* source = processor.getParametricEQParameter (dynamicSourceOverrideParameterIndex (0));
+        expectEquals (source->getNumSteps(), 3);
+        expectEquals (source->getText (0.5f, 0), juce::String ("Internal"));
+        expectWithinAbsoluteError (source->getValueForText ("External"), 1.0f, 0.0001f);
+        expectEquals (Processor::getParameterId (dynamicSourceOverrideParameterIndex (23)),
+                      juce::String ("peq.band24.dynamic.source"));
+        setUnits (processor, dynamicSourceOverrideParameterIndex (0), 1.0f);
+        setUnits (processor, dynamicSourceOverrideParameterIndex (1), 2.0f);
+        juce::AudioBuffer<float> audio (2, 128), key (2, 128);
+        juce::MidiBuffer midi;
+        auto run = [&] (float input, float external)
+        {
+            for (int b = 0; b < 300; ++b)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < 128; ++i)
+                    {
+                        audio.setSample (ch, i, input);
+                        key.setSample (ch, i, external);
+                    }
+                processor.submitExternalDetectorKey (key);
+                processor.processBlock (audio, midi);
+            }
+        };
+        run (0.5f, 0.0f);
+        expect (std::abs (processor.getDynamicGainDbForTesting (0)) > 1.0);
+        expect (std::abs (processor.getDynamicGainDbForTesting (1)) < 0.1);
+        run (0.0f, 0.5f);
+        expect (std::abs (processor.getDynamicGainDbForTesting (0)) < 0.1);
+        expect (std::abs (processor.getDynamicGainDbForTesting (1)) > 1.0);
+        setUnits (processor, dynamicSourceOverrideParameterIndex (0), 0.0f);
+        setUnits (processor, kDynamicSidechainParameter, 1.0f);
+        run (0.0f, 0.5f);
+        expect (std::abs (processor.getDynamicGainDbForTesting (0)) > 1.0,
+                "inherit retains legacy global external routing");
+        auto bytes = serialise (processor);
+        auto restored = std::make_unique<Processor>();
+        restored->setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
+        expectEquals (restored->getParametricEQParameter (
+            dynamicSourceOverrideParameterIndex (1))->getChoiceIndex(), 2);
+        juce::ValueTree legacy { juce::Identifier { Processor::kStateTag } };
+        juce::MemoryBlock oldBytes;
+        {
+            juce::MemoryOutputStream stream (oldBytes, false);
+            legacy.writeToStream (stream);
+        }
+        restored->setStateInformation (oldBytes.getData(), static_cast<int> (oldBytes.getSize()));
+        expectEquals (restored->getParametricEQParameter (
+            dynamicSourceOverrideParameterIndex (1))->getChoiceIndex(), 0);
+    }
+
+    void testIndependentSpectralControls()
+    {
+        beginTest ("spectral density and tilt independently inherit or override per band");
+        auto storage = std::make_unique<Processor>();
+        auto& processor = *storage;
+        setUnits (processor, kSpectralArmParameter, 1.0f);
+        setUnits (processor, kSpectralDensityParameter, 0.35f);
+        setUnits (processor, kSpectralTiltParameter, 1.0f);
+        for (int band = 0; band < 2; ++band)
+        {
+            configureBell (processor, band, band == 0 ? 1000.0f : 5000.0f, 0.0f, 2.0f);
+            setUnits (processor, dynamicParameterIndex (band, DynamicBandOffset::Enable), 1.0f);
+            setUnits (processor, dynamicParameterIndex (band, DynamicBandOffset::Range), 12.0f);
+            setUnits (processor, spectralBandParameterIndex (band), 1.0f);
+        }
+        setUnits (processor, spectralOverrideParameterIndex (0, SpectralOverrideOffset::DensityOverride), 1.0f);
+        setUnits (processor, spectralOverrideParameterIndex (0, SpectralOverrideOffset::Density), 0.8f);
+        setUnits (processor, spectralOverrideParameterIndex (1, SpectralOverrideOffset::TiltOverride), 1.0f);
+        setUnits (processor, spectralOverrideParameterIndex (1, SpectralOverrideOffset::Tilt), 0.0f);
+        processor.prepareToPlay (48000.0, 128);
+        juce::AudioBuffer<float> audio (2, 128);
+        juce::MidiBuffer midi;
+        auto process = [&] { audio.clear(); processor.processBlock (audio, midi); };
+        process();
+        const auto latency = processor.getLatencySamples();
+        expectEquals (latency, SpectralDynamicsCore::kLatencySamples);
+        expect (processor.spectralBandForTesting (0).enabled);
+        expect (processor.spectralBandForTesting (1).enabled);
+        expectWithinAbsoluteError (processor.spectralBandForTesting (0).density, 0.8, 1.0e-6);
+        expectWithinAbsoluteError (processor.spectralBandForTesting (1).density, 0.35, 1.0e-6);
+        expect (processor.spectralBandForTesting (0).tilt);
+        expect (! processor.spectralBandForTesting (1).tilt);
+        setUnits (processor, kSpectralDensityParameter, 0.6f);
+        setUnits (processor, kSpectralTiltParameter, 0.0f);
+        process();
+        expectWithinAbsoluteError (processor.spectralBandForTesting (0).density, 0.8, 1.0e-6);
+        expectWithinAbsoluteError (processor.spectralBandForTesting (1).density, 0.6, 1.0e-6);
+        expect (! processor.spectralBandForTesting (0).tilt);
+        expectEquals (processor.getLatencySamples(), latency);
+        expectEquals (Processor::getParameterId (spectralOverrideParameterIndex (23, SpectralOverrideOffset::Tilt)),
+                      juce::String ("peq.band24.spectral.tilt"));
+        auto bytes = serialise (processor);
+        auto restored = std::make_unique<Processor>();
+        restored->setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
+        expect (restored->getParametricEQParameter (
+            spectralOverrideParameterIndex (0, SpectralOverrideOffset::DensityOverride))->getBool());
+        expect (restored->getParametricEQParameter (
+            spectralOverrideParameterIndex (1, SpectralOverrideOffset::TiltOverride))->getBool());
+        juce::ValueTree legacy { juce::Identifier { Processor::kStateTag } };
+        juce::MemoryBlock oldBytes;
+        {
+            juce::MemoryOutputStream stream (oldBytes, false);
+            legacy.writeToStream (stream);
+        }
+        restored->setStateInformation (oldBytes.getData(), static_cast<int> (oldBytes.getSize()));
+        expect (! restored->getParametricEQParameter (
+            spectralOverrideParameterIndex (0, SpectralOverrideOffset::DensityOverride))->getBool());
+        expect (! restored->getParametricEQParameter (
+            spectralOverrideParameterIndex (1, SpectralOverrideOffset::TiltOverride))->getBool());
+    }
+
     void testSpectralHostGate()
     {
         beginTest ("Phase 10 spectral DSP is opt-in, appended ABI and zero "
@@ -832,8 +1219,16 @@ private:
         processor.prepareToPlay (48000.0, 128);
         expectEquals (kFirstDynamicAutoThresholdParameter, 375,
                       "original Phase 10 ABI ends at index 374");
-        expectEquals (kNumParameters, 399,
-                      "Phase 11 appends exactly 24 AUTO threshold IDs");
+        expectEquals (kFirstDynamicSourceOverrideParameter, 399,
+                      "Phase 11 ends at index 398");
+        expectEquals (kFirstDynamicFreeKeyParameter, 423,
+                      "Per-band source ends at index 422");
+        expectEquals (kFirstSpectralOverrideParameter, 495,
+                      "Custom detector ends at index 494");
+        expectEquals (kFirstSpectralAdaptiveTimingParameter, 591,
+                      "Spectral overrides end at index 590");
+        expectEquals (kNumParameters, 615,
+                      "Adaptive timing appends 24 IDs");
         expectEquals (processor.getLatencySamples(), 0,
                       "existing sessions never inherit spectral lookahead");
         expect (! processor.isSpectralModeArmedForTesting());

@@ -61,8 +61,39 @@ constexpr int kSpectralTiltParameter = kSpectralDensityParameter + 1;
 // Append-only Phase 11: per-band AUTO threshold. No old VST3 identity moves.
 constexpr int kFirstDynamicAutoThresholdParameter = kSpectralTiltParameter + 1;
 constexpr int kDynamicAutoThresholdParameterCount = kMaxBands;
-constexpr int kNumParameters = kFirstDynamicAutoThresholdParameter
+// Append only: 399 existing host IDs remain frozen.
+constexpr int kFirstDynamicSourceOverrideParameter = kFirstDynamicAutoThresholdParameter
                              + kDynamicAutoThresholdParameterCount;
+// Independent custom detector, appended after all 423 existing IDs.
+constexpr int kFirstDynamicFreeKeyParameter = kFirstDynamicSourceOverrideParameter + kMaxBands;
+constexpr int kDynamicFreeKeyParametersPerBand = 3;
+enum class DynamicFreeKeyOffset : int { Enable = 0, LowHz, HighHz };
+constexpr int dynamicFreeKeyParameterIndex (int band, DynamicFreeKeyOffset offset) noexcept
+{
+    return kFirstDynamicFreeKeyParameter + band * kDynamicFreeKeyParametersPerBand
+           + static_cast<int> (offset);
+}
+constexpr int kFirstSpectralOverrideParameter = kFirstDynamicFreeKeyParameter
+                               + kMaxBands * kDynamicFreeKeyParametersPerBand;
+constexpr int kSpectralOverrideParametersPerBand = 4;
+enum class SpectralOverrideOffset : int { DensityOverride = 0, Density, TiltOverride, Tilt };
+constexpr int spectralOverrideParameterIndex (int band, SpectralOverrideOffset offset) noexcept
+{
+    return kFirstSpectralOverrideParameter + band * kSpectralOverrideParametersPerBand
+           + static_cast<int> (offset);
+}
+constexpr int kFirstSpectralAdaptiveTimingParameter = kFirstSpectralOverrideParameter
+                               + kMaxBands * kSpectralOverrideParametersPerBand;
+constexpr int spectralAdaptiveTimingParameterIndex (int band) noexcept
+{
+    return kFirstSpectralAdaptiveTimingParameter + band;
+}
+constexpr int kNumParameters = kFirstSpectralAdaptiveTimingParameter + kMaxBands;
+enum class DynamicSourceOverride : int { Inherit = 0, Internal, External };
+constexpr int dynamicSourceOverrideParameterIndex (int band) noexcept
+{
+    return kFirstDynamicSourceOverrideParameter + band;
+}
 constexpr int dynamicAutoThresholdParameterIndex (int band) noexcept
 {
     return kFirstDynamicAutoThresholdParameter + band;
@@ -124,8 +155,12 @@ static_assert (kOutputGainParameter == 343,
                "Phase 9 output controls must append after Phase 8");
 static_assert (kSpectralArmParameter == 348
                && kFirstDynamicAutoThresholdParameter == 375
-               && kNumParameters == 399,
-               "Phase 11 must only append after all 375 frozen parameters");
+               && kFirstDynamicSourceOverrideParameter == 399
+               && kFirstDynamicFreeKeyParameter == 423
+               && kFirstSpectralOverrideParameter == 495
+               && kFirstSpectralAdaptiveTimingParameter == 591
+               && kNumParameters == 615,
+               "Adaptive timing appends after all 591 frozen parameters");
 
 class ParametricEQParameter final : public juce::AudioProcessorParameterWithID
 {
@@ -148,7 +183,8 @@ public:
         CharacterChoice,
         Pan,
         GainScale,
-        DesignMode
+        DesignMode,
+        DynamicSourceOverrideChoice
     };
 
     ParametricEQParameter (const juce::ParameterID& id, const juce::String& name,
@@ -238,6 +274,11 @@ public:
     const ParametricEQParameter* getParametricEQParameter (int index) const noexcept;
     static juce::String getParameterId (int index);
 
+    void setSpectralActivityBand (int band) noexcept
+    {
+        spectralActivityRequested_.store (band >= 0 && band < kMaxBands ? band : -1,
+                                         std::memory_order_relaxed);
+    }
     void setAnalyzerMode (Analysis::SpectrumTapMode mode) noexcept;
     Analysis::SpectrumTapMode getAnalyzerMode() const noexcept;
     Analysis::SpectrumAnalyzerCore& getAnalyzer() noexcept { return analyzer_; }
@@ -251,7 +292,7 @@ public:
     // not a hosted parameter, is not serialized, and cannot latch across
     // delete, bypass, placement/shape changes, state restore, reset,
     // reprepare, editor teardown, or processor recreation.
-    bool beginAudition (int band, std::uint32_t token) noexcept;
+    bool beginAudition (int band, std::uint32_t token, bool detectorKey = false) noexcept;
     void endAudition (std::uint32_t token) noexcept;
     void cancelAudition() noexcept;
     bool isAuditionHoldingForTesting() const noexcept { return auditionHold_; }
@@ -286,6 +327,9 @@ public:
     {
         return linearKernelGeneration_.load (std::memory_order_acquire);
     }
+    // Only read these audio-owned snapshots in quiescent unit tests.
+    const SpectralDynamicsCore::Band& spectralBandForTesting (int band) const noexcept
+    { return spectralBands_[static_cast<std::size_t> (band)]; }
     bool isSpectralModeArmedForTesting() const noexcept
     {
         return spectralPreparedEnabled_.load (std::memory_order_acquire);
@@ -385,6 +429,24 @@ private:
         dynamicKeyFilterStates_ {};
     std::array<double, kMaxBands> dynamicKeyFilterFrequencyHz_ {};
     std::array<double, kMaxBands> dynamicKeyFilterQ_ {};
+    struct FreeDetectorFilter
+    {
+        bool enabled = false;
+        double lowHz = 0.0, highHz = 0.0;
+        BiquadCoefficients hp {}, lp {};
+        std::array<BiquadState, kMaxChannels> hpState {}, lpState {};
+        void reset() noexcept
+        {
+            for (auto& s : hpState) s.reset();
+            for (auto& s : lpState) s.reset();
+        }
+        float process (int ch, float input) noexcept
+        {
+            const auto lane = static_cast<std::size_t> (ch);
+            return lpState[lane].process (hpState[lane].process (input, hp), lp);
+        }
+    };
+    std::array<FreeDetectorFilter, kMaxBands> dynamicFreeKey_ {};
     std::array<double, kMaxBands> dynamicSmoothedGainDb_ {};
     // AUTO threshold is a real signal-derived, allocation-free baseline,
     // not a GUI switch masquerading as fixed threshold automation.
@@ -398,6 +460,7 @@ private:
         = APEX::Dynamics::DetectorMode::Rms;
     bool dynamicLink_ = true;
     DetectorSource dynamicSource_ = DetectorSource::Internal;
+    std::array<DetectorSource, kMaxBands> dynamicBandSource_ {};
     juce::AudioBuffer<float> dynamicGainScratch_;
     juce::AudioBuffer<float> externalKeyScratch_;
     bool externalKeyValid_ = false;
@@ -408,6 +471,10 @@ private:
     std::atomic<bool> spectralPreparedEnabled_ { false };
     bool spectralAnyBandActive_ = false;
     SpectralAlignedBlend spectralBlend_;
+    std::atomic<int> spectralActivityRequested_ { -1 };
+    int spectralActivityBand_ = -1;
+    int spectralActivityCountdown_ = 0;
+    bool spectralActivityValid_ = false;
     std::array<SpectralDynamicsCore::Band, kMaxBands> spectralBands_ {};
 
 
@@ -463,6 +530,8 @@ private:
     double auditionStep_ = 1.0;
     bool auditionHold_ = false;
     bool auditionReady_ = false;
+    bool auditionDetectorKey_ = false;
+    bool detectorTapReady_ = false;
 
     CharacterCore characterCore_;
     ResponseCore responseCore_;

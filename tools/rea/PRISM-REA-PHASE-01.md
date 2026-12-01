@@ -1,0 +1,7 @@
+# Prism REA Phase 01 — 2026-12-01
+Restored the four private Library portable backup parts; all part checksums matched. Reassembled archive SHA256: 49f9054f77b3db38c03d57b64137fb76922ea76edaab85e7c31b292dc9b47252. REA CLI 6.10.1; doctor confirms Ghidra 12.2, Java 25.0.5.1, Linux x64. Target SHA256 b2f60a936d6949b8c0dae0342ca639df726d1c765bb6e9c0d781b8bd93ee6f4c.
+Successful direct REA commands (exit 0):
+- inspect-native-exports: complete, 2 exports; evidence ev_1eba0ad538a832610ccccaf2b426f636e4c5e946ee75c071bc68d71f10abc595.
+- inspect-pe-imports: complete, 13 DLLs, 260 imports, zero delay imports; evidence ev_6b0a1b143e4c78117fef30be125bc292899b846d345e0a513b8003dbe9f2a711.
+- inspect-pe-resources: complete, 331 resources, 666 examined directory entries; evidence ev_5311995fc03570eeececfd79d1766721bc54d73f945c3b00b61c486e430e4d13.
+Deep analyze --provider ghidra --snapshot was actually launched, then cancelled at the 200-second execution limit during read_binary_inventory_summary. No completed snapshot or internal DSP findings. The ELF-only layout command was unavailable and is not counted as a successful probe. No proprietary source, assets, or target binary committed. No DSP parity or code modification certified by this phase. Next prerequisite: complete deep analysis in a longer-running authorized environment; use behavioral measurements to guide independently implemented APEX code.
