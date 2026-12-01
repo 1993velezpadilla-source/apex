@@ -1,0 +1,3 @@
+# Phase 85 — Android white-screen report
+
+Physical ARM64 screenshot shows white startup. Root cause unknown without logcat. Commit 729b6bd defers processor/editor/device manager construction and device enumeration until explicit user actions; uses native-title/fullscreen pattern of existing Android probe. No DSP change. Separate preview .r2 install ID avoids disposable signer conflicts. Version 0.3.1 exporter. x86_64 API35 emulator job captures two startup frames and logs, checks alive process and expected APEX panel background. This does not certify physical ARM64 or audio. New compile/runtime results pending. Do not describe the original APK as launch-certified. Production APEX untouched.

@@ -10,15 +10,19 @@ on:
 permissions:
   contents: read
 jobs:
-  android-arm64:
+  android-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
       - name: Install JUCE host build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends git ninja-build cmake pkg-config xvfb libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev libgtk-3-dev libwebkit2gtk-4.1-dev libcurl4-openssl-dev
+          sudo apt-get install -y --no-install-recommends python3-pil git ninja-build cmake pkg-config xvfb libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev libgtk-3-dev libwebkit2gtk-4.1-dev libcurl4-openssl-dev
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -55,6 +59,9 @@ jobs:
           set -euo pipefail
           PROJUCER=$(find /tmp/apex-juce-host -type f -name Projucer -perm /111 | head -n 1)
           test -x "$PROJUCER"
+          if [ "${{ matrix.abi }}" = x86_64 ]; then
+            sed -i 's/androidArchitectures="arm64-v8a"/androidArchitectures="x86_64"/g' Research/LiveTuneV3/Native/APEXLiveTuneV3Research.jucer
+          fi
           xvfb-run -a "$PROJUCER" --resave Research/LiveTuneV3/Native/APEXLiveTuneV3Research.jucer
           test -f Research/LiveTuneV3/Native/Builds/Android/gradlew
           python3 - <<'PY'
@@ -101,21 +108,46 @@ jobs:
           mapfile -t apks < <(find Research/LiveTuneV3/Native/Builds/Android/app/build/outputs/apk -type f -name '*release*.apk')
           test "${#apks[@]}" -eq 1
           "$tools/zipalign" -f -p 4 "${apks[0]}" /tmp/v3-aligned.apk
-          output="v3-android-apk/APEX-Live-Tune-V3-Research-ARM64.apk"
+          output="v3-android-apk/APEX-Live-Tune-V3-Research-${{ matrix.abi }}.apk"
           "$tools/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$output" /tmp/v3-aligned.apk
           "$tools/apksigner" verify --verbose "$output"
           unzip -Z1 "$output" > /tmp/v3-entries
-          grep -qx 'lib/arm64-v8a/libjuce_jni.so' /tmp/v3-entries
+          grep -qx 'lib/${{ matrix.abi }}/libjuce_jni.so' /tmp/v3-entries
           grep -qx 'classes.dex' /tmp/v3-entries
-          if grep '^lib/' /tmp/v3-entries | grep -v '^lib/arm64-v8a/'; then exit 1; fi
+          if grep '^lib/' /tmp/v3-entries | grep -v '^lib/${{ matrix.abi }}/'; then exit 1; fi
           "$tools/aapt" dump badging "$output" | tee v3-android-apk/APK-IDENTITY.txt
-          grep -F "package: name='com.xziel.apex.livetunev3research'" v3-android-apk/APK-IDENTITY.txt
+          grep -F "package: name='com.xziel.apex.livetunev3research.r2'" v3-android-apk/APK-IDENTITY.txt
           grep -F "android.permission.RECORD_AUDIO" v3-android-apk/APK-IDENTITY.txt
           cp Research/LiveTuneV3/Native/ANDROID_MONITOR_README.txt v3-android-apk/
           sha256sum "$output" > v3-android-apk/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: APEX-Live-Tune-V3-Android-ARM64-RESEARCH
+          name: APEX-Live-Tune-V3-Android-${{ matrix.abi }}-RESEARCH
           path: v3-android-apk/
           if-no-files-found: error
+          retention-days: 14
+      - name: Enable KVM for emulator
+        if: matrix.abi == 'x86_64'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify actual startup screen without opening audio
+        if: matrix.abi == 'x86_64'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: /usr/bin/python3 Research/LiveTuneV3/Native/verify_android_startup.py v3-android-apk/APEX-Live-Tune-V3-Research-x86_64.apk
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.abi == 'x86_64'
+        with:
+          name: APEX-V3-Android-Actual-Startup-Evidence
+          path: v3-startup-evidence/
+          if-no-files-found: warn
           retention-days: 14

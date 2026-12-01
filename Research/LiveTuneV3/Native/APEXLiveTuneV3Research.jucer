@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <JUCERPROJECT id="ATL3R1" name="APEXLiveTuneV3Research" projectType="guiapp"
-              jucerFormatVersion="1" version="0.3.0" companyName="Xziel"
-              bundleIdentifier="com.xziel.apex.livetunev3research" useAppConfig="1"
+              jucerFormatVersion="1" version="0.3.1" companyName="Xziel"
+              bundleIdentifier="com.xziel.apex.livetunev3research.r2" useAppConfig="1"
               addUsingNamespaceToJuceHeader="0"
               cppLanguageStandard="17"
               defines="JUCE_PLUGINHOST_VST3=0 JUCE_ASIO=0 JUCE_USE_CURL=0">
