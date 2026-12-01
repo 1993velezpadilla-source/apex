@@ -89,7 +89,8 @@ public:
             || selectionStart_ < 0 || selectionEnd_ <= selectionStart_)
             return false;
         auto* track = tracks_.getTrack(trackId_);
-        return track != nullptr && laneId != track->getTargetPlaylistId();
+        if (!track || laneId == track->getTargetPlaylistId()) return false;
+        return visiblePlaylistIds(*track).contains(laneId);
     }
 
     bool isBatchSelected(const TrackID& id,const juce::String& lane) const
@@ -104,7 +105,8 @@ public:
     void selectFromTrackHeader(const TrackID& id,const juce::String& lane,juce::ModifierKeys mods)
     {
         auto* track=tracks_.getTrack(id);
-        if(!track || id!=trackId_) return;
+        if(!track || id!=trackId_ || !visiblePlaylistIds(*track).contains(lane)) return;
+        grabKeyboardFocus();
         if(batch_.mode || mods.isCtrlDown() || mods.isCommandDown() || mods.isShiftDown())
         {
             batch_.toggle(lane,eligibleBatchLanes(*track),mods.isShiftDown());
@@ -114,6 +116,7 @@ public:
         {
             selectedPlaylist_=lane;
             selectionStart_=selectionEnd_=-1;
+            ++contextGeneration_;
         }
         if(onSelectionChanged) onSelectionChanged();
         repaint();
@@ -351,6 +354,12 @@ public:
             if (onClose) onClose();
             return true;
         }
+        if (!mods.isShiftDown() && !mods.isAltDown() && !mods.isCtrlDown()
+            && !mods.isCommandDown()
+            && (key.getKeyCode()==juce::KeyPress::upKey || key.getKeyCode()==juce::KeyPress::downKey))
+        {
+            return navigateTake(key.getKeyCode()==juce::KeyPress::upKey?-1:1);
+        }
         if (mods.isShiftDown() && mods.isAltDown()
             && key.getKeyCode() == juce::KeyPress::upKey)
         {
@@ -361,14 +370,15 @@ public:
             && key.getKeyCode() == 'S' && selectedPlaylist_.isNotEmpty())
         {
             if (auto* track = tracks_.getTrack(trackId_))
-                if (track->soloPlaylistLane(selectedPlaylist_))
+                if (modificationAllowed() && visiblePlaylistIds(*track).contains(selectedPlaylist_)
+                    && track->soloPlaylistLane(selectedPlaylist_))
                     notifyMutation();
             return true;
         }
-        if (mods.isShiftDown() && key.getKeyCode() == juce::KeyPress::rightKey)
+        if (mods.isShiftDown() && !mods.isAltDown() && key.getKeyCode() == juce::KeyPress::rightKey)
         {
             if (auto* track = tracks_.getTrack(trackId_))
-                if (track->showPlaylistAsMain(track->getTargetPlaylistId()))
+                if (modificationAllowed() && track->showPlaylistAsMain(track->getTargetPlaylistId()))
                     notifyMutation();
             return true;
         }
@@ -429,8 +439,8 @@ public:
                 ((inlineMode_ ? inlineTakeHeight_ : 66) - 25) / 2), 27, 25)
                 .contains(e.getPosition()))
         {
-            track->soloPlaylistLane(playlistId);
-            notifyMutation();
+            if(modificationAllowed() && track->soloPlaylistLane(playlistId))
+                notifyMutation();
             return;
         }
         if (getArrowBounds(y).contains(e.getPosition()))
@@ -449,14 +459,13 @@ public:
                 repaint();
                 return;
             }
-            selectedPlaylist_ = playlistId;
-            selectionStart_ = selectionEnd_ = -1;
-            if (onSelectionChanged) onSelectionChanged();
+            selectFromTrackHeader(trackId_,playlistId,e.mods);
             repaint();
             return;
         }
         if (getTimelineBounds(y).contains(e.getPosition()))
         {
+            ++contextGeneration_;
             selectedPlaylist_ = playlistId;
             dragAnchor_ = sampleForX(e.x);
             selectionStart_ = selectionEnd_ = dragAnchor_;
@@ -534,17 +543,44 @@ private:
         return id.isNotEmpty() && id!="main" && id!=track.getMainPlaylistId()
             && id!=track.getTargetPlaylistId();
     }
-    static juce::StringArray eligibleBatchLanes(const Track& track)
+    juce::StringArray visiblePlaylistIds(const Track& track) const
     {
         juce::StringArray result;
-        int row=0;
         for(const auto& lane:track.getPlaylists())
         {
-            if(lane.id==track.getMainPlaylistId()) continue;
-            if(row++>=TrackPlaylistInlineLayoutCore::maxTakeRows) break;
-            if(isBatchEligible(track,lane.id)) result.add(lane.id);
+            if(inlineMode_ && lane.id==track.getMainPlaylistId()) continue;
+            if(inlineMode_ && result.size()>=TrackPlaylistInlineLayoutCore::maxTakeRows) break;
+            result.add(lane.id);
         }
         return result;
+    }
+    juce::StringArray eligibleBatchLanes(const Track& track) const
+    {
+        auto result=visiblePlaylistIds(track);
+        for(int i=result.size()-1;i>=0;--i)
+            if(!isBatchEligible(track,result[i])) result.remove(i);
+        return result;
+    }
+    bool navigateTake(int direction)
+    {
+        auto* track=tracks_.getTrack(trackId_);
+        if(!track || selectionDragging_ || batch_.mode) return false;
+        const auto visible=visiblePlaylistIds(*track);
+        if(visible.isEmpty()) return false;
+        const auto current=visible.indexOf(selectedPlaylist_);
+        const int next=current<0?(direction<0?visible.size()-1:0)
+            :juce::jlimit(0,visible.size()-1,current+direction);
+        const auto id=visible[next];
+        selectFromTrackHeader(trackId_,id,{});
+        if(!inlineMode_)
+        {
+            const int top=next*66;
+            const int available=juce::jmax(0,getHeight()-105);
+            if(top<scrollY_) scrollY_=top;
+            else if(top+66>scrollY_+available) scrollY_=juce::jmax(0,top+66-available);
+        }
+        repaint();
+        return true;
     }
     void confirmBatchRemoval(const juce::StringArray& ids)
     {
@@ -697,9 +733,24 @@ private:
     void notifyMutation()
     {
         TrackPlaylistCompCore::publishPlaybackVisibility(tracks_, clips_);
+        ++contextGeneration_;
         if(auto* track=tracks_.getTrack(trackId_))
+        {
             batch_.prune(eligibleBatchLanes(*track));
-        else batch_.clear();
+            if(!visiblePlaylistIds(*track).contains(selectedPlaylist_))
+            {
+                selectedPlaylist_.clear();
+                selectionStart_=selectionEnd_=-1;
+                selectionDragging_=false;
+            }
+        }
+        else
+        {
+            batch_.clear();
+            selectedPlaylist_.clear();
+            selectionStart_=selectionEnd_=-1;
+            selectionDragging_=false;
+        }
         recalculateView(false);
         preflightThumbnails();
         if (onChanged) onChanged();
@@ -718,9 +769,8 @@ private:
     void promote()
     {
         auto* track = tracks_.getTrack(trackId_);
-        if (!track || !modificationAllowed() || selectedPlaylist_.isEmpty()
-            || selectedPlaylist_ == track->getTargetPlaylistId()
-            || selectionStart_ < 0 || selectionEnd_ <= selectionStart_) return;
+        if (!track || !modificationAllowed()
+            || !canPromoteForLane(trackId_,selectedPlaylist_)) return;
         if (onPromoteChecked && onPromoteChecked(trackId_,selectedPlaylist_,
             track->getTargetPlaylistId(),selectionStart_,selectionEnd_))
             notifyMutation();
@@ -728,7 +778,7 @@ private:
     void openPlaylistMenu(const juce::String& id, juce::Point<int> anchor)
     {
         auto* track = tracks_.getTrack(trackId_);
-        if (!track) return;
+        if (!track || !visiblePlaylistIds(*track).contains(id)) return;
         juce::PopupMenu menu;
         // PopupMenu callbacks run asynchronously, and the user can close the
         // project (destroying the panel) while a menu is still open.
@@ -737,12 +787,13 @@ private:
         // A newer wheel, project/view switch or deleted lane invalidates them.
         const auto originTrack = trackId_;
         const auto generation = ++contextGeneration_;
-        const auto validContext = [weakThis, originTrack, generation, id]() -> Track*
+        const auto manifestAtOpen=track->getPlaylistState();
+        const auto validContext = [weakThis, originTrack, generation, id, manifestAtOpen]() -> Track*
         {
             if (!weakThis || weakThis->contextGeneration_ != generation
                 || weakThis->trackId_ != originTrack) return nullptr;
             auto* t = weakThis->tracks_.getTrack(originTrack);
-            if (!t) return nullptr;
+            if (!t || !t->getPlaylistState().isEquivalentTo(manifestAtOpen)) return nullptr;
             for (const auto& lane : t->getPlaylists())
                 if (lane.id == id) return t;
             return nullptr;
@@ -774,7 +825,7 @@ private:
             {
                 // Do not toggle a newly changed audition state by mistake.
                 if ((t->getAuditionPlaylistId() == id) != isAuditioned) return;
-                if (t->soloPlaylistLane(id)) weakThis->notifyMutation();
+                if (weakThis->modificationAllowed() && t->soloPlaylistLane(id)) weakThis->notifyMutation();
             }
         });
         menu.addSeparator();
@@ -833,24 +884,7 @@ private:
             menu.addItem("Delete Playlist", track->getAuditionPlaylistId().isEmpty(), false,
                 [weakThis,validContext,id]
             {
-                if(!validContext() || !weakThis->modificationAllowed()) return;
-                juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::WarningIcon,
-                    "Delete Playlist", "Remove this take and its clips from the session? Audio files will remain on disk. You can undo this edit.",
-                    "Delete", "Cancel", weakThis.getComponent(),
-                    juce::ModalCallbackFunction::create([weakThis,validContext,id](int result)
-                    {
-                        if(result!=1 || !validContext() || !weakThis->modificationAllowed()
-                            || !weakThis->onEditChecked) return;
-                        if(weakThis->onEditChecked(weakThis->trackId_,{id},{}))
-                        {
-                            if(weakThis->selectedPlaylist_==id)
-                            {
-                                weakThis->selectedPlaylist_.clear();
-                                weakThis->selectionStart_=weakThis->selectionEnd_=-1;
-                            }
-                            weakThis->notifyMutation();
-                        }
-                    }));
+                if(validContext()) weakThis->confirmBatchRemoval({id});
             });
         if (isBatchEligible(*track,id))
             menu.addItem(batch_.ids.contains(id)?"Deselect Take":"Select Take for Batch",true,false,
@@ -859,7 +893,7 @@ private:
                 if(auto* t=validContext())
                 {
                     weakThis->batch_.mode=true;
-                    weakThis->batch_.toggle(id,eligibleBatchLanes(*t),false);
+                    weakThis->batch_.toggle(id,weakThis->eligibleBatchLanes(*t),false);
                     ++weakThis->contextGeneration_;
                     if(weakThis->onSelectionChanged) weakThis->onSelectionChanged();
                     weakThis->repaint();
@@ -885,6 +919,26 @@ private:
                     weakThis->repaint();
                 }
             });
+        juce::PopupMenu navigation;
+        const auto visible=visiblePlaylistIds(*track);
+        const auto index=visible.indexOf(id);
+        navigation.addItem("Previous Take",index>0,false,[weakThis,validContext,id]
+        {
+            if(validContext())
+            {
+                weakThis->selectFromTrackHeader(weakThis->trackId_,id,{});
+                weakThis->navigateTake(-1);
+            }
+        });
+        navigation.addItem("Next Take",index>=0 && index+1<visible.size(),false,[weakThis,validContext,id]
+        {
+            if(validContext())
+            {
+                weakThis->selectFromTrackHeader(weakThis->trackId_,id,{});
+                weakThis->navigateTake(1);
+            }
+        });
+        menu.addSubMenu("Navigate Takes",navigation,!batch_.mode && visible.size()>1);
         const auto mainAtOpen = track->getMainPlaylistId();
         menu.addItem("Duplicate Main", true, false, [weakThis, validContext, mainAtOpen]
         {
