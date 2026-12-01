@@ -9,11 +9,13 @@ void check(bool v){++checks;if(!v)++failures;}
 void run(double sr,double hz){
     auto a=std::make_unique<CorrectionController>(),b=std::make_unique<CorrectionController>(),old=std::make_unique<CorrectionController>();
     check(a->prepare(sr,AcquisitionProfile::ExperimentalRecent10ms));
-    check(b->prepare(sr,AcquisitionProfile::ExperimentalRecentVoicing));
+    check(b->prepare(sr,AcquisitionProfile::ExperimentalRecent10ms));
     check(old->prepare(sr,AcquisitionProfile::ExperimentalRecentVoicing));
     check(a->analysisWindow()==old->analysisWindow());
     check(a->analysisHop()==int(std::round(sr*.010)));
     check(old->analysisHop()==int(std::round(sr*.020)));
+    check(a->analysisHop()==b->analysisHop());
+    check(a->analysisWindow()==b->analysisWindow());
     const int n=int(sr*.36);
     std::vector<float>x(n);
     std::vector<double>ra(n),rb(n),ro(n),fa(n),fb(n),fo(n);
