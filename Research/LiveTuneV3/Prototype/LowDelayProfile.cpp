@@ -51,9 +51,70 @@ void run(double sr,double hz,double ratio,bool dynamic){
     std::printf("LowDelay sr=%.0f hz=%.0f ratio=%.2f dynamic=%d min_ms=%.6f max_ms=%.6f boundary=%u mixed=%u energy_ratio=%.8f step_ratio=%.8f\n",
         sr,hz,ratio,int(dynamic),1000*lo/sr,1000*hi/sr,boundary,mixed,eb/ea,stepB/std::max(stepA,1e-12));
 }
+// Compare the actual native acquisition profile with only the transport changed.
+// Diagnostics do not certify subjective quality or fixed host PDC.
+void nativeProfileAB(double sr,double base,int block){
+    using namespace apex::v3;
+    VocalCorrectionPrototype a,b;
+    check(a.prepare(sr,TransportProfile::Standard25ms,AcquisitionProfile::ExperimentalRecent10ms));
+    check(b.prepare(sr,TransportProfile::Experimental20ms,AcquisitionProfile::ExperimentalRecent10ms));
+    constexpr int epochs=6;
+    const int segment=int(sr*.16),n=segment*epochs;
+    std::vector<float>x(n),y(n),z(n);
+    double phase=0;
+    for(int i=0;i<n;++i){
+        const int event=i/segment;
+        const double t=i/sr;
+        const double f=base*(event==1?1.5:event==3?.75:event==4?2.:1.)
+                           *std::exp2(.025*std::sin(2*pi*5*t));
+        phase+=2*pi*f/sr;
+        // Short smooth boundaries around the unvoiced interval.
+        const int within=i%segment;
+        const double edge=std::min(1.,std::min(within,segment-1-within)/(sr*.008));
+        const double env=(event==2?0.:((event==1||event==3)?edge:1.));
+        const double envelope=env*std::min(1.,std::min(i,n-1-i)/(sr*.008));
+        x[i]=float(envelope*(.30*std::sin(phase)+.11*std::sin(2*phase+.3)+.04*std::sin(3*phase+.7)));
+    }
+    for(int event=0;event<epochs;++event){
+        Controls c{};
+        c.retuneMs=event==0?20.:event==4?100.:0.;
+        c.humanize=event==4?.5:0.;
+        c.flexTune=event==5?.25:0.;
+        c.mask=event==3?0xAB5:0xFFF;
+        check(a.setControls(c));check(b.setControls(c));
+        const int end=(event+1)*segment;
+        for(int at=event*segment;at<end;){
+            const int count=std::min(block,end-at);
+            a.process(x.data()+at,y.data()+at,count);
+            b.process(x.data()+at,z.data()+at,count);
+            at+=count;
+        }
+    }
+    check(a.nominalDelaySamples()==int(std::round(sr*.025)));
+    check(b.nominalDelaySamples()==int(std::round(sr*.020)));
+    for(int event=0;event<epochs;++event){
+        double ea=0,eb=0,peakA=0,peakB=0,stepA=0,stepB=0;
+        unsigned overA=0,overB=0;
+        for(int i=event*segment;i<(event+1)*segment;++i){
+            check(std::isfinite(y[i])&&std::isfinite(z[i]));
+            ea+=double(y[i])*y[i];eb+=double(z[i])*z[i];
+            peakA=std::max(peakA,std::abs(double(y[i])));
+            peakB=std::max(peakB,std::abs(double(z[i])));
+            overA+=std::abs(y[i])>1.f;overB+=std::abs(z[i])>1.f;
+            if(i>0){
+                stepA=std::max(stepA,std::abs(double(y[i])-y[i-1]));
+                stepB=std::max(stepB,std::abs(double(z[i])-z[i-1]));
+            }
+        }
+        if(event!=2)check(ea>1e-6&&eb>1e-6);
+        std::printf("NativeProfileAB sr=%.0f base=%.0f block=%d event=%d rms25=%.9g rms20=%.9g peak25=%.9g peak20=%.9g step25=%.9g step20=%.9g over25=%u over20=%u\n",
+            sr,base,block,event,std::sqrt(ea/segment),std::sqrt(eb/segment),peakA,peakB,stepA,stepB,overA,overB);
+    }
+}
 }
 int main(){
     for(double sr:{44100.,48000.,96000.}){
+        for(double base:{82.,164.,330.})for(int block:{64,128,256})nativeProfileAB(sr,base,block);
         impulse<apex::v3::VocalCorrectionPrototype>(sr,false);
         impulse<apex::v3::FormantCorrectionPrototype>(sr,true);
         for(double hz:{55.,110.,220.,440.,1000.})
