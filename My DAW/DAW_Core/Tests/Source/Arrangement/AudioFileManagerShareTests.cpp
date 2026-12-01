@@ -1439,7 +1439,24 @@ public:
                         std::vector<Copy::Snapshot>{source},
                         std::vector<Copy::Destination>{{newId,"vocal-track","covered-take",at}},
                         "Copy to Playlist",[&]{return transferAllowed;},Copy::Changed{},fx);
-                    auto replacement=std::make_unique<Replace>(std::move(remove),std::move(copy),"Copy to Playlist");
+                    const auto preflight=ArrangementEditor::playlistReplacementPreflight(clips,
+                        ArrangementEditor::playlistOriginalSpans(saved),
+                        ArrangementEditor::playlistCopySpans({source},{{newId,"vocal-track","covered-take",at}}),allow);
+                    auto replacement=std::make_unique<Replace>(std::move(remove),std::move(copy),
+                        "Copy to Playlist",Replace::Changed{},preflight);
+                    auto* blocker=clips.createAudioClip("Unrelated late clip",juce::File());
+                    if(!blocker) {expect(false); return;}
+                    blocker->setTrackID("vocal-track");
+                    blocker->setPlaylistId("covered-take");
+                    blocker->setStartPosition(at+1);
+                    blocker->setLength(1);
+                    const auto blockerId=blocker->getID();
+                    const auto* oldObject=clips.getClip(oldId);
+                    expect(!replacement->tryExecute());
+                    expect(clips.getClip(oldId)==oldObject && !clips.getClip(newId));
+                    expect(tuning.matchesEditSnapshot(oldId,*tune));
+                    expect(clips.getClip(blockerId)==blocker);
+                    expect(clips.deleteClip(blockerId));
                     auto& h=DAW::CommandManager::getInstance();
                     h.clearHistory();
                     transferAllowed=false;
@@ -1448,6 +1465,19 @@ public:
                     expect(tuning.matchesEditSnapshot(oldId,*tune));
                     transferAllowed=true;
                     expect(h.executeChecked(std::move(replacement)));
+                    auto* late=clips.createAudioClip("Late undo collision",juce::File());
+                    if(!late) {expect(false); return;}
+                    late->setTrackID("vocal-track");
+                    late->setPlaylistId("covered-take");
+                    late->setStartPosition(at+1);
+                    late->setLength(1);
+                    const auto lateId=late->getID();
+                    const auto* newObject=clips.getClip(newId);
+                    expect(!h.undo());
+                    expectEquals(h.getUndoCount(),1);
+                    expect(clips.getClip(newId)==newObject && !clips.getClip(oldId));
+                    expect(tuning.matchesEditSnapshot(newId,snapshots[0]));
+                    expect(clips.deleteClip(lateId));
                     for(int cycle=0;cycle<32;++cycle)
                     {
                         expectEquals(h.getUndoCount(),1);
