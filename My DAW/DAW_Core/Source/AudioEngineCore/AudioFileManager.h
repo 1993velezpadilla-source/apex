@@ -23,6 +23,13 @@ public:
         formatManager_.registerBasicFormats(); // WAV, AIFF, FLAC, OGG, MP3
     }
 
+    // Exact path identity is shared by the project reload and decoded
+    // source cache. Case-folding aliases distinct files on Android/Linux.
+    static std::string sourceIdentityKey(const juce::File& file)
+    {
+        return file.getFullPathName().toStdString();
+    }
+
     struct CachedAudio
     {
         juce::AudioBuffer<float> buffer;
@@ -776,7 +783,7 @@ private:
 
     static std::string makeSourceKey(const juce::File& file)
     {
-        return file.getFullPathName().toStdString();
+        return sourceIdentityKey(file);
     }
 
     std::shared_ptr<CachedAudio> findDecodedSource(const juce::File& file) const

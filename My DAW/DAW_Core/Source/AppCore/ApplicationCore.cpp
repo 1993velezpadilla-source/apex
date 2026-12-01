@@ -2072,9 +2072,16 @@ void ApplicationCore::logOfflinePluginChains(double sampleRate, int samplesPerBl
     }
 }
 
-void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::String&)> progress)
+void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::String&)> progress,
+                                       juce::StringArray* mediaIssues)
 {
     audioFileManager_.clearAll();
+    if(mediaIssues) mediaIssues->clear();
+    const auto reportIssue=[mediaIssues](const juce::String& issue)
+    {
+        juce::Logger::writeToLog("[PROJECT MEDIA] "+issue);
+        if(mediaIssues) mediaIssues->add(issue);
+    };
     struct ReloadRequest
     {
         TrackID clipId;
@@ -2093,12 +2100,15 @@ void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::
             const auto source = ac->getSourceFile();
             if (source.existsAsFile())
             {
-                const auto key = source.getFullPathName().toLowerCase().toStdString();
+                const auto key = AudioFileManager::sourceIdentityKey(source);
                 auto [it, inserted] = sourceIndices.emplace(key, uniqueSources.size());
                 if (inserted)
                     uniqueSources.push_back(source);
                 reloadRequests.push_back({ ac->getID(), source, it->second });
             }
+            else
+                reportIssue("Missing source for clip "+ac->getID()+" (playlist "
+                    +ac->getPlaylistId()+"): "+source.getFullPathName());
         }
     }
 
@@ -2152,6 +2162,17 @@ void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::
     {
         const auto published = audioFileManager_.publishPreparedForClip(
             request.clipId, prepared[request.preparedIndex]);
+
+        if(!published.success)
+            reportIssue("Could not decode source for clip "+request.clipId+": "+request.source.getFullPathName());
+        else if(auto* audio=dynamic_cast<AudioClip*>(clipManager_->getClip(request.clipId)))
+        {
+            // Preserve the exact persisted take window for later relinking.
+            // Never silently shorten it or substitute a different recording.
+            if(audio->getSourceEndSample()>published.numSamples)
+                reportIssue("Source shorter than saved take window for clip "+request.clipId
+                    +": "+request.source.getFullPathName());
+        }
 
         // Normalize previously lived only in AudioFileManager's in-memory
         // cache. Recreate that transform after decoding the original source,

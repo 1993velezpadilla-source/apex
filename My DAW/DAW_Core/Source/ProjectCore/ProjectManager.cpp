@@ -1114,12 +1114,23 @@ bool ProjectManager::restoreFromState(const juce::ValueTree& state)
             // AudioFileManager is callback-visible. Replace its cache before
             // releasing the whole-project callback-admission gate.
             reportLoadProgress("Loading project audio", 0.82, {}, 0, 0);
+            juce::StringArray mediaIssues;
             subs_.appCore->reloadAudioFiles([this](int completed, int total, const juce::String& fileName)
             {
                 const double local = total > 0 ? (double) completed / (double) total : 1.0;
                 reportLoadProgress("Loading project audio", 0.82 + local * 0.15,
                                    fileName, completed, total, total > 0);
-            });
+            },&mediaIssues);
+            if(!mediaIssues.isEmpty())
+            {
+                if(lastLoadWarning_.isNotEmpty()) lastLoadWarning_+="; ";
+                lastLoadWarning_+="Audio media: "+juce::String(mediaIssues.size())
+                    +" clip(s) need attention. Saved clips and playlists retained. ";
+                // Keep the dialog bounded; complete paths are in the log.
+                for(int i=0;i<juce::jmin(3,mediaIssues.size());++i)
+                    lastLoadWarning_+=mediaIssues[i]+"; ";
+                if(mediaIssues.size()>3) lastLoadWarning_+="See project log for remaining clips.";
+            }
         }
         catch (const std::exception& e)
         {

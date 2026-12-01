@@ -94,6 +94,26 @@ public:
 
         expect (writeFixture (beatFile, 128, 0.25f));
         expect (writeFixture (takeFile, 256, -0.25f));
+        beginTest("Project media identity never case-folds distinct source paths");
+        const auto upper=tempDir.getChildFile("Take.wav");
+        const auto lower=tempDir.getChildFile("take.wav");
+        expect(DAW::AudioFileManager::sourceIdentityKey(upper)
+            !=DAW::AudioFileManager::sourceIdentityKey(lower));
+        expect(DAW::AudioFileManager::sourceIdentityKey(lower)
+            ==DAW::AudioFileManager::sourceIdentityKey(takeFile));
+        // Only create two distinct sources on filesystems that support it.
+        if(!upper.existsAsFile())
+        {
+            expect(writeFixture(upper,64,0.5f));
+            DAW::AudioFileManager distinct;
+            const auto first=distinct.prepareAudioFile(upper,false);
+            const auto second=distinct.prepareAudioFile(lower,false);
+            expect(first.result.success && second.result.success);
+            expectEquals((int)first.result.numSamples,64);
+            expectEquals((int)second.result.numSamples,256);
+            expect(first.decodedSource!=second.decodedSource);
+        }
+
         beginTest("Finalized WAV recovers zero counter and rejects invalid loop windows");
         using Finalizer=DAW::RecordingClipFinalizerCore;
         expectEquals(Finalizer::verifiedFrameCount(takeFile,48000.0),256);
