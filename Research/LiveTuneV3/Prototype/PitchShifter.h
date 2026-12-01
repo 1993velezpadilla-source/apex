@@ -9,6 +9,7 @@ class PitchShifter {
     static constexpr int capacity=8192;
     std::array<float,capacity> history{};
     int write=0, nominal=0, fadePos=0, fadeLength=0, filled=0;
+    bool localAlignment=true;
     double sr=0, delay=0, other=0, period=0;
     float sample(int back) const noexcept {
         return history[(write+capacity-back)%capacity];
@@ -69,6 +70,9 @@ class PitchShifter {
         return bestScore<0.8*baseline?best:period;
     }
 public:
+    // Research A/B selection, fixed at construction; default remains aligned.
+    PitchShifter() noexcept = default;
+    explicit PitchShifter(bool align) noexcept : localAlignment(align) {}
     bool prepare(double rate) noexcept {
         if(!std::isfinite(rate)||rate<8000||rate>96000) return false;
         sr=rate; nominal=int(std::round(sr*0.025));
@@ -88,7 +92,7 @@ public:
         if(fadeLength==0 && ((delay<nominal-period*0.5 && drift<0)
                          ||(delay>nominal+period*0.5 && drift>0))) {
             const double sign=drift<0?1.:-1.;
-            other=delay+sign*alignedPeriod(sign);
+            other=delay+sign*(localAlignment?alignedPeriod(sign):period);
             fadeLength=std::max(8,int(std::round(period*0.5)));
             fadePos=0;
         }

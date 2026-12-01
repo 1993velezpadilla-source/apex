@@ -1,0 +1,5 @@
+# Phase 56 — dynamic synthetic splice A/B
+
+Phase 55 run 46730581598 job 142940509489 passed optimized and UBSan; periodic oracle worst original-to-shifted projection -244.427099 dB even with ±3% supplied pitch bias (previous worst -23.502447 dB). Transition stress also passed. This is an ideal stationary synthetic result, not a real-voice guarantee.
+
+Add construction-time research A/B selector to independent PitchShifter, default unchanged. Compare alignment disabled versus enabled with fractional-period harmonic excitation, vibrato, glides, changing harmonic amplitudes, unvoiced noise burst, fades and ratio changes at 44.1/48/96 kHz and -3/0/+3% pitch estimate biases. 27 paired scenarios. Gate finite output, signal energy, bounded amplitude for the specific fixture, and silent tail. Report voiced max first/second sample differences, second-difference RMS and energy ratio without claiming those proxies prove perceptual quality. No vendor binary, real voice, reference host or new REA queries. CI pending; no native plugin integration or latency changes. Real vocal fixtures and hardware verification remain outstanding.
