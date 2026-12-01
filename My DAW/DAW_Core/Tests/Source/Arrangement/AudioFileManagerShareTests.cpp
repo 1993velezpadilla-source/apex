@@ -1498,6 +1498,105 @@ public:
                     h.clearHistory();
                     expect(seed.tryUndo());
                 }
+                beginTest("Cross-tool tuned Copy Move Promote Cut Paste and Eraser share one reversible timeline");
+                {
+                    using Copy=ArrangementEditor::ClipCheckedCopy;
+                    using Delete=ArrangementEditor::ClipCheckedDelete;
+                    using Move=ArrangementEditor::ClipCheckedPlaylistMove;
+                    using Replace=ArrangementEditor::ClipCheckedPlaylistReplace;
+                    auto& h=DAW::CommandManager::getInstance();
+                    h.clearHistory();
+                    struct CleanupHistory { DAW::CommandManager& h; ~CleanupHistory(){h.clearHistory();} } cleanupHistory{h};
+                    ArrangementEditor::CheckedClipFx fx{nullptr,nullptr,nullptr,&tuning};
+                    auto allow=[] {return true;};
+                    auto validate=[](const DAW::ClipID&) {return true;};
+                    auto exists=[](const DAW::TrackID&,const juce::String&) {return true;};
+                    const juce::String track="vocal-track", target="stress-target", alternate="stress-alternate";
+                    const juce::String old="stress-old", take="stress-take", duplicate="stress-duplicate", pasted="stress-paste";
+                    auto capture=[&](const DAW::ClipID& id)
+                    {
+                        auto result=ClipGlueTransaction::capture(clips,files,{id});
+                        if (result.size()==1)
+                        {
+                            auto tune=std::make_shared<ApexTuneIntegrationCore::EditSnapshot>();
+                            if (!tuning.captureEditSnapshot(id,*tune)) return std::vector<Copy::Snapshot>{};
+                            result[0].tuning=tune;
+                        }
+                        return result;
+                    };
+                    const auto first=selection.originals[0], second=selection.originals[1];
+                    const auto at=(int64_t)(juce::int64)first.state.getProperty("startPosition");
+                    if (!h.executeChecked(std::make_unique<Copy>(clips,files,
+                        std::vector<Copy::Snapshot>{first},std::vector<Copy::Destination>{{old,track,target,at}},
+                        "Copy target",allow,Copy::Changed{},fx))) {expect(false); return;}
+                    if (!h.executeChecked(std::make_unique<Copy>(clips,files,
+                        std::vector<Copy::Snapshot>{second},std::vector<Copy::Destination>{{take,track,"stress-initial",at}},
+                        "Copy alternate",allow,Copy::Changed{},fx))) {expect(false); return;}
+                    if (!h.executeChecked(std::make_unique<Move>(clips,take,track,"stress-initial",alternate,
+                        allow,exists))) {expect(false); return;}
+                    const auto originalTarget=capture(old), originalTake=capture(take);
+                    if(originalTarget.size()!=1 || originalTake.size()!=1) {expect(false); return;}
+                    std::vector<Copy::Snapshot> pieces;
+                    std::vector<Copy::Destination> dest;
+                    const auto rate=first.audio->sampleRate;
+                    if (!ArrangementEditor::planPlaylistReplacementTails(originalTake[0],at+30,at+70,rate,pieces,dest,true)
+                        || dest.size()!=1) {expect(false); return;}
+                    dest[0].playlist=target;
+                    const auto promoted=dest[0].id;
+                    if (!ArrangementEditor::planPlaylistReplacementTails(originalTarget[0],at+30,at+70,rate,pieces,dest)
+                        || dest.size()!=3) {expect(false); return;}
+                    auto preflight=ArrangementEditor::playlistReplacementPreflight(clips,
+                        ArrangementEditor::playlistOriginalSpans(originalTarget),
+                        ArrangementEditor::playlistCopySpans(pieces,dest),allow);
+                    auto remove=std::make_unique<Delete>(clips,files,originalTarget,"Remove target",
+                        allow,validate,Delete::Changed{},fx);
+                    auto copy=std::make_unique<Copy>(clips,files,pieces,dest,"Promote selection",allow,Copy::Changed{},fx);
+                    if (!h.executeChecked(std::make_unique<Replace>(std::move(remove),std::move(copy),
+                        "Promote selection",Replace::Changed{},preflight))) {expect(false); return;}
+                    auto phrase=capture(promoted);
+                    if(phrase.size()!=1) {expect(false); return;}
+                    if (!h.executeChecked(std::make_unique<Copy>(clips,files,phrase,
+                        std::vector<Copy::Destination>{{duplicate,track,"stress-edits",at+200}},
+                        "Duplicate phrase",allow,Copy::Changed{},fx))) {expect(false); return;}
+                    auto cut=capture(duplicate);
+                    if(cut.size()!=1) {expect(false); return;}
+                    if (!h.executeChecked(std::make_unique<Delete>(clips,files,cut,"Cut",
+                        allow,validate,Delete::Changed{},fx))) {expect(false); return;}
+                    if (!h.executeChecked(std::make_unique<Copy>(clips,files,cut,
+                        std::vector<Copy::Destination>{{pasted,track,"stress-edits",at+400}},
+                        "Paste",allow,Copy::Changed{},fx))) {expect(false); return;}
+                    auto erase=capture(pasted);
+                    if(erase.size()!=1) {expect(false); return;}
+                    if (!h.executeChecked(std::make_unique<Delete>(clips,files,erase,"Eraser",
+                        allow,validate,Delete::Changed{},fx))) {expect(false); return;}
+                    for (int cycle=0;cycle<32;++cycle)
+                    {
+                        expectEquals(h.getUndoCount(),8);
+                        expect(!clips.getClip(old) && !clips.getClip(duplicate) && !clips.getClip(pasted));
+                        expect(fx.matches(originalTake[0]));
+                        for(size_t i=0;i<dest.size();++i)
+                        {
+                            const auto actual=capture(dest[i].id);
+                            expectEquals((int)actual.size(),1);
+                            if(actual.size()==1)
+                            {
+                                expect(&actual[0].audio->getBufferRef()==&pieces[i].audio->getBufferRef());
+                                expect(actual[0].tuning->render.audio==pieces[i].tuning->render.audio);
+                                expectEquals((int)clips.getClip(dest[i].id)->getStartPosition(),(int)dest[i].start);
+                            }
+                        }
+                        for(int i=0;i<8;++i) if(!h.undo()) {expect(false,"Cross-tool undo failed"); return;}
+                        expectEquals(h.getUndoCount(),0);
+                        expectEquals(h.getRedoCount(),8);
+                        for (const auto& d:dest)
+                            expect(!clips.getClip(d.id) && !files.getCachedAudioSnapshot(d.id) && !tuning.hasEditingState(d.id));
+                        expect(!clips.getClip(old) && !clips.getClip(take));
+                        for(size_t i=0;i<ids.size();++i)
+                            expect(tuning.matchesEditSnapshot(ids[i],snapshots[i]));
+                        if(cycle<31)
+                            for(int i=0;i<8;++i) if(!h.redo()) {expect(false,"Cross-tool redo failed"); return;}
+                    }
+                }
                 beginTest("Cross-tool tuned Glue, Duplicate, Eraser, Cut and Paste share checked history");
                 using Copy = ArrangementEditor::ClipCheckedCopy;
                 using Delete = ArrangementEditor::ClipCheckedDelete;
