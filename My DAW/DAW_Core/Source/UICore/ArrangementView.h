@@ -299,6 +299,12 @@ trackManager_.addListener(this);
 
     void setPluginChainProvider(std::function<PluginChainCore*(const TrackID&)> provider) { pluginChainProvider_ = std::move(provider); }
 
+    bool promotePlaylistRangeChecked(const TrackID& track,const juce::String& source,
+        const juce::String& target,int64_t begin,int64_t end)
+    {
+        return core_ && core_->promotePlaylistRangeChecked(track,source,target,begin,end);
+    }
+
     void requestClipRemirror()
     {
         mirrorAllEngineClipsIntoArrangement();
@@ -1610,6 +1616,9 @@ void trackPropertyChanged(Track* track) override
             // A hidden playlist is not deletion. Preserve visual identity
             // so switching back or undoing a membership move is stable.
             if (!aliases.empty()) deletedClipVisualIds_[clip->getID()] = aliases.front();
+            for (const auto& id:aliases)
+                if (const auto* model=core_->getClipState().findClip(id))
+                    if (model->locked) core_->playlistHiddenLockedClips.insert(clip->getID());
             engineClipIdsToArrangementIds_.erase(clip->getID());
             for (const auto& id : aliases)
             {
@@ -1645,6 +1654,9 @@ void trackPropertyChanged(Track* track) override
             }
 
         model.id = uuid;
+        model.locked = core_->playlistHiddenLockedClips.erase(clip->getID())>0;
+        if (const auto* previous=core_->getClipState().findClip(uuid))
+            model.locked = model.locked || previous->locked;
         model.trackIndex = getTrackIndexForClip(*clip);
         model.startTime = (double)clip->getStartPosition() / juce::jmax(1.0, core_->m_engineSampleRate);
         model.length = (double)clip->getLength() / juce::jmax(1.0, core_->m_engineSampleRate);
