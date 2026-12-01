@@ -6323,10 +6323,13 @@ namespace ArrangementEditor
                             *manager,sourceId,trackId,sourcePlaylist,id,replacementGuard,exists);
                         if (!tails.empty())
                         {
-                            auto tailGuard=[replacementGuard,manager,tails,tailDest]()
+                            auto tailGuard=[replacementGuard,manager,tails,tailDest,weakOwner]()
                             {
-                                return replacementGuard()
-                                    && playlistTailDestinationsClear(*manager,tails,tailDest);
+                                if (!replacementGuard()
+                                    || !playlistTailDestinationsClear(*manager,tails,tailDest)) return false;
+                                for(const auto& d:tailDest)
+                                    if (manager->getClip(d.id) && !weakOwner->playlistClipUnlocked(d.id)) return false;
+                                return true;
                             };
                             auto retain=std::make_unique<ClipCheckedCopy>(*manager,*files,tails,tailDest,
                                 "Retain playlist edges",tailGuard,ClipCheckedCopy::Changed{},fx);
@@ -7703,9 +7706,12 @@ namespace ArrangementEditor
                 if (dest[i].start<dest[j].start+lj && dest[j].start<dest[i].start+li) return fail();
             }
         const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
-        auto copyGuard=[guard,manager,pieces,dest]()
+        auto copyGuard=[guard,manager,pieces,dest,safe]()
         {
-            return guard() && playlistTailDestinationsClear(*manager,pieces,dest);
+            if (!guard() || !playlistTailDestinationsClear(*manager,pieces,dest)) return false;
+            for(const auto& d:dest)
+                if (manager->getClip(d.id) && !safe->playlistClipUnlocked(d.id)) return false;
+            return true;
         };
         auto changed=[safe,tracks,manager](bool applied)
         {
@@ -7824,8 +7830,11 @@ namespace ArrangementEditor
                 {
                     const auto& d=dest[i];
                     auto* track=safe->m_engineTrackManager->getTrack(d.track);
-                    if (!track || std::none_of(track->getPlaylists().begin(),track->getPlaylists().end(),
+                    if (!track) return false;
+                    const auto& lanes=track->getPlaylists();
+                    if (std::none_of(lanes.begin(),lanes.end(),
                         [&](const auto& p){return p.id==d.playlist;})) return false;
+                    if (manager->getClip(d.id) && !safe->playlistClipUnlocked(d.id)) return false;
                     // Undo removes our own clip; initial apply and redo must
                     // not place a duplicate over audio added in the meantime.
                     if (!manager->getClip(d.id))
@@ -7899,9 +7908,12 @@ namespace ArrangementEditor
                 sources,dest,label,guard,ClipCheckedCopy::Changed{},fx);
             if (!tails.empty())
             {
-                auto tailGuard=[targetGuard,manager,tails,tailDest]()
+                auto tailGuard=[targetGuard,manager,tails,tailDest,safe]()
                 {
-                    return targetGuard() && playlistTailDestinationsClear(*manager,tails,tailDest);
+                    if (!targetGuard() || !playlistTailDestinationsClear(*manager,tails,tailDest)) return false;
+                    for(const auto& d:tailDest)
+                        if (manager->getClip(d.id) && !safe->playlistClipUnlocked(d.id)) return false;
+                    return true;
                 };
                 auto retain=std::make_unique<ClipCheckedCopy>(*manager,*files,tails,tailDest,
                     "Retain playlist edges",tailGuard,ClipCheckedCopy::Changed{},fx);
