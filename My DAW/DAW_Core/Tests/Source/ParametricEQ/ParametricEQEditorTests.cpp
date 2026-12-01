@@ -76,6 +76,7 @@ public:
         testContextualMenuGroupAndStaleSelection();
         testNewBandAutoThresholdAndManualOverride();
         testFractionalSlopeAudioAndEditor();
+        testDirectSlopeGestureAndSelectionSafety();
         testPopoverFollowsSelectedNodeWithoutOccludingSpectrum();
         testKeyboardGroupedEditingAndDynamicTooltip();
         testExpandedDynamicPanelAndHostAutomation();
@@ -101,6 +102,54 @@ public:
     }
 
 private:
+    void testDirectSlopeGestureAndSelectionSafety()
+    {
+        beginTest ("slope drag snaps normally, Shift is continuous, and selection closes host gesture");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 1000.0f, 0.0f, 1.0f);
+        enableBell (*processor, 1, 4000.0f, 0.0f, 1.0f);
+        setUnits (*processor, parameterIndex (0, BandParameterOffset::Shape),
+                  static_cast<float> (FilterShape::HighCut));
+        setUnits (*processor, parameterIndex (0, BandParameterOffset::Slope), 12.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (1280, 720);
+        editor->selectBandForTesting (0);
+        auto slope = [&] (int band)
+        {
+            return processor->getParametricEQParameter (
+                parameterIndex (band, BandParameterOffset::Slope))->getUnitsValue();
+        };
+        expect (editor->beginSlopeEditForTesting());
+        editor->updateSlopeEditForTesting (12.0f, false);
+        expectWithinAbsoluteError (slope (0), 18.0f, 0.001f);
+        editor->updateSlopeEditForTesting (24.0f, false);
+        expectWithinAbsoluteError (slope (0), 24.0f, 0.001f);
+        editor->endSlopeEditForTesting();
+        editor->undoForTesting();
+        expectWithinAbsoluteError (slope (0), 12.0f, 0.001f);
+        editor->redoForTesting();
+        expectWithinAbsoluteError (slope (0), 24.0f, 0.001f);
+        editor->selectBandForTesting (0);
+        expect (editor->beginSlopeEditForTesting());
+        editor->updateSlopeEditForTesting (5.0f, true);
+        expectWithinAbsoluteError (slope (0), 24.5f, 0.001f);
+        editor->selectBandForTesting (1);
+        editor->updateSlopeEditForTesting (90.0f, true);
+        expectWithinAbsoluteError (slope (0), 24.5f, 0.001f);
+        expect (! editor->beginSlopeEditForTesting(), "non-cut band cannot start slope drag");
+        expectWithinAbsoluteError (slope (1), 12.0f, 0.001f);
+        editor->selectBandForTesting (0);
+        expect (editor->beginSlopeEditForTesting());
+        editor->updateSlopeEditForTesting (-12.0f, false);
+        expectWithinAbsoluteError (slope (0), 24.0f, 0.001f);
+        editor->updateSlopeEditForTesting (5000.0f, true);
+        expectWithinAbsoluteError (slope (0), 96.0f, 0.001f);
+        editor->updateSlopeEditForTesting (-5000.0f, true);
+        expectWithinAbsoluteError (slope (0), 0.0f, 0.001f);
+        editor->endSlopeEditForTesting();
+    }
+
     void testFractionalSlopeAudioAndEditor()
     {
         beginTest ("fractional cut slope reaches hosted parameter and measured audio");
