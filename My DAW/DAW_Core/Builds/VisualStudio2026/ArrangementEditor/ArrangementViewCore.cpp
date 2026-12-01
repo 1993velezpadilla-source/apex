@@ -5100,9 +5100,35 @@ namespace ArrangementEditor
             else if (safe->glueHasVocalTuneState(ctx->origEngineId)
                      || safe->glueHasVocalTuneState(ctx->rightEngineId))
                 return false;
-            if (!manager || !manager->getClip(ctx->origEngineId)) return false;
-            const bool rightExists = manager->getClip(ctx->rightEngineId) != nullptr;
-            return rightExists == undo;
+            if (!manager || !files || !manager->getClip(ctx->origEngineId)
+                || !safe->playlistClipUnlocked(ctx->origEngineId)
+                || !safe->playlistClipUnlocked(ctx->rightEngineId)) return false;
+            auto matches=[&](const DAW::ClipID& id,const juce::ValueTree& state)
+            {
+                const auto* live=manager->getClip(id);
+                if (!live) return false;
+                auto actual=live->getState().createCopy();
+                auto expected=state.createCopy();
+                expected.setProperty("id",id,nullptr);
+                actual.removeProperty("selected",nullptr);
+                expected.removeProperty("selected",nullptr);
+                if (!actual.isEquivalentTo(expected)) return false;
+                if (ctx->audioSnapshot)
+                {
+                    const auto pcm=files->getCachedAudioSnapshot(id);
+                    if (!pcm || &pcm->getBufferRef()!=&ctx->audioSnapshot->getBufferRef()
+                        || pcm->sampleRate!=ctx->audioSnapshot->sampleRate) return false;
+                }
+                return true;
+            };
+            if (!matches(ctx->origEngineId,undo?ctx->leftEngineState:ctx->origEngineState))
+                return false;
+            if (undo) return matches(ctx->rightEngineId,ctx->rightEngineState);
+            return !manager->getClip(ctx->rightEngineId)
+                && !files->getCachedAudioSnapshot(ctx->rightEngineId)
+                && (!safe->m_clipRegionPlugins || !safe->m_clipRegionPlugins->hasPluginsForClip(ctx->rightEngineId))
+                && (!safe->m_automationManager
+                    || safe->m_automationManager->captureClipAutomationState(ctx->rightEngineId).getNumChildren()==0);
         };
         const auto redoFn = [applySplit, ctx, canReplay]() mutable
         {
