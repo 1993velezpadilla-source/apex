@@ -12,6 +12,13 @@ This is the continuation authority for the supplied Evo reconstruction.
 - The native math component passed original-instruction oracle comparisons in 53-bit and 64-bit x87 precision: 65,536 binary32 outputs, 262,144 streaming history values and 272 coefficient/setup values bit-identical across both runs.
 - The generated research voice harness failure was corrected on PR #186 source head 4156c575cfc72a1972522b0f58573a07077e9013. Its complete real-voice CI run 46649674102 passed.
 
+## LPC continuation
+
+- Added four original LPC sample/state routines, four coefficient recursion/transforms and vector averaging (0x10035610) with fixed owned storage. Together with the prior filter routines there are 13 reconstructed routines, plus the 0x100318c0 history-offset leaf represented as a constant.
+- In 53-bit and 64-bit original-instruction comparisons, LPC stages matched 196,608 audio values, 294,912 state values and 288 bank snapshots. Coefficient routines matched 55,944 values plus 72 status results. Frame averaging matched every output/sum/history/index snapshot across 3,072 updates.
+- No original math calls were stubbed in these component comparisons. Native/LPC_LAYOUT.md records state offsets and the sequential extended accumulation corrected from the decompiler's misleading regrouped expression.
+- The original analysis-window builder 0x10032410 remains to port. It must feed the native recursion and averaging with actual windows before claiming a complete LPC estimator.
+
 ## Next work
 
 1. Reconstruct DT_DSPObject state construction/configuration and its pointer-owned arrays from 0x10032070, 0x10030ef0 and 0x10032410; retain explicit original offsets in evidence.

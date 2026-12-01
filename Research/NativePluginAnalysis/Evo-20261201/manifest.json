@@ -194,7 +194,7 @@
     "pitch_or_artifact_parity": false,
     "native_filter_component_compiled": true
   },
-  "status": "Reconstruction checkpoint with four compiled filter routines; not original project-source recovery or a complete native APEX plugin.",
+  "status": "Native reconstruction checkpoint: 13 numeric/state routines plus a latency leaf mapped to a constant; full pitch engine not built.",
   "native_component": {
     "function": "0x10035000",
     "implementation": "Native/EvoBiquadPort.h",
@@ -218,5 +218,35 @@
     "report": "Boundary/dsp-boundary.json",
     "direct_closure_count": 57,
     "referenced_globals": 92
+  },
+  "lpc_components": {
+    "sample_stage_functions": [
+      "0x100318d0",
+      "0x10031ac0",
+      "0x10031910",
+      "0x10031d30"
+    ],
+    "history_offset_leaf": "0x100318c0",
+    "analysis_functions": [
+      "0x10035060",
+      "0x10035300",
+      "0x100353c0",
+      "0x10035480"
+    ],
+    "vector_averager": "0x10035610",
+    "headers": [
+      "Native/EvoLpcPort.h",
+      "Native/EvoLpcAnalysisPort.h",
+      "Native/EvoFrameAveragerPort.h"
+    ],
+    "reports": [
+      "Native/lpc-parity-x86_64.json",
+      "Native/lpc-parity-x86_64-pc53.json",
+      "Native/lpc-analysis-parity-x86_64.json",
+      "Native/lpc-analysis-parity-x86_64-pc53.json",
+      "Native/frame-average-parity-x86_64.json",
+      "Native/frame-average-parity-x86_64-pc53.json"
+    ],
+    "scope": "Controlled component state only; original analysis-window builder, detector, policy and full host remain unported."
   }
 }

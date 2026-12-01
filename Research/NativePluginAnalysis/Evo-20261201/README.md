@@ -80,3 +80,9 @@ results cover this filter component, not the complete pitch engine.
 See `Native/README.md` and its two parity reports for reproducible evidence.
 The complete plugin, physical x87 CPU, Windows/Android native application
 and ARM64 floating-point equivalence remain unverified.
+
+The continuation now includes the LPC sample pipeline, coefficient solver and
+frame averaging. Thirteen original numeric/state routines have native C++
+reconstructions, plus the mapped history-offset leaf. See
+`Native/README.md`, `Native/LPC_LAYOUT.md` and the new component parity
+reports. A complete native pitch engine is still under reconstruction.

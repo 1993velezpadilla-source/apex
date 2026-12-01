@@ -54,3 +54,37 @@ Linux x87 extended precision: add a host-specific test adapter and rerun the
 independent check before claiming parity or performance on those targets.
 No physical Windows/Android, end-to-end latency, full-plugin sound or
 click/pop certification is implied.
+
+## LPC reconstruction
+
+The native source now also contains `EvoLpcPort.h`, `EvoLpcAnalysisPort.h`
+and `EvoFrameAveragerPort.h`. These reconstruct the LPC sample stages,
+coefficient recursion/transforms, and frame-vector averaging from the
+supplied instruction bytes. `LPC_LAYOUT.md` records the verified state
+layout and the difference between the decompiler's regrouped arithmetic
+and the original sequential x87 operations.
+
+Across separate 53-bit and 64-bit tests:
+
+- LPC stages matched 196,608 binary32 output values, 294,912 binary64 state
+  values and 288 complete bank-rotation snapshots.
+- Coefficient routines matched 55,944 binary64 values and 72 status results,
+  including invalid order, nonpositive energy and unstable-coefficient exits.
+- Frame averaging matched 3,072 vector updates with changing dimensions,
+  reset requests, history wrap and windows of 1, 2 and 10 frames; all output,
+  sum, history and index snapshots matched exactly.
+
+Every comparison is bit-exact for these controlled fixtures. The tests run
+original supplied instructions under Unicorn without math stubs. This is
+component-level evidence, not full-program, physical CPU or ARM64 evidence.
+
+```sh
+python3 verify_lpc_original.py --dll /path/to/Evo.dll --precision 64 --report lpc64.json
+python3 verify_lpc_analysis_original.py --dll /path/to/Evo.dll --precision 64 --report analysis64.json
+python3 verify_frame_average_original.py --dll /path/to/Evo.dll --precision 64 --report average64.json
+```
+
+Repeat with `--precision 53` for the other recorded mode. Reports are saved
+beside the verifiers. The original analysis-window builder, pitch detector,
+retune/scale policy, rate conversion and complete host state are still needed
+before these components can form an APEX pitch-correction plugin.
