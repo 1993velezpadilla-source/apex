@@ -363,6 +363,10 @@ public:
         attach (dynToggle_, "DYN ON");
         attach (dynSpectral_, "SPECTRAL");
         attach (dynFilter_, "BAND DETECTOR");
+        attach (detectorDone_, "DONE");
+        detectorDone_.setVisible (false);
+        detectorDone_.setTooltip ("Return to normal EQ editing");
+        detectorDone_.onClick = [this] { invalidateDetectorMenu(); };
         addAndMakeVisible (keyHold_);
         keyHold_.setButtonText ("LISTEN");
         keyHold_.setTooltip ("Hold to monitor the actual Dynamic EQ detector; release to return.");
@@ -494,6 +498,7 @@ public:
     ~ApexQ4Editor() override
     {
         stopTimer();
+        detectorGraphMode_ = false;
         invalidateDetectorMenu();
         endSlopeEdit();
         if (dragBand_ >= 0)
@@ -982,12 +987,13 @@ public:
         // PASS 13 visual critic: this explains the origin of plotted data.
         // PRE/POST are measured audio, unlike the warm gold DSP transfer
         // function. Rendering it after the curves keeps the caption legible.
-        drawSpectrumLegend (g);
+        if (detectorGraphMode_) drawDetectorGraph (g);
+        else drawSpectrumLegend (g);
 
         // Touchscreen-friendly group selection: explicitly opt in via MORE.
         // The badge communicates that node taps LINK/UNLINK rather than
         // editing frequency/gain. Linked nodes can still be dragged as a group.
-        if (touchMultiSelectMode_)
+        if (touchMultiSelectMode_ && ! detectorGraphMode_)
         {
             const auto badge = juce::Rectangle<int> (
                 graph_.getX() + 12, graph_.getY() + 29,
@@ -1003,7 +1009,7 @@ public:
         // Optional expanded dynamics, only while explicitly requested.
         // Never occupies permanent graph height or changes filter response
         // coordinates. The four editable rows bind directly to the DSP.
-        if (dynamicExpanded_ && selected_ >= 0)
+        if (! detectorGraphMode_ && dynamicExpanded_ && selected_ >= 0)
         {
             const bool unified = isWideUnifiedDynamics()
                 && ! unifiedDynamicBounds_.isEmpty();
@@ -1087,7 +1093,7 @@ public:
         // In narrow portraits and low-height landscape host windows there
         // isn't space for BOTH editing cards at once. Show the requested
         // dynamics controls alone and restore FREQ/GAIN/Q when closed.
-        if (selected_ >= 0 && ! hideBandHudForDynamics()
+        if (! detectorGraphMode_ && selected_ >= 0 && ! hideBandHudForDynamics()
             && ! isWideUnifiedDynamics())
         {
             g.setColour (juce::Colours::black.withAlpha (0.26f));
@@ -1116,6 +1122,15 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
+        if (detectorGraphMode_)
+        {
+            if (graph_.contains (e.getPosition()) && ! e.mods.isPopupMenu())
+            {
+                grabKeyboardFocus();
+                beginDetectorGraphPointer (e.position);
+            }
+            return;
+        }
         pendingCurveCreate_ = false;
         touchPendingBand_ = -1;
         rangeDragBand_ = -1;
@@ -1220,7 +1235,7 @@ public:
 
     void mouseMove (const juce::MouseEvent& e) override
     {
-        if (graph_.contains (e.getPosition())
+        if (! detectorGraphMode_ && graph_.contains (e.getPosition())
             && (selected_ < 0 || ! panel_.contains (e.getPosition()))
             && hitBand (e.position) < 0)
             hover_ = e.position;
@@ -1237,6 +1252,11 @@ public:
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (detectorGraphMode_)
+        {
+            dragDetectorGraphPointer (e.position.x, e.mods.isShiftDown());
+            return;
+        }
         if (touchPendingBand_ >= 0)
         {
             if (e.position.getDistanceFrom (touchPendingOrigin_) < 7.0f)
@@ -1312,6 +1332,11 @@ public:
 
     void mouseUp (const juce::MouseEvent&) override
     {
+        if (detectorGraphMode_)
+        {
+            finishDetectorGraphPointer();
+            return;
+        }
         if (touchPendingBand_ >= 0)
         {
             const int band = touchPendingBand_;
@@ -1341,7 +1366,7 @@ public:
 
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
-        if (touchMultiSelectMode_) return; // mode is tap-to-link, not add
+        if (detectorGraphMode_ || touchMultiSelectMode_) return; // explicit modes do not add nodes
         if (! graph_.contains (e.getPosition())
             || (selected_ >= 0 && panel_.contains (e.getPosition()))
             || (isWideUnifiedDynamics()
@@ -1361,6 +1386,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent& event,
                          const juce::MouseWheelDetails& wheel) override
     {
+        if (detectorGraphMode_) return;
         const int band = hitBand (event.position);
         if (band < 0 || std::abs (wheel.deltaY) < 1.0e-6f) return;
         const bool fine = event.mods.isShiftDown();
@@ -1462,6 +1488,11 @@ public:
         {
             historyStep (1);
             return true;
+        }
+        if (detectorGraphMode_)
+        {
+            if (code == juce::KeyPress::escapeKey) invalidateDetectorMenu();
+            return true; // no static node nudges/deletes in detector mode
         }
         if (code == juce::KeyPress::escapeKey)
         {
@@ -1748,6 +1779,15 @@ public:
     { return updateDetectorEdit (token, hz); }
     void finishDetectorEditForTesting (std::uint64_t token)
     { finishDetectorEdit (token); }
+    bool enterDetectorGraphForTesting() { return enterDetectorGraph(); }
+    bool detectorGraphModeForTesting() const { return detectorGraphMode_; }
+    juce::Rectangle<int> detectorHandleForTesting (DynamicFreeKeyOffset offset) const
+    { return detectorHandle (offset); }
+    bool beginDetectorGraphPointerForTesting (juce::Point<float> p)
+    { return beginDetectorGraphPointer (p); }
+    void dragDetectorGraphPointerForTesting (float x, bool fine)
+    { dragDetectorGraphPointer (x, fine); }
+    void finishDetectorGraphPointerForTesting() { finishDetectorGraphPointer(); }
     bool beginSlopeEditForTesting() { return beginSlopeEdit(); }
     void updateSlopeEditForTesting (float pixels, bool fine) { updateSlopeEdit (pixels, fine); }
     void endSlopeEditForTesting() { endSlopeEdit(); }
@@ -2193,6 +2233,16 @@ private:
     }
     void layoutDynamicControls()
     {
+        detectorDone_.setVisible (detectorGraphMode_);
+        detectorDone_.setBounds (graph_.getRight() - 76, graph_.getY() + 3, 70, 44);
+        if (detectorGraphMode_)
+        {
+            unifiedDynamicBounds_ = {};
+            setDynamicControlsVisible (false);
+            setSelectedVisible (false);
+            detectorDone_.toFront (false);
+            return;
+        }
         const bool visible = dynamicExpanded_ && selected_ >= 0;
         unifiedDynamicBounds_ = {};
         setDynamicControlsVisible (visible);
@@ -3435,7 +3485,107 @@ private:
     void invalidateDetectorMenu()
     {
         ++detectorMenuSerial_;
+        detectorGraphToken_ = 0;
         finishDetectorEdit (detectorGestureSerial_);
+        if (detectorGraphMode_)
+        {
+            detectorGraphMode_ = false;
+            resized();
+            repaint();
+        }
+    }
+    bool enterDetectorGraph()
+    {
+        invalidateDetectorMenu();
+        if (! canEditDetector (selected_) || dragBand_ >= 0 || rangeDragBand_ >= 0)
+            return false;
+        detectorGraphMode_ = true;
+        hover_.reset();
+        pendingCurveCreate_ = false;
+        touchPendingBand_ = -1;
+        resized(); repaint();
+        return true;
+    }
+    juce::Rectangle<int> detectorHandle (DynamicFreeKeyOffset offset) const
+    {
+        if (! detectorGraphMode_ || ! canEditDetector (selected_)) return {};
+        const auto hz = param (dynamicFreeKeyParameterIndex (selected_, offset))->getUnitsValue();
+        const int x = juce::roundToInt (std::clamp (hzToX (hz), 22.0f,
+            static_cast<float> (std::max (22, graph_.getWidth() - 22))));
+        // Separate vertical lanes keep both 44px touch targets reachable
+        // even when the frequency endpoints are only fractions of a Hz apart.
+        const int y = graph_.getY() + (offset == DynamicFreeKeyOffset::LowHz ? 67 : 111);
+        return { x - 22, y - 22, 44, 44 };
+    }
+    void drawDetectorGraph (juce::Graphics& g) const
+    {
+        if (! canEditDetector (selected_)) return;
+        const auto low = param (dynamicFreeKeyParameterIndex (selected_, DynamicFreeKeyOffset::LowHz))->getUnitsValue();
+        const auto high = param (dynamicFreeKeyParameterIndex (selected_, DynamicFreeKeyOffset::HighHz))->getUnitsValue();
+        const bool active = param (dynamicFreeKeyParameterIndex (selected_, DynamicFreeKeyOffset::Enable))->getBool();
+        const auto ink = juce::Colour (0xffc3a1e8);
+        juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (graph_);
+        const float a = hzToX (std::min (low, high));
+        const float b = hzToX (std::max (low, high));
+        g.setColour (ink.withAlpha (active ? 0.12f : 0.06f));
+        g.fillRect (a, static_cast<float> (graph_.getY()), std::max (1.0f, b-a),
+                    static_cast<float> (graph_.getHeight()));
+        g.setColour (ink.withAlpha (0.75f));
+        g.drawVerticalLine (juce::roundToInt (a), static_cast<float> (graph_.getY() + 47),
+                           static_cast<float> (graph_.getBottom() - 25));
+        g.drawVerticalLine (juce::roundToInt (b), static_cast<float> (graph_.getY() + 47),
+                           static_cast<float> (graph_.getBottom() - 25));
+        g.setColour (juce::Colour (0xff28212e).withAlpha (0.95f));
+        g.fillRect (graph_.getX(), graph_.getY(), graph_.getWidth(), 44);
+        g.setColour (ink);
+        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.drawFittedText (active ? "FREE KEY — detector range" : "FREE KEY — drag to activate",
+            graph_.getX() + 7, graph_.getY() + 3, std::max (1, graph_.getWidth() - 88), 18,
+            juce::Justification::centredLeft, 1);
+        g.setFont (juce::FontOptions (11.0f));
+        g.drawFittedText (juce::String (low, 1) + " – " + juce::String (high, 1) + " Hz",
+            graph_.getX() + 7, graph_.getY() + 22, std::max (1, graph_.getWidth() - 88), 18,
+            juce::Justification::centredLeft, 1);
+        for (const auto offset : { DynamicFreeKeyOffset::LowHz, DynamicFreeKeyOffset::HighHz })
+        {
+            const auto bounds = detectorHandle (offset);
+            g.setColour (juce::Colour (0xff31263d));
+            g.fillRoundedRectangle (bounds.toFloat().reduced (3.0f), 8.0f);
+            g.setColour (ink);
+            g.drawRoundedRectangle (bounds.toFloat().reduced (3.5f), 8.0f, 1.5f);
+            g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+            g.drawFittedText (offset == DynamicFreeKeyOffset::LowHz ? "LOW" : "HIGH",
+                bounds.reduced (4), juce::Justification::centred, 1);
+        }
+    }
+    bool beginDetectorGraphPointer (juce::Point<float> point)
+    {
+        if (! detectorGraphMode_ || ! canEditDetector (selected_)) return false;
+        finishDetectorGraphPointer();
+        for (const auto offset : { DynamicFreeKeyOffset::LowHz, DynamicFreeKeyOffset::HighHz })
+        {
+            if (! detectorHandle (offset).toFloat().contains (point)) continue;
+            detectorGraphToken_ = beginDetectorEdit (offset);
+            detectorGraphOriginX_ = point.x;
+            detectorGraphStartHz_ = param (dynamicFreeKeyParameterIndex (selected_, offset))->getUnitsValue();
+            return detectorGraphToken_ != 0;
+        }
+        return false;
+    }
+    void dragDetectorGraphPointer (float x, bool fine)
+    {
+        if (detectorGraphToken_ == 0 || ! std::isfinite (x)) return;
+        const double dx = (x - detectorGraphOriginX_) * (fine ? 0.15 : 1.0);
+        const double exponent = std::clamp (dx / std::max (1, graph_.getWidth()) * std::log (1500.0), -16.0, 16.0);
+        updateDetectorEdit (detectorGraphToken_, static_cast<float> (
+            detectorGraphStartHz_ * std::exp (exponent)));
+    }
+    void finishDetectorGraphPointer()
+    {
+        finishDetectorEdit (detectorGraphToken_);
+        detectorGraphToken_ = 0;
+        repaint();
     }
     std::uint64_t beginDetectorEdit (DynamicFreeKeyOffset offset)
     {
@@ -3502,6 +3652,7 @@ private:
         menu.addItem (1, "Band-limited (follow this EQ band)", ! spectral, filter && ! freeKey);
         menu.addItem (2, "Full-band (wideband key)", ! spectral, ! filter && ! freeKey);
         menu.addItem (8, "Free detector range", ! spectral, freeKey);
+        menu.addItem (9, "Edit FREE range on spectrum...", ! spectral);
         static constexpr int frequencies[] = { 5, 20, 40, 80, 100, 150, 250, 400,
             600, 800, 1000, 1400, 2000, 3000, 4000, 6000, 8000, 12000, 16000, 20000, 40000 };
         juce::PopupMenu loMenu, hiMenu;
@@ -3608,6 +3759,7 @@ private:
                 e->commitHistory();
             }
             if (id == 5) e->clearSelectedDynamics();
+            if (id == 9 && ! isSpectral) e->enterDetectorGraph();
             e->sync(); e->repaint();
         });
     }
@@ -3832,6 +3984,7 @@ private:
     }
     void timerCallback() override
     {
+        if (detectorGraphMode_ && ! canEditDetector (selected_)) invalidateDetectorMenu();
         updateMeasuredDynamics();
         // Visual freeze must not block the FFT worker or the DSP meter.
         if (! analyzerFrozen_)
@@ -3899,6 +4052,10 @@ private:
     int detectorEditBand_ = -1;
     DynamicFreeKeyOffset detectorEditOffset_ = DynamicFreeKeyOffset::LowHz;
     bool detectorEnableGesture_ = false;
+    bool detectorGraphMode_ = false;
+    std::uint64_t detectorGraphToken_ = 0;
+    float detectorGraphOriginX_ = 0.0f, detectorGraphStartHz_ = 0.0f;
+    juce::TextButton detectorDone_;
     std::array<bool, kMaxBands> slopeEditMask_ {};
     std::array<float, kMaxBands> slopeStart_ {};
     ApexQ4SoloHold soloHold_, keyHold_;

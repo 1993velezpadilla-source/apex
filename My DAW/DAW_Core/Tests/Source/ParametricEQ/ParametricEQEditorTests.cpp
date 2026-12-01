@@ -79,6 +79,7 @@ public:
         testDirectSlopeGestureAndSelectionSafety();
         testFractionalSlopePopupGestureTokens();
         testDetectorFrequencyGestures();
+        testDetectorGraphGestures();
         testPopoverFollowsSelectedNodeWithoutOccludingSpectrum();
         testKeyboardGroupedEditingAndDynamicTooltip();
         testExpandedDynamicPanelAndHostAutomation();
@@ -104,6 +105,55 @@ public:
     }
 
 private:
+    void testDetectorGraphGestures()
+    {
+        beginTest ("detector graph has distinct touch targets and edits only selected key");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 1000.0f, 0.0f, 1.0f);
+        enableBell (*processor, 1, 4000.0f, 0.0f, 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (320, 640);
+        editor->selectBandForTesting (0);
+        expect (editor->enterDetectorGraphForTesting());
+        auto low = editor->detectorHandleForTesting (DynamicFreeKeyOffset::LowHz);
+        auto high = editor->detectorHandleForTesting (DynamicFreeKeyOffset::HighHz);
+        expectEquals (low.getWidth(), 44);
+        expectEquals (high.getHeight(), 44);
+        expect (! low.intersects (high));
+        const auto start = low.getCentre().toFloat();
+        auto getLow = [&] (int band)
+        {
+            return processor->getParametricEQParameter (
+                dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::LowHz))->getUnitsValue();
+        };
+        expect (editor->beginDetectorGraphPointerForTesting (start));
+        editor->dragDetectorGraphPointerForTesting (start.x + 0.0f, false);
+        expectWithinAbsoluteError (getLow (0), 100.0f, 0.01f);
+        editor->dragDetectorGraphPointerForTesting (start.x + 40.0f, false);
+        const auto moved = getLow (0);
+        expect (moved > 200.0f);
+        editor->finishDetectorGraphPointerForTesting();
+        expectWithinAbsoluteError (getLow (1), 100.0f, 0.01f);
+        expectWithinAbsoluteError (processor->getParametricEQParameter (
+            parameterIndex (0, BandParameterOffset::Frequency))->getUnitsValue(), 1000.0f, 0.01f);
+        editor->undoForTesting();
+        expect (! editor->detectorGraphModeForTesting());
+        expectWithinAbsoluteError (getLow (0), 100.0f, 0.01f);
+        editor->redoForTesting();
+        expectWithinAbsoluteError (getLow (0), moved, 0.01f);
+        editor->selectBandForTesting (0);
+        expect (editor->enterDetectorGraphForTesting());
+        low = editor->detectorHandleForTesting (DynamicFreeKeyOffset::LowHz);
+        expect (editor->beginDetectorGraphPointerForTesting (low.getCentre().toFloat()));
+        editor->selectBandForTesting (1);
+        editor->dragDetectorGraphPointerForTesting (300.0f, false);
+        editor->finishDetectorGraphPointerForTesting();
+        expect (! editor->detectorGraphModeForTesting());
+        expectWithinAbsoluteError (getLow (1), 100.0f, 0.01f);
+        expectEquals (editor->activeBandsForTesting(), 2);
+    }
+
     void testDetectorFrequencyGestures()
     {
         beginTest ("independent detector drag, crossing guard, undo and stale gesture safety");
