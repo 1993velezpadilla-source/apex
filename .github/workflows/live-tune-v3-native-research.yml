@@ -33,3 +33,21 @@ jobs:
         run: |
           & "build-v3-native/V3ResearchNativeSmoke_artefacts/Release/V3ResearchNativeSmoke.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build standalone opt-in research monitor
+        shell: pwsh
+        run: |
+          cmake --build build-v3-native --config Release --target V3ResearchMonitor --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $monitor = "build-v3-native/V3ResearchMonitor_artefacts/Release/APEX Live Tune V3 Research Monitor.exe"
+          if (-not (Test-Path $monitor)) { throw "Missing monitor executable" }
+          $result = Start-Process -FilePath (Resolve-Path $monitor).Path -ArgumentList '--self-test' -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "Muted monitor self-test failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Live-Tune-V3-Windows-Research-NOT-PRODUCTION
+          path: |
+            build-v3-native/V3ResearchMonitor_artefacts/Release/APEX Live Tune V3 Research Monitor.exe
+            APEX_Live_Tune_V3_Actual_JUCE.png
+            Research/LiveTuneV3/Native/RESEARCH_MONITOR_README.txt
+          if-no-files-found: error
+          retention-days: 7

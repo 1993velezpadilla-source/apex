@@ -36,6 +36,13 @@ int main(){
             if(id->paramID=="range")rangeMapped=std::abs(id->getValue()-1.f)<1e-5f;
     if(!rangeMapped)return 15;
     rangeBox->setSelectedId(1,juce::sendNotificationSync);
+    editor->setSize(420,520);
+    {
+        const auto image=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);
+        auto out=juce::File::getCurrentWorkingDirectory().getChildFile("APEX_Live_Tune_V3_Actual_JUCE.png").createOutputStream();
+        juce::PNGImageFormat png;
+        if(!out||!png.writeImageToStream(image,*out))return 16;
+    }
     editor.reset();
     juce::MidiBuffer midi;
     for(double sr:{44100.,48000.,96000.}){

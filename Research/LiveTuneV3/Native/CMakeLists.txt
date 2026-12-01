@@ -13,3 +13,11 @@ target_link_libraries(V3ResearchNativeSmoke PRIVATE juce::juce_audio_processors 
 if(MSVC)
     target_compile_options(V3ResearchNativeSmoke PRIVATE /bigobj /utf-8)
 endif()
+
+juce_add_gui_app(V3ResearchMonitor PRODUCT_NAME "APEX Live Tune V3 Research Monitor")
+target_sources(V3ResearchMonitor PRIVATE ResearchMonitor.cpp)
+target_compile_definitions(V3ResearchMonitor PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_PLUGINHOST_VST3=0 JUCE_ASIO=0)
+target_link_libraries(V3ResearchMonitor PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
+if(MSVC)
+    target_compile_options(V3ResearchMonitor PRIVATE /bigobj /utf-8)
+endif()
