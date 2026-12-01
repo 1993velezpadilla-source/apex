@@ -1,0 +1,92 @@
+Listing "Antares Auto-Tune Pro v11.0.0" - setup data version 6.3.0 (unicode)
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/User/"
+ - "cf/VST3/Antares/desktop.ini", "cf/Avid/Audio/Plug-Ins/Antares/desktop.ini" (46 B) - encrypted
+ - "cf/VST3/Antares/PlugIn.ico", "cf/Avid/Audio/Plug-Ins/Antares/PlugIn.ico" (45.4 KiB) - encrypted
+ - "cf/Avid/Audio/Plug-Ins/Antares/Auto-Key.aaxplugin/desktop.ini" (126 B) - encrypted
+ - "cf/Avid/Audio/Plug-Ins/Antares/Auto-Key.aaxplugin/PlugIn.ico" (45.4 KiB) - encrypted
+ - "cf/Avid/Audio/Plug-Ins/Antares/Auto-Key.aaxplugin/Contents/Resources/Auto-Key.xml" (9.76 KiB) - encrypted
+ - "cf/Avid/Audio/Plug-Ins/Antares/Auto-Key.aaxplugin/Contents/x64/Auto-Key.aaxplugin" (13.8 MiB) - encrypted
+ - "cf/Avid/Audio/Plug-Ins/Antares/Auto-Tune Pro.aaxplugin/desktop.ini" (126 B) - encrypted
+ - "cf/Avid/Audio/Plug-Ins/Antares/Auto-Tune Pro.aaxplugin/PlugIn.ico" (45.4 KiB) - encrypted
+ - "cf/Avid/Audio/Plug-Ins/Antares/Auto-Tune Pro.aaxplugin/Contents/Resources/AutoTunePro.xml" (87.8 KiB) - encrypted
+ - "cf/Avid/Audio/Plug-Ins/Antares/Auto-Tune Pro.aaxplugin/Contents/x64/Auto-Tune Pro.aaxplugin" (42.8 MiB) - encrypted
+ - "cf/VST3/Antares/Auto-Key.vst3" (13.8 MiB) - encrypted
+ - "cf/VST3/Antares/Auto-Tune Pro.vst3" (42.9 MiB) - encrypted
+ - "pf/Antares Audio Technologies/Antares Central.exe" (72 KiB) - encrypted
+ - "pf/Antares Audio Technologies/Auto-Tune Unlimited/Auto-Tune_Pro_11_User_Guide.pdf" (3.67 MiB) - encrypted
+ - "pf/Antares Audio Technologies/Auto-Tune Unlimited/Auto-Key_2_User_Guide.pdf" (1.43 MiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/AntaresCommonData0.bf" (60.1 MiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/AntaresCommonData1.bf" (1.48 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/AntaresCommonData2.bf" (3.29 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/Classic Mode Hard Auto-Tune Effect.xml" (7.32 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/Classic Mode.xml" (7.32 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/Hard Auto-Tune Effect.xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Best Wishes.xml" (4.75 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Circle Friends.xml" (4.78 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Circuit Singing.xml" (4.75 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Classic Warmth.xml" (4.77 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Congrats.xml" (4.76 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Creamy Robots.xml" (4.76 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Empty Place.xml" (4.76 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Faint 5th.xml" (4.75 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - FauxVocoder.xml" (4.75 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Funk Up.xml" (4.79 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Hard Tuned Phaser.xml" (4.76 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Indie Introspection.xml" (4.76 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Medieval Parallels.xml" (4.77 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Metallic Chocolate.xml" (4.78 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Octaves Clean.xml" (4.75 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Octaves Crunch.xml" (4.71 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Smooth Smoking.xml" (4.75 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Softly Supporting.xml" (4.76 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Tight Harmony.xml" (4.75 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Vocal Widen.xml" (4.76 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/HP - Wide 3rds.xml" (4.75 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/Soft Auto-Tune Effect.xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Auto-Tune Pro Factory/Transparent.xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bainz/Easy Start.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bainz/Female Singer.xml" (7.32 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bainz/Flo Libs.xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bainz/Hi Oct.xml" (7.32 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bainz/Low Oct.xml" (7.32 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bainz/Lyrics.xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bainz/Melodic Rap Heavy.xml" (7.32 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bainz/Melodic Rap Light.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bainz/Melodic Rap Medium.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bainz/Rap Addlib.xml" (7.32 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bainz/Super Slimey.xml" (7.32 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bainz/The Classic.xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bainz/Wunna Flo.xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bolooki/Pick A Key - Retune 11.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bolooki/Pick A Key And Go (LL).xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Bolooki/Pick A Key And Go.xml" (7.35 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Damien Lewis/Bass - Sub.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Damien Lewis/Fake Sidechaining (adjust vibrato).xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Damien Lewis/Hi Oct.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Damien Lewis/Low Oct.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Damien Lewis/Natural.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Damien Lewis/Pop Vox.xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Damien Lewis/Relaxed.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Damien Lewis/RnB Writer.xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Damien Lewis/Stack Left.xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Damien Lewis/Stack Right.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/El Guincho/Altura 1.xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/El Guincho/BlinBlin.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/El Guincho/El Toque.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/El Guincho/Fresh Start.xml" (7.36 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/El Guincho/Jealousy.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/El Guincho/Little Haiti Magic.xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/El Guincho/Malamente.xml" (7.32 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/El Guincho/Place After Bass Sauce.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/El Guincho/Sal Crank Me Up!.xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/El Guincho/Tears In The Hook.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Nick Mac/Antizero.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Nick Mac/Beach Ball.xml" (7.33 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Nick Mac/Bingus Mode.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Nick Mac/Default Saucer.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Nick Mac/Guanold Tune.xml" (7.32 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Nick Mac/Precious Metal.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Nick Mac/Smoother.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Nick Mac/Spaba's Silk.xml" (7.34 KiB) - encrypted
+ - "commonappdata/Antares/Auto-Tune Pro/Presets/Factory/Nick Mac/Tight And Loose.xml" (7.34 KiB) - encrypted
+Done with 1 warning.
