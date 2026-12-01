@@ -10,12 +10,158 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipCheckedCopyCore.h"
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/ClipCore/Clip.h"
+#include "../../../Source/TrackCore/TrackPlaylistCompCore.h"
 #include "../../../Source/CommandCore/GeneralCommands.h"
 #include "../../../Source/UtilityCore/Types.h"
 #include <cmath>
 #include <vector>
 
 using namespace DAW;
+
+class PlaylistSessionRoundtripTests final : public juce::UnitTest
+{
+public:
+    PlaylistSessionRoundtripTests()
+        : UnitTest("playlist.session.roundtrip.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        DAW::TrackManager tracks;
+        DAW::ClipManager clips;
+        DAW::AutomationManagerCore automation;
+        DAW::ClipRegionPluginCore fx;
+        juce::AudioPluginFormatManager formats;
+        fx.prepare(48000.0,256);
+        auto* track=tracks.createTrack("Lead vocal");
+        if(!track) {expect(false); return;}
+        const auto trackId=track->getID();
+        const auto alternate=track->createPlaylist();
+        const auto target=track->createPlaylist();
+        track->renamePlaylist("main","Original vocal");
+        track->renamePlaylist(alternate,"Take 02");
+        track->renamePlaylist(target,"Final comp");
+        track->showPlaylistAsMain(alternate);
+        track->setTargetPlaylist(target);
+        track->soloPlaylistLane("main");
+        std::vector<DAW::ClipID> ids;
+        const std::vector<juce::String> lanes{"main",alternate,target,"missing-lane"};
+        for(size_t i=0;i<lanes.size();++i)
+        {
+            auto* clip=clips.createAudioClip("Phrase "+juce::String((int)i),juce::File());
+            if(!clip) {expect(false); return;}
+            clip->setTrackID(trackId);
+            clip->setPlaylistId(lanes[i]);
+            clip->setStartPosition(1000);
+            clip->setLength(100);
+            clip->setSourceOffset(20);
+            clip->setSourceStartSample(20);
+            clip->setSourceEndSample(120);
+            ids.push_back(clip->getID());
+        }
+        auto& lane=automation.getOrCreateLane(trackId,DAW::AutomationLaneCore::makeClipGainParameterId(ids[3]));
+        lane.addPoint(1000,0.4f);
+        lane.addPoint(1099,0.8f);
+        automation.publishSnapshot();
+        const auto automationBefore=automation.captureClipAutomationState(ids[3]);
+        DAW::ClipRegionPluginCore::EntryStateSnapshot slot;
+        slot.instanceId="session-fx-original";
+        slot.description.name="Unavailable processor";
+        slot.description.pluginFormatName="Unavailable";
+        slot.description.fileOrIdentifier="fixture";
+        slot.unresolved=true;
+        slot.bypassed=true;
+        const unsigned char bytes[]{7,11,23,99};
+        slot.state=juce::MemoryBlock(bytes,sizeof(bytes));
+        if(!fx.restoreClipState(ids[3],{slot},formats)) {expect(false); return;}
+        using Serializer=apex::vocaltune::ApexTuneProjectStateCore;
+        apex::vocaltune::ApexTuneClipState tune;
+        tune.clipId=ids[3];
+        tune.analyzed=true;
+        tune.renderVersion=7;
+        apex::vocaltune::ApexTuneNote note;
+        note.noteId="session-note";
+        note.startSample=20;
+        note.endSample=120;
+        note.targetMidi=65.5f;
+        tune.notes.push_back(note);
+        juce::ValueTree project("DAWProject");
+        project.addChild(tracks.getState(),-1,nullptr);
+        auto clipTree=clips.getState();
+        for(int i=0;i<clipTree.getNumChildren();++i)
+            if(clipTree.getChild(i).getProperty("id").toString()==ids[3])
+                clipTree.getChild(i).addChild(Serializer::toValueTree(tune),-1,nullptr);
+        project.addChild(clipTree,-1,nullptr);
+        project.addChild(automation.getStateFilteredByClipExistence([&](const juce::String& id)
+            {return clips.getClip(id)!=nullptr;}),-1,nullptr);
+        juce::ValueTree fxState;
+        juce::String diagnostic;
+        if(!fx.captureProjectState(fxState,diagnostic)) {expect(false,diagnostic); return;}
+        project.addChild(fxState,-1,nullptr);
+        beginTest("32 XML reloads keep Main Target and all take owners with missing lane recovery");
+        for(int cycle=0;cycle<32;++cycle)
+        {
+            auto xml=project.createXml();
+            if(!xml) {expect(false); return;}
+            auto parsed=juce::XmlDocument::parse(xml->toString());
+            if(!parsed) {expect(false); return;}
+            const auto saved=juce::ValueTree::fromXml(*parsed);
+            DAW::TrackManager loadedTracks;
+            DAW::ClipManager loadedClips;
+            loadedTracks.restoreState(saved.getChildWithName("Tracks"));
+            loadedClips.restoreState(saved.getChildWithName("Clips"));
+            auto* restored=loadedTracks.getTrack(trackId);
+            if(!restored) {expect(false); return;}
+            expectEquals(DAW::TrackPlaylistCompCore::recoverMissingPlaylistLanes(loadedTracks,loadedClips),1);
+            expectEquals(DAW::TrackPlaylistCompCore::recoverMissingPlaylistLanes(loadedTracks,loadedClips),0);
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(loadedTracks,loadedClips);
+            expectEquals(restored->getMainPlaylistId(),alternate);
+            expectEquals(restored->getTargetPlaylistId(),target);
+            expect(restored->getAuditionPlaylistId().isEmpty());
+            expectEquals((int)restored->getPlaylists().size(),4);
+            for(size_t i=0;i<ids.size();++i)
+            {
+                const auto* c=dynamic_cast<const DAW::AudioClip*>(loadedClips.getClip(ids[i]));
+                if(!c) {expect(false); return;}
+                expectEquals(c->getPlaylistId(),lanes[i]);
+                expectEquals(c->getTrackID(),trackId);
+                expectEquals(c->isPlaylistAudible(),i==1);
+                expectEquals((int)c->getSourceStartSample(),20);
+                expectEquals((int)c->getSourceEndSample(),120);
+            }
+            DAW::AutomationManagerCore loadedAutomation;
+            loadedAutomation.restoreState(saved.getChildWithName("Automation"),
+                [&](const juce::String& id){return loadedClips.getClip(id)!=nullptr;});
+            expect(loadedAutomation.captureClipAutomationState(ids[3]).isEquivalentTo(automationBefore));
+            DAW::ClipRegionPluginCore loadedFx;
+            loadedFx.prepare(48000.0,256);
+            expect(loadedFx.restoreProjectState(saved.getChildWithName("ClipRegionPlugins"),formats,
+                [&](const DAW::ClipID& id){return loadedClips.getClip(id)!=nullptr;},diagnostic));
+            const auto slots=loadedFx.captureClipState(ids[3]);
+            expectEquals((int)slots.size(),1);
+            if(slots.size()==1)
+            {
+                expectEquals(slots[0].instanceId,slot.instanceId);
+                expect(slots[0].state==slot.state && slots[0].unresolved && slots[0].bypassed);
+            }
+            const auto all=saved.getChildWithName("Clips");
+            bool foundTune=false;
+            for(int i=0;i<all.getNumChildren();++i)
+                if(all.getChild(i).getProperty("id").toString()==ids[3])
+                {
+                    apex::vocaltune::ApexTuneClipState restoredTune;
+                    foundTune=Serializer::fromValueTree(all.getChild(i).getChildWithName(Serializer::idRoot),restoredTune);
+                    if(foundTune)
+                    {
+                        expectEquals(restoredTune.clipId,ids[3]);
+                        expectEquals((int)restoredTune.notes.size(),1);
+                        if(restoredTune.notes.size()==1) expectEquals(restoredTune.notes[0].targetMidi,65.5f);
+                    }
+                }
+            expect(foundTune);
+        }
+    }
+};
+static PlaylistSessionRoundtripTests playlistSessionRoundtripTests;
 
 class AudioFileManagerShareTests final : public juce::UnitTest
 {
