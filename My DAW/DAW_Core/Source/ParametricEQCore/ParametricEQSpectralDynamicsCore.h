@@ -4,6 +4,7 @@
 #include "ParametricEQSpectralAutoThreshold.h"
 #include "ParametricEQSpectralBallistics.h"
 #include "ParametricEQSpectralDetectorMath.h"
+#include "ParametricEQSpectralGainTable.h"
 
 #include <algorithm>
 #include <array>
@@ -26,7 +27,7 @@ namespace APEX::ParametricEQ
 //
 // Embedded in Processor behind the prepareToPlay-latched spectral ARM and
 // host PDC gate. This core alone does not communicate latency to the host.
-template <int FftSize, bool Staged = false, bool CachedMasks = false, bool FastDetector = false>
+template <int FftSize, bool Staged = false, bool CachedMasks = false, bool FastDetector = false, bool FastGain = false>
 class SpectralDynamicsCoreT final
 {
 public:
@@ -100,6 +101,7 @@ public:
             totalWindow += window_[static_cast<std::size_t> (index)];
         }
         binAmplitudeScale_ = 2.0 / std::max (1.0, totalWindow);
+        if constexpr (FastGain) gainTable_.prepare();
         if constexpr (FastDetector)
         {
             binAmplitudeScaleSquared_ = binAmplitudeScale_ * binAmplitudeScale_;
@@ -315,7 +317,11 @@ private:
         const double next = smoothing * state + (1.0 - smoothing) * target;
         state = std::isfinite (next) ? next : 0.0;
         const double gainDb = std::clamp (state * weightForBin, -24.0, 24.0);
-        if constexpr (CachedMasks)
+        if constexpr (FastGain)
+        {
+            if (gainDb != 0.0) component *= gainTable_ (gainDb);
+        }
+        else if constexpr (CachedMasks)
         {
             if (gainDb != 0.0) component *= std::pow (10.0, gainDb / 20.0);
         }
@@ -657,6 +663,7 @@ private:
     double sampleRate_ = 48000.0;
     double binAmplitudeScale_ = 1.0;
     double binAmplitudeScaleSquared_ = 1.0;
+    SpectralGainTable<FastGain> gainTable_ {};
     std::array<double, FastDetector ? kBins : 0> adaptiveFrequencyWeight_ {};
     std::uint64_t sampleCounter_ = 0;
     std::array<double, kFftSize> window_ {};

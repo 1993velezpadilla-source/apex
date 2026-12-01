@@ -14,9 +14,9 @@ constexpr double pi = 3.14159265358979323846;
 static void require(bool ok, const char* message) {
     if (!ok) { std::cerr << "FAIL: " << message << '\n'; std::exit(1); }
 }
-template<int N, bool Staged, bool Cached = false, bool Fast = false> void run(double rate, int block, int mode) {
-    using Core = SpectralDynamicsCoreT<N, Staged, Cached, Fast>;
-    using Blend = SpectralAlignedBlendT<N, Staged, Cached, Fast>;
+template<int N, bool Staged, bool Cached = false, bool Fast = false, bool Gain = false> void run(double rate, int block, int mode) {
+    using Core = SpectralDynamicsCoreT<N, Staged, Cached, Fast, Gain>;
+    using Blend = SpectralAlignedBlendT<N, Staged, Cached, Fast, Gain>;
     constexpr int latency = Blend::kLatencySamples;
     auto engine = std::make_unique<Blend>();
     engine->prepare(rate);
@@ -70,14 +70,14 @@ template<int N, bool Staged, bool Cached = false, bool Fast = false> void run(do
     double max=elapsed.back();
     int misses=0;for(double v:elapsed)misses+=v>budget;
     std::cout<<N<<','<<rate<<','<<block<<','<<mode<<','<<sizeof(Blend)<<','<<measured<<','
-        <<total/elapsed.size()<<','<<p95<<','<<max<<','<<budget<<','<<misses<<','<<peak<<','<<err<<','<<Staged<<','<<latency<<','<<Cached<<','<<Fast<<'\n';
+        <<total/elapsed.size()<<','<<p95<<','<<max<<','<<budget<<','<<misses<<','<<peak<<','<<err<<','<<Staged<<','<<latency<<','<<Cached<<','<<Fast<<','<<Gain<<'\n';
 }
-template<int N> void all(){for(double rate:{44100.,48000.,96000.,192000.})for(int block:{64,128,512})for(int mode=0;mode<4;++mode){run<N,false>(rate,block,mode);run<N,true>(rate,block,mode);run<N,true,true>(rate,block,mode);run<N,true,true,true>(rate,block,mode);}}
+template<int N> void all(){for(double rate:{44100.,48000.,96000.,192000.})for(int block:{64,128,512})for(int mode=0;mode<4;++mode){run<N,false>(rate,block,mode);run<N,true>(rate,block,mode);run<N,true,true>(rate,block,mode);run<N,true,true,true>(rate,block,mode);run<N,true,true,true,true>(rate,block,mode);}}
 // Compare the actual native active-band signal, after removing the explicit
 // extra hop of latency. Static settings and variable callback sizes.
-template<int N, bool CompareCached = false, bool CompareFast = false> void equivalence(double rate) {
-    using A = SpectralDynamicsCoreT<N,CompareCached,CompareFast,false>;
-    using B = SpectralDynamicsCoreT<N,true,CompareCached,CompareFast>;
+template<int N, bool CompareCached = false, bool CompareFast = false, bool CompareGain = false> void equivalence(double rate) {
+    using A = SpectralDynamicsCoreT<N,CompareCached,CompareFast,CompareGain,false>;
+    using B = SpectralDynamicsCoreT<N,true,CompareCached,CompareFast,CompareGain>;
     auto a=std::make_unique<A>(); auto b=std::make_unique<B>();
     a->prepare(rate); b->prepare(rate);
     std::array<typename A::Band,kMaxBands> aa{};
@@ -116,7 +116,7 @@ template<int N, bool CompareCached = false, bool CompareFast = false> void equiv
     double maxError=0;
     for(int i=0;i<count-extra;++i)maxError=std::max({maxError,std::abs(double(l[i])-sl[i+extra]),std::abs(double(r[i])-sr[i+extra])});
     require(maxError<1e-6,"staged active audio equivalence");
-    std::cerr<<"EQUIVALENCE fft="<<N<<" rate="<<rate<<" cached="<<CompareCached<<" fast="<<CompareFast<<" maxError="<<maxError<<'\n';
+    std::cerr<<"EQUIVALENCE fft="<<N<<" rate="<<rate<<" cached="<<CompareCached<<" fast="<<CompareFast<<" gain="<<CompareGain<<" maxError="<<maxError<<'\n';
 }
 void detectorMathGate() {
     double maxError=0; int cases=0;
@@ -133,4 +133,24 @@ void detectorMathGate() {
     require(maxError<1e-9,"detector numerical equivalence");
     std::cerr<<"DETECTOR MATH cases="<<cases<<" maxDbError="<<maxError<<'\n';
 }
-int main(){detectorMathGate();for(double rate:{44100.,48000.,96000.,192000.}){equivalence<1024>(rate);equivalence<2048>(rate);equivalence<4096>(rate);equivalence<1024,true>(rate);equivalence<2048,true>(rate);equivalence<4096,true>(rate);equivalence<1024,true,true>(rate);equivalence<2048,true,true>(rate);equivalence<4096,true,true>(rate);}std::cout<<std::setprecision(9)<<"fft,rate,block,mode,bytes,blocks,mean_us,p95_us,max_us,budget_us,deadline_misses,peak,neutral_error,staged,latency_samples,cached_masks,fast_detector\n";all<1024>();all<2048>();all<4096>();std::cerr<<"PASS: 576 native cases and 36 active equivalence cases\n";}
+void gainMathGate() {
+    SpectralGainTable<true> lut;
+    lut.prepare();
+    double maxRel=0, maxDb=0;
+    for(int i=0;i<=1000000;++i) {
+        double db=-24.+48.*i/1000000.;
+        double a=std::pow(10.,db/20.),b=lut(db);
+        require(std::isfinite(b)&&b>0,"finite positive gain");
+        maxRel=std::max(maxRel,std::abs(b/a-1));
+        maxDb=std::max(maxDb,std::abs(20*std::log10(b/a)));
+    }
+    require(maxRel<2e-12&&lut(0.)==1.,"gain table numerical equivalence");
+    // Test both sides of every nearest-node boundary.
+    for(int i=0;i<256;++i) {
+        const double db=-24.+48.*(i+.5)/256.;
+        const double lo=std::nextafter(db,-24.), hi=std::nextafter(db,24.);
+        require(std::abs(lut(lo)/lut(hi)-1)<4e-12,"gain table node seam");
+    }
+    std::cerr<<"GAIN MATH cases=1000001 seams=256 maxRel="<<maxRel<<" maxDb="<<maxDb<<'\n';
+}
+int main(){gainMathGate();detectorMathGate();for(double rate:{44100.,48000.,96000.,192000.}){equivalence<1024>(rate);equivalence<2048>(rate);equivalence<4096>(rate);equivalence<1024,true>(rate);equivalence<2048,true>(rate);equivalence<4096,true>(rate);equivalence<1024,true,true>(rate);equivalence<2048,true,true>(rate);equivalence<4096,true,true>(rate);equivalence<1024,true,true,true>(rate);equivalence<2048,true,true,true>(rate);equivalence<4096,true,true,true>(rate);}std::cout<<std::setprecision(9)<<"fft,rate,block,mode,bytes,blocks,mean_us,p95_us,max_us,budget_us,deadline_misses,peak,neutral_error,staged,latency_samples,cached_masks,fast_detector,fast_gain\n";all<1024>();all<2048>();all<4096>();std::cerr<<"PASS: 720 native cases and 48 active equivalence cases\n";}
