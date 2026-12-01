@@ -1,0 +1,5 @@
+# Phase 45 — Parameter and paired-state observations
+
+Five individual REA/Ghidra 12.2 queries exited zero; original Evo SHA-256 278d03b4a88fe6ef59b48e5c1f70bc921b3ae530ea672879ef2ae21f0ce873d5 verified. All five returned nonempty pseudocode at distinct previously pending internal non-thunk addresses. Three scalar parameter assignments, two conditional paired state dispatch routines. 255 body bytes, 84 assembly entries, two direct callee records, nine unresolved computed call records. Exact semantics and runtime audio behavior unverified; no claim of reconstruction or parity.
+
+Coverage 127/1510 (8.410596%), 1383 pending, 27 directly referenced pending. Three prior unmatched addresses remain unresolved. Streaming execution unavailable; individual calls used. Private ZIP APEX/LiveTuneV3/APEX_LiveTuneV3_REA_Phase45_private.zip, 40758 bytes, SHA-256 f8d3f45d67c1e8fda8e6b941e3f5a25ed422ee748a7df479ad2ed2708e9e1ba0; ZIP integrity checked. Updated ledger included. No vendor code published or product changes. Prioritize audio-path behavioral validation and distinguish UI/control paths from DSP.
