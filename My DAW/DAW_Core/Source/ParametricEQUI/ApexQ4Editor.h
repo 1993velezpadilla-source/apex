@@ -9,6 +9,8 @@
 #include <cmath>
 #include <optional>
 #include <limits>
+#include <cstdint>
+#include <memory>
 
 namespace APEX::ParametricEQ
 {
@@ -181,6 +183,68 @@ public:
 private:
     bool pressed_ = false, dragged_ = false;
     juce::Point<float> origin_;
+};
+
+// A non-dismissive menu row: touch drag, wheel and numeric entry all
+// edit the real slope. A token prevents a dismissed row ending a later gesture.
+class ApexQ4FractionalSlopeRow final : public juce::PopupMenu::CustomComponent
+{
+public:
+    std::function<std::uint64_t()> begin;
+    std::function<void(std::uint64_t, float)> update;
+    std::function<void(std::uint64_t)> finish;
+
+    explicit ApexQ4FractionalSlopeRow (float initial)
+        : juce::PopupMenu::CustomComponent (false)
+    {
+        slider_.setSliderStyle (juce::Slider::LinearHorizontal);
+        slider_.setTextBoxStyle (juce::Slider::TextBoxRight, false, 77, 30);
+        slider_.setRange (0.0, 96.0, 0.1);
+        slider_.setTextValueSuffix (" dB/oct");
+        slider_.setNumDecimalPlacesToDisplay (1);
+        slider_.setTitle ("Fractional slope");
+        slider_.setValue (initial, juce::dontSendNotification);
+        addAndMakeVisible (slider_);
+        slider_.onDragStart = [this]
+        {
+            pointerActive_ = true;
+            token_ = begin ? begin() : 0;
+        };
+        slider_.onValueChange = [this]
+        {
+            if (pointerActive_)
+            {
+                if (token_ != 0 && update)
+                    update (token_, static_cast<float> (slider_.getValue()));
+                return;
+            }
+            // Typed values and wheel changes are single transactions.
+            const auto token = begin ? begin() : 0;
+            if (token != 0)
+            {
+                if (update) update (token, static_cast<float> (slider_.getValue()));
+                if (finish) finish (token);
+            }
+        };
+        slider_.onDragEnd = [this] { closeGesture(); };
+    }
+    ~ApexQ4FractionalSlopeRow() override { closeGesture(); }
+    void getIdealSize (int& width, int& height) override
+    {
+        width = 236; height = 48;
+    }
+    void resized() override { slider_.setBounds (getLocalBounds().reduced (6, 4)); }
+private:
+    void closeGesture()
+    {
+        const auto token = token_;
+        token_ = 0;
+        pointerActive_ = false;
+        if (token != 0 && finish) finish (token);
+    }
+    juce::Slider slider_;
+    std::uint64_t token_ = 0;
+    bool pointerActive_ = false;
 };
 
 class ApexQ4Editor final : public juce::AudioProcessorEditor,
@@ -1594,6 +1658,10 @@ public:
     bool beginSlopeEditForTesting() { return beginSlopeEdit(); }
     void updateSlopeEditForTesting (float pixels, bool fine) { updateSlopeEdit (pixels, fine); }
     void endSlopeEditForTesting() { endSlopeEdit(); }
+    std::uint64_t slopeGestureTokenForTesting() const { return slopeGestureSerial_; }
+    void updateSlopeAbsoluteForTesting (std::uint64_t token, float value)
+    { updateSlopeAbsolute (token, value); }
+    void finishSlopeTokenForTesting (std::uint64_t token) { finishSlopeToken (token); }
     void applyBandMenuChoiceForTesting (int primary, const std::array<bool, kMaxBands>& mask,
                                         int kind, float value)
     {
@@ -2240,6 +2308,7 @@ private:
     }
     void select (int index, bool retainGroup = false)
     {
+        ++slopeMenuSerial_;
         slope_.cancelPointer();
         endSlopeEdit();
         if (index < 0 || index >= kMaxBands
@@ -2276,6 +2345,7 @@ private:
     }
     void resetToFlat()
     {
+        ++slopeMenuSerial_;
         slope_.cancelPointer();
         endSlopeEdit();
         // Preset reset previously skipped the editor's undo stack.
@@ -2372,6 +2442,7 @@ private:
     }
     void toggleSelectedBand (int band)
     {
+        ++slopeMenuSerial_;
         slope_.cancelPointer();
         endSlopeEdit();
         if (band < 0 || band >= kMaxBands
@@ -3035,6 +3106,7 @@ private:
     bool beginSlopeEdit()
     {
         endSlopeEdit();
+        ++slopeGestureSerial_;
         if (selected_ < 0) return false;
         slopeEditMask_.fill (false);
         for (int band = 0; band < kMaxBands; ++band)
@@ -3094,6 +3166,7 @@ private:
     }
     void endSlopeEdit()
     {
+        ++slopeGestureSerial_;
         bool changed = false;
         for (int band = 0; band < kMaxBands; ++band)
         {
@@ -3106,56 +3179,80 @@ private:
         }
         if (changed) commitHistory();
     }
+    void updateSlopeAbsolute (std::uint64_t token, float value)
+    {
+        if (token != slopeGestureSerial_ || ! std::isfinite (value)) return;
+        for (int band = 0; band < kMaxBands; ++band)
+        {
+            const auto slot = static_cast<std::size_t> (band);
+            if (! slopeEditMask_[slot]
+                || ! param (parameterIndex (band, BandParameterOffset::Enabled))->getBool())
+                continue;
+            const auto shape = static_cast<FilterShape> (param (parameterIndex (
+                band, BandParameterOffset::Shape))->getChoiceIndex());
+            if (! isCutShape (shape)) continue;
+            auto* p = param (parameterIndex (band, BandParameterOffset::Slope));
+            const auto next = p->toNormalised (std::clamp (value, 0.0f, 96.0f));
+            if (std::abs (p->getValue() - next) > 0.000001f)
+                p->setValueNotifyingHost (next);
+        }
+        curveDirty_ = true; sync(); repaint();
+    }
+    void finishSlopeToken (std::uint64_t token)
+    {
+        if (token != 0 && token == slopeGestureSerial_) endSlopeEdit();
+    }
     void showSlopeMenu()
     {
         if (selected_ < 0) return;
+        const auto primary = selected_;
+        const auto mask = selectedMask_;
+        const auto context = ++slopeMenuSerial_;
+        const auto shape = static_cast<FilterShape> (param (parameterIndex (
+            primary, BandParameterOffset::Shape))->getChoiceIndex());
+        if (! isCutShape (shape)) return;
         juce::PopupMenu menu;
         static constexpr int slopes[] = { 0, 6, 12, 18, 24, 30, 36, 48, 72, 96 };
-        const auto current = param (parameterIndex (selected_, BandParameterOffset::Slope))->getUnitsValue();
+        const auto current = param (parameterIndex (primary, BandParameterOffset::Slope))->getUnitsValue();
         for (int i = 0; i < 10; ++i)
             menu.addItem (i + 1, juce::String (slopes[i]) + " dB/oct", true,
                           std::abs (current - static_cast<float> (slopes[i])) < 0.001f);
-        // The hosted cut-filter slope already supports fractional units.
-        // Keep its ABI and make those values accessible without a keyboard.
-        constexpr int fractionalBase = 1000;
-        constexpr int maxTenths = 960;
         menu.addSeparator();
-        menu.addItem (100, "Decrease 0.1 dB/oct", current > 0.001f);
-        menu.addItem (101, "Increase 0.1 dB/oct", current < 95.999f);
-        juce::PopupMenu fractional;
-        for (int first = 0; first < maxTenths; first += 120)
-        {
-            juce::PopupMenu range;
-            const int last = std::min (maxTenths, first + 120);
-            for (int tenth = first; tenth < last; tenth += 5)
-            {
-                const auto value = static_cast<float> (tenth) / 10.0f;
-                range.addItem (fractionalBase + tenth,
-                    juce::String (value, 1) + " dB/oct", true,
-                    std::abs (current - value) < 0.001f);
-            }
-            fractional.addSubMenu (juce::String (first / 10) + "–"
-                                    + juce::String (last / 10) + " dB/oct", range);
-        }
-        menu.addSubMenu ("Fractional slope", fractional);
-        const auto primary = selected_;
-        const auto mask = selectedMask_;
+        menu.addSectionHeader ("Fractional slope");
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&slope_), [safe, primary, mask, current] (int id)
+        auto row = std::make_unique<ApexQ4FractionalSlopeRow> (current);
+        row->begin = [safe, primary, mask, context]() -> std::uint64_t
         {
             auto* e = safe.getComponent();
-            if (e == nullptr || id == 0) return;
-            float value = 0.0f;
-            if (id >= 1 && id <= 10)
-                value = static_cast<float> (slopes[id - 1]);
-            else if (id == 100 || id == 101)
-                value = std::clamp (current + (id == 100 ? -0.1f : 0.1f), 0.0f, 96.0f);
-            else if (id >= fractionalBase && id < fractionalBase + maxTenths)
-                value = static_cast<float> (id - fractionalBase) / 10.0f;
-            else
-                return;
-            e->applyBandMenuChoice (primary, mask, 1, value);
+            if (e == nullptr || e->slopeMenuSerial_ != context
+                || e->selected_ != primary || e->selectedMask_ != mask)
+                return 0;
+            return e->beginSlopeEdit() ? e->slopeGestureSerial_ : 0;
+        };
+        row->update = [safe] (std::uint64_t token, float value)
+        {
+            if (auto* e = safe.getComponent()) e->updateSlopeAbsolute (token, value);
+        };
+        row->finish = [safe] (std::uint64_t token)
+        {
+            if (auto* e = safe.getComponent()) e->finishSlopeToken (token);
+        };
+        menu.addCustomItem (100, std::move (row));
+        auto* target = slope_.isVisible() ? static_cast<juce::Component*> (&slope_)
+                                         : static_cast<juce::Component*> (&advanced_);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target),
+            [safe, primary, mask, context] (int id)
+        {
+            auto* e = safe.getComponent();
+            if (e == nullptr || e->slopeMenuSerial_ != context
+                || e->selected_ != primary || e->selectedMask_ != mask
+                || id < 1 || id > 10) return;
+            if (e->beginSlopeEdit())
+            {
+                const auto token = e->slopeGestureSerial_;
+                e->updateSlopeAbsolute (token, static_cast<float> (slopes[id - 1]));
+                e->finishSlopeToken (token);
+            }
         });
     }
     void showPlacementMenu()
@@ -3398,6 +3495,7 @@ private:
     }
     void historyStep (int offset)
     {
+        ++slopeMenuSerial_;
         slope_.cancelPointer();
         endSlopeEdit();
         if (historyCount_ == 0) return;
@@ -3412,6 +3510,7 @@ private:
     }
     void switchCompare()
     {
+        ++slopeMenuSerial_;
         slope_.cancelPointer();
         endSlopeEdit();
         if (! hasCopy_) { copySnapshot(); return; }
@@ -3526,6 +3625,7 @@ private:
     juce::TextButton bandPower_, shape_, placement_, dynamic_,
         advanced_, closeBand_;
     ApexQ4SlopeButton slope_;
+    std::uint64_t slopeGestureSerial_ = 0, slopeMenuSerial_ = 0;
     std::array<bool, kMaxBands> slopeEditMask_ {};
     std::array<float, kMaxBands> slopeStart_ {};
     ApexQ4SoloHold soloHold_;
