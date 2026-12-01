@@ -26,6 +26,10 @@ grep -Eq '(^|[^0-9])6\.10\.1([^0-9]|$)' "$out/rea-version.txt" || { echo "Unexpe
 "$rea" doctor --provider ghidra --json > "$out/doctor.json"
 "$rea" analyze --help > "$out/analyze-help.txt"
 grep -q -- '--snapshot' "$out/analyze-help.txt" || { echo "Installed REA does not advertise snapshot support" >&2; exit 69; }
+# Retain a completed Ghidra Program across CLI invocations; a cancelled
+# initial import cannot resume and is never treated as a checkpoint.
+mkdir -p "$out/checkpoints"
+export REA_GHIDRA_CHECKPOINT_DIR="$out/checkpoints"
 export REA_GHIDRA_STARTUP_TIMEOUT_MS="${REA_GHIDRA_STARTUP_TIMEOUT_MS:-600000}"
 "$rea" analyze "$target" --provider ghidra --snapshot "$out/program.json" > "$out/analyze.stdout" 2> "$out/analyze.stderr"
 test -s "$out/program.json"
