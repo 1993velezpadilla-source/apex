@@ -7,7 +7,6 @@
 #include <cstdio>
 #include <cstdint>
 #include <limits>
-#include <complex>
 
 namespace apex::v3 {
 struct PitchEstimate { bool voiced; double hz; double confidence; };
@@ -15,9 +14,8 @@ class PitchDetector {
     static constexpr int maxLag = 2048;
     std::array<double, maxLag + 2> corr{};
     static constexpr int fftCapacity=16384;
-    using Complex=std::complex<double>;
-    std::array<Complex,fftCapacity> work{};
-    std::array<Complex,fftCapacity/2> twiddle{};
+    std::array<double,fftCapacity> real{}, imag{};
+    std::array<double,fftCapacity/2> twiddleReal{}, twiddleImag{};
     std::array<int,fftCapacity> reversal{};
     int planned=0;
     bool fftEnabled=true;
@@ -36,43 +34,62 @@ class PitchDetector {
             reversal[k]=(reversal[k>>1]>>1)|((k&1)<<(bits-1));
         for(int k=0;k<size/2;++k){
             const double angle=-6.2831853071795864769*k/size;
-            twiddle[k]=Complex(std::cos(angle),std::sin(angle));
+            twiddleReal[k]=std::cos(angle);twiddleImag[k]=std::sin(angle);
         }
     }
-    void transform(bool inverse) noexcept {
+    // Forward DIF leaves frequencies in bit-reversed order. Inverse DIT
+    // consumes that order directly, avoiding two full permutation passes.
+    void forward() noexcept {
         const int n=planned;
-        for(int i=0;i<n;++i)if(i<reversal[i])std::swap(work[i],work[reversal[i]]);
-        for(int width=2;width<=n;width*=2){
-            const int half=width/2, stride=n/width;
+        for(int width=n;width>=2;width/=2){
+            const int half=width/2,stride=n/width;
             for(int base=0;base<n;base+=width){
                 for(int j=0;j<half;++j){
-                    const auto w=twiddle[j*stride];
-                    const auto a=work[base+j];
-                    const auto b=work[base+j+half]*(inverse?std::conj(w):w);
-                    work[base+j]=a+b;work[base+j+half]=a-b;
+                    const int a=base+j,b=a+half,k=j*stride;
+                    const double ar=real[a],ai=imag[a],br=real[b],bi=imag[b];
+                    const double dr=ar-br,di=ai-bi,wr=twiddleReal[k],wi=twiddleImag[k];
+                    real[a]=ar+br;imag[a]=ai+bi;
+                    real[b]=dr*wr-di*wi;imag[b]=dr*wi+di*wr;
                 }
             }
         }
-        if(inverse)for(int i=0;i<n;++i)work[i]/=n;
+    }
+    void inverse() noexcept {
+        const int n=planned;
+        for(int width=2;width<=n;width*=2){
+            const int half=width/2,stride=n/width;
+            for(int base=0;base<n;base+=width){
+                for(int j=0;j<half;++j){
+                    const int a=base+j,b=a+half,k=j*stride;
+                    const double ar=real[a],ai=imag[a],br=real[b],bi=imag[b];
+                    const double wr=twiddleReal[k],wi=twiddleImag[k];
+                    const double tr=br*wr+bi*wi,ti=bi*wr-br*wi;
+                    real[a]=ar+tr;imag[a]=ai+ti;
+                    real[b]=ar-tr;imag[b]=ai-ti;
+                }
+            }
+        }
+        // Scaling is deferred to the requested real correlation lags.
     }
     void correlate(const float* x,int n,int span,double mean) noexcept {
         plan(transformSize(n,span));
         for(int i=0;i<planned;++i){
             const double a=i<n?double(x[i])-mean:0.;
-            work[i]=Complex(a,i<span?a:0.);
+            real[i]=a;imag[i]=i<span?a:0.;
         }
-        transform(false);
-        // Packed real transforms: A is the whole frame, B the reference span.
-        // Inverse(A*conj(B))[lag] is the same linear cross-dot as the direct loop.
+        forward();
+        // Recover two real spectra from the packed complex transform.
+        // Each conjugate pair is visited once, including DC and Nyquist.
         for(int k=0;k<=planned/2;++k){
-            const int mirror=(planned-k)%planned;
-            const auto z=work[k], zMirror=std::conj(work[mirror]);
-            const auto a=(z+zMirror)*.5;
-            const auto b=(z-zMirror)*Complex(0.,-.5);
-            const auto product=a*std::conj(b);
-            work[k]=product;work[mirror]=std::conj(product);
+            const int i=reversal[k],j=reversal[k==0?0:planned-k];
+            const double zr=real[i],zi=imag[i],mr=real[j],mi=imag[j];
+            const double ar=.5*(zr+mr),ai=.5*(zi-mi);
+            const double br=.5*(zi+mi),bi=.5*(mr-zr);
+            const double pr=ar*br+ai*bi,pi=ai*br-ar*bi;
+            real[i]=pr;imag[i]=pi;
+            real[j]=pr;imag[j]=-pi;
         }
-        transform(true);
+        inverse();
     }
 public:
     PitchDetector() noexcept = default;
@@ -111,7 +128,7 @@ public:
         }
         for (int lag=lo-1; lag<=hi+1; ++lag) {
             double centered=0;
-            if(fast) centered=work[lag].real();
+            if(fast) centered=real[lag]/planned;
             else {
                 double xy0=0,xy1=0,xy2=0,xy3=0;
                 int i=0;
