@@ -299,6 +299,11 @@ trackManager_.addListener(this);
 
     void setPluginChainProvider(std::function<PluginChainCore*(const TrackID&)> provider) { pluginChainProvider_ = std::move(provider); }
 
+    bool editPlaylistChecked(const TrackID& track,const juce::StringArray& lanes,const juce::String& renameTo)
+    {
+        return core_ && core_->editPlaylistChecked(track,lanes,renameTo);
+    }
+
     bool createPlaylistChecked(const TrackID& track,const juce::String& source)
     {
         return core_ && core_->createPlaylistChecked(track,source);
