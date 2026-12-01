@@ -1,0 +1,7 @@
+# Phase 36 — reset verification and independent CPU optimization
+Original local Evo DLL SHA-256: 278d03b4a88fe6ef59b48e5c1f70bc921b3ae530ea672879ef2ae21f0ce873d5.
+Two new local REA/Ghidra queries completed with complete JSON:
+- 0x100313f0: 115 bytes, 36 instructions, no callees/unresolved calls. Clears multiple persistent double-width histories and a state field under configuration guards. Evidence ev_f93321c159c03ace34ce583bb7303c2f5bb65cbf8f09012fccad4d2285e87a35; private JSON SHA-256 0e67ad6dc6fc8b0d097359242dc8de5beebfef8b100c6082c9962355e2980044.
+- 0x10024710: 24 bytes, 7 instructions, 2 direct callees, no unresolved calls. Clears object state and calls two helpers. Evidence ev_0561ad11df3e27ce281e09ccd144c5e135aba039ba1fd47c318b20c61973b400; private JSON SHA-256 5a0222e07d658442e4090314b32609fa3f607d079b5990e9f98bcda3fd2b8194.
+Prior REA evidence identifies a Downsample_DSP constructor; neither new probe establishes its runtime decimation or actual latency. No vendor code published.
+Independent optimization: preserve full-rate lag resolution; rolling normalized autocorrelation moments, four dot accumulators, and precomputed LPC analysis window. Compare to frozen prior original APEX detector, not Antares. The LPC change eliminates repeated trigonometric evaluations in its analysis loop. No nominal latency reduction in this commit; no mobile real-time deadline certification.

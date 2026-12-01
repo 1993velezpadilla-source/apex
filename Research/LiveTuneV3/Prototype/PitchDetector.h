@@ -31,14 +31,29 @@ public:
         }
         const double vx = xx - sx * sx / span;
         if (vx <= span * 1e-10) return invalid;
-        for (int lag = lo - 1; lag <= hi + 1; ++lag) {
-            double sy = 0, yy = 0, xy = 0;
-            for (int i = 0; i < span; ++i) {
-                const double a = x[i], b = x[i + lag];
-                sy += b; yy += b * b; xy += a * b;
+        // Rolling window moments: exact same sample set at each lag.
+        // Separate dot accumulators shorten the dependency chain.
+        double sy = 0, yy = 0;
+        for (int i=0; i<span; ++i) {
+            const double b=x[i+lo-1]; sy+=b; yy+=b*b;
+        }
+        for (int lag=lo-1; lag<=hi+1; ++lag) {
+            double xy0=0,xy1=0,xy2=0,xy3=0;
+            int i=0;
+            for (; i+3<span; i+=4) {
+                xy0+=double(x[i])*x[i+lag];
+                xy1+=double(x[i+1])*x[i+lag+1];
+                xy2+=double(x[i+2])*x[i+lag+2];
+                xy3+=double(x[i+3])*x[i+lag+3];
             }
-            const double vy = yy - sy * sy / span;
-            corr[lag] = vy > span * 1e-10 ? std::clamp((xy - sx * sy / span) / std::sqrt(vx * vy), -1.0, 1.0) : 0;
+            for (; i<span; ++i) xy0+=double(x[i])*x[i+lag];
+            const double xy=(xy0+xy1)+(xy2+xy3);
+            const double vy=yy-sy*sy/span;
+            corr[lag]=vy>span*1e-10?std::clamp((xy-sx*sy/span)/std::sqrt(vx*vy),-1.0,1.0):0;
+            if(lag<hi+1){
+                const double outgoing=x[lag],incoming=x[lag+span];
+                sy+=incoming-outgoing; yy+=incoming*incoming-outgoing*outgoing;
+            }
         }
         double best = 0;
         for (int lag = lo; lag <= hi; ++lag)

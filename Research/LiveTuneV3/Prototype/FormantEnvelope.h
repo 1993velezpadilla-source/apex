@@ -7,19 +7,16 @@ namespace apex::v3 {
 class FormantEnvelope {
     static constexpr int order=16, capacity=4096;
     std::array<float,capacity> history{};
+    std::array<double,capacity> window{}, weighted{};
     std::array<double,order+1> k{}, target{}, analysis{}, synthesis{};
     int length=0, hop=0, write=0, filled=0, clock=0;
     double smoothing=0;
     void estimate() noexcept {
         std::array<double,order+1> r{}, a{}, next{};
-        // Raised-cosine windowed autocorrelation; no allocation.
-        for(int lag=0;lag<=order;++lag){
-            for(int i=lag;i<length;++i){
-                const double w0=0.5-0.5*std::cos(6.283185307179586*i/(length-1));
-                const double w1=0.5-0.5*std::cos(6.283185307179586*(i-lag)/(length-1));
-                r[lag]+=double(history[(write+i)%length])*history[(write+i-lag)%length]*w0*w1;
-            }
-        }
+        // Cache the Hann window at prepare, apply once per sample per frame.
+        for(int i=0;i<length;++i) weighted[i]=double(history[(write+i)%length])*window[i];
+        for(int lag=0;lag<=order;++lag)
+            for(int i=lag;i<length;++i) r[lag]+=weighted[i]*weighted[i-lag];
         if(!std::isfinite(r[0])||r[0]<1e-9){target.fill(0);return;}
         double error=r[0]*1.0001;
         a[0]=1;
@@ -40,6 +37,8 @@ public:
         if(!std::isfinite(rate)||rate<8000||rate>96000)return false;
         length=int(std::round(rate*0.04));hop=int(std::round(rate*0.02));
         smoothing=-std::expm1(-1/(rate*0.015));
+        for(int i=0;i<length;++i)window[i]=0.5-0.5*std::cos(6.283185307179586*i/(length-1));
+        weighted.fill(0);
         history.fill(0);k.fill(0);target.fill(0);analysis.fill(0);synthesis.fill(0);
         write=filled=clock=0;return true;
     }

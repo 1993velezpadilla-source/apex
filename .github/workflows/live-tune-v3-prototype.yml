@@ -17,7 +17,7 @@ jobs:
         working-directory: Research/LiveTuneV3/Prototype
         run: |
           set -euo pipefail
-          for src in TonalTarget PitchDetector CorrectionController PitchShifter FormantEnvelope OutputGuard; do
+          for src in TonalTarget PitchDetector CorrectionController PitchShifter FormantEnvelope OutputGuard PerformanceParity; do
             g++ -std=c++17 -O2 -Wall -Wextra -Werror "$src.cpp" -o "/tmp/$src"
             "/tmp/$src"
             g++ -std=c++17 -O1 -g -fsanitize=undefined -fno-sanitize-recover=all -Wall -Wextra -Werror "$src.cpp" -o "/tmp/${src}_ubsan"
