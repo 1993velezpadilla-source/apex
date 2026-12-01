@@ -458,9 +458,23 @@ namespace ArrangementEditor
                     || span.length<=0 || last-first!=span.length || !ids.insert(span.id).second)
                     return false;
             }
+            std::set<DAW::ClipID> incomingIds;
             for(const auto& span:incoming)
-                if (!ids.count(span.id) && clips.getClip(span.id)) return false;
-            return playlistEditSpansClear(clips,incoming,ids);
+                if (!incomingIds.insert(span.id).second
+                    || (!ids.count(span.id) && clips.getClip(span.id))) return false;
+            if (!playlistEditSpansClear(clips,incoming,ids)) return false;
+            // The new arrangement must not introduce an internal collision.
+            // Undo may restore pre-existing overlapping originals.
+            if (applying)
+                for(size_t i=0;i<incoming.size();++i)
+                    for(size_t j=i+1;j<incoming.size();++j)
+                    {
+                        const auto& a=incoming[i]; const auto& b=incoming[j];
+                        if(a.track==b.track && a.playlist==b.playlist
+                            && a.start<b.start+b.length && b.start<a.start+a.length)
+                            return false;
+                    }
+            return true;
         };
     }
 
