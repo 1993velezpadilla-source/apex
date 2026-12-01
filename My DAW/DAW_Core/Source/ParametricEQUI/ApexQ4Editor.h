@@ -2545,8 +2545,8 @@ private:
             dynFilter_.setButtonText (bandKey ? "KEY: BAND  v"
                                                : "KEY: FULL  v");
             dynFilter_.setTooltip (
-                "Select internal band-limited or full-band trigger,"
-                " and internal/external source (source is GLOBAL)");
+                "Select band-limited or full-band trigger and this band's source."
+                " Spectral processing has separate routing.");
             constexpr DynamicBandOffset offsets[] = {
                 DynamicBandOffset::Threshold, DynamicBandOffset::Range,
                 DynamicBandOffset::Attack, DynamicBandOffset::Release
@@ -2632,6 +2632,7 @@ private:
         // Only newly authored/reused slots receive the AUTO default.
         // Do not change the processor default: old projects rely on manual.
         setUnits (dynamicAutoThresholdParameterIndex (slot), 1.0f);
+        setUnits (dynamicSourceOverrideParameterIndex (slot), 0.0f);
         setUnits (dynamicFilterParameterIndex (slot), 1.0f);
         setUnits (placementParameterIndex (slot),
                   static_cast<float> (ChannelPlacement::Stereo));
@@ -3303,45 +3304,46 @@ private:
     void showDynamicsTriggerMenu()
     {
         if (selected_ < 0) return;
-        // These options reflect the actual APEX DSP plumbing. The external
-        // sidechain is a SHARED hosted parameter, not a per-band source;
-        // the detector filter is either linked to this band or wideband.
-        // Do not imply that a non-existent 'Free' pair of editable
-        // frequency crossover knobs is already implemented.
-        const bool filter = param (
-            dynamicFilterParameterIndex (selected_))->getBool();
-        const bool ext = param (kDynamicSidechainParameter)->getBool();
+        const int primary = selected_;
+        const auto mask = selectedMask_;
+        const bool filter = param (dynamicFilterParameterIndex (primary))->getBool();
+        const int source = param (dynamicSourceOverrideParameterIndex (primary))->getChoiceIndex();
+        const bool spectral = param (spectralBandParameterIndex (primary))->getBool();
         juce::PopupMenu menu;
         menu.addSectionHeader ("DYNAMIC TRIGGER FREQUENCY");
         menu.addItem (1, "Band-limited (follow this EQ band)", true, filter);
         menu.addItem (2, "Full-band (wideband key)", true, ! filter);
         menu.addSeparator();
-        menu.addSectionHeader ("DETECTOR SOURCE — SHARED ACROSS BANDS");
-        menu.addItem (3, "Internal program signal", true, ! ext);
-        menu.addItem (4, "External sidechain bus", true, ext);
+        menu.addSectionHeader ("DYNAMIC EQ SOURCE — THIS BAND");
+        menu.addItem (6, "Inherit global source", ! spectral, source == 0);
+        menu.addItem (3, "Internal program signal", ! spectral, source == 1);
+        menu.addItem (4, "External sidechain bus", ! spectral, source == 2);
+        if (spectral)
+            menu.addItem (7, "Spectral source routing is separate", false);
         menu.addSeparator();
         menu.addItem (5, "Clear selected band's dynamics");
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&dynFilter_), [safe] (int id)
+            .withTargetComponent (&dynFilter_), [safe, primary, mask] (int id)
         {
-            if (auto* e = safe.getComponent(); e && e->selected_ >= 0)
+            auto* e = safe.getComponent();
+            if (e == nullptr || e->selected_ != primary || e->selectedMask_ != mask
+                || ! e->param (parameterIndex (primary, BandParameterOffset::Enabled))->getBool())
+                return;
+            if (id == 1 || id == 2)
             {
-                if (id == 1 || id == 2)
-                {
-                    e->setUnits (dynamicFilterParameterIndex (
-                        e->selected_), id == 1 ? 1.0f : 0.0f);
-                    e->commitHistory();
-                }
-                if (id == 3 || id == 4)
-                {
-                    e->setUnits (kDynamicSidechainParameter,
-                                 id == 4 ? 1.0f : 0.0f);
-                    e->commitHistory();
-                }
-                if (id == 5) e->clearSelectedDynamics();
-                e->sync(); e->repaint();
+                e->setUnits (dynamicFilterParameterIndex (primary), id == 1 ? 1.0f : 0.0f);
+                e->commitHistory();
             }
+            if ((id == 3 || id == 4 || id == 6)
+                && ! e->param (spectralBandParameterIndex (primary))->getBool())
+            {
+                e->setUnits (dynamicSourceOverrideParameterIndex (primary),
+                             id == 6 ? 0.0f : id == 3 ? 1.0f : 2.0f);
+                e->commitHistory();
+            }
+            if (id == 5) e->clearSelectedDynamics();
+            e->sync(); e->repaint();
         });
     }
     void showAdvancedMenu()

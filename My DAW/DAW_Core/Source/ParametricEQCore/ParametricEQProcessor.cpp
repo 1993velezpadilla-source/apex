@@ -341,6 +341,8 @@ juce::String ParametricEQParameter::getText (float normalisedValue,
             return normalisedValue >= 0.5f ? "RMS" : "Peak";
         case Kind::SourceChoice:
             return normalisedValue >= 0.5f ? "External" : "Internal";
+        case Kind::DynamicSourceOverrideChoice:
+            return value < 0.5f ? "Inherit" : value < 1.5f ? "Internal" : "External";
         case Kind::PhaseModeChoice:
             return normalisedValue >= 0.5f ? "Linear Phase" : "Minimum Phase";
         case Kind::CharacterChoice:
@@ -394,6 +396,11 @@ float ParametricEQParameter::getValueForText (const juce::String& source) const
         case Kind::SourceChoice:
             return text.containsIgnoreCase ("external")
                 || text.getFloatValue() >= 0.5f ? 1.0f : 0.0f;
+        case Kind::DynamicSourceOverrideChoice:
+            if (text.containsIgnoreCase ("external")) return 1.0f;
+            if (text.containsIgnoreCase ("internal")) return 0.5f;
+            if (text.containsIgnoreCase ("inherit")) return 0.0f;
+            return toNormalised (text.getFloatValue());
         case Kind::PhaseModeChoice:
             return text.containsIgnoreCase ("linear")
                 || text.getFloatValue() >= 0.5f ? 1.0f : 0.0f;
@@ -431,6 +438,8 @@ int ParametricEQParameter::getNumSteps() const
         return kChannelPlacementCount;
     if (kind_ == Kind::CharacterChoice)
         return kCharacterModeCount;
+    if (kind_ == Kind::DynamicSourceOverrideChoice)
+        return 3;
     if (kind_ == Kind::Toggle || kind_ == Kind::DesignMode
         || kind_ == Kind::DetectorChoice || kind_ == Kind::SourceChoice
         || kind_ == Kind::PhaseModeChoice)
@@ -442,6 +451,7 @@ bool ParametricEQParameter::isDiscrete() const
 {
     return kind_ == Kind::Shape || kind_ == Kind::Placement
         || kind_ == Kind::CharacterChoice
+        || kind_ == Kind::DynamicSourceOverrideChoice
         || kind_ == Kind::Toggle || kind_ == Kind::DesignMode
         || kind_ == Kind::DetectorChoice || kind_ == Kind::SourceChoice
         || kind_ == Kind::PhaseModeChoice;
@@ -487,7 +497,8 @@ float ParametricEQParameter::toNormalised (float units) const noexcept
         return units >= 0.5f ? 1.0f : 0.0f;
 
     if (kind_ == Kind::Shape || kind_ == Kind::Placement
-        || kind_ == Kind::CharacterChoice)
+        || kind_ == Kind::CharacterChoice
+        || kind_ == Kind::DynamicSourceOverrideChoice)
         return std::clamp (std::round (units), minimumUnits_, maximumUnits_)
              / std::max (1.0f, maximumUnits_);
 
@@ -510,7 +521,8 @@ float ParametricEQParameter::fromNormalised (float normalised) const noexcept
         || kind_ == Kind::PhaseModeChoice)
         return normalised >= 0.5f ? 1.0f : 0.0f;
     if (kind_ == Kind::Shape || kind_ == Kind::Placement
-        || kind_ == Kind::CharacterChoice)
+        || kind_ == Kind::CharacterChoice
+        || kind_ == Kind::DynamicSourceOverrideChoice)
         return static_cast<float> (std::clamp (
             static_cast<int> (std::lround (normalised * maximumUnits_)),
             0, static_cast<int> (maximumUnits_)));
@@ -667,6 +679,13 @@ Processor::Processor()
              "Band " + number + " Dynamic Auto Threshold", 0.0f, 1.0f, 0.0f);
     }
 
+    for (int band = 0; band < kMaxBands; ++band)
+    {
+        const auto number = juce::String (band + 1).paddedLeft ('0', 2);
+        add (dynamicSourceOverrideParameterIndex (band),
+             ParametricEQParameter::Kind::DynamicSourceOverrideChoice,
+             "Band " + number + " Dynamic Source", 0.0f, 2.0f, 0.0f);
+    }
     jassert (getParameters().size() == kNumParameters);
 }
 
@@ -1085,8 +1104,13 @@ juce::String Processor::getParameterId (int index)
         return "peq.spectral.density";
     if (index == kSpectralTiltParameter)
         return "peq.spectral.tilt";
+    if (index >= kFirstDynamicSourceOverrideParameter && index < kNumParameters)
+        return "peq.band"
+            + juce::String (index - kFirstDynamicSourceOverrideParameter + 1)
+                .paddedLeft ('0', 2)
+            + ".dynamic.source";
     if (index >= kFirstDynamicAutoThresholdParameter
-        && index < kNumParameters)
+        && index < kFirstDynamicSourceOverrideParameter)
         return "peq.band"
             + juce::String (index - kFirstDynamicAutoThresholdParameter + 1)
                 .paddedLeft ('0', 2)
@@ -1635,7 +1659,24 @@ void Processor::adoptDynamicParameters() noexcept
         dynamicAutoThresholdEnabled_[static_cast<std::size_t> (band)]
             = autoThreshold;
 
-        const auto& previous = dynamicParameters_[static_cast<std::size_t> (band)];
+        const auto slot = static_cast<std::size_t> (band);
+        const auto sourceOverride = static_cast<DynamicSourceOverride> (
+            parameters_[static_cast<std::size_t> (
+                dynamicSourceOverrideParameterIndex (band))]->getChoiceIndex());
+        const auto source = sourceOverride == DynamicSourceOverride::Internal
+            ? DetectorSource::Internal
+            : sourceOverride == DynamicSourceOverride::External
+                ? DetectorSource::External : dynamicSource_;
+        if (source != dynamicBandSource_[slot])
+        {
+            dynamicBandSource_[slot] = source;
+            // Reset the old key's detector memory, not the smoothed gain:
+            // the existing attack/release envelope remains continuous.
+            dynamicDetectors_[slot].reset();
+            dynamicAutoBaselineDb_[slot] = -144.0;
+            for (auto& state : dynamicKeyFilterStates_[slot]) state.reset();
+        }
+        const auto& previous = dynamicParameters_[slot];
         const auto& detectorBand = targetSettings_[static_cast<std::size_t> (band)];
         const bool detectorBandChanged
             = dynamicKeyFilterFrequencyHz_[static_cast<std::size_t> (band)]
@@ -1740,21 +1781,19 @@ void Processor::computeDynamicGains (int numberOfChannels,
     const bool stereo = numberOfChannels >= 2;
     const auto* left = dryScratch_.getReadPointer (0);
     const auto* right = stereo ? dryScratch_.getReadPointer (1) : left;
-    const bool useExternalKey = dynamicSource_ == DetectorSource::External
-                                && externalKeyValid_;
-    const bool externalUnavailable = dynamicSource_ == DetectorSource::External
-                                     && ! externalKeyValid_;
-    const auto* keyLeft = useExternalKey
-                        ? externalKeyScratch_.getReadPointer (0) : left;
-    const auto* keyRight = useExternalKey
-                         ? (stereo ? externalKeyScratch_.getReadPointer (1)
-                                   : externalKeyScratch_.getReadPointer (0))
-                         : right;
-
+    const auto* externalLeft = externalKeyScratch_.getReadPointer (0);
+    const auto* externalRight = stereo ? externalKeyScratch_.getReadPointer (1)
+                                      : externalLeft;
     for (int band = 0; band < kMaxBands; ++band)
     {
         if ((dynamicActiveMask_ & (1u << band)) == 0)
             continue;
+        const bool external = dynamicBandSource_[static_cast<std::size_t> (band)]
+                              == DetectorSource::External;
+        const bool useExternalKey = external && externalKeyValid_;
+        const bool externalUnavailable = external && ! externalKeyValid_;
+        const auto* keyLeft = useExternalKey ? externalLeft : left;
+        const auto* keyRight = useExternalKey ? externalRight : right;
         const auto& parameters = dynamicParameters_[static_cast<std::size_t> (band)];
         const auto placement = targetSettings_[static_cast<std::size_t> (band)].placement;
         auto& detector = dynamicDetectors_[static_cast<std::size_t> (band)];

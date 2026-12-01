@@ -61,8 +61,15 @@ constexpr int kSpectralTiltParameter = kSpectralDensityParameter + 1;
 // Append-only Phase 11: per-band AUTO threshold. No old VST3 identity moves.
 constexpr int kFirstDynamicAutoThresholdParameter = kSpectralTiltParameter + 1;
 constexpr int kDynamicAutoThresholdParameterCount = kMaxBands;
-constexpr int kNumParameters = kFirstDynamicAutoThresholdParameter
+// Append only: 399 existing host IDs remain frozen.
+constexpr int kFirstDynamicSourceOverrideParameter = kFirstDynamicAutoThresholdParameter
                              + kDynamicAutoThresholdParameterCount;
+constexpr int kNumParameters = kFirstDynamicSourceOverrideParameter + kMaxBands;
+enum class DynamicSourceOverride : int { Inherit = 0, Internal, External };
+constexpr int dynamicSourceOverrideParameterIndex (int band) noexcept
+{
+    return kFirstDynamicSourceOverrideParameter + band;
+}
 constexpr int dynamicAutoThresholdParameterIndex (int band) noexcept
 {
     return kFirstDynamicAutoThresholdParameter + band;
@@ -124,8 +131,9 @@ static_assert (kOutputGainParameter == 343,
                "Phase 9 output controls must append after Phase 8");
 static_assert (kSpectralArmParameter == 348
                && kFirstDynamicAutoThresholdParameter == 375
-               && kNumParameters == 399,
-               "Phase 11 must only append after all 375 frozen parameters");
+               && kFirstDynamicSourceOverrideParameter == 399
+               && kNumParameters == 423,
+               "Dynamic source override must append after all 399 frozen parameters");
 
 class ParametricEQParameter final : public juce::AudioProcessorParameterWithID
 {
@@ -148,7 +156,8 @@ public:
         CharacterChoice,
         Pan,
         GainScale,
-        DesignMode
+        DesignMode,
+        DynamicSourceOverrideChoice
     };
 
     ParametricEQParameter (const juce::ParameterID& id, const juce::String& name,
@@ -398,6 +407,7 @@ private:
         = APEX::Dynamics::DetectorMode::Rms;
     bool dynamicLink_ = true;
     DetectorSource dynamicSource_ = DetectorSource::Internal;
+    std::array<DetectorSource, kMaxBands> dynamicBandSource_ {};
     juce::AudioBuffer<float> dynamicGainScratch_;
     juce::AudioBuffer<float> externalKeyScratch_;
     bool externalKeyValid_ = false;

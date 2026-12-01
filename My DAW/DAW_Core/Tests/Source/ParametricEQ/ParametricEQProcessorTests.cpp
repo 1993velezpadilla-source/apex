@@ -64,6 +64,7 @@ public:
         testSpectralEngineStandalone();
         testSpectralAlignedBlend();
         testSpectralHostGate();
+        testIndependentDynamicSources();
     }
 
 private:
@@ -823,6 +824,73 @@ private:
         }
     }
 
+    void testIndependentDynamicSources()
+    {
+        beginTest ("per-band dynamic source routes internal and external keys independently");
+        auto storage = std::make_unique<Processor>();
+        auto& processor = *storage;
+        processor.prepareToPlay (48000.0, 128);
+        for (int band = 0; band < 2; ++band)
+        {
+            configureBell (processor, band, 1000.0f, 0.0f, 1.0f);
+            setUnits (processor, dynamicParameterIndex (band, DynamicBandOffset::Enable), 1.0f);
+            setUnits (processor, dynamicParameterIndex (band, DynamicBandOffset::Threshold), -30.0f);
+            setUnits (processor, dynamicParameterIndex (band, DynamicBandOffset::Range), 12.0f);
+            setUnits (processor, dynamicParameterIndex (band, DynamicBandOffset::Attack), 0.001f);
+            setUnits (processor, dynamicParameterIndex (band, DynamicBandOffset::Release), 0.01f);
+            setUnits (processor, dynamicFilterParameterIndex (band), 0.0f);
+        }
+        auto* source = processor.getParametricEQParameter (dynamicSourceOverrideParameterIndex (0));
+        expectEquals (source->getNumSteps(), 3);
+        expectEquals (source->getText (0.5f, 0), juce::String ("Internal"));
+        expectWithinAbsoluteError (source->getValueForText ("External"), 1.0f, 0.0001f);
+        expectEquals (Processor::getParameterId (dynamicSourceOverrideParameterIndex (23)),
+                      juce::String ("peq.band24.dynamic.source"));
+        setUnits (processor, dynamicSourceOverrideParameterIndex (0), 1.0f);
+        setUnits (processor, dynamicSourceOverrideParameterIndex (1), 2.0f);
+        juce::AudioBuffer<float> audio (2, 128), key (2, 128);
+        juce::MidiBuffer midi;
+        auto run = [&] (float input, float external)
+        {
+            for (int b = 0; b < 300; ++b)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < 128; ++i)
+                    {
+                        audio.setSample (ch, i, input);
+                        key.setSample (ch, i, external);
+                    }
+                processor.submitExternalDetectorKey (key);
+                processor.processBlock (audio, midi);
+            }
+        };
+        run (0.5f, 0.0f);
+        expect (std::abs (processor.getDynamicGainDbForTesting (0)) > 1.0);
+        expect (std::abs (processor.getDynamicGainDbForTesting (1)) < 0.1);
+        run (0.0f, 0.5f);
+        expect (std::abs (processor.getDynamicGainDbForTesting (0)) < 0.1);
+        expect (std::abs (processor.getDynamicGainDbForTesting (1)) > 1.0);
+        setUnits (processor, dynamicSourceOverrideParameterIndex (0), 0.0f);
+        setUnits (processor, kDynamicSidechainParameter, 1.0f);
+        run (0.0f, 0.5f);
+        expect (std::abs (processor.getDynamicGainDbForTesting (0)) > 1.0,
+                "inherit retains legacy global external routing");
+        auto bytes = serialise (processor);
+        auto restored = std::make_unique<Processor>();
+        restored->setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
+        expectEquals (restored->getParametricEQParameter (
+            dynamicSourceOverrideParameterIndex (1))->getChoiceIndex(), 2);
+        juce::ValueTree legacy { juce::Identifier { Processor::kStateTag } };
+        juce::MemoryBlock oldBytes;
+        {
+            juce::MemoryOutputStream stream (oldBytes, false);
+            legacy.writeToStream (stream);
+        }
+        restored->setStateInformation (oldBytes.getData(), static_cast<int> (oldBytes.getSize()));
+        expectEquals (restored->getParametricEQParameter (
+            dynamicSourceOverrideParameterIndex (1))->getChoiceIndex(), 0);
+    }
+
     void testSpectralHostGate()
     {
         beginTest ("Phase 10 spectral DSP is opt-in, appended ABI and zero "
@@ -832,8 +900,10 @@ private:
         processor.prepareToPlay (48000.0, 128);
         expectEquals (kFirstDynamicAutoThresholdParameter, 375,
                       "original Phase 10 ABI ends at index 374");
-        expectEquals (kNumParameters, 399,
-                      "Phase 11 appends exactly 24 AUTO threshold IDs");
+        expectEquals (kFirstDynamicSourceOverrideParameter, 399,
+                      "Phase 11 ends at index 398");
+        expectEquals (kNumParameters, 423,
+                      "Per-band source appends exactly 24 IDs");
         expectEquals (processor.getLatencySamples(), 0,
                       "existing sessions never inherit spectral lookahead");
         expect (! processor.isSpectralModeArmedForTesting());
