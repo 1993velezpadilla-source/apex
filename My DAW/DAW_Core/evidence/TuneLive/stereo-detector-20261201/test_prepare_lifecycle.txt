@@ -1,0 +1,9 @@
+TUNE_LIVE_REPREPARE_CYCLE index=0 rate=48000 channels=1 prepared_block=128 PDC=1920 worst_bypass_sample_error=0
+TUNE_LIVE_REPREPARE_CYCLE index=1 rate=44100 channels=2 prepared_block=64 PDC=1764 worst_bypass_sample_error=0
+TUNE_LIVE_REPREPARE_CYCLE index=2 rate=96000 channels=1 prepared_block=256 PDC=3840 worst_bypass_sample_error=0
+TUNE_LIVE_REPREPARE_CYCLE index=3 rate=48000 channels=2 prepared_block=32 PDC=1920 worst_bypass_sample_error=0
+TUNE_LIVE_REPREPARE_CYCLE index=4 rate=44100 channels=1 prepared_block=257 PDC=1764 worst_bypass_sample_error=0
+TUNE_LIVE_REPREPARE_CYCLE index=5 rate=96000 channels=2 prepared_block=128 PDC=3840 worst_bypass_sample_error=0
+TUNE_LIVE_REPREPARE_CYCLE index=6 rate=48000 channels=1 prepared_block=32 PDC=1920 worst_bypass_sample_error=0
+TUNE_LIVE_REPREPARE_CYCLE index=7 rate=48000 channels=2 prepared_block=128 PDC=1920 worst_bypass_sample_error=0
+TUNE_LIVE_PREPARE_LIFECYCLE_PASS 8 successive producer workflows 44.1/48/96k mono+stereo PDC exact

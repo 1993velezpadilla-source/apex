@@ -1,0 +1,2 @@
+callback_cpp_heap_allocations=0
+PASS: no scalar/array new during 2 sec streaming voice at 48k/128

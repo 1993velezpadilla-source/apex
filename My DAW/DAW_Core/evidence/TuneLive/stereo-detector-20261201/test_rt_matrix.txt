@@ -1,0 +1,8 @@
+rate=44100 prepared=64 host=64 channels=1 PDC=1764 worst_error=0
+rate=48000 prepared=128 host=128 channels=1 PDC=1920 worst_error=0
+rate=48000 prepared=128 host=257 channels=2 PDC=1920 worst_error=0
+rate=48000 prepared=64 host=64 channels=2 PDC=1920 worst_error=0
+rate=48000 prepared=256 host=256 channels=2 PDC=1920 worst_error=0
+rate=96000 prepared=128 host=128 channels=1 PDC=3840 worst_error=0
+rate=96000 prepared=256 host=256 channels=2 PDC=3840 worst_error=0
+stereo_right_only corrected_cents=15.8704 left_channel_leak_peak=0 tracker_hz=447.95\nrepeated_wet_render_difference_peak=0\nPASS: corrupt input + NaN controls contained, tracker recovered\nsibilance_unvoiced_relative_error=0 latency=1920\nzero_correction_vowel_transparency_max_error=0\nPASS: cross-platform PDC, mono/stereo, oversized block matrix
