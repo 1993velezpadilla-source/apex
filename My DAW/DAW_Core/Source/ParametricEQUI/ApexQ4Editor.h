@@ -301,6 +301,23 @@ public:
         attach (dynToggle_, "DYN ON");
         attach (dynSpectral_, "SPECTRAL");
         attach (dynFilter_, "BAND DETECTOR");
+        addAndMakeVisible (keyHold_);
+        keyHold_.setButtonText ("LISTEN");
+        keyHold_.setTooltip ("Hold to monitor the actual Dynamic EQ detector; release to return.");
+        keyHold_.setHolding = [this] (bool held)
+        {
+            if (held && selected_ >= 0 && ! auditionHolding_)
+            {
+                ++auditionToken_;
+                keyHolding_ = processor_.beginAudition (selected_, auditionToken_, true);
+                auditionHolding_ = keyHolding_;
+            }
+            else if (! held && keyHolding_)
+            {
+                processor_.endAudition (auditionToken_);
+                keyHolding_ = auditionHolding_ = false;
+            }
+        };
         attach (dynClose_, "CLOSE");
         attach (dynClear_, "RESET");
         dynClear_.setTooltip (
@@ -2072,9 +2089,10 @@ private:
     }
     void setDynamicControlsVisible (bool visible)
     {
-        const std::array<juce::Component*, 5> buttons {{
+        if (! visible && keyHolding_) keyHold_.setHolding (false);
+        const std::array<juce::Component*, 6> buttons {{
             &dynToggle_, &dynSpectral_, &dynFilter_, &dynClose_,
-            &dynClear_
+            &dynClear_, &keyHold_
         }};
         for (auto* widget : buttons)
             widget->setVisible (visible);
@@ -2248,8 +2266,9 @@ private:
         dynClose_.setBounds (px + pw - 59, py + 5, 51, 31);
         // Compact variant exposes reset inside KEY/MORE menu instead of
         // squeezing a sub-44px button over the live threshold readout.
-        dynClear_.setBounds (px + 128, py + 5, 69, 31);
-        dynClear_.setVisible (pw >= 330);
+        // LISTEN replaces the redundant reset shortcut (still in KEY menu).
+        keyHold_.setBounds (px + pw - 132, py + 5, 70, 31);
+        dynClear_.setVisible (false);
         dynToggle_.setBounds (px + 9, py + 38, 72, 35);
         dynSpectral_.setBounds (px + 84, py + 38, 89, 35);
         dynFilter_.setBounds (px + 176, py + 38, pw - 185, 35);
@@ -2269,6 +2288,7 @@ private:
         for (auto* widget : { &dynClose_, &dynToggle_,
                               &dynSpectral_, &dynFilter_, &dynClear_ })
             if (widget->isVisible()) widget->toFront (false);
+        keyHold_.toFront (false);
         for (auto& slider : dynamicSliders_)
             slider.toFront (false);
     }
@@ -2324,6 +2344,7 @@ private:
             gain_.cancelRangeDrag();
             endGainRingGesture();
         }
+        if (index != selected_ && keyHolding_) keyHold_.setHolding (false);
         selected_ = index;
         if (index >= 0)
             selectedMask_[static_cast<std::size_t> (index)] = true;
@@ -2450,6 +2471,7 @@ private:
                 BandParameterOffset::Enabled))->getBool())
             return;
         const auto index = static_cast<std::size_t> (band);
+        if (keyHolding_) keyHold_.setHolding (false);
         selectedMask_[index] = ! selectedMask_[index];
         if (selectedMask_[index])
             selected_ = band;
@@ -2546,6 +2568,8 @@ private:
                 selected_, DynamicFreeKeyOffset::Enable))->getBool();
             dynFilter_.setButtonText (freeKey ? "KEY: FREE  v"
                 : bandKey ? "KEY: BAND  v" : "KEY: FULL  v");
+            keyHold_.setEnabled (isDynamic && ! param (kPhaseModeParameter)->getBool()
+                && ! param (kSpectralArmParameter)->getBool());
             dynFilter_.setTooltip (
                 "Select band-limited, full-band or independent detector frequency range."
                 " Spectral processing has separate routing.");
@@ -3688,7 +3712,8 @@ private:
     std::uint64_t slopeGestureSerial_ = 0, slopeMenuSerial_ = 0;
     std::array<bool, kMaxBands> slopeEditMask_ {};
     std::array<float, kMaxBands> slopeStart_ {};
-    ApexQ4SoloHold soloHold_;
+    ApexQ4SoloHold soloHold_, keyHold_;
+    bool keyHolding_ = false;
     juce::Slider freq_, q_;
     ApexQ4DynamicGainDial gain_;
     std::array<juce::Slider, 4> dynamicSliders_ {};

@@ -271,7 +271,7 @@ public:
     // not a hosted parameter, is not serialized, and cannot latch across
     // delete, bypass, placement/shape changes, state restore, reset,
     // reprepare, editor teardown, or processor recreation.
-    bool beginAudition (int band, std::uint32_t token) noexcept;
+    bool beginAudition (int band, std::uint32_t token, bool detectorKey = false) noexcept;
     void endAudition (std::uint32_t token) noexcept;
     void cancelAudition() noexcept;
     bool isAuditionHoldingForTesting() const noexcept { return auditionHold_; }
@@ -502,6 +502,8 @@ private:
     double auditionStep_ = 1.0;
     bool auditionHold_ = false;
     bool auditionReady_ = false;
+    bool auditionDetectorKey_ = false;
+    bool detectorTapReady_ = false;
 
     CharacterCore characterCore_;
     ResponseCore responseCore_;

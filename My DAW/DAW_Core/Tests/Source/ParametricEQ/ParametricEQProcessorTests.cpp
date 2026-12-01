@@ -66,6 +66,7 @@ public:
         testSpectralHostGate();
         testIndependentDynamicSources();
         testFreeDetectorFrequencyIsolation();
+        testDetectorKeyAudition();
     }
 
 private:
@@ -823,6 +824,43 @@ private:
             for (int frame = 0; frame < 25; ++frame)
                 rtBlend->process (stereo, 2, 128, allBands, true);
         }
+    }
+
+    void testDetectorKeyAudition()
+    {
+        beginTest ("key audition monitors external detector signal and releases");
+        auto storage = std::make_unique<Processor>();
+        auto& processor = *storage;
+        processor.prepareToPlay (48000.0, 128);
+        configureBell (processor, 0, 1000.0f, 0.0f, 1.0f);
+        setUnits (processor, dynamicParameterIndex (0, DynamicBandOffset::Enable), 1.0f);
+        setUnits (processor, dynamicFilterParameterIndex (0), 0.0f);
+        setUnits (processor, dynamicSourceOverrideParameterIndex (0), 2.0f);
+        juce::AudioBuffer<float> audio (2, 128), key (2, 128);
+        juce::MidiBuffer midi;
+        auto run = [&] (bool submit)
+        {
+            for (int b = 0; b < 20; ++b)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < 128; ++i)
+                    {
+                        audio.setSample (ch, i, 0.0f);
+                        key.setSample (ch, i, 0.2f);
+                    }
+                if (submit) processor.submitExternalDetectorKey (key);
+                else processor.clearExternalDetectorKey();
+                processor.processBlock (audio, midi);
+            }
+            return audio.getSample (0, 127);
+        };
+        run (true);
+        expect (processor.beginAudition (0, 19, true));
+        expectWithinAbsoluteError (run (true), 0.2f, 0.001f);
+        expectWithinAbsoluteError (run (false), 0.0f, 0.001f);
+        processor.endAudition (19);
+        expectWithinAbsoluteError (run (true), 0.0f, 0.001f);
+        expect (! processor.isAuditionHoldingForTesting());
     }
 
     void testFreeDetectorFrequencyIsolation()

@@ -895,6 +895,9 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer,
 
     if (bypassTarget && auditionHold_)
         auditionHold_ = false;
+    if (auditionDetectorKey_ && (linearPhaseTarget_ || modeMix_ > 0.0 || spectralPreparedEnabled_
+        || auditionBandIndex_ < 0 || (dynamicActiveMask_ & (1u << auditionBandIndex_)) == 0))
+        auditionHold_ = false;
 
     if (bypassTarget && bypassMix_ >= 1.0 && ! transitionActive_)
     {
@@ -1502,6 +1505,7 @@ void Processor::processChunk (juce::AudioBuffer<float>& buffer,
     for (int channel = 0; channel < numberOfChannels; ++channel)
         dryScratch_.copyFrom (channel, 0, chunk, channel, 0, numberOfSamples);
 
+    detectorTapReady_ = false;
     computeDynamicGains (numberOfChannels, numberOfSamples);
     const bool applyDynamics = dynamicAnyActive_
         && dynamicGainScratch_.getNumSamples() >= numberOfSamples;
@@ -1547,7 +1551,7 @@ void Processor::processChunk (juce::AudioBuffer<float>& buffer,
                                                 applyDynamics ? dynamicGainChannels : nullptr);
     }
 
-    if (auditionReady_ && (auditionHold_ || auditionMix_ > 0.0))
+    if (auditionReady_ && ! auditionDetectorKey_ && (auditionHold_ || auditionMix_ > 0.0))
         processAudition (chunk, numberOfChannels, numberOfSamples);
 
     // Linear-phase mixing: the linear path runs from the moment the target
@@ -1586,6 +1590,10 @@ void Processor::processChunk (juce::AudioBuffer<float>& buffer,
     // Character is part of the wet path, before the global bypass blend.
     characterCore_.process (chunk.getArrayOfWritePointers(),
                             numberOfChannels, numberOfSamples);
+    // Key monitoring taps the real detector after character, never feeding
+    // monitoring audio back through EQ, character or detector states.
+    if (auditionReady_ && auditionDetectorKey_ && (auditionHold_ || auditionMix_ > 0.0))
+        processAudition (chunk, numberOfChannels, numberOfSamples);
 
     if (bypassMix_ > 0.0 || bypassTarget)
     {
@@ -1849,6 +1857,8 @@ void Processor::computeDynamicGains (int numberOfChannels,
         const auto* keyRight = useExternalKey ? externalRight : right;
         const auto& parameters = dynamicParameters_[static_cast<std::size_t> (band)];
         const auto placement = targetSettings_[static_cast<std::size_t> (band)].placement;
+        const bool tap = auditionReady_ && auditionDetectorKey_ && auditionBandIndex_ == band;
+        if (tap) detectorTapReady_ = true;
         auto& detector = dynamicDetectors_[static_cast<std::size_t> (band)];
         auto& envelope = dynamicEnvelopes_[static_cast<std::size_t> (band)];
         auto* gains = dynamicGainScratch_.getWritePointer (band);
@@ -1882,6 +1892,20 @@ void Processor::computeDynamicGains (int numberOfChannels,
                 : freeKey.enabled ? static_cast<double> (freeKey.process (1, static_cast<float> (keyR)))
                 : parameters.sidechainFilter ? static_cast<double> (keyStates[1].process (
                     static_cast<float> (keyR), keyCoefficients)) : keyR;
+            if (tap)
+            {
+                double monitorL = detectorL, monitorR = detectorR;
+                if (placement == ChannelPlacement::Left) monitorR = monitorL;
+                if (placement == ChannelPlacement::Right) monitorL = monitorR;
+                if (placement == ChannelPlacement::Mid || placement == ChannelPlacement::Side)
+                {
+                    double mid = 0.0, side = 0.0;
+                    encodeMidSide (detectorL, detectorR, mid, side);
+                    monitorL = monitorR = placement == ChannelPlacement::Mid ? mid : side;
+                }
+                auditionScratch_.setSample (0, sample, static_cast<float> (monitorL));
+                if (stereo) auditionScratch_.setSample (1, sample, static_cast<float> (monitorR));
+            }
             double levelDb = -144.0;
             switch (placement)
             {
@@ -1995,7 +2019,7 @@ double Processor::getDynamicGainDbForTesting (int band) const noexcept
     return publishedDynamicGainDb_[static_cast<std::size_t> (band)];
 }
 
-bool Processor::beginAudition (int band, std::uint32_t token) noexcept
+bool Processor::beginAudition (int band, std::uint32_t token, bool detectorKey) noexcept
 {
     if (band < 0 || band >= kMaxBands || ! prepared_)
         return false;
@@ -2004,7 +2028,7 @@ bool Processor::beginAudition (int band, std::uint32_t token) noexcept
     if (linearPhaseMode_ && modeMix_ >= 1.0)
         return false;
     const auto sequence = auditionSequence_.fetch_add (1, std::memory_order_acq_rel) + 1;
-    auditionMailbox_.store (AuditionCommand::begin (band, token, sequence).bits,
+    auditionMailbox_.store (AuditionCommand::begin (band, token, sequence, detectorKey).bits,
                             std::memory_order_release);
     return true;
 }
@@ -2065,11 +2089,23 @@ void Processor::adoptAuditionCommand() noexcept
         auditionLastSequence_ = command.sequence();
 
         const auto settings = readBandParameters (band);
-        if (! settings.enabled || settings.bypassed)
+        if (! settings.enabled || settings.bypassed
+            || (command.isDetectorKey()
+                && ((dynamicActiveMask_ & (1u << band)) == 0
+                    || spectralPreparedEnabled_ || linearPhaseTarget_ || modeMix_ > 0.0)))
         {
             auditionHold_ = false;
             return;
         }
+        // Never swap an audible monitor lane mid-fade. Release and press
+        // again once the old lane is silent.
+        if (auditionReady_ && auditionMix_ > 0.0
+            && (auditionBandIndex_ != band || auditionDetectorKey_ != command.isDetectorKey()))
+        {
+            auditionHold_ = false;
+            return;
+        }
+        auditionDetectorKey_ = command.isDetectorKey();
         auditionBand_.configure (settings, readDesignModeParameter(),
                                  getSampleRate(), true);
         auditionToken_ = command.token();
@@ -2094,6 +2130,33 @@ void Processor::processAudition (juce::AudioBuffer<float>& buffer,
 
     const int channels = std::min (numberOfChannels,
                                    auditionScratch_.getNumChannels());
+    if (auditionDetectorKey_)
+    {
+        if (! detectorTapReady_) auditionHold_ = false;
+        for (int sample = 0; sample < numberOfSamples; ++sample)
+        {
+            const auto mix = static_cast<float> (auditionMix_);
+            for (int ch = 0; ch < channels; ++ch)
+            {
+                auto* dst = buffer.getWritePointer (ch);
+                // When the detector disappears, do not read a stale chunk.
+                if (detectorTapReady_)
+                    dst[sample] += mix * (auditionScratch_.getSample (ch, sample) - dst[sample]);
+            }
+            auditionMix_ = auditionHold_ ? std::min (1.0, auditionMix_ + auditionStep_)
+                                        : std::max (0.0, auditionMix_ - auditionStep_);
+        }
+        responseDirty_ = true;
+        if (! auditionHold_ && auditionMix_ <= 0.0)
+        {
+            auditionReady_ = false;
+            auditionDetectorKey_ = false;
+            auditionBand_.reset();
+            auditionBandIndex_ = -1;
+            auditionToken_ = 0;
+        }
+        return;
+    }
     for (int channel = 0; channel < channels; ++channel)
         auditionScratch_.clear (channel, 0, numberOfSamples);
 

@@ -165,15 +165,17 @@ struct AuditionCommand
     static constexpr int kSequenceShift = 51;
     static constexpr int kTokenShift = 31;
     static constexpr int kBandShift = 26;
+    static constexpr std::uint64_t kDetectorKey = 1;
 
     static AuditionCommand begin (int band, std::uint32_t token,
-                                  std::uint32_t sequence) noexcept
+                                  std::uint32_t sequence, bool detectorKey = false) noexcept
     {
         AuditionCommand command;
         command.bits = kActive
                      | (static_cast<std::uint64_t> (sequence & 0xFFF) << kSequenceShift)
                      | (static_cast<std::uint64_t> (token & 0xFFFFF) << kTokenShift)
-                     | (static_cast<std::uint64_t> (band & 0x1F) << kBandShift);
+                     | (static_cast<std::uint64_t> (band & 0x1F) << kBandShift)
+                     | (detectorKey ? kDetectorKey : 0);
         return command;
     }
 
@@ -185,6 +187,7 @@ struct AuditionCommand
     }
 
     bool isActive() const noexcept { return (bits & kActive) != 0; }
+    bool isDetectorKey() const noexcept { return (bits & kDetectorKey) != 0; }
     int band() const noexcept
     {
         return static_cast<int> ((bits >> kBandShift) & 0x1F);
