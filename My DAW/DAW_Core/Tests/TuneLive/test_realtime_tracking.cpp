@@ -522,8 +522,7 @@ bool testExperimentalToggleDefersUntilUnvoiced() {
     return !engine.researchPhaseSlewEnabledForTest();
 }
 
-bool testDetectorDropoutStability(bool research=false) {
-    constexpr int rate = 48000;
+bool testDetectorDropoutStability(bool research=false, int rate=48000) {
     auto dry = makeVoice(rate, 447.691, rate * 2);
     // Airy singing: a brief 8-ms unvoiced hole followed by a later real
     // 150-ms pause. The first must not repeatedly recreate the oscillator.
@@ -561,11 +560,12 @@ bool testDetectorDropoutStability(bool research=false) {
                              - (static_cast<double>(wet[i - 1]) - dry[i - 1]);
         largestCorrectionStep = std::max(largestCorrectionStep, std::abs(change));
     }
-    std::cout << "Tracking airy-voice short_drop_bank_releases=" << shortReleases
+    std::cout << "Tracking airy-voice rate=" << rate << " short_drop_bank_releases=" << shortReleases
               << " sustained_silence_releases=" << longReleases
               << " max_correction_step=" << largestCorrectionStep << '\n';
     return finite && shortReleases == 0 && longReleases >= 1
-           && largestCorrectionStep < 0.24;
+           // Calibrated at 44.1k; lower rates span more time per sample.
+           && largestCorrectionStep < 0.08 * std::max(1.0, 44100.0 / rate);
 }
 } // namespace
 
@@ -577,7 +577,8 @@ int main() {
     if (!testVibrato()) { std::cerr << "Vibrato preservation\n"; return 3; }
     if (!testNoteTransitions()) { std::cerr << "Excessive note-transition peak or correction step\n"; return 5; }
     if (!testRealtimeSafety()) { std::cerr << "Stereo isolation or realtime allocations\n"; return 4; }
-    if (!testDetectorDropoutStability()) { std::cerr << "Tracking pitch dropout click guard\n"; return 7; }
+    for (int rate : {8000, 44100, 48000, 96000, 192000})
+        if (!testDetectorDropoutStability(false, rate)) { std::cerr << "Tracking pitch dropout click guard\n"; return 7; }
     if (!testStereoDetectorHysteresis()) { std::cerr << "Stereo detector phase chatter\\n"; return 10; }
     if (!testPhaseModeScales()) { std::cerr << "Experimental phase mode C major/minor accuracy\\n"; return 11; }
     std::cout<<"PHASE_MODE_EXTENDED_REGRESSION_BEGIN\\n";

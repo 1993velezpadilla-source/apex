@@ -1,0 +1,96 @@
+name: Tune Live default correction continuity and REA evidence
+on:
+  push:
+    branches: [feature/mobile-portrait-tunelive-20261123, feature/windows-arranger-tunelive-20261123]
+    paths:
+      - '.github/workflows/apex-tunelive-transition-guard.yml'
+      - 'My DAW/DAW_Core/Source/TuneLiveCore/**'
+      - 'My DAW/DAW_Core/Tests/TuneLive/test_realtime_tracking.cpp'
+      - 'My DAW/DAW_Core/Tests/TuneLive/Research/compare_tracking_transition_guard.py'
+  pull_request:
+    paths:
+      - '.github/workflows/apex-tunelive-transition-guard.yml'
+      - 'My DAW/DAW_Core/Source/TuneLiveCore/**'
+      - 'My DAW/DAW_Core/Tests/TuneLive/test_realtime_tracking.cpp'
+      - 'My DAW/DAW_Core/Tests/TuneLive/Research/compare_tracking_transition_guard.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  continuity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build and execute actual default and experimental Tracking regression
+        run: |
+          set -euo pipefail
+          mkdir -p transition-evidence
+          SRC='My DAW/DAW_Core/Tests/TuneLive/test_realtime_tracking.cpp'
+          g++ -std=c++17 -O2 -DNDEBUG -Wall -Wextra -Werror "$SRC" -o /tmp/tracking-current
+          /tmp/tracking-current | tee transition-evidence/tracking-release.txt
+          g++ -std=c++17 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined \
+            -Wall -Wextra -Werror "$SRC" -o /tmp/tracking-sanitized
+          /tmp/tracking-sanitized > transition-evidence/tracking-sanitized.txt 2>&1
+      - name: Build fixed baseline and current human audio renderers
+        run: |
+          set -euo pipefail
+          BASE=9d9fee6e93300dc9bcb91e2752db8b9ee88f8714
+          CORE='My DAW/DAW_Core/Source/TuneLiveCore'
+          SRC='My DAW/DAW_Core/Tests/TuneLive/Research'
+          git fetch --depth 1 origin "$BASE"
+          git show "$BASE:$CORE/ApexTuneLiveRealtimeCore.h" > "$CORE/_baseline_realtime_core.h"
+          sed 's@/ApexTuneLiveRealtimeCore.h"@/_baseline_realtime_core.h"@' \
+            "$SRC/tune_live_phase_human_ab.cpp" > "$SRC/_baseline_transition.cpp"
+          for version in baseline current; do
+            SOURCE="$SRC/tune_live_phase_human_ab.cpp"
+            if [ "$version" = baseline ]; then SOURCE="$SRC/_baseline_transition.cpp"; fi
+            g++ -std=c++17 -O2 -Wall -Wextra -Werror \
+              -isystem 'My DAW/DAW_Core/Source/ThirdParty' \
+              -isystem 'My DAW/DAW_Core/Source/ThirdParty/signalsmith-stretch' \
+              "$SOURCE" -o "/tmp/human-$version"
+          done
+          git rev-parse HEAD > transition-evidence/source-commit.txt
+          printf '%s\n' "$BASE" > transition-evidence/baseline-commit.txt
+      - uses: actions/cache@v4
+        id: voices
+        with:
+          path: vocadito.zip
+          key: vocadito-zenodo-5578807-dea40fd18f14d899643c4ba221b33a46-v1
+      - name: Fetch pinned licensed voices
+        if: steps.voices.outputs.cache-hit != 'true'
+        run: |
+          curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+            --connect-timeout 30 --max-time 300 \
+            'https://zenodo.org/records/5578807/files/vocadito.zip?download=1' -o vocadito.zip
+      - name: Reject audio regressions across all 40 voice excerpts
+        run: |
+          python3 'My DAW/DAW_Core/Tests/TuneLive/Research/compare_tracking_transition_guard.py' \
+            --baseline /tmp/human-baseline --candidate /tmp/human-current \
+            --archive vocadito.zip --output transition-evidence/voices.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - name: Inspect both compiled APEX renderers with official pinned REA
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/rea-tool" --no-save --ignore-scripts --no-audit --no-fund rea-agents@7.0.0
+          REA="$RUNNER_TEMP/rea-tool/node_modules/.bin/rea"
+          "$REA" --version > transition-evidence/rea-version.txt
+          for version in baseline current; do
+            sha256sum "/tmp/human-$version" > "transition-evidence/$version.sha256"
+            "$REA" inspect-artifact "/tmp/human-$version" --detail summary \
+              --evidence_output "$PWD/transition-evidence/$version-evidence.json" \
+              --json > "transition-evidence/$version-summary.json"
+            "$REA" inspect-elf-notes "/tmp/human-$version" \
+              --json > "transition-evidence/$version-elf.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TuneLive-Default-Continuity-REA-and-40-Voices
+          path: transition-evidence
+          if-no-files-found: error
+          retention-days: 30
