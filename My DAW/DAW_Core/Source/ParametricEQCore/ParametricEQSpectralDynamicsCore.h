@@ -25,7 +25,7 @@ namespace APEX::ParametricEQ
 //
 // Embedded in Processor behind the prepareToPlay-latched spectral ARM and
 // host PDC gate. This core alone does not communicate latency to the host.
-template <int FftSize>
+template <int FftSize, bool Staged = false>
 class SpectralDynamicsCoreT final
 {
 public:
@@ -36,7 +36,7 @@ public:
     static constexpr int kBins = kFftSize / 2 + 1;
     static constexpr int kChannels = 2;
     static constexpr int kOutputRing = 4 * FftSize;
-    static constexpr int kLatencySamples = kFftSize;
+    static constexpr int kLatencySamples = kFftSize + (Staged ? kHopSize : 0);
 
     // Audio-thread-only meter: actual gain applied to FFT components,
     // strongest signed magnitude across the active stereo components.
@@ -52,9 +52,18 @@ public:
         {
             activityBand_ = next;
             activity_.band = -1;
+            if constexpr (Staged)
+            {
+                completedActivity_.band = -1;
+                stagedMeterValid_ = false;
+            }
         }
     }
-    const Activity& activity() const noexcept { return activity_; }
+    const Activity& activity() const noexcept
+    {
+        if constexpr (Staged) return completedActivity_;
+        else return activity_;
+    }
 
     struct Band
     {
@@ -115,6 +124,12 @@ public:
         autoFall_ = std::exp (-static_cast<double> (kHopSize) / (sampleRate_ * SpectralAutoThreshold::fallSeconds));
         sampleCounter_ = 0;
         activity_ = {};
+        if constexpr (Staged)
+        {
+            completedActivity_ = {};
+            stagedNext_ = 0;
+            stagedMeterValid_ = false;
+        }
         engaged_.fill (false);
     }
 
@@ -134,7 +149,7 @@ public:
             return;
         // Rebuild expensive logarithmic masks only when relevant per-band
         // controls change, NEVER 24 x 513 exp/log/tanh per FFT hop.
-        updateMaskCaches (bands);
+        if constexpr (! Staged) updateMaskCaches (bands);
         for (int index = 0; index < count; ++index)
         {
             const std::uint32_t inputIndex = static_cast<std::uint32_t> (
@@ -149,7 +164,17 @@ public:
                 inputRing_[static_cast<std::size_t> (channel)][inputIndex] = in;
             }
 
-            if (((sampleCounter_ + 1) & (kHopSize - 1)) == 0)
+            if constexpr (Staged)
+            {
+                // Complete the old frame before starting the next one.
+                // Every phase executes on a fixed sample timeline, independent
+                // of callback fragmentation, not on a worker thread.
+                if (stagedNext_ > 0 && sampleCounter_ >= stagedDue_)
+                    advanceStagedFrame();
+                if (((sampleCounter_ + 1) & (kHopSize - 1)) == 0)
+                    startStagedFrame (channelCount, bands);
+            }
+            else if (((sampleCounter_ + 1) & (kHopSize - 1)) == 0)
                 processFrame (channelCount, bands);
 
             for (int channel = 0; channel < channelCount; ++channel)
@@ -299,9 +324,9 @@ private:
     };
 
     void updateMaskCaches (
-        const std::array<Band, kMaxBands>& bands) noexcept
+        const std::array<Band, kMaxBands>& bands, int first = 0, int end = kMaxBands) noexcept
     {
-        for (int index = 0; index < kMaxBands; ++index)
+        for (int index = first; index < end; ++index)
         {
             const auto& band = bands[static_cast<std::size_t> (index)];
             if (! band.enabled || ! band.dynamic.enabled)
@@ -336,9 +361,9 @@ private:
 
     void applySpectralBands (
         int channelCount,
-        const std::array<Band, kMaxBands>& bands) noexcept
+        const std::array<Band, kMaxBands>& bands, int first = 0, int end = kMaxBands) noexcept
     {
-        for (int bandIndex = 0; bandIndex < kMaxBands; ++bandIndex)
+        for (int bandIndex = first; bandIndex < end; ++bandIndex)
         {
             const auto& band = bands[static_cast<std::size_t> (bandIndex)];
             const auto& cache = maskCache_[static_cast<std::size_t> (bandIndex)];
@@ -452,6 +477,10 @@ private:
                 }
             }
         }
+    }
+
+    void enforceSymmetry (int channelCount) noexcept
+    {
         // Explicit Hermitian symmetry keeps the inverse transform real.
         for (int channel = 0; channel < channelCount; ++channel)
         {
@@ -466,8 +495,7 @@ private:
         }
     }
 
-    void processFrame (int channelCount,
-                       const std::array<Band, kMaxBands>& bands) noexcept
+    void captureFrame (int channelCount) noexcept
     {
         const auto start = static_cast<std::uint32_t> (
             (sampleCounter_ + 1) & (kFftSize - 1));
@@ -488,7 +516,11 @@ private:
         }
         activity_.band = -1;
         if (activityBand_ >= 0) activity_.gainDb.fill (0.0f);
-        applySpectralBands (channelCount, bands);
+    }
+
+    void synthesiseFrame (int channelCount, std::uint64_t outputStart) noexcept
+    {
+        enforceSymmetry (channelCount);
         for (int channel = 0; channel < channelCount; ++channel)
         {
             auto& spectrum = spectrum_[static_cast<std::size_t> (channel)];
@@ -497,7 +529,7 @@ private:
             for (int index = 0; index < kFftSize; ++index)
             {
                 const auto ring = static_cast<std::size_t> (
-                    (sampleCounter_ + 1 + index) & (kOutputRing - 1));
+                    (outputStart + index) & (kOutputRing - 1));
                 const double addition = 0.5
                     * spectrum[static_cast<std::size_t> (index)].real()
                     * window_[static_cast<std::size_t> (index)];
@@ -506,6 +538,55 @@ private:
             }
         }
     }
+
+    void processFrame (int channelCount,
+                       const std::array<Band, kMaxBands>& bands) noexcept
+    {
+        captureFrame (channelCount);
+        applySpectralBands (channelCount, bands);
+        synthesiseFrame (channelCount, sampleCounter_ + 1);
+    }
+
+    // Experimental schedule: capture + forward transforms at hop boundary,
+    // then eight ordered groups of three bands, then inverse transforms/OLA.
+    // The original frame gets one extra hop of causal scheduling slack.
+    static_assert (kMaxBands == 24, "Revisit the eight-group schedule if band count changes");
+    static constexpr int kStageInterval = kHopSize / 10;
+    static_assert (9 * kStageInterval < kHopSize);
+    void startStagedFrame (int channels, const std::array<Band, kMaxBands>& bands) noexcept
+    {
+        stagedBands_ = bands;
+        stagedChannels_ = channels;
+        stagedOutputStart_ = sampleCounter_ + 1 + kHopSize;
+        stagedMeterValid_ = true;
+        captureFrame (channels);
+        stagedNext_ = 1;
+        stagedDue_ = sampleCounter_ + kStageInterval;
+    }
+    void advanceStagedFrame() noexcept
+    {
+        if (stagedNext_ <= 8)
+        {
+            const int first = (stagedNext_ - 1) * 3;
+            updateMaskCaches (stagedBands_, first, first + 3);
+            applySpectralBands (stagedChannels_, stagedBands_, first, first + 3);
+            ++stagedNext_;
+            stagedDue_ += kStageInterval;
+        }
+        else
+        {
+            synthesiseFrame (stagedChannels_, stagedOutputStart_);
+            if (stagedMeterValid_) completedActivity_ = activity_;
+            else completedActivity_.band = -1;
+            stagedNext_ = 0;
+        }
+    }
+    // Only the prototype uses these fields; production scheduling is unchanged.
+    std::array<Band, kMaxBands> stagedBands_ {};
+    Activity completedActivity_ {};
+    int stagedNext_ = 0, stagedChannels_ = 0;
+    std::uint64_t stagedDue_ = 0, stagedOutputStart_ = 0;
+    bool stagedMeterValid_ = false;
 
     int activityBand_ = -1;
     Activity activity_ {};

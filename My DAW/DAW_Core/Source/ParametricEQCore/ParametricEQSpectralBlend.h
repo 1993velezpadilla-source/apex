@@ -20,11 +20,11 @@ namespace APEX::ParametricEQ
 // recorded transients. The only switching allowed while playing is the
 // WITHIN-MODE wet target; the host-facing mode transition needs a separate
 // transport/latency handshake before production integration.
-template <int FftSize>
+template <int FftSize, bool Staged = false>
 class SpectralAlignedBlendT final
 {
 public:
-    using Core = SpectralDynamicsCoreT<FftSize>;
+    using Core = SpectralDynamicsCoreT<FftSize, Staged>;
     static constexpr int kLatencySamples =
         Core::kLatencySamples;
     static constexpr int kChannels = Core::kChannels;

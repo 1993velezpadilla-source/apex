@@ -14,9 +14,10 @@ constexpr double pi = 3.14159265358979323846;
 static void require(bool ok, const char* message) {
     if (!ok) { std::cerr << "FAIL: " << message << '\n'; std::exit(1); }
 }
-template<int N> void run(double rate, int block, int mode) {
-    using Core = SpectralDynamicsCoreT<N>;
-    using Blend = SpectralAlignedBlendT<N>;
+template<int N, bool Staged> void run(double rate, int block, int mode) {
+    using Core = SpectralDynamicsCoreT<N, Staged>;
+    using Blend = SpectralAlignedBlendT<N, Staged>;
+    constexpr int latency = Blend::kLatencySamples;
     auto engine = std::make_unique<Blend>();
     engine->prepare(rate);
     std::array<typename Core::Band,kMaxBands> bands{};
@@ -55,11 +56,11 @@ template<int N> void run(double rate, int block, int mode) {
         for(int i=0;i<block;++i) {
             require(std::isfinite(l[i])&&std::isfinite(r[i]),"nonfinite output");
             peak=std::max({peak,std::abs(double(l[i])),std::abs(double(r[i]))});
-            if(mode==0) err=std::max({err,std::abs(double(l[i])-signal(sample+i-N,0)),std::abs(double(r[i])-signal(sample+i-N,1))});
+            if(mode==0) err=std::max({err,std::abs(double(l[i])-signal(sample+i-latency,0)),std::abs(double(r[i])-signal(sample+i-latency,1))});
         }
         sample+=block;
     }
-    require(Blend::latencySamples()==N,"latency contract");
+    require(Blend::latencySamples()==N+(Staged?N/4:0),"latency contract");
     if(mode==0)require(err<1e-4,"neutral delayed reconstruction");
     require(peak<=64.0,"output safety bound");
     std::sort(elapsed.begin(),elapsed.end());
@@ -69,7 +70,41 @@ template<int N> void run(double rate, int block, int mode) {
     double max=elapsed.back();
     int misses=0;for(double v:elapsed)misses+=v>budget;
     std::cout<<N<<','<<rate<<','<<block<<','<<mode<<','<<sizeof(Blend)<<','<<measured<<','
-        <<total/elapsed.size()<<','<<p95<<','<<max<<','<<budget<<','<<misses<<','<<peak<<','<<err<<'\n';
+        <<total/elapsed.size()<<','<<p95<<','<<max<<','<<budget<<','<<misses<<','<<peak<<','<<err<<','<<Staged<<','<<latency<<'\n';
 }
-template<int N> void all(){for(double rate:{44100.,48000.,96000.,192000.})for(int block:{64,128,512})for(int mode=0;mode<4;++mode)run<N>(rate,block,mode);}
-int main(){std::cout<<std::setprecision(9)<<"fft,rate,block,mode,bytes,blocks,mean_us,p95_us,max_us,budget_us,deadline_misses,peak,neutral_error\n";all<1024>();all<2048>();all<4096>();std::cerr<<"PASS: 144 native cases, finite output and neutral latency/reconstruction gates\n";}
+template<int N> void all(){for(double rate:{44100.,48000.,96000.,192000.})for(int block:{64,128,512})for(int mode=0;mode<4;++mode){run<N,false>(rate,block,mode);run<N,true>(rate,block,mode);}}
+// Compare the actual native active-band signal, after removing the explicit
+// extra hop of latency. Static settings and variable callback sizes.
+template<int N> void equivalence(double rate) {
+    using A = SpectralDynamicsCoreT<N,false>;
+    using B = SpectralDynamicsCoreT<N,true>;
+    auto a=std::make_unique<A>(); auto b=std::make_unique<B>();
+    a->prepare(rate); b->prepare(rate);
+    std::array<typename A::Band,kMaxBands> aa{};
+    std::array<typename B::Band,kMaxBands> bb{};
+    for(int k=0;k<kMaxBands;++k) {
+        auto& x=aa[k]; x.enabled=true; x.dynamic.enabled=true;
+        x.frequencyHz=100*std::pow(100.,k/23.); x.q=.7; x.density=.4;
+        x.dynamic.thresholdDb=-35; x.dynamic.rangeDb=k%2?3:-3;
+        x.autoThreshold=k%2; x.adaptiveTiming=true;
+        x.placement=static_cast<ChannelPlacement>(k%5);
+        auto& y=bb[k]; y.enabled=x.enabled; y.dynamic=x.dynamic;
+        y.frequencyHz=x.frequencyHz; y.q=x.q; y.density=x.density;
+        y.autoThreshold=x.autoThreshold; y.adaptiveTiming=x.adaptiveTiming;
+        y.placement=x.placement;
+    }
+    constexpr int count=N*10, extra=N/4;
+    std::vector<float> l(count),r(count),sl(count),sr(count);
+    for(int i=0;i<count;++i){l[i]=.12f*std::sin(i*.137)+.04f*std::cos(i*.03);r[i]=.10f*std::cos(i*.219)+.03f*std::sin(i*.091);}
+    sl=l;sr=r;
+    for(int i=0,k=0;i<count;++k){
+        int n=std::min(count-i,k%3==0?17:k%3==1?128:777);
+        float* x[]={l.data()+i,r.data()+i};float* y[]={sl.data()+i,sr.data()+i};
+        a->process(x,2,n,aa);b->process(y,2,n,bb);i+=n;
+    }
+    double maxError=0;
+    for(int i=0;i<count-extra;++i)maxError=std::max({maxError,std::abs(double(l[i])-sl[i+extra]),std::abs(double(r[i])-sr[i+extra])});
+    require(maxError<1e-6,"staged active audio equivalence");
+    std::cerr<<"EQUIVALENCE fft="<<N<<" rate="<<rate<<" maxError="<<maxError<<'\n';
+}
+int main(){for(double rate:{44100.,48000.,96000.,192000.}){equivalence<1024>(rate);equivalence<2048>(rate);equivalence<4096>(rate);}std::cout<<std::setprecision(9)<<"fft,rate,block,mode,bytes,blocks,mean_us,p95_us,max_us,budget_us,deadline_misses,peak,neutral_error,staged,latency_samples\n";all<1024>();all<2048>();all<4096>();std::cerr<<"PASS: 288 native cases and 12 active equivalence cases\n";}
