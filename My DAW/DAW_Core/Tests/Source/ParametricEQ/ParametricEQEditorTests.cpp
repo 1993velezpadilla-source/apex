@@ -74,6 +74,7 @@ public:
         testTouchModeGroupLinkingAndOuterDynamicRing();
         testGainDialDynamicRingAndBandLimitedTriggerWorkflow();
         testContextualMenuGroupAndStaleSelection();
+        testNewBandAutoThresholdAndManualOverride();
         testPopoverFollowsSelectedNodeWithoutOccludingSpectrum();
         testKeyboardGroupedEditingAndDynamicTooltip();
         testExpandedDynamicPanelAndHostAutomation();
@@ -99,6 +100,58 @@ public:
     }
 
 private:
+    void testNewBandAutoThresholdAndManualOverride()
+    {
+        beginTest ("new bands default to AUTO; manual edit and old sessions retain intent");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 880.0f, 3.0f, 1.0f);
+        setUnits (*processor, dynamicAutoThresholdParameterIndex (0), 0.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (1280, 720);
+        auto autoMode = [&] (int band)
+        {
+            return processor->getParametricEQParameter (
+                dynamicAutoThresholdParameterIndex (band))->getBool();
+        };
+        editor->selectBandForTesting (0);
+        editor->expandDynamicForTesting (true);
+        editor->refreshForTesting();
+        expect (! autoMode (0), "opening old manual band cannot enable AUTO");
+        editor->createBandForTesting (editor->graphBoundsForTesting().getCentre().toFloat());
+        expectEquals (editor->selectedBandForTesting(), 1);
+        expect (autoMode (1), "new band defaults to automatic threshold");
+        expect (! autoMode (0), "new band does not modify prior band");
+        expect (! processor->getParametricEQParameter (
+            dynamicParameterIndex (1, DynamicBandOffset::Enable))->getBool(),
+            "ordinary new band remains static");
+        editor->expandDynamicForTesting (true);
+        editor->refreshForTesting();
+        expect (autoMode (1), "UI synchronization preserves AUTO");
+        auto* slider = editor->dynamicSlidersForTesting()[0];
+        const auto newValue = slider->getValue() > 0.5 ? 0.25 : 0.75;
+        slider->setValue (newValue, juce::sendNotificationSync);
+        expect (! autoMode (1), "explicit threshold edit selects manual");
+        expectWithinAbsoluteError (processor->getParametricEQParameter (
+            dynamicParameterIndex (1, DynamicBandOffset::Threshold))->getValue(),
+            static_cast<float> (newValue), 0.0001f);
+        editor->undoForTesting();
+        expect (autoMode (1), "undo restores automatic threshold");
+        editor->redoForTesting();
+        expect (! autoMode (1), "redo restores manual threshold");
+        editor.reset();
+        auto reopened = std::make_unique<ApexQ4Editor> (*processor);
+        reopened->setSize (1280, 720);
+        reopened->selectBandForTesting (1);
+        reopened->refreshForTesting();
+        expect (! autoMode (1), "reopen preserves manual threshold");
+        setUnits (*processor, parameterIndex (1, BandParameterOffset::Enabled), 0.0f);
+        reopened->createBandForTesting (reopened->graphBoundsForTesting().getCentre().toFloat());
+        expectEquals (reopened->selectedBandForTesting(), 1);
+        expect (autoMode (1), "recycled slots get the new band AUTO default");
+        expect (! autoMode (0), "unrelated manual band stays unchanged");
+    }
+
     void testContextualMenuGroupAndStaleSelection()
     {
         beginTest ("contextual band commands edit the selected group and reject stale menus");
