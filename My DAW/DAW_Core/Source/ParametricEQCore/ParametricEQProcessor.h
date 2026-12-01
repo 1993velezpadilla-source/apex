@@ -64,7 +64,17 @@ constexpr int kDynamicAutoThresholdParameterCount = kMaxBands;
 // Append only: 399 existing host IDs remain frozen.
 constexpr int kFirstDynamicSourceOverrideParameter = kFirstDynamicAutoThresholdParameter
                              + kDynamicAutoThresholdParameterCount;
-constexpr int kNumParameters = kFirstDynamicSourceOverrideParameter + kMaxBands;
+// Independent custom detector, appended after all 423 existing IDs.
+constexpr int kFirstDynamicFreeKeyParameter = kFirstDynamicSourceOverrideParameter + kMaxBands;
+constexpr int kDynamicFreeKeyParametersPerBand = 3;
+enum class DynamicFreeKeyOffset : int { Enable = 0, LowHz, HighHz };
+constexpr int dynamicFreeKeyParameterIndex (int band, DynamicFreeKeyOffset offset) noexcept
+{
+    return kFirstDynamicFreeKeyParameter + band * kDynamicFreeKeyParametersPerBand
+           + static_cast<int> (offset);
+}
+constexpr int kNumParameters = kFirstDynamicFreeKeyParameter
+                               + kMaxBands * kDynamicFreeKeyParametersPerBand;
 enum class DynamicSourceOverride : int { Inherit = 0, Internal, External };
 constexpr int dynamicSourceOverrideParameterIndex (int band) noexcept
 {
@@ -132,8 +142,9 @@ static_assert (kOutputGainParameter == 343,
 static_assert (kSpectralArmParameter == 348
                && kFirstDynamicAutoThresholdParameter == 375
                && kFirstDynamicSourceOverrideParameter == 399
-               && kNumParameters == 423,
-               "Dynamic source override must append after all 399 frozen parameters");
+               && kFirstDynamicFreeKeyParameter == 423
+               && kNumParameters == 495,
+               "Custom detector must append after all 423 frozen parameters");
 
 class ParametricEQParameter final : public juce::AudioProcessorParameterWithID
 {
@@ -394,6 +405,24 @@ private:
         dynamicKeyFilterStates_ {};
     std::array<double, kMaxBands> dynamicKeyFilterFrequencyHz_ {};
     std::array<double, kMaxBands> dynamicKeyFilterQ_ {};
+    struct FreeDetectorFilter
+    {
+        bool enabled = false;
+        double lowHz = 0.0, highHz = 0.0;
+        BiquadCoefficients hp {}, lp {};
+        std::array<BiquadState, kMaxChannels> hpState {}, lpState {};
+        void reset() noexcept
+        {
+            for (auto& s : hpState) s.reset();
+            for (auto& s : lpState) s.reset();
+        }
+        float process (int ch, float input) noexcept
+        {
+            const auto lane = static_cast<std::size_t> (ch);
+            return lpState[lane].process (hpState[lane].process (input, hp), lp);
+        }
+    };
+    std::array<FreeDetectorFilter, kMaxBands> dynamicFreeKey_ {};
     std::array<double, kMaxBands> dynamicSmoothedGainDb_ {};
     // AUTO threshold is a real signal-derived, allocation-free baseline,
     // not a GUI switch masquerading as fixed threshold automation.

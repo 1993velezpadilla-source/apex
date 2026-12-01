@@ -2542,10 +2542,12 @@ private:
                     ? "SPECTRAL ON" : "SPECTRAL");
             const bool bandKey = param (
                 dynamicFilterParameterIndex (selected_))->getBool();
-            dynFilter_.setButtonText (bandKey ? "KEY: BAND  v"
-                                               : "KEY: FULL  v");
+            const bool freeKey = param (dynamicFreeKeyParameterIndex (
+                selected_, DynamicFreeKeyOffset::Enable))->getBool();
+            dynFilter_.setButtonText (freeKey ? "KEY: FREE  v"
+                : bandKey ? "KEY: BAND  v" : "KEY: FULL  v");
             dynFilter_.setTooltip (
-                "Select band-limited or full-band trigger and this band's source."
+                "Select band-limited, full-band or independent detector frequency range."
                 " Spectral processing has separate routing.");
             constexpr DynamicBandOffset offsets[] = {
                 DynamicBandOffset::Threshold, DynamicBandOffset::Range,
@@ -2633,6 +2635,9 @@ private:
         // Do not change the processor default: old projects rely on manual.
         setUnits (dynamicAutoThresholdParameterIndex (slot), 1.0f);
         setUnits (dynamicSourceOverrideParameterIndex (slot), 0.0f);
+        setUnits (dynamicFreeKeyParameterIndex (slot, DynamicFreeKeyOffset::Enable), 0.0f);
+        setUnits (dynamicFreeKeyParameterIndex (slot, DynamicFreeKeyOffset::LowHz), 100.0f);
+        setUnits (dynamicFreeKeyParameterIndex (slot, DynamicFreeKeyOffset::HighHz), 8000.0f);
         setUnits (dynamicFilterParameterIndex (slot), 1.0f);
         setUnits (placementParameterIndex (slot),
                   static_cast<float> (ChannelPlacement::Stereo));
@@ -3307,12 +3312,31 @@ private:
         const int primary = selected_;
         const auto mask = selectedMask_;
         const bool filter = param (dynamicFilterParameterIndex (primary))->getBool();
+        const bool freeKey = param (dynamicFreeKeyParameterIndex (
+            primary, DynamicFreeKeyOffset::Enable))->getBool();
+        const auto low = param (dynamicFreeKeyParameterIndex (
+            primary, DynamicFreeKeyOffset::LowHz))->getUnitsValue();
+        const auto high = param (dynamicFreeKeyParameterIndex (
+            primary, DynamicFreeKeyOffset::HighHz))->getUnitsValue();
         const int source = param (dynamicSourceOverrideParameterIndex (primary))->getChoiceIndex();
         const bool spectral = param (spectralBandParameterIndex (primary))->getBool();
         juce::PopupMenu menu;
         menu.addSectionHeader ("DYNAMIC TRIGGER FREQUENCY");
-        menu.addItem (1, "Band-limited (follow this EQ band)", true, filter);
-        menu.addItem (2, "Full-band (wideband key)", true, ! filter);
+        menu.addItem (1, "Band-limited (follow this EQ band)", ! spectral, filter && ! freeKey);
+        menu.addItem (2, "Full-band (wideband key)", ! spectral, ! filter && ! freeKey);
+        menu.addItem (8, "Free detector range", ! spectral, freeKey);
+        static constexpr int frequencies[] = { 5, 20, 40, 80, 100, 150, 250, 400,
+            600, 800, 1000, 1400, 2000, 3000, 4000, 6000, 8000, 12000, 16000, 20000, 40000 };
+        juce::PopupMenu loMenu, hiMenu;
+        for (int i = 0; i < 21; ++i)
+        {
+            const float f = static_cast<float> (frequencies[i]);
+            const auto name = juce::String (frequencies[i]) + " Hz";
+            loMenu.addItem (100 + i, name, f < high, std::abs (low - f) < 0.1f);
+            hiMenu.addItem (200 + i, name, f > low, std::abs (high - f) < 0.1f);
+        }
+        menu.addSubMenu ("Low cut: " + juce::String (low, 0) + " Hz", loMenu, ! spectral);
+        menu.addSubMenu ("High cut: " + juce::String (high, 0) + " Hz", hiMenu, ! spectral);
         menu.addSeparator();
         menu.addSectionHeader ("DYNAMIC EQ SOURCE — THIS BAND");
         menu.addItem (6, "Inherit global source", ! spectral, source == 0);
@@ -3330,9 +3354,43 @@ private:
             if (e == nullptr || e->selected_ != primary || e->selectedMask_ != mask
                 || ! e->param (parameterIndex (primary, BandParameterOffset::Enabled))->getBool())
                 return;
-            if (id == 1 || id == 2)
+            const bool isSpectral = e->param (spectralBandParameterIndex (primary))->getBool();
+            auto write = [e] (int index, float units)
             {
-                e->setUnits (dynamicFilterParameterIndex (primary), id == 1 ? 1.0f : 0.0f);
+                auto* p = e->param (index);
+                const auto next = p->toNormalised (units);
+                if (std::abs (p->getValue() - next) < 0.000001f) return;
+                p->beginChangeGesture();
+                p->setValueNotifyingHost (next);
+                p->endChangeGesture();
+            };
+            if (! isSpectral && (id == 1 || id == 2 || id == 8
+                || (id >= 100 && id < 121) || (id >= 200 && id < 221)))
+            {
+                const auto enable = dynamicFreeKeyParameterIndex (primary, DynamicFreeKeyOffset::Enable);
+                if (id == 1 || id == 2)
+                {
+                    write (dynamicFilterParameterIndex (primary), id == 1 ? 1.0f : 0.0f);
+                    write (enable, 0.0f);
+                }
+                else
+                {
+                    if (id >= 100 && id < 121)
+                    {
+                        const auto f = static_cast<float> (frequencies[id - 100]);
+                        if (f >= e->param (dynamicFreeKeyParameterIndex (
+                                primary, DynamicFreeKeyOffset::HighHz))->getUnitsValue()) return;
+                        write (dynamicFreeKeyParameterIndex (primary, DynamicFreeKeyOffset::LowHz), f);
+                    }
+                    if (id >= 200 && id < 221)
+                    {
+                        const auto f = static_cast<float> (frequencies[id - 200]);
+                        if (f <= e->param (dynamicFreeKeyParameterIndex (
+                                primary, DynamicFreeKeyOffset::LowHz))->getUnitsValue()) return;
+                        write (dynamicFreeKeyParameterIndex (primary, DynamicFreeKeyOffset::HighHz), f);
+                    }
+                    write (enable, 1.0f);
+                }
                 e->commitHistory();
             }
             if ((id == 3 || id == 4 || id == 6)

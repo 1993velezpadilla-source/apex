@@ -686,6 +686,18 @@ Processor::Processor()
              ParametricEQParameter::Kind::DynamicSourceOverrideChoice,
              "Band " + number + " Dynamic Source", 0.0f, 2.0f, 0.0f);
     }
+    for (int band = 0; band < kMaxBands; ++band)
+    {
+        const auto prefix = "Band " + juce::String (band + 1).paddedLeft ('0', 2);
+        add (dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::Enable),
+             ParametricEQParameter::Kind::Toggle, prefix + " Free Detector", 0.0f, 1.0f, 0.0f);
+        add (dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::LowHz),
+             ParametricEQParameter::Kind::Frequency, prefix + " Detector Low Cut",
+             5.0f, 40000.0f, 100.0f);
+        add (dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::HighHz),
+             ParametricEQParameter::Kind::Frequency, prefix + " Detector High Cut",
+             5.0f, 40000.0f, 8000.0f);
+    }
     jassert (getParameters().size() == kNumParameters);
 }
 
@@ -771,6 +783,7 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
             = BiquadCoefficients::identity();
         dynamicKeyFilterFrequencyHz_[static_cast<std::size_t> (band)] = 0.0;
         dynamicKeyFilterQ_[static_cast<std::size_t> (band)] = 0.0;
+        dynamicFreeKey_[static_cast<std::size_t> (band)] = {};
         for (auto& state : dynamicKeyFilterStates_[static_cast<std::size_t> (band)])
             state.reset();
     }
@@ -807,6 +820,7 @@ void Processor::releaseResources()
     for (auto& bandStates : dynamicKeyFilterStates_)
         for (auto& state : bandStates)
             state.reset();
+    for (auto& filter : dynamicFreeKey_) filter.reset();
     publishedDynamicGainDb_.fill (0.0);
     dynamicSmoothedGainDb_.fill (0.0);
     dynamicAutoBaselineDb_.fill (-144.0);
@@ -835,6 +849,7 @@ void Processor::reset()
     for (auto& bandStates : dynamicKeyFilterStates_)
         for (auto& state : bandStates)
             state.reset();
+    for (auto& filter : dynamicFreeKey_) filter.reset();
     publishedDynamicGainDb_.fill (0.0);
     dynamicSmoothedGainDb_.fill (0.0);
     characterCore_.reset();
@@ -1104,7 +1119,15 @@ juce::String Processor::getParameterId (int index)
         return "peq.spectral.density";
     if (index == kSpectralTiltParameter)
         return "peq.spectral.tilt";
-    if (index >= kFirstDynamicSourceOverrideParameter && index < kNumParameters)
+    if (index >= kFirstDynamicFreeKeyParameter && index < kNumParameters)
+    {
+        const int offset = index - kFirstDynamicFreeKeyParameter;
+        static constexpr const char* suffixes[] = { "enabled", "lowHz", "highHz" };
+        return "peq.band" + juce::String (offset / kDynamicFreeKeyParametersPerBand + 1)
+                .paddedLeft ('0', 2) + ".dynamic.freeKey."
+                + suffixes[offset % kDynamicFreeKeyParametersPerBand];
+    }
+    if (index >= kFirstDynamicSourceOverrideParameter && index < kFirstDynamicFreeKeyParameter)
         return "peq.band"
             + juce::String (index - kFirstDynamicSourceOverrideParameter + 1)
                 .paddedLeft ('0', 2)
@@ -1675,7 +1698,36 @@ void Processor::adoptDynamicParameters() noexcept
             dynamicDetectors_[slot].reset();
             dynamicAutoBaselineDb_[slot] = -144.0;
             for (auto& state : dynamicKeyFilterStates_[slot]) state.reset();
+            dynamicFreeKey_[slot].reset();
         }
+        auto& freeKey = dynamicFreeKey_[slot];
+        const bool freeEnabled = parameters_[static_cast<std::size_t> (
+            dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::Enable))]->getBool();
+        if (freeEnabled)
+        {
+            const auto lo = static_cast<double> (parameters_[static_cast<std::size_t> (
+                dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::LowHz))]->getUnitsValue());
+            const auto hi = static_cast<double> (parameters_[static_cast<std::size_t> (
+                dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::HighHz))]->getUnitsValue());
+            const auto limit = maximumUsableFrequency (getSampleRate());
+            const auto low = std::clamp (std::min (lo, hi), kMinimumFrequencyHz, limit);
+            const auto high = std::clamp (std::max (lo, hi), kMinimumFrequencyHz, limit);
+            if (! freeKey.enabled || low != freeKey.lowHz || high != freeKey.highHz)
+            {
+                constexpr double q = 0.7071067811865476;
+                freeKey.hp = FilterDesigner::designRbj (FilterShape::LowCut, low, q, 0.0, getSampleRate());
+                freeKey.lp = FilterDesigner::designRbj (FilterShape::HighCut, high, q, 0.0, getSampleRate());
+                freeKey.lowHz = low; freeKey.highHz = high;
+                // Reset detector-only history on retarget; keep gain smoothing.
+                freeKey.reset();
+            }
+        }
+        else if (freeKey.enabled)
+        {
+            freeKey.reset();
+            for (auto& state : dynamicKeyFilterStates_[slot]) state.reset();
+        }
+        freeKey.enabled = freeEnabled;
         const auto& previous = dynamicParameters_[slot];
         const auto& detectorBand = targetSettings_[static_cast<std::size_t> (band)];
         const bool detectorBandChanged
@@ -1803,9 +1855,13 @@ void Processor::computeDynamicGains (int numberOfChannels,
         const auto& keyCoefficients
             = dynamicKeyFilterCoefficients_[static_cast<std::size_t> (band)];
 
-        if (externalUnavailable && parameters.sidechainFilter)
-            for (auto& state : keyStates)
-                state.reset();
+        auto& freeKey = dynamicFreeKey_[static_cast<std::size_t> (band)];
+        if (externalUnavailable)
+        {
+            if (parameters.sidechainFilter)
+                for (auto& state : keyStates) state.reset();
+            if (freeKey.enabled) freeKey.reset();
+        }
 
         for (int sample = 0; sample < numberOfSamples; ++sample)
         {
@@ -1817,16 +1873,14 @@ void Processor::computeDynamicGains (int numberOfChannels,
             const double keyR = externalUnavailable ? 0.0
                               : (std::isfinite (keyRight[sample])
                                  ? static_cast<double> (keyRight[sample]) : 0.0);
-            const double detectorL = parameters.sidechainFilter
-                                     && ! externalUnavailable
-                ? static_cast<double> (keyStates[0].process (
-                    static_cast<float> (keyL), keyCoefficients))
-                : keyL;
-            const double detectorR = parameters.sidechainFilter
-                                     && ! externalUnavailable
-                ? static_cast<double> (keyStates[1].process (
-                    static_cast<float> (keyR), keyCoefficients))
-                : keyR;
+            const double detectorL = externalUnavailable ? 0.0
+                : freeKey.enabled ? static_cast<double> (freeKey.process (0, static_cast<float> (keyL)))
+                : parameters.sidechainFilter ? static_cast<double> (keyStates[0].process (
+                    static_cast<float> (keyL), keyCoefficients)) : keyL;
+            const double detectorR = externalUnavailable ? 0.0
+                : freeKey.enabled ? static_cast<double> (freeKey.process (1, static_cast<float> (keyR)))
+                : parameters.sidechainFilter ? static_cast<double> (keyStates[1].process (
+                    static_cast<float> (keyR), keyCoefficients)) : keyR;
             double levelDb = -144.0;
             switch (placement)
             {

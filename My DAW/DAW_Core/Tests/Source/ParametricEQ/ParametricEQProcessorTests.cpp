@@ -65,6 +65,7 @@ public:
         testSpectralAlignedBlend();
         testSpectralHostGate();
         testIndependentDynamicSources();
+        testFreeDetectorFrequencyIsolation();
     }
 
 private:
@@ -824,6 +825,59 @@ private:
         }
     }
 
+    void testFreeDetectorFrequencyIsolation()
+    {
+        beginTest ("free detector selects independent frequency range without changing static EQ");
+        auto storage = std::make_unique<Processor>();
+        auto& processor = *storage;
+        processor.prepareToPlay (48000.0, 128);
+        configureBell (processor, 0, 4000.0f, 3.0f, 1.0f);
+        setUnits (processor, dynamicParameterIndex (0, DynamicBandOffset::Enable), 1.0f);
+        setUnits (processor, dynamicParameterIndex (0, DynamicBandOffset::Threshold), -26.0f);
+        setUnits (processor, dynamicParameterIndex (0, DynamicBandOffset::Range), 12.0f);
+        setUnits (processor, dynamicParameterIndex (0, DynamicBandOffset::Attack), 0.001f);
+        setUnits (processor, dynamicParameterIndex (0, DynamicBandOffset::Release), 0.01f);
+        setUnits (processor, dynamicFreeKeyParameterIndex (0, DynamicFreeKeyOffset::Enable), 1.0f);
+        setUnits (processor, dynamicFreeKeyParameterIndex (0, DynamicFreeKeyOffset::LowHz), 600.0f);
+        setUnits (processor, dynamicFreeKeyParameterIndex (0, DynamicFreeKeyOffset::HighHz), 1400.0f);
+        juce::AudioBuffer<float> audio (2, 128);
+        juce::MidiBuffer midi;
+        auto run = [&] (double hz)
+        {
+            bool finite = true;
+            for (int b = 0; b < 300; ++b)
+            {
+                for (int i = 0; i < 128; ++i)
+                {
+                    const auto x = static_cast<float> (0.5 * std::sin (
+                        2.0 * kPi * hz * (b * 128 + i) / 48000.0));
+                    audio.setSample (0, i, x); audio.setSample (1, i, x);
+                }
+                processor.processBlock (audio, midi);
+                for (int i = 0; i < 128; ++i) finite &= std::isfinite (audio.getSample (0, i));
+            }
+            expect (finite);
+            return std::abs (processor.getDynamicGainDbForTesting (0));
+        };
+        expect (run (1000.0) > 1.0, "inside free detector passband");
+        expect (run (80.0) < 0.1, "below free detector passband");
+        expect (run (12000.0) < 0.1, "above free detector passband");
+        expectWithinAbsoluteError (processor.getParametricEQParameter (
+            parameterIndex (0, BandParameterOffset::Frequency))->getUnitsValue(), 4000.0f, 0.01f);
+        expectEquals (Processor::getParameterId (dynamicFreeKeyParameterIndex (23, DynamicFreeKeyOffset::HighHz)),
+                      juce::String ("peq.band24.dynamic.freeKey.highHz"));
+        auto bytes = serialise (processor);
+        auto restored = std::make_unique<Processor>();
+        restored->setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
+        expect (restored->getParametricEQParameter (
+            dynamicFreeKeyParameterIndex (0, DynamicFreeKeyOffset::Enable))->getBool());
+        expectWithinAbsoluteError (restored->getParametricEQParameter (
+            dynamicFreeKeyParameterIndex (0, DynamicFreeKeyOffset::LowHz))->getUnitsValue(), 600.0f, 0.01f);
+        setUnits (processor, dynamicFreeKeyParameterIndex (0, DynamicFreeKeyOffset::Enable), 0.0f);
+        setUnits (processor, dynamicFilterParameterIndex (0), 0.0f);
+        expect (run (80.0) > 1.0, "full-band legacy path restored");
+    }
+
     void testIndependentDynamicSources()
     {
         beginTest ("per-band dynamic source routes internal and external keys independently");
@@ -902,8 +956,10 @@ private:
                       "original Phase 10 ABI ends at index 374");
         expectEquals (kFirstDynamicSourceOverrideParameter, 399,
                       "Phase 11 ends at index 398");
-        expectEquals (kNumParameters, 423,
-                      "Per-band source appends exactly 24 IDs");
+        expectEquals (kFirstDynamicFreeKeyParameter, 423,
+                      "Per-band source ends at index 422");
+        expectEquals (kNumParameters, 495,
+                      "Custom detector appends 72 IDs");
         expectEquals (processor.getLatencySamples(), 0,
                       "existing sessions never inherit spectral lookahead");
         expect (! processor.isSpectralModeArmedForTesting());
