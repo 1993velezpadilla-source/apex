@@ -3,6 +3,8 @@
 #include <memory>
 #include <vector>
 #include <chrono>
+#include <algorithm>
+#include <limits>
 int main(){
     juce::ScopedJuceInitialiser_GUI initialise;
     auto p=std::make_unique<apex::v3::native::Processor>();
@@ -113,6 +115,84 @@ int main(){
             if(i>0)maxStep=std::max(maxStep,std::abs(double(y[i])-y[i-1]));
         }
         std::cout<<"Native chunk and bypass parity sr="<<sr<<" max_step="<<maxStep<<"\\n";
+    }
+    // Lifecycle and nonfinite input safety with identical automation event times.
+    // The reference is another instance of our own engine, not vendor audio.
+    for(double sr:{44100.,48000.,96000.}){
+        using apex::v3::native::Processor;
+        auto a=std::make_unique<Processor>(),b=std::make_unique<Processor>();
+        const int segment=int(sr*.09), n=4*segment;
+        std::vector<float> x(n),y(n),z(n),clean(n);
+        for(int i=0;i<n;++i){
+            double phase=6.283185307179586*218.7*i/sr;
+            x[i]=float(.23*std::sin(phase)+.055*std::sin(2*phase+.2));
+        }
+        x[segment/2]=std::numeric_limits<float>::quiet_NaN();
+        x[segment+17]=std::numeric_limits<float>::infinity();
+        x[2*segment+31]=-std::numeric_limits<float>::infinity();
+        std::transform(x.begin(),x.end(),clean.begin(),[](float v){return std::isfinite(v)?v:0.f;});
+        auto run=[&](Processor& proc,const std::vector<float>& input,std::vector<float>& output,bool irregular){
+            proc.prepareToPlay(sr,1024);
+            for(int event=0;event<4;++event){
+                // Real automation at identical absolute sample offsets, independent of callback size.
+                for(int param=0;param<7;++param){
+                    float v=0.f;
+                    switch(param){
+                        case 0: v=event==0?.05f:event==1?0.f:event==2?.25f:.1f;break;
+                        case 1: v=event==2?.5f:0.f;break;
+                        case 2: v=event==3?.25f:0.f;break;
+                        case 3: v=event==1?.55f:.5f;break;
+                        case 4: v=event==2?2.f/3.f:0.f;break;
+                        case 5: v=event==3?9.f/11.f:0.f;break;
+                        case 6: v=event==3?.5f:0.f;break;
+                    }
+                    proc.getParameters()[param]->setValueNotifyingHost(v);
+                }
+                const int end=(event+1)*segment;
+                int k=0;
+                for(int at=event*segment;at<end;){
+                    constexpr int sizes[]={1,31,64,127,256,511,1024};
+                    const int count=std::min(irregular?sizes[(k++)%7]:256,end-at);
+                    juce::AudioBuffer<float> block(1,count);
+                    block.copyFrom(0,0,input.data()+at,count);
+                    if(event==2)proc.processBlockBypassed(block,midi);
+                    else proc.processBlock(block,midi);
+                    std::copy_n(block.getReadPointer(0),count,output.data()+at);
+                    at+=count;
+                }
+            }
+        };
+        run(*a,x,y,true);run(*b,clean,z,false);
+        double maxDelta=0,energy=0;
+        for(int i=0;i<n;++i){
+            if(!std::isfinite(y[i])||!std::isfinite(z[i]))return 17;
+            maxDelta=std::max(maxDelta,std::abs(double(y[i])-z[i]));
+            energy+=double(y[i])*y[i];
+        }
+        if(maxDelta>1e-6||energy<=0)return 18;
+        // Reset must discard audio history even after sustained input and automation.
+        a->reset();
+        for(int at=0;at<a->getLatencySamples()+512;at+=127){
+            juce::AudioBuffer<float> block(1,127);block.clear();
+            a->processBlock(block,midi);
+            for(int i=0;i<127;++i)if(block.getSample(0,i)!=0.f)return 19;
+        }
+        // Released processors must fail silent in both active and bypass callbacks.
+        a->releaseResources();
+        for(bool bypass:{false,true}){
+            juce::AudioBuffer<float> block(1,127);
+            std::fill_n(block.getWritePointer(0),127,.25f);
+            if(bypass)a->processBlockBypassed(block,midi);else a->processBlock(block,midi);
+            for(int i=0;i<127;++i)if(block.getSample(0,i)!=0.f)return 20;
+        }
+        // Re-prepare at a different rate: latency and history must be reinitialized.
+        const double nextRate=sr==48000.?44100.:48000.;
+        a->prepareToPlay(nextRate,64);
+        if(a->getLatencySamples()!=int(std::round(nextRate*.025)))return 21;
+        juce::AudioBuffer<float> zero(1,64);zero.clear();
+        a->processBlock(zero,midi);
+        for(int i=0;i<64;++i)if(zero.getSample(0,i)!=0.f)return 22;
+        std::cout<<"Native automation, nonfinite, reset, release, rate change sr="<<sr<<" max_delta="<<maxDelta<<"\n";
     }
     std::cout<<"V3 isolated linked JUCE research smoke PASS\n";
     return 0;
