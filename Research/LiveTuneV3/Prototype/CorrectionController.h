@@ -14,7 +14,7 @@ class CorrectionController {
     PitchDetector detector;
     std::array<float,4096> ring{}, frame{};
     Controls controls{};
-    double sr = 0, logRatio = 0, desired = 0;
+    double sr = 0, logRatio = 0, desired = 0, fundamental = 0;
     int length = 0, hop = 0, write = 0, count = 0, since = 0;
     int note = -1, held = 0;
     double coeff = 0;
@@ -28,6 +28,7 @@ class CorrectionController {
     void analyze() noexcept {
         for (int i=0;i<length;++i) frame[i]=ring[(write+i)%length];
         const auto p=detector.analyze(frame.data(),length,sr);
+        fundamental=p.voiced?p.hz:0;
         const auto t=p.voiced ? selectTarget(p.hz,controls.a4,controls.root,controls.mask)
                               : Target{false,-1,0,1};
         if (!t.valid) { note=-1; held=0; desired=0; }
@@ -53,13 +54,13 @@ public:
         sr=rate;
         length=std::max(int(std::ceil(sr*0.04)),2*int(std::ceil(sr/55))+2);
         hop=std::max(1,int(std::round(sr*0.02)));
-        write=count=since=held=0; note=-1; desired=logRatio=0;
+        write=count=since=held=0; note=-1; desired=logRatio=fundamental=0;
         ring.fill(0); frame.fill(0);
         updateCoefficient();
         return true;
     }
     // Output is a per-sample frequency ratio, NOT corrected audio.
-    void process(const float* input,double* ratio,int n) noexcept {
+    void process(const float* input,double* ratio,int n,double* estimatedHz=nullptr) noexcept {
         if(!input||!ratio||n<=0||sr==0) return;
         for(int i=0;i<n;++i) {
             const float x=input[i];
@@ -70,6 +71,7 @@ public:
             } else if(++since==hop) { analyze(); since=0; }
             logRatio+=coeff*(desired-logRatio);
             ratio[i]=std::exp2(logRatio);
+            if(estimatedHz) estimatedHz[i]=fundamental;
         }
     }
     int targetNote() const noexcept { return note; }
