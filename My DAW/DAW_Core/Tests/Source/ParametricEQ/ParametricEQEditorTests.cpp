@@ -77,6 +77,7 @@ public:
         testNewBandAutoThresholdAndManualOverride();
         testFractionalSlopeAudioAndEditor();
         testDirectSlopeGestureAndSelectionSafety();
+        testFractionalSlopePopupGestureTokens();
         testPopoverFollowsSelectedNodeWithoutOccludingSpectrum();
         testKeyboardGroupedEditingAndDynamicTooltip();
         testExpandedDynamicPanelAndHostAutomation();
@@ -102,6 +103,54 @@ public:
     }
 
 private:
+    void testFractionalSlopePopupGestureTokens()
+    {
+        beginTest ("fractional popup changes actual slope; stale events cannot alter a later gesture");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 1000.0f, 0.0f, 1.0f);
+        enableBell (*processor, 1, 4000.0f, 0.0f, 1.0f);
+        for (int band = 0; band < 2; ++band)
+        {
+            setUnits (*processor, parameterIndex (band, BandParameterOffset::Shape),
+                      static_cast<float> (FilterShape::HighCut));
+            setUnits (*processor, parameterIndex (band, BandParameterOffset::Slope), 12.0f);
+        }
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (480, 800);
+        auto slope = [&] (int band)
+        {
+            return processor->getParametricEQParameter (
+                parameterIndex (band, BandParameterOffset::Slope))->getUnitsValue();
+        };
+        editor->selectBandForTesting (0);
+        expect (editor->beginSlopeEditForTesting());
+        const auto oldToken = editor->slopeGestureTokenForTesting();
+        editor->updateSlopeAbsoluteForTesting (oldToken, 17.3f);
+        editor->updateSlopeAbsoluteForTesting (oldToken, 23.7f);
+        expectWithinAbsoluteError (slope (0), 23.7f, 0.001f);
+        editor->finishSlopeTokenForTesting (oldToken);
+        editor->undoForTesting();
+        expectWithinAbsoluteError (slope (0), 12.0f, 0.001f);
+        editor->redoForTesting();
+        expectWithinAbsoluteError (slope (0), 23.7f, 0.001f);
+
+        editor->selectBandForTesting (1);
+        expect (editor->beginSlopeEditForTesting());
+        const auto newToken = editor->slopeGestureTokenForTesting();
+        expect (oldToken != newToken);
+        editor->updateSlopeAbsoluteForTesting (oldToken, 90.0f);
+        editor->finishSlopeTokenForTesting (oldToken);
+        expectWithinAbsoluteError (slope (1), 12.0f, 0.001f);
+        editor->updateSlopeAbsoluteForTesting (newToken, 41.2f);
+        expectWithinAbsoluteError (slope (1), 41.2f, 0.001f);
+        editor->selectBandForTesting (0);
+        editor->updateSlopeAbsoluteForTesting (newToken, 96.0f);
+        editor->finishSlopeTokenForTesting (newToken);
+        expectWithinAbsoluteError (slope (0), 23.7f, 0.001f);
+        expectWithinAbsoluteError (slope (1), 41.2f, 0.001f);
+    }
+
     void testDirectSlopeGestureAndSelectionSafety()
     {
         beginTest ("slope drag snaps normally, Shift is continuous, and selection closes host gesture");
