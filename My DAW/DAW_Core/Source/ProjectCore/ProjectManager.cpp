@@ -672,6 +672,14 @@ bool ProjectManager::restoreFromState(const juce::ValueTree& state)
     if (subs_.tracks && subs_.clips)
     {
         try {
+            const auto recovered=TrackPlaylistCompCore::recoverMissingPlaylistLanes(*subs_.tracks,*subs_.clips);
+            if (recovered>0)
+            {
+                const auto message="Recovered "+juce::String(recovered)+" missing playlist lane(s); original take IDs retained.";
+                if (lastLoadWarning_.isNotEmpty()) lastLoadWarning_+="; ";
+                lastLoadWarning_+=message;
+                juce::Logger::writeToLog("[PROJECT] "+message);
+            }
             TrackPlaylistCompCore::publishPlaybackVisibility(*subs_.tracks, *subs_.clips);
         } catch (const std::exception& e) {
             recordFailure("TrackPlaylists", e.what());
