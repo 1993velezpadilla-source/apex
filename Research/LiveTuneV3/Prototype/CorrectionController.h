@@ -34,10 +34,10 @@ struct Controls {
     VocalRange vocalRange = VocalRange::Full;
 };
 // Research-only acquisition profile; no change to audio transport delay.
-enum class AcquisitionProfile { Standard40ms, ExperimentalRangeAware };
+enum class AcquisitionProfile { Standard40ms, ExperimentalRangeAware, ExperimentalFilteredRangeAware };
 class CorrectionController {
     PitchDetector detector;
-    std::array<float,4096> ring{}, frame{};
+    std::array<float,4096> ring{}, frame{}, filtered{};
     Controls controls{};
     AcquisitionProfile acquisition=AcquisitionProfile::Standard40ms;
     bool analyzed=false;
@@ -61,7 +61,23 @@ class CorrectionController {
     void analyze(int window) noexcept {
         for(int i=0;i<window;++i)frame[i]=ring[(write+length-window+i)%length];
         const auto range=rangeLimits(controls.vocalRange);
-        const auto p=detector.analyze(frame.data(),window,sr,range.low,range.high);
+        const float* analysis=frame.data();
+        if(acquisition==AcquisitionProfile::ExperimentalFilteredRangeAware){
+            // Centered, truncated moving average over existing frame only.
+            // Suppress broadband noise without filtering the audible signal.
+            const int radius=std::max(1,int(std::round(sr*.0002)));
+            int left=0,right=std::min(window-1,radius);
+            double sum=0;
+            for(int j=left;j<=right;++j)sum+=frame[j];
+            for(int i=0;i<window;++i){
+                const int nextLeft=std::max(0,i-radius),nextRight=std::min(window-1,i+radius);
+                while(left<nextLeft)sum-=frame[left++];
+                while(right<nextRight)sum+=frame[++right];
+                filtered[i]=float(sum/(right-left+1));
+            }
+            analysis=filtered.data();
+        }
+        const auto p=detector.analyze(analysis,window,sr,range.low,range.high);
         fundamental=p.voiced?p.hz:0;
         const auto t=p.voiced ? selectTarget(p.hz,controls.a4,controls.root,controls.mask)
                               : Target{false,-1,0,1};
@@ -80,7 +96,7 @@ public:
            !std::isfinite(c.humanize)||c.humanize<0||c.humanize>1||
            c.root>=12||!(c.mask&0xfff)||!std::isfinite(c.flexTune)||c.flexTune<0||c.flexTune>1||
            static_cast<unsigned>(c.vocalRange)>3) return false;
-        if(acquisition==AcquisitionProfile::ExperimentalRangeAware&&c.vocalRange!=controls.vocalRange){
+        if(acquisition!=AcquisitionProfile::Standard40ms&&c.vocalRange!=controls.vocalRange){
             analyzed=false; since=held=0; note=-1; fundamental=desired=0;
         }
         controls=c;
@@ -89,7 +105,7 @@ public:
     }
     bool prepare(double rate,AcquisitionProfile profile=AcquisitionProfile::Standard40ms) noexcept {
         if(!std::isfinite(rate)||rate<8000||rate>96000) return false;
-        if(profile!=AcquisitionProfile::Standard40ms&&profile!=AcquisitionProfile::ExperimentalRangeAware)return false;
+        if(profile!=AcquisitionProfile::Standard40ms&&profile!=AcquisitionProfile::ExperimentalRangeAware&&profile!=AcquisitionProfile::ExperimentalFilteredRangeAware)return false;
         acquisition=profile; analyzed=false; sr=rate;
         length=std::max(int(std::ceil(sr*0.04)),2*int(std::ceil(sr/55))+2);
         hop=std::max(1,int(std::round(sr*0.02)));
