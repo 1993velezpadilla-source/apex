@@ -230,6 +230,8 @@ public:
         DAW::AudioFileManager audioFiles;
         ArrangementEditor::ArrangementViewCore view;
         view.setAudioEngineBridge(&clipManager, &audioFiles, nullptr, 44100.0);
+        view.glueHasVocalTuneState=[](const DAW::ClipID&){return false;};
+        view.glueTransportStopped=[]{return true;};
         view.m_undo.clear();
 
         const auto original = makeTransactionalClip();
@@ -307,6 +309,8 @@ public:
         ArrangementEditor::ArrangementViewCore view;
         view.setAudioEngineBridge(&clipManager, &audioFiles, nullptr, 44100.0);
         view.setAutomationManager(&automation);
+        view.glueHasVocalTuneState=[](const DAW::ClipID&){return false;};
+        view.glueTransportStopped=[]{return true;};
         view.m_undo.clear();
 
         const auto original = makeTransactionalClip();
@@ -378,6 +382,8 @@ public:
         view.setAudioEngineBridge(&clipManager, &audioFiles, nullptr, 44100.0,
                                   &plugins, &formats.getManager());
         view.setAutomationManager(&automation);
+        view.glueHasVocalTuneState=[](const DAW::ClipID&){return false;};
+        view.glueTransportStopped=[]{return true;};
         view.m_undo.clear();
 
         const auto original = makeTransactionalClip();
@@ -456,6 +462,8 @@ public:
         view.setAudioEngineBridge(&clipManager, &audioFiles, nullptr, 44100.0,
                                   &plugins, &formats.getManager());
         view.setAutomationManager(&automation);
+        view.glueHasVocalTuneState=[](const DAW::ClipID&){return false;};
+        view.glueTransportStopped=[]{return true;};
         view.m_undo.clear();
 
         const auto original = makeTransactionalClip();
