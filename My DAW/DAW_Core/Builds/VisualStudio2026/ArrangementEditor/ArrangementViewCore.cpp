@@ -6231,11 +6231,7 @@ namespace ArrangementEditor
                             || weakOwner->m_engineTrackManager!=tracks || !weakOwner->glueProjectFile
                             || weakOwner->glueProjectFile()!=project || !weakOwner->glueTransportStopped
                             || !weakOwner->glueTransportStopped()) return false;
-                        for (const auto& mapping:weakOwner->m_uuidToEngineId)
-                            if (mapping.second==sourceId)
-                                if (auto* model=weakOwner->m_clipState.findClip(mapping.first))
-                                    if (model->locked) return false;
-                        return true;
+                        return weakOwner->playlistClipUnlocked(sourceId);
                     };
                     auto exists=[tracks](const DAW::TrackID& tid,const juce::String& pid)
                     {
@@ -6266,8 +6262,10 @@ namespace ArrangementEditor
                     std::vector<DAW::ClipID> coveredIds;
                     for (auto* other:manager->getClipsOnTrack(trackId))
                     {
-                        if (!other || other->getPlaylistId()!=id
-                            || other->getStartPosition()>=last || other->getEndPosition()<=first) continue;
+                        if (!other || other->getPlaylistId()!=id) continue;
+                        int64_t otherFirst=0,otherLast=0;
+                        if (!playlistClipSpan(*other,otherFirst,otherLast)) { failMove(); return; }
+                        if (otherFirst>=last || otherLast<=first) continue;
                         if (!dynamic_cast<DAW::AudioClip*>(other)) { failMove(); return; }
                         if (!weakOwner->playlistClipUnlocked(other->getID())) { failMove(); return; }
                         coveredIds.push_back(other->getID());
@@ -7668,9 +7666,11 @@ namespace ArrangementEditor
         {
             if (!clip || (clip->getPlaylistId()!=source && clip->getPlaylistId()!=target)) continue;
             auto* audio=dynamic_cast<DAW::AudioClip*>(clip);
-            // Do not use the dry length as the overwrite footprint of stretched material.
+            int64_t first=0,last=0;
+            if (!playlistClipSpan(*clip,first,last)) return fail();
+            if (first>=end || last<=begin) continue;
+            // Unrelated stretched material outside the selection is harmless.
             if (audio && audio->getProcessedTimelineLength()!=audio->getLength()) return fail();
-            if (clip->getStartPosition()>=end || clip->getEndPosition()<=begin) continue;
             if (!audio || !playlistClipUnlocked(clip->getID())) return fail();
             if (audio->getAutoCrossfadeState().hasAnyRange()) return fail();
             (clip->getPlaylistId()==source?sourceIds:targetIds).push_back(clip->getID());
@@ -7773,9 +7773,10 @@ namespace ArrangementEditor
                 if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length) return fail();
                 for (auto* other : m_engineClipManager->getClipsOnTrack(track->getID()))
                 {
-                    if (!other || other->getPlaylistId()!=playlist
-                        || other->getStartPosition()>=start+length || other->getEndPosition()<=start)
-                        continue;
+                    if (!other || other->getPlaylistId()!=playlist) continue;
+                    int64_t otherFirst=0,otherLast=0;
+                    if (!playlistClipSpan(*other,otherFirst,otherLast)) return fail();
+                    if (otherFirst>=start+length || otherLast<=start) continue;
                     // A partial intersection must be planned from the full
                     // captured snapshot before any destination audio is removed.
                     if (sources.size()!=1 || !dynamic_cast<DAW::AudioClip*>(other)) return fail();
@@ -7821,9 +7822,12 @@ namespace ArrangementEditor
                     // not place a duplicate over audio added in the meantime.
                     if (!manager->getClip(d.id))
                         for (auto* other:manager->getClipsOnTrack(d.track))
-                            if (other && other->getPlaylistId()==d.playlist
-                                && other->getStartPosition()<d.start+lengths[i]
-                                && other->getEndPosition()>d.start) return false;
+                        {
+                            if (!other || other->getPlaylistId()!=d.playlist) continue;
+                            int64_t first=0,last=0;
+                            if (!playlistClipSpan(*other,first,last)
+                                || (first<d.start+lengths[i] && last>d.start)) return false;
+                        }
                 }
             }
             return true;
