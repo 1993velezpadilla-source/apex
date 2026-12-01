@@ -9,6 +9,8 @@ on:
       - 'My DAW/DAW_Core/Source/TrackCore/**'
       - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ArrangementViewCore.*'
       - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipCheckedCopyCore.h'
+      - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipRenderCore.*'
+      - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipWaveformCacheCore.*'
       - 'My DAW/DAW_Core/Tests/Source/Arrangement/PlaylistWorkflowTests.cpp'
       - 'My DAW/DAW_Core/Tests/APEXTests.jucer'
   pull_request:
@@ -20,6 +22,8 @@ on:
       - 'My DAW/DAW_Core/Source/TrackCore/**'
       - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ArrangementViewCore.*'
       - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipCheckedCopyCore.h'
+      - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipRenderCore.*'
+      - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipWaveformCacheCore.*'
       - 'My DAW/DAW_Core/Tests/Source/Arrangement/PlaylistWorkflowTests.cpp'
       - 'My DAW/DAW_Core/Tests/APEXTests.jucer'
   workflow_dispatch:

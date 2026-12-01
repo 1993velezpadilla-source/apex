@@ -3,6 +3,7 @@
 #include "../../../Source/UICore/TrackList.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementViewCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticDspCore.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipRenderCore.h"
 
 namespace
 {
@@ -184,6 +185,91 @@ public:
     }
 };
 static PlaylistWorkflowTests playlistWorkflowTests;
+
+// Use the actual Main and alternate renderers with the same source, rather
+// than testing a second implementation of the coordinate formula. The high
+// impulse is isolated from the low impulse by comparing upper waveform pixels
+// against a no-waveform baseline. Known source positions are the oracle.
+class PlaylistWaveformParityTests final : public juce::UnitTest
+{
+public:
+    PlaylistWaveformParityTests():juce::UnitTest("playlist.waveform.main.alternate.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        for (int total : {200,65536,65539}) for (int crop : {0,1,2})
+            for (bool reversed : {false,true}) for (float stretch : {0.5f,1.f,2.f})
+            for (auto mode : {ArrangementEditor::TimePitchMode::Stretch,ArrangementEditor::TimePitchMode::Vocal})
+        {
+            beginTest("Known-source transient alignment: samples="+juce::String(total)
+                +" crop="+juce::String(crop)+" reverse="+juce::String(reversed?1:0)
+                +" stretch="+juce::String(stretch)+" mode="+juce::String(static_cast<int>(mode)));
+            DAW::TrackManager tracks;
+            DAW::ClipManager clips;
+            DAW::AudioFileManager files;
+            auto* track=tracks.createTrack("Parity");
+            auto* clip=clips.createAudioClip("Impulses",juce::File());
+            if (!track || !clip) {expect(false);continue;}
+            const auto lane=track->createPlaylist();
+            const int first=crop?total/5:0, last=crop?total*9/10:total;
+            const int impulse=total*2/5, retained=last-first;
+            auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            pcm->sampleRate=48000;
+            pcm->buffer.setSize(1,total);
+            pcm->buffer.clear();
+            pcm->buffer.setSample(0,impulse,0.9f);
+            pcm->buffer.setSample(0,total*4/5,0.3f);
+            clip->setTrackID(track->getID()); clip->setPlaylistId(lane);
+            clip->setLength(retained); clip->setSourceStartSample(crop==2?0:first);
+            clip->setSourceOffset(crop==2?first:0); clip->setSourceEndSample(last);
+            clip->setTimePitchMode(static_cast<int>(mode));
+            clip->setTimeStretch(stretch); clip->setReversed(reversed);
+            ArrangementEditor::TimelineZoomController zoom;
+            ArrangementEditor::ArrangementClipModel model;
+            model.id=juce::Uuid(); model.length=retained/48000.0;
+            model.sourceStartSample=crop==2?0:first; model.sourceEndSample=last;
+            model.sourceOffset=crop==2?first/48000.0:0.0;
+            model.timePitch.mode=mode; model.timePitch.stretchRatio=stretch;
+            model.reversed=reversed; model.trackColour=juce::Colour(0xff11ddcc);
+            ArrangementEditor::ClipRenderCore main(model,zoom,{},false);
+            const int width=static_cast<int>(std::llround(model.visualLength()*48000.0/retained*320));
+            main.setSize(width,120); main.setEngineSampleRate(48000);
+            DAW::TrackPlaylistPanel panel(tracks,clips,files);
+            panel.setInlineMode(true); panel.setSize(width+222,66);
+            panel.showForTrack(track->getID(),48000);
+            panel.followArrangementTimeline(0,width*48000.0/clip->getProcessedTimelineLength());
+            auto render=[](juce::Component& component)
+            {
+                juce::Image image(juce::Image::ARGB,component.getWidth(),component.getHeight(),true);
+                juce::Graphics g(image); component.paint(g); return image;
+            };
+            const auto mainBlank=render(main), alternateBlank=render(panel);
+            files.shareSnapshotForClip(pcm,clip->getID());
+            juce::Image overview(juce::Image::ARGB,8,8,true);
+            juce::Graphics overviewGraphics(overview);
+            files.drawWaveform(clip->getID(),overviewGraphics,{0.f,0.f,8.f,8.f},0,total,juce::Colours::white);
+            expect(main.getWaveformCache().setPeaksFromCachedOverview(files.getCachedAudioSnapshot(clip->getID())));
+            const auto mainImage=render(main), alternateImage=render(panel);
+            auto transientX=[](const juce::Image& image,const juce::Image& blank,
+                int origin,int width,int top,int bottom)
+            {
+                double sum=0; int count=0;
+                for (int x=origin+4;x<origin+width-4;++x) for(int y=top;y<bottom;++y)
+                    if(image.getPixelAt(x,y)!=blank.getPixelAt(x,y)) {sum+=x-origin+0.5;++count;}
+                return count?sum/count:-1.0;
+            };
+            const double expected=width*(reversed?last-(impulse+0.5):impulse+0.5-first)/static_cast<double>(retained);
+            const double mainX=transientX(mainImage,mainBlank,0,width,40,47);
+            const double alternateX=transientX(alternateImage,alternateBlank,161,width,16,22);
+            expect(mainX>=0,"Main high transient must be visible");
+            expect(alternateX>=0,"Alternate high transient must be visible");
+            expect(std::abs(mainX-expected)<3.0,"Main source position expected="+juce::String(expected)+" actual="+juce::String(mainX));
+            expect(std::abs(alternateX-expected)<3.0,"Alternate source position expected="+juce::String(expected)+" actual="+juce::String(alternateX));
+            expect(std::abs(mainX-alternateX)<3.0,"Main and alternate source transients must align");
+        }
+    }
+};
+static PlaylistWaveformParityTests playlistWaveformParityTests;
 
 class PlaylistMoveWorkflowTests final : public juce::UnitTest
 {

@@ -248,8 +248,10 @@
     "fullShellAudit": {
       "runId": 46744243839,
       "attempt": 2,
-      "status": "in_progress",
-      "firstAttemptFailure": "Maven Central HTTP 429 resolving Gradle dependencies; native compilation was not reached."
+      "status": "completed",
+      "conclusion": "success",
+      "firstAttemptFailure": "Maven Central HTTP 429 resolving Gradle dependencies; native compilation was not reached.",
+      "retryScope": "Only the failed job, unchanged runtime source fb3ab42c."
     }
   }
 }

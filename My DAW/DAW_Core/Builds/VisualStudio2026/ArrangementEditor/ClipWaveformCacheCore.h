@@ -34,6 +34,16 @@ namespace ArrangementEditor
             (|sample| >= 1). Sorted ascending; used to draw the clipped-
             position markers on the clip. */
         std::vector<int> clippedPeaks;
+        // File/buffer peaks use integral buckets; AudioFileManager overviews
+        // divide the entire source into a fixed number of fractional buckets.
+        // Do not round that density: short sources can have <1 sample/bucket.
+        double sourceSamplesPerPeak() const noexcept
+        {
+            const auto count = minimums().size();
+            return overview && totalSamples > 0 && count > 0
+                ? static_cast<double>(totalSamples) / static_cast<double>(count)
+                : static_cast<double>(samplesPerPeak);
+        }
         int samplesPerPeak = 256;
         int64_t totalSamples = 0;
         double sourceSampleRate = 44100.0;

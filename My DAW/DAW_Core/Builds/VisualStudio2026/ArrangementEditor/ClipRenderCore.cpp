@@ -1161,76 +1161,32 @@ namespace ArrangementEditor
         const float halfHeight = areaH * 0.42f;
         const float clipW     = (float)full.getWidth();
 
-        // â”€â”€ Stretch-aware peak mapping â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        //
-        // The peaks array represents the source audio at 1:1.
-        // We map each output pixel â†’ source peak index accounting for:
-        //
-        //   Mode 0 Resample +12st: clip plays 2x speed â†’ source window is
-        //     compressed into half the visual width â†’ peaks are stretched
-        //     across full width (we show more source material per pixel).
-        //
-        //   Mode 1 Stretch 200%: clip visual is 2x wide, source material
-        //     is spread across double â†’ peaks are compressed (each pixel
-        //     shows less source).
-        //
-        //   Mode 2 PitchOnly: duration unchanged â†’ 1:1 mapping.
-        //
-        // Formula:
-        //   Unified pitch: pitch does not change arrangement duration.
-        //   Stretch remains the only timeline/waveform density control.
-        //   peakIndex = outputPixel * readRatio / clipW * numPeaks
-        //
-        // This makes the waveform look correct relative to what you hear.
-
-        const auto& tp   = m_model->timePitch;
-        const int   mode = static_cast<int>(tp.mode);
-
-        double readRatio = 1.0;
-        if (mode == 2) // PitchOnly: duration unchanged
-        {
-            readRatio = 1.0;
-        }
-        else // Stretch / Vocal / unified pitch / etc.
-        {
-            // stretch > 1 = slower = expanded peaks spread over more pixels
-            // readRatio < 1 means we read fewer source samples per pixel
-            readRatio = (tp.stretchRatio > 0.001) ? 1.0 / tp.stretchRatio : 1.0;
-        }
-
-        const int totalPeaks = (int)minimums.size();
-        if (totalPeaks <= 0)
+        // The component width already includes the timeline stretch. Map the
+        // complete retained source interval across that width exactly once.
+        // Applying 1/stretch here again shifts or truncates its transients.
+        const int totalPeaks = static_cast<int>(std::min(minimums.size(), maximums.size()));
+        const double samplesPerPeak = peaks.sourceSamplesPerPeak();
+        if (totalPeaks <= 0 || !std::isfinite(samplesPerPeak) || samplesPerPeak <= 0.0)
             return;
-
-        int visibleStartPeak = 0;
-        int visiblePeakCount = totalPeaks;
-        if (peaks.samplesPerPeak > 0)
-        {
-            int64_t visibleStartSample = m_model->sourceStartSample;
-            int64_t visibleEndSample = m_model->sourceEndSample;
-
-            if (visibleEndSample <= visibleStartSample)
-            {
-                const double sourceRate = peaks.sourceSampleRate > 0.0 ? peaks.sourceSampleRate : 44100.0;
-                visibleStartSample = (int64_t)std::llround(juce::jmax(0.0, m_model->sourceOffset) * sourceRate);
-                visibleEndSample = visibleStartSample + (int64_t)std::llround(juce::jmax(0.0, m_model->length) * sourceRate);
-            }
-
-            if (peaks.totalSamples > 0)
-            {
-                visibleStartSample = juce::jlimit((int64_t)0, peaks.totalSamples - 1, visibleStartSample);
-                visibleEndSample = juce::jlimit(visibleStartSample + 1, peaks.totalSamples, visibleEndSample);
-            }
-
-            if (visibleEndSample > visibleStartSample)
-            {
-                visibleStartPeak = juce::jlimit(0, totalPeaks - 1,
-                    (int)(visibleStartSample / (int64_t)peaks.samplesPerPeak));
-                const int visibleEndPeak = juce::jlimit(visibleStartPeak + 1, totalPeaks,
-                    (int)std::ceil((double)visibleEndSample / (double)peaks.samplesPerPeak));
-                visiblePeakCount = juce::jmax(1, visibleEndPeak - visibleStartPeak);
-            }
-        }
+        const double totalSamples = peaks.totalSamples > 0
+            ? static_cast<double>(peaks.totalSamples) : totalPeaks * samplesPerPeak;
+        const double sourceRate = peaks.sourceSampleRate > 0.0 ? peaks.sourceSampleRate : 44100.0;
+        const double offset = m_model->sourceOffset * sourceRate;
+        if (!std::isfinite(offset) || !std::isfinite(m_model->length))
+            return;
+        double firstSample = std::max({0.0, offset, static_cast<double>(m_model->sourceStartSample)});
+        double lastSample = m_model->sourceEndSample > 0
+            ? std::min(totalSamples, static_cast<double>(m_model->sourceEndSample)) : totalSamples;
+        const double used = std::min(lastSample - firstSample, std::max(0.0, m_model->length) * sourceRate);
+        if (used <= 0.0)
+            return;
+        if (m_model->reversed) firstSample = lastSample - used;
+        else lastSample = firstSample + used;
+        const double firstPeak = std::clamp(firstSample / samplesPerPeak, 0.0, static_cast<double>(totalPeaks));
+        const double endPeak = std::clamp(lastSample / samplesPerPeak, firstPeak, static_cast<double>(totalPeaks));
+        const int visibleStartPeak = std::clamp(static_cast<int>(std::floor(firstPeak)), 0, totalPeaks - 1);
+        const int lastPeak = std::clamp(static_cast<int>(std::ceil(endPeak)) - 1, visibleStartPeak, totalPeaks - 1);
+        const int visiblePeakCount = lastPeak - visibleStartPeak + 1;
 
         TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformPeaksWalked,
                                   static_cast<uint64_t>(visiblePeakCount));
@@ -1298,8 +1254,7 @@ namespace ArrangementEditor
         //    previous one's range) so the waveform reads as a continuous
         //    shape at any zoom â€” the same approach used by pro editors.
 
-        const double peaksPerPixel = readRatio * (double)visiblePeakCount / (double)clipW;
-        const int    lastPeak      = visibleStartPeak + visiblePeakCount - 1;
+        const double peaksPerPixel = (endPeak - firstPeak) / static_cast<double>(clipW);
 
         // The Graphics clip region already excludes the offscreen part of
         // the component. Avoid walking cached peaks for pixels that cannot
@@ -1328,15 +1283,15 @@ namespace ArrangementEditor
         {
             // Map output pixel â†’ source peak range
             const int visualPx = reversed ? (full.getWidth() - 1 - px) : px;
-            const double fStart = (double)visualPx * peaksPerPixel;
+            const double fStart = firstPeak + static_cast<double>(visualPx) * peaksPerPixel;
 
             float rawMin, rawMax;
 
             if (peaksPerPixel >= 1.0)
             {
                 // Aggregate every peak column under this pixel
-                int i0 = visibleStartPeak + (int)fStart;
-                int i1 = visibleStartPeak + (int)std::ceil(fStart + peaksPerPixel) - 1;
+                int i0 = static_cast<int>(std::floor(fStart));
+                int i1 = static_cast<int>(std::ceil(fStart + peaksPerPixel)) - 1;
                 i0 = juce::jlimit(visibleStartPeak, lastPeak, i0);
                 i1 = juce::jlimit(i0, lastPeak, i1);
 
@@ -1356,7 +1311,7 @@ namespace ArrangementEditor
                 const float  t      = (float)(centre - fl);
 
                 const int ia = juce::jlimit(visibleStartPeak, lastPeak,
-                                            visibleStartPeak + (int)fl);
+                                            static_cast<int>(fl));
                 const int ib = juce::jlimit(visibleStartPeak, lastPeak, ia + 1);
 
                 rawMin = minimums[(size_t)ia]
