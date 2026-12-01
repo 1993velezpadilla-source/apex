@@ -33,10 +33,14 @@ struct Controls {
     double flexTune = 0;
     VocalRange vocalRange = VocalRange::Full;
 };
+// Research-only acquisition profile; no change to audio transport delay.
+enum class AcquisitionProfile { Standard40ms, ExperimentalRangeAware };
 class CorrectionController {
     PitchDetector detector;
     std::array<float,4096> ring{}, frame{};
     Controls controls{};
+    AcquisitionProfile acquisition=AcquisitionProfile::Standard40ms;
+    bool analyzed=false;
     double sr = 0, logRatio = 0, desired = 0, fundamental = 0;
     int length = 0, hop = 0, write = 0, count = 0, since = 0;
     int note = -1, held = 0;
@@ -48,10 +52,16 @@ class CorrectionController {
         const double tau = std::max(1.0, controls.retuneMs + 120.0 * sustain);
         coeff = -std::expm1(-1000.0 / (sr * tau));
     }
-    void analyze() noexcept {
-        for (int i=0;i<length;++i) frame[i]=ring[(write+i)%length];
+    int activeWindow() const noexcept {
+        if(acquisition==AcquisitionProfile::Standard40ms||sr==0)return length;
         const auto range=rangeLimits(controls.vocalRange);
-        const auto p=detector.analyze(frame.data(),length,sr,range.low,range.high);
+        return std::min(length,std::max(int(std::ceil(sr*.020)),
+                            2*int(std::ceil(sr/range.low))+2));
+    }
+    void analyze(int window) noexcept {
+        for(int i=0;i<window;++i)frame[i]=ring[(write+length-window+i)%length];
+        const auto range=rangeLimits(controls.vocalRange);
+        const auto p=detector.analyze(frame.data(),window,sr,range.low,range.high);
         fundamental=p.voiced?p.hz:0;
         const auto t=p.voiced ? selectTarget(p.hz,controls.a4,controls.root,controls.mask)
                               : Target{false,-1,0,1};
@@ -70,13 +80,17 @@ public:
            !std::isfinite(c.humanize)||c.humanize<0||c.humanize>1||
            c.root>=12||!(c.mask&0xfff)||!std::isfinite(c.flexTune)||c.flexTune<0||c.flexTune>1||
            static_cast<unsigned>(c.vocalRange)>3) return false;
+        if(acquisition==AcquisitionProfile::ExperimentalRangeAware&&c.vocalRange!=controls.vocalRange){
+            analyzed=false; since=held=0; note=-1; fundamental=desired=0;
+        }
         controls=c;
         if(sr>0) updateCoefficient();
         return true;
     }
-    bool prepare(double rate) noexcept {
+    bool prepare(double rate,AcquisitionProfile profile=AcquisitionProfile::Standard40ms) noexcept {
         if(!std::isfinite(rate)||rate<8000||rate>96000) return false;
-        sr=rate;
+        if(profile!=AcquisitionProfile::Standard40ms&&profile!=AcquisitionProfile::ExperimentalRangeAware)return false;
+        acquisition=profile; analyzed=false; sr=rate;
         length=std::max(int(std::ceil(sr*0.04)),2*int(std::ceil(sr/55))+2);
         hop=std::max(1,int(std::round(sr*0.02)));
         if(sr>48000)detector.prepare(length);
@@ -88,19 +102,21 @@ public:
     // Output is a per-sample frequency ratio, NOT corrected audio.
     void process(const float* input,double* ratio,int n,double* estimatedHz=nullptr) noexcept {
         if(!input||!ratio||n<=0||sr==0) return;
+        const int window=activeWindow();
         for(int i=0;i<n;++i) {
             const float x=input[i];
             ring[write]=std::isfinite(x)?x:0.f;
             write=(write+1)%length;
-            if(count<length) {
-                if(++count==length) { analyze(); since=0; }
-            } else if(++since==hop) { analyze(); since=0; }
+            if(count<length)++count;
+            if(count>=window&&(!analyzed||++since>=hop)){
+                analyze(window); analyzed=true; since=0;
+            }
             logRatio+=coeff*(desired-logRatio);
             ratio[i]=std::exp2(logRatio);
             if(estimatedHz) estimatedHz[i]=fundamental;
         }
     }
     int targetNote() const noexcept { return note; }
-    int analysisWindow() const noexcept { return length; }
+    int analysisWindow() const noexcept { return activeWindow(); }
 };
 }
