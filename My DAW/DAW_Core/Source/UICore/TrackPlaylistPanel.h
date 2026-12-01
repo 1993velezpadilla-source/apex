@@ -3,6 +3,7 @@
 #include "ApexRadialContextMenu.h"
 #include "TrackPlaylistInlineLayoutCore.h"
 #include <map>
+#include <set>
 #include <cmath>
 #include <cstdint>
 #include "../TrackCore/TrackPlaylistCompCore.h"
@@ -107,6 +108,7 @@ public:
         trackId_ = id;
         sampleRate_ = engineRate > 0 ? engineRate : 44100.0;
         selectedPlaylist_.clear();
+        batch_.clear();
         selectionStart_ = selectionEnd_ = -1;
         thumbs_.clear();
         thumbnailSampleRates_.clear();
@@ -182,16 +184,24 @@ public:
             const bool target = p.id == track->getTargetPlaylistId();
             const bool solo = p.id == track->getAuditionPlaylistId();
             const bool selected = p.id == selectedPlaylist_;
+            const bool batchSelected=batch_.ids.contains(p.id) && isBatchEligible(*track,p.id);
             auto row = juce::Rectangle<int>(10, y, getWidth() - 20,
                                             juce::jmax(1, rowHeight - 4));
             g.setColour(main ? juce::Colour(0xff31204c) :
                         selected ? juce::Colour(0xff23233a) : juce::Colour(0xff191829));
             g.fillRoundedRectangle(row.toFloat(), 6.f);
-            g.setColour(target ? juce::Colour(0xffb985ff) : juce::Colour(0xff413b5c));
-            g.drawRoundedRectangle(row.toFloat(), 6.f, target ? 1.5f : 0.8f);
+            g.setColour(batchSelected ? juce::Colour(0xff33db9a) :
+                        target ? juce::Colour(0xffb985ff) : juce::Colour(0xff413b5c));
+            g.drawRoundedRectangle(row.toFloat(), 6.f, batchSelected || target ? 1.5f : 0.8f);
             g.setFont(juce::Font(12.f, juce::Font::bold));
             g.setColour(target ? juce::Colours::white : juce::Colour(0xffbbb5d5));
-            g.drawText(p.name, 18, y + juce::jmax(3, rowHeight / 10), 105,
+            if(batchSelected)
+            {
+                g.setColour(juce::Colour(0xff33db9a));
+                g.fillEllipse(13.f,float(y+rowHeight/2-4),8.f,8.f);
+                g.setColour(juce::Colour(0xffbbb5d5));
+            }
+            g.drawText(p.name, batchSelected?25:18, y + juce::jmax(3, rowHeight / 10), batchSelected?98:105,
                        juce::jmin(23, rowHeight / 2),
                        juce::Justification::centredLeft, true);
             g.setFont(juce::Font(10.f));
@@ -293,6 +303,13 @@ public:
         {
             if (selectionDragging_)
                 selectionDragging_ = false;
+            if(batch_.mode || !batch_.ids.isEmpty())
+            {
+                batch_.clear();
+                ++contextGeneration_;
+                repaint();
+                return true;
+            }
             if (auto* track = tracks_.getTrack(trackId_))
             {
                 if (track->getAuditionPlaylistId().isNotEmpty())
@@ -360,7 +377,8 @@ public:
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
-        if (e.x < 12 || e.x > 126) return;
+        if (e.x < 12 || e.x >= 126 || batch_.mode || e.mods.isShiftDown()
+            || e.mods.isCtrlDown() || e.mods.isCommandDown()) return;
         int y = 0;
         if (const auto* playlist = playlistAtY(e.y, y))
             beginRename(playlist->id, playlist->name, y);
@@ -394,6 +412,14 @@ public:
         }
         if (e.x < 158)
         {
+            if(batch_.mode || e.mods.isCtrlDown() || e.mods.isCommandDown() || e.mods.isShiftDown())
+            {
+                batch_.toggle(playlistId,eligibleBatchLanes(*track),e.mods.isShiftDown());
+                ++contextGeneration_;
+                grabKeyboardFocus();
+                repaint();
+                return;
+            }
             selectedPlaylist_ = playlistId;
             selectionStart_ = selectionEnd_ = -1;
             if (onSelectionChanged) onSelectionChanged();
@@ -474,6 +500,67 @@ public:
     }
 
 private:
+    static bool isBatchEligible(const Track& track,const juce::String& id)
+    {
+        return id.isNotEmpty() && id!="main" && id!=track.getMainPlaylistId()
+            && id!=track.getTargetPlaylistId();
+    }
+    static juce::StringArray eligibleBatchLanes(const Track& track)
+    {
+        juce::StringArray result;
+        int row=0;
+        for(const auto& lane:track.getPlaylists())
+        {
+            if(lane.id==track.getMainPlaylistId()) continue;
+            if(row++>=TrackPlaylistInlineLayoutCore::maxTakeRows) break;
+            if(isBatchEligible(track,lane.id)) result.add(lane.id);
+        }
+        return result;
+    }
+    void confirmBatchRemoval(const juce::StringArray& ids)
+    {
+        auto* track=tracks_.getTrack(trackId_);
+        if(!track || ids.isEmpty() || !modificationAllowed()
+            || track->getAuditionPlaylistId().isNotEmpty()) return;
+        const auto eligible=eligibleBatchLanes(*track);
+        for(const auto& id:ids) if(!eligible.contains(id)) return;
+        const auto originTrack=trackId_;
+        const auto generation=++contextGeneration_;
+        const auto manifest=track->getPlaylistState();
+        // Bind the confirmation to the exact take membership shown at opening.
+        std::set<ClipID> members;
+        for(auto* clip:clips_.getClipsOnTrack(trackId_))
+            if(clip && ids.contains(clip->getPlaylistId())) members.insert(clip->getID());
+        juce::Component::SafePointer<TrackPlaylistPanel> safe(this);
+        juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::WarningIcon,
+            "Delete Selected Playlists", "Remove "+juce::String(ids.size())+" selected take(s) and their clips from this session? Original audio files remain on disk. Undo restores the takes.",
+            "Delete", "Cancel", this,
+            juce::ModalCallbackFunction::create([safe,originTrack,generation,manifest,ids,members](int result)
+            {
+                if(result!=1 || !safe || safe->trackId_!=originTrack
+                    || safe->contextGeneration_!=generation || !safe->modificationAllowed()
+                    || !safe->onEditChecked) return;
+                auto* t=safe->tracks_.getTrack(originTrack);
+                if(!t || !t->getPlaylistState().isEquivalentTo(manifest)
+                    || t->getAuditionPlaylistId().isNotEmpty()) return;
+                std::set<ClipID> actual;
+                for(auto* clip:safe->clips_.getClipsOnTrack(originTrack))
+                    if(clip && ids.contains(clip->getPlaylistId())) actual.insert(clip->getID());
+                if(actual!=members) return;
+                if(safe->onEditChecked(originTrack,ids,{}))
+                {
+                    if(ids.contains(safe->selectedPlaylist_))
+                    {
+                        safe->selectedPlaylist_.clear();
+                        safe->selectionStart_=safe->selectionEnd_=-1;
+                    }
+                    safe->batch_.clear();
+                    safe->notifyMutation();
+                    if(safe->onSelectionChanged) safe->onSelectionChanged();
+                }
+            }));
+    }
+
     void beginRename(const juce::String& id, const juce::String& name, int y)
     {
         if (!modificationAllowed()) return;
@@ -581,6 +668,9 @@ private:
     void notifyMutation()
     {
         TrackPlaylistCompCore::publishPlaybackVisibility(tracks_, clips_);
+        if(auto* track=tracks_.getTrack(trackId_))
+            batch_.prune(eligibleBatchLanes(*track));
+        else batch_.clear();
         recalculateView(false);
         preflightThumbnails();
         if (onChanged) onChanged();
@@ -709,6 +799,37 @@ private:
                         }
                     }));
             });
+        if (isBatchEligible(*track,id))
+            menu.addItem(batch_.ids.contains(id)?"Deselect Take":"Select Take for Batch",true,false,
+                [weakThis,validContext,id]
+            {
+                if(auto* t=validContext())
+                {
+                    weakThis->batch_.mode=true;
+                    weakThis->batch_.toggle(id,eligibleBatchLanes(*t),false);
+                    ++weakThis->contextGeneration_;
+                    weakThis->repaint();
+                }
+            });
+        auto selectedBatch=batch_;
+        selectedBatch.prune(eligibleBatchLanes(*track));
+        if(!selectedBatch.ids.isEmpty())
+            menu.addItem("Delete Selected ("+juce::String(selectedBatch.ids.size())+")",
+                track->getAuditionPlaylistId().isEmpty(),false,[weakThis,validContext,selectedBatch]
+            {
+                if(validContext() && weakThis->batch_.ids==selectedBatch.ids)
+                    weakThis->confirmBatchRemoval(selectedBatch.ids);
+            });
+        if(batch_.mode || !batch_.ids.isEmpty())
+            menu.addItem("Exit Batch Selection",true,false,[weakThis,validContext]
+            {
+                if(validContext())
+                {
+                    weakThis->batch_.clear();
+                    ++weakThis->contextGeneration_;
+                    weakThis->repaint();
+                }
+            });
         const auto mainAtOpen = track->getMainPlaylistId();
         menu.addItem("Duplicate Main", true, false, [weakThis, validContext, mainAtOpen]
         {
@@ -729,6 +850,7 @@ private:
     double sampleRate_ = 44100.0, viewStart_ = 0.0, viewEnd_ = 44100.0 * 12.0;
     double viewMaxEnd_ = 44100.0 * 12.0;
     juce::String selectedPlaylist_;
+    TrackPlaylistBatchSelection batch_;
     int64_t selectionStart_ = -1, selectionEnd_ = -1, dragAnchor_ = -1;
     bool selectionDragging_ = false;
     bool followingArrangement_ = false;
