@@ -8,7 +8,7 @@ namespace apex::v3 {
 class PitchShifter {
     static constexpr int capacity=8192;
     std::array<float,capacity> history{};
-    int write=0, nominal=0, fadePos=0, fadeLength=0;
+    int write=0, nominal=0, fadePos=0, fadeLength=0, filled=0;
     double sr=0, delay=0, other=0, period=0;
     float sample(int back) const noexcept {
         return history[(write+capacity-back)%capacity];
@@ -24,25 +24,71 @@ class PitchShifter {
                -c*(x+1)*x*(x-2)/2
                +e*(x+1)*x*(x-1)/6;
     }
+    // Original bounded local waveform alignment at splice start. The
+    // detector period remains the search center; no dry mix or extra lookahead.
+    double alignedPeriod(double sign) const noexcept {
+        constexpr int points=16;
+        const double span=period*0.5;
+        const double low=period*0.96, high=period*1.04;
+        const double first=std::min(delay,delay+sign*high);
+        const double last=std::max(delay,delay+sign*high)+span;
+        if(first<2 || last+3>=filled || last+3>=capacity)return period;
+        std::array<double,points> reference{};
+        double energy=0;
+        for(int j=0;j<points;++j){
+            reference[j]=read(delay+span*j/(points-1));
+            energy+=reference[j]*reference[j];
+        }
+        if(energy<1e-9)return period;
+        const auto score=[&](double candidate) noexcept {
+            double loss=0, power=0;
+            for(int j=0;j<points;++j){
+                const double v=read(delay+sign*candidate+span*j/(points-1));
+                const double d=v-reference[j];
+                loss+=d*d;power+=v*v;
+            }
+            return loss/(energy+power+1e-12);
+        };
+        const double baseline=score(period);
+        if(baseline<1e-12)return period;
+        double best=period, bestScore=baseline;
+        for(int k=int(std::ceil(low));k<=int(std::floor(high));++k){
+            const double loss=score(k);
+            if(loss<bestScore){best=k;bestScore=loss;}
+        }
+        // Refine a noninteger period locally, without moving a near-exact match.
+        if(bestScore>1e-12 && best-1>=low && best+1<=high){
+            const double left=score(best-1), right=score(best+1);
+            const double curvature=left-2*bestScore+right;
+            if(curvature>1e-12){
+                const double candidate=best+std::clamp(0.5*(left-right)/curvature,-1.,1.);
+                const double loss=score(candidate);
+                if(loss<bestScore){best=candidate;bestScore=loss;}
+            }
+        }
+        return bestScore<0.8*baseline?best:period;
+    }
 public:
     bool prepare(double rate) noexcept {
         if(!std::isfinite(rate)||rate<8000||rate>96000) return false;
         sr=rate; nominal=int(std::round(sr*0.025));
         delay=other=nominal; period=sr/220;
-        write=fadePos=fadeLength=0; history.fill(0);
+        write=fadePos=fadeLength=filled=0; history.fill(0);
         return true;
     }
     int nominalDelaySamples() const noexcept { return nominal; }
     float processSample(float input,double ratio,double hz) noexcept {
         if(sr==0) return 0;
         history[write]=std::isfinite(input)?input:0;
+        filled=std::min(capacity,filled+1);
         if(std::isfinite(hz)&&hz>=55*0.995&&hz<=1000*1.005)
             period=sr/std::clamp(hz,55.0,1000.0);
         const double r=std::isfinite(ratio)?std::clamp(ratio,0.5,2.0):1.0;
         const double drift=1-r;
         if(fadeLength==0 && ((delay<nominal-period*0.5 && drift<0)
                          ||(delay>nominal+period*0.5 && drift>0))) {
-            other=delay+(drift<0?period:-period);
+            const double sign=drift<0?1.:-1.;
+            other=delay+sign*alignedPeriod(sign);
             fadeLength=std::max(8,int(std::round(period*0.5)));
             fadePos=0;
         }

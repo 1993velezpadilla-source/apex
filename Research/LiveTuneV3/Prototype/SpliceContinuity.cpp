@@ -67,8 +67,15 @@ void run(double sr,double pitchError){
         check(std::abs(wet-.31)<.001);
         check(dryDb< -50.);
     }
-    // For deliberately biased pitch estimates, log metrics without pretending
-    // a synthetic test can establish universal vocal quality.
+    // Gate residual leakage and phase error for the exact-period fixture
+    // even when the supplied detector estimate is deliberately inaccurate.
+    if(pitchError!=0){
+        check(maxErr<.002);
+        check(maxStepErr<.001);
+        check(std::abs(wet-.31)<.001);
+        check(dryDb< -50.);
+    }
+    // Synthetic periodic oracle only, not universal vocal quality.
     std::printf("Splice sr=%.0f estimate_bias=%+.3f max_error=%.9g rms_error=%.9g max_step_error=%.9g original_to_shifted_dB=%.6f shifted_amplitude=%.9g\n",
                 sr,pitchError,maxErr,std::sqrt(sumSq/measured),maxStepErr,dryDb,wet);
 }
