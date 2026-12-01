@@ -2220,6 +2220,10 @@ MainComponent::MainComponent()
         return !appCore_.getRecordingEngine().isRecording()
             && !appCore_.getTransport().isRecording();
     };
+    playlistPanel_->onEditChecked = [this](const DAW::TrackID& track,const juce::StringArray& lanes,const juce::String& renameTo)
+    {
+        return arrangement_ && arrangement_->editPlaylistChecked(track,lanes,renameTo);
+    };
     playlistPanel_->onCreateChecked = [this](const DAW::TrackID& track,const juce::String& source)
     {
         return arrangement_ && arrangement_->createPlaylistChecked(track,source);
