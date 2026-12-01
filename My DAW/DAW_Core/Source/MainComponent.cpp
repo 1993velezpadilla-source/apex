@@ -1528,6 +1528,14 @@ MainComponent::MainComponent()
         resized();
         syncPlaylistTimeline();
     };
+    trackList_->onRenamePlaylistCheckedRequested = [this](const DAW::TrackID& track,
+        const juce::String& lane, const juce::String& name)
+    {
+        return activeExportLifecycleGeneration_ == 0
+            && !appCore_.getRecordingEngine().isRecording()
+            && !appCore_.getTransport().isRecording()
+            && arrangement_ && arrangement_->editPlaylistChecked(track,{lane},name);
+    };
     trackList_->onGetAutoLoopPlaylistsRequested = [this]
     {
         return appCore_.getRecordingEngine().getAutoLoopPlaylists();

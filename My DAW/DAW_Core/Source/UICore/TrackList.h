@@ -56,6 +56,40 @@ public:
                                                             : track_.getColor());
     }
 
+    // Shared WAV/take-header rename action. All mutations use checked history.
+    void promptRenamePlaylist(const juce::String& id)
+    {
+        if (!onRenamePlaylistChecked || (onCanModifyPlaylists && !onCanModifyPlaylists())) return;
+        juce::String name;
+        for (const auto& p : track_.getPlaylists()) if (p.id==id) { name=p.name; break; }
+        if (name.isEmpty()) return;
+        const auto manifestAtOpen = track_.getPlaylistState();
+        const auto auditionAtOpen = track_.getAuditionPlaylistId();
+        juce::Component::SafePointer<TrackRow> weak(this);
+        auto* prompt = new juce::AlertWindow("Rename Playlist","Enter a new name for this playlist.",
+            juce::MessageBoxIconType::NoIcon);
+        prompt->addTextEditor("name",name,"Playlist name:");
+        prompt->addButton("Rename",1,juce::KeyPress(juce::KeyPress::returnKey));
+        prompt->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+        prompt->enterModalState(true,juce::ModalCallbackFunction::create([weak,prompt,id,manifestAtOpen,auditionAtOpen](int result)
+        {
+            const auto next = result==1 ? prompt->getTextEditorContents("name").trim() : juce::String();
+            if (auto* editor=prompt->getTextEditor("name"))
+            { editor->setWantsKeyboardFocus(false); editor->giveAwayKeyboardFocus(); }
+            prompt->giveAwayKeyboardFocus();
+            juce::Component::SafePointer<juce::AlertWindow> safePrompt(prompt);
+            juce::MessageManager::callAsync([safePrompt]() mutable
+            { if (safePrompt) delete safePrompt.getComponent(); });
+            if (!weak || next.isEmpty() || !weak->onRenamePlaylistChecked
+                || (weak->onCanModifyPlaylists && !weak->onCanModifyPlaylists())
+                || !weak->track_.getPlaylistState().isEquivalentTo(manifestAtOpen)
+                || weak->track_.getAuditionPlaylistId()!=auditionAtOpen) return;
+            if (weak->onRenamePlaylistChecked(weak->track_.getID(),id,next)
+                && weak && weak->onPlaylistStateChanged)
+                weak->onPlaylistStateChanged(weak->track_.getID());
+        }),false);
+    }
+
     /** MASTER identity accent — dark magenta foundation, not gold. */
     static juce::Colour masterAccentColour()
     {
@@ -95,6 +129,7 @@ public:
     std::function<void(const TrackID&)> onOpenPlaylistView;
     std::function<void(const TrackID&)> onShowWaveformView;
     std::function<void(const TrackID&, bool)> onCreatePlaylist;
+    std::function<bool(const TrackID&, const juce::String&, const juce::String&)> onRenamePlaylistChecked;
     std::function<void(const TrackID&)> onPlaylistStateChanged;
     // Prevent mid-record menu edits from changing the destination lane.
     std::function<bool()> onCanModifyPlaylists;
@@ -1508,33 +1543,6 @@ private:
             onSelectedWithModifiers(this, mods);
         else if (onSelected)
             onSelected(this);
-    }
-
-    void promptRenamePlaylist(const juce::String& id)
-    {
-        if (onCanModifyPlaylists && !onCanModifyPlaylists()) return;
-        juce::String name;
-        for (const auto& p : track_.getPlaylists()) if (p.id==id) { name=p.name; break; }
-        if (name.isEmpty()) return;
-        juce::Component::SafePointer<TrackRow> weak(this);
-        auto* prompt = new juce::AlertWindow("Rename Playlist","Enter a new name for this playlist.",
-            juce::MessageBoxIconType::NoIcon);
-        prompt->addTextEditor("name",name,"Playlist name:");
-        prompt->addButton("Rename",1,juce::KeyPress(juce::KeyPress::returnKey));
-        prompt->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-        prompt->enterModalState(true,juce::ModalCallbackFunction::create([weak,prompt,id](int result)
-        {
-            const auto next = result==1 ? prompt->getTextEditorContents("name").trim() : juce::String();
-            if (auto* editor=prompt->getTextEditor("name"))
-            { editor->setWantsKeyboardFocus(false); editor->giveAwayKeyboardFocus(); }
-            prompt->giveAwayKeyboardFocus();
-            juce::Component::SafePointer<juce::AlertWindow> safePrompt(prompt);
-            juce::MessageManager::callAsync([safePrompt]() mutable
-            { if (safePrompt) delete safePrompt.getComponent(); });
-            if (weak && next.isNotEmpty() && (!weak->onCanModifyPlaylists || weak->onCanModifyPlaylists())
-                && weak->track_.renamePlaylist(id,next) && weak->onPlaylistStateChanged)
-                weak->onPlaylistStateChanged(weak->track_.getID());
-        }),false);
     }
 
     void showPlaylistSelectorMenu()
@@ -3220,6 +3228,7 @@ public:
     std::function<void(const TrackID&)> onOpenPlaylistViewRequested;
     std::function<void(const TrackID&)> onShowWaveformViewRequested;
     std::function<void(const TrackID&, bool)> onCreatePlaylistRequested;
+    std::function<bool(const TrackID&, const juce::String&, const juce::String&)> onRenamePlaylistCheckedRequested;
     std::function<void(const TrackID&)> onPlaylistStateChangedRequested;
     std::function<bool()> onCanModifyPlaylistsRequested;
     std::function<bool(const TrackID&, const juce::String&)> onIsBatchPlaylistSelectedRequested;
@@ -3927,6 +3936,8 @@ private:
                 row->onOpenPlaylistView = [this](const TrackID& id) { if (onOpenPlaylistViewRequested) onOpenPlaylistViewRequested(id); };
                 row->onShowWaveformView = [this](const TrackID& id) { if (onShowWaveformViewRequested) onShowWaveformViewRequested(id); };
                 row->onCreatePlaylist = [this](const TrackID& id, bool duplicate) { if (onCreatePlaylistRequested) onCreatePlaylistRequested(id, duplicate); };
+                row->onRenamePlaylistChecked = [this](const TrackID& track, const juce::String& lane, const juce::String& name)
+                { return onRenamePlaylistCheckedRequested && onRenamePlaylistCheckedRequested(track,lane,name); };
                 row->onPlaylistStateChanged = [this](const TrackID& id) { if (onPlaylistStateChangedRequested) onPlaylistStateChangedRequested(id); };
                 row->onCanModifyPlaylists = [this] { return !onCanModifyPlaylistsRequested || onCanModifyPlaylistsRequested(); };
                 row->onIsBatchPlaylistSelected = [this](const TrackID& id,const juce::String& lane)

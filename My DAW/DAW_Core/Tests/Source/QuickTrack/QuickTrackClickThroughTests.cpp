@@ -27,6 +27,7 @@
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/RoutingCore/RoutingGraph.h"
 #include "../../../Source/UICore/TrackList.h"
+#include "../../../Source/CommandCore/CommandManager.h"
 
 namespace
 {
@@ -400,5 +401,159 @@ private:
 };
 
 static QuickTrackClickThroughTests quickTrackClickThroughTests;
+
+// Exercises the real WAV rename dialog, TrackList forwarding, checked editor
+// command and global history together (not just ClipCheckedRenamePlaylist).
+class PlaylistWavRenameTests final : public juce::UnitTest
+{
+public:
+    PlaylistWavRenameTests() : juce::UnitTest("playlist.wav.rename.history.v1", "APEX.Arrangement") {}
+
+    void runTest() override
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        DAW::TrackManager tracks;
+        DAW::ClipManager clips;
+        DAW::AudioFileManager files;
+        ArrangementViewCore core;
+        core.setAudioEngineBridge(&clips, &files, &tracks, 48000.0);
+        bool stopped = true, allowed = true;
+        core.glueTransportStopped = [&] { return stopped; };
+        core.glueProjectFile = [] { return juce::File(); };
+        auto& history = DAW::CommandManager::getInstance();
+        history.clearHistory();
+        // Commands capture the editor. Clear them before destroying its model.
+        struct ClearHistory { ~ClearHistory() { DAW::CommandManager::getInstance().clearHistory(); } } clear;
+        auto* track = tracks.createTrack("Lead");
+        if (!track) { expect(false); return; }
+        const auto id = track->getID();
+        const auto lane = track->createPlaylist();
+        const auto other = track->createPlaylist();
+        track->showPlaylistAsMain("main");
+        track->setTargetPlaylist(other);
+        const auto original = track->getPlaylists()[1].name;
+        auto list = std::make_unique<DAW::TrackList>(tracks);
+        int requests = 0, notifications = 0;
+        list->onCanModifyPlaylistsRequested = [&] { return allowed; };
+        list->onRenamePlaylistCheckedRequested = [&](const DAW::TrackID& t,
+            const juce::String& p, const juce::String& name)
+        {
+            ++requests;
+            expectEquals(t, id);
+            expectEquals(p, lane);
+            return core.editPlaylistChecked(t, {p}, name);
+        };
+        list->onPlaylistStateChangedRequested = [&](const DAW::TrackID& t)
+        { expectEquals(t, id); ++notifications; };
+        auto* row = list->getRow(0);
+        if (!row) { expect(false); return; }
+        auto currentName = [&]
+        {
+            for (const auto& p : track->getPlaylists()) if (p.id == lane) return p.name;
+            return juce::String();
+        };
+        auto open = [&]() -> juce::AlertWindow*
+        {
+            row->promptRenamePlaylist(lane);
+            auto* dialog = dynamic_cast<juce::AlertWindow*>(
+                juce::ModalComponentManager::getInstance()->getModalComponent(0));
+            expect(dialog != nullptr, "WAV action opens the real rename dialog");
+            return dialog;
+        };
+        auto finish = [&](juce::AlertWindow* dialog, const juce::String& text, int result = 1)
+        {
+            if (!dialog) return;
+            if (auto* editor = dialog->getTextEditor("name")) editor->setText(text);
+            else expect(false, "Real playlist name editor is present");
+            dialog->exitModalState(result);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
+        };
+        beginTest("WAV dialog forwards through TrackList to checked Undo/Redo without changing Main or Target");
+        finish(open(), "  Best phrase  ");
+        expectEquals(requests, 1);
+        expectEquals(notifications, 1);
+        expectEquals(currentName(), juce::String("Best phrase"));
+        expect(history.canUndo());
+        expect(history.undo());
+        expectEquals(currentName(), original);
+        expect(history.redo());
+        expectEquals(currentName(), juce::String("Best phrase"));
+        expectEquals(track->getMainPlaylistId(), juce::String("main"));
+        expectEquals(track->getTargetPlaylistId(), other);
+        expect(track->getAuditionPlaylistId().isEmpty());
+        expect(history.undo());
+        beginTest("Duplicate names differing in case are rejected and preserve the existing redo branch");
+        finish(open(), track->getPlaylists()[2].name.toUpperCase());
+        expectEquals(currentName(), original);
+        expectEquals(notifications, 1);
+        expect(!history.canUndo());
+        expect(history.canRedo());
+        expect(history.redo());
+        expectEquals(currentName(), juce::String("Best phrase"));
+        history.clearHistory();
+        beginTest("Cancelled, blank and unchanged names create no history or mutation notification");
+        const int beforeNoOp = notifications;
+        finish(open(), "Cancelled name", 0);
+        finish(open(), "   ");
+        finish(open(), currentName());
+        expectEquals(notifications, beforeNoOp);
+        expect(!history.canUndo());
+        beginTest("A changed manifest or audition invalidates an open dialog before dispatch");
+        auto stale = [&](const std::function<void()>& change)
+        {
+            auto* dialog = open();
+            const int before = requests;
+            change();
+            finish(dialog, "Stale dialog name");
+            expectEquals(requests, before);
+            expect(!history.canUndo());
+        };
+        stale([&] { track->renamePlaylist(lane, "External rename"); });
+        expectEquals(currentName(), juce::String("External rename"));
+        stale([&] { track->showPlaylistAsMain(other); });
+        stale([&] { track->setTargetPlaylist("main"); });
+        stale([&] { track->soloPlaylistLane(lane); });
+        track->soloPlaylistLane({});
+        beginTest("Recording/finalization/export permission is rechecked at dialog completion");
+        auto* dialog = open();
+        const int beforeBlocked = requests;
+        allowed = false;
+        finish(dialog, "Blocked rename");
+        expectEquals(requests, beforeBlocked);
+        expect(!history.canUndo());
+        allowed = true;
+        beginTest("Playback beginning during rename is rejected by the checked backend");
+        dialog = open();
+        stopped = false;
+        finish(dialog, "Playback rename");
+        expectEquals(currentName(), juce::String("External rename"));
+        expect(!history.canUndo());
+        stopped = true;
+        beginTest("Removing the named playlist invalidates the dialog without touching another lane");
+        stale([&]
+        {
+            auto state = track->getPlaylistState();
+            for (int i = state.getNumChildren(); --i >= 0;)
+                if (state.getChild(i).getProperty("id").toString() == lane)
+                    state.removeChild(i, nullptr);
+            track->restorePlaylistState(state);
+        });
+        expect(currentName().isEmpty());
+        beginTest("A destroyed TrackList/row cannot dispatch a pending rename");
+        const auto remaining = track->getPlaylists()[0];
+        row->promptRenamePlaylist(remaining.id);
+        dialog = dynamic_cast<juce::AlertWindow*>(
+            juce::ModalComponentManager::getInstance()->getModalComponent(0));
+        expect(dialog != nullptr);
+        const int beforeDestruction = requests;
+        list.reset();
+        finish(dialog, "Destroyed row rename");
+        expectEquals(requests, beforeDestruction);
+        expectEquals(track->getPlaylists()[0].name, remaining.name);
+        expect(!history.canUndo());
+    }
+};
+static PlaylistWavRenameTests playlistWavRenameTests;
 
 } // namespace
