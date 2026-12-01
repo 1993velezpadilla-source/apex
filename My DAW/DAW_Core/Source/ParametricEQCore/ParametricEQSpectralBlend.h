@@ -20,13 +20,15 @@ namespace APEX::ParametricEQ
 // recorded transients. The only switching allowed while playing is the
 // WITHIN-MODE wet target; the host-facing mode transition needs a separate
 // transport/latency handshake before production integration.
-class SpectralAlignedBlend final
+template <int FftSize>
+class SpectralAlignedBlendT final
 {
 public:
+    using Core = SpectralDynamicsCoreT<FftSize>;
     static constexpr int kLatencySamples =
-        SpectralDynamicsCore::kLatencySamples;
-    static constexpr int kChannels = SpectralDynamicsCore::kChannels;
-    static constexpr int kDelayCapacity = 2048;
+        Core::kLatencySamples;
+    static constexpr int kChannels = Core::kChannels;
+    static constexpr int kDelayCapacity = 2 * FftSize;
 
     static_assert ((kDelayCapacity & (kDelayCapacity - 1)) == 0,
                    "spectral delay ring must be a power of two");
@@ -58,11 +60,11 @@ public:
 
     double wetMixForTesting() const noexcept { return mix_; }
     void setActivityBand (int band) noexcept { wet_.setActivityBand (band); }
-    const SpectralDynamicsCore::Activity& activity() const noexcept { return wet_.activity(); }
+    const typename Core::Activity& activity() const noexcept { return wet_.activity(); }
     bool isActivityAudible() const noexcept { return mix_ >= 1.0; }
 
     void process (float* const* samples, int channels, int count,
-                  const std::array<SpectralDynamicsCore::Band,
+                  const std::array<typename Core::Band,
                                    kMaxBands>& bands,
                   bool wetTarget) noexcept
     {
@@ -136,7 +138,9 @@ private:
     double crossfadeStep_ = 1.0 / 480.0;
     std::uint64_t counter_ = 0;
     std::array<std::array<float, kDelayCapacity>, kChannels> dryRing_ {};
-    SpectralDynamicsCore wet_;
+    Core wet_;
 };
+
+using SpectralAlignedBlend = SpectralAlignedBlendT<1024>;
 
 } // namespace APEX::ParametricEQ

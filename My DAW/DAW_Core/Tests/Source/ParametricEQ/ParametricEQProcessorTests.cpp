@@ -64,6 +64,9 @@ public:
         testSpectralEngineStandalone();
         testSpectralAdaptiveThreshold();
         testSpectralAdaptiveTiming();
+        testSpectralResolutionPrototype<1024>();
+        testSpectralResolutionPrototype<2048>();
+        testSpectralResolutionPrototype<4096>();
         testSpectralAlignedBlend();
         testSpectralHostGate();
         testIndependentSpectralControls();
@@ -735,6 +738,54 @@ private:
             expect (std::isfinite (l[static_cast<std::size_t> (i)])
                 && std::isfinite (r[static_cast<std::size_t> (i)]),
                 "spectral engine must not publish nonfinite audio");
+    }
+
+    template <int N>
+    void testSpectralResolutionPrototype()
+    {
+        using Core = SpectralDynamicsCoreT<N>;
+        using Blend = SpectralAlignedBlendT<N>;
+        beginTest ("spectral resolution prototype " + juce::String (N)
+                   + ": exact latency, reconstruction and wet/dry alignment");
+        std::array<typename Core::Band, kMaxBands> bands {};
+        for (double rate : { 44100.0, 48000.0, 96000.0, 192000.0 })
+        {
+            auto blend = std::make_unique<Blend>();
+            blend->prepare (rate);
+            expectEquals (Blend::latencySamples(), N);
+            constexpr int length = N * 5;
+            std::vector<float> input (length), audio (length);
+            for (int i = 0; i < length; ++i)
+                input[static_cast<std::size_t> (i)] = static_cast<float> (
+                    0.17 * std::sin (i * 0.217) + 0.11 * std::sin (i * 0.063));
+            input[0] = 0.5f;
+            audio = input;
+            bool finite = true;
+            for (int i = 0, block = 0; i < length; ++block)
+            {
+                const int count = std::min (length - i, block % 3 == 0 ? 17 : block % 3 == 1 ? 128 : 777);
+                float* ptr[] { audio.data() + i };
+                blend->process (ptr, 1, count, bands, (block / 7) % 2 == 0);
+                i += count;
+            }
+            double error = 0.0;
+            for (int i = 0; i < length; ++i)
+            {
+                finite &= std::isfinite (audio[static_cast<std::size_t> (i)]);
+                const double expected = i < N ? 0.0 : input[static_cast<std::size_t> (i - N)];
+                error = std::max (error, std::abs (audio[static_cast<std::size_t> (i)] - expected));
+            }
+            expect (finite);
+            expect (error < 1.0e-4, "neutral wet/dry transition preserves exact delay");
+            blend->reset();
+            std::fill (audio.begin(), audio.end(), 0.0f);
+            audio[0] = 1.0f;
+            float* ptr[] { audio.data() };
+            blend->process (ptr, 1, length, bands, true);
+            expectWithinAbsoluteError (audio[static_cast<std::size_t> (N)], 1.0f, 0.0001f);
+            expect (std::abs (audio[static_cast<std::size_t> (N-1)]) < 0.0001f);
+            expect (std::abs (audio[static_cast<std::size_t> (N+1)]) < 0.0001f);
+        }
     }
 
     void testSpectralAdaptiveTiming()

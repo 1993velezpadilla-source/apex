@@ -25,14 +25,17 @@ namespace APEX::ParametricEQ
 //
 // Embedded in Processor behind the prepareToPlay-latched spectral ARM and
 // host PDC gate. This core alone does not communicate latency to the host.
-class SpectralDynamicsCore final
+template <int FftSize>
+class SpectralDynamicsCoreT final
 {
 public:
-    static constexpr int kFftSize = 1024;
-    static constexpr int kHopSize = 256;
+    static_assert (FftSize == 1024 || FftSize == 2048 || FftSize == 4096,
+                   "Only validated experimental FFT sizes are admitted");
+    static constexpr int kFftSize = FftSize;
+    static constexpr int kHopSize = FftSize / 4;
     static constexpr int kBins = kFftSize / 2 + 1;
     static constexpr int kChannels = 2;
-    static constexpr int kOutputRing = 4096;
+    static constexpr int kOutputRing = 4 * FftSize;
     static constexpr int kLatencySamples = kFftSize;
 
     // Audio-thread-only meter: actual gain applied to FFT components,
@@ -67,7 +70,7 @@ public:
         bool tilt = true;       // +3 dB/oct detector weighting
     };
 
-    SpectralDynamicsCore() noexcept
+    SpectralDynamicsCoreT() noexcept
     {
         prepare (48000.0);
     }
@@ -523,5 +526,8 @@ private:
     std::array<bool, kMaxBands> engaged_ {};
     std::array<ChannelPlacement, kMaxBands> oldPlacement_ {};
 };
+
+// Production alias stays at its original resolution and latency.
+using SpectralDynamicsCore = SpectralDynamicsCoreT<1024>;
 
 } // namespace APEX::ParametricEQ
