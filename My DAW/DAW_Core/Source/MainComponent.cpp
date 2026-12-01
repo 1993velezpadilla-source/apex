@@ -1514,7 +1514,8 @@ MainComponent::MainComponent()
     trackList_->onCreatePlaylistRequested = [this](const DAW::TrackID& trackId, bool duplicate)
     {
         if (!playlistPanel_ || !arrangement_) return;
-        if (appCore_.getRecordingEngine().isRecording()
+        if (activeExportLifecycleGeneration_ != 0
+            || appCore_.getRecordingEngine().isRecording()
             || appCore_.getTransport().isRecording())
             return;
         playlistPanel_->createForTrack(trackId, duplicate, appCore_.getCurrentSampleRate());
@@ -1554,7 +1555,8 @@ MainComponent::MainComponent()
     };
     trackList_->onCanModifyPlaylistsRequested = [this]
     {
-        return !appCore_.getRecordingEngine().isRecording()
+        return activeExportLifecycleGeneration_ == 0
+            && !appCore_.getRecordingEngine().isRecording()
             && !appCore_.getTransport().isRecording();
     };
     trackList_->onPlaylistStateChangedRequested = [this](const DAW::TrackID&)
@@ -2229,21 +2231,22 @@ MainComponent::MainComponent()
         appCore_.getAudioFileManager());
     playlistPanel_->canModify = [this]
     {
-        return !appCore_.getRecordingEngine().isRecording()
+        return activeExportLifecycleGeneration_ == 0
+            && !appCore_.getRecordingEngine().isRecording()
             && !appCore_.getTransport().isRecording();
     };
     playlistPanel_->onEditChecked = [this](const DAW::TrackID& track,const juce::StringArray& lanes,const juce::String& renameTo)
     {
-        return arrangement_ && arrangement_->editPlaylistChecked(track,lanes,renameTo);
+        return activeExportLifecycleGeneration_ == 0 && arrangement_ && arrangement_->editPlaylistChecked(track,lanes,renameTo);
     };
     playlistPanel_->onCreateChecked = [this](const DAW::TrackID& track,const juce::String& source)
     {
-        return arrangement_ && arrangement_->createPlaylistChecked(track,source);
+        return activeExportLifecycleGeneration_ == 0 && arrangement_ && arrangement_->createPlaylistChecked(track,source);
     };
     playlistPanel_->onPromoteChecked = [this](const DAW::TrackID& track,
         const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
     {
-        return arrangement_ && arrangement_->promotePlaylistRangeChecked(track,source,target,begin,end);
+        return activeExportLifecycleGeneration_ == 0 && arrangement_ && arrangement_->promotePlaylistRangeChecked(track,source,target,begin,end);
     };
     playlistPanel_->onSelectionChanged = [this]
     {
@@ -10322,6 +10325,18 @@ void MainComponent::startAudioExport(DAW::ExportSettings settings, const juce::F
         return;
     if (exportRenderCore_)
         cancelAndJoinExportBeforeAudioRelease();
+
+    if (DAW::TrackPlaylistCompCore::hasActiveAudition(appCore_.getTrackManager()))
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+            "Export Unavailable", "Stop playlist audition before exporting. Export uses the Main Playlist on each track.");
+        return;
+    }
+    // Synchronize derived visibility before starting the worker; Main and
+    // Comp Target are not changed. UI playlist edits remain blocked until
+    // the export lifecycle releases its ownership.
+    DAW::TrackPlaylistCompCore::publishPlaybackVisibility(
+        appCore_.getTrackManager(),appCore_.getClipManager());
 
     DAW::AudioResourceReleaseStateCore::Generation claimedDeviceGeneration = 0;
     {

@@ -27,6 +27,32 @@ struct TrackPlaylistCompCore final
         }
     }
 
+    // Message-thread preflight: Audition is a listening aid, never an
+    // implicit choice of the final export playlist. Do not mutate Main.
+    static bool hasActiveAudition(const TrackManager& tracks)
+    {
+        for(auto* track:tracks.getAllTracks())
+            if(track && track->getAuditionPlaylistId().isNotEmpty()) return true;
+        return false;
+    }
+
+    // Export duration must reflect audible playlist membership, not the
+    // longest hidden alternate. Only atomic visibility is read by workers.
+    static int64_t audibleProjectEnd(ClipManager& clips)
+    {
+        int64_t latest=0;
+        juce::ScopedLock lock(clips.getLock());
+        for(auto* clip:clips.getAllClips())
+        {
+            if(!clip || clip->isMuted() || !clip->isPlaylistAudible()) continue;
+            int64_t length=(int64_t)clip->getLength();
+            if(auto* audio=dynamic_cast<AudioClip*>(clip))
+                length=(int64_t)audio->getProcessedTimelineLength();
+            latest=juce::jmax(latest,(int64_t)clip->getStartPosition()+length);
+        }
+        return latest;
+    }
+
     // Legacy/damaged manifests can contain a valid audio clip with a lane ID
     // absent from the track's list. Keep the original ID and all clip-owned
     // data; do not silently move it to Main or leave an inaccessible take.

@@ -180,6 +180,23 @@ public:
             clip->setSourceEndSample(120);
             ids.push_back(clip->getID());
         }
+        beginTest("Export preflight rejects audition and ignores hidden alternate duration");
+        auto* hidden=clips.getClip(ids[2]);
+        if(!hidden) {expect(false); return;}
+        hidden->setStartPosition(960000);
+        expect(DAW::TrackPlaylistCompCore::hasActiveAudition(tracks));
+        expect(track->soloPlaylistLane({}));
+        expect(!DAW::TrackPlaylistCompCore::hasActiveAudition(tracks));
+        DAW::TrackPlaylistCompCore::publishPlaybackVisibility(tracks,clips);
+        expect(DAW::TrackPlaylistCompCore::audibleProjectEnd(clips)==1100);
+        expectEquals(track->getMainPlaylistId(),alternate);
+        expectEquals(track->getTargetPlaylistId(),target);
+        expect(track->soloPlaylistLane(target));
+        DAW::TrackPlaylistCompCore::publishPlaybackVisibility(tracks,clips);
+        expect(DAW::TrackPlaylistCompCore::hasActiveAudition(tracks));
+        expect(DAW::TrackPlaylistCompCore::audibleProjectEnd(clips)==960100);
+        hidden->setStartPosition(1000);
+        expect(track->soloPlaylistLane("main"));
         beginTest("Audition changes playback only, preserving Main, Comp Target and clip state");
         const auto persistentPlaylist=track->getPlaylistState();
         std::vector<juce::ValueTree> clipStates;
