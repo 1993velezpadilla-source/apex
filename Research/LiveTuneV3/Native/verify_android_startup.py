@@ -1,30 +1,48 @@
-"""Actual emulator startup check; no microphone permission or audio opening."""
+"""Actual emulator startup; retain full launch/crash evidence even if process dies."""
 import pathlib, subprocess, sys, time, io
 from PIL import Image
 package = "com.xziel.apex.livetunev3research.r2"
 out = pathlib.Path("v3-startup-evidence")
 out.mkdir(exist_ok=True)
-def adb(*args):
-    return subprocess.check_output(["adb", *args])
-try:
-    adb("install", "-r", sys.argv[1])
-    adb("logcat", "-c")
-    component = adb("shell", "cmd", "package", "resolve-activity", "--brief", package).decode().strip().splitlines()[-1]
-    assert component.startswith(package + "/"), component
-    adb("shell", "am", "start", "-W", "-n", component)
-    for index in range(2):
-        time.sleep(8)
-        pid = adb("shell", "pidof", package).decode().strip()
-        assert pid, "App process not alive"
-        raw = adb("exec-out", "screencap", "-p")
-        (out / f"startup-{index}.png").write_bytes(raw)
-        im = Image.open(io.BytesIO(raw)).convert("RGB")
-        w, h = im.size
-        pixels = list(im.crop((w//10,h//5,w*9//10,h*4//5)).getdata())
-        dark = sum(1 for r,g,b in pixels if abs(r-5)<=12 and abs(g-11)<=12 and abs(b-19)<=12)
-        print("startup",index,"pid",pid,"background_fraction",dark/len(pixels))
-        assert dark/len(pixels) > .25, "Expected painted APEX dark panel, not blank startup"
-    print("Android startup screen PASS (emulator only)")
-finally:
-    (out/"logcat.txt").write_bytes(adb("logcat","-d","-t","3000"))
-    (out/"activities.txt").write_bytes(adb("shell","dumpsys","activity","activities"))
+def adb(*args, check=True):
+    return subprocess.run(["adb", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=check, timeout=90).stdout
+adb("install", "-r", sys.argv[1])
+adb("shell", "am", "force-stop", package)
+adb("logcat", "-b", "all", "-c")
+with (out/"launch-live.log").open("wb") as stream:
+    capture = subprocess.Popen(["adb","logcat","-b","all","-v","threadtime"],stdout=stream,stderr=subprocess.STDOUT)
+    try:
+        component = adb("shell", "cmd", "package", "resolve-activity", "--brief", package).decode().strip().splitlines()[-1]
+        assert component.startswith(package + "/"), component
+        launch=adb("shell", "am", "start", "-W", "-n", component,check=False)
+        (out/"launch.txt").write_bytes(launch)
+        print(launch.decode(errors="replace"),flush=True)
+        for index in range(2):
+            time.sleep(8)
+            raw = adb("exec-out", "screencap", "-p")
+            (out / f"startup-{index}.png").write_bytes(raw)
+            pid=adb("shell","pidof",package,check=False).decode().strip()
+            assert pid and all(p.isdigit() for p in pid.split()), "App process not alive"
+            im=Image.open(io.BytesIO(raw)).convert("RGB")
+            w,h=im.size
+            pixels=list(im.crop((w//10,h//5,w*9//10,h*4//5)).getdata())
+            dark=sum(1 for r,g,b in pixels if abs(r-5)<=12 and abs(g-11)<=12 and abs(b-19)<=12)
+            print("startup",index,"pid",pid,"background_fraction",dark/len(pixels),flush=True)
+            assert dark/len(pixels)>.25,"Expected painted APEX panel, not blank startup"
+        print("Android startup screen PASS (emulator only)")
+    finally:
+        for name,args in [
+            ("crash.txt",("logcat","-b","crash","-d")),
+            ("exit-info.txt",("shell","dumpsys","activity","exit-info",package)),
+            ("activities.txt",("shell","dumpsys","activity","activities")),
+            ("logcat.txt",("logcat","-b","all","-d"))]:
+            try:
+                data=adb(*args,check=False)
+                (out/name).write_bytes(data)
+                if name in ("crash.txt","exit-info.txt"):
+                    print(name,data.decode(errors="replace")[-18000:],flush=True)
+            except Exception as err:
+                print(name,err,flush=True)
+        capture.terminate()
+        try: capture.wait(timeout=5)
+        except subprocess.TimeoutExpired: capture.kill();capture.wait()
