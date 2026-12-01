@@ -40,17 +40,21 @@ Run from `My DAW/DAW_Core` on the supported pinned Windows toolchain:
 .\Scripts\run_apex_tests.ps1 -Configuration Release -Name playlist.wav.rename.history.v1 -Seed 0xA9E12026
 ```
 
-## Validation
+## Validation — FOCUSED_VERIFIED
+
+The Windows evidence ZIP and every manifest artifact size/SHA-256 were verified. The dedicated real-dialog regression passed **61 assertions / 8 groups / 0 failures**; all playlist suites total **4,182 passes / 0 failures**. The complete Release suite passed **2,581,757 assertions / 1,977 groups / 0 failures**. Real GUI startup and project new/save/new/load smoke also passed. Compact evidence is saved alongside this document as `APEX_PLAYLIST_RENAME_HISTORY_20261201.evidence.json`.
+
 
 - Local `git diff --check` and selected-path/checked-route inspection: passed.
 - Published Git tree matched the reviewed local source tree exactly.
 - Repository checks: https://github.com/1993velezpadilla-source/apex/actions/runs/46728989872 — success.
 - Portable navigation: https://github.com/1993velezpadilla-source/apex/actions/runs/46728989696 — success; geometry/navigation scope only.
-- Windows Release app + complete test suite: https://github.com/1993velezpadilla-source/apex/actions/runs/46728989762 — pending.
-- Android full-shell compile: https://github.com/1993velezpadilla-source/apex/actions/runs/46729111003 — pending.
-- Android ARM64 release preview: https://github.com/1993velezpadilla-source/apex/actions/runs/46729110835 — pending.
+- Windows Release app + complete test suite: https://github.com/1993velezpadilla-source/apex/actions/runs/46729110767 — success, exact source commit `51832c87`. The PR-triggered companion run is https://github.com/1993velezpadilla-source/apex/actions/runs/46728989762; its merge commit `2ed5425c` has the identical source tree `7400cdc9`.
+- Debug test binary compilation and ExternalVST3 runtime suite: https://github.com/1993velezpadilla-source/apex/actions/runs/46728990175 — Debug job passed 2,208 assertions / 0 failures; this category does not execute the new rename test.
+- Android full-shell compile: https://github.com/1993velezpadilla-source/apex/actions/runs/46729111003 — success.
+- Android ARM64 release preview: https://github.com/1993velezpadilla-source/apex/actions/runs/46729110835 — success; optimized ARM64 APK was signed and uploaded (preview artifact `15533955979`).
 
-Do not describe the GUI regression as passed until actual test evidence is available. CI compilation does not certify physical Windows/Pixel Fold interaction, audio quality or complete Pro Tools parity.
+The downloaded evidence manifest has `evidenceGrade: diagnostic` and both source dirty flags set, as generated CI projects/dependency materialization can modify the checkout. These results attest the reported execution, not an independent clean-tree release certification. No separate pre-fix GUI run was executed; the original bypass is documented by source inspection. This change has no physical Pixel Fold interaction, audio-quality or complete Pro Tools parity certification.
 
 ## Remaining playlist work
 
