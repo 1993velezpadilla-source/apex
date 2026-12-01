@@ -25,7 +25,11 @@ struct SpectralBallistics
     double coefficient (double target, double state, double hz, bool attacking) const noexcept
     {
         const double frequency = std::max (0.0, hz);
-        const double high = frequency / (frequency + 1000.0);
+        return coefficientFromWeight (target, state, frequency / (frequency + 1000.0), attacking);
+    }
+
+    double coefficientFromWeight (double target, double state, double high, bool attacking) const noexcept
+    {
         const double urgency = std::clamp (std::abs (target - state) / 12.0, 0.0, 1.0);
         // Low bins respond more conservatively; large attacks are faster,
         // while large releases are slower to avoid abrupt gain recovery.

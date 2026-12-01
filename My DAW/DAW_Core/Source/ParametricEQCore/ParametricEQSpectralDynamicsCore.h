@@ -3,6 +3,7 @@
 #include "ParametricEQTypes.h"
 #include "ParametricEQSpectralAutoThreshold.h"
 #include "ParametricEQSpectralBallistics.h"
+#include "ParametricEQSpectralDetectorMath.h"
 
 #include <algorithm>
 #include <array>
@@ -25,7 +26,7 @@ namespace APEX::ParametricEQ
 //
 // Embedded in Processor behind the prepareToPlay-latched spectral ARM and
 // host PDC gate. This core alone does not communicate latency to the host.
-template <int FftSize, bool Staged = false, bool CachedMasks = false>
+template <int FftSize, bool Staged = false, bool CachedMasks = false, bool FastDetector = false>
 class SpectralDynamicsCoreT final
 {
 public:
@@ -99,6 +100,15 @@ public:
             totalWindow += window_[static_cast<std::size_t> (index)];
         }
         binAmplitudeScale_ = 2.0 / std::max (1.0, totalWindow);
+        if constexpr (FastDetector)
+        {
+            binAmplitudeScaleSquared_ = binAmplitudeScale_ * binAmplitudeScale_;
+            for (int bin = 0; bin < kBins; ++bin)
+            {
+                const double hz = bin * sampleRate_ / kFftSize;
+                adaptiveFrequencyWeight_[static_cast<std::size_t> (bin)] = hz / (hz + 1000.0);
+            }
+        }
         for (int index = 0; index < kFftSize / 2; ++index)
         {
             const double radians = -2.0 * pi * index / kFftSize;
@@ -279,11 +289,13 @@ private:
     {
         if (weightForBin < 1.0e-5)
             return;
-        const double level = 20.0 * std::log10 (std::max (
-            1.0e-10, std::abs (component) * binAmplitudeScale_));
+        const double level = FastDetector
+            ? SpectralDetectorMath::levelDb (component, binAmplitudeScale_, binAmplitudeScaleSquared_)
+            : 20.0 * std::log10 (std::max (1.0e-10, std::abs (component) * binAmplitudeScale_));
         const double levelDb = std::clamp (level + tiltDb, -144.0, 48.0);
-        double target = dynamicGainDbForLevel (levelDb, params);
-        if (autoMode_[static_cast<std::size_t> (bandIndex)])
+        const bool automatic = autoMode_[static_cast<std::size_t> (bandIndex)];
+        double target = FastDetector && automatic ? 0.0 : dynamicGainDbForLevel (levelDb, params);
+        if (automatic)
         {
             auto& baseline = autoBaselineDb_[static_cast<std::size_t> (bandIndex)]
                 [static_cast<std::size_t> (envelopeChannel)][static_cast<std::size_t> (bin)];
@@ -295,7 +307,10 @@ private:
             [static_cast<std::size_t> (bin)];
         const bool attack = std::abs (target) > std::abs (state);
         const double smoothing = adaptive != nullptr
-            ? adaptive->coefficient (target, state, bin * sampleRate_ / kFftSize, attack)
+            ? (FastDetector
+                ? adaptive->coefficientFromWeight (target, state,
+                    adaptiveFrequencyWeight_[static_cast<std::size_t> (bin)], attack)
+                : adaptive->coefficient (target, state, bin * sampleRate_ / kFftSize, attack))
             : (attack ? attackCoefficient : releaseCoefficient);
         const double next = smoothing * state + (1.0 - smoothing) * target;
         state = std::isfinite (next) ? next : 0.0;
@@ -641,6 +656,8 @@ private:
     Activity activity_ {};
     double sampleRate_ = 48000.0;
     double binAmplitudeScale_ = 1.0;
+    double binAmplitudeScaleSquared_ = 1.0;
+    std::array<double, FastDetector ? kBins : 0> adaptiveFrequencyWeight_ {};
     std::uint64_t sampleCounter_ = 0;
     std::array<double, kFftSize> window_ {};
     std::array<Complex, kFftSize / 2> twiddles_ {};
