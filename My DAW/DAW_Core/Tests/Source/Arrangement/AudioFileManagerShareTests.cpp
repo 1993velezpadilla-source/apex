@@ -1569,8 +1569,36 @@ public:
                     if(erase.size()!=1) {expect(false); return;}
                     if (!h.executeChecked(std::make_unique<Delete>(clips,files,erase,"Eraser",
                         allow,validate,Delete::Changed{},fx))) {expect(false); return;}
+                    std::vector<DAW::ClipID> compIds;
+                    for(const auto& d:dest) compIds.push_back(d.id);
+                    auto comp=preflightSelection(clips,files,compIds,
+                        [](const DAW::ClipID&){return false;},hasTune,&automation,&plugins,100000,&tuning);
+                    if(!comp.valid()) {expect(false,comp.error); return;}
+                    auto compJob=renderStaticSelection(comp,rate,dir.getChildFile("playlist-stress-glue.wav"));
+                    if(!compJob.valid()) {expect(false,compJob.error); return;}
+                    auto tx=std::make_unique<ClipGlueTransaction>(clips,files,comp.originals,
+                        compJob.staged,compJob.prepared,&tuning);
+                    const auto gluedId=tx->mergedId();
+                    if(!h.executeChecked(std::make_unique<GlueHistoryCommand>(std::move(tx),allow)))
+                        {expect(false); return;}
                     for (int cycle=0;cycle<32;++cycle)
                     {
+                        expectEquals(h.getUndoCount(),9);
+                        const auto glued=files.getCachedAudioSnapshot(gluedId);
+                        expect(glued && clips.getClip(gluedId));
+                        if(glued)
+                        {
+                            const auto& expected=compJob.prepared.decodedSource->getBufferRef();
+                            const auto& actual=glued->getBufferRef();
+                            expectEquals(actual.getNumSamples(),expected.getNumSamples());
+                            if(actual.getNumSamples()==expected.getNumSamples())
+                                for(int ch=0;ch<actual.getNumChannels();++ch)
+                                    for(int n=0;n<actual.getNumSamples();++n)
+                                        expectEquals(actual.getSample(ch,n),expected.getSample(ch,n));
+                        }
+                        for(const auto& d:dest) expect(!clips.getClip(d.id));
+                        if(!h.undo()) {expect(false,"Glue undo failed"); return;}
+                        expect(!clips.getClip(gluedId));
                         expectEquals(h.getUndoCount(),8);
                         expect(!clips.getClip(old) && !clips.getClip(duplicate) && !clips.getClip(pasted));
                         expect(fx.matches(originalTake[0]));
@@ -1587,14 +1615,14 @@ public:
                         }
                         for(int i=0;i<8;++i) if(!h.undo()) {expect(false,"Cross-tool undo failed"); return;}
                         expectEquals(h.getUndoCount(),0);
-                        expectEquals(h.getRedoCount(),8);
+                        expectEquals(h.getRedoCount(),9);
                         for (const auto& d:dest)
                             expect(!clips.getClip(d.id) && !files.getCachedAudioSnapshot(d.id) && !tuning.hasEditingState(d.id));
                         expect(!clips.getClip(old) && !clips.getClip(take));
                         for(size_t i=0;i<ids.size();++i)
                             expect(tuning.matchesEditSnapshot(ids[i],snapshots[i]));
                         if(cycle<31)
-                            for(int i=0;i<8;++i) if(!h.redo()) {expect(false,"Cross-tool redo failed"); return;}
+                            for(int i=0;i<9;++i) if(!h.redo()) {expect(false,"Cross-tool redo failed"); return;}
                     }
                 }
                 beginTest("Cross-tool tuned Glue, Duplicate, Eraser, Cut and Paste share checked history");
