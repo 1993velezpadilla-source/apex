@@ -123,7 +123,7 @@ with zipfile.ZipFile(archive_path) as z:
         with open(str(prefix)+"_pitch.csv") as f: rows=list(csv.DictReader(f))
         take = {"take":base,"rate":rate,"seconds":len(x)/rate,"median_reference_f0":median,
                 "standard":evaluate(rows,ref,"standard"),"candidate":evaluate(rows,ref,"experimental")}
-        profiles=("standard","short_raw","short_filtered","experimental","conservative","strict_voicing","long_filtered","recent_voicing")
+        profiles=("standard","short_raw","short_filtered","experimental","conservative","strict_voicing","long_filtered","recent_voicing","recent_10ms","raw_10ms")
         take["ablation"]={key:evaluate(rows,ref,key) for key in profiles}
         take["stable_ablation"]={key:evaluate(rows,ref,key,True) for key in profiles}
         assert take["standard"]["reference_voiced"]>0
