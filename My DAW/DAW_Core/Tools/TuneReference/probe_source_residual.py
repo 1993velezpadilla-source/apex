@@ -55,17 +55,31 @@ def main():
                     columns.extend([np.sin(2*np.pi*frequency*n*time),
                                     np.cos(2*np.pi*frequency*n*time)])
             matrix = np.array(columns).T
-            coefficients = np.linalg.lstsq(matrix, np.asarray(pcm)[selection], rcond=None)[0]
+            # Taper the finite observation to reduce projection from off-target
+            # components at the rectangular window's sidelobes.
+            window = np.hanning(len(time))
+            weighted = matrix*window[:, None]
+            coefficients = np.linalg.lstsq(weighted, np.asarray(pcm)[selection]*window, rcond=None)[0]
             original = float(np.linalg.norm(coefficients[:partials*2]))
             tuned = float(np.linalg.norm(coefficients[partials*2:]))
+            # A known signal with NO original-frequency component demonstrates
+            # how output detuning alone can contaminate this finite projection.
+            control = sum(0.22/n*np.sin(2*np.pi*(target+0.5)*n*time+0.21*n)
+                          for n in range(1, partials+1))
+            control_fit = np.linalg.lstsq(weighted, control*window, rcond=None)[0]
+            control_ratio = 20*math.log10(max(1e-12,float(np.linalg.norm(control_fit[:partials*2])))
+                /max(1e-12,float(np.linalg.norm(control_fit[partials*2:]))))
             rows.append({'source_hz':hz, 'target_hz':target, 'partials':partials,
                          'input_sha256':manifest['input_sha256'],
                          'output_sha256':manifest['output_sha256'],
-                         'projection_matrix_condition':float(np.linalg.cond(matrix)),
+                         'projection_matrix_condition':float(np.linalg.cond(weighted)),
+                         'detuned_target_only_control_projection_db':control_ratio,
                          'source_band_amplitude':original, 'target_band_amplitude':tuned,
                          'source_to_target_db':20*math.log10(max(1e-12,original)/max(1e-12,tuned))})
     report = {'synthetic_joint_projection_only':True, 'sample_rate':rate,
               'analysis_seconds':[0.75,1.75], 'audible_artifacts_verified':False,
+              'method':'Hann-weighted joint sinusoidal least squares',
+              'limitation':'Frequency drift can project into source band; this is not phase attribution or a chorus diagnosis.',
               'antares_compared':False, 'rows':rows}
     (root/'source-residual-report.json').write_text(json.dumps(report,indent=2,allow_nan=False))
     print(json.dumps(report,indent=2,allow_nan=False))

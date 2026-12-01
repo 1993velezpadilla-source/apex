@@ -95,15 +95,33 @@ not certify changed compiler/linker settings. No production DSP changed here.
 fundamentals (55.7..997 Hz), with one/four harmonics, full correction/full wet,
 fast retune, zero Humanize/FlexTune/Stability, formant preservation off. It
 jointly fits source and intended target harmonics over 0.75..1.75 seconds of
-each two-second input. Condition numbers and file hashes are recorded.
+each two-second input. The final method uses Hann weighting to reduce finite
+window sidelobes and includes a detuned-target-only negative control.
+Condition numbers and file hashes are recorded. Frequency drift can still
+project into the source band; fitted amplitude is not source-phase attribution.
 
-The worst source-to-target fitted amplitude ratio was **-20.179 dB**, at
-997 Hz with four harmonics; 449 Hz/four harmonics was **-30.955 dB**. This
-shows measurable source-frequency energy remains in these synthetic cases.
+The worst Hann-weighted source-to-target fitted amplitude ratio was
+**-21.047 dB**, at 997 Hz with four harmonics; 449 Hz/four harmonics was
+**-40.257 dB**. The corresponding detuned-target-only control projections
+were -89.637 dB and -90.005 dB. The earlier rectangular-window estimates
+(-20.179/-30.955 dB) are retained separately as an initial measurement,
+not used as the final values. These are source-band projections in synthetic PCM.
 It is not a perceptual chorus diagnosis, a commercial-reference comparison,
 or proof that the new continuity guard caused it. Do not remove the guard
 without reproducing/cross-checking the 40-voice discontinuity regression.
 Tracking's residual/model/oscillator behavior still needs investigation.
+
+An isolated ablation on the 997 Hz/four-harmonic input changed the projection
+from -21.047 dB to -38.461 dB when the excess-slope guard was disabled, with
+the same peak in that input. This implicates the guard in part of the synthetic
+residue; it does not justify removing its click protection on real voices.
+
+A separate clean-model-gated prototype achieved -38.461 dB on that signal
+and passed the existing Tracking regression, but **failed 54/90 hot-automation
+cases**. It was rejected before corpus testing and was not promoted into
+`Source/TuneLiveCore`. Its small candidate patch and raw failing automation log
+are retained for diagnosis, explicitly marked rejected. No regression threshold
+was relaxed. The shipping core remains the previously tested continuity guard.
 
 ## Runtime boundary and continuation
 
