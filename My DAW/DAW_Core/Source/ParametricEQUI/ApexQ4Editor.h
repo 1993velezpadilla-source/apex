@@ -2276,6 +2276,8 @@ private:
     }
     void resetToFlat()
     {
+        slope_.cancelPointer();
+        endSlopeEdit();
         // Preset reset previously skipped the editor's undo stack.
         // Treat it as ONE host-automated command across all active bands.
         if (auditionHolding_)
@@ -2370,6 +2372,8 @@ private:
     }
     void toggleSelectedBand (int band)
     {
+        slope_.cancelPointer();
+        endSlopeEdit();
         if (band < 0 || band >= kMaxBands
             || ! param (parameterIndex (band,
                 BandParameterOffset::Enabled))->getBool())
@@ -3394,6 +3398,8 @@ private:
     }
     void historyStep (int offset)
     {
+        slope_.cancelPointer();
+        endSlopeEdit();
         if (historyCount_ == 0) return;
         const int index = juce::jlimit (0, historyCount_ - 1, historyPosition_ + offset);
         historyPosition_ = index;
@@ -3406,6 +3412,8 @@ private:
     }
     void switchCompare()
     {
+        slope_.cancelPointer();
+        endSlopeEdit();
         if (! hasCopy_) { copySnapshot(); return; }
         auto current = capture();
         restore (compareCopy_);
