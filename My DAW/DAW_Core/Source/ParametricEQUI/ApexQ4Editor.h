@@ -254,14 +254,22 @@ public:
     std::function<float(std::uint64_t, float)> update;
     std::function<void(std::uint64_t)> finish;
 
-    ApexQ4DetectorFrequencyRow (float initial, const juce::String& title)
+    ApexQ4DetectorFrequencyRow (float initial, const juce::String& title, bool percent = false)
         : juce::PopupMenu::CustomComponent (false)
     {
         slider_.setSliderStyle (juce::Slider::LinearHorizontal);
         slider_.setTextBoxStyle (juce::Slider::TextBoxRight, false, 91, 30);
-        slider_.setRange (5.0, 40000.0, 0.1);
-        slider_.setSkewFactorFromMidPoint (std::sqrt (5.0 * 40000.0));
-        slider_.setTextValueSuffix (" Hz");
+        if (percent)
+        {
+            slider_.setRange (0.0, 100.0, 0.1);
+            slider_.setTextValueSuffix ("%");
+        }
+        else
+        {
+            slider_.setRange (5.0, 40000.0, 0.1);
+            slider_.setSkewFactorFromMidPoint (std::sqrt (5.0 * 40000.0));
+            slider_.setTextValueSuffix (" Hz");
+        }
         slider_.setNumDecimalPlacesToDisplay (1);
         slider_.setTitle (title);
         slider_.setValue (initial, juce::dontSendNotification);
@@ -1793,6 +1801,10 @@ public:
     void dragDetectorGraphPointerForTesting (float x, bool fine)
     { dragDetectorGraphPointer (x, fine); }
     void finishDetectorGraphPointerForTesting() { finishDetectorGraphPointer(); }
+    std::uint64_t beginSpectralDensityEditForTesting() { return beginSpectralDensityEdit(); }
+    float updateSpectralDensityEditForTesting (std::uint64_t token, float percent)
+    { return updateSpectralDensityEdit (token, percent); }
+    void finishSpectralDensityEditForTesting (std::uint64_t token) { finishSpectralDensityEdit (token); }
     bool beginSlopeEditForTesting() { return beginSlopeEdit(); }
     void updateSlopeEditForTesting (float pixels, bool fine) { updateSlopeEdit (pixels, fine); }
     void endSlopeEditForTesting() { endSlopeEdit(); }
@@ -3496,6 +3508,7 @@ private:
     void invalidateDetectorMenu()
     {
         ++detectorMenuSerial_;
+        finishSpectralDensityEdit (spectralDensityGestureSerial_);
         detectorGraphToken_ = 0;
         finishDetectorEdit (detectorGestureSerial_);
         if (detectorGraphMode_)
@@ -3774,6 +3787,63 @@ private:
             e->sync(); e->repaint();
         });
     }
+    bool canEditSpectralDensity (int band) const
+    {
+        return band >= 0 && band < kMaxBands && band == selected_
+            && param (parameterIndex (band, BandParameterOffset::Enabled))->getBool()
+            && param (spectralBandParameterIndex (band))->getBool();
+    }
+    std::uint64_t beginSpectralDensityEdit()
+    {
+        finishSpectralDensityEdit (spectralDensityGestureSerial_);
+        if (! canEditSpectralDensity (selected_)) return 0;
+        spectralDensityEditBand_ = selected_;
+        param (spectralOverrideParameterIndex (selected_, SpectralOverrideOffset::Density))->beginChangeGesture();
+        if (++spectralDensityGestureSerial_ == 0) ++spectralDensityGestureSerial_;
+        return spectralDensityGestureSerial_;
+    }
+    float updateSpectralDensityEdit (std::uint64_t token, float percent)
+    {
+        if (token == 0 || token != spectralDensityGestureSerial_ || spectralDensityEditBand_ < 0)
+            return percent;
+        const int band = spectralDensityEditBand_;
+        auto* value = param (spectralOverrideParameterIndex (band, SpectralOverrideOffset::Density));
+        auto* overrideParam = param (spectralOverrideParameterIndex (band, SpectralOverrideOffset::DensityOverride));
+        const auto effective = overrideParam->getBool() ? value->getUnitsValue()
+            : param (kSpectralDensityParameter)->getUnitsValue();
+        if (! canEditSpectralDensity (band) || ! std::isfinite (percent))
+            return effective * 100.0f;
+        const auto next = std::clamp (percent * 0.01f, 0.0f, 1.0f);
+        // A click without changing the inherited value must not create an override.
+        if (std::abs (next - effective) > 0.0000001f)
+        {
+            value->setValueNotifyingHost (value->toNormalised (next));
+            if (! overrideParam->getBool())
+            {
+                if (! spectralDensityOverrideGesture_)
+                {
+                    overrideParam->beginChangeGesture();
+                    spectralDensityOverrideGesture_ = true;
+                }
+                overrideParam->setValueNotifyingHost (1.0f);
+            }
+            sync(); repaint();
+        }
+        return (overrideParam->getBool() ? value->getUnitsValue()
+            : param (kSpectralDensityParameter)->getUnitsValue()) * 100.0f;
+    }
+    void finishSpectralDensityEdit (std::uint64_t token)
+    {
+        if (token == 0 || token != spectralDensityGestureSerial_ || spectralDensityEditBand_ < 0)
+            return;
+        const int band = spectralDensityEditBand_;
+        param (spectralOverrideParameterIndex (band, SpectralOverrideOffset::Density))->endChangeGesture();
+        if (spectralDensityOverrideGesture_)
+            param (spectralOverrideParameterIndex (band, SpectralOverrideOffset::DensityOverride))->endChangeGesture();
+        spectralDensityEditBand_ = -1;
+        spectralDensityOverrideGesture_ = false;
+        commitHistory();
+    }
     void showSpectralOptionsMenu()
     {
         if (selected_ < 0) return;
@@ -3792,6 +3862,26 @@ private:
         juce::PopupMenu menu;
         menu.addSectionHeader ("SPECTRAL DENSITY — THIS BAND");
         menu.addItem (1, "Inherit global density", true, ! densityLocal);
+        juce::Component::SafePointer<ApexQ4Editor> safe (this);
+        auto row = std::make_unique<ApexQ4DetectorFrequencyRow> (density * 100.0f, "Spectral Density", true);
+        row->begin = [safe, band, mask, context]() -> std::uint64_t
+        {
+            auto* e = safe.getComponent();
+            if (! e || e->detectorMenuSerial_ != context || e->selected_ != band || e->selectedMask_ != mask)
+                return 0;
+            return e->beginSpectralDensityEdit();
+        };
+        row->update = [safe] (std::uint64_t token, float percent)
+        {
+            if (auto* e = safe.getComponent()) return e->updateSpectralDensityEdit (token, percent);
+            return percent;
+        };
+        row->finish = [safe] (std::uint64_t token)
+        {
+            if (auto* e = safe.getComponent()) e->finishSpectralDensityEdit (token);
+        };
+        menu.addSectionHeader ("Density — drag / type %");
+        menu.addCustomItem (301, std::move (row));
         for (int i = 0; i <= 10; ++i)
             menu.addItem (100 + i, juce::String (i * 10) + "%", true,
                 densityLocal && std::abs (density - i * 0.1f) < 0.001f);
@@ -3802,7 +3892,6 @@ private:
         menu.addItem (4, "Tilt on (+3 dB/oct)", true, tiltLocal && tilt);
         menu.addSeparator();
         menu.addItem (5, "Spectral processing needs host reprepare", false);
-        juce::Component::SafePointer<ApexQ4Editor> safe (this);
         auto* target = dynFilter_.isVisible() ? static_cast<juce::Component*> (&dynFilter_)
                                             : static_cast<juce::Component*> (&advanced_);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target),
@@ -3813,6 +3902,7 @@ private:
                 || e->selectedMask_ != mask || ! e->param (parameterIndex (
                     band, BandParameterOffset::Enabled))->getBool()
                 || ! e->param (spectralBandParameterIndex (band))->getBool()) return;
+            e->invalidateDetectorMenu();
             auto write = [e, band] (SpectralOverrideOffset offset, float units)
             {
                 auto* p = e->param (spectralOverrideParameterIndex (band, offset));
@@ -4060,6 +4150,8 @@ private:
     void timerCallback() override
     {
         if (detectorGraphMode_ && ! canEditDetector (selected_)) invalidateDetectorMenu();
+        if (spectralDensityEditBand_ >= 0 && ! canEditSpectralDensity (spectralDensityEditBand_))
+            invalidateDetectorMenu();
         updateMeasuredDynamics();
         // Visual freeze must not block the FFT worker or the DSP meter.
         if (! analyzerFrozen_)
@@ -4127,6 +4219,9 @@ private:
     int detectorEditBand_ = -1;
     DynamicFreeKeyOffset detectorEditOffset_ = DynamicFreeKeyOffset::LowHz;
     bool detectorEnableGesture_ = false;
+    std::uint64_t spectralDensityGestureSerial_ = 0;
+    int spectralDensityEditBand_ = -1;
+    bool spectralDensityOverrideGesture_ = false;
     bool detectorGraphMode_ = false;
     std::uint64_t detectorGraphToken_ = 0;
     float detectorGraphOriginX_ = 0.0f, detectorGraphStartHz_ = 0.0f;

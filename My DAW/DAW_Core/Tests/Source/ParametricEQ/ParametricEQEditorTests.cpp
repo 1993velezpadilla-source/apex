@@ -80,6 +80,7 @@ public:
         testFractionalSlopePopupGestureTokens();
         testDetectorFrequencyGestures();
         testDetectorGraphGestures();
+        testSpectralDensityGestures();
         testPopoverFollowsSelectedNodeWithoutOccludingSpectrum();
         testKeyboardGroupedEditingAndDynamicTooltip();
         testExpandedDynamicPanelAndHostAutomation();
@@ -105,6 +106,50 @@ public:
     }
 
 private:
+    void testSpectralDensityGestures()
+    {
+        beginTest ("continuous spectral density inherits until changed; undo and stale gestures");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 1000.0f, 0.0f, 1.0f);
+        enableBell (*processor, 1, 4000.0f, 0.0f, 1.0f);
+        setUnits (*processor, kSpectralDensityParameter, 0.35f);
+        for (int band = 0; band < 2; ++band)
+            setUnits (*processor, spectralBandParameterIndex (band), 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (320, 640);
+        auto local = [&] (int band, SpectralOverrideOffset offset)
+        { return processor->getParametricEQParameter (spectralOverrideParameterIndex (band, offset)); };
+        editor->selectBandForTesting (0);
+        const auto token = editor->beginSpectralDensityEditForTesting();
+        expect (token != 0);
+        editor->updateSpectralDensityEditForTesting (token, 35.0f);
+        expect (! local (0, SpectralOverrideOffset::DensityOverride)->getBool());
+        editor->updateSpectralDensityEditForTesting (token, 42.7f);
+        editor->updateSpectralDensityEditForTesting (token, 63.2f);
+        editor->finishSpectralDensityEditForTesting (token);
+        expect (local (0, SpectralOverrideOffset::DensityOverride)->getBool());
+        expectWithinAbsoluteError (local (0, SpectralOverrideOffset::Density)->getUnitsValue(), 0.632f, 0.00001f);
+        expect (! local (1, SpectralOverrideOffset::DensityOverride)->getBool());
+        editor->undoForTesting();
+        expect (! local (0, SpectralOverrideOffset::DensityOverride)->getBool());
+        editor->redoForTesting();
+        expectWithinAbsoluteError (local (0, SpectralOverrideOffset::Density)->getUnitsValue(), 0.632f, 0.00001f);
+        const auto old = editor->beginSpectralDensityEditForTesting();
+        editor->selectBandForTesting (1);
+        const auto fresh = editor->beginSpectralDensityEditForTesting();
+        expect (fresh != 0 && fresh != old);
+        editor->updateSpectralDensityEditForTesting (old, 99.9f);
+        editor->finishSpectralDensityEditForTesting (old);
+        expect (! local (1, SpectralOverrideOffset::DensityOverride)->getBool());
+        editor->updateSpectralDensityEditForTesting (fresh, 17.8f);
+        editor->finishSpectralDensityEditForTesting (fresh);
+        expectWithinAbsoluteError (local (1, SpectralOverrideOffset::Density)->getUnitsValue(), 0.178f, 0.00001f);
+        expectWithinAbsoluteError (local (0, SpectralOverrideOffset::Density)->getUnitsValue(), 0.632f, 0.00001f);
+        setUnits (*processor, spectralBandParameterIndex (1), 0.0f);
+        expect (editor->beginSpectralDensityEditForTesting() == 0);
+    }
+
     void testDetectorGraphGestures()
     {
         beginTest ("detector graph has distinct touch targets and edits only selected key");
