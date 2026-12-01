@@ -1126,7 +1126,12 @@ MainComponent::MainComponent()
     // next record and ghost audio on play.
     DAW::CommandManager::getInstance().setUndoRedoBlockedQuery([this]
     {
-        return appCore_.getTransport().isRecording();
+        // The transport REC flag may drop before the writer has finished
+        // flushing and publishing its take/history entry. Export also owns
+        // the render state until the message-thread completion is delivered.
+        return activeExportLifecycleGeneration_ != 0
+            || appCore_.getTransport().isRecording()
+            || appCore_.getRecordingEngine().isRecording();
     });
     appendMainStartupTrace("ctor.after-command-listener");
 
@@ -1338,6 +1343,14 @@ MainComponent::MainComponent()
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleSettings);
     });
+    menuBar_->setMenuAction("Settings", "Tools: Show Zoom In / Out", [this]
+    {
+        if (transportBar_) transportBar_->setPhoneZoomButtonsVisible(true);
+    });
+    menuBar_->setMenuAction("Settings", "Tools: Hide Zoom In / Out", [this]
+    {
+        if (transportBar_) transportBar_->setPhoneZoomButtonsVisible(false);
+    });
     // Directly accessible from Settings, not buried in the Preferences window.
     menuBar_->setMenuAction("Settings", "Right-click Menu: Radial Wheel", []
     {
@@ -1506,7 +1519,8 @@ MainComponent::MainComponent()
     trackList_->onCreatePlaylistRequested = [this](const DAW::TrackID& trackId, bool duplicate)
     {
         if (!playlistPanel_ || !arrangement_) return;
-        if (appCore_.getRecordingEngine().isRecording()
+        if (activeExportLifecycleGeneration_ != 0
+            || appCore_.getRecordingEngine().isRecording()
             || appCore_.getTransport().isRecording())
             return;
         playlistPanel_->createForTrack(trackId, duplicate, appCore_.getCurrentSampleRate());
@@ -1546,7 +1560,8 @@ MainComponent::MainComponent()
     };
     trackList_->onCanModifyPlaylistsRequested = [this]
     {
-        return !appCore_.getRecordingEngine().isRecording()
+        return activeExportLifecycleGeneration_ == 0
+            && !appCore_.getRecordingEngine().isRecording()
             && !appCore_.getTransport().isRecording();
     };
     trackList_->onPlaylistStateChangedRequested = [this](const DAW::TrackID&)
@@ -1556,6 +1571,18 @@ MainComponent::MainComponent()
         if (arrangement_) arrangement_->requestClipRemirror();
         appCore_.getProjectManager().markDirty();
         if (trackList_) trackList_->repaint();
+    };
+    trackList_->onIsBatchPlaylistSelectedRequested = [this](const DAW::TrackID& track,const juce::String& lane)
+    {
+        return playlistPanel_ && playlistPanel_->isBatchSelected(track,lane);
+    };
+    trackList_->onOpenPlaylistTakeMenuRequested = [this](const DAW::TrackID& track,const juce::String& lane,juce::Point<int> point)
+    {
+        if(playlistPanel_) playlistPanel_->openMenuFromTrackHeader(track,lane,point);
+    };
+    trackList_->onSelectPlaylistTakeRequested = [this](const DAW::TrackID& track,const juce::String& lane,juce::ModifierKeys mods)
+    {
+        if(playlistPanel_) playlistPanel_->selectFromTrackHeader(track,lane,mods);
     };
     trackList_->onCanPromotePlaylistTakeRequested =
         [this](const DAW::TrackID& trackId, const juce::String& laneId)
@@ -2209,8 +2236,22 @@ MainComponent::MainComponent()
         appCore_.getAudioFileManager());
     playlistPanel_->canModify = [this]
     {
-        return !appCore_.getRecordingEngine().isRecording()
+        return activeExportLifecycleGeneration_ == 0
+            && !appCore_.getRecordingEngine().isRecording()
             && !appCore_.getTransport().isRecording();
+    };
+    playlistPanel_->onEditChecked = [this](const DAW::TrackID& track,const juce::StringArray& lanes,const juce::String& renameTo)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_ && arrangement_->editPlaylistChecked(track,lanes,renameTo);
+    };
+    playlistPanel_->onCreateChecked = [this](const DAW::TrackID& track,const juce::String& source)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_ && arrangement_->createPlaylistChecked(track,source);
+    };
+    playlistPanel_->onPromoteChecked = [this](const DAW::TrackID& track,
+        const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_ && arrangement_->promotePlaylistRangeChecked(track,source,target,begin,end);
     };
     playlistPanel_->onSelectionChanged = [this]
     {
@@ -2548,7 +2589,23 @@ MainComponent::MainComponent()
     // created its own fallback manager: timeline lanes were empty (no dots to
     // edit) and preset curves written by the view never reached the engine.
     if (arrangement_ && arrangement_->getCore() != nullptr)
-        arrangement_->getCore()->setAutomationManager(&appCore_.getAutomationManager());
+    {
+        auto* core = arrangement_->getCore();
+        core->setAutomationManager(&appCore_.getAutomationManager());
+        core->glueTransportStopped = [this]
+        {
+            return !appCore_.getTransport().isPlaying()
+                && !appCore_.getTransport().isRecording()
+                && !appCore_.getRecordingEngine().isRecording();
+        };
+        core->glueProjectFile = [this] { return appCore_.getProjectManager().getProjectFile(); };
+        core->editVocalTuneIntegration = [this] { return appCore_.getVocalTuneIntegrationPtr(); };
+        core->glueHasVocalTuneState = [this](const DAW::ClipID& id)
+        {
+            auto* integration = appCore_.getVocalTuneIntegrationPtr();
+            return integration != nullptr && integration->hasEditingState(id);
+        };
+    }
 
     // Unified pinned value box: clip edit has first priority; otherwise show
     // the last touched host/VST3 parameter for 3.5 seconds (normalized value).
@@ -2789,7 +2846,7 @@ MainComponent::MainComponent()
         if (usesPhoneMixerPresentation())
         {
             const auto fit = DAW::mobile::fitPhoneClipProperties(
-                getWidth(), getHeight(), 50,
+                getWidth(), getHeight(), 50 + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0),
                 transportBar_ ? transportBar_->getHeight() : 0);
             if (fit.window.width > 0 && fit.window.height > 0)
                 clipPropertiesWindow_->setBounds(
@@ -4100,6 +4157,68 @@ MainComponent::MainComponent()
             if (source.isNotEmpty())
                 mixerPanel_->activateBubblegumMode(source);
         }
+    };
+
+    // Mobile Tools selects the real editor modes; Blade is not a one-shot split.
+    transportBar_->phoneActiveTool = [this]() -> juce::String
+    {
+        if (!arrangement_ || !arrangement_->getCore()) return "Select";
+        return ArrangementEditor::toolName(arrangement_->getCore()->getToolState().getActiveTool());
+    };
+    transportBar_->phoneEditingTools = [this]
+    {
+        std::vector<DAW::TransportBar::PhoneToolEntry> entries;
+        if (!arrangement_ || !arrangement_->getCore()) return entries;
+        using Core = ArrangementEditor::ArrangementViewCore;
+        using Tool = ArrangementEditor::EditorTool;
+        juce::Component::SafePointer<Core> core(arrangement_->getCore());
+        const auto active = core->getToolState().getActiveTool();
+        for (const auto tool : {Tool::Select, Tool::Split, Tool::Eraser,
+                                Tool::Draw, Tool::Glue, Tool::Mute, Tool::Stretch, Tool::Zoom, Tool::TimeScrub})
+        {
+            if (tool == Tool::Glue)
+            {
+                entries.push_back({"Glue selected clips", [core] { if (core) core->requestGlueSelected(); }});
+                continue;
+            }
+            auto label = juce::String(ArrangementEditor::toolName(tool));
+            if (tool == Tool::Draw) label = "Draw automation";
+            if (tool == Tool::TimeScrub) label = "Time Scrub (seek)";
+            if (active == tool) label += " (Active)";
+            entries.push_back({label, [core, tool] { if (core) core->getToolState().setActiveTool(tool); }});
+        }
+        entries.push_back({core->getToolState().useTouchBladeSwipe() ? "Split touch: Swipe" : "Split touch: Tap",
+            [core] { if (core) { auto& state=core->getToolState(); state.setTouchBladeSwipe(!state.useTouchBladeSwipe()); } }, true});
+        auto& toolbar = core->getToolbar();
+        entries.push_back({"Snap: " + toolbar.snapLabel(toolbar.getSelectedSnapModeIndex()), [core]
+        {
+            if (!core) return;
+            juce::PopupMenu menu;
+            auto& bar = core->getToolbar();
+            for (int i = 0; i <= 8; ++i)
+                menu.addItem(i + 1, bar.snapLabel(i), true, i == bar.getSelectedSnapModeIndex());
+            menu.showMenuAsync(juce::PopupMenu::Options(), [core](int id)
+            {
+                if (core && id > 0) core->getToolbar().chooseSnapMode(id - 1);
+            });
+        }, true});
+        entries.push_back({core->isHorizontalLocked() ? "Lock X: On" : "Lock X: Off",
+                           [core] { if (core) core->toggleHorizontalLock(); }, true});
+        entries.push_back({core->isViewOnly() ? "Free view: On" : "Free view: Off",
+                           [core] { if (core) core->toggleViewOnly(); }});
+        return entries;
+    };
+    transportBar_->phoneTransportTools = [this]
+    {
+        std::vector<DAW::TransportBar::PhoneToolEntry> entries;
+        if (!arrangement_ || !arrangement_->getCore()) return entries;
+        juce::Component::SafePointer<ArrangementEditor::ArrangementViewCore> core(arrangement_->getCore());
+        auto& toolbar = core->getToolbar();
+        entries.push_back({toolbar.isAutoArmEnabled() ? "Auto arm: On" : "Auto arm: Off",
+                           [core] { if (core) core->getToolbar().toggleAutoArm(); }});
+        entries.push_back({toolbar.isAutoPlaylistEnabled() ? "Auto playlist: On" : "Auto playlist: Off",
+                           [core] { if (core) core->getToolbar().toggleAutoPlaylist(); }});
+        return entries;
     };
 
     // Wire same quick-access to ArrangementView timeline toolbar
@@ -9069,6 +9188,11 @@ void MainComponent::resized()
     // Desktop and iPad keep their original layout. Phone transport stays at
     // the bottom for thumb reach and leaves the Arrangement dominant.
     const bool phoneLayout = usesPhoneMixerPresentation();
+    const bool compactHeader = phoneLayout && getHeight() >= getWidth()
+        && getHeight() >= 254 && getWidth() >= 220
+        && !DAW::BeatMakingFeaturePolicy::kPianoRollEnabled;
+    if (arrangement_ && arrangement_->getCore()) arrangement_->getCore()->setCompactPhoneHeader(compactHeader);
+    if (trackList_) trackList_->setCompactPhoneHeader(compactHeader);
     if (menuBar_)
         menuBar_->setBounds(area.removeFromTop(phoneLayout ? 50 : kMenuH));
 
@@ -9077,13 +9201,21 @@ void MainComponent::resized()
         if (phoneLayout)
         {
             const bool portrait = getHeight() >= getWidth();
-            const int wanted = portrait ? 144 : 96;
+            // Preserve the compact landscape fallback. A normal portrait
+            // viewport gets a 44-unit readout header and two 44-unit bottom rows.
+            const bool premiumPortrait = portrait && area.getHeight() >= 204 && area.getWidth() >= 220;
+            transportBar_->setPremiumPhoneHeader(*this,
+                premiumPortrait ? area.removeFromTop(44) : juce::Rectangle<int>{});
+            const int wanted = premiumPortrait ? 88 : (portrait ? 144 : 96);
             const int available = juce::jmax(0, area.getHeight() - 72);
             const int actual = juce::jmin(wanted, available);
             transportBar_->setBounds(area.removeFromBottom(actual));
         }
         else
+        {
+            transportBar_->setPremiumPhoneHeader(*this, {});
             transportBar_->setBounds(area.removeFromTop(kTransportH));
+        }
     }
 
     if (bubblegumTaskbar_)
@@ -9188,7 +9320,7 @@ void MainComponent::resized()
         {
             // On Android/iPhone, preserve manual size and position if they
             // still fit above the bottom Transport after rotation.
-            const int safeTop = juce::jmin(getHeight() / 3, kMenuH + 8);
+            const int safeTop = juce::jmin(getHeight() / 3, juce::jmax(50, kMenuH + 8) + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0));
             const auto fit = DAW::mobile::fitFloatingMixer(
                 getWidth(), getHeight(), safeTop,
                 transportBar_ ? transportBar_->getHeight() : 0);
@@ -9248,7 +9380,7 @@ void MainComponent::resized()
     if (phoneLayout && clipPropertiesWindow_ && clipPropertiesWindow_->isVisible())
     {
         const auto fit = DAW::mobile::fitPhoneClipProperties(
-            getWidth(), getHeight(), 50,
+            getWidth(), getHeight(), 50 + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0),
             transportBar_ ? transportBar_->getHeight() : 0);
         if (fit.window.width > 0 && fit.window.height > 0)
         {
@@ -9279,7 +9411,7 @@ void MainComponent::resized()
             // through portrait/landscape and split-window resize.
             const auto current = browserChrome_->getBounds();
             const auto bounds = DAW::mobile::fitPhonePluginBrowserPlacement(
-                getWidth(), getHeight(), 50,
+                getWidth(), getHeight(), 50 + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0),
                 transportBar_ ? transportBar_->getHeight() : 0,
                 { current.getX(), current.getY(), current.getWidth(), current.getHeight() },
                 browserChrome_->isMaximized());
@@ -9317,7 +9449,7 @@ void MainComponent::resized()
         // The Sends panel shares the same header/Transport reservations as
         // the floating Mixer and FX Browser, including after phone rotation.
         bubblegumPanel_->setPhoneSafeInsets(
-            50, transportBar_ ? transportBar_->getHeight() : 0);
+            50 + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0), transportBar_ ? transportBar_->getHeight() : 0);
         bubblegumPanel_->constrainPhonePanelToParent();
     }
    #endif
@@ -9335,7 +9467,7 @@ void MainComponent::setDefaultMixerWindowBounds()
     {
         // Keep the floating mixer inside the live phone viewport and ABOVE
         // the persistent bottom Transport. iPad/desktop keep original chrome.
-        const int safeTop = juce::jmin(getHeight() / 3, kMenuH + 8);
+        const int safeTop = juce::jmin(getHeight() / 3, juce::jmax(50, kMenuH + 8) + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0));
         const auto fit = DAW::mobile::fitFloatingMixer(
             getWidth(), getHeight(), safeTop,
             transportBar_ ? transportBar_->getHeight() : 0);
@@ -9407,7 +9539,7 @@ void MainComponent::sizeTimelineContent(bool updateHeight)
     int height = arrangement_->getHeight();
     if (updateHeight)
     {
-        int contentHeight = 80;
+        int contentHeight = arrangement_->getCore() ? arrangement_->getCore()->arrangementContentTop() : 80;
         const int trackCount = juce::jmax(1, arrangement_->getNumLanes());
         for (int i = 0; i < trackCount; ++i)
             contentHeight += arrangement_->getLaneHeight(i);
@@ -10194,10 +10326,30 @@ void MainComponent::showExportAudioDialog()
 
 void MainComponent::startAudioExport(DAW::ExportSettings settings, const juce::File& displayDestination)
 {
-    if (exportRenderCore_ && exportRenderCore_->isExportRunning())
+    if (activeExportLifecycleGeneration_ != 0
+        || (exportRenderCore_ && exportRenderCore_->isExportRunning()))
         return;
+    if (appCore_.getTransport().isRecording()
+        || appCore_.getRecordingEngine().isRecording())
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+            "Export Unavailable", "Stop recording and allow the current take to finish saving before exporting.");
+        return;
+    }
     if (exportRenderCore_)
         cancelAndJoinExportBeforeAudioRelease();
+
+    if (DAW::TrackPlaylistCompCore::hasActiveAudition(appCore_.getTrackManager()))
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+            "Export Unavailable", "Stop playlist audition before exporting. Export uses the Main Playlist on each track.");
+        return;
+    }
+    // Synchronize derived visibility before starting the worker; Main and
+    // Comp Target are not changed. UI playlist edits remain blocked until
+    // the export lifecycle releases its ownership.
+    DAW::TrackPlaylistCompCore::publishPlaybackVisibility(
+        appCore_.getTrackManager(),appCore_.getClipManager());
 
     DAW::AudioResourceReleaseStateCore::Generation claimedDeviceGeneration = 0;
     {

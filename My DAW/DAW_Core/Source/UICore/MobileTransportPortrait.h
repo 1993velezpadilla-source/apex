@@ -6,6 +6,39 @@
 namespace DAW::mobile
 {
 struct PortraitTransportBounds { int x, y, width, height; };
+// New portrait deck. Five essential actions are never dropped: undo, redo,
+// play, stop and record. Skip and Loop are also reachable from Tools.
+struct PremiumPhoneDeck
+{
+    PortraitTransportBounds undo{}, redo{}, skip{}, play{}, stop{}, record{}, loop{};
+    PortraitTransportBounds mixer{}, fx{}, sends{};
+};
+constexpr PremiumPhoneDeck premiumPhoneDeck(int w, int h) noexcept
+{
+    PremiumPhoneDeck out{};
+    if (w < 220 || h < 88) return out;
+    const bool skip = w >= 336, loop = w >= 288;
+    const int count = 5 + int(skip) + int(loop);
+    const int row = h / 2;
+    int i = 0;
+    const auto next = [&]() constexpr -> PortraitTransportBounds
+    {
+        const int x = int(static_cast<long long>(i) * w / count);
+        ++i;
+        const int right = int(static_cast<long long>(i) * w / count);
+        return {x, 0, right - x, row};
+    };
+    out.undo = next(); out.redo = next();
+    if (skip) out.skip = next();
+    out.play = next(); out.stop = next(); out.record = next();
+    if (loop) out.loop = next();
+    const int one = w / 3, two = int(2LL * w / 3);
+    out.mixer = {0, row, one, h - row};
+    out.fx = {one, row, two - one, h - row};
+    out.sends = {two, row, w - two, h - row};
+    return out;
+}
+
 struct PortraitTransportLayout
 {
     PortraitTransportBounds transport[6]{};

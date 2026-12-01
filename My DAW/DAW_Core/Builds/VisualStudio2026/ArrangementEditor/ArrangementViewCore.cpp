@@ -1,7 +1,10 @@
 // ===========================================================================
 // ArrangementViewCore.cpp
 // ===========================================================================
+#include "../../../Source/TrackCore/TrackPlaylistCompCore.h"
 #include "ArrangementViewCore.h"
+#include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
+#include "../../../Source/CommandCore/GeneralCommands.h"
 #include "TouchNavigationMath.h"
 #include "ArrangementHorizontalRingCore.h"
 #include "../../../Source/UICore/BeatMakingFeaturePolicy.h"
@@ -11,7 +14,10 @@
 #include "../../../Source/AutomationCore/AutomationMacroVst3TargetCore.h"
 #include "../../../Source/PluginHostCore/PluginChainCore.h"
 #include "ClipSplitCore.h"
-#include "ClipGlueCore.h"
+#include "ClipGroupMoveCore.h"
+#include "ClipGlueStaticJobCore.h"
+#include "ClipGlueHistoryCore.h"
+#include "ClipCheckedDeleteCore.h"
 #include "ClipMuteCore.h"
 #include "ClipEraserCore.h"
 #include "ClipTimePitchBridgeCore.h"
@@ -695,6 +701,10 @@ namespace ArrangementEditor
         };
 
         m_toolbar.setSelectedSnapModeIndex(getSnapModeIndex());
+        m_toolbar.onToolChanged = [this](EditorTool tool)
+        {
+            if (tool == EditorTool::Glue) requestGlueSelected();
+        };
         m_toolbar.onSnapModeSelected = [this](int index)
         {
             switch (index)
@@ -1579,7 +1589,7 @@ namespace ArrangementEditor
             const TimelineZoomController::Point distance{ b.x - a.x, b.y - a.y };
             if (!m_twoFingerGestureActive)
             {
-                ++m_touchGestureEpoch;
+                cancelOutstandingClipEdits();
                 m_twoFingerGestureActive = true;
                 m_zoomPinch.begin(centre, distance);
                 return true;
@@ -1883,6 +1893,7 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::applyViewOnlyMode()
     {
+        if (m_viewOnlyMode) cancelOutstandingClipEdits();
         // Publish to the global flag FIRST: every clip renderer reads it live,
         // so the guard applies even to renderers not in the local list.
         ClipRenderCore::s_viewOnlyMode.store(m_viewOnlyMode, std::memory_order_relaxed);
@@ -2624,6 +2635,17 @@ namespace ArrangementEditor
             onZoomPresented();
     }
 
+    void ArrangementViewCore::setCompactPhoneHeader(bool compact)
+    {
+        if (m_compactPhoneHeader == compact) return;
+        m_compactPhoneHeader = compact;
+        updatePinnedViewportControls(true);
+        m_clipVisibilityGuard = {};
+        updateClipRendererVisibility(ClipBoundsUpdate::all);
+        updateAutomationLayout();
+        repaint();
+    }
+
     void ArrangementViewCore::updatePinnedViewportControls(bool restack)
     {
         const auto viewportWidth = [this]() -> int
@@ -2634,14 +2656,15 @@ namespace ArrangementEditor
         }();
 
         int w = getWidth();
-        int toolbarH = 48;
-        int rulerH = 32;
+        const int toolbarH = DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
+        const int rulerH = DAW::mobile::arrangementRulerHeight(m_compactPhoneHeader);
 
         // This is an explicit occlusion boundary for all scrollable content.
         // It moves with the pinned controls in content coordinates, therefore
         // the Viewport presents it at a fixed screen-space top edge.
         m_headerClipGuard.setBounds(m_viewportScrollX, m_viewportScrollY,
                                     viewportWidth, toolbarH + rulerH);
+        m_toolbar.setVisible(!m_compactPhoneHeader);
         m_toolbar.setBounds(m_viewportScrollX, m_viewportScrollY, juce::jmax(120, viewportWidth - 140), toolbarH);
 
         // Lock button (horizontal lock) — sits left of piano roll button
@@ -2649,6 +2672,11 @@ namespace ArrangementEditor
 
         // Free View Mode button — sits left of the lock button
         m_viewOnlyBtnBounds = juce::Rectangle<int>(m_viewportScrollX + viewportWidth - 144, m_viewportScrollY + 10, 28, 28);
+        if (m_compactPhoneHeader)
+        {
+            m_lockBtnBounds = {};
+            m_viewOnlyBtnBounds = {};
+        }
 
         // Shield over the pinned-button cluster: clips scroll underneath it,
         // so without this they swallow the clicks meant for the buttons.
@@ -2660,8 +2688,9 @@ namespace ArrangementEditor
         // The hidden Piano Roll must not leave a transparent mouse/touch
         // interception region. Shield only the two active buttons (Free View
         // and Lock), preserving the right-hand arranger interaction area.
-        m_headerButtonShield->setBounds(m_viewportScrollX + viewportWidth - 152,
-                                        m_viewportScrollY + 6, 80, 36);
+        m_headerButtonShield->setVisible(!m_compactPhoneHeader);
+        m_headerButtonShield->setBounds(m_compactPhoneHeader ? juce::Rectangle<int>{}
+            : juce::Rectangle<int>(m_viewportScrollX + viewportWidth - 152, m_viewportScrollY + 6, 80, 36));
         if (restack)
         {
             m_headerButtonShield->toFront(false);
@@ -2669,7 +2698,7 @@ namespace ArrangementEditor
         }
 
         // Keep Piano Roll code intact but hide/disable its actual widget.
-        if (DAW::BeatMakingFeaturePolicy::kPianoRollEnabled)
+        if (DAW::BeatMakingFeaturePolicy::kPianoRollEnabled && !m_compactPhoneHeader)
         {
             m_pianoRollBtn.setBounds(m_viewportScrollX + viewportWidth - 56, m_viewportScrollY + 10, 48, 28);
             m_pianoRollBtn.setVisible(true);
@@ -2922,7 +2951,7 @@ namespace ArrangementEditor
         if (!m_clipAuditionSoloId.isNull()
             && m_clipState.findClip(m_clipAuditionSoloId) == nullptr)
         {
-            m_clipAuditionSoloId = {};
+            m_clipAuditionSoloId = juce::Uuid::null();
             juce::ScopedValueSetter<bool> guard(m_syncingArrangementToEngine, true);
             for (const auto& model : m_clipState.allClips())
                 syncClipToEngine(model);
@@ -3049,7 +3078,7 @@ namespace ArrangementEditor
                     {
                         if (id == clipUuid) continue;
                         if (auto* other = m_clipState.findClip(id))
-                            preEdit->push_back(*other);
+                            if (!other->locked) preEdit->push_back(*other);
                     }
                 }
             }
@@ -3120,6 +3149,7 @@ namespace ArrangementEditor
                                 const auto& original = (*preEdit)[i];
                                 if (auto* other = m_clipState.findClip(original.id))
                                 {
+                                    if (other->locked) continue;
                                     auto changed = ClipGroupEditCore::apply(original, kind, dx, stretch);
                                     changed.bumpWaveformVisualVersion();
                                     {
@@ -3156,17 +3186,26 @@ namespace ArrangementEditor
             {
             public:
                 QuickGainPopup(ArrangementViewCore& v, juce::Uuid anchorId)
-                    : view(v), uuid(anchorId)
+                    : view(v), safeView(&v), uuid(anchorId)
                 {
-                    setSize(154, 183);
+                    setSize(184, 220);
                     title.setText("Clip Volume", juce::dontSendNotification);
                     title.setJustificationType(juce::Justification::centred);
-                    title.setFont(juce::Font("Segoe UI", 12.0f, juce::Font::bold));
+                    title.setFont(juce::Font(juce::FontOptions(13.f, juce::Font::bold)));
+                    title.setColour(juce::Label::textColourId, DAW::Theme::getInstance().apex.color.textPrimary);
                     addAndMakeVisible(title);
 
                     knob.setSliderStyle(juce::Slider::RotaryVerticalDrag);
-                    knob.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 80, 20);
-                    knob.setRange(-60.0, 12.0, 0.0);
+                    knob.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 110, 26);
+                    const auto& colours = DAW::Theme::getInstance().apex.color;
+                    knob.setColour(juce::Slider::textBoxTextColourId, colours.textPrimary);
+                    knob.setColour(juce::Slider::textBoxBackgroundColourId, colours.deepestA);
+                    knob.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+                    knob.setColour(juce::Slider::textBoxHighlightColourId, colours.magenta.withAlpha(0.3f));
+                    knob.setRange(-60.0, 12.0, 0.1);
+                    knob.setSkewFactorFromMidPoint(0.0);
+                    knob.setRotaryParameters(juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+                    knob.setLookAndFeel(&DAW::phoneui::clipGainLook());
                     knob.textFromValueFunction = [](double v)
                     {
                         return juce::String(v, 1) + " dB";
@@ -3175,13 +3214,14 @@ namespace ArrangementEditor
                     knob.addListener(this);
                     addAndMakeVisible(knob);
 
-                    normalizeBtn.setButtonText("N");
+                    normalizeBtn.setButtonText("Normalize: Off");
                     normalizeBtn.setTooltip("Normalize / Revert Normalize (synced with Clip Properties)");
                     normalizeBtn.setColour(juce::TextButton::buttonOnColourId,
                                            juce::Colour(0xFF2FC58C));
                     normalizeBtn.setClickingTogglesState(false);
                     normalizeBtn.onClick = [this]
                     {
+                        if (!safeView) return;
                         // Finish any in-progress gain gesture before N resets
                         // clip gain to 1x. An old popup baseline must NEVER
                         // undo that reset when the popup closes.
@@ -3194,7 +3234,7 @@ namespace ArrangementEditor
 
                     normalizeLabel.setJustificationType(juce::Justification::centredLeft);
                     normalizeLabel.setFont(juce::Font(juce::FontOptions(11.0f)));
-                    addAndMakeVisible(normalizeLabel);
+                    // State is shown by the custom Normalize control itself.
                     captureBaseline();
                     refreshNormalizeButton();
                     startTimerHz(10);
@@ -3204,35 +3244,35 @@ namespace ArrangementEditor
                 {
                     stopTimer();
                     knob.removeListener(this);
-                    commitGainGesture();
+                    knob.setLookAndFeel(nullptr);
+                    if (safeView) commitGainGesture();
                 }
 
                 void resized() override
                 {
-                    auto area = getLocalBounds().reduced(6);
-                    title.setBounds(area.removeFromTop(21));
-                    auto footer = area.removeFromBottom(34);
+                    auto area = getLocalBounds().reduced(8);
+                    title.setBounds(area.removeFromTop(24));
+                    normalizeBtn.setBounds(area.removeFromBottom(48));
                     knob.setBounds(area);
-                    normalizeBtn.setBounds(footer.removeFromLeft(31).reduced(1));
-                    normalizeLabel.setBounds(footer.reduced(2, 0));
                 }
 
             private:
                 void refreshNormalizeButton()
                 {
+                    if (!safeView) return;
                     const bool valid = view.m_engineAudioFiles != nullptr
                         && view.m_engineClipManager != nullptr
                         && view.m_clipState.findClip(uuid) != nullptr;
                     const bool normalized = valid && view.isClipPeakNormalized(uuid);
                     normalizeBtn.setEnabled(valid);
                     normalizeBtn.setToggleState(normalized, juce::dontSendNotification);
-                    normalizeLabel.setText(normalized ? "Normalized" : "Normalize",
-                                            juce::dontSendNotification);
+                    normalizeBtn.setButtonText(normalized ? "Normalize: On" : "Normalize: Off");
                 }
 
                 void captureBaseline()
                 {
                     before.clear();
+                    if (!safeView) return;
                     if (auto* c = view.m_clipState.findClip(uuid))
                     {
                         const float engineGain = view.getCanonicalClipGain(uuid);
@@ -3252,7 +3292,7 @@ namespace ArrangementEditor
 
                 void commitGainGesture()
                 {
-                    if (!gainGestureTouched || before.empty())
+                    if (!safeView || !gainGestureTouched || before.empty())
                         return;
                     std::vector<std::pair<juce::Uuid, float>> after;
                     bool changed = false;
@@ -3264,7 +3304,7 @@ namespace ArrangementEditor
                         after.emplace_back(entry.first, gain);
                         changed = changed || std::abs(gain - entry.second) > 1.0e-5f;
                     }
-                    if (!changed) return;
+                    if (!changed) { gainGestureTouched = false; return; }
                     auto apply = [&v = view](const std::vector<std::pair<juce::Uuid, float>>& values)
                     {
                         {
@@ -3290,9 +3330,23 @@ namespace ArrangementEditor
                     gainGestureTouched = false;
                 }
 
+                void sliderDragStarted(juce::Slider* slider) override
+                {
+                    if (slider != &knob || !safeView) return;
+                    commitGainGesture();
+                    captureBaseline();
+                }
+
+                void sliderDragEnded(juce::Slider* slider) override
+                {
+                    if (slider != &knob || !safeView) return;
+                    commitGainGesture();
+                    captureBaseline();
+                }
+
                 void sliderValueChanged(juce::Slider* slider) override
                 {
-                    if (slider != &knob || before.empty())
+                    if (!safeView || slider != &knob || before.empty())
                         return;
                     gainGestureTouched = true;
                     const float deltaDb = (float)knob.getValue() - initialDb;
@@ -3321,9 +3375,11 @@ namespace ArrangementEditor
 
                 void timerCallback() override
                 {
-                    if (view.m_clipState.findClip(uuid) == nullptr)
+                    if (!safeView || view.m_clipState.findClip(uuid) == nullptr)
                     {
                         stopTimer();
+                        knob.setEnabled(false);
+                        normalizeBtn.setEnabled(false);
                         return;
                     }
                     refreshNormalizeButton();
@@ -3338,17 +3394,19 @@ namespace ArrangementEditor
                 }
 
                 ArrangementViewCore& view;
+                juce::Component::SafePointer<ArrangementViewCore> safeView;
                 juce::Uuid uuid;
                 juce::Slider knob;
                 juce::Label title, normalizeLabel;
-                juce::TextButton normalizeBtn;
+                DAW::phoneui::ToolButton normalizeBtn;
                 float initialDb = 0.0f;
                 bool gainGestureTouched = false;
                 std::vector<std::pair<juce::Uuid, float>> before;
             };
 
             auto popup = std::make_unique<QuickGainPopup>(*this, clipUuid);
-            juce::CallOutBox::launchAsynchronously(std::move(popup), anchor->getScreenBounds(), nullptr);
+            auto& callout = juce::CallOutBox::launchAsynchronously(std::move(popup), anchor->getScreenBounds(), nullptr);
+            callout.setLookAndFeel(&DAW::phoneui::clipGainLook());
         };
 
         rendererPtr->onMuteButtonClicked = [this, clipUuid]()
@@ -3455,6 +3513,30 @@ namespace ArrangementEditor
                     if (auto* engineClip = m_engineClipManager->getClip(mapped->second))
                         onEngineClipSelected(*engineClip);
             }
+            repaint();
+        };
+
+        rendererPtr->onEditCancel = [this, preEdit]()
+        {
+            const auto before = std::move(*preEdit);
+            preEdit->clear();
+            std::set<int> tracks;
+            {
+                juce::ScopedValueSetter<bool> syncGuard(m_syncingArrangementToEngine, true);
+                for (const auto& original : before)
+                    if (auto* current = m_clipState.findClip(original.id))
+                    {
+                        *current = original;
+                        current->bumpWaveformVisualVersion();
+                        m_clipState.updateClip(*current);
+                        syncClipToEngine(*current);
+                        tracks.insert(current->trackIndex);
+                    }
+            }
+            for (int track : tracks) refreshAutoCrossfadesForTrack(track);
+            for (const auto& original : before) upsertClipRenderer(original.id);
+            m_activeClipEditInfo.clear();
+            if (onClipEditInfoChanged) onClipEditInfoChanged({});
             repaint();
         };
 
@@ -3668,8 +3750,29 @@ namespace ArrangementEditor
     // Tool state listener
     // -----------------------------------------------------------------------
 
+    void ArrangementViewCore::cancelOutstandingClipEdits()
+    {
+        ++m_touchGestureEpoch;
+        cancelClipDragForTouchNavigation();
+        m_pendingExclusiveOnRelease.reset();
+        m_marqueePending = false;
+        m_holdActive = false;
+        m_holdDragging = false;
+        if (m_rubberBand.isVisible()) m_rubberBand.endDrag();
+
+        // Rollback callbacks may update renderer membership. Never keep an
+        // iterator into that container across the callback.
+        std::vector<juce::Component::SafePointer<ClipRenderCore>> pending;
+        pending.reserve(m_clipRenderers.size());
+        for (const auto& renderer : m_clipRenderers)
+            if (renderer) pending.emplace_back(renderer.get());
+        for (const auto& renderer : pending)
+            if (renderer) renderer->cancelPointerEdit();
+    }
+
     void ArrangementViewCore::activeToolChanged(EditorTool newTool)
     {
+        cancelOutstandingClipEdits();
         DBG("[ArrangementView] Active tool changed to: " << toolName(newTool));
         setMouseCursorForActiveTool();
         repaint();
@@ -3745,37 +3848,25 @@ namespace ArrangementEditor
             return;
         }
 
-        // ── Pinned-strip guard (Quick New Track click-through fix) ────────
-        // The toolbar strip is pinned INSIDE the scrollable content at
-        // [scrollY, scrollY + 48]. Pointer-down events in the strip belong
-        // exclusively to the strip layer (real toolbar children, piano-roll
-        // button, lock button, or dead gaps). They must NEVER be interpreted
-        // as lane interactions with content scrolled underneath — no track
-        // selection, rubber band, clip edit, or automation point from a
-        // strip-area press.
+        // Pinned controls are never lane edit targets, even after vertical scrolling.
+        const int stripTop = m_viewportScrollY;
+        const int stripBottom = stripTop + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
+        if (m_viewOnlyBtnBounds.contains(e.getPosition()))
         {
-            const int stripTop = m_viewportScrollY;
-            const int stripBottom = m_viewportScrollY + 48; // toolbar height
-            if (e.getPosition().y >= stripTop && e.getPosition().y < stripBottom)
-            {
-                // The lock button is painted and hit-tested here (it is not
-                // a child component); everything else in the strip is owned
-                // by the toolbar layer or is an inert gap.
-                if (m_viewOnlyBtnBounds.contains(e.getPosition()))
-        {
-            m_viewOnlyMode = ! m_viewOnlyMode;
-            applyViewOnlyMode();
-            repaint();
+            toggleViewOnly();
             return;
         }
-
-        // Free View Mode: view only — no selection, no drags, no marquee.
-        if (m_viewOnlyMode)
+        if (m_lockBtnBounds.contains(e.getPosition()))
+        {
+            toggleHorizontalLock();
             return;
+        }
+        if (e.y >= stripTop && e.y < stripBottom) return;
 
-        // Empty-space gesture setup. Industry model (Logic/Cubasis/GarageBand):
-        // a MOUSE drag starts the marquee immediately; a TOUCH drag scrolls the
-        // timeline. No hold delay — no DAW does that, it just feels laggy.
+        // Free View applies everywhere, not just inside the desktop toolbar.
+        if (m_viewOnlyMode || e.mods.isRightButtonDown()) return;
+        if (e.y < m_viewportScrollY + arrangementContentTop()) return;
+
         m_gestureDownPos = e.getPosition();
         m_holdFired = false;
         m_gestureMoved = false;
@@ -3783,17 +3874,6 @@ namespace ArrangementEditor
         {
             m_gestureStartViewX = viewport->getViewPositionX();
             m_gestureStartViewY = viewport->getViewPositionY();
-        }
-
-        if (m_lockBtnBounds.contains(e.getPosition()))
-                {
-                    m_lockHorizontal = !m_lockHorizontal;
-                    repaint();
-                    return;
-                }
-                appendDebugLog("[mouseDown] pinned-strip guard: consumed by strip layer");
-                return;
-            }
         }
 
         if (m_automationManager != nullptr && m_engineTrackManager != nullptr && m_toolState.getActiveTool() == EditorTool::Draw)
@@ -3816,7 +3896,7 @@ namespace ArrangementEditor
                         const auto activeParameterId = track->getActiveAutomationParameterId().isNotEmpty()
                             ? track->getActiveAutomationParameterId()
                             : juce::String(DAW::AutomationLaneCore::trackVolumeParameterId);
-                        const float yTop = (float)(arrangementContentTop() + trackIndex * trackH);
+                        const float yTop = (float)getLaneTopForIndex(trackIndex);
                         const auto laneBounds = juce::Rectangle<float>(0.0f, yTop, (float)getWidth(), (float)trackH).reduced(0.0f, 7.0f);
 
                         if (laneBounds.contains(e.position))
@@ -3890,6 +3970,22 @@ namespace ArrangementEditor
             handleMuteTool(e);
             break;
 
+        case EditorTool::Zoom:
+        {
+            auto scale = requestedZoom();
+            scale.pixelsPerSecond *= e.mods.isAltDown() || e.mods.isShiftDown() ? 0.8 : 1.25;
+            zoomTo(scale, zoomFocus(e), true);
+            break;
+        }
+
+        case EditorTool::TimeScrub:
+        {
+            const auto time = juce::jmax(0.0, screenXToTime(e.x));
+            setPlayheadPosition(time);
+            if (onPlayheadMoved) onPlayheadMoved(time);
+            break;
+        }
+
         default:
             break;
         }
@@ -3900,6 +3996,13 @@ namespace ArrangementEditor
         // Touch navigation (pan / pinch) works in EVERY mode — Free View's
         // whole purpose is free navigation, so this must come before the
         // view-only guard below.
+        if (!m_viewOnlyMode && m_toolState.getActiveTool() == EditorTool::TimeScrub)
+        {
+            const auto time = juce::jmax(0.0, screenXToTime(e.x));
+            setPlayheadPosition(time);
+            if (onPlayheadMoved) onPlayheadMoved(time);
+            return;
+        }
         if (e.source.getType() == juce::MouseInputSource::InputSourceType::touch)
         {
             // Logic iPad: first drag of an unselected clip pans; after
@@ -4024,13 +4127,15 @@ namespace ArrangementEditor
             return;
         }
 
+        if (m_viewOnlyMode) return;
+
         // Pinned-strip guard (mirror of mouseDown): a release inside the
         // strip layer never finalizes lane interactions (rubber band,
         // clip drags, context menus) unless a real drag began on the lanes
         // below and is still active.
         {
             const int stripTop = m_viewportScrollY;
-            const int stripBottom = m_viewportScrollY + 48;
+            const int stripBottom = m_viewportScrollY + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
             if (e.getPosition().y >= stripTop && e.getPosition().y < stripBottom
                 && !m_drag.active && !m_drag.pending)
                 return;
@@ -4141,7 +4246,7 @@ namespace ArrangementEditor
         // Touchscreen fingers use the selected-clip second-tap context
         // action instead. Guard the parent too: JUCE may dispatch a synthetic
         // mouseDoubleClick directly here instead of via ClipRenderCore.
-        if (m_viewOnlyMode
+        if (m_viewOnlyMode || m_toolState.getActiveTool() != EditorTool::Select
             || !TouchNavigationMath::mouseDoubleClickMayOpenProperties(
                 e.source.getType() == juce::MouseInputSource::InputSourceType::touch,
                 e.mods.isRightButtonDown()))
@@ -4267,7 +4372,8 @@ namespace ArrangementEditor
             if (c == 'R') { m_toolState.setActiveTool(EditorTool::Select); return true; }
             if (c == 'E') { m_toolState.setActiveTool(EditorTool::Eraser); return true; }
             if (c == 'D') { m_toolState.setActiveTool(EditorTool::Draw); return true; }
-            if (c == 'G') { m_toolState.setActiveTool(EditorTool::Glue); return true; }
+            if (c == 'G') { requestGlueSelected(); return true; }
+            if (c == 'X') { m_toolState.setActiveTool(EditorTool::Stretch); return true; }
             if (c == 'M') { m_toolState.setActiveTool(EditorTool::Mute); return true; }
             if (c == 'Z') { m_toolState.setActiveTool(EditorTool::Zoom); return true; }
             if (c == 'T') { m_toolState.setActiveTool(EditorTool::TimeScrub); return true; }
@@ -4319,6 +4425,11 @@ namespace ArrangementEditor
                 if (auto* c = m_clipState.findClip(id))
                     snapshots.push_back(*c);
 
+            if (!snapshots.empty() && m_engineClipManager)
+            {
+                deleteAudioSnapshotsChecked(snapshots, snapshots.size() > 1 ? "Delete Clips" : "Delete Clip");
+                return true;
+            }
             if (!snapshots.empty())
             {
                 m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
@@ -4463,10 +4574,10 @@ namespace ArrangementEditor
     void ArrangementViewCore::handleSplitTool(const juce::MouseEvent& e)
     {
         auto* clip = findClipAt(e.getPosition());
-        if (!clip) return;
+        if (!clip || clip->locked || m_viewOnlyMode) return;
 
         const auto clipSnapshot = *clip;
-        const double splitTime = screenXToTime(e.x);
+        const double splitTime = snapTimeToGrid(screenXToTime(e.x));
 
         juce::MessageManager::callAsync([safe = juce::Component::SafePointer<ArrangementViewCore>(this), clipSnapshot, splitTime]() mutable
         {
@@ -4478,7 +4589,20 @@ namespace ArrangementEditor
     void ArrangementViewCore::performSplit(const ArrangementClipModel& clipSnapshot, double splitTime)
     {
         auto* clip = m_clipState.findClip(clipSnapshot.id);
-        if (clip == nullptr)
+        if (clip == nullptr || clip->locked || m_viewOnlyMode)
+            return;
+
+        // The deferred blade command is tied to the source and geometry
+        // the user actually aimed at, not a moved/replaced clip.
+        if (clip->trackIndex != clipSnapshot.trackIndex
+            || clip->startTime != clipSnapshot.startTime
+            || clip->length != clipSnapshot.length
+            || clip->sourcePath != clipSnapshot.sourcePath
+            || clip->sourceOffset != clipSnapshot.sourceOffset
+            || clip->sourceStartSample != clipSnapshot.sourceStartSample
+            || clip->sourceEndSample != clipSnapshot.sourceEndSample
+            || clip->timePitch.stretchRatio != clipSnapshot.timePitch.stretchRatio
+            || clip->reversed != clipSnapshot.reversed)
             return;
 
         const auto splitResult = ClipSplitCore::splitClip(*clip, splitTime);
@@ -4497,6 +4621,8 @@ namespace ArrangementEditor
             juce::ValueTree origAutomationState;
             DAW::ClipRegionPluginCore::ClipStateSnapshot origPluginState;
             DAW::AudioFileManager::CachedAudioHandle audioSnapshot;
+            std::shared_ptr<const apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot> tuning;
+            apex::vocaltune::ApexTuneIntegrationCore* integration = nullptr;
             DAW::ClipID origEngineId;
             DAW::ClipID rightEngineId;
             int64_t splitSample = 0;
@@ -4524,6 +4650,19 @@ namespace ArrangementEditor
             if (mapIt == m_uuidToEngineId.end())
                 return;
 
+            if (!glueHasVocalTuneState) return;
+            if (glueHasVocalTuneState(mapIt->second))
+            {
+                ctx->integration = editVocalTuneIntegration ? editVocalTuneIntegration() : nullptr;
+                auto snapshot = std::make_shared<apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot>();
+                if (!ctx->integration || !glueTransportStopped || !glueTransportStopped()
+                    || !ctx->integration->captureEditSnapshot(mapIt->second, *snapshot))
+                {
+                    if (onClipEditInfoChanged) onClipEditInfoChanged("Split: close Vocal Tune and finish its render first.");
+                    return;
+                }
+                ctx->tuning = std::move(snapshot);
+            }
             auto* original = m_engineClipManager->getClip(mapIt->second);
             if (original == nullptr)
                 return;
@@ -4574,6 +4713,9 @@ namespace ArrangementEditor
             const auto rightEngineLength = origLength - leftEngineLength;
             const auto leftTimelineLength = (DAW::SamplePosition)std::llround(
                 (double)origTimelineLength * splitFraction);
+            if (leftEngineLength <= 0 || rightEngineLength <= 0
+                || leftTimelineLength <= 0 || leftTimelineLength >= origTimelineLength)
+                return;
             const auto splitSample = origStart + leftTimelineLength;
             const auto rightSourceOffset = origSourceOffset
                 + (DAW::SamplePosition)std::llround(
@@ -4598,10 +4740,59 @@ namespace ArrangementEditor
                 leftSourceEnd = rightSourceStart;
             }
 
+            // Only allow splits whose source traversal and outer fades
+            // remain identical under the modern identity playback path.
+            if (ctx->tuning)
+            {
+                const auto& t = *ctx->tuning;
+                const bool exact = audioClip && ctx->audioSnapshot && t.render.valid()
+                    && t.cachedRenderVersion == t.state.renderVersion
+                    && t.render.sampleRate == sourceRate
+                    && sourceTotalSamples > 0
+                    && t.render.audio->size() == static_cast<std::size_t>(sourceTotalSamples)
+                    && t.state.sourceFile == audioClip->getSourceFile()
+                    && audioClip->getSourceStartSample() == origSourceOffset
+                    && origTimelineLength == origLength
+                    && ClipSplitCore::preservesIdentityReadAtSplit(
+                        origSourceOffset, audioClip->getSourceEndSample(), sourceTotalSamples,
+                        leftSourceStart, leftSourceEnd, rightSourceStart, rightSourceEnd,
+                        leftEngineLength, rightEngineLength, sourceRate, m_engineSampleRate,
+                        audioClip->isReversed(), audioClip->getFadeInLength(), audioClip->getFadeOutLength())
+                    && (audioClip->isReversed() || rightSourceStart == rightSourceOffset)
+                    && !audioClip->hasBakedStereoMix()
+                    && audioClip->getGain() == 1.0f && audioClip->getClipPan() == 0.0f
+                    && !audioClip->getAutoCrossfadeState().hasAnyRange()
+                    && audioClip->getTimePitchMode() != DAW::TimePitchModeIds::Resample
+                    && DAW::SoundEngine::ApexFallbackTimePitchContractCore::isIdentityModernMode(
+                        audioClip->getPitch(), audioClip->getFineTuneCents(), audioClip->getTimeStretch(),
+                        audioClip->getFormantSemitones(), audioClip->getPreserveFormants())
+                    && ctx->origPluginState.empty()
+                    && ctx->origAutomationState.getNumChildren() == 0
+                    && !ctx->audioSnapshot->hasReversibleNormalization();
+                if (!exact)
+                {
+                    if (onClipEditInfoChanged) onClipEditInfoChanged("Split: this tuned clip needs the extended DSP path.");
+                    return;
+                }
+            }
+
+            auto leftOffset = origSourceOffset;
+            auto rightOffset = rightSourceOffset;
+            if (audioClip != nullptr && audioClip->isReversed())
+            {
+                if (leftSourceEnd <= leftSourceStart || rightSourceEnd <= rightSourceStart
+                    || leftSourceStart != rightSourceEnd
+                    || rightSourceStart != juce::jmax<int64_t>(origSourceOffset, audioClip->getSourceStartSample())
+                    || (sourceTotalSamples > 0 && leftSourceEnd > sourceTotalSamples))
+                    return;
+                leftOffset = leftSourceStart;
+                rightOffset = rightSourceStart;
+            }
+            leftState.setProperty("sourceOffset", (juce::int64)leftOffset, nullptr);
             leftState.setProperty("length", (juce::int64)leftEngineLength, nullptr);
             rightState.setProperty("startPosition", (juce::int64)splitSample, nullptr);
             rightState.setProperty("length", (juce::int64)rightEngineLength, nullptr);
-            rightState.setProperty("sourceOffset", (juce::int64)rightSourceOffset, nullptr);
+            rightState.setProperty("sourceOffset", (juce::int64)rightOffset, nullptr);
             if (audioClip != nullptr)
             {
                 leftState.setProperty("sourceStartSample", (juce::int64)leftSourceStart, nullptr);
@@ -4679,6 +4870,8 @@ namespace ArrangementEditor
                     if (m_engineClipManager->getClip(ctx->rightEngineId) != nullptr
                         && !m_engineClipManager->deleteClip(ctx->rightEngineId))
                         success = false;
+                    if (ctx->tuning && !m_engineClipManager->getClip(ctx->rightEngineId))
+                        ctx->integration->onClipDeleted(ctx->rightEngineId);
                     m_engineAudioFiles->unloadClip(ctx->rightEngineId);
                 }
 
@@ -4826,7 +5019,7 @@ namespace ArrangementEditor
                 if (m_pluginFormatManager != nullptr)
                     success = m_clipRegionPlugins->restoreClipState(
                         ctx->rightEngineId, ctx->origPluginState,
-                        *m_pluginFormatManager);
+                        *m_pluginFormatManager, false);
                 else if (!ctx->origPluginState.empty())
                     success = false;
                 else
@@ -4853,6 +5046,12 @@ namespace ArrangementEditor
             if (success && shouldFail("automation"))
                 success = false;
 
+            if (success && ctx->tuning)
+                success = ctx->integration->cloneEditSnapshotForSplit(
+                    ctx->origEngineId, ctx->rightEngineId, *ctx->tuning);
+            if (success && shouldFail("tuning"))
+                success = false;
+
             if (success)
             {
                 m_uuidToEngineId[ctx->origVisual.id] = ctx->origEngineId;
@@ -4873,17 +5072,74 @@ namespace ArrangementEditor
         if (!applySplit({}))
             return;
 
-        const auto redoFn = [applySplit, restoreOriginal, ctx]() mutable
+        // Vocal Tune edits can occur outside the arrangement history. A
+        // subsequent Undo/Redo must not delete or overwrite those edits.
+        const auto safe = juce::Component::SafePointer<ArrangementViewCore>(this);
+        auto* manager = m_engineClipManager;
+        auto* files = m_engineAudioFiles;
+        const auto project = glueProjectFile ? glueProjectFile() : juce::File();
+        const bool hasProjectScope = bool(glueProjectFile);
+        const auto canReplay = [safe, ctx, manager, files, project, hasProjectScope](bool undo)
         {
-            if (!applySplit(ctx->rightEngineId))
-                (void)restoreOriginal();
+            if (!safe || safe->m_viewOnlyMode) return false;
+            if (!ctx->hasEngine) return true;
+            if (safe->m_engineClipManager != manager || safe->m_engineAudioFiles != files
+                || (hasProjectScope && (!safe->glueProjectFile || safe->glueProjectFile() != project))
+                || (safe->glueTransportStopped && !safe->glueTransportStopped())
+                || !safe->glueHasVocalTuneState)
+                return false;
+            if (ctx->tuning)
+            {
+                if (!safe->editVocalTuneIntegration || safe->editVocalTuneIntegration() != ctx->integration
+                    || !safe->glueTransportStopped
+                    || !ctx->integration->matchesEditSnapshot(ctx->origEngineId, *ctx->tuning)
+                    || (undo ? !ctx->integration->matchesEditSnapshot(ctx->rightEngineId, *ctx->tuning)
+                             : ctx->integration->hasEditingState(ctx->rightEngineId)))
+                    return false;
+            }
+            else if (safe->glueHasVocalTuneState(ctx->origEngineId)
+                     || safe->glueHasVocalTuneState(ctx->rightEngineId))
+                return false;
+            if (!manager || !files || !manager->getClip(ctx->origEngineId)
+                || !safe->playlistClipUnlocked(ctx->origEngineId)
+                || !safe->playlistClipUnlocked(ctx->rightEngineId)) return false;
+            auto matches=[&](const DAW::ClipID& id,const juce::ValueTree& state)
+            {
+                const auto* live=manager->getClip(id);
+                if (!live) return false;
+                auto actual=live->getState().createCopy();
+                auto expected=state.createCopy();
+                expected.setProperty("id",id,nullptr);
+                actual.removeProperty("selected",nullptr);
+                expected.removeProperty("selected",nullptr);
+                if (!actual.isEquivalentTo(expected)) return false;
+                if (ctx->audioSnapshot)
+                {
+                    const auto pcm=files->getCachedAudioSnapshot(id);
+                    if (!pcm || &pcm->getBufferRef()!=&ctx->audioSnapshot->getBufferRef()
+                        || pcm->sampleRate!=ctx->audioSnapshot->sampleRate) return false;
+                }
+                return true;
+            };
+            if (!matches(ctx->origEngineId,undo?ctx->leftEngineState:ctx->origEngineState))
+                return false;
+            if (undo) return matches(ctx->rightEngineId,ctx->rightEngineState);
+            return !manager->getClip(ctx->rightEngineId)
+                && !files->getCachedAudioSnapshot(ctx->rightEngineId)
+                && (!safe->m_clipRegionPlugins || !safe->m_clipRegionPlugins->hasPluginsForClip(ctx->rightEngineId))
+                && (!safe->m_automationManager
+                    || safe->m_automationManager->captureClipAutomationState(ctx->rightEngineId).getNumChildren()==0);
         };
-        const auto undoFn = [restoreOriginal]() mutable
+        const auto redoFn = [applySplit, ctx, canReplay]() mutable
         {
-            (void)restoreOriginal();
+            return canReplay(false) && applySplit(ctx->rightEngineId);
+        };
+        const auto undoFn = [restoreOriginal, canReplay]() mutable
+        {
+            return canReplay(true) && restoreOriginal();
         };
 
-        m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
+        m_undo.executeCommand(std::make_unique<CheckedLambdaArrangementCommand>(
             "Split Clip", redoFn, undoFn, /*alreadyApplied*/ true));
         repaint();
     }
@@ -4893,6 +5149,28 @@ namespace ArrangementEditor
         auto* clip = findClipAt(e.getPosition());
         if (clip)
         {
+            if (clip->locked) return;
+            if (m_engineClipManager != nullptr)
+            {
+                const auto mapped = m_uuidToEngineId.find(clip->id);
+                if (mapped == m_uuidToEngineId.end()) return;
+                // Use the same engine-level Delete command as the Edit menu,
+                // rather than reconstructing audio from an incomplete visual model.
+                // Defer removal until the renderer's pointer handler has returned.
+                const auto id = clip->id;
+                const auto engineId = mapped->second;
+                juce::MessageManager::callAsync([safe = juce::Component::SafePointer<ArrangementViewCore>(this), id, engineId]
+                {
+                    if (!safe || safe->m_viewOnlyMode || !safe->m_engineClipManager) return;
+                    auto* model = safe->m_clipState.findClip(id);
+                    const auto mapping = safe->m_uuidToEngineId.find(id);
+                    if (!model || model->locked || mapping == safe->m_uuidToEngineId.end()
+                        || mapping->second != engineId) return;
+                    // Eraser and keyboard Delete use one checked transaction.
+                    safe->deleteAudioSnapshotsChecked({*model},"Erase Clip");
+                });
+                return;
+            }
             const ArrangementClipModel snapshot = *clip;
             m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
                 "Erase Clip",
@@ -4909,15 +5187,16 @@ namespace ArrangementEditor
         if (isAutomationComponentAt(e.getPosition()) || isAutomationInteractionBlockingClipAt(e.getPosition()))
             return;
 
-        // Calculate which track was clicked
-        int toolbarH = 48;
-        int rulerH = 32;
-        int trackH = (int)m_zoom.getTrackHeightPx();
-        int trackIndex = (e.y - toolbarH - rulerH) / trackH;
+        // Use the same coordinate mapping as the rendered lanes. A virtual
+        // playlist take or a click above the ruler cannot create a new clip.
+        const int trackIndex = getLaneIndexForY(e.y);
 
-        if (trackIndex < 0 || trackIndex >= 3) return;
+        const int firstTrack = m_engineTrackManager && m_engineTrackManager->hasMasterTrack() ? 1 : 0;
+        const int laneCount = m_engineTrackManager ? m_engineTrackManager->getNumTracks() + firstTrack : getArrangementTrackCount();
+        if (trackIndex < firstTrack || trackIndex >= laneCount || findClipAt(e.getPosition())) return;
+        if (m_engineClipManager != nullptr) return; // no phantom source-less audio clip
 
-        double startTime = screenXToTime(e.x);
+        double startTime = juce::jmax(0.0, snapTimeToGrid(screenXToTime(e.x)));
         double length = 4.0; // default 4 seconds
 
         auto newClip = ArrangementClipModel::createNew(trackIndex, startTime, length);
@@ -4932,60 +5211,146 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::handleGlueTool(const juce::MouseEvent& e)
     {
-        auto* clip = findClipAt(e.getPosition());
-        if (!clip) return;
+        auto* hit = findClipAt(e.getPosition());
+        if (!hit || !m_selection.isSelected(hit->id)) return;
+        requestGlueSelected();
+    }
 
-        // Find adjacent clip on the same track
-        ArrangementClipModel* adjacent = nullptr;
-        double minDist = 0.1; // max gap tolerance
-
-        for (auto& c : m_clipState.allClips())
+    void ArrangementViewCore::requestGlueSelected()
+    {
+        using namespace GlueRender;
+        auto message = [this](const juce::String& text)
         {
-            if (c.id == clip->id) continue;
-            if (c.trackIndex != clip->trackIndex) continue;
-
-            double gap = std::abs(c.startTime - clip->endTime());
-            if (gap < minDist)
+            if (onClipEditInfoChanged) onClipEditInfoChanged(text);
+            juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, "APEX Glue", text);
+        };
+        if (m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy) return;
+        // Glue snapshots only committed edit state, not a half-finished trim.
+        cancelOutstandingClipEdits();
+        if (!m_engineClipManager || !m_engineAudioFiles || !glueTransportStopped
+            || !glueProjectFile || !glueHasVocalTuneState || !glueTransportStopped())
+        {
+            message("Stop playback and recording before consolidating.");
+            return;
+        }
+        const auto project = glueProjectFile();
+        if (!project.existsAsFile())
+        {
+            message("Save the project before consolidating audio.");
+            return;
+        }
+        std::vector<DAW::ClipID> ids;
+        for (const auto& uuid : m_selection.getSelectedIds())
+        {
+            const auto mapped = m_uuidToEngineId.find(uuid);
+            if (mapped == m_uuidToEngineId.end())
             {
-                minDist = gap;
-                adjacent = const_cast<ArrangementClipModel*>(&c);
+                message("Every selected clip must contain loaded audio.");
+                return;
             }
+            ids.push_back(mapped->second);
+        }
+        auto locked = [this](const DAW::ClipID& id)
+        {
+            for (const auto& mapping : m_uuidToEngineId)
+                if (mapping.second == id)
+                    if (auto* model = m_clipState.findClip(mapping.first))
+                        return model->locked;
+            return true;
+        };
+        auto* tuning = editVocalTuneIntegration ? editVocalTuneIntegration() : nullptr;
+        auto* clips = m_engineClipManager;
+        auto* files = m_engineAudioFiles;
+        const auto selection = preflightSelection(*m_engineClipManager, *m_engineAudioFiles,
+            ids, locked, glueHasVocalTuneState, m_automationManager, m_clipRegionPlugins,
+            staticJobFrameLimit, tuning);
+        if (!selection.valid())
+        {
+            message(selection.error);
+            return;
         }
 
-        if (adjacent)
+        const auto rate = m_engineSampleRate;
+        const auto output = project.getParentDirectory().getChildFile("_APEX_Processed")
+            .getChildFile("Glue_" + juce::Uuid().toString() + ".wav");
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        glueRenderBusy = true;
+        if (onClipEditInfoChanged) onClipEditInfoChanged("Glue: rendering selection...");
+        std::thread([safe, project, rate, ids, selection, output, tuning, clips, files]()
         {
-            const ArrangementClipModel leftSnap  = *clip;
-            const ArrangementClipModel rightSnap = *adjacent;
-
-            auto result = ClipGlueCore::glueClips(*clip, *adjacent);
-            if (result.valid)
+            auto result = std::make_shared<StaticJobResult>();
+            try { *result = renderStaticSelection(selection, rate, output); }
+            catch (...) { result->error = "Glue: offline render failed. Original clips unchanged."; }
+            const bool posted = juce::MessageManager::callAsync([safe, project, rate, ids, selection, output, result, tuning, clips, files]()
             {
-                const ArrangementClipModel merged = result.merged;
-                m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
-                    "Glue Clips",
-                    [this, leftSnap, rightSnap, merged]()
-                    {
-                        m_selection.deselectAll();
-                        m_clipState.removeClip(leftSnap.id);
-                        m_clipState.removeClip(rightSnap.id);
-                        m_clipState.addClip(merged);
-                        m_selection.selectClip(merged.id);
-                    },
-                    [this, leftSnap, rightSnap, merged]()
-                    {
-                        m_selection.deselectAll();
-                        m_clipState.removeClip(merged.id);
-                        m_clipState.addClip(leftSnap);
-                        m_clipState.addClip(rightSnap);
-                    }));
-            }
-        }
+                if (!safe) { output.deleteFile(); return; }
+                auto& view = *safe.getComponent();
+                view.glueRenderBusy = false;
+                auto fail = [&](const juce::String& error)
+                {
+                    output.deleteFile();
+                    if (view.onClipEditInfoChanged) view.onClipEditInfoChanged(error);
+                    juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, "APEX Glue", error);
+                };
+                auto guard = [safe, project, rate, tuning, clips, files]()
+                {
+                    return safe && !safe->m_viewOnlyMode && safe->glueTransportStopped
+                        && safe->glueTransportStopped() && safe->glueProjectFile
+                        && safe->glueProjectFile() == project && safe->m_engineSampleRate == rate
+                        && safe->m_engineClipManager == clips && safe->m_engineAudioFiles == files
+                        && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration() == tuning));
+                };
+                if (!result->valid()) { fail(result->error); return; }
+                if (!guard() || !view.m_engineClipManager || !view.m_engineAudioFiles)
+                {
+                    fail("Glue: project or transport changed during rendering.");
+                    return;
+                }
+                auto lockedNow = [&view](const DAW::ClipID& id)
+                {
+                    for (const auto& mapping : view.m_uuidToEngineId)
+                        if (mapping.second == id)
+                            if (auto* model = view.m_clipState.findClip(mapping.first)) return model->locked;
+                    return true;
+                };
+                const auto current = preflightSelection(*view.m_engineClipManager,
+                    *view.m_engineAudioFiles, ids, lockedNow, view.glueHasVocalTuneState,
+                    view.m_automationManager, view.m_clipRegionPlugins, staticJobFrameLimit, tuning);
+                if (!current.valid()) { fail(current.error); return; }
+                auto noExternalEffects = [safe](const DAW::ClipID& id)
+                {
+                    return safe && safe->m_clipRegionPlugins && safe->m_automationManager
+                        && !safe->m_clipRegionPlugins->hasPluginsForClip(id)
+                        && safe->m_automationManager->captureClipAutomationState(id).getNumChildren() == 0;
+                };
+                auto transaction = std::make_unique<ClipGlueTransaction>(*view.m_engineClipManager,
+                    *view.m_engineAudioFiles, selection.originals, result->staged, result->prepared,
+                    tuning, noExternalEffects);
+                auto changed = [safe, ids](bool applied, const DAW::ClipID& merged)
+                {
+                    if (!safe) return;
+                    std::set<juce::Uuid> selected;
+                    for (const auto& mapping : safe->m_uuidToEngineId)
+                        if (applied ? mapping.second == merged
+                                    : std::find(ids.begin(), ids.end(), mapping.second) != ids.end())
+                            selected.insert(mapping.first);
+                    safe->m_selection.setSelection(selected);
+                    safe->refreshAutoCrossfadesForAllTracks();
+                    if (safe->onClipEditInfoChanged)
+                        safe->onClipEditInfoChanged(applied ? "Glue: consolidated audio" : "Glue: original clips restored");
+                };
+                auto command = std::make_unique<GlueHistoryCommand>(std::move(transaction), guard, changed);
+                if (!DAW::CommandManager::getInstance().executeChecked(std::move(command)))
+                    fail("Glue: clips changed during rendering. Original audio preserved.");
+            });
+            if (!posted) output.deleteFile();
+        }).detach();
     }
 
     void ArrangementViewCore::handleMuteTool(const juce::MouseEvent& e)
     {
         auto* clip = findClipAt(e.getPosition());
-        if (clip)
+        if (clip && !clip->locked && !m_viewOnlyMode)
         {
             const bool before = clip->muted;
             const bool after  = !before;
@@ -5315,7 +5680,7 @@ namespace ArrangementEditor
 
     int ArrangementViewCore::arrangementContentTop() const
     {
-        return 48 + 32;
+        return DAW::mobile::arrangementHeaderHeight(m_compactPhoneHeader);
     }
 
     int ArrangementViewCore::computeClampedDragAnchorX() const
@@ -5335,6 +5700,47 @@ namespace ArrangementEditor
             return clampedAnchorX;
 
         return juce::jmax(0, timeToScreenX(snapTimeToGrid(screenXToTime(clampedAnchorX))));
+    }
+
+    double ArrangementViewCore::translatedDragTime(double originalTime, int64_t deltaSamples) const
+    {
+        if (deltaSamples == 0) return originalTime;
+        const double rate = juce::jmax(1.0, m_engineSampleRate);
+        return double((int64_t)std::llround(originalTime * rate) + deltaSamples) / rate;
+    }
+
+    std::pair<int64_t, int> ArrangementViewCore::computeGroupDragDelta() const
+    {
+        if (m_drag.items.empty()) return {};
+        const double rate = juce::jmax(1.0, m_engineSampleRate);
+        int64_t earliest = std::numeric_limits<int64_t>::max(), latest = 0;
+        int first = std::numeric_limits<int>::max(), last = 0;
+        double anchorTime = m_drag.items.front().clip.startTime;
+        for (const auto& item : m_drag.items)
+        {
+            const auto sample = (int64_t)std::llround(item.clip.startTime * rate);
+            earliest = std::min(earliest, sample);
+            latest = std::max(latest, sample);
+            first = std::min(first, item.clip.trackIndex);
+            last = std::max(last, item.clip.trackIndex);
+            if (item.clipId == m_drag.clipId) anchorTime = item.clip.startTime;
+        }
+        const int anchorX = m_drag.currentMouse.x - m_drag.mouseOffsetX;
+        const double rawTime = anchorTime + double(anchorX - m_drag.anchorOriginalBounds.getX())
+            / juce::jmax(1.0, m_zoom.getPixelsPerSecond());
+        const double targetTime = m_snapMode == SnapMode::Free ? rawTime : snapTimeToGrid(rawTime);
+        const auto requested = m_lockHorizontal ? int64_t(0)
+            : (int64_t)std::llround(targetTime * rate) - (int64_t)std::llround(anchorTime * rate);
+        const int h = juce::jmax(1, (int)m_zoom.getTrackHeightPx());
+        const int dy = m_drag.currentMouse.y - m_drag.mouseOffsetY - m_drag.anchorOriginalBounds.getY();
+        const int requestedTracks = getInlineExpandedLaneIndex() >= 0 ? 0
+            : (dy + (dy >= 0 ? h/2 : -h/2))/h;
+        const int firstAllowed = m_engineTrackManager && m_engineTrackManager->hasMasterTrack() ? 1 : 0;
+        const int lastAllowed = m_engineTrackManager ? firstAllowed + m_engineTrackManager->getNumTracks()-1
+            : getArrangementTrackCount()-1;
+        const auto delta = ClipGroupMoveCore::clamp(requested, requestedTracks,
+            earliest, latest, first, last, firstAllowed, lastAllowed);
+        return {delta.samples, delta.tracks};
     }
 
     int ArrangementViewCore::trackIndexAt(juce::Point<int> pos) const
@@ -5644,7 +6050,7 @@ namespace ArrangementEditor
             return;
 
         // Resolve a canonical engine ClipID, not a transient renderer pointer.
-        juce::Uuid selectedId;
+        auto selectedId = juce::Uuid::null();
         for (const auto& mapped : m_uuidToEngineId)
         {
             if (mapped.second == engineClipId
@@ -5658,7 +6064,7 @@ namespace ArrangementEditor
             return;
 
         const juce::Uuid previousId = m_clipAuditionSoloId;
-        m_clipAuditionSoloId = previousId == selectedId ? juce::Uuid() : selectedId;
+        m_clipAuditionSoloId = previousId == selectedId ? juce::Uuid::null() : selectedId;
 
         // Solo is deliberately transient audition masking. Do not toggle
         // persisted model Mute or the track's own Solo/Automation lanes.
@@ -5796,6 +6202,175 @@ namespace ArrangementEditor
         cb.cutClip       = [this](ArrangementClipModel* c) { onClipCut(c);       };
         cb.copyClip      = [this](ArrangementClipModel* c) { onClipCopy(c);      };
         cb.duplicateClip = [this](ArrangementClipModel* c) { onClipDuplicate(c); };
+        cb.playlistDestinations = [weakOwner](ArrangementClipModel* c, bool move)
+        {
+            juce::PopupMenu menu;
+            if (!weakOwner || !c || c->locked || !weakOwner->m_engineClipManager
+                || !weakOwner->m_engineTrackManager || !weakOwner->glueTransportStopped
+                || !weakOwner->glueTransportStopped()) return menu;
+            const auto mapped = weakOwner->m_uuidToEngineId.find(c->id);
+            if (mapped == weakOwner->m_uuidToEngineId.end()) return menu;
+            auto* source = dynamic_cast<DAW::AudioClip*>(weakOwner->m_engineClipManager->getClip(mapped->second));
+            if (!source) return menu;
+            auto* track = weakOwner->m_engineTrackManager->getTrack(source->getTrackID());
+            if (!track) return menu;
+            const auto stableId = c->id;
+            const auto sourceId = source->getID();
+            const auto trackId = source->getTrackID();
+            const auto sourcePlaylist = source->getPlaylistId();
+            for (const auto& playlist : track->getPlaylists())
+            {
+                if (playlist.id == sourcePlaylist) continue;
+                // Role labels distinguish a visible Main from the comp
+                // destination, without reordering the saved take identities.
+                juce::String label=playlist.name;
+                const bool main=playlist.id==track->getMainPlaylistId();
+                const bool target=playlist.id==track->getTargetPlaylistId();
+                if (main && target) label+=" (Main / Target)";
+                else if (main) label+=" (Main)";
+                else if (target) label+=" (Target)";
+                juce::PopupMenu::Item item(label);
+                item.action = [weakOwner,stableId,sourceId,trackId,sourcePlaylist,id=playlist.id,move]
+                {
+                    if (!weakOwner || !weakOwner->m_engineClipManager) return;
+                    auto* current = weakOwner->m_clipState.findClip(stableId);
+                    auto* engine = weakOwner->m_engineClipManager->getClip(sourceId);
+                    if (!current || current->locked || !engine || engine->getTrackID()!=trackId
+                        || engine->getPlaylistId()!=sourcePlaylist) return;
+                    const auto mappedNow=weakOwner->m_uuidToEngineId.find(stableId);
+                    if (mappedNow==weakOwner->m_uuidToEngineId.end() || mappedNow->second!=sourceId) return;
+                    if (!move)
+                    {
+                        weakOwner->publishCopiedAudio(weakOwner->captureCopyAudio({*current}),
+                            {*current},"Copy to Playlist",id);
+                        return;
+                    }
+                    if (!weakOwner->glueProjectFile || !weakOwner->glueTransportStopped
+                        || !weakOwner->glueTransportStopped()) return;
+                    const auto project=weakOwner->glueProjectFile();
+                    auto* manager=weakOwner->m_engineClipManager;
+                    auto* tracks=weakOwner->m_engineTrackManager;
+                    auto guard=[weakOwner,project,manager,tracks,sourceId]()
+                    {
+                        if (!weakOwner || weakOwner->m_viewOnlyMode || weakOwner->glueRenderBusy
+                            || weakOwner->m_voiceCleanerBusy || weakOwner->m_engineClipManager!=manager
+                            || weakOwner->m_engineTrackManager!=tracks || !weakOwner->glueProjectFile
+                            || weakOwner->glueProjectFile()!=project || !weakOwner->glueTransportStopped
+                            || !weakOwner->glueTransportStopped()) return false;
+                        return weakOwner->playlistClipUnlocked(sourceId);
+                    };
+                    auto exists=[tracks](const DAW::TrackID& tid,const juce::String& pid)
+                    {
+                        auto* t=tracks ? tracks->getTrack(tid) : nullptr;
+                        return t && std::any_of(t->getPlaylists().begin(),t->getPlaylists().end(),
+                            [&](const auto& p){return p.id==pid;});
+                    };
+                    auto changed=[weakOwner](bool applied)
+                    {
+                        if (!weakOwner) return;
+                        weakOwner->refreshAutoCrossfadesForAllTracks();
+                        weakOwner->repaint();
+                        if (weakOwner->onClipEditInfoChanged)
+                            weakOwner->onClipEditInfoChanged(applied ? "Moved to playlist" : "Playlist move undone");
+                    };
+                    auto failMove=[]
+                    {
+                        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
+                            "APEX Playlists","Cannot safely replace this destination. Check locked or partially covered clips.");
+                    };
+                    if (!guard() || !exists(trackId,id) || !exists(trackId,sourcePlaylist)
+                        || !weakOwner->m_engineAudioFiles) { failMove(); return; }
+                    const auto* sourceAudio=dynamic_cast<DAW::AudioClip*>(engine);
+                    if (!sourceAudio || sourceAudio->getProcessedTimelineLength()!=sourceAudio->getLength())
+                        { failMove(); return; }
+                    const auto first=engine->getStartPosition(), last=engine->getEndPosition();
+                    if (first<0 || last<=first) { failMove(); return; }
+                    std::vector<DAW::ClipID> coveredIds;
+                    for (auto* other:manager->getClipsOnTrack(trackId))
+                    {
+                        if (!other || other->getPlaylistId()!=id) continue;
+                        int64_t otherFirst=0,otherLast=0;
+                        if (!playlistClipSpan(*other,otherFirst,otherLast)) { failMove(); return; }
+                        if (otherFirst>=last || otherLast<=first) continue;
+                        if (!dynamic_cast<DAW::AudioClip*>(other)) { failMove(); return; }
+                        if (!weakOwner->playlistClipUnlocked(other->getID())) { failMove(); return; }
+                        coveredIds.push_back(other->getID());
+                    }
+                    std::unique_ptr<DAW::Command> action;
+                    if (coveredIds.empty())
+                        action=std::make_unique<ClipCheckedPlaylistMove>(*manager,sourceId,trackId,
+                            sourcePlaylist,id,guard,exists,changed);
+                    else
+                    {
+                        auto covered=weakOwner->captureCopyAudioById(coveredIds);
+                        if (covered.size()!=coveredIds.size()) { failMove(); return; }
+                        auto* files=weakOwner->m_engineAudioFiles;
+                        auto* tuning=weakOwner->editVocalTuneIntegration
+                            ? weakOwner->editVocalTuneIntegration():nullptr;
+                        const CheckedClipFx fx{weakOwner->m_clipRegionPlugins,weakOwner->m_pluginFormatManager,
+                            weakOwner->m_automationManager,tuning};
+                        auto replacementGuard=[weakOwner,guard,files,tuning,exists,trackId,id,sourcePlaylist,
+                            manager,sourceId,first,last]()
+                        {
+                            if (!guard() || !weakOwner) return false;
+                            const auto* live=manager->getClip(sourceId);
+                            return live && live->getStartPosition()==first && live->getEndPosition()==last
+                                && weakOwner->m_engineAudioFiles==files
+                                && exists(trackId,id) && exists(trackId,sourcePlaylist)
+                                && (!tuning || (weakOwner->editVocalTuneIntegration
+                                    && weakOwner->editVocalTuneIntegration()==tuning));
+                        };
+                        auto validate=[weakOwner,manager](const DAW::ClipID& clipId)
+                        {
+                            return weakOwner && manager->getClip(clipId)
+                                && weakOwner->playlistClipUnlocked(clipId);
+                        };
+                        std::vector<ClipCheckedCopy::Snapshot> tails;
+                        std::vector<ClipCheckedCopy::Destination> tailDest;
+                        for (const auto& old:covered)
+                        {
+                            const auto* live=dynamic_cast<DAW::AudioClip*>(manager->getClip(old.id));
+                            if (!live || live->getProcessedTimelineLength()!=live->getLength()
+                                || ((live->getStartPosition()<first || live->getEndPosition()>last)
+                                    && live->getAutoCrossfadeState().hasAnyRange())
+                                || !planPlaylistReplacementTails(old,first,last,weakOwner->m_engineSampleRate,
+                                    tails,tailDest)) { failMove(); return; }
+                        }
+                        auto before=playlistOriginalSpans(covered);
+                        before.push_back({sourceId,trackId,sourcePlaylist,first,last-first});
+                        auto after=playlistCopySpans(tails,tailDest);
+                        after.push_back({sourceId,trackId,id,first,last-first});
+                        auto preflight=playlistReplacementPreflight(*manager,std::move(before),
+                            std::move(after),replacementGuard);
+                        auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
+                            "Replace covered playlist clips",replacementGuard,validate,
+                            ClipCheckedDelete::Changed{},fx,true);
+                        std::unique_ptr<DAW::Command> transfer=std::make_unique<ClipCheckedPlaylistMove>(
+                            *manager,sourceId,trackId,sourcePlaylist,id,replacementGuard,exists);
+                        if (!tails.empty())
+                        {
+                            auto tailGuard=[replacementGuard,manager,tails,tailDest,weakOwner]()
+                            {
+                                if (!replacementGuard()
+                                    || !playlistTailDestinationsClear(*manager,tails,tailDest)) return false;
+                                for(const auto& d:tailDest)
+                                    if (manager->getClip(d.id) && !weakOwner->playlistClipUnlocked(d.id)) return false;
+                                return true;
+                            };
+                            auto retain=std::make_unique<ClipCheckedCopy>(*manager,*files,tails,tailDest,
+                                "Retain playlist edges",tailGuard,ClipCheckedCopy::Changed{},fx);
+                            transfer=std::make_unique<ClipCheckedPlaylistReplace>(std::move(transfer),
+                                std::move(retain),"Move and retain edges");
+                        }
+                        action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),
+                            std::move(transfer),"Move to Playlist",changed,preflight);
+                    }
+                    if (!DAW::CommandManager::getInstance().executeChecked(std::move(action))) failMove();
+                };
+                menu.addItem(item);
+            }
+            return menu;
+        };
         cb.deleteClip    = [this](ArrangementClipModel* c) { onClipDelete(c);    };
         cb.renameClip    = [this](ArrangementClipModel* c) { onClipRename(c);    };
         cb.openClipProperties = [this](ArrangementClipModel* c) { openClipProperties(c); };
@@ -7013,6 +7588,628 @@ namespace ArrangementEditor
     // Standard DAW clip operations
     // =========================================================================
 
+    std::vector<ClipCheckedCopy::Snapshot> ArrangementViewCore::captureCopyAudio(
+        const std::vector<ArrangementClipModel>& models)
+    {
+        std::vector<DAW::ClipID> ids;
+        for (const auto& model:models)
+        {
+            const auto mapped=m_uuidToEngineId.find(model.id);
+            if (mapped==m_uuidToEngineId.end()) return {};
+            ids.push_back(mapped->second);
+        }
+        return captureCopyAudioById(ids);
+    }
+
+    bool ArrangementViewCore::playlistClipUnlocked(const DAW::ClipID& id) const
+    {
+        if (playlistHiddenLockedClips.count(id)) return false;
+        for (const auto& mapping:m_uuidToEngineId)
+            if (mapping.second==id)
+                if (const auto* model=m_clipState.findClip(mapping.first))
+                    return !model->locked;
+        return true; // an alternate take need not have a visible arranger model
+    }
+
+    std::vector<ClipCheckedCopy::Snapshot> ArrangementViewCore::captureCopyAudioById(
+        const std::vector<DAW::ClipID>& ids)
+    {
+        if (!m_engineClipManager || !m_engineAudioFiles || !m_automationManager
+            || !m_clipRegionPlugins || !glueHasVocalTuneState || !glueProjectFile)
+            return {};
+        for (const auto& id:ids)
+        {
+            auto* audio=dynamic_cast<DAW::AudioClip*>(m_engineClipManager->getClip(id));
+            auto cache=m_engineAudioFiles->getCachedAudioSnapshot(id);
+            if (!audio || !cache || (audio->isPeakNormalizeActive()
+                && !cache->hasReversibleNormalization())) return {};
+        }
+        auto snapshots=GlueRender::ClipGlueTransaction::capture(*m_engineClipManager,*m_engineAudioFiles,ids);
+        if (snapshots.size()!=ids.size()) return {};
+        try
+        {
+            for (auto& snapshot:snapshots)
+            {
+                if (m_clipRegionPlugins->hasPluginsForClip(snapshot.id)
+                    && (!m_pluginFormatManager || !glueTransportStopped || !glueTransportStopped())) return {};
+                auto chain=m_clipRegionPlugins->captureClipState(snapshot.id);
+                std::vector<juce::String> pluginIds;
+                for (const auto& entry:chain) pluginIds.push_back(entry.instanceId);
+                if (glueHasVocalTuneState(snapshot.id))
+                {
+                    auto* integration=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+                    auto saved=std::make_shared<apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot>();
+                    if (!integration || !integration->captureEditSnapshot(snapshot.id,*saved)) return {};
+                    auto* clip=dynamic_cast<DAW::AudioClip*>(m_engineClipManager->getClip(snapshot.id));
+                    if (!clip || saved->state.sourceFile!=clip->getSourceFile()) return {};
+                    if (saved->render.valid() && (saved->render.sampleRate!=snapshot.audio->sampleRate
+                        || saved->render.audio->size()!=static_cast<size_t>(snapshot.audio->getBufferRef().getNumSamples())))
+                        return {};
+                    snapshot.tuning=std::move(saved);
+                }
+                snapshot.automation=m_automationManager->captureClipAutomationState(snapshot.id,pluginIds);
+                if (!snapshot.automation.isValid()) return {};
+                if (!chain.empty())
+                    snapshot.fx=std::make_shared<const DAW::ClipRegionPluginCore::ClipStateSnapshot>(std::move(chain));
+            }
+        }
+        catch (...) { return {}; }
+        return snapshots;
+    }
+
+    bool ArrangementViewCore::editPlaylistChecked(const DAW::TrackID& trackId,
+        const juce::StringArray& lanes,const juce::String& renameTo)
+    {
+        if(m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy || !m_engineTrackManager
+            || !m_engineClipManager || !m_engineAudioFiles || !glueProjectFile
+            || !glueTransportStopped || !glueTransportStopped() || lanes.isEmpty()) return false;
+        auto* tracks=m_engineTrackManager;
+        auto* manager=m_engineClipManager;
+        auto* files=m_engineAudioFiles;
+        auto* track=tracks->getTrack(trackId);
+        if(!track) return false;
+        const auto project=glueProjectFile();
+        const auto rate=m_engineSampleRate;
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto guard=[safe,tracks,manager,files,trackId,project,rate,tuning]()
+        {
+            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy && !safe->m_voiceCleanerBusy
+                && safe->m_engineTrackManager==tracks && safe->m_engineClipManager==manager
+                && safe->m_engineAudioFiles==files && safe->m_engineSampleRate==rate
+                && safe->glueProjectFile && safe->glueProjectFile()==project
+                && safe->glueTransportStopped && safe->glueTransportStopped()
+                && tracks->getTrack(trackId)
+                && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
+        };
+        auto changed=[safe,tracks,manager](bool)
+        {
+            if(!safe) return;
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
+            safe->refreshAutoCrossfadesForAllTracks();
+        };
+        if(renameTo.isNotEmpty())
+        {
+            if(lanes.size()!=1 || renameTo.trim().isEmpty()) return false;
+            for(const auto& lane:track->getPlaylists())
+                if(lane.id==lanes[0])
+                    return DAW::CommandManager::getInstance().executeChecked(
+                        std::make_unique<ClipCheckedRenamePlaylist>(*tracks,trackId,lane.id,
+                            lane.name,renameTo.trim(),guard,changed));
+            return false;
+        }
+        if(track->getAuditionPlaylistId().isNotEmpty()) return false;
+        auto before=track->getPlaylistState();
+        auto after=before.createCopy();
+        juce::StringArray unique;
+        for(const auto& id:lanes)
+        {
+            if(id.isEmpty() || id=="main" || id==track->getMainPlaylistId()
+                || id==track->getTargetPlaylistId() || unique.contains(id)) return false;
+            bool found=false;
+            for(int i=after.getNumChildren()-1;i>=0;--i)
+                if(after.getChild(i).getProperty("id").toString()==id)
+                {after.removeChild(i,nullptr);found=true;break;}
+            if(!found) return false;
+            unique.add(id);
+        }
+        std::vector<DAW::ClipID> ids;
+        for(auto* clip:manager->getClipsOnTrack(trackId))
+            if(clip && unique.contains(clip->getPlaylistId()))
+            {
+                if(!dynamic_cast<DAW::AudioClip*>(clip) || !playlistClipUnlocked(clip->getID()))
+                    return false;
+                ids.push_back(clip->getID());
+            }
+        std::unique_ptr<ClipCheckedDelete> removal;
+        if(!ids.empty())
+        {
+            auto snapshots=captureCopyAudioById(ids);
+            if(snapshots.size()!=ids.size()) return false;
+            const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
+            auto validate=[safe,manager](const DAW::ClipID& id)
+            {
+                return safe && manager->getClip(id) && safe->playlistClipUnlocked(id);
+            };
+            removal=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(snapshots),
+                "Delete playlist clips",guard,validate,ClipCheckedDelete::Changed{},fx,true);
+        }
+        return DAW::CommandManager::getInstance().executeChecked(
+            std::make_unique<ClipCheckedRemovePlaylist>(*tracks,*manager,trackId,before,after,
+                unique,std::set<DAW::ClipID>(ids.begin(),ids.end()),std::move(removal),guard,changed));
+    }
+
+    bool ArrangementViewCore::createPlaylistChecked(const DAW::TrackID& trackId,
+        const juce::String& duplicateSource)
+    {
+        if (m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy || !m_engineTrackManager
+            || !m_engineClipManager || !m_engineAudioFiles || !glueProjectFile
+            || !glueTransportStopped || !glueTransportStopped()) return false;
+        auto* tracks=m_engineTrackManager;
+        auto* manager=m_engineClipManager;
+        auto* files=m_engineAudioFiles;
+        auto* track=tracks->getTrack(trackId);
+        if(!track) return false;
+        const auto project=glueProjectFile();
+        const auto rate=m_engineSampleRate;
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto guard=[safe,tracks,manager,files,trackId,project,rate,tuning]()
+        {
+            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy && !safe->m_voiceCleanerBusy
+                && safe->m_engineTrackManager==tracks && safe->m_engineClipManager==manager
+                && safe->m_engineAudioFiles==files && safe->m_engineSampleRate==rate
+                && safe->glueProjectFile && safe->glueProjectFile()==project
+                && safe->glueTransportStopped && safe->glueTransportStopped()
+                && tracks->getTrack(trackId)
+                && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
+        };
+        const auto before=track->getPlaylistState();
+        auto after=before.createCopy();
+        const auto newId=juce::Uuid().toString();
+        juce::StringArray names;
+        bool known=duplicateSource.isEmpty();
+        for(const auto& lane:track->getPlaylists())
+        {
+            names.add(lane.name);
+            known|=lane.id==duplicateSource;
+        }
+        if(!known) return false;
+        int number=1;
+        juce::String name;
+        do {name=track->getName()+"."+juce::String(number++).paddedLeft('0',2);}
+        while(names.contains(name,true));
+        juce::ValueTree lane("Playlist");
+        lane.setProperty("id",newId,nullptr);
+        lane.setProperty("name",name,nullptr);
+        after.addChild(lane,-1,nullptr);
+        after.setProperty("main",newId,nullptr);
+        after.setProperty("target",newId,nullptr);
+        std::vector<DAW::ClipID> ids;
+        if(duplicateSource.isNotEmpty())
+            for(auto* clip:manager->getClipsOnTrack(trackId))
+                if(clip && clip->getPlaylistId()==duplicateSource)
+                {
+                    // Other clip types need their own checked duplication.
+                    if(!dynamic_cast<DAW::AudioClip*>(clip)) return false;
+                    ids.push_back(clip->getID());
+                }
+        std::set<DAW::ClipID> newIds;
+        std::unique_ptr<ClipCheckedCopy> copy;
+        if(!ids.empty())
+        {
+            const auto snapshots=captureCopyAudioById(ids);
+            if(snapshots.size()!=ids.size()) return false;
+            std::vector<ClipCheckedCopy::Destination> dest;
+            for(const auto& item:snapshots)
+            {
+                const auto id=juce::Uuid().toString();
+                newIds.insert(id);
+                dest.push_back({id,trackId,newId,(int64_t)(juce::int64)item.state.getProperty("startPosition")});
+            }
+            auto copyGuard=[guard,safe,manager,newIds]()
+            {
+                if(!guard()) return false;
+                for(const auto& id:newIds)
+                    if(manager->getClip(id) && !safe->playlistClipUnlocked(id)) return false;
+                return true;
+            };
+            const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
+            copy=std::make_unique<ClipCheckedCopy>(*manager,*files,snapshots,dest,
+                "Duplicate playlist clips",copyGuard,ClipCheckedCopy::Changed{},fx);
+        }
+        auto changed=[safe,tracks,manager](bool applied)
+        {
+            if(!safe) return;
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
+            safe->refreshAutoCrossfadesForAllTracks();
+            if(safe->onClipEditInfoChanged)
+                safe->onClipEditInfoChanged(applied?"Playlist created":"Playlist creation undone");
+        };
+        return DAW::CommandManager::getInstance().executeChecked(
+            std::make_unique<ClipCheckedCreatePlaylist>(*tracks,*manager,trackId,before,after,
+                track->getAuditionPlaylistId(),newId,std::move(newIds),std::move(copy),guard,changed,
+                duplicateSource.isEmpty()?"New Playlist":"Duplicate Playlist"));
+    }
+
+    bool ArrangementViewCore::promotePlaylistRangeChecked(const DAW::TrackID& trackId,
+        const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
+    {
+        auto fail=[this]()
+        {
+            if (onClipEditInfoChanged) onClipEditInfoChanged("Cannot safely promote this range. Stop playback and check locks, processing and source audio.");
+            return false;
+        };
+        if (begin<0 || end<=begin || source==target || source.isEmpty() || target.isEmpty()
+            || m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy || !m_engineTrackManager
+            || !m_engineClipManager || !m_engineAudioFiles || !glueProjectFile
+            || !glueTransportStopped || !glueTransportStopped()) return fail();
+        auto* tracks=m_engineTrackManager;
+        auto* manager=m_engineClipManager;
+        auto* files=m_engineAudioFiles;
+        const auto project=glueProjectFile();
+        const auto rate=m_engineSampleRate;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        auto guard=[safe,tracks,manager,files,project,rate,tuning,trackId,source,target]()
+        {
+            if (!safe || safe->m_viewOnlyMode || safe->glueRenderBusy || safe->m_voiceCleanerBusy
+                || safe->m_engineTrackManager!=tracks || safe->m_engineClipManager!=manager
+                || safe->m_engineAudioFiles!=files || safe->m_engineSampleRate!=rate
+                || !safe->glueProjectFile || safe->glueProjectFile()!=project
+                || !safe->glueTransportStopped || !safe->glueTransportStopped()
+                || (tuning && (!safe->editVocalTuneIntegration || safe->editVocalTuneIntegration()!=tuning)))
+                return false;
+            auto* track=tracks->getTrack(trackId);
+            if (!track) return false;
+            bool hasSource=false,hasTarget=false;
+            for (const auto& p:track->getPlaylists())
+            {
+                hasSource|=p.id==source;
+                hasTarget|=p.id==target;
+            }
+            return hasSource && hasTarget;
+        };
+        if (!guard()) return fail();
+        std::vector<DAW::ClipID> sourceIds,targetIds;
+        for (auto* clip:manager->getClipsOnTrack(trackId))
+        {
+            if (!clip || (clip->getPlaylistId()!=source && clip->getPlaylistId()!=target)) continue;
+            auto* audio=dynamic_cast<DAW::AudioClip*>(clip);
+            int64_t first=0,last=0;
+            if (!playlistClipSpan(*clip,first,last)) return fail();
+            if (first>=end || last<=begin) continue;
+            // Unrelated stretched material outside the selection is harmless.
+            if (audio && audio->getProcessedTimelineLength()!=audio->getLength()) return fail();
+            if (!audio || !playlistClipUnlocked(clip->getID())) return fail();
+            if (audio->getAutoCrossfadeState().hasAnyRange()) return fail();
+            (clip->getPlaylistId()==source?sourceIds:targetIds).push_back(clip->getID());
+        }
+        if (sourceIds.empty()) return fail();
+        auto from=captureCopyAudioById(sourceIds);
+        auto covered=captureCopyAudioById(targetIds);
+        if (from.size()!=sourceIds.size() || covered.size()!=targetIds.size()) return fail();
+        std::vector<ClipCheckedCopy::Snapshot> pieces;
+        std::vector<ClipCheckedCopy::Destination> dest;
+        for (const auto& item:from)
+            if (!planPlaylistReplacementTails(item,begin,end,rate,pieces,dest,true)) return fail();
+        if (pieces.empty()) return fail();
+        for (auto& d:dest) d.playlist=target;
+        for (const auto& item:covered)
+            if (!planPlaylistReplacementTails(item,begin,end,rate,pieces,dest)) return fail();
+        // Source overlaps need a separate layered-comp policy, never silently
+        // pick one region. All emitted intervals must be disjoint.
+        for (size_t i=0;i<dest.size();++i)
+            for (size_t j=i+1;j<dest.size();++j)
+            {
+                const auto li=(int64_t)(juce::int64)pieces[i].state.getProperty("length");
+                const auto lj=(int64_t)(juce::int64)pieces[j].state.getProperty("length");
+                if (dest[i].start<dest[j].start+lj && dest[j].start<dest[i].start+li) return fail();
+            }
+        const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
+        auto copyGuard=[guard,manager,pieces,dest,safe]()
+        {
+            if (!guard() || !playlistTailDestinationsClear(*manager,pieces,dest)) return false;
+            for(const auto& d:dest)
+                if (manager->getClip(d.id) && !safe->playlistClipUnlocked(d.id)) return false;
+            return true;
+        };
+        auto changed=[safe,tracks,manager](bool applied)
+        {
+            if (!safe) return;
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
+            safe->refreshAutoCrossfadesForAllTracks();
+            if (safe->onClipEditInfoChanged)
+                safe->onClipEditInfoChanged(applied?"Promoted highlight to target":"Playlist promotion undone");
+        };
+        auto validate=[safe,manager](const DAW::ClipID& id)
+        {
+            return safe && manager->getClip(id) && safe->playlistClipUnlocked(id);
+        };
+        std::unique_ptr<DAW::Command> action;
+        if (covered.empty())
+            action=std::make_unique<ClipCheckedCopy>(*manager,*files,pieces,dest,
+                "Promote Playlist Selection",copyGuard,changed,fx);
+        else
+        {
+            auto preflight=playlistReplacementPreflight(*manager,playlistOriginalSpans(covered),
+                playlistCopySpans(pieces,dest),guard);
+            auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
+                "Replace target range",guard,validate,ClipCheckedDelete::Changed{},fx,true);
+            auto copy=std::make_unique<ClipCheckedCopy>(*manager,*files,pieces,dest,
+                "Copy selected phrase and retain edges",copyGuard,ClipCheckedCopy::Changed{},fx);
+            action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),std::move(copy),
+                "Promote Playlist Selection",changed,preflight);
+        }
+        return DAW::CommandManager::getInstance().executeChecked(std::move(action)) || fail();
+    }
+
+    bool ArrangementViewCore::publishCopiedAudio(
+        const std::vector<ClipCheckedCopy::Snapshot>& sources,
+        const std::vector<ArrangementClipModel>& destinations, const juce::String& label,
+        const juce::String& playlistOverride)
+    {
+        auto fail = [this]()
+        {
+            const juce::String message = "Cannot safely copy selected audio. Stop playback and verify clip processing and destination tracks.";
+            if (onClipEditInfoChanged) onClipEditInfoChanged(message);
+            juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"APEX Edit",message);
+            return false;
+        };
+        if (sources.empty() || sources.size()!=destinations.size() || m_viewOnlyMode
+            || glueRenderBusy || m_voiceCleanerBusy || !m_engineTrackManager
+            || !m_engineClipManager || !m_engineAudioFiles || !glueTransportStopped
+            || !glueTransportStopped() || !glueProjectFile) return fail();
+        const int master = m_engineTrackManager->hasMasterTrack()?1:0;
+        std::vector<ClipCheckedCopy::Destination> dest;
+        std::vector<DAW::ClipID> coveredClips;
+        std::set<DAW::ClipID> coveredIds;
+        for (const auto& model : destinations)
+        {
+            const int index=model.trackIndex-master;
+            if (index<0 || index>=m_engineTrackManager->getNumTracks()
+                || !std::isfinite(model.startTime) || model.startTime<0) return fail();
+            auto* track=m_engineTrackManager->getTrack(index);
+            if (!track) return fail();
+            const auto& source = sources[dest.size()];
+            const auto playlist = playlistOverride.isEmpty() ? track->getMainPlaylistId() : playlistOverride;
+            auto start = (int64_t)std::llround(model.startTime*m_engineSampleRate);
+            if (playlistOverride.isNotEmpty())
+            {
+                if (source.state.getProperty("trackID").toString()!=track->getID()
+                    || source.state.getProperty("playlistId").toString()==playlist
+                    || std::none_of(track->getPlaylists().begin(),track->getPlaylists().end(),
+                        [&](const auto& p){return p.id==playlist;})) return fail();
+                DAW::AudioClip sourceShape(source.id,"Playlist copy span");
+                sourceShape.restoreState(source.state);
+                if (sourceShape.getProcessedTimelineLength()!=sourceShape.getLength()) return fail();
+                start = (int64_t)(juce::int64)source.state.getProperty("startPosition");
+                const auto length = (int64_t)(juce::int64)source.state.getProperty("length");
+                if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length) return fail();
+                for (auto* other : m_engineClipManager->getClipsOnTrack(track->getID()))
+                {
+                    if (!other || other->getPlaylistId()!=playlist) continue;
+                    int64_t otherFirst=0,otherLast=0;
+                    if (!playlistClipSpan(*other,otherFirst,otherLast)) return fail();
+                    if (otherFirst>=start+length || otherLast<=start) continue;
+                    // A partial intersection must be planned from the full
+                    // captured snapshot before any destination audio is removed.
+                    if (sources.size()!=1 || !dynamic_cast<DAW::AudioClip*>(other)) return fail();
+                    if (!coveredIds.insert(other->getID()).second) continue;
+                    if (!playlistClipUnlocked(other->getID())) return fail();
+                    coveredClips.push_back(other->getID());
+                }
+            }
+            dest.push_back({juce::Uuid().toString(),track->getID(),playlist,start});
+        }
+        auto* manager=m_engineClipManager;
+        auto* files=m_engineAudioFiles;
+        const auto project=glueProjectFile();
+        const auto rate=m_engineSampleRate;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        std::vector<int64_t> lengths;
+        for (const auto& source : sources) lengths.push_back((int64_t)(juce::int64)source.state.getProperty("length"));
+        auto baseGuard=[safe,project,rate,manager,files,tuning]()
+        {
+            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy
+                && !safe->m_voiceCleanerBusy
+                && safe->m_engineClipManager==manager && safe->m_engineAudioFiles==files
+                && safe->m_engineSampleRate==rate && safe->glueProjectFile
+                && safe->glueProjectFile()==project && safe->glueTransportStopped
+                && safe->glueTransportStopped()
+                && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
+        };
+        auto guard=[safe,manager,dest,playlistOverride,lengths,baseGuard]()
+        {
+            if (!baseGuard()) return false;
+            if (safe && playlistOverride.isNotEmpty())
+            {
+                if (!safe->m_engineTrackManager) return false;
+                if (safe->m_engineClipManager!=manager) return false;
+                for (std::size_t i=0;i<dest.size();++i)
+                {
+                    const auto& d=dest[i];
+                    auto* track=safe->m_engineTrackManager->getTrack(d.track);
+                    if (!track) return false;
+                    const auto& lanes=track->getPlaylists();
+                    if (std::none_of(lanes.begin(),lanes.end(),
+                        [&](const auto& p){return p.id==d.playlist;})) return false;
+                    if (manager->getClip(d.id) && !safe->playlistClipUnlocked(d.id)) return false;
+                    // Undo removes our own clip; initial apply and redo must
+                    // not place a duplicate over audio added in the meantime.
+                    if (!manager->getClip(d.id))
+                        for (auto* other:manager->getClipsOnTrack(d.track))
+                        {
+                            if (!other || other->getPlaylistId()!=d.playlist) continue;
+                            int64_t first=0,last=0;
+                            if (!playlistClipSpan(*other,first,last)
+                                || (first<d.start+lengths[i] && last>d.start)) return false;
+                        }
+                }
+            }
+            return true;
+        };
+        auto changed=[safe,dest,playlistOverride](bool applied)
+        {
+            if (!safe) return;
+            std::set<juce::Uuid> selected;
+            if (applied)
+                for (const auto& mapping:safe->m_uuidToEngineId)
+                    for (const auto& d:dest)
+                        if (mapping.second==d.id) selected.insert(mapping.first);
+            if (playlistOverride.isEmpty()) safe->m_selection.setSelection(selected);
+            safe->refreshAutoCrossfadesForAllTracks();
+            if (playlistOverride.isNotEmpty() && safe->onClipEditInfoChanged)
+                safe->onClipEditInfoChanged(applied ? "Copied to playlist" : "Playlist copy undone");
+        };
+        const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
+        std::unique_ptr<DAW::Command> action;
+        if (coveredClips.empty())
+            action=std::make_unique<ClipCheckedCopy>(*manager,*files,sources,dest,label,guard,changed,fx);
+        else
+        {
+            // Capture target attachments before making any modification.
+            auto covered=captureCopyAudioById(coveredClips);
+            if (covered.size()!=coveredClips.size()) return fail();
+            auto validate=[safe,manager](const DAW::ClipID& id)
+            {
+                return safe && manager->getClip(id) && safe->playlistClipUnlocked(id);
+            };
+            std::vector<ClipCheckedCopy::Snapshot> tails;
+            std::vector<ClipCheckedCopy::Destination> tailDest;
+            for (const auto& old:covered)
+            {
+                const auto* live=dynamic_cast<DAW::AudioClip*>(manager->getClip(old.id));
+                const auto first=dest.front().start, last=first+lengths.front();
+                if (!live || live->getProcessedTimelineLength()!=live->getLength()
+                    || ((live->getStartPosition()<first || live->getEndPosition()>last)
+                        && live->getAutoCrossfadeState().hasAnyRange())
+                    || !planPlaylistReplacementTails(old,first,last,rate,tails,tailDest)) return fail();
+            }
+            auto targetGuard=[baseGuard,safe,dest]()
+            {
+                if (!baseGuard() || !safe->m_engineTrackManager) return false;
+                for (const auto& d:dest)
+                {
+                    auto* t=safe->m_engineTrackManager->getTrack(d.track);
+                    if (!t || std::none_of(t->getPlaylists().begin(),t->getPlaylists().end(),
+                        [&](const auto& p){return p.id==d.playlist;})) return false;
+                }
+                return true;
+            };
+            auto after=playlistCopySpans(sources,dest);
+            auto edges=playlistCopySpans(tails,tailDest);
+            after.insert(after.end(),edges.begin(),edges.end());
+            auto preflight=playlistReplacementPreflight(*manager,playlistOriginalSpans(covered),
+                std::move(after),targetGuard);
+            auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
+                "Replace covered playlist clips",targetGuard,validate,ClipCheckedDelete::Changed{},fx,true);
+            std::unique_ptr<DAW::Command> copy=std::make_unique<ClipCheckedCopy>(*manager,*files,
+                sources,dest,label,guard,ClipCheckedCopy::Changed{},fx);
+            if (!tails.empty())
+            {
+                auto tailGuard=[targetGuard,manager,tails,tailDest,safe]()
+                {
+                    if (!targetGuard() || !playlistTailDestinationsClear(*manager,tails,tailDest)) return false;
+                    for(const auto& d:tailDest)
+                        if (manager->getClip(d.id) && !safe->playlistClipUnlocked(d.id)) return false;
+                    return true;
+                };
+                auto retain=std::make_unique<ClipCheckedCopy>(*manager,*files,tails,tailDest,
+                    "Retain playlist edges",tailGuard,ClipCheckedCopy::Changed{},fx);
+                copy=std::make_unique<ClipCheckedPlaylistReplace>(std::move(copy),
+                    std::move(retain),"Copy and retain edges");
+            }
+            action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),std::move(copy),label,changed,preflight);
+        }
+        if (!DAW::CommandManager::getInstance().executeChecked(std::move(action))) return fail();
+        return true;
+    }
+
+    bool ArrangementViewCore::deleteAudioSnapshotsChecked(
+        const std::vector<ArrangementClipModel>& snapshots, const juce::String& label)
+    {
+        auto fail = [this](const juce::String& why)
+        {
+            if (onClipEditInfoChanged) onClipEditInfoChanged(why);
+            juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, "APEX " + juce::String("Edit"), why);
+            return false;
+        };
+        if (snapshots.empty() || m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy)
+            return false;
+        if (!m_engineClipManager || !m_engineAudioFiles || !glueProjectFile || !glueTransportStopped
+            || !glueTransportStopped() || !m_automationManager || !m_clipRegionPlugins || !glueHasVocalTuneState)
+            return fail("Stop playback/recording. The complete clip state must be available.");
+        const auto project = glueProjectFile();
+        auto* manager = m_engineClipManager;
+        auto* files = m_engineAudioFiles;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        auto guard = [safe, project, manager, files, tuning]
+        {
+            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy
+                && safe->m_engineClipManager == manager && safe->m_engineAudioFiles == files
+                && safe->glueProjectFile && safe->glueProjectFile() == project
+                && safe->glueTransportStopped && safe->glueTransportStopped()
+                && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
+        };
+        auto validate = [safe, manager](const DAW::ClipID& id)
+        {
+            if (!safe || !safe->m_clipRegionPlugins || !safe->m_automationManager
+                || !safe->glueHasVocalTuneState) return false;
+            auto* audio = dynamic_cast<DAW::AudioClip*>(manager->getClip(id));
+            if (!audio
+                 || (audio->isPeakNormalizeActive() && (!safe->m_engineAudioFiles
+                    || !safe->m_engineAudioFiles->getCachedAudioSnapshot(id)
+                    || !safe->m_engineAudioFiles->getCachedAudioSnapshot(id)->hasReversibleNormalization())))
+                return false;
+            std::vector<juce::String> pluginIds;
+            for (const auto& entry:safe->m_clipRegionPlugins->getEntriesForClip(id))
+                pluginIds.push_back(entry.instanceId);
+            if (!pluginIds.empty() && !safe->m_pluginFormatManager) return false;
+            for (const auto& mapping : safe->m_uuidToEngineId)
+                if (mapping.second == id)
+                    if (const auto* model = safe->m_clipState.findClip(mapping.first))
+                        return !model->locked;
+            return false;
+        };
+        std::vector<DAW::ClipID> ids;
+        for (const auto& snapshot : snapshots)
+        {
+            const auto found = m_uuidToEngineId.find(snapshot.id);
+            if (found == m_uuidToEngineId.end())
+                return fail("Clip identity is missing. No clips changed.");
+            if (!manager->getClip(found->second))
+                return fail("Clip is no longer in the project. No clips changed.");
+            if (snapshot.locked) return fail("Unlock the selected clip before editing.");
+            if (!files->getCachedAudioSnapshot(found->second))
+                return fail("The clip audio is not loaded. No clips changed.");
+            if (!validate(found->second))
+                return fail("Clip processing cannot be restored safely. No clips changed.");
+            ids.push_back(found->second);
+        }
+        auto captured = captureCopyAudio(snapshots);
+        if (captured.size() != ids.size())
+            return fail("Could not preserve the selected audio. No clips changed.");
+        auto changed = [safe, ids](bool deleted)
+        {
+            if (!safe) return;
+            std::set<juce::Uuid> selected;
+            if (!deleted)
+                for (const auto& mapping : safe->m_uuidToEngineId)
+                    if (std::find(ids.begin(),ids.end(),mapping.second) != ids.end())
+                        selected.insert(mapping.first);
+            safe->m_selection.setSelection(selected);
+            safe->refreshAutoCrossfadesForAllTracks();
+        };
+        if (!DAW::CommandManager::getInstance().executeChecked(std::make_unique<ClipCheckedDelete>(
+                *manager,*files,std::move(captured),label,guard,validate,changed,
+                CheckedClipFx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning})))
+            return fail("Edit could not be safely committed.");
+        return true;
+    }
+
     void ArrangementViewCore::onClipCut(ArrangementClipModel* clip)
     {
         purgeInvalidSelectedClips();
@@ -7024,10 +8221,24 @@ namespace ArrangementEditor
         }
         DBG("[CRASH TRACE] action=clip_cut file=ArrangementViewCore track=" << clip->trackIndex
             << " clip=" << formatUuidShort(clip->id));
-        m_clipboardClips.assign(1, *clip);
+        ArrangementClipModel snapshot = *clip;
+        if (m_engineClipManager)
+        {
+            auto audio = captureCopyAudio({snapshot});
+            if (audio.size()==1 && deleteAudioSnapshotsChecked({snapshot}, "Cut Clip"))
+            {
+                m_clipboardAudio=std::move(audio);
+                m_clipboardProject=glueProjectFile();
+                m_clipboardRate=m_engineSampleRate;
+                m_clipboardClips.assign(1, snapshot);
+                m_clipboardWasCut = true;
+            }
+            return;
+        }
+        if (snapshot.locked || m_viewOnlyMode) return;
+        m_clipboardClips.assign(1, snapshot);
         m_clipboardWasCut = true;
 
-        ArrangementClipModel snapshot = *clip;
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             "Cut Clip",
             [this, snapshot]() { m_clipState.removeClip(snapshot.id); m_selection.deselectAll(); },
@@ -7045,6 +8256,14 @@ namespace ArrangementEditor
         }
         DBG("[CRASH TRACE] action=clip_copy file=ArrangementViewCore track=" << clip->trackIndex
             << " clip=" << formatUuidShort(clip->id));
+        if (m_engineClipManager)
+        {
+            auto audio=captureCopyAudio({*clip});
+            if (audio.size()!=1) { if(onClipEditInfoChanged) onClipEditInfoChanged("Copy: unsupported clip state."); return; }
+            m_clipboardAudio=std::move(audio);
+            m_clipboardProject=glueProjectFile();
+            m_clipboardRate=m_engineSampleRate;
+        }
         m_clipboardClips.assign(1, *clip);
         m_clipboardWasCut = false;
     }
@@ -7064,6 +8283,25 @@ namespace ArrangementEditor
 
         if (snapshots.empty()) return;
 
+        if (m_engineClipManager)
+        {
+            auto audio=captureCopyAudio(snapshots);
+            if (audio.size()!=snapshots.size())
+            {
+                juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"APEX Edit",
+                    "Copy/Cut cannot preserve the selected clip processing. Nothing changed.");
+                return;
+            }
+            if (cut && !deleteAudioSnapshotsChecked(snapshots,snapshots.size()>1?"Cut Clips":"Cut Clip")) return;
+            m_clipboardAudio=std::move(audio);
+            m_clipboardProject=glueProjectFile();
+            m_clipboardRate=m_engineSampleRate;
+            m_clipboardClips=snapshots;
+            m_clipboardWasCut=cut;
+            return;
+        }
+        if (cut && (m_viewOnlyMode || std::any_of(snapshots.begin(),snapshots.end(),
+            [](const auto& clip) { return clip.locked; }))) return;
         m_clipboardClips = snapshots;
         m_clipboardWasCut = cut;
 
@@ -7095,7 +8333,18 @@ namespace ArrangementEditor
         auto selected = m_selection.getSelectedIds();
         if (selected.empty()) return;
 
-        // Duplicate EVERY selected clip, each placed right after its source.
+        // Duplicate the selection as a single arrangement, including gaps.
+        double earliest = std::numeric_limits<double>::max(), latest = 0.0;
+        for (const auto& id : selected)
+            if (auto* clip = m_clipState.findClip(id))
+            {
+                earliest = std::min(earliest, clip->startTime);
+                latest = std::max(latest, clip->startTime + clip->visualLength());
+            }
+        if (!std::isfinite(earliest) || latest <= earliest) return;
+        const auto rate = juce::jmax(1.0, m_engineSampleRate);
+        const auto displacement = (int64_t)std::llround(latest * rate)
+            - (int64_t)std::llround(earliest * rate);
         std::vector<ArrangementClipModel> dupes;
         dupes.reserve(selected.size());
         for (auto& id : selected)
@@ -7104,12 +8353,19 @@ namespace ArrangementEditor
             {
                 ArrangementClipModel dupe = *c;
                 dupe.id        = juce::Uuid();          // new unique ID
-                dupe.startTime = c->startTime + c->length;
+                dupe.startTime = translatedDragTime(c->startTime, displacement);
                 dupes.push_back(dupe);
             }
         }
 
         if (dupes.empty()) return;
+        if (m_engineClipManager)
+        {
+            std::vector<ArrangementClipModel> originals;
+            for(const auto& id:selected) if(auto* clip=m_clipState.findClip(id)) originals.push_back(*clip);
+            publishCopiedAudio(captureCopyAudio(originals),dupes,dupes.size()>1?"Duplicate Clips":"Duplicate Clip");
+            return;
+        }
 
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             dupes.size() > 1 ? "Duplicate Clips" : "Duplicate Clip",
@@ -7138,7 +8394,12 @@ namespace ArrangementEditor
             << " clip=" << formatUuidShort(clip->id));
         ArrangementClipModel dupe = *clip;
         dupe.id        = juce::Uuid();          // new unique ID
-        dupe.startTime = clip->startTime + clip->length;
+        dupe.startTime = clip->startTime + clip->visualLength();
+        if (m_engineClipManager)
+        {
+            publishCopiedAudio(captureCopyAudio({*clip}),{dupe},"Duplicate Clip");
+            return;
+        }
 
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             "Duplicate Clip",
@@ -7154,6 +8415,12 @@ namespace ArrangementEditor
             << " clip=" << formatUuidShort(clip->id));
 
         ArrangementClipModel snapshot = *clip;
+        if (m_engineClipManager)
+        {
+            deleteAudioSnapshotsChecked({snapshot}, "Delete Clip");
+            return;
+        }
+        if (snapshot.locked || m_viewOnlyMode) return;
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             "Delete Clip",
             [this, snapshot]() { m_selection.deselectClip(snapshot.id); m_clipState.removeClip(snapshot.id); },
@@ -7265,8 +8532,23 @@ namespace ArrangementEditor
             anchorTrack = juce::jmin(anchorTrack, c.trackIndex);
         }
 
-        const double timeDelta  = time - anchorTime;
-        const int    trackDelta = trackIndex - anchorTrack;
+        if (!std::isfinite(time)) return;
+        const double rate = juce::jmax(1.0, m_engineSampleRate);
+        const auto first = (int64_t)std::llround(anchorTime * rate);
+        int64_t last = first;
+        int lastTrack = anchorTrack;
+        for (const auto& clip : m_clipboardClips)
+        {
+            last = std::max(last, (int64_t)std::llround(clip.startTime * rate));
+            lastTrack = std::max(lastTrack, clip.trackIndex);
+        }
+        const int firstAllowed = m_engineTrackManager && m_engineTrackManager->hasMasterTrack() ? 1 : 0;
+        const int lastAllowed = m_engineTrackManager ? firstAllowed + m_engineTrackManager->getNumTracks()-1
+            : getArrangementTrackCount()-1;
+        if (lastTrack - anchorTrack > lastAllowed - firstAllowed
+            || anchorTrack < firstAllowed || lastTrack > lastAllowed) return;
+        const auto delta = ClipGroupMoveCore::clamp((int64_t)std::llround(time * rate)-first,
+            trackIndex-anchorTrack, first, last, anchorTrack, lastTrack, firstAllowed, lastAllowed);
 
         std::vector<ArrangementClipModel> pastedClips;
         pastedClips.reserve(m_clipboardClips.size());
@@ -7274,11 +8556,27 @@ namespace ArrangementEditor
         {
             ArrangementClipModel pasted = c;
             pasted.id         = juce::Uuid();      // fresh ID
-            pasted.startTime  = c.startTime + timeDelta;
-            pasted.trackIndex = clampTrackIndex(c.trackIndex + trackDelta);
+            pasted.startTime  = translatedDragTime(c.startTime, delta.samples);
+            pasted.trackIndex = c.trackIndex + delta.tracks;
             pastedClips.push_back(pasted);
         }
 
+        if (m_engineClipManager)
+        {
+            if (!glueProjectFile || glueProjectFile()!=m_clipboardProject || m_engineSampleRate!=m_clipboardRate)
+            {
+                if(onClipEditInfoChanged) onClipEditInfoChanged("Clipboard belongs to another project or sample rate.");
+                return;
+            }
+            if (publishCopiedAudio(m_clipboardAudio,pastedClips,pastedClips.size()>1?"Paste Clips":"Paste Clip")
+                && m_clipboardWasCut)
+            {
+                m_clipboardClips.clear();
+                m_clipboardAudio.clear();
+                m_clipboardWasCut=false;
+            }
+            return;
+        }
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             pastedClips.size() > 1 ? "Paste Clips" : "Paste Clip",
             [this, pastedClips]()
@@ -7313,7 +8611,7 @@ namespace ArrangementEditor
                                              juce::Point<int> localPos,
                                              juce::ModifierKeys mods)
     {
-        if (!clip) return;
+        if (!clip || clip->locked || m_viewOnlyMode) return;
         auto* renderer = findClipRendererFor(clip->id);
         if (!renderer) return;
 
@@ -7337,6 +8635,7 @@ namespace ArrangementEditor
 
         auto addDragItem = [this](const ArrangementClipModel& sourceClip)
         {
+            if (sourceClip.locked) return;
             for (const auto& existing : m_drag.items)
                 if (existing.clipId == sourceClip.id)
                     return;
@@ -7349,11 +8648,9 @@ namespace ArrangementEditor
             }
             else
             {
-                const int trackH = (int)m_zoom.getTrackHeightPx();
-                const int x = timeToScreenX(sourceClip.startTime);
-                const int y = arrangementContentTop() + sourceClip.trackIndex * trackH;
-                const int w = juce::jmax(4, timeToScreenX(sourceClip.visualLength()));
-                bounds = { x, y, w, trackH - 2 };
+                // Offscreen clips must use the same lane origin and playlist
+                // expansion as rendered clips when a group drag starts.
+                bounds = projectClipBounds(sourceClip);
             }
 
             m_drag.clipIds.push_back(sourceClip.id);
@@ -7445,23 +8742,15 @@ namespace ArrangementEditor
         // Duplicate drags keep their original renderers in place and show a ghost.
         if (m_drag.active && !m_drag.duplicate)
         {
-            const int newAnchorX = computeSnappedDragAnchorX();
-            const int newAnchorY = m_drag.currentMouse.y - m_drag.mouseOffsetY;
-            const int rawDx = newAnchorX - m_drag.anchorOriginalBounds.getX();
-            const int dx = m_lockHorizontal ? 0 : rawDx;
-            const int dy = newAnchorY - m_drag.anchorOriginalBounds.getY();
-
-            const int trackH    = (int)m_zoom.getTrackHeightPx();
-            const int trackDelta = (getInlineExpandedLaneIndex() >= 0 ? 0
-            : (dy + (dy >= 0 ? trackH / 2 : -(trackH / 2))) / trackH);
-            const int snappedDy  = trackDelta * trackH;
+            const auto delta = computeGroupDragDelta();
 
             for (const auto& item : m_drag.items)
             {
                 if (auto* renderer = findClipRendererFor(item.clipId))
                 {
-                    renderer->setBounds(item.bounds.getX() + dx,
-                                        item.bounds.getY() + snappedDy,
+                    renderer->setBounds(timeToScreenX(translatedDragTime(item.clip.startTime, delta.first)),
+                                        item.bounds.getY() + getLaneTopForIndex(item.clip.trackIndex + delta.second)
+                                            - getLaneTopForIndex(item.clip.trackIndex),
                                         item.bounds.getWidth(),
                                         item.bounds.getHeight());
                 }
@@ -7482,27 +8771,44 @@ namespace ArrangementEditor
             return;
         }
         purgeInvalidSelectedClips();
+        // Reject the entire move if any captured target became locked, was
+        // deleted, or moved while the pointer was held.
+        for (const auto& item : m_drag.items)
+        {
+            const auto* current = m_clipState.findClip(item.clipId);
+            if (!current || current->locked || current->trackIndex != item.clip.trackIndex
+                || current->startTime != item.clip.startTime || current->length != item.clip.length)
+            {
+                cancelClipDragForTouchNavigation();
+                return;
+            }
+        }
 
-        // Compute delta in pixels
-        const int newAnchorX  = computeSnappedDragAnchorX();
-        const int newAnchorY  = m_drag.currentMouse.y - m_drag.mouseOffsetY;
-        const int rawDx = newAnchorX - m_drag.anchorOriginalBounds.getX();
-        const int dx = m_lockHorizontal ? 0 : rawDx;
-        const int dy = newAnchorY - m_drag.anchorOriginalBounds.getY();
-
-        const int trackH     = (int)m_zoom.getTrackHeightPx();
-        const int contentTop = arrangementContentTop();
-        const int trackDelta  = (getInlineExpandedLaneIndex() >= 0 ? 0
-            : (dy + (dy >= 0 ? trackH / 2 : -(trackH / 2))) / trackH);
-        const int snappedDy   = trackDelta * trackH;
+        const auto delta = computeGroupDragDelta();
+        const int trackDelta = delta.second;
         std::vector<juce::Uuid> committedIds;
 
         const bool shouldDuplicateOnCommit = m_drag.duplicate;
+        if (shouldDuplicateOnCommit && m_engineClipManager)
+        {
+            std::vector<ArrangementClipModel> originals, copies;
+            for (const auto& item:m_drag.items)
+            {
+                originals.push_back(item.clip);
+                auto copy=item.clip;
+                copy.id=juce::Uuid();
+                copy.startTime=translatedDragTime(copy.startTime,delta.first);
+                copy.trackIndex+=delta.second;
+                copies.push_back(copy);
+            }
+            cancelClipDragForTouchNavigation();
+            publishCopiedAudio(captureCopyAudio(originals),copies,copies.size()>1?"Duplicate Clips":"Duplicate Clip");
+            return;
+        }
 
         appendDebugLog("[commitDrag] duplicate=" + juce::String(shouldDuplicateOnCommit ? "true" : "false")
             + " itemCount=" + juce::String((int)m_drag.items.size())
-            + " dx=" + juce::String(dx)
-            + " dy=" + juce::String(dy)
+            + " deltaSamples=" + juce::String((juce::int64)delta.first)
             + " trackDelta=" + juce::String(trackDelta));
 
         // Move or duplicate every captured clip by the same delta.
@@ -7520,9 +8826,8 @@ namespace ArrangementEditor
                 auto* c = m_clipState.findClip(item.clipId);
                 if (c == nullptr) continue;
 
-                const int newX       = juce::jmax(0, item.bounds.getX() + dx);
-                const double newTime = juce::jmax(0.0, screenXToTime(newX));
-                const int newTrack   = clampTrackIndex(item.clip.trackIndex + trackDelta);
+                const double newTime = translatedDragTime(item.clip.startTime, delta.first);
+                const int newTrack = item.clip.trackIndex + trackDelta;
 
                 if (shouldDuplicateOnCommit)
                 {
@@ -7683,21 +8988,19 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::drawGhost(juce::Graphics& g)
     {
-        // Compute pixel delta from drag anchor
-        const int newAnchorX  = computeSnappedDragAnchorX();
-        const int newAnchorY  = m_drag.currentMouse.y - m_drag.mouseOffsetY;
-        const int rawDx = newAnchorX - m_drag.anchorOriginalBounds.getX();
-        const int dx = m_lockHorizontal ? 0 : rawDx;
-        const int dy = newAnchorY - m_drag.anchorOriginalBounds.getY();
-
-        const int trackH     = (int)m_zoom.getTrackHeightPx();
+        const auto delta = computeGroupDragDelta();
+        const int trackDelta = delta.second;
+        const int trackH = juce::jmax(1, (int)m_zoom.getTrackHeightPx());
         const int contentTop = arrangementContentTop();
         const int trackCount = getArrangementTrackCount();
-
-        // Snap dy to nearest track lane increment
-        const int trackDelta  = (getInlineExpandedLaneIndex() >= 0 ? 0
-            : (dy + (dy >= 0 ? trackH / 2 : -(trackH / 2))) / trackH);
-        const int snappedDy   = trackDelta * trackH;
+        const auto* anchor = m_clipState.findClip(m_drag.clipId);
+        const int newAnchorX = anchor ? timeToScreenX(translatedDragTime(anchor->startTime, delta.first))
+                                      : m_drag.anchorOriginalBounds.getX();
+        auto translatedY = [&](const auto& item)
+        {
+            return item.bounds.getY() + getLaneTopForIndex(item.clip.trackIndex + trackDelta)
+                - getLaneTopForIndex(item.clip.trackIndex);
+        };
 
         appendDebugLog("[drawGhost] active=" + juce::String(m_drag.active ? "true" : "false")
             + " duplicate=" + juce::String(m_drag.duplicate ? "true" : "false")
@@ -7705,8 +9008,7 @@ namespace ArrangementEditor
 
         // One-time draw of the drop-lane highlight for the anchor clip
         {
-            const int destTrack = clampTrackIndex(getLaneIndexForY(
-                m_drag.anchorOriginalBounds.getY() + snappedDy));
+            const int destTrack = anchor ? anchor->trackIndex + trackDelta : 0;
             const int laneY = getLaneTopForIndex(destTrack);
             const auto* anchorClip = m_clipState.findClip(m_drag.clipId);
             if (anchorClip)
@@ -7727,15 +9029,14 @@ namespace ArrangementEditor
         for (const auto& item : m_drag.items)
         {
             const auto& clip = item.clip;
-            const int origX  = item.bounds.getX();
             const int clipW  = juce::jmax(4, item.bounds.getWidth());
             const int clipH  = juce::jmax(8, item.bounds.getHeight());
 
             // Use the captured renderer Y so ghosts follow the exact visual rows
             // where the selected clips started, including cross-track selections.
-            const int ghostY = item.bounds.getY() + snappedDy;
-            const int destTrack = clampTrackIndex(getLaneIndexForY(ghostY));
-            const int ghostX = origX + dx;
+            const int ghostY = translatedY(item);
+            const int destTrack = item.clip.trackIndex + trackDelta;
+            const int ghostX = timeToScreenX(translatedDragTime(item.clip.startTime, delta.first));
 
             const juce::Rectangle<float> ghostRect((float)ghostX,
                                                    (float)ghostY + 1.f,
@@ -7880,9 +9181,9 @@ namespace ArrangementEditor
             m_lastGhostLogSignature = ghostLogSignature;
             for (const auto& item : m_drag.items)
             {
-                const int ghostY = item.bounds.getY() + snappedDy;
-                const int destTrack = clampTrackIndex(getLaneIndexForY(ghostY));
-                const int ghostX = item.bounds.getX() + dx;
+                const int ghostY = translatedY(item);
+                const int destTrack = item.clip.trackIndex + trackDelta;
+                const int ghostX = timeToScreenX(translatedDragTime(item.clip.startTime, delta.first));
                 const juce::Rectangle<int> ghostRect(ghostX, ghostY + 1,
                     juce::jmax(4, item.bounds.getWidth()), juce::jmax(8, item.bounds.getHeight()) - 3);
                 const bool visible = ghostRect.getWidth() >= 4 && ghostRect.getHeight() >= 4;
@@ -7901,7 +9202,7 @@ namespace ArrangementEditor
             {
                 for (const auto& item : m_drag.items)
                 {
-                    const int rawDestY = item.bounds.getY() + snappedDy;
+                    const int rawDestY = translatedY(item);
                     if (((rawDestY - contentTop) / trackH) > 2)
                     {
                         appendDebugLog("[WARNING] BUG: hardcoded 3-track clamp");
@@ -8942,14 +10243,14 @@ int ArrangementViewCore::getLaneTopForIndex(int laneIndex) const noexcept
 {
     return DAW::TrackPlaylistInlineLayoutCore::topOfLane(
         laneIndex, juce::jmax(1, (int)m_zoom.getTrackHeightPx()),
-        getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels);
+        getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels, arrangementContentTop());
 }
 
 int ArrangementViewCore::getLaneIndexForY(int y) const noexcept
 {
     return DAW::TrackPlaylistInlineLayoutCore::laneAtY(
         y, juce::jmax(1, (int)m_zoom.getTrackHeightPx()),
-        getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels);
+        getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels, arrangementContentTop());
 }
 
 void ArrangementViewCore::setInlinePlaylistExpansion(

@@ -517,8 +517,9 @@ private:
 class DeleteClipCommand : public Command
 {
 public:
-    DeleteClipCommand(ClipManager& clipManager, ClipID clipId)
-        : clipManager_(clipManager), clipId_(std::move(clipId))
+    DeleteClipCommand(ClipManager& clipManager, ClipID clipId,
+                      AudioFileManager* files = nullptr)
+        : clipManager_(clipManager), clipId_(std::move(clipId)), audioFiles_(files)
     {
         captureState();
     }
@@ -528,27 +529,41 @@ public:
 
     void execute() override
     {
-        captureState();
-        clipManager_.deleteClip(clipId_);
+        if (!clipManager_.getClip(clipId_) || !clipState_.isValid()) return;
+        // Redo replays the original transaction. Re-capturing a shared
+        // audio cache here would build another reference-chain on every cycle.
+        deleted_ = clipManager_.deleteClip(clipId_);
     }
 
     void undo() override
     {
-        auto* clip = clipManager_.recreateClipFromState(clipState_);
-        if (clip != nullptr)
-            clipId_ = clip->getID();
+        if (!deleted_ || !clipState_.isValid() || clipManager_.getClip(clipId_)) return;
+        auto* clip = clipManager_.recreateClipFromStateWithId(clipState_, clipId_);
+        if (clip == nullptr) return;
+        if (audioFiles_ && audioSnapshot_)
+        {
+            audioFiles_->shareSnapshotForClip(audioSnapshot_, clipId_);
+            clip->notifyStateRestored();
+        }
+        deleted_ = false;
     }
 
 private:
     void captureState()
     {
         if (auto* clip = clipManager_.getClip(clipId_))
-            clipState_ = clip->getState();
+        {
+            clipState_ = clip->getState().createCopy();
+            if (audioFiles_) audioSnapshot_ = audioFiles_->getCachedAudioSnapshot(clipId_);
+        }
     }
 
     ClipManager& clipManager_;
     ClipID clipId_;
+    AudioFileManager* audioFiles_ = nullptr;
+    AudioFileManager::CachedAudioHandle audioSnapshot_;
     juce::ValueTree clipState_;
+    bool deleted_ = false;
 };
 
 class DuplicateClipCommand : public Command
@@ -700,10 +715,12 @@ private:
 class MultiDeleteClipCommand : public Command
 {
 public:
-    MultiDeleteClipCommand(ClipManager& clipManager, std::vector<ClipID> clipIds)
-        : clipManager_(clipManager), clipIds_(std::move(clipIds))
+    MultiDeleteClipCommand(ClipManager& clipManager, std::vector<ClipID> clipIds,
+                           AudioFileManager* files = nullptr)
     {
-        captureStates();
+        for (const auto& id : clipIds)
+            if (clipManager.getClip(id))
+                commands_.push_back(std::make_unique<DeleteClipCommand>(clipManager,id,files));
     }
 
     juce::String getDescription() const override { return "Delete Clips"; }
@@ -711,31 +728,16 @@ public:
 
     void execute() override
     {
-        captureStates();
-        for (const auto& clipId : clipIds_)
-            clipManager_.deleteClip(clipId);
+        for (auto& command : commands_) command->execute();
     }
 
     void undo() override
     {
-        clipIds_.clear();
-        for (const auto& state : clipStates_)
-            if (auto* clip = clipManager_.recreateClipFromState(state))
-                clipIds_.push_back(clip->getID());
+        for (auto it = commands_.rbegin(); it != commands_.rend(); ++it) (*it)->undo();
     }
 
 private:
-    void captureStates()
-    {
-        clipStates_.clear();
-        for (const auto& clipId : clipIds_)
-            if (auto* clip = clipManager_.getClip(clipId))
-                clipStates_.push_back(clip->getState());
-    }
-
-    ClipManager& clipManager_;
-    std::vector<ClipID> clipIds_;
-    std::vector<juce::ValueTree> clipStates_;
+    std::vector<std::unique_ptr<DeleteClipCommand>> commands_;
 };
 
 class PianoRollStateCommand : public Command

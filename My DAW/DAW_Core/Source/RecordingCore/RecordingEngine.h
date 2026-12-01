@@ -708,8 +708,13 @@ private:
         {
             if (!rec) continue;
 
-            const int samplesWritten = rec->writer.getSamplesWritten();
+            const int counterFrames = rec->writer.getSamplesWritten();
             rec->writer.stop();
+            const int samplesWritten = RecordingClipFinalizerCore::verifiedFrameCount(
+                rec->outputFile,sampleRate_);
+            if(samplesWritten!=counterFrames)
+                juce::Logger::writeToLog("[REC] Reconciled writer counter="+juce::String(counterFrames)
+                    +" with finalized WAV frames="+juce::String(samplesWritten));
 
             juce::Logger::writeToLog("[REC] take stopped track=" + rec->trackID
                 + " samplesWritten=" + juce::String(samplesWritten)
@@ -867,6 +872,7 @@ private:
                             if (plan.createPlaylist)
                             {
                                 const auto savedState = track->getPlaylistState().createCopy();
+                                const auto savedAudition=track->getAuditionPlaylistId();
                                 auto part = req;
                                 part.playlistId = track->createPlaylist();
                                 if (!plan.showAsMain)
@@ -882,7 +888,10 @@ private:
                                 if (clip != nullptr)
                                     registerTake(clip);
                                 else
+                                {
                                     track->restorePlaylistState(savedState);
+                                    if(savedAudition.isNotEmpty()) track->soloPlaylistLane(savedAudition);
+                                }
                                 continue;
                             }
                         }
@@ -911,11 +920,20 @@ private:
                     part.sourceWindowEnabled = true;
                     part.sourceStartSample = pass.sourceStart;
                     part.sourceEndSample = pass.sourceStart + pass.length;
+                    const auto beforePass=track->getPlaylistState().createCopy();
+                    const auto beforeAudition=track->getAuditionPlaylistId();
                     part.playlistId = track->createPlaylist();
                     part.shareExistingAudioClipId = firstSourceId;
                     auto* clip = RecordingClipFinalizerCore::finalize(part);
-                    if (clip != nullptr && firstSourceId.isEmpty())
-                        firstSourceId = clip->getID();
+                    if(!clip)
+                    {
+                        track->restorePlaylistState(beforePass);
+                        if(beforeAudition.isNotEmpty()) track->soloPlaylistLane(beforeAudition);
+                        juce::Logger::writeToLog("[REC] Loop pass not published; original WAV preserved: "
+                            +req.outputFile.getFullPathName());
+                        continue;
+                    }
+                    if (firstSourceId.isEmpty()) firstSourceId = clip->getID();
                     registerTake(clip);
                 }
             }

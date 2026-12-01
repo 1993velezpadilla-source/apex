@@ -1,0 +1,708 @@
+#pragma once
+#include "ClipCheckedDeleteCore.h"
+#include "ClipAutomationCopyCore.h"
+#include "../../../Source/TrackCore/Track.h"
+#include <cmath>
+#include <limits>
+
+namespace ArrangementEditor
+{
+    // Treat stretched playback as its actual timeline footprint, not the dry
+    // clip length. Malformed intervals fail closed instead of wrapping.
+    inline bool playlistClipSpan(const DAW::Clip& clip,int64_t& start,int64_t& end)
+    {
+        start=clip.getStartPosition();
+        const auto* audio=dynamic_cast<const DAW::AudioClip*>(&clip);
+        const int64_t length=audio?audio->getProcessedTimelineLength():clip.getLength();
+        if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length)
+            return false;
+        end=start+length;
+        return true;
+    }
+
+    // Move changes membership only, preserving the engine ID, audio cache,
+    // clip FX, automation and Vocal Tune state. It never deletes/recreates PCM.
+    class ClipCheckedPlaylistMove final : public DAW::Command
+    {
+    public:
+        using Guard = std::function<bool()>;
+        using PlaylistExists = std::function<bool(const DAW::TrackID&,const juce::String&)>;
+        using Changed = std::function<void(bool)>;
+        ClipCheckedPlaylistMove(DAW::ClipManager& clips, DAW::ClipID id,
+            DAW::TrackID track, juce::String from, juce::String to,
+            Guard guard, PlaylistExists exists, Changed changed = {})
+            : clips_(clips), id_(std::move(id)), track_(std::move(track)),
+              from_(std::move(from)), to_(std::move(to)), guard_(std::move(guard)),
+              exists_(std::move(exists)), changed_(std::move(changed)) {}
+        juce::String getDescription() const override { return "Move to Playlist"; }
+        juce::String getCategory() const override { return "Clip"; }
+        void execute() override { (void)tryExecute(); }
+        void undo() override { (void)tryUndo(); }
+        bool tryExecute() override { return !applied_ && transfer(from_,to_,true); }
+        bool tryUndo() override { return applied_ && transfer(to_,from_,false); }
+    private:
+        bool transfer(const juce::String& from,const juce::String& to,bool apply)
+        {
+            if (!guard_ || !guard_() || !exists_ || from==to || from.isEmpty() || to.isEmpty()
+                || !exists_(track_,from) || !exists_(track_,to)) return false;
+            auto* clip=dynamic_cast<DAW::AudioClip*>(clips_.getClip(id_));
+            if (!clip || clip->getTrackID()!=track_ || clip->getPlaylistId()!=from) return false;
+            int64_t start=0,end=0;
+            if (!playlistClipSpan(*clip,start,end)) return false;
+            for (auto* other:clips_.getClipsOnTrack(track_))
+            {
+                if (!other || other->getID()==id_ || other->getPlaylistId()!=to) continue;
+                int64_t first=0,last=0;
+                if (!playlistClipSpan(*other,first,last)
+                    || (first<end && last>start)) return false;
+            }
+            clip->setPlaylistId(to);
+            applied_=apply;
+            if (changed_) changed_(apply);
+            return true;
+        }
+        DAW::ClipManager& clips_;
+        DAW::ClipID id_;
+        DAW::TrackID track_;
+        juce::String from_,to_;
+        Guard guard_;
+        PlaylistExists exists_;
+        Changed changed_;
+        bool applied_=false;
+    };
+
+    // A clipboard owns immutable engine state and pinned audio, not a visual
+    // model or a pointer to a live region that might subsequently be deleted.
+    class ClipCheckedCopy final : public DAW::Command
+    {
+    public:
+        using Snapshot = ClipCheckedDelete::Snapshot;
+        using Guard = ClipCheckedDelete::Guard;
+        using Changed = ClipCheckedDelete::Changed;
+        struct Destination { DAW::ClipID id; DAW::TrackID track; juce::String playlist; int64_t start = 0; };
+
+        ClipCheckedCopy(DAW::ClipManager& clips, DAW::AudioFileManager& files,
+            const std::vector<Snapshot>& source, const std::vector<Destination>& dest,
+            juce::String label, Guard guard, Changed changed = {}, CheckedClipFx fx = {})
+            : clips_(clips), files_(files), label_(std::move(label)),
+              guard_(std::move(guard)), changed_(std::move(changed)), fx_(fx)
+        {
+            if (source.empty() || source.size() != dest.size()) return;
+            std::set<DAW::ClipID> ids;
+            for (size_t i=0;i<source.size();++i)
+            {
+                const auto& d = dest[i];
+                if (!source[i].state.isValid() || !source[i].audio || d.id.isEmpty()
+                    || d.track.isEmpty() || d.playlist.isEmpty() || d.start<0
+                    || !ids.insert(d.id).second)
+                { copies_.clear(); return; }
+                auto state = source[i].state.createCopy();
+                state.setProperty("id", d.id, nullptr);
+                state.setProperty("trackID", d.track, nullptr);
+                state.setProperty("playlistId", d.playlist, nullptr);
+                state.setProperty("startPosition", (juce::int64)d.start, nullptr);
+                state.setProperty("selected", true, nullptr);
+                auto chain = source[i].fx
+                    ? std::make_shared<DAW::ClipRegionPluginCore::ClipStateSnapshot>(*source[i].fx)
+                    : nullptr;
+                if (chain)
+                    for (auto& entry : *chain)
+                        entry.instanceId = d.id + "_clipfx_clone_" + entry.instanceId;
+                juce::ValueTree automation;
+                if (source[i].automation.isValid())
+                {
+                    std::vector<std::pair<juce::String,juce::String>> map;
+                    if(chain)
+                        for(size_t j=0;j<chain->size();++j)
+                            map.emplace_back((*source[i].fx)[j].instanceId,(*chain)[j].instanceId);
+                    const auto oldStart=(int64_t)(juce::int64)source[i].state.getProperty("startPosition");
+                    if(oldStart<0) { copies_.clear(); return; }
+                    automation=remapClipAutomation(source[i].automation,source[i].id,d.id,
+                        source[i].state.getProperty("trackID").toString(),d.track,d.start-oldStart,map);
+                    if(!automation.isValid()) { copies_.clear(); return; }
+                }
+                copies_.push_back({d.id,std::move(state),source[i].audio,std::move(chain),std::move(automation),source[i].tuning});
+            }
+        }
+
+        juce::String getDescription() const override { return label_; }
+        juce::String getCategory() const override { return "Clip"; }
+        void execute() override { (void)tryExecute(); }
+        void undo() override { (void)tryUndo(); }
+        bool tryExecute() override
+        {
+            if (applied_ || copies_.empty() || !guard_ || !guard_()) return false;
+            for (const auto& c:copies_)
+                if (clips_.getClip(c.id) || files_.getCachedAudioSnapshot(c.id)
+                    || !fx_.vacant(c)) return false;
+            size_t count=0;
+            for (const auto& c:copies_)
+            {
+                if (!restore(c))
+                {
+                    while (count>0) { --count; (void)remove(copies_[count]); }
+                    return false;
+                }
+                ++count;
+            }
+            applied_=true;
+            if(changed_) changed_(true);
+            return true;
+        }
+        bool tryUndo() override
+        {
+            if (!applied_ || !guard_ || !guard_()) return false;
+            for (const auto& c:copies_)
+            {
+                auto* clip=clips_.getClip(c.id);
+                auto cache=files_.getCachedAudioSnapshot(c.id);
+                if(!clip || !cache || !fx_.matches(c) || &cache->getBufferRef()!=&c.audio->getBufferRef()
+                    || cache->sampleRate != c.audio->sampleRate) return false;
+                auto actual=clip->getState().createCopy();
+                auto expected=c.state.createCopy();
+                actual.removeProperty("selected",nullptr);
+                expected.removeProperty("selected",nullptr);
+                if(!actual.isEquivalentTo(expected)) return false;
+            }
+            size_t count=0;
+            for (const auto& c:copies_)
+            {
+                if(!remove(c))
+                {
+                    while(count>0) { --count; (void)restore(copies_[count]); }
+                    return false;
+                }
+                ++count;
+            }
+            applied_=false;
+            if(changed_) changed_(false);
+            return true;
+        }
+    private:
+        bool remove(const Snapshot& s)
+        {
+            const auto& id=s.id;
+            if(!clips_.deleteClip(id)) return false;
+            fx_.remove(s);
+            if(files_.getCachedAudioSnapshot(id)) files_.unloadClip(id);
+            return true;
+        }
+        bool restore(const Snapshot& s)
+        {
+            auto* clip=clips_.recreateClipFromStateWithId(s.state,s.id);
+            if(!clip) return false;
+            files_.shareSnapshotForClip(s.audio,s.id);
+            if(!files_.getCachedAudioSnapshot(s.id)) { (void)remove(s); return false; }
+            if (!fx_.restore(s)) { (void)remove(s); return false; }
+            clip->notifyStateRestored();
+            return true;
+        }
+        DAW::ClipManager& clips_;
+        DAW::AudioFileManager& files_;
+        std::vector<Snapshot> copies_;
+        juce::String label_;
+        Guard guard_;
+        Changed changed_;
+        CheckedClipFx fx_;
+        bool applied_=false;
+    };
+
+    // New/Duplicate Playlist is one history step. Do not publish a new Main
+    // until all copied audio and edit attachments have been restored.
+    class ClipCheckedCreatePlaylist final : public DAW::Command
+    {
+    public:
+        using Guard=ClipCheckedDelete::Guard;
+        using Changed=ClipCheckedDelete::Changed;
+        ClipCheckedCreatePlaylist(DAW::TrackManager& tracks,DAW::ClipManager& clips,
+            DAW::TrackID trackId,juce::ValueTree before,juce::ValueTree after,
+            juce::String audition,juce::String newId,std::set<DAW::ClipID> expectedClips,
+            std::unique_ptr<ClipCheckedCopy> copy,Guard guard,Changed changed,juce::String label)
+            : tracks_(tracks),clips_(clips),trackId_(std::move(trackId)),before_(std::move(before)),
+              after_(std::move(after)),audition_(std::move(audition)),newId_(std::move(newId)),
+              expectedClips_(std::move(expectedClips)),copy_(std::move(copy)),guard_(std::move(guard)),
+              changed_(std::move(changed)),label_(std::move(label)) {}
+        juce::String getDescription() const override {return label_;}
+        juce::String getCategory() const override {return "Comping";}
+        void execute() override {(void)tryExecute();}
+        void undo() override {(void)tryUndo();}
+        bool tryExecute() override
+        {
+            if(applied_ || !guard_ || !guard_()) return false;
+            auto* track=tracks_.getTrack(trackId_);
+            if(!track || !track->getPlaylistState().isEquivalentTo(before_)
+                || track->getAuditionPlaylistId()!=audition_ || !laneMatches({})) return false;
+            if(copy_ && !copy_->tryExecute()) return false;
+            track->restorePlaylistState(after_);
+            applied_=true;
+            if(changed_) changed_(true);
+            return true;
+        }
+        bool tryUndo() override
+        {
+            if(!applied_ || !guard_ || !guard_()) return false;
+            auto* track=tracks_.getTrack(trackId_);
+            if(!track || !track->getPlaylistState().isEquivalentTo(after_)
+                || track->getAuditionPlaylistId().isNotEmpty()
+                || !laneMatches(expectedClips_)) return false;
+            if(copy_ && !copy_->tryUndo()) return false;
+            track->restorePlaylistState(before_);
+            if(audition_.isNotEmpty()) track->soloPlaylistLane(audition_);
+            applied_=false;
+            if(changed_) changed_(false);
+            return true;
+        }
+    private:
+        bool laneMatches(const std::set<DAW::ClipID>& expected) const
+        {
+            std::set<DAW::ClipID> actual;
+            for(auto* clip:clips_.getClipsOnTrack(trackId_))
+                if(clip && clip->getPlaylistId()==newId_) actual.insert(clip->getID());
+            return actual==expected;
+        }
+        DAW::TrackManager& tracks_;
+        DAW::ClipManager& clips_;
+        DAW::TrackID trackId_;
+        juce::ValueTree before_,after_;
+        juce::String audition_,newId_;
+        std::set<DAW::ClipID> expectedClips_;
+        std::unique_ptr<ClipCheckedCopy> copy_;
+        Guard guard_;
+        Changed changed_;
+        juce::String label_;
+        bool applied_=false;
+    };
+
+    // Rename changes only the named lane, not Main, Target, or audition.
+    class ClipCheckedRenamePlaylist final : public DAW::Command
+    {
+    public:
+        using Guard=ClipCheckedDelete::Guard;
+        using Changed=ClipCheckedDelete::Changed;
+        ClipCheckedRenamePlaylist(DAW::TrackManager& tracks,DAW::TrackID track,
+            juce::String lane,juce::String before,juce::String after,Guard guard,Changed changed={})
+            : tracks_(tracks),track_(std::move(track)),lane_(std::move(lane)),
+              before_(std::move(before)),after_(std::move(after)),guard_(std::move(guard)),
+              changed_(std::move(changed)) {}
+        juce::String getDescription() const override {return "Rename Playlist";}
+        juce::String getCategory() const override {return "Comping";}
+        void execute() override {(void)tryExecute();}
+        void undo() override {(void)tryUndo();}
+        bool tryExecute() override {return !applied_ && change(false);}
+        bool tryUndo() override {return applied_ && change(true);}
+    private:
+        bool change(bool undo)
+        {
+            if(!guard_ || !guard_()) return false;
+            auto* track=tracks_.getTrack(track_);
+            if(!track) return false;
+            const auto& from=undo?after_:before_;
+            const auto& to=undo?before_:after_;
+            bool found=false;
+            for(const auto& lane:track->getPlaylists())
+                if(lane.id==lane_) found=lane.name==from;
+                else if(lane.name.equalsIgnoreCase(to)) return false;
+            if(!found || to.trim().isEmpty() || from==to || !track->renamePlaylist(lane_,to))
+                return false;
+            applied_=!undo;
+            if(changed_) changed_(applied_);
+            return true;
+        }
+        DAW::TrackManager& tracks_;
+        DAW::TrackID track_;
+        juce::String lane_,before_,after_;
+        Guard guard_;
+        Changed changed_;
+        bool applied_=false;
+    };
+
+    // Removal is a reversible project edit, never a file deletion.
+    // Check the full lane membership before every mutation; a later recording
+    // on this lane must not be lost by replaying an old history entry.
+    class ClipCheckedRemovePlaylist final : public DAW::Command
+    {
+    public:
+        using Guard=ClipCheckedDelete::Guard;
+        using Changed=ClipCheckedDelete::Changed;
+        ClipCheckedRemovePlaylist(DAW::TrackManager& tracks,DAW::ClipManager& clips,
+            DAW::TrackID track,juce::ValueTree before,juce::ValueTree after,
+            juce::StringArray lanes,std::set<DAW::ClipID> expected,
+            std::unique_ptr<ClipCheckedDelete> removal,Guard guard,Changed changed={})
+            : tracks_(tracks),clips_(clips),track_(std::move(track)),before_(std::move(before)),
+              after_(std::move(after)),lanes_(std::move(lanes)),expected_(std::move(expected)),
+              removal_(std::move(removal)),guard_(std::move(guard)),changed_(std::move(changed)) {}
+        juce::String getDescription() const override {return lanes_.size()==1?"Delete Playlist":"Delete Playlists";}
+        juce::String getCategory() const override {return "Comping";}
+        void execute() override {(void)tryExecute();}
+        void undo() override {(void)tryUndo();}
+        bool tryExecute() override
+        {
+            if(applied_ || !guard_ || !guard_()) return false;
+            auto* track=tracks_.getTrack(track_);
+            if(!track || !track->getPlaylistState().isEquivalentTo(before_)
+                || track->getAuditionPlaylistId().isNotEmpty() || !laneMatches(expected_)) return false;
+            for(const auto& lane:lanes_)
+                if(lane=="main" || lane==track->getMainPlaylistId() || lane==track->getTargetPlaylistId()) return false;
+            if(removal_ && !removal_->tryExecute()) return false;
+            track->restorePlaylistState(after_);
+            applied_=true;
+            if(changed_) changed_(true);
+            return true;
+        }
+        bool tryUndo() override
+        {
+            if(!applied_ || !guard_ || !guard_()) return false;
+            auto* track=tracks_.getTrack(track_);
+            if(!track || !track->getPlaylistState().isEquivalentTo(after_)
+                || track->getAuditionPlaylistId().isNotEmpty() || !laneMatches({})) return false;
+            if(removal_ && !removal_->tryUndo()) return false;
+            track->restorePlaylistState(before_);
+            applied_=false;
+            if(changed_) changed_(false);
+            return true;
+        }
+    private:
+        bool laneMatches(const std::set<DAW::ClipID>& expected) const
+        {
+            std::set<DAW::ClipID> actual;
+            for(auto* clip:clips_.getClipsOnTrack(track_))
+                if(clip && lanes_.contains(clip->getPlaylistId())) actual.insert(clip->getID());
+            return actual==expected;
+        }
+        DAW::TrackManager& tracks_;
+        DAW::ClipManager& clips_;
+        DAW::TrackID track_;
+        juce::ValueTree before_,after_;
+        juce::StringArray lanes_;
+        std::set<DAW::ClipID> expected_;
+        std::unique_ptr<ClipCheckedDelete> removal_;
+        Guard guard_;
+        Changed changed_;
+        bool applied_=false;
+    };
+
+    // Retain the absolute gain/pan envelope, including points outside the
+    // retained interval. Clipping a curved segment at an arbitrary sample
+    // would reparameterize it and change its values inside the audible tail.
+    // The clone's parameter ID is remapped by ClipCheckedCopy, with delta=0.
+    // Region objects are editable UI metadata; only wholly retained regions
+    // can be copied without changing their original curve geometry.
+    inline bool retainPlaylistAutomation(const juce::ValueTree& original,
+        const DAW::ClipID& id, int64_t lo, int64_t hi, juce::ValueTree& retained,
+        const DAW::ClipRegionPluginCore::ClipStateSnapshot* inactiveFx=nullptr)
+    {
+        retained={};
+        if (!original.isValid()) return true;
+        if (!original.hasType("ClipAutomationSnapshot")
+            || original.getProperty("clipId").toString()!=id || lo<0 || hi<=lo)
+            return false;
+        retained=original.createCopy();
+        for (int i=retained.getNumChildren()-1;i>=0;--i)
+        {
+            const auto child=retained.getChild(i);
+            const auto parameter=child.getProperty("parameterId").toString();
+            bool permitted=parameter==DAW::AutomationLaneCore::makeClipGainParameterId(id)
+                || parameter==DAW::AutomationLaneCore::makeClipPanParameterId(id);
+            if (inactiveFx)
+                for (const auto& entry:*inactiveFx)
+                    if ((entry.bypassed || entry.unresolved) && entry.instanceId.isNotEmpty()
+                        && parameter.contains("."+entry.instanceId+"."))
+                        permitted=true;
+            if (!permitted) return false;
+            if (child.hasType("AutomationLane")) continue;
+            if (!child.hasType("AutomationClipRegion")) return false;
+            const auto start=(int64_t)(juce::int64)child.getProperty("startSample");
+            const auto length=(int64_t)(juce::int64)child.getProperty("lengthSamples");
+            if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length)
+                return false;
+            const auto end=start+length;
+            if (end<=lo || start>=hi) retained.removeChild(i,nullptr);
+            else if (start<lo || end>hi) return false;
+        }
+        return true;
+    }
+
+    // Build retained destination pieces in project samples. No mutation occurs
+    // until every slice has been proven safe. Complex DSP/automation needs a
+    // separate verified slicing contract (never silently discard attachments).
+    inline bool planPlaylistReplacementTails(
+        const ClipCheckedCopy::Snapshot& original, int64_t begin, int64_t end,
+        double projectRate, std::vector<ClipCheckedCopy::Snapshot>& sources,
+        std::vector<ClipCheckedCopy::Destination>& destinations,
+        bool keepIntersection=false)
+    {
+        if (!original.audio || !original.state.hasType("AudioClip") || begin<0 || end<=begin)
+            return false;
+        DAW::AudioClip clip(original.id,"Playlist destination");
+        clip.restoreState(original.state);
+        const int64_t a=clip.getStartPosition(), length=clip.getLength();
+        if (a<0 || length<=0 || a>std::numeric_limits<int64_t>::max()-length) return false;
+        const int64_t b=a+length;
+        if (b<=begin || a>=end) return false;
+        if (begin<=a && end>=b)
+        {
+            if (keepIntersection)
+            {
+                sources.push_back(original);
+                destinations.push_back({juce::Uuid().toString(),clip.getTrackID(),clip.getPlaylistId(),a});
+            }
+            return true;
+        }
+        // Same-rate identity reads are exact even at one-sample boundaries.
+        // Non-identity reads can reset phase/state at the cut; fail closed.
+        // Inactive chains contribute no samples. Preserve the editable preset
+        // and parameter lanes; an active processor may need pre-roll/history
+        // and is not safe to restart independently at a retained edge.
+        if (original.fx)
+            for (const auto& entry:*original.fx)
+                if ((!entry.bypassed && !entry.unresolved) || entry.instanceId.isEmpty())
+                    return false;
+        if (!std::isfinite(projectRate) || projectRate<=0.0
+            || !std::isfinite(original.audio->sampleRate)
+            || clip.isPeakNormalizeActive() || clip.getTimeStretch()!=1.0f
+            || clip.getPitch()!=0.0f || clip.getFineTuneCents()!=0.0f
+            || clip.getFormantSemitones()!=0.0f || clip.getPreserveFormants()
+            || clip.getTimePitchMode()==DAW::TimePitchModeIds::Resample)
+            return false;
+        const double ratio=original.audio->sampleRate/projectRate;
+        // Integral source strides preserve the source reader phase across cuts.
+        if (!std::isfinite(ratio) || ratio<1.0 || ratio>16.0 || std::floor(ratio)!=ratio)
+            return false;
+        const auto step=static_cast<int64_t>(ratio);
+        const int64_t offset=clip.getSourceOffset(), sourceStart=clip.getSourceStartSample();
+        const int64_t sourceEnd=clip.getSourceEndSample();
+        const int64_t total=original.audio->getBufferRef().getNumSamples();
+        if (offset<0 || offset!=sourceStart || sourceEnd<=sourceStart
+            || sourceEnd>total || length>(sourceEnd-sourceStart)/step
+            || sourceEnd-sourceStart!=length*step) return false;
+        if (original.tuning)
+        {
+            // Vocal Tune uses full-source coordinates; cloning a committed
+            // render keeps the notes editable and shares immutable PCM.
+            const auto& t=*original.tuning;
+            if (original.automation.getNumChildren()!=0 || !t.render.valid() || t.cachedRenderVersion!=t.state.renderVersion
+                || t.render.sampleRate!=original.audio->sampleRate
+                || t.render.audio->size()!=static_cast<size_t>(total)
+                || t.state.sourceFile!=clip.getSourceFile()
+                || clip.hasBakedStereoMix() || clip.getGain()!=1.0f
+                || clip.getClipPan()!=0.0f || clip.getPreserveFormants()
+                || original.audio->hasReversibleNormalization()) return false;
+        }
+        const int64_t fadeIn=clip.getFadeInLength(), fadeOut=clip.getFadeOutLength();
+        if (fadeIn<0 || fadeOut<0 || fadeIn>length || fadeOut>length) return false;
+        // Do not re-anchor a partially retained fade; that changes its gain.
+        auto append=[&](int64_t lo,int64_t hi)
+        {
+            if (lo>=hi) return true;
+            if ((lo>a && lo<a+fadeIn) || (hi<b && hi>b-fadeOut)
+                || (lo==a && hi-a<fadeIn) || (hi==b && b-lo<fadeOut))
+                return false;
+            auto piece=original;
+            if (!retainPlaylistAutomation(original.automation,original.id,lo,hi,piece.automation,
+                original.fx.get()))
+                return false;
+            piece.state=original.state.createCopy();
+            const int64_t first=clip.isReversed()?sourceEnd-(hi-a)*step:sourceStart+(lo-a)*step;
+            const int64_t last=clip.isReversed()?sourceEnd-(lo-a)*step:sourceStart+(hi-a)*step;
+            piece.state.setProperty("startPosition",(juce::int64)lo,nullptr);
+            piece.state.setProperty("length",(juce::int64)(hi-lo),nullptr);
+            piece.state.setProperty("sourceOffset",(juce::int64)first,nullptr);
+            piece.state.setProperty("sourceStartSample",(juce::int64)first,nullptr);
+            piece.state.setProperty("sourceEndSample",(juce::int64)last,nullptr);
+            piece.state.setProperty("fadeInLength",(juce::int64)(lo==a?fadeIn:0),nullptr);
+            piece.state.setProperty("fadeOutLength",(juce::int64)(hi==b?fadeOut:0),nullptr);
+            sources.push_back(std::move(piece));
+            destinations.push_back({juce::Uuid().toString(),clip.getTrackID(),clip.getPlaylistId(),lo});
+            return true;
+        };
+        const auto count=sources.size();
+        const auto destCount=destinations.size();
+        const bool planned=keepIntersection
+            ? append(juce::jmax(a,begin),juce::jmin(b,end))
+            : (append(a,juce::jmin(b,begin)) && append(juce::jmax(a,end),b));
+        if (!planned)
+        {
+            sources.resize(count);
+            destinations.resize(destCount);
+            return false;
+        }
+        return true;
+    }
+
+    // Tail IDs and spans are fixed for all redo cycles. Reject unrelated
+    // material that appeared in a retained interval before replay.
+    inline bool playlistTailDestinationsClear(DAW::ClipManager& clips,
+        const std::vector<ClipCheckedCopy::Snapshot>& sources,
+        const std::vector<ClipCheckedCopy::Destination>& destinations)
+    {
+        if (sources.size()!=destinations.size()) return false;
+        for (size_t i=0;i<destinations.size();++i)
+        {
+            const auto& d=destinations[i];
+            const auto length=(int64_t)(juce::int64)sources[i].state.getProperty("length");
+            if (length<=0 || d.start<0 || d.start>std::numeric_limits<int64_t>::max()-length)
+                return false;
+            if (clips.getClip(d.id)) continue; // undo validates its exact snapshot
+            for (auto* other:clips.getClipsOnTrack(d.track))
+            {
+                if (!other || other->getPlaylistId()!=d.playlist) continue;
+                int64_t first=0,last=0;
+                if (!playlistClipSpan(*other,first,last)
+                    || (first<d.start+length && last>d.start)) return false;
+            }
+        }
+        return true;
+    }
+
+    struct PlaylistEditSpan
+    {
+        DAW::ClipID id;
+        DAW::TrackID track;
+        juce::String playlist;
+        int64_t start=0,length=0;
+    };
+
+    // Pure preflight: the outgoing IDs may still be live at this point.
+    // All other material must remain untouched, including audio introduced
+    // by another editor or an asynchronous completion since the last redo.
+    inline bool playlistEditSpansClear(DAW::ClipManager& clips,
+        const std::vector<PlaylistEditSpan>& incoming,
+        const std::set<DAW::ClipID>& outgoing)
+    {
+        for (const auto& span:incoming)
+        {
+            if (span.id.isEmpty() || span.track.isEmpty() || span.playlist.isEmpty()
+                || span.start<0 || span.length<=0
+                || span.start>std::numeric_limits<int64_t>::max()-span.length)
+                return false;
+            for (auto* other:clips.getClipsOnTrack(span.track))
+            {
+                if (!other || other->getPlaylistId()!=span.playlist
+                    || outgoing.count(other->getID())) continue;
+                int64_t first=0,last=0;
+                if (!playlistClipSpan(*other,first,last)
+                    || (first<span.start+span.length && last>span.start)) return false;
+            }
+        }
+        return true;
+    }
+
+    inline std::vector<PlaylistEditSpan> playlistOriginalSpans(
+        const std::vector<ClipCheckedCopy::Snapshot>& snapshots)
+    {
+        std::vector<PlaylistEditSpan> result;
+        for (const auto& item:snapshots)
+            result.push_back({item.id,item.state.getProperty("trackID").toString(),
+                item.state.getProperty("playlistId").toString(),
+                (int64_t)(juce::int64)item.state.getProperty("startPosition"),
+                (int64_t)(juce::int64)item.state.getProperty("length")});
+        return result;
+    }
+
+    inline std::vector<PlaylistEditSpan> playlistCopySpans(
+        const std::vector<ClipCheckedCopy::Snapshot>& snapshots,
+        const std::vector<ClipCheckedCopy::Destination>& destinations)
+    {
+        std::vector<PlaylistEditSpan> result;
+        if (snapshots.size()!=destinations.size()) return result;
+        for(size_t i=0;i<destinations.size();++i)
+        {
+            const auto& d=destinations[i];
+            result.push_back({d.id,d.track,d.playlist,d.start,
+                (int64_t)(juce::int64)snapshots[i].state.getProperty("length")});
+        }
+        return result;
+    }
+
+    inline std::function<bool(bool)> playlistReplacementPreflight(DAW::ClipManager& clips,
+        std::vector<PlaylistEditSpan> before,std::vector<PlaylistEditSpan> after,
+        std::function<bool()> guard)
+    {
+        return [&clips,before=std::move(before),after=std::move(after),guard=std::move(guard)](bool applying)
+        {
+            if (!guard || !guard() || after.empty()) return false;
+            const auto& outgoing=applying?before:after;
+            const auto& incoming=applying?after:before;
+            std::set<DAW::ClipID> ids;
+            for(const auto& span:outgoing)
+            {
+                auto* live=clips.getClip(span.id);
+                int64_t first=0,last=0;
+                if (!live || live->getTrackID()!=span.track || live->getPlaylistId()!=span.playlist
+                    || !playlistClipSpan(*live,first,last) || first!=span.start
+                    || span.length<=0 || last-first!=span.length || !ids.insert(span.id).second)
+                    return false;
+            }
+            std::set<DAW::ClipID> incomingIds;
+            for(const auto& span:incoming)
+                if (!incomingIds.insert(span.id).second
+                    || (!ids.count(span.id) && clips.getClip(span.id))) return false;
+            if (!playlistEditSpansClear(clips,incoming,ids)) return false;
+            // The new arrangement must not introduce an internal collision.
+            // Undo may restore pre-existing overlapping originals.
+            if (applying)
+                for(size_t i=0;i<incoming.size();++i)
+                    for(size_t j=i+1;j<incoming.size();++j)
+                    {
+                        const auto& a=incoming[i]; const auto& b=incoming[j];
+                        if(a.track==b.track && a.playlist==b.playlist
+                            && a.start<b.start+b.length && b.start<a.start+a.length)
+                            return false;
+                    }
+            return true;
+        };
+    }
+
+    // One history entry for removing covered destination clips and applying
+    // a checked Copy/Move. Child operations have no UI completion callbacks;
+    // notify only after the entire edit has succeeded.
+    class ClipCheckedPlaylistReplace final : public DAW::Command
+    {
+    public:
+        using Changed = ClipCheckedDelete::Changed;
+        using Preflight = std::function<bool(bool)>;
+        ClipCheckedPlaylistReplace(std::unique_ptr<DAW::Command> remove,
+            std::unique_ptr<DAW::Command> transfer, juce::String label, Changed changed = {}, Preflight preflight = {})
+            : remove_(std::move(remove)), transfer_(std::move(transfer)),
+              label_(std::move(label)), changed_(std::move(changed)), preflight_(std::move(preflight)) {}
+        juce::String getDescription() const override { return label_; }
+        juce::String getCategory() const override { return "Comping"; }
+        void execute() override { (void)tryExecute(); }
+        void undo() override { (void)tryUndo(); }
+        bool tryExecute() override
+        {
+            if (applied_ || !remove_ || !transfer_ || (preflight_ && !preflight_(true))
+                || !remove_->tryExecute()) return false;
+            if (!transfer_->tryExecute())
+            {
+                const bool restored = remove_->tryUndo();
+                jassert(restored);
+                juce::ignoreUnused(restored);
+                return false;
+            }
+            applied_ = true;
+            if (changed_) changed_(true);
+            return true;
+        }
+        bool tryUndo() override
+        {
+            if (!applied_ || (preflight_ && !preflight_(false)) || !transfer_->tryUndo()) return false;
+            if (!remove_->tryUndo())
+            {
+                const bool restored = transfer_->tryExecute();
+                jassert(restored);
+                juce::ignoreUnused(restored);
+                return false;
+            }
+            applied_ = false;
+            if (changed_) changed_(false);
+            return true;
+        }
+    private:
+        std::unique_ptr<DAW::Command> remove_, transfer_;
+        juce::String label_;
+        Changed changed_;
+        Preflight preflight_;
+        bool applied_ = false;
+    };
+}

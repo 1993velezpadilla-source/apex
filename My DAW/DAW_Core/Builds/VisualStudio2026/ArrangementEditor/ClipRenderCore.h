@@ -11,6 +11,7 @@
 #include "ClipFadeRenderCore.h"
 #include "ClipGroupEditCore.h"
 #include "ArrangementZoomCore.h"
+#include "../../../Source/UICore/MobilePanelGeometry.h"
 #include "PianoRollButtonCore.h"
 #include <memory>
 #include <cstdint>
@@ -143,6 +144,10 @@ namespace ArrangementEditor
         std::function<void()> onEditBegin;
         std::function<void()> onEditLive;
         std::function<void()> onEditCommit;
+        std::function<void()> onEditCancel;
+        // Invalidate a captured pointer without committing a partial edit.
+        void cancelPointerEdit();
+
         std::function<void()> onVolumeButtonClicked;
         std::function<void()> onMuteButtonClicked;
     std::function<void()> onSoloButtonClicked;
@@ -271,7 +276,38 @@ namespace ArrangementEditor
 
         // NAME_H: height reserved at top for clip name label
         // Waveform starts below this so name never overlaps waveform.
-        static constexpr int kNameH = 16;
+        // The same portable geometry determines painting and touch zones.
+       #if JUCE_ANDROID || JUCE_IOS
+        static constexpr bool kPhoneClipHeader = true;
+        static constexpr int kHeaderButtonW = 27;
+       #else
+        static constexpr bool kPhoneClipHeader = false;
+        static constexpr int kHeaderButtonW = 20;
+       #endif
+        DAW::mobile::ClipHeaderLayout headerLayout() const noexcept
+        {
+            return DAW::mobile::clipHeaderLayout(getWidth(),getHeight(),kPhoneClipHeader,
+                ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(),getHeight()));
+        }
+        int visibleHeaderButtons() const noexcept { return headerLayout().buttonCount; }
+        int clipHeaderHeight() const noexcept { return headerLayout().height; }
+        juce::Rectangle<int> headerButtonRect(int index) const noexcept
+        {
+            const auto b = headerLayout().button(index);
+            return {b.x,b.y,b.width,b.height};
+        }
+        // Explicit edit mode owns the gesture, not Select's first-tap guard.
+        DAW::mobile::TouchBladeGesture m_touchBlade;
+        std::atomic<int> m_bladePreviewX {-1};
+        bool m_cancelledPointerEdit = false;
+        bool m_toolTapPending = false;
+        bool m_toolTapCancelled = false;
+        int m_toolTapMode = -1;
+        std::uint64_t m_toolTapEpoch = 0;
+        juce::Point<int> m_toolTapScreen;
+        bool m_headerTouchPending = false;
+        int m_headerTouchSource = -1;
+        std::uint64_t m_headerTouchEpoch = 0;
 
         juce::String measuredClipName;
         int measuredClipNameWidth = 0;

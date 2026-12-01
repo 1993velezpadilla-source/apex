@@ -1,10 +1,240 @@
 #pragma once
 #include <limits>
+#include <cstdint>
 
 // JUCE-independent panel sizing logic (owning component logical units).
 namespace DAW::mobile
 {
 struct PanelBounds { int x, y, width, height; };
+
+// Logic-style touch blade: aim freely in X, then lock the cut position
+// on a downward swipe. Release commits only a completed downward stroke.
+struct TouchBladeGesture
+{
+    bool active = false, armed = false;
+    int source = -1, startY = 0, aimX = 0;
+    constexpr void begin(int id, int x, int y) noexcept
+    { active = true; armed = false; source = id; startY = y; aimX = x; }
+    constexpr void move(int id, int x, int y) noexcept
+    {
+        if (!active) return;
+        if (id != source) { cancel(); return; }
+        const int dy = y - startY;
+        if (!armed)
+        {
+            if (dy >= 24) armed = true;
+            else if (dy <= -24) { cancel(); return; }
+            else aimX = x;
+        }
+        else if (dy < 12) armed = false;
+    }
+    constexpr bool release(int id, int y) noexcept
+    {
+        const bool commit = active && armed && id == source && y - startY >= 24;
+        cancel(); return commit;
+    }
+    constexpr void cancel() noexcept { active = armed = false; source = -1; }
+};
+
+
+// Direct-pointer scissors: horizontal positioning is reversible; a downward
+// gesture freezes the cut coordinate. Only release beyond the commit threshold
+// performs the edit. A second finger or changed navigation epoch cancels it.
+struct SplitSwipeGesture
+{
+    int anchorX = 0, startY = 0, targetX = 0, source = -1;
+    bool down = false, vertical = false, cancelled = false;
+    constexpr void begin(int x, int y, int id) noexcept
+    { anchorX = targetX = x; startY = y; source = id; down = true; vertical = cancelled = false; }
+    constexpr void move(int x, int y, int id, bool valid) noexcept
+    {
+        if (!down || !valid || id != source) { cancelled = true; return; }
+        const int dx = x - anchorX, dy = y - startY;
+        const int absX = dx < 0 ? -dx : dx;
+        if (!vertical && dy >= 12 && dy > absX)
+            vertical = true;
+        if (!vertical) { targetX = x; anchorX = x; }
+    }
+    constexpr bool release(int x, int y, int id, bool valid) noexcept
+    {
+        move(x,y,id,valid);
+        const bool commit = down && !cancelled && vertical && y-startY >= 26;
+        down = false; return commit;
+    }
+};
+
+
+// Use a single atomic sample-position snapshot for both musical and elapsed
+// time. The existing transport and ruler use a fixed four-beat meter.
+struct TransportClockReadout
+{
+    int bar = 1;
+    int beat = 1;
+    std::int64_t milliseconds = 0;
+};
+constexpr TransportClockReadout transportClockReadout(std::int64_t samples, double sampleRate, double bpm) noexcept
+{
+    if (samples <= 0 || !(sampleRate >= 1.0 && sampleRate <= 768000.0)
+        || !(bpm >= 20.0 && bpm <= 999.0)) return {};
+    const double seconds = static_cast<double>(samples) / sampleRate;
+    const double beats = seconds * bpm / 60.0;
+    constexpr auto maxBeats = static_cast<double>((std::numeric_limits<int>::max)() - 1) * 4.0;
+    const auto wholeBeats = static_cast<std::int64_t>(beats >= maxBeats ? maxBeats : beats);
+    const double ms = seconds * 1000.0;
+    constexpr auto maxMs = (std::numeric_limits<std::int64_t>::max)();
+    return {static_cast<int>(wholeBeats / 4) + 1, static_cast<int>(wholeBeats % 4) + 1,
+        ms >= static_cast<double>(maxMs) ? maxMs : static_cast<std::int64_t>(ms)};
+}
+
+
+// Shared mouse/touch gesture policy: a hold is help, never a command.
+struct ToolHintGesture
+{
+    bool down = false, cancelled = false, shown = false;
+    int source = -1;
+    constexpr void begin(int id) noexcept
+    {
+        if (down) { cancelled = true; return; }
+        down = true; cancelled = shown = false; source = id;
+    }
+    constexpr void move(int id, int dx, int dy) noexcept
+    {
+        if (id != source || dx < -8 || dx > 8 || dy < -8 || dy > 8) cancelled = true;
+    }
+    constexpr bool hold() noexcept
+    {
+        if (!down || cancelled || shown) return false;
+        shown = true; return true;
+    }
+    constexpr bool release(int id) noexcept
+    {
+        const bool tap = down && source == id && !cancelled && !shown;
+        reset(); return tap;
+    }
+    constexpr void reset() noexcept { down = cancelled = shown = false; source = -1; }
+};
+
+
+// Clip title bar: visible geometry and hit testing use the same calculation.
+// A narrow region never receives invisible M/S/V actions.
+struct ClipHeaderLayout
+{
+    int height, buttonWidth, buttonCount, nameX;
+    constexpr PanelBounds button(int index) const noexcept
+    {
+        return index >= 0 && index < buttonCount
+            ? PanelBounds{2 + index * (buttonWidth + 2), 0, buttonWidth, height}
+            : PanelBounds{};
+    }
+};
+constexpr ClipHeaderLayout clipHeaderLayout(int width, int height, bool phone, bool detailed) noexcept
+{
+    if (width <= 0 || height <= 0) return {};
+    const int wantedH = phone ? 24 : 20;
+    const int cell = phone ? 27 : 20;
+    const int half = height / 2 > 8 ? height / 2 : 8;
+    const int cap = half < wantedH ? half : wantedH;
+    const int head = cap < height ? cap : height;
+    int count = 0;
+    if (detailed && height >= wantedH + 16)
+        for (int n = 1; n <= 3; ++n)
+            if (width >= 12 + n * (cell + 2)) count = n;
+    return {head,cell,count,5+count*(cell+2)};
+}
+
+
+// Tools occupies only the available arranger band; the time/transport
+// controls remain outside its overlay. The grid adapts to narrow phones.
+constexpr PanelBounds premiumPhoneToolsPanel(int width, int height) noexcept
+{
+    if (width <= 12 || height <= 12) return {};
+    const int w = width - 12 > 360 ? 360 : width - 12;
+    const int h = height - 12 > 368 ? 368 : height - 12;
+    return {width - w - 6, 6, w, h};
+}
+constexpr int premiumPhoneToolsColumns(int width, bool editing) noexcept
+{
+    return editing ? (width >= 280 ? 4 : 3) : 2;
+}
+
+
+// True floating tooltip in the host's coordinates. Tool grid geometry is
+// deliberately not an output of this function. Showing help cannot reflow it.
+struct PhoneFloatingToolHint
+{
+    PanelBounds bounds{};
+    int tipX = -1;
+};
+constexpr PhoneFloatingToolHint phoneFloatingToolHint(int width, int height,
+    PanelBounds tool) noexcept
+{
+    constexpr int margin = 4, cardH = 76, tailInset = 24;
+    if (width < 160 || height < cardH + margin || tool.width <= 0 || tool.height <= 0
+        || tool.x < 0 || tool.y < cardH + margin
+        || static_cast<long long>(tool.x) + tool.width > width
+        || static_cast<long long>(tool.y) + tool.height > height)
+        return {};
+    const int cardW = width - 2*margin < 300 ? width - 2*margin : 300;
+    const int centre = tool.x + tool.width/2;
+    const int preferred = centre - cardW/2;
+    const int left = preferred < margin ? margin
+        : preferred > width-cardW-margin ? width-cardW-margin : preferred;
+    const int tip = centre-left;
+    if (tip < tailInset || tip > cardW-tailInset) return {};
+    return {{left,tool.y-cardH,cardW,cardH},tip};
+}
+static_assert(phoneFloatingToolHint(390,844,{120,150,80,60}).bounds.y == 74);
+static_assert(phoneFloatingToolHint(390,844,{120,150,80,60}).tipX
+    + phoneFloatingToolHint(390,844,{120,150,80,60}).bounds.x == 160);
+static_assert(phoneFloatingToolHint(390,844,{120,30,80,60}).bounds.height == 0);
+
+// Only completed tool-selection actions close Smart mode. Pin and Transport
+// are independent of help visibility; a hold must never dispatch a command.
+constexpr bool smartToolsAutoClose(bool editing, bool pinned, bool keepOpen,
+                                   bool commandExecuted) noexcept
+{
+    return editing && !pinned && !keepOpen && commandExecuted;
+}
+constexpr bool smartToolsInterceptOutside(bool pinned) noexcept { return !pinned; }
+static_assert(smartToolsAutoClose(true,false,false,true));
+static_assert(!smartToolsAutoClose(true,true,false,true));
+static_assert(!smartToolsAutoClose(true,false,true,true));
+static_assert(!smartToolsAutoClose(false,false,false,true));
+static_assert(!smartToolsAutoClose(true,false,false,false));
+
+// The existing Tools panel and viewport never depend on hint visibility.
+// Shared by the arranger, track list and viewport extent calculations.
+constexpr int arrangementToolbarHeight(bool compact) noexcept { return compact ? 0 : 48; }
+constexpr int arrangementRulerHeight(bool compact) noexcept { return compact ? 44 : 32; }
+constexpr int arrangementHeaderHeight(bool compact) noexcept
+{
+    return arrangementToolbarHeight(compact) + arrangementRulerHeight(compact);
+}
+
+// Physical lane positions and hit tests must share the same header origin.
+// Expanded playlist pixels are virtual takes, not additional routing tracks.
+constexpr int physicalLaneTop(int lane, int height, int expandedLane,
+                              int expandedPixels, int header) noexcept
+{
+    return (header > 0 ? header : 0) + (lane > 0 ? lane : 0) * (height > 0 ? height : 1)
+        + (expandedLane >= 0 && lane > expandedLane && expandedPixels > 0 ? expandedPixels : 0);
+}
+constexpr int physicalLaneAtY(int y, int height, int expandedLane,
+                              int expandedPixels, int header) noexcept
+{
+    const int origin = header > 0 ? header : 0;
+    if (y < origin) return -1;
+    y -= origin;
+    const int h = height > 0 ? height : 1;
+    if (expandedLane >= 0 && expandedPixels > 0)
+    {
+        const int insertedAt = (expandedLane + 1) * h;
+        if (y >= insertedAt && y < insertedAt + expandedPixels) return -1;
+        if (y >= insertedAt + expandedPixels) y -= expandedPixels;
+    }
+    return y / h;
+}
+
 
 // Phone Arrangement keeps programmatic/swipe navigation without showing the
 // desktop scrollbar/zoom chrome. Desktop and iPad retain both scrollbars.

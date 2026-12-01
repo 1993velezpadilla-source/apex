@@ -54,8 +54,13 @@ public:
      *  History is capped at kMaxHistory entries - oldest dropped when full. */
     void execute(std::unique_ptr<Command> cmd)
     {
+        (void) executeChecked(std::move(cmd));
+    }
+
+    bool executeChecked(std::unique_ptr<Command> cmd)
+    {
         jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
-        if (!cmd) return;
+        if (!cmd) return false;
 
         // Try to merge with top of undo stack (coalesces rapid edits like drag).
         // Time-gated: an old top entry means the previous gesture ended - the
@@ -71,11 +76,11 @@ public:
                 // exceed the window in total while still coalescing.
                 top.timestamp = juce::Time::getCurrentTime();
                 listeners_.call([](Listener& l) { l.undoHistoryChanged(); });
-                return;
+                return true;
             }
         }
 
-        cmd->execute();
+        if (!cmd->tryExecute()) return false;
         undoStack_.push_back({ std::move(cmd), juce::Time::getCurrentTime() });
         redoStack_.clear();
 
@@ -85,6 +90,7 @@ public:
             undoStack_.erase(undoStack_.begin());
 
         listeners_.call([](Listener& l) { l.undoHistoryChanged(); });
+        return true;
     }
 
     /** Change the maximum undo depth. Default = 10,000. */
@@ -103,7 +109,11 @@ public:
         if (undoStack_.empty()) return false;
         auto entry = std::move(undoStack_.back());
         undoStack_.pop_back();
-        entry.cmd->undo();
+        if (!entry.cmd->tryUndo())
+        {
+            undoStack_.push_back(std::move(entry));
+            return false;
+        }
         redoStack_.push_back(std::move(entry));
         listeners_.call([](Listener& l) { l.undoHistoryChanged(); });
         return true;
@@ -116,7 +126,11 @@ public:
         if (redoStack_.empty()) return false;
         auto entry = std::move(redoStack_.back());
         redoStack_.pop_back();
-        entry.cmd->execute();
+        if (!entry.cmd->tryExecute())
+        {
+            redoStack_.push_back(std::move(entry));
+            return false;
+        }
         undoStack_.push_back(std::move(entry));
         listeners_.call([](Listener& l) { l.undoHistoryChanged(); });
         return true;
@@ -136,14 +150,14 @@ public:
     void undoSteps(int n)
     {
         for (int i = 0; i < n && !undoStack_.empty(); ++i)
-            undo();
+            if (!undo()) break;
     }
 
     /** Redo exactly n steps. Used by history panel for direct jumps. */
     void redoSteps(int n)
     {
         for (int i = 0; i < n && !redoStack_.empty(); ++i)
-            redo();
+            if (!redo()) break;
     }
 
     bool canUndo() const { return !undoStack_.empty(); }

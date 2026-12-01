@@ -23,6 +23,13 @@ public:
         formatManager_.registerBasicFormats(); // WAV, AIFF, FLAC, OGG, MP3
     }
 
+    // Exact path identity is shared by the project reload and decoded
+    // source cache. Case-folding aliases distinct files on Android/Linux.
+    static std::string sourceIdentityKey(const juce::File& file)
+    {
+        return file.getFullPathName().toStdString();
+    }
+
     struct CachedAudio
     {
         juce::AudioBuffer<float> buffer;
@@ -79,6 +86,20 @@ public:
         const juce::AudioBuffer<float>& getBufferRef() const
         {
             return source_ ? source_->getBufferRef() : buffer;
+        }
+
+        const juce::AudioBuffer<float>& getPreNormalizeBufferRef() const
+        {
+            return source_ ? source_->getPreNormalizeBufferRef() : preNormalizeBuffer;
+        }
+
+        bool hasReversibleNormalization() const
+        {
+            const auto& dry = getPreNormalizeBufferRef();
+            const auto& wet = getBufferRef();
+            return normalizeActive && dry.getNumSamples() > 0
+                && dry.getNumSamples() == wet.getNumSamples()
+                && dry.getNumChannels() == wet.getNumChannels();
         }
 
         const std::vector<float>& getRawMinRef() const
@@ -230,10 +251,17 @@ public:
         //      playback or overview rendering.
         auto next = std::make_shared<CachedAudio>();
         next->sampleRate = current->sampleRate;
-        next->normalizeActive = current->normalizeActive;
+        if (current->normalizeActive && !current->hasReversibleNormalization())
+            return NormalizeResult::MissingAudio;
+        next->normalizeActive = true;
         // Copy the decoded audio we need to modify — this IS the
         // normalized buffer that will be used for playback.
-        next->buffer.makeCopyOf(current->getBufferRef());
+        // Explicit Normalize (including reload) is idempotent against the
+        // original dry source, not a previously normalized version.
+        const auto& dry = current->normalizeActive
+            ? current->getPreNormalizeBufferRef() : current->getBufferRef();
+        next->buffer.makeCopyOf(dry);
+        next->preNormalizeBuffer.makeCopyOf(dry);
         // overviewImage/dynamicImage left invalid — rebuilt lazily by drawWaveform()
 
         auto& cached = *next;
@@ -301,7 +329,9 @@ public:
         // restores from it, so without this the new entry restores an EMPTY
         // buffer: the waveform vanished from clip properties and playback
         // produced garbage/noise.
-        next->preNormalizeBuffer.makeCopyOf(current->preNormalizeBuffer);
+        if (current->normalizeActive && !current->hasReversibleNormalization())
+            return NormalizeResult::MissingAudio;
+        next->preNormalizeBuffer.makeCopyOf(current->getPreNormalizeBufferRef());
 
         auto& cached = *next;
         if (cached.normalizeActive)
@@ -660,7 +690,11 @@ public:
         // The mutable image caches (overviewImage, dynamicImage) are left invalid
         // so each clip lazily rebuilds its own on first paint — cheap and correct.
         auto newEntry = std::make_shared<CachedAudio>();
-        newEntry->source_ = existing;   // point to original — no buffer copy
+        // Keep a single hop to the immutable backing allocation. Repeated
+        // split / duplicate / undo must not grow recursive reference chains.
+        auto backing = existing;
+        while (backing->source_) backing = backing->source_;
+        newEntry->source_ = std::move(backing);
         newEntry->sampleRate = existing->sampleRate;
         newEntry->normalizeActive = existing->normalizeActive;
         // rawMin/rawMax left empty — getRawMinRef()/getRawMaxRef() dereference through source_
@@ -749,7 +783,7 @@ private:
 
     static std::string makeSourceKey(const juce::File& file)
     {
-        return file.getFullPathName().toStdString();
+        return sourceIdentityKey(file);
     }
 
     std::shared_ptr<CachedAudio> findDecodedSource(const juce::File& file) const

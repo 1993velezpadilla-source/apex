@@ -1,4 +1,5 @@
 #include "../../Source/UICore/MobilePanelGeometry.h"
+#include "../../Source/UICore/ApexRadialGeometry.h"
 #include <initializer_list>
 #include <limits>
 using DAW::mobile::fitBubblegumSends;
@@ -9,8 +10,276 @@ constexpr bool inside(DAW::mobile::PanelBounds p, int w, int h)
         && static_cast<long long>(p.x) + p.width <= w
         && static_cast<long long>(p.y) + p.height <= h;
 }
+#include "../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueRenderPlan.h"
+
+static bool glueRenderRegression()
+{
+    using namespace ArrangementEditor::GlueRender;
+    for (int origin : {0, 1, 44100, 192000})
+        for (int gap : {0, 1, 17, 441, 2048})
+            for (int block : {1, 7, 64, 257})
+                for (int channel : {0, 1})
+                {
+                    // Reverse selection order deliberately; four regions with
+                    // unequal lengths and three independently preserved gaps.
+                    const std::vector<Region> regions{
+                        {origin + 46 + 3 * gap, 13, 2, false},
+                        {origin + 11 + gap, 19, 2, false},
+                        {origin, 11, 2, false},
+                        {origin + 30 + 2 * gap, 16, 2, false}};
+                    const auto p = makePlan(regions, 100000);
+                    if (!p.valid() || p.start != origin || p.length != 59 + 3 * gap
+                        || p.slices.size() != regions.size()) return false;
+                    auto value = [&](std::size_t i, std::int64_t sample)
+                    {
+                        return float((i + 1) * 100 + sample + 1) * (channel ? -1.0f : 1.0f);
+                    };
+                    for (std::int64_t pos = 0; pos < p.length; pos += block)
+                    {
+                        const auto n = std::min<std::int64_t>(block, p.length - pos);
+                        std::vector<float> out(static_cast<std::size_t>(n), 9999.0f);
+                        if (!renderBlock(p, pos, out.data(), n,
+                            [&](std::size_t i, std::int64_t off, float* dest, std::int64_t count)
+                            {
+                                if (i >= regions.size() || off < 0 || count > regions[i].length - off)
+                                    return false;
+                                for (std::int64_t j = 0; j < count; ++j) dest[j] = value(i, off + j);
+                                return true;
+                            })) return false;
+                        for (std::int64_t j = 0; j < n; ++j)
+                        {
+                            float expected = 0.0f;
+                            for (std::size_t i = 0; i < regions.size(); ++i)
+                            {
+                                const auto local = origin + pos + j - regions[i].start;
+                                if (local >= 0 && local < regions[i].length) expected = value(i, local);
+                            }
+                            if (out[static_cast<std::size_t>(j)] != expected) return false;
+                        }
+                    }
+                }
+    if (makePlan({}, 100).error != Error::tooFew
+        || makePlan({{0, 3, 0, false}, {5, 3, 1, false}}, 100).error != Error::differentTrack
+        || makePlan({{0, 3, 0, false}, {5, 3, 0, true}}, 100).error != Error::locked
+        || makePlan({{0, 3, 0, false}, {2, 3, 0, false}}, 100).error != Error::overlap
+        || makePlan({{0, 3, 0, false}, {5, 3, 0, false}}, 7).error != Error::tooLong
+        || makePlan({{-1, 3, 0, false}, {5, 3, 0, false}}, 100).error != Error::invalidRange
+        || makePlan({{0, 3, 0, false}, {std::numeric_limits<std::int64_t>::max(), 1, 0, false}}, 100).error != Error::invalidRange)
+        return false;
+    const auto p = makePlan({{0, 3, 0, false}, {5, 3, 0, false}}, 100);
+    float out[8]{};
+    auto missing = [](std::size_t, std::int64_t, float*, std::int64_t) { return false; };
+    return !renderBlock(p, 0, out, 8, missing)
+        && !renderBlock(p, -1, out, 1, missing)
+        && !renderBlock(p, 7, out, 2, missing)
+        && renderBlock(p, 3, out, 2, missing)
+        && out[0] == 0.0f && out[1] == 0.0f;
+}
+
+
+#include "../../Source/SoundEngineCore/ApexClipGainFadeCore.h"
+
+static bool glueGainFadeRegression()
+{
+    using Core = DAW::SoundEngine::ApexClipGainFadeCore;
+    for (int i=-1000;i<=1000;++i)
+    {
+        const float pan=float(i)/1000.f;
+        float left=0.f,right=0.f;
+        Core::panGains(pan,false,left,right);
+        const float angle=(pan+1.f)*0.25f*3.14159265358979323846f;
+        if(left!=std::cos(angle)||right!=std::sin(angle))return false;
+        Core::panGains(pan,true,left,right);
+        if(left!=(pan>0.f?1.f-pan:1.f)||right!=(pan<0.f?1.f+pan:1.f))return false;
+    }
+    if(Core::initialGain(1.f,true)!=1.f||Core::initialGain(1.f,false)!=0.f)return false;
+    float bakedGain=Core::initialGain(1.f,true);
+    float bakedRamp[128]{};
+    Core::gainRamp(bakedGain,1.f,48000.,bakedRamp,128);
+    for(float v:bakedRamp)if(v!=1.f)return false;
+    // Independent reference of the previous live engine implementation.
+    auto oldCurve = [](float x, int curve)
+    {
+        x = std::max(0.f, std::min(1.f, x));
+        switch (std::max(0, std::min(3, curve)))
+        {
+            case 1: return x*x;
+            case 2: return 1.f-(1.f-x)*(1.f-x);
+            case 3: return x*x*(3.f-2.f*x);
+            default: return x;
+        }
+    };
+    for (int length : {1, 17, 128, 513})
+        for (int in : {0, 1, 16, 128, 513})
+            for (int out : {0, 1, 16, 128, 513})
+                for (int ic = 0; ic < 4; ++ic)
+                    for (int oc = 0; oc < 4; ++oc)
+                        for (int pos = 0; pos < length; ++pos)
+                        {
+                            float expected = 1.f;
+                            if (in > 0 && pos < in) expected *= oldCurve(float(pos)/float(std::max(1,in)),ic);
+                            const int start = std::max(0,length-out);
+                            if (out > 0 && pos >= start)
+                                expected *= oldCurve(std::max(0.f,std::min(1.f,1.f-float(pos-start)/float(std::max(1,out)))),oc);
+                            if (Core::fade(pos,length,in,out,ic,oc) != expected) return false;
+                        }
+    for (double rate : {44100.,48000.,96000.})
+        for (float initial : {0.f,0.25f,1.f,2.f})
+            for (float target : {0.f,0.25f,1.f,2.f})
+                for (int block : {1,7,64,512})
+                {
+                    constexpr int total = 8193;
+                    std::vector<float> full(total), chunked(total);
+                    float wholeLast=initial, blockLast=initial;
+                    Core::gainRamp(wholeLast,target,rate,full.data(),total);
+                    for (int offset=0; offset<total; offset+=block)
+                        Core::gainRamp(blockLast,target,rate,chunked.data()+offset,std::min(block,total-offset));
+                    if (full != chunked || wholeLast != blockLast) return false;
+                    float reference=initial;
+                    const auto coeff=float(1.0-std::exp(-1.0/std::max(1.0,rate*0.010)));
+                    for (int s=0;s<total;++s)
+                    {
+                        if (std::abs(reference-target)>0.0001f)
+                        {
+                            reference+=(target-reference)*coeff;
+                            if (std::abs(reference-target)<0.0001f) reference=target;
+                        }
+                        else reference=target;
+                        if (full[static_cast<std::size_t>(s)]!=reference) return false;
+                    }
+                }
+    return true;
+}
+
+
+#include "../../Builds/VisualStudio2026/ArrangementEditor/ClipGroupMoveCore.h"
+
+static bool groupMoveBoundaryRegression()
+{
+    using Move = ArrangementEditor::ClipGroupMoveCore;
+    for (int64_t earliest : {0,1,17,999,48000})
+        for (int64_t gap : {1,19,127,48000,1234567})
+            for (int64_t requested : {-2000000,-48001,-17,0,19,48001,2000000})
+                for (int first : {1,2,3})
+                    for (int span : {0,1,2,3})
+                        for (int trackRequest : {-10,-3,-1,0,1,3,10})
+                        {
+                            const int64_t last = earliest+gap;
+                            const auto delta = Move::clamp(requested,trackRequest,earliest,last,
+                                first,first+span,1,8);
+                            if (delta.samples != std::max(requested,-earliest)
+                                || earliest+delta.samples < 0
+                                || (last+delta.samples)-(earliest+delta.samples) != gap
+                                || first+delta.tracks < 1
+                                || first+span+delta.tracks > 8
+                                || delta.tracks != std::clamp(trackRequest,1-first,8-first-span))
+                                return false;
+                            // Undo returns every original integer sample/track.
+                            if ((earliest+delta.samples)-delta.samples != earliest
+                                || (last+delta.samples)-delta.samples != last
+                                || (first+delta.tracks)-delta.tracks != first) return false;
+                        }
+    const auto nearEnd = Move::clamp(100,0,0,std::numeric_limits<int64_t>::max()-5,1,1,1,8);
+    if (nearEnd.samples != 5) return false;
+    const auto invalid = Move::clamp(100,2,0,50,0,3,1,8);
+    return invalid.samples == 0 && invalid.tracks == 0;
+}
+
 int main()
 {
+    // Radial wheel uses elapsed time, not frame count. Irregular timer
+    // delivery must still reach the same final opacity without overshoot.
+    using Radial = DAW::ApexRadialGeometry;
+    for (int duration : {85,90,120})
+        for (int frameStep : {1,8,16,33,67,250})
+        {
+            double previousOpen=0.35, previousClose=1.0;
+            for (int elapsed=0;elapsed<=duration+frameStep;elapsed+=frameStep)
+            {
+                const double t=double(elapsed)/duration;
+                const auto open=Radial::opacityAt(0.35,1.0,t);
+                const auto close=Radial::opacityAt(1.0,0.0,t);
+                if (open<previousOpen || open>1.0 || close>previousClose || close<0.0) return 92;
+                previousOpen=open; previousClose=close;
+            }
+            if (previousOpen!=1.0 || previousClose!=0.0) return 92;
+        }
+    for (int count=0;count<=128;++count)
+        if (Radial::pageCount(count)!=(count==0?1:(count+6)/7)) return 92;
+    for (int count=0;count<=128;++count)
+    {
+        const int slots=Radial::slotCount(count);
+        if (count>7 && slots!=8) return 92;
+        int seen=0;
+        for(int page=0;page<Radial::pageCount(count);++page)
+            for(int slot=0;slot<slots;++slot)
+            {
+                const int item=Radial::actionAtSlot(slot,count,page);
+                if (item==-2 && (slot!=7 || page+1>=Radial::pageCount(count))) return 92;
+                if (item>=0 && item!=seen++) return 92;
+                if (item<0 && slot<7 && page*7+slot<count) return 92;
+            }
+        if (seen!=count) return 92;
+    }
+    constexpr double pi=3.14159265358979323846;
+    for(int slots=2;slots<=8;++slots)
+        for(int slot=0;slot<slots;++slot)
+        {
+            const double boundary=-pi/2+slot*2*pi/slots;
+            const double mid=boundary+pi/slots;
+            if (Radial::safeSectorAt(70*std::cos(boundary),70*std::sin(boundary),0,0,34,100,slots)!=-1
+                || Radial::safeSectorAt(70*std::cos(mid),70*std::sin(mid),0,0,34,100,slots)!=slot
+                || Radial::safeSectorAt(35*std::cos(mid),35*std::sin(mid),0,0,34,100,slots)!=-1) return 92;
+        }
+
+    if (Radial::pageCount(7)!=1 || Radial::pageCount(8)!=2
+        || Radial::opacityAt(0.82,1.0,0.0)!=0.82
+        || Radial::opacityAt(0.82,1.0,1.0)!=1.0) return 92;
+    // All combinations of tab, pin, action policy and command suppression.
+    for (bool editing : {false,true})
+        for (bool pinned : {false,true})
+            for (bool keepOpen : {false,true})
+                for (bool executed : {false,true})
+                {
+                    const bool expected = editing && !pinned && !keepOpen && executed;
+                    if (DAW::mobile::smartToolsAutoClose(editing,pinned,keepOpen,executed)!=expected
+                        || DAW::mobile::smartToolsInterceptOutside(pinned)==pinned) return 93;
+                }
+    // Every visible tool receives an independent floating hint ABOVE its
+    // original bounds. Test all columns and rows, including narrow phones.
+    for (int w : {160, 240, 280, 320, 354, 390, 852})
+        for (int h : {320, 390, 568, 844})
+            for (int columns : {2, 3, 4})
+                for (int col=0; col<columns; ++col)
+                    for (int row=0; row<5; ++row)
+                    {
+                        const int cellW=(w-16)/columns;
+                        const DAW::mobile::PanelBounds tool{8+col*cellW,100+row*60,cellW,60};
+                        const auto fit=DAW::mobile::phoneFloatingToolHint(w,h,tool);
+                        if (!inside(fit.bounds,w,h)) return 94;
+                        if (tool.y+tool.height>h || tool.x+tool.width/2<28
+                            || tool.x+tool.width/2>w-28)
+                        {
+                            if (fit.bounds.height!=0) return 94;
+                            continue;
+                        }
+                        if (fit.bounds.height!=76 || fit.bounds.y+fit.bounds.height!=tool.y
+                            || fit.bounds.x+fit.tipX!=tool.x+tool.width/2
+                            || fit.bounds.width>300 || fit.tipX<24
+                            || fit.tipX>fit.bounds.width-24) return 94;
+                        // Geometry is deterministic; repeated show/hide
+                        // cannot mutate any of the original tile coordinates.
+                        const auto repeat=DAW::mobile::phoneFloatingToolHint(w,h,tool);
+                        if (repeat.bounds.x!=fit.bounds.x || repeat.bounds.y!=fit.bounds.y
+                            || repeat.tipX!=fit.tipX) return 94;
+                    }
+    if (DAW::mobile::phoneFloatingToolHint(390,844,{120,20,80,60}).bounds.height!=0
+        || DAW::mobile::phoneFloatingToolHint(0,0,{}).bounds.height!=0
+        || DAW::mobile::phoneFloatingToolHint(390,844,{-1,120,80,60}).bounds.height!=0)
+        return 94;
+    if (!groupMoveBoundaryRegression()) return 97;
+    if (!glueGainFadeRegression()) return 96;
+    if (!glueRenderRegression()) return 95;
     // Sends placement: adversarial anchor/inset sweep across portrait,
     // landscape and collapsed split-screen. A nonempty panel must remain
     // entirely between the APEX header and persistent phone Transport.
@@ -3543,3 +3812,214 @@ constexpr bool closeOrbExtremeDimensionsStayBounded = []() constexpr {
     return true;
 }();
 static_assert(closeOrbExtremeDimensionsStayBounded);
+
+// Keep timeline and track-list header reservations identical in both modes.
+static_assert(DAW::mobile::arrangementToolbarHeight(false) == 48);
+static_assert(DAW::mobile::arrangementRulerHeight(false) == 32);
+static_assert(DAW::mobile::arrangementHeaderHeight(false) == 80);
+static_assert(DAW::mobile::arrangementToolbarHeight(true) == 0);
+static_assert(DAW::mobile::arrangementHeaderHeight(true) == 44);
+static_assert(DAW::mobile::arrangementHeaderHeight(false) - DAW::mobile::arrangementHeaderHeight(true) == 36);
+
+
+// Regression: compact portrait removed 36 units from the pinned header.
+// Every physical lane, clip and touch coordinate must move together.
+constexpr bool premiumLaneAlignmentRegression()
+{
+    using namespace DAW::mobile;
+    for (bool compact : {false, true})
+        for (int h : {24, 48, 72, 80, 108, 180, 300})
+            for (int expanded : {-1, 0, 1, 4})
+                for (int extra : {0, 40, 132, 600})
+                {
+                    const int origin = arrangementHeaderHeight(compact);
+                    if (physicalLaneAtY(origin - 1, h, expanded, extra, origin) != -1)
+                        return false;
+                    int trackHeaderY = origin;
+                    for (int lane = 0; lane < 12; ++lane)
+                    {
+                        const int y = physicalLaneTop(lane, h, expanded, extra, origin);
+                        if (y != trackHeaderY
+                            || physicalLaneAtY(y, h, expanded, extra, origin) != lane
+                            || physicalLaneAtY(y + h - 1, h, expanded, extra, origin) != lane)
+                            return false;
+                        // Virtual takes belong to the owning track, never the next one.
+                        if (lane == expanded && extra > 0)
+                        {
+                            if (physicalLaneAtY(y + h, h, expanded, extra, origin) != -1
+                                || physicalLaneAtY(y + h + extra - 1, h, expanded, extra, origin) != -1)
+                                return false;
+                        }
+                        trackHeaderY += h + (lane == expanded ? extra : 0);
+                    }
+                }
+    return true;
+}
+static_assert(premiumLaneAlignmentRegression());
+static_assert(DAW::mobile::physicalLaneTop(0, 100, -1, 0, 44) == 44);
+static_assert(DAW::mobile::physicalLaneTop(1, 100, -1, 0, 44) == 144);
+
+
+// Native Tools overlay is bounded by the arranger band, not the full screen.
+// It never consumes the clock or the permanent Undo/Redo transport.
+constexpr bool premiumToolsPanelSweep()
+{
+    for (int w : {0,1,12,13,44,220,240,280,320,360,393,852})
+        for (int h : {0,1,12,13,44,72,180,320,368,852})
+        {
+            const auto p = DAW::mobile::premiumPhoneToolsPanel(w,h);
+            if (!inside(p,w,h)) return false;
+            if (p.width > 360 || p.height > 368) return false;
+            if (w > 12 && h > 12)
+                if (p.width < 1 || p.height < 1 || p.x < 6 || p.y < 6
+                    || p.x + p.width != w - 6 || p.y + p.height > h - 6)
+                    return false;
+        }
+    return true;
+}
+static_assert(premiumToolsPanelSweep());
+static_assert(DAW::mobile::premiumPhoneToolsColumns(279,true) == 3);
+static_assert(DAW::mobile::premiumPhoneToolsColumns(280,true) == 4);
+static_assert(DAW::mobile::premiumPhoneToolsColumns(393,false) == 2);
+
+
+// The visual M/S/V controls and their hit rectangles remain identical
+// at every LOD boundary, and never occupy the name or waveform area.
+constexpr bool clipHeaderTouchTargetsRegression()
+{
+    using namespace DAW::mobile;
+    for (bool phone : {false,true})
+        for (bool detail : {false,true})
+            for (int w : {0,1,20,33,34,40,41,55,56,69,70,78,79,97,98,99,120,400,4000})
+                for (int h : {0,1,8,16,24,35,36,39,40,48,80,240})
+                {
+                    const auto r=clipHeaderLayout(w,h,phone,detail);
+                    if (r.height < 0 || r.height > h || r.buttonCount < 0 || r.buttonCount > 3) return false;
+                    if (!detail && r.buttonCount != 0) return false;
+                    int lastEnd=0;
+                    for (int i=0;i<3;++i)
+                    {
+                        const auto b=r.button(i);
+                        if (!inside(b,w,h)) return false;
+                        if (i>=r.buttonCount)
+                        {
+                            if(b.width || b.height) return false;
+                            continue;
+                        }
+                        if (b.x < lastEnd || b.x+b.width >= r.nameX || b.height != r.height) return false;
+                        if (phone && (b.width != 27 || b.height < 20)) return false;
+                        lastEnd=b.x+b.width;
+                    }
+                }
+    return true;
+}
+static_assert(clipHeaderTouchTargetsRegression());
+static_assert(DAW::mobile::clipHeaderLayout(99,80,true,true).buttonCount == 3);
+static_assert(DAW::mobile::clipHeaderLayout(98,80,true,true).buttonCount == 2);
+static_assert(DAW::mobile::clipHeaderLayout(400,80,true,false).buttonCount == 0);
+
+
+// A hint and an edit must be mutually exclusive. A swipe or a second
+// touch invalidates a pending long press, and each hold can fire only once.
+constexpr bool toolHintGestureRegression()
+{
+    using DAW::mobile::ToolHintGesture;
+    for (int source : {0,1,5,20})
+        for (int dx : {-20,-9,-8,-1,0,1,8,9,20})
+            for (int dy : {-20,-9,-8,-1,0,1,8,9,20})
+                for (bool longPress : {false,true})
+                {
+                    ToolHintGesture g;
+                    g.begin(source);
+                    g.move(source,dx,dy);
+                    const bool stationary = dx >= -8 && dx <= 8 && dy >= -8 && dy <= 8;
+                    if (longPress)
+                    {
+                        if (g.hold() != stationary) return false;
+                        if (g.hold()) return false;
+                    }
+                    if (g.release(source) != (stationary && !longPress)) return false;
+                    if (g.hold() || g.release(source)) return false;
+                    g.begin(source);
+                    g.begin(source+1);
+                    if (g.hold() || g.release(source)) return false;
+                    g.begin(source);
+                    g.move(source+1,0,0);
+                    if (g.hold() || g.release(source)) return false;
+                    g.begin(source);
+                    g.reset();
+                    if (g.hold() || g.release(source)) return false;
+                }
+    return true;
+}
+static_assert(toolHintGestureRegression());
+
+
+// The UI must not display stale bar 001:1 while audio playback advances.
+constexpr bool transportClockRegression()
+{
+    using DAW::mobile::transportClockReadout;
+    for (int rate : {44100,48000,96000,192000})
+        for (int n=0; n<256; ++n)
+        {
+            const std::int64_t boundary = static_cast<std::int64_t>(rate) * n / 2;
+            const auto at = transportClockReadout(boundary,rate,120.0);
+            if (at.bar != n/4+1 || at.beat != n%4+1 || at.milliseconds != n*500) return false;
+            if (n>0)
+            {
+                const auto before=transportClockReadout(boundary-1,rate,120.0);
+                if (before.bar != (n-1)/4+1 || before.beat != (n-1)%4+1) return false;
+            }
+        }
+    const auto seek=transportClockReadout(378288,48000.0,120.0);
+    if (seek.bar!=4 || seek.beat!=4 || seek.milliseconds!=7881) return false;
+    const auto tempoChanged=transportClockReadout(48000*8,48000,60.0);
+    if (tempoChanged.bar!=3 || tempoChanged.beat!=1 || tempoChanged.milliseconds!=8000) return false;
+    const auto invalid=transportClockReadout(48000,0,120);
+    return invalid.bar==1 && invalid.beat==1 && invalid.milliseconds==0;
+}
+static_assert(transportClockRegression());
+
+
+// The touch blade is an explicit confirmation gesture, never a tap-to-cut
+// when swipe mode is selected. Horizontal aim does not execute a command.
+constexpr bool touchBladeGestureRegression()
+{
+    using DAW::mobile::TouchBladeGesture;
+    for (int source : {0,1,5})
+        for (int x : {-100,0,48,200,1024})
+            for (int y : {0,100,600})
+            {
+                TouchBladeGesture g;
+                g.begin(source,x,y);
+                if (g.release(source,y)) return false;
+                g.begin(source,x,y);
+                g.move(source,x+50,y+2);
+                if (g.aimX!=x+50 || g.armed) return false;
+                g.move(source,x+50,y+23);
+                if (g.armed || g.release(source,y+23)) return false;
+                g.begin(source,x,y);
+                g.move(source,x+50,y);
+                g.move(source,x+54,y+24);
+                if (!g.armed || g.aimX!=x+50) return false;
+                g.move(source,x+100,y+48);
+                if (g.aimX!=x+50 || !g.release(source,y+48)) return false;
+                if (g.release(source,y+48)) return false;
+                g.begin(source,x,y);
+                g.move(source,x,y-24);
+                if (g.active || g.release(source,y+48)) return false;
+                g.begin(source,x,y);
+                g.move(source,x,y+48);
+                g.move(source,x,y);
+                if (g.release(source,y)) return false;
+                g.begin(source,x,y);
+                g.move(source+1,x,y+48);
+                if (g.release(source,y+48)) return false;
+                g.begin(source,x,y);
+                g.move(source,x,y+48);
+                g.cancel();
+                if (g.release(source,y+48)) return false;
+            }
+    return true;
+}
+static_assert(touchBladeGestureRegression());

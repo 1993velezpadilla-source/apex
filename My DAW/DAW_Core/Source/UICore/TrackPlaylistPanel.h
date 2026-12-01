@@ -1,9 +1,12 @@
 #pragma once
 #include <JuceHeader.h>
 #include "ApexRadialContextMenu.h"
+#include "ApexPointerPolicy.h"
 #include "TrackPlaylistInlineLayoutCore.h"
 #include <map>
+#include <set>
 #include <cmath>
+#include <cstdint>
 #include "../TrackCore/TrackPlaylistCompCore.h"
 #include "../CommandCore/CommandManager.h"
 
@@ -42,12 +45,52 @@ public:
 
     void setInlineMode(bool inlineMode)
     {
+        if (inlineMode_ == inlineMode) return;
+        // A pending radial action belongs to the old lane layout.
+        touchTap_.cancel();
+        ++contextGeneration_;
+        renamePlaylistId_.clear();
+        renameEditor_.setVisible(false);
+        if (selectionDragging_)
+        {
+            selectionDragging_ = false;
+            selectionStart_ = selectionEnd_ = -1;
+        }
         inlineMode_ = inlineMode;
+        if (auto* track = tracks_.getTrack(trackId_))
+        {
+            batch_.prune(eligibleBatchLanes(*track));
+            if (!visiblePlaylistIds(*track).contains(selectedPlaylist_))
+            {
+                selectedPlaylist_.clear();
+                selectionStart_ = selectionEnd_ = -1;
+            }
+        }
+        else
+        {
+            batch_.clear();
+            selectedPlaylist_.clear();
+            selectionStart_ = selectionEnd_ = -1;
+        }
         newButton_.setVisible(!inlineMode_);
         duplicateButton_.setVisible(!inlineMode_);
         closeButton_.setVisible(!inlineMode_);
         scrollY_ = 0;
+        if (onSelectionChanged) onSelectionChanged();
         repaint();
+    }
+
+    void visibilityChanged() override
+    {
+        if (isVisible()) return;
+        touchTap_.cancel();
+        ++contextGeneration_;
+        renamePlaylistId_.clear();
+        renameEditor_.setVisible(false);
+        selectionDragging_ = false;
+        selectionStart_ = selectionEnd_ = -1;
+        selectedPlaylist_.clear();
+        batch_.clear();
     }
 
     void setInlineTakeHeight(int pixels)
@@ -56,6 +99,8 @@ public:
                                        TrackPlaylistInlineLayoutCore::maxTakeHeight, pixels);
         if (inlineTakeHeight_ == height) return;
         inlineTakeHeight_ = height;
+        touchTap_.cancel();
+        if(selectionDragging_) { selectionDragging_=false; selectionStart_=selectionEnd_=-1; if(onSelectionChanged) onSelectionChanged(); }
         repaint();
     }
 
@@ -72,6 +117,9 @@ public:
     std::function<void(float)> onTimelinePan;
     std::function<void(float)> onTimelineVerticalScroll;
     std::function<void()> onSelectionChanged;
+    std::function<bool(const TrackID&,const juce::StringArray&,const juce::String&)> onEditChecked;
+    std::function<bool(const TrackID&,const juce::String&)> onCreateChecked;
+    std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t)> onPromoteChecked;
 
     // Clicking the always-visible arrow in the owning TrackList header must
     // promote only a real phrase selection from THAT take, never stale ranges
@@ -80,11 +128,42 @@ public:
 
     bool canPromoteForLane(const TrackID& id, const juce::String& laneId) const
     {
-        if (trackId_ != id || laneId.isEmpty() || selectedPlaylist_ != laneId
+        if (selectionDragging_ || batch_.mode || !batch_.ids.isEmpty() || trackId_ != id || laneId.isEmpty() || selectedPlaylist_ != laneId
             || selectionStart_ < 0 || selectionEnd_ <= selectionStart_)
             return false;
         auto* track = tracks_.getTrack(trackId_);
-        return track != nullptr && laneId != track->getTargetPlaylistId();
+        if (!track || laneId == track->getTargetPlaylistId()) return false;
+        return visiblePlaylistIds(*track).contains(laneId);
+    }
+
+    bool isBatchSelected(const TrackID& id,const juce::String& lane) const
+    {
+        auto* track=tracks_.getTrack(id);
+        return track && id==trackId_ && isBatchEligible(*track,lane) && batch_.ids.contains(lane);
+    }
+    void openMenuFromTrackHeader(const TrackID& id,const juce::String& lane,juce::Point<int> screen)
+    {
+        if(id==trackId_) openPlaylistMenu(lane,screen);
+    }
+    void selectFromTrackHeader(const TrackID& id,const juce::String& lane,juce::ModifierKeys mods)
+    {
+        auto* track=tracks_.getTrack(id);
+        if(!track || id!=trackId_ || !visiblePlaylistIds(*track).contains(lane)) return;
+        grabKeyboardFocus();
+        if(batch_.mode || mods.isCtrlDown() || mods.isCommandDown() || mods.isShiftDown())
+        {
+            clearPhraseForBatch();
+            batch_.toggle(lane,eligibleBatchLanes(*track),mods.isShiftDown());
+            ++contextGeneration_;
+        }
+        else if(selectedPlaylist_!=lane)
+        {
+            selectedPlaylist_=lane;
+            selectionStart_=selectionEnd_=-1;
+            ++contextGeneration_;
+        }
+        if(onSelectionChanged) onSelectionChanged();
+        repaint();
     }
 
     void promoteFromTrackHeader(const TrackID& id, const juce::String& laneId)
@@ -95,9 +174,16 @@ public:
 
     void showForTrack(const TrackID& id, double engineRate)
     {
+        // Invalidate delayed context actions and inline rename from the previous view.
+        touchTap_.cancel();
+        ++contextGeneration_;
+        renamePlaylistId_.clear();
+        renameEditor_.setVisible(false);
+        selectionDragging_ = false;
         trackId_ = id;
         sampleRate_ = engineRate > 0 ? engineRate : 44100.0;
         selectedPlaylist_.clear();
+        batch_.clear();
         selectionStart_ = selectionEnd_ = -1;
         thumbs_.clear();
         thumbnailSampleRates_.clear();
@@ -173,23 +259,31 @@ public:
             const bool target = p.id == track->getTargetPlaylistId();
             const bool solo = p.id == track->getAuditionPlaylistId();
             const bool selected = p.id == selectedPlaylist_;
+            const bool batchSelected=batch_.ids.contains(p.id) && isBatchEligible(*track,p.id);
             auto row = juce::Rectangle<int>(10, y, getWidth() - 20,
                                             juce::jmax(1, rowHeight - 4));
             g.setColour(main ? juce::Colour(0xff31204c) :
                         selected ? juce::Colour(0xff23233a) : juce::Colour(0xff191829));
             g.fillRoundedRectangle(row.toFloat(), 6.f);
-            g.setColour(target ? juce::Colour(0xffb985ff) : juce::Colour(0xff413b5c));
-            g.drawRoundedRectangle(row.toFloat(), 6.f, target ? 1.5f : 0.8f);
+            g.setColour(batchSelected ? juce::Colour(0xff33db9a) :
+                        target ? juce::Colour(0xffb985ff) : juce::Colour(0xff413b5c));
+            g.drawRoundedRectangle(row.toFloat(), 6.f, batchSelected || target ? 1.5f : 0.8f);
             g.setFont(juce::Font(12.f, juce::Font::bold));
             g.setColour(target ? juce::Colours::white : juce::Colour(0xffbbb5d5));
-            g.drawText(p.name, 18, y + juce::jmax(3, rowHeight / 10), 105,
+            if(batchSelected)
+            {
+                g.setColour(juce::Colour(0xff33db9a));
+                g.fillEllipse(13.f,float(y+rowHeight/2-4),8.f,8.f);
+                g.setColour(juce::Colour(0xffbbb5d5));
+            }
+            g.drawText(p.name, batchSelected?25:18, y + juce::jmax(3, rowHeight / 10), batchSelected?98:105,
                        juce::jmin(23, rowHeight / 2),
                        juce::Justification::centredLeft, true);
             g.setFont(juce::Font(10.f));
             g.setColour(juce::Colour(0xffa393c9));
             if (rowHeight >= 54)
-                g.drawText(main ? "MAIN" : target ? "TARGET" : "TAKE",
-                           18, y + rowHeight - 27, 62, 16,
+                g.drawText(main && target ? "MAIN / TARGET" : main ? "MAIN" : target ? "TARGET" : "TAKE",
+                           18, y + rowHeight - 27, 105, 16,
                            juce::Justification::centredLeft);
             auto soloRect = juce::Rectangle<int>(126,
                 y + juce::jmax(0, (rowHeight - 25) / 2), 27, 25);
@@ -283,19 +377,40 @@ public:
         if (key.getKeyCode() == juce::KeyPress::escapeKey)
         {
             if (selectionDragging_)
+            {
                 selectionDragging_ = false;
+                selectionStart_ = selectionEnd_ = -1;
+                ++contextGeneration_;
+                if (onSelectionChanged) onSelectionChanged();
+                repaint();
+                return true;
+            }
+            if(batch_.mode || !batch_.ids.isEmpty())
+            {
+                batch_.clear();
+                ++contextGeneration_;
+                if(onSelectionChanged) onSelectionChanged();
+                repaint();
+                return true;
+            }
             if (auto* track = tracks_.getTrack(trackId_))
             {
                 if (track->getAuditionPlaylistId().isNotEmpty())
                 {
-                    track->soloPlaylistLane({});
-                    notifyMutation();
+                    if (modificationAllowed() && track->soloPlaylistLane({}))
+                        notifyMutation();
                     return true;
                 }
             }
             // Escape leaves the clip and playlist metadata untouched.
             if (onClose) onClose();
             return true;
+        }
+        if (!mods.isShiftDown() && !mods.isAltDown() && !mods.isCtrlDown()
+            && !mods.isCommandDown()
+            && (key.getKeyCode()==juce::KeyPress::upKey || key.getKeyCode()==juce::KeyPress::downKey))
+        {
+            return navigateTake(key.getKeyCode()==juce::KeyPress::upKey?-1:1);
         }
         if (mods.isShiftDown() && mods.isAltDown()
             && key.getKeyCode() == juce::KeyPress::upKey)
@@ -307,14 +422,15 @@ public:
             && key.getKeyCode() == 'S' && selectedPlaylist_.isNotEmpty())
         {
             if (auto* track = tracks_.getTrack(trackId_))
-                if (track->soloPlaylistLane(selectedPlaylist_))
+                if (modificationAllowed() && visiblePlaylistIds(*track).contains(selectedPlaylist_)
+                    && track->soloPlaylistLane(selectedPlaylist_))
                     notifyMutation();
             return true;
         }
-        if (mods.isShiftDown() && key.getKeyCode() == juce::KeyPress::rightKey)
+        if (mods.isShiftDown() && !mods.isAltDown() && key.getKeyCode() == juce::KeyPress::rightKey)
         {
             if (auto* track = tracks_.getTrack(trackId_))
-                if (track->showPlaylistAsMain(track->getTargetPlaylistId()))
+                if (modificationAllowed() && track->showPlaylistAsMain(track->getTargetPlaylistId()))
                     notifyMutation();
             return true;
         }
@@ -330,6 +446,11 @@ public:
         const int contentY = y + (inlineMode_ ? 0 : scrollY_) - firstY;
         if (contentY < 0) return nullptr;
         int targetRow = contentY / rowHeight;
+        // Match the rendered lane cap and do not hit hidden rows below the viewport.
+        if (y < 0 || y >= getHeight() - (inlineMode_ ? 0 : 22)
+            || (!inlineMode_ && y < firstY)
+            || (inlineMode_ && targetRow >= 128))
+            return nullptr;
         for (const auto& p : track->getPlaylists())
         {
             if (inlineMode_ && p.id == track->getMainPlaylistId())
@@ -346,13 +467,60 @@ public:
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
-        if (e.x < 12 || e.x > 126) return;
+        if (ApexPointerPolicy::isDirect(e)) return; // rename via the explicit wheel action
+        if (e.x < 12 || e.x >= 126 || batch_.mode || e.mods.isShiftDown()
+            || e.mods.isCtrlDown() || e.mods.isCommandDown()) return;
         int y = 0;
         if (const auto* playlist = playlistAtY(e.y, y))
             beginRename(playlist->id, playlist->name, y);
     }
 
+    int touchControlAt(const juce::MouseEvent& e,juce::String& lane) const
+    {
+        int y=0;
+        const auto* playlist=playlistAtY(e.y,y);
+        if(!playlist) return 0;
+        lane=playlist->id;
+        if(e.mods.isPopupMenu()) return 4;
+        if(juce::Rectangle<int>(126,y+juce::jmax(0,
+            ((inlineMode_?inlineTakeHeight_:66)-25)/2),27,25).contains(e.getPosition())) return 2;
+        if(getArrowBounds(y).contains(e.getPosition())) return 3;
+        if(e.x<158) return 1;
+        return 0;
+    }
+
     void mouseDown(const juce::MouseEvent& e) override
+    {
+        if(ApexPointerPolicy::isDirect(e))
+        {
+            juce::String lane;
+            const int control=touchControlAt(e,lane);
+            const bool first=!touchTap_.active();
+            if(first)
+            {
+                touchGeneration_=contextGeneration_;
+                touchLastScreen_=e.getScreenPosition();
+                touchControl_=control;
+            }
+            touchTap_.begin(lane,control,e.source.getIndex());
+            if(!first)
+            {
+                if(selectionDragging_)
+                {
+                    selectionDragging_=false;
+                    selectionStart_=selectionEnd_=-1;
+                    ++contextGeneration_;
+                    if(onSelectionChanged) onSelectionChanged();
+                    repaint();
+                }
+                return;
+            }
+            if(control!=0) return; // commit controls on release, never on press
+        }
+        handlePlaylistPress(e);
+    }
+
+    void handlePlaylistPress(const juce::MouseEvent& e)
     {
         auto* track = tracks_.getTrack(trackId_);
         if (!track) return;
@@ -362,15 +530,15 @@ public:
         const auto playlistId = playlist->id;
         if (e.mods.isPopupMenu())
         {
-            openPlaylistMenu(playlistId);
+            openPlaylistMenu(playlistId, e.getScreenPosition());
             return;
         }
         if (juce::Rectangle<int>(126, y + juce::jmax(0,
                 ((inlineMode_ ? inlineTakeHeight_ : 66) - 25) / 2), 27, 25)
                 .contains(e.getPosition()))
         {
-            track->soloPlaylistLane(playlistId);
-            notifyMutation();
+            if(modificationAllowed() && track->soloPlaylistLane(playlistId))
+                notifyMutation();
             return;
         }
         if (getArrowBounds(y).contains(e.getPosition()))
@@ -380,14 +548,25 @@ public:
         }
         if (e.x < 158)
         {
-            selectedPlaylist_ = playlistId;
-            selectionStart_ = selectionEnd_ = -1;
-            if (onSelectionChanged) onSelectionChanged();
+            if(batch_.mode || e.mods.isCtrlDown() || e.mods.isCommandDown() || e.mods.isShiftDown())
+            {
+                clearPhraseForBatch();
+                batch_.toggle(playlistId,eligibleBatchLanes(*track),e.mods.isShiftDown());
+                ++contextGeneration_;
+                if(onSelectionChanged) onSelectionChanged();
+                grabKeyboardFocus();
+                repaint();
+                return;
+            }
+            selectFromTrackHeader(trackId_,playlistId,e.mods);
             repaint();
             return;
         }
         if (getTimelineBounds(y).contains(e.getPosition()))
         {
+            // Batch lane selection is separate from phrase selection.
+            if (batch_.mode || !batch_.ids.isEmpty()) return;
+            ++contextGeneration_;
             selectedPlaylist_ = playlistId;
             dragAnchor_ = sampleForX(e.x);
             selectionStart_ = selectionEnd_ = dragAnchor_;
@@ -400,6 +579,30 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if(ApexPointerPolicy::isDirect(e) && touchTap_.active())
+        {
+            touchTap_.move(e.source.getIndex(),e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
+            const auto now=e.getScreenPosition();
+            if(touchControl_!=0)
+            {
+                if(!touchTap_.gate.eligible && !touchTap_.gate.blocked
+                    && touchTap_.gate.activeCount==1 && ApexPointerPolicy::shouldKineticPan(e))
+                {
+                    const int delta=now.y-touchLastScreen_.y;
+                    if(inlineMode_ && onTimelineVerticalScroll)
+                        onTimelineVerticalScroll(float(delta)/120.f);
+                    else if(auto* track=tracks_.getTrack(trackId_))
+                    {
+                        const int available=juce::jmax(0,(int)track->getPlaylists().size()*66-(getHeight()-105));
+                        scrollY_=juce::jlimit(0,available,scrollY_-delta);
+                        repaint();
+                    }
+                }
+                touchLastScreen_=now;
+                return;
+            }
+            if(touchTap_.gate.blocked || touchTap_.gate.sourceIndex!=e.source.getIndex()) return;
+        }
         if (!selectionDragging_) return;
         const auto current = sampleForX(e.x);
         selectionStart_ = juce::jmin(dragAnchor_, current);
@@ -407,7 +610,31 @@ public:
         if (onSelectionChanged) onSelectionChanged();
         repaint();
     }
-    void mouseUp(const juce::MouseEvent&) override { selectionDragging_ = false; }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if(ApexPointerPolicy::isDirect(e) && touchTap_.active())
+        {
+            juce::String lane;
+            const int control=touchControlAt(e,lane);
+            const bool phrase=touchControl_==0 && !touchTap_.gate.blocked
+                && touchTap_.gate.sourceIndex==e.source.getIndex();
+            const bool activate=touchTap_.release(lane,control,e.source.getIndex(),
+                e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
+            if(activate && touchGeneration_==contextGeneration_ && isVisible())
+                handlePlaylistPress(e);
+            if(!phrase) return;
+            if(selectionDragging_)
+            {
+                const auto current=sampleForX(e.x);
+                selectionStart_=juce::jmin(dragAnchor_,current);
+                selectionEnd_=juce::jmax(dragAnchor_,current);
+            }
+        }
+        if (!selectionDragging_) return;
+        selectionDragging_ = false;
+        if (onSelectionChanged) onSelectionChanged();
+        repaint();
+    }
     void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& w) override
     {
         auto* track = tracks_.getTrack(trackId_);
@@ -460,6 +687,100 @@ public:
     }
 
 private:
+    static bool isBatchEligible(const Track& track,const juce::String& id)
+    {
+        return id.isNotEmpty() && id!="main" && id!=track.getMainPlaylistId()
+            && id!=track.getTargetPlaylistId();
+    }
+    juce::StringArray visiblePlaylistIds(const Track& track) const
+    {
+        juce::StringArray result;
+        for(const auto& lane:track.getPlaylists())
+        {
+            if(inlineMode_ && lane.id==track.getMainPlaylistId()) continue;
+            if(inlineMode_ && result.size()>=TrackPlaylistInlineLayoutCore::maxTakeRows) break;
+            result.add(lane.id);
+        }
+        return result;
+    }
+    juce::StringArray eligibleBatchLanes(const Track& track) const
+    {
+        auto result=visiblePlaylistIds(track);
+        for(int i=result.size()-1;i>=0;--i)
+            if(!isBatchEligible(track,result[i])) result.remove(i);
+        return result;
+    }
+    void clearPhraseForBatch()
+    {
+        selectedPlaylist_.clear();
+        selectionStart_ = selectionEnd_ = -1;
+        selectionDragging_ = false;
+    }
+    bool navigateTake(int direction)
+    {
+        auto* track=tracks_.getTrack(trackId_);
+        if(!track || selectionDragging_ || batch_.mode) return false;
+        const auto visible=visiblePlaylistIds(*track);
+        if(visible.isEmpty()) return false;
+        const auto current=visible.indexOf(selectedPlaylist_);
+        const int next=current<0?(direction<0?visible.size()-1:0)
+            :juce::jlimit(0,visible.size()-1,current+direction);
+        const auto id=visible[next];
+        selectFromTrackHeader(trackId_,id,{});
+        if(!inlineMode_)
+        {
+            const int top=next*66;
+            const int available=juce::jmax(0,getHeight()-105);
+            if(top<scrollY_) scrollY_=top;
+            else if(top+66>scrollY_+available) scrollY_=juce::jmax(0,top+66-available);
+        }
+        repaint();
+        return true;
+    }
+    void confirmBatchRemoval(const juce::StringArray& ids)
+    {
+        auto* track=tracks_.getTrack(trackId_);
+        if(!track || ids.isEmpty() || !modificationAllowed()
+            || track->getAuditionPlaylistId().isNotEmpty()) return;
+        const auto eligible=eligibleBatchLanes(*track);
+        for(const auto& id:ids) if(!eligible.contains(id)) return;
+        const auto originTrack=trackId_;
+        const auto generation=++contextGeneration_;
+        const auto manifest=track->getPlaylistState();
+        // Bind the confirmation to the exact take membership shown at opening.
+        std::set<ClipID> members;
+        for(auto* clip:clips_.getClipsOnTrack(trackId_))
+            if(clip && ids.contains(clip->getPlaylistId())) members.insert(clip->getID());
+        juce::Component::SafePointer<TrackPlaylistPanel> safe(this);
+        juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::WarningIcon,
+            "Delete Selected Playlists", "Remove "+juce::String(ids.size())+" selected take(s) and their clips from this session? Original audio files remain on disk. Undo restores the takes.",
+            "Delete", "Cancel", this,
+            juce::ModalCallbackFunction::create([safe,originTrack,generation,manifest,ids,members](int result)
+            {
+                if(result!=1 || !safe || safe->trackId_!=originTrack
+                    || safe->contextGeneration_!=generation || !safe->modificationAllowed()
+                    || !safe->onEditChecked) return;
+                auto* t=safe->tracks_.getTrack(originTrack);
+                if(!t || !t->getPlaylistState().isEquivalentTo(manifest)
+                    || t->getAuditionPlaylistId().isNotEmpty()) return;
+                std::set<ClipID> actual;
+                for(auto* clip:safe->clips_.getClipsOnTrack(originTrack))
+                    if(clip && ids.contains(clip->getPlaylistId())) actual.insert(clip->getID());
+                if(actual!=members) return;
+                if(safe->onEditChecked(originTrack,ids,{}))
+                {
+                    if(ids.contains(safe->selectedPlaylist_))
+                    {
+                        safe->selectedPlaylist_.clear();
+                        safe->selectionStart_=safe->selectionEnd_=-1;
+                    }
+                    safe->batch_.clear();
+                    safe->notifyMutation();
+                    if(safe->onSelectionChanged) safe->onSelectionChanged();
+                }
+            }));
+    }
+
     void beginRename(const juce::String& id, const juce::String& name, int y)
     {
         if (!modificationAllowed()) return;
@@ -478,9 +799,9 @@ private:
         renamePlaylistId_.clear();
         const auto text = renameEditor_.getText().trim();
         renameEditor_.setVisible(false);
-        if (auto* track = tracks_.getTrack(trackId_))
-            if (track->renamePlaylist(id, text))
-                notifyMutation();
+        if (!modificationAllowed()) return;
+        if (text.isNotEmpty() && onEditChecked && onEditChecked(trackId_,{id},text))
+            notifyMutation();
     }
     void recalculateView(bool resetViewport = true)
     {
@@ -567,6 +888,24 @@ private:
     void notifyMutation()
     {
         TrackPlaylistCompCore::publishPlaybackVisibility(tracks_, clips_);
+        ++contextGeneration_;
+        if(auto* track=tracks_.getTrack(trackId_))
+        {
+            batch_.prune(eligibleBatchLanes(*track));
+            if(!visiblePlaylistIds(*track).contains(selectedPlaylist_))
+            {
+                selectedPlaylist_.clear();
+                selectionStart_=selectionEnd_=-1;
+                selectionDragging_=false;
+            }
+        }
+        else
+        {
+            batch_.clear();
+            selectedPlaylist_.clear();
+            selectionStart_=selectionEnd_=-1;
+            selectionDragging_=false;
+        }
         recalculateView(false);
         preflightThumbnails();
         if (onChanged) onChanged();
@@ -577,25 +916,7 @@ private:
         auto* track = tracks_.getTrack(trackId_);
         if (!track || !modificationAllowed()) return;
         const auto previous = track->getMainPlaylistId();
-        const auto oldClips = clips_.getClipsOnTrack(trackId_);
-        std::vector<juce::ValueTree> copied;
-        if (duplicate)
-            for (auto* clip : oldClips)
-                if (clip && clip->getPlaylistId() == previous)
-                    copied.push_back(clip->getState().createCopy());
-        const auto newId = track->createPlaylist();
-        for (auto& state : copied)
-        {
-            state.setProperty("playlistId", newId, nullptr);
-            auto oldId = state.getProperty("id").toString();
-            if (auto* clone = clips_.recreateClipFromState(state))
-            {
-                audioFiles_.shareForClip(oldId, clone->getID());
-                if (auto* audio = dynamic_cast<AudioClip*>(clone))
-                    if (!audioFiles_.hasAudio(clone->getID()))
-                        audioFiles_.loadForClip(clone->getID(), audio->getSourceFile(), false);
-            }
-        }
+        if (!onCreateChecked || !onCreateChecked(trackId_,duplicate?previous:juce::String())) return;
         selectedPlaylist_ = previous;
         selectionStart_ = selectionEnd_ = -1;
         notifyMutation();
@@ -603,76 +924,233 @@ private:
     void promote()
     {
         auto* track = tracks_.getTrack(trackId_);
-        if (!track || !modificationAllowed() || selectedPlaylist_.isEmpty()
-            || selectedPlaylist_ == track->getTargetPlaylistId()
-            || selectionStart_ < 0 || selectionEnd_ <= selectionStart_) return;
-        auto action = std::make_unique<PromotePlaylistSelectionCommand>(
-            trackId_, selectedPlaylist_, track->getTargetPlaylistId(),
-            selectionStart_, selectionEnd_, sampleRate_, tracks_, clips_, audioFiles_);
-        if (!action->isValid()) return;
-        CommandManager::getInstance().execute(std::move(action));
-        notifyMutation();
+        if (!track || !modificationAllowed()
+            || !canPromoteForLane(trackId_,selectedPlaylist_)) return;
+        if (onPromoteChecked && onPromoteChecked(trackId_,selectedPlaylist_,
+            track->getTargetPlaylistId(),selectionStart_,selectionEnd_))
+            notifyMutation();
     }
-    void openPlaylistMenu(const juce::String& id)
+    void openPlaylistMenu(const juce::String& id, juce::Point<int> anchor)
     {
         auto* track = tracks_.getTrack(trackId_);
-        if (!track) return;
+        if (!track || !visiblePlaylistIds(*track).contains(id)) return;
         juce::PopupMenu menu;
         // PopupMenu callbacks run asynchronously, and the user can close the
         // project (destroying the panel) while a menu is still open.
         juce::Component::SafePointer<TrackPlaylistPanel> weakThis(this);
-        const bool isMain = id == track->getMainPlaylistId();
-        const bool isTarget = id == track->getTargetPlaylistId();
-        menu.addItem("Show as Main", true, isMain, [weakThis, id]
+        // Bind asynchronous menu actions to the originating view and track.
+        // A newer wheel, project/view switch or deleted lane invalidates them.
+        const auto originTrack = trackId_;
+        const auto generation = ++contextGeneration_;
+        const auto manifestAtOpen=track->getPlaylistState();
+        const auto auditionAtOpen=track->getAuditionPlaylistId();
+        const auto validContext = [weakThis, originTrack, generation, id, manifestAtOpen, auditionAtOpen]() -> Track*
         {
-            if (!weakThis) return;
-            if (auto* t = weakThis->tracks_.getTrack(weakThis->trackId_))
+            if (!weakThis || weakThis->contextGeneration_ != generation
+                || weakThis->trackId_ != originTrack) return nullptr;
+            auto* t = weakThis->tracks_.getTrack(originTrack);
+            if (!t || !t->getPlaylistState().isEquivalentTo(manifestAtOpen)
+                || t->getAuditionPlaylistId()!=auditionAtOpen) return nullptr;
+            return weakThis->visiblePlaylistIds(*t).contains(id) ? t : nullptr;
+        };
+        const auto selectedAtOpen = selectedPlaylist_;
+        const auto startAtOpen = selectionStart_;
+        const auto endAtOpen = selectionEnd_;
+        const auto targetAtOpen = track->getTargetPlaylistId();
+        const bool isMain = id == track->getMainPlaylistId();
+        const bool isTarget = id == targetAtOpen;
+        const bool isAuditioned = id == track->getAuditionPlaylistId();
+        const bool canEdit = !canModify || canModify();
+        const bool batchEligible = isBatchEligible(*track,id);
+        // Fixed order: seven primary slots, then seven management slots.
+        // Keep unavailable actions disabled rather than remove them; changing
+        // a lane's role must never relocate a learned directional gesture.
+        menu.addItem("Show as Main", canEdit && (!isMain || track->getAuditionPlaylistId().isNotEmpty()), isMain,
+                     [weakThis, id, validContext]
+        {
+            if (auto* t = validContext())
                 if (weakThis->modificationAllowed() && t->showPlaylistAsMain(id))
                     weakThis->notifyMutation();
         });
-        menu.addItem("Set as Comp Target", true, isTarget, [weakThis, id]
+        menu.addItem("Set as Comp Target", canEdit && !isTarget, isTarget, [weakThis, id, validContext]
         {
-            if (!weakThis) return;
-            if (auto* t = weakThis->tracks_.getTrack(weakThis->trackId_))
+            if (auto* t = validContext())
                 if (weakThis->modificationAllowed() && t->setTargetPlaylist(id))
                     weakThis->notifyMutation();
         });
-        menu.addItem("Solo / Audition", true, false, [weakThis, id]
+        menu.addItem(isAuditioned ? "Stop Audition" : "Solo / Audition", canEdit, isAuditioned,
+                     [weakThis, id, validContext, isAuditioned]
         {
-            if (!weakThis) return;
-            if (auto* t = weakThis->tracks_.getTrack(weakThis->trackId_))
-                if (t->soloPlaylistLane(id)) weakThis->notifyMutation();
+            if (auto* t = validContext())
+            {
+                // Do not toggle a newly changed audition state by mistake.
+                if ((t->getAuditionPlaylistId() == id) != isAuditioned) return;
+                if (weakThis->modificationAllowed() && t->soloPlaylistLane(id)) weakThis->notifyMutation();
+            }
         });
         menu.addSeparator();
-        menu.addItem("Promote Highlight to Target", id != track->getTargetPlaylistId()
-            && selectedPlaylist_ == id && selectionEnd_ > selectionStart_,
-            false, [weakThis, id]
+        menu.addItem("Rename Playlist...",canEdit,false,[weakThis,validContext,id]
+        {
+            auto* t=validContext();
+            if(!t || !weakThis->modificationAllowed()) return;
+            juce::String name;
+            for(const auto& p:t->getPlaylists()) if(p.id==id) name=p.name;
+            auto* dialog=new juce::AlertWindow("Rename Playlist","Enter a name for this take.",juce::MessageBoxIconType::NoIcon);
+            dialog->addTextEditor("name",name,"Name");
+            dialog->addButton("Rename",1,juce::KeyPress(juce::KeyPress::returnKey));
+            dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+            dialog->enterModalState(true,juce::ModalCallbackFunction::create([weakThis,validContext,id,dialog,name](int result)
             {
-                if (!weakThis) return;
-                weakThis->selectedPlaylist_ = id;
-                weakThis->promote();
+                // Read the editor before scheduling destruction; modal
+                // auto-deletion can otherwise invalidate the callback target.
+                const auto next=result==1 ? dialog->getTextEditorContents("name").trim() : juce::String();
+                if(auto* editor=dialog->getTextEditor("name"))
+                {
+                    editor->setWantsKeyboardFocus(false);
+                    editor->giveAwayKeyboardFocus();
+                }
+                dialog->giveAwayKeyboardFocus();
+                juce::Component::SafePointer<juce::AlertWindow> safeDialog(dialog);
+                juce::MessageManager::callAsync([safeDialog]() mutable
+                { if(safeDialog) delete safeDialog.getComponent(); });
+                auto* current=validContext();
+                if(next.isEmpty() || !current || !weakThis->modificationAllowed() || !weakThis->onEditChecked) return;
+                for(const auto& p:current->getPlaylists())
+                    if(p.id==id && p.name==name)
+                    {
+                        if(weakThis->onEditChecked(weakThis->trackId_,{id},next))
+                            weakThis->notifyMutation();
+                        break;
+                    }
+            }),false);
+        });
+        menu.addItem("Promote Highlight to Target", canEdit && canPromoteForLane(trackId_,id),
+            false, [weakThis, validContext, selectedAtOpen, startAtOpen, endAtOpen, targetAtOpen]
+            {
+                if (auto* t = validContext())
+                    if (selectedAtOpen.isNotEmpty() && startAtOpen >= 0 && endAtOpen > startAtOpen
+                        && weakThis->selectedPlaylist_ == selectedAtOpen
+                        && weakThis->selectionStart_ == startAtOpen
+                        && weakThis->selectionEnd_ == endAtOpen
+                        && t->getTargetPlaylistId() == targetAtOpen)
+                        weakThis->promote();
             });
-        menu.addItem("New Playlist", true, false, [weakThis]
+        menu.addItem("New Playlist", canEdit, false, [weakThis, validContext]
         {
-            if (weakThis) weakThis->createNew(false);
+            if (validContext()) weakThis->createNew(false);
         });
-        menu.addItem("Duplicate Main", true, false, [weakThis]
+        menu.addItem("Duplicate This Playlist", canEdit && !isMain, false,[weakThis,validContext,id]
+            {
+                if(validContext() && weakThis->modificationAllowed() && weakThis->onCreateChecked
+                    && weakThis->onCreateChecked(weakThis->trackId_,id))
+                {
+                    weakThis->selectedPlaylist_=id;
+                    weakThis->selectionStart_=weakThis->selectionEnd_=-1;
+                    weakThis->notifyMutation();
+                }
+            });
+        menu.addSeparator();
+        menu.addItem("Delete Playlist", canEdit && batchEligible && auditionAtOpen.isEmpty(), false,
+                [weakThis,validContext,id]
+            {
+                if(validContext()) weakThis->confirmBatchRemoval({id});
+            });
+        menu.addItem(batch_.ids.contains(id)?"Deselect Take":"Select Take for Batch",batchEligible,false,
+                [weakThis,validContext,id]
+            {
+                if(auto* t=validContext())
+                {
+                    weakThis->clearPhraseForBatch();
+                    weakThis->batch_.mode=true;
+                    weakThis->batch_.toggle(id,weakThis->eligibleBatchLanes(*t),false);
+                    ++weakThis->contextGeneration_;
+                    if(weakThis->onSelectionChanged) weakThis->onSelectionChanged();
+                    weakThis->repaint();
+                }
+            });
+        auto selectedBatch=batch_;
+        selectedBatch.prune(eligibleBatchLanes(*track));
+        menu.addItem("Delete Selected ("+juce::String(selectedBatch.ids.size())+")",
+                canEdit && !selectedBatch.ids.isEmpty() && auditionAtOpen.isEmpty(),false,[weakThis,validContext,selectedBatch]
+            {
+                if(validContext() && weakThis->batch_.ids==selectedBatch.ids)
+                    weakThis->confirmBatchRemoval(selectedBatch.ids);
+            });
+        menu.addItem("Exit Batch Selection",batch_.mode || !batch_.ids.isEmpty(),false,[weakThis,validContext]
+            {
+                if(validContext())
+                {
+                    weakThis->batch_.clear();
+                    ++weakThis->contextGeneration_;
+                    if(weakThis->onSelectionChanged) weakThis->onSelectionChanged();
+                    weakThis->repaint();
+                }
+            });
+        juce::PopupMenu navigation;
+        const auto visible=visiblePlaylistIds(*track);
+        const auto index=visible.indexOf(id);
+        navigation.addItem("Previous Take",index>0,false,[weakThis,validContext,id]
         {
-            if (weakThis) weakThis->createNew(true);
+            if(validContext())
+            {
+                weakThis->selectFromTrackHeader(weakThis->trackId_,id,{});
+                weakThis->navigateTake(-1);
+            }
         });
+        navigation.addItem("Next Take",index>=0 && index+1<visible.size(),false,[weakThis,validContext,id]
+        {
+            if(validContext())
+            {
+                weakThis->selectFromTrackHeader(weakThis->trackId_,id,{});
+                weakThis->navigateTake(1);
+            }
+        });
+        menu.addSubMenu("Navigate Takes",navigation,!batch_.mode && batch_.ids.isEmpty() && visible.size()>1);
+        const auto mainAtOpen = track->getMainPlaylistId();
+        menu.addItem("Duplicate Main", canEdit, false, [weakThis, validContext, mainAtOpen]
+        {
+            if (auto* t = validContext())
+                if (t->getMainPlaylistId() == mainAtOpen)
+                    weakThis->createNew(true);
+        });
+        menu.addItem("Hide Playlists",inlineMode_,false,[weakThis,validContext]
+            {
+                if(validContext() && weakThis->onClose) weakThis->onClose();
+            });
+        // Check the actual menu, not just a separate test fixture.
+        int directionalActions=0;
+        juce::PopupMenu::MenuItemIterator entries(menu);
+        while(entries.next())
+        {
+            const auto& item=entries.getItem();
+            if(!item.isSeparator && !item.isSectionHeader
+                && (item.subMenu!=nullptr || item.action!=nullptr || item.itemID!=0))
+                ++directionalActions;
+        }
+        jassert(directionalActions==14);
+        juce::ignoreUnused(directionalActions);
+        juce::String laneTitle="Playlists";
+        for(const auto& lane:track->getPlaylists())
+            if(lane.id==id) {laneTitle=lane.name;break;}
         ApexRadialContextMenu::show(std::move(menu), this,
-            getScreenBounds().getCentre(),
-            [weakThis](int) { juce::ignoreUnused(weakThis); });
+            anchor,
+            [weakThis](int) { juce::ignoreUnused(weakThis); },laneTitle);
     }
 
     TrackManager& tracks_;
     ClipManager& clips_;
     AudioFileManager& audioFiles_;
     TrackID trackId_;
+    uint64_t contextGeneration_ = 0;
     double sampleRate_ = 44100.0, viewStart_ = 0.0, viewEnd_ = 44100.0 * 12.0;
     double viewMaxEnd_ = 44100.0 * 12.0;
     juce::String selectedPlaylist_;
+    TrackPlaylistBatchSelection batch_;
     int64_t selectionStart_ = -1, selectionEnd_ = -1, dragAnchor_ = -1;
+    TrackPlaylistTouchTap touchTap_;
+    uint64_t touchGeneration_=0;
+    int touchControl_=0;
+    juce::Point<int> touchLastScreen_;
     bool selectionDragging_ = false;
     bool followingArrangement_ = false;
     bool inlineMode_ = false;

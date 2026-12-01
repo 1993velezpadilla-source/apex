@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include <functional>
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -297,6 +298,22 @@ trackManager_.addListener(this);
     }
 
     void setPluginChainProvider(std::function<PluginChainCore*(const TrackID&)> provider) { pluginChainProvider_ = std::move(provider); }
+
+    bool editPlaylistChecked(const TrackID& track,const juce::StringArray& lanes,const juce::String& renameTo)
+    {
+        return core_ && core_->editPlaylistChecked(track,lanes,renameTo);
+    }
+
+    bool createPlaylistChecked(const TrackID& track,const juce::String& source)
+    {
+        return core_ && core_->createPlaylistChecked(track,source);
+    }
+
+    bool promotePlaylistRangeChecked(const TrackID& track,const juce::String& source,
+        const juce::String& target,int64_t begin,int64_t end)
+    {
+        return core_ && core_->promotePlaylistRangeChecked(track,source,target,begin,end);
+    }
 
     void requestClipRemirror()
     {
@@ -624,8 +641,10 @@ trackManager_.addListener(this);
         if (core_ == nullptr)
             return {};
 
-        auto it = engineClipIdsToArrangementIds_.find(clipId);
-        return it != engineClipIdsToArrangementIds_.end() ? core_->getClipBounds(it->second) : juce::Rectangle<int>();
+        const auto ids = visualIdsForEngine(clipId);
+        for (const auto& id : ids)
+            if (core_->getClipState().findClip(id)) return core_->getClipBounds(id);
+        return {};
     }
 
     TrackID getTrackAtY(int y) const
@@ -749,9 +768,8 @@ trackManager_.addListener(this);
         if (core_ == nullptr)
             return;
 
-        auto it = engineClipIdsToArrangementIds_.find(clipId);
-        if (it != engineClipIdsToArrangementIds_.end())
-            core_->repaintClip(it->second);
+        for (const auto& id : visualIdsForEngine(clipId))
+            core_->repaintClip(id);
     }
 
     void paint(juce::Graphics& g) override
@@ -908,7 +926,7 @@ private:
         // plugin destinations.  Unlike file import, plugin drops must never
         // fall back to the selected or armed track when the pointer is over an
         // invalid area.
-        if (y < 80)
+        if (y < (core_ ? core_->arrangementContentTop() : 80))
             return {};
 
         const auto target = getTrackAtY(y);
@@ -1196,38 +1214,45 @@ private:
             mirrorEngineClipIntoArrangement(clip);
     }
 
+    // Split publishes the core's UUID mapping while the normal listener
+    // is suppressed. The reverse mirror cache is only a hint, not authority.
+    std::vector<juce::Uuid> visualIdsForEngine(const ClipID& id) const
+    {
+        std::vector<juce::Uuid> ids;
+        if (core_)
+            for (const auto& mapping : core_->m_uuidToEngineId)
+                if (mapping.second == id) ids.push_back(mapping.first);
+        const auto cached = engineClipIdsToArrangementIds_.find(id);
+        if (cached != engineClipIdsToArrangementIds_.end() && !cached->second.isNull()
+            && std::find(ids.begin(),ids.end(),cached->second)==ids.end())
+        {
+            if (!core_ || core_->m_uuidToEngineId.find(cached->second)==core_->m_uuidToEngineId.end())
+                ids.push_back(cached->second);
+        }
+        return ids;
+    }
+
     void clipRemoved(const ClipID& clipID) override
     {
-        if (onClipDeleted)
-            onClipDeleted(clipID);
+        if (onClipDeleted) onClipDeleted(clipID);
+        const auto ids = visualIdsForEngine(clipID);
+        engineClipIdsToArrangementIds_.erase(clipID);
+        multiSelectedClipIDs_.erase(clipID);
+        if (!ids.empty()) deletedClipVisualIds_[clipID] = ids.front();
 
-        if (core_ != nullptr && core_->isSyncingArrangementToEngine())
-        {
-            engineClipIdsToArrangementIds_.erase(clipID);
-            repaint();
-            return;
-        }
+        // Core-owned Split rollback already publishes its visual transaction.
+        if (core_ && core_->isSyncingArrangementToEngine())
+        { repaint(); return; }
 
-        if (auto* clip = clipManager_.getClip(clipID))
-            clip->removeListener(this);
-
-        auto it = engineClipIdsToArrangementIds_.find(clipID);
-        if (it != engineClipIdsToArrangementIds_.end())
-        {
-            const auto arrangementId = it->second;
-            DBG("[TIMELINE-RECOVERY] clipRemoved engine=" << clipID
-                << " arrangement=" << arrangementId.toString());
-
-            if (core_ != nullptr && !arrangementId.isNull())
+        if (core_)
+            for (const auto& id : ids)
             {
-                core_->m_uuidToEngineId.erase(arrangementId);
-                core_->m_selection.deselectClip(arrangementId);
-                core_->m_clipState.removeClip(arrangementId);
+                // Erase mapping BEFORE removing the visual: the reverse
+                // callback must not try to delete an engine clip again.
+                core_->m_uuidToEngineId.erase(id);
+                core_->m_selection.deselectClip(id);
+                core_->m_clipState.removeClip(id);
             }
-
-            engineClipIdsToArrangementIds_.erase(it);
-        }
-
         repaint();
     }
 
@@ -1237,6 +1262,7 @@ private:
             return;
 
         engineClipIdsToArrangementIds_.clear();
+        deletedClipVisualIds_.clear();
         core_->beginEngineClipBatch(true);
         attachClipListeners();
         mirrorAllEngineClipsIntoArrangement();
@@ -1592,27 +1618,55 @@ void trackPropertyChanged(Track* track) override
         const auto* owningTrack = trackManager_.getTrack(clip->getTrackID());
         const bool belongsToDisplayedMain = owningTrack == nullptr
             || clip->getPlaylistId() == owningTrack->getMainPlaylistId();
+        if (inlinePlaylistPanel_ && inlinePlaylistTrackId_==clip->getTrackID())
+            inlinePlaylistPanel_->repaint();
         if (!belongsToDisplayedMain)
         {
-            const auto it = engineClipIdsToArrangementIds_.find(clip->getID());
-            if (it != engineClipIdsToArrangementIds_.end())
+            const auto aliases = visualIdsForEngine(clip->getID());
+            // A hidden playlist is not deletion. Preserve visual identity
+            // so switching back or undoing a membership move is stable.
+            if (!aliases.empty()) deletedClipVisualIds_[clip->getID()] = aliases.front();
+            for (const auto& id:aliases)
+                if (const auto* model=core_->getClipState().findClip(id))
+                    if (model->locked) core_->playlistHiddenLockedClips.insert(clip->getID());
+            engineClipIdsToArrangementIds_.erase(clip->getID());
+            for (const auto& id : aliases)
             {
-                const auto arrangementId = it->second;
-                core_->m_uuidToEngineId.erase(arrangementId);
-                core_->m_selection.deselectClip(arrangementId);
-                core_->m_clipState.removeClip(arrangementId);
-                engineClipIdsToArrangementIds_.erase(it);
+                core_->m_uuidToEngineId.erase(id);
+                core_->m_selection.deselectClip(id);
+                core_->m_clipState.removeClip(id);
             }
             return;
         }
 
         juce::ScopedValueSetter<bool> mirrorGuard(isMirroringToArrangement_, true);
         ArrangementEditor::ArrangementClipModel model;
+        const auto aliases = visualIdsForEngine(clip->getID());
         auto& uuid = engineClipIdsToArrangementIds_[clip->getID()];
-        if (uuid.isNull())
-            uuid = juce::Uuid();
+        // Prefer an existing core identity over a newly generated one.
+        if (!aliases.empty())
+        {
+            const auto live = std::find_if(aliases.begin(),aliases.end(),
+                [this](const juce::Uuid& id){ return core_->getClipState().findClip(id)!=nullptr; });
+            uuid = live != aliases.end() ? *live : aliases.front();
+        }
+        else if (const auto restored = deletedClipVisualIds_.find(clip->getID());
+                 restored != deletedClipVisualIds_.end())
+            uuid = restored->second;
+        deletedClipVisualIds_.erase(clip->getID());
+        if (uuid.isNull()) uuid = juce::Uuid();
+        for (const auto& alias : aliases)
+            if (alias != uuid)
+            {
+                core_->m_uuidToEngineId.erase(alias);
+                core_->m_selection.deselectClip(alias);
+                core_->m_clipState.removeClip(alias);
+            }
 
         model.id = uuid;
+        model.locked = core_->playlistHiddenLockedClips.erase(clip->getID())>0;
+        if (const auto* previous=core_->getClipState().findClip(uuid))
+            model.locked = model.locked || previous->locked;
         model.trackIndex = getTrackIndexForClip(*clip);
         model.startTime = (double)clip->getStartPosition() / juce::jmax(1.0, core_->m_engineSampleRate);
         model.length = (double)clip->getLength() / juce::jmax(1.0, core_->m_engineSampleRate);
@@ -1634,6 +1688,8 @@ void trackPropertyChanged(Track* track) override
             }
             model.sourcePath = audioClip->getSourceFile().getFullPathName().toStdString();
             model.gain = audioClip->getGain();
+            model.clipPan = audioClip->getClipPan();
+            model.bakedStereoMix = audioClip->hasBakedStereoMix();
             model.sourceOffset = (double)audioClip->getSourceOffset() / juce::jmax(1.0, sourceRate);
             model.sourceStartSample = audioClip->getSourceStartSample();
             model.sourceEndSample = audioClip->getSourceEndSample();
@@ -1667,6 +1723,8 @@ void trackPropertyChanged(Track* track) override
 
             model.timePitch.pitchSemitones = audioClip->getPitchTargetSemitones();
             model.timePitch.stretchRatio = audioClip->getTimeStretch();
+            model.timePitch.formantSemitones = audioClip->getFormantSemitones();
+            model.timePitch.preserveFormants = audioClip->getPreserveFormants();
             model.timePitch.fineTuneCents = audioClip->getFineTuneCents();
             model.timePitch.mode = static_cast<ArrangementEditor::TimePitchMode>(audioClip->getTimePitchMode());
             model.reversed = audioClip->isReversed();
@@ -1809,6 +1867,7 @@ void trackPropertyChanged(Track* track) override
     std::function<RoutingGraph*()> routingGraphProvider_;
 
 std::unordered_map<juce::String, juce::Uuid> engineClipIdsToArrangementIds_;
+    std::unordered_map<juce::String, juce::Uuid> deletedClipVisualIds_;
     std::unordered_set<juce::String> multiSelectedClipIDs_;
     std::unordered_set<TrackID> collapsedFolders_;
     std::unordered_map<TrackID, LiveRecordingVisual> liveRecordingVisuals_;

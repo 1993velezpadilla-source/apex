@@ -8,7 +8,9 @@
 #include "../ActionCore/ActionID.h"
 #include "ClickToolbarStrip.h"
 #include "MobileTransportPortrait.h"
+#include "ApexPhoneToolsVisuals.h"
 #include "MobilePanelGeometry.h"
+#include "../CommandCore/CommandManager.h"
 #include "../Automation/AutomationSystemCore.h"
 #include "../AutomationCore/PluginAutomationRecorderCore.h"
 
@@ -24,12 +26,24 @@ public:
         : transport_(transport) { setSize(140, 44); }
 
     void setShowLabel(bool shouldShow) { showLabel_ = shouldShow; repaint(); }
+    void setCompactPhoneStyle(bool compact) { if (compactPhone_ != compact) { compactPhone_ = compact; repaint(); } }
 
     void paint(juce::Graphics& g) override
     {
         auto& t = Theme::getInstance();
         auto& a = t.apex;
         auto b  = getLocalBounds().toFloat().reduced(2.f, 4.f);
+        if (compactPhone_)
+        {
+            auto value = b.removeFromTop(b.getHeight()*0.62f);
+            g.setFont(juce::Font(juce::FontOptions(16.f, juce::Font::bold)));
+            g.setColour(a.color.textPrimary);
+            g.drawFittedText(juce::String(transport_.getTempo(),1), value.toNearestInt(),juce::Justification::centred,1,0.8f);
+            g.setColour(a.color.textSecondary);
+            g.setFont(juce::Font(juce::FontOptions(10.f)));
+            g.drawText("BPM",b,juce::Justification::centred);
+            return;
+        }
 
         g.setColour(a.color.deepestB);
         g.fillRoundedRectangle(b, a.metric.radiusControl);
@@ -92,12 +106,25 @@ private:
     int          tapCount_  = 0;
     juce::int64  lastTapMs_ = 0;
     bool         showLabel_ = true;
+    bool         compactPhone_ = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TempoDisplay)
 };
 
 class ProjectKeyDisplay : public juce::Component
 {
 public:
+    ~ProjectKeyDisplay() override { keyBox_.setLookAndFeel(nullptr); }
+    void setCompactPhoneStyle(bool compact)
+    {
+        if (compactPhone_ == compact) return;
+        compactPhone_ = compact;
+        const auto& a = Theme::getInstance().apex;
+        keyBox_.setLookAndFeel(compact ? &keyLook_ : nullptr);
+        if (compact) keyBox_.setColour(juce::ComboBox::textColourId,a.color.textPrimary);
+        else keyBox_.removeColour(juce::ComboBox::textColourId);
+        keyBox_.setTextWhenNothingSelected(compact ? "Scale" : (showLabel_ ? "Key" : ""));
+        resized(); repaint();
+    }
     ProjectKeyDisplay()
     {
         addAndMakeVisible(keyBox_);
@@ -123,6 +150,12 @@ public:
         auto& t = Theme::getInstance();
         auto& a = t.apex;
         auto b = getLocalBounds().toFloat().reduced(2.f, 4.f);
+        if (compactPhone_)
+        {
+            g.setColour(a.color.borderSoftB);
+            g.fillRect(b.getX(),b.getY()+3.f,1.f,juce::jmax(0.f,b.getHeight()-6.f));
+            return;
+        }
 
         g.setColour(a.color.deepestB);
         g.fillRoundedRectangle(b, a.metric.radiusControl);
@@ -132,7 +165,7 @@ public:
 
     void resized() override
     {
-        keyBox_.setBounds(getLocalBounds().reduced(8, 8));
+        keyBox_.setBounds(getLocalBounds().reduced(compactPhone_ ? 5 : 8, compactPhone_ ? 2 : 8));
     }
 
     juce::String getSelectedKeyText() const
@@ -167,13 +200,15 @@ public:
     void setShowLabel(bool shouldShow)
     {
         showLabel_ = shouldShow;
-        keyBox_.setTextWhenNothingSelected(showLabel_ ? "Key" : "");
+        keyBox_.setTextWhenNothingSelected(compactPhone_ ? "Scale" : (showLabel_ ? "Key" : ""));
         repaint();
     }
 
 private:
+    phoneui::KeyLook keyLook_;
     juce::ComboBox keyBox_;
     bool showLabel_ = true;
+    bool compactPhone_ = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ProjectKeyDisplay)
 };
 
@@ -188,6 +223,21 @@ public:
     std::function<void()> onQuickAccessFxBrowser;
     std::function<void()> onOpenFloatingMixer;
     std::function<void()> onOpenBubblegumSends;
+    struct PhoneToolEntry
+    {
+        juce::String label;
+        std::function<void()> action;
+        bool keepOpen = false;
+    };
+    void setPhoneZoomButtonsVisible(bool visible)
+    {
+        if (phoneZoomButtonsVisible_ == visible) return;
+        phoneZoomButtonsVisible_ = visible;
+        if (phoneToolsOverlay_) phoneToolsOverlay_->setVisible(false);
+    }
+    std::function<std::vector<PhoneToolEntry>()> phoneEditingTools;
+    std::function<juce::String()> phoneActiveTool;
+    std::function<std::vector<PhoneToolEntry>()> phoneTransportTools;
 
     void setPhoneLayout(bool enabled)
     {
@@ -196,6 +246,38 @@ public:
         resized();
         repaint();
     }
+
+    // The header is a sibling of the bottom deck, never an overlay on the arranger.
+    void setPremiumPhoneHeader(juce::Component& parent, juce::Rectangle<int> bounds)
+    {
+        if (bounds.isEmpty())
+        {
+            premiumPhone_ = false;
+            if (phoneToolsOverlay_) phoneToolsOverlay_->setVisible(false);
+            if (phoneHeader_.getParentComponent())
+                phoneHeader_.getParentComponent()->removeChildComponent(&phoneHeader_);
+            if (tempo_.getParentComponent() != this) addAndMakeVisible(tempo_);
+            if (projectKey_.getParentComponent() != this) addAndMakeVisible(projectKey_);
+            tempo_.setCompactPhoneStyle(false);
+            projectKey_.setCompactPhoneStyle(false);
+            tempo_.setShowLabel(false);
+            return;
+        }
+        premiumPhone_ = true;
+        tempo_.setCompactPhoneStyle(true);
+        projectKey_.setCompactPhoneStyle(true);
+        if (phoneHeader_.getParentComponent() != &parent)
+            parent.addAndMakeVisible(phoneHeader_);
+        if (tempo_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(tempo_);
+        if (projectKey_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(projectKey_);
+        if (phoneTools_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(phoneTools_);
+        if (phoneToolsOverlay_ && (phoneHeader_.getBounds() != bounds || phoneToolsParentBounds_ != parent.getLocalBounds())) phoneToolsOverlay_->setVisible(false);
+        phoneHeader_.setBounds(bounds);
+        layoutPremiumHeader();
+        phoneHeader_.repaint();
+    }
+
+    int premiumPhoneHeaderHeight() const noexcept { return premiumPhone_ ? phoneHeader_.getHeight() : 0; }
 
     /** Fired when the user picks a new project key. Wired from MainComponent. */
     std::function<void(const juce::String&)> onProjectKeyChanged;
@@ -212,7 +294,7 @@ public:
     }
 
     explicit TransportBar(TransportController& transport, ClickStateModel* clickState = nullptr)
-        : transport_(transport), tempo_(transport)
+        : transport_(transport), tempo_(transport), clickState_(clickState)
     {
         auto& t = Theme::getInstance();
         auto* skipBtn = addBtn("<<", t.apex.color.textSecondary,  TransportIcon::SkipBack,
@@ -277,6 +359,25 @@ public:
         };
         addAndMakeVisible (automArmBtn_);
         // ===== End automation arm button ====================================
+        undoBtn_.setFlatPhoneStyle(true);
+        redoBtn_.setFlatPhoneStyle(true);
+        undoBtn_.tooltipText = "Undo";
+        redoBtn_.tooltipText = "Redo";
+        undoBtn_.onClick = []{ if (CommandManager::getInstance().canUndo()) ActionManager::getInstance().dispatch(ActionID::EditUndo); };
+        redoBtn_.onClick = []{ if (CommandManager::getInstance().canRedo()) ActionManager::getInstance().dispatch(ActionID::EditRedo); };
+        addChildComponent(undoBtn_);
+        addChildComponent(redoBtn_);
+        phoneTools_.setButtonText("Tools");
+        phoneTools_.compactHeader = true;
+        phoneTools_.onClick = [this]{ openPhoneTools(); };
+        phoneHeader_.draw = [this](juce::Graphics& g)
+        {
+            const auto& a = Theme::getInstance().apex;
+            g.fillAll(a.color.deepestB);
+            g.setColour(a.color.borderSoftB);
+            g.fillRect(0, phoneHeader_.getHeight() - 1, phoneHeader_.getWidth(), 1);
+            paintPosition(g, headerClockBounds_, true);
+        };
         startTimerHz(60);
     }
 
@@ -296,47 +397,7 @@ public:
         g.setColour(a.color.borderSoftB);
         g.fillRect(0.f, b.getBottom() - 2.f, b.getWidth(), 2.f);
 
-        if (g.clipRegionIntersects(posReadoutBounds_))
-        {
-            // Position readout — dark well, hairline border.
-            // Line 1: bars:beats (musical position). Line 2: the playhead clock
-            // (HH:MM:SS.mmm) so the user always sees the song time in seconds,
-            // synced to the same transport position — like every DAW.
-            auto tb = posReadoutBounds_.toFloat().reduced(0, 4);
-            g.setColour(a.color.deepestA);
-            g.fillRoundedRectangle(tb, a.metric.radiusControl);
-            g.setColour(a.color.borderSoftA);
-            g.drawRoundedRectangle(tb, a.metric.radiusControl, a.metric.strokeThin);
-
-            const auto readout = readoutPosition();
-
-            const float readoutH = tb.getHeight();
-            auto barBeatArea = tb.removeFromTop(readoutH * 0.52f);
-
-            // Bar/beat LED — magenta creative-energy emphasis (real transport value)
-            static const juce::Font barBeatFont(juce::Font::getDefaultMonospacedFontName(), 13.f, juce::Font::bold);
-            g.setFont(barBeatFont);
-            g.setColour(a.color.magentaBright.withAlpha(0.20f));
-            auto posStr = juce::String::formatted("%03d : %d", readout.bar, readout.beat);
-            g.drawText(posStr, barBeatArea.translated(0, 1), juce::Justification::centred);
-            g.setColour(a.color.magentaBright);
-            g.drawText(posStr, barBeatArea, juce::Justification::centred);
-
-            // Playhead clock — HH:MM:SS.mmm, cyan signal LED, monospaced tabular
-            const auto totalMs = readout.milliseconds;
-            const int hh = (int) (totalMs / 3600000);
-            const int mm = (int) ((totalMs / 60000) % 60);
-            const int ss = (int) ((totalMs / 1000) % 60);
-            const int ms = (int) (totalMs % 1000);
-            const auto clockStr = juce::String::formatted("%02d:%02d:%02d.%03d", hh, mm, ss, ms);
-
-            static const juce::Font clockFont(juce::Font::getDefaultMonospacedFontName(), 11.f, juce::Font::bold);
-            g.setFont(clockFont);
-            g.setColour(a.color.cyan.withAlpha(0.20f));
-            g.drawText(clockStr, tb.translated(0, 1), juce::Justification::centred);
-            g.setColour(a.color.cyan);
-            g.drawText(clockStr, tb, juce::Justification::centred);
-        }
+        if (!premiumPhone_) paintPosition(g, posReadoutBounds_, false);
 
         if (phoneLayout_)
         {
@@ -351,14 +412,34 @@ public:
                 g.setFont(juce::Font(juce::FontOptions(12.f, juce::Font::bold)));
                 g.drawText(label, r, juce::Justification::centred);
             };
-            paintAction(mobileMixerBounds_, "MIXER", a.color.violet);
-            paintAction(mobileSendsBounds_, "SENDS", a.color.magenta);
+            if (premiumPhone_)
+            {
+                g.setColour(a.color.borderSoftB);
+                g.fillRect(0, getHeight() / 2, getWidth(), 1);
+                const auto nav = [&](juce::Rectangle<int> bounds, const juce::String& name, phoneui::Glyph glyph)
+                {
+                    if (bounds.isEmpty()) return;
+                    auto r = bounds.toFloat().reduced(0.f, 3.f);
+                    phoneui::drawGlyph(g, glyph, r.removeFromTop(22.f).withSizeKeepingCentre(19.f,19.f), a.color.textPrimary);
+                    g.setColour(a.color.textSecondary);
+                    g.setFont(juce::Font(juce::FontOptions(10.f)));
+                    g.drawText(name, r, juce::Justification::centred);
+                };
+                nav(mobileMixerBounds_, "Mixer", phoneui::Glyph::Mixer);
+                nav(fxBtnBounds_, "FX", phoneui::Glyph::Fx);
+                nav(mobileSendsBounds_, "Sends", phoneui::Glyph::Sends);
+            }
+            else
+            {
+                paintAction(mobileMixerBounds_, "MIXER", a.color.violet);
+                paintAction(mobileSendsBounds_, "SENDS", a.color.magenta);
+            }
         }
 
         // Quick-access panel buttons with icons — shared control-state language
         auto mouse = getMouseXYRelative().toFloat();
         // FX Chain / Side Panel icon — chain links
-        if (!fxBtnBounds_.isEmpty() && g.clipRegionIntersects(fxBtnBounds_.expanded(8)))
+        if (!premiumPhone_ && !fxBtnBounds_.isEmpty() && g.clipRegionIntersects(fxBtnBounds_.expanded(8)))
         {
             auto r = fxBtnBounds_.toFloat();
             bool hov = r.contains(mouse);
@@ -399,6 +480,15 @@ public:
     {
         // A rotation or resized Transport invalidates an in-flight launcher tap.
         phoneLauncherTap_.invalidate();
+        if (premiumPhone_ && phoneLayout_)
+        {
+            layoutPremiumDeck();
+            return;
+        }
+        undoBtn_.setVisible(false);
+        redoBtn_.setVisible(false);
+        for (auto* btn : buttons_) if (btn) btn->setFlatPhoneStyle(false);
+        if (clickStrip_) clickStrip_->setVisible(true);
         if (phoneLayout_)
         {
             // Portrait-first layout: every important transport action stays visible.
@@ -664,8 +754,22 @@ public:
 
     juce::String getTooltip() override { return transportTooltip_; }
 
+    void updatePhoneHistoryState()
+    {
+        const auto& cm = CommandManager::getInstance();
+        undoBtn_.setEnabled(cm.canUndo());
+        redoBtn_.setEnabled(cm.canRedo());
+    }
+
     void timerCallback() override
     {
+        if (premiumPhone_)
+        {
+            updatePhoneHistoryState();
+            if (phoneActiveTool) phoneTools_.setActiveToolLabel(phoneActiveTool());
+            if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible() && ++phoneToolsRefreshTick_ >= 12)
+            { phoneToolsRefreshTick_ = 0; phoneToolsOverlay_->refreshLabels(); }
+        }
         if (playBtn_)  playBtn_->setActive(transport_.isPlaying());
         if (recBtn_)   recBtn_->setActive(transport_.isRecording());
         if (loopBtn_)  loopBtn_->setActive(transport_.isLooping());
@@ -674,11 +778,604 @@ public:
         if (!(readout == lastReadout_))
         {
             lastReadout_ = readout;
-            repaint(posReadoutBounds_);
+            if (premiumPhone_) phoneHeader_.repaint(headerClockBounds_);
+            else repaint(posReadoutBounds_);
         }
     }
 
 private:
+    class PhoneHeader final : public juce::Component
+    {
+    public:
+        std::function<void(juce::Graphics&)> draw;
+        void paint(juce::Graphics& g) override { if (draw) draw(g); }
+    };
+
+    // Native APEX controls; no stock JUCE tab, window or callout chrome.
+    class PhoneToolsPage final : public juce::Component
+    {
+    public:
+        explicit PhoneToolsPage(bool editing) : editing_(editing)
+        {
+            addAndMakeVisible(viewport_);
+            viewport_.setViewedComponent(&content_, false);
+            viewport_.setScrollBarsShown(true, false);
+            viewport_.setScrollBarThickness(4);
+            hint_.setAlwaysOnTop(true);
+            hint_.onDismiss = [this] { hintAnchor_ = nullptr; };
+            viewport_.onVisibleAreaChanged = [this] { updateHintAnchor(); };
+            viewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::all);
+            const auto& a = Theme::getInstance().apex;
+            viewport_.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId, a.color.magenta.withAlpha(0.65f));
+            viewport_.getVerticalScrollBar().setColour(juce::ScrollBar::backgroundColourId, a.color.deepestA);
+        }
+        ~PhoneToolsPage() override
+        {
+            viewport_.onVisibleAreaChanged = {};
+            hint_.onDismiss = {};
+            viewport_.setViewedComponent(nullptr, false);
+            for (auto& item : controls_) item.component->setLookAndFeel(nullptr);
+        }
+        void attachHintHost(juce::Component& host)
+        {
+            clearHint();
+            host.addChildComponent(hint_);
+        }
+        std::function<void(bool)> onCommand;
+        void setDynamicEntries(std::function<std::vector<PhoneToolEntry>()> source)
+        {
+            dynamicStart_ = controls_.size();
+            dynamicSource_ = std::move(source);
+            if (dynamicSource_) for (const auto& entry : dynamicSource_()) addCommand(entry);
+            dynamicCount_ = controls_.size() - dynamicStart_;
+        }
+        void refreshDynamicLabels()
+        {
+            if (!dynamicSource_ || !isShowing()) return;
+            const auto entries = dynamicSource_();
+            if (entries.size() != dynamicCount_) return;
+            for (std::size_t i=0; i<entries.size(); ++i)
+            {
+                auto* button = static_cast<phoneui::ToolButton*>(controls_[dynamicStart_+i].component.get());
+                if (button->getButtonText() != entries[i].label) button->setButtonText(entries[i].label);
+                const bool available = static_cast<bool>(entries[i].action);
+                if (button->commandAvailable != available) { button->commandAvailable = available; button->repaint(); }
+            }
+        }
+        void addCommand(const PhoneToolEntry& entry)
+        {
+            add(entry.label, [this, action = entry.action, keepOpen = entry.keepOpen](juce::TextButton&)
+            {
+                if (!action) return;
+                juce::Component::SafePointer<PhoneToolsPage> safe(this);
+                if (onCommand) onCommand(keepOpen);
+                action();
+                if (safe) safe->refreshDynamicLabels();
+            });
+            static_cast<phoneui::ToolButton*>(controls_.back().component.get())->commandAvailable = static_cast<bool>(entry.action);
+        }
+        void add(const juce::String& label, std::function<void(juce::TextButton&)> action)
+        {
+            auto button = std::make_unique<phoneui::ToolButton>(label);
+            button->editingGrid = editing_;
+            auto* ptr = button.get();
+            ptr->commandAvailable = static_cast<bool>(action);
+            ptr->onHint = [this, ptr](const juce::String& title, const juce::String& description)
+            {
+                hintAnchor_ = ptr;
+                if (!positionHint()) { clearHint(); hintAnchor_ = nullptr; return; }
+                hint_.show(title, description);
+                hint_.toFront(false);
+            };
+            ptr->onClick = [this, ptr, action = std::move(action)]
+            {
+                if (!ptr->allowCommand() || !action) return;
+                clearHint();
+                action(*ptr);
+            };
+            content_.addAndMakeVisible(*ptr);
+            controls_.push_back({std::move(button), false});
+        }
+        void addReadout(const juce::String& text)
+        {
+            add(text, {});
+            static_cast<phoneui::ToolButton*>(controls_.back().component.get())->commandAvailable = false;
+        }
+        void addVolume(double value, std::function<void(double)> onChange)
+        {
+            auto slider = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::NoTextBox);
+            slider->setLookAndFeel(&volumeLook_);
+            slider->setRange(0.0, 100.0, 1.0);
+            slider->setValue(value, juce::dontSendNotification);
+            slider->setName("Metronome volume");
+            auto* ptr = slider.get();
+            ptr->onValueChange = [ptr, onChange = std::move(onChange)] { if (onChange) onChange(ptr->getValue()); };
+            content_.addAndMakeVisible(*ptr);
+            controls_.push_back({std::move(slider), true});
+        }
+        void resized() override
+        {
+            viewport_.setBounds(getLocalBounds());
+            const int columns = mobile::premiumPhoneToolsColumns(getWidth(), editing_);
+            const int cellH = editing_ ? 60 : 50;
+            int row = 0, col = 0;
+            for (const auto& item : controls_)
+            {
+                if (item.fullWidth) { if (col != 0) { ++row; col = 0; } ++row; }
+                else if (++col == columns) { ++row; col = 0; }
+            }
+            const int contentH = (row + (col != 0 ? 1 : 0)) * cellH + 8;
+            const int contentW = juce::jmax(0, getWidth() - (contentH > viewport_.getHeight() ? viewport_.getScrollBarThickness() : 0));
+            content_.setSize(contentW, juce::jmax(viewport_.getHeight(), contentH));
+            const int cellW = juce::jmax(0, (contentW - 8) / columns);
+            row = col = 0;
+            for (auto& item : controls_)
+            {
+                if (item.fullWidth)
+                {
+                    if (col != 0) { ++row; col = 0; }
+                    item.component->setBounds(4, 4 + row * cellH, juce::jmax(0,contentW - 8),cellH);
+                    ++row;
+                }
+                else
+                {
+                    item.component->setBounds(4 + col * cellW,4 + row * cellH,cellW,cellH);
+                    if (++col == columns) { ++row; col = 0; }
+                }
+            }
+            updateHintAnchor();
+        }
+        void clearHint() { hint_.dismiss(); }
+    private:
+        bool positionHint()
+        {
+            auto* host = hint_.getParentComponent();
+            if (!host || !hintAnchor_ || !isShowing() || !hintAnchor_->isShowing()) return false;
+            const auto anchor = host->getLocalArea(hintAnchor_, hintAnchor_->getLocalBounds());
+            const auto grid = host->getLocalArea(&viewport_, viewport_.getLocalBounds());
+            if (!grid.contains(anchor)) return false;
+            const auto fit = mobile::phoneFloatingToolHint(host->getWidth(), host->getHeight(),
+                {anchor.getX(), anchor.getY(), anchor.getWidth(), anchor.getHeight()});
+            if (fit.bounds.height <= 0) return false;
+            hint_.setBounds(fit.bounds.x, fit.bounds.y, fit.bounds.width, fit.bounds.height);
+            hint_.setAnchor(fit.tipX);
+            return true;
+        }
+        void updateHintAnchor()
+        {
+            if (hint_.isVisible() && !positionHint()) clearHint();
+        }
+        class HintViewport final : public juce::Viewport
+        {
+        public:
+            std::function<void()> onVisibleAreaChanged;
+            void visibleAreaChanged(const juce::Rectangle<int>&) override
+            {
+                if (onVisibleAreaChanged) onVisibleAreaChanged();
+            }
+        };
+        class Hint final : public juce::Component, private juce::Timer
+        {
+        public:
+            std::function<void()> onDismiss;
+            void show(const juce::String& name, const juce::String& explanation)
+            {
+                title_ = name; text_ = explanation;
+                setTitle(name); setDescription(explanation);
+                setVisible(true); repaint(); startTimer(5000);
+            }
+            void setAnchor(int x) { if (anchorX_ != x) { anchorX_ = x; repaint(); } }
+            void dismiss()
+            {
+                stopTimer();
+                if (!isVisible()) return;
+                setVisible(false);
+                if (onDismiss) onDismiss();
+            }
+            void paint(juce::Graphics& g) override
+            {
+                const auto& a = Theme::getInstance().apex;
+                if (getWidth() < 100 || getHeight() < 40) return;
+                const auto r = getLocalBounds().toFloat().reduced(5.f,4.f).withTrimmedBottom(8.f);
+                const auto violet = juce::Colour::fromRGB(157, 91, 210);
+                juce::Path shape;
+                if (anchorX_ < 0)
+                    shape.addRoundedRectangle(r, 12.f);
+                else
+                {
+                    const auto l = r.getX(), t = r.getY(), rr = r.getRight(), b = r.getBottom();
+                    constexpr float c = 12.f;
+                    const auto x = juce::jlimit(l+c+7.f, rr-c-7.f, float(anchorX_));
+                    shape.startNewSubPath(l+c,t);
+                    shape.lineTo(rr-c,t); shape.quadraticTo(rr,t,rr,t+c);
+                    shape.lineTo(rr,b-c); shape.quadraticTo(rr,b,rr-c,b);
+                    shape.lineTo(x+7.f,b); shape.lineTo(x,b+7.f); shape.lineTo(x-7.f,b);
+                    shape.lineTo(l+c,b); shape.quadraticTo(l,b,l,b-c);
+                    shape.lineTo(l,t+c); shape.quadraticTo(l,t,l+c,t);
+                    shape.closeSubPath();
+                }
+                // Lightweight vector-only glow: no blur images, allocation
+                // caches, or animation invalidation on the arranger.
+                for (int stroke = 7; stroke >= 3; stroke -= 2)
+                {
+                    g.setColour(a.color.magenta.withAlpha(0.045f));
+                    g.strokePath(shape,juce::PathStrokeType(float(stroke)));
+                }
+                juce::ColourGradient fill(a.color.magenta.darker(0.78f).withAlpha(1.f),
+                    r.getX(),r.getY(),a.color.deepestA,r.getRight(),r.getBottom(),false);
+                fill.addColour(0.27,a.color.panelB.interpolatedWith(violet,0.15f));
+                g.setGradientFill(fill); g.fillPath(shape);
+                juce::ColourGradient rim(a.color.magentaBright,r.getX(),r.getBottom(),
+                    violet,r.getRight(),r.getY(),false);
+                g.setGradientFill(rim); g.strokePath(shape,juce::PathStrokeType(1.15f));
+                auto content = r.reduced(9.f,5.f);
+                auto badge = content.removeFromLeft(38.f).withSizeKeepingCentre(32.f,32.f);
+                g.setColour(a.color.magenta.withAlpha(0.12f)); g.fillRoundedRectangle(badge,8.f);
+                g.setColour(a.color.magenta.withAlpha(0.38f)); g.drawRoundedRectangle(badge,8.f,0.8f);
+                phoneui::drawGlyph(g,phoneui::glyphFor(title_),badge.reduced(6.f),a.color.magentaBright);
+                content.removeFromLeft(4.f);
+                g.setColour(violet.withAlpha(0.42f));
+                g.drawVerticalLine(int(content.getX()),content.getY()+3.f,content.getBottom()-3.f);
+                content.removeFromLeft(7.f);
+                auto closeZone = content.removeFromRight(20.f);
+                auto close = closeZone.withHeight(20.f).withSizeKeepingCentre(16.f,16.f);
+                g.setColour(a.color.textSecondary.withAlpha(0.16f)); g.fillEllipse(close);
+                phoneui::drawGlyph(g,phoneui::Glyph::Close,close.reduced(2.f),a.color.textPrimary);
+                auto heading = content.removeFromTop(17.f);
+                g.setFont(juce::Font(juce::FontOptions(13.f,juce::Font::bold)));
+                g.setColour(a.color.textPrimary);
+                g.drawFittedText(title_,heading.toNearestInt(),juce::Justification::centredLeft,1,0.78f);
+                g.setColour(a.color.textPrimary.interpolatedWith(a.color.cyan,0.23f));
+                g.setFont(juce::Font(juce::FontOptions(11.f)));
+                g.drawFittedText(text_,content.toNearestInt(),juce::Justification::topLeft,3,0.78f);
+            }
+            void mouseDown(const juce::MouseEvent&) override { dismiss(); }
+            void timerCallback() override
+            {
+                // No grid reflow, so timeout is safe during pressed input.
+                dismiss();
+            }
+        private:
+            juce::String title_, text_;
+            int anchorX_ = -1;
+        };
+        Hint hint_;
+        juce::Component* hintAnchor_ = nullptr;
+        struct Item { std::unique_ptr<juce::Component> component; bool fullWidth; };
+        phoneui::VolumeLook volumeLook_;
+        juce::Component content_;
+        HintViewport viewport_;
+        std::vector<Item> controls_;
+        bool editing_;
+        std::function<std::vector<PhoneToolEntry>()> dynamicSource_;
+        std::size_t dynamicStart_ = 0, dynamicCount_ = 0;
+    };
+
+    class PhoneToolsOverlay final : public juce::Component
+    {
+    public:
+        explicit PhoneToolsOverlay(bool pinned, std::function<void(bool)> onPinChanged)
+            : pinned_(pinned), onPinChanged_(std::move(onPinChanged))
+        {
+            addAndMakeVisible(edit_);
+            addChildComponent(transport_);
+            addAndMakeVisible(editTab_);
+            addAndMakeVisible(transportTab_);
+            addAndMakeVisible(close_);
+            addAndMakeVisible(pin_);
+            pin_.compactHeader = true;
+            pin_.setButtonText(pinned_ ? "Pinned" : "Pin");
+            pin_.onClick = [this]
+            {
+                pinned_ = !pinned_;
+                edit_.clearHint(); transport_.clearHint();
+                pin_.setButtonText(pinned_ ? "Pinned" : "Pin");
+                if (onPinChanged_) onPinChanged_(pinned_);
+                repaint();
+            };
+            close_.setButtonText("Close");
+            close_.compactHeader = true;
+            editTab_.setButtonText("Editing");
+            transportTab_.setButtonText("Transport");
+            editTab_.onClick = [this] { showTransport(false); };
+            transportTab_.onClick = [this] { showTransport(true); };
+            close_.onClick = [this] { setVisible(false); };
+            edit_.onCommand = [this](bool keepOpen)
+            { if (mobile::smartToolsAutoClose(true,pinned_,keepOpen,true)) setVisible(false); };
+            transport_.onCommand = [](bool) {};
+            showTransport(false);
+        }
+        void visibilityChanged() override
+        {
+            if (!isVisible()) { edit_.clearHint(); transport_.clearHint(); }
+        }
+        void attachHintHost(juce::Component& host)
+        {
+            edit_.attachHintHost(host);
+            transport_.attachHintHost(host);
+        }
+        PhoneToolsPage& editPage() noexcept { return edit_; }
+        PhoneToolsPage& transportPage() noexcept { return transport_; }
+        void paint(juce::Graphics& g) override
+        {
+            const auto& a = Theme::getInstance().apex;
+            if (!pinned_) g.fillAll(juce::Colours::black.withAlpha(0.26f));
+            auto b = panel_.toFloat();
+            g.setColour(a.color.deepestA); g.fillRoundedRectangle(b, 12.f);
+            g.setColour(a.color.borderSoftA); g.drawRoundedRectangle(b.reduced(0.5f),12.f,1.f);
+            g.setColour(a.color.borderSoftB); g.fillRect(panel_.getX()+8,panel_.getY()+44,panel_.getWidth()-16,1);
+            const auto active = transportSelected_ ? transportTab_.getBounds() : editTab_.getBounds();
+            g.setColour(a.color.magenta);
+            g.fillRoundedRectangle(active.toFloat().reduced(9.f,0.f).withTrimmedTop(40.f).withHeight(2.f),1.f);
+        }
+        void resized() override
+        {
+            const auto fit = mobile::premiumPhoneToolsPanel(getWidth(),getHeight());
+            panel_ = {fit.x,fit.y,fit.width,fit.height};
+            auto tabs = panel_.withHeight(44).reduced(5,0);
+            close_.setBounds(tabs.removeFromRight(44));
+            pin_.setBounds(tabs.removeFromRight(40));
+            editTab_.setBounds(tabs.removeFromLeft(tabs.getWidth()/2));
+            transportTab_.setBounds(tabs);
+            auto page = panel_.withTrimmedTop(46).reduced(3,3);
+            edit_.setBounds(page); transport_.setBounds(page);
+        }
+        bool hitTest(int x, int y) override
+        {
+            return panel_.contains(x,y) || mobile::smartToolsInterceptOutside(pinned_);
+        }
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (!panel_.contains(e.getPosition()) && !pinned_) setVisible(false);
+        }
+        void refreshLabels() { edit_.refreshDynamicLabels(); transport_.refreshDynamicLabels(); }
+    private:
+        class Tab final : public juce::TextButton
+        {
+        public:
+            bool selected = false;
+            void paintButton(juce::Graphics& g,bool hover,bool down) override
+            {
+                const auto& a = Theme::getInstance().apex;
+                if (hover || down)
+                { g.setColour(a.color.panelB); g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(4.f),6.f); }
+                g.setColour(selected ? a.color.magentaBright : a.color.textSecondary);
+                g.setFont(juce::Font(juce::FontOptions(13.f,juce::Font::bold)));
+                g.drawText(getButtonText(),getLocalBounds(),juce::Justification::centred);
+            }
+        };
+        void showTransport(bool on)
+        {
+            transportSelected_ = on;
+            edit_.clearHint(); transport_.clearHint();
+            edit_.setVisible(!on); transport_.setVisible(on);
+            editTab_.selected = !on; transportTab_.selected = on;
+            editTab_.repaint(); transportTab_.repaint(); repaint();
+        }
+        PhoneToolsPage edit_{true}, transport_{false};
+        Tab editTab_, transportTab_;
+        phoneui::ToolButton close_, pin_;
+        juce::Rectangle<int> panel_;
+        bool transportSelected_ = false;
+        bool pinned_ = false;
+        std::function<void(bool)> onPinChanged_;
+    };
+
+    void layoutPremiumHeader()
+    {
+        auto b = phoneHeader_.getLocalBounds().reduced(3, 0);
+        phoneTools_.setBounds(b.removeFromRight(juce::jmin(52, b.getWidth())));
+        const int clockW = juce::jmin(112, juce::jmax(0, b.getWidth() / 2));
+        headerClockBounds_ = b.removeFromLeft(clockW);
+        tempo_.setBounds(b.removeFromLeft(b.getWidth() / 2));
+        projectKey_.setBounds(b);
+        tempo_.setVisible(true);
+        projectKey_.setVisible(true);
+    }
+
+    void layoutPremiumDeck()
+    {
+        const int w = getWidth(), h = getHeight();
+        if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible())
+        {
+            auto* host = phoneHeader_.getParentComponent();
+            const int top = phoneHeader_.getBottom();
+            // A normal arranger repaint/resize must not unpin the panel.
+            // Only a changed host or invalid safe band closes it.
+            if (!host || phoneToolsOverlay_->getParentComponent() != host || getY() <= top)
+                phoneToolsOverlay_->setVisible(false);
+            else
+                phoneToolsOverlay_->setBounds(0,top,host->getWidth(),getY()-top);
+        }
+        posReadoutBounds_ = {};
+        brBtnBounds_ = {};
+        automArmBtn_.setVisible(false);
+        if (clickStrip_) clickStrip_->setVisible(false);
+        for (auto* btn : buttons_)
+            if (btn) { btn->setFlatPhoneStyle(true); btn->setVisible(false); btn->setBounds({}); }
+        const auto deck = mobile::premiumPhoneDeck(w, h);
+        const auto rect = [](mobile::PortraitTransportBounds r) { return juce::Rectangle<int>(r.x, r.y, r.width, r.height); };
+        const auto place = [&](TransportButton* button, mobile::PortraitTransportBounds r)
+        {
+            if (!button) return;
+            button->setBounds(rect(r));
+            button->setVisible(r.width > 0 && r.height > 0);
+        };
+        place(&undoBtn_, deck.undo);
+        place(&redoBtn_, deck.redo);
+        if (buttons_.size() >= 6)
+        {
+            place(buttons_[0], deck.skip);
+            place(buttons_[1], deck.play);
+            place(buttons_[2], deck.stop);
+            place(buttons_[3], deck.record);
+            place(buttons_[4], deck.loop);
+        }
+        mobileMixerBounds_ = rect(deck.mixer);
+        fxBtnBounds_ = rect(deck.fx);
+        mobileSendsBounds_ = rect(deck.sends);
+        updatePhoneHistoryState();
+        repaint();
+    }
+
+    void openPhoneTools()
+    {
+        if (!premiumPhone_) return;
+        if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible())
+        {
+            phoneToolsOverlay_->setVisible(false);
+            return;
+        }
+        auto* parent = phoneHeader_.getParentComponent();
+        if (!parent) return;
+        const juce::Component::SafePointer<TransportBar> pinOwner(this);
+        auto overlay = std::make_unique<PhoneToolsOverlay>(phoneToolsPinned_, [pinOwner](bool pinned)
+        { if (pinOwner) pinOwner->phoneToolsPinned_ = pinned; });
+        auto* edit = &overlay->editPage();
+        auto* transport = &overlay->transportPage();
+        const auto dispatch = [](ActionID id)
+        {
+            return [id](juce::TextButton&) { ActionManager::getInstance().dispatch(id); };
+        };
+        edit->setDynamicEntries(phoneEditingTools);
+        edit->addCommand({"Select all", []{ ActionManager::getInstance().dispatch(ActionID::EditSelectAll); }, true});
+        edit->addCommand({"Duplicate clip", []{ ActionManager::getInstance().dispatch(ActionID::ClipDuplicate); }, true});
+        edit->addCommand({"Delete clip", []{ ActionManager::getInstance().dispatch(ActionID::ClipDelete); }});
+        if (phoneZoomButtonsVisible_)
+        {
+            edit->addCommand({"Zoom in", []{ ActionManager::getInstance().dispatch(ActionID::ZoomIn); }, true});
+            edit->addCommand({"Zoom out", []{ ActionManager::getInstance().dispatch(ActionID::ZoomOut); }, true});
+        }
+        const juce::Component::SafePointer<TransportBar> self(this);
+        transport->add("Go to start", dispatch(ActionID::TransportJumpStart));
+        transport->add(transport_.isLooping() ? "Loop: On" : "Loop: Off", [self](juce::TextButton& b)
+        {
+            if (!self) return;
+            ActionManager::getInstance().dispatch(ActionID::TransportToggleLoop);
+            b.setButtonText(self->transport_.isLooping() ? "Loop: On" : "Loop: Off");
+        });
+        transport->add(transport_.shouldReturnToLastPosition() ? "Return: On" : "Return: Off", [self](juce::TextButton& b)
+        {
+            if (!self) return;
+            self->transport_.setReturnToLastPosition(!self->transport_.shouldReturnToLastPosition());
+            b.setButtonText(self->transport_.shouldReturnToLastPosition() ? "Return: On" : "Return: Off");
+        });
+        transport->add(automArmBtn_.getToggleState() ? "Automation: On" : "Automation: Off", [self](juce::TextButton& b)
+        {
+            if (!self) return;
+            self->automArmBtn_.setToggleState(!self->automArmBtn_.getToggleState(), juce::dontSendNotification);
+            if (self->automArmBtn_.onClick) self->automArmBtn_.onClick();
+            b.setButtonText(self->automArmBtn_.getToggleState() ? "Automation: On" : "Automation: Off");
+        });
+        transport->addReadout("Time signature: 4/4");
+        if (clickState_)
+        {
+            const auto clickLabel = [](ClickStateModel& state) -> juce::String
+            {
+                switch (state.getActiveMode())
+                {
+                    case ClickActiveMode::OnDuringRecord: return "Click: Record";
+                    case ClickActiveMode::Off: return "Click: Off";
+                    default: return "Click: All";
+                }
+            };
+            transport->add(clickLabel(*clickState_), [self, clickLabel](juce::TextButton& b)
+            {
+                if (!self || !self->clickState_) return;
+                auto& state = *self->clickState_;
+                state.activeMode.store(((int)state.getActiveMode() + 1) % 3, std::memory_order_relaxed);
+                b.setButtonText(clickLabel(state));
+            });
+            const auto countInLabel = [](int bars) { return bars == 0 ? juce::String("Count-in: Off") : "Count-in: " + juce::String(bars) + (bars == 1 ? " bar" : " bars"); };
+            transport->add(countInLabel((int)clickState_->getCountInBars()), [self, countInLabel](juce::TextButton& b)
+            {
+                if (!self || !self->clickState_) return;
+                auto& state = *self->clickState_;
+                const int current = (int)state.getCountInBars();
+                const int next = current == 0 ? 1 : current == 1 ? 2 : current == 2 ? 4 : 0;
+                state.countInBars.store(next, std::memory_order_relaxed);
+                b.setButtonText(countInLabel(next));
+            });
+            transport->add(clickState_->muted.load() ? "Metronome mute: On" : "Metronome mute: Off", [self](juce::TextButton& b)
+            {
+                if (!self || !self->clickState_) return;
+                auto& muted = self->clickState_->muted;
+                muted.store(!muted.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                b.setButtonText(muted.load() ? "Metronome mute: On" : "Metronome mute: Off");
+            });
+        }
+        if (clickState_)
+        {
+            transport->addVolume(clickState_->volumeLinear.load(std::memory_order_relaxed) * 100.0,
+                [self](double percent)
+                {
+                    if (self && self->clickState_)
+                        self->clickState_->volumeLinear.store((float)(percent / 100.0), std::memory_order_relaxed);
+                });
+        }
+        transport->setDynamicEntries(phoneTransportTools);
+        transport->addCommand({"FX Browser", [self]{ if (self && self->onQuickAccessFxBrowser) self->onQuickAccessFxBrowser(); }});
+        const int top = phoneHeader_.getBottom();
+        const int bottom = getY();
+        if (bottom <= top) return;
+        phoneToolsParentBounds_ = parent->getLocalBounds();
+        phoneToolsOverlay_ = std::move(overlay);
+        parent->addAndMakeVisible(*phoneToolsOverlay_);
+        phoneToolsOverlay_->attachHintHost(*parent);
+        phoneToolsOverlay_->setBounds(0, top, parent->getWidth(), bottom - top);
+        phoneToolsOverlay_->toFront(false);
+    }
+
+    void paintPosition(juce::Graphics& g, juce::Rectangle<int> bounds, bool compact)
+    {
+        const auto& a = Theme::getInstance().apex;
+        if (!bounds.isEmpty() && g.clipRegionIntersects(bounds))
+        {
+            // Position readout — dark well, hairline border.
+            // Line 1: bars:beats (musical position). Line 2: the playhead clock
+            // (HH:MM:SS.mmm) so the user always sees the song time in seconds,
+            // synced to the same transport position — like every DAW.
+            auto tb = bounds.toFloat().reduced(0, compact ? 1.f : 4.f);
+            if (!compact)
+            {
+                g.setColour(a.color.deepestA);
+                g.fillRoundedRectangle(tb, a.metric.radiusControl);
+                g.setColour(a.color.borderSoftA);
+                g.drawRoundedRectangle(tb, a.metric.radiusControl, a.metric.strokeThin);
+            }
+
+            const auto readout = readoutPosition();
+
+            const float readoutH = tb.getHeight();
+            auto barBeatArea = tb.removeFromTop(readoutH * 0.52f);
+
+            // Bar/beat LED — magenta creative-energy emphasis (real transport value)
+            static const juce::Font barBeatFont(juce::Font::getDefaultMonospacedFontName(), 13.f, juce::Font::bold);
+            g.setFont(barBeatFont);
+            g.setColour(a.color.magentaBright.withAlpha(0.20f));
+            auto posStr = juce::String::formatted("%03d : %d", readout.bar, readout.beat);
+            g.drawText(posStr, barBeatArea.translated(0, 1), juce::Justification::centred);
+            g.setColour(a.color.magentaBright);
+            g.drawText(posStr, barBeatArea, juce::Justification::centred);
+
+            // Playhead clock — HH:MM:SS.mmm, cyan signal LED, monospaced tabular
+            const auto totalMs = readout.milliseconds;
+            const int hh = (int) (totalMs / 3600000);
+            const int mm = (int) ((totalMs / 60000) % 60);
+            const int ss = (int) ((totalMs / 1000) % 60);
+            const int ms = (int) (totalMs % 1000);
+            const auto clockStr = juce::String::formatted("%02d:%02d:%02d.%03d", hh, mm, ss, ms);
+
+            static const juce::Font clockFont(juce::Font::getDefaultMonospacedFontName(), 11.f, juce::Font::bold);
+            g.setFont(clockFont);
+            g.setColour(a.color.cyan.withAlpha(0.20f));
+            g.drawText(clockStr, tb.translated(0, 1), juce::Justification::centred);
+            g.setColour(a.color.cyan);
+            g.drawText(clockStr, tb, juce::Justification::centred);
+        }
+
+    }
+
     struct PositionReadout
     {
         int bar = 0;
@@ -693,12 +1390,10 @@ private:
 
     PositionReadout readoutPosition() const
     {
-        const auto pos = transport_.getPositionBarBeat();
-        const auto wholeBars = static_cast<int>(pos);
+        const auto samples = transport_.getPosition();
         const auto sampleRate = sampleRateProvider ? sampleRateProvider() : 44100.0;
-        const auto milliseconds = static_cast<int64_t>(juce::jmax(0.0,
-            static_cast<double>(transport_.getPosition()) / juce::jmax(1.0, sampleRate) * 1000.0));
-        return { wholeBars + 1, static_cast<int>((pos - wholeBars) * 4.0) + 1, milliseconds };
+        const auto clock = mobile::transportClockReadout(samples, sampleRate, transport_.getTempo());
+        return {clock.bar, clock.beat, clock.milliseconds};
     }
 
     PositionReadout lastReadout_;
@@ -709,6 +1404,17 @@ private:
     std::vector<TransportButton*>     buttons_;
     std::unique_ptr<ClickToolbarStrip> clickStrip_;
     bool phoneLayout_ = false;
+    bool premiumPhone_ = false;
+    ClickStateModel* clickState_ = nullptr;
+    PhoneHeader phoneHeader_;
+    phoneui::ToolButton phoneTools_;
+    std::unique_ptr<PhoneToolsOverlay> phoneToolsOverlay_;
+    bool phoneToolsPinned_ = false, phoneZoomButtonsVisible_ = false;
+    unsigned phoneToolsRefreshTick_ = 0;
+    juce::Rectangle<int> phoneToolsParentBounds_;
+    TransportButton undoBtn_{"Undo", juce::Colours::white, TransportIcon::Undo};
+    TransportButton redoBtn_{"Redo", juce::Colours::white, TransportIcon::Redo};
+    juce::Rectangle<int> headerClockBounds_;
     juce::Rectangle<int> mobileMixerBounds_, mobileSendsBounds_;
 
     enum class PhoneLauncher { None, Mixer, Sends, SidePanel, Browser };

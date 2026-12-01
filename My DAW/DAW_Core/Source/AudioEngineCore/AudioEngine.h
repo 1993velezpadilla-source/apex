@@ -7,6 +7,7 @@
 #include "../RoutingCore/RoutingSnapshot.h"
 #include "../RoutingCore/RoutingSnapshotPublisher.h"
 #include "../SoundEngineCore/ApexSoundEngineNucleus.h"
+#include "../SoundEngineCore/ApexClipGainFadeCore.h"
 #include "AudioFileManager.h"
 #include "VolumeRampCore.h"
 #include "ConnectionGainRampCore.h"
@@ -82,14 +83,7 @@ namespace DAW {
 
 static inline float applyClipFadeCurve(float x, int curve = 0) noexcept
 {
-    x = juce::jlimit(0.0f, 1.0f, x);
-    switch (juce::jlimit(0, 3, curve))
-    {
-        case 1:  return x * x;
-        case 2:  return 1.0f - (1.0f - x) * (1.0f - x);
-        case 3:  return x * x * (3.0f - 2.0f * x);
-        default: return x;
-    }
+    return SoundEngine::ApexClipGainFadeCore::curve(x, curve);
 }
 
 static inline void sanitizeStereoBuffer(juce::AudioBuffer<float>& buffer, int numSamples) noexcept
@@ -659,6 +653,7 @@ public:
         clipPitchCoreMap_.reserve(kMaxClips);
         clipPitchSmootherMap_.reserve(kMaxClips);
         clipPanRampMap_.reserve(kMaxClips);
+        lastClipGain_.reserve(kMaxClips);
         clipTapeStopStateMap_.reserve(kMaxClips);
         resampleReadStateMap_.reserve(kMaxClips);
         liveInputMonitorGainByTrack_.reserve(kMaxTracks);
@@ -812,6 +807,7 @@ public:
         clipTapeStopStateMap_.clear();
         resampleReadStateMap_.clear();
         clipPanRampMap_.clear();
+        lastClipGain_.clear();
         trackVolumeRampMap_.clear();
         muteFadeMap_.clear();
         lastClipRenderEndOffset_.clear();
@@ -2011,19 +2007,11 @@ private:
                           int fadeInLen, int fadeOutLen,
                           int fadeInCurve = 0, int fadeOutCurve = 0) const noexcept
     {
-        float g = 1.0f;
-        if (fadeInLen > 0 && posInClip < fadeInLen)
-            g *= applyClipFadeCurve((float)posInClip / (float)juce::jmax(1, fadeInLen), fadeInCurve);
-        const int fadeOutStart = juce::jmax(0, clipLength - fadeOutLen);
-        if (fadeOutLen > 0 && posInClip >= fadeOutStart)
-        {
-            const float x = (float)(posInClip - fadeOutStart) / (float)juce::jmax(1, fadeOutLen);
-            g *= applyClipFadeCurve(juce::jlimit(0.f, 1.f, 1.f - x), fadeOutCurve);
-        }
-        return g;
+        return SoundEngine::ApexClipGainFadeCore::fade(posInClip, clipLength, fadeInLen, fadeOutLen,
+                                                      fadeInCurve, fadeOutCurve);
     }
 
-    std::pair<const float*, const float*> generateClipPanGainRamps(const ClipID& clipId, float targetPan, int numSamples)
+    std::pair<const float*, const float*> generateClipPanGainRamps(const ClipID& clipId, float targetPan, int numSamples, bool bakedStereo)
     {
         // Buffers are pre-allocated to worstCaseBlock in prepare(). Never resize in audio callback.
         jassert((int)clipPanLeftRamp_.size() >= numSamples);
@@ -2049,9 +2037,8 @@ private:
         for (int s = 0; s < numSamples; ++s)
         {
             state.smoothedPan += (targetPan - state.smoothedPan) * coeff;
-            const float angle = (state.smoothedPan + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
-            clipPanLeftRamp_[(size_t)s] = std::cos(angle);
-            clipPanRightRamp_[(size_t)s] = std::sin(angle);
+            SoundEngine::ApexClipGainFadeCore::panGains(state.smoothedPan, bakedStereo,
+                clipPanLeftRamp_[(size_t)s], clipPanRightRamp_[(size_t)s]);
         }
 
         return { clipPanLeftRamp_.data(), clipPanRightRamp_.data() };
@@ -3530,24 +3517,18 @@ private:
             // per clip per block (previously 2x per clip per block).
             const auto& clipAudio = resolveClipAudio(clip->getID());
             const juce::AudioBuffer<float>* srcBuf = clipAudio.buffer;
-            std::shared_ptr<const std::vector<float>> tunedAudio;
-            const float* tunedSrc = nullptr;
-            if (vocalTuneIntegration_ != nullptr)
-            {
-                tunedAudio = vocalTuneIntegration_->getTunedAudioForClip(clip->getID());
-                if (tunedAudio != nullptr && !tunedAudio->empty())
-                    tunedSrc = tunedAudio->data();
-            }
+            const auto tuned = vocalTuneIntegration_ != nullptr
+                ? vocalTuneIntegration_->readTunedAudio(clip->getID())
+                : apex::vocaltune::ApexTuneIntegrationCore::TunedAudioRead{};
+            const auto& tunedAudio = tuned.audio;
+            const bool useTunedAudio = tuned.valid();
+            const float* tunedSrc = useTunedAudio ? tunedAudio->data() : nullptr;
 
-            if ((tunedSrc != nullptr) || (srcBuf != nullptr && srcBuf->getNumSamples() > 0))
+            if (useTunedAudio || (srcBuf != nullptr && srcBuf->getNumSamples() > 0))
             {
-                const bool useTunedAudio = tunedSrc != nullptr
-                    && vocalTuneIntegration_->getTunedAudioSampleRate(clip->getID()) > 0.0;
                 int srcTotal = useTunedAudio ? (int)tunedAudio->size() : srcBuf->getNumSamples();
                 int srcChans = useTunedAudio ? 1 : srcBuf->getNumChannels();
-                double srcRate = useTunedAudio
-                    ? vocalTuneIntegration_->getTunedAudioSampleRate(clip->getID())
-                    : clipAudio.sourceRate;
+                double srcRate = useTunedAudio ? tuned.sampleRate : clipAudio.sourceRate;
 
                 const auto tunedStateIt = lastClipUsingTunedAudio_.find(clip->getID());
                 const auto srcRateIt = lastClipSourceSampleRate_.find(clip->getID());
@@ -3732,7 +3713,8 @@ private:
                     << " stretchActive=" << (stretchActive ? "true" : "false")
                     << " independentPitchMode=" << (independentPitchMode ? "true" : "false"));
 
-                const auto clipPanGains = generateClipPanGainRamps(clip->getID(), clipPan, count);
+                const bool bakedStereo = ac != nullptr && ac->hasBakedStereoMix();
+                const auto clipPanGains = generateClipPanGainRamps(clip->getID(), clipPan, count, bakedStereo);
 
                 // Per-sample clip gain ramp — prevents zipper noise when clip
                 // gain automation or the gain slider changes between blocks.
@@ -3743,33 +3725,15 @@ private:
                     auto gainIt = lastClipGain_.find(clip->getID());
                     if (gainIt == lastClipGain_.end())
                     {
-                        auto [ins, _] = lastClipGain_.emplace(clip->getID(), 0.0f);
+                        auto [ins, _] = lastClipGain_.emplace(clip->getID(), SoundEngine::ApexClipGainFadeCore::initialGain(clipGain, bakedStereo, tuned.hasRenderedSource));
                         gainIt = ins;
                     }
                     float& lastGain = gainIt->second;
                     const float gainTarget = clipGain;
                     // Buffer is pre-allocated to worstCaseBlock in prepare(). Never resize in audio callback.
                     jassert((int)clipGainRamp_.size() >= count);
-                    if (std::abs(lastGain - gainTarget) > 0.0001f)
-                    {
-                        const float clipGainCoeff = (float)(1.0 - std::exp(-1.0 / juce::jmax(1.0, sampleRate_ * 0.010)));
-                        for (int s = 0; s < count; ++s)
-                        {
-                            lastGain += (gainTarget - lastGain) * clipGainCoeff;
-                            if (std::abs(lastGain - gainTarget) < 0.0001f)
-                            {   lastGain = gainTarget;
-                                for (int r = s; r < count; ++r)
-                                    clipGainRamp_[(size_t)r] = gainTarget;
-                                break;
-                            }
-                            clipGainRamp_[(size_t)s] = lastGain;
-                        }
-                    }
-                    else
-                    {
-                        lastGain = gainTarget;
-                        std::fill(clipGainRamp_.begin(), clipGainRamp_.begin() + count, gainTarget);
-                    }
+                    SoundEngine::ApexClipGainFadeCore::gainRamp(lastGain, gainTarget, sampleRate_,
+                        clipGainRamp_.data(), count);
                 }
 
                 // ═══════════════════════════════════════════════════════════════════
@@ -4385,11 +4349,11 @@ private:
                                     renderChannels,
                                     clipPanGains.first[s],
                                     clipPanGains.second[s]);
-                                float sample = src[(int) readPlan.sourceIndex] * clipGainRamp_[(size_t)s] * panGain;
                                 float fadeGain = computeFadeGain(readPlan.posInClip, (int) clipTimelineLength,
                                                                  fadeInLength, fadeOutLength,
                                                                  fadeInCurve, fadeOutCurve);
-                                dst[s] += sample * fadeGain;
+                                dst[s] += SoundEngine::ApexClipGainFadeCore::mixIdentitySample(
+                                    src[(int) readPlan.sourceIndex], clipGainRamp_[(size_t)s], panGain, fadeGain);
                             }
 
                             // This direct-read path advances no DSP cursor. Mark prior continuity

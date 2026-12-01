@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "MobilePanelGeometry.h"
 
 namespace DAW
 {
@@ -21,37 +22,81 @@ struct TrackPlaylistInlineLayoutCore final
     }
 
     static int topOfLane(int physicalLaneIndex, int trackHeight,
-                         int expandedLaneIndex, int expandedPixels) noexcept
+                         int expandedLaneIndex, int expandedPixels, int headerHeight = 80) noexcept
     {
-        const int safeHeight = juce::jmax(1, trackHeight);
-        const int extra = juce::jmax(0, expandedPixels);
-        return 80 + juce::jmax(0, physicalLaneIndex) * safeHeight
-               + (expandedLaneIndex >= 0
-                  && physicalLaneIndex > expandedLaneIndex ? extra : 0);
+        return mobile::physicalLaneTop(physicalLaneIndex, trackHeight,
+                                       expandedLaneIndex, expandedPixels, headerHeight);
     }
 
     static int laneAtY(int contentY, int trackHeight,
-                       int expandedLaneIndex, int expandedPixels) noexcept
+                       int expandedLaneIndex, int expandedPixels, int headerHeight = 80) noexcept
     {
-        if (contentY < 80)
-            return -1;
-        const int h = juce::jmax(1, trackHeight);
-        const int extra = juce::jmax(0, expandedPixels);
-        int y = contentY - 80;
-        if (expandedLaneIndex >= 0 && extra > 0)
-        {
-            const int insertedAt = (expandedLaneIndex + 1) * h;
-            if (y >= insertedAt && y < insertedAt + extra)
-                return -1; // a take lane is never a DIFFERENT routing track
-            if (y >= insertedAt + extra)
-                y -= extra;
-        }
-        return y / h;
+        return mobile::physicalLaneAtY(contentY, trackHeight,
+                                       expandedLaneIndex, expandedPixels, headerHeight);
     }
 
-    static int takeY(int expandedLaneIndex, int trackHeight) noexcept
+    static int takeY(int expandedLaneIndex, int trackHeight, int headerHeight = 80) noexcept
     {
-        return topOfLane(expandedLaneIndex + 1, trackHeight, -1, 0);
+        return topOfLane(expandedLaneIndex + 1, trackHeight, -1, 0, headerHeight);
     }
 };
+// Reuse the platform-neutral transport tap gate, but also bind a tap to
+// the original stable playlist ID (same button in a different row is unsafe).
+struct TrackPlaylistTouchTap final
+{
+    mobile::PhoneTransportTapState gate;
+    juce::String lane;
+    bool active() const noexcept
+    {
+        return gate.activeCount>0 || gate.overflowCount>0 || gate.untrackedOverflow;
+    }
+    void begin(const juce::String& id,int control,int source)
+    {
+        if(!active()) lane=id;
+        gate.begin(control,source);
+    }
+    void cancel() noexcept { gate.eligible=false; if(active()) gate.blocked=true; }
+    void move(int source,int dx,int dy) noexcept { gate.move(source,dx,dy); }
+    bool release(const juce::String& id,int control,int source,int dx,int dy)
+    {
+        if(id!=lane) cancel();
+        const bool result=gate.release(source,control,dx,dy);
+        if(!active()) lane.clear();
+        return result;
+    }
+};
+// Batch selection is deliberately independent of a highlighted audio phrase.
+// Both desktop modifier clicks and touch selection mode use stable lane IDs.
+struct TrackPlaylistBatchSelection final
+{
+    juce::StringArray ids;
+    juce::String anchor;
+    bool mode=false;
+
+    void clear() { ids.clear(); anchor.clear(); mode=false; }
+    void prune(const juce::StringArray& eligible)
+    {
+        for(int i=ids.size()-1;i>=0;--i)
+            if(!eligible.contains(ids[i])) ids.remove(i);
+        if(!eligible.contains(anchor)) anchor.clear();
+    }
+    void toggle(const juce::String& id,const juce::StringArray& eligible,bool range)
+    {
+        prune(eligible);
+        if(!eligible.contains(id)) return;
+        if(range && anchor.isNotEmpty())
+        {
+            const int a=eligible.indexOf(anchor), b=eligible.indexOf(id);
+            for(int i=juce::jmin(a,b);i<=juce::jmax(a,b);++i)
+                ids.addIfNotAlreadyThere(eligible[i]);
+        }
+        else
+        {
+            if(ids.contains(id)) ids.removeString(id);
+            else ids.add(id);
+            anchor=id;
+        }
+    }
+};
+
 } // namespace DAW

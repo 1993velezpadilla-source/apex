@@ -21,6 +21,8 @@ namespace ArrangementEditor
         virtual ~IArrangementCommand() = default;
         virtual void execute() = 0;
         virtual void undo() = 0;
+        virtual bool tryExecute() { execute(); return true; }
+        virtual bool tryUndo() { undo(); return true; }
         virtual std::string description() const = 0;
     };
 
@@ -70,6 +72,30 @@ namespace ArrangementEditor
     // track/mixer/plugin/automation edits. A single Ctrl+Z therefore walks the
     // entire project history regardless of which surface created each step.
     // -----------------------------------------------------------------------
+    // Commands that can refuse unsafe history replay must propagate failure
+    // to the unified CommandManager instead of silently advancing its cursor.
+    struct CheckedLambdaArrangementCommand final : public IArrangementCommand
+    {
+        using Step = std::function<bool()>;
+        CheckedLambdaArrangementCommand(std::string description, Step apply, Step revert,
+                                        bool alreadyApplied = false)
+            : desc_(std::move(description)), apply_(std::move(apply)),
+              revert_(std::move(revert)), firstApplied_(alreadyApplied) {}
+        void execute() override { (void)tryExecute(); }
+        void undo() override { (void)tryUndo(); }
+        bool tryExecute() override
+        {
+            if (firstApplied_) { firstApplied_ = false; return true; }
+            return apply_ && apply_();
+        }
+        bool tryUndo() override { return revert_ && revert_(); }
+        std::string description() const override { return desc_; }
+    private:
+        std::string desc_;
+        Step apply_, revert_;
+        bool firstApplied_;
+    };
+
     class ArrangementUndoCore
     {
     public:
@@ -79,9 +105,9 @@ namespace ArrangementEditor
         void executeCommand(std::unique_ptr<IArrangementCommand> cmd)
         {
             if (!cmd) return;
-            DAW::CommandManager::getInstance().execute(
+            const bool applied = DAW::CommandManager::getInstance().executeChecked(
                 std::make_unique<Adapter>(std::move(cmd)));
-            if (onStackChanged) onStackChanged();
+            if (applied && onStackChanged) onStackChanged();
         }
 
         // -----------------------------------------------------------------------
@@ -155,6 +181,8 @@ namespace ArrangementEditor
             juce::String getCategory() const override { return "Arrangement"; }
             void execute() override { inner->execute(); }
             void undo() override { inner->undo(); }
+            bool tryExecute() override { return inner->tryExecute(); }
+            bool tryUndo() override { return inner->tryUndo(); }
         };
     };
 

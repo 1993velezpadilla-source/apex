@@ -48,6 +48,7 @@ struct ClipContextCallbacks
     std::function<void(ArrangementClipModel*)>    cutClip;
     std::function<void(ArrangementClipModel*)>    copyClip;
     std::function<void(ArrangementClipModel*)>    duplicateClip;
+    std::function<juce::PopupMenu(ArrangementClipModel*, bool move)> playlistDestinations;
     std::function<void(ArrangementClipModel*)>    deleteClip;
     std::function<void(ArrangementClipModel*)>    renameClip;
     std::function<void(ArrangementClipModel*)>    openClipProperties;
@@ -141,6 +142,26 @@ public:
         menu.addItem(kIdCut,       "Cut",       cb.cutClip       != nullptr);
         menu.addItem(kIdCopy,      "Copy",      cb.copyClip      != nullptr);
         menu.addItem(kIdDuplicate, "Duplicate", cb.duplicateClip != nullptr);
+        if (cb.playlistDestinations)
+        {
+            for (const bool move : {true,false})
+            {
+                const juce::String label = move ? "Move to Playlist" : "Copy to Playlist";
+                auto destinations = cb.playlistDestinations(clip,move);
+                if (destinations.getNumItems()==1)
+                {
+                    juce::PopupMenu::MenuItemIterator it(destinations);
+                    if (it.next())
+                    {
+                        auto single=it.getItem();
+                        single.text=label+": "+single.text;
+                        menu.addItem(single);
+                    }
+                }
+                else
+                    menu.addSubMenu(label,destinations,destinations.getNumItems()>0);
+            }
+        }
         menu.addSeparator();
         menu.addItem(kIdPaste,     "Paste",
                      cb.pasteClip != nullptr && cb.canPaste && cb.canPaste());
@@ -186,7 +207,7 @@ public:
                 // popup can NEVER dereference a deleted/rebuilt clip.
                 auto* current = cb.resolveClipById ? cb.resolveClipById(stableId) : clip;
                 if (current != nullptr) handleResult(result, current, cb);
-            });
+            }, "Clip Edit");
     }
 
     // showOnEmptyTrack — right-click on empty arrangement space (no clip)

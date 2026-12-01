@@ -2302,3 +2302,30 @@ constexpr bool compactWideInsetRecoverySweep()
 // static_assert: GCC can exhaust its constexpr operation budget for this
 // expensive nested overlap check. Earlier focused static_asserts remain.
 
+
+// All visible essential actions retain at least 44 logical units, including
+// width thresholds where skip and loop appear/disappear. Never overlap.
+constexpr bool premiumDeckSafe(int w, int h)
+{
+    const auto d = DAW::mobile::premiumPhoneDeck(w, h);
+    const PortraitTransportBounds items[] = {d.undo,d.redo,d.skip,d.play,d.stop,d.record,d.loop,d.mixer,d.fx,d.sends};
+    for (int i = 0; i < 10; ++i)
+    {
+        const auto r = items[i];
+        const bool expected = w >= 220 && h >= 88 && (i != 2 || w >= 336) && (i != 6 || w >= 288);
+        if (!inside(r,w,h)) return false;
+        if (!expected) { if (r.width || r.height) return false; continue; }
+        if (r.width < 44 || r.height < 44) return false;
+        for (int j=0;j<i;++j)
+            if (items[j].width > 0 && items[j].height > 0 && !separated(r,items[j])) return false;
+    }
+    return true;
+}
+constexpr bool premiumDeckThresholdSweep()
+{
+    for (int w = 210; w <= 450; ++w)
+        for (int h : {87,88,89,96})
+            if (!premiumDeckSafe(w,h)) return false;
+    return premiumDeckSafe(std::numeric_limits<int>::max(),88);
+}
+static_assert(premiumDeckThresholdSweep());

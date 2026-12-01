@@ -13,10 +13,12 @@
 #include "ArrangementSelectionCore.h"
 #include "ArrangementZoomCore.h"
 #include "ArrangementUndoCore.h"
+#include "ClipCheckedCopyCore.h"
 #include <optional>
 #include "EditorToolCore.h"
 #include "EditorToolSelectorCore.h"
 #include "ArrangementToolbarCore.h"
+#include "../../../Source/UICore/MobilePanelGeometry.h"
 #include "ArrangementRulerCore.h"
 #include "ClipRenderCore.h"
 #include "RubberBandSelectCore.h"
@@ -242,6 +244,14 @@ namespace ArrangementEditor
 
         // Access to subsystems
         ArrangementClipStateCore& getClipState() { return m_clipState; }
+        bool editPlaylistChecked(const DAW::TrackID&,const juce::StringArray& lanes,const juce::String& renameTo);
+        bool createPlaylistChecked(const DAW::TrackID&,const juce::String& duplicateSource);
+        bool promotePlaylistRangeChecked(const DAW::TrackID&,const juce::String& source,
+            const juce::String& target,int64_t begin,int64_t end);
+        // Hidden alternate lanes have no visual model. Retain their edit lock
+        // when the wrapper removes the Main waveform from the arranger.
+        std::set<DAW::ClipID> playlistHiddenLockedClips;
+
         ArrangementSelectionCore& getSelection() { return m_selection; }
         const TimelineZoomController& getZoom() const noexcept { return m_zoom; }
         bool isApplyingZoom() const noexcept { return m_applyingZoom; }
@@ -278,6 +288,12 @@ namespace ArrangementEditor
         void stopTouchMomentumOnClipPress() noexcept;
         void finishUnselectedClipTouchPan() noexcept;
         ArrangementToolbarCore& getToolbar() { return m_toolbar; }
+        void setCompactPhoneHeader(bool compact);
+        bool isCompactPhoneHeader() const noexcept { return m_compactPhoneHeader; }
+        bool isHorizontalLocked() const noexcept { return m_lockHorizontal; }
+        bool isViewOnly() const noexcept { return m_viewOnlyMode; }
+        void toggleHorizontalLock() { m_lockHorizontal = !m_lockHorizontal; repaint(); }
+        void toggleViewOnly() { m_viewOnlyMode = !m_viewOnlyMode; applyViewOnlyMode(); repaint(); }
 
         // ── Diagnostics / benchmark access ──────────────────────────────────
         /** Benchmark and diagnostics use ONLY — do not bypass production authority.
@@ -440,6 +456,14 @@ namespace ArrangementEditor
         std::function<void(DAW::Clip&)> onEngineClipVocalTuneRequested;
         std::function<void(DAW::Clip&)> onEngineClipVocalTuneBypassToggled;
         std::function<bool(const DAW::Clip&)> onEngineClipIsVocalTuneBypassed;
+        // Glue requires host-owned project and transport authority.
+        std::function<bool()> glueTransportStopped;
+        std::function<juce::File()> glueProjectFile;
+        std::function<bool(const DAW::ClipID&)> glueHasVocalTuneState;
+        std::function<apex::vocaltune::ApexTuneIntegrationCore*()> editVocalTuneIntegration;
+        bool glueRenderBusy = false;
+        void requestGlueSelected();
+        bool deleteAudioSnapshotsChecked(const std::vector<ArrangementClipModel>& snapshots, const juce::String& label);
         std::function<void(DAW::MidiClip&)> onEngineMidiClipDoubleClicked;
         std::function<void()> onOpenPianoRollRequested;
         std::function<void(double)> onPlayheadMoved;
@@ -478,6 +502,7 @@ namespace ArrangementEditor
         // -----------------------------------------------------------------------
         // UI components
         // -----------------------------------------------------------------------
+        bool m_compactPhoneHeader = false;
         ArrangementToolbarCore   m_toolbar;      // NEW: Visible tool buttons
         ArrangementRulerCore     m_ruler;
         HeaderClipGuard          m_headerClipGuard;
@@ -504,6 +529,7 @@ namespace ArrangementEditor
         bool m_viewOnlyBtnHovered = false;
         // Applies/removes the view-only mouse guards on clips and lanes.
         void applyViewOnlyMode();
+        void cancelOutstandingClipEdits();
 
         // ── Empty-space gesture state: 1-finger drag = scroll, hold = marquee ──
         juce::Point<int> m_gestureDownPos;
@@ -657,6 +683,8 @@ namespace ArrangementEditor
         int arrangementContentTop() const;
         int computeClampedDragAnchorX() const;
         int computeSnappedDragAnchorX() const;
+        std::pair<int64_t, int> computeGroupDragDelta() const;
+        double translatedDragTime(double originalTime, int64_t deltaSamples) const;
         double snapTimeToGrid(double time) const;
         int trackIndexAt(juce::Point<int> pos) const;
         int getArrangementTrackCount() const;
@@ -697,7 +725,7 @@ namespace ArrangementEditor
         bool                   m_syncingArrangementToEngine = false;
         bool                   m_syncingEngineToArrangement = false;
         // UI-only clip audition solo; project mutes are untouched.
-        juce::Uuid             m_clipAuditionSoloId;
+        juce::Uuid             m_clipAuditionSoloId = juce::Uuid::null();
         double                 m_playheadTimeSeconds = 0.0;
         struct MasterPreviewBin
         {
@@ -769,6 +797,15 @@ namespace ArrangementEditor
         // Clipboard — holds every copied/cut clip (multi-clip capable).
         // Relative startTime/trackIndex offsets are preserved on paste.
         std::vector<ArrangementClipModel> m_clipboardClips;
+        std::vector<ClipCheckedCopy::Snapshot> m_clipboardAudio;
+        juce::File m_clipboardProject;
+        double m_clipboardRate = 0.0;
+        std::vector<ClipCheckedCopy::Snapshot> captureCopyAudio(const std::vector<ArrangementClipModel>& models);
+        std::vector<ClipCheckedCopy::Snapshot> captureCopyAudioById(const std::vector<DAW::ClipID>& ids);
+        bool playlistClipUnlocked(const DAW::ClipID& id) const;
+        bool publishCopiedAudio(const std::vector<ClipCheckedCopy::Snapshot>& sources,
+            const std::vector<ArrangementClipModel>& destinations, const juce::String& label,
+            const juce::String& playlistOverride = {});
         bool                              m_clipboardWasCut = false;
 
         // ── Clip drag / ghost ─────────────────────────────────────────────

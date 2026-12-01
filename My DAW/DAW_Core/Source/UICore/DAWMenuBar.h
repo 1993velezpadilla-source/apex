@@ -61,6 +61,8 @@ public:
                              {"Keybinding Profile", nullptr},
                              {"---"},
                              {"Preferences...", nullptr},
+                             {"Tools: Show Zoom In / Out", nullptr},
+                             {"Tools: Hide Zoom In / Out", nullptr},
                              {"Right-click Menu: Radial Wheel", nullptr},
                              {"Right-click Menu: Classic Windows", nullptr},
                              {"---"},
@@ -576,6 +578,7 @@ private:
             // Settings menu — special handling for depth mode ticks + profile submenu
             if (isSettings)
             {
+                if (item.label.startsWith("Tools: ") && !phoneMode_) continue;
                 // Settings > Project Settings > Reset Project...
                 // Reuse the existing action registry; this menu is not a
                 // second, unconnected settings panel or an editable mockup.

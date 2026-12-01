@@ -1,6 +1,8 @@
 #include <JuceHeader.h>
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/CommandCore/RecordCommands.h"
+#include "../../../Source/RecordingCore/RecordingClipFinalizerCore.h"
+#include "../../../Source/RecordingCore/LoopPlaylistTakePlanCore.h"
 #include <set>
 
 class RecordingIdentityRegressionTests final : public juce::UnitTest
@@ -92,6 +94,71 @@ public:
 
         expect (writeFixture (beatFile, 128, 0.25f));
         expect (writeFixture (takeFile, 256, -0.25f));
+        beginTest("Project media identity never case-folds distinct source paths");
+        const auto upper=tempDir.getChildFile("Take.wav");
+        const auto lower=tempDir.getChildFile("take.wav");
+        expect(DAW::AudioFileManager::sourceIdentityKey(upper)
+            !=DAW::AudioFileManager::sourceIdentityKey(lower));
+        expect(DAW::AudioFileManager::sourceIdentityKey(lower)
+            ==DAW::AudioFileManager::sourceIdentityKey(takeFile));
+        // Only create two distinct sources on filesystems that support it.
+        if(!upper.existsAsFile())
+        {
+            expect(writeFixture(upper,64,0.5f));
+            DAW::AudioFileManager distinct;
+            const auto first=distinct.prepareAudioFile(upper,false);
+            const auto second=distinct.prepareAudioFile(lower,false);
+            expect(first.result.success && second.result.success);
+            expectEquals((int)first.result.numSamples,64);
+            expectEquals((int)second.result.numSamples,256);
+            expect(first.decodedSource!=second.decodedSource);
+        }
+
+        beginTest("Finalized WAV recovers zero counter and rejects invalid loop windows");
+        using Finalizer=DAW::RecordingClipFinalizerCore;
+        expectEquals(Finalizer::verifiedFrameCount(takeFile,48000.0),256);
+        expectEquals(Finalizer::verifiedFrameCount(takeFile,44100.0),0);
+        expectEquals(Finalizer::verifiedFrameCount(tempDir.getChildFile("missing.wav"),48000.0),0);
+        {
+            DAW::ClipManager recovered;
+            DAW::AudioFileManager recoveredFiles;
+            Finalizer::FinalizeRequest req;
+            req.trackId="TRK_RECOVERY";
+            req.outputFile=takeFile;
+            req.sampleRate=48000.0;
+            req.samplesWritten=0;
+            req.clipManager=&recovered;
+            req.audioFiles=&recoveredFiles;
+            auto* whole=Finalizer::finalize(req);
+            expect(whole!=nullptr);
+            if(whole) expectEquals((int)whole->getLength(),256);
+            const auto passes=DAW::LoopPlaylistTakePlanCore::make(0,0,100,256,true);
+            expectEquals((int)passes.size(),3);
+            for(const auto& pass:passes)
+            {
+                req.sourceWindowEnabled=true;
+                req.sourceStartSample=pass.sourceStart;
+                req.sourceEndSample=pass.sourceStart+pass.length;
+                req.samplesWritten=(int)pass.length;
+                req.startPosition=pass.timelineStart;
+                auto* clip=Finalizer::finalize(req);
+                expect(clip!=nullptr);
+                if(clip)
+                {
+                    expectEquals((int)clip->getLength(),(int)pass.length);
+                    expectEquals((int)clip->getSourceStartSample(),(int)pass.sourceStart);
+                    expectEquals((int)clip->getSourceEndSample(),(int)(pass.sourceStart+pass.length));
+                }
+            }
+            const auto count=recovered.getAllClips().size();
+            req.sourceStartSample=200;
+            req.sourceEndSample=300;
+            req.samplesWritten=100;
+            expect(Finalizer::finalize(req)==nullptr);
+            expectEquals(recovered.getAllClips().size(),count);
+            expect(takeFile.existsAsFile());
+        }
+
         importedBeat->setSourceFile (beatFile);
         recordedTake->setSourceFile (takeFile);
 
@@ -133,6 +200,64 @@ public:
         expect (survivingBeat != nullptr, "undo must preserve the imported beat");
         if (survivingBeat != nullptr)
             expectEquals (survivingBeat->getTrackID(), juce::String ("TRK_1"));
+
+        beginTest("Record Redo preserves stable clip identity and rejects collisions");
+        for(int cycle=0;cycle<32;++cycle)
+        {
+            expect(command.tryExecute());
+            expect(clips.getClip(recordedId)!=nullptr);
+            expect(audioFiles.hasAudio(recordedId));
+            expect(command.tryUndo());
+            expect(clips.getClip(recordedId)==nullptr);
+            expect(!audioFiles.hasAudio(recordedId));
+            expect(takeFile.existsAsFile());
+        }
+        auto* collision=clips.recreateClipFromStateWithId(beatState,recordedId);
+        expect(collision!=nullptr);
+        expect(!command.tryExecute());
+        expect(clips.getClip(recordedId)==collision);
+        clips.deleteClip(recordedId);
+
+        beginTest("Multitrack Redo rejects missing media before changing any lane");
+        DAW::TrackManager recordingTracks;
+        DAW::ClipManager recordingClips;
+        DAW::AudioFileManager recordingFiles;
+        auto* lead=recordingTracks.createTrack("Lead");
+        auto* backing=recordingTracks.createTrack("Backing");
+        if(!lead || !backing) {expect(false);return;}
+        std::vector<DAW::RecordAudioTakeCommand::Take> multi;
+        std::vector<DAW::RecordAudioTakeCommand::PlaylistChange> changes;
+        const auto secondaryFile=tempDir.getChildFile("backing.wav");
+        expect(writeFixture(secondaryFile,128,0.125f));
+        for(auto* track:{lead,backing})
+        {
+            const auto before=track->getPlaylistState().createCopy();
+            auto state=takeState.createCopy();
+            state.setProperty("trackID",track->getID(),nullptr);
+            state.setProperty("playlistId",track->createPlaylist(),nullptr);
+            const auto file=track==lead?takeFile:secondaryFile;
+            state.setProperty("sourceFile",file.getFullPathName(),nullptr);
+            state.setProperty("length",juce::int64(128),nullptr);
+            auto* clip=recordingClips.recreateClipFromState(state);
+            if(!clip) {expect(false);return;}
+            expect(recordingFiles.loadForClip(clip->getID(),file,false).success);
+            multi.push_back({clip->getState(),file,clip->getID()});
+            changes.push_back({track->getID(),before,track->getPlaylistState().createCopy()});
+        }
+        DAW::RecordAudioTakeCommand pass(recordingClips,&recordingFiles,multi,&recordingTracks,changes);
+        expect(pass.tryExecute());
+        expect(pass.tryUndo());
+        const auto moved=secondaryFile.getSiblingFile("backing-recovery.wav");
+        expect(secondaryFile.moveFileTo(moved));
+        expect(!pass.tryExecute());
+        expectEquals(recordingClips.getAllClips().size(),0);
+        expect(lead->getPlaylistState().isEquivalentTo(changes[0].before));
+        expect(backing->getPlaylistState().isEquivalentTo(changes[1].before));
+        expect(moved.moveFileTo(secondaryFile));
+        expect(pass.tryExecute());
+        expect(recordingClips.getClip(multi[0].currentId)!=nullptr);
+        expect(recordingClips.getClip(multi[1].currentId)!=nullptr);
+        expect(pass.tryUndo());
 
         beginTest ("duplicate persisted IDs are diagnosed before publication");
 

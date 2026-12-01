@@ -7,7 +7,9 @@
 #include "CursorThemeCore.h"
 #include "ApexRadialContextMenu.h"
 #include "ApexPointerPolicy.h"
+#include "TrackPlaylistInlineLayoutCore.h"
 #include "BeatMakingFeaturePolicy.h"
+#include "MobilePanelGeometry.h"
 #include "../TrackCore/Track.h"
 #include "../TrackCore/TrackReorderCore.h"
 #include "../ControlsCore/ModernControls.h"
@@ -96,6 +98,9 @@ public:
     std::function<void(const TrackID&)> onPlaylistStateChanged;
     // Prevent mid-record menu edits from changing the destination lane.
     std::function<bool()> onCanModifyPlaylists;
+    std::function<bool(const TrackID&, const juce::String&)> onIsBatchPlaylistSelected;
+    std::function<void(const TrackID&,const juce::String&,juce::Point<int>)> onOpenPlaylistTakeMenu;
+    std::function<void(const TrackID&,const juce::String&,juce::ModifierKeys)> onSelectPlaylistTake;
     std::function<bool(const TrackID&, const juce::String&)> onCanPromotePlaylistTake;
     std::function<void(const TrackID&, const juce::String&)> onPromotePlaylistTake;
     std::function<bool()> onGetAutoLoopPlaylists;
@@ -145,6 +150,7 @@ public:
         const int safe = juce::jmax(0, extra);
         if (playlistExtraHeight_ == safe) return;
         playlistExtraHeight_ = safe;
+        takeTouchTap_.cancel();
         resized();
         repaint();
     }
@@ -159,6 +165,19 @@ public:
     int getPrimaryHeight() const noexcept
     {
         return juce::jmax(24, getHeight() - playlistExtraHeight_);
+    }
+
+    juce::Rectangle<int> takeMenuBounds(int y, int h) const
+    {
+        return {juce::jmax(0,getWidth()-31),y+2,28,juce::jmin(25,h-4)};
+    }
+    juce::Rectangle<int> takeSoloBounds(int y, int h) const
+    {
+        return {juce::jmax(0,getWidth()-(h>=54?42:61)),y+(h>=54?h-27:juce::jmax(0,(h-25)/2)),27,25};
+    }
+    juce::Rectangle<int> takePromoteBounds(int y, int h) const
+    {
+        return {juce::jmax(0,getWidth()-(h>=54?81:91)),y+(h>=54?h-27:juce::jmax(0,(h-25)/2)),27,25};
     }
 
     void setSelected(bool s)
@@ -259,6 +278,7 @@ public:
     std::function<void(TrackRow*)> onQuickSendDeleteTargetRequested;
     std::function<void()> onQuickSendExitRequested;
     std::function<void()> onPresentationDemandChanged;
+    std::function<bool(int)> onPhoneRowScroll;
 
     // Multi-selection context callbacks (set by TrackList)
     std::function<bool(const TrackID&)> onGetIsMultiSelected;
@@ -270,6 +290,15 @@ public:
     std::function<void(const TrackID&)> onMultiColorRequested;
 
     bool isMasterRow() const { return track_.isMaster(); }
+    void setCompactPhoneRow(bool compact)
+    {
+        if (compactPhoneRow_ == compact) return;
+        compactPhoneRow_ = compact;
+        phoneRowTap_.invalidate();
+        phoneRowTracking_ = false;
+        resized();
+        repaint();
+    }
 
     bool needsPresentationTick() const
     {
@@ -610,9 +639,16 @@ public:
             nameBounds.removeFromLeft(16.f);
         nameBounds = nameBounds.reduced(8, 0);
         nameBounds = nameBounds.removeFromTop(nameBounds.getHeight() * 0.5f);
-        if (!master) nameBounds.removeFromRight(67);
+        if (!master) nameBounds.removeFromRight(compactPhoneRow_ ? 40.f : 67.f);
         g.drawText(track_.getName(), nameBounds, juce::Justification::centredLeft);
-        if (!master)
+        if (!master && compactPhoneRow_)
+        {
+            playlistBounds_ = {};
+            g.setColour(track_.isMonitoring() ? a.color.activeGreen : a.color.textSecondary);
+            const auto c = phoneMenuBounds_.getCentre();
+            for (int i = -1; i <= 1; ++i) g.fillEllipse(c.x + i * 6.f - 1.5f, c.y - 1.5f, 3.f, 3.f);
+        }
+        else if (!master)
         {
             playlistBounds_ = { (float)getWidth() - 71.f, 7.f, 64.f, 21.f };
             g.setColour(juce::Colour(0xff2f2944));
@@ -665,15 +701,16 @@ public:
                 if (y >= getHeight()) break;
                 const bool audition = lane.id == track_.getAuditionPlaylistId();
                 const bool target = lane.id == track_.getTargetPlaylistId();
-                g.setColour(juce::Colour(target ? 0xff221c34 : 0xff171723));
+                const bool batchSelected=onIsBatchPlaylistSelected && onIsBatchPlaylistSelected(track_.getID(),lane.id);
+                g.setColour(juce::Colour(batchSelected ? 0xff19382e : target ? 0xff221c34 : 0xff171723));
                 g.fillRect(0, y, getWidth(), takeHeight);
-                g.setColour(juce::Colour(target ? 0xffb985ff : 0xff3c374e));
+                g.setColour(juce::Colour(batchSelected ? 0xff33db9a : target ? 0xffb985ff : 0xff3c374e));
                 g.drawHorizontalLine(y + takeHeight - 1, 0.f, (float)getWidth());
                 g.setFont(juce::Font(12.f, juce::Font::bold));
                 g.setColour(juce::Colours::white);
                 g.drawFittedText(lane.name, 18,
                     y + juce::jmax(3, takeHeight / 10),
-                    juce::jmax(40, getWidth() - 109),
+                    juce::jmax(0, getWidth() - (takeHeight>=54?53:109)),
                     juce::jmin(23, takeHeight / 2),
                     juce::Justification::centredLeft, 1);
                 g.setColour(target ? juce::Colour(0xffb985ff)
@@ -684,8 +721,11 @@ public:
                         18, y + takeHeight - 26,
                         juce::jmax(0, getWidth() - 70), 18,
                         juce::Justification::centredLeft);
-                const auto solo = juce::Rectangle<int>(getWidth() - 42,
-                    y + juce::jmax(0, (takeHeight - 25) / 2), 29, 25);
+                const auto menuRect = takeMenuBounds(y,takeHeight);
+                g.setColour(a.color.textSecondary);
+                for (int dot=-1;dot<=1;++dot)
+                    g.fillEllipse(float(menuRect.getCentreX()+dot*5)-1.5f,float(menuRect.getCentreY())-1.5f,3.f,3.f);
+                const auto solo = takeSoloBounds(y,takeHeight);
                 g.setColour(audition ? juce::Colour(0xff33db9a)
                                      : juce::Colour(0xff423959));
                 g.fillRoundedRectangle(solo.toFloat(), 4.f);
@@ -695,8 +735,7 @@ public:
                 // The inline waveform editor is a scrolled content child.
                 // Its old promotion arrow at x=getWidth()-49 is offscreen
                 // on long timelines: pin an accessible arrow to the header.
-                const auto arrow = juce::Rectangle<int>(getWidth() - 81,
-                    y + juce::jmax(0, (takeHeight - 25) / 2), 29, 25);
+                const auto arrow = takePromoteBounds(y,takeHeight);
                 const bool canPromote = onCanPromotePlaylistTake
                     && onCanPromotePlaylistTake(track_.getID(), lane.id);
                 g.setColour(canPromote ? juce::Colour(0xffb88cff)
@@ -754,6 +793,23 @@ public:
         const bool showPiano = BeatMakingFeaturePolicy::kPianoRollEnabled;
         const bool showTarget = !isMaster && track_.isAutomationVisible();
         const bool showInput  = !isMaster && track_.getRole() == TrackRole::Audio;
+
+        phoneMenuBounds_ = {};
+        if (compactPhoneRow_ && !isMaster)
+        {
+            const float half = bounds.getHeight() * 0.5f;
+            phoneMenuBounds_ = juce::Rectangle<float>((float)juce::jmax(0, getWidth() - 40), 0.f,
+                (float)juce::jmin(40, getWidth()), half);
+            const float slot = juce::jmax(0.f, bounds.getWidth() / 3.f);
+            const float top = bounds.getY() + half;
+            muteBounds_ = {bounds.getX(), top, slot, half};
+            soloBounds_ = {bounds.getX() + slot, top, slot, half};
+            armBounds_ = {bounds.getX() + 2.f * slot, top, slot, half};
+            pianoRollBounds_ = monitorBounds_ = automationBounds_ = automationTargetBounds_
+                = inputBounds_ = trimBounds_ = preFaderBounds_ = {};
+            playlistBounds_ = {};
+            return;
+        }
 
         // Bottom half for buttons
         const float h = bounds.getHeight();
@@ -843,8 +899,59 @@ public:
         vu_.setBounds({});
     }
 
+    int takeTouchControlAt(const juce::MouseEvent& e,juce::String& id) const
+    {
+        if(track_.isMaster() || playlistExtraHeight_<=0
+            || e.y<getPrimaryHeight() || e.y>=getHeight()) return 0;
+        const int h=getVirtualTakeHeight();
+        int alt=(e.y-getPrimaryHeight())/h;
+        const int y=getPrimaryHeight()+alt*h;
+        for(const auto& lane:track_.getPlaylists())
+        {
+            if(lane.id==track_.getMainPlaylistId()) continue;
+            if(alt--!=0) continue;
+            id=lane.id;
+            if(e.mods.isPopupMenu() || takeMenuBounds(y,h).contains(e.getPosition())) return 4;
+            if(takeSoloBounds(y,h).contains(e.getPosition())) return 2;
+            if(takePromoteBounds(y,h).contains(e.getPosition())) return 3;
+            return 1;
+        }
+        return 0;
+    }
+
     void mouseDown(const juce::MouseEvent& e) override
     {
+        if(ApexPointerPolicy::isDirect(e))
+        {
+            juce::String lane;
+            const int control=takeTouchControlAt(e,lane);
+            if(control!=0 || takeTouchTap_.active())
+            {
+                if(!takeTouchTap_.active())
+                {
+                    takeTouchManifest_=track_.getPlaylistState();
+                    takeTouchAudition_=track_.getAuditionPlaylistId();
+                    takeTouchLastScreen_=e.getScreenPosition();
+                }
+                takeTouchTap_.begin(lane,control,e.source.getIndex());
+                return;
+            }
+        }
+        handleTrackPress(e);
+    }
+
+    void handleTrackPress(const juce::MouseEvent& e)
+    {
+        // Compact phone controls act only on a completed stationary tap.
+        // A swipe beginning on a button scrolls the shared timeline instead.
+        if (compactPhoneRow_ && !track_.isMaster() && ApexPointerPolicy::isDirect(e)
+            && (phoneRowTracking_ || phoneControlAt(e.position) != 0))
+        {
+            if (!phoneRowTracking_) phoneRowLastScreen_ = e.getScreenPosition();
+            phoneRowTracking_ = true;
+            phoneRowTap_.begin(phoneControlAt(e.position), e.source.getIndex());
+            return;
+        }
         if (!track_.isMaster() && playlistExtraHeight_ > 0
             && e.y >= getPrimaryHeight() && e.y < getHeight())
         {
@@ -854,76 +961,87 @@ public:
                 if (lane.id == track_.getMainPlaylistId()) continue;
                 if (alt-- != 0) continue;
                 const auto id = lane.id;
-                if (e.mods.isPopupMenu())
+                const int takeHeight = getVirtualTakeHeight();
+                const int rowY = getPrimaryHeight()+((e.y-getPrimaryHeight())/takeHeight)*takeHeight;
+                if (e.mods.isPopupMenu() || takeMenuBounds(rowY,takeHeight).contains(e.getPosition()))
                 {
                     if (onCanModifyPlaylists && !onCanModifyPlaylists()) return;
+                    if(onOpenPlaylistTakeMenu)
+                    {
+                        onOpenPlaylistTakeMenu(track_.getID(),id,e.getScreenPosition());
+                        return;
+                    }
                     juce::PopupMenu menu;
                     juce::Component::SafePointer<TrackRow> weak(this);
+                    const auto manifestAtOpen=track_.getPlaylistState();
+                    const auto auditionAtOpen=track_.getAuditionPlaylistId();
+                    const auto mayEdit=[weak,manifestAtOpen,auditionAtOpen]
+                    {
+                        return weak && (!weak->onCanModifyPlaylists || weak->onCanModifyPlaylists())
+                            && weak->track_.getPlaylistState().isEquivalentTo(manifestAtOpen)
+                            && weak->track_.getAuditionPlaylistId()==auditionAtOpen;
+                    };
                     menu.addItem("Show as Main", true, id == track_.getMainPlaylistId(),
-                        [weak, id] {
-                            if (weak && weak->track_.showPlaylistAsMain(id))
+                        [weak, id, mayEdit] {
+                            if (mayEdit() && weak->track_.showPlaylistAsMain(id))
                                 if (weak->onPlaylistStateChanged)
                                     weak->onPlaylistStateChanged(weak->track_.getID());
                         });
                     menu.addItem("Set Comp Target", true, id == track_.getTargetPlaylistId(),
-                        [weak, id] {
-                            if (weak && weak->track_.setTargetPlaylist(id))
+                        [weak, id, mayEdit] {
+                            if (mayEdit() && weak->track_.setTargetPlaylist(id))
                                 if (weak->onPlaylistStateChanged)
                                     weak->onPlaylistStateChanged(weak->track_.getID());
                         });
                     menu.addItem("Audition / Solo", true, id == track_.getAuditionPlaylistId(),
-                        [weak, id] {
-                            if (weak && weak->track_.soloPlaylistLane(id))
+                        [weak, id, mayEdit] {
+                            if (mayEdit() && weak->track_.soloPlaylistLane(id))
                                 if (weak->onPlaylistStateChanged)
                                     weak->onPlaylistStateChanged(weak->track_.getID());
                         });
                     menu.addSeparator();
-                    menu.addItem("Rename Playlist...", true, false, [weak, id]
+                    menu.addItem("Rename Playlist...", true, false, [weak,id]
                     {
-                        if (!weak) return;
-                        juce::String originalName = id;
-                        for (const auto& pl : weak->track_.getPlaylists())
-                            if (pl.id == id) { originalName = pl.name; break; }
-                        auto* prompt = new juce::AlertWindow(
-                            "Rename Playlist", "Enter a new name for this take.",
-                            juce::MessageBoxIconType::QuestionIcon);
-                        prompt->addTextEditor("name", originalName, "Playlist name:");
-                        prompt->addButton("Rename", 1, juce::KeyPress(juce::KeyPress::returnKey));
-                        prompt->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-                        prompt->enterModalState(true, juce::ModalCallbackFunction::create(
-                            [weak, prompt, id](int result)
-                            {
-                                if (result == 1 && weak)
-                                    if (weak->track_.renamePlaylist(
-                                            id, prompt->getTextEditorContents("name").trim()))
-                                        if (weak->onPlaylistStateChanged)
-                                            weak->onPlaylistStateChanged(weak->track_.getID());
-                            }), true);
+                        if (weak) weak->promptRenamePlaylist(id);
                     });
-                    ApexRadialContextMenu::show(std::move(menu), this, e.getScreenPosition());
+                    menu.addItem("Hide Playlists", true, false, [weak]
+                    {
+                        if (weak && weak->onShowWaveformView)
+                            weak->onShowWaveformView(weak->track_.getID());
+                    });
+                    menu.addItem("Promote Selection", onCanPromotePlaylistTake
+                        && onCanPromotePlaylistTake(track_.getID(),id), false, [weak,id]
+                    {
+                        if (weak && weak->onPromotePlaylistTake)
+                            weak->onPromotePlaylistTake(weak->track_.getID(),id);
+                    });
+                    ApexRadialContextMenu::show(std::move(menu), this, e.getScreenPosition(), {}, lane.name);
                 }
                 else
                 {
                     if (onCanModifyPlaylists && !onCanModifyPlaylists()) return;
-                    const int takeHeight = getVirtualTakeHeight();
-                    const int buttonTop = getPrimaryHeight()
-                        + ((e.y - getPrimaryHeight()) / takeHeight) * takeHeight
-                        + juce::jmax(0, (takeHeight - 25) / 2);
-                    if (juce::Rectangle<int>(getWidth() - 42,
-                            buttonTop, 29, 25).contains(e.getPosition()))
+                    if (takeSoloBounds(rowY,takeHeight).contains(e.getPosition()))
                     {
                         if (track_.soloPlaylistLane(id) && onPlaylistStateChanged)
                             onPlaylistStateChanged(track_.getID());
                     }
-                    else if (juce::Rectangle<int>(getWidth() - 81,
-                                 buttonTop, 29, 25).contains(e.getPosition()))
+                    else if (takePromoteBounds(rowY,takeHeight).contains(e.getPosition()))
                     {
                         if (onPromotePlaylistTake)
                             onPromotePlaylistTake(track_.getID(), id);
                     }
+                    else if(onSelectPlaylistTake)
+                        onSelectPlaylistTake(track_.getID(),id,e.mods);
                 }
                 return; // virtual takes have no track reorder/resize
             }
+            return;
+        }
+        if (!track_.isMaster() && compactPhoneRow_ && phoneMenuBounds_.contains(e.position))
+        {
+            contextScreenPoint_ = localPointToGlobal(phoneMenuBounds_.toNearestInt().getCentre());
+            notifySelectionForInteraction(e.mods);
+            showContextMenu();
             return;
         }
         if (!track_.isMaster() && playlistBounds_.contains(e.position))
@@ -1135,6 +1253,27 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if(takeTouchTap_.active() && ApexPointerPolicy::isDirect(e))
+        {
+            takeTouchTap_.move(e.source.getIndex(),e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
+            const auto now=e.getScreenPosition();
+            if(!takeTouchTap_.gate.eligible && !takeTouchTap_.gate.blocked
+                && takeTouchTap_.gate.activeCount==1 && onPhoneRowScroll
+                && ApexPointerPolicy::shouldKineticPan(e))
+                onPhoneRowScroll(takeTouchLastScreen_.y-now.y);
+            takeTouchLastScreen_=now;
+            return;
+        }
+        if (phoneRowTracking_ && ApexPointerPolicy::isDirect(e))
+        {
+            phoneRowTap_.move(e.source.getIndex(), e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
+            const auto now = e.getScreenPosition();
+            if (!phoneRowTap_.eligible && !phoneRowTap_.blocked
+                && phoneRowTap_.activeCount == 1 && onPhoneRowScroll)
+                onPhoneRowScroll(phoneRowLastScreen_.y - now.y);
+            phoneRowLastScreen_ = now;
+            return;
+        }
         if (touchRowCandidate_ || touchRowScrolling_)
         {
             const auto screen = e.getScreenPosition();
@@ -1181,6 +1320,26 @@ public:
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if(takeTouchTap_.active() && ApexPointerPolicy::isDirect(e))
+        {
+            juce::String lane;
+            const int control=takeTouchControlAt(e,lane);
+            const bool activate=takeTouchTap_.release(lane,control,e.source.getIndex(),
+                e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
+            if(activate && track_.getPlaylistState().isEquivalentTo(takeTouchManifest_)
+                && track_.getAuditionPlaylistId()==takeTouchAudition_)
+                handleTrackPress(e);
+            return;
+        }
+        if (phoneRowTracking_ && ApexPointerPolicy::isDirect(e))
+        {
+            const int control = phoneControlAt(e.position);
+            const bool activate = phoneRowTap_.release(e.source.getIndex(), control,
+                e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
+            phoneRowTracking_ = phoneRowTap_.activeCount > 0 || phoneRowTap_.overflowCount > 0;
+            if (activate) activatePhoneControl(control, e.mods);
+            return;
+        }
         const bool showTouchMenu = touchRowCandidate_
             && ApexPointerPolicy::isDirect(e)
             && juce::Time::getMillisecondCounterHiRes() - touchRowDownMs_ >= 320.0
@@ -1351,75 +1510,101 @@ private:
             onSelected(this);
     }
 
+    void promptRenamePlaylist(const juce::String& id)
+    {
+        if (onCanModifyPlaylists && !onCanModifyPlaylists()) return;
+        juce::String name;
+        for (const auto& p : track_.getPlaylists()) if (p.id==id) { name=p.name; break; }
+        if (name.isEmpty()) return;
+        juce::Component::SafePointer<TrackRow> weak(this);
+        auto* prompt = new juce::AlertWindow("Rename Playlist","Enter a new name for this playlist.",
+            juce::MessageBoxIconType::NoIcon);
+        prompt->addTextEditor("name",name,"Playlist name:");
+        prompt->addButton("Rename",1,juce::KeyPress(juce::KeyPress::returnKey));
+        prompt->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+        prompt->enterModalState(true,juce::ModalCallbackFunction::create([weak,prompt,id](int result)
+        {
+            const auto next = result==1 ? prompt->getTextEditorContents("name").trim() : juce::String();
+            if (auto* editor=prompt->getTextEditor("name"))
+            { editor->setWantsKeyboardFocus(false); editor->giveAwayKeyboardFocus(); }
+            prompt->giveAwayKeyboardFocus();
+            juce::Component::SafePointer<juce::AlertWindow> safePrompt(prompt);
+            juce::MessageManager::callAsync([safePrompt]() mutable
+            { if (safePrompt) delete safePrompt.getComponent(); });
+            if (weak && next.isNotEmpty() && (!weak->onCanModifyPlaylists || weak->onCanModifyPlaylists())
+                && weak->track_.renamePlaylist(id,next) && weak->onPlaylistStateChanged)
+                weak->onPlaylistStateChanged(weak->track_.getID());
+        }),false);
+    }
+
     void showPlaylistSelectorMenu()
     {
-        juce::PopupMenu menu;
-        juce::Component::SafePointer<TrackRow> weakThis(this);
-        menu.addSectionHeader("Track View");
-        menu.addItem("Waveform", true, false, [weakThis]
+        juce::PopupMenu menu, mainMenu, targetMenu, renameMenu, recordingMenu;
+        juce::Component::SafePointer<TrackRow> weak(this);
+        const bool canEdit = !onCanModifyPlaylists || onCanModifyPlaylists();
+        const auto manifestAtOpen = track_.getPlaylistState();
+        const auto auditionAtOpen = track_.getAuditionPlaylistId();
+        const auto mayEdit = [weak,manifestAtOpen,auditionAtOpen]
         {
-            if (weakThis && weakThis->onShowWaveformView)
-                weakThis->onShowWaveformView(weakThis->track_.getID());
-        });
-        menu.addItem("Playlists - Show Takes", true, false, [weakThis]
+            return weak && (!weak->onCanModifyPlaylists || weak->onCanModifyPlaylists())
+                && weak->track_.getPlaylistState().isEquivalentTo(manifestAtOpen)
+                && weak->track_.getAuditionPlaylistId()==auditionAtOpen;
+        };
+        const bool expanded = playlistExtraHeight_>0;
+        menu.addItem(expanded ? "Hide Takes" : "Show Takes",true,false,[weak,expanded]
         {
-            if (weakThis && weakThis->onOpenPlaylistView)
-                weakThis->onOpenPlaylistView(weakThis->track_.getID());
+            if (!weak) return;
+            if (expanded && weak->onShowWaveformView) weak->onShowWaveformView(weak->track_.getID());
+            else if (!expanded && weak->onOpenPlaylistView) weak->onOpenPlaylistView(weak->track_.getID());
         });
-        menu.addSeparator();
-        menu.addItem("+ New Playlist", true, false, [weakThis]
+        menu.addItem("New Playlist",canEdit,false,[weak,mayEdit]
         {
-            if (weakThis && (!weakThis->onCanModifyPlaylists || weakThis->onCanModifyPlaylists())
-                && weakThis->onCreatePlaylist)
-                weakThis->onCreatePlaylist(weakThis->track_.getID(), false);
+            if (mayEdit() && weak->onCreatePlaylist) weak->onCreatePlaylist(weak->track_.getID(),false);
         });
-        menu.addItem("Duplicate Main Playlist", true, false, [weakThis]
+        menu.addItem("Duplicate Main",canEdit,false,[weak,mayEdit]
         {
-            if (weakThis && (!weakThis->onCanModifyPlaylists || weakThis->onCanModifyPlaylists())
-                && weakThis->onCreatePlaylist)
-                weakThis->onCreatePlaylist(weakThis->track_.getID(), true);
+            if (mayEdit() && weak->onCreatePlaylist) weak->onCreatePlaylist(weak->track_.getID(),true);
         });
-        menu.addSeparator();
-        const bool autoEnabled = onGetAutoPlaylists && onGetAutoPlaylists();
-        menu.addItem("Auto Playlists (top toolbar)", true, autoEnabled,
-            [weakThis, autoEnabled]
+        for (const auto& p:track_.getPlaylists())
+        {
+            const auto id=p.id;
+            mainMenu.addItem(p.name,canEdit,id==track_.getMainPlaylistId(),[weak,mayEdit,id]
             {
-                if (weakThis && weakThis->onSetAutoPlaylists)
-                    weakThis->onSetAutoPlaylists(!autoEnabled);
+                if (mayEdit() && weak->track_.showPlaylistAsMain(id) && weak->onPlaylistStateChanged)
+                    weak->onPlaylistStateChanged(weak->track_.getID());
             });
-        menu.addSectionHeader(autoEnabled ? "Automatic recording options"
-                                           : "Manual: select New before recording");
-        const bool autoLoop = onGetAutoLoopPlaylists && onGetAutoLoopPlaylists();
-        menu.addItem("Auto-create Playlists on Loop Record", autoEnabled, autoLoop,
-            [weakThis, autoLoop]
+            targetMenu.addItem(p.name,canEdit,id==track_.getTargetPlaylistId(),[weak,mayEdit,id]
             {
-                if (weakThis && weakThis->onSetAutoLoopPlaylists)
-                    weakThis->onSetAutoLoopPlaylists(!autoLoop);
+                if (mayEdit() && weak->track_.setTargetPlaylist(id) && weak->onPlaylistStateChanged)
+                    weak->onPlaylistStateChanged(weak->track_.getID());
             });
-        const bool autoTakes = onGetAutoTakePlaylists && onGetAutoTakePlaylists();
-        menu.addItem("Auto-save Repeat Takes (No Loop Needed)", autoEnabled, autoTakes,
-            [weakThis, autoTakes]
+            renameMenu.addItem(p.name,canEdit,false,[weak,mayEdit,id]
             {
-                if (weakThis && weakThis->onSetAutoTakePlaylists)
-                    weakThis->onSetAutoTakePlaylists(!autoTakes);
+                if (mayEdit()) weak->promptRenamePlaylist(id);
             });
-        menu.addSeparator();
-        menu.addSectionHeader("Main Playlist");
-        for (const auto& playlist : track_.getPlaylists())
-        {
-            juce::PopupMenu::Item item(playlist.name);
-            item.isTicked = playlist.id == track_.getMainPlaylistId();
-            item.action = [weakThis, id = playlist.id]
-            {
-                if (weakThis && (!weakThis->onCanModifyPlaylists || weakThis->onCanModifyPlaylists())
-                    && weakThis->track_.showPlaylistAsMain(id))
-                    if (weakThis->onPlaylistStateChanged)
-                        weakThis->onPlaylistStateChanged(weakThis->track_.getID());
-            };
-            menu.addItem(item);
         }
-        ApexRadialContextMenu::show(std::move(menu), this,
-            localPointToGlobal(playlistBounds_.toNearestInt().getCentre()));
+        menu.addSubMenu("Show as Main",mainMenu,canEdit && mainMenu.getNumItems()>0);
+        menu.addSubMenu("Set Comp Target",targetMenu,canEdit && targetMenu.getNumItems()>0);
+        menu.addSubMenu("Rename Playlist",renameMenu,canEdit && renameMenu.getNumItems()>0);
+        const bool autoEnabled=onGetAutoPlaylists && onGetAutoPlaylists();
+        const bool autoLoop=onGetAutoLoopPlaylists && onGetAutoLoopPlaylists();
+        const bool autoTakes=onGetAutoTakePlaylists && onGetAutoTakePlaylists();
+        recordingMenu.addItem("Auto Playlists",canEdit,autoEnabled,[weak,mayEdit,autoEnabled]
+        {
+            if (mayEdit() && weak->onSetAutoPlaylists) weak->onSetAutoPlaylists(!autoEnabled);
+        });
+        recordingMenu.addItem("Loop Record Takes",canEdit && autoEnabled,autoLoop,[weak,mayEdit,autoLoop]
+        {
+            if (mayEdit() && weak->onSetAutoLoopPlaylists) weak->onSetAutoLoopPlaylists(!autoLoop);
+        });
+        recordingMenu.addItem("Repeat Record Takes",canEdit && autoEnabled,autoTakes,[weak,mayEdit,autoTakes]
+        {
+            if (mayEdit() && weak->onSetAutoTakePlaylists) weak->onSetAutoTakePlaylists(!autoTakes);
+        });
+        menu.addSubMenu("Recording Options",recordingMenu,true);
+        ApexRadialContextMenu::show(std::move(menu),this,
+            localPointToGlobal((compactPhoneRow_ ? phoneMenuBounds_ : playlistBounds_).toNearestInt().getCentre()),
+            {}, "Playlists");
     }
 
     void showContextMenu()
@@ -1466,6 +1651,35 @@ private:
         }
 
         // ── Single-track section ───────────────────────────────────────────
+
+        if (compactPhoneRow_)
+        {
+            if (track_.getRole() == TrackRole::Audio)
+                menu.addItem("Input source...", true, false, [safeThis] { if (safeThis) safeThis->showInputSourceMenu(); });
+            menu.addItem("Playlists...", true, false, [safeThis] { if (safeThis) safeThis->showPlaylistSelectorMenu(); });
+            if (track_.getPlaylists().size()>1)
+                menu.addItem(playlistExtraHeight_>0 ? "Hide Takes" : "Show Takes", true, false, [safeThis]
+                {
+                    if (!safeThis) return;
+                    if (safeThis->playlistExtraHeight_>0)
+                    {
+                        if (safeThis->onShowWaveformView) safeThis->onShowWaveformView(safeThis->track_.getID());
+                    }
+                    else if (safeThis->onOpenPlaylistView) safeThis->onOpenPlaylistView(safeThis->track_.getID());
+                });
+            menu.addItem("Automation lane", true, track_.isAutomationVisible(), [safeThis]
+            {
+                if (!safeThis) return;
+                safeThis->track_.setAutomationVisible(!safeThis->track_.isAutomationVisible());
+                if (safeThis->onAutomationLaneStateChanged) safeThis->onAutomationLaneStateChanged(safeThis->track_.getID());
+                safeThis->resized();
+                safeThis->repaint();
+            });
+            menu.addItem("Automation settings...", true, false, [safeThis] { if (safeThis) safeThis->showAutomationMenu(); });
+            if (track_.isAutomationVisible())
+                menu.addItem("Automation target...", true, false, [safeThis] { if (safeThis) safeThis->showAutomationTargetMenu(); });
+            menu.addSeparator();
+        }
 
         // Arm / Monitor toggles
         {
@@ -1884,6 +2098,45 @@ public:
 
     juce::Rectangle<float> pianoRollBounds_, muteBounds_, soloBounds_, monitorBounds_, armBounds_, trimBounds_;
     juce::Rectangle<float> preFaderBounds_;
+    bool compactPhoneRow_ = false;
+    TrackPlaylistTouchTap takeTouchTap_;
+    juce::ValueTree takeTouchManifest_;
+    juce::String takeTouchAudition_;
+    juce::Point<int> takeTouchLastScreen_;
+    mobile::PhoneTransportTapState phoneRowTap_;
+    bool phoneRowTracking_ = false;
+    juce::Point<int> phoneRowLastScreen_;
+    juce::Rectangle<float> phoneMenuBounds_;
+    int phoneControlAt(juce::Point<float> p) const noexcept
+    {
+        if (phoneMenuBounds_.contains(p)) return 1;
+        if (muteBounds_.contains(p)) return 2;
+        if (soloBounds_.contains(p)) return 3;
+        if (armBounds_.contains(p)) return 4;
+        return 0;
+    }
+    void activatePhoneControl(int control, const juce::ModifierKeys& mods)
+    {
+        switch (control)
+        {
+            case 1:
+                contextScreenPoint_ = localPointToGlobal(phoneMenuBounds_.toNearestInt().getCentre());
+                notifySelectionForInteraction(mods);
+                showContextMenu();
+                break;
+            case 2:
+                if (onToggleMute) onToggleMute(track_.getID()); else track_.setMuted(!track_.isMuted());
+                break;
+            case 3:
+                if (onToggleSolo) onToggleSolo(track_.getID()); else track_.setSoloed(!track_.isSoloed());
+                break;
+            case 4:
+                if (onToggleArm) onToggleArm(track_.getID()); else track_.setArmed(!track_.isArmed());
+                break;
+            default: return;
+        }
+        repaint();
+    }
     juce::Rectangle<float> inputBounds_;
     juce::Rectangle<float> automationBounds_;
     juce::Rectangle<float> automationTargetBounds_;
@@ -1894,8 +2147,25 @@ public:
     void drawMSRButton(juce::Graphics& g, const juce::Rectangle<float>& bounds,
                        const juce::String& text, bool isOn, bool hovered, juce::Colour color)
     {
+        if (bounds.isEmpty()) return;
         auto& t = Theme::getInstance();
         auto& a = t.apex;
+        if (compactPhoneRow_ && !track_.isMaster())
+        {
+            g.setColour(isOn ? color : a.color.textSecondary);
+            if (text == "R")
+            {
+                const auto c = bounds.getCentre();
+                if (isOn) g.fillEllipse(c.x - 5.f, c.y - 5.f, 10.f, 10.f);
+                else g.drawEllipse(c.x - 5.f, c.y - 5.f, 10.f, 10.f, 1.5f);
+            }
+            else
+            {
+                g.setFont(t.fonts.bold);
+                g.drawText(text, bounds, juce::Justification::centred);
+            }
+            return;
+        }
 
         // Background: idle dark / hover lift / active semantic fill
         if (isOn)
@@ -2070,7 +2340,7 @@ public:
         }
 
         ApexRadialContextMenu::show(std::move(menu), this,
-            localPointToGlobal(inputBounds_.toNearestInt().getCentre()));
+            localPointToGlobal((compactPhoneRow_ ? phoneMenuBounds_ : inputBounds_).toNearestInt().getCentre()));
     }
 
     void drawAutomationButton(juce::Graphics& g, const juce::Rectangle<float>& bounds,
@@ -2485,6 +2755,18 @@ public:
         {
             auto& theme = Theme::getInstance();
             auto& a = theme.apex;
+            if (compact_)
+            {
+                g.fillAll(a.color.deepestA);
+                g.setColour(a.color.textPrimary);
+                g.setFont(theme.fonts.bold);
+                auto text = getLocalBounds().reduced(7, 0).withTrimmedRight(43);
+                g.drawFittedText(clipEditInfo_.isNotEmpty() ? clipEditInfo_ : "TRACKS",
+                                 text, juce::Justification::centredLeft, 2, 0.7f);
+                g.setColour(a.color.borderSoftA);
+                g.fillRect(0, getHeight() - 1, getWidth(), 1);
+                return;
+            }
             // Top 48px — matches the ArrangementViewCore toolbar height.
             g.setColour(a.color.deepestB);
             g.fillRect(0, 0, getWidth(), 48);
@@ -2510,7 +2792,8 @@ public:
 
         void resized() override
         {
-            addBtn_.setBounds(getWidth() - 44, 10, 34, 28);
+            if (compact_) addBtn_.setBounds(juce::jmax(0, getWidth() - 44), 0, juce::jmin(44, getWidth()), getHeight());
+            else addBtn_.setBounds(getWidth() - 44, 10, 34, 28);
         }
 
         void setClipEditInfo(const juce::String& info)
@@ -2518,12 +2801,21 @@ public:
             if (clipEditInfo_ == info)
                 return;
             clipEditInfo_ = info;
-            repaint(0, 48, getWidth(), 32);
+            if (compact_) repaint();
+            else repaint(0, 48, getWidth(), 32);
         }
 
+        void setCompact(bool compact)
+        {
+            if (compact_ == compact) return;
+            compact_ = compact;
+            resized();
+            repaint();
+        }
         std::function<void()> onQuickAdd;
         QuickAddButton addBtn_;
     private:
+        bool compact_ = false;
         juce::String clipEditInfo_;
     };
 
@@ -2544,6 +2836,17 @@ public:
         headerBar_.setClipEditInfo(info);
     }
 
+    void setCompactPhoneHeader(bool compact)
+    {
+        if (compactPhoneHeader_ == compact) return;
+        compactPhoneHeader_ = compact;
+        headerBar_.setCompact(compact);
+        for (auto* row : trackRows_) if (row) row->setCompactPhoneRow(compact);
+        resized();
+        repaint();
+    }
+    int arrangementHeaderHeight() const noexcept { return mobile::arrangementHeaderHeight(compactPhoneHeader_); }
+
     void setScrollOffset(int y)
     {
         y = juce::jmax(0, y);
@@ -2552,7 +2855,8 @@ public:
         scrollOffsetY_ = y;
         TimelinePaintMetrics::inc(TimelinePaintMetrics::trackListScrollEvents);
         positionRowsForScroll();
-        repaint(0, 80, getWidth(), juce::jmax(0, getHeight() - 80));
+        const int header = arrangementHeaderHeight();
+        repaint(0, header, getWidth(), juce::jmax(0, getHeight() - header));
     }
 
     void beginTimelineHeightZoom()
@@ -2629,11 +2933,11 @@ public:
     void resized() override
     {
         // Pinned header bar — a real fixed overlay above the scrolling rows.
-        headerBar_.setBounds(0, 0, getWidth(), 80);
+        headerBar_.setBounds(0, 0, getWidth(), arrangementHeaderHeight());
         headerBar_.toFront(false);
 
         // Direct Y calculation — mirrors ArrangementViewCore::arrangementContentTop() exactly
-        int y = 80 - scrollOffsetY_;
+        int y = arrangementHeaderHeight() - scrollOffsetY_;
         for (auto* row : trackRows_)
         {
             TimelinePaintMetrics::inc(TimelinePaintMetrics::trackListScrollRowBoundsAssignments);
@@ -2652,7 +2956,7 @@ public:
             return;
         }
 
-        const auto visibleArea = getLocalBounds().withTrimmedTop(80);
+        const auto visibleArea = getLocalBounds().withTrimmedTop(arrangementHeaderHeight());
         for (auto* row : trackRows_)
         {
             if (row == nullptr || !row->isShowing()
@@ -2856,7 +3160,7 @@ public:
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
         // Double-click in empty list space (below the last track row) adds a new track.
-        if (e.y <= 80) return; // ignore header/ruler
+        if (e.y <= arrangementHeaderHeight()) return; // ignore header/ruler
         if (trackRows_.size() > 0)
         {
             auto bottom = trackRows_.getLast()->getBottom();
@@ -2918,6 +3222,9 @@ public:
     std::function<void(const TrackID&, bool)> onCreatePlaylistRequested;
     std::function<void(const TrackID&)> onPlaylistStateChangedRequested;
     std::function<bool()> onCanModifyPlaylistsRequested;
+    std::function<bool(const TrackID&, const juce::String&)> onIsBatchPlaylistSelectedRequested;
+    std::function<void(const TrackID&,const juce::String&,juce::Point<int>)> onOpenPlaylistTakeMenuRequested;
+    std::function<void(const TrackID&,const juce::String&,juce::ModifierKeys)> onSelectPlaylistTakeRequested;
     std::function<bool(const TrackID&, const juce::String&)> onCanPromotePlaylistTakeRequested;
     std::function<void(const TrackID&, const juce::String&)> onPromotePlaylistTakeRequested;
     std::function<bool()> onGetAutoLoopPlaylistsRequested;
@@ -3180,6 +3487,7 @@ private:
     juce::OwnedArray<TrackRow> trackRows_;
     HeightZoomPaint heightZoomPaint_ { *this };
     bool directHeightZoomPaint_ = true;
+    bool compactPhoneHeader_ = false;
     TrackListHeaderBar headerBar_;   // pinned overlay with the real TRACKS "+"
     int  dragStartX_ = -1;
     bool dragHover_  = false;
@@ -3203,7 +3511,7 @@ private:
         geometry/topology change. */
     void positionRowsForScroll()
     {
-        int y = 80 - scrollOffsetY_;
+        int y = arrangementHeaderHeight() - scrollOffsetY_;
         for (auto* row : trackRows_)
         {
             if (row == nullptr)
@@ -3222,7 +3530,7 @@ private:
         if (!isShowing())
             return false;
 
-        const auto visibleArea = getLocalBounds().withTrimmedTop(80);
+        const auto visibleArea = getLocalBounds().withTrimmedTop(arrangementHeaderHeight());
         for (auto* row : trackRows_)
         {
             if (row != nullptr && row->isShowing()
@@ -3267,7 +3575,7 @@ private:
         }
 
         reorderPointerY_ = getLocalPoint(nullptr, screenPosition).y;
-        constexpr int kHeaderBottom = 80;
+        const int kHeaderBottom = arrangementHeaderHeight();
         constexpr int kEdgeZone = 64;
         const int bottom = getHeight();
         int delta = 0;
@@ -3551,6 +3859,8 @@ private:
             {
                 const int visibleRowIndex = trackRows_.size() - (trackManager_.hasMasterTrack() ? 1 : 0);
                 auto* row = new TrackRow(*track);
+                row->setCompactPhoneRow(compactPhoneHeader_);
+                row->onPhoneRowScroll = [this](int dy) { return onReorderAutoScroll && onReorderAutoScroll(dy); };
                 row->setSelected(selectedTrackIds_.count(row->getTrackID()) > 0);
                 row->setIndentLevel(depth);
                 row->onPresentationDemandChanged = [this]
@@ -3619,6 +3929,12 @@ private:
                 row->onCreatePlaylist = [this](const TrackID& id, bool duplicate) { if (onCreatePlaylistRequested) onCreatePlaylistRequested(id, duplicate); };
                 row->onPlaylistStateChanged = [this](const TrackID& id) { if (onPlaylistStateChangedRequested) onPlaylistStateChangedRequested(id); };
                 row->onCanModifyPlaylists = [this] { return !onCanModifyPlaylistsRequested || onCanModifyPlaylistsRequested(); };
+                row->onIsBatchPlaylistSelected = [this](const TrackID& id,const juce::String& lane)
+                {return onIsBatchPlaylistSelectedRequested && onIsBatchPlaylistSelectedRequested(id,lane);};
+                row->onOpenPlaylistTakeMenu = [this](const TrackID& id,const juce::String& lane,juce::Point<int> point)
+                {if(onOpenPlaylistTakeMenuRequested) onOpenPlaylistTakeMenuRequested(id,lane,point);};
+                row->onSelectPlaylistTake = [this](const TrackID& id,const juce::String& lane,juce::ModifierKeys mods)
+                {if(onSelectPlaylistTakeRequested) onSelectPlaylistTakeRequested(id,lane,mods);};
                 row->onCanPromotePlaylistTake = [this](const TrackID& id, const juce::String& laneId)
                 {
                     return onCanPromotePlaylistTakeRequested
