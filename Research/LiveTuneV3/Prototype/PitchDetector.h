@@ -100,7 +100,7 @@ public:
     }
     // Frame-based normalized autocorrelation. No heap allocation, no host calls.
     // One instance per processing stream; not safe for concurrent calls.
-    PitchEstimate analyze(const float* x, int n, double sr, double low = 55, double high = 1000) noexcept {
+    PitchEstimate analyze(const float* x, int n, double sr, double low = 55, double high = 1000, bool octaveGuard = false) noexcept {
         constexpr PitchEstimate invalid{false, 0, 0};
         if (!x || n < 32 || n > 8192 || !std::isfinite(sr) || sr < 8000 || sr > 96000 ||
             !std::isfinite(low) || !std::isfinite(high) || low < 40 || high <= low || high > sr / 4) return invalid;
@@ -158,7 +158,32 @@ public:
             const double d = a - 2 * b + c;
             const double offset = d < -1e-12 ? std::clamp(0.5 * (a - c) / d, -0.5, 0.5) : 0;
             const double hz = sr / (lag + offset);
-            if (hz >= low * 0.995 && hz <= high * 1.005) return {true, hz, b};
+            if (hz >= low * 0.995 && hz <= high * 1.005) {
+                // Experimental: prefer a doubled period only when it is a
+                // substantially better local correlation peak, not merely
+                // because a multiple of a pure tone also correlates well.
+                if(octaveGuard){
+                    const double doubled=2*(lag+offset);
+                    const int from=std::max(lo,int(std::floor(doubled*.98)));
+                    const int to=std::min(hi,int(std::ceil(doubled*1.02)));
+                    int candidate=-1;
+                    double strength=b+.004;
+                    for(int k=from;k<=to;++k){
+                        if(corr[k]>=corr[k-1]&&corr[k]>=corr[k+1]&&corr[k]>strength){
+                            candidate=k;strength=corr[k];
+                        }
+                    }
+                    if(candidate>=0){
+                        const double l=corr[candidate-1],r=corr[candidate+1];
+                        const double curvature=l-2*strength+r;
+                        const double sub=curvature < -1e-12?std::clamp(.5*(l-r)/curvature,-.5,.5):0.;
+                        const double lower=sr/(candidate+sub);
+                        if(lower>=low*.995&&lower<=high*1.005&&std::abs((candidate+sub)/doubled-1.)<=.02)
+                            return {true,lower,strength};
+                    }
+                }
+                return {true,hz,b};
+            }
         }
         return invalid;
     }
