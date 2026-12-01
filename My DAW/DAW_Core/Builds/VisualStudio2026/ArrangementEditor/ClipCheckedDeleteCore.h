@@ -197,7 +197,8 @@ namespace ArrangementEditor
             files_.shareSnapshotForClip(s.audio,s.id);
             if (!files_.getCachedAudioSnapshot(s.id))
             {
-                (void)remove(s);
+                (void)clips_.deleteClip(s.id);
+                fx_.remove(s);
                 return false;
             }
             const auto retained=retainedFx_.find(s.id);
