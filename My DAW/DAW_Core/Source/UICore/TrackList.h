@@ -59,7 +59,13 @@ public:
     // Shared WAV/take-header rename action. All mutations use checked history.
     void promptRenamePlaylist(const juce::String& id)
     {
-        if (!onRenamePlaylistChecked || (onCanModifyPlaylists && !onCanModifyPlaylists())) return;
+        if (!onRenamePlaylistChecked) return;
+        if ((onCanModifyPlaylists && !onCanModifyPlaylists())
+            || (onCanEditPlaylistStructure && !onCanEditPlaylistStructure()))
+        {
+            if (onPlaylistActionRejected) onPlaylistActionRejected("Stop playback, recording or export before renaming playlists.");
+            return;
+        }
         juce::String name;
         for (const auto& p : track_.getPlaylists()) if (p.id==id) { name=p.name; break; }
         if (name.isEmpty()) return;
@@ -80,13 +86,21 @@ public:
             juce::Component::SafePointer<juce::AlertWindow> safePrompt(prompt);
             juce::MessageManager::callAsync([safePrompt]() mutable
             { if (safePrompt) delete safePrompt.getComponent(); });
-            if (!weak || next.isEmpty() || !weak->onRenamePlaylistChecked
-                || (weak->onCanModifyPlaylists && !weak->onCanModifyPlaylists())
+            if (!weak || next.isEmpty() || !weak->onRenamePlaylistChecked) return;
+            if ((weak->onCanModifyPlaylists && !weak->onCanModifyPlaylists())
+                || (weak->onCanEditPlaylistStructure && !weak->onCanEditPlaylistStructure())
                 || !weak->track_.getPlaylistState().isEquivalentTo(manifestAtOpen)
-                || weak->track_.getAuditionPlaylistId()!=auditionAtOpen) return;
-            if (weak->onRenamePlaylistChecked(weak->track_.getID(),id,next)
-                && weak && weak->onPlaylistStateChanged)
-                weak->onPlaylistStateChanged(weak->track_.getID());
+                || weak->track_.getAuditionPlaylistId()!=auditionAtOpen)
+            {
+                if (weak->onPlaylistActionRejected) weak->onPlaylistActionRejected("The playlist changed while its name dialog was open. Please try again.");
+                return;
+            }
+            if (weak->onRenamePlaylistChecked(weak->track_.getID(),id,next))
+            {
+                if (weak && weak->onPlaylistStateChanged) weak->onPlaylistStateChanged(weak->track_.getID());
+            }
+            else if (weak && weak->onPlaylistActionRejected)
+                weak->onPlaylistActionRejected("The playlist could not be renamed. Check for a duplicate name or a changed project.");
         }),false);
     }
 
@@ -133,6 +147,8 @@ public:
     std::function<void(const TrackID&)> onPlaylistStateChanged;
     // Prevent mid-record menu edits from changing the destination lane.
     std::function<bool()> onCanModifyPlaylists;
+    std::function<bool()> onCanEditPlaylistStructure;
+    std::function<void(const juce::String&)> onPlaylistActionRejected;
     std::function<bool(const TrackID&, const juce::String&)> onIsBatchPlaylistSelected;
     std::function<void(const TrackID&,const juce::String&,juce::Point<int>)> onOpenPlaylistTakeMenu;
     std::function<void(const TrackID&,const juce::String&,juce::ModifierKeys)> onSelectPlaylistTake;
@@ -192,7 +208,7 @@ public:
     int getPlaylistExtraHeight() const noexcept { return playlistExtraHeight_; }
     int getVirtualTakeHeight() const noexcept
     {
-        const int count = juce::jmin(128, juce::jmax(0,
+        const int count = juce::jmin(TrackPlaylistInlineLayoutCore::maxTakeRows, juce::jmax(0,
             (int)track_.getPlaylists().size() - 1));
         return count > 0 && playlistExtraHeight_ > 0
             ? juce::jmax(1, playlistExtraHeight_ / count) : 66;
@@ -733,7 +749,8 @@ public:
             {
                 if (lane.id == track_.getMainPlaylistId()) continue;
                 const int y = primaryHeight + takeIndex++ * takeHeight;
-                if (y >= getHeight()) break;
+                if (y >= getHeight() || y >= g.getClipBounds().getBottom()) break;
+                if (y+takeHeight <= g.getClipBounds().getY()) continue;
                 const bool audition = lane.id == track_.getAuditionPlaylistId();
                 const bool target = lane.id == track_.getTargetPlaylistId();
                 const bool batchSelected=onIsBatchPlaylistSelected && onIsBatchPlaylistSelected(track_.getID(),lane.id);
@@ -1035,7 +1052,7 @@ public:
                                     weak->onPlaylistStateChanged(weak->track_.getID());
                         });
                     menu.addSeparator();
-                    menu.addItem("Rename Playlist...", true, false, [weak,id]
+                    menu.addItem("Rename Playlist...", !onCanEditPlaylistStructure || onCanEditPlaylistStructure(), false, [weak,id]
                     {
                         if (weak) weak->promptRenamePlaylist(id);
                     });
@@ -1550,6 +1567,7 @@ private:
         juce::PopupMenu menu, mainMenu, targetMenu, renameMenu, recordingMenu;
         juce::Component::SafePointer<TrackRow> weak(this);
         const bool canEdit = !onCanModifyPlaylists || onCanModifyPlaylists();
+        const bool canStructure=canEdit && (!onCanEditPlaylistStructure || onCanEditPlaylistStructure());
         const auto manifestAtOpen = track_.getPlaylistState();
         const auto auditionAtOpen = track_.getAuditionPlaylistId();
         const auto mayEdit = [weak,manifestAtOpen,auditionAtOpen]
@@ -1565,11 +1583,11 @@ private:
             if (expanded && weak->onShowWaveformView) weak->onShowWaveformView(weak->track_.getID());
             else if (!expanded && weak->onOpenPlaylistView) weak->onOpenPlaylistView(weak->track_.getID());
         });
-        menu.addItem("New Playlist",canEdit,false,[weak,mayEdit]
+        menu.addItem("New Playlist",canStructure,false,[weak,mayEdit]
         {
             if (mayEdit() && weak->onCreatePlaylist) weak->onCreatePlaylist(weak->track_.getID(),false);
         });
-        menu.addItem("Duplicate Main",canEdit,false,[weak,mayEdit]
+        menu.addItem("Duplicate Main",canStructure,false,[weak,mayEdit]
         {
             if (mayEdit() && weak->onCreatePlaylist) weak->onCreatePlaylist(weak->track_.getID(),true);
         });
@@ -1586,14 +1604,14 @@ private:
                 if (mayEdit() && weak->track_.setTargetPlaylist(id) && weak->onPlaylistStateChanged)
                     weak->onPlaylistStateChanged(weak->track_.getID());
             });
-            renameMenu.addItem(p.name,canEdit,false,[weak,mayEdit,id]
+            renameMenu.addItem(p.name,canStructure,false,[weak,mayEdit,id]
             {
                 if (mayEdit()) weak->promptRenamePlaylist(id);
             });
         }
         menu.addSubMenu("Show as Main",mainMenu,canEdit && mainMenu.getNumItems()>0);
         menu.addSubMenu("Set Comp Target",targetMenu,canEdit && targetMenu.getNumItems()>0);
-        menu.addSubMenu("Rename Playlist",renameMenu,canEdit && renameMenu.getNumItems()>0);
+        menu.addSubMenu("Rename Playlist",renameMenu,canStructure && renameMenu.getNumItems()>0);
         const bool autoEnabled=onGetAutoPlaylists && onGetAutoPlaylists();
         const bool autoLoop=onGetAutoLoopPlaylists && onGetAutoLoopPlaylists();
         const bool autoTakes=onGetAutoTakePlaylists && onGetAutoTakePlaylists();
@@ -3231,6 +3249,8 @@ public:
     std::function<bool(const TrackID&, const juce::String&, const juce::String&)> onRenamePlaylistCheckedRequested;
     std::function<void(const TrackID&)> onPlaylistStateChangedRequested;
     std::function<bool()> onCanModifyPlaylistsRequested;
+    std::function<bool()> onCanEditPlaylistStructureRequested;
+    std::function<void(const juce::String&)> onPlaylistActionRejectedRequested;
     std::function<bool(const TrackID&, const juce::String&)> onIsBatchPlaylistSelectedRequested;
     std::function<void(const TrackID&,const juce::String&,juce::Point<int>)> onOpenPlaylistTakeMenuRequested;
     std::function<void(const TrackID&,const juce::String&,juce::ModifierKeys)> onSelectPlaylistTakeRequested;
@@ -3939,6 +3959,8 @@ private:
                 row->onRenamePlaylistChecked = [this](const TrackID& track, const juce::String& lane, const juce::String& name)
                 { return onRenamePlaylistCheckedRequested && onRenamePlaylistCheckedRequested(track,lane,name); };
                 row->onPlaylistStateChanged = [this](const TrackID& id) { if (onPlaylistStateChangedRequested) onPlaylistStateChangedRequested(id); };
+                row->onCanEditPlaylistStructure = [this] { return !onCanEditPlaylistStructureRequested || onCanEditPlaylistStructureRequested(); };
+                row->onPlaylistActionRejected = [this](const juce::String& message) { if (onPlaylistActionRejectedRequested) onPlaylistActionRejectedRequested(message); };
                 row->onCanModifyPlaylists = [this] { return !onCanModifyPlaylistsRequested || onCanModifyPlaylistsRequested(); };
                 row->onIsBatchPlaylistSelected = [this](const TrackID& id,const juce::String& lane)
                 {return onIsBatchPlaylistSelectedRequested && onIsBatchPlaylistSelectedRequested(id,lane);};

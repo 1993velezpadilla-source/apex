@@ -1,0 +1,54 @@
+name: Playlist workflow focused Windows regression
+on:
+  push:
+    paths:
+      - '.github/workflows/playlist-workflow.yml'
+      - 'My DAW/DAW_Core/Source/UICore/TrackPlaylist*'
+      - 'My DAW/DAW_Core/Source/UICore/PlaylistWaveform*'
+      - 'My DAW/DAW_Core/Source/UICore/TrackList.h'
+      - 'My DAW/DAW_Core/Source/TrackCore/**'
+      - 'My DAW/DAW_Core/Tests/Source/Arrangement/PlaylistWorkflowTests.cpp'
+      - 'My DAW/DAW_Core/Tests/APEXTests.jucer'
+  pull_request:
+    paths:
+      - '.github/workflows/playlist-workflow.yml'
+      - 'My DAW/DAW_Core/Source/UICore/TrackPlaylist*'
+      - 'My DAW/DAW_Core/Source/UICore/PlaylistWaveform*'
+      - 'My DAW/DAW_Core/Source/UICore/TrackList.h'
+      - 'My DAW/DAW_Core/Source/TrackCore/**'
+      - 'My DAW/DAW_Core/Tests/Source/Arrangement/PlaylistWorkflowTests.cpp'
+      - 'My DAW/DAW_Core/Tests/APEXTests.jucer'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: playlist-workflow-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  playlist:
+    runs-on: windows-2025
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release]
+    defaults:
+      run:
+        shell: powershell
+        working-directory: My DAW/DAW_Core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Prepare pinned JUCE and test projects
+        run: .\Scripts\prepare_ci.ps1
+      - name: Run arrangement and real playlist UI regressions
+        run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Category APEX.Arrangement -Seed 0xA9E12026
+      - name: Preserve runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playlist-workflow-${{ matrix.configuration }}-${{ github.sha }}
+          path: My DAW/DAW_Core/evidence/runs/
+          if-no-files-found: error

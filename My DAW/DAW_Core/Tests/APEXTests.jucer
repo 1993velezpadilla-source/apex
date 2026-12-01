@@ -22,6 +22,7 @@
               file="Source/Arrangement/BladeSplitPlanCoreTests.cpp"/>
         <FILE id="AT_CPP3" name="BladeUndoPersistenceTests.cpp" compile="1"
               resource="0" file="Source/Arrangement/BladeUndoPersistenceTests.cpp"/>
+        <FILE id="PL_WORKFLOW" name="PlaylistWorkflowTests.cpp" compile="1" resource="0" file="Source/Arrangement/PlaylistWorkflowTests.cpp"/>
         <FILE id="AT_CPP4" name="AudioFileManagerShareTests.cpp" compile="1"
               resource="0" file="Source/Arrangement/AudioFileManagerShareTests.cpp"/>
         <FILE id="AT_CPP5" name="BladeSourceRenderContractTests.cpp" compile="1"

@@ -3,6 +3,7 @@
 #include "ApexRadialContextMenu.h"
 #include "ApexPointerPolicy.h"
 #include "TrackPlaylistInlineLayoutCore.h"
+#include "PlaylistWaveformGeometryCore.h"
 #include <map>
 #include <set>
 #include <cmath>
@@ -24,7 +25,6 @@ public:
                        AudioFileManager& audioFiles)
         : tracks_(tracks), clips_(clips), audioFiles_(audioFiles)
     {
-        formats_.registerBasicFormats();
         setOpaque(true);
         setWantsKeyboardFocus(true);
         addAndMakeVisible(newButton_);
@@ -111,6 +111,9 @@ public:
     }
 
     std::function<bool()> canModify;
+    std::function<bool()> canEditStructure;
+    std::function<void(const juce::String&)> onError;
+    std::function<void(int,int)> onRevealTake;
     std::function<void()> onChanged;
     std::function<void()> onClose;
     std::function<void(bool)> onTimelineZoom;
@@ -128,7 +131,8 @@ public:
 
     bool canPromoteForLane(const TrackID& id, const juce::String& laneId) const
     {
-        if (selectionDragging_ || batch_.mode || !batch_.ids.isEmpty() || trackId_ != id || laneId.isEmpty() || selectedPlaylist_ != laneId
+        if ((canModify && !canModify()) || (canEditStructure && !canEditStructure())
+            || selectionDragging_ || batch_.mode || !batch_.ids.isEmpty() || trackId_ != id || laneId.isEmpty() || selectedPlaylist_ != laneId
             || selectionStart_ < 0 || selectionEnd_ <= selectionStart_)
             return false;
         auto* track = tracks_.getTrack(trackId_);
@@ -185,10 +189,7 @@ public:
         selectedPlaylist_.clear();
         batch_.clear();
         selectionStart_ = selectionEnd_ = -1;
-        thumbs_.clear();
-        thumbnailSampleRates_.clear();
         recalculateView();
-        preflightThumbnails();
         repaint();
     }
 
@@ -244,16 +245,23 @@ public:
             g.fillRect(10, 74, getWidth() - 20, 1);
         }
         const int rowHeight = inlineMode_ ? inlineTakeHeight_ : 66;
+        const auto dirty = g.getClipBounds();
+        // Index the track once per damaged paint, rather than once per take.
+        std::map<juce::String,std::vector<AudioClip*>> laneClips;
+        for (auto* clip : clips_.getClipsOnTrack(trackId_))
+            if (auto* audio=dynamic_cast<AudioClip*>(clip))
+                laneClips[audio->getPlaylistId()].push_back(audio);
         int alternateRow = 0;
         for (int i = 0; i < (int)playlists.size(); ++i)
         {
             const auto& p = playlists[(size_t)i];
             if (inlineMode_ && p.id == track->getMainPlaylistId())
                 continue; // Main is the owning track's normal clip row
-            if (inlineMode_ && alternateRow >= 128) break;
+            if (inlineMode_ && alternateRow >= TrackPlaylistInlineLayoutCore::maxTakeRows) break;
             const int y = inlineMode_ ? alternateRow++ * rowHeight
                                       : 81 + i * rowHeight - scrollY_;
-            if (y + rowHeight < (inlineMode_ ? 0 : 76)
+            if (y >= dirty.getBottom()) break;
+            if (y + rowHeight <= dirty.getY() || y + rowHeight < (inlineMode_ ? 0 : 76)
                 || y >= getHeight() - (inlineMode_ ? 0 : 22)) continue;
             const bool main = p.id == track->getMainPlaylistId();
             const bool target = p.id == track->getTargetPlaylistId();
@@ -297,39 +305,25 @@ public:
             g.fillRoundedRectangle(timeline.toFloat(), 3.f);
             g.saveState();
             g.reduceClipRegion(timeline);
-            for (auto* clip : clips_.getClipsOnTrack(trackId_))
+            const auto found=laneClips.find(p.id);
+            if (found!=laneClips.end()) for (auto* audio : found->second)
             {
-                if (!clip || clip->getPlaylistId() != p.id) continue;
-                auto* audio = dynamic_cast<AudioClip*>(clip);
-                if (!audio) continue;
-                const double start = (double)clip->getStartPosition();
-                const double end = (double)clip->getEndPosition();
-                auto x1 = xForSample(start), x2 = xForSample(end);
-                auto body = juce::Rectangle<int>((int)x1, y + 8,
-                    juce::jmax(1, (int)(x2 - x1)),
-                    juce::jmax(10, rowHeight - 16));
+                const auto first=audio->getStartPosition();
+                const auto length=audio->getProcessedTimelineLength();
+                if (first<0 || length<=0 || first>std::numeric_limits<int64_t>::max()-length) continue;
+                const double x1=xForSample(static_cast<double>(first));
+                const double x2=xForSample(static_cast<double>(first+length));
+                if (!std::isfinite(x1) || !std::isfinite(x2) || x2<=x1
+                    || x2<=dirty.getX() || x1>=dirty.getRight()) continue;
+                const auto visibleBody=juce::Rectangle<float>(
+                    static_cast<float>(std::max(x1,static_cast<double>(dirty.getX()))),
+                    static_cast<float>(y+8),
+                    static_cast<float>(std::min(x2,static_cast<double>(dirty.getRight()))
+                        -std::max(x1,static_cast<double>(dirty.getX()))),
+                    static_cast<float>(juce::jmax(10,rowHeight-16)));
                 g.setColour(main ? juce::Colour(0xff6642b6) : juce::Colour(0xff315977));
-                g.fillRoundedRectangle(body.toFloat(), 3.f);
-                if (auto* thumb = getThumbnail(audio->getSourceFile()))
-                {
-                    // The file's duration / clip's sourceEndSample is NOT a
-                    // sample-rate conversion: cropped takes have a sourceEnd
-                    // before EOF, which shifts and stretches their waveform.
-                    const auto rateIt = thumbnailSampleRates_.find(
-                        audio->getSourceFile().getFullPathName());
-                    const double fileRate = rateIt != thumbnailSampleRates_.end()
-                        ? rateIt->second : sampleRate_;
-                    const double beginSample = juce::jmax<int64_t>(
-                        0, audio->getSourceStartSample());
-                    const double endSample = audio->getSourceEndSample() > beginSample
-                        ? (double)audio->getSourceEndSample()
-                        : beginSample + (end - start) * fileRate / sampleRate_;
-                    const double sec = beginSample / juce::jmax(1.0, fileRate);
-                    const double secEnd = endSample / juce::jmax(1.0, fileRate);
-                    g.setColour(juce::Colour(0xff99e8ff).withAlpha(0.85f));
-                    thumb->drawChannels(g, body.reduced(1), sec,
-                                        juce::jmax(sec + 0.001, secEnd), 0.82f);
-                }
+                g.fillRect(visibleBody);
+                drawCachedWaveform(g,*audio,x1,x2,y+8,juce::jmax(10,rowHeight-16));
             }
             if (selected && selectionStart_ >= 0 && selectionEnd_ > selectionStart_)
             {
@@ -347,8 +341,7 @@ public:
             g.restoreState();
 
             auto arrow = getArrowBounds(y);
-            bool canPromote = selected && selectionStart_ >= 0
-                && selectionEnd_ > selectionStart_ && p.id != track->getTargetPlaylistId();
+            const bool canPromote = canPromoteForLane(trackId_,p.id);
             g.setColour(canPromote ? juce::Colour(0xffb88cff) : juce::Colour(0xff413b59));
             g.fillRoundedRectangle(arrow.toFloat(), 4.f);
             g.setColour(canPromote ? juce::Colours::black : juce::Colour(0xffaaa0c3));
@@ -449,7 +442,7 @@ public:
         // Match the rendered lane cap and do not hit hidden rows below the viewport.
         if (y < 0 || y >= getHeight() - (inlineMode_ ? 0 : 22)
             || (!inlineMode_ && y < firstY)
-            || (inlineMode_ && targetRow >= 128))
+            || (inlineMode_ && targetRow >= TrackPlaylistInlineLayoutCore::maxTakeRows))
             return nullptr;
         for (const auto& p : track->getPlaylists())
         {
@@ -719,14 +712,20 @@ private:
     bool navigateTake(int direction)
     {
         auto* track=tracks_.getTrack(trackId_);
-        if(!track || selectionDragging_ || batch_.mode) return false;
+        if(!track || selectionDragging_ || batch_.mode || !batch_.ids.isEmpty()) return false;
         const auto visible=visiblePlaylistIds(*track);
         if(visible.isEmpty()) return false;
         const auto current=visible.indexOf(selectedPlaylist_);
         const int next=current<0?(direction<0?visible.size()-1:0)
             :juce::jlimit(0,visible.size()-1,current+direction);
         const auto id=visible[next];
-        selectFromTrackHeader(trackId_,id,{});
+        if (id!=selectedPlaylist_)
+        {
+            selectedPlaylist_=id; // Keep the identical project-time phrase.
+            ++contextGeneration_;
+            if (onSelectionChanged) onSelectionChanged();
+        }
+        if (inlineMode_ && onRevealTake) onRevealTake(next*inlineTakeHeight_,inlineTakeHeight_);
         if(!inlineMode_)
         {
             const int top=next*66;
@@ -740,7 +739,7 @@ private:
     void confirmBatchRemoval(const juce::StringArray& ids)
     {
         auto* track=tracks_.getTrack(trackId_);
-        if(!track || ids.isEmpty() || !modificationAllowed()
+        if(!track || ids.isEmpty() || !modificationAllowed(true)
             || track->getAuditionPlaylistId().isNotEmpty()) return;
         const auto eligible=eligibleBatchLanes(*track);
         for(const auto& id:ids) if(!eligible.contains(id)) return;
@@ -758,7 +757,7 @@ private:
             juce::ModalCallbackFunction::create([safe,originTrack,generation,manifest,ids,members](int result)
             {
                 if(result!=1 || !safe || safe->trackId_!=originTrack
-                    || safe->contextGeneration_!=generation || !safe->modificationAllowed()
+                    || safe->contextGeneration_!=generation || !safe->modificationAllowed(true)
                     || !safe->onEditChecked) return;
                 auto* t=safe->tracks_.getTrack(originTrack);
                 if(!t || !t->getPlaylistState().isEquivalentTo(manifest)
@@ -778,13 +777,17 @@ private:
                     safe->notifyMutation();
                     if(safe->onSelectionChanged) safe->onSelectionChanged();
                 }
+                else safe->reportError("The selected playlists could not be removed safely. Check locks and source audio.");
             }));
     }
 
     void beginRename(const juce::String& id, const juce::String& name, int y)
     {
-        if (!modificationAllowed()) return;
+        if (!modificationAllowed(true)) return;
         renamePlaylistId_ = id;
+        renameOriginalName_=name;
+        if (auto* track=tracks_.getTrack(trackId_))
+        { renameManifest_=track->getPlaylistState(); renameAudition_=track->getAuditionPlaylistId(); }
         renameEditor_.setText(name, false);
         renameEditor_.setBounds(18, y + 4, 106, 28);
         renameEditor_.setVisible(true);
@@ -799,9 +802,15 @@ private:
         renamePlaylistId_.clear();
         const auto text = renameEditor_.getText().trim();
         renameEditor_.setVisible(false);
-        if (!modificationAllowed()) return;
-        if (text.isNotEmpty() && onEditChecked && onEditChecked(trackId_,{id},text))
-            notifyMutation();
+        if (!modificationAllowed(true)) return;
+        if (text.isEmpty()) return;
+        auto* track=tracks_.getTrack(trackId_);
+        if (!track || !track->getPlaylistState().isEquivalentTo(renameManifest_)
+            || track->getAuditionPlaylistId()!=renameAudition_)
+        { reportError("The playlist changed while its name editor was open. Please try again."); return; }
+        if (text==renameOriginalName_) return;
+        if (onEditChecked && onEditChecked(trackId_,{id},text)) notifyMutation();
+        else reportError("The playlist could not be renamed. Check for a duplicate name or a changed project.");
     }
     void recalculateView(bool resetViewport = true)
     {
@@ -849,40 +858,59 @@ private:
             (double)(x - region.getX()) / juce::jmax(1, region.getWidth()));
         return (int64_t)std::llround(viewStart_ + (viewEnd_ - viewStart_) * fraction);
     }
-    // Building thumbnails can open WAV files. Only call it on the message
-    // thread when the visible lane set changes, never from paint().
-    void preflightThumbnails()
+    void drawCachedWaveform(juce::Graphics& g,const AudioClip& clip,
+        double left,double right,int top,int height) const
     {
-        for (auto* clip : clips_.getClipsOnTrack(trackId_))
+        const auto audio=audioFiles_.getCachedAudioSnapshot(clip.getID());
+        if (!audio || right<=left) return;
+        const auto& low=audio->getRawMinRef();
+        const auto& high=audio->getRawMaxRef();
+        const int count=static_cast<int>(std::min(low.size(),high.size()));
+        const int total=audio->getBufferRef().getNumSamples();
+        if (count<=0 || total<=0) return; // Loading/absent audio is also absent in the arranger.
+        const int64_t first=std::clamp<int64_t>(clip.getSourceStartSample(),0,total);
+        const int64_t last=clip.getSourceEndSample()>first
+            ? std::clamp<int64_t>(clip.getSourceEndSample(),first,total) : total;
+        const auto dirty=g.getClipBounds();
+        const int begin=std::max(dirty.getX(),static_cast<int>(std::max(left,static_cast<double>(dirty.getX()))));
+        const int end=std::min(dirty.getRight(),static_cast<int>(std::min(right,static_cast<double>(dirty.getRight()))));
+        const double width=right-left;
+        const auto length=clip.getProcessedTimelineLength();
+        const float centre=top+height*0.5f, half=height*0.42f;
+        juce::RectangleList<float> columns;
+        for (int x=begin;x<end;++x)
         {
-            auto* audio = dynamic_cast<AudioClip*>(clip);
-            if (!audio) continue;
-            const auto source = audio->getSourceFile();
-            const auto key = source.getFullPathName();
-            if (!source.existsAsFile() || thumbs_.find(key) != thumbs_.end())
-                continue;
-            // Cache the WAV's *actual* sample rate on the UI thread. Paint()
-            // must never open a reader or derive a rate from a cropped clip.
-            auto reader = std::unique_ptr<juce::AudioFormatReader>(
-                formats_.createReaderFor(source));
-            thumbnailSampleRates_[key] = reader && reader->sampleRate > 0.0
-                ? reader->sampleRate : sampleRate_;
-            auto thumbnail = std::make_unique<juce::AudioThumbnail>(512, formats_, thumbnailCache_);
-            thumbnail->setSource(new juce::FileInputSource(source));
-            thumbs_.emplace(key, std::move(thumbnail));
+            const auto range=PlaylistWaveformGeometryCore::sourceWindow(
+                (x-left)/width,(x+1.0-left)/width,first,last,clip.isReversed());
+            if (!range.valid) continue;
+            const int a=std::clamp(static_cast<int>(std::floor(range.first*count/total)),0,count-1);
+            const int b=std::clamp(static_cast<int>(std::ceil(range.last*count/total))-1,a,count-1);
+            float minimum=low[static_cast<size_t>(a)], maximum=high[static_cast<size_t>(a)];
+            for (int k=a+1;k<=b;++k)
+            { minimum=std::min(minimum,low[static_cast<size_t>(k)]); maximum=std::max(maximum,high[static_cast<size_t>(k)]); }
+            const float gain=clip.getGain()*PlaylistWaveformGeometryCore::fadeGain(
+                (x+0.5-left)/width*length,length,clip.getFadeInLength(),clip.getFadeOutLength());
+            const float upper=centre-std::clamp(maximum*gain,-1.0f,1.0f)*half;
+            const float lower=centre-std::clamp(minimum*gain,-1.0f,1.0f)*half;
+            columns.addWithoutMerging({static_cast<float>(x),std::min(upper,lower),1.0f,std::max(1.0f,std::abs(lower-upper))});
         }
+        g.setColour(juce::Colour(0xff99e8ff).withAlpha(clip.isMuted()?0.35f:0.85f));
+        g.fillRectList(columns);
     }
-    juce::AudioThumbnail* getThumbnail(const juce::File& source) const
+    void reportError(const juce::String& message)
     {
-        auto it = thumbs_.find(source.getFullPathName());
-        return it == thumbs_.end() ? nullptr : it->second.get();
+        if (onError) onError(message);
+        else juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Playlists",message);
     }
-    bool modificationAllowed()
+    bool structureAllowed() const
     {
-        if (!canModify || canModify()) return true;
-        juce::AlertWindow::showMessageBoxAsync(
-            juce::MessageBoxIconType::WarningIcon, "Playlists",
-            "Stop recording or exporting before changing playlist structure.");
+        return (!canModify || canModify()) && (!canEditStructure || canEditStructure());
+    }
+    bool modificationAllowed(bool structural=false)
+    {
+        if ((!canModify || canModify()) && (!structural || !canEditStructure || canEditStructure())) return true;
+        reportError(structural ? "Stop playback, recording or export before editing playlists."
+                               : "Stop recording or exporting before changing playlists.");
         return false;
     }
     void notifyMutation()
@@ -907,16 +935,16 @@ private:
             selectionDragging_=false;
         }
         recalculateView(false);
-        preflightThumbnails();
         if (onChanged) onChanged();
         repaint();
     }
     void createNew(bool duplicate)
     {
         auto* track = tracks_.getTrack(trackId_);
-        if (!track || !modificationAllowed()) return;
+        if (!track || !modificationAllowed(true)) return;
         const auto previous = track->getMainPlaylistId();
-        if (!onCreateChecked || !onCreateChecked(trackId_,duplicate?previous:juce::String())) return;
+        if (!onCreateChecked || !onCreateChecked(trackId_,duplicate?previous:juce::String()))
+        { reportError("The playlist could not be created. Check the project and source audio."); return; }
         selectedPlaylist_ = previous;
         selectionStart_ = selectionEnd_ = -1;
         notifyMutation();
@@ -924,11 +952,12 @@ private:
     void promote()
     {
         auto* track = tracks_.getTrack(trackId_);
-        if (!track || !modificationAllowed()
+        if (!track || !modificationAllowed(true)
             || !canPromoteForLane(trackId_,selectedPlaylist_)) return;
         if (onPromoteChecked && onPromoteChecked(trackId_,selectedPlaylist_,
             track->getTargetPlaylistId(),selectionStart_,selectionEnd_))
             notifyMutation();
+        else reportError("This phrase could not be copied safely. Check source audio, locks and processing.");
     }
     void openPlaylistMenu(const juce::String& id, juce::Point<int> anchor)
     {
@@ -961,6 +990,7 @@ private:
         const bool isTarget = id == targetAtOpen;
         const bool isAuditioned = id == track->getAuditionPlaylistId();
         const bool canEdit = !canModify || canModify();
+        const bool canStructure=structureAllowed();
         const bool batchEligible = isBatchEligible(*track,id);
         // Fixed order: seven primary slots, then seven management slots.
         // Keep unavailable actions disabled rather than remove them; changing
@@ -989,10 +1019,10 @@ private:
             }
         });
         menu.addSeparator();
-        menu.addItem("Rename Playlist...",canEdit,false,[weakThis,validContext,id]
+        menu.addItem("Rename Playlist...",canStructure,false,[weakThis,validContext,id]
         {
             auto* t=validContext();
-            if(!t || !weakThis->modificationAllowed()) return;
+            if(!t || !weakThis->modificationAllowed(true)) return;
             juce::String name;
             for(const auto& p:t->getPlaylists()) if(p.id==id) name=p.name;
             auto* dialog=new juce::AlertWindow("Rename Playlist","Enter a name for this take.",juce::MessageBoxIconType::NoIcon);
@@ -1014,17 +1044,18 @@ private:
                 juce::MessageManager::callAsync([safeDialog]() mutable
                 { if(safeDialog) delete safeDialog.getComponent(); });
                 auto* current=validContext();
-                if(next.isEmpty() || !current || !weakThis->modificationAllowed() || !weakThis->onEditChecked) return;
+                if(next.isEmpty() || !current || !weakThis->modificationAllowed(true) || !weakThis->onEditChecked) return;
                 for(const auto& p:current->getPlaylists())
                     if(p.id==id && p.name==name)
                     {
                         if(weakThis->onEditChecked(weakThis->trackId_,{id},next))
                             weakThis->notifyMutation();
+                        else weakThis->reportError("The playlist could not be renamed. Check for a duplicate name or a changed project.");
                         break;
                     }
             }),false);
         });
-        menu.addItem("Promote Highlight to Target", canEdit && canPromoteForLane(trackId_,id),
+        menu.addItem("Promote Highlight to Target", canStructure && canPromoteForLane(trackId_,id),
             false, [weakThis, validContext, selectedAtOpen, startAtOpen, endAtOpen, targetAtOpen]
             {
                 if (auto* t = validContext())
@@ -1035,22 +1066,23 @@ private:
                         && t->getTargetPlaylistId() == targetAtOpen)
                         weakThis->promote();
             });
-        menu.addItem("New Playlist", canEdit, false, [weakThis, validContext]
+        menu.addItem("New Playlist", canStructure, false, [weakThis, validContext]
         {
             if (validContext()) weakThis->createNew(false);
         });
-        menu.addItem("Duplicate This Playlist", canEdit && !isMain, false,[weakThis,validContext,id]
+        menu.addItem("Duplicate This Playlist", canStructure && !isMain, false,[weakThis,validContext,id]
             {
-                if(validContext() && weakThis->modificationAllowed() && weakThis->onCreateChecked
+                if(validContext() && weakThis->modificationAllowed(true) && weakThis->onCreateChecked
                     && weakThis->onCreateChecked(weakThis->trackId_,id))
                 {
                     weakThis->selectedPlaylist_=id;
                     weakThis->selectionStart_=weakThis->selectionEnd_=-1;
                     weakThis->notifyMutation();
                 }
+                else if(validContext()) weakThis->reportError("The playlist could not be duplicated. Check playback, locks and source audio.");
             });
         menu.addSeparator();
-        menu.addItem("Delete Playlist", canEdit && batchEligible && auditionAtOpen.isEmpty(), false,
+        menu.addItem("Delete Playlist", canStructure && batchEligible && auditionAtOpen.isEmpty(), false,
                 [weakThis,validContext,id]
             {
                 if(validContext()) weakThis->confirmBatchRemoval({id});
@@ -1071,7 +1103,7 @@ private:
         auto selectedBatch=batch_;
         selectedBatch.prune(eligibleBatchLanes(*track));
         menu.addItem("Delete Selected ("+juce::String(selectedBatch.ids.size())+")",
-                canEdit && !selectedBatch.ids.isEmpty() && auditionAtOpen.isEmpty(),false,[weakThis,validContext,selectedBatch]
+                canStructure && !selectedBatch.ids.isEmpty() && auditionAtOpen.isEmpty(),false,[weakThis,validContext,selectedBatch]
             {
                 if(validContext() && weakThis->batch_.ids==selectedBatch.ids)
                     weakThis->confirmBatchRemoval(selectedBatch.ids);
@@ -1107,7 +1139,7 @@ private:
         });
         menu.addSubMenu("Navigate Takes",navigation,!batch_.mode && batch_.ids.isEmpty() && visible.size()>1);
         const auto mainAtOpen = track->getMainPlaylistId();
-        menu.addItem("Duplicate Main", canEdit, false, [weakThis, validContext, mainAtOpen]
+        menu.addItem("Duplicate Main", canStructure, false, [weakThis, validContext, mainAtOpen]
         {
             if (auto* t = validContext())
                 if (t->getMainPlaylistId() == mainAtOpen)
@@ -1158,10 +1190,7 @@ private:
     int scrollY_ = 0;
     juce::TextButton newButton_, duplicateButton_, closeButton_;
     juce::TextEditor renameEditor_;
-    juce::String renamePlaylistId_;
-    juce::AudioFormatManager formats_;
-    juce::AudioThumbnailCache thumbnailCache_ { 128 };
-    std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbs_;
-    std::map<juce::String, double> thumbnailSampleRates_;
+    juce::String renamePlaylistId_,renameOriginalName_,renameAudition_;
+    juce::ValueTree renameManifest_;
 };
 } // namespace DAW

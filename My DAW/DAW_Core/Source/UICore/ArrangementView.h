@@ -1350,7 +1350,7 @@ void trackPropertyChanged(Track* track) override
         {
             const int index = trackManager_.getTrackIndex(trackId)
                 + (trackManager_.hasMasterTrack() ? 1 : 0);
-            const int required = juce::jmin(128, juce::jmax(0,
+            const int required = juce::jmin(TrackPlaylistInlineLayoutCore::maxTakeRows, juce::jmax(0,
                 (int)track->getPlaylists().size() - 1))
                 * TrackPlaylistInlineLayoutCore::takeHeightForTrackHeight(
                     (int)core_->getZoom().getTrackHeightPx());
