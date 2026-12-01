@@ -14,7 +14,7 @@
 
 namespace apex::evo {
 constexpr uint32_t magic = 0x45564f32;
-constexpr uint32_t version = 1;
+constexpr uint32_t version = 2;
 constexpr uint32_t maxFrames = 1024, maxChannels = 2, slotCount = 4;
 enum State : LONG { Free=0, Writing=1, Ready=2, Processing=3, Done=4, Reading=5 };
 struct alignas(64) Slot {
@@ -27,7 +27,9 @@ struct alignas(64) Slot {
 };
 struct alignas(64) Shared {
     uint32_t signature, protocolVersion, sampleRate, blockSize;
-    uint32_t reserved[12];
+    volatile LONG workerStatus, stopRequested;
+    uint32_t inputChannels, outputChannels, pluginDelay;
+    uint32_t reserved[7];
     Slot slots[slotCount];
 };
 static_assert(sizeof(float)==4 && sizeof(LONG)==4);
