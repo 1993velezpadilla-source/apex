@@ -62,6 +62,7 @@ public:
         testOutputStageAndPhase9Abi();
         testRealtimeAllocation();
         testSpectralEngineStandalone();
+        testSpectralAdaptiveThreshold();
         testSpectralAlignedBlend();
         testSpectralHostGate();
         testIndependentSpectralControls();
@@ -733,6 +734,56 @@ private:
             expect (std::isfinite (l[static_cast<std::size_t> (i)])
                 && std::isfinite (r[static_cast<std::size_t> (i)]),
                 "spectral engine must not publish nonfinite audio");
+    }
+
+    void testSpectralAdaptiveThreshold()
+    {
+        beginTest ("spectral AUTO follows the baseline but reacts to an emerging resonance");
+        auto engine = std::make_unique<SpectralDynamicsCore>();
+        engine->prepare (48000.0);
+        std::array<SpectralDynamicsCore::Band, kMaxBands> bands {};
+        auto& band = bands[0];
+        band.enabled = true;
+        band.frequencyHz = 1125.0; // exactly bin 24
+        band.q = 2.0;
+        band.density = 0.5;
+        band.tilt = false;
+        band.dynamic.enabled = true;
+        band.dynamic.rangeDb = 12.0;
+        band.dynamic.thresholdDb = -60.0;
+        band.dynamic.attackSeconds = 0.002;
+        band.dynamic.releaseSeconds = 0.03;
+        band.autoThreshold = true;
+        engine->setActivityBand (0);
+        int64_t sample = 0;
+        std::array<float, 128> block {};
+        float* channels[] { block.data() };
+        auto render = [&] (double amplitude, int blocks)
+        {
+            bool finite = true;
+            for (int b = 0; b < blocks; ++b)
+            {
+                for (auto& value : block)
+                    value = static_cast<float> (amplitude * std::sin (
+                        2.0 * juce::MathConstants<double>::pi * 1125.0 * sample++ / 48000.0));
+                engine->process (channels, 1, 128, bands);
+                for (auto v : block) finite &= std::isfinite (v);
+            }
+            expect (finite);
+            return engine->activity().gainDb[24];
+        };
+        expect (std::abs (render (0.02, 1500)) < 0.25f);
+        expect (render (0.20, 24) < -5.0f);
+        expect (std::abs (render (0.20, 1500)) < 0.25f);
+        band.autoThreshold = false;
+        expect (render (0.20, 100) < -5.0f, "manual threshold remains absolute");
+        band.autoThreshold = true;
+        band.dynamic.rangeDb = -12.0;
+        render (0.20, 1500);
+        expect (render (0.02, 24) > 5.0f);
+        expect (std::abs (render (0.0, 300)) < 0.25f, "AUTO does not boost silence");
+        engine->reset();
+        expectEquals (engine->activity().band, -1);
     }
 
     void testSpectralAlignedBlend()

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ParametricEQTypes.h"
+#include "ParametricEQSpectralAutoThreshold.h"
 
 #include <algorithm>
 #include <array>
@@ -59,6 +60,7 @@ public:
         double frequencyHz = 1000.0;
         double q = 2.0;
         DynamicBandParameters dynamic {};
+        bool autoThreshold = false;
         double density = 0.5;  // [0,1]; higher means tighter spectral focus
         bool tilt = true;       // +3 dB/oct detector weighting
     };
@@ -101,6 +103,11 @@ public:
         for (auto& band : envelopeDb_)
             for (auto& channel : band)
                 channel.fill (0.0);
+        for (auto& band : autoBaselineDb_)
+            for (auto& channel : band) channel.fill (SpectralAutoThreshold::uninitialised);
+        autoMode_.fill (false);
+        autoRise_ = std::exp (-static_cast<double> (kHopSize) / (sampleRate_ * SpectralAutoThreshold::riseSeconds));
+        autoFall_ = std::exp (-static_cast<double> (kHopSize) / (sampleRate_ * SpectralAutoThreshold::fallSeconds));
         sampleCounter_ = 0;
         activity_ = {};
         engaged_.fill (false);
@@ -244,8 +251,13 @@ private:
         const double level = 20.0 * std::log10 (std::max (
             1.0e-10, std::abs (component) * binAmplitudeScale_));
         const double levelDb = std::clamp (level + tiltDb, -144.0, 48.0);
-        const double target = dynamicGainDbForLevel (
-            levelDb, params);
+        double target = dynamicGainDbForLevel (levelDb, params);
+        if (autoMode_[static_cast<std::size_t> (bandIndex)])
+        {
+            auto& baseline = autoBaselineDb_[static_cast<std::size_t> (bandIndex)]
+                [static_cast<std::size_t> (envelopeChannel)][static_cast<std::size_t> (bin)];
+            target = SpectralAutoThreshold::advance (baseline, level, tiltDb, params.rangeDb, autoRise_, autoFall_);
+        }
 
         auto& state = envelopeDb_[static_cast<std::size_t> (bandIndex)]
             [static_cast<std::size_t> (envelopeChannel)]
@@ -340,7 +352,11 @@ private:
                     static_cast<std::size_t> (bandIndex)])
                     envelopeChannel.fill (0.0);
             }
-            engaged_[static_cast<std::size_t> (bandIndex)] = active;
+            const auto slot = static_cast<std::size_t> (bandIndex);
+            if (active && (! engaged_[slot] || placementChanged || autoMode_[slot] != band.autoThreshold))
+                for (auto& channel : autoBaselineDb_[slot]) channel.fill (SpectralAutoThreshold::uninitialised);
+            autoMode_[slot] = band.autoThreshold;
+            engaged_[slot] = active;
             oldPlacement_[static_cast<std::size_t> (bandIndex)] =
                 band.placement;
             if (! active)
@@ -360,7 +376,12 @@ private:
                 const double spectralWeight = cache.mask[
                     static_cast<std::size_t> (bin)];
                 if (spectralWeight <= 1.0e-5)
+                {
+                    if (band.autoThreshold)
+                        for (auto& lane : autoBaselineDb_[slot])
+                            lane[static_cast<std::size_t> (bin)] = SpectralAutoThreshold::uninitialised;
                     continue;
+                }
                 const double tiltDb = cache.tilt[
                     static_cast<std::size_t> (bin)];
 
@@ -486,6 +507,9 @@ private:
     std::array<std::array<Complex, kFftSize>, kChannels> spectrum_ {};
     std::array<std::array<std::array<double, kBins>, kChannels>, kMaxBands>
         envelopeDb_ {};
+    std::array<std::array<std::array<float, kBins>, kChannels>, kMaxBands> autoBaselineDb_ {};
+    std::array<bool, kMaxBands> autoMode_ {};
+    double autoRise_ = 0.0, autoFall_ = 0.0;
     std::array<MaskCache, kMaxBands> maskCache_ {};
     std::array<bool, kMaxBands> engaged_ {};
     std::array<ChannelPlacement, kMaxBands> oldPlacement_ {};

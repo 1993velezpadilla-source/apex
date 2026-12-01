@@ -2705,7 +2705,7 @@ private:
             dynamicNames_[0].setText (autoThreshold ? "THR AUTO" : "THRESHOLD",
                                       juce::dontSendNotification);
             dynamicSliders_[0].setTooltip (autoThreshold
-                ? "Automatic threshold active. Adjust to switch to manual."
+                ? "Automatic threshold active (per FFT bin in spectral mode). Adjust to switch to manual."
                 : "Manual threshold. Restore AUTO from the band menu.");
             dynamic_.setButtonText (isDynamic ? "DYN EDIT" : "DYN");
             dynToggle_.setButtonText (isDynamic ? "DYN ON" : "DYN OFF");

@@ -1832,6 +1832,7 @@ void Processor::adoptDynamicParameters() noexcept
         spectralBand.frequencyHz = spectrumSettings.frequencyHz;
         spectralBand.q = spectrumSettings.q;
         spectralBand.dynamic = next;
+        spectralBand.autoThreshold = autoThreshold;
         const auto spectralParam = [this, band] (SpectralOverrideOffset offset)
         {
             return parameters_[static_cast<std::size_t> (spectralOverrideParameterIndex (band, offset))];
