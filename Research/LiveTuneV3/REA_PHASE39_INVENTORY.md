@@ -1,0 +1,7 @@
+# Phase 39 — measured Evo inventory coverage
+
+REA 6.10.1 / Ghidra 12.2 procedure-name regex inventory completed against the same SHA-256 verified Evo binary, using restored analysis checkpoint. Evidence ID ev_1e21c78e0a9021366e7756a112b8fa4fcb552498f5b4ac5c015516fd7b58aed3; JSON SHA-256 8b7c13c08566b6fc02f2bf6086c9dc97300b22ade43bf612334cbb04f2dcef87.
+
+1,741 distinct recognized procedure addresses: 1,510 internal non-thunks, 167 external, 64 internal thunks. Prior verified archive contains 91 function queries with pseudocode at 89 distinct addresses. Of these, 86 intersect the current internal non-thunk inventory, three do not (checkpoint discrepancy or function discovery differences; unresolved). Coverage of individually inspected internal entries is 86/1510 = 5.6954%; 1,424 remaining, 57 of those referenced as callees in prior function queries. This is neither exhaustive binary discovery nor DSP-only coverage, semantic comprehension or audio equivalence. Ghidra analysis limitations apply. No new individual function review claimed in this phase.
+
+Private Library archive APEX/LiveTuneV3/APEX_LiveTuneV3_REA_Phase39_private.zip includes inventory evidence and resumable coverage ledger, SHA-256 38fc1cbe9e1f30441132e7a6ac567f3be4a68ea8fef15e547d1bfc7b95d746a9; ZIP integrity checked. Prior evidence unchanged. Next gate: distinguish DSP-relevant functionality from general infrastructure, measure behavior with licensed reference host, and independently implement and validate audio quality. No vendor code or raw evidence committed. No product code changes.
