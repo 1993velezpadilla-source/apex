@@ -79,6 +79,7 @@ public:
 
     void prepare(double sampleRate, int blockSize)
     {
+        ++editPreparationGeneration_;
         sampleRate_ = sampleRate;
         blockSize_ = blockSize;
         offlinePrepared_ = false;
@@ -116,6 +117,7 @@ public:
             return;
         }
 
+        ++editPreparationGeneration_;
         sampleRate_ = sampleRate;
         blockSize_ = blockSize;
         offlinePrepared_ = true;
@@ -153,6 +155,7 @@ public:
         if (sampleRate <= 0.0 || blockSize <= 0)
             return;
 
+        ++editPreparationGeneration_;
         sampleRate_ = sampleRate;
         blockSize_ = blockSize;
         offlinePrepared_ = false;
@@ -187,6 +190,7 @@ public:
 
     void releaseResources()
     {
+        ++editPreparationGeneration_;
         for (auto& [id, entries] : entriesByClip_)
             for (auto& entry : entries)
                 if (entry && entry->instance)
@@ -489,12 +493,13 @@ public:
         ClipID owner;
         double sampleRate = 0.0;
         int blockSize = 0;
+        uint64_t generation = 0;
         std::vector<std::shared_ptr<Entry>> entries;
     };
 
     RetainedEditChain retainEditChain(const ClipID& clipId) const
     {
-        RetainedEditChain result{clipId,sampleRate_,blockSize_,{}};
+        RetainedEditChain result{clipId,sampleRate_,blockSize_,editPreparationGeneration_,{}};
         if (auto it=entriesByClip_.find(clipId); it!=entriesByClip_.end())
             result.entries=it->second;
         return result;
@@ -506,6 +511,7 @@ public:
     {
         if (chain.owner.isEmpty() || chain.entries.empty()
             || chain.sampleRate!=sampleRate_ || chain.blockSize!=blockSize_
+            || chain.generation!=editPreparationGeneration_
             || entriesByClip_.find(chain.owner)!=entriesByClip_.end()) return false;
         for (const auto& entry:chain.entries)
             if (!entry || entry->clipId!=chain.owner) return false;
@@ -767,6 +773,7 @@ private:
     std::map<ClipID, std::vector<std::shared_ptr<Entry>>> entriesByClip_;
     juce::MidiBuffer scratchMidi_;
     uint64_t nextInstanceId_ = 1;
+    uint64_t editPreparationGeneration_ = 0;
 
     // ── C4: published immutable entries for the audio thread ─────────────
     using EntriesSnapshot = std::map<ClipID, std::vector<std::shared_ptr<Entry>>>;
