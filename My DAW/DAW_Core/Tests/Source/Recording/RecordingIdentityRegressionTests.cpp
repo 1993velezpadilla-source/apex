@@ -181,6 +181,64 @@ public:
         if (survivingBeat != nullptr)
             expectEquals (survivingBeat->getTrackID(), juce::String ("TRK_1"));
 
+        beginTest("Record Redo preserves stable clip identity and rejects collisions");
+        for(int cycle=0;cycle<32;++cycle)
+        {
+            expect(command.tryExecute());
+            expect(clips.getClip(recordedId)!=nullptr);
+            expect(audioFiles.hasAudio(recordedId));
+            expect(command.tryUndo());
+            expect(clips.getClip(recordedId)==nullptr);
+            expect(!audioFiles.hasAudio(recordedId));
+            expect(takeFile.existsAsFile());
+        }
+        auto* collision=clips.recreateClipFromStateWithId(beatState,recordedId);
+        expect(collision!=nullptr);
+        expect(!command.tryExecute());
+        expect(clips.getClip(recordedId)==collision);
+        clips.deleteClip(recordedId);
+
+        beginTest("Multitrack Redo rejects missing media before changing any lane");
+        DAW::TrackManager recordingTracks;
+        DAW::ClipManager recordingClips;
+        DAW::AudioFileManager recordingFiles;
+        auto* lead=recordingTracks.createTrack("Lead");
+        auto* backing=recordingTracks.createTrack("Backing");
+        if(!lead || !backing) {expect(false);return;}
+        std::vector<DAW::RecordAudioTakeCommand::Take> multi;
+        std::vector<DAW::RecordAudioTakeCommand::PlaylistChange> changes;
+        const auto secondaryFile=tempDir.getChildFile("backing.wav");
+        expect(writeFixture(secondaryFile,128,0.125f));
+        for(auto* track:{lead,backing})
+        {
+            const auto before=track->getPlaylistState().createCopy();
+            auto state=takeState.createCopy();
+            state.setProperty("trackID",track->getID(),nullptr);
+            state.setProperty("playlistId",track->createPlaylist(),nullptr);
+            const auto file=track==lead?takeFile:secondaryFile;
+            state.setProperty("sourceFile",file.getFullPathName(),nullptr);
+            state.setProperty("length",juce::int64(128),nullptr);
+            auto* clip=recordingClips.recreateClipFromState(state);
+            if(!clip) {expect(false);return;}
+            expect(recordingFiles.loadForClip(clip->getID(),file,false).success);
+            multi.push_back({clip->getState(),file,clip->getID()});
+            changes.push_back({track->getID(),before,track->getPlaylistState().createCopy()});
+        }
+        DAW::RecordAudioTakeCommand pass(recordingClips,&recordingFiles,multi,&recordingTracks,changes);
+        expect(pass.tryExecute());
+        expect(pass.tryUndo());
+        const auto moved=secondaryFile.getSiblingFile("backing-recovery.wav");
+        expect(secondaryFile.moveFileTo(moved));
+        expect(!pass.tryExecute());
+        expectEquals(recordingClips.getAllClips().size(),0);
+        expect(lead->getPlaylistState().isEquivalentTo(changes[0].before));
+        expect(backing->getPlaylistState().isEquivalentTo(changes[1].before));
+        expect(moved.moveFileTo(secondaryFile));
+        expect(pass.tryExecute());
+        expect(recordingClips.getClip(multi[0].currentId)!=nullptr);
+        expect(recordingClips.getClip(multi[1].currentId)!=nullptr);
+        expect(pass.tryUndo());
+
         beginTest ("duplicate persisted IDs are diagnosed before publication");
 
         const DAW::ClipID duplicateId ("CLIP_DUPLICATE");
