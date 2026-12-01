@@ -1,0 +1,112 @@
+name: Live Tune V3 independent Android ARM64 research APK
+on:
+  push:
+    branches: [experiment/apex-live-tune-v3-isolated]
+    paths:
+      - 'Research/LiveTuneV3/Native/**'
+      - 'Research/LiveTuneV3/Prototype/*.h'
+      - '.github/workflows/live-tune-v3-android.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install JUCE host build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends git ninja-build cmake pkg-config xvfb libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev libgtk-3-dev libwebkit2gtk-4.1-dev libcurl4-openssl-dev
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install pinned Android SDK / NDK
+        run: |
+          test -n "$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;26.3.11579264"
+      - name: Checkout JUCE 8.0.12
+        run: |
+          mkdir -p third_party
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+      - uses: actions/cache/restore@v4
+        id: projucer-cache
+        with:
+          path: /tmp/apex-juce-host
+          key: apex-juce-8.0.12-projucer-ubuntu-24-04-v1
+      - name: Build host Projucer if not cached
+        run: |
+          if ! find /tmp/apex-juce-host -type f -name Projucer -perm /111 2>/dev/null | grep -q .; then
+            cmake -S third_party/JUCE -B /tmp/apex-juce-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DJUCE_BUILD_EXTRAS=ON -DJUCE_BUILD_EXAMPLES=OFF
+            cmake --build /tmp/apex-juce-host --target Projucer --parallel 2
+          fi
+      - uses: actions/cache/save@v4
+        if: steps.projucer-cache.outputs.cache-hit != 'true'
+        with:
+          path: /tmp/apex-juce-host
+          key: apex-juce-8.0.12-projucer-ubuntu-24-04-v1
+      - name: Export only the isolated V3 app
+        run: |
+          set -euo pipefail
+          PROJUCER=$(find /tmp/apex-juce-host -type f -name Projucer -perm /111 | head -n 1)
+          test -x "$PROJUCER"
+          xvfb-run -a "$PROJUCER" --resave Research/LiveTuneV3/Native/APEXLiveTuneV3Research.jucer
+          test -f Research/LiveTuneV3/Native/Builds/Android/gradlew
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0,"Android/scripts")
+          from pin_full_exporter_ndk import pin_ndk_version
+          p=Path("Research/LiveTuneV3/Native/Builds/Android/app/build.gradle")
+          p.write_text(pin_ndk_version(p.read_text()))
+          manifest=Path("Research/LiveTuneV3/Native/Builds/Android/app/src/main/AndroidManifest.xml")
+          import xml.etree.ElementTree as ET
+          root=ET.parse(manifest).getroot()
+          ns="{http://schemas.android.com/apk/res/android}"
+          assert any(x.get(ns+"name")=="android.permission.RECORD_AUDIO" for x in root.findall("uses-permission"))
+          PY
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: v3-android-gradle-juce8.0.12-v1
+      - name: Build release-optimized APK
+        working-directory: Research/LiveTuneV3/Native/Builds/Android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 assembleRelease
+      - name: Sign and validate independent ARM64 preview
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p "$HOME/.android" v3-android-apk
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -storetype JKS -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          mapfile -t apks < <(find Research/LiveTuneV3/Native/Builds/Android/app/build/outputs/apk -type f -name '*release*.apk')
+          test "${#apks[@]}" -eq 1
+          "$tools/zipalign" -f -p 4 "${apks[0]}" /tmp/v3-aligned.apk
+          output="v3-android-apk/APEX-Live-Tune-V3-Research-ARM64.apk"
+          "$tools/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$output" /tmp/v3-aligned.apk
+          "$tools/apksigner" verify --verbose "$output"
+          unzip -Z1 "$output" > /tmp/v3-entries
+          grep -qx 'lib/arm64-v8a/libjuce_jni.so' /tmp/v3-entries
+          grep -qx 'classes.dex' /tmp/v3-entries
+          if grep '^lib/' /tmp/v3-entries | grep -v '^lib/arm64-v8a/'; then exit 1; fi
+          "$tools/aapt" dump badging "$output" | tee v3-android-apk/APK-IDENTITY.txt
+          grep -F "package: name='com.xziel.apex.livetunev3research'" v3-android-apk/APK-IDENTITY.txt
+          grep -F "android.permission.RECORD_AUDIO" v3-android-apk/APK-IDENTITY.txt
+          cp Research/LiveTuneV3/Native/ANDROID_MONITOR_README.txt v3-android-apk/
+          sha256sum "$output" > v3-android-apk/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Live-Tune-V3-Android-ARM64-RESEARCH
+          path: v3-android-apk/
+          if-no-files-found: error
+          retention-days: 14
