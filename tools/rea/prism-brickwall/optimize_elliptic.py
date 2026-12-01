@@ -2,16 +2,16 @@ import numpy as np
 from scipy import signal
 import json
 
-def run():
+def run(baseline=False):
     rows=[]
-    for ripple in (.01,.025,.05,.075,.1):
-      for reject in (99.5,100.,105.):
+    for ripple in ((.1,) if baseline else (.01,.025,.05,.075,.1)):
+      for reject in ((100.,) if baseline else (99.5,100.,105.)):
         cases=[]
         for fs in (44100,48000,96000,192000):
           for fc in (100,1000,8000):
             for hp in (False,True):
               wp=fc*(1.1 if hp else .9); ws=fc*(.8 if hp else 1.2)
-              order,wn=signal.ellipord(wp,ws,ripple,reject,fs=fs)
+              order,wn=(12,fc) if baseline else signal.ellipord(wp,ws,ripple,reject,fs=fs)
               sos=signal.ellip(order,ripple,reject,wn,btype='highpass' if hp else 'lowpass',fs=fs,output='sos')
               anchor=fs/2 if hp else 0
               sos[0,:3]/=abs(signal.sosfreqz(sos,worN=[anchor],fs=fs)[1][0])
@@ -31,4 +31,5 @@ def run():
         rows.append(dict(ripple=ripple,reject=reject,cases=len(cases),passed=sum(x['passed'] for x in cases),max_order=max(x['order'] for x in cases),min_order=min(x['order'] for x in cases),pass_db=max(x['pass_db'] for x in cases),stop_db=max(x['stop_db'] for x in cases),settle_ms=max(x['settle_ms'] for x in cases),delay_ms=max(x['delay_ms'] for x in cases),details=cases))
     return rows
 if __name__=='__main__':
-    print(json.dumps(run(),indent=2))
+    import sys
+    print(json.dumps(run('--baseline' in sys.argv),indent=2))
