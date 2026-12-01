@@ -18,12 +18,16 @@ original = core.read_text(encoding="utf-8")
 modified = original
 
 
-def exactly_one(old, new):
+def replace_expected(old, new, expected):
     global modified
     count = modified.count(old)
-    if count != 1:
-        raise RuntimeError(f"Expected unique production DSP anchor, found {count}: {old[:100]}")
-    modified = modified.replace(old, new, 1)
+    if count != expected:
+        raise RuntimeError(f"Expected {expected} production DSP anchors, found {count}: {old[:100]}")
+    modified = modified.replace(old, new, expected)
+
+
+def exactly_one(old, new):
+    replace_expected(old, new, 1)
 
 
 for header in ("ApexTuneLiveSettings.h", "ApexTuneLiveVoiceControl.h"):
@@ -41,12 +45,13 @@ exactly_one(
     "                stretch_.setTransposeFactor(std::pow(2.0f,smooth_/12.0f));",
     """                const float corrected=enabled_?experimentalDownshift(smooth_,frequency_):smooth_;
                 stretch_.setTransposeFactor(std::pow(2.0f,corrected/12.0f));""")
-exactly_one(
-    "                stretch_.setTransposeFactor(std::exp2(smooth_/12.0f));",
-    """                const float corrected=enabled_?experimentalDownshift(smooth_,frequency_):smooth_;
-                stretch_.setTransposeFactor(std::exp2(corrected/12.0f));""")
-exactly_one("private:\n    PitchTracker tracker_;",
-"""private:
+# Both the fixed control clock and spectral resume restore the transpose.
+# Preserve each call site's existing indentation and keep the expected count
+# explicit, so future production edits cannot silently escape this experiment.
+replace_expected("std::exp2(smooth_/12.0f)",
+                 "std::exp2((enabled_?experimentalDownshift(smooth_,frequency_):smooth_)/12.0f)", 2)
+exactly_one("    PitchTracker tracker_;",
+"""
     // Measured direct-shifter transfer inverse. These knots apply ONLY to
     // stationary synthetic A3/A4, +25/+30c, 48kHz, 40ms, not human voice.
     // Avoid extrapolating either shift amount or vocal pitch to A2/soprano.
