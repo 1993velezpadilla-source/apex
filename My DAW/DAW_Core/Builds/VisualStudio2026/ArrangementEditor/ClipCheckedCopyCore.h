@@ -379,6 +379,91 @@ namespace ArrangementEditor
         return true;
     }
 
+    struct PlaylistEditSpan
+    {
+        DAW::ClipID id;
+        DAW::TrackID track;
+        juce::String playlist;
+        int64_t start=0,length=0;
+    };
+
+    // Pure preflight: the outgoing IDs may still be live at this point.
+    // All other material must remain untouched, including audio introduced
+    // by another editor or an asynchronous completion since the last redo.
+    inline bool playlistEditSpansClear(DAW::ClipManager& clips,
+        const std::vector<PlaylistEditSpan>& incoming,
+        const std::set<DAW::ClipID>& outgoing)
+    {
+        for (const auto& span:incoming)
+        {
+            if (span.id.isEmpty() || span.track.isEmpty() || span.playlist.isEmpty()
+                || span.start<0 || span.length<=0
+                || span.start>std::numeric_limits<int64_t>::max()-span.length)
+                return false;
+            for (auto* other:clips.getClipsOnTrack(span.track))
+            {
+                if (!other || other->getPlaylistId()!=span.playlist
+                    || outgoing.count(other->getID())) continue;
+                int64_t first=0,last=0;
+                if (!playlistClipSpan(*other,first,last)
+                    || (first<span.start+span.length && last>span.start)) return false;
+            }
+        }
+        return true;
+    }
+
+    inline std::vector<PlaylistEditSpan> playlistOriginalSpans(
+        const std::vector<ClipCheckedCopy::Snapshot>& snapshots)
+    {
+        std::vector<PlaylistEditSpan> result;
+        for (const auto& item:snapshots)
+            result.push_back({item.id,item.state.getProperty("trackID").toString(),
+                item.state.getProperty("playlistId").toString(),
+                (int64_t)(juce::int64)item.state.getProperty("startPosition"),
+                (int64_t)(juce::int64)item.state.getProperty("length")});
+        return result;
+    }
+
+    inline std::vector<PlaylistEditSpan> playlistCopySpans(
+        const std::vector<ClipCheckedCopy::Snapshot>& snapshots,
+        const std::vector<ClipCheckedCopy::Destination>& destinations)
+    {
+        std::vector<PlaylistEditSpan> result;
+        if (snapshots.size()!=destinations.size()) return result;
+        for(size_t i=0;i<destinations.size();++i)
+        {
+            const auto& d=destinations[i];
+            result.push_back({d.id,d.track,d.playlist,d.start,
+                (int64_t)(juce::int64)snapshots[i].state.getProperty("length")});
+        }
+        return result;
+    }
+
+    inline std::function<bool(bool)> playlistReplacementPreflight(DAW::ClipManager& clips,
+        std::vector<PlaylistEditSpan> before,std::vector<PlaylistEditSpan> after,
+        std::function<bool()> guard)
+    {
+        return [&clips,before=std::move(before),after=std::move(after),guard=std::move(guard)](bool applying)
+        {
+            if (!guard || !guard() || after.empty()) return false;
+            const auto& outgoing=applying?before:after;
+            const auto& incoming=applying?after:before;
+            std::set<DAW::ClipID> ids;
+            for(const auto& span:outgoing)
+            {
+                auto* live=clips.getClip(span.id);
+                int64_t first=0,last=0;
+                if (!live || live->getTrackID()!=span.track || live->getPlaylistId()!=span.playlist
+                    || !playlistClipSpan(*live,first,last) || first!=span.start
+                    || span.length<=0 || last-first!=span.length || !ids.insert(span.id).second)
+                    return false;
+            }
+            for(const auto& span:incoming)
+                if (!ids.count(span.id) && clips.getClip(span.id)) return false;
+            return playlistEditSpansClear(clips,incoming,ids);
+        };
+    }
+
     // One history entry for removing covered destination clips and applying
     // a checked Copy/Move. Child operations have no UI completion callbacks;
     // notify only after the entire edit has succeeded.
@@ -386,17 +471,19 @@ namespace ArrangementEditor
     {
     public:
         using Changed = ClipCheckedDelete::Changed;
+        using Preflight = std::function<bool(bool)>;
         ClipCheckedPlaylistReplace(std::unique_ptr<DAW::Command> remove,
-            std::unique_ptr<DAW::Command> transfer, juce::String label, Changed changed = {})
+            std::unique_ptr<DAW::Command> transfer, juce::String label, Changed changed = {}, Preflight preflight = {})
             : remove_(std::move(remove)), transfer_(std::move(transfer)),
-              label_(std::move(label)), changed_(std::move(changed)) {}
+              label_(std::move(label)), changed_(std::move(changed)), preflight_(std::move(preflight)) {}
         juce::String getDescription() const override { return label_; }
         juce::String getCategory() const override { return "Comping"; }
         void execute() override { (void)tryExecute(); }
         void undo() override { (void)tryUndo(); }
         bool tryExecute() override
         {
-            if (applied_ || !remove_ || !transfer_ || !remove_->tryExecute()) return false;
+            if (applied_ || !remove_ || !transfer_ || (preflight_ && !preflight_(true))
+                || !remove_->tryExecute()) return false;
             if (!transfer_->tryExecute())
             {
                 const bool restored = remove_->tryUndo();
@@ -410,7 +497,7 @@ namespace ArrangementEditor
         }
         bool tryUndo() override
         {
-            if (!applied_ || !transfer_->tryUndo()) return false;
+            if (!applied_ || (preflight_ && !preflight_(false)) || !transfer_->tryUndo()) return false;
             if (!remove_->tryUndo())
             {
                 const bool restored = transfer_->tryExecute();
@@ -426,6 +513,7 @@ namespace ArrangementEditor
         std::unique_ptr<DAW::Command> remove_, transfer_;
         juce::String label_;
         Changed changed_;
+        Preflight preflight_;
         bool applied_ = false;
     };
 }
