@@ -147,6 +147,35 @@ public:
             clip->setSourceEndSample(120);
             ids.push_back(clip->getID());
         }
+        beginTest("Audition changes playback only, preserving Main, Comp Target and clip state");
+        const auto persistentPlaylist=track->getPlaylistState();
+        std::vector<juce::ValueTree> clipStates;
+        for(const auto& id:ids) clipStates.push_back(clips.getClip(id)->getState().createCopy());
+        auto expectAudible=[&](size_t expected)
+        {
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(tracks,clips);
+            for(size_t i=0;i<ids.size();++i)
+            {
+                auto* live=clips.getClip(ids[i]);
+                expect(live && live->isPlaylistAudible()==(i==expected));
+                if(live) expect(live->getState().isEquivalentTo(clipStates[i]));
+            }
+            expect(track->getPlaylistState().isEquivalentTo(persistentPlaylist));
+            expectEquals(track->getMainPlaylistId(),alternate);
+            expectEquals(track->getTargetPlaylistId(),target);
+        };
+        for(int cycle=0;cycle<32;++cycle)
+        {
+            expectAudible(0);
+            expect(track->soloPlaylistLane(target));
+            expectAudible(2);
+            expect(track->soloPlaylistLane(target));
+            expectAudible(1);
+            expect(!track->soloPlaylistLane("invalid-audition-lane"));
+            expectAudible(1);
+            expect(track->soloPlaylistLane("main"));
+        }
+        expectAudible(0);
         auto& lane=automation.getOrCreateLane(trackId,DAW::AutomationLaneCore::makeClipGainParameterId(ids[3]));
         lane.addPoint(1000,0.4f);
         lane.addPoint(1099,0.8f);

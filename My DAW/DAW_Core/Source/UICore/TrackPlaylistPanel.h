@@ -78,6 +78,18 @@ public:
         repaint();
     }
 
+    void visibilityChanged() override
+    {
+        if (isVisible()) return;
+        ++contextGeneration_;
+        renamePlaylistId_.clear();
+        renameEditor_.setVisible(false);
+        selectionDragging_ = false;
+        selectionStart_ = selectionEnd_ = -1;
+        selectedPlaylist_.clear();
+        batch_.clear();
+    }
+
     void setInlineTakeHeight(int pixels)
     {
         const int height = juce::jlimit(TrackPlaylistInlineLayoutCore::minTakeHeight,
@@ -379,8 +391,8 @@ public:
             {
                 if (track->getAuditionPlaylistId().isNotEmpty())
                 {
-                    track->soloPlaylistLane({});
-                    notifyMutation();
+                    if (modificationAllowed() && track->soloPlaylistLane({}))
+                        notifyMutation();
                     return true;
                 }
             }
@@ -837,12 +849,14 @@ private:
         const auto originTrack = trackId_;
         const auto generation = ++contextGeneration_;
         const auto manifestAtOpen=track->getPlaylistState();
-        const auto validContext = [weakThis, originTrack, generation, id, manifestAtOpen]() -> Track*
+        const auto auditionAtOpen=track->getAuditionPlaylistId();
+        const auto validContext = [weakThis, originTrack, generation, id, manifestAtOpen, auditionAtOpen]() -> Track*
         {
             if (!weakThis || weakThis->contextGeneration_ != generation
                 || weakThis->trackId_ != originTrack) return nullptr;
             auto* t = weakThis->tracks_.getTrack(originTrack);
-            if (!t || !t->getPlaylistState().isEquivalentTo(manifestAtOpen)) return nullptr;
+            if (!t || !t->getPlaylistState().isEquivalentTo(manifestAtOpen)
+                || t->getAuditionPlaylistId()!=auditionAtOpen) return nullptr;
             return weakThis->visiblePlaylistIds(*t).contains(id) ? t : nullptr;
         };
         const auto selectedAtOpen = selectedPlaylist_;

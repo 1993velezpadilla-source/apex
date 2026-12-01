@@ -930,21 +930,29 @@ public:
                     }
                     juce::PopupMenu menu;
                     juce::Component::SafePointer<TrackRow> weak(this);
+                    const auto manifestAtOpen=track_.getPlaylistState();
+                    const auto auditionAtOpen=track_.getAuditionPlaylistId();
+                    const auto mayEdit=[weak,manifestAtOpen,auditionAtOpen]
+                    {
+                        return weak && (!weak->onCanModifyPlaylists || weak->onCanModifyPlaylists())
+                            && weak->track_.getPlaylistState().isEquivalentTo(manifestAtOpen)
+                            && weak->track_.getAuditionPlaylistId()==auditionAtOpen;
+                    };
                     menu.addItem("Show as Main", true, id == track_.getMainPlaylistId(),
-                        [weak, id] {
-                            if (weak && weak->track_.showPlaylistAsMain(id))
+                        [weak, id, mayEdit] {
+                            if (mayEdit() && weak->track_.showPlaylistAsMain(id))
                                 if (weak->onPlaylistStateChanged)
                                     weak->onPlaylistStateChanged(weak->track_.getID());
                         });
                     menu.addItem("Set Comp Target", true, id == track_.getTargetPlaylistId(),
-                        [weak, id] {
-                            if (weak && weak->track_.setTargetPlaylist(id))
+                        [weak, id, mayEdit] {
+                            if (mayEdit() && weak->track_.setTargetPlaylist(id))
                                 if (weak->onPlaylistStateChanged)
                                     weak->onPlaylistStateChanged(weak->track_.getID());
                         });
                     menu.addItem("Audition / Solo", true, id == track_.getAuditionPlaylistId(),
-                        [weak, id] {
-                            if (weak && weak->track_.soloPlaylistLane(id))
+                        [weak, id, mayEdit] {
+                            if (mayEdit() && weak->track_.soloPlaylistLane(id))
                                 if (weak->onPlaylistStateChanged)
                                     weak->onPlaylistStateChanged(weak->track_.getID());
                         });
@@ -1469,7 +1477,14 @@ private:
         juce::PopupMenu menu, mainMenu, targetMenu, renameMenu, recordingMenu;
         juce::Component::SafePointer<TrackRow> weak(this);
         const bool canEdit = !onCanModifyPlaylists || onCanModifyPlaylists();
-        const auto mayEdit = [weak] { return weak && (!weak->onCanModifyPlaylists || weak->onCanModifyPlaylists()); };
+        const auto manifestAtOpen = track_.getPlaylistState();
+        const auto auditionAtOpen = track_.getAuditionPlaylistId();
+        const auto mayEdit = [weak,manifestAtOpen,auditionAtOpen]
+        {
+            return weak && (!weak->onCanModifyPlaylists || weak->onCanModifyPlaylists())
+                && weak->track_.getPlaylistState().isEquivalentTo(manifestAtOpen)
+                && weak->track_.getAuditionPlaylistId()==auditionAtOpen;
+        };
         const bool expanded = playlistExtraHeight_>0;
         menu.addItem(expanded ? "Hide Takes" : "Show Takes",true,false,[weak,expanded]
         {
