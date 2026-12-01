@@ -1099,6 +1099,28 @@ public:
                         expectEquals(int(positions.size()),2);
                         expect(!ArrangementEditor::planPlaylistReplacementTails(original,1030,1070,
                             original.audio->sampleRate*2,pieces,positions));
+                        // Range promotion uses the intersection rather than the exterior.
+                        std::vector<Copy::Snapshot> promoted;
+                        std::vector<Copy::Destination> promotedDest;
+                        expect(ArrangementEditor::planPlaylistReplacementTails(original,1020,1060,
+                            original.audio->sampleRate,promoted,promotedDest,true));
+                        expectEquals(int(promoted.size()),1);
+                        if(promoted.size()==1 && promotedDest.size()==1)
+                        {
+                            expectEquals((int)promotedDest[0].start,1020);
+                            expectEquals((int)promoted[0].state.getProperty("sourceStartSample"),reverse?60:40);
+                            expectEquals((int)promoted[0].state.getProperty("sourceEndSample"),reverse?100:80);
+                            expectEquals((int)promoted[0].state.getProperty("length"),40);
+                            expectEquals((int)promoted[0].state.getProperty("fadeInLength"),0);
+                            expectEquals((int)promoted[0].state.getProperty("fadeOutLength"),0);
+                        }
+                        expect(!ArrangementEditor::planPlaylistReplacementTails(original,1002,1060,
+                            original.audio->sampleRate,promoted,promotedDest,true));
+                        expectEquals(int(promoted.size()),1);
+                        expect(ArrangementEditor::planPlaylistReplacementTails(original,900,1200,
+                            original.audio->sampleRate,promoted,promotedDest,true));
+                        expectEquals(int(promoted.size()),2);
+                        if(promoted.size()==2) expect(promoted[1].state.isEquivalentTo(original.state));
                         // 48 kHz source into 24 kHz project: exact two-sample stride.
                         auto halfRate=original;
                         halfRate.state=state.createCopy();
