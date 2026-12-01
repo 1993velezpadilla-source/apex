@@ -4,6 +4,7 @@
 #include "../../../Source/AutomationCore/AutomationManagerCore.h"
 #include "../../../Source/VocalTuneCore/ApexTuneProjectStateCore.h"
 #include <functional>
+#include <map>
 
 namespace ArrangementEditor
 {
@@ -70,10 +71,18 @@ namespace ArrangementEditor
             if (plugins && plugins->hasPluginsForClip(s.id)) return false;
             return !automation || automation->captureClipAutomationState(s.id,pluginIds(s)).getNumChildren()==0;
         }
-        bool restore(const Snapshot& s) const
+        bool restore(const Snapshot& s,
+            const DAW::ClipRegionPluginCore::RetainedEditChain* retained=nullptr) const
         {
-            if (s.fx && !s.fx->empty()
-                && (!plugins || !formats || !plugins->restoreClipState(s.id,*s.fx,*formats))) return false;
+            if (s.fx && !s.fx->empty())
+            {
+                if (!plugins) return false;
+                if (retained && plugins->canRestoreRetainedEditChain(*retained))
+                {
+                    if (!plugins->restoreRetainedEditChain(*retained)) return false;
+                }
+                else if (!formats || !plugins->restoreClipState(s.id,*s.fx,*formats)) return false;
+            }
             if (s.automation.isValid() && s.automation.getNumChildren()>0
                 && (!automation || !automation->restoreClipAutomationState(s.automation,{s.id},pluginIds(s))))
                 return false;
@@ -101,10 +110,12 @@ namespace ArrangementEditor
 
         ClipCheckedDelete(DAW::ClipManager& clips, DAW::AudioFileManager& files,
             std::vector<Snapshot> snapshots, juce::String label, Guard guard,
-            Validate validate, Changed changed = {}, CheckedClipFx fx = {})
+            Validate validate, Changed changed = {}, CheckedClipFx fx = {},
+            bool retainRuntimeFx = false)
             : clips_(clips), files_(files), snapshots_(std::move(snapshots)),
               label_(std::move(label)), guard_(std::move(guard)),
-              validate_(std::move(validate)), changed_(std::move(changed)), fx_(fx) {}
+              validate_(std::move(validate)), changed_(std::move(changed)), fx_(fx),
+              retainRuntimeFx_(retainRuntimeFx) {}
 
         juce::String getDescription() const override { return label_; }
         juce::String getCategory() const override { return "Clip"; }
@@ -168,7 +179,13 @@ namespace ArrangementEditor
         bool remove(const Snapshot& s)
         {
             const auto& id=s.id;
-            if (!clips_.deleteClip(id)) return false;
+            if (retainRuntimeFx_ && fx_.plugins && s.fx && !s.fx->empty())
+            {
+                auto chain=fx_.plugins->retainEditChain(id);
+                if (chain.entries.size()!=s.fx->size()) return false;
+                retainedFx_[id]=std::move(chain);
+            }
+            if (!clips_.deleteClip(id)) { retainedFx_.erase(id); return false; }
             fx_.remove(s);
             if (files_.getCachedAudioSnapshot(id)) files_.unloadClip(id);
             return true;
@@ -183,7 +200,17 @@ namespace ArrangementEditor
                 (void)remove(s);
                 return false;
             }
-            if (!fx_.restore(s)) { (void)remove(s); return false; }
+            const auto retained=retainedFx_.find(s.id);
+            if (!fx_.restore(s,retained==retainedFx_.end()?nullptr:&retained->second))
+            {
+                // Keep the detached original chain available for retry;
+                // cleanup must not replace it with a failed partial restore.
+                (void)clips_.deleteClip(s.id);
+                fx_.remove(s);
+                if (files_.getCachedAudioSnapshot(s.id)) files_.unloadClip(s.id);
+                return false;
+            }
+            retainedFx_.erase(s.id);
             clip->notifyStateRestored();
             return true;
         }
@@ -195,6 +222,8 @@ namespace ArrangementEditor
         Validate validate_;
         Changed changed_;
         CheckedClipFx fx_;
+        bool retainRuntimeFx_ = false;
+        std::map<DAW::ClipID,DAW::ClipRegionPluginCore::RetainedEditChain> retainedFx_;
         bool deleted_ = false;
     };
 }
