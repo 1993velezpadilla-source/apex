@@ -217,7 +217,7 @@ namespace ArrangementEditor::GlueRender
                 || (tuning_ && tuning_->hasEditingState(mergedId_))
                 || (noExternalEffects_ && !noExternalEffects_(mergedId_))) return false;
             for (const auto& o : originals_)
-                if (!vacant(o.id)) return false;
+                if (!vacant(o.id) || !restoreSpanIsClear(o)) return false;
 
             std::vector<const Original*> restored;
             for (const auto& o : originals_)
@@ -268,8 +268,7 @@ namespace ArrangementEditor::GlueRender
             for (auto* other : clips_.getAllClips())
             {
                 if (!other || other->getTrackID() != merged.getTrackID()
-                    || other->getPlaylistId() != merged.getPlaylistId()
-                    || !other->isPlaylistAudible()) continue;
+                    || other->getPlaylistId() != merged.getPlaylistId()) continue;
                 bool selected = false;
                 for (const auto& o : originals_) if (o.id == other->getID()) { selected = true; break; }
                 if (selected) continue;
@@ -278,6 +277,29 @@ namespace ArrangementEditor::GlueRender
                 const auto position = other->getStartPosition();
                 if (position < 0 || length <= 0 || position > std::numeric_limits<std::int64_t>::max() - length
                     || (position < end && position + length > start)) return false;
+            }
+            return true;
+        }
+
+        // Undo is just as destructive as apply: never restore into material
+        // introduced after Glue, even while this playlist is not audible.
+        bool restoreSpanIsClear(const Original& original) const
+        {
+            DAW::AudioClip shape(original.id,"Glue undo span");
+            shape.restoreState(original.state);
+            const auto start=shape.getStartPosition();
+            const auto length=shape.getProcessedTimelineLength();
+            if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length)
+                return false;
+            for(auto* other:clips_.getClipsOnTrack(shape.getTrackID()))
+            {
+                if(!other || other->getID()==mergedId_ || other->getPlaylistId()!=shape.getPlaylistId())
+                    continue;
+                const auto* audio=dynamic_cast<const DAW::AudioClip*>(other);
+                const auto first=other->getStartPosition();
+                const auto span=audio?audio->getProcessedTimelineLength():other->getLength();
+                if(first<0 || span<=0 || first>std::numeric_limits<int64_t>::max()-span
+                    || (first<start+length && first+span>start)) return false;
             }
             return true;
         }
@@ -302,6 +324,13 @@ namespace ArrangementEditor::GlueRender
             auto* clip = clips_.recreateClipFromStateWithId(o.state, o.id);
             if (!clip) return false;
             files_.shareSnapshotForClip(o.audio, o.id);
+            const auto restored=files_.getCachedAudioSnapshot(o.id);
+            if (!restored || !o.audio || &restored->getBufferRef()!=&o.audio->getBufferRef()
+                || restored->sampleRate!=o.audio->sampleRate)
+            {
+                remove(o.id);
+                return false;
+            }
             if (o.tuning && (!tuning_ || !tuning_->restoreEditSnapshot(o.id, *o.tuning)))
             {
                 remove(o.id);
