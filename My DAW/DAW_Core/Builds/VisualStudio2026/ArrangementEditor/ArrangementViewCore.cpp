@@ -7900,8 +7900,8 @@ namespace ArrangementEditor
                 hasTarget|=p.id==target;
             }
             return hasSource && (hasTarget || creating)
-                && (!creating || track->getPlaylistState().isEquivalentTo(before)
-                    || track->getPlaylistState().isEquivalentTo(after));
+                && (!creating || playlistMetadataMatches(track->getPlaylistState(),before)
+                    || playlistMetadataMatches(track->getPlaylistState(),after));
         };
         if (!guard()) return fail();
         std::vector<DAW::ClipID> sourceIds,targetIds;

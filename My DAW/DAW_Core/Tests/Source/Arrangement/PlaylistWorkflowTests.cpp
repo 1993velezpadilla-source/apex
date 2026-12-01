@@ -510,6 +510,44 @@ public:
                 expect(track->getPlaylistState().isEquivalentTo(afterPlaylists));
                 expect(clips.getState().isEquivalentTo(applied)); // Stable fragment IDs across redo.
             }
+            // Navigation is not a structural edit and must not strand the
+            // preceding transfer in history. Both changed roles survive.
+            const juce::String manualTarget=ownTarget?juce::String("main"):lane;
+            expect(track->showPlaylistAsMain(lane));
+            expect(track->setTargetPlaylist(manualTarget));
+            expect(track->soloPlaylistLane(lane));
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(tracks,clips);
+            for(int cycle=0;cycle<4;++cycle)
+            {
+                expect(history.undo());
+                expectEquals(track->getMainPlaylistId(),lane);
+                expectEquals(track->getTargetPlaylistId(),manualTarget);
+                expectEquals(track->getAuditionPlaylistId(),lane);
+                auto* restoredSource=clips.getClip(sourceId);
+                expect(restoredSource!=nullptr);
+                if(restoredSource) expect(restoredSource->getState().isEquivalentTo(originalSource));
+                expect(history.redo());
+                expectEquals(track->getMainPlaylistId(),lane);
+                expectEquals(track->getTargetPlaylistId(),manualTarget);
+                expectEquals(track->getAuditionPlaylistId(),lane);
+                expect(clips.getState().isEquivalentTo(applied));
+            }
+            // Removing the currently auditioned new lane restores a valid
+            // audible state, never an orphaned playlist UUID.
+            expect(track->soloPlaylistLane(destination));
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(tracks,clips);
+            expect(history.undo());
+            expect(track->getAuditionPlaylistId().isEmpty());
+            expect(history.redo());
+            expect(track->getAuditionPlaylistId().isEmpty());
+            // Structural metadata still rejects stale history without damage.
+            const auto originalName=track->getPlaylists().back().name;
+            expect(track->renamePlaylist(destination,"External rename"));
+            const auto stale=track->getPlaylistState();
+            expect(!history.undo());
+            expect(track->getPlaylistState().isEquivalentTo(stale));
+            expect(clips.getState().isEquivalentTo(applied));
+            expect(track->renamePlaylist(destination,originalName));
             const auto lateId=seed(destination,0.4f);
             auto* late=clips.getClip(lateId);
             if(late){late->setStartPosition(60);late->setLength(20);}
@@ -522,4 +560,67 @@ public:
     }
 };
 static PlaylistNewDestinationWorkflowTests playlistNewDestinationWorkflowTests;
+
+class PlaylistCreateRoleHistoryTests final : public juce::UnitTest
+{
+public:
+    PlaylistCreateRoleHistoryTests():juce::UnitTest("playlist.create.role.history.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        for(bool duplicate : {false,true}) for(bool auditionBefore : {false,true})
+        {
+            beginTest("New/Duplicate history follows surviving role changes; duplicate="
+                +juce::String(duplicate?1:0)+" auditionBefore="+juce::String(auditionBefore?1:0));
+            DAW::TrackManager tracks;
+            DAW::ClipManager clips;
+            DAW::AudioFileManager files;
+            ArrangementEditor::ArrangementViewCore core;
+            core.setAudioEngineBridge(&clips,&files,&tracks,48000);
+            bool stopped=true;
+            core.glueTransportStopped=[&] {return stopped;};
+            core.glueProjectFile=[] {return juce::File();};
+            auto& history=DAW::CommandManager::getInstance();
+            history.clearHistory();
+            struct Clear {~Clear(){DAW::CommandManager::getInstance().clearHistory();}} clear;
+            auto* track=tracks.createTrack("Role navigation");
+            if(!track){expect(false);continue;}
+            const auto laneA=track->createPlaylist(),laneB=track->createPlaylist();
+            track->showPlaylistAsMain("main"); track->setTargetPlaylist("main");
+            if(auditionBefore) track->soloPlaylistLane(laneA);
+            const auto before=track->getPlaylistState();
+            expect(core.createPlaylistChecked(track->getID(),duplicate?laneA:juce::String()));
+            const auto created=track->getMainPlaylistId();
+            expect(created!="main" && created!=laneA && created!=laneB);
+            expect(track->getAuditionPlaylistId().isEmpty());
+            // With no later navigation, command-owned role/audition changes
+            // retain the existing exact snapshot Undo/Redo behavior.
+            expect(history.undo());
+            expect(track->getPlaylistState().isEquivalentTo(before));
+            expectEquals(track->getAuditionPlaylistId(),auditionBefore?laneA:juce::String());
+            expect(history.redo());
+            expectEquals(track->getMainPlaylistId(),created);
+            expect(track->showPlaylistAsMain(laneA));
+            expect(track->setTargetPlaylist(laneB));
+            expect(track->soloPlaylistLane(laneB));
+            stopped=false;
+            expect(!history.undo()); // Still no structural edit during playback.
+            stopped=true;
+            for(int cycle=0;cycle<8;++cycle)
+            {
+                expect(history.undo());
+                expectEquals(static_cast<int>(track->getPlaylists().size()),3);
+                expectEquals(track->getMainPlaylistId(),laneA);
+                expectEquals(track->getTargetPlaylistId(),laneB);
+                expectEquals(track->getAuditionPlaylistId(),laneB);
+                expect(history.redo());
+                expectEquals(static_cast<int>(track->getPlaylists().size()),4);
+                expectEquals(track->getMainPlaylistId(),laneA);
+                expectEquals(track->getTargetPlaylistId(),laneB);
+                expectEquals(track->getAuditionPlaylistId(),laneB);
+            }
+        }
+    }
+};
+static PlaylistCreateRoleHistoryTests playlistCreateRoleHistoryTests;
 }

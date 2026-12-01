@@ -207,6 +207,25 @@ namespace ArrangementEditor
         bool applied_=false;
     };
 
+    // Main/Target are navigation roles, not playlist membership. Changing
+    // those roles must not strand a valid structural edit in Undo history.
+    // Every other root property and all ordered lane metadata remain guarded.
+    inline bool playlistMetadataMatches(const juce::ValueTree& actual,const juce::ValueTree& expected)
+    {
+        if (!actual.isValid() || !expected.isValid() || actual.getType()!=expected.getType()
+            || actual.getNumChildren()!=expected.getNumChildren()) return false;
+        for (const auto& root : {actual,expected})
+            for (int i=0;i<root.getNumProperties();++i)
+            {
+                const auto key=root.getPropertyName(i);
+                if (key!=juce::Identifier("main") && key!=juce::Identifier("target") && actual.getProperty(key)!=expected.getProperty(key))
+                    return false;
+            }
+        for (int i=0;i<actual.getNumChildren();++i)
+            if (!actual.getChild(i).isEquivalentTo(expected.getChild(i))) return false;
+        return true;
+    }
+
     // New/Duplicate Playlist is one history step. Do not publish a new Main
     // until all copied audio and edit attachments have been restored.
     class ClipCheckedCreatePlaylist final : public DAW::Command
@@ -230,10 +249,10 @@ namespace ArrangementEditor
         {
             if(applied_ || !guard_ || !guard_()) return false;
             auto* track=tracks_.getTrack(trackId_);
-            if(!track || !track->getPlaylistState().isEquivalentTo(before_)
-                || track->getAuditionPlaylistId()!=audition_ || !laneMatches({})) return false;
+            if(!track || !playlistMetadataMatches(track->getPlaylistState(),before_)
+                || !laneMatches({})) return false;
             if(copy_ && !copy_->tryExecute()) return false;
-            track->restorePlaylistState(after_);
+            restoreWithNavigation(*track,before_,after_,audition_,{});
             applied_=true;
             if(changed_) changed_(true);
             return true;
@@ -242,17 +261,42 @@ namespace ArrangementEditor
         {
             if(!applied_ || !guard_ || !guard_()) return false;
             auto* track=tracks_.getTrack(trackId_);
-            if(!track || !track->getPlaylistState().isEquivalentTo(after_)
-                || track->getAuditionPlaylistId().isNotEmpty()
+            if(!track || !playlistMetadataMatches(track->getPlaylistState(),after_)
                 || !laneMatches(expectedClips_)) return false;
             if(copy_ && !copy_->tryUndo()) return false;
-            track->restorePlaylistState(before_);
-            if(audition_.isNotEmpty()) track->soloPlaylistLane(audition_);
+            restoreWithNavigation(*track,after_,before_,{},audition_);
             applied_=false;
             if(changed_) changed_(false);
             return true;
         }
     private:
+        static void restoreWithNavigation(DAW::Track& track,const juce::ValueTree& expected,
+            const juce::ValueTree& desired,const juce::String& expectedAudition,const juce::String& desiredAudition)
+        {
+            auto next=desired.createCopy();
+            const auto current=track.getPlaylistState();
+            auto exists=[&](const juce::String& id)
+            {
+                for (int i=0;i<next.getNumChildren();++i)
+                    if(next.getChild(i).getProperty("id").toString()==id) return true;
+                return false;
+            };
+            for (const char* key : {"main","target"})
+            {
+                const auto id=current.getProperty(key).toString();
+                // Retain a later explicit role selection if its lane survives.
+                // Otherwise restore this command's corresponding prior role.
+                if(id!=expected.getProperty(key).toString() && exists(id))
+                    next.setProperty(key,id,nullptr);
+            }
+            auto audition=track.getAuditionPlaylistId();
+            if(audition==expectedAudition || (audition.isNotEmpty() && !exists(audition)))
+                audition=desiredAudition;
+            if(audition.isNotEmpty() && !exists(audition)) audition.clear();
+            // Publish once, after both membership and audible-lane state exist.
+            track.restorePlaylistState(next,false);
+            track.soloPlaylistLane(audition);
+        }
         bool laneMatches(const std::set<DAW::ClipID>& expected) const
         {
             std::set<DAW::ClipID> actual;
