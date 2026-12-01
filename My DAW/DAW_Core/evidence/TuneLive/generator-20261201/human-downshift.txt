@@ -1,0 +1,12 @@
+RESEARCH_TWIN_OFF_SHIPPING_HQ40_BITEXACT_PASS prefix=vocadito_human samples=650820
+APEX TUNE LIVE — EXPERIMENTAL DOWN-SHIFT / HUMAN SINGING
+Public license: VOCADITO_REGISTER_MATRIX_LICENSE.txt / VOCADITO_LICENSE_AND_EVIDENCE.txt
+Production HQ40 and APEX GUI were NOT CHANGED.
+Twin OFF reproduced production HQ40 sample-for-sample.
+NONSHIPPING downshift candidate uses 48kHz stationary synthetic A3/A4 lookup knots. Human voice results do NOT prove musical quality.
+Voiced tracker was measured after 40ms sample-alignment on the source. Steady note needs 16 YIN updates.
+No latency improvement; no human preference ABX yet.
+Input sample_rate=44100 channels=1 seconds=14.7578 candidate_peak=0.461507 candidate_rms=0.0738981 candidate_clipped_samples=0
+SHIPPING_HQ40 valid_paired_frames=636 source_abs_nearest_chromatic_median_cents=27.857 output_abs_nearest_chromatic_median_cents=5.863 paired_median_cents_improvement=20.745 octave_detector_disagreements=6 other_note_detector_disagreements=0 output_voiced_updates=642
+NONSHIPPING_RESEARCH_COMPENSATED valid_paired_frames=636 source_abs_nearest_chromatic_median_cents=27.784 output_abs_nearest_chromatic_median_cents=5.963 paired_median_cents_improvement=20.108 octave_detector_disagreements=6 other_note_detector_disagreements=2 output_voiced_updates=644
+RESEARCH_HUMAN_DOWNSHIFT_AB_PASS prefix=vocadito_human output=vocadito_human_research_compensated.wav

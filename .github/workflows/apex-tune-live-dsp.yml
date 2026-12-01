@@ -50,6 +50,11 @@ jobs:
           g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
             "My DAW/DAW_Core/Tests/TuneLive/test_realtime_tracking.cpp" -o tune_live_tracking_test
           ./tune_live_tracking_test
+          g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+            -isystem "My DAW/DAW_Core/Source/ThirdParty" \
+            -isystem "My DAW/DAW_Core/Source/ThirdParty/signalsmith-stretch" \
+            "My DAW/DAW_Core/Tests/TuneLive/test_spectral_stereo_detector.cpp" -o tune_live_stereo_detector
+          ./tune_live_stereo_detector
           g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
             -isystem "My DAW/DAW_Core/Source/ThirdParty" \
             -isystem "My DAW/DAW_Core/Source/ThirdParty/signalsmith-stretch" \
@@ -225,6 +230,8 @@ jobs:
           tune_live_preset_test.exe || exit /b 1
           cl /nologo /std:c++17 /EHsc /O2 /Fe:tune_live_tracking_test.exe "My DAW/DAW_Core/Tests/TuneLive/test_realtime_tracking.cpp" || exit /b 1
           tune_live_tracking_test.exe || exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /I "My DAW/DAW_Core/Source/ThirdParty" /I "My DAW/DAW_Core/Source/ThirdParty/signalsmith-stretch" /Fe:tune_live_stereo_detector.exe "My DAW/DAW_Core/Tests/TuneLive/test_spectral_stereo_detector.cpp" || exit /b 1
+          tune_live_stereo_detector.exe || exit /b 1
           cl /nologo /std:c++17 /EHsc /O2 /I "My DAW/DAW_Core/Source/ThirdParty" /I "My DAW/DAW_Core/Source/ThirdParty/signalsmith-stretch" /Fe:tune_live_wet_test.exe "My DAW/DAW_Core/Tests/TuneLive/test_wet_audio.cpp" || exit /b 1
           tune_live_wet_test.exe || exit /b 1
           cl /nologo /std:c++17 /EHsc /O2 /I "My DAW/DAW_Core/Source/ThirdParty" /I "My DAW/DAW_Core/Source/ThirdParty/signalsmith-stretch" /Fe:tune_live_matrix_test.exe "My DAW/DAW_Core/Tests/TuneLive/test_rt_matrix.cpp" || exit /b 1

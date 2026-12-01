@@ -1,0 +1,18 @@
+{
+  "baseline_commit": "22321f714e96d1bd210efe8c41f31ebe3de14bf9",
+  "compiler": "GCC 14, C++17",
+  "new_cases": 36,
+  "new_cases_failed": 0,
+  "asan_ubsan": "pass, leak scanning disabled because ptrace prevents LeakSanitizer in this executor",
+  "cpp_new_sentinel": "0 allocations during actual production processing",
+  "scope": "Synthetic PCM and portable production DSP; no Android device xrun, human listening or Antares parity certification.",
+  "tests": [
+    "stereo detector",
+    "variable callbacks",
+    "RT PDC matrix",
+    "no C++ new",
+    "spectral resume",
+    "wet audio",
+    "prepare lifecycle"
+  ]
+}
