@@ -1,4 +1,4 @@
-name: EVO Lab Win32 build
+name: EVO Lab Windows bridge build
 on:
   push:
     branches: [experiment/apex-evo-lab]
@@ -12,13 +12,20 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [Win32, x64]
     steps:
       - uses: actions/checkout@v4
-      - name: Configure Win32 helper
-        run: cmake -S experiments/evo-lab -B build/evo-lab -A Win32
+      - name: Configure helper and protocol tests
+        run: cmake -S experiments/evo-lab -B build/evo-lab -A ${{ matrix.arch }}
       - name: Build release
         run: cmake --build build/evo-lab --config Release
-      - name: Publish helper only
+      - name: Test protocol
+        run: ctest --test-dir build/evo-lab -C Release --output-on-failure
+      - name: Publish Win32 helper only
+        if: matrix.arch == 'Win32'
         uses: actions/upload-artifact@v4
         with:
           name: apex-live-tune-v2-win32-probe
