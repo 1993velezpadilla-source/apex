@@ -4,6 +4,7 @@
 #include "ApexPointerPolicy.h"
 #include "TrackPlaylistInlineLayoutCore.h"
 #include "PlaylistWaveformGeometryCore.h"
+#include "../SoundEngineCore/ApexSourceReadContractCore.h"
 #include <map>
 #include <set>
 #include <cmath>
@@ -123,6 +124,7 @@ public:
     std::function<bool(const TrackID&,const juce::StringArray&,const juce::String&)> onEditChecked;
     std::function<bool(const TrackID&,const juce::String&)> onCreateChecked;
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t)> onPromoteChecked;
+    std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t)> onMoveChecked;
 
     // Clicking the always-visible arrow in the owning TrackList header must
     // promote only a real phrase selection from THAT take, never stale ranges
@@ -409,6 +411,11 @@ public:
             && key.getKeyCode() == juce::KeyPress::upKey)
         {
             promote(); // Windows Pro Tools comp-promotion shortcut
+            return true;
+        }
+        if (mods.isShiftDown() && mods.isAltDown() && key.getKeyCode()=='M')
+        {
+            movePhrase(); // APEX keyboard equivalent; does not change the host's global shortcuts.
             return true;
         }
         if (mods.isShiftDown() && !mods.isAltDown()
@@ -868,9 +875,14 @@ private:
         const int count=static_cast<int>(std::min(low.size(),high.size()));
         const int total=audio->getBufferRef().getNumSamples();
         if (count<=0 || total<=0) return; // Loading/absent audio is also absent in the arranger.
-        const int64_t first=std::clamp<int64_t>(clip.getSourceStartSample(),0,total);
-        const int64_t last=clip.getSourceEndSample()>first
-            ? std::clamp<int64_t>(clip.getSourceEndSample(),first,total) : total;
+        const auto bounds=SoundEngine::ApexSourceReadContractCore::makeSourceBounds(
+            clip.getSourceOffset(),clip.getSourceStartSample(),clip.getSourceEndSample(),total);
+        if (!bounds.valid || !std::isfinite(audio->sampleRate) || audio->sampleRate<=0) return;
+        const double used=std::min(static_cast<double>(bounds.sourceEndBound-bounds.sourceStartBound),
+            static_cast<double>(clip.getLength())*audio->sampleRate/sampleRate_);
+        if (!std::isfinite(used) || used<=0) return;
+        const double first=clip.isReversed()?bounds.sourceEndBound-used:bounds.sourceStartBound;
+        const double last=clip.isReversed()?bounds.sourceEndBound:bounds.sourceStartBound+used;
         const auto dirty=g.getClipBounds();
         const int begin=std::max(dirty.getX(),static_cast<int>(std::max(left,static_cast<double>(dirty.getX()))));
         const int end=std::min(dirty.getRight(),static_cast<int>(std::min(right,static_cast<double>(dirty.getRight()))));
@@ -889,7 +901,8 @@ private:
             for (int k=a+1;k<=b;++k)
             { minimum=std::min(minimum,low[static_cast<size_t>(k)]); maximum=std::max(maximum,high[static_cast<size_t>(k)]); }
             const float gain=clip.getGain()*PlaylistWaveformGeometryCore::fadeGain(
-                (x+0.5-left)/width*length,length,clip.getFadeInLength(),clip.getFadeOutLength());
+                (x+0.5-left)/width*length,length,clip.getFadeInLength(),clip.getFadeOutLength(),
+                clip.getFadeInCurve(),clip.getFadeOutCurve());
             const float upper=centre-std::clamp(maximum*gain,-1.0f,1.0f)*half;
             const float lower=centre-std::clamp(minimum*gain,-1.0f,1.0f)*half;
             columns.addWithoutMerging({static_cast<float>(x),std::min(upper,lower),1.0f,std::max(1.0f,std::abs(lower-upper))});
@@ -958,6 +971,15 @@ private:
             track->getTargetPlaylistId(),selectionStart_,selectionEnd_))
             notifyMutation();
         else reportError("This phrase could not be copied safely. Check source audio, locks and processing.");
+    }
+    void movePhrase()
+    {
+        auto* track=tracks_.getTrack(trackId_);
+        if (!track || !modificationAllowed(true)
+            || !canPromoteForLane(trackId_,selectedPlaylist_)) return;
+        if (onMoveChecked && onMoveChecked(trackId_,selectedPlaylist_,
+            track->getTargetPlaylistId(),selectionStart_,selectionEnd_)) notifyMutation();
+        else reportError("This phrase could not be moved safely. Check source audio, locks and processing.");
     }
     void openPlaylistMenu(const juce::String& id, juce::Point<int> anchor)
     {
@@ -1137,7 +1159,16 @@ private:
                 weakThis->navigateTake(1);
             }
         });
-        menu.addSubMenu("Navigate Takes",navigation,!batch_.mode && batch_.ids.isEmpty() && visible.size()>1);
+        navigation.addSeparator();
+        navigation.addItem("Move Highlight to Target",canStructure && canPromoteForLane(trackId_,id),false,
+            [weakThis,validContext,selectedAtOpen,startAtOpen,endAtOpen,targetAtOpen]
+        {
+            auto* t=validContext();
+            if (t && weakThis->selectedPlaylist_==selectedAtOpen
+                && weakThis->selectionStart_==startAtOpen && weakThis->selectionEnd_==endAtOpen
+                && t->getTargetPlaylistId()==targetAtOpen) weakThis->movePhrase();
+        });
+        menu.addSubMenu("Navigate / Transfer",navigation,!batch_.mode && batch_.ids.isEmpty());
         const auto mainAtOpen = track->getMainPlaylistId();
         menu.addItem("Duplicate Main", canStructure, false, [weakThis, validContext, mainAtOpen]
         {

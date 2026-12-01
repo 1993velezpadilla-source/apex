@@ -7832,12 +7832,20 @@ namespace ArrangementEditor
                 duplicateSource.isEmpty()?"New Playlist":"Duplicate Playlist"));
     }
 
-    bool ArrangementViewCore::promotePlaylistRangeChecked(const DAW::TrackID& trackId,
+    bool ArrangementViewCore::promotePlaylistRangeChecked(const DAW::TrackID& track,
         const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
+    { return transferPlaylistRangeChecked(track,source,target,begin,end,false); }
+
+    bool ArrangementViewCore::movePlaylistRangeChecked(const DAW::TrackID& track,
+        const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
+    { return transferPlaylistRangeChecked(track,source,target,begin,end,true); }
+
+    bool ArrangementViewCore::transferPlaylistRangeChecked(const DAW::TrackID& trackId,
+        const juce::String& source,const juce::String& target,int64_t begin,int64_t end,bool moveSource)
     {
         auto fail=[this]()
         {
-            if (onClipEditInfoChanged) onClipEditInfoChanged("Cannot safely promote this range. Stop playback and check locks, processing and source audio.");
+            if (onClipEditInfoChanged) onClipEditInfoChanged("Cannot safely transfer this range. Stop playback and check locks, processing and source audio.");
             return false;
         };
         if (begin<0 || end<=begin || source==target || source.isEmpty() || target.isEmpty()
@@ -7897,6 +7905,14 @@ namespace ArrangementEditor
         for (auto& d:dest) d.playlist=target;
         for (const auto& item:covered)
             if (!planPlaylistReplacementTails(item,begin,end,rate,pieces,dest)) return fail();
+        if (moveSource)
+        {
+            // Cut the source only in the same checked replacement transaction.
+            // Its retained edges keep exact source coordinates and attachments.
+            for (const auto& item:from)
+                if (!planPlaylistReplacementTails(item,begin,end,rate,pieces,dest)) return fail();
+            covered.insert(covered.end(),from.begin(),from.end());
+        }
         // Source overlaps need a separate layered-comp policy, never silently
         // pick one region. All emitted intervals must be disjoint.
         for (size_t i=0;i<dest.size();++i)
@@ -7904,7 +7920,8 @@ namespace ArrangementEditor
             {
                 const auto li=(int64_t)(juce::int64)pieces[i].state.getProperty("length");
                 const auto lj=(int64_t)(juce::int64)pieces[j].state.getProperty("length");
-                if (dest[i].start<dest[j].start+lj && dest[j].start<dest[i].start+li) return fail();
+                if (dest[i].track==dest[j].track && dest[i].playlist==dest[j].playlist
+                    && dest[i].start<dest[j].start+lj && dest[j].start<dest[i].start+li) return fail();
             }
         const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
         auto copyGuard=[guard,manager,pieces,dest,safe]()
@@ -7914,22 +7931,24 @@ namespace ArrangementEditor
                 if (manager->getClip(d.id) && !safe->playlistClipUnlocked(d.id)) return false;
             return true;
         };
-        auto changed=[safe,tracks,manager](bool applied)
+        auto changed=[safe,tracks,manager,moveSource](bool applied)
         {
             if (!safe) return;
             DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
             safe->refreshAutoCrossfadesForAllTracks();
             if (safe->onClipEditInfoChanged)
-                safe->onClipEditInfoChanged(applied?"Promoted highlight to target":"Playlist promotion undone");
+                safe->onClipEditInfoChanged(moveSource ? (applied?"Moved highlight to target":"Playlist move undone")
+                    : (applied?"Promoted highlight to target":"Playlist promotion undone"));
         };
         auto validate=[safe,manager](const DAW::ClipID& id)
         {
             return safe && manager->getClip(id) && safe->playlistClipUnlocked(id);
         };
+        const juce::String label=moveSource?"Move Playlist Selection":"Promote Playlist Selection";
         std::unique_ptr<DAW::Command> action;
         if (covered.empty())
             action=std::make_unique<ClipCheckedCopy>(*manager,*files,pieces,dest,
-                "Promote Playlist Selection",copyGuard,changed,fx);
+                label,copyGuard,changed,fx);
         else
         {
             auto preflight=playlistReplacementPreflight(*manager,playlistOriginalSpans(covered),
@@ -7939,7 +7958,7 @@ namespace ArrangementEditor
             auto copy=std::make_unique<ClipCheckedCopy>(*manager,*files,pieces,dest,
                 "Copy selected phrase and retain edges",copyGuard,ClipCheckedCopy::Changed{},fx);
             action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),std::move(copy),
-                "Promote Playlist Selection",changed,preflight);
+                label,changed,preflight);
         }
         return DAW::CommandManager::getInstance().executeChecked(std::move(action)) || fail();
     }

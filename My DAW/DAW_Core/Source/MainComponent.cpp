@@ -2269,7 +2269,7 @@ MainComponent::MainComponent()
     playlistPanel_->onRevealTake = [this](int top,int height)
     {
         if (!timelineViewport_ || !arrangement_ || !playlistPanel_) return;
-        const auto bounds=arrangement_->getLocalArea(playlistPanel_.get(),{0,top,1,height});
+        const auto bounds=arrangement_->getLocalArea(playlistPanel_.get(),juce::Rectangle<int>{0,top,1,height});
         const auto position=timelineViewport_->getViewPosition();
         const int available=timelineViewport_->getViewHeight();
         // Leave the pinned ruler/transport strip clear when revealing a take.
@@ -2293,6 +2293,12 @@ MainComponent::MainComponent()
         const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
     {
         return activeExportLifecycleGeneration_ == 0 && arrangement_ && arrangement_->promotePlaylistRangeChecked(track,source,target,begin,end);
+    };
+    playlistPanel_->onMoveChecked = [this](const DAW::TrackID& track,
+        const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_
+            && arrangement_->movePlaylistRangeChecked(track,source,target,begin,end);
     };
     playlistPanel_->onSelectionChanged = [this]
     {

@@ -33,5 +33,12 @@ int main()
     assert(G::fadeGain(50,100,20,20)==1); ++checks;
     assert(G::fadeGain(90,100,20,20)==0.5f); ++checks;
     assert(G::fadeGain(100,100,20,20)==0); ++checks;
+    for (int in=0;in<4;++in) for(int out=0;out<4;++out) for(int t=0;t<=100;++t)
+    {
+        const auto expected=DAW::SoundEngine::ApexClipGainFadeCore::fade(t,100,30,40,in,out);
+        assert(std::abs(G::fadeGain(t,100,30,40,in,out)-expected)<1e-6f); ++checks;
+    }
+    const auto fractional=G::sourceWindow(0,1,17.25,200.75,false);
+    assert(fractional.valid && fractional.first==17.25 && fractional.last==200.75); ++checks;
     std::cout<<"Playlist source-window/reverse/fade geometry: "<<checks<<" checks passed\n";
 }

@@ -1,5 +1,7 @@
 #include <JuceHeader.h>
 #include "../../../Source/UICore/TrackPlaylistPanel.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementViewCore.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticDspCore.h"
 
 namespace
 {
@@ -80,6 +82,18 @@ public:
             if(lane) expectEquals(lane->id,lanes[i]);
             expectEquals(top,i*66);
         }
+        beginTest("Move shortcut uses the selected phrase and explicit Comp Target");
+        int moveRequests=0;
+        panel.onMoveChecked=[&](const DAW::TrackID& id,const juce::String& from,
+            const juce::String& target,int64_t begin,int64_t end)
+        {
+            expectEquals(id,track->getID()); expectEquals(from,lanes[0]);
+            expectEquals(target,juce::String("main"));
+            expectEquals(begin,int64_t(39)); expectEquals(end,int64_t(139));
+            ++moveRequests; return true;
+        };
+        expect(panel.keyPressed(juce::KeyPress('M',juce::ModifierKeys::shiftModifier|juce::ModifierKeys::altModifier,0)));
+        expectEquals(moveRequests,1);
         beginTest("Playback blocks structural promotion while Shift+S still auditions and Escape restores Main");
         structural=false;
         expect(!panel.canPromoteForLane(track->getID(),lanes[0]));
@@ -114,8 +128,11 @@ public:
         pcm->buffer.clear();
         pcm->buffer.setSample(0,10,0.9f);
         pcm->buffer.setSample(0,160,0.3f);
-        DAW::AudioFileManager::rebuildWaveformOverview(*pcm);
         files.shareSnapshotForClip(pcm,clip->getID());
+        // Build the fixture overview through the public renderer, without a WAV.
+        juce::Image overview(juce::Image::ARGB,8,8,true);
+        juce::Graphics overviewGraphics(overview);
+        files.drawWaveform(clip->getID(),overviewGraphics,{0.f,0.f,8.f,8.f},0,200,juce::Colours::white);
         panel.followArrangementTimeline(0,48000);
         auto render=[&]
         {
@@ -134,13 +151,137 @@ public:
         const auto forward=render();
         expect(peaks(forward,181)>0);
         expectEquals(peaks(forward,539),0);
-        expectEquals(forward.getPixelAt(500,50).getARGB(),juce::uint32(0xff315977));
-        expectEquals(forward.getPixelAt(570,50).getARGB(),juce::uint32(0xff0e111c));
+        expect(forward.getPixelAt(500,50)==juce::Colour(0xff315977));
+        expect(forward.getPixelAt(570,50)==juce::Colour(0xff0e111c));
         clip->setReversed(true);
         const auto reverse=render();
         expectEquals(peaks(reverse,181),0);
         expect(peaks(reverse,539)>0);
+        beginTest("Legacy sourceOffset is honored even when sourceStartSample remains zero");
+        clip->setReversed(false);
+        clip->setSourceOffset(20);
+        clip->setLength(180);
+        const auto slipped=render();
+        expectEquals(peaks(slipped,181),0);
+
     }
 };
 static PlaylistWorkflowTests playlistWorkflowTests;
+
+class PlaylistMoveWorkflowTests final : public juce::UnitTest
+{
+public:
+    PlaylistMoveWorkflowTests():juce::UnitTest("playlist.move.target.history.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        for (bool reversed : {false,true}) for (int stride : {1,2})
+        {
+            beginTest("Checked move retains exact source/target PCM, fades and history; reverse="
+                +juce::String(reversed?1:0)+" stride="+juce::String(stride));
+            DAW::TrackManager tracks;
+            DAW::ClipManager clips;
+            DAW::AudioFileManager files;
+            DAW::AutomationManagerCore automation;
+            DAW::ClipRegionPluginCore fx;
+            juce::AudioPluginFormatManager formats;
+            fx.prepare(48000,128);
+            ArrangementEditor::ArrangementViewCore core;
+            core.setAudioEngineBridge(&clips,&files,&tracks,48000,&fx,&formats);
+            core.setAutomationManager(&automation);
+            bool stopped=true;
+            core.glueTransportStopped=[&] {return stopped;};
+            core.glueHasVocalTuneState=[](const DAW::ClipID&) {return false;};
+            core.glueProjectFile=[] {return juce::File();};
+            auto& history=DAW::CommandManager::getInstance();
+            history.clearHistory();
+            struct Clear { ~Clear(){DAW::CommandManager::getInstance().clearHistory();} } clear;
+            auto* track=tracks.createTrack("Vocal move");
+            if(!track){expect(false);return;}
+            const auto lane=track->createPlaylist();
+            track->showPlaylistAsMain("main");
+            track->setTargetPlaylist("main");
+            auto seed=[&](const juce::String& playlist,float value)
+            {
+                auto* clip=clips.createAudioClip("Phrase",juce::File());
+                if(!clip) return DAW::ClipID();
+                clip->setTrackID(track->getID());
+                clip->setPlaylistId(playlist);
+                clip->setLength(200);
+                clip->setSourceOffset(0);
+                clip->setSourceStartSample(0);
+                clip->setSourceEndSample(200*stride);
+                clip->setReversed(reversed);
+                clip->setFadeInLength(20);
+                clip->setFadeOutLength(20);
+                auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+                pcm->sampleRate=48000*stride;
+                pcm->buffer.setSize(1,200*stride);
+                for(int i=0;i<200*stride;++i)pcm->buffer.setSample(0,i,value+float(i%37)/1000.f);
+                files.shareSnapshotForClip(pcm,clip->getID());
+                return clip->getID();
+            };
+            const auto sourceId=seed(lane,0.2f),targetId=seed("main",-0.2f);
+            if(sourceId.isEmpty()||targetId.isEmpty()){expect(false);return;}
+            const auto originalSource=clips.getClip(sourceId)->getState().createCopy();
+            const auto originalTarget=clips.getClip(targetId)->getState().createCopy();
+            auto render=[&](const juce::String& playlist)
+            {
+                std::vector<float> output(200,0);
+                for(auto* item:clips.getClipsOnTrack(track->getID()))
+                {
+                    auto* audio=dynamic_cast<DAW::AudioClip*>(item);
+                    if(!audio || audio->getPlaylistId()!=playlist)continue;
+                    ArrangementEditor::GlueRender::StaticClipDsp dsp;
+                    const auto count=int(audio->getLength());
+                    juce::AudioBuffer<float> block(2,count);
+                    if(!dsp.prepare(*audio,files.getCachedAudioSnapshot(audio->getID()),48000,audio->getGain())
+                        || !dsp.renderNext(block,count)) {expect(false);continue;}
+                    for(int i=0;i<count;++i)
+                    {
+                        const int at=int(audio->getStartPosition())+i;
+                        if(at>=0 && at<200)output[size_t(at)]+=block.getSample(0,i);
+                    }
+                }
+                return output;
+            };
+            const auto beforeSource=render(lane),beforeTarget=render("main");
+            stopped=false;
+            expect(!core.movePlaylistRangeChecked(track->getID(),lane,"main",50,100));
+            expect(!history.canUndo());
+            stopped=true;
+            expect(core.movePlaylistRangeChecked(track->getID(),lane,"main",50,100));
+            const auto applied=clips.getState().createCopy();
+            for(int cycle=0;cycle<8;++cycle)
+            {
+                const auto movedSource=render(lane),movedTarget=render("main");
+                for(int i=0;i<200;++i)
+                {
+                    expectEquals(movedSource[size_t(i)],i>=50&&i<100?0.0f:beforeSource[size_t(i)]);
+                    expectEquals(movedTarget[size_t(i)],i>=50&&i<100?beforeSource[size_t(i)]:beforeTarget[size_t(i)]);
+                }
+                expectEquals(track->getMainPlaylistId(),juce::String("main"));
+                expectEquals(track->getTargetPlaylistId(),juce::String("main"));
+                expect(history.undo());
+                auto* source=clips.getClip(sourceId);
+                auto* target=clips.getClip(targetId);
+                expect(source && target);
+                if(source)expect(source->getState().isEquivalentTo(originalSource));
+                if(target)expect(target->getState().isEquivalentTo(originalTarget));
+                expect(!history.canUndo()); // The entire move is one command.
+                expect(history.redo());
+                expect(clips.getState().isEquivalentTo(applied)); // Stable fragment IDs across redo.
+            }
+            const auto lateId=seed(lane,0.4f);
+            auto* late=clips.getClip(lateId);
+            if(late){late->setStartPosition(60);late->setLength(20);}
+            expect(!history.undo()); // Never overwrite a recording added in the cut range.
+            expect(clips.deleteClip(lateId));
+            files.unloadClip(lateId);
+            expect(history.undo());
+            expect(clips.getClip(sourceId)!=nullptr && clips.getClip(targetId)!=nullptr);
+        }
+    }
+};
+static PlaylistMoveWorkflowTests playlistMoveWorkflowTests;
 }
