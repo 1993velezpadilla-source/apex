@@ -31,3 +31,25 @@ jobs:
           name: apex-live-tune-v2-win32-probe
           path: build/evo-lab/Release/evo_probe.exe
           if-no-files-found: error
+  ipc-roundtrip:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build worker x86
+        run: |
+          cmake -S experiments/evo-lab -B build/evo-x86 -A Win32
+          cmake --build build/evo-x86 --config Release
+      - name: Build client x64
+        run: |
+          cmake -S experiments/evo-lab -B build/evo-x64 -A x64
+          cmake --build build/evo-x64 --config Release
+      - name: Cross-process transport test (no proprietary DSP)
+        run: '& .\build\evo-x64\Release\bridge_client.exe .\build\evo-x86\Release\evo_probe.exe --test'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apex-live-tune-v2-ipc-lab
+          path: |
+            build/evo-x86/Release/evo_probe.exe
+            build/evo-x64/Release/bridge_client.exe
+          if-no-files-found: error
