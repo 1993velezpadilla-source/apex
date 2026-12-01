@@ -1,0 +1,36 @@
+name: REA offline Ghidra provider
+on:
+  push:
+    branches: [experiment/apex-live-tune-v3-isolated]
+    paths: [.github/workflows/rea-offline-ghidra.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.ref == 'refs/heads/experiment/apex-live-tune-v3-isolated'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Package public Ghidra distribution and Java runtime
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --output ghidra.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip
+          echo '2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67  ghidra.zip' | sha256sum --check
+          mkdir -p offline-provider
+          split -b 80M -d -a 2 ghidra.zip offline-provider/ghidra.part-
+          tar -C "$JAVA_HOME" -czf jdk25.tar.gz .
+          split -b 80M -d -a 2 jdk25.tar.gz offline-provider/jdk25.part-
+          sha256sum ghidra.zip jdk25.tar.gz > offline-provider/SHA256SUMS
+          ls -lh offline-provider
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rea-offline-ghidra-jdk25
+          path: ${{ runner.temp }}/offline-provider/
+          compression-level: 0
+          retention-days: 7
