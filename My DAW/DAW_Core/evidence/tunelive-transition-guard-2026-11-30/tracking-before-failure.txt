@@ -1,0 +1,29 @@
+rate=44100 target_hz=65.4064 output_cents=-0.00612256 changed_pcm_ms=31.8594
+rate=44100 target_hz=110 output_cents=0.0211386 changed_pcm_ms=21.2698
+rate=44100 target_hz=195.998 output_cents=-0.115501 changed_pcm_ms=13.5374
+rate=44100 target_hz=440 output_cents=-0.703939 changed_pcm_ms=8.75283
+rate=44100 target_hz=830.609 output_cents=-0.44746 changed_pcm_ms=6.93878
+rate=48000 target_hz=65.4064 output_cents=-0.00179984 changed_pcm_ms=32.2917
+rate=48000 target_hz=110 output_cents=-0.0179192 changed_pcm_ms=21.2708
+rate=48000 target_hz=195.998 output_cents=0.0713644 changed_pcm_ms=12.4375
+rate=48000 target_hz=440 output_cents=0.53099 changed_pcm_ms=8.33333
+rate=48000 target_hz=830.609 output_cents=2.33857 changed_pcm_ms=7.22917
+rate=96000 target_hz=65.4064 output_cents=-0.00179998 changed_pcm_ms=32.3021
+rate=96000 target_hz=110 output_cents=-0.0179864 changed_pcm_ms=21.2604
+rate=96000 target_hz=195.998 output_cents=0.0715252 changed_pcm_ms=12.4583
+rate=96000 target_hz=440 output_cents=0.529231 changed_pcm_ms=8.33333
+rate=96000 target_hz=830.609 output_cents=2.36184 changed_pcm_ms=7.21875
+rate=192000 target_hz=65.4064 output_cents=-0.00180537 changed_pcm_ms=32.3073
+rate=192000 target_hz=110 output_cents=-0.0179684 changed_pcm_ms=21.2656
+rate=192000 target_hz=195.998 output_cents=0.0715577 changed_pcm_ms=12.4583
+rate=192000 target_hz=440 output_cents=0.528767 changed_pcm_ms=8.33333
+rate=192000 target_hz=830.609 output_cents=2.35674 changed_pcm_ms=7.21875
+fastest_retune_cases=50 post_detection_target_shift_ms=0.994792 post_detection_first_pcm_delta_ms=0.375
+bypass_on_bank_release_cases=1 worst_first_sample_step=0
+vibrato_dry_cents=18.3755 hard_cents=2.59508 preserved_cents=18.983 preserved_center_cents=0.933523
+note_transition_cases=96 max_peak_ratio=1.44179 max_correction_sample_step=0.161671
+note_bank_handoffs=144 max_first_sample_handoff_step=3.72529e-09
+research_phase=0 eight_stereo_inserts_48k128_p95_ms=0.526222 callback_cpp_allocations=0
+Tracking release sample=62103 active_hz=0 count=1
+Tracking airy-voice short_drop_bank_releases=0 sustained_silence_releases=1 max_correction_step=0.18
+Tracking pitch dropout click guard

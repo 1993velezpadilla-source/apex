@@ -1,0 +1,23 @@
+[
+  {
+    "file": "Auto-Tune_Evo_VST.dll",
+    "bytes": 8790016,
+    "machine": "0x14c",
+    "version_strings": {
+      "CompanyName": "Antares Audio Technologies",
+      "FileDescription": "Professional Pitch Correction Software",
+      "FileVersion": "6.0.9",
+      "InternalName": "Auto-Tune Evo",
+      "LegalCopyright": "\u00a9 2009 Antares Audio Technologies",
+      "OriginalFilename": "Auto-Tune_Evo_VST.dll",
+      "ProductName": "Auto-Tune Evo VST PC",
+      "ProductVersion": "6.0.9"
+    }
+  },
+  {
+    "file": "Auto-Tune Pro.vst3",
+    "bytes": 44975616,
+    "machine": "0x8664",
+    "version_strings": {}
+  }
+]

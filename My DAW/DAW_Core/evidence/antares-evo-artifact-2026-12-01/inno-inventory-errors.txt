@@ -1,0 +1,6 @@
+Warning: Unexpected data while converting from Windows-1252 to UTF-8.
+Stream error while parsing setup headers!
+ ├─ detected setup version: 5.2.0
+ └─ error reason: basic_ios::clear: iostream error
+If you are sure the setup file is not corrupted, consider 
+filing a bug report at https://innoextract.constexpr.org/issues
