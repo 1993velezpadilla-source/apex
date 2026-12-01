@@ -1096,6 +1096,10 @@ private:
                     "compact portrait / short landscape Dynamics temporarily"
                     " replaces the FREQ/GAIN/Q HUD rather than hiding it");
             }
+            const auto listen = editor->detectorListenBoundsForTesting();
+            expect (area.contains (listen) && listen.getWidth() >= 60
+                    && listen.getHeight() >= 30,
+                    "detector LISTEN remains accessible within dynamic panel");
             const auto reset = editor->dynamicResetBoundsForTesting();
             if (! reset.isEmpty())
             {

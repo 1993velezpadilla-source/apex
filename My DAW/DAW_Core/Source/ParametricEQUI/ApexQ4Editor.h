@@ -282,12 +282,13 @@ public:
         addAndMakeVisible (soloHold_);
         soloHold_.setHolding = [this] (bool held)
         {
-            if (held && selected_ >= 0)
+            if (keyHolding_) return;
+            if (held && selected_ >= 0 && ! auditionHolding_)
             {
                 ++auditionToken_;
                 auditionHolding_ = processor_.beginAudition (selected_, auditionToken_);
             }
-            else if (auditionHolding_)
+            else if (! held && auditionHolding_)
             {
                 processor_.endAudition (auditionToken_);
                 auditionHolding_ = false;
@@ -979,8 +980,10 @@ public:
             }
             g.setColour (juce::Colour (0xfff4ce70));
             g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
-            g.drawText ("DYNAMIC EQ", dynamicPanel_.getX() + 10,
-                        dynamicPanel_.getY() + 5, 118, 22,
+            const bool compactKeyHeader = dynamicPanel_.getWidth() < 330;
+            const int titleWidth = compactKeyHeader ? 40 : 112;
+            g.drawText (compactKeyHeader ? "DYN" : "DYNAMIC EQ", dynamicPanel_.getX() + 10,
+                        dynamicPanel_.getY() + 5, titleWidth, 22,
                         juce::Justification::centredLeft);
             // Display actual DSP gain sampled from the lock-free ResponseCore.
             // This is a signed number because APEX supports upward as well
@@ -995,8 +998,9 @@ public:
                 ? juce::String (db >= 0.0f ? "+" : "")
                     + juce::String (db, 1) + " dB"
                 : juce::String ("— dB");
-            g.drawFittedText (readout, dynamicPanel_.getRight() - 133,
-                dynamicPanel_.getY() + 6, 75, 22,
+            const int readoutLeft = dynamicPanel_.getX() + 10 + titleWidth;
+            g.drawFittedText (readout, readoutLeft,
+                dynamicPanel_.getY() + 6, std::max (1, keyHold_.getX() - readoutLeft - 4), 22,
                 juce::Justification::centredRight, 1);
         }
 
@@ -1606,6 +1610,10 @@ public:
     void clearSelectedDynamicsForTesting()
     {
         clearSelectedDynamics();
+    }
+    juce::Rectangle<int> detectorListenBoundsForTesting() const noexcept
+    {
+        return keyHold_.isVisible() ? keyHold_.getBounds() : juce::Rectangle<int> {};
     }
     juce::Rectangle<int> dynamicResetBoundsForTesting() const noexcept
     {
@@ -2374,7 +2382,7 @@ private:
         if (auditionHolding_)
         {
             processor_.endAudition (auditionToken_);
-            auditionHolding_ = false;
+            keyHolding_ = auditionHolding_ = false;
         }
         for (int band = 0; band < kMaxBands; ++band)
         {
@@ -2395,7 +2403,7 @@ private:
         if (auditionHolding_)
         {
             processor_.endAudition (auditionToken_);
-            auditionHolding_ = false;
+            keyHolding_ = auditionHolding_ = false;
         }
         // One deletion command can disable MANY hosted EQ nodes, yet it
         // creates exactly one history snapshot and balanced host gestures.
@@ -2568,8 +2576,10 @@ private:
                 selected_, DynamicFreeKeyOffset::Enable))->getBool();
             dynFilter_.setButtonText (freeKey ? "KEY: FREE  v"
                 : bandKey ? "KEY: BAND  v" : "KEY: FULL  v");
-            keyHold_.setEnabled (isDynamic && ! param (kPhaseModeParameter)->getBool()
-                && ! param (kSpectralArmParameter)->getBool());
+            const bool canListen = isDynamic && ! param (kPhaseModeParameter)->getBool()
+                && ! param (kSpectralArmParameter)->getBool();
+            if (! canListen && keyHolding_) keyHold_.setHolding (false);
+            keyHold_.setEnabled (canListen);
             dynFilter_.setTooltip (
                 "Select band-limited, full-band or independent detector frequency range."
                 " Spectral processing has separate routing.");

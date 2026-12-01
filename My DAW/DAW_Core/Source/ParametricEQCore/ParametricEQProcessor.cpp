@@ -2056,6 +2056,8 @@ void Processor::invalidateAudition (bool incrementEpoch) noexcept
     auditionHold_ = false;
     auditionMix_ = 0.0;
     auditionReady_ = false;
+    auditionDetectorKey_ = false;
+    detectorTapReady_ = false;
     auditionToken_ = 0;
     auditionBand_.reset();
     auditionBandIndex_ = -1;
@@ -2070,6 +2072,8 @@ void Processor::adoptAuditionCommand() noexcept
         auditionHold_ = false;
         auditionMix_ = 0.0;
         auditionReady_ = false;
+        auditionDetectorKey_ = false;
+        detectorTapReady_ = false;
         auditionToken_ = 0;
         auditionBand_.reset();
         auditionBandIndex_ = -1;
@@ -2100,6 +2104,7 @@ void Processor::adoptAuditionCommand() noexcept
         // Never swap an audible monitor lane mid-fade. Release and press
         // again once the old lane is silent.
         if (auditionReady_ && auditionMix_ > 0.0
+            && (auditionDetectorKey_ || command.isDetectorKey())
             && (auditionBandIndex_ != band || auditionDetectorKey_ != command.isDetectorKey()))
         {
             auditionHold_ = false;
