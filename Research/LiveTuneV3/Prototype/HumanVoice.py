@@ -45,8 +45,20 @@ def decode(raw):
                                  for j in range(ch))/(ch*scale) for i in range(0,len(data),stride)))
     return rate, mono
 
-def wav(path, rate, values):
-    pcm = array.array("h", (round(max(-1., min(1.,v))*32767) for v in values))
+def peak_metrics(values):
+    assert len(values)>0 and all(math.isfinite(v) for v in values)
+    peak = max(abs(v) for v in values)
+    return {"sample_peak":peak,
+            "sample_peak_dbfs":20*math.log10(peak) if peak>0 else None,
+            "samples_over_unity":sum(abs(v)>1. for v in values),
+            "samples_at_or_over_unity":sum(abs(v)>=1. for v in values),
+            "required_attenuation_db_for_minus_1_dbfs":max(0.,20*math.log10(peak)+1.) if peak>0 else 0.}
+
+def wav(path, rate, values, gain=1.):
+    # Shared preview gain for all versions of a take, never independent normalization.
+    assert 0.<gain<=1.
+    assert all(abs(v*gain)<=1. for v in values)
+    pcm = array.array("h", (round(v*gain*32767) for v in values))
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(pcm.tobytes())
 
@@ -87,6 +99,7 @@ report = {"source":"https://zenodo.org/records/5578807",
           "license":"CC BY 4.0 https://creativecommons.org/licenses/by/4.0/",
           "archive_md5":"dea40fd18f14d899643c4ba221b33a46",
           "method":"First 15 seconds; mono PCM; causal 10 ms estimate observations compared to closest annotation within 20 ms, no retrospective shift. Descriptive only, not output pitch or perceptual certification. Stable subset excludes reference changes exceeding 50 cents or voiced/unvoiced changes within +/-30 ms; no fitted alignment.",
+          "preview_method":"All dry and processed WAVs for each recording use the same non-amplifying scalar gain, with a maximum sample peak of -1 dBFS. Raw float metrics are measured before scaling; sample peak is not true peak. No limiter or DSP changes.",
           "split":mode,"takes":[]}
 with zipfile.ZipFile(archive_path) as z:
     names = z.namelist()
@@ -125,7 +138,6 @@ with zipfile.ZipFile(archive_path) as z:
         prefix = out/base
         raw = prefix.with_suffix(".f32")
         raw.write_bytes(x.tobytes())
-        wav(str(prefix)+"_dry.wav",rate,x)
         subprocess.run([exe,str(raw),str(rate),str(prefix)],check=True)
         with open(str(prefix)+"_pitch.csv") as f: rows=list(csv.DictReader(f))
         take = {"take":base,"rate":rate,"seconds":len(x)/rate,"median_reference_f0":median,
@@ -134,6 +146,8 @@ with zipfile.ZipFile(archive_path) as z:
         take["ablation"]={key:evaluate(rows,ref,key) for key in profiles}
         take["stable_ablation"]={key:evaluate(rows,ref,key,True) for key in profiles}
         assert take["standard"]["reference_voiced"]>0
+        renders={"dry":x}
+        take["raw_headroom"]={"dry":peak_metrics(x)}
         for suffix in ("standard","candidate","candidate_formant","recent10","recent10_formant"):
             p = pathlib.Path(str(prefix)+"_"+suffix+".f32")
             y = array.array("f"); y.frombytes(p.read_bytes())
@@ -142,8 +156,16 @@ with zipfile.ZipFile(archive_path) as z:
             if suffix.endswith("formant"): assert take[suffix+"_peak"] <= .980001
             take[suffix+"_rms"]=math.sqrt(sum(float(v)*v for v in y)/len(y))
             assert take[suffix+"_rms"]>1e-7
-            wav(str(prefix)+"_"+suffix+".wav",rate,y)
+            take["raw_headroom"][suffix]=peak_metrics(y)
+            renders[suffix]=y
             p.unlink()
+        max_peak=max(m["sample_peak"] for m in take["raw_headroom"].values())
+        target=10**(-1./20)
+        gain=min(1.,target/max_peak) if max_peak>0 else 1.
+        take["preview_gain"]=gain
+        take["preview_gain_db"]=20*math.log10(gain)
+        for suffix,values in renders.items():
+            wav(str(prefix)+"_"+suffix+".wav",rate,values,gain)
         raw.unlink()
         report["takes"].append(take)
         print(json.dumps(take))
