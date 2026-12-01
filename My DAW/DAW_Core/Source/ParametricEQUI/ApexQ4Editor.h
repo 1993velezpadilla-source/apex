@@ -2968,14 +2968,47 @@ private:
         for (int i = 0; i < 10; ++i)
             menu.addItem (i + 1, juce::String (slopes[i]) + " dB/oct", true,
                           std::abs (current - static_cast<float> (slopes[i])) < 0.001f);
+        // The hosted cut-filter slope already supports fractional units.
+        // Keep its ABI and make those values accessible without a keyboard.
+        constexpr int fractionalBase = 1000;
+        constexpr int maxTenths = 960;
+        menu.addSeparator();
+        menu.addItem (100, "Decrease 0.1 dB/oct", current > 0.001f);
+        menu.addItem (101, "Increase 0.1 dB/oct", current < 95.999f);
+        juce::PopupMenu fractional;
+        for (int first = 0; first < maxTenths; first += 120)
+        {
+            juce::PopupMenu range;
+            const int last = std::min (maxTenths, first + 120);
+            for (int tenth = first; tenth < last; tenth += 5)
+            {
+                const auto value = static_cast<float> (tenth) / 10.0f;
+                range.addItem (fractionalBase + tenth,
+                    juce::String (value, 1) + " dB/oct", true,
+                    std::abs (current - value) < 0.001f);
+            }
+            fractional.addSubMenu (juce::String (first / 10) + "–"
+                                    + juce::String (last / 10) + " dB/oct", range);
+        }
+        menu.addSubMenu ("Fractional slope", fractional);
         const auto primary = selected_;
         const auto mask = selectedMask_;
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&slope_), [safe, primary, mask] (int id)
+            .withTargetComponent (&slope_), [safe, primary, mask, current] (int id)
         {
-            if (auto* e = safe.getComponent(); e != nullptr && id >= 1 && id <= 10)
-                e->applyBandMenuChoice (primary, mask, 1, static_cast<float> (slopes[id - 1]));
+            auto* e = safe.getComponent();
+            if (e == nullptr || id == 0) return;
+            float value = 0.0f;
+            if (id >= 1 && id <= 10)
+                value = static_cast<float> (slopes[id - 1]);
+            else if (id == 100 || id == 101)
+                value = std::clamp (current + (id == 100 ? -0.1f : 0.1f), 0.0f, 96.0f);
+            else if (id >= fractionalBase && id < fractionalBase + maxTenths)
+                value = static_cast<float> (id - fractionalBase) / 10.0f;
+            else
+                return;
+            e->applyBandMenuChoice (primary, mask, 1, value);
         });
     }
     void showPlacementMenu()
