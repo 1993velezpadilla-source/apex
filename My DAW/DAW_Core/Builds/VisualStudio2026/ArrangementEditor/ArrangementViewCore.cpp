@@ -6322,7 +6322,7 @@ namespace ArrangementEditor
                         }
                         auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
                             "Replace covered playlist clips",replacementGuard,validate,
-                            ClipCheckedDelete::Changed{},fx);
+                            ClipCheckedDelete::Changed{},fx,true);
                         std::unique_ptr<DAW::Command> transfer=std::make_unique<ClipCheckedPlaylistMove>(
                             *manager,sourceId,trackId,sourcePlaylist,id,replacementGuard,exists);
                         if (!tails.empty())
@@ -7773,7 +7773,7 @@ namespace ArrangementEditor
                 return true;
             };
             auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
-                "Replace covered playlist clips",targetGuard,validate,ClipCheckedDelete::Changed{},fx);
+                "Replace covered playlist clips",targetGuard,validate,ClipCheckedDelete::Changed{},fx,true);
             std::unique_ptr<DAW::Command> copy=std::make_unique<ClipCheckedCopy>(*manager,*files,
                 sources,dest,label,guard,ClipCheckedCopy::Changed{},fx);
             if (!tails.empty())
