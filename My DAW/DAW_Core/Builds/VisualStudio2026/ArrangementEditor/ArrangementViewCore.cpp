@@ -6263,28 +6263,23 @@ namespace ArrangementEditor
                         { failMove(); return; }
                     const auto first=engine->getStartPosition(), last=engine->getEndPosition();
                     if (first<0 || last<=first) { failMove(); return; }
-                    std::vector<ArrangementClipModel> coveredModels;
+                    std::vector<DAW::ClipID> coveredIds;
                     for (auto* other:manager->getClipsOnTrack(trackId))
                     {
                         if (!other || other->getPlaylistId()!=id
                             || other->getStartPosition()>=last || other->getEndPosition()<=first) continue;
                         if (!dynamic_cast<DAW::AudioClip*>(other)) { failMove(); return; }
-                        const ArrangementClipModel* found=nullptr;
-                        for (const auto& mapping:weakOwner->m_uuidToEngineId)
-                            if (mapping.second==other->getID())
-                                if (const auto* m=weakOwner->m_clipState.findClip(mapping.first))
-                                    { found=m; break; }
-                        if (!found || found->locked) { failMove(); return; }
-                        coveredModels.push_back(*found);
+                        if (!weakOwner->playlistClipUnlocked(other->getID())) { failMove(); return; }
+                        coveredIds.push_back(other->getID());
                     }
                     std::unique_ptr<DAW::Command> action;
-                    if (coveredModels.empty())
+                    if (coveredIds.empty())
                         action=std::make_unique<ClipCheckedPlaylistMove>(*manager,sourceId,trackId,
                             sourcePlaylist,id,guard,exists,changed);
                     else
                     {
-                        auto covered=weakOwner->captureCopyAudio(coveredModels);
-                        if (covered.size()!=coveredModels.size()) { failMove(); return; }
+                        auto covered=weakOwner->captureCopyAudioById(coveredIds);
+                        if (covered.size()!=coveredIds.size()) { failMove(); return; }
                         auto* files=weakOwner->m_engineAudioFiles;
                         auto* tuning=weakOwner->editVocalTuneIntegration
                             ? weakOwner->editVocalTuneIntegration():nullptr;
@@ -6303,12 +6298,8 @@ namespace ArrangementEditor
                         };
                         auto validate=[weakOwner,manager](const DAW::ClipID& clipId)
                         {
-                            if (!weakOwner || !manager->getClip(clipId)) return false;
-                            for (const auto& mapping:weakOwner->m_uuidToEngineId)
-                                if (mapping.second==clipId)
-                                    if (const auto* m=weakOwner->m_clipState.findClip(mapping.first))
-                                        return !m->locked;
-                            return false;
+                            return weakOwner && manager->getClip(clipId)
+                                && weakOwner->playlistClipUnlocked(clipId);
                         };
                         std::vector<ClipCheckedCopy::Snapshot> tails;
                         std::vector<ClipCheckedCopy::Destination> tailDest;
@@ -7756,7 +7747,7 @@ namespace ArrangementEditor
             || !glueTransportStopped() || !glueProjectFile) return fail();
         const int master = m_engineTrackManager->hasMasterTrack()?1:0;
         std::vector<ClipCheckedCopy::Destination> dest;
-        std::vector<ArrangementClipModel> coveredModels;
+        std::vector<DAW::ClipID> coveredClips;
         std::set<DAW::ClipID> coveredIds;
         for (const auto& model : destinations)
         {
@@ -7789,12 +7780,8 @@ namespace ArrangementEditor
                     // captured snapshot before any destination audio is removed.
                     if (sources.size()!=1 || !dynamic_cast<DAW::AudioClip*>(other)) return fail();
                     if (!coveredIds.insert(other->getID()).second) continue;
-                    const ArrangementClipModel* found=nullptr;
-                    for (const auto& mapping:m_uuidToEngineId)
-                        if (mapping.second==other->getID())
-                            if (const auto* m=m_clipState.findClip(mapping.first)) { found=m; break; }
-                    if (!found || found->locked) return fail();
-                    coveredModels.push_back(*found);
+                    if (!playlistClipUnlocked(other->getID())) return fail();
+                    coveredClips.push_back(other->getID());
                 }
             }
             dest.push_back({juce::Uuid().toString(),track->getID(),playlist,start});
@@ -7856,21 +7843,16 @@ namespace ArrangementEditor
         };
         const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
         std::unique_ptr<DAW::Command> action;
-        if (coveredModels.empty())
+        if (coveredClips.empty())
             action=std::make_unique<ClipCheckedCopy>(*manager,*files,sources,dest,label,guard,changed,fx);
         else
         {
             // Capture target attachments before making any modification.
-            auto covered=captureCopyAudio(coveredModels);
-            if (covered.size()!=coveredModels.size()) return fail();
+            auto covered=captureCopyAudioById(coveredClips);
+            if (covered.size()!=coveredClips.size()) return fail();
             auto validate=[safe,manager](const DAW::ClipID& id)
             {
-                if (!safe || !manager->getClip(id)) return false;
-                for (const auto& mapping:safe->m_uuidToEngineId)
-                    if (mapping.second==id)
-                        if (const auto* m=safe->m_clipState.findClip(mapping.first))
-                            return !m->locked;
-                return false;
+                return safe && manager->getClip(id) && safe->playlistClipUnlocked(id);
             };
             std::vector<ClipCheckedCopy::Snapshot> tails;
             std::vector<ClipCheckedCopy::Destination> tailDest;
