@@ -1527,6 +1527,11 @@ public:
         return result;
     }
     void selectBandForTesting (int band) { select (band); }
+    void applyBandMenuChoiceForTesting (int primary, const std::array<bool, kMaxBands>& mask,
+                                        int kind, float value)
+    {
+        applyBandMenuChoice (primary, mask, kind, value);
+    }
     void setTouchMultiSelectForTesting (bool on) { setTouchMultiSelectMode (on); }
     bool touchMultiSelectForTesting() const noexcept { return touchMultiSelectMode_; }
     void undoForTesting() { historyStep (-1); }
@@ -2873,6 +2878,37 @@ private:
             : labels[juce::jlimit (0, 3,
                 static_cast<int> (processor_.getAnalyzerMode()))]);
     }
+    // A contextual choice belongs to the selection that opened it.
+    // Do not retarget an asynchronous popup after a touch selection change.
+    void applyBandMenuChoice (int primary, const std::array<bool, kMaxBands>& mask,
+                              int kind, float value)
+    {
+        if (primary < 0 || selected_ != primary || selectedMask_ != mask)
+            return;
+        bool changed = false;
+        for (int band = 0; band < kMaxBands; ++band)
+        {
+            if (! mask[static_cast<std::size_t> (band)]
+                || ! param (parameterIndex (band, BandParameterOffset::Enabled))->getBool())
+                continue;
+            const int index = kind == 0 ? parameterIndex (band, BandParameterOffset::Shape)
+                            : kind == 1 ? parameterIndex (band, BandParameterOffset::Slope)
+                                        : placementParameterIndex (band);
+            auto* p = param (index);
+            const auto normalized = p->toNormalised (value);
+            if (std::abs (p->getValue() - normalized) < 0.000001f)
+                continue;
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (normalized);
+            p->endChangeGesture();
+            changed = true;
+        }
+        if (changed)
+        {
+            commitHistory();
+            curveDirty_ = true; sync(); repaint();
+        }
+    }
     void showShapeMenu()
     {
         if (selected_ < 0) return;
@@ -2885,17 +2921,14 @@ private:
             menu.addItem (i + 1, names[i], true,
                 param (parameterIndex (selected_, BandParameterOffset::Shape))
                     ->getChoiceIndex() == i);
+        const auto primary = selected_;
+        const auto mask = selectedMask_;
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&shape_), [safe] (int id)
+            .withTargetComponent (&shape_), [safe, primary, mask] (int id)
         {
-            if (auto* e = safe.getComponent(); e != nullptr && id > 0)
-            {
-                e->setUnits (parameterIndex (e->selected_,
-                    BandParameterOffset::Shape), static_cast<float> (id - 1));
-                e->commitHistory();
-                e->curveDirty_ = true; e->sync(); e->repaint();
-            }
+            if (auto* e = safe.getComponent(); e != nullptr && id >= 1 && id <= 10)
+                e->applyBandMenuChoice (primary, mask, 0, static_cast<float> (id - 1));
         });
     }
     void showSlopeMenu()
@@ -2903,40 +2936,36 @@ private:
         if (selected_ < 0) return;
         juce::PopupMenu menu;
         static constexpr int slopes[] = { 0, 6, 12, 18, 24, 30, 36, 48, 72, 96 };
+        const auto current = param (parameterIndex (selected_, BandParameterOffset::Slope))->getUnitsValue();
         for (int i = 0; i < 10; ++i)
-            menu.addItem (i + 1, juce::String (slopes[i]) + " dB/oct");
+            menu.addItem (i + 1, juce::String (slopes[i]) + " dB/oct", true,
+                          std::abs (current - static_cast<float> (slopes[i])) < 0.001f);
+        const auto primary = selected_;
+        const auto mask = selectedMask_;
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&slope_), [safe] (int id)
+            .withTargetComponent (&slope_), [safe, primary, mask] (int id)
         {
-            if (auto* e = safe.getComponent(); e != nullptr && id > 0)
-            {
-                e->setUnits (parameterIndex (e->selected_,
-                    BandParameterOffset::Slope), static_cast<float> (
-                        slopes[id - 1]));
-                e->commitHistory();
-                e->curveDirty_ = true; e->sync(); e->repaint();
-            }
+            if (auto* e = safe.getComponent(); e != nullptr && id >= 1 && id <= 10)
+                e->applyBandMenuChoice (primary, mask, 1, static_cast<float> (slopes[id - 1]));
         });
     }
     void showPlacementMenu()
     {
         if (selected_ < 0) return;
         juce::PopupMenu menu;
+        const auto current = param (placementParameterIndex (selected_))->getChoiceIndex();
         for (int i = 0; i < kChannelPlacementCount; ++i)
             menu.addItem (i + 1, channelPlacementName (
-                static_cast<ChannelPlacement> (i)));
+                static_cast<ChannelPlacement> (i)), true, current == i);
+        const auto primary = selected_;
+        const auto mask = selectedMask_;
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&placement_), [safe] (int id)
+            .withTargetComponent (&placement_), [safe, primary, mask] (int id)
         {
-            if (auto* e = safe.getComponent(); e != nullptr && id > 0)
-            {
-                e->setUnits (placementParameterIndex (e->selected_),
-                              static_cast<float> (id - 1));
-                e->commitHistory();
-                e->curveDirty_ = true; e->sync(); e->repaint();
-            }
+            if (auto* e = safe.getComponent(); e != nullptr && id >= 1 && id <= kChannelPlacementCount)
+                e->applyBandMenuChoice (primary, mask, 2, static_cast<float> (id - 1));
         });
     }
     void clearSelectedDynamics()
