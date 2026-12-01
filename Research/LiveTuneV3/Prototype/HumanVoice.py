@@ -16,7 +16,7 @@ archive_path = pathlib.Path(sys.argv[1])
 out = pathlib.Path(sys.argv[2])
 exe = str(pathlib.Path(sys.argv[3]).resolve())
 mode = sys.argv[4] if len(sys.argv)>4 else 'development'
-assert mode in ('development','holdout')
+assert mode in ('development','holdout','fresh')
 out.mkdir(parents=True, exist_ok=True)
 assert sys.byteorder == "little"
 with archive_path.open("rb") as f:
@@ -106,13 +106,20 @@ with zipfile.ZipFile(archive_path) as z:
     chosen = [candidates[0],candidates[-1]]
     pinned = next((c for c in candidates if c[1]=="vocadito_24"),candidates[len(candidates)//2])
     if pinned[1] not in {c[1] for c in chosen}: chosen.append(pinned)
-    if mode == 'holdout':
+    if mode in ('holdout','fresh'):
         excluded={c[1] for c in chosen}
         remaining=[c for c in candidates if c[1] not in excluded]
         assert len(remaining)>=6
         chosen=[remaining[round(i*(len(remaining)-1)/5)] for i in range(6)]
         assert len({c[1] for c in chosen})==6
         assert not excluded.intersection(c[1] for c in chosen)
+        if mode == 'fresh':
+            excluded.update(c[1] for c in chosen)
+            remaining=[c for c in candidates if c[1] not in excluded]
+            assert len(remaining)>=6
+            chosen=[remaining[round(i*(len(remaining)-1)/5)] for i in range(6)]
+            assert len({c[1] for c in chosen})==6
+            assert not excluded.intersection(c[1] for c in chosen)
     for median,base,name,ref in chosen:
         rate,x = decode(z.read(name))
         prefix = out/base
@@ -127,11 +134,14 @@ with zipfile.ZipFile(archive_path) as z:
         take["ablation"]={key:evaluate(rows,ref,key) for key in profiles}
         take["stable_ablation"]={key:evaluate(rows,ref,key,True) for key in profiles}
         assert take["standard"]["reference_voiced"]>0
-        for suffix in ("standard","candidate","candidate_formant"):
+        for suffix in ("standard","candidate","candidate_formant","recent10","recent10_formant"):
             p = pathlib.Path(str(prefix)+"_"+suffix+".f32")
             y = array.array("f"); y.frombytes(p.read_bytes())
             assert len(y)==len(x) and all(math.isfinite(v) for v in y)
             take[suffix+"_peak"]=max(abs(v) for v in y)
+            if suffix.endswith("formant"): assert take[suffix+"_peak"] <= .980001
+            take[suffix+"_rms"]=math.sqrt(sum(float(v)*v for v in y)/len(y))
+            assert take[suffix+"_rms"]>1e-7
             wav(str(prefix)+"_"+suffix+".wav",rate,y)
             p.unlink()
         raw.unlink()

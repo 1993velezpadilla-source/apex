@@ -8,10 +8,9 @@
 #include <array>
 using namespace apex::v3;
 template<class Engine>
-bool render(const std::vector<float>& x,double sr,bool experimental,const std::string& path){
+bool render(const std::vector<float>& x,double sr,TransportProfile transport,AcquisitionProfile acquisition,const std::string& path){
     auto engine=std::make_unique<Engine>();
-    if(!engine->prepare(sr,experimental?TransportProfile::Experimental20ms:TransportProfile::Standard25ms,
-        experimental?AcquisitionProfile::ExperimentalOctaveAware:AcquisitionProfile::Standard40ms))return false;
+    if(!engine->prepare(sr,transport,acquisition))return false;
     Controls c{}; c.retuneMs=0;
     if(!engine->setControls(c))return false;
     std::vector<float> y(x.size());
@@ -60,7 +59,9 @@ int main(int argc,char** argv){
         }
     }
     if(!csv)return 3;
-    return !(render<VocalCorrectionPrototype>(x,sr,false,prefix+"_standard.f32")&&
-             render<VocalCorrectionPrototype>(x,sr,true,prefix+"_candidate.f32")&&
-             render<FormantCorrectionPrototype>(x,sr,true,prefix+"_candidate_formant.f32"));
+    return !(render<VocalCorrectionPrototype>(x,sr,TransportProfile::Standard25ms,AcquisitionProfile::Standard40ms,prefix+"_standard.f32")&&
+             render<VocalCorrectionPrototype>(x,sr,TransportProfile::Experimental20ms,AcquisitionProfile::ExperimentalOctaveAware,prefix+"_candidate.f32")&&
+             render<FormantCorrectionPrototype>(x,sr,TransportProfile::Experimental20ms,AcquisitionProfile::ExperimentalOctaveAware,prefix+"_candidate_formant.f32")&&
+             render<VocalCorrectionPrototype>(x,sr,TransportProfile::Standard25ms,AcquisitionProfile::ExperimentalRecent10ms,prefix+"_recent10.f32")&&
+             render<FormantCorrectionPrototype>(x,sr,TransportProfile::Standard25ms,AcquisitionProfile::ExperimentalRecent10ms,prefix+"_recent10_formant.f32"));
 }
