@@ -1,0 +1,60 @@
+name: Live Tune V3 REA baseline
+on:
+  push:
+    branches: [experiment/apex-live-tune-v3-isolated]
+    paths: [.github/workflows/live-tune-v3-rea-baseline.yml]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: live-tune-v3-rea-baseline
+  cancel-in-progress: false
+jobs:
+  baseline:
+    if: github.ref == 'refs/heads/experiment/apex-live-tune-v3-isolated'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - uses: actions/download-artifact@v4
+        with:
+          name: APEX-Mobile-TuneLive-ARM64
+          run-id: 45195550388
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/v3-input
+      - name: Install REA CLI without lifecycle scripts
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/v3-rea" --ignore-scripts --no-save --no-audit --no-fund rea-agents@6.10.1
+          "$RUNNER_TEMP/v3-rea/node_modules/.bin/rea" --version
+      - name: Inspect APEX-owned ARM64 baseline only
+        run: |
+          set -euo pipefail
+          rea="$RUNNER_TEMP/v3-rea/node_modules/.bin/rea"
+          out="$RUNNER_TEMP/v3-evidence"
+          mkdir -p "$out"
+          apk="$(find "$RUNNER_TEMP/v3-input" -type f -name '*.apk' -print -quit)"
+          test -s "$apk"
+          sha256sum "$apk" > "$out/apk.sha256"
+          "$rea" inspect-artifact "$apk" --detail summary --json > "$out/apk-inventory.json"
+          unzip -Z1 "$apk" > "$out/apk-members.txt"
+          count=0
+          while IFS= read -r member; do
+            base="${member##*/}"
+            unzip -p "$apk" "$member" > "$RUNNER_TEMP/$base"
+            "$rea" inspect-elf-notes "$RUNNER_TEMP/$base" --json > "$out/$base.json"
+            sha256sum "$RUNNER_TEMP/$base" >> "$out/elf.sha256"
+            count=$((count+1))
+          done < <(grep -E '^lib/arm64-v8a/[^/]+\.so$' "$out/apk-members.txt")
+          test "$count" -gt 0
+          printf 'REA inspected %s ARM64 libraries of APEX baseline. No Antares binary or DSP parity tested.\n' "$count" | tee "$out/status.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-tune-v3-apex-baseline
+          path: ${{ runner.temp }}/v3-evidence/
+          if-no-files-found: warn
+          retention-days: 7
