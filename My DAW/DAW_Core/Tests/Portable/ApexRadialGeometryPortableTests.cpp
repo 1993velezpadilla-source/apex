@@ -51,5 +51,23 @@ int main()
         assert(gesture.release(0,3)==G::neutral);
         assert(!gesture.active());
     }
-    std::cout << "APEX Flow radial geometry and gesture ownership: 1677 assertions passed\n";
+    // The playlist wheel retains 14 ordered actions even when individual
+    // entries are disabled. The same slot maps to the same direction on
+    // both pages, and More never becomes a destructive action.
+    constexpr int playlistActions=14;
+    assert(ApexRadialGeometry::pageCount(playlistActions)==2);
+    assert(ApexRadialGeometry::slotCount(playlistActions)==8);
+    assert(ApexRadialGeometry::actionAtSlot(7,playlistActions,0)==-2);
+    assert(ApexRadialGeometry::actionAtSlot(7,playlistActions,1)==-1);
+    constexpr double pi=3.14159265358979323846;
+    for(int page=0;page<2;++page)
+        for(int slot=0;slot<7;++slot)
+        {
+            const double angle=-pi/2+(slot+0.5)*2*pi/8;
+            const int hit=ApexRadialGeometry::safeSectorAt(100+60*std::cos(angle),
+                100+60*std::sin(angle),100,100,20,80,8);
+            assert(hit==slot);
+            assert(ApexRadialGeometry::actionAtSlot(hit,playlistActions,page)==page*7+slot);
+        }
+    std::cout << "APEX Flow radial geometry, gesture ownership and playlist layout: 1709 assertions passed\n";
 }

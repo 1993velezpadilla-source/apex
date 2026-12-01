@@ -960,20 +960,25 @@ private:
         const bool isMain = id == track->getMainPlaylistId();
         const bool isTarget = id == targetAtOpen;
         const bool isAuditioned = id == track->getAuditionPlaylistId();
-        menu.addItem("Show as Main", !isMain || track->getAuditionPlaylistId().isNotEmpty(), isMain,
+        const bool canEdit = !canModify || canModify();
+        const bool batchEligible = isBatchEligible(*track,id);
+        // Fixed order: seven primary slots, then seven management slots.
+        // Keep unavailable actions disabled rather than remove them; changing
+        // a lane's role must never relocate a learned directional gesture.
+        menu.addItem("Show as Main", canEdit && (!isMain || track->getAuditionPlaylistId().isNotEmpty()), isMain,
                      [weakThis, id, validContext]
         {
             if (auto* t = validContext())
                 if (weakThis->modificationAllowed() && t->showPlaylistAsMain(id))
                     weakThis->notifyMutation();
         });
-        menu.addItem("Set as Comp Target", !isTarget, isTarget, [weakThis, id, validContext]
+        menu.addItem("Set as Comp Target", canEdit && !isTarget, isTarget, [weakThis, id, validContext]
         {
             if (auto* t = validContext())
                 if (weakThis->modificationAllowed() && t->setTargetPlaylist(id))
                     weakThis->notifyMutation();
         });
-        menu.addItem(isAuditioned ? "Stop Audition" : "Solo / Audition", true, isAuditioned,
+        menu.addItem(isAuditioned ? "Stop Audition" : "Solo / Audition", canEdit, isAuditioned,
                      [weakThis, id, validContext, isAuditioned]
         {
             if (auto* t = validContext())
@@ -984,7 +989,7 @@ private:
             }
         });
         menu.addSeparator();
-        menu.addItem("Rename Playlist...",true,false,[weakThis,validContext,id]
+        menu.addItem("Rename Playlist...",canEdit,false,[weakThis,validContext,id]
         {
             auto* t=validContext();
             if(!t || !weakThis->modificationAllowed()) return;
@@ -996,19 +1001,30 @@ private:
             dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
             dialog->enterModalState(true,juce::ModalCallbackFunction::create([weakThis,validContext,id,dialog,name](int result)
             {
+                // Read the editor before scheduling destruction; modal
+                // auto-deletion can otherwise invalidate the callback target.
+                const auto next=result==1 ? dialog->getTextEditorContents("name").trim() : juce::String();
+                if(auto* editor=dialog->getTextEditor("name"))
+                {
+                    editor->setWantsKeyboardFocus(false);
+                    editor->giveAwayKeyboardFocus();
+                }
+                dialog->giveAwayKeyboardFocus();
+                juce::Component::SafePointer<juce::AlertWindow> safeDialog(dialog);
+                juce::MessageManager::callAsync([safeDialog]() mutable
+                { if(safeDialog) delete safeDialog.getComponent(); });
                 auto* current=validContext();
-                if(result!=1 || !current || !weakThis->modificationAllowed() || !weakThis->onEditChecked) return;
+                if(next.isEmpty() || !current || !weakThis->modificationAllowed() || !weakThis->onEditChecked) return;
                 for(const auto& p:current->getPlaylists())
                     if(p.id==id && p.name==name)
                     {
-                        const auto next=dialog->getTextEditorContents("name").trim();
-                        if(next.isNotEmpty() && weakThis->onEditChecked(weakThis->trackId_,{id},next))
+                        if(weakThis->onEditChecked(weakThis->trackId_,{id},next))
                             weakThis->notifyMutation();
                         break;
                     }
-            }),true);
+            }),false);
         });
-        menu.addItem("Promote Highlight to Target", canPromoteForLane(trackId_,id),
+        menu.addItem("Promote Highlight to Target", canEdit && canPromoteForLane(trackId_,id),
             false, [weakThis, validContext, selectedAtOpen, startAtOpen, endAtOpen, targetAtOpen]
             {
                 if (auto* t = validContext())
@@ -1019,12 +1035,11 @@ private:
                         && t->getTargetPlaylistId() == targetAtOpen)
                         weakThis->promote();
             });
-        menu.addItem("New Playlist", true, false, [weakThis, validContext]
+        menu.addItem("New Playlist", canEdit, false, [weakThis, validContext]
         {
             if (validContext()) weakThis->createNew(false);
         });
-        if (!isMain)
-            menu.addItem("Duplicate This Playlist", true, false,[weakThis,validContext,id]
+        menu.addItem("Duplicate This Playlist", canEdit && !isMain, false,[weakThis,validContext,id]
             {
                 if(validContext() && weakThis->modificationAllowed() && weakThis->onCreateChecked
                     && weakThis->onCreateChecked(weakThis->trackId_,id))
@@ -1034,14 +1049,13 @@ private:
                     weakThis->notifyMutation();
                 }
             });
-        if (id!="main" && !isMain && !isTarget)
-            menu.addItem("Delete Playlist", track->getAuditionPlaylistId().isEmpty(), false,
+        menu.addSeparator();
+        menu.addItem("Delete Playlist", canEdit && batchEligible && auditionAtOpen.isEmpty(), false,
                 [weakThis,validContext,id]
             {
                 if(validContext()) weakThis->confirmBatchRemoval({id});
             });
-        if (isBatchEligible(*track,id))
-            menu.addItem(batch_.ids.contains(id)?"Deselect Take":"Select Take for Batch",true,false,
+        menu.addItem(batch_.ids.contains(id)?"Deselect Take":"Select Take for Batch",batchEligible,false,
                 [weakThis,validContext,id]
             {
                 if(auto* t=validContext())
@@ -1056,15 +1070,13 @@ private:
             });
         auto selectedBatch=batch_;
         selectedBatch.prune(eligibleBatchLanes(*track));
-        if(!selectedBatch.ids.isEmpty())
-            menu.addItem("Delete Selected ("+juce::String(selectedBatch.ids.size())+")",
-                track->getAuditionPlaylistId().isEmpty(),false,[weakThis,validContext,selectedBatch]
+        menu.addItem("Delete Selected ("+juce::String(selectedBatch.ids.size())+")",
+                canEdit && !selectedBatch.ids.isEmpty() && auditionAtOpen.isEmpty(),false,[weakThis,validContext,selectedBatch]
             {
                 if(validContext() && weakThis->batch_.ids==selectedBatch.ids)
                     weakThis->confirmBatchRemoval(selectedBatch.ids);
             });
-        if(batch_.mode || !batch_.ids.isEmpty())
-            menu.addItem("Exit Batch Selection",true,false,[weakThis,validContext]
+        menu.addItem("Exit Batch Selection",batch_.mode || !batch_.ids.isEmpty(),false,[weakThis,validContext]
             {
                 if(validContext())
                 {
@@ -1093,22 +1105,36 @@ private:
                 weakThis->navigateTake(1);
             }
         });
-        menu.addSubMenu("Navigate Takes",navigation,!batch_.mode && visible.size()>1);
+        menu.addSubMenu("Navigate Takes",navigation,!batch_.mode && batch_.ids.isEmpty() && visible.size()>1);
         const auto mainAtOpen = track->getMainPlaylistId();
-        menu.addItem("Duplicate Main", true, false, [weakThis, validContext, mainAtOpen]
+        menu.addItem("Duplicate Main", canEdit, false, [weakThis, validContext, mainAtOpen]
         {
             if (auto* t = validContext())
                 if (t->getMainPlaylistId() == mainAtOpen)
                     weakThis->createNew(true);
         });
-        if(inlineMode_)
-            menu.addItem("Hide Playlists",true,false,[weakThis,validContext]
+        menu.addItem("Hide Playlists",inlineMode_,false,[weakThis,validContext]
             {
                 if(validContext() && weakThis->onClose) weakThis->onClose();
             });
+        // Check the actual menu, not just a separate test fixture.
+        int directionalActions=0;
+        juce::PopupMenu::MenuItemIterator entries(menu);
+        while(entries.next())
+        {
+            const auto& item=entries.getItem();
+            if(!item.isSeparator && !item.isSectionHeader
+                && (item.subMenu!=nullptr || item.action!=nullptr || item.itemID!=0))
+                ++directionalActions;
+        }
+        jassert(directionalActions==14);
+        juce::ignoreUnused(directionalActions);
+        juce::String laneTitle="Playlists";
+        for(const auto& lane:track->getPlaylists())
+            if(lane.id==id) {laneTitle=lane.name;break;}
         ApexRadialContextMenu::show(std::move(menu), this,
             anchor,
-            [weakThis](int) { juce::ignoreUnused(weakThis); });
+            [weakThis](int) { juce::ignoreUnused(weakThis); },laneTitle);
     }
 
     TrackManager& tracks_;
