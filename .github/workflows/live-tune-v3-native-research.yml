@@ -1,0 +1,35 @@
+name: Live Tune V3 isolated JUCE research smoke
+on:
+  push:
+    branches: [experiment/apex-live-tune-v3-isolated]
+    paths:
+      - 'Research/LiveTuneV3/Native/**'
+      - 'Research/LiveTuneV3/Prototype/*.h'
+      - '.github/workflows/live-tune-v3-native-research.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-linked:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Checkout pinned JUCE
+        shell: pwsh
+        run: |
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git "$env:RUNNER_TEMP\JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure and build isolated linked processor
+        shell: pwsh
+        run: |
+          cmake -S Research/LiveTuneV3/Native -B build-v3-native -G "Visual Studio 17 2022" -A x64 "-DJUCE_SOURCE_DIR=$env:RUNNER_TEMP\JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-v3-native --config Release --target V3ResearchNativeSmoke --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run linked state, editor, mono and impulse smoke
+        shell: pwsh
+        run: |
+          & "build-v3-native/V3ResearchNativeSmoke_artefacts/Release/V3ResearchNativeSmoke.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1,0 +1,115 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "../Prototype/PitchShifter.h"
+#include <memory>
+
+// Isolated JUCE research insert. Not registered in APEX Native.
+// The reported latency is the nominal unity-ratio transport delay;
+// variable-delay pitch shifting still requires host/PDC certification.
+namespace apex::v3::native {
+class Processor final : public juce::AudioPluginInstance {
+public:
+    static constexpr int uniqueId=0x41544c33;
+    static constexpr const char* identifier="APEX::LiveTuneV3";
+    Processor():juce::AudioPluginInstance(BusesProperties()
+        .withInput("Input",juce::AudioChannelSet::mono(),true)
+        .withOutput("Output",juce::AudioChannelSet::mono(),true)),
+        state(*this,nullptr,"APEXLiveTuneV3",layout()),
+        engine(std::make_unique<VocalCorrectionPrototype>()) {
+        speed=state.getRawParameterValue("retune");
+        human=state.getRawParameterValue("humanize");
+        flex=state.getRawParameterValue("flex");
+        a4=state.getRawParameterValue("a4");
+        range=state.getRawParameterValue("range");
+        key=state.getRawParameterValue("key");
+        scale=state.getRawParameterValue("scale");
+    }
+    const juce::String getName() const override {return "APEX Live Tune V3 (Research)";}
+    void fillInPluginDescription(juce::PluginDescription& d) const override {
+        d.name=d.descriptiveName=getName();
+        d.fileOrIdentifier=identifier;d.pluginFormatName="APEX Native";
+        d.manufacturerName="APEX";d.category="Pitch Shift";d.version="0.3.0-research";
+        d.uniqueId=d.deprecatedUid=uniqueId;d.isInstrument=false;
+        d.numInputChannels=d.numOutputChannels=1;
+    }
+    bool isBusesLayoutSupported(const BusesLayout& b) const override{
+        return b.getMainInputChannelSet()==juce::AudioChannelSet::mono()
+            &&b.getMainOutputChannelSet()==juce::AudioChannelSet::mono();
+    }
+    void prepareToPlay(double rate,int block) override{
+        sr=rate;
+        setRateAndBufferSizeDetails(rate,block);
+        reset();
+        setLatencySamples(ready?engine->nominalDelaySamples():0);
+    }
+    void reset() override{
+        ready=engine->prepare(sr,TransportProfile::Standard25ms,AcquisitionProfile::ExperimentalRecent10ms);
+        bypassHistory.fill(0);bypassWrite=0;
+    }
+    void releaseResources() override{ready=false;bypassHistory.fill(0);bypassWrite=0;}
+    void processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,false);}
+    void processBlockBypassed(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,true);}
+    double getTailLengthSeconds() const override{return .06;}
+    bool acceptsMidi() const override{return false;}
+    bool producesMidi() const override{return false;}
+    bool isMidiEffect() const override{return false;}
+    int getNumPrograms() override{return 1;}
+    int getCurrentProgram() override{return 0;}
+    void setCurrentProgram(int) override{}
+    const juce::String getProgramName(int) override{return {};}
+    void changeProgramName(int,const juce::String&) override{}
+    bool hasEditor() const override{return true;}
+    juce::AudioProcessorEditor* createEditor() override{return new juce::GenericAudioProcessorEditor(*this);}
+    void getStateInformation(juce::MemoryBlock& dest) override{
+        if(auto xml=state.copyState().createXml())copyXmlToBinary(*xml,dest);
+    }
+    void setStateInformation(const void* data,int bytes) override{
+        if(auto xml=getXmlFromBinary(data,bytes))
+            if(xml->hasTagName(state.state.getType()))state.replaceState(juce::ValueTree::fromXml(*xml));
+    }
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout layout(){
+        juce::AudioProcessorValueTreeState::ParameterLayout p;
+        p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("retune",1),"Retune Speed",0.f,400.f,20.f));
+        p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("humanize",1),"Humanize",0.f,1.f,0.f));
+        p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("flex",1),"Flex Tune",0.f,1.f,0.f));
+        p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("a4",1),"A4 Reference",400.f,480.f,440.f));
+        p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("range",1),"Vocal Range",juce::StringArray{"Full","Baritone / Bass","Alto / Tenor","Soprano"},0));
+        p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("key",1),"Key",juce::StringArray{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"},0));
+        p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("scale",1),"Scale",juce::StringArray{"Chromatic","Major","Minor"},0));
+        return p;
+    }
+    juce::AudioProcessorValueTreeState state;
+    std::unique_ptr<VocalCorrectionPrototype> engine;
+    std::atomic<float>* speed=nullptr,*human=nullptr,*flex=nullptr,*a4=nullptr,*range=nullptr,*key=nullptr,*scale=nullptr;
+    std::array<float,4096> bypassHistory{};
+    int bypassWrite=0;
+    double sr=0;
+    bool ready=false;
+    static float read(const std::atomic<float>* p) noexcept{return p->load(std::memory_order_relaxed);}
+    void render(juce::AudioBuffer<float>& buffer,bool bypass) noexcept{
+        if(!ready||buffer.getNumChannels()!=1){buffer.clear();return;}
+        Controls c{};
+        c.retuneMs=read(speed);c.humanize=read(human);c.flexTune=read(flex);c.a4=read(a4);
+        c.vocalRange=static_cast<VocalRange>(int(read(range)));
+        c.root=unsigned(read(key));
+        const int mode=int(read(scale));
+        c.mask=mode==1?0xAB5:mode==2?0x5AD:0xFFF;
+        if(!engine->setControls(c)){buffer.clear();return;}
+        float* x=buffer.getWritePointer(0);
+        const int delay=engine->nominalDelaySamples();
+        // Keep wet engine and dry history running in bypass. No parallel
+        // dry contribution while active. Host bypass transitions are not
+        // click-certified and must be tested before any registry integration.
+        for(int i=0;i<buffer.getNumSamples();++i){
+            const float input=std::isfinite(x[i])?x[i]:0.f;
+            const float delayed=bypassHistory[(bypassWrite+int(bypassHistory.size())-delay)%int(bypassHistory.size())];
+            bypassHistory[bypassWrite]=input;
+            bypassWrite=(bypassWrite+1)%int(bypassHistory.size());
+            float wet=0;
+            engine->process(&input,&wet,1);
+            x[i]=bypass?delayed:wet;
+        }
+    }
+};
+}
