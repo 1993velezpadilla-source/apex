@@ -71,10 +71,13 @@ public:
         }
         auto snapshots=ArrangementEditor::GlueRender::ClipGlueTransaction::capture(clips,files,ids);
         if(snapshots.size()!=2) {expect(false);return;}
+        const auto survivingLane=track->createPlaylist();
+        track->showPlaylistAsMain("main"); track->setTargetPlaylist("main");
         const auto before=track->getPlaylistState();
         auto after=before.createCopy();
         for(int i=after.getNumChildren()-1;i>=0;--i)
-            if(after.getChild(i).getProperty("id").toString()!="main") after.removeChild(i,nullptr);
+            if(juce::StringArray{laneA,laneB}.contains(after.getChild(i).getProperty("id").toString()))
+                after.removeChild(i,nullptr);
         auto deletion=std::make_unique<Delete>(clips,files,snapshots,"Delete alternate clips",
             guard,[](const DAW::ClipID&){return true;});
         Remove remove(tracks,clips,trackId,before,after,{laneA,laneB},
@@ -83,7 +86,7 @@ public:
         for(int cycle=0;cycle<32;++cycle)
         {
             if(!remove.tryExecute()) {expect(false);return;}
-            expectEquals((int)track->getPlaylists().size(),1);
+            expectEquals((int)track->getPlaylists().size(),2);
             for(const auto& id:ids) expect(!clips.getClip(id) && !files.getCachedAudioSnapshot(id));
             if(!remove.tryUndo()) {expect(false);return;}
             expect(track->getPlaylistState().isEquivalentTo(before));
@@ -95,6 +98,32 @@ public:
                 expect(pcm && &pcm->getBufferRef()==&saved.audio->getBufferRef());
             }
         }
+        beginTest("Removal history preserves later surviving Main/Target/audition navigation");
+        expect(remove.tryExecute());
+        expect(track->showPlaylistAsMain(survivingLane));
+        expect(track->setTargetPlaylist(survivingLane));
+        expect(track->soloPlaylistLane(survivingLane));
+        for(int cycle=0;cycle<8;++cycle)
+        {
+            expect(remove.tryUndo());
+            expectEquals(track->getMainPlaylistId(),survivingLane);
+            expectEquals(track->getTargetPlaylistId(),survivingLane);
+            expectEquals(track->getAuditionPlaylistId(),survivingLane);
+            expect(remove.tryExecute());
+            expectEquals(track->getMainPlaylistId(),survivingLane);
+            expectEquals(track->getTargetPlaylistId(),survivingLane);
+            expectEquals(track->getAuditionPlaylistId(),survivingLane);
+        }
+        expect(remove.tryUndo());
+        expect(track->soloPlaylistLane(laneA));
+        expect(!remove.tryExecute()); // Never remove the currently auditioned lane.
+        expect(track->soloPlaylistLane({}));
+        expect(track->showPlaylistAsMain(laneA));
+        expect(!remove.tryExecute()); // Main remains protected after Undo.
+        expect(track->showPlaylistAsMain(survivingLane));
+        expect(track->setTargetPlaylist(laneA));
+        expect(!remove.tryExecute()); // So does an explicitly changed Comp Target.
+        expect(track->setTargetPlaylist(survivingLane));
         beginTest("New material prevents stale lane deletion; protected Main cannot be deleted");
         auto* late=clips.createAudioClip("New take",juce::File());
         if(!late) {expect(false);return;}

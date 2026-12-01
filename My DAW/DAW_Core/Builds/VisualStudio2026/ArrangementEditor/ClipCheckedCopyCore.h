@@ -226,6 +226,34 @@ namespace ArrangementEditor
         return true;
     }
 
+    inline void restorePlaylistStateWithNavigation(DAW::Track& track,const juce::ValueTree& expected,
+        const juce::ValueTree& desired,const juce::String& expectedAudition,const juce::String& desiredAudition)
+    {
+        auto next=desired.createCopy();
+        const auto current=track.getPlaylistState();
+        auto exists=[&](const juce::String& id)
+        {
+            for (int i=0;i<next.getNumChildren();++i)
+                if(next.getChild(i).getProperty("id").toString()==id) return true;
+            return false;
+        };
+        for (const char* key : {"main","target"})
+        {
+            const auto id=current.getProperty(key).toString();
+            // Retain a later explicit role selection if its lane survives.
+            // Otherwise restore this command's corresponding prior role.
+            if(id!=expected.getProperty(key).toString() && exists(id))
+                next.setProperty(key,id,nullptr);
+        }
+        auto audition=track.getAuditionPlaylistId();
+        if(audition==expectedAudition || (audition.isNotEmpty() && !exists(audition)))
+            audition=desiredAudition;
+        if(audition.isNotEmpty() && !exists(audition)) audition.clear();
+        // Publish once, after both membership and audible-lane state exist.
+        track.restorePlaylistState(next,false);
+        track.soloPlaylistLane(audition);
+    }
+
     // New/Duplicate Playlist is one history step. Do not publish a new Main
     // until all copied audio and edit attachments have been restored.
     class ClipCheckedCreatePlaylist final : public DAW::Command
@@ -252,7 +280,7 @@ namespace ArrangementEditor
             if(!track || !playlistMetadataMatches(track->getPlaylistState(),before_)
                 || !laneMatches({})) return false;
             if(copy_ && !copy_->tryExecute()) return false;
-            restoreWithNavigation(*track,before_,after_,audition_,{});
+            restorePlaylistStateWithNavigation(*track,before_,after_,audition_,{});
             applied_=true;
             if(changed_) changed_(true);
             return true;
@@ -264,39 +292,12 @@ namespace ArrangementEditor
             if(!track || !playlistMetadataMatches(track->getPlaylistState(),after_)
                 || !laneMatches(expectedClips_)) return false;
             if(copy_ && !copy_->tryUndo()) return false;
-            restoreWithNavigation(*track,after_,before_,{},audition_);
+            restorePlaylistStateWithNavigation(*track,after_,before_,{},audition_);
             applied_=false;
             if(changed_) changed_(false);
             return true;
         }
     private:
-        static void restoreWithNavigation(DAW::Track& track,const juce::ValueTree& expected,
-            const juce::ValueTree& desired,const juce::String& expectedAudition,const juce::String& desiredAudition)
-        {
-            auto next=desired.createCopy();
-            const auto current=track.getPlaylistState();
-            auto exists=[&](const juce::String& id)
-            {
-                for (int i=0;i<next.getNumChildren();++i)
-                    if(next.getChild(i).getProperty("id").toString()==id) return true;
-                return false;
-            };
-            for (const char* key : {"main","target"})
-            {
-                const auto id=current.getProperty(key).toString();
-                // Retain a later explicit role selection if its lane survives.
-                // Otherwise restore this command's corresponding prior role.
-                if(id!=expected.getProperty(key).toString() && exists(id))
-                    next.setProperty(key,id,nullptr);
-            }
-            auto audition=track.getAuditionPlaylistId();
-            if(audition==expectedAudition || (audition.isNotEmpty() && !exists(audition)))
-                audition=desiredAudition;
-            if(audition.isNotEmpty() && !exists(audition)) audition.clear();
-            // Publish once, after both membership and audible-lane state exist.
-            track.restorePlaylistState(next,false);
-            track.soloPlaylistLane(audition);
-        }
         bool laneMatches(const std::set<DAW::ClipID>& expected) const
         {
             std::set<DAW::ClipID> actual;
@@ -383,12 +384,12 @@ namespace ArrangementEditor
         {
             if(applied_ || !guard_ || !guard_()) return false;
             auto* track=tracks_.getTrack(track_);
-            if(!track || !track->getPlaylistState().isEquivalentTo(before_)
-                || track->getAuditionPlaylistId().isNotEmpty() || !laneMatches(expected_)) return false;
+            if(!track || !playlistMetadataMatches(track->getPlaylistState(),before_)
+                || lanes_.contains(track->getAuditionPlaylistId()) || !laneMatches(expected_)) return false;
             for(const auto& lane:lanes_)
                 if(lane=="main" || lane==track->getMainPlaylistId() || lane==track->getTargetPlaylistId()) return false;
             if(removal_ && !removal_->tryExecute()) return false;
-            track->restorePlaylistState(after_);
+            restorePlaylistStateWithNavigation(*track,before_,after_,{},{});
             applied_=true;
             if(changed_) changed_(true);
             return true;
@@ -397,10 +398,10 @@ namespace ArrangementEditor
         {
             if(!applied_ || !guard_ || !guard_()) return false;
             auto* track=tracks_.getTrack(track_);
-            if(!track || !track->getPlaylistState().isEquivalentTo(after_)
-                || track->getAuditionPlaylistId().isNotEmpty() || !laneMatches({})) return false;
+            if(!track || !playlistMetadataMatches(track->getPlaylistState(),after_)
+                || !laneMatches({})) return false;
             if(removal_ && !removal_->tryUndo()) return false;
-            track->restorePlaylistState(before_);
+            restorePlaylistStateWithNavigation(*track,after_,before_,{},{});
             applied_=false;
             if(changed_) changed_(false);
             return true;

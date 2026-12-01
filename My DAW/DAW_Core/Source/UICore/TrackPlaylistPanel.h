@@ -408,6 +408,9 @@ public:
             if (onClose) onClose();
             return true;
         }
+        // Let the host route Ctrl/Command chords (including Save As/Undo).
+        // Playlist-local equivalents must not consume those global actions.
+        if (mods.isCtrlDown() || mods.isCommandDown()) return false;
         if (!mods.isShiftDown() && !mods.isAltDown() && !mods.isCtrlDown()
             && !mods.isCommandDown()
             && (key.getKeyCode()==juce::KeyPress::upKey || key.getKeyCode()==juce::KeyPress::downKey))
@@ -417,7 +420,7 @@ public:
         if (mods.isShiftDown() && mods.isAltDown()
             && key.getKeyCode() == juce::KeyPress::upKey)
         {
-            promote(); // Windows Pro Tools comp-promotion shortcut
+            promote(); // Existing APEX comp-promotion equivalent
             return true;
         }
         if (mods.isShiftDown() && mods.isAltDown() && key.getKeyCode()=='M')

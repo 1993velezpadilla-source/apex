@@ -112,6 +112,20 @@ public:
             row.setPlaylistExtraHeight(0);
             expect(row.getCachedComponentImage()==nullptr); // Preserve gesture cache deferral.
         }
+        beginTest("Playlist-local shortcuts leave host Ctrl/Command combinations unconsumed");
+        const auto navigationBefore=track->getPlaylistState();
+        const auto auditionBefore=track->getAuditionPlaylistId();
+        for(int command : {juce::ModifierKeys::ctrlModifier,juce::ModifierKeys::commandModifier})
+        {
+            const int shift=command|juce::ModifierKeys::shiftModifier;
+            expect(!panel.keyPressed(juce::KeyPress('S',shift,0))); // Actual host Save As binding.
+            expect(!panel.keyPressed(juce::KeyPress(juce::KeyPress::rightKey,shift,0)));
+            expect(!panel.keyPressed(juce::KeyPress(juce::KeyPress::upKey,shift|juce::ModifierKeys::altModifier,0)));
+            expect(!panel.keyPressed(juce::KeyPress('M',shift|juce::ModifierKeys::altModifier,0)));
+        }
+        expect(track->getPlaylistState().isEquivalentTo(navigationBefore));
+        expectEquals(track->getAuditionPlaylistId(),auditionBefore);
+        expectEquals(promotions,32); expectEquals(moveRequests,1);
         beginTest("Playback blocks structural promotion while Shift+S still auditions and Escape restores Main");
         structural=false;
         expect(!panel.canPromoteForLane(track->getID(),lanes[0]));
@@ -211,6 +225,7 @@ public:
             auto* clip=clips.createAudioClip("Impulses",juce::File());
             if (!track || !clip) {expect(false);continue;}
             const auto lane=track->createPlaylist();
+            track->showPlaylistAsMain("main"); track->setTargetPlaylist("main");
             const int first=crop?total/5:0, last=crop?total*9/10:total;
             const int impulse=total*2/5, retained=last-first;
             auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
