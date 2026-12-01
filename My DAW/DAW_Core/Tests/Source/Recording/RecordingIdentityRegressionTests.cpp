@@ -1,6 +1,8 @@
 #include <JuceHeader.h>
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/CommandCore/RecordCommands.h"
+#include "../../../Source/RecordingCore/RecordingClipFinalizerCore.h"
+#include "../../../Source/RecordingCore/LoopPlaylistTakePlanCore.h"
 #include <set>
 
 class RecordingIdentityRegressionTests final : public juce::UnitTest
@@ -92,6 +94,51 @@ public:
 
         expect (writeFixture (beatFile, 128, 0.25f));
         expect (writeFixture (takeFile, 256, -0.25f));
+        beginTest("Finalized WAV recovers zero counter and rejects invalid loop windows");
+        using Finalizer=DAW::RecordingClipFinalizerCore;
+        expectEquals(Finalizer::verifiedFrameCount(takeFile,48000.0),256);
+        expectEquals(Finalizer::verifiedFrameCount(takeFile,44100.0),0);
+        expectEquals(Finalizer::verifiedFrameCount(tempDir.getChildFile("missing.wav"),48000.0),0);
+        {
+            DAW::ClipManager recovered;
+            DAW::AudioFileManager recoveredFiles;
+            Finalizer::FinalizeRequest req;
+            req.trackId="TRK_RECOVERY";
+            req.outputFile=takeFile;
+            req.sampleRate=48000.0;
+            req.samplesWritten=0;
+            req.clipManager=&recovered;
+            req.audioFiles=&recoveredFiles;
+            auto* whole=Finalizer::finalize(req);
+            expect(whole!=nullptr);
+            if(whole) expectEquals((int)whole->getLength(),256);
+            const auto passes=DAW::LoopPlaylistTakePlanCore::make(0,0,100,256,true);
+            expectEquals((int)passes.size(),3);
+            for(const auto& pass:passes)
+            {
+                req.sourceWindowEnabled=true;
+                req.sourceStartSample=pass.sourceStart;
+                req.sourceEndSample=pass.sourceStart+pass.length;
+                req.samplesWritten=(int)pass.length;
+                req.startPosition=pass.timelineStart;
+                auto* clip=Finalizer::finalize(req);
+                expect(clip!=nullptr);
+                if(clip)
+                {
+                    expectEquals((int)clip->getLength(),(int)pass.length);
+                    expectEquals((int)clip->getSourceStartSample(),(int)pass.sourceStart);
+                    expectEquals((int)clip->getSourceEndSample(),(int)(pass.sourceStart+pass.length));
+                }
+            }
+            const auto count=recovered.getAllClips().size();
+            req.sourceStartSample=200;
+            req.sourceEndSample=300;
+            req.samplesWritten=100;
+            expect(Finalizer::finalize(req)==nullptr);
+            expectEquals(recovered.getAllClips().size(),count);
+            expect(takeFile.existsAsFile());
+        }
+
         importedBeat->setSourceFile (beatFile);
         recordedTake->setSourceFile (takeFile);
 

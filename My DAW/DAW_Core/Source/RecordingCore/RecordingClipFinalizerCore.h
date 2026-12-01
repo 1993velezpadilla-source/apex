@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <cmath>
+#include <limits>
 #include "../UtilityCore/Types.h"
 #include "../ClipCore/Clip.h"
 #include "../ClipCore/ClipColourDefaults.h"
@@ -36,6 +37,22 @@ public:
         AudioFileManager* audioFiles     = nullptr;
     };
 
+    // Call only after the writer has stopped and finalized the WAV header.
+    // The disk is authoritative, including zero or stale callback counters.
+    static int verifiedFrameCount(const juce::File& file, double expectedRate)
+    {
+        juce::WavAudioFormat format;
+        auto stream=file.createInputStream();
+        if(!stream) return 0;
+        auto reader=std::unique_ptr<juce::AudioFormatReader>(
+            format.createReaderFor(stream.release(),true));
+        if(!reader || reader->lengthInSamples<=0
+            || reader->lengthInSamples>std::numeric_limits<int>::max()
+            || !std::isfinite(expectedRate) || expectedRate<=0
+            || std::abs(reader->sampleRate-expectedRate)>0.01) return 0;
+        return (int)reader->lengthInSamples;
+    }
+
     static AudioClip* finalize(const FinalizeRequest& req)
     {
         logAlways("[APEX-DIAG-CRASH] finalize ENTER track=" + req.trackId
@@ -46,42 +63,26 @@ public:
         if (req.clipManager == nullptr) return nullptr;
         if (req.audioFiles == nullptr) return nullptr;
 
-        // Belt-and-braces: trust the WAV file over the in-memory counter.
-        // If the push counter reads 0 but the file on disk has real frames
-        // (counter race, writer flush timing), the take MUST still survive.
-        juce::int64 lengthSamples = juce::jmax(0, req.samplesWritten);
-        if (lengthSamples <= 0 && req.outputFile.existsAsFile())
+        const auto frames=verifiedFrameCount(req.outputFile,req.sampleRate);
+        if(frames<=0)
         {
-            juce::WavAudioFormat wavFormat;
-            if (auto stream = req.outputFile.createInputStream())
-            {
-                if (auto reader = std::unique_ptr<juce::AudioFormatReader>(
-                        wavFormat.createReaderFor(stream.release(), true)))
-                {
-                    lengthSamples = reader->lengthInSamples;
-                    logAlways("[REC] finalize: counter was 0 but WAV file has "
-                        + juce::String(lengthSamples) + " frames — recovering take from disk.");
-                }
-            }
-        }
-
-        if (lengthSamples <= 0)
-        {
-            logAlways("[REC] finalize: take DISCARDED for track=" + req.trackId
-                + " — zero samples captured and file empty/missing ("
-                + req.outputFile.getFullPathName() + "). See [REC]/[REC-GUARD] log lines above for the cause.");
+            logAlways("[REC] Invalid or empty WAV; preserving file: "+req.outputFile.getFullPathName());
             return nullptr;
         }
-
-        if (!req.outputFile.existsAsFile())
+        if(req.trackManager && !req.trackManager->getTrack(req.trackId))
         {
-            logAlways("[REC] finalize: take DISCARDED for track=" + req.trackId
-                + " — take file missing on disk: " + req.outputFile.getFullPathName());
+            logAlways("[REC] Track no longer exists; preserving WAV: "+req.outputFile.getFullPathName());
             return nullptr;
         }
-
-        const SamplePosition clipLen =
-            juce::jmax((SamplePosition) 1, (SamplePosition) lengthSamples);
+        const auto sourceBegin=req.sourceWindowEnabled ? req.sourceStartSample : juce::int64(0);
+        const auto sourceEnd=req.sourceWindowEnabled ? req.sourceEndSample : juce::int64(frames);
+        if(sourceBegin<0 || sourceEnd<=sourceBegin || sourceEnd>frames
+            || (req.sourceWindowEnabled && sourceEnd-sourceBegin!=req.samplesWritten))
+        {
+            logAlways("[REC] Invalid recording source window; preserving WAV: "+req.outputFile.getFullPathName());
+            return nullptr;
+        }
+        const auto clipLen=(SamplePosition)(sourceEnd-sourceBegin);
 
         juce::ValueTree state("AudioClip");
         state.setProperty("name", req.outputFile.getFileNameWithoutExtension(), nullptr);
@@ -96,15 +97,9 @@ public:
                 state.setProperty("playlistId", track->getMainPlaylistId(), nullptr);
         state.setProperty("startPosition", (juce::int64) req.startPosition, nullptr);
         state.setProperty("length", (juce::int64) clipLen, nullptr);
-        const auto sourceBegin = req.sourceWindowEnabled
-            ? juce::jmax<juce::int64>(0, req.sourceStartSample) : 0;
         state.setProperty("sourceOffset", sourceBegin, nullptr);
-        if (req.sourceWindowEnabled)
-        {
-            state.setProperty("sourceStartSample", sourceBegin, nullptr);
-            state.setProperty("sourceEndSample",
-                              juce::jmax(sourceBegin + 1, req.sourceEndSample), nullptr);
-        }
+        state.setProperty("sourceStartSample", sourceBegin, nullptr);
+        state.setProperty("sourceEndSample", sourceEnd, nullptr);
         state.setProperty("sourceFile", req.outputFile.getFullPathName(), nullptr);
         state.setProperty("gain", 1.0f, nullptr);
 
@@ -146,6 +141,14 @@ public:
         else
             req.audioFiles->loadForClip(clip->getID(), req.outputFile);
 
+        if(!req.audioFiles->hasAudio(clip->getID()))
+        {
+            const auto failedId=clip->getID();
+            req.audioFiles->unloadClip(failedId);
+            req.clipManager->deleteClip(failedId);
+            logAlways("[REC] Decode failed; preserving WAV: "+req.outputFile.getFullPathName());
+            return nullptr;
+        }
         logAlways("[APEX-DIAG-CRASH] finalize RETURN clipId=" + clip->getID());
 
         return clip;
