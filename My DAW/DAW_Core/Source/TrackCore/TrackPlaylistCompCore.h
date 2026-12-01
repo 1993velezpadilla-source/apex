@@ -6,6 +6,7 @@
 #include "../CommandCore/Command.h"
 #include <JuceHeader.h>
 #include <vector>
+#include <map>
 
 namespace DAW
 {
@@ -24,6 +25,46 @@ struct TrackPlaylistCompCore final
             clip->setPlaylistAudible(track == nullptr
                 || clip->getPlaylistId() == track->getPlaybackPlaylistId());
         }
+    }
+
+    // Legacy/damaged manifests can contain a valid audio clip with a lane ID
+    // absent from the track's list. Keep the original ID and all clip-owned
+    // data; do not silently move it to Main or leave an inaccessible take.
+    // Called only during project loading, before reopening the audio gate.
+    static int recoverMissingPlaylistLanes(TrackManager& tracks, ClipManager& clips)
+    {
+        std::map<TrackID,juce::StringArray> missing;
+        {
+            juce::ScopedLock lock(clips.getLock());
+            for (auto* clip:clips.getAllClips())
+            {
+                if (!clip) continue;
+                auto* track=tracks.getTrack(clip->getTrackID());
+                if (!track) continue;
+                const auto id=clip->getPlaylistId();
+                if (id.isEmpty()) continue;
+                bool known=false;
+                for (const auto& lane:track->getPlaylists()) known|=lane.id==id;
+                if (!known) missing[track->getID()].addIfNotAlreadyThere(id);
+            }
+        }
+        int count=0;
+        for (const auto& entry:missing)
+        {
+            auto* track=tracks.getTrack(entry.first);
+            if (!track) continue;
+            auto state=track->getPlaylistState();
+            for (const auto& id:entry.second)
+            {
+                juce::ValueTree lane("Playlist");
+                lane.setProperty("id",id,nullptr);
+                lane.setProperty("name","Recovered Take "+juce::String(state.getNumChildren()),nullptr);
+                state.addChild(lane,-1,nullptr);
+                ++count;
+            }
+            track->restorePlaylistState(state,false);
+        }
+        return count;
     }
 
     // One transport recording pass is NOT a loop.  The FIRST take lands on
