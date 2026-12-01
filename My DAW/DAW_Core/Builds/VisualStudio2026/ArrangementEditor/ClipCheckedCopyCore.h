@@ -273,6 +273,114 @@ namespace ArrangementEditor
         bool applied_=false;
     };
 
+    // Rename changes only the named lane, not Main, Target, or audition.
+    class ClipCheckedRenamePlaylist final : public DAW::Command
+    {
+    public:
+        using Guard=ClipCheckedDelete::Guard;
+        using Changed=ClipCheckedDelete::Changed;
+        ClipCheckedRenamePlaylist(DAW::TrackManager& tracks,DAW::TrackID track,
+            juce::String lane,juce::String before,juce::String after,Guard guard,Changed changed={})
+            : tracks_(tracks),track_(std::move(track)),lane_(std::move(lane)),
+              before_(std::move(before)),after_(std::move(after)),guard_(std::move(guard)),
+              changed_(std::move(changed)) {}
+        juce::String getDescription() const override {return "Rename Playlist";}
+        juce::String getCategory() const override {return "Comping";}
+        void execute() override {(void)tryExecute();}
+        void undo() override {(void)tryUndo();}
+        bool tryExecute() override {return !applied_ && change(false);}
+        bool tryUndo() override {return applied_ && change(true);}
+    private:
+        bool change(bool undo)
+        {
+            if(!guard_ || !guard_()) return false;
+            auto* track=tracks_.getTrack(track_);
+            if(!track) return false;
+            const auto& from=undo?after_:before_;
+            const auto& to=undo?before_:after_;
+            bool found=false;
+            for(const auto& lane:track->getPlaylists())
+                if(lane.id==lane_) found=lane.name==from;
+                else if(lane.name.equalsIgnoreCase(to)) return false;
+            if(!found || to.trim().isEmpty() || from==to || !track->renamePlaylist(lane_,to))
+                return false;
+            applied_=!undo;
+            if(changed_) changed_(applied_);
+            return true;
+        }
+        DAW::TrackManager& tracks_;
+        DAW::TrackID track_;
+        juce::String lane_,before_,after_;
+        Guard guard_;
+        Changed changed_;
+        bool applied_=false;
+    };
+
+    // Removal is a reversible project edit, never a file deletion.
+    // Check the full lane membership before every mutation; a later recording
+    // on this lane must not be lost by replaying an old history entry.
+    class ClipCheckedRemovePlaylist final : public DAW::Command
+    {
+    public:
+        using Guard=ClipCheckedDelete::Guard;
+        using Changed=ClipCheckedDelete::Changed;
+        ClipCheckedRemovePlaylist(DAW::TrackManager& tracks,DAW::ClipManager& clips,
+            DAW::TrackID track,juce::ValueTree before,juce::ValueTree after,
+            juce::StringArray lanes,std::set<DAW::ClipID> expected,
+            std::unique_ptr<ClipCheckedDelete> removal,Guard guard,Changed changed={})
+            : tracks_(tracks),clips_(clips),track_(std::move(track)),before_(std::move(before)),
+              after_(std::move(after)),lanes_(std::move(lanes)),expected_(std::move(expected)),
+              removal_(std::move(removal)),guard_(std::move(guard)),changed_(std::move(changed)) {}
+        juce::String getDescription() const override {return lanes_.size()==1?"Delete Playlist":"Delete Playlists";}
+        juce::String getCategory() const override {return "Comping";}
+        void execute() override {(void)tryExecute();}
+        void undo() override {(void)tryUndo();}
+        bool tryExecute() override
+        {
+            if(applied_ || !guard_ || !guard_()) return false;
+            auto* track=tracks_.getTrack(track_);
+            if(!track || !track->getPlaylistState().isEquivalentTo(before_)
+                || track->getAuditionPlaylistId().isNotEmpty() || !laneMatches(expected_)) return false;
+            for(const auto& lane:lanes_)
+                if(lane=="main" || lane==track->getMainPlaylistId() || lane==track->getTargetPlaylistId()) return false;
+            if(removal_ && !removal_->tryExecute()) return false;
+            track->restorePlaylistState(after_);
+            applied_=true;
+            if(changed_) changed_(true);
+            return true;
+        }
+        bool tryUndo() override
+        {
+            if(!applied_ || !guard_ || !guard_()) return false;
+            auto* track=tracks_.getTrack(track_);
+            if(!track || !track->getPlaylistState().isEquivalentTo(after_)
+                || track->getAuditionPlaylistId().isNotEmpty() || !laneMatches({})) return false;
+            if(removal_ && !removal_->tryUndo()) return false;
+            track->restorePlaylistState(before_);
+            applied_=false;
+            if(changed_) changed_(false);
+            return true;
+        }
+    private:
+        bool laneMatches(const std::set<DAW::ClipID>& expected) const
+        {
+            std::set<DAW::ClipID> actual;
+            for(auto* clip:clips_.getClipsOnTrack(track_))
+                if(clip && lanes_.contains(clip->getPlaylistId())) actual.insert(clip->getID());
+            return actual==expected;
+        }
+        DAW::TrackManager& tracks_;
+        DAW::ClipManager& clips_;
+        DAW::TrackID track_;
+        juce::ValueTree before_,after_;
+        juce::StringArray lanes_;
+        std::set<DAW::ClipID> expected_;
+        std::unique_ptr<ClipCheckedDelete> removal_;
+        Guard guard_;
+        Changed changed_;
+        bool applied_=false;
+    };
+
     // Retain the absolute gain/pan envelope, including points outside the
     // retained interval. Clipping a curved segment at an arbitrary sample
     // would reparameterize it and change its values inside the audible tail.
