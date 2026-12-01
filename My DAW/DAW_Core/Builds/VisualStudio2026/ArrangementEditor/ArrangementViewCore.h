@@ -244,6 +244,12 @@ namespace ArrangementEditor
 
         // Access to subsystems
         ArrangementClipStateCore& getClipState() { return m_clipState; }
+        bool promotePlaylistRangeChecked(const DAW::TrackID&,const juce::String& source,
+            const juce::String& target,int64_t begin,int64_t end);
+        // Hidden alternate lanes have no visual model. Retain their edit lock
+        // when the wrapper removes the Main waveform from the arranger.
+        std::set<DAW::ClipID> playlistHiddenLockedClips;
+
         ArrangementSelectionCore& getSelection() { return m_selection; }
         const TimelineZoomController& getZoom() const noexcept { return m_zoom; }
         bool isApplyingZoom() const noexcept { return m_applyingZoom; }
@@ -793,6 +799,8 @@ namespace ArrangementEditor
         juce::File m_clipboardProject;
         double m_clipboardRate = 0.0;
         std::vector<ClipCheckedCopy::Snapshot> captureCopyAudio(const std::vector<ArrangementClipModel>& models);
+        std::vector<ClipCheckedCopy::Snapshot> captureCopyAudioById(const std::vector<DAW::ClipID>& ids);
+        bool playlistClipUnlocked(const DAW::ClipID& id) const;
         bool publishCopiedAudio(const std::vector<ClipCheckedCopy::Snapshot>& sources,
             const std::vector<ArrangementClipModel>& destinations, const juce::String& label,
             const juce::String& playlistOverride = {});
