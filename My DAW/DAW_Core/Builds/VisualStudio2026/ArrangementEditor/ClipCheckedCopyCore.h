@@ -6,6 +6,19 @@
 
 namespace ArrangementEditor
 {
+    // Treat stretched playback as its actual timeline footprint, not the dry
+    // clip length. Malformed intervals fail closed instead of wrapping.
+    inline bool playlistClipSpan(const DAW::Clip& clip,int64_t& start,int64_t& end)
+    {
+        start=clip.getStartPosition();
+        const auto* audio=dynamic_cast<const DAW::AudioClip*>(&clip);
+        const int64_t length=audio?audio->getProcessedTimelineLength():clip.getLength();
+        if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length)
+            return false;
+        end=start+length;
+        return true;
+    }
+
     // Move changes membership only, preserving the engine ID, audio cache,
     // clip FX, automation and Vocal Tune state. It never deletes/recreates PCM.
     class ClipCheckedPlaylistMove final : public DAW::Command
@@ -33,12 +46,15 @@ namespace ArrangementEditor
                 || !exists_(track_,from) || !exists_(track_,to)) return false;
             auto* clip=dynamic_cast<DAW::AudioClip*>(clips_.getClip(id_));
             if (!clip || clip->getTrackID()!=track_ || clip->getPlaylistId()!=from) return false;
-            const auto start=clip->getStartPosition(), end=clip->getEndPosition();
-            if (start<0 || end<=start) return false;
+            int64_t start=0,end=0;
+            if (!playlistClipSpan(*clip,start,end)) return false;
             for (auto* other:clips_.getClipsOnTrack(track_))
-                if (other && other->getID()!=id_ && other->getPlaylistId()==to
-                    && other->getStartPosition()<end && other->getEndPosition()>start)
-                    return false;
+            {
+                if (!other || other->getID()==id_ || other->getPlaylistId()!=to) continue;
+                int64_t first=0,last=0;
+                if (!playlistClipSpan(*other,first,last)
+                    || (first<end && last>start)) return false;
+            }
             clip->setPlaylistId(to);
             applied_=apply;
             if (changed_) changed_(apply);
@@ -335,19 +351,6 @@ namespace ArrangementEditor
             destinations.resize(destCount);
             return false;
         }
-        return true;
-    }
-
-    // Treat stretched playback as its actual timeline footprint, not the dry
-    // clip length. Malformed intervals fail closed instead of wrapping.
-    inline bool playlistClipSpan(const DAW::Clip& clip,int64_t& start,int64_t& end)
-    {
-        start=clip.getStartPosition();
-        const auto* audio=dynamic_cast<const DAW::AudioClip*>(&clip);
-        const int64_t length=audio?audio->getProcessedTimelineLength():clip.getLength();
-        if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length)
-            return false;
-        end=start+length;
         return true;
     }
 
