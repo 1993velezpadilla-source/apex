@@ -97,6 +97,9 @@ public:
     std::function<void(const TrackID&)> onPlaylistStateChanged;
     // Prevent mid-record menu edits from changing the destination lane.
     std::function<bool()> onCanModifyPlaylists;
+    std::function<bool(const TrackID&, const juce::String&)> onIsBatchPlaylistSelected;
+    std::function<void(const TrackID&,const juce::String&,juce::Point<int>)> onOpenPlaylistTakeMenu;
+    std::function<void(const TrackID&,const juce::String&,juce::ModifierKeys)> onSelectPlaylistTake;
     std::function<bool(const TrackID&, const juce::String&)> onCanPromotePlaylistTake;
     std::function<void(const TrackID&, const juce::String&)> onPromotePlaylistTake;
     std::function<bool()> onGetAutoLoopPlaylists;
@@ -696,9 +699,10 @@ public:
                 if (y >= getHeight()) break;
                 const bool audition = lane.id == track_.getAuditionPlaylistId();
                 const bool target = lane.id == track_.getTargetPlaylistId();
-                g.setColour(juce::Colour(target ? 0xff221c34 : 0xff171723));
+                const bool batchSelected=onIsBatchPlaylistSelected && onIsBatchPlaylistSelected(track_.getID(),lane.id);
+                g.setColour(juce::Colour(batchSelected ? 0xff19382e : target ? 0xff221c34 : 0xff171723));
                 g.fillRect(0, y, getWidth(), takeHeight);
-                g.setColour(juce::Colour(target ? 0xffb985ff : 0xff3c374e));
+                g.setColour(juce::Colour(batchSelected ? 0xff33db9a : target ? 0xffb985ff : 0xff3c374e));
                 g.drawHorizontalLine(y + takeHeight - 1, 0.f, (float)getWidth());
                 g.setFont(juce::Font(12.f, juce::Font::bold));
                 g.setColour(juce::Colours::white);
@@ -919,6 +923,11 @@ public:
                 if (e.mods.isPopupMenu() || takeMenuBounds(rowY,takeHeight).contains(e.getPosition()))
                 {
                     if (onCanModifyPlaylists && !onCanModifyPlaylists()) return;
+                    if(onOpenPlaylistTakeMenu)
+                    {
+                        onOpenPlaylistTakeMenu(track_.getID(),id,e.getScreenPosition());
+                        return;
+                    }
                     juce::PopupMenu menu;
                     juce::Component::SafePointer<TrackRow> weak(this);
                     menu.addItem("Show as Main", true, id == track_.getMainPlaylistId(),
@@ -970,6 +979,8 @@ public:
                         if (onPromotePlaylistTake)
                             onPromotePlaylistTake(track_.getID(), id);
                     }
+                    else if(onSelectPlaylistTake)
+                        onSelectPlaylistTake(track_.getID(),id,e.mods);
                 }
                 return; // virtual takes have no track reorder/resize
             }
@@ -3127,6 +3138,9 @@ public:
     std::function<void(const TrackID&, bool)> onCreatePlaylistRequested;
     std::function<void(const TrackID&)> onPlaylistStateChangedRequested;
     std::function<bool()> onCanModifyPlaylistsRequested;
+    std::function<bool(const TrackID&, const juce::String&)> onIsBatchPlaylistSelectedRequested;
+    std::function<void(const TrackID&,const juce::String&,juce::Point<int>)> onOpenPlaylistTakeMenuRequested;
+    std::function<void(const TrackID&,const juce::String&,juce::ModifierKeys)> onSelectPlaylistTakeRequested;
     std::function<bool(const TrackID&, const juce::String&)> onCanPromotePlaylistTakeRequested;
     std::function<void(const TrackID&, const juce::String&)> onPromotePlaylistTakeRequested;
     std::function<bool()> onGetAutoLoopPlaylistsRequested;
@@ -3831,6 +3845,12 @@ private:
                 row->onCreatePlaylist = [this](const TrackID& id, bool duplicate) { if (onCreatePlaylistRequested) onCreatePlaylistRequested(id, duplicate); };
                 row->onPlaylistStateChanged = [this](const TrackID& id) { if (onPlaylistStateChangedRequested) onPlaylistStateChangedRequested(id); };
                 row->onCanModifyPlaylists = [this] { return !onCanModifyPlaylistsRequested || onCanModifyPlaylistsRequested(); };
+                row->onIsBatchPlaylistSelected = [this](const TrackID& id,const juce::String& lane)
+                {return onIsBatchPlaylistSelectedRequested && onIsBatchPlaylistSelectedRequested(id,lane);};
+                row->onOpenPlaylistTakeMenu = [this](const TrackID& id,const juce::String& lane,juce::Point<int> point)
+                {if(onOpenPlaylistTakeMenuRequested) onOpenPlaylistTakeMenuRequested(id,lane,point);};
+                row->onSelectPlaylistTake = [this](const TrackID& id,const juce::String& lane,juce::ModifierKeys mods)
+                {if(onSelectPlaylistTakeRequested) onSelectPlaylistTakeRequested(id,lane,mods);};
                 row->onCanPromotePlaylistTake = [this](const TrackID& id, const juce::String& laneId)
                 {
                     return onCanPromotePlaylistTakeRequested
