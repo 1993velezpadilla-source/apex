@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "../../../Source/UICore/TrackPlaylistInlineLayoutCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementClipStateCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementUndoCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipSplitCore.h"
@@ -508,3 +509,35 @@ public:
 };
 
 static SplitTransactionRollbackTests splitTransactionRollbackTests;
+
+
+class PlaylistBatchSelectionTests final : public juce::UnitTest
+{
+public:
+    PlaylistBatchSelectionTests(): UnitTest("playlist.batch.selection.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("batch selection uses eligible stable IDs, independent of phrase geometry");
+        const juce::StringArray eligible{"take-a","take-b","take-c","take-d"};
+        for(int cycle=0;cycle<32;++cycle)
+        {
+            DAW::TrackPlaylistBatchSelection state;
+            state.mode=true;
+            state.toggle("main",eligible,false);
+            expect(state.ids.isEmpty());
+            state.toggle("take-b",eligible,false);
+            state.toggle("take-d",eligible,true);
+            expect(state.ids==juce::StringArray({"take-b","take-c","take-d"}));
+            state.toggle("take-c",eligible,false);
+            expect(!state.ids.contains("take-c"));
+            state.prune({"take-a","take-d"}); // deletion or newly protected target
+            expect(state.ids==juce::StringArray({"take-d"}));
+            expect(state.anchor.isEmpty());
+            state.toggle("take-a",{"take-a","take-d"},true);
+            expect(state.ids.contains("take-a") && state.ids.contains("take-d"));
+            state.clear();
+            expect(state.ids.isEmpty() && state.anchor.isEmpty() && !state.mode);
+        }
+    }
+};
+static PlaylistBatchSelectionTests playlistBatchSelectionTests;
