@@ -1790,6 +1790,7 @@ void Processor::adoptDynamicParameters() noexcept
 
         if (next.enabled != previous.enabled)
         {
+            if (freeKey.enabled) freeKey.reset();
             // Engagement edge: begin/end from a known detector and envelope
             // state (no stale reduction after re-enable).
             dynamicDetectors_[static_cast<std::size_t> (band)].reset();
