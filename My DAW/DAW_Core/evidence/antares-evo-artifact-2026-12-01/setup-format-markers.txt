@@ -1,0 +1,4 @@
+  11e24 InnoSetupLdrWindow
+  12a04 AiR Setup Setup Data (5.2.0)
+  12a44 Inno Setup Messages (5.1.11)
+ 3f0c04 AiR Setup Setup Data (5.2.0)
