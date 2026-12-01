@@ -246,7 +246,7 @@ namespace ArrangementEditor
         ArrangementClipStateCore& getClipState() { return m_clipState; }
         bool editPlaylistChecked(const DAW::TrackID&,const juce::StringArray& lanes,const juce::String& renameTo);
         bool movePlaylistRangeChecked(const DAW::TrackID&,const juce::String&,const juce::String&,int64_t,int64_t);
-        bool transferPlaylistRangeChecked(const DAW::TrackID&,const juce::String&,const juce::String&,int64_t,int64_t,bool moveSource);
+        bool transferPlaylistRangeChecked(const DAW::TrackID&,const juce::String&,const juce::String&,int64_t,int64_t,bool moveSource,int createMode=0);
         bool createPlaylistChecked(const DAW::TrackID&,const juce::String& duplicateSource);
         bool promotePlaylistRangeChecked(const DAW::TrackID&,const juce::String& source,
             const juce::String& target,int64_t begin,int64_t end);

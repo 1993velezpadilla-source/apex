@@ -309,6 +309,10 @@ trackManager_.addListener(this);
         return core_ && core_->createPlaylistChecked(track,source);
     }
 
+    bool transferPlaylistToNewChecked(const TrackID& track,const juce::String& source,
+        const juce::String& oldTarget,int64_t begin,int64_t end,bool duplicate,bool move)
+    { return core_ && core_->transferPlaylistRangeChecked(track,source,oldTarget,begin,end,move,duplicate?2:1); }
+
     bool movePlaylistRangeChecked(const TrackID& track,const juce::String& source,
         const juce::String& target,int64_t begin,int64_t end)
     { return core_ && core_->movePlaylistRangeChecked(track,source,target,begin,end); }

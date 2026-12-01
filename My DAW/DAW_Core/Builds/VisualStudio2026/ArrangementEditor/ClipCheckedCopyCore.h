@@ -217,7 +217,7 @@ namespace ArrangementEditor
         ClipCheckedCreatePlaylist(DAW::TrackManager& tracks,DAW::ClipManager& clips,
             DAW::TrackID trackId,juce::ValueTree before,juce::ValueTree after,
             juce::String audition,juce::String newId,std::set<DAW::ClipID> expectedClips,
-            std::unique_ptr<ClipCheckedCopy> copy,Guard guard,Changed changed,juce::String label)
+            std::unique_ptr<DAW::Command> copy,Guard guard,Changed changed,juce::String label)
             : tracks_(tracks),clips_(clips),trackId_(std::move(trackId)),before_(std::move(before)),
               after_(std::move(after)),audition_(std::move(audition)),newId_(std::move(newId)),
               expectedClips_(std::move(expectedClips)),copy_(std::move(copy)),guard_(std::move(guard)),
@@ -266,7 +266,7 @@ namespace ArrangementEditor
         juce::ValueTree before_,after_;
         juce::String audition_,newId_;
         std::set<DAW::ClipID> expectedClips_;
-        std::unique_ptr<ClipCheckedCopy> copy_;
+        std::unique_ptr<DAW::Command> copy_;
         Guard guard_;
         Changed changed_;
         juce::String label_;

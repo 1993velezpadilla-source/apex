@@ -2300,6 +2300,12 @@ MainComponent::MainComponent()
         return activeExportLifecycleGeneration_ == 0 && arrangement_
             && arrangement_->movePlaylistRangeChecked(track,source,target,begin,end);
     };
+    playlistPanel_->onTransferToNewChecked = [this](const DAW::TrackID& track,
+        const juce::String& source,const juce::String& target,int64_t begin,int64_t end,bool duplicate,bool move)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_
+            && arrangement_->transferPlaylistToNewChecked(track,source,target,begin,end,duplicate,move);
+    };
     playlistPanel_->onSelectionChanged = [this]
     {
         if (trackList_ && playlistPanel_)

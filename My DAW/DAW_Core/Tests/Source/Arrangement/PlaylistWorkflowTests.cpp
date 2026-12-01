@@ -284,4 +284,139 @@ public:
     }
 };
 static PlaylistMoveWorkflowTests playlistMoveWorkflowTests;
+class PlaylistNewDestinationWorkflowTests final : public juce::UnitTest
+{
+public:
+    PlaylistNewDestinationWorkflowTests():juce::UnitTest("playlist.transfer.destination.history.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        for (bool reversed : {false,true}) for (int stride : {1,2})
+            for (int mode : {1,2}) for(bool move : {false,true}) for(bool ownTarget : {false,true})
+        {
+            beginTest("Checked move retains exact source/target PCM, fades and history; reverse="
+                +juce::String(reversed?1:0)+" stride="+juce::String(stride)+" mode="+juce::String(mode)
+                +" move="+juce::String(move?1:0)+" ownTarget="+juce::String(ownTarget?1:0));
+            DAW::TrackManager tracks;
+            DAW::ClipManager clips;
+            DAW::AudioFileManager files;
+            DAW::AutomationManagerCore automation;
+            DAW::ClipRegionPluginCore fx;
+            juce::AudioPluginFormatManager formats;
+            fx.prepare(48000,128);
+            ArrangementEditor::ArrangementViewCore core;
+            core.setAudioEngineBridge(&clips,&files,&tracks,48000,&fx,&formats);
+            core.setAutomationManager(&automation);
+            bool stopped=true;
+            core.glueTransportStopped=[&] {return stopped;};
+            core.glueHasVocalTuneState=[](const DAW::ClipID&) {return false;};
+            core.glueProjectFile=[] {return juce::File();};
+            auto& history=DAW::CommandManager::getInstance();
+            history.clearHistory();
+            struct Clear { ~Clear(){DAW::CommandManager::getInstance().clearHistory();} } clear;
+            auto* track=tracks.createTrack("Vocal move");
+            if(!track){expect(false);return;}
+            const auto lane=track->createPlaylist();
+            track->showPlaylistAsMain("main");
+            const juce::String oldTarget=ownTarget?lane:juce::String("main");
+            track->setTargetPlaylist(oldTarget);
+            const auto beforePlaylists=track->getPlaylistState();
+            auto seed=[&](const juce::String& playlist,float value)
+            {
+                auto* clip=clips.createAudioClip("Phrase",juce::File());
+                if(!clip) return DAW::ClipID();
+                clip->setTrackID(track->getID());
+                clip->setPlaylistId(playlist);
+                clip->setLength(200);
+                clip->setSourceOffset(0);
+                clip->setSourceStartSample(0);
+                clip->setSourceEndSample(200*stride);
+                clip->setReversed(reversed);
+                clip->setFadeInLength(20);
+                clip->setFadeOutLength(20);
+                auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+                pcm->sampleRate=48000*stride;
+                pcm->buffer.setSize(1,200*stride);
+                for(int i=0;i<200*stride;++i)pcm->buffer.setSample(0,i,value+float(i%37)/1000.f);
+                files.shareSnapshotForClip(pcm,clip->getID());
+                return clip->getID();
+            };
+            const auto sourceId=seed(lane,0.2f),targetId=seed("main",-0.2f);
+            if(sourceId.isEmpty()||targetId.isEmpty()){expect(false);return;}
+            const auto originalSource=clips.getClip(sourceId)->getState().createCopy();
+            const auto originalTarget=clips.getClip(targetId)->getState().createCopy();
+            auto render=[&](const juce::String& playlist)
+            {
+                std::vector<float> output(200,0);
+                for(auto* item:clips.getClipsOnTrack(track->getID()))
+                {
+                    auto* audio=dynamic_cast<DAW::AudioClip*>(item);
+                    if(!audio || audio->getPlaylistId()!=playlist)continue;
+                    ArrangementEditor::GlueRender::StaticClipDsp dsp;
+                    const auto count=int(audio->getLength());
+                    juce::AudioBuffer<float> block(2,count);
+                    if(!dsp.prepare(*audio,files.getCachedAudioSnapshot(audio->getID()),48000,audio->getGain())
+                        || !dsp.renderNext(block,count)) {expect(false);continue;}
+                    for(int i=0;i<count;++i)
+                    {
+                        const int at=int(audio->getStartPosition())+i;
+                        if(at>=0 && at<200)output[size_t(at)]+=block.getSample(0,i);
+                    }
+                }
+                return output;
+            };
+            const auto beforeSource=render(lane),beforeTarget=render("main");
+            const auto duplicateBase=render(oldTarget);
+            stopped=false;
+            expect(!core.transferPlaylistRangeChecked(track->getID(),lane,oldTarget,50,100,move,mode));
+            expect(!history.canUndo());
+            stopped=true;
+            expect(!core.transferPlaylistRangeChecked(track->getID(),lane,oldTarget,50,100,move,3));
+            expect(!core.transferPlaylistRangeChecked(track->getID(),lane,"missing-destination",50,100,move,2));
+            auto* unsupported=dynamic_cast<DAW::AudioClip*>(clips.getClip(sourceId));
+            if(unsupported)unsupported->setTimeStretch(2.0f);
+            expect(!core.transferPlaylistRangeChecked(track->getID(),lane,oldTarget,50,100,move,mode));
+            expect(track->getPlaylistState().isEquivalentTo(beforePlaylists));
+            expect(!history.canUndo());
+            if(unsupported)unsupported->setTimeStretch(1.0f);
+            expect(core.transferPlaylistRangeChecked(track->getID(),lane,oldTarget,50,100,move,mode));
+            const auto destination=track->getMainPlaylistId();
+            expect(destination!="main" && destination!=lane);
+            const auto afterPlaylists=track->getPlaylistState();
+            const auto applied=clips.getState().createCopy();
+            for(int cycle=0;cycle<8;++cycle)
+            {
+                const auto movedSource=render(lane),movedTarget=render(destination),retainedMain=render("main");
+                for(int i=0;i<200;++i)
+                {
+                    expectEquals(movedSource[size_t(i)],move&&i>=50&&i<100?0.0f:beforeSource[size_t(i)]);
+                    expectEquals(retainedMain[size_t(i)],beforeTarget[size_t(i)]);
+                    expectEquals(movedTarget[size_t(i)],i>=50&&i<100?beforeSource[size_t(i)]:(mode==2?duplicateBase[size_t(i)]:0.0f));
+                }
+                expectEquals(track->getMainPlaylistId(),destination);
+                expectEquals(track->getTargetPlaylistId(),destination);
+                expect(history.undo());
+                expect(track->getPlaylistState().isEquivalentTo(beforePlaylists));
+                auto* source=clips.getClip(sourceId);
+                auto* target=clips.getClip(targetId);
+                expect(source && target);
+                if(source)expect(source->getState().isEquivalentTo(originalSource));
+                if(target)expect(target->getState().isEquivalentTo(originalTarget));
+                expect(!history.canUndo()); // The entire move is one command.
+                expect(history.redo());
+                expect(track->getPlaylistState().isEquivalentTo(afterPlaylists));
+                expect(clips.getState().isEquivalentTo(applied)); // Stable fragment IDs across redo.
+            }
+            const auto lateId=seed(destination,0.4f);
+            auto* late=clips.getClip(lateId);
+            if(late){late->setStartPosition(60);late->setLength(20);}
+            expect(!history.undo()); // Never overwrite a recording added in the cut range.
+            expect(clips.deleteClip(lateId));
+            files.unloadClip(lateId);
+            expect(history.undo());
+            expect(clips.getClip(sourceId)!=nullptr && clips.getClip(targetId)!=nullptr);
+        }
+    }
+};
+static PlaylistNewDestinationWorkflowTests playlistNewDestinationWorkflowTests;
 }

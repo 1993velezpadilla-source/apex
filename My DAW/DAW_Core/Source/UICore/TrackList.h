@@ -88,8 +88,12 @@ public:
             { if (safePrompt) delete safePrompt.getComponent(); });
             if (!weak || next.isEmpty() || !weak->onRenamePlaylistChecked) return;
             if ((weak->onCanModifyPlaylists && !weak->onCanModifyPlaylists())
-                || (weak->onCanEditPlaylistStructure && !weak->onCanEditPlaylistStructure())
-                || !weak->track_.getPlaylistState().isEquivalentTo(manifestAtOpen)
+                || (weak->onCanEditPlaylistStructure && !weak->onCanEditPlaylistStructure()))
+            {
+                if (weak->onPlaylistActionRejected) weak->onPlaylistActionRejected("Stop playback, recording or export before renaming playlists.");
+                return;
+            }
+            if (!weak->track_.getPlaylistState().isEquivalentTo(manifestAtOpen)
                 || weak->track_.getAuditionPlaylistId()!=auditionAtOpen)
             {
                 if (weak->onPlaylistActionRejected) weak->onPlaylistActionRejected("The playlist changed while its name dialog was open. Please try again.");

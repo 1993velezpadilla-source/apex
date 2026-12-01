@@ -125,21 +125,28 @@ public:
     std::function<bool(const TrackID&,const juce::String&)> onCreateChecked;
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t)> onPromoteChecked;
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t)> onMoveChecked;
+    std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t,bool,bool)> onTransferToNewChecked;
 
     // Clicking the always-visible arrow in the owning TrackList header must
     // promote only a real phrase selection from THAT take, never stale ranges
     // belonging to a different playlist.
     const TrackID& getCurrentTrackID() const noexcept { return trackId_; }
 
-    bool canPromoteForLane(const TrackID& id, const juce::String& laneId) const
+    bool hasPhraseForLane(const TrackID& id, const juce::String& laneId) const
     {
         if ((canModify && !canModify()) || (canEditStructure && !canEditStructure())
             || selectionDragging_ || batch_.mode || !batch_.ids.isEmpty() || trackId_ != id || laneId.isEmpty() || selectedPlaylist_ != laneId
             || selectionStart_ < 0 || selectionEnd_ <= selectionStart_)
             return false;
         auto* track = tracks_.getTrack(trackId_);
-        if (!track || laneId == track->getTargetPlaylistId()) return false;
+        if (!track) return false;
         return visiblePlaylistIds(*track).contains(laneId);
+    }
+
+    bool canPromoteForLane(const TrackID& id,const juce::String& lane) const
+    {
+        auto* track=tracks_.getTrack(id);
+        return track && lane!=track->getTargetPlaylistId() && hasPhraseForLane(id,lane);
     }
 
     bool isBatchSelected(const TrackID& id,const juce::String& lane) const
@@ -981,6 +988,14 @@ private:
             track->getTargetPlaylistId(),selectionStart_,selectionEnd_)) notifyMutation();
         else reportError("This phrase could not be moved safely. Check source audio, locks and processing.");
     }
+    void transferToNew(bool duplicate,bool move)
+    {
+        auto* track=tracks_.getTrack(trackId_);
+        if (!track || !modificationAllowed(true) || !hasPhraseForLane(trackId_,selectedPlaylist_)) return;
+        if (onTransferToNewChecked && onTransferToNewChecked(trackId_,selectedPlaylist_,
+            track->getTargetPlaylistId(),selectionStart_,selectionEnd_,duplicate,move)) notifyMutation();
+        else reportError("The phrase and destination playlist could not be created safely. Check source audio, locks and processing.");
+    }
     void openPlaylistMenu(const juce::String& id, juce::Point<int> anchor)
     {
         auto* track = tracks_.getTrack(trackId_);
@@ -1168,6 +1183,16 @@ private:
                 && weakThis->selectionStart_==startAtOpen && weakThis->selectionEnd_==endAtOpen
                 && t->getTargetPlaylistId()==targetAtOpen) weakThis->movePhrase();
         });
+        for (bool duplicate:{false,true}) for(bool move:{false,true})
+            navigation.addItem(juce::String(move?"Move Highlight to ":"Copy Highlight to ")
+                +(duplicate?"Duplicate Target":"New Playlist"),canStructure && hasPhraseForLane(trackId_,id),false,
+                [weakThis,validContext,selectedAtOpen,startAtOpen,endAtOpen,targetAtOpen,duplicate,move]
+            {
+                auto* t=validContext();
+                if (t && weakThis->selectedPlaylist_==selectedAtOpen
+                    && weakThis->selectionStart_==startAtOpen && weakThis->selectionEnd_==endAtOpen
+                    && t->getTargetPlaylistId()==targetAtOpen) weakThis->transferToNew(duplicate,move);
+            });
         menu.addSubMenu("Navigate / Transfer",navigation,!batch_.mode && batch_.ids.isEmpty());
         const auto mainAtOpen = track->getMainPlaylistId();
         menu.addItem("Duplicate Main", canStructure, false, [weakThis, validContext, mainAtOpen]
