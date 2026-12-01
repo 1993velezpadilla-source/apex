@@ -64,6 +64,9 @@ jobs:
           from pin_full_exporter_ndk import pin_ndk_version
           p=Path("Research/LiveTuneV3/Native/Builds/Android/app/build.gradle")
           p.write_text(pin_ndk_version(p.read_text()))
+          import os
+          local=p.parents[1]/"local.properties"
+          local.write_text("sdk.dir="+os.environ["ANDROID_HOME"]+"\n")
           manifest=Path("Research/LiveTuneV3/Native/Builds/Android/app/src/main/AndroidManifest.xml")
           import xml.etree.ElementTree as ET
           root=ET.parse(manifest).getroot()
@@ -76,6 +79,14 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
           key: v3-android-gradle-juce8.0.12-v1
+      - name: Create disposable preview signing key before Gradle
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -storetype JKS -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          test -s "$HOME/.android/debug.keystore"
       - name: Build release-optimized APK
         working-directory: Research/LiveTuneV3/Native/Builds/Android
         run: |
@@ -85,10 +96,8 @@ jobs:
         run: |
           set -euo pipefail
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          mkdir -p "$HOME/.android" v3-android-apk
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -storetype JKS -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          fi
+          mkdir -p v3-android-apk
+          test -s "$HOME/.android/debug.keystore"
           mapfile -t apks < <(find Research/LiveTuneV3/Native/Builds/Android/app/build/outputs/apk -type f -name '*release*.apk')
           test "${#apks[@]}" -eq 1
           "$tools/zipalign" -f -p 4 "${apks[0]}" /tmp/v3-aligned.apk
