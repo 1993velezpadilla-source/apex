@@ -1,3 +1,4 @@
+#include <JuceHeader.h>
 #include "ResearchMonitorCore.h"
 #include <memory>
 
