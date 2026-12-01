@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 1,
+  "scope": "Verified ecosystem checkpoint; not complete Pro Tools parity",
+  "runtimeCommit": "fb3ab42cc646fa19bf7c277fceddecf478f7b755",
+  "runtimeTree": "e4625bfacf8d8f75d2df4fe07575d741d6e1a150",
+  "ciMergeCommit": "9a76c3d1ebbe45e10a21c6920842564d2ea19e16",
+  "ciMergeTreeEqualsRuntime": true,
+  "seed": "0xA9E12026",
+  "runs": [
+    {
+      "url": "https://github.com/1993velezpadilla-source/apex/actions/runs/46744259683",
+      "artifactId": 15543362306,
+      "archiveSha256": "75aaf82ebf1a205aedd7c1db1f50b104d6adccd984ec59093b75fe90bb2759e0",
+      "manifestArtifactsVerified": true,
+      "manifest": {
+        "schemaVersion": 1,
+        "evidenceGrade": "diagnostic",
+        "runId": "264f9955eae0",
+        "suiteId": "full-suite",
+        "source": {
+          "outerCommit": "9a76c3d1ebbe45e10a21c6920842564d2ea19e16",
+          "outerDirty": true,
+          "applicationCommit": "9a76c3d1ebbe45e10a21c6920842564d2ea19e16",
+          "applicationDirty": true
+        },
+        "build": {
+          "configuration": "Release",
+          "platform": "x64",
+          "toolset": "v145",
+          "binarySha256": "F13038A37A66FB5DAD7C249D898B894C5B743C061441C2F61E109A0A9ED8D996"
+        },
+        "dependencies": {
+          "juceVersion": "8.0.12"
+        },
+        "environment": {
+          "os": "Microsoft Windows NT 10.0.26100.0",
+          "cpu": "AMD64 Family 25 Model 1 Stepping 1, AuthenticAMD",
+          "powerMode": "not measured",
+          "locale": "en-US"
+        },
+        "execution": {
+          "command": [
+            "APEXTests.exe",
+            "--seed=0xA9E12026",
+            "--results-json=D:\\a\\apex\\apex\\My DAW\\DAW_Core\\evidence\\runs\\full-suite\\20261201T214728Z-Release-264f9955eae0\\results.json"
+          ],
+          "startedUtc": "2026-12-01T21:47:28.4929309+00:00",
+          "seed": 2850103334,
+          "exitCode": 0,
+          "durationMs": 536525
+        },
+        "results": {
+          "resultGroups": 2021,
+          "assertionsPassed": 2752552,
+          "assertionsFailed": 0
+        },
+        "artifacts": [
+          {
+            "path": "stdout.txt",
+            "bytes": 754120,
+            "sha256": "84E07021C80FE78558C591CA98C1EAA35F47958FBE6BAD5DD5D06AE7378F8EAE"
+          },
+          {
+            "path": "stderr.txt",
+            "bytes": 0,
+            "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+          },
+          {
+            "path": "results.json",
+            "bytes": 322354,
+            "sha256": "9180A284A372ED4A15ECB8AC42CCB7BC1FB128F55DEB41F781B81EFBF9FD5900"
+          },
+          {
+            "path": "run-status.json",
+            "bytes": 48,
+            "sha256": "820343CBC2007A171C1137C1BE2A9F46F063686AD6BD2CC3AB6C7853E96383A7"
+          }
+        ]
+      },
+      "playlistSuites": {
+        "playlist.batch.selection.v1": {
+          "assertionsPassed": 224,
+          "assertionsFailed": 0,
+          "groups": 1
+        },
+        "playlist.workflow.interaction.v1": {
+          "assertionsPassed": 847,
+          "assertionsFailed": 0,
+          "groups": 8
+        },
+        "playlist.move.target.history.v1": {
+          "assertionsPassed": 13116,
+          "assertionsFailed": 0,
+          "groups": 4
+        },
+        "playlist.transfer.destination.history.v1": {
+          "assertionsPassed": 156832,
+          "assertionsFailed": 0,
+          "groups": 32
+        },
+        "playlist.management.history.v1": {
+          "assertionsPassed": 452,
+          "assertionsFailed": 0,
+          "groups": 3
+        },
+        "playlist.touch.gesture.v1": {
+          "assertionsPassed": 256,
+          "assertionsFailed": 0,
+          "groups": 1
+        },
+        "playlist.session.roundtrip.v1": {
+          "assertionsPassed": 3189,
+          "assertionsFailed": 0,
+          "groups": 4
+        },
+        "playlist.wav.rename.history.v1": {
+          "assertionsPassed": 61,
+          "assertionsFailed": 0,
+          "groups": 8
+        }
+      }
+    },
+    {
+      "url": "https://github.com/1993velezpadilla-source/apex/actions/runs/46744259765",
+      "artifactId": 15540612682,
+      "archiveSha256": "a72b27217e4339280e654e8ca0ff07becee2f302f4e3b4536e93e4e59367a52b",
+      "manifestArtifactsVerified": true,
+      "manifest": {
+        "schemaVersion": 1,
+        "evidenceGrade": "diagnostic",
+        "runId": "90f82993ac60",
+        "suiteId": "APEX.Arrangement",
+        "source": {
+          "outerCommit": "9a76c3d1ebbe45e10a21c6920842564d2ea19e16",
+          "outerDirty": true,
+          "applicationCommit": "9a76c3d1ebbe45e10a21c6920842564d2ea19e16",
+          "applicationDirty": true
+        },
+        "build": {
+          "configuration": "Debug",
+          "platform": "x64",
+          "toolset": "v145",
+          "binarySha256": "1C858E8823D4DF4CDDCF1FD03820D2840BEA8319F104AE58B822E5A1886802EC"
+        },
+        "dependencies": {
+          "juceVersion": "8.0.12"
+        },
+        "environment": {
+          "os": "Microsoft Windows NT 10.0.26100.0",
+          "cpu": "AMD64 Family 25 Model 17 Stepping 1, AuthenticAMD",
+          "powerMode": "not measured",
+          "locale": "en-US"
+        },
+        "execution": {
+          "command": [
+            "APEXTests.exe",
+            "--category=APEX.Arrangement",
+            "--seed=0xA9E12026",
+            "--results-json=D:\\a\\apex\\apex\\My DAW\\DAW_Core\\evidence\\runs\\APEX.Arrangement\\20261201T211443Z-Debug-90f82993ac60\\results.json"
+          ],
+          "startedUtc": "2026-12-01T21:14:43.5387837+00:00",
+          "seed": 2850103334,
+          "exitCode": 0,
+          "durationMs": 7600
+        },
+        "results": {
+          "resultGroups": 240,
+          "assertionsPassed": 200807,
+          "assertionsFailed": 0
+        },
+        "artifacts": [
+          {
+            "path": "stdout.txt",
+            "bytes": 80394,
+            "sha256": "8883F066F40E186145D75BD452DC4F1A38DDD8D2DEF24B1CA207A3B262A904D7"
+          },
+          {
+            "path": "stderr.txt",
+            "bytes": 0,
+            "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+          },
+          {
+            "path": "results.json",
+            "bytes": 41471,
+            "sha256": "0F92931EF1FD575F92FB22A7377ED5381D5265FC5F0D3344D1099D1A42F8E2F9"
+          },
+          {
+            "path": "run-status.json",
+            "bytes": 48,
+            "sha256": "820343CBC2007A171C1137C1BE2A9F46F063686AD6BD2CC3AB6C7853E96383A7"
+          }
+        ]
+      },
+      "playlistSuites": {
+        "playlist.batch.selection.v1": {
+          "assertionsPassed": 224,
+          "assertionsFailed": 0,
+          "groups": 1
+        },
+        "playlist.workflow.interaction.v1": {
+          "assertionsPassed": 847,
+          "assertionsFailed": 0,
+          "groups": 8
+        },
+        "playlist.move.target.history.v1": {
+          "assertionsPassed": 13116,
+          "assertionsFailed": 0,
+          "groups": 4
+        },
+        "playlist.transfer.destination.history.v1": {
+          "assertionsPassed": 156832,
+          "assertionsFailed": 0,
+          "groups": 32
+        },
+        "playlist.management.history.v1": {
+          "assertionsPassed": 452,
+          "assertionsFailed": 0,
+          "groups": 3
+        },
+        "playlist.touch.gesture.v1": {
+          "assertionsPassed": 256,
+          "assertionsFailed": 0,
+          "groups": 1
+        },
+        "playlist.session.roundtrip.v1": {
+          "assertionsPassed": 3189,
+          "assertionsFailed": 0,
+          "groups": 4
+        },
+        "playlist.wav.rename.history.v1": {
+          "assertionsPassed": 61,
+          "assertionsFailed": 0,
+          "groups": 8
+        }
+      }
+    }
+  ],
+  "limitations": [
+    "CI manifests grade these as diagnostic and report dirty generated build trees; this is not clean release attestation.",
+    "Sample comparisons use explicit steady initial clip gain, not physical monitoring transitions.",
+    "Pixel Fold gesture acceptance, device FPS and remaining parity work are not certified."
+  ],
+  "android": {
+    "optimizedRelease": {
+      "runId": 46744243883,
+      "conclusion": "success"
+    },
+    "fullShellAudit": {
+      "runId": 46744243839,
+      "attempt": 2,
+      "status": "in_progress",
+      "firstAttemptFailure": "Maven Central HTTP 429 resolving Gradle dependencies; native compilation was not reached."
+    }
+  }
+}
