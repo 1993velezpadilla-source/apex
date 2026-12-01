@@ -2951,7 +2951,7 @@ namespace ArrangementEditor
         if (!m_clipAuditionSoloId.isNull()
             && m_clipState.findClip(m_clipAuditionSoloId) == nullptr)
         {
-            m_clipAuditionSoloId = {};
+            m_clipAuditionSoloId = juce::Uuid::null();
             juce::ScopedValueSetter<bool> guard(m_syncingArrangementToEngine, true);
             for (const auto& model : m_clipState.allClips())
                 syncClipToEngine(model);
@@ -6050,7 +6050,7 @@ namespace ArrangementEditor
             return;
 
         // Resolve a canonical engine ClipID, not a transient renderer pointer.
-        juce::Uuid selectedId;
+        auto selectedId = juce::Uuid::null();
         for (const auto& mapped : m_uuidToEngineId)
         {
             if (mapped.second == engineClipId
@@ -6064,7 +6064,7 @@ namespace ArrangementEditor
             return;
 
         const juce::Uuid previousId = m_clipAuditionSoloId;
-        m_clipAuditionSoloId = previousId == selectedId ? juce::Uuid() : selectedId;
+        m_clipAuditionSoloId = previousId == selectedId ? juce::Uuid::null() : selectedId;
 
         // Solo is deliberately transient audition masking. Do not toggle
         // persisted model Mute or the track's own Solo/Automation lanes.

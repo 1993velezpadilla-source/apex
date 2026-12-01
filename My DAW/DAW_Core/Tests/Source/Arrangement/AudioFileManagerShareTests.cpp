@@ -1956,7 +1956,15 @@ public:
                     model.sourceSampleRate=rate;
                     model.sourcePath=liveGlue->getSourceFile().getFullPathName().toStdString();
                     model.bakedStereoMix=true;
+                    // A default-constructed JUCE Uuid is random, not null.
+                    // Merely mirroring a clip must never activate audition or
+                    // rewrite the canonical Glue result.
+                    const auto originalGlueState=liveGlue->getState().createCopy();
+                    const bool originallyMuted=liveGlue->isMuted();
                     blade.addOrUpdateEngineClipModel(model,gluedId);
+                    expect(!blade.isClipSoloedByEngineId(gluedId));
+                    expect(liveGlue->getState().isEquivalentTo(originalGlueState),
+                        "Mirroring Glue must not mutate engine state");
                     const auto cutAt=liveGlue->getStartPosition()+50;
                     blade.performSplit(model,double(cutAt)/rate);
                     DAW::ClipID rightId;
@@ -1977,6 +1985,9 @@ public:
                         expectEquals((int)right->getSourceStartSample(),50);
                         expectEquals(left->getPlaylistId(),target);
                         expectEquals(right->getPlaylistId(),target);
+                        expect(left->isMuted()==originallyMuted && right->isMuted()==originallyMuted,
+                            "Split must not introduce phantom audition mute");
+                        expect(!blade.isClipSoloedByEngineId(gluedId) && !blade.isClipSoloedByEngineId(rightId));
                         auto lpcm=files.getCachedAudioSnapshot(gluedId);
                         auto rpcm=files.getCachedAudioSnapshot(rightId);
                         expect(lpcm && rpcm && &lpcm->getBufferRef()==&rpcm->getBufferRef());
