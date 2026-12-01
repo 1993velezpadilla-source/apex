@@ -6,8 +6,11 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <array>
 #include <cmath>
+#include <vector>
+#include <algorithm>
 
 #if !defined(_M_IX86) && !defined(__i386__)
 #error Build this helper as Win32 (x86).
@@ -37,11 +40,12 @@ struct Effect {
 static_assert(sizeof(Effect)==144, "Unexpected Win32 VST2 ABI");
 static_assert(offsetof(Effect, processReplacing)==80, "Unexpected layout");
 using Entry = Effect* (__cdecl *)(Host);
+static int32_t sampleRate=44100, blockSize=256;
 static intptr_t __cdecl host(Effect*, int32_t opcode, int32_t, intptr_t, void* ptr, float) {
     switch(opcode) {
         case 1: return 2400; // audioMasterVersion
-        case 16: return 44100; // audioMasterGetSampleRate
-        case 17: return 256; // audioMasterGetBlockSize
+        case 16: return sampleRate; // audioMasterGetSampleRate
+        case 17: return blockSize; // audioMasterGetBlockSize
         case 23: return 4; // audioMasterGetCurrentProcessLevel: offline
         case 32: if(ptr) std::memcpy(ptr,"APEX",5); return ptr ? 1 : 0;
         case 33: if(ptr) std::memcpy(ptr,"APEX EVO Lab",13); return ptr ? 1 : 0;
@@ -49,8 +53,62 @@ static intptr_t __cdecl host(Effect*, int32_t opcode, int32_t, intptr_t, void* p
         default: return 0;
     }
 }
+// Offline only: exercises the actual plugin callback, not a replacement DSP.
+static bool smoke(Effect* e) {
+    if (!(e->flags & (1<<4)) || !e->processReplacing ||
+        e->numInputs < 1 || e->numOutputs < 1 ||
+        e->numInputs > 16 || e->numOutputs > 16) {
+        std::fprintf(stderr,"Unsupported replacing callback or channel layout\n");
+        return false;
+    }
+    bool ok=true;
+    for (int32_t rate : {44100,48000}) {
+        for (int32_t block : {64,128,256,512}) {
+            sampleRate=rate; blockSize=block;
+            std::vector<std::vector<float>> in(e->numInputs,std::vector<float>(block));
+            std::vector<std::vector<float>> out(e->numOutputs,std::vector<float>(block));
+            std::vector<float*> ip,op;
+            for(auto& c:in) ip.push_back(c.data());
+            for(auto& c:out) op.push_back(c.data());
+            e->dispatcher(e,10,0,0,nullptr,static_cast<float>(rate));
+            e->dispatcher(e,11,0,block,nullptr,0);
+            e->dispatcher(e,12,0,1,nullptr,0);
+            double power=0, diff=0, peak=0;
+            uint64_t nonfinite=0, count=0;
+            // Four seconds; a harmonic-rich, deliberately detuned test tone.
+            const int blocks=(4*rate+block-1)/block;
+            for(int b=0;b<blocks;++b) {
+                for(int i=0;i<block;++i) {
+                    const double t=double(b*block+i)/rate;
+                    const double phase=6.283185307179586*227.0*t;
+                    const double fade=std::min(1.0,t*50.0);
+                    const float x=static_cast<float>(fade*(0.17*std::sin(phase)+0.06*std::sin(2*phase)+0.025*std::sin(3*phase)));
+                    for(auto& c:in)c[i]=x;
+                }
+                for(auto& c:out)std::fill(c.begin(),c.end(),0.0f);
+                e->processReplacing(e,ip.data(),op.data(),block);
+                for(const auto& c:out)for(int i=0;i<block;++i){
+                    const double y=c[i];
+                    if(!std::isfinite(y)){++nonfinite;continue;}
+                    power+=y*y;
+                    const double d=y-in[0][i];diff+=d*d;
+                    peak=std::max(peak,std::abs(y));++count;
+                }
+            }
+            e->dispatcher(e,12,0,0,nullptr,0);
+            const double rms=count?std::sqrt(power/count):0;
+            const double delta=count?std::sqrt(diff/count):0;
+            const bool pass=nonfinite==0 && count>0 && rms>1e-8;
+            std::printf("smoke rate=%d block=%d delay=%d rms=%g peak=%g delta=%g nonfinite=%llu result=%s\n",
+                rate,block,e->initialDelay,rms,peak,delta,
+                static_cast<unsigned long long>(nonfinite),pass?"PASS":"FAIL");
+            ok=ok&&pass;
+        }
+    }
+    return ok;
+}
 int wmain(int argc, wchar_t** argv) {
-    if(argc != 2) { std::fprintf(stderr,"Usage: evo_probe.exe <installed licensed VST2 DLL>\n"); return 2; }
+    if(argc != 2 && !(argc==3 && std::wcscmp(argv[2],L"--smoke")==0)) { std::fprintf(stderr,"Usage: evo_probe.exe <installed licensed VST2 DLL> [--smoke]\n"); return 2; }
     HMODULE module = LoadLibraryExW(argv[1],nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if(!module) { std::fprintf(stderr,"LoadLibraryExW failed: %lu\n",GetLastError()); return 3; }
     auto entry = reinterpret_cast<Entry>(GetProcAddress(module,"VSTPluginMain"));
@@ -75,6 +133,7 @@ int wmain(int argc, wchar_t** argv) {
         const float v=e->getParameter ? e->getParameter(e,i) : 0.0f;
         std::printf("parameter[%d]=%s value=%g\n",i,param.data(),static_cast<double>(v));
     }
+    const bool passed=argc==2 || smoke(e);
     close();
-    return 0;
+    return passed?0:7;
 }
