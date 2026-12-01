@@ -1,0 +1,13 @@
+{
+  "failure_run": 46646276031,
+  "failure": "Generator expected one exp2 transpose site and an obsolete private-section anchor. Current production has fixed-clock and silence-resume sites.",
+  "fix": "Patch both exp2 sites with explicit count=2 and anchor to the unique PitchTracker member. Do not modify production DSP.",
+  "reference_artifact_id": 15487823350,
+  "reference_artifact_sha256": "65a55f187634c1957b0affe822da86956ceceb1da7f22d9edc6c7d0acfab7357",
+  "reference_source_head": "48f2b1774fd0a37aab60dc582380acb12a34e427",
+  "voice_cases": 3,
+  "hq40_off_bit_exact_samples": 1973820,
+  "failed_cases": 0,
+  "research_candidate_promoted": false,
+  "scope": "Restores human-voice experiment execution; no production audio change or listening certification."
+}

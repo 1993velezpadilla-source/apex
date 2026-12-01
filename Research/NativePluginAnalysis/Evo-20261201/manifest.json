@@ -193,5 +193,18 @@
     "android_native_port": false,
     "pitch_or_artifact_parity": false
   },
-  "status": "Analysis checkpoint, not original C++ source recovery or a completed native APEX plugin."
+  "status": "Analysis checkpoint, not original C++ source recovery or a completed native APEX plugin.",
+  "native_component": {
+    "function": "0x10035000",
+    "implementation": "Native/EvoBiquadPort.h",
+    "test": "Native/verify_biquad_original.py",
+    "report": "Native/parity-x86_64.json",
+    "full_plugin_port": false
+  },
+  "boundary_analysis": {
+    "script": "analyze_evo_boundary.py",
+    "report": "Boundary/dsp-boundary.json",
+    "direct_closure_count": 57,
+    "referenced_globals": 92
+  }
 }

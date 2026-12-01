@@ -7,7 +7,7 @@ for 1,549 functions** plus a 1,574-entry function inventory; 25 entries did
 not produce pseudocode. Candidate function discovery is not proof of total
 binary coverage. Some unresolved candidates fall in data sections.
 
-This is **not the original Antares C++ project**, a compiling source port,
+This is **not the original Antares C++ project**, a complete compiling source port,
 or a finished native APEX plugin. The extracted pseudocode remains derived
 from the supplied Antares binary; it is not labelled original APEX code.
 It contains inferred calling conventions, untyped pointers, unresolved
@@ -26,10 +26,10 @@ the pseudocode export without that bridge. The original DLL is unchanged.
 - `10007bc0.c`: App_Effect constructor; installs its vtable, initializes
   two input/output channels and creates a DT_DSPObject.
 - `10032070.c`: DT_DSPObject constructor, including DSP buffer allocation.
-- `1002f330.c`: candidate audio processing loop with sample-buffer reads,
-  writes and frame count. Its exact vtable slot and complete dependency
-  boundary still require mapping; do not assume its inferred signature is
-  a portable ABI.
+- `1002f330.c`: processing loop reached through DT_DSPObject vtable offset
+  `+0x10`. The VST replacing callback, wrapper receiver and vtable target
+  are now checked against the original bytes by `analyze_evo_boundary.py`.
+  Its complete dependency boundary and portable ABI still need reconstruction.
 
 ## Reproduce
 
@@ -60,3 +60,22 @@ The separate original APEX stability fix is PR #186, branch
 `feature/mobile-portrait-tune-stereo-20261201`, with baseline/after evidence
 and 36 production-DSP regression cases. That fixes stereo detector flapping
 and does not establish Antares sound parity or universally click-free audio.
+
+## Continued native reconstruction
+
+`Boundary/dsp-boundary.json` maps the original replacing callback through
+App_Effect, its DSP receiver and the DT_DSPObject processing slot. It records
+a 57-function direct-call closure and 92 referenced globals. `Boundary/`
+retains the original `.rdata`/`.data` bytes needed to recover constants and
+arrays. Indirect/external calls and inferred signatures remain explicit
+limits; this is not a complete reconstructed engine.
+
+`Native/EvoBiquadPort.h` is a compiled C++17 reconstruction of function
+`0x10035000`. Its independent test executes that function's actual supplied
+x86 bytes under Unicorn, then compares the native C++ trace: 32,768 samples,
+131,072 binary64 history values and 32,768 binary32 output values matched
+bit for bit on the recorded x86_64 host. The result covers this one filter
+primitive. The complete plugin, physical x87 CPU, Windows/Android native
+application and ARM64 floating-point equivalence are not certified.
+
+See `Native/README.md` and `Native/parity-x86_64.json` for reproducible evidence.
