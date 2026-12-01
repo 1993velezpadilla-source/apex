@@ -64,6 +64,7 @@ public:
         testSpectralEngineStandalone();
         testSpectralAlignedBlend();
         testSpectralHostGate();
+        testIndependentSpectralControls();
         testIndependentDynamicSources();
         testFreeDetectorFrequencyIsolation();
         testDetectorKeyAudition();
@@ -983,6 +984,67 @@ private:
             dynamicSourceOverrideParameterIndex (1))->getChoiceIndex(), 0);
     }
 
+    void testIndependentSpectralControls()
+    {
+        beginTest ("spectral density and tilt independently inherit or override per band");
+        auto storage = std::make_unique<Processor>();
+        auto& processor = *storage;
+        setUnits (processor, kSpectralArmParameter, 1.0f);
+        setUnits (processor, kSpectralDensityParameter, 0.35f);
+        setUnits (processor, kSpectralTiltParameter, 1.0f);
+        for (int band = 0; band < 2; ++band)
+        {
+            configureBell (processor, band, band == 0 ? 1000.0f : 5000.0f, 0.0f, 2.0f);
+            setUnits (processor, dynamicParameterIndex (band, DynamicBandOffset::Enable), 1.0f);
+            setUnits (processor, dynamicParameterIndex (band, DynamicBandOffset::Range), 12.0f);
+            setUnits (processor, spectralBandParameterIndex (band), 1.0f);
+        }
+        setUnits (processor, spectralOverrideParameterIndex (0, SpectralOverrideOffset::DensityOverride), 1.0f);
+        setUnits (processor, spectralOverrideParameterIndex (0, SpectralOverrideOffset::Density), 0.8f);
+        setUnits (processor, spectralOverrideParameterIndex (1, SpectralOverrideOffset::TiltOverride), 1.0f);
+        setUnits (processor, spectralOverrideParameterIndex (1, SpectralOverrideOffset::Tilt), 0.0f);
+        processor.prepareToPlay (48000.0, 128);
+        juce::AudioBuffer<float> audio (2, 128);
+        juce::MidiBuffer midi;
+        auto process = [&] { audio.clear(); processor.processBlock (audio, midi); };
+        process();
+        const auto latency = processor.getLatencySamples();
+        expectEquals (latency, SpectralDynamicsCore::kLatencySamples);
+        expect (processor.spectralBandForTesting (0).enabled);
+        expect (processor.spectralBandForTesting (1).enabled);
+        expectWithinAbsoluteError (processor.spectralBandForTesting (0).density, 0.8, 1.0e-6);
+        expectWithinAbsoluteError (processor.spectralBandForTesting (1).density, 0.35, 1.0e-6);
+        expect (processor.spectralBandForTesting (0).tilt);
+        expect (! processor.spectralBandForTesting (1).tilt);
+        setUnits (processor, kSpectralDensityParameter, 0.6f);
+        setUnits (processor, kSpectralTiltParameter, 0.0f);
+        process();
+        expectWithinAbsoluteError (processor.spectralBandForTesting (0).density, 0.8, 1.0e-6);
+        expectWithinAbsoluteError (processor.spectralBandForTesting (1).density, 0.6, 1.0e-6);
+        expect (! processor.spectralBandForTesting (0).tilt);
+        expectEquals (processor.getLatencySamples(), latency);
+        expectEquals (Processor::getParameterId (spectralOverrideParameterIndex (23, SpectralOverrideOffset::Tilt)),
+                      juce::String ("peq.band24.spectral.tilt"));
+        auto bytes = serialise (processor);
+        auto restored = std::make_unique<Processor>();
+        restored->setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
+        expect (restored->getParametricEQParameter (
+            spectralOverrideParameterIndex (0, SpectralOverrideOffset::DensityOverride))->getBool());
+        expect (restored->getParametricEQParameter (
+            spectralOverrideParameterIndex (1, SpectralOverrideOffset::TiltOverride))->getBool());
+        juce::ValueTree legacy { juce::Identifier { Processor::kStateTag } };
+        juce::MemoryBlock oldBytes;
+        {
+            juce::MemoryOutputStream stream (oldBytes, false);
+            legacy.writeToStream (stream);
+        }
+        restored->setStateInformation (oldBytes.getData(), static_cast<int> (oldBytes.getSize()));
+        expect (! restored->getParametricEQParameter (
+            spectralOverrideParameterIndex (0, SpectralOverrideOffset::DensityOverride))->getBool());
+        expect (! restored->getParametricEQParameter (
+            spectralOverrideParameterIndex (1, SpectralOverrideOffset::TiltOverride))->getBool());
+    }
+
     void testSpectralHostGate()
     {
         beginTest ("Phase 10 spectral DSP is opt-in, appended ABI and zero "
@@ -996,8 +1058,10 @@ private:
                       "Phase 11 ends at index 398");
         expectEquals (kFirstDynamicFreeKeyParameter, 423,
                       "Per-band source ends at index 422");
-        expectEquals (kNumParameters, 495,
-                      "Custom detector appends 72 IDs");
+        expectEquals (kFirstSpectralOverrideParameter, 495,
+                      "Custom detector ends at index 494");
+        expectEquals (kNumParameters, 591,
+                      "Spectral overrides append 96 IDs");
         expectEquals (processor.getLatencySamples(), 0,
                       "existing sessions never inherit spectral lookahead");
         expect (! processor.isSpectralModeArmedForTesting());

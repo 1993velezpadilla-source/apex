@@ -73,8 +73,17 @@ constexpr int dynamicFreeKeyParameterIndex (int band, DynamicFreeKeyOffset offse
     return kFirstDynamicFreeKeyParameter + band * kDynamicFreeKeyParametersPerBand
            + static_cast<int> (offset);
 }
-constexpr int kNumParameters = kFirstDynamicFreeKeyParameter
+constexpr int kFirstSpectralOverrideParameter = kFirstDynamicFreeKeyParameter
                                + kMaxBands * kDynamicFreeKeyParametersPerBand;
+constexpr int kSpectralOverrideParametersPerBand = 4;
+enum class SpectralOverrideOffset : int { DensityOverride = 0, Density, TiltOverride, Tilt };
+constexpr int spectralOverrideParameterIndex (int band, SpectralOverrideOffset offset) noexcept
+{
+    return kFirstSpectralOverrideParameter + band * kSpectralOverrideParametersPerBand
+           + static_cast<int> (offset);
+}
+constexpr int kNumParameters = kFirstSpectralOverrideParameter
+                               + kMaxBands * kSpectralOverrideParametersPerBand;
 enum class DynamicSourceOverride : int { Inherit = 0, Internal, External };
 constexpr int dynamicSourceOverrideParameterIndex (int band) noexcept
 {
@@ -143,8 +152,9 @@ static_assert (kSpectralArmParameter == 348
                && kFirstDynamicAutoThresholdParameter == 375
                && kFirstDynamicSourceOverrideParameter == 399
                && kFirstDynamicFreeKeyParameter == 423
-               && kNumParameters == 495,
-               "Custom detector must append after all 423 frozen parameters");
+               && kFirstSpectralOverrideParameter == 495
+               && kNumParameters == 591,
+               "Spectral overrides append after all 495 frozen parameters");
 
 class ParametricEQParameter final : public juce::AudioProcessorParameterWithID
 {
@@ -306,6 +316,9 @@ public:
     {
         return linearKernelGeneration_.load (std::memory_order_acquire);
     }
+    // Only read these audio-owned snapshots in quiescent unit tests.
+    const SpectralDynamicsCore::Band& spectralBandForTesting (int band) const noexcept
+    { return spectralBands_[static_cast<std::size_t> (band)]; }
     bool isSpectralModeArmedForTesting() const noexcept
     {
         return spectralPreparedEnabled_.load (std::memory_order_acquire);

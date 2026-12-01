@@ -698,6 +698,18 @@ Processor::Processor()
              ParametricEQParameter::Kind::Frequency, prefix + " Detector High Cut",
              5.0f, 40000.0f, 8000.0f);
     }
+    for (int band = 0; band < kMaxBands; ++band)
+    {
+        const auto prefix = "Band " + juce::String (band + 1).paddedLeft ('0', 2);
+        add (spectralOverrideParameterIndex (band, SpectralOverrideOffset::DensityOverride),
+             ParametricEQParameter::Kind::Toggle, prefix + " Spectral Density Override", 0.0f, 1.0f, 0.0f);
+        add (spectralOverrideParameterIndex (band, SpectralOverrideOffset::Density),
+             ParametricEQParameter::Kind::GainScale, prefix + " Spectral Density", 0.0f, 1.0f, 0.5f);
+        add (spectralOverrideParameterIndex (band, SpectralOverrideOffset::TiltOverride),
+             ParametricEQParameter::Kind::Toggle, prefix + " Spectral Tilt Override", 0.0f, 1.0f, 0.0f);
+        add (spectralOverrideParameterIndex (band, SpectralOverrideOffset::Tilt),
+             ParametricEQParameter::Kind::Toggle, prefix + " Spectral Tilt", 0.0f, 1.0f, 1.0f);
+    }
     jassert (getParameters().size() == kNumParameters);
 }
 
@@ -1122,7 +1134,14 @@ juce::String Processor::getParameterId (int index)
         return "peq.spectral.density";
     if (index == kSpectralTiltParameter)
         return "peq.spectral.tilt";
-    if (index >= kFirstDynamicFreeKeyParameter && index < kNumParameters)
+    if (index >= kFirstSpectralOverrideParameter && index < kNumParameters)
+    {
+        const int offset = index - kFirstSpectralOverrideParameter;
+        static constexpr const char* suffixes[] = { "densityOverride", "density", "tiltOverride", "tilt" };
+        return "peq.band" + juce::String (offset / kSpectralOverrideParametersPerBand + 1)
+            .paddedLeft ('0', 2) + ".spectral." + suffixes[offset % kSpectralOverrideParametersPerBand];
+    }
+    if (index >= kFirstDynamicFreeKeyParameter && index < kFirstSpectralOverrideParameter)
     {
         const int offset = index - kFirstDynamicFreeKeyParameter;
         static constexpr const char* suffixes[] = { "enabled", "lowHz", "highHz" };
@@ -1784,8 +1803,14 @@ void Processor::adoptDynamicParameters() noexcept
         spectralBand.frequencyHz = spectrumSettings.frequencyHz;
         spectralBand.q = spectrumSettings.q;
         spectralBand.dynamic = next;
-        spectralBand.density = spectralDensity;
-        spectralBand.tilt = spectralTilt;
+        const auto spectralParam = [this, band] (SpectralOverrideOffset offset)
+        {
+            return parameters_[static_cast<std::size_t> (spectralOverrideParameterIndex (band, offset))];
+        };
+        spectralBand.density = spectralParam (SpectralOverrideOffset::DensityOverride)->getBool()
+            ? spectralParam (SpectralOverrideOffset::Density)->getUnitsValue() : spectralDensity;
+        spectralBand.tilt = spectralParam (SpectralOverrideOffset::TiltOverride)->getBool()
+            ? spectralParam (SpectralOverrideOffset::Tilt)->getBool() : spectralTilt;
         if (spectral)
             spectralAnyBandActive_ = true;
 

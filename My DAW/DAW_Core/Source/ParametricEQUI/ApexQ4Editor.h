@@ -426,7 +426,12 @@ public:
                 sync();
             }
         };
-        dynFilter_.onClick = [this] { showDynamicsTriggerMenu(); };
+        dynFilter_.onClick = [this]
+        {
+            if (selected_ >= 0 && param (spectralBandParameterIndex (selected_))->getBool())
+                showSpectralOptionsMenu();
+            else showDynamicsTriggerMenu();
+        };
         dynClose_.onClick = [this] { setDynamicExpanded (false); };
 
         undo_.onClick = [this] { historyStep (-1); };
@@ -2697,15 +2702,16 @@ private:
                 dynamicFilterParameterIndex (selected_))->getBool();
             const bool freeKey = param (dynamicFreeKeyParameterIndex (
                 selected_, DynamicFreeKeyOffset::Enable))->getBool();
-            dynFilter_.setButtonText (freeKey ? "KEY: FREE  v"
-                : bandKey ? "KEY: BAND  v" : "KEY: FULL  v");
+            const bool spectralSelected = param (spectralBandParameterIndex (selected_))->getBool();
+            dynFilter_.setButtonText (spectralSelected ? "SPECTRAL  v"
+                : freeKey ? "KEY: FREE  v" : bandKey ? "KEY: BAND  v" : "KEY: FULL  v");
             const bool canListen = isDynamic && ! param (kPhaseModeParameter)->getBool()
                 && ! param (kSpectralArmParameter)->getBool();
             if (! canListen && keyHolding_) keyHold_.setHolding (false);
             keyHold_.setEnabled (canListen);
-            dynFilter_.setTooltip (
-                "Select band-limited, full-band or independent detector frequency range."
-                " Spectral processing has separate routing.");
+            dynFilter_.setTooltip (spectralSelected
+                ? "Independent spectral density and tilt; inherit global settings or override this band."
+                : "Select band-limited, full-band or independent detector frequency range.");
             constexpr DynamicBandOffset offsets[] = {
                 DynamicBandOffset::Threshold, DynamicBandOffset::Range,
                 DynamicBandOffset::Attack, DynamicBandOffset::Release
@@ -2788,6 +2794,10 @@ private:
         setUnits (dynamicParameterIndex (
             slot, DynamicBandOffset::Range), 0.0f);
         setUnits (spectralBandParameterIndex (slot), 0.0f);
+        setUnits (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::DensityOverride), 0.0f);
+        setUnits (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::Density), 0.5f);
+        setUnits (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::TiltOverride), 0.0f);
+        setUnits (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::Tilt), 1.0f);
         // Only newly authored/reused slots receive the AUTO default.
         // Do not change the processor default: old projects rely on manual.
         setUnits (dynamicAutoThresholdParameterIndex (slot), 1.0f);
@@ -3763,6 +3773,67 @@ private:
             e->sync(); e->repaint();
         });
     }
+    void showSpectralOptionsMenu()
+    {
+        if (selected_ < 0) return;
+        invalidateDetectorMenu();
+        const auto context = detectorMenuSerial_;
+        const int band = selected_;
+        const auto mask = selectedMask_;
+        const auto local = [this, band] (SpectralOverrideOffset offset)
+        { return param (spectralOverrideParameterIndex (band, offset)); };
+        const bool densityLocal = local (SpectralOverrideOffset::DensityOverride)->getBool();
+        const bool tiltLocal = local (SpectralOverrideOffset::TiltOverride)->getBool();
+        const auto density = densityLocal ? local (SpectralOverrideOffset::Density)->getUnitsValue()
+            : param (kSpectralDensityParameter)->getUnitsValue();
+        const bool tilt = tiltLocal ? local (SpectralOverrideOffset::Tilt)->getBool()
+            : param (kSpectralTiltParameter)->getBool();
+        juce::PopupMenu menu;
+        menu.addSectionHeader ("SPECTRAL DENSITY — THIS BAND");
+        menu.addItem (1, "Inherit global density", true, ! densityLocal);
+        for (int i = 0; i <= 10; ++i)
+            menu.addItem (100 + i, juce::String (i * 10) + "%", true,
+                densityLocal && std::abs (density - i * 0.1f) < 0.001f);
+        menu.addSeparator();
+        menu.addSectionHeader ("SPECTRAL TILT — THIS BAND");
+        menu.addItem (2, "Inherit global tilt", true, ! tiltLocal);
+        menu.addItem (3, "Tilt off", true, tiltLocal && ! tilt);
+        menu.addItem (4, "Tilt on (+3 dB/oct)", true, tiltLocal && tilt);
+        menu.addSeparator();
+        menu.addItem (5, "Spectral processing needs host reprepare", false);
+        juce::Component::SafePointer<ApexQ4Editor> safe (this);
+        auto* target = dynFilter_.isVisible() ? static_cast<juce::Component*> (&dynFilter_)
+                                            : static_cast<juce::Component*> (&advanced_);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target),
+            [safe, band, mask, context] (int id)
+        {
+            auto* e = safe.getComponent();
+            if (! e || e->detectorMenuSerial_ != context || e->selected_ != band
+                || e->selectedMask_ != mask || ! e->param (parameterIndex (
+                    band, BandParameterOffset::Enabled))->getBool()
+                || ! e->param (spectralBandParameterIndex (band))->getBool()) return;
+            auto write = [e, band] (SpectralOverrideOffset offset, float units)
+            {
+                auto* p = e->param (spectralOverrideParameterIndex (band, offset));
+                const auto next = p->toNormalised (units);
+                if (std::abs (p->getValue() - next) < 0.0000001f) return;
+                p->beginChangeGesture(); p->setValueNotifyingHost (next); p->endChangeGesture();
+            };
+            if (id == 1) write (SpectralOverrideOffset::DensityOverride, 0.0f);
+            if (id >= 100 && id <= 110)
+            {
+                write (SpectralOverrideOffset::Density, (id - 100) * 0.1f);
+                write (SpectralOverrideOffset::DensityOverride, 1.0f);
+            }
+            if (id == 2) write (SpectralOverrideOffset::TiltOverride, 0.0f);
+            if (id == 3 || id == 4)
+            {
+                write (SpectralOverrideOffset::Tilt, id == 4 ? 1.0f : 0.0f);
+                write (SpectralOverrideOffset::TiltOverride, 1.0f);
+            }
+            e->commitHistory(); e->sync(); e->repaint();
+        });
+    }
     void showAdvancedMenu()
     {
         if (selected_ < 0) return;
@@ -3775,6 +3846,7 @@ private:
         menu.addSeparator();
         menu.addItem (9, "Open dynamic EQ controls...");
         menu.addItem (12, "Dynamic trigger / sidechain...");
+        menu.addItem (15, "Spectral density / tilt...", param (spectralBandParameterIndex (selected_))->getBool());
         menu.addItem (13, "Clear selected band's dynamics");
         menu.addItem (14, "AUTO dynamic threshold (signal-adaptive)",
                       true, param (dynamicAutoThresholdParameterIndex (
@@ -3823,6 +3895,8 @@ private:
                     e->setDynamicExpanded (true);
                 else if (id == 12)
                     e->showDynamicsTriggerMenu();
+                else if (id == 15)
+                    e->showSpectralOptionsMenu();
                 else if (id == 13)
                     e->clearSelectedDynamics();
                 else if (id == 14)
