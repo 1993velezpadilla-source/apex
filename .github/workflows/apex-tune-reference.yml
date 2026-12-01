@@ -1,0 +1,65 @@
+name: Tune reference capture and real VST3 canary
+on:
+  push:
+    paths:
+      - 'My DAW/DAW_Core/Tools/TuneReference/**'
+      - '.github/workflows/apex-tune-reference.yml'
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Tools/TuneReference/**'
+      - '.github/workflows/apex-tune-reference.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tune-reference-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch exact JUCE source used by APEX
+        shell: pwsh
+        run: |
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git "$env:RUNNER_TEMP/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sha=(git -C "$env:RUNNER_TEMP/JUCE" rev-parse HEAD).Trim()
+          if ($sha -ne '29396c22c93392d6738e021b83196283d6e4d850') { throw 'Unexpected JUCE source' }
+      - name: Build independent Windows x64 reference tool
+        shell: pwsh
+        run: |
+          cmake -S 'My DAW/DAW_Core/Tools/TuneReference' -B build-reference -G 'Visual Studio 17 2022' -A x64 -D "JUCE_SOURCE_DIR=$env:RUNNER_TEMP/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-reference --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fetch only pinned MIT canary (never commercial reference software)
+        shell: pwsh
+        run: |
+          $zip="$env:RUNNER_TEMP/WetEQ.zip"
+          Invoke-WebRequest https://github.com/yonie/WetEQ/releases/download/v1.2.1/WetEQ-v1.2.1.zip -OutFile $zip
+          $hash=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '856c47c221ee07fbc25fcc481612de78e23b43dbb8e0bb96b555bc0cbedc244f') { throw 'Canary hash mismatch' }
+          Expand-Archive $zip "$env:RUNNER_TEMP/WetEQ"
+          $bundles=@(Get-ChildItem "$env:RUNNER_TEMP/WetEQ" -Recurse -Directory | Where-Object Name -eq 'WetEQ.vst3')
+          if ($bundles.Count -ne 1) { throw 'Ambiguous canary bundle' }
+          "TUNE_REFERENCE_CANARY=$($bundles[0].FullName)" >> $env:GITHUB_ENV
+      - name: Validate PCM, production Tracking, native parameter IDs, no-overwrite and evidence integrity
+        shell: pwsh
+        run: |
+          python 'My DAW/DAW_Core/Tools/TuneReference/test_capture.py' build-reference/Release/ApexTuneReference.exe --external-plugin "$env:TUNE_REFERENCE_CANARY" | Tee-Object reference-tests.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish tool only; no vendor software or activation data
+        uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Tune-Reference-Windows-x64
+          path: |
+            build-reference/Release/ApexTuneReference.exe
+            My DAW/DAW_Core/Tools/TuneReference/README.md
+            My DAW/DAW_Core/Tools/TuneReference/pcm_compare.py
+            reference-tests.txt
+          if-no-files-found: error
+          retention-days: 14
