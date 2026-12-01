@@ -73,6 +73,7 @@ public:
     std::function<void(float)> onTimelinePan;
     std::function<void(float)> onTimelineVerticalScroll;
     std::function<void()> onSelectionChanged;
+    std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t)> onPromoteChecked;
 
     // Clicking the always-visible arrow in the owning TrackList header must
     // promote only a real phrase selection from THAT take, never stale ranges
@@ -618,12 +619,9 @@ private:
         if (!track || !modificationAllowed() || selectedPlaylist_.isEmpty()
             || selectedPlaylist_ == track->getTargetPlaylistId()
             || selectionStart_ < 0 || selectionEnd_ <= selectionStart_) return;
-        auto action = std::make_unique<PromotePlaylistSelectionCommand>(
-            trackId_, selectedPlaylist_, track->getTargetPlaylistId(),
-            selectionStart_, selectionEnd_, sampleRate_, tracks_, clips_, audioFiles_);
-        if (!action->isValid()) return;
-        CommandManager::getInstance().execute(std::move(action));
-        notifyMutation();
+        if (onPromoteChecked && onPromoteChecked(trackId_,selectedPlaylist_,
+            track->getTargetPlaylistId(),selectionStart_,selectionEnd_))
+            notifyMutation();
     }
     void openPlaylistMenu(const juce::String& id, juce::Point<int> anchor)
     {
