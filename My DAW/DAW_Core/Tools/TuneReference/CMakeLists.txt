@@ -22,6 +22,8 @@ target_compile_definitions(ApexTuneReference PRIVATE
 target_link_libraries(ApexTuneReference PRIVATE juce::juce_audio_processors_headless
     juce::juce_audio_formats juce::juce_cryptography)
 if(MSVC)
+    set_property(TARGET ApexTuneReference PROPERTY
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     target_compile_options(ApexTuneReference PRIVATE /bigobj /utf-8 /W4)
 else()
     target_compile_options(ApexTuneReference PRIVATE -Wall -Wextra -Wpedantic)

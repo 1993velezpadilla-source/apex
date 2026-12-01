@@ -53,13 +53,17 @@ jobs:
           python 'My DAW/DAW_Core/Tools/TuneReference/test_capture.py' build-reference/Release/ApexTuneReference.exe --external-plugin "$env:TUNE_REFERENCE_CANARY" | Tee-Object reference-tests.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Publish tool only; no vendor software or activation data
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory reference-package | Out-Null
+          Copy-Item build-reference/Release/ApexTuneReference.exe reference-package/
+          Copy-Item 'My DAW/DAW_Core/Tools/TuneReference/README.md' reference-package/
+          Copy-Item 'My DAW/DAW_Core/Tools/TuneReference/pcm_compare.py' reference-package/
+          Copy-Item reference-tests.txt reference-package/
+      - name: Upload flat Windows package
         uses: actions/upload-artifact@v4
         with:
           name: APEX-Tune-Reference-Windows-x64
-          path: |
-            build-reference/Release/ApexTuneReference.exe
-            My DAW/DAW_Core/Tools/TuneReference/README.md
-            My DAW/DAW_Core/Tools/TuneReference/pcm_compare.py
-            reference-tests.txt
+          path: reference-package/
           if-no-files-found: error
           retention-days: 14

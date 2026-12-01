@@ -1,0 +1,17 @@
+{
+  "commit": "eb8ecf4c96fdde95b76febbf22bd29542050ba97",
+  "run_id": 46580955683,
+  "job_id": 142415168707,
+  "workflow_conclusion": "success",
+  "job_conclusion": "success",
+  "log_timestamp_utc": "2026-12-01T05:14:28.8325170Z",
+  "test_stdout": {
+    "capture_invocations_checked": 25,
+    "production_tracking_partition_error": 0,
+    "real_vst3_canary": true,
+    "antares_runtime_tested": false,
+    "pass": true
+  },
+  "canary": "WetEQ v1.2.1 MIT",
+  "scope": "Windows x64 reference tool and real external VST3 path; not Antares or full DAW certification"
+}
