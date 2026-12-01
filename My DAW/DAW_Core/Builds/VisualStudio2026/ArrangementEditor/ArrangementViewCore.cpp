@@ -7657,6 +7657,99 @@ namespace ArrangementEditor
         return snapshots;
     }
 
+    bool ArrangementViewCore::createPlaylistChecked(const DAW::TrackID& trackId,
+        const juce::String& duplicateSource)
+    {
+        if (m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy || !m_engineTrackManager
+            || !m_engineClipManager || !m_engineAudioFiles || !glueProjectFile
+            || !glueTransportStopped || !glueTransportStopped()) return false;
+        auto* tracks=m_engineTrackManager;
+        auto* manager=m_engineClipManager;
+        auto* files=m_engineAudioFiles;
+        auto* track=tracks->getTrack(trackId);
+        if(!track) return false;
+        const auto project=glueProjectFile();
+        const auto rate=m_engineSampleRate;
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto guard=[safe,tracks,manager,files,trackId,project,rate,tuning]()
+        {
+            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy && !safe->m_voiceCleanerBusy
+                && safe->m_engineTrackManager==tracks && safe->m_engineClipManager==manager
+                && safe->m_engineAudioFiles==files && safe->m_engineSampleRate==rate
+                && safe->glueProjectFile && safe->glueProjectFile()==project
+                && safe->glueTransportStopped && safe->glueTransportStopped()
+                && tracks->getTrack(trackId)
+                && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
+        };
+        const auto before=track->getPlaylistState();
+        auto after=before.createCopy();
+        const auto newId=juce::Uuid().toString();
+        juce::StringArray names;
+        bool known=duplicateSource.isEmpty();
+        for(const auto& lane:track->getPlaylists())
+        {
+            names.add(lane.name);
+            known|=lane.id==duplicateSource;
+        }
+        if(!known) return false;
+        int number=1;
+        juce::String name;
+        do {name=track->getName()+"."+juce::String(number++).paddedLeft('0',2);}
+        while(names.contains(name,true));
+        juce::ValueTree lane("Playlist");
+        lane.setProperty("id",newId,nullptr);
+        lane.setProperty("name",name,nullptr);
+        after.addChild(lane,-1,nullptr);
+        after.setProperty("main",newId,nullptr);
+        after.setProperty("target",newId,nullptr);
+        std::vector<DAW::ClipID> ids;
+        if(duplicateSource.isNotEmpty())
+            for(auto* clip:manager->getClipsOnTrack(trackId))
+                if(clip && clip->getPlaylistId()==duplicateSource)
+                {
+                    // Other clip types need their own checked duplication.
+                    if(!dynamic_cast<DAW::AudioClip*>(clip)) return false;
+                    ids.push_back(clip->getID());
+                }
+        std::set<DAW::ClipID> newIds;
+        std::unique_ptr<ClipCheckedCopy> copy;
+        if(!ids.empty())
+        {
+            const auto snapshots=captureCopyAudioById(ids);
+            if(snapshots.size()!=ids.size()) return false;
+            std::vector<ClipCheckedCopy::Destination> dest;
+            for(const auto& item:snapshots)
+            {
+                const auto id=juce::Uuid().toString();
+                newIds.insert(id);
+                dest.push_back({id,trackId,newId,(int64_t)(juce::int64)item.state.getProperty("startPosition")});
+            }
+            auto copyGuard=[guard,safe,manager,newIds]()
+            {
+                if(!guard()) return false;
+                for(const auto& id:newIds)
+                    if(manager->getClip(id) && !safe->playlistClipUnlocked(id)) return false;
+                return true;
+            };
+            const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
+            copy=std::make_unique<ClipCheckedCopy>(*manager,*files,snapshots,dest,
+                "Duplicate playlist clips",copyGuard,ClipCheckedCopy::Changed{},fx);
+        }
+        auto changed=[safe,tracks,manager](bool applied)
+        {
+            if(!safe) return;
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
+            safe->refreshAutoCrossfadesForAllTracks();
+            if(safe->onClipEditInfoChanged)
+                safe->onClipEditInfoChanged(applied?"Playlist created":"Playlist creation undone");
+        };
+        return DAW::CommandManager::getInstance().executeChecked(
+            std::make_unique<ClipCheckedCreatePlaylist>(*tracks,*manager,trackId,before,after,
+                track->getAuditionPlaylistId(),newId,std::move(newIds),std::move(copy),guard,changed,
+                duplicateSource.isEmpty()?"New Playlist":"Duplicate Playlist"));
+    }
+
     bool ArrangementViewCore::promotePlaylistRangeChecked(const DAW::TrackID& trackId,
         const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
     {
