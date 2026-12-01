@@ -34,7 +34,8 @@ jobs:
         run: |
           set -euo pipefail
           g++ -std=c++17 -O2 -Wall -Wextra -Werror Research/LiveTuneV3/Prototype/HumanVoice.cpp -o /tmp/v3-human
-          python3 Research/LiveTuneV3/Prototype/HumanVoice.py vocadito.zip v3-human-results /tmp/v3-human
+          python3 Research/LiveTuneV3/Prototype/HumanVoice.py vocadito.zip v3-human-results/development /tmp/v3-human development
+          python3 Research/LiveTuneV3/Prototype/HumanVoice.py vocadito.zip v3-human-results/holdout /tmp/v3-human holdout
       - uses: actions/upload-artifact@v4
         with:
           name: APEX-V3-licensed-voice-research

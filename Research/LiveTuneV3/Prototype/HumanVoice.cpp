@@ -32,11 +32,11 @@ int main(int argc,char** argv){
     if(!in)return 2;
     for(float v:x)if(!std::isfinite(v))return 2;
     const std::string prefix=argv[3];
-    constexpr std::array<AcquisitionProfile,7> profiles{
+    constexpr std::array<AcquisitionProfile,8> profiles{
         AcquisitionProfile::Standard40ms,AcquisitionProfile::ExperimentalRangeAware,
         AcquisitionProfile::ExperimentalFilteredRangeAware,AcquisitionProfile::ExperimentalOctaveAware,
         AcquisitionProfile::ExperimentalConservativeOctave,AcquisitionProfile::ExperimentalStrictVoicing,
-        AcquisitionProfile::ExperimentalFiltered40ms};
+        AcquisitionProfile::ExperimentalFiltered40ms,AcquisitionProfile::ExperimentalRecentVoicing};
     std::array<std::unique_ptr<CorrectionController>,profiles.size()> controllers;
     Controls c{};c.retuneMs=0;
     for(size_t j=0;j<profiles.size();++j){
@@ -44,7 +44,7 @@ int main(int argc,char** argv){
         if(!controllers[j]->prepare(sr,profiles[j])||!controllers[j]->setControls(c))return 2;
     }
     std::ofstream csv(prefix+"_pitch.csv");
-    csv<<"time,standard,short_raw,short_filtered,experimental,conservative,strict_voicing,long_filtered\n"<<std::setprecision(12);
+    csv<<"time,standard,short_raw,short_filtered,experimental,conservative,strict_voicing,long_filtered,recent_voicing\n"<<std::setprecision(12);
     const int step=std::max(1,int(std::round(sr*.01)));
     for(size_t i=0;i<x.size();++i){
         std::array<double,profiles.size()> pitches{};

@@ -15,6 +15,8 @@ import zipfile
 archive_path = pathlib.Path(sys.argv[1])
 out = pathlib.Path(sys.argv[2])
 exe = str(pathlib.Path(sys.argv[3]).resolve())
+mode = sys.argv[4] if len(sys.argv)>4 else 'development'
+assert mode in ('development','holdout')
 out.mkdir(parents=True, exist_ok=True)
 assert sys.byteorder == "little"
 with archive_path.open("rb") as f:
@@ -85,7 +87,7 @@ report = {"source":"https://zenodo.org/records/5578807",
           "license":"CC BY 4.0 https://creativecommons.org/licenses/by/4.0/",
           "archive_md5":"dea40fd18f14d899643c4ba221b33a46",
           "method":"First 15 seconds; mono PCM; causal 10 ms estimate observations compared to closest annotation within 20 ms, no retrospective shift. Descriptive only, not output pitch or perceptual certification. Stable subset excludes reference changes exceeding 50 cents or voiced/unvoiced changes within +/-30 ms; no fitted alignment.",
-          "takes":[]}
+          "split":mode,"takes":[]}
 with zipfile.ZipFile(archive_path) as z:
     names = z.namelist()
     annotations = {pathlib.PurePosixPath(n).stem.removesuffix("_f0"):n for n in names
@@ -104,6 +106,13 @@ with zipfile.ZipFile(archive_path) as z:
     chosen = [candidates[0],candidates[-1]]
     pinned = next((c for c in candidates if c[1]=="vocadito_24"),candidates[len(candidates)//2])
     if pinned[1] not in {c[1] for c in chosen}: chosen.append(pinned)
+    if mode == 'holdout':
+        excluded={c[1] for c in chosen}
+        remaining=[c for c in candidates if c[1] not in excluded]
+        assert len(remaining)>=6
+        chosen=[remaining[round(i*(len(remaining)-1)/5)] for i in range(6)]
+        assert len({c[1] for c in chosen})==6
+        assert not excluded.intersection(c[1] for c in chosen)
     for median,base,name,ref in chosen:
         rate,x = decode(z.read(name))
         prefix = out/base
@@ -114,7 +123,7 @@ with zipfile.ZipFile(archive_path) as z:
         with open(str(prefix)+"_pitch.csv") as f: rows=list(csv.DictReader(f))
         take = {"take":base,"rate":rate,"seconds":len(x)/rate,"median_reference_f0":median,
                 "standard":evaluate(rows,ref,"standard"),"candidate":evaluate(rows,ref,"experimental")}
-        profiles=("standard","short_raw","short_filtered","experimental","conservative","strict_voicing","long_filtered")
+        profiles=("standard","short_raw","short_filtered","experimental","conservative","strict_voicing","long_filtered","recent_voicing")
         take["ablation"]={key:evaluate(rows,ref,key) for key in profiles}
         take["stable_ablation"]={key:evaluate(rows,ref,key,True) for key in profiles}
         assert take["standard"]["reference_voiced"]>0

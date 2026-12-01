@@ -34,7 +34,7 @@ struct Controls {
     VocalRange vocalRange = VocalRange::Full;
 };
 // Research-only acquisition profile; no change to audio transport delay.
-enum class AcquisitionProfile { Standard40ms, ExperimentalRangeAware, ExperimentalFilteredRangeAware, ExperimentalOctaveAware, ExperimentalConservativeOctave, ExperimentalStrictVoicing, ExperimentalFiltered40ms };
+enum class AcquisitionProfile { Standard40ms, ExperimentalRangeAware, ExperimentalFilteredRangeAware, ExperimentalOctaveAware, ExperimentalConservativeOctave, ExperimentalStrictVoicing, ExperimentalFiltered40ms, ExperimentalRecentVoicing };
 class CorrectionController {
     PitchDetector detector;
     std::array<float,4096> ring{}, frame{}, filtered{};
@@ -53,16 +53,37 @@ class CorrectionController {
         coeff = -std::expm1(-1000.0 / (sr * tau));
     }
     int activeWindow() const noexcept {
-        if(acquisition==AcquisitionProfile::Standard40ms||acquisition==AcquisitionProfile::ExperimentalFiltered40ms||sr==0)return length;
+        if(acquisition==AcquisitionProfile::Standard40ms||acquisition==AcquisitionProfile::ExperimentalFiltered40ms||acquisition==AcquisitionProfile::ExperimentalRecentVoicing||sr==0)return length;
         const auto range=rangeLimits(controls.vocalRange);
         return std::min(length,std::max(int(std::ceil(sr*.020)),
                             2*int(std::ceil(sr/range.low))+2));
+    }
+    // Causal recent-frame support: reject an old pitch estimate when the
+    // newest samples no longer carry the same periodicity. Research only.
+    bool recentVoicing(int window,double hz) const noexcept {
+        if(!std::isfinite(hz)||hz<=0)return false;
+        const double lag=sr/hz;
+        const int whole=int(std::floor(lag));
+        const double frac=lag-whole;
+        const int span=std::min(int(std::round(sr*.012)),window-whole-1);
+        if(span<16)return false;
+        double sx=0,sy=0,xx=0,yy=0,xy=0;
+        for(int i=window-span;i<window;++i){
+            const double a=frame[i];
+            const double b=frame[i-whole]*(1-frac)+frame[i-whole-1]*frac;
+            sx+=a;sy+=b;xx+=a*a;yy+=b*b;xy+=a*b;
+        }
+        const double vx=std::max(0.,xx-sx*sx/span),vy=std::max(0.,yy-sy*sy/span);
+        if(vx<span*1e-10||vy<span*1e-10)return false;
+        const double balance=std::min(vx,vy)/std::max(vx,vy);
+        const double corr=(xy-sx*sy/span)/std::sqrt(vx*vy);
+        return balance>=.08&&corr>=.65;
     }
     void analyze(int window) noexcept {
         for(int i=0;i<window;++i)frame[i]=ring[(write+length-window+i)%length];
         const auto range=rangeLimits(controls.vocalRange);
         const float* analysis=frame.data();
-        if(acquisition!=AcquisitionProfile::Standard40ms&&acquisition!=AcquisitionProfile::ExperimentalRangeAware){
+        if(acquisition!=AcquisitionProfile::Standard40ms&&acquisition!=AcquisitionProfile::ExperimentalRangeAware&&acquisition!=AcquisitionProfile::ExperimentalRecentVoicing){
             // Centered, truncated moving average over existing frame only.
             // Suppress broadband noise without filtering the audible signal.
             const int radius=std::max(1,int(std::round(sr*.0002)));
@@ -81,6 +102,7 @@ class CorrectionController {
         auto p=detector.analyze(analysis,window,sr,range.low,range.high,acquisition==AcquisitionProfile::ExperimentalOctaveAware||conservative,conservative?.012:.004);
         // Research-only confidence rejection. No change to audible input.
         if(acquisition==AcquisitionProfile::ExperimentalStrictVoicing&&p.confidence<.90)p={false,0,0};
+        if(acquisition==AcquisitionProfile::ExperimentalRecentVoicing&&p.voiced&&!recentVoicing(window,p.hz))p={false,0,0};
         fundamental=p.voiced?p.hz:0;
         const auto t=p.voiced ? selectTarget(p.hz,controls.a4,controls.root,controls.mask)
                               : Target{false,-1,0,1};
@@ -108,7 +130,7 @@ public:
     }
     bool prepare(double rate,AcquisitionProfile profile=AcquisitionProfile::Standard40ms) noexcept {
         if(!std::isfinite(rate)||rate<8000||rate>96000) return false;
-        if(static_cast<unsigned>(profile)>static_cast<unsigned>(AcquisitionProfile::ExperimentalFiltered40ms))return false;
+        if(static_cast<unsigned>(profile)>static_cast<unsigned>(AcquisitionProfile::ExperimentalRecentVoicing))return false;
         acquisition=profile; analyzed=false; sr=rate;
         length=std::max(int(std::ceil(sr*0.04)),2*int(std::ceil(sr/55))+2);
         hop=std::max(1,int(std::round(sr*0.02)));
