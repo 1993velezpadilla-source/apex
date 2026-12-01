@@ -141,6 +141,7 @@ private:
                 std::array<float, 128> samples {};
                 float* channels[] = { samples.data() };
                 double inputPower = 0.0, outputPower = 0.0;
+                bool finite = true;
                 for (int block = 0; block < 384; ++block)
                 {
                     for (int i = 0; i < 128; ++i)
@@ -153,10 +154,11 @@ private:
                     engine->process (channels, 1, 128);
                     for (float y : samples)
                     {
-                        expect (std::isfinite (y));
+                        finite = finite && std::isfinite (y);
                         if (block >= 192) outputPower += static_cast<double> (y) * y;
                     }
                 }
+                expect (finite, "all processed samples are finite");
                 const auto measured = std::sqrt (outputPower / inputPower);
                 const auto predicted = std::abs (ResponseCore::bandResponse (
                     settings, DesignMode::Realtime, 48000.0, tone));
