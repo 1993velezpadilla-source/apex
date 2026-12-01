@@ -1809,12 +1809,28 @@ private:
         {
             if (selected_ >= 0 && ! syncing_)
             {
-                param (dynamicParameterIndex (
-                    selected_, offset))->setValueNotifyingHost (
-                        static_cast<float> (
-                            offset == DynamicBandOffset::Range
-                                ? 1.0 - slider.getValue()
-                                : slider.getValue()));
+                auto* p = param (dynamicParameterIndex (selected_, offset));
+                const auto next = static_cast<float> (
+                    offset == DynamicBandOffset::Range
+                        ? 1.0 - slider.getValue() : slider.getValue());
+                if (std::abs (p->getValue() - next) < 0.000001f)
+                    return;
+                if (offset == DynamicBandOffset::Threshold)
+                {
+                    // An explicit threshold edit opts this band out of AUTO.
+                    // Syncing, selecting or reopening the editor cannot do so.
+                    auto* automatic = param (
+                        dynamicAutoThresholdParameterIndex (selected_));
+                    if (automatic->getBool())
+                    {
+                        automatic->beginChangeGesture();
+                        automatic->setValueNotifyingHost (0.0f);
+                        automatic->endChangeGesture();
+                    }
+                }
+                p->setValueNotifyingHost (next);
+                if (offset == DynamicBandOffset::Threshold)
+                    sync();
                 if (! slider.isMouseButtonDown())
                     commitHistory();
                 repaint();
@@ -2368,6 +2384,13 @@ private:
                 && (lastDynamicActiveMask_ & (1u << selected_)) != 0;
             gain_.measuredDb = dynamicGainDbDisplay_[
                 static_cast<std::size_t> (selected_)];
+            const bool autoThreshold = param (
+                dynamicAutoThresholdParameterIndex (selected_))->getBool();
+            dynamicNames_[0].setText (autoThreshold ? "THR AUTO" : "THRESHOLD",
+                                      juce::dontSendNotification);
+            dynamicSliders_[0].setTooltip (autoThreshold
+                ? "Automatic threshold active. Adjust to switch to manual."
+                : "Manual threshold. Restore AUTO from the band menu.");
             dynamic_.setButtonText (isDynamic ? "DYN EDIT" : "DYN");
             dynToggle_.setButtonText (isDynamic ? "DYN ON" : "DYN OFF");
             dynSpectral_.setButtonText (
@@ -2462,6 +2485,10 @@ private:
         setUnits (dynamicParameterIndex (
             slot, DynamicBandOffset::Range), 0.0f);
         setUnits (spectralBandParameterIndex (slot), 0.0f);
+        // Only newly authored/reused slots receive the AUTO default.
+        // Do not change the processor default: old projects rely on manual.
+        setUnits (dynamicAutoThresholdParameterIndex (slot), 1.0f);
+        setUnits (dynamicFilterParameterIndex (slot), 1.0f);
         setUnits (placementParameterIndex (slot),
                   static_cast<float> (ChannelPlacement::Stereo));
         setUnits (parameterIndex (slot, BandParameterOffset::Frequency),
@@ -2484,7 +2511,8 @@ private:
         setUnits (parameterIndex (slot, BandParameterOffset::Bypass), 0.0f);
         // Alt creates a real dynamic band; Alt+Shift creates a spectral
         // candidate. Spectral PDC remains deferred safely until prepare.
-        if (dynamic && ! spectral)
+        if (dynamic && ! spectral
+            && supportsDynamicShape (static_cast<int> (shape)))
         {
             setUnits (dynamicParameterIndex (
                 slot, DynamicBandOffset::Enable), 1.0f);
