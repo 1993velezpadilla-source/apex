@@ -254,6 +254,18 @@ public:
         expect(rightEngineId.isNotEmpty() && rightEngineId != originalEngineId,
                "right engine fragment must receive a generated stable ID");
 
+        // Out-of-band playlist membership change must not be erased by a
+        // stale blade history entry. The rejected Undo stays on the stack.
+        auto* rightEngine=clipManager.getClip(rightEngineId);
+        if(!rightEngine) {expect(false); return;}
+        const auto originalLane=rightEngine->getPlaylistId();
+        rightEngine->setPlaylistId("another-take");
+        expect(!view.m_undo.undo());
+        expect(view.m_undo.canUndo());
+        expect(clipManager.getClip(rightEngineId)==rightEngine);
+        expectEquals(rightEngine->getPlaylistId(),juce::String("another-take"));
+        rightEngine->setPlaylistId(originalLane);
+
         expect(view.m_undo.undo(), "split undo must execute");
         expectEquals(view.m_clipState.allClips().size(), (size_t)1);
         expect(view.m_clipState.findClip(original.id) != nullptr);
