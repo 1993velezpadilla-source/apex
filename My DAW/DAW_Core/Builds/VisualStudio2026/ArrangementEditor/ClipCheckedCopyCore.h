@@ -1,6 +1,7 @@
 #pragma once
 #include "ClipCheckedDeleteCore.h"
 #include "ClipAutomationCopyCore.h"
+#include "../../../Source/TrackCore/Track.h"
 #include <cmath>
 #include <limits>
 
@@ -203,6 +204,72 @@ namespace ArrangementEditor
         Guard guard_;
         Changed changed_;
         CheckedClipFx fx_;
+        bool applied_=false;
+    };
+
+    // New/Duplicate Playlist is one history step. Do not publish a new Main
+    // until all copied audio and edit attachments have been restored.
+    class ClipCheckedCreatePlaylist final : public DAW::Command
+    {
+    public:
+        using Guard=ClipCheckedDelete::Guard;
+        using Changed=ClipCheckedDelete::Changed;
+        ClipCheckedCreatePlaylist(DAW::TrackManager& tracks,DAW::ClipManager& clips,
+            DAW::TrackID trackId,juce::ValueTree before,juce::ValueTree after,
+            juce::String audition,juce::String newId,std::set<DAW::ClipID> expectedClips,
+            std::unique_ptr<ClipCheckedCopy> copy,Guard guard,Changed changed,juce::String label)
+            : tracks_(tracks),clips_(clips),trackId_(std::move(trackId)),before_(std::move(before)),
+              after_(std::move(after)),audition_(std::move(audition)),newId_(std::move(newId)),
+              expectedClips_(std::move(expectedClips)),copy_(std::move(copy)),guard_(std::move(guard)),
+              changed_(std::move(changed)),label_(std::move(label)) {}
+        juce::String getDescription() const override {return label_;}
+        juce::String getCategory() const override {return "Comping";}
+        void execute() override {(void)tryExecute();}
+        void undo() override {(void)tryUndo();}
+        bool tryExecute() override
+        {
+            if(applied_ || !guard_ || !guard_()) return false;
+            auto* track=tracks_.getTrack(trackId_);
+            if(!track || !track->getPlaylistState().isEquivalentTo(before_)
+                || track->getAuditionPlaylistId()!=audition_ || !laneMatches({})) return false;
+            if(copy_ && !copy_->tryExecute()) return false;
+            track->restorePlaylistState(after_);
+            applied_=true;
+            if(changed_) changed_(true);
+            return true;
+        }
+        bool tryUndo() override
+        {
+            if(!applied_ || !guard_ || !guard_()) return false;
+            auto* track=tracks_.getTrack(trackId_);
+            if(!track || !track->getPlaylistState().isEquivalentTo(after_)
+                || track->getAuditionPlaylistId().isNotEmpty()
+                || !laneMatches(expectedClips_)) return false;
+            if(copy_ && !copy_->tryUndo()) return false;
+            track->restorePlaylistState(before_);
+            if(audition_.isNotEmpty()) track->soloPlaylistLane(audition_);
+            applied_=false;
+            if(changed_) changed_(false);
+            return true;
+        }
+    private:
+        bool laneMatches(const std::set<DAW::ClipID>& expected) const
+        {
+            std::set<DAW::ClipID> actual;
+            for(auto* clip:clips_.getClipsOnTrack(trackId_))
+                if(clip && clip->getPlaylistId()==newId_) actual.insert(clip->getID());
+            return actual==expected;
+        }
+        DAW::TrackManager& tracks_;
+        DAW::ClipManager& clips_;
+        DAW::TrackID trackId_;
+        juce::ValueTree before_,after_;
+        juce::String audition_,newId_;
+        std::set<DAW::ClipID> expectedClips_;
+        std::unique_ptr<ClipCheckedCopy> copy_;
+        Guard guard_;
+        Changed changed_;
+        juce::String label_;
         bool applied_=false;
     };
 
