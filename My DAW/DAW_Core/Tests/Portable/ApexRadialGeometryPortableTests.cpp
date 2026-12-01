@@ -51,5 +51,5 @@ int main()
         assert(gesture.release(0,3)==G::neutral);
         assert(!gesture.active());
     }
-    std::cout << "APEX Flow radial geometry and gesture ownership: 1549 assertions passed\n";
+    std::cout << "APEX Flow radial geometry and gesture ownership: 1677 assertions passed\n";
 }
