@@ -2796,7 +2796,8 @@ private:
         setUnits (spectralBandParameterIndex (slot), 0.0f);
         setUnits (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::DensityOverride), 0.0f);
         setUnits (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::Density), 0.5f);
-        setUnits (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::TiltOverride), 0.0f);
+        // New bands start with spectral tilt enabled even when a legacy global setting is off.
+        setUnits (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::TiltOverride), 1.0f);
         setUnits (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::Tilt), 1.0f);
         // Only newly authored/reused slots receive the AUTO default.
         // Do not change the processor default: old projects rely on manual.
