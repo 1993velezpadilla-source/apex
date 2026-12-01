@@ -1126,7 +1126,12 @@ MainComponent::MainComponent()
     // next record and ghost audio on play.
     DAW::CommandManager::getInstance().setUndoRedoBlockedQuery([this]
     {
-        return appCore_.getTransport().isRecording();
+        // The transport REC flag may drop before the writer has finished
+        // flushing and publishing its take/history entry. Export also owns
+        // the render state until the message-thread completion is delivered.
+        return activeExportLifecycleGeneration_ != 0
+            || appCore_.getTransport().isRecording()
+            || appCore_.getRecordingEngine().isRecording();
     });
     appendMainStartupTrace("ctor.after-command-listener");
 
@@ -10321,8 +10326,16 @@ void MainComponent::showExportAudioDialog()
 
 void MainComponent::startAudioExport(DAW::ExportSettings settings, const juce::File& displayDestination)
 {
-    if (exportRenderCore_ && exportRenderCore_->isExportRunning())
+    if (activeExportLifecycleGeneration_ != 0
+        || (exportRenderCore_ && exportRenderCore_->isExportRunning()))
         return;
+    if (appCore_.getTransport().isRecording()
+        || appCore_.getRecordingEngine().isRecording())
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+            "Export Unavailable", "Stop recording and allow the current take to finish saving before exporting.");
+        return;
+    }
     if (exportRenderCore_)
         cancelAndJoinExportBeforeAudioRelease();
 
