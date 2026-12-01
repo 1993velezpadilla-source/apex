@@ -1,0 +1,28 @@
+# Reconstruction state — December 1, 2026
+
+This is the continuation authority for the supplied Evo reconstruction.
+
+## Completed
+
+- The supplied Evo SHA-256 is in manifest.json; do not substitute a similarly named binary.
+- Archive: 1,549 Ghidra pseudocode functions; 25 unresolved inventory candidates.
+- analyze_evo_boundary.py verifies original instruction anchors and resolves the replacing callback through App_Effect +0x20, DSP receiver at +0x29c, wrapper 0x10035900 and DT_DSPObject +0x10 -> 0x1002f330.
+- Boundary/dsp-boundary.json contains 57 direct-FUN-call functions, selected resolved virtual calls and 92 referenced globals. rdata.bin and data.bin preserve mapped constants/arrays. This is not complete external/indirect-call closure.
+- Native/EvoBiquadPort.h reconstructs 0x10035000, 0x10024400, 0x10024440 and 0x10024450.
+- The native math component passed original-instruction oracle comparisons in 53-bit and 64-bit x87 precision: 65,536 binary32 outputs, 262,144 streaming history values and 272 coefficient/setup values bit-identical across both runs.
+- The generated research voice harness failure was corrected on PR #186 source head 4156c575cfc72a1972522b0f58573a07077e9013. Its complete real-voice CI run 46649674102 passed.
+
+## Next work
+
+1. Reconstruct DT_DSPObject state construction/configuration and its pointer-owned arrays from 0x10032070, 0x10030ef0 and 0x10032410; retain explicit original offsets in evidence.
+2. Resolve remaining indirect and named-runtime dependencies before treating the 57-function report as a linkable engine.
+3. Port detector/retune/resampling stages incrementally and compare each against actual supplied instructions. Ghidra signatures are hypotheses: 0x10035000 was incorrectly inferred void even though it returns ST0.
+4. Preserve callback safety when designing the native owner: 0x10035900 calls 0x10031750, which frees/reallocates four float buffers when a callback exceeds current capacity. Move equivalent capacity preparation off the audio thread; test variable/oversized buffers without changing processed sample order.
+5. Add independent Windows x64 and ARM64 adapters and parity/performance tests. long double precision differs across targets. No ARM64 or whole-plugin parity claim follows from Linux x86_64 results.
+6. Register an APEX Live Tune V2 engine/editor only after its whole processing path compiles and passes actual PCM/continuity, bypass, latency, automation and persistence tests.
+
+## Current limits
+
+No extracted Evo engine is registered in shipping APEX. This research component is not the completed pitch corrector. The original plugin was not loaded as a Windows VST; isolated original filter instruction bytes were executed under Unicorn. Full Antares sound parity, real-device latency and freedom from clicks/pops/zipper noise remain unverified.
+
+The separate APEX production stereo-detector fix is PR #186. Android release/audit passed for production source head 48f2b1774fd0a37aab60dc582380acb12a34e427; the later repair changes the research generator/tests only. Do not label that APK as a completed Evo-based V2.

@@ -1,41 +1,56 @@
-# First native Evo DSP component
+# Native Evo filter component
 
-`EvoBiquadPort.h` reconstructs the recurrence in the supplied binary's function
-`0x10035000`. This is derived from the user's Evo binary and retains that
-provenance; it is not described as original APEX algorithm code. It is a
-standalone C++17 component outside the shipping APEX plugin registry.
+`EvoBiquadPort.h` reconstructs four routines from the supplied binary. This
+is derived from the user's Evo binary and retains that provenance; it is
+not described as original APEX algorithm code. It remains outside the
+shipping APEX plugin registry.
 
-The original subroutine returns an extended result in x87 ST0, despite the
-initial Ghidra pseudocode inferring `void`. Its assembly stores four history
-values in binary64. The C++ port preserves that store boundary and returns a
-`long double` for the caller's eventual conversion to binary32 audio.
+| Original address | Reconstructed operation |
+| --- | --- |
+| `0x10035000` | Process one sample, update history, return x87 result |
+| `0x10024400` | Normalize coefficients by a0 |
+| `0x10024440` | Reset filter history |
+| `0x10024450` | Prime history to the DC response |
 
-The test executes the supplied function's real 66 instruction bytes using
-Unicorn 2.1.4, with initialized x87 state and caller-controlled coefficients
-and history. It does not load the Windows plugin, execute activation code or
-replace any original instructions. Eight impulse, changing-tone/noise,
-silence/resume and nonzero-history scenarios cover 32,768 input samples.
+The sample routine returns an extended result in x87 ST0, despite the
+initial Ghidra pseudocode inferring `void`. The assembly stores history in
+binary64. The C++ port preserves that store boundary and returns a
+`long double` for the caller's conversion to binary32 audio. This is a typed
+math component, not a binary-compatible replacement of the entire original
+object's memory layout or filter-type dispatcher.
 
-Recorded x86_64 result: **zero bit differences** across 131,072 binary64
-history values and 32,768 binary32 output values. The check fails on any bit
-difference, nonfinite value or changed input DLL. Original PE mapping and
-function boundaries are verified before emulation. `parity-x86_64.json`
-records the DLL/code hashes, host, compiler and measured result.
+The verifier executes 185 original code bytes across the four routines using
+Unicorn 2.1.4. It does not load the Windows plugin, execute activation code or
+replace instructions. Eight scenarios exercise normalized coefficients,
+impulses, changing-tone/noise, silence/resume, nonzero history, reset and DC
+priming. The original coefficient setter's custom-filter tag and a0=1 are
+also checked before processing.
+
+Both 53-bit and 64-bit x87 significand modes pass on the recorded x86_64
+host. Across the two runs, **65,536 binary32 output values, 262,144 binary64
+streaming history values and 272 coefficient/initial-history values matched
+bit for bit**. Each mode has a separate JSON report; any bit difference,
+nonfinite value or changed input DLL fails the check.
 
 ```sh
 python3 -m pip install unicorn==2.1.4
 python3 verify_biquad_original.py --dll /path/to/Auto-Tune_Evo_VST.dll \
-  --report /path/to/parity.json
+  --precision 64 --report /path/to/parity-64.json
+python3 verify_biquad_original.py --dll /path/to/Auto-Tune_Evo_VST.dll \
+  --precision 53 --report /path/to/parity-53.json
 ```
 
-The verifier compiles the C++ trace adapter with C++17, strict warnings and
-`-ffp-contract=off`; it then compares all state and audio values against the
-independent instruction trace. The component performs no allocation, locks,
-I/O or GUI work. The trace adapter is an offline file-based test program.
+The verifier compiles the trace adapter with C++17, strict warnings and
+`-ffp-contract=off`, then compares coefficients, histories and audio with the
+independent instruction trace. Its GNU x86 test subprocess selects the same
+x87 precision as the oracle; the filter component never changes a host's
+precision or rounding controls. The component performs no allocation, locks, I/O or
+GUI work. The adapter is an offline file-based test program.
 
-This is one filter primitive, not an Auto-Tune replacement. Whole-engine
+This is one filter component, not an Auto-Tune replacement. Whole-engine
 state/configuration, detector, retune policy, resampling and host integration
-remain to reconstruct. ARM64 `long double` can differ from x87 extended
-precision: rerun an independent architecture-specific check before making
-an ARM64 bit-parity or performance claim. No physical Windows/Android,
-end-to-end latency, full-plugin sound or click/pop certification is implied.
+remain to reconstruct. ARM64 and Windows x64 `long double` can differ from
+Linux x87 extended precision: add a host-specific test adapter and rerun the
+independent check before claiming parity or performance on those targets.
+No physical Windows/Android, end-to-end latency, full-plugin sound or
+click/pop certification is implied.

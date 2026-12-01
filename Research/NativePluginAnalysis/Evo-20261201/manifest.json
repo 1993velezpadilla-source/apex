@@ -191,15 +191,27 @@
     "recovered_source_compiled": false,
     "windows_native_port": false,
     "android_native_port": false,
-    "pitch_or_artifact_parity": false
+    "pitch_or_artifact_parity": false,
+    "native_filter_component_compiled": true
   },
-  "status": "Analysis checkpoint, not original C++ source recovery or a completed native APEX plugin.",
+  "status": "Reconstruction checkpoint with four compiled filter routines; not original project-source recovery or a complete native APEX plugin.",
   "native_component": {
     "function": "0x10035000",
     "implementation": "Native/EvoBiquadPort.h",
     "test": "Native/verify_biquad_original.py",
     "report": "Native/parity-x86_64.json",
-    "full_plugin_port": false
+    "full_plugin_port": false,
+    "functions": [
+      "0x10035000",
+      "0x10024400",
+      "0x10024440",
+      "0x10024450"
+    ],
+    "reports": [
+      "Native/parity-x86_64.json",
+      "Native/parity-x86_64-pc53.json"
+    ],
+    "compiled_and_compared_on": "Linux x86_64, GCC 14.2, x87 significand precision 53 and 64 bits"
   },
   "boundary_analysis": {
     "script": "analyze_evo_boundary.py",

@@ -70,12 +70,13 @@ retains the original `.rdata`/`.data` bytes needed to recover constants and
 arrays. Indirect/external calls and inferred signatures remain explicit
 limits; this is not a complete reconstructed engine.
 
-`Native/EvoBiquadPort.h` is a compiled C++17 reconstruction of function
-`0x10035000`. Its independent test executes that function's actual supplied
-x86 bytes under Unicorn, then compares the native C++ trace: 32,768 samples,
-131,072 binary64 history values and 32,768 binary32 output values matched
-bit for bit on the recorded x86_64 host. The result covers this one filter
-primitive. The complete plugin, physical x87 CPU, Windows/Android native
-application and ARM64 floating-point equivalence are not certified.
+`Native/EvoBiquadPort.h` now reconstructs four original routines for sample
+processing, coefficient normalization, history reset and DC priming. Actual
+supplied instruction bytes and native C++ agree in 53-bit and 64-bit x87
+precision modes on the recorded x86_64 host: 65,536 audio samples and
+262,144 streaming history values are bit-identical across both runs. These
+results cover this filter component, not the complete pitch engine.
 
-See `Native/README.md` and `Native/parity-x86_64.json` for reproducible evidence.
+See `Native/README.md` and its two parity reports for reproducible evidence.
+The complete plugin, physical x87 CPU, Windows/Android native application
+and ARM64 floating-point equivalence remain unverified.

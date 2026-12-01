@@ -16,6 +16,28 @@ public:
     BiquadCoefficients coefficients;
     BiquadHistory history;
 
+    // Original 0x10024400: normalize five coefficients by a0. Preserve the
+    // original extended division then binary64 store; caller owns validity.
+    void setNormalizedCoefficients(double b0, double b1, double b2,
+                                   double a0, double a1, double a2) noexcept {
+        const long double denominator = a0;
+        coefficients = {static_cast<double>(static_cast<long double>(b0) / denominator),
+                        static_cast<double>(static_cast<long double>(b1) / denominator),
+                        static_cast<double>(static_cast<long double>(b2) / denominator),
+                        static_cast<double>(static_cast<long double>(a1) / denominator),
+                        static_cast<double>(static_cast<long double>(a2) / denominator)};
+    }
+
+    // Original 0x10024450: initialize histories to the filter's DC response.
+    void prime(double input) noexcept {
+        const long double numerator = (static_cast<long double>(coefficients.b1)
+                                       + coefficients.b0) + coefficients.b2;
+        const long double denominator = (static_cast<long double>(coefficients.a1)
+                                         + 1.0L) + coefficients.a2;
+        const double output = static_cast<double>((numerator / denominator) * input);
+        history = {input, input, output, output};
+    }
+
     // Original: ECX points to state; a double argument is on the x86 stack.
     // x1/x2/y1/y2 are binary64 at +0x10/+0x18/+0x20/+0x28.
     // b0/b1/b2/a1/a2 are at +0x30/+0x38/+0x40/+0x50/+0x58.
@@ -36,6 +58,6 @@ public:
         history.y1 = static_cast<double>(output);
         return output;
     }
-    void reset() noexcept { history = {}; }
+    void reset() noexcept { history = {}; } // Original 0x10024440.
 };
 }
