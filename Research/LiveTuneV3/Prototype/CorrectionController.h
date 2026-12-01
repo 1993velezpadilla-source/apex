@@ -5,10 +5,33 @@
 namespace apex::v3 {
 // Independent experimental control stream, not a pitch shifter.
 // Single audio-thread instance; prepare/setControls require external serialization.
+// Independent range presets, not recovered Antares frequency boundaries.
+enum class VocalRange : unsigned { Full, BaritoneBass, AltoTenor, Soprano };
+struct RangeLimits { double low,high; };
+inline RangeLimits rangeLimits(VocalRange r) noexcept {
+    switch(r){
+        case VocalRange::BaritoneBass:return {55,350};
+        case VocalRange::AltoTenor:return {80,550};
+        case VocalRange::Soprano:return {130,1000};
+        default:return {55,1000};
+    }
+}
+// Original smooth dead-zone policy. At Flex=0 the correction is unchanged;
+// at Flex=1 deviations <=25 cents remain untouched, with a smooth 25-cent ramp.
+// No claim that this matches the unverified commercial FlexTune curve.
+inline double flexibleCorrection(double correction,double flex) noexcept {
+    const double width=25*flex;
+    if(width<=0)return correction;
+    const double cents=std::abs(correction)*1200;
+    const double t=std::clamp((cents-width)/width,0.,1.);
+    return correction*t*t*(3-2*t);
+}
 struct Controls {
     double a4 = 440, retuneMs = 20, humanize = 0;
     unsigned root = 0;
     std::uint16_t mask = 0xfff;
+    double flexTune = 0;
+    VocalRange vocalRange = VocalRange::Full;
 };
 class CorrectionController {
     PitchDetector detector;
@@ -27,7 +50,8 @@ class CorrectionController {
     }
     void analyze() noexcept {
         for (int i=0;i<length;++i) frame[i]=ring[(write+i)%length];
-        const auto p=detector.analyze(frame.data(),length,sr);
+        const auto range=rangeLimits(controls.vocalRange);
+        const auto p=detector.analyze(frame.data(),length,sr,range.low,range.high);
         fundamental=p.voiced?p.hz:0;
         const auto t=p.voiced ? selectTarget(p.hz,controls.a4,controls.root,controls.mask)
                               : Target{false,-1,0,1};
@@ -35,7 +59,7 @@ class CorrectionController {
         else {
             held = t.midi==note ? std::min(held+hop,int(sr)) : 0;
             note=t.midi;
-            desired=std::clamp(std::log2(t.ratio),-1.0,1.0);
+            desired=flexibleCorrection(std::clamp(std::log2(t.ratio),-1.0,1.0),controls.flexTune);
         }
         updateCoefficient();
     }
@@ -44,7 +68,8 @@ public:
         if(!std::isfinite(c.a4)||c.a4<400||c.a4>480||
            !std::isfinite(c.retuneMs)||c.retuneMs<0||c.retuneMs>400||
            !std::isfinite(c.humanize)||c.humanize<0||c.humanize>1||
-           c.root>=12||!(c.mask&0xfff)) return false;
+           c.root>=12||!(c.mask&0xfff)||!std::isfinite(c.flexTune)||c.flexTune<0||c.flexTune>1||
+           static_cast<unsigned>(c.vocalRange)>3) return false;
         controls=c;
         if(sr>0) updateCoefficient();
         return true;

@@ -1,0 +1,21 @@
+# APEX Live Tune V3 — master research audit
+2026-12-01. This is the durable handoff for the isolated V3 branch, not a claim of recovered source or certified equivalence.
+## Private evidence backup
+Both originals were rehashed locally: Evo 278d03b4a88fe6ef59b48e5c1f70bc921b3ae530ea672879ef2ae21f0ce873d5, Pro 38c42d0b4b260fa72e7ed4af58cb9e271cc48c9fc72372463254f040bbbf76f3.
+The private Library archive APEX/LiveTuneV3/APEX_LiveTuneV3_REA_private_evidence_2026-12-01.zip was created and its ZIP integrity checked. SHA-256 99686ff27522675157ec969a05cf829ab30278db2a913bc0dbc5e15302d844c1, 1,273,898 bytes, 238 entries including manifest. Archive stores local REA output/logs, not original binary or provider checkpoint. 119 parseable JSONs: 109 REA evidence records (107 distinct IDs), 5 error records, 5 auxiliary records. All 109 evidence records identify the Evo hash and Ghidra provider; 91 are function queries, 10 instruction inspections, 5 byte reads, 2 string searches, 1 data-type inspection. Duplicate results are not new discoveries. The five error records include cancelled Pro probes and invalid requests; no complete deep Pro analysis exists in this archive. Public repo retains factual research notes; never commit raw vendor pseudocode, instruction listings, bytes or checkpoints.
+## Evidence-to-engine trace
+| Reference research in this directory | Static observation or bounded inference | Independent V3 module | Remaining gate |
+|---|---|---|---|
+| REA_EVO_DSP_OBJECT, BLOCK_BOUNDARY, HOST_BOUNDARY, BUFFER_LIFECYCLE, SEEDED_CALLBACK | Separate DSP object and block dispatch | CorrectionController, VocalCorrectionPrototype | host lifecycle, fixed latency/PDC, linked native build |
+| REA_EVO_PERIODICITY, ADAPTIVE_STATE | periodicity and adaptive state candidates | PitchDetector | real voice, octave errors, noisy/onset cases |
+| REA_EVO_TONAL_TABLE, TONAL_COORDINATES, TONAL_DSP_LINKAGE | tonal table state linked to correction path | TonalTarget | calibrated reference audio, scale semantics |
+| REA_EVO_CORRECTION_PATH, TONAL_ADJUSTMENT, VIRTUAL_DSP_COVERAGE | static correction, interpolation and crossfade candidates | PitchShifter | nonstationary voiced/unvoiced, latency, audible artifacts |
+| REA_EVO_ENVELOPE_SOLVER, ENVELOPE_TRANSFORMS, FORMANTS_TRANSPOSE | envelope solver and named parameter paths | FormantEnvelope (opt-in), OutputGuard | exact coefficient timing, level, clipping/true peak, real voice |
+| REA_EVO_PARAMETER_NAMES, PARAMETER_WRITE, PARAMETER_READ, NAMED_DSP_UPDATES | named controls and DSP paths | Controls, CorrectionController | matching parameter transfer curves and automation |
+| REA_EVO_INPUT_TRACKING, RECONFIGURATION | Audio Type reaches DSP reconfiguration; exact frequency limits unverified | VocalRange independent limits | reference behavior and range labels |
+| REA_EVO_SCALE_KEY_FLEXTUNE | Evo string search zero matches, Pro timeout | original flexibleCorrection dead-zone (not derived from Antares) | actual FlexTune reference behavior |
+| REA_EVO_RESET_DOWNSAMPLE, RESET_AND_CPU_PHASE36 | reset paths; no established actual reference latency or decimation | prepare resets, optimized full-rate detector | deadline profiling, real device measurements |
+## Verified previous prototype regression
+GitHub run 46708613480 completed successfully. 512 detector parity checks per optimized/UBSan run; maximum difference 0.001567331 cents vs previous independent detector, max confidence difference 5.37208296e-08. Optimized benchmark 323.287 ms prior / 171.684 ms new (1.883x on that runner); not a measured Android result. No actual latency reduction claimed.
+## Product gates
+Independent prototype is mono, fully wet, nominal 25 ms shifter / 27 ms opt-in formant path; variable effective delay means not ready for production PDC. Retune/Humanize/FlexTune and range values are prototype policies, not verified commercial transfer functions. No native V3 registry entry, polished editor, Windows/Android runtime certification, licensed reference-host A/B or real-voice listening certification yet. Do not claim zero clicks/pops/chorus or 1:1. Next engineering gates: actual linked JUCE V3 processor and editor, lifecycle and latency, realistic voice fixtures and callback deadline stress, then separate opt-in registry integration. Existing V1/V2 remain unchanged.
