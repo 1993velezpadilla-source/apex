@@ -1,5 +1,6 @@
 #pragma once
 #include "PitchShifter.h"
+#include "OutputGuard.h"
 namespace apex::v3 {
 // Independent experimental LPC lattice, no vendor coefficients or code.
 // Fixed storage; all reflection coefficients bounded strictly inside unity.
@@ -81,19 +82,21 @@ class FormantCorrectionPrototype {
     CorrectionController controller;
     PitchShifter shifter;
     FormantEnvelope envelope;
+    OutputGuard guard;
     bool ready=false;
 public:
     bool prepare(double rate) noexcept {
-        ready=controller.prepare(rate)&&shifter.prepare(rate)&&envelope.prepare(rate);
+        ready=controller.prepare(rate)&&shifter.prepare(rate)&&envelope.prepare(rate)&&guard.prepare(rate);
         return ready;
     }
     bool setControls(Controls c) noexcept{return controller.setControls(c);}
+    int nominalDelaySamples() const noexcept{return shifter.nominalDelaySamples()+guard.delaySamples();}
     void process(const float* input,float* output,int n) noexcept{
         if(!ready||!input||!output||n<=0)return;
         for(int i=0;i<n;++i){
             const float x=input[i];double ratio=1,hz=0;
             controller.process(&x,&ratio,1,&hz);
-            output[i]=envelope.reconstruct(shifter.processSample(envelope.residual(x),ratio,hz));
+            output[i]=guard.processSample(envelope.reconstruct(shifter.processSample(envelope.residual(x),ratio,hz)));
         }
     }
 };
