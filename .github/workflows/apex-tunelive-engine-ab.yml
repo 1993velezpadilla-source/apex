@@ -128,6 +128,18 @@ jobs:
           python3 'My DAW/DAW_Core/Tests/TuneLive/select_vocadito_voice_registers.py'
       - name: Compile original vs experimental Tracking human WAV audition
         run: |
+          set -euo pipefail
+          BASE=9d9fee6e93300dc9bcb91e2752db8b9ee88f8714
+          CORE='My DAW/DAW_Core/Source/TuneLiveCore'
+          SRC='My DAW/DAW_Core/Tests/TuneLive/Research'
+          git fetch --depth 1 origin "$BASE"
+          git show "$BASE:$CORE/ApexTuneLiveRealtimeCore.h" > "$CORE/_phase_baseline_core.h"
+          sed 's@/ApexTuneLiveRealtimeCore.h"@/_phase_baseline_core.h"@' \
+            "$SRC/tune_live_phase_human_ab.cpp" > "$SRC/_phase_baseline.cpp"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror \
+            -isystem 'My DAW/DAW_Core/Source/ThirdParty' \
+            -isystem 'My DAW/DAW_Core/Source/ThirdParty/signalsmith-stretch' \
+            "$SRC/_phase_baseline.cpp" -o /tmp/apex_phase_baseline
           g++ -std=c++17 -O2 -Wall -Wextra -Werror \
             -isystem 'My DAW/DAW_Core/Source/ThirdParty' \
             -isystem 'My DAW/DAW_Core/Source/ThirdParty/signalsmith-stretch' \
@@ -138,6 +150,8 @@ jobs:
           set -euo pipefail
           mkdir -p human-phase-ab
           for voice in low high; do
+            /tmp/apex_phase_baseline --input "vocadito_$voice"_source.wav \
+              --prefix "human-phase-ab/$voice-baseline" > "human-phase-ab/$voice-baseline-metrics.jsonl"
             /tmp/apex_phase_human --input "vocadito_$voice"_source.wav \
               --prefix "human-phase-ab/$voice" | tee "human-phase-ab/$voice"-metrics.jsonl
             test "$(wc -l < "human-phase-ab/$voice"-metrics.jsonl)" -eq 2
@@ -150,7 +164,13 @@ jobs:
               rows=[json.loads(line) for line in
                   (root/(voice+'-metrics.jsonl')).read_text().splitlines()]
               assert len(rows)==2,(voice,rows)
-              before,after=rows
+              baseline=[json.loads(line) for line in
+                  (root/(voice+'-baseline-metrics.jsonl')).read_text().splitlines()]
+              assert len(baseline)==2,(voice,baseline)
+              # The default now shares an impulse guard with research mode.
+              # Preserve the original improvement thresholds against the fixed
+              # unguarded core; do not require removing the same pop twice.
+              before,after=baseline[0],rows[1]
               assert before['mode']=='original' and after['mode']=='phase_research'
               assert before['nonfinite']==after['nonfinite']==0
               assert after['max_added_step_over_dry'] <= before['max_added_step_over_dry'] * .70, (voice,rows)

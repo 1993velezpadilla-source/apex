@@ -220,67 +220,38 @@ public:
             for (int c = 0; c < channels_; ++c)
             {
                 const auto channel = static_cast<std::size_t>(c);
-                // True dry transients are never touched. Only the synthesized
-                // pitch correction is derivative-limited when a phase-model
-                // reacquisition produces a one-sample step (audible click).
-                // 0.18 FS/sample exceeds the normal note-transition peak
-                // measured by the existing tracking gauntlet (~0.162), but
-                // eliminates the 0.28-FS dropout pop without buffering/PDC.
-                // Experimental transition safety: a sudden loss of model
-                // agreement means the synthetic correction can collapse
-                // by >0.1 FS in one sample, even before a new pitch is
-                // detected. Hold the *correction derivative* to the normal
-                // harmonic-band scale during those rare transitions. This
-                // never touches the dry sample, and the shipping branch
-                // keeps its existing, wider 0.18 protection unchanged.
+                // Limit correction-only discontinuities in every Tracking mode.
+                // Model attenuation is intentionally immediate at a consonant;
+                // its resulting correction step still needs a continuity guard.
+                // The excess-slope guard previously required the optional phase
+                // experiment, leaving the default exposed to dropout pops.
+                // Keep the tighter model-fade slew experimental: enabling that
+                // globally increased peaks on two of the 40 voice excerpts.
                 const bool weakModel = bank_.size > 0 &&
                     bank_.correctionGain[channel] < 0.80;
                 const bool outgoingTransition = decayLeft_ > 0 && outgoing_.size > 0;
-                // Preserve natural high-frequency vocal harmonics: full
-                // time correction slew made *more* suspicious events on real
-                // singers. Keep the tight guard during a known model fade,
-                // and reserve the separate output-slope guard for rare gross
-                // correction-only discontinuities.
-                // The research thresholds were calibrated on 44.1 kHz
-                // voices. At a lower sample rate each sample spans more
-                // time: a normal harmonic has a larger derivative per
-                // sample. Preserve the calibrated thresholds at 44.1 kHz
-                // and above, but do not flatten legitimate low-rate PCM.
-                const double slopeScale = researchPhaseSlew_
-                    ? std::max(1.0, 44100.0 / rate_) : 1.0;
+                const double slopeScale = std::max(1.0, 44100.0 / rate_);
                 const double maxCorrectionStep = slopeScale *
-                    (researchPhaseSlew_ && (weakModel || outgoingTransition)
-                        ? 0.034 : 0.18);
+                    (researchPhaseSlew_ && (weakModel || outgoingTransition) ? 0.034 : 0.18);
                 double correction = std::clamp(
                     delta[channel], lastCorrection_[channel] - maxCorrectionStep,
                     lastCorrection_[channel] + maxCorrectionStep);
-                if (researchPhaseSlew_)
-                {
-                    // The original waveform's instantaneous derivative is
-                    // our protection for authentic sharp consonants and
-                    // loud high-register partials. A gross added-sample
-                    // discontinuity must be well above both the dry movement
-                    // and the normal corrected harmonic slope before we
-                    // adjust it. Otherwise pass the correction unchanged.
-                    const double drySlope = input[channel] - lastDry_[channel];
-                    const double correctionSlope = correction - lastCorrection_[channel];
-                    const double requestedOutputSlope = drySlope + correctionSlope;
-                    const double naturalCap = std::max(0.040 * slopeScale,
-                        std::abs(drySlope) + 0.010 * slopeScale);
-                    // At strong high-register vowels a 0.04-FS correction
-                    // impulse can add to the perfectly natural dry slope.
-                    // Detect the *excess over dry*, not a blanket high-pass
-                    // that clips harmonic-rich singing every sample.
-                    const bool anomaly = std::abs(correctionSlope) > 0.040 * slopeScale &&
-                        std::abs(requestedOutputSlope) > naturalCap + 0.008 * slopeScale;
-                    if (anomaly)
-                        correction += std::clamp(requestedOutputSlope,
-                            -naturalCap, naturalCap) - requestedOutputSlope;
-                }
+                // Account for the exact dry derivative before rejecting an
+                // added impulse. Preserve real consonants and bright harmonics;
+                // this changes only the synthesized correction, never the input.
+                const double drySlope = input[channel] - lastDry_[channel];
+                const double correctionSlope = correction - lastCorrection_[channel];
+                const double requestedOutputSlope = drySlope + correctionSlope;
+                const double naturalCap = std::max(0.040 * slopeScale,
+                    std::abs(drySlope) + 0.010 * slopeScale);
+                const bool anomaly = std::abs(correctionSlope) > 0.040 * slopeScale &&
+                    std::abs(requestedOutputSlope) > naturalCap + 0.008 * slopeScale;
+                if (anomaly)
+                    correction += std::clamp(requestedOutputSlope,
+                        -naturalCap, naturalCap) - requestedOutputSlope;
                 data[c][i] = static_cast<float>(std::clamp(input[channel] + correction, -8.0, 8.0));
                 lastCorrection_[channel] = static_cast<double>(data[c][i]) - input[channel];
-                if (researchPhaseSlew_)
-                    lastDry_[channel] = input[channel];
+                lastDry_[channel] = input[channel];
             }
         }
     }
