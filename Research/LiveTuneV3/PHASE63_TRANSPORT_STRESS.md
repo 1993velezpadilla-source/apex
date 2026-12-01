@@ -1,0 +1,5 @@
+# Phase 63 — adversarial transport transitions
+
+Phase 62 run 46737658185 job 142965821010 passed. LowDelayProfile: 7,538,906 checks per build, zero failures, 150 paired scenarios per build, six impulse tests. 20 ms nominal wet and approximately 22 ms guarded. Active tap centers 1.825758–36.288825 ms across tested low-delay cases, no observed boundary-center hits, energy ratios 0.99051802–1.02329995, sample-step ratios 0.99418879–1.00065247. These are synthetic results; observation is not actual buffer access or group delay. No fixed PDC or device certification.
+
+Add 18 paired-profile adversarial configurations (three rates, three control patterns, two profiles), 7 ms changes in estimated period and correction ratio, alternating 55/997 Hz, seeded mixed pitches, stale/missing pitch estimates, and a short silence. Test observation transparency and valid output; log boundary counts and step metrics. Six integrated 20 ms partition/reconfiguration scenarios check exact block invariance and fail-closed preparation. No new DSP algorithm changes. Keep 25 ms default until results reviewed. CI pending. Real-voice/reference-host and physical Android tests remain open.
