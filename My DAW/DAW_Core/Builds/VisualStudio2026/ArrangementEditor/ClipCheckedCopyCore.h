@@ -237,7 +237,8 @@ namespace ArrangementEditor
     inline bool planPlaylistReplacementTails(
         const ClipCheckedCopy::Snapshot& original, int64_t begin, int64_t end,
         double projectRate, std::vector<ClipCheckedCopy::Snapshot>& sources,
-        std::vector<ClipCheckedCopy::Destination>& destinations)
+        std::vector<ClipCheckedCopy::Destination>& destinations,
+        bool keepIntersection=false)
     {
         if (!original.audio || !original.state.hasType("AudioClip") || begin<0 || end<=begin)
             return false;
@@ -247,7 +248,15 @@ namespace ArrangementEditor
         if (a<0 || length<=0 || a>std::numeric_limits<int64_t>::max()-length) return false;
         const int64_t b=a+length;
         if (b<=begin || a>=end) return false;
-        if (begin<=a && end>=b) return true;
+        if (begin<=a && end>=b)
+        {
+            if (keepIntersection)
+            {
+                sources.push_back(original);
+                destinations.push_back({juce::Uuid().toString(),clip.getTrackID(),clip.getPlaylistId(),a});
+            }
+            return true;
+        }
         // Same-rate identity reads are exact even at one-sample boundaries.
         // Non-identity reads can reset phase/state at the cut; fail closed.
         // Inactive chains contribute no samples. Preserve the editable preset
@@ -317,7 +326,10 @@ namespace ArrangementEditor
         };
         const auto count=sources.size();
         const auto destCount=destinations.size();
-        if (!append(a,juce::jmin(b,begin)) || !append(juce::jmax(a,end),b))
+        const bool planned=keepIntersection
+            ? append(juce::jmax(a,begin),juce::jmin(b,end))
+            : (append(a,juce::jmin(b,begin)) && append(juce::jmax(a,end),b));
+        if (!planned)
         {
             sources.resize(count);
             destinations.resize(destCount);
