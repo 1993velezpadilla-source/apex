@@ -481,6 +481,45 @@ public:
         publishEntries();
     }
 
+    // Keep the actual prepared processors alive across a stopped-transport
+    // structural edit. This preserves runtime history (delay lines, detector
+    // state, etc.) that getStateInformation() need not serialize.
+    struct RetainedEditChain
+    {
+        ClipID owner;
+        double sampleRate = 0.0;
+        int blockSize = 0;
+        std::vector<std::shared_ptr<Entry>> entries;
+    };
+
+    RetainedEditChain retainEditChain(const ClipID& clipId) const
+    {
+        RetainedEditChain result{clipId,sampleRate_,blockSize_,{}};
+        if (auto it=entriesByClip_.find(clipId); it!=entriesByClip_.end())
+            result.entries=it->second;
+        return result;
+    }
+
+    // No reload, prepareToPlay, or preset restoration on the rollback path.
+    // An engine reconfiguration invalidates the retained runtime history.
+    bool canRestoreRetainedEditChain(const RetainedEditChain& chain) const
+    {
+        if (chain.owner.isEmpty() || chain.entries.empty()
+            || chain.sampleRate!=sampleRate_ || chain.blockSize!=blockSize_
+            || entriesByClip_.find(chain.owner)!=entriesByClip_.end()) return false;
+        for (const auto& entry:chain.entries)
+            if (!entry || entry->clipId!=chain.owner) return false;
+        return true;
+    }
+
+    bool restoreRetainedEditChain(const RetainedEditChain& chain)
+    {
+        if (!canRestoreRetainedEditChain(chain)) return false;
+        entriesByClip_.emplace(chain.owner,chain.entries);
+        publishEntries();
+        return true;
+    }
+
     /** Remove the complete runtime chain for one clip. */
     void removeAllEntriesForClip(const ClipID& clipId)
     {
