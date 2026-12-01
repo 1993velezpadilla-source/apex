@@ -18,6 +18,95 @@
 
 using namespace DAW;
 
+class PlaylistManagementHistoryTests final : public juce::UnitTest
+{
+public:
+    PlaylistManagementHistoryTests(): UnitTest("playlist.management.history.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        DAW::TrackManager tracks;
+        DAW::ClipManager clips;
+        DAW::AudioFileManager files;
+        auto* track=tracks.createTrack("Lead");
+        if(!track) {expect(false);return;}
+        const auto trackId=track->getID(), laneA=track->createPlaylist(), laneB=track->createPlaylist();
+        track->showPlaylistAsMain("main");
+        track->setTargetPlaylist("main");
+        auto guard=[]{return true;};
+        using Rename=ArrangementEditor::ClipCheckedRenamePlaylist;
+        using Remove=ArrangementEditor::ClipCheckedRemovePlaylist;
+        using Delete=ArrangementEditor::ClipCheckedDelete;
+        const auto name=track->getPlaylists()[1].name;
+        beginTest("Rename preserves Main and Target and refuses duplicate or stale names");
+        Rename rename(tracks,trackId,laneA,name,"Lead best take",guard);
+        for(int cycle=0;cycle<32;++cycle)
+        {
+            expect(rename.tryExecute());
+            expectEquals(track->getPlaylists()[1].name,juce::String("Lead best take"));
+            expectEquals(track->getMainPlaylistId(),juce::String("main"));
+            expectEquals(track->getTargetPlaylistId(),juce::String("main"));
+            expect(rename.tryUndo());
+            expectEquals(track->getPlaylists()[1].name,name);
+        }
+        Rename duplicate(tracks,trackId,laneA,name,track->getPlaylists()[2].name,guard);
+        expect(!duplicate.tryExecute());
+        std::vector<DAW::ClipID> ids;
+        for(const auto& lane:{laneA,laneB})
+        {
+            auto* clip=clips.createAudioClip("Vocal take",juce::File());
+            if(!clip) {expect(false);return;}
+            clip->setTrackID(trackId);
+            clip->setPlaylistId(lane);
+            clip->setLength(100);
+            clip->setSourceStartSample(0);
+            clip->setSourceEndSample(100);
+            auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            pcm->sampleRate=48000.0;
+            pcm->buffer.setSize(1,100);
+            pcm->buffer.clear();
+            files.shareSnapshotForClip(pcm,clip->getID());
+            ids.push_back(clip->getID());
+        }
+        auto snapshots=ArrangementEditor::GlueRender::ClipGlueTransaction::capture(clips,files,ids);
+        if(snapshots.size()!=2) {expect(false);return;}
+        const auto before=track->getPlaylistState();
+        auto after=before.createCopy();
+        for(int i=after.getNumChildren()-1;i>=0;--i)
+            if(after.getChild(i).getProperty("id").toString()!="main") after.removeChild(i,nullptr);
+        auto deletion=std::make_unique<Delete>(clips,files,snapshots,"Delete alternate clips",
+            guard,[](const DAW::ClipID&){return true;});
+        Remove remove(tracks,clips,trackId,before,after,{laneA,laneB},
+            std::set<DAW::ClipID>(ids.begin(),ids.end()),std::move(deletion),guard);
+        beginTest("Batch removal and Undo preserve exact take IDs and PCM for 32 cycles");
+        for(int cycle=0;cycle<32;++cycle)
+        {
+            if(!remove.tryExecute()) {expect(false);return;}
+            expectEquals((int)track->getPlaylists().size(),1);
+            for(const auto& id:ids) expect(!clips.getClip(id) && !files.getCachedAudioSnapshot(id));
+            if(!remove.tryUndo()) {expect(false);return;}
+            expect(track->getPlaylistState().isEquivalentTo(before));
+            for(const auto& saved:snapshots)
+            {
+                auto* live=clips.getClip(saved.id);
+                auto pcm=files.getCachedAudioSnapshot(saved.id);
+                expect(live && live->getState().isEquivalentTo(saved.state));
+                expect(pcm && &pcm->getBufferRef()==&saved.audio->getBufferRef());
+            }
+        }
+        beginTest("New material prevents stale lane deletion; protected Main cannot be deleted");
+        auto* late=clips.createAudioClip("New take",juce::File());
+        if(!late) {expect(false);return;}
+        late->setTrackID(trackId);
+        late->setPlaylistId(laneB);
+        expect(!remove.tryExecute());
+        expect(clips.getClip(late->getID())==late);
+        Remove protect(tracks,clips,trackId,before,after,{"main"},{},nullptr,guard);
+        expect(!protect.tryExecute());
+    }
+};
+static PlaylistManagementHistoryTests playlistManagementHistoryTests;
+
 class PlaylistSessionRoundtripTests final : public juce::UnitTest
 {
 public:
