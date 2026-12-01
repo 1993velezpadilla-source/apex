@@ -283,7 +283,7 @@ public:
                 if(!c) {expect(false); return;}
                 expectEquals(c->getPlaylistId(),lanes[i]);
                 expectEquals(c->getTrackID(),trackId);
-                expectEquals(c->isPlaylistAudible(),i==1);
+                expect(c->isPlaylistAudible()==(i==1),"Only restored Main may be audible");
                 expectEquals((int)c->getSourceStartSample(),20);
                 expectEquals((int)c->getSourceEndSample(),120);
             }
