@@ -75,6 +75,7 @@ public:
         testGainDialDynamicRingAndBandLimitedTriggerWorkflow();
         testContextualMenuGroupAndStaleSelection();
         testNewBandAutoThresholdAndManualOverride();
+        testFractionalSlopeAudioAndEditor();
         testPopoverFollowsSelectedNodeWithoutOccludingSpectrum();
         testKeyboardGroupedEditingAndDynamicTooltip();
         testExpandedDynamicPanelAndHostAutomation();
@@ -100,6 +101,75 @@ public:
     }
 
 private:
+    void testFractionalSlopeAudioAndEditor()
+    {
+        beginTest ("fractional cut slope reaches hosted parameter and measured audio");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 1000.0f, 0.0f, 1.0f);
+        setUnits (*processor, parameterIndex (0, BandParameterOffset::Shape),
+                  static_cast<float> (FilterShape::HighCut));
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (1280, 720);
+        editor->selectBandForTesting (0);
+        std::array<bool, kMaxBands> mask {};
+        mask[0] = true;
+        editor->applyBandMenuChoiceForTesting (0, mask, 1, 12.5f);
+        expectWithinAbsoluteError (processor->getParametricEQParameter (
+            parameterIndex (0, BandParameterOffset::Slope))->getUnitsValue(), 12.5f, 0.001f);
+        editor->undoForTesting();
+        expectWithinAbsoluteError (processor->getParametricEQParameter (
+            parameterIndex (0, BandParameterOffset::Slope))->getUnitsValue(), 12.0f, 0.001f);
+        editor->redoForTesting();
+        expectWithinAbsoluteError (processor->getParametricEQParameter (
+            parameterIndex (0, BandParameterOffset::Slope))->getUnitsValue(), 12.5f, 0.001f);
+
+        for (auto shape : { FilterShape::LowCut, FilterShape::HighCut })
+        {
+            const double tone = shape == FilterShape::HighCut ? 2000.0 : 500.0;
+            double previousMagnitude = -1.0;
+            for (double slope : { 12.0, 12.5, 18.0, 47.5, 96.0 })
+            {
+                auto engine = std::make_unique<Engine>();
+                engine->prepare (48000.0, 128, 1);
+                BandSettings settings;
+                settings.enabled = true;
+                settings.shape = shape;
+                settings.frequencyHz = 1000.0;
+                settings.slopeDbPerOctave = slope;
+                expect (engine->setBand (0, settings));
+                std::array<float, 128> samples {};
+                float* channels[] = { samples.data() };
+                double inputPower = 0.0, outputPower = 0.0;
+                for (int block = 0; block < 384; ++block)
+                {
+                    for (int i = 0; i < 128; ++i)
+                    {
+                        const auto x = std::sin (2.0 * kPi * tone
+                            * (block * 128 + i) / 48000.0);
+                        samples[static_cast<std::size_t> (i)] = static_cast<float> (x);
+                        if (block >= 192) inputPower += x * x;
+                    }
+                    engine->process (channels, 1, 128);
+                    for (float y : samples)
+                    {
+                        expect (std::isfinite (y));
+                        if (block >= 192) outputPower += static_cast<double> (y) * y;
+                    }
+                }
+                const auto measured = std::sqrt (outputPower / inputPower);
+                const auto predicted = std::abs (ResponseCore::bandResponse (
+                    settings, DesignMode::Realtime, 48000.0, tone));
+                expectWithinAbsoluteError (measured, predicted, 0.001,
+                    "measured cut response matches the APEX curve");
+                if (slope == 12.5)
+                    expect (std::abs (measured - previousMagnitude) > 0.0001,
+                        "fractional slope is audible DSP, not rounded to 12 dB/oct");
+                previousMagnitude = measured;
+            }
+        }
+    }
+
     void testNewBandAutoThresholdAndManualOverride()
     {
         beginTest ("new bands default to AUTO; manual edit and old sessions retain intent");
