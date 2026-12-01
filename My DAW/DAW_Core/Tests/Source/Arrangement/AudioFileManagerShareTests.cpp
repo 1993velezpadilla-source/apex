@@ -1738,9 +1738,9 @@ public:
                     auto tune=std::make_shared<apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot>();
                     expect(tuning.captureEditSnapshot(oldId,*tune));
                     saved[0].tuning=tune;
-                    bool transferAllowed=true;
+                    bool transferAllowed=true, removalAllowed=true;
                     auto remove=std::make_unique<Delete>(clips,files,saved,"Remove covered",
-                        allow,validate,Delete::Changed{},fx);
+                        [&]{return removalAllowed;},validate,Delete::Changed{},fx);
                     auto copy=std::make_unique<Copy>(clips,files,
                         std::vector<Copy::Snapshot>{source},
                         std::vector<Copy::Destination>{{newId,"vocal-track","covered-take",at}},
@@ -1784,6 +1784,25 @@ public:
                     expect(clips.getClip(newId)==newObject && !clips.getClip(oldId));
                     expect(tuning.matchesEditSnapshot(newId,snapshots[0]));
                     expect(clips.deleteClip(lateId));
+                    // Fail the second half of Undo after the new take was
+                    // removed. Rollback must recreate it and retain history.
+                    const auto appliedState=clips.getClip(newId)->getState().createCopy();
+                    const auto appliedPcm=files.getCachedAudioSnapshot(newId);
+                    const auto sourcePcm=files.getCachedAudioSnapshot(ids[0]);
+                    if(!appliedPcm || !sourcePcm) {expect(false);return;}
+                    removalAllowed=false;
+                    expect(!h.undo());
+                    expectEquals(h.getUndoCount(),1);
+                    auto* rolledBack=clips.getClip(newId);
+                    auto rolledPcm=files.getCachedAudioSnapshot(newId);
+                    expect(rolledBack && rolledBack->getState().isEquivalentTo(appliedState));
+                    expect(rolledPcm && &rolledPcm->getBufferRef()==&appliedPcm->getBufferRef());
+                    expect(!clips.getClip(oldId));
+                    expect(tuning.matchesEditSnapshot(newId,snapshots[0]));
+                    expect(tuning.matchesEditSnapshot(ids[0],snapshots[0]));
+                    auto untouchedPcm=files.getCachedAudioSnapshot(ids[0]);
+                    expect(untouchedPcm && &untouchedPcm->getBufferRef()==&sourcePcm->getBufferRef());
+                    removalAllowed=true;
                     for(int cycle=0;cycle<32;++cycle)
                     {
                         expectEquals(h.getUndoCount(),1);

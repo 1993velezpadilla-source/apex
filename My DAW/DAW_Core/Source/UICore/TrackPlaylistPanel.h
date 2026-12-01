@@ -111,7 +111,7 @@ public:
 
     bool canPromoteForLane(const TrackID& id, const juce::String& laneId) const
     {
-        if (selectionDragging_ || trackId_ != id || laneId.isEmpty() || selectedPlaylist_ != laneId
+        if (selectionDragging_ || batch_.mode || !batch_.ids.isEmpty() || trackId_ != id || laneId.isEmpty() || selectedPlaylist_ != laneId
             || selectionStart_ < 0 || selectionEnd_ <= selectionStart_)
             return false;
         auto* track = tracks_.getTrack(trackId_);
@@ -135,6 +135,7 @@ public:
         grabKeyboardFocus();
         if(batch_.mode || mods.isCtrlDown() || mods.isCommandDown() || mods.isShiftDown())
         {
+            clearPhraseForBatch();
             batch_.toggle(lane,eligibleBatchLanes(*track),mods.isShiftDown());
             ++contextGeneration_;
         }
@@ -485,6 +486,7 @@ public:
         {
             if(batch_.mode || e.mods.isCtrlDown() || e.mods.isCommandDown() || e.mods.isShiftDown())
             {
+                clearPhraseForBatch();
                 batch_.toggle(playlistId,eligibleBatchLanes(*track),e.mods.isShiftDown());
                 ++contextGeneration_;
                 if(onSelectionChanged) onSelectionChanged();
@@ -498,6 +500,8 @@ public:
         }
         if (getTimelineBounds(y).contains(e.getPosition()))
         {
+            // Batch lane selection is separate from phrase selection.
+            if (batch_.mode || !batch_.ids.isEmpty()) return;
             ++contextGeneration_;
             selectedPlaylist_ = playlistId;
             dragAnchor_ = sampleForX(e.x);
@@ -599,6 +603,12 @@ private:
         for(int i=result.size()-1;i>=0;--i)
             if(!isBatchEligible(track,result[i])) result.remove(i);
         return result;
+    }
+    void clearPhraseForBatch()
+    {
+        selectedPlaylist_.clear();
+        selectionStart_ = selectionEnd_ = -1;
+        selectionDragging_ = false;
     }
     bool navigateTake(int direction)
     {
@@ -928,6 +938,7 @@ private:
             {
                 if(auto* t=validContext())
                 {
+                    weakThis->clearPhraseForBatch();
                     weakThis->batch_.mode=true;
                     weakThis->batch_.toggle(id,weakThis->eligibleBatchLanes(*t),false);
                     ++weakThis->contextGeneration_;
