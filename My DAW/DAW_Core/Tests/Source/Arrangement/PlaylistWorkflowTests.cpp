@@ -1,5 +1,6 @@
 #include <JuceHeader.h>
 #include "../../../Source/UICore/TrackPlaylistPanel.h"
+#include "../../../Source/UICore/TrackList.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementViewCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticDspCore.h"
 
@@ -94,6 +95,22 @@ public:
         };
         expect(panel.keyPressed(juce::KeyPress('M',juce::ModifierKeys::shiftModifier|juce::ModifierKeys::altModifier,0)));
         expectEquals(moveRequests,1);
+        beginTest("Expanded headers never allocate a bitmap for all virtual take rows");
+        {
+            DAW::TrackRow row(*track);
+            row.setHeaderImageBuffering(true);
+            expect(row.getCachedComponentImage()!=nullptr);
+            row.setPlaylistExtraHeight(260*66);
+            expect(row.getCachedComponentImage()==nullptr);
+            row.setHeaderImageBuffering(true); // Even after zoom repaint resumes.
+            expect(row.getCachedComponentImage()==nullptr);
+            row.setPlaylistExtraHeight(0);
+            expect(row.getCachedComponentImage()!=nullptr);
+            row.setHeaderImageBuffering(false);
+            row.setPlaylistExtraHeight(260*66);
+            row.setPlaylistExtraHeight(0);
+            expect(row.getCachedComponentImage()==nullptr); // Preserve gesture cache deferral.
+        }
         beginTest("Playback blocks structural promotion while Shift+S still auditions and Escape restores Main");
         structural=false;
         expect(!panel.canPromoteForLane(track->getID(),lanes[0]));

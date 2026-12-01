@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <cmath>
+#include <climits>
 #include <unordered_set>
 #include "../ThemeCore/Theme.h"
 #include "../ThemeCore/ApexLivingSeal.h"
@@ -200,11 +201,18 @@ public:
 
     int getDesiredHeight() const { return height_; }
     void setDesiredHeight(int h) { height_ = h; }
+    void setHeaderImageBuffering(bool enabled)
+    {
+        headerImageBufferRequested_=enabled;
+        // Expanded take headers are virtual rows, not one enormous bitmap.
+        juce::Component::setBufferedToImage(enabled && playlistExtraHeight_==0);
+    }
     void setPlaylistExtraHeight(int extra)
     {
         const int safe = juce::jmax(0, extra);
         if (playlistExtraHeight_ == safe) return;
         playlistExtraHeight_ = safe;
+        juce::Component::setBufferedToImage(headerImageBufferRequested_ && safe==0);
         takeTouchTap_.cancel();
         resized();
         repaint();
@@ -2064,6 +2072,7 @@ public:
     DragMode dragMode_ = DragMode::None;
     int  height_      = 72;
     int  playlistExtraHeight_ = 0;
+    bool headerImageBufferRequested_ = true;
     int  dragStartY_  = -1;
     juce::Point<int> contextScreenPoint_; // exact mouse/touch position for wheel
     bool touchRowCandidate_ = false;
@@ -3510,7 +3519,7 @@ private:
         void setBuffering(bool enabled)
         {
             for (auto* row : owner_.trackRows_)
-                row->setBufferedToImage(enabled);
+                row->setHeaderImageBuffering(enabled);
         }
 
         TrackList& owner_;
@@ -4154,7 +4163,7 @@ private:
     // Re-apply Quick Send mode state after the rebuild.
     for (auto* row : trackRows_)
     {
-        row->setBufferedToImage(heightZoomPaint_.isBuffering());
+        row->setHeaderImageBuffering(heightZoomPaint_.isBuffering());
         row->setQuickSendSource(quickSendModeActive_ && row->getTrackID() == quickSendSourceId_);
         row->setQuickSendModeActive(quickSendModeActive_);
     }

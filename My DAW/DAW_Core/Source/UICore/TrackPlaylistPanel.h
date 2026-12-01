@@ -897,6 +897,7 @@ private:
         const auto length=clip.getProcessedTimelineLength();
         const float centre=top+height*0.5f, half=height*0.42f;
         juce::RectangleList<float> columns;
+        columns.ensureStorageAllocated(std::max(0,end-begin));
         for (int x=begin;x<end;++x)
         {
             const auto range=PlaylistWaveformGeometryCore::sourceWindow(
