@@ -1,0 +1,3 @@
+# Phase 53 — independent transition stress
+
+Add a deterministic synthetic harmonic/noise fixture with sudden note changes, glide, vibrato, unvoiced burst, silence and synchronized parameter changes. Test both existing mono prototypes at 44.1, 48 and 96 kHz. Compare whole-event blocks, irregular blocks and in-place processing exactly; verify finite samples, nonzero voiced energy and sample peak ceiling for the guarded path. Log peak, maximum sample difference and late-tail amplitude as diagnostics only. No universal artifact thresholds, no real voice, no licensed reference host, no equivalence claim. No DSP changes or new REA queries. CI runs optimized and UBSan; results pending until the actual run completes.
