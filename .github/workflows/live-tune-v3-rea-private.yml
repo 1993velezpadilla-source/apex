@@ -1,0 +1,109 @@
+name: Live Tune V3 REA private reference gate
+on:
+  push:
+    branches: [experiment/apex-live-tune-v3-isolated]
+    paths: [.github/workflows/live-tune-v3-rea-private.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: live-tune-v3-rea-private
+  cancel-in-progress: false
+jobs:
+  private-reference:
+    if: github.ref == 'refs/heads/experiment/apex-live-tune-v3-isolated'
+    runs-on: ubuntu-24.04
+    environment: rea-private-drive
+    timeout-minutes: 30
+    steps:
+      - name: Check authorization
+        env:
+          DRIVE_KEY: ${{ secrets.REA_DRIVE_SERVICE_ACCOUNT_JSON }}
+          EVO_ID: ${{ secrets.REA_EVO_FILE_ID }}
+          PRO_ID: ${{ secrets.REA_PRO_FILE_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$DRIVE_KEY" || -z "$EVO_ID" || -z "$PRO_ID" ]]; then
+            echo "::error::Private Drive authorization not configured in rea-private-drive environment."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: Research/LiveTuneV3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Install verified REA and Ghidra
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p rea-v3/ghidra rea-v3/npm
+          cd rea-v3
+          curl --fail --location --retry 3 --output ghidra.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip
+          echo '2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67  ghidra.zip' | sha256sum --check
+          unzip -q ghidra.zip -d ghidra
+          ghidra_dir="$(find "$PWD/ghidra" -mindepth 1 -maxdepth 1 -type d -name 'ghidra_*' -print -quit)"
+          test -x "$ghidra_dir/support/analyzeHeadless"
+          echo "GHIDRA_INSTALL_DIR=$ghidra_dir" >> "$GITHUB_ENV"
+          npm install --prefix "$PWD/npm" --ignore-scripts --no-audit --no-fund --save-exact rea-agents@6.10.1
+          echo "$PWD/npm/node_modules/.bin" >> "$GITHUB_PATH"
+          python3 -m venv "$PWD/venv"
+          "$PWD/venv/bin/pip" -q install google-auth requests
+      - name: Fetch exact reference copies privately (read-only)
+        env:
+          DRIVE_KEY: ${{ secrets.REA_DRIVE_SERVICE_ACCOUNT_JSON }}
+          EVO_ID: ${{ secrets.REA_EVO_FILE_ID }}
+          PRO_ID: ${{ secrets.REA_PRO_FILE_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/rea-v3"
+          mkdir -m 700 references
+          ./venv/bin/python - <<'PY'
+          import os,json,hashlib
+          from pathlib import Path
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import AuthorizedSession
+          credentials=service_account.Credentials.from_service_account_info(
+              json.loads(os.environ["DRIVE_KEY"]),
+              scopes=["https://www.googleapis.com/auth/drive.readonly"])
+          session=AuthorizedSession(credentials)
+          for variable,name,expected in [
+              ("EVO_ID","Evo.dll","278d03b4a88fe6ef59b48e5c1f70bc921b3ae530ea672879ef2ae21f0ce873d5"),
+              ("PRO_ID","Pro.vst3","38c42d0b4b260fa72e7ed4af58cb9e271cc48c9fc72372463254f040bbbf76f3")]:
+              import re
+              fid=os.environ[variable]
+              if not re.fullmatch(r"[A-Za-z0-9_-]+",fid):
+                  raise SystemExit("Invalid Drive reference ID")
+              path=Path("references")/name
+              with session.get("https://www.googleapis.com/drive/v3/files/"+fid,
+                               params={"alt":"media"},stream=True,timeout=90) as response:
+                  if response.status_code != 200:
+                      raise SystemExit("Private Drive access failed; HTTP "+str(response.status_code))
+                  h=hashlib.sha256()
+                  with path.open("wb") as output:
+                      for chunk in response.iter_content(1024*1024):
+                          output.write(chunk);h.update(chunk)
+                  if h.hexdigest()!=expected:
+                      path.unlink()
+                      raise SystemExit("Reference hash mismatch")
+              print(name+": verified exact bytes")
+          PY
+      - name: Run REA reference probe without public reports
+        run: |
+          set -euo pipefail
+          umask 077
+          lab="$RUNNER_TEMP/rea-v3"
+          if ! bash Research/LiveTuneV3/rea_reference_probe.sh "$lab/references/Evo.dll" "$lab/references/Pro.vst3" "$lab/private-evidence" > "$lab/probe.log" 2>&1; then
+            echo "::error::Private REA probe failed; no reference contents published."
+            exit 1
+          fi
+          echo "REA reference probe completed. Static inspection only; no DSP parity claim."
+      - name: Delete private inputs and reports
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/rea-v3"
