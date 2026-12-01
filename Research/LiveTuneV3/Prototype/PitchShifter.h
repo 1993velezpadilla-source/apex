@@ -132,9 +132,8 @@ class VocalCorrectionPrototype {
     PitchShifter shifter;
     bool ready=false;
 public:
-    bool prepare(double rate) noexcept {
-        if(!controller.prepare(rate)) return false;
-        ready=shifter.prepare(rate,profile);
+    bool prepare(double rate,TransportProfile profile=TransportProfile::Standard25ms) noexcept {
+        ready=controller.prepare(rate)&&shifter.prepare(rate,profile);
         return ready;
     }
     bool setControls(Controls c) noexcept { return controller.setControls(c); }
