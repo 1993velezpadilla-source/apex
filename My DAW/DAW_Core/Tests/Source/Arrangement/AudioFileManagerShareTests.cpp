@@ -23,6 +23,37 @@ public:
 
     void runTest() override
     {
+        beginTest("Playlist overlap uses processed timeline length and half-open boundaries");
+        {
+            DAW::ClipManager clips;
+            auto* blocker=clips.createAudioClip("Stretched take",juce::File());
+            if(!blocker) {expect(false); return;}
+            blocker->setTrackID("playlist-track");
+            blocker->setPlaylistId("target");
+            blocker->setStartPosition(100);
+            blocker->setLength(100);
+            blocker->setTimeStretch(2.f);
+            int64_t first=0,last=0;
+            expect(ArrangementEditor::playlistClipSpan(*blocker,first,last));
+            expectEquals((int)first,100);
+            expectEquals((int)last,300);
+            auto* source=clips.createAudioClip("Source",juce::File());
+            if(!source) {expect(false); return;}
+            source->setTrackID("playlist-track");
+            source->setPlaylistId("source");
+            source->setStartPosition(250);
+            source->setLength(25);
+            ArrangementEditor::ClipCheckedPlaylistMove move(clips,source->getID(),
+                "playlist-track","source","target",[]{return true;},
+                [](const DAW::TrackID&,const juce::String&){return true;});
+            expect(!move.tryExecute());
+            expectEquals(source->getPlaylistId(),juce::String("source"));
+            source->setStartPosition(300);
+            expect(move.tryExecute());
+            expectEquals(source->getPlaylistId(),juce::String("target"));
+            expect(move.tryUndo());
+        }
+
         beginTest ("shared cache chain A->B->C exposes equal nonzero frame counts and identical samples");
         {
             AudioFileManager mgr;
