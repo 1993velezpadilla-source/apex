@@ -7657,6 +7657,88 @@ namespace ArrangementEditor
         return snapshots;
     }
 
+    bool ArrangementViewCore::editPlaylistChecked(const DAW::TrackID& trackId,
+        const juce::StringArray& lanes,const juce::String& renameTo)
+    {
+        if(m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy || !m_engineTrackManager
+            || !m_engineClipManager || !m_engineAudioFiles || !glueProjectFile
+            || !glueTransportStopped || !glueTransportStopped() || lanes.isEmpty()) return false;
+        auto* tracks=m_engineTrackManager;
+        auto* manager=m_engineClipManager;
+        auto* files=m_engineAudioFiles;
+        auto* track=tracks->getTrack(trackId);
+        if(!track) return false;
+        const auto project=glueProjectFile();
+        const auto rate=m_engineSampleRate;
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto guard=[safe,tracks,manager,files,trackId,project,rate,tuning]()
+        {
+            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy && !safe->m_voiceCleanerBusy
+                && safe->m_engineTrackManager==tracks && safe->m_engineClipManager==manager
+                && safe->m_engineAudioFiles==files && safe->m_engineSampleRate==rate
+                && safe->glueProjectFile && safe->glueProjectFile()==project
+                && safe->glueTransportStopped && safe->glueTransportStopped()
+                && tracks->getTrack(trackId)
+                && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
+        };
+        auto changed=[safe,tracks,manager](bool)
+        {
+            if(!safe) return;
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
+            safe->refreshAutoCrossfadesForAllTracks();
+        };
+        if(renameTo.isNotEmpty())
+        {
+            if(lanes.size()!=1 || renameTo.trim().isEmpty()) return false;
+            for(const auto& lane:track->getPlaylists())
+                if(lane.id==lanes[0])
+                    return DAW::CommandManager::getInstance().executeChecked(
+                        std::make_unique<ClipCheckedRenamePlaylist>(*tracks,trackId,lane.id,
+                            lane.name,renameTo.trim(),guard,changed));
+            return false;
+        }
+        if(track->getAuditionPlaylistId().isNotEmpty()) return false;
+        auto before=track->getPlaylistState();
+        auto after=before.createCopy();
+        juce::StringArray unique;
+        for(const auto& id:lanes)
+        {
+            if(id.isEmpty() || id=="main" || id==track->getMainPlaylistId()
+                || id==track->getTargetPlaylistId() || unique.contains(id)) return false;
+            bool found=false;
+            for(int i=after.getNumChildren()-1;i>=0;--i)
+                if(after.getChild(i).getProperty("id").toString()==id)
+                {after.removeChild(i,nullptr);found=true;break;}
+            if(!found) return false;
+            unique.add(id);
+        }
+        std::vector<DAW::ClipID> ids;
+        for(auto* clip:manager->getClipsOnTrack(trackId))
+            if(clip && unique.contains(clip->getPlaylistId()))
+            {
+                if(!dynamic_cast<DAW::AudioClip*>(clip) || !playlistClipUnlocked(clip->getID()))
+                    return false;
+                ids.push_back(clip->getID());
+            }
+        std::unique_ptr<ClipCheckedDelete> removal;
+        if(!ids.empty())
+        {
+            auto snapshots=captureCopyAudioById(ids);
+            if(snapshots.size()!=ids.size()) return false;
+            const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
+            auto validate=[safe,manager](const DAW::ClipID& id)
+            {
+                return safe && manager->getClip(id) && safe->playlistClipUnlocked(id);
+            };
+            removal=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(snapshots),
+                "Delete playlist clips",guard,validate,ClipCheckedDelete::Changed{},fx,true);
+        }
+        return DAW::CommandManager::getInstance().executeChecked(
+            std::make_unique<ClipCheckedRemovePlaylist>(*tracks,*manager,trackId,before,after,
+                unique,std::set<DAW::ClipID>(ids.begin(),ids.end()),std::move(removal),guard,changed));
+    }
+
     bool ArrangementViewCore::createPlaylistChecked(const DAW::TrackID& trackId,
         const juce::String& duplicateSource)
     {
