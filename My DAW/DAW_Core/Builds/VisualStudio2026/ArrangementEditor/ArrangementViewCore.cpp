@@ -6310,6 +6310,12 @@ namespace ArrangementEditor
                                 || !planPlaylistReplacementTails(old,first,last,weakOwner->m_engineSampleRate,
                                     tails,tailDest)) { failMove(); return; }
                         }
+                        auto before=playlistOriginalSpans(covered);
+                        before.push_back({sourceId,trackId,sourcePlaylist,first,last-first});
+                        auto after=playlistCopySpans(tails,tailDest);
+                        after.push_back({sourceId,trackId,id,first,last-first});
+                        auto preflight=playlistReplacementPreflight(*manager,std::move(before),
+                            std::move(after),replacementGuard);
                         auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
                             "Replace covered playlist clips",replacementGuard,validate,
                             ClipCheckedDelete::Changed{},fx,true);
@@ -6328,7 +6334,7 @@ namespace ArrangementEditor
                                 std::move(retain),"Move and retain edges");
                         }
                         action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),
-                            std::move(transfer),"Move to Playlist",changed);
+                            std::move(transfer),"Move to Playlist",changed,preflight);
                     }
                     if (!DAW::CommandManager::getInstance().executeChecked(std::move(action))) failMove();
                 };
@@ -7719,12 +7725,14 @@ namespace ArrangementEditor
                 "Promote Playlist Selection",copyGuard,changed,fx);
         else
         {
+            auto preflight=playlistReplacementPreflight(*manager,playlistOriginalSpans(covered),
+                playlistCopySpans(pieces,dest),guard);
             auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
                 "Replace target range",guard,validate,ClipCheckedDelete::Changed{},fx,true);
             auto copy=std::make_unique<ClipCheckedCopy>(*manager,*files,pieces,dest,
                 "Copy selected phrase and retain edges",copyGuard,ClipCheckedCopy::Changed{},fx);
             action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),std::move(copy),
-                "Promote Playlist Selection",changed);
+                "Promote Playlist Selection",changed,preflight);
         }
         return DAW::CommandManager::getInstance().executeChecked(std::move(action)) || fail();
     }
@@ -7880,6 +7888,11 @@ namespace ArrangementEditor
                 }
                 return true;
             };
+            auto after=playlistCopySpans(sources,dest);
+            auto edges=playlistCopySpans(tails,tailDest);
+            after.insert(after.end(),edges.begin(),edges.end());
+            auto preflight=playlistReplacementPreflight(*manager,playlistOriginalSpans(covered),
+                std::move(after),targetGuard);
             auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
                 "Replace covered playlist clips",targetGuard,validate,ClipCheckedDelete::Changed{},fx,true);
             std::unique_ptr<DAW::Command> copy=std::make_unique<ClipCheckedCopy>(*manager,*files,
@@ -7895,7 +7908,7 @@ namespace ArrangementEditor
                 copy=std::make_unique<ClipCheckedPlaylistReplace>(std::move(copy),
                     std::move(retain),"Copy and retain edges");
             }
-            action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),std::move(copy),label,changed);
+            action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),std::move(copy),label,changed,preflight);
         }
         if (!DAW::CommandManager::getInstance().executeChecked(std::move(action))) return fail();
         return true;
