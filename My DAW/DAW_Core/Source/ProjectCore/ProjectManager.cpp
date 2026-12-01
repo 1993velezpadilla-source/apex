@@ -295,8 +295,10 @@ bool ProjectManager::loadFromFile(const juce::File& file)
             if (id.isNotEmpty()) lastLoadedCollapsedFolderIds_.push_back(id);
         }
 
+    int relinkedMedia=0;
     try
     {
+        relinkedMedia=ProjectMediaRelinkCore::relink(state,file.getParentDirectory());
         if (!restoreFromState(state))
             return false;
     }
@@ -315,7 +317,15 @@ bool ProjectManager::loadFromFile(const juce::File& file)
 
     projectFile_ = file;
     projectName_ = file.getFileNameWithoutExtension();
-    dirty_ = false;
+    dirty_ = relinkedMedia>0;
+    if(relinkedMedia>0)
+    {
+        const auto message="Recovered "+juce::String(relinkedMedia)
+            +" clip source reference(s) from the relocated project folder. Save to persist the new paths.";
+        if(lastLoadWarning_.isNotEmpty()) lastLoadWarning_+="; ";
+        lastLoadWarning_+=message;
+        juce::Logger::writeToLog("[PROJECT MEDIA] "+message);
+    }
     // Project-loaded listeners rebuild windows/UI and can do expensive work.
     // 100% must NOT be published until all listeners have returned.
     reportLoadProgress("Finalizing project", 0.99, file.getFileName(), 0, 1);
