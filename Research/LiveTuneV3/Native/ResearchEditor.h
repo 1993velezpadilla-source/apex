@@ -286,7 +286,23 @@ public:
         return true;
     }
     void paint(juce::Graphics& g) override{
-        g.fillAll(base());auto b=getLocalBounds().toFloat().reduced(5);
+        g.fillAll(base());
+        auto frame=getLocalBounds().reduced(5);
+        // Keep the decorative frame around the actual control cluster, not
+        // stretched over an entire ultrawide or unusually tall display.
+        if(getWidth()>getHeight()*1.15f){
+            auto content=knobs[1].getBounds().getUnion(knobs[0].getBounds()).getUnion(knobs[2].getBounds());
+            for(auto& choice:choices)content=content.getUnion(choice.getBounds());
+            content=content.getUnion(settings.getBounds());
+            const int frameW=std::min(frame.getWidth(),std::max(300,content.getWidth()+40));
+            frame=frame.withSizeKeepingCentre(frameW,frame.getHeight());
+        }else if(!settings.getBounds().isEmpty()){
+            int bottom=settings.getBottom();
+            for(auto& choice:choices)bottom=std::max(bottom,choice.getBottom());
+            if(advanced)bottom=std::max(bottom,calibrationCard.getBottom());
+            frame.setBottom(std::min(frame.getBottom(),bottom+20));
+        }
+        auto b=frame.toFloat();
         g.setColour(panel());g.fillRoundedRectangle(b,10.f);g.setColour(border());g.drawRoundedRectangle(b,10.f,1.f);
         const float cx=b.getCentreX();
         g.setColour(magenta());g.drawHorizontalLine(7, b.getX()+16,b.getX()+48);
@@ -301,8 +317,8 @@ public:
         g.setColour(border());g.drawHorizontalLine(63,b.getX()+14,b.getRight()-14);
         g.setColour(cyan().withAlpha(.8f));g.drawHorizontalLine(63,cx-24,cx+24);
         // Small brand accents only; the controls, not decoration, own the panel.
-        g.setColour(violet().withAlpha(.35f));g.drawHorizontalLine(getHeight()-7,b.getX()+16,b.getX()+40);
-        g.setColour(cyan().withAlpha(.45f));g.drawHorizontalLine(getHeight()-7,b.getRight()-40,b.getRight()-16);
+        g.setColour(violet().withAlpha(.35f));g.drawHorizontalLine(int(b.getBottom())-2,b.getX()+16,b.getX()+40);
+        g.setColour(cyan().withAlpha(.45f));g.drawHorizontalLine(int(b.getBottom())-2,b.getRight()-40,b.getRight()-16);
     }
     // Widths follow the currently selected string, not the full editor width.
     int utilityWidth(const juce::ComboBox& c) const {
@@ -343,7 +359,13 @@ public:
             sideD=std::max(1,heroD*48/100);
             knobHeight=heroD+gap+labelH+sideD;
         }
-        auto cluster=body.withSizeKeepingCentre(body.getWidth(),std::min(body.getHeight(),knobHeight+10+utilityTotal));
+        const int clusterH=std::min(body.getHeight(),knobHeight+10+utilityTotal);
+        auto cluster=body.withSizeKeepingCentre(body.getWidth(),clusterH);
+        if(!landscape){
+            // On tall phones, cap the gap below branding and leave the
+            // remaining space available for an unobstructed A4 popover.
+            cluster.setY(body.getY()+std::min(28,std::max(0,(body.getHeight()-clusterH)/2)));
+        }
         auto knobArea=cluster.removeFromTop(knobHeight);
         auto side=[&](juce::Rectangle<int> bounds,int i){
             labels[size_t(i-1)].setBounds(bounds.removeFromTop(labelH));
