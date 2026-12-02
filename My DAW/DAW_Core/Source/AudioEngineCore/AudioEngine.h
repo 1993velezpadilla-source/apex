@@ -1155,9 +1155,19 @@ public:
             {
                 masterWasProcessed_ = false;
                 if(playlistCallbackAudit_)
-                    playlistCallbackAudit_->begin(effectivePosition,numSamples,sampleRate_,
+                {
+                    bool crosses=false;
+                    if(isPlaying && transport_->isLooping())
+                    {
+                        const auto [start,end]=transport_->getLoopRange();
+                        crosses=PlaylistAudit::crossesLoopBoundary(
+                            effectivePosition,numSamples,start,end);
+                    }
+                    if(crosses)playlistCallbackAudit_->skipLoopBoundary();
+                    else playlistCallbackAudit_->begin(effectivePosition,numSamples,sampleRate_,
                         effectivePlaying,transportDiscontinuous || playlistExplicitSeek,
                         transport_->playlistTransportEpoch());
+                }
                 processWithSnapshot(snap.get(), output, numSamples, effectivePlaying, effectivePosition, anySolo, fbSnap.get(), automationSnap.get());
                 if(playlistCallbackAudit_)playlistCallbackAudit_->end();
                 apexSoundEngineCore_.finalizeMasterContract(masterWasProcessed_, renderContext, output);
