@@ -11,6 +11,7 @@
 #include "RecordingInputValidityCore.h"
 #include "RecordingLifecycleStateCore.h"
 #include "RecordingWriterStateCore.h"
+#include "../SoundEngineCore/PlaylistRecordCoverage.h"
 #include "../CommandCore/CommandManager.h"
 #include "../CommandCore/RecordCommands.h"
 #include <cmath>
@@ -62,13 +63,13 @@ public:
             capture_ = owner_.recording_.load(std::memory_order_acquire)
                 && !owner_.stopping_.load(std::memory_order_acquire);
             if (capture_)
-                owner_.beginPostFaderCallbackBlock();
+                owner_.beginPostFaderCallbackBlock(numSamples_);
         }
 
         ~AudioCallbackScope() noexcept
         {
             if (capture_)
-                owner_.finishPostFaderCallbackBlock(numSamples_);
+                owner_.finishPostFaderCallbackBlock();
             owner_.activeAudioCallbacks_.fetch_sub(1, std::memory_order_acq_rel);
         }
 
@@ -459,8 +460,9 @@ public:
             // Both a post-fader tap and the monitor-off dry fallback fulfill
             // this callback's take. Mark before enqueueing so a failed push is
             // not followed by a second block that would shift the sample clock.
-            if (recordDryBecauseMonitorIsOff)
-                rec->blockWritten = true;
+            if (recordDryBecauseMonitorIsOff &&
+                !rec->coverage.claim(0,writableSamples).accepted)
+                continue;
 
             if (liveWaveform != nullptr)
                 liveWaveform->setInputAvailable(inputAvailable);
@@ -497,6 +499,16 @@ public:
                                int numSamples,
                                bool captureThisBlock) noexcept
     {
+        processPostFaderSegment(trackId,postFaderBuffer,0,numSamples,captureThisBlock);
+    }
+
+    // Buffer is segment-local; callbackOffset is chronological hardware
+    // time, not the wrapped transport position. Only inside AudioCallbackScope.
+    void processPostFaderSegment(const TrackID& trackId,
+                                 const juce::AudioBuffer<float>& postFaderBuffer,
+                                 int callbackOffset,int numSamples,
+                                 bool captureThisBlock) noexcept
+    {
         if (!captureThisBlock || numSamples <= 0
             || postFaderBuffer.getNumChannels() < 2
             || numSamples > postFaderBuffer.getNumSamples()
@@ -512,7 +524,10 @@ public:
 
             // Mark before enqueueing: a rejected block must not be replaced by
             // a second silent block, which would skew the take's sample clock.
-            rec->blockWritten = true;
+            const auto claim=rec->coverage.claim(callbackOffset,numSamples);
+            if(!claim.accepted)continue;
+            if(claim.gap>0 && !writeMissingPostFaderSamples(*rec,claim.gap))
+                continue;
             printBuffer_.copyFrom(0, 0, postFaderBuffer, 0, 0, numSamples);
             printBuffer_.copyFrom(1, 0, postFaderBuffer, 1, 0, numSamples);
             for (int ch = 0; ch < 2; ++ch)
@@ -1095,7 +1110,7 @@ private:
         int                     firstInputCh  { 0 };
         bool                    monoInput     { false };
         bool                    recordWet     { false };
-        bool                    blockWritten   { false }; // audio callback only
+        SoundEngine::PlaylistRecordCoverage coverage; // audio callback only
         juce::File              outputFile;
         RecordingDiskWriterCore writer;
         uint64_t                lastInputHash { 0 };
@@ -1111,61 +1126,55 @@ private:
         LiveRecordWaveformCore* liveWaveform  { nullptr };
     };
 
-    void beginPostFaderCallbackBlock() noexcept
+    void beginPostFaderCallbackBlock(int numSamples) noexcept
     {
-        for (auto& rec : activeRecordings_)
-            if (rec && rec->recordWet)
-                rec->blockWritten = false;
+        for(auto& rec:activeRecordings_)
+            if(rec && rec->recordWet)rec->coverage.begin(numSamples);
     }
 
-    void finishPostFaderCallbackBlock(int numSamples) noexcept
+    // Fill only uncovered chronological samples. Never re-offer a failed
+    // write. The same scratch is reused before copying the next real tap.
+    bool writeMissingPostFaderSamples(TrackRecording& rec,int remaining) noexcept
     {
-        if (numSamples <= 0 || printBuffer_.getNumChannels() < 2
-            || printBuffer_.getNumSamples() <= 0)
-            return;
-
-        const int scratchCapacity = printBuffer_.getNumSamples();
-        for (auto& rec : activeRecordings_)
+        if(remaining<=0)return true;
+        if(printBuffer_.getNumChannels()<2 || printBuffer_.getNumSamples()<=0)
         {
-            if (!rec || !rec->recordWet || rec->blockWritten
-                || !rec->writer.isActive()
-                || rec->writerFailed.load(std::memory_order_acquire))
-                continue;
-
-            // If Auto/On monitoring was active but routing/plugin processing
-            // was suspended or the track node was unavailable, preserve the
-            // take's clock with silence. Monitor Off has its explicit dry-input
-            // fallback in processBlock().
-            rec->blockWritten = true;
-            if (rec->liveWaveform != nullptr)
-                rec->liveWaveform->setInputAvailable(false);
-
-            int remaining = numSamples;
-            while (remaining > 0)
+            rec.writerFailed.store(true,std::memory_order_release);
+            writerStopRequested_.store(true,std::memory_order_release);
+            return false;
+        }
+        if(rec.liveWaveform!=nullptr)rec.liveWaveform->setInputAvailable(false);
+        diagWetMissSilence_.fetch_add(1,std::memory_order_relaxed);
+        while(remaining>0)
+        {
+            const int chunk=juce::jmin(remaining,printBuffer_.getNumSamples());
+            printBuffer_.clear(0,chunk);
+            const float* silence[2]={printBuffer_.getReadPointer(0),printBuffer_.getReadPointer(1)};
+            const bool accepted=rec.writer.pushSamples(silence,chunk);
+            if(rec.liveWaveform!=nullptr)
+                RecordingWriterStateCore::publishWriteResult(
+                    accepted,*rec.liveWaveform,rec.writerFailed,writerStopRequested_);
+            else if(!accepted)
             {
-                const int chunk = juce::jmin(remaining, scratchCapacity);
-                printBuffer_.clear(0, chunk);
-                const float* silence[2] = {
-                    printBuffer_.getReadPointer(0), printBuffer_.getReadPointer(1)
-                };
-                const bool writeAccepted = rec->writer.pushSamples(silence, chunk);
-                if (rec->liveWaveform != nullptr)
-                    RecordingWriterStateCore::publishWriteResult(
-                        writeAccepted, *rec->liveWaveform,
-                        rec->writerFailed, writerStopRequested_);
-                else if (!writeAccepted)
-                {
-                    rec->writerFailed.store(true, std::memory_order_release);
-                    writerStopRequested_.store(true, std::memory_order_release);
-                }
-
-                if (!writeAccepted)
-                    break;
-                if (rec->liveWaveform != nullptr)
-                    rec->liveWaveform->pushPeak(0.0f, 0.0f, chunk);
-                remaining -= chunk;
+                rec.writerFailed.store(true,std::memory_order_release);
+                writerStopRequested_.store(true,std::memory_order_release);
             }
-            diagWetMissSilence_.fetch_add(1, std::memory_order_relaxed);
+            if(!accepted)return false;
+            if(rec.liveWaveform!=nullptr)rec.liveWaveform->pushPeak(0.f,0.f,chunk);
+            remaining-=chunk;
+        }
+        return true;
+    }
+
+    void finishPostFaderCallbackBlock() noexcept
+    {
+        for(auto& rec:activeRecordings_)
+        {
+            if(!rec || !rec->recordWet)continue;
+            const int tail=rec->coverage.finish();
+            if(tail>0 && rec->writer.isActive() &&
+               !rec->writerFailed.load(std::memory_order_acquire))
+                (void)writeMissingPostFaderSamples(*rec,tail);
         }
     }
 
