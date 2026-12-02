@@ -261,6 +261,73 @@ public:
 };
 static PlaylistTransitionTests playlistTransitionTests;
 
+class PlaylistTransportTransitionTests final : public juce::UnitTest
+{
+public:
+    PlaylistTransportTransitionTests():juce::UnitTest("playlist.snapshot.transport.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using namespace DAW::SoundEngine;
+        struct Snapshot { int generation=0; };
+        using Coordinator=PlaylistTransportTransitionReader<Snapshot>;
+        using Exchange=Coordinator::Exchange;
+        auto publish=[](Exchange& exchange,int generation)
+        {
+            std::unique_ptr<const Snapshot> next=std::make_unique<Snapshot>(Snapshot{generation});
+            return exchange.tryPublish(next);
+        };
+        for(int reason=0;reason<6;++reason)
+        {
+            beginTest("Transport discontinuity discards outgoing generation and starts from latest");
+            Exchange exchange,other;
+            Coordinator coordinator;
+            expect(publish(exchange,1));
+            auto block=coordinator.beginSegment(exchange,1000,64,48000,1);
+            expect(block.to && block.to->generation==1 && !block.transitioning());
+            expect(publish(exchange,2));
+            block=coordinator.beginSegment(exchange,1064,64,48000,1);
+            expect(block.from && block.to && block.from->generation==1 &&
+                block.to->generation==2 && block.transitioning());
+            block=coordinator.beginSegment(exchange,1128,32,48000,1);
+            expect(block.transitioning());expectEquals(block.offset,64);
+            expect(publish(exchange,3));
+            int64_t pos=1160;double rate=48000;uint64_t epoch=1;
+            Exchange* target=&exchange;
+            switch(reason)
+            {
+                case 0:pos=6000;break; // forward seek
+                case 1:pos=1000;break; // loop wrap / backward seek
+                case 2:epoch=2;break;  // explicit same-position restart
+                case 3:rate=96000;break;
+                case 4:target=&other;expect(publish(other,3));break;
+                case 5:coordinator.reset();break;
+            }
+            block=coordinator.beginSegment(*target,pos,32,rate,epoch);
+            expect(block.to && block.to->generation==3 && !block.from && !block.transitioning());
+            expectEquals(block.weightAt(0),1.f);
+            expect(publish(*target,4));
+            block=coordinator.beginSegment(*target,pos+32,32,rate,epoch);
+            expect(block.from && block.to && block.from->generation==3 &&
+                block.to->generation==4 && block.transitioning());
+            expectEquals(block.offset,0);
+        }
+        beginTest("Invalid segment clears previous transport state; empty project does not leak audio");
+        Exchange exchange,empty;
+        Coordinator coordinator;
+        expect(publish(exchange,1));
+        expect(coordinator.beginSegment(exchange,0,32,48000,1).to!=nullptr);
+        expect(!coordinator.beginSegment(exchange,-1,32,48000,1).to);
+        expect(!coordinator.beginSegment(exchange,0,0,48000,1).to);
+        expect(!coordinator.beginSegment(exchange,0,32,0,1).to);
+        expect(!coordinator.beginSegment(exchange,std::numeric_limits<int64_t>::max()-10,32,48000,1).to);
+        expect(!coordinator.beginSegment(empty,0,32,48000,1).to);
+        const auto fresh=coordinator.beginSegment(exchange,0,32,48000,1);
+        expect(fresh.to && !fresh.from);
+    }
+};
+static PlaylistTransportTransitionTests playlistTransportTransitionTests;
+
+
 
 
 class PlaylistWorkflowTests final : public juce::UnitTest
