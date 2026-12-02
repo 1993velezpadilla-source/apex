@@ -589,6 +589,10 @@ public:
         return getWidth() < 670 ? 48 : 44;
     }
     bool compactFooter() const noexcept { return getWidth() < 670; }
+    bool usesLandscapeBandStrip() const noexcept
+    {
+        return getWidth() >= 720 && getHeight() <= 420;
+    }
     void resized() override
     {
         const int w = getWidth(), h = getHeight();
@@ -647,10 +651,10 @@ public:
         // Adversarial visual pass: the manual uses a SMALL transient
         // contextual strip, never a large persistent parameter sheet.
         // Preserve 44px+ touch controls and a fully-visible 20px text box.
+        const bool shortWide = usesLandscapeBandStrip();
         const int controlWidth = std::min (
-            narrow ? 302 : (phone ? 344 : 382), w - 18);
+            narrow ? 302 : ((phone || shortWide) ? 344 : 382), w - 18);
         // Preserve large dials whenever a collision-free placement exists.
-        const bool shortWide = w >= 720 && h <= 420;
         // Landscape can use the space beside a node instead of forcing
         // the three controls into a tiny vertical strip underneath it.
         const int preferredHeight = shortWide ? 146 : h <= 420 ? 116 : 146;
@@ -823,6 +827,22 @@ public:
                 x = right;
             }
         }
+        else if (shortWide)
+        {
+            // Short landscape hosts use six full-size touch actions instead
+            // of eight desktop-sized targets. Slope and placement remain in
+            // MORE, while the dedicated dynamics and solo controls stay direct.
+            constexpr std::array<int, 6> widths {{ 44, 80, 56, 56, 56, 44 }};
+            juce::Component* buttons[] = {
+                &bandPower_, &shape_, &dynamic_, &soloHold_, &advanced_, &closeBand_
+            };
+            int x = px + 4;
+            for (std::size_t i = 0; i < widths.size(); ++i)
+            {
+                buttons[i]->setBounds (x, py + 3, widths[i], 44);
+                x += widths[i];
+            }
+        }
         else if (narrow)
         {
             // 320px portrait: prioritized touch gestures, other features in MORE.
@@ -859,14 +879,14 @@ public:
             closeBand_.setBounds (px + 352, py + 7, 26, 30);
             dynamic_.setVisible (selected_ >= 0);
         }
-        const int sliderY = py + (dock ? 45 : narrow ? 49 : 43);
+        const int sliderY = py + (dock ? 45 : (narrow || shortWide) ? 49 : 43);
         // Compact centred cluster: independent hit rectangles and editable
         // readouts, rather than stretching the three dials across the toolbar.
         constexpr int dialGap = 4;
         const int cw = std::max (1, std::min (88, (controlWidth - 18 - 2 * dialGap) / 3));
         const int clusterWidth = 3 * cw + 2 * dialGap;
         const int clusterX = px + (controlWidth - clusterWidth) / 2;
-        const int sliderHeight = controlHeight - (dock ? 49 : narrow ? 53 : 47);
+        const int sliderHeight = controlHeight - (dock ? 49 : (narrow || shortWide) ? 53 : 47);
         const int readoutWidth = std::max (1, cw - 4);
         for (auto* dial : std::array<juce::Slider*, 3> {{ &freq_, &gain_, &q_ }})
         {
@@ -2691,7 +2711,12 @@ private:
         }};
         for (auto* widget : widgets)
             widget->setVisible (visible);
-        if (visible && getWidth() < 670)
+        if (visible && usesLandscapeBandStrip())
+        {
+            slope_.setVisible (false);
+            placement_.setVisible (false);
+        }
+        else if (visible && getWidth() < 670)
         {
             placement_.setVisible (false);
             dynamic_.setVisible (usesPremiumDock());
