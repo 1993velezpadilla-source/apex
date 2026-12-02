@@ -361,6 +361,46 @@ static void testExactDryHeadroomAndEmphasisAutomation()
     }
 }
 
+static void testDryFastPathKeepsOpticalStateWarm()
+{
+    for (double rate : {44100.0,48000.0,96000.0})
+    {
+        for (bool bypass : {false,true})
+        {
+            OptoParameters wet; wet.peakReduction=80; wet.gainDb=6;
+            wet.colorEnabled=true; wet.mix=1;
+            auto dry=wet; dry.bypass=bypass; dry.mix=bypass?1.0:0.0;
+            ApexOptoLevelerCore reference, fast;
+            reference.setParameters(wet); fast.setParameters(dry);
+            reference.prepare(rate); fast.prepare(rate);
+            for (int n=0;n<4096;n+=128)
+            {
+                std::vector<float> a(128),b(128);
+                for(int i=0;i<128;++i)
+                    a[i]=b[i]=static_cast<float>(.7*std::sin(0.13*(n+i)));
+                const auto original=b;
+                reference.process(a.data(),nullptr,128);
+                fast.process(b.data(),nullptr,128);
+                assert(std::memcmp(b.data(),original.data(),b.size()*sizeof(float))==0);
+                near(reference.getGainReductionDb(),fast.getGainReductionDb(),1e-10);
+                near(reference.getCompressionMemory(),fast.getCompressionMemory(),1e-10);
+            }
+            fast.setParameters(wet);
+            // After the transition, the warm gain computer and the wet branch
+            // must converge to the continuously active reference.
+            for(int n=0;n<static_cast<int>(rate);n+=128)
+            {
+                std::vector<float> a(128,.4f),b=a;
+                reference.process(a.data(),nullptr,128);
+                fast.process(b.data(),nullptr,128);
+                near(reference.getGainReductionDb(),fast.getGainReductionDb(),1e-10);
+                if(n>rate*.5)
+                    for(size_t i=0;i<a.size();++i)near(a[i],b[i],1e-6);
+            }
+        }
+    }
+}
+
 int main()
 {
     std::cerr << "dry\n"; testDryAndSilence(); std::cerr << "compress\n"; testCompressionAndStereoLink(); std::cerr << "release\n";testTwoStageRelease();
@@ -372,5 +412,6 @@ int main()
     testMovingAutomationAtAudioBlockBoundaries();
     testPeakReductionZeroUsesContinuousOpticalRelease();
     testExactDryHeadroomAndEmphasisAutomation();
-    std::cout<<"APEX Opto Core: 12 suites PASS (algorithm scaffold only; no hardware match claim)\n";
+    testDryFastPathKeepsOpticalStateWarm();
+    std::cout<<"APEX Opto Core: 13 suites PASS (algorithm scaffold only; no hardware match claim)\n";
 }
