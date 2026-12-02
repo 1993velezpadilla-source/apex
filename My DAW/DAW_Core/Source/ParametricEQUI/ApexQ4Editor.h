@@ -994,10 +994,28 @@ public:
             const auto& s = cachedBands_[static_cast<std::size_t> (band)];
             if (! s.enabled) continue;
             const auto pt = nodePoint (band);
-            const float nodeRadius = band == selected_ ? 8.5f : 7.0f;
-            g.setColour (juce::Colour (0xff09070b).withAlpha (0.92f));
-            g.fillEllipse (pt.x - 11.0f, pt.y - 11.0f, 22.0f, 22.0f);
+            const bool primary = band == selected_;
+            const bool linked = selectedMask_[static_cast<std::size_t> (band)];
+            const float nodeRadius = primary ? 9.5f : 8.0f;
+            const float rimRadius = primary ? 12.0f : 10.5f;
             const auto colour = s.bypassed ? juce::Colour (0xff687083) : bandColour (band);
+            const juce::Rectangle<float> bezel (pt.x - rimRadius, pt.y - rimRadius,
+                                                2.0f * rimRadius, 2.0f * rimRadius);
+            // Selected and linked markers get a restrained, local halo.
+            // Even at 15px radius the drawing fits the existing 22/24px hit envelope.
+            if (linked && ! s.bypassed)
+            {
+                g.setColour (colour.withAlpha (primary ? 0.14f : 0.08f));
+                g.fillEllipse (bezel.expanded (2.0f));
+            }
+            g.setColour (juce::Colour (0xff09070b).withAlpha (0.98f));
+            g.fillEllipse (bezel);
+            juce::ColourGradient nodeRim (
+                primary && ! s.bypassed ? juce::Colour (0xffffe3af) : colour.brighter (0.4f),
+                bezel.getTopLeft(), colour.darker (0.5f), bezel.getBottomRight(), false);
+            nodeRim.addColour (0.52, colour);
+            g.setGradientFill (nodeRim);
+            g.drawEllipse (bezel.reduced (0.8f), 1.5f);
             const auto face = juce::Rectangle<float> (pt.x - nodeRadius, pt.y - nodeRadius,
                                                         nodeRadius * 2, nodeRadius * 2);
             // A miniature polished jewel, with the same band identity and
@@ -1021,7 +1039,7 @@ public:
             g.drawEllipse (face.expanded (1.0f), 1.0f);
             g.setColour (band == selected_ && ! s.bypassed
                 ? juce::Colour (0xffffd8a1) : colour.brighter (0.35f).withAlpha (0.85f));
-            g.drawEllipse (pt.x - 10.0f, pt.y - 10.0f, 20.0f, 20.0f, 1.3f);
+            g.drawEllipse (bezel.reduced (0.8f), 0.65f);
             if (param (dynamicParameterIndex (
                     band, DynamicBandOffset::Enable))->getBool()
                 && ! s.bypassed)
@@ -1083,7 +1101,7 @@ public:
                 // the primary band gets the detailed value tooltip.
                 g.setColour (juce::Colour (0xffffd8a1).withAlpha (
                     band == selected_ ? 0.90f : 0.54f));
-                g.drawEllipse (pt.x - 10.0f, pt.y - 10.0f, 20.0f, 20.0f, 1.4f);
+                g.drawEllipse (bezel.reduced (0.8f), 1.0f);
             }
             if (band == selected_ && (! usesPremiumDock() || dragBand_ >= 0 || (dynamicExpanded_ && getWidth() < 720)))
             {
@@ -2025,13 +2043,17 @@ private:
                 b.getProperties().getWithDefault (juce::Identifier ("apexShapeControl"), false));
             if (shapeControl)
             {
-                const auto pill = area.reduced (2.0f, std::max (2.0f, (area.getHeight() - 25.0f) * 0.5f));
+                const float pillHeight = b.getButtonText() != "Bell" && b.getHeight() >= 40 ? 36.0f : 27.0f;
+                const auto pill = area.reduced (2.0f, std::max (2.0f, (area.getHeight() - pillHeight) * 0.5f));
                 g.setGradientFill (juce::ColourGradient (
                     juce::Colour (over || down ? 0xff4b263b : 0xff30202d),
                     pill.getTopLeft(), juce::Colour (0xff100b10), pill.getBottomRight(), false));
                 g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
                 g.setColour (juce::Colour (0xffffd8a1).withAlpha (b.hasKeyboardFocus (true) ? 1.0f : 0.46f));
                 g.drawRoundedRectangle (pill.reduced (0.5f), pill.getHeight() * 0.5f, 0.8f);
+                g.setColour (juce::Colour (0xffff1678).withAlpha (over || down ? 0.60f : 0.30f));
+                g.fillRoundedRectangle (pill.getCentreX() - pill.getWidth() * 0.22f,
+                    pill.getBottom() - 2.0f, pill.getWidth() * 0.44f, 1.0f, 0.5f);
                 return;
             }
             if (contextual || premium)
@@ -2053,6 +2075,59 @@ private:
             g.fillRoundedRectangle (area.reduced (1), 5.0f);
             g.setColour (juce::Colour (0xffff1678).withAlpha (over || down ? 0.48f : 0.19f));
             g.drawRoundedRectangle (area.reduced (1.5f), 5.0f, 0.75f);
+        }
+        // Common, resolution-independent filter symbols. These are icons,
+        // not sampled DSP curves, and never change the actual filter.
+        static juce::Path shapeGlyph (const juce::String& label)
+        {
+            juce::Path p;
+            if (label == "Bell" || label == "Notch" || label == "Band Pass")
+            {
+                const float base = label == "Band Pass" ? 14.0f : 9.0f;
+                const float peak = label == "Notch" ? 15.0f : 2.0f;
+                p.startNewSubPath (1, base);
+                p.cubicTo (7, base, 7, peak, 12, peak);
+                p.cubicTo (17, peak, 17, base, 23, base);
+            }
+            else if (label == "Low Shelf" || label == "High Shelf")
+            {
+                const float left = label == "Low Shelf" ? 3.0f : 12.0f;
+                const float right = label == "Low Shelf" ? 12.0f : 3.0f;
+                p.startNewSubPath (1, left);
+                p.cubicTo (10, left, 14, right, 23, right);
+            }
+            else if (label == "Low Cut" || label == "High Cut")
+            {
+                const bool low = label == "Low Cut";
+                p.startNewSubPath (1, low ? 15.0f : 3.0f);
+                p.cubicTo (9, low ? 15.0f : 3.0f,
+                           10, low ? 3.0f : 15.0f, 23, low ? 3.0f : 15.0f);
+            }
+            else if (label == "Tilt" || label == "Flat Tilt")
+            {
+                p.startNewSubPath (1, 3);
+                if (label == "Flat Tilt") p.lineTo (23, 13);
+                else p.cubicTo (7, 3, 17, 13, 23, 13);
+            }
+            else
+            {
+                p.startNewSubPath (1, 8);
+                p.lineTo (23, 8);
+            }
+            return p;
+        }
+        static void paintShapeGlyph (juce::Graphics& g, const juce::String& label,
+                                     juce::Rectangle<float> bounds)
+        {
+            auto p = shapeGlyph (label);
+            p.applyTransform (juce::AffineTransform::scale (bounds.getWidth() / 24.0f,
+                bounds.getHeight() / 16.0f).translated (bounds.getX(), bounds.getY()));
+            g.setColour (juce::Colour (0xffff1678).withAlpha (0.20f));
+            g.strokePath (p, juce::PathStrokeType (3.0f,
+                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (juce::Colour (0xffffe3af));
+            g.strokePath (p, juce::PathStrokeType (1.45f,
+                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
         void drawButtonText (juce::Graphics& g, juce::TextButton& b,
                              bool, bool) override
@@ -2119,23 +2194,31 @@ private:
                 g.fillRoundedRectangle (indicator, 1.0f);
                 textArea.translate (0, -2);
             }
-            // The existing shape selector gains a tiny Bell glyph when
-            // there is room; no new button, event handler or parameter.
-            if (label == "Bell" && b.getWidth() >= 56
-                && static_cast<bool> (b.getProperties().getWithDefault (
-                    juce::Identifier ("apexShapeControl"), false)))
+            // At touch sizes, long filter names use two lines instead of
+            // shrinking the symbol or truncating the accessible full name.
+            const bool shapeControl = static_cast<bool> (
+                b.getProperties().getWithDefault (juce::Identifier ("apexShapeControl"), false));
+            if (shapeControl)
             {
-                const float gx = static_cast<float> (textArea.getX() + 4);
-                const float gy = static_cast<float> (textArea.getCentreY() + 4);
-                juce::Path bell;
-                bell.startNewSubPath (gx, gy);
-                bell.cubicTo (gx + 5, gy, gx + 5, gy - 9, gx + 8, gy - 9);
-                bell.cubicTo (gx + 11, gy - 9, gx + 11, gy, gx + 16, gy);
-                g.setColour (juce::Colour (0xffffd8a1));
-                g.strokePath (bell, juce::PathStrokeType (1.15f,
-                    juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                textArea.removeFromLeft (20);
+                const bool stacked = label != "Bell" && b.getHeight() >= 40;
+                if (stacked)
+                {
+                    auto icon = textArea.removeFromTop (19).toFloat();
+                    paintShapeGlyph (g, label, icon.withSizeKeepingCentre (23.0f, 14.0f));
+                    g.setColour (colour.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.42f));
+                    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+                    g.drawFittedText (label, textArea.reduced (1, 0), juce::Justification::centredTop, 1);
+                    return;
+                }
+                if (b.getWidth() >= 54 && (label == "Bell" || b.getWidth() >= 94))
+                {
+                    const float gx = static_cast<float> (textArea.getX() + 3);
+                    const float gy = static_cast<float> (textArea.getCentreY()) - 7.0f;
+                    paintShapeGlyph (g, label, { gx, gy, 21.0f, 14.0f });
+                    textArea.removeFromLeft (23);
+                }
                 g.setColour (colour.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.42f));
+                g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
             }
             g.drawFittedText (label, textArea, juce::Justification::centred, 1);
         }
@@ -3692,14 +3775,21 @@ private:
             "Notch", "Band Pass", "Tilt", "Flat Tilt", "All Pass"
         };
         for (int i = 0; i < 10; ++i)
+        {
+            juce::Image icon (juce::Image::ARGB, 32, 24, true);
+            juce::Graphics iconGraphics (icon);
+            EQ4Look::paintShapeGlyph (iconGraphics, names[i], { 4.0f, 4.0f, 24.0f, 16.0f });
             menu.addItem (i + 1, names[i], true,
                 param (parameterIndex (selected_, BandParameterOffset::Shape))
-                    ->getChoiceIndex() == i);
+                    ->getChoiceIndex() == i, icon);
+        }
         const auto primary = selected_;
         const auto mask = selectedMask_;
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&shape_), [safe, primary, mask] (int id)
+            .withTargetComponent (&shape_).withMinimumWidth (180)
+            .withStandardItemHeight (getWidth() < 670 || usesLandscapeBandStrip() ? 40 : 30),
+            [safe, primary, mask] (int id)
         {
             if (auto* e = safe.getComponent(); e != nullptr && id >= 1 && id <= 10)
                 e->applyBandMenuChoice (primary, mask, 0, static_cast<float> (id - 1));
