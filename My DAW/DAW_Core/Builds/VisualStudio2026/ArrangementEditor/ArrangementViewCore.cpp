@@ -7832,6 +7832,18 @@ namespace ArrangementEditor
                 duplicateSource.isEmpty()?"New Playlist":"Duplicate Playlist"));
     }
 
+    int64_t ArrangementViewCore::snapPlaylistMoveDestination(int64_t original,int64_t requested) const
+    {
+        if (original<0 || requested<0 || !std::isfinite(m_engineSampleRate)
+            || m_engineSampleRate<=0.0) return -1;
+        if (m_lockHorizontal) return original;
+        if (m_snapMode==SnapMode::Free) return requested;
+        const double target=snapTimeToGrid(static_cast<double>(requested)/m_engineSampleRate)*m_engineSampleRate;
+        if (!std::isfinite(target) || target<0.0
+            || target>=static_cast<double>(std::numeric_limits<int64_t>::max())) return -1;
+        return static_cast<int64_t>(std::llround(target));
+    }
+
     bool ArrangementViewCore::moveAlternatePlaylistClipChecked(const DAW::TrackID& trackId,
         const juce::String& lane,const DAW::ClipID& id,int64_t from,int64_t to)
     {

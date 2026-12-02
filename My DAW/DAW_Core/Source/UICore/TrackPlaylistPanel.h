@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include "../TrackCore/TrackPlaylistCompCore.h"
 #include "../CommandCore/CommandManager.h"
 
@@ -129,6 +130,7 @@ public:
     std::function<bool(const TrackID&,const juce::String&,int64_t)> onSplitChecked;
     std::function<bool(const TrackID&,const juce::String&,int64_t,int64_t)> onTrimChecked;
     std::function<bool(const TrackID&,const juce::String&,const ClipID&,int64_t,int64_t)> onTimelineMoveChecked;
+    std::function<int64_t(int64_t,int64_t)> onSnapTimelineMove;
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t,bool,bool)> onTransferToNewChecked;
 
     // Clicking the always-visible arrow in the owning TrackList header must
@@ -351,11 +353,20 @@ public:
                 g.drawLine(xb, (float)y + 2.f,
                     xb, (float)y + rowHeight - 4.f, 1.5f);
             }
+            if (touchMoveArmedLane_==p.id && touchMoveArmedGeneration_==contextGeneration_)
+            {
+                g.setColour(juce::Colour(0xff90eeff));
+                g.drawRect(timeline,1);
+                g.setFont(juce::Font(11.f,juce::Font::bold));
+                g.drawText(touchTrimArmed_?"Drag a clip edge to trim":"Drag a clip to move",
+                    timeline.reduced(4),juce::Justification::centredTop,true);
+            }
             if (moveDrag_.active && moveDrag_.lane==p.id && moveDrag_.preview>=0
                 && moveDrag_.generation==contextGeneration_)
             {
-                const auto x1=xForSample(static_cast<double>(moveDrag_.preview));
-                const auto x2=xForSample(static_cast<double>(moveDrag_.preview+moveDrag_.length));
+                const auto bounds=timelineEditBounds(moveDrag_.preview);
+                const auto x1=xForSample(static_cast<double>(bounds.first));
+                const auto x2=xForSample(static_cast<double>(bounds.second));
                 const auto ghost=juce::Rectangle<float>(x1,float(y+8),juce::jmax(1.f,x2-x1),float(juce::jmax(10,rowHeight-16)));
                 g.setColour(juce::Colour(0x6055eaff));g.fillRect(ghost);
                 g.setColour(juce::Colour(0xff90eeff));g.drawRect(ghost,1.f);
@@ -391,9 +402,10 @@ public:
         const auto mods = key.getModifiers();
         if (key.getKeyCode() == juce::KeyPress::escapeKey)
         {
-            if (moveDrag_.active)
+            if (moveDrag_.active || touchMoveArmedLane_.isNotEmpty())
             {
-                moveDrag_={};++contextGeneration_;repaint();return true;
+                moveDrag_={};touchMoveArmedLane_.clear();touchTap_.cancel();
+                ++contextGeneration_;repaint();return true;
             }
             if (selectionDragging_)
             {
@@ -569,16 +581,28 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (moveDrag_.active) {moveDrag_={};repaint();}
+        if (moveDrag_.active)
+        {
+            if (moveDrag_.direct && ApexPointerPolicy::isDirect(e))
+            {
+                // A second finger cancels, but drain both releases through
+                // the existing touch gate so neither becomes a phrase tap.
+                juce::String lane;
+                const int control=touchControlAt(e,lane);
+                touchTap_.begin(lane,control,e.source.getIndex());
+                touchTap_.cancel();moveDrag_={};repaint();return;
+            }
+            moveDrag_={};repaint();
+        }
+        if (!ApexPointerPolicy::isDirect(e)) touchMoveArmedLane_.clear();
         if (!ApexPointerPolicy::isDirect(e) && e.mods.isAltDown() && e.mods.isLeftButtonDown()
-            && !e.mods.isPopupMenu() && !e.mods.isCtrlDown() && !e.mods.isCommandDown()
-            && !e.mods.isShiftDown())
+            && !e.mods.isPopupMenu() && !e.mods.isCtrlDown() && !e.mods.isCommandDown())
         {
             int y=0;
             const auto* lane=playlistAtY(e.y,y);
             if(lane && getTimelineBounds(y).contains(e.getPosition()))
             {
-                beginTimelineMove(lane->id,sampleForX(e.x),e.source.getIndex());
+                beginTimelineMove(lane->id,sampleForX(e.x),e.source.getIndex(),false,e.mods.isShiftDown());
                 return;
             }
         }
@@ -594,6 +618,24 @@ public:
                 touchControl_=control;
             }
             touchTap_.begin(lane,control,e.source.getIndex());
+            if (first && touchMoveArmedLane_.isNotEmpty())
+            {
+                const bool armed=touchMoveArmedGeneration_==contextGeneration_
+                    && lane==touchMoveArmedLane_ && control==0;
+                const bool trim=touchTrimArmed_;
+                touchMoveArmedLane_.clear();touchTrimArmed_=false;
+                if (armed)
+                {
+                    int y=0;const auto* row=playlistAtY(e.y,y);
+                    if (row && getTimelineBounds(y).contains(e.getPosition()))
+                    {
+                        beginTimelineMove(lane,sampleForX(e.x),e.source.getIndex(),true,trim);
+                        if (!moveDrag_.active) touchTap_.cancel();
+                        repaint();return;
+                    }
+                }
+                repaint();
+            }
             if(!first)
             {
                 if(selectionDragging_)
@@ -672,8 +714,8 @@ public:
     {
         if (moveDrag_.active)
         {
-            if(!ApexPointerPolicy::isDirect(e) && e.source.getIndex()==moveDrag_.pointer
-                && timelineMoveContextValid())
+            if(ApexPointerPolicy::isDirect(e)==moveDrag_.direct && e.source.getIndex()==moveDrag_.pointer
+                && (!moveDrag_.direct || !touchTap_.gate.blocked) && timelineMoveContextValid())
             {
                 moveDrag_.preview=timelineMoveDestination(sampleForX(e.x));
                 repaint();
@@ -717,20 +759,34 @@ public:
         {
             int y=0;
             const auto* lane=playlistAtY(e.y,y);
-            const bool valid=!ApexPointerPolicy::isDirect(e) && e.source.getIndex()==moveDrag_.pointer
+            const bool valid=ApexPointerPolicy::isDirect(e)==moveDrag_.direct
+                && e.source.getIndex()==moveDrag_.pointer
+                && (!moveDrag_.direct || (!touchTap_.gate.blocked && touchTap_.gate.activeCount==1))
                 && lane && lane->id==moveDrag_.lane && getTimelineBounds(y).contains(e.getPosition())
-                && timelineMoveContextValid() && std::abs(e.getDistanceFromDragStartX())>=3;
+                && timelineMoveContextValid() && std::abs(e.getDistanceFromDragStartX())>=(moveDrag_.direct?8:3);
             const auto drag=moveDrag_;
-            const auto destination=valid?timelineMoveDestination(sampleForX(e.x)):drag.start;
-            moveDrag_={};
-            if(valid && destination>=0 && destination!=drag.start)
+            const auto destination=valid?timelineMoveDestination(sampleForX(e.x)):-1;
+            const auto bounds=destination>=0?timelineEditBounds(destination)
+                :std::make_pair(drag.start,drag.start+drag.length);
+            if (drag.direct)
             {
-                if(onTimelineMoveChecked && onTimelineMoveChecked(trackId_,drag.lane,drag.id,drag.start,destination))
+                touchTap_.cancel();
+                touchTap_.release(lane?lane->id:juce::String(),0,e.source.getIndex(),
+                    e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
+            }
+            moveDrag_={};
+            if(valid && destination>=0 && bounds.first<bounds.second
+                && (bounds.first!=drag.start || bounds.second!=drag.start+drag.length))
+            {
+                const bool accepted=drag.edge!=0
+                    ? (onTrimChecked && onTrimChecked(trackId_,drag.lane,bounds.first,bounds.second))
+                    : (onTimelineMoveChecked && onTimelineMoveChecked(trackId_,drag.lane,drag.id,drag.start,destination));
+                if(accepted)
                 {
-                    selectionStart_=destination;selectionEnd_=destination+drag.length;
+                    selectionStart_=bounds.first;selectionEnd_=bounds.second;
                     notifyMutation();if(onSelectionChanged)onSelectionChanged();
                 }
-                else reportError("Cannot safely move this alternate clip.");
+                else reportError(drag.edge!=0?"Cannot safely trim this alternate clip.":"Cannot safely move this alternate clip.");
             }
             repaint();return;
         }
@@ -1315,6 +1371,30 @@ private:
                 && weakThis->selectionStart_==startAtOpen && weakThis->selectionEnd_==endAtOpen)
                 weakThis->splitSelectedClipAtCursor();
         });
+        navigation.addItem("Arm Touch Move (next drag)",canStructure && onTimelineMoveChecked
+                && !isMain && auditionAtOpen.isEmpty() && !batch_.mode && batch_.ids.isEmpty(),false,
+            [weakThis,validContext,id]
+        {
+            if (validContext() && weakThis->structureAllowed())
+            {
+                weakThis->touchMoveArmedLane_=id;
+                weakThis->touchTrimArmed_=false;
+                weakThis->touchMoveArmedGeneration_=weakThis->contextGeneration_;
+                weakThis->repaint();
+            }
+        });
+        navigation.addItem("Arm Touch Trim (next edge drag)",canStructure && onTrimChecked
+                && !isMain && auditionAtOpen.isEmpty() && !batch_.mode && batch_.ids.isEmpty(),false,
+            [weakThis,validContext,id]
+        {
+            if (validContext() && weakThis->structureAllowed())
+            {
+                weakThis->touchMoveArmedLane_=id;
+                weakThis->touchTrimArmed_=true;
+                weakThis->touchMoveArmedGeneration_=weakThis->contextGeneration_;
+                weakThis->repaint();
+            }
+        });
         navigation.addItem("Trim Clip to Highlight",canStructure && onTrimChecked
                 && !isMain && hasPhraseForLane(trackId_,id) && auditionAtOpen.isEmpty(),false,
             [weakThis,validContext,selectedAtOpen,startAtOpen,endAtOpen]
@@ -1375,10 +1455,10 @@ private:
 
     struct TimelineMoveDrag
     {
-        bool active=false;
+        bool active=false,direct=false;
         ClipID id;juce::String lane;
         int64_t start=0,length=0,anchor=0,preview=-1;
-        int pointer=0,width=0;
+        int pointer=0,width=0,edge=0;
         double viewStart=0,viewEnd=0;
         uint64_t generation=0;
         juce::ValueTree state,manifest;
@@ -1394,25 +1474,50 @@ private:
             && track->getPlaylistState().isEquivalentTo(moveDrag_.manifest)
             && clip && clip->getState().isEquivalentTo(moveDrag_.state);
     }
+    std::pair<int64_t,int64_t> timelineEditBounds(int64_t position) const
+    {
+        if(moveDrag_.edge<0)return {position,moveDrag_.start+moveDrag_.length};
+        if(moveDrag_.edge>0)return {moveDrag_.start,position};
+        return {position,position+moveDrag_.length};
+    }
     int64_t timelineMoveDestination(int64_t sample) const
     {
-        const auto offset=moveDrag_.anchor-moveDrag_.start;
-        const auto result=juce::jmax<int64_t>(0,sample-offset);
+        const auto original=moveDrag_.edge>0?moveDrag_.start+moveDrag_.length:moveDrag_.start;
+        const auto offset=moveDrag_.anchor-original;
+        // Right-edge grabs can have a negative offset; guard addition first.
+        if(offset<0 && sample>std::numeric_limits<int64_t>::max()+offset)return -1;
+        const auto raw=juce::jmax<int64_t>(0,sample-offset);
+        const auto result=raw==original?raw:(onSnapTimelineMove?onSnapTimelineMove(original,raw):raw);
+        if(result<0)return -1;
+        if(moveDrag_.edge<0)return juce::jlimit(moveDrag_.start,moveDrag_.start+moveDrag_.length-1,result);
+        if(moveDrag_.edge>0)return juce::jlimit(moveDrag_.start+1,moveDrag_.start+moveDrag_.length,result);
         return result>std::numeric_limits<int64_t>::max()-moveDrag_.length?-1:result;
     }
-    void beginTimelineMove(const juce::String& lane,int64_t sample,int pointer)
+    void beginTimelineMove(const juce::String& lane,int64_t sample,int pointer,bool direct=false,bool trim=false)
     {
         auto* track=tracks_.getTrack(trackId_);
-        if(!track || !onTimelineMoveChecked || !structureAllowed() || lane==track->getMainPlaylistId()
-            || track->getAuditionPlaylistId().isNotEmpty() || !selectWholeClipAtSample(lane,sample)) return;
+        if(!track || (trim?!onTrimChecked:!onTimelineMoveChecked) || !structureAllowed()
+            || lane==track->getMainPlaylistId() || track->getAuditionPlaylistId().isNotEmpty()
+            || !selectWholeClipAtSample(lane,sample)) return;
+        int edge=0;
+        if(trim)
+        {
+            if(selectionEnd_-selectionStart_<=1)return;
+            const auto x=xForSample(static_cast<double>(sample));
+            const auto left=std::abs(x-xForSample(static_cast<double>(selectionStart_)));
+            const auto right=std::abs(x-xForSample(static_cast<double>(selectionEnd_)));
+            if(std::min(left,right)>(direct?18.f:10.f) || left==right)return;
+            edge=left<right?-1:1;
+        }
         for(auto* item:clips_.getClipsOnTrack(trackId_))
         {
             if(!item || item->getPlaylistId()!=lane || item->getStartPosition()!=selectionStart_)continue;
             auto* audio=dynamic_cast<AudioClip*>(item);
             if(!audio || audio->getProcessedTimelineLength()!=selectionEnd_-selectionStart_)continue;
-            moveDrag_.active=true;moveDrag_.id=item->getID();moveDrag_.lane=lane;
+            moveDrag_.active=true;moveDrag_.direct=direct;moveDrag_.id=item->getID();moveDrag_.lane=lane;
             moveDrag_.start=selectionStart_;moveDrag_.length=selectionEnd_-selectionStart_;
-            moveDrag_.anchor=sample;moveDrag_.preview=selectionStart_;moveDrag_.pointer=pointer;
+            moveDrag_.edge=edge;
+            moveDrag_.anchor=sample;moveDrag_.preview=edge>0?selectionEnd_:selectionStart_;moveDrag_.pointer=pointer;
             moveDrag_.width=getWidth();moveDrag_.viewStart=viewStart_;moveDrag_.viewEnd=viewEnd_;
             moveDrag_.generation=contextGeneration_;moveDrag_.state=item->getState().createCopy();
             moveDrag_.manifest=track->getPlaylistState().createCopy();repaint();return;
@@ -1430,6 +1535,9 @@ private:
     TrackPlaylistBatchSelection batch_;
     int64_t selectionStart_ = -1, selectionEnd_ = -1, dragAnchor_ = -1;
     TrackPlaylistTouchTap touchTap_;
+    juce::String touchMoveArmedLane_;
+    bool touchTrimArmed_=false;
+    uint64_t touchMoveArmedGeneration_=0;
     uint64_t touchGeneration_=0;
     int touchControl_=0;
     juce::Point<int> touchLastScreen_;

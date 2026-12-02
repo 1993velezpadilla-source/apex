@@ -121,3 +121,11 @@ Added an explicit non-destructive Trim Clip to Highlight action in the existing 
 ## Alternate lane timeline Move — staged (runtime pending)
 
 Alt+mouse drag moves an identity-path clip horizontally within its own alternate lane, with a preview and a single checked command on release. It preserves the live clip ID and cache, rejects changed drag context, overlaps, stale history, locked clips, audition/recording/export/playback and unsupported DSP/automation. Escape cancels the preview. Direct touch, cross-lane drag and snap-grid integration remain pending. Expanded editor fixture to 30 split/trim/move scenarios; six new move scenarios check shifted static PCM, same live ID, rejected late-recording collision and eight history cycles. No runtime result claimed. No Tools, Main or original WAV changes.
+
+## Alternate lane Move — arranger snap and one-shot touch gesture (staged)
+
+Share the native arranger grid and horizontal lock with alternate timeline movement; Free remains sample-exact. Preview and release use the same snap callback. ClipEdge retains existing main drag behavior (not a new edge snap system). A one-shot Arm Touch Move action in Navigate / Transfer reserves the next direct touch drag on the chosen lane, without changing ordinary phrase selection. Multi-touch cancels through the existing touch gate, Escape cancels, and stale project/layout/state/transport conditions reject release. Physical Android acceptance remains required; do not claim device certification. Added actual panel mouse preview/commit and cancellation regression plus native snap/lock tests. Direct edge trimming and cross-lane drag remain pending. No new DSP or Tools changes.
+
+## Alternate lane direct edge Trim — staged (runtime pending)
+
+Shift+Alt+drag near an alternate clip edge or the one-shot Arm Touch Trim action previews an inward trim. The existing checked Trim callback commits only on release, with the native snap/horizontal-lock policy, source context guard, single history entry, multitouch cancellation and Escape. Outward extension is intentionally not enabled. Tests simulate actual mouse edge drags for both edges, cancellation, no mutation during preview and outward no-op. Device touch and Windows integration remain pending. No DSP/Tools or original WAV changes.

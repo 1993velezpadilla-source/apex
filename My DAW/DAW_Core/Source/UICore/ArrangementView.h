@@ -316,6 +316,9 @@ trackManager_.addListener(this);
     bool splitAlternatePlaylistClipChecked(const TrackID& track,const juce::String& lane,int64_t cursor)
     { return core_ && core_->splitAlternatePlaylistClipChecked(track,lane,cursor); }
 
+    int64_t snapPlaylistMoveDestination(int64_t original,int64_t requested) const
+    { return core_ ? core_->snapPlaylistMoveDestination(original,requested) : -1; }
+
     bool moveAlternatePlaylistClipChecked(const TrackID& track,const juce::String& lane,const ClipID& id,int64_t from,int64_t to)
     { return core_ && core_->moveAlternatePlaylistClipChecked(track,lane,id,from,to); }
 
