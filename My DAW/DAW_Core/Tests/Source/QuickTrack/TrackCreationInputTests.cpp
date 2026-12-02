@@ -732,6 +732,137 @@ public:
 };
 static PlaylistAuditSessionLifecycleTests playlistAuditSessionLifecycleTests;
 
+#if APEX_ENABLE_TEST_HOOKS
+// A real JUCE hosted processor, with a physical fixed-delay ring and
+// matching reported latency. No external binary, no mocked audio output.
+class PlaylistHostedDelayProcessor final : public juce::AudioPluginInstance
+{
+public:
+    static constexpr int latency=73;
+    PlaylistHostedDelayProcessor():juce::AudioPluginInstance(BusesProperties()
+        .withInput("Input",juce::AudioChannelSet::stereo(),true)
+        .withOutput("Output",juce::AudioChannelSet::stereo(),true))
+    {setLatencySamples(latency);}
+    const juce::String getName() const override{return "APEX Playlist Delay Fixture";}
+    void prepareToPlay(double,int) override
+    {for(auto& ch:ring_)ch.fill(0.f);cursor_=0;processed=0;}
+    void releaseResources() override{}
+    bool isBusesLayoutSupported(const BusesLayout& layout) const override
+    {return layout.getMainInputChannels()==2 && layout.getMainOutputChannels()==2;}
+    void processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer&) override
+    {
+        for(int i=0;i<b.getNumSamples();++i)
+        {
+            for(int ch=0;ch<2;++ch)
+            {
+                const auto input=b.getSample(ch,i);
+                b.setSample(ch,i,ring_[ch][cursor_]);
+                ring_[ch][cursor_]=input;
+            }
+            cursor_=(cursor_+1)%latency;
+            ++processed;
+        }
+        if(auto* transport=restartTransportOnNextBlock)
+        {
+            restartTransportOnNextBlock=nullptr;
+            transport->applyPlayRT(transport->getPosition());
+        }
+    }
+    void processBlock(juce::AudioBuffer<double>&,juce::MidiBuffer&) override{}
+    bool hasEditor() const override{return false;}
+    juce::AudioProcessorEditor* createEditor() override{return nullptr;}
+    bool acceptsMidi() const override{return false;}
+    bool producesMidi() const override{return false;}
+    double getTailLengthSeconds() const override{return 73.0/44100.0;}
+    int getNumPrograms() override{return 1;}
+    int getCurrentProgram() override{return 0;}
+    void setCurrentProgram(int) override{}
+    const juce::String getProgramName(int) override{return {};}
+    void changeProgramName(int,const juce::String&) override{}
+    void getStateInformation(juce::MemoryBlock&) override{}
+    void setStateInformation(const void*,int) override{}
+    void fillInPluginDescription(juce::PluginDescription& d) const override
+    {
+        d.name=getName();d.descriptiveName=d.name;d.pluginFormatName="APEX Test";
+        d.manufacturerName="APEX";d.version="1";d.uniqueId=0x504c4431;
+        d.deprecatedUid=d.uniqueId;d.numInputChannels=2;d.numOutputChannels=2;
+    }
+    int64_t processed=0; // single-thread fixture
+    TransportController* restartTransportOnNextBlock=nullptr;
+private:
+    std::array<std::array<float,latency>,2> ring_{};
+    int cursor_=0;
+};
+
+class PlaylistHostedLatencyTests final : public juce::UnitTest
+{
+public:
+    PlaylistHostedLatencyTests():juce::UnitTest("playlist.hosted.latency.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        beginTest("Actual hosted processor delays nonuniform stereo without segment resets");
+        auto chain=std::make_shared<PluginChainCore>();
+        chain->prepare(44100.0,512);
+        auto plugin=std::make_unique<PlaylistHostedDelayProcessor>();
+        auto* probe=plugin.get();
+        const int slot=chain->appendPluginInstanceForTesting(std::move(plugin));
+        expectEquals(slot,0);if(slot!=0)return;
+        expectEquals(chain->totalLatencySamples(),73);
+        const auto signal=[](int i,int ch)
+        {return i<0?0.f:static_cast<float>((i*(ch?13:7)+ch*19)%127-63)/64.f;};
+        int offset=0;
+        for(int repeat=0;repeat<12;++repeat)
+            for(int count:{31,173,64,244})
+            {
+                juce::AudioBuffer<float> b(2,count);
+                for(int ch=0;ch<2;++ch)
+                    for(int i=0;i<count;++i)b.setSample(ch,i,signal(offset+i,ch));
+                chain->processBlock(b,count);
+                for(int ch=0;ch<2;++ch)
+                    for(int i=0;i<count;++i)
+                        expectWithinAbsoluteError(b.getSample(ch,i),signal(offset+i-73,ch),1.0e-6f);
+                offset+=count;
+            }
+        expect(probe->processed==offset);
+        beginTest("Real graph invokes the hosted latency processor once per planned segment");
+        EngineHarness h;
+        auto* track=h.addTrack("Hosted latency");
+        expect(track!=nullptr);if(!track)return;
+        auto chains=std::make_shared<AudioEngine::PluginChainSnapshotMap>();
+        (*chains)[track->getID()]=chain;
+        auto latencies=std::make_shared<AudioEngine::ChainLatencyMap>();
+        (*latencies)[track->getID()]=chain->totalLatencySamples();
+        h.engine.publishPluginChainsSnapshot(chains);
+        h.engine.publishChainLatencies(latencies);
+        h.engine.markMasterPdcDirty();
+        h.transport.setPosition(1024);h.transport.play();
+        h.transport.setLoopRange(1024,1216);h.transport.setLooping(true);
+        juce::AudioBuffer<float> out(2,512);
+        const juce::AudioSourceChannelInfo range(out);
+        const auto before=probe->processed;
+        expect(!h.engine.processPlaylistLoopForTests(range,2));
+        expect(probe->processed==before);
+        expect(h.engine.processPlaylistLoopForTests(range,3));
+        expect(probe->processed==before+512);
+        expect(h.transport.getPosition()==1152);
+        beginTest("Explicit transport command during first segment prevents further QA dispatch");
+        h.transport.setPosition(1024);
+        for(int ch=0;ch<2;++ch)
+            for(int i=0;i<512;++i)out.setSample(ch,i,-0.75f);
+        const auto restartBefore=probe->processed;
+        probe->restartTransportOnNextBlock=&h.transport;
+        expect(!h.engine.processPlaylistLoopForTests(range,3));
+        expect(probe->processed==restartBefore+192);
+        expect(h.transport.getPosition()==1024);
+        for(int ch=0;ch<2;++ch)
+            for(int i=192;i<512;++i)expectEquals(out.getSample(ch,i),-0.75f);
+        h.transport.stop();
+        h.engine.publishPluginChainsSnapshot(nullptr);
+    }
+};
+static PlaylistHostedLatencyTests playlistHostedLatencyTests;
+#endif
+
 class PlaylistSegmentPdcProofTests final : public juce::UnitTest
 {
 public:
