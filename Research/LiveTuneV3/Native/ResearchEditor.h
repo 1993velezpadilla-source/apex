@@ -229,6 +229,17 @@ public:
         resized();repaint();
     }
     bool isAdvanced() const noexcept{return advanced;}
+    // Inspect exactly the same measured geometry used by the live paint path.
+    bool selectorGeometryValid() {
+        for(auto& c:choices){
+            const auto v=Skin::valueBounds(c);
+            const auto f=Skin::valueFont(c);
+            if(f.getStringWidthFloat(c.getText())>float(v.getWidth())+.01f)return false;
+            const juce::Rectangle<int> arrow(v.getRight()+4,v.getCentreY()-3,9,7);
+            if(!c.getLocalBounds().contains(v)||!c.getLocalBounds().contains(arrow)||v.intersects(arrow))return false;
+        }
+        return true;
+    }
     void paint(juce::Graphics& g) override{
         g.fillAll(base());auto b=getLocalBounds().toFloat().reduced(5);
         g.setColour(panel());g.fillRoundedRectangle(b,10.f);g.setColour(border());g.drawRoundedRectangle(b,10.f,1.f);
@@ -269,8 +280,9 @@ public:
         if(getWidth()>getHeight()*1.15f){
             auto left=body.removeFromLeft(body.getWidth()*29/100);
             auto right=body.removeFromRight(left.getWidth());
+            const int heroD=std::min(body.getWidth(),body.getHeight());
             auto side=[&](juce::Rectangle<int> r,int i){
-                const int d=std::min(r.getWidth(),std::max(1,r.getHeight()-20));
+                const int d=std::min({r.getWidth(),std::max(1,r.getHeight()-20),std::max(1,heroD*64/100)});
                 auto group=r.withSizeKeepingCentre(d,d+20);
                 labels[size_t(i-1)].setBounds(group.removeFromTop(20));
                 knobs[size_t(i)].setBounds(group);
