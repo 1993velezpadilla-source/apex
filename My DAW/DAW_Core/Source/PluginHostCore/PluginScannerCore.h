@@ -16,6 +16,7 @@
 #include "../LimiterCore/ApexLimiterProcessor.h"
 #include "../DelayCore/ApexBubblegumDelayProcessor.h"
 #include "../ReverieCore/ApexReverieProcessor.h"
+#include "../LiveTuneV3Core/ApexLiveTuneV3Processor.h"
 
 namespace DAW {
 
@@ -389,11 +390,12 @@ private:
     // APEX Tune Live remains intrinsic, including after a clean rescan.
     void seedNativeTuneLiveEntry()
     {
-        // Remove the retired Studio entry even on upgrades with an old cache.
-        // The native format still restores existing Studio instances unchanged.
+        // Remove older tuner entries from discovery, not project restoration.
         cache_.remove(APEX::TuneLive::Processor::kFileOrIdentifier);
-        cache_.cacheFromDescription (DAW::ApexNativePluginFormat::createTuneLiveDescription (
-            APEX::TuneLive::Processor::Engine::Tracking));
+        cache_.remove(APEX::TuneLive::Processor::kTrackingIdentifier);
+        auto tune=std::make_unique<apex::v3::native::Processor>();
+        juce::PluginDescription description;tune->fillInPluginDescription(description);
+        cache_.cacheFromDescription(description);
     }
 
     void savePersistentData()

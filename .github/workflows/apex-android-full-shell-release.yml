@@ -143,7 +143,10 @@ jobs:
           # Allow portrait + landscape under Android auto-rotate preferences;
           # packaging is NOT a device rotation test.
           grep -q 'android:screenOrientation="user"' "$MANIFEST"
-          if [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-tunelive-20261123" ]]; then
+          if [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-live-tune-v3-validation" ]]; then
+            grep -q "com.xziel.apex.livetunev3daw.ApexImmersiveActivity" "$MANIFEST"
+            test -s "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/java/com/xziel/apex/livetunev3daw/ApexImmersiveActivity.java"
+          elif [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-tunelive-20261123" ]]; then
             grep -q "com.xziel.apex.tunelivepreview.ApexImmersiveActivity" "$MANIFEST"
             test -s "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/java/com/xziel/apex/tunelivepreview/ApexImmersiveActivity.java"
           elif [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-frame-cache" ]]; then
@@ -230,6 +233,8 @@ jobs:
             if [[ "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" == "feature/mobile-portrait-premium-gui-20261130" ]]; then
               source_sha="$(git rev-parse --short=8 HEAD)"
               output="android-release-real-apk/APEX-Mobile-Premium-GUI-${source_sha}-ARM64-${found}.apk"
+            elif [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-live-tune-v3-validation" ]]; then
+              output="android-release-real-apk/APEX-Live-Tune-V3-DAW-${GITHUB_SHA:0:8}-ARM64-${found}.apk"
             elif [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-tunelive-20261123" ]]; then
               output="android-release-real-apk/APEX-Mobile-TuneLive-${GITHUB_SHA:0:8}-ARM64-${found}.apk"
             elif [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-frame-cache" ]]; then

@@ -1,0 +1,168 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "DSP/PitchShifter.h"
+#include "ApexLiveTuneV3Editor.h"
+#include <memory>
+
+// Native vocal insert. Host owns the device, monitoring and transport.
+// The reported latency is the nominal unity-ratio transport delay;
+// variable-delay pitch shifting still requires host/PDC certification.
+namespace apex::v3::native {
+class Processor final : public juce::AudioPluginInstance {
+public:
+    static constexpr int uniqueId=0x41544c33;
+    // Evo manual specifies detune +/-100 cents around concert A440.
+    static constexpr float a4Min=415.3047f, a4Max=466.16376f;
+    static constexpr const char* identifier="APEX::LiveTuneV3";
+    static constexpr const char* pluginName="APEX Live Tune V3";
+    Processor():juce::AudioPluginInstance(BusesProperties()
+        .withInput("Input",juce::AudioChannelSet::mono(),true)
+        .withOutput("Output",juce::AudioChannelSet::mono(),true)),
+        state(*this,nullptr,"APEXLiveTuneV3",layout()),
+        engine(std::make_unique<VocalCorrectionPrototype>()) {
+        speed=state.getRawParameterValue("retune");
+        human=state.getRawParameterValue("humanize");
+        flex=state.getRawParameterValue("flex");
+        a4=state.getRawParameterValue("a4");
+        range=state.getRawParameterValue("range");
+        key=state.getRawParameterValue("key");
+        scale=state.getRawParameterValue("scale");
+        bypass=state.getRawParameterValue("bypass");
+    }
+    const juce::String getName() const override {return pluginName;}
+    void fillInPluginDescription(juce::PluginDescription& d) const override {
+        d.name=d.descriptiveName=getName();
+        d.fileOrIdentifier=identifier;d.pluginFormatName="APEX Native";
+        d.manufacturerName="APEX";d.category="Pitch Shift";d.version="3.3.0";
+        d.uniqueId=d.deprecatedUid=uniqueId;d.isInstrument=false;
+        d.numInputChannels=d.numOutputChannels=1;
+    }
+    bool isBusesLayoutSupported(const BusesLayout& b) const override{
+        return b.getMainInputChannelSet()==juce::AudioChannelSet::mono()
+            &&b.getMainOutputChannelSet()==juce::AudioChannelSet::mono();
+    }
+    void prepareToPlay(double rate,int block) override{
+        sr=rate;
+        setRateAndBufferSizeDetails(rate,block);
+        reset();
+        setLatencySamples(ready?engine->nominalDelaySamples():0);
+    }
+    void reset() override{
+        ready=engine->prepare(sr,TransportProfile::Standard25ms,AcquisitionProfile::ExperimentalRecent10ms);
+        visual.peak.store(0.f,std::memory_order_relaxed);
+        visual.notes.store(0,std::memory_order_relaxed);
+        bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;
+    }
+    void releaseResources() override{ready=false;visual.peak.store(0.f,std::memory_order_relaxed);visual.notes.store(0,std::memory_order_relaxed);bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;}
+    void processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,bypass->load(std::memory_order_relaxed)>=.5f);}
+    juce::AudioProcessorParameter* getBypassParameter() const override{return state.getParameter("bypass");}
+    void processBlockBypassed(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,true);}
+    double getTailLengthSeconds() const override{return .06;}
+    bool acceptsMidi() const override{return false;}
+    bool producesMidi() const override{return false;}
+    bool isMidiEffect() const override{return false;}
+    int getNumPrograms() override{return 1;}
+    int getCurrentProgram() override{return 0;}
+    void setCurrentProgram(int) override{}
+    const juce::String getProgramName(int) override{return {};}
+    void changeProgramName(int,const juce::String&) override{}
+    // UI telemetry only. Exposed to the isolated native acceptance harness.
+    VoiceVisualSignal& visualSignal() noexcept{return visual;}
+    bool hasEditor() const override{return true;}
+    juce::AudioProcessorEditor* createEditor() override{return new LiveTuneEditor(*this,state,visual);}
+    void getStateInformation(juce::MemoryBlock& dest) override{
+        if(auto xml=state.copyState().createXml())copyXmlToBinary(*xml,dest);
+    }
+    void setStateInformation(const void* data,int bytes) override{
+        if(auto xml=getXmlFromBinary(data,bytes))
+            if(xml->hasTagName(state.state.getType()))state.replaceState(juce::ValueTree::fromXml(*xml));
+    }
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout layout(){
+        juce::AudioProcessorValueTreeState::ParameterLayout p;
+        p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("retune",1),"Retune Speed",0.f,400.f,20.f));
+        p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("humanize",1),"Humanize",0.f,1.f,0.f));
+        p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("flex",1),"Flex Tune",0.f,1.f,0.f));
+        p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("a4",1),"A4 Reference",juce::NormalisableRange<float>{a4Min,a4Max,0.f},440.f));
+        p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("range",1),"Vocal Range",juce::StringArray{"Full","Baritone / Bass","Alto / Tenor","Soprano"},0));
+        p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("key",1),"Key",juce::StringArray{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"},0));
+        p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("scale",1),"Scale",juce::StringArray{"Chromatic","Major","Minor"},0));
+        p.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("bypass",1),"Bypass",false));
+        return p;
+    }
+    VoiceVisualSignal visual;
+    juce::AudioProcessorValueTreeState state;
+    std::unique_ptr<VocalCorrectionPrototype> engine;
+    std::atomic<float>* speed=nullptr,*human=nullptr,*flex=nullptr,*a4=nullptr,*range=nullptr,*key=nullptr,*scale=nullptr,*bypass=nullptr;
+    std::array<float,4096> bypassHistory{};
+    int bypassWrite=0;
+    bool bypassInitialized=false;
+    double bypassBlend=0;
+    double sr=0;
+    bool ready=false;
+    static float read(const std::atomic<float>* p,float fallback,float lo,float hi) noexcept{
+        const float v=p->load(std::memory_order_relaxed);
+        return std::isfinite(v)?std::clamp(v,lo,hi):fallback;
+    }
+    void render(juce::AudioBuffer<float>& buffer,bool bypass) noexcept{
+        if(!ready||buffer.getNumChannels()!=1){buffer.clear();return;}
+        Controls c{};
+        c.retuneMs=read(speed,20,0,400);c.humanize=read(human,0,0,1);c.flexTune=read(flex,0,0,1);c.a4=read(a4,440,a4Min,a4Max);
+        c.vocalRange=static_cast<VocalRange>(int(std::lround(read(range,0,0,3))));
+        c.root=unsigned(std::lround(read(key,0,0,11)));
+        const int mode=int(std::lround(read(scale,0,0,2)));
+        c.mask=mode==1?0xAB5:mode==2?0x5AD:0xFFF;
+        if(!engine->setControls(c)){buffer.clear();return;}
+        float* x=buffer.getWritePointer(0);
+        const int delay=engine->nominalDelaySamples();
+        // Fixed-size chunks; no allocation or per-sample engine dispatch.
+        // Initial bypass state is immediate after reset. Subsequent changes
+        // crossfade over 5 ms; only the transition mixes wet and delayed dry.
+        const double target=bypass?1.:0.;
+        if(!bypassInitialized){bypassBlend=target;bypassInitialized=true;}
+        const double step=1./std::max(1,int(std::round(sr*.005)));
+        const bool meter=visual.enabled.load(std::memory_order_relaxed)&&!bypass;
+        float inputPeak=0.f;
+        std::array<float,256> delayed{};
+        for(int offset=0;offset<buffer.getNumSamples();){
+            const int count=std::min(256,buffer.getNumSamples()-offset);
+            for(int i=0;i<count;++i){
+                float& sample=x[offset+i];
+                if(!std::isfinite(sample))sample=0;
+                if(meter)inputPeak=std::max(inputPeak,std::abs(sample));
+                delayed[i]=bypassHistory[(bypassWrite+int(bypassHistory.size())-delay)%int(bypassHistory.size())];
+                bypassHistory[bypassWrite]=sample;
+                bypassWrite=(bypassWrite+1)%int(bypassHistory.size());
+            }
+            engine->process(x+offset,x+offset,count);
+            for(int i=0;i<count;++i){
+                if(bypassBlend<target)bypassBlend=std::min(target,bypassBlend+step);
+                else if(bypassBlend>target)bypassBlend=std::max(target,bypassBlend-step);
+                if(bypassBlend>=1.)x[offset+i]=delayed[i];
+                else if(bypassBlend>0.)x[offset+i]=float((1.-bypassBlend)*x[offset+i]+bypassBlend*delayed[i]);
+            }
+            offset+=count;
+        }
+        if(meter){
+            // Preserve short peaks across multiple callbacks before the UI
+            // consumes the meter. Single audio producer, one UI consumer.
+            const float peak=std::min(1.f,inputPeak);
+            float previous=visual.peak.load(std::memory_order_relaxed);
+            for(int attempt=0;attempt<2&&previous<peak;++attempt)
+                if(visual.peak.compare_exchange_strong(previous,peak,std::memory_order_relaxed))break;
+            int pair=0;
+            const double hz=engine->detectedHz();
+            const int target=engine->targetNote();
+            if(inputPeak>1.e-4f&&std::isfinite(hz)&&hz>0.&&target>=0){
+                const double midi=69.+12.*std::log2(hz/c.a4);
+                if(std::isfinite(midi)&&midi>=-.5&&midi<127.5)
+                    pair=VoiceVisualSignal::pack(int(std::lround(midi)),target);
+            }
+            visual.notes.store(pair,std::memory_order_relaxed);
+        }else{
+            visual.peak.store(0.f,std::memory_order_relaxed);
+            visual.notes.store(0,std::memory_order_relaxed);
+        }
+    }
+};
+}

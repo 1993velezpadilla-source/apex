@@ -9,6 +9,7 @@
 #include "../LimiterCore/ApexLimiterProcessor.h"
 #include "../DelayCore/ApexBubblegumDelayProcessor.h"
 #include "../ReverieCore/ApexReverieProcessor.h"
+#include "../LiveTuneV3Core/ApexLiveTuneV3Processor.h"
 #include "../TuneLiveCore/ApexTuneLiveProcessor.h"
 
 namespace DAW {
@@ -82,10 +83,11 @@ public:
         APEX::Reverie::Processor reveriePrototype;
         reveriePrototype.fillInPluginDescription(reverie);
         results.add(new juce::PluginDescription(reverie));
-        // Only the zero-PDC Tracking engine is offered for new inserts.
-        // Keep Studio's original identity in the restoration factory below.
-        results.add (new juce::PluginDescription (
-            createTuneLiveDescription (APEX::TuneLive::Processor::Engine::Tracking)));
+        // V3 is the only advertised vocal tuner in this validation build.
+        // Both old identities remain available in the restoration factory.
+        auto tune=std::make_unique<apex::v3::native::Processor>();
+        juce::PluginDescription tuneDesc;tune->fillInPluginDescription(tuneDesc);
+        results.add(new juce::PluginDescription(tuneDesc));
     }
 
     /** The manager matches on getName() AND this predicate; accept every
@@ -102,7 +104,8 @@ public:
             || fileOrIdentifier == APEX::Delay::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::TuneLive::Processor::kFileOrIdentifier
-            || fileOrIdentifier == APEX::TuneLive::Processor::kTrackingIdentifier;
+            || fileOrIdentifier == APEX::TuneLive::Processor::kTrackingIdentifier
+            || fileOrIdentifier == apex::v3::native::Processor::identifier;
     }
 
     juce::String getNameOfPluginFromIdentifier (const juce::String& fileOrIdentifier) override
@@ -127,6 +130,8 @@ public:
             return APEX::TuneLive::Processor::kPluginName;
         if (fileOrIdentifier == APEX::TuneLive::Processor::kTrackingIdentifier)
             return APEX::TuneLive::Processor::kTrackingName;
+        if (fileOrIdentifier == apex::v3::native::Processor::identifier)
+            return apex::v3::native::Processor::pluginName;
         return {};
     }
 
@@ -155,7 +160,10 @@ public:
             || (desc.uniqueId == APEX::Reverie::Processor::kUniqueId
                 && desc.pluginFormatName.equalsIgnoreCase(kFormatName)
                 && desc.fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier)
-            || isTuneLiveDescription (desc);
+            || isTuneLiveDescription (desc)
+            || (desc.uniqueId == apex::v3::native::Processor::uniqueId
+                && desc.pluginFormatName.equalsIgnoreCase(kFormatName)
+                && desc.fileOrIdentifier == apex::v3::native::Processor::identifier);
     }
 
     bool canScanForPlugins() const override { return false; }
@@ -223,6 +231,10 @@ protected:
                     ? Tune::Engine::Tracking : Tune::Engine::Studio;
                 instance = std::make_unique<Tune> (engine);
             }
+            else if (description.uniqueId == apex::v3::native::Processor::uniqueId
+                && description.pluginFormatName.equalsIgnoreCase(kFormatName)
+                && description.fileOrIdentifier == apex::v3::native::Processor::identifier)
+                instance = std::make_unique<apex::v3::native::Processor>();
             else
                 error = "Not an APEX native plugin (identifier="
                     + description.fileOrIdentifier + ").";

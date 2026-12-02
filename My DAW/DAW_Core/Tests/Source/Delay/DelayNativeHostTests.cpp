@@ -30,18 +30,23 @@ public:
         juce::OwnedArray<juce::PluginDescription> results;
         native.findAllTypesForFile(results,{});
         expectEquals(results.size(),8,"eight visible APEX Native processors");
-        int trackingMatches=0;
+        int tuneMatches=0;
         int limiterMatches=0;
         int precisionMatches=0;
         for(const auto* item:results)
         {
             expect(item->fileOrIdentifier!="APEX::C4","unfinished C4 is not advertised");
             expect(item->fileOrIdentifier!="APEX::TuneLive","legacy Studio Tune Live is not advertised");
-            if(item->fileOrIdentifier==APEX::TuneLive::Processor::kTrackingIdentifier) ++trackingMatches;
+            expect(item->fileOrIdentifier!=APEX::TuneLive::Processor::kTrackingIdentifier,"legacy Tracking is not advertised");
+            if(item->fileOrIdentifier==apex::v3::native::Processor::identifier) ++tuneMatches;
             if (item->fileOrIdentifier=="APEX::BubblegumLimiter") ++limiterMatches;
             if (item->fileOrIdentifier=="APEX::PrecisionC3") ++precisionMatches;
         }
-        expectEquals(trackingMatches,1,"one visible Tune Live identity");
+        expectEquals(tuneMatches,1,"one visible Live Tune V3 identity");
+        for(auto engine:{APEX::TuneLive::Processor::Engine::Studio,APEX::TuneLive::Processor::Engine::Tracking}){
+            auto legacy=DAW::ApexNativePluginFormat::createTuneLiveDescription(engine);
+            expect(native.doesPluginStillExist(legacy),"legacy tuner project restore retained");
+        }
         expectEquals(limiterMatches,1,"new limiter is advertised exactly once");
         expectEquals(precisionMatches,1,"second compressor is advertised exactly once");
         juce::PluginDescription description;

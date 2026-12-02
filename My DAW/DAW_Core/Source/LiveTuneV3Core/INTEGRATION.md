@@ -1,0 +1,5 @@
+# Live Tune V3 native integration candidate
+
+Ported from isolated commit 08c558be2dfc115a0733233d663779d6fb95e935. This is a vocal mono insert; APEX host adapts its stereo engine to the mono layout (downmix L/R, duplicate mono output). Do not represent this as stereo-transparent pitch processing. Host owns sample rate, buffers, permissions, monitoring, audio devices and stop. No standalone monitor or Settings page is shipped. Power is an automatable saved bypass parameter; the processor keeps its existing 5 ms transition and nominal 25 ms delay. Effective pitch-shift delay is variable; host PDC, actual track recording, CPU, Android device/USB and listening acceptance remain release gates. No vendor parity claim. Main must not receive this candidate until integration tests and acceptance pass.
+
+Android validation branch: based on 80cae4da4abca5332c6f910e0ab586ed9f1323c9. V3 replaces legacy tuner discovery only; both ATL1 and ATL2 factories remain unchanged. Preview uses independent package com.xziel.apex.livetunev3daw to avoid overwriting the existing app. Release-optimized preview signing is not production signing.
