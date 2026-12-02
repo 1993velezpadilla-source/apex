@@ -59,17 +59,31 @@ public:
             g.drawFittedText("Back",getLocalBounds().reduced(3),juce::Justification::centred,1);
         }else{
             const bool live=getToggleState();
-            const auto tint=juce::Colour(live?0xff00c8ff:0xff788292);
+            const auto pink=juce::Colour(0xffff1678);
+            const auto blue=juce::Colour(0xff00c8ff);
+            const auto purple=juce::Colour(0xff813cff);
+            const auto graphite=juce::Colour(0xff788292);
             juce::Path ring;
             ring.addCentredArc(c.x,c.y,8.f,8.f,0.f,.60f,juce::MathConstants<float>::twoPi-.60f,true);
             juce::Path stem;stem.startNewSubPath(c.x,c.y-10.f);stem.lineTo(c.x,c.y-1.f);
+            const auto stroke=juce::PathStrokeType(1.65f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded);
             if(live){
-                g.setColour(tint.withAlpha(.16f));
+                // Same APEX accent family as the Retune/Humanize/Flex dials.
+                // No animation or glow when monitoring is stopped.
+                juce::ColourGradient aura(pink.withAlpha(.17f),c.x-13.f,c.y,
+                                         blue.withAlpha(.16f),c.x+13.f,c.y,false);
+                aura.addColour(.5,purple.withAlpha(.12f));
+                g.setGradientFill(aura);
                 g.fillEllipse(c.x-13.f,c.y-13.f,26.f,26.f);
+                juce::ColourGradient energy(pink,c.x-9.f,c.y,blue,c.x+9.f,c.y,false);
+                energy.addColour(.5,purple.interpolatedWith(pink,.45f));
+                g.setGradientFill(energy);g.strokePath(ring,stroke);
+                g.setColour(pink.interpolatedWith(juce::Colours::white,.38f));
+                g.strokePath(stem,stroke);
+            }else{
+                g.setColour(graphite);
+                g.strokePath(ring,stroke);g.strokePath(stem,stroke);
             }
-            g.setColour(tint);
-            auto stroke=juce::PathStrokeType(1.65f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded);
-            g.strokePath(ring,stroke);g.strokePath(stem,stroke);
         }
     }
 private:
