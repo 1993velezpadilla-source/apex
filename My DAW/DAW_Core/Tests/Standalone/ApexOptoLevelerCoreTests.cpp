@@ -401,6 +401,29 @@ static void testDryFastPathKeepsOpticalStateWarm()
     }
 }
 
+static void testQuietStateAndDrySubnormals()
+{
+    for (double rate : {44100.0,48000.0,96000.0})
+    {
+        ApexOptoLevelerCore dsp; OptoParameters p;
+        p.peakReduction=80; p.emphasis=1; p.bypass=true;
+        dsp.setParameters(p); dsp.prepare(rate);
+        const float tiny=std::numeric_limits<float>::denorm_min();
+        std::vector<float> a{tiny,-tiny,0.f,-0.f,1.e-32f,-1.e-32f};
+        const auto original=a;
+        dsp.process(a.data(),nullptr,static_cast<int>(a.size()));
+        assert(std::memcmp(a.data(),original.data(),a.size()*sizeof(float))==0);
+        near(dsp.getGainReductionDb(),0,1.e-15);
+        near(dsp.getCompressionMemory(),0,1.e-15);
+        p.bypass=false; dsp.setParameters(p);
+        std::vector<float> quiet(8192,0.f);
+        dsp.process(quiet.data(),nullptr,static_cast<int>(quiet.size()));
+        for(float x:quiet) assert(x==0.f);
+        near(dsp.getGainReductionDb(),0,1.e-15);
+        near(dsp.getCompressionMemory(),0,1.e-15);
+    }
+}
+
 int main()
 {
     std::cerr << "dry\n"; testDryAndSilence(); std::cerr << "compress\n"; testCompressionAndStereoLink(); std::cerr << "release\n";testTwoStageRelease();
@@ -413,5 +436,6 @@ int main()
     testPeakReductionZeroUsesContinuousOpticalRelease();
     testExactDryHeadroomAndEmphasisAutomation();
     testDryFastPathKeepsOpticalStateWarm();
-    std::cout<<"APEX Opto Core: 13 suites PASS (algorithm scaffold only; no hardware match claim)\n";
+    testQuietStateAndDrySubnormals();
+    std::cout<<"APEX Opto Core: 14 suites PASS (algorithm scaffold only; no hardware match claim)\n";
 }
