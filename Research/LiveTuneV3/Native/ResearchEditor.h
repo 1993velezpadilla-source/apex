@@ -99,12 +99,19 @@ class ResearchEditor final : public juce::AudioProcessorEditor {
             g.drawFittedText(value,valueBounds.toNearestInt(),juce::Justification::centred,1);
         }
         juce::Font getComboBoxFont(juce::ComboBox& c) override{
-            return font(std::clamp(float(c.getWidth())*.13f,10.f,15.f),true);
+            return valueFont(c);
         }
         // Layout the real JUCE label only as wide as its value; paint the
         // arrow adjacent to the measured string. Whole component is hit target.
+        static juce::Font valueFont(const juce::ComboBox& c){
+            float size=std::clamp(float(c.getWidth())*.13f,10.f,15.f);
+            const float available=float(std::max(1,c.getWidth()-16));
+            auto f=font(size,true);
+            while(size>8.f&&f.getStringWidthFloat(c.getText())>available){size-=.5f;f=font(size,true);}
+            return f;
+        }
         static juce::Rectangle<int> valueBounds(juce::ComboBox& c){
-            const auto f=font(std::clamp(float(c.getWidth())*.13f,10.f,15.f),true);
+            const auto f=valueFont(c);
             const int maxWidth=std::max(1,c.getWidth()-16);
             const int tw=std::min(maxWidth,juce::roundToInt(std::ceil(f.getStringWidthFloat(c.getText()))));
             return {(c.getWidth()-tw-14)/2,c.getHeight()/2,tw,c.getHeight()/2};
@@ -129,7 +136,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor {
             g.setColour(muted());g.setFont(lf);g.drawText(label,lx+iw+gap,0,lw+2,h/2,juce::Justification::centredLeft);
             const auto v=valueBounds(c);
             g.setColour(ink());g.setFont(getComboBoxFont(c));
-            g.drawFittedText(c.getText(),v,juce::Justification::centred,1);
+            g.drawText(c.getText(),v,juce::Justification::centred,true);
             const float ax=float(v.getRight()+4),ay=float(v.getCentreY());
             juce::Path arrow;arrow.startNewSubPath(ax,ay-2);arrow.lineTo(ax+4,ay+2);arrow.lineTo(ax+8,ay-2);
             g.setColour(muted());g.strokePath(arrow,juce::PathStrokeType(1.4f));
