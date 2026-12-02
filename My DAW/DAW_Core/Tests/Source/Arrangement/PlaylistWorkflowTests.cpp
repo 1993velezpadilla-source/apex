@@ -1739,31 +1739,47 @@ public:
             track->showPlaylistAsMain("main"); track->setTargetPlaylist("main");
             if(auditionBefore) track->soloPlaylistLane(laneA);
             const auto before=track->getPlaylistState();
+            int notifications=0;
+            uint64_t revision=0;
+            bool applied=false;
+            core.onPlaylistEditCommitted=[&](const DAW::TrackID& id,uint64_t next,bool forward)
+            {
+                expect(id==track->getID());
+                expect(next==revision+1);
+                expect(next==core.playlistEditRevision());
+                revision=next;applied=forward;++notifications;
+            };
             expect(core.createPlaylistChecked(track->getID(),duplicate?laneA:juce::String()));
+            expectEquals(notifications,1);expect(applied);
             const auto created=track->getMainPlaylistId();
             expect(created!="main" && created!=laneA && created!=laneB);
             expect(track->getAuditionPlaylistId().isEmpty());
             // With no later navigation, command-owned role/audition changes
             // retain the existing exact snapshot Undo/Redo behavior.
             expect(history.undo());
+            expectEquals(notifications,2);expect(!applied);
             expect(track->getPlaylistState().isEquivalentTo(before));
             expectEquals(track->getAuditionPlaylistId(),auditionBefore?laneA:juce::String());
             expect(history.redo());
+            expectEquals(notifications,3);expect(applied);
             expectEquals(track->getMainPlaylistId(),created);
             expect(track->showPlaylistAsMain(laneA));
             expect(track->setTargetPlaylist(laneB));
             expect(track->soloPlaylistLane(laneB));
             stopped=false;
             expect(!history.undo()); // Still no structural edit during playback.
+            expectEquals(notifications,3);
             stopped=true;
             for(int cycle=0;cycle<8;++cycle)
             {
                 expect(history.undo());
+                expectEquals(notifications,4+2*cycle);expect(!applied);
                 expectEquals(static_cast<int>(track->getPlaylists().size()),3);
                 expectEquals(track->getMainPlaylistId(),laneA);
                 expectEquals(track->getTargetPlaylistId(),laneB);
                 expectEquals(track->getAuditionPlaylistId(),laneB);
                 expect(history.redo());
+                expectEquals(notifications,5+2*cycle);expect(applied);
                 expectEquals(static_cast<int>(track->getPlaylists().size()),4);
                 expectEquals(track->getMainPlaylistId(),laneA);
                 expectEquals(track->getTargetPlaylistId(),laneB);
