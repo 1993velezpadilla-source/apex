@@ -24,13 +24,33 @@ public:
         if(!snapshot)return false;
         for(const auto& clip:snapshot->clips)
             if(!clip || clip->track()!=track_)return false;
-        return exchange_.tryPublish(snapshot);
+        if(!exchange_.tryPublish(snapshot))return false;
+        freshPublication_=true;
+        return true;
+    }
+    // Single control-thread owner. A suspend invalidates prior publication
+    // permission, even if suspend/resume occur between audio blocks.
+    // Resume requires a successful publication AFTER the last suspension.
+    void suspend() noexcept
+    {
+        freshPublication_=false;
+        const auto previous=gate_.load(std::memory_order_relaxed);
+        gate_.store((previous+2u)&~1u,std::memory_order_release);
+    }
+    bool resume() noexcept
+    {
+        if(!freshPublication_)return false;
+        gate_.fetch_or(1u,std::memory_order_release);
+        return true;
     }
     void begin(int64_t position,int count,double rate,bool playing,bool discontinuity) noexcept
     {
         block_={};
-        if(discontinuity || !playing)coordinator_.reset();
-        if(!playing)return;
+        const auto gate=gate_.load(std::memory_order_acquire);
+        if(gate!=observedGate_ || discontinuity || !playing)
+            coordinator_.reset();
+        observedGate_=gate;
+        if(!playing || !(gate&1u))return;
         if(count<=0 || count>capacity_)
         {
             coordinator_.reset();
@@ -45,7 +65,8 @@ public:
     void compare(const TrackID& track,int64_t position,int count,
                  const juce::AudioBuffer<float>& legacy,bool complete) noexcept
     {
-        if(track!=track_ || !block_.to)return;
+        if(track!=track_ || !block_.to ||
+           gate_.load(std::memory_order_acquire)!=observedGate_)return;
         if(!complete || position!=position_ || count!=block_.count ||
            legacy.getNumChannels()!=2 || legacy.getNumSamples()<count)
         { ++rejected_;return; }
@@ -53,6 +74,7 @@ public:
         if(!PlaylistIdentityTransitionRender::addTrackBlock(block_,track,position,
                                                              shadow_,old_,next_))
         { ++rejected_;return; }
+        if(gate_.load(std::memory_order_acquire)!=observedGate_)return;
         if(block_.transitioning())
         {
             // The legacy generation can switch abruptly. Do not classify
@@ -67,6 +89,7 @@ public:
                 if(!std::isfinite(a)||!std::isfinite(b)||std::abs(a-b)>1.0e-6f)
                     different=true;
             }
+        if(gate_.load(std::memory_order_acquire)!=observedGate_)return;
         ++compared_;
         if(different)++mismatched_;
     }
@@ -81,6 +104,11 @@ private:
     Coordinator coordinator_;
     Coordinator::Block block_{};
     int64_t position_=0;
+    // Existing isolated audit fixtures start enabled. Application owners
+    // must suspend before initial capture and on every invalidation.
+    std::atomic<uint32_t> gate_{1};
+    uint32_t observedGate_=0; // callback thread only
+    bool freshPublication_=false; // single control thread only
     std::atomic<uint32_t> compared_{0},transitions_{0},rejected_{0},mismatched_{0};
 };
 }
