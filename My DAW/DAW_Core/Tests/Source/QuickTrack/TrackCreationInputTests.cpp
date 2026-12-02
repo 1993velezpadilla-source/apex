@@ -633,6 +633,51 @@ public:
             expectEquals(h.transport.playlistTransportEpoch(),seekEpoch);
             checkOutput(128);
             expectEquals(h.transport.playlistTransportEpoch(),seekEpoch);
+            beginTest("Loop boundary diagnostic coverage and recovery");
+            expect(!Audit::crossesLoopBoundary(100,64,50,164));
+            expect(Audit::crossesLoopBoundary(100,65,50,164));
+            expect(Audit::crossesLoopBoundary(100,512,90,110));
+            expect(Audit::crossesLoopBoundary(164,1,50,164));
+            expect(!Audit::crossesLoopBoundary(100,64,164,164));
+            expect(Audit::crossesLoopBoundary(100,1,-1,164));
+            expect(!Audit::crossesLoopBoundary(
+                std::numeric_limits<int64_t>::max()-1,1,0,
+                std::numeric_limits<int64_t>::max()));
+            expect(Audit::crossesLoopBoundary(
+                std::numeric_limits<int64_t>::max()-1,2,0,
+                std::numeric_limits<int64_t>::max()));
+            const auto edge=h.transport.getPosition();
+            h.transport.setLoopRange(edge-1024,edge+64);
+            h.transport.setLooping(true);
+            const auto preEdge=audit->counts();
+            juce::AudioBuffer<float> exact(2,64);
+            h.processInto(exact);
+            expect(h.transport.getPosition()==edge-1024);
+            const auto postEdge=audit->counts();
+            expectEquals(postEdge.compared,preEdge.compared+1);
+            expectEquals(postEdge.loopBoundarySkipped,preEdge.loopBoundarySkipped);
+            juce::AudioBuffer<float> contiguous(2,128);
+            h.processInto(contiguous);
+            const auto recoveredLoop=audit->counts();
+            expectEquals(recoveredLoop.compared,postEdge.compared+1);
+            const auto near=h.transport.getPosition();
+            // Deliberately shorter than the callback: multiple wraps would
+            // be required by a sample-accurate graph renderer.
+            h.transport.setLoopRange(near-16,near+31);
+            h.processInto(contiguous);
+            const auto skipped=audit->counts();
+            expectEquals(skipped.loopBoundarySkipped,recoveredLoop.loopBoundarySkipped+1);
+            expectEquals(skipped.compared,recoveredLoop.compared);
+            expectEquals(skipped.transitions,recoveredLoop.transitions);
+            expectEquals(skipped.mismatched,recoveredLoop.mismatched);
+            expectEquals(skipped.rejected,recoveredLoop.rejected);
+            expect(h.transport.getPosition()==near-16+(128-31)%47);
+            h.transport.setLooping(false);
+            h.processInto(contiguous);
+            const auto resumedLoop=audit->counts();
+            expectEquals(resumedLoop.compared,skipped.compared+1);
+            expectEquals(resumedLoop.transitions,skipped.transitions);
+            expectEquals(resumedLoop.mismatched,skipped.mismatched);
             h.transport.stop();
             expect(h.transport.playlistTransportEpoch()!=seekEpoch);
             h.processBlocks(2);
