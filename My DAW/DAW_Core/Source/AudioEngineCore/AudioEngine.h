@@ -438,7 +438,9 @@ public:
     using PluginChainSnapshotMap = std::map<TrackID, std::shared_ptr<PluginChainCore>>;
     void publishPluginChainsSnapshot(std::shared_ptr<const PluginChainSnapshotMap> snap) noexcept
     {
+        playlistChainPublication_.fetch_add(1,std::memory_order_acq_rel);
         std::atomic_store_explicit(&pluginChainsSnapshot_, std::move(snap), std::memory_order_release);
+        playlistChainPublication_.fetch_add(1,std::memory_order_release);
     }
     std::shared_ptr<const PluginChainSnapshotMap> getPluginChainsSnapshotRT() const noexcept
     {
@@ -522,10 +524,12 @@ public:
     using ChainLatencyMap = std::map<TrackID, int>;
     void publishChainLatencies(std::shared_ptr<const ChainLatencyMap> latencies) noexcept
     {
+        playlistLatencyPublication_.fetch_add(1,std::memory_order_acq_rel);
         std::atomic_store_explicit(&chainLatencies_, std::move(latencies), std::memory_order_release);
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
         graphPdcLatencyRevision_.fetch_add(1,std::memory_order_release);
 #endif
+        playlistLatencyPublication_.fetch_add(1,std::memory_order_release);
     }
     /** Acquire the current latency map (audio-thread safe, lock-free). */
     std::shared_ptr<const ChainLatencyMap> getChainLatenciesRT() const noexcept
@@ -1035,9 +1039,12 @@ public:
             position,output.numSamples,true,start,end,segmentBudget);
         if(plan.status()!=SoundEngine::PlaylistLoopSegmentPlan::Status::Ready)
             return false;
-        // QA stability gate: keep these immutable publications alive and
-        // verify their identities at each segment boundary. This is NOT
-        // an atomic graph adoption protocol; concurrent edits are unsupported.
+        // QA-only immutable publication pin. This does not freeze mutable
+        // Track/PluginChain objects or make independent publishers atomic.
+        if(playlistGraphPin_!=nullptr)return false;
+        const auto chainRevision=playlistChainPublication_.load(std::memory_order_acquire);
+        const auto latencyRevision=playlistLatencyPublication_.load(std::memory_order_acquire);
+        if((chainRevision&1u) || (latencyRevision&1u))return false;
         const auto graph=routing_->getSnapshotPublisher().get();
         if(!graph || !apexSoundEngineCore_.validateSnapshot(graph.get()) ||
            !std::isfinite(sampleRate_) || sampleRate_<=0.0)return false;
@@ -1052,7 +1059,9 @@ public:
                 transport_->playlistTransportEpoch()==epoch && sampleRate_==rate &&
                 liveInputBuffer_==nullptr && !postFaderRecordCaptureEnabled_ &&
                 routing_->getSnapshotPublisher().get()==graph &&
-                getPluginChainsSnapshotRT()==chains && getChainLatenciesRT()==latencies;
+                getPluginChainsSnapshotRT()==chains && getChainLatenciesRT()==latencies &&
+                playlistChainPublication_.load(std::memory_order_acquire)==chainRevision &&
+                playlistLatencyPublication_.load(std::memory_order_acquire)==latencyRevision;
         };
         // Check every slice's prepared capacity BEFORE modifying output.
         auto preflight=plan;
@@ -1062,6 +1071,19 @@ public:
                static_cast<std::size_t>(segment.count)>masterPdcScratchL_.size() ||
                static_cast<std::size_t>(segment.count)>masterPdcScratchR_.size())
                 return false;
+        if(!stable())return false;
+        const PlaylistGraphPin pin{graph,chains,latencies};
+        struct ResetPin
+        {
+            AudioEngine& engine;
+            bool completed=false;
+            ~ResetPin()
+            {
+                engine.playlistGraphPin_=nullptr;
+                if(!completed)engine.markMasterPdcDirty();
+            }
+        } resetPin{*this};
+        playlistGraphPin_=&pin;
         // Pin the automation lane generation across all subcallbacks.
         const apex::automation::AutomationLaneStore::ScopedRtPin outerPin(
             apex::automation::AutomationLaneStore::getInstance());
@@ -1077,6 +1099,9 @@ public:
             const juce::AudioSourceChannelInfo slice(
                 output.buffer,output.startSample+segment.offset,segment.count);
             before(segment.position, segment.count);
+            // The before stage may itself trigger a publication or seek.
+            // Do not enter graph DSP with an invalidated callback ticket.
+            if(!stable() || transport_->getPosition()!=segment.position)return false;
             process(slice);
             // A mid-dispatch failure may have produced partial QA output.
             // Never treat false as permission to re-render the whole buffer.
@@ -1091,7 +1116,8 @@ public:
             after(slice, segment.offset);
             if(!stable())return false;
         }
-        return stable() && transport_->getPosition()==plan.nextPosition();
+        resetPin.completed=stable() && transport_->getPosition()==plan.nextPosition();
+        return resetPin.completed;
     }
 
     /** Called on the audio thread. Fills the output buffer. */
@@ -1218,7 +1244,7 @@ public:
         // Zero locks in this path.
         if (routing_)
         {
-            auto snap = routing_->getSnapshotPublisher().get();
+            auto snap = playlistGraphPin_ ? playlistGraphPin_->graph : routing_->getSnapshotPublisher().get();
             auto automationSnap = automationManager_ != nullptr
                 ? automationManager_->getSnapshotPublisher().get()
                 : std::shared_ptr<const AutomationSnapshot>();
@@ -1651,6 +1677,16 @@ private:
     // Published per-track plugin-chain latency map (message thread publishes,
     // audio thread acquires). Read via getChainLatenciesRT() only.
     std::shared_ptr<const ChainLatencyMap> chainLatencies_;
+    // Single control writer per publication. Odd means publication in flight.
+    // Monotonic counters also detect re-publication of the same shared_ptr.
+    std::atomic<uint64_t> playlistChainPublication_{0}, playlistLatencyPublication_{0};
+    struct PlaylistGraphPin
+    {
+        std::shared_ptr<const RoutingSnapshot> graph;
+        std::shared_ptr<const PluginChainSnapshotMap> chains;
+        std::shared_ptr<const ChainLatencyMap> latencies;
+    };
+    const PlaylistGraphPin* playlistGraphPin_=nullptr; // QA audio thread only
 
     // C6: monitoring-PDC mode (default Bypass per product decision) and the
     // Reduced-mode compensation cap, computed in prepare().
@@ -2187,7 +2223,7 @@ private:
         routingBuffers_.syncFromSnapshot(snapshot, numSamples);
         pdcLines_.reserve(snapshot.edges.size() + 4);
 
-        auto latencies = getChainLatenciesRT();
+        auto latencies = playlistGraphPin_ ? playlistGraphPin_->latencies : getChainLatenciesRT();
         rebuildPdcLines(snapshot, latencies.get(), numSamples);
     }
 
@@ -2715,7 +2751,7 @@ private:
 
         // Refresh the per-block plugin-chain view from the published
         // snapshot (C3) — one atomic load per block, then lock-free finds.
-        pluginChainsBlockSnap_ = getPluginChainsSnapshotRT();
+        pluginChainsBlockSnap_ = playlistGraphPin_ ? playlistGraphPin_->chains : getPluginChainsSnapshotRT();
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
         // The Reader outlives ALL routed edge processing in this callback.
         // Its destructor only decreases an atomic counter (RCU retirement is
@@ -2813,7 +2849,7 @@ private:
             // pluginChains_ map here (previously a data race), and
             // MasterPdcCore::sync updates delay lines in place (no mass
             // free/clear of delay history).
-            auto latencies = getChainLatenciesRT();
+            auto latencies = playlistGraphPin_ ? playlistGraphPin_->latencies : getChainLatenciesRT();
             masterPdc_.syncRealtime(*snap, latencies.get(), numSamples);
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
             graphPdcLegacyResyncs_.fetch_add(1,std::memory_order_relaxed);
