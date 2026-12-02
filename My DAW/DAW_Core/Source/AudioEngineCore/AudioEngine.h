@@ -8,6 +8,7 @@
 #include "../RoutingCore/RoutingSnapshotPublisher.h"
 #include "../SoundEngineCore/ApexSoundEngineNucleus.h"
 #include "../SoundEngineCore/ApexClipGainFadeCore.h"
+#include "../SoundEngineCore/PlaylistCallbackAudit.h"
 #include "AudioFileManager.h"
 #include "VolumeRampCore.h"
 #include "ConnectionGainRampCore.h"
@@ -129,10 +130,20 @@ public:
 
     AudioEngine() = default;
 
+    // Research/QA only: configure or remove after device callbacks drain.
+    // No application feature enables this path. Publication is single-writer.
+    using PlaylistAudit=SoundEngine::PlaylistCallbackAudit;
+    void setPlaylistCallbackAuditForTests(std::unique_ptr<PlaylistAudit> audit) noexcept
+    {
+        playlistCallbackAudit_=std::move(audit);
+    }
+
     void setSubsystems(TrackManager* tracks, ClipManager* clips,
                        TransportController* transport, RoutingGraph* routing,
                        AudioFileManager* audioFiles = nullptr)
     {
+        // The audit is project-specific and must not retain an old project's PCM.
+        playlistCallbackAudit_.reset();
         tracks_     = tracks;
         clips_      = clips;
         transport_  = transport;
@@ -604,6 +615,7 @@ public:
 
     void prepare(double sampleRate, int blockSize)
     {
+        if(playlistCallbackAudit_)playlistCallbackAudit_->reset();
         // prepare() is entered only after the device/project callback gate has
         // drained admitted realtime work. Retire the previous block's chain
         // snapshot here so replacing it in processWithSnapshot() can never
@@ -779,6 +791,7 @@ public:
 
     void releaseResources()
     {
+        playlistCallbackAudit_.reset();
         // A device stop destroys this execution lifetime. If transport.stop()
         // happened after the last callback, engineWasPlaying_ still describes
         // the previous session and would otherwise synthesize its stop-fade on
@@ -842,12 +855,14 @@ public:
 
         if (!tracks_ || !transport_) return;
 
+        bool playlistExplicitSeek=false;
         if (pluginPlayheadInfo_ != nullptr)
         {
             int64_t requestedPosition = 0;
             if (pluginPlayheadInfo_->consumePendingSeek(requestedPosition))
             {
                 transport_->setPositionFromAudioThread((SamplePosition)requestedPosition);
+                playlistExplicitSeek=true;
                 DBG("[PluginPlayhead] plugin requested playhead seek samples=" << requestedPosition);
             }
         }
@@ -988,7 +1003,11 @@ public:
             if (snap && apexSoundEngineCore_.validateSnapshot(snap.get()))
             {
                 masterWasProcessed_ = false;
+                if(playlistCallbackAudit_)
+                    playlistCallbackAudit_->begin(effectivePosition,numSamples,sampleRate_,
+                        effectivePlaying,transportDiscontinuous || playlistExplicitSeek);
                 processWithSnapshot(snap.get(), output, numSamples, effectivePlaying, effectivePosition, anySolo, fbSnap.get(), automationSnap.get());
+                if(playlistCallbackAudit_)playlistCallbackAudit_->end();
                 apexSoundEngineCore_.finalizeMasterContract(masterWasProcessed_, renderContext, output);
                 apexSoundEngineCore_.sanitizeOutput(*output.buffer, output.startSample, numSamples);
             }
@@ -1125,6 +1144,7 @@ private:
     TransportController* transport_  = nullptr;
     RoutingGraph*        routing_    = nullptr;
     AudioFileManager*    audioFiles_ = nullptr;
+    std::unique_ptr<PlaylistAudit> playlistCallbackAudit_;
     // Published plugin-chain map (C3). pluginChainsBlockSnap_ is refreshed
     // once per block in processWithSnapshot() and used by all chain lookups.
     std::shared_ptr<const PluginChainSnapshotMap> pluginChainsSnapshot_;
@@ -2626,11 +2646,13 @@ private:
                                         track->getID(),trackBuf,numSamples);
 #endif
         bool liveInputWasAdded = false;
+        bool playlistLegacyComplete=false;
         if (clips_)
         {
             juce::ScopedTryLock cl(clips_->getLock());
             if (cl.isLocked())
             {
+                playlistLegacyComplete=true;
                 // thread_local: parallel track processing must not share one
                 // scratch array across worker threads (data race → corrupted
                 // clip lists → dropouts/crackles).
@@ -2649,6 +2671,12 @@ private:
                     + ": clip manager locked by message thread");
             }
         }
+
+        // Audit only the sequential live path, before live input, track
+        // plug-ins, routing and faders. Never replace or write the audible buffer.
+        if(playlistCallbackAudit_ && &trackBuf==&trackBuffer_ && isPlaying)
+            playlistCallbackAudit_->compare(track->getID(),position,numSamples,
+                                             trackBuf,playlistLegacyComplete);
 
         liveInputWasAdded = addLiveInputToTrackBuffer(*track, numSamples);
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
