@@ -9,6 +9,7 @@
 #include "../SoundEngineCore/ApexSoundEngineNucleus.h"
 #include "../SoundEngineCore/ApexClipGainFadeCore.h"
 #include "../SoundEngineCore/PlaylistCallbackAudit.h"
+#include "../SoundEngineCore/PlaylistAuditSession.h"
 #include "AudioFileManager.h"
 #include "VolumeRampCore.h"
 #include "ConnectionGainRampCore.h"
@@ -135,15 +136,54 @@ public:
     using PlaylistAudit=SoundEngine::PlaylistCallbackAudit;
     void setPlaylistCallbackAuditForTests(std::unique_ptr<PlaylistAudit> audit) noexcept
     {
+        playlistAuditSession_.reset();
+        playlistAuditTrack_=nullptr;
+        playlistAuditTrackId_.clear();
         playlistCallbackAudit_=std::move(audit);
     }
 
+    // Research/QA only: caller must drain the existing audio callback gate
+    // before configuration or destruction, and before deleting the track.
+    bool configurePlaylistAuditSessionForTests(const TrackID& id,int capacity)
+    {
+        setPlaylistCallbackAuditForTests(nullptr);
+        if(!tracks_ || !clips_ || !audioFiles_ || capacity<=0)return false;
+        auto* track=tracks_->getTrack(id);
+        if(!track)return false;
+        auto audit=std::make_unique<PlaylistAudit>(id,capacity);
+        auto session=std::make_unique<SoundEngine::PlaylistAuditSession>(
+            *track,*clips_,*audioFiles_,*audit);
+        playlistCallbackAudit_=std::move(audit);
+        playlistAuditSession_=std::move(session);
+        playlistAuditTrack_=track;
+        playlistAuditTrackId_=id;
+        return true;
+    }
+
+    template<class Proof>
+    SoundEngine::PlaylistAuditSession::Status tickPlaylistAuditSessionForTests(
+        uint64_t revision,bool stable,Proof&& proof)
+    {
+        using Status=SoundEngine::PlaylistAuditSession::Status;
+        if(!playlistAuditSession_)return Status::Suspended;
+        if(!tracks_ || tracks_->getTrack(playlistAuditTrackId_)!=playlistAuditTrack_)
+        {
+            playlistAuditSession_->invalidate();
+            return Status::Suspended;
+        }
+        return playlistAuditSession_->tick(revision,sampleRate_,stable,
+                                            std::forward<Proof>(proof));
+    }
+    void invalidatePlaylistAuditSessionForTests() noexcept
+    {
+        if(playlistAuditSession_)playlistAuditSession_->invalidate();
+    }
     void setSubsystems(TrackManager* tracks, ClipManager* clips,
                        TransportController* transport, RoutingGraph* routing,
                        AudioFileManager* audioFiles = nullptr)
     {
         // The audit is project-specific and must not retain an old project's PCM.
-        playlistCallbackAudit_.reset();
+        setPlaylistCallbackAuditForTests(nullptr);
         tracks_     = tracks;
         clips_      = clips;
         transport_  = transport;
@@ -615,6 +655,7 @@ public:
 
     void prepare(double sampleRate, int blockSize)
     {
+        if(playlistAuditSession_)setPlaylistCallbackAuditForTests(nullptr);
         if(playlistCallbackAudit_)playlistCallbackAudit_->reset();
         // prepare() is entered only after the device/project callback gate has
         // drained admitted realtime work. Retire the previous block's chain
@@ -791,7 +832,7 @@ public:
 
     void releaseResources()
     {
-        playlistCallbackAudit_.reset();
+        setPlaylistCallbackAuditForTests(nullptr);
         // A device stop destroys this execution lifetime. If transport.stop()
         // happened after the last callback, engineWasPlaying_ still describes
         // the previous session and would otherwise synthesize its stop-fade on
@@ -1147,6 +1188,10 @@ private:
     RoutingGraph*        routing_    = nullptr;
     AudioFileManager*    audioFiles_ = nullptr;
     std::unique_ptr<PlaylistAudit> playlistCallbackAudit_;
+    // Reverse destruction order: session must retire before its audit.
+    std::unique_ptr<SoundEngine::PlaylistAuditSession> playlistAuditSession_;
+    const Track* playlistAuditTrack_=nullptr;
+    TrackID playlistAuditTrackId_;
     // Published plugin-chain map (C3). pluginChainsBlockSnap_ is refreshed
     // once per block in processWithSnapshot() and used by all chain lookups.
     std::shared_ptr<const PluginChainSnapshotMap> pluginChainsSnapshot_;
