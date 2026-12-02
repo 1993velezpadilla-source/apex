@@ -176,8 +176,8 @@ public:
     }
     // Conservative real-engine eligibility for a drained diagnostic tick.
     // Never inspect the audio-thread ramp maps while callbacks can run.
-    // Connected processing subsystems are rejected until per-clip absence
-    // can be proven without racing their mutable state.
+    // Check per-clip processing attachments in a stable, drained interval.
+    // Caller must invalidate/advance revision on attachment edits.
     SoundEngine::PlaylistAuditSession::Status tickDrainedPlaylistAuditForTests(
         uint64_t revision,bool callbacksDrained,bool stable)
     {
@@ -190,9 +190,37 @@ public:
         auto proof=[this](const AudioClip& clip)
         {
             using Eligibility=SoundEngine::PlaylistIdentityRenderDescriptor::Eligibility;
-            const bool absent=clipRegionPlugins_==nullptr && automationManager_==nullptr
-                              && vocalTuneIntegration_==nullptr;
-            if(!absent)return Eligibility{};
+            const auto id=clip.getID();
+            if(clipRegionPlugins_ && clipRegionPlugins_->hasPluginsForClip(id))
+                return Eligibility{};
+            if(vocalTuneIntegration_)
+            {
+                const auto tuned=vocalTuneIntegration_->readTunedAudio(id);
+                if(vocalTuneIntegration_->hasEditingState(id) ||
+                   tuned.hasRenderedSource || tuned.audio)
+                    return Eligibility{};
+            }
+            if(automationManager_)
+            {
+                const auto snapshot=automationManager_->getSnapshotPublisher().get();
+                if(!snapshot)return Eligibility{};
+                const auto trackId=clip.getTrackID();
+                // Reject even disabled attachments: a later enable is an
+                // eligibility-changing edit, not a new identity descriptor.
+                const juce::String parameters[]={
+                    AutomationLaneCore::makeClipGainParameterId(id),
+                    AutomationLaneCore::makeClipPanParameterId(id),
+                    AutomationLaneCore::makeClipFadeInParameterId(id),
+                    AutomationLaneCore::makeClipFadeOutParameterId(id),
+                    AutomationLaneCore::makeClipPitchParameterId(id),
+                    AutomationLaneCore::makeClipStretchParameterId(id),
+                    AutomationLaneCore::makeClipTapeStopParameterId(id),
+                    AutomationLaneCore::trackTapeStopParameterId
+                };
+                for(const auto& parameter:parameters)
+                    if(snapshot->findLaneRT(trackId,parameter))
+                        return Eligibility{};
+            }
             const auto gain=clip.getGain(),pan=clip.getClipPan();
             if(!std::isfinite(gain) || !std::isfinite(pan))return Eligibility{};
             const auto gainIt=lastClipGain_.find(clip.getID());
