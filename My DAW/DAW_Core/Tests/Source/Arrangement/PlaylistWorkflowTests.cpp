@@ -197,6 +197,36 @@ public:
         const auto slipped=render();
         expectEquals(peaks(slipped,181),0);
 
+        beginTest("Whole clip selection uses processed bounds and the real double-click handler");
+        clip->setStartPosition(100);clip->setLength(180);clip->setTimeStretch(2.0f);
+        const auto expectedEnd=100+clip->getProcessedTimelineLength();
+        int wholeRequests=0;
+        panel.onPromoteChecked=[&](const DAW::TrackID& id,const juce::String& from,
+            const juce::String& target,int64_t begin,int64_t end)
+        {
+            expectEquals(id,track->getID());
+            expectEquals(from,lanes[0]);
+            expectEquals(target,juce::String("main"));
+            expectEquals(begin,int64_t(100));
+            expectEquals(end,int64_t(expectedEnd));
+            ++wholeRequests;return true;
+        };
+        panel.mouseDoubleClick(event(561,20,{561,20})); // project sample 400, beyond dry end
+        panel.mouseUp(event(561,20,{561,20}));
+        expect(panel.canPromoteForLane(track->getID(),lanes[0]));
+        panel.promoteFromTrackHeader(track->getID(),lanes[0]);
+        expectEquals(wholeRequests,1);
+        expect(!panel.selectWholeClipAtSample(lanes[0],expectedEnd));
+        expect(!panel.selectWholeClipAtSample(lanes[1],400));
+        auto* overlap=clips.createAudioClip("Overlap",juce::File());
+        if(overlap)
+        {
+            overlap->setTrackID(track->getID());overlap->setPlaylistId(lanes[0]);
+            overlap->setStartPosition(390);overlap->setLength(20);
+            expect(!panel.selectWholeClipAtSample(lanes[0],400));
+            expect(panel.selectWholeClipAtSample(lanes[0],350));
+        }
+        else expect(false);
     }
 };
 static PlaylistWorkflowTests playlistWorkflowTests;
@@ -676,6 +706,100 @@ public:
     }
 };
 static PlaylistWholeProcessedWorkflowTests playlistWholeProcessedWorkflowTests;
+
+class PlaylistAlternateSplitTests final : public juce::UnitTest
+{
+public:
+    PlaylistAlternateSplitTests():juce::UnitTest("playlist.alternate.split.history.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        for (bool reverse : {false,true}) for(int sourceRate : {44100,48000,96000})
+        {
+            beginTest("Checked alternate split exact PCM and one undo; rate="+juce::String(sourceRate)
+                +" reverse="+juce::String(reverse?1:0));
+            DAW::TrackManager tracks;
+            DAW::ClipManager clips;
+            DAW::AudioFileManager files;
+            DAW::AutomationManagerCore automation;
+            DAW::ClipRegionPluginCore fx;
+            juce::AudioPluginFormatManager formats;
+            fx.prepare(48000,128);
+            ArrangementEditor::ArrangementViewCore core;
+            core.setAudioEngineBridge(&clips,&files,&tracks,48000,&fx,&formats);
+            core.setAutomationManager(&automation);
+            bool stopped=true;
+            core.glueTransportStopped=[&]{return stopped;};
+            core.glueHasVocalTuneState=[](const DAW::ClipID&){return false;};
+            core.glueProjectFile=[]{return juce::File();};
+            auto& history=DAW::CommandManager::getInstance();
+            history.clearHistory();
+            struct Clear { ~Clear(){DAW::CommandManager::getInstance().clearHistory();} } clear;
+            auto* track=tracks.createTrack("Alternate split");
+            auto* clip=clips.createAudioClip("Phrase",juce::File());
+            if (!track || !clip){expect(false);return;}
+            const auto lane=track->createPlaylist();
+            track->showPlaylistAsMain("main");track->setTargetPlaylist("main");
+            constexpr int frames=960,cut=320;
+            const int sourceLength=frames*sourceRate/48000;
+            clip->setTrackID(track->getID());clip->setPlaylistId(lane);
+            clip->setLength(frames);clip->setSourceOffset(0);clip->setSourceStartSample(0);
+            clip->setSourceEndSample(sourceLength);clip->setReversed(reverse);
+            clip->setFadeInLength(20);clip->setFadeOutLength(20);
+            clip->setFadeInCurve(2);clip->setFadeOutCurve(3);
+            auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            pcm->sampleRate=sourceRate;pcm->buffer.setSize(1,sourceLength);
+            for(int i=0;i<sourceLength;++i)pcm->buffer.setSample(0,i,float(i%71)/100.f);
+            const auto id=clip->getID();
+            files.shareSnapshotForClip(pcm,id);
+            const auto original=clip->getState().createCopy();
+            auto render=[&]()
+            {
+                std::vector<float> result(frames,0);
+                for(auto* item:clips.getClipsOnTrack(track->getID()))
+                {
+                    auto* audio=dynamic_cast<DAW::AudioClip*>(item);
+                    if (!audio || audio->getPlaylistId()!=lane) continue;
+                    const auto n=static_cast<int>(audio->getLength());
+                    ArrangementEditor::GlueRender::StaticClipDsp dsp;
+                    juce::AudioBuffer<float> block(2,n);
+                    if (!dsp.prepare(*audio,files.getCachedAudioSnapshot(audio->getID()),48000,audio->getGain())
+                        || !dsp.renderNext(block,n)){expect(false);continue;}
+                    for(int i=0;i<n;++i)
+                    {
+                        const auto at=audio->getStartPosition()+i;
+                        if(at>=0 && at<frames) result[static_cast<size_t>(at)]+=block.getSample(0,i);
+                    }
+                }
+                return result;
+            };
+            const auto before=render();
+            expect(!core.splitAlternatePlaylistClipChecked(track->getID(),"main",cut));
+            expect(!core.splitAlternatePlaylistClipChecked(track->getID(),lane,0));
+            expect(!core.splitAlternatePlaylistClipChecked(track->getID(),lane,10)); // partial fade
+            stopped=false;
+            expect(!core.splitAlternatePlaylistClipChecked(track->getID(),lane,cut));
+            stopped=true;
+            expect(!history.canUndo());
+            const bool applied=core.splitAlternatePlaylistClipChecked(track->getID(),lane,cut);
+            expect(applied);
+            if(!applied)continue;
+            expect(clips.getClipsOnTrack(track->getID()).size()==2);
+            const auto after=clips.getState().createCopy();
+            for(int cycle=0;cycle<8;++cycle)
+            {
+                const auto current=render();
+                for(int i=0;i<frames;++i)expectEquals(current[size_t(i)],before[size_t(i)]);
+                if(!history.undo()){expect(false);break;}
+                expect(clips.getClip(id)!=nullptr && clips.getClip(id)->getState().isEquivalentTo(original));
+                expect(!history.canUndo());
+                if(!history.redo()){expect(false);break;}
+                expect(clips.getState().isEquivalentTo(after));
+            }
+        }
+    }
+};
+static PlaylistAlternateSplitTests playlistAlternateSplitTests;
 
 class PlaylistNewDestinationWorkflowTests final : public juce::UnitTest
 {

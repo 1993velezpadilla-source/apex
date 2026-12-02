@@ -2294,6 +2294,12 @@ MainComponent::MainComponent()
     {
         return activeExportLifecycleGeneration_ == 0 && arrangement_ && arrangement_->promotePlaylistRangeChecked(track,source,target,begin,end);
     };
+    playlistPanel_->onSplitChecked = [this](const DAW::TrackID& track,
+        const juce::String& lane,int64_t cursor)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_
+            && arrangement_->splitAlternatePlaylistClipChecked(track,lane,cursor);
+    };
     playlistPanel_->onMoveChecked = [this](const DAW::TrackID& track,
         const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
     {

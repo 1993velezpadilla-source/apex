@@ -9,6 +9,7 @@
 #include <set>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include "../TrackCore/TrackPlaylistCompCore.h"
 #include "../CommandCore/CommandManager.h"
 
@@ -125,6 +126,7 @@ public:
     std::function<bool(const TrackID&,const juce::String&)> onCreateChecked;
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t)> onPromoteChecked;
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t)> onMoveChecked;
+    std::function<bool(const TrackID&,const juce::String&,int64_t)> onSplitChecked;
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t,bool,bool)> onTransferToNewChecked;
 
     // Clicking the always-visible arrow in the owning TrackList header must
@@ -475,14 +477,53 @@ public:
         return nullptr;
     }
 
+    // Whole-clip selection uses the processed timeline extent, not the
+    // unprocessed source length. Do not guess which clip owns an overlap.
+    bool selectWholeClipAtSample(const juce::String& lane,int64_t sample)
+    {
+        const auto* track=tracks_.getTrack(trackId_);
+        if (!track || sample<0 || batch_.mode || !batch_.ids.isEmpty()
+            || !visiblePlaylistIds(*track).contains(lane)) return false;
+        const AudioClip* hit=nullptr;
+        int64_t start=0,end=0;
+        for (auto* item:clips_.getClipsOnTrack(trackId_))
+        {
+            if (!item || item->getPlaylistId()!=lane) continue;
+            const auto* audio=dynamic_cast<const AudioClip*>(item);
+            if (!audio) continue;
+            const int64_t a=audio->getStartPosition(),length=audio->getProcessedTimelineLength();
+            if (a<0 || length<=0 || a>std::numeric_limits<int64_t>::max()-length)
+                return false;
+            const auto b=a+length;
+            if (sample<a || sample>=b) continue;
+            if (hit) return false;
+            hit=audio;start=a;end=b;
+        }
+        if (!hit) return false;
+        selectionDragging_=false;
+        selectedPlaylist_=lane;
+        selectionStart_=start;selectionEnd_=end;dragAnchor_=start;
+        ++contextGeneration_;
+        grabKeyboardFocus();
+        if (onSelectionChanged) onSelectionChanged();
+        repaint();
+        return true;
+    }
+
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
-        if (ApexPointerPolicy::isDirect(e)) return; // rename via the explicit wheel action
-        if (e.x < 12 || e.x >= 126 || batch_.mode || e.mods.isShiftDown()
-            || e.mods.isCtrlDown() || e.mods.isCommandDown()) return;
+        if (ApexPointerPolicy::isDirect(e)) return; // preserve direct-touch gesture policy
+        if (batch_.mode || !batch_.ids.isEmpty() || e.mods.isShiftDown()
+            || e.mods.isCtrlDown() || e.mods.isCommandDown() || e.mods.isAltDown()
+            || e.mods.isPopupMenu()) return;
         int y = 0;
         if (const auto* playlist = playlistAtY(e.y, y))
-            beginRename(playlist->id, playlist->name, y);
+        {
+            if (e.x>=12 && e.x<126)
+                beginRename(playlist->id, playlist->name, y);
+            else if (getTimelineBounds(y).contains(e.getPosition()))
+                selectWholeClipAtSample(playlist->id,sampleForX(e.x));
+        }
     }
 
     int touchControlAt(const juce::MouseEvent& e,juce::String& lane) const
@@ -983,6 +1024,21 @@ private:
             notifyMutation();
         else reportError("This phrase could not be copied safely. Check source audio, locks and processing.");
     }
+    // Explicit cursor command for mouse and touch; no destructive action
+    // occurs from a plain tap or a drag. Header navigation retains its slots.
+    bool splitSelectedClipAtCursor()
+    {
+        auto* track=tracks_.getTrack(trackId_);
+        if (!track || !modificationAllowed(true) || selectionDragging_
+            || batch_.mode || !batch_.ids.isEmpty() || selectedPlaylist_.isEmpty()
+            || selectedPlaylist_==track->getMainPlaylistId()
+            || !visiblePlaylistIds(*track).contains(selectedPlaylist_)
+            || selectionStart_<0 || selectionEnd_!=selectionStart_) return false;
+        if (!onSplitChecked || !onSplitChecked(trackId_,selectedPlaylist_,selectionStart_))
+        {reportError("Cannot safely split this alternate clip at the cursor.");return false;}
+        notifyMutation();
+        return true;
+    }
     void movePhrase()
     {
         auto* track=tracks_.getTrack(trackId_);
@@ -1179,6 +1235,15 @@ private:
             }
         });
         navigation.addSeparator();
+        navigation.addItem("Split Clip at Cursor",canStructure && onSplitChecked
+                && !isMain && selectedAtOpen==id && startAtOpen>=0 && startAtOpen==endAtOpen
+                && auditionAtOpen.isEmpty(),false,
+            [weakThis,validContext,selectedAtOpen,startAtOpen,endAtOpen]
+        {
+            if (validContext() && weakThis->selectedPlaylist_==selectedAtOpen
+                && weakThis->selectionStart_==startAtOpen && weakThis->selectionEnd_==endAtOpen)
+                weakThis->splitSelectedClipAtCursor();
+        });
         navigation.addItem("Move Highlight to Target",canStructure && canPromoteForLane(trackId_,id),false,
             [weakThis,validContext,selectedAtOpen,startAtOpen,endAtOpen,targetAtOpen]
         {
