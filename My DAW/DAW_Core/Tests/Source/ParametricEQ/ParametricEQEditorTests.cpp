@@ -78,6 +78,7 @@ public:
         testPresetBrowserSafety();
         testEmbeddedPresetSheets();
         testEmbeddedPresetOptions();
+        testMobileExplicitBandHud();
         testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
@@ -334,6 +335,52 @@ private:
         browser.recall = [&] (int id) { recalled = id; return true; };
         browser.chooseForTesting (0);
         expectEquals (recalled, 112);
+    }
+    void testMobileExplicitBandHud()
+    {
+        beginTest ("mobile panel opens only by double tap; drag cannot reopen or reposition it");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        enableBell (*processor, 0, 1000.0f, 0.0f, 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setMobileHudForTesting (true);
+        for (const auto size : { juce::Point<int> { 320, 568 }, juce::Point<int> { 480, 500 },
+                                 juce::Point<int> { 900, 300 } })
+        {
+            editor->setSize (size.x, size.y);
+            editor->closeBandHudForTesting();
+            const auto node = editor->nodeHitAreaForTesting (0).getCentre().toFloat();
+            editor->injectGraphPointerForTesting (node, 0);
+            editor->injectGraphPointerForTesting (node, 2);
+            expectEquals (editor->selectedBandForTesting(), 0);
+            expect (! editor->bandHudVisibleForTesting());
+            const auto moved = node + juce::Point<float> { 12.0f, -6.0f };
+            editor->injectGraphPointerForTesting (node, 0);
+            editor->injectGraphPointerForTesting (moved, 1);
+            editor->injectGraphPointerForTesting (moved, 2);
+            expect (! editor->bandHudVisibleForTesting());
+            auto current = editor->nodeHitAreaForTesting (0).getCentre().toFloat();
+            editor->injectGraphPointerForTesting (current, 3);
+            expect (editor->bandHudVisibleForTesting());
+            const auto panel = editor->panelBoundsForTesting();
+            expect (panel.getWidth() <= 304 && panel.getHeight() == 132);
+            expect (editor->graphBoundsForTesting().contains (panel));
+            const auto dials = editor->primaryDialBoundsForTesting();
+            expect (dials[0].getSize() == dials[1].getSize() && dials[1].getSize() == dials[2].getSize());
+            const auto next = current + juce::Point<float> { -10.0f, 0.0f };
+            editor->injectGraphPointerForTesting (current, 0);
+            editor->injectGraphPointerForTesting (next, 1);
+            editor->injectGraphPointerForTesting (next, 2);
+            expect (editor->bandHudVisibleForTesting());
+            expect (editor->panelBoundsForTesting() == panel);
+            editor->closeBandHudForTesting();
+            expect (! editor->bandHudVisibleForTesting());
+            const auto blank = juce::Point<float> { 4.0f, static_cast<float> (editor->graphBoundsForTesting().getY() + 4) };
+            editor->injectGraphPointerForTesting (blank, 0);
+            editor->injectGraphPointerForTesting (blank, 2);
+            expectEquals (editor->selectedBandForTesting(), -1);
+            expect (! editor->bandHudVisibleForTesting());
+        }
     }
     void testEmbeddedPresetOptions()
     {
@@ -2305,6 +2352,10 @@ private:
                     expect (post > pre + 1.0f,
                         "930 Hz +8 dB band must boost the real WAV 784 Hz"
                         " harmonic in measured POST spectrum");
+                    expect (editor->cachedSpectrumErrorForTesting (false) < 0.01f,
+                            "cached PRE render kernel matches measured reference");
+                    expect (editor->cachedSpectrumErrorForTesting (true) < 0.01f,
+                            "cached POST render kernel matches measured reference");
                     const float smoothPre =
                         editor->displayedSpectrumDbForTesting (false, 784.0f);
                     const float smoothPost =
