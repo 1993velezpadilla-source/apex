@@ -5,9 +5,264 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticDspCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipRenderCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipCheckedCopyCore.h"
+#include "../../../Source/SoundEngineCore/PlaylistSnapshotExchange.h"
+#include "../../../Source/SoundEngineCore/PlaylistIdentityRenderSnapshot.h"
+#include "../../../Source/SoundEngineCore/PlaylistIdentityTransitionRender.h"
+#include <thread>
+#include <atomic>
 
 namespace
 {
+class PlaylistSnapshotPublicationTests final : public juce::UnitTest
+{
+public:
+    PlaylistSnapshotPublicationTests():juce::UnitTest("playlist.snapshot.publication.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        struct Snapshot
+        {
+            uint32_t generation=0;
+            std::array<uint32_t,64> words{};
+            explicit Snapshot(uint32_t g):generation(g){words.fill(g);}
+        };
+        using Exchange=DAW::SoundEngine::PlaylistSnapshotExchange<Snapshot>;
+        beginTest("Pinned generations survive publication and bounded saturation");
+        Exchange exchange;
+        expect(!exchange.tryAcquire());
+        auto publish=[&](uint32_t g)
+        {
+            std::unique_ptr<const Snapshot> next=std::make_unique<Snapshot>(g);
+            return exchange.tryPublish(next);
+        };
+        expect(publish(1));auto first=exchange.tryAcquire();
+        expect(publish(2));auto second=exchange.tryAcquire();
+        expect(publish(3));auto third=exchange.tryAcquire();
+        expect(first && second && third);
+        std::unique_ptr<const Snapshot> pending=std::make_unique<Snapshot>(4);
+        expect(!exchange.tryPublish(pending));expect(pending!=nullptr);
+        if(first)expectEquals(first->generation,uint32_t(1));
+        if(second)expectEquals(second->generation,uint32_t(2));
+        if(third)expectEquals(third->generation,uint32_t(3));
+        first.reset();
+        expect(exchange.tryPublish(pending));expect(pending==nullptr);
+        auto fourth=exchange.tryAcquire();
+        if(fourth)expectEquals(fourth->generation,uint32_t(4));else expect(false);
+        second.reset();third.reset();fourth.reset();
+        beginTest("One block keeps a single generation even if a new publication arrives mid-block");
+        DAW::SoundEngine::PlaylistBlockSnapshotReader<Snapshot> reader;
+        auto* block=reader.beginBlock(exchange);
+        expect(block!=nullptr);
+        if(block)expectEquals(block->generation,uint32_t(4));
+        expect(publish(5));
+        expect(reader.current()==block);
+        if(block)expectEquals(block->generation,uint32_t(4));
+        block=reader.beginBlock(exchange);
+        if(block)expectEquals(block->generation,uint32_t(5));else expect(false);
+        Exchange other;
+        expect(reader.beginBlock(other)==nullptr); // no old project audio
+        reader.reset();
+        beginTest("Parallel readers see immutable coherent generations under publication");
+        std::atomic<bool> stop{false};
+        std::atomic<uint32_t> errors{0},reads{0},ready{0};
+        std::array<std::thread,4> workers;
+        for(auto& worker:workers)worker=std::thread([&]
+        {
+            DAW::SoundEngine::PlaylistBlockSnapshotReader<Snapshot> blockReader;
+            uint32_t previous=0;
+            // Wait for each worker to complete a real initial read before
+            // starting the writer; avoid a scheduler-dependent zero-read test.
+            while(!blockReader.beginBlock(exchange))std::this_thread::yield();
+            ++reads;++ready;
+            while(!stop.load())
+            {
+                const auto* retained=blockReader.beginBlock(exchange);
+                if(!retained){++errors;continue;}
+                const auto generation=retained->generation;
+                if(generation<previous)++errors;
+                previous=generation;
+                for(auto word:retained->words)if(word!=generation)++errors;
+                ++reads;
+            }
+        });
+        while(ready.load()!=workers.size())std::this_thread::yield();
+        for(uint32_t g=6;g<20006;++g)publish(g);
+        stop.store(true);
+        for(auto& worker:workers)worker.join();
+        expectEquals(errors.load(),uint32_t(0));
+        expect(reads.load()>0);
+    }
+};
+static PlaylistSnapshotPublicationTests playlistSnapshotPublicationTests;
+
+class PlaylistIdentityRenderSnapshotTests final : public juce::UnitTest
+{
+public:
+    PlaylistIdentityRenderSnapshotTests():juce::UnitTest("playlist.snapshot.identity.render.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using namespace DAW::SoundEngine;
+        using Descriptor=PlaylistIdentityRenderDescriptor;
+        using Snapshot=PlaylistIdentityRenderSnapshot;
+        for(bool reverse:{false,true}) for(int channels:{1,2})
+            for(int rate:{44100,48000,96000}) for(int blockSize:{31,128})
+        {
+            beginTest("Detached identity PCM, source lifetime and block boundaries");
+            DAW::AudioFileManager files;
+            auto clip=std::make_unique<DAW::AudioClip>("identity","Identity");
+            clip->setTrackID("track");clip->setPlaylistId("take");
+            constexpr int length=480,start=17;
+            const int sourceLength=length*rate/48000;
+            clip->setStartPosition(start);clip->setLength(length);
+            clip->setSourceOffset(8);clip->setSourceStartSample(8);
+            clip->setSourceEndSample(8+sourceLength);
+            clip->setReversed(reverse);clip->setFadeInLength(40);clip->setFadeOutLength(50);
+            clip->setFadeInCurve(2);clip->setFadeOutCurve(3);
+            auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            pcm->sampleRate=rate;pcm->buffer.setSize(channels,sourceLength+16);
+            for(int ch=0;ch<channels;++ch)for(int i=0;i<sourceLength+16;++i)
+                pcm->buffer.setSample(ch,i,float((i+ch*7)%71-35)/100.f);
+            files.shareSnapshotForClip(pcm,clip->getID());
+            auto cache=files.getCachedAudioSnapshot(clip->getID());
+            expect(!Descriptor::capture(*clip,cache,48000,{}));
+            expect(!Descriptor::capture(*clip,cache,48000,{true,false}));
+            ArrangementEditor::GlueRender::StaticClipDsp oracle;
+            expect(oracle.prepare(*clip,cache,48000,clip->getGain()));
+            juce::AudioBuffer<float> expected(2,length);
+            expect(oracle.renderNext(expected,length));
+            auto descriptor=Descriptor::capture(*clip,cache,48000,{true,true});
+            expect(descriptor!=nullptr);if(!descriptor)continue;
+            auto next=std::make_unique<Snapshot>();next->generation=1;
+            next->clips.push_back(std::move(descriptor));
+            PlaylistSnapshotExchange<Snapshot> exchange;
+            std::unique_ptr<const Snapshot> immutable=std::move(next);
+            expect(exchange.tryPublish(immutable));
+            PlaylistBlockSnapshotReader<Snapshot> reader;
+            auto* published=reader.beginBlock(exchange);
+            expect(published!=nullptr);if(!published)continue;
+            files.unloadClip(clip->getID());clip.reset();cache.reset();pcm.reset();
+            juce::AudioBuffer<float> actual(2,blockSize);
+            for(int pos=0;pos<start+length+blockSize;pos+=blockSize)
+            {
+                actual.clear();
+                expect(published->addTrackBlock("track",pos,blockSize,actual));
+                for(int ch=0;ch<2;++ch)for(int i=0;i<blockSize;++i)
+                {
+                    const int relative=pos+i-start;
+                    expectEquals(actual.getSample(ch,i),
+                        relative>=0 && relative<length?expected.getSample(ch,relative):0.f);
+                }
+            }
+            reader.reset();
+        }
+    }
+};
+static PlaylistIdentityRenderSnapshotTests playlistIdentityRenderSnapshotTests;
+
+class PlaylistTransitionTests final : public juce::UnitTest
+{
+public:
+    PlaylistTransitionTests():juce::UnitTest("playlist.snapshot.transition.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using namespace DAW::SoundEngine;
+        using Snapshot=PlaylistIdentityRenderSnapshot;
+        using Descriptor=PlaylistIdentityRenderDescriptor;
+        using Exchange=PlaylistSnapshotExchange<Snapshot>;
+        auto publish=[](Exchange& exchange,uint64_t generation,float value)
+        {
+            DAW::AudioClip clip("transition","Transition");
+            clip.setTrackID("track");clip.setPlaylistId("take");
+            clip.setLength(2048);clip.setSourceStartSample(0);clip.setSourceEndSample(2048);
+            auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            pcm->sampleRate=48000;pcm->buffer.setSize(1,2048);
+            for(int i=0;i<2048;++i)pcm->buffer.setSample(0,i,value);
+            auto descriptor=Descriptor::capture(clip,pcm,48000,{true,true});
+            if(!descriptor)return false;
+            auto snapshot=std::make_unique<Snapshot>();snapshot->generation=generation;
+            snapshot->clips.push_back(std::move(descriptor));
+            std::unique_ptr<const Snapshot> next=std::move(snapshot);
+            return exchange.tryPublish(next);
+        };
+        beginTest("Five millisecond duration and exact constant-sum endpoints");
+        expectEquals(PlaylistTransitionCurve::framesForRate(44100),221);
+        expectEquals(PlaylistTransitionCurve::framesForRate(48000),240);
+        expectEquals(PlaylistTransitionCurve::framesForRate(96000),480);
+        expectEquals(PlaylistTransitionCurve::framesForRate(0),0);
+        for(int n:{2,17,221,240,480})
+        {
+            float previous=-1.f;
+            for(int i=0;i<n;++i)
+            {
+                const float w=PlaylistTransitionCurve::weight(i,n);
+                expect(w>=previous && w>=0.f && w<=1.f);
+                expectEquals(PlaylistTransitionCurve::mix(0.7f,0.7f,w),0.7f);
+                previous=w;
+            }
+            expectEquals(PlaylistTransitionCurve::weight(0,n),0.f);
+            expectEquals(PlaylistTransitionCurve::weight(n-1,n),1.f);
+        }
+        beginTest("Actual detached PCM transition is independent of callback block partition");
+        std::vector<float> reference;
+        for(int size:{1,17,31,64,128,256,512})
+        {
+            Exchange exchange;
+            PlaylistIdentityTransitionRender::Reader reader;
+            constexpr int frames=240,extent=512;
+            expect(publish(exchange,1,0.4f));
+            auto initial=reader.beginBlock(exchange,1,frames);
+            expect(initial.to && !initial.transitioning());
+            juce::AudioBuffer<float> out(2,size),old(2,size),next(2,size);
+            out.clear();
+            expect(PlaylistIdentityTransitionRender::addTrackBlock(initial,"track",0,out,old,next));
+            const float before=out.getSample(0,0);
+            expect(publish(exchange,2,-0.4f));
+            std::vector<float> actual;actual.reserve(extent);
+            for(int pos=0;pos<extent;)
+            {
+                const int count=std::min(size,extent-pos);
+                auto block=reader.beginBlock(exchange,count,frames);
+                out.clear();
+                expect(PlaylistIdentityTransitionRender::addTrackBlock(block,"track",pos+1,out,old,next));
+                for(int i=0;i<count;++i)
+                {
+                    const float sample=out.getSample(0,i);
+                    const float target=PlaylistTransitionCurve::mix(before,-before,
+                        PlaylistTransitionCurve::weight(pos+i,frames));
+                    expectEquals(sample,target);
+                    actual.push_back(sample);
+                }
+                pos+=count;
+            }
+            if(reference.empty())reference=actual;else expect(actual==reference);
+            reader.reset();
+        }
+        beginTest("Rapid publication defers handover until outgoing generation finishes");
+        Exchange exchange;
+        PlaylistIdentityTransitionRender::Reader reader;
+        expect(publish(exchange,1,0.4f));
+        expect(reader.beginBlock(exchange,64,240).to!=nullptr);
+        expect(publish(exchange,2,-0.4f));
+        auto block=reader.beginBlock(exchange,64,240);
+        expect(block.from && block.to && block.from->generation==1 && block.to->generation==2);
+        expect(publish(exchange,3,0.1f));
+        expect(!publish(exchange,4,0.2f)); // two leases plus published slot
+        for(int i=0;i<3;++i)
+        {
+            block=reader.beginBlock(exchange,64,240);
+            expect(block.from && block.to && block.from->generation==1 && block.to->generation==2);
+        }
+        block=reader.beginBlock(exchange,64,240);
+        expect(block.from && block.to && block.from->generation==2 && block.to->generation==3);
+        expect(publish(exchange,4,0.2f));
+        Exchange empty;
+        expect(reader.beginBlock(empty,64,240).to==nullptr);
+        reader.reset();
+    }
+};
+static PlaylistTransitionTests playlistTransitionTests;
+
+
+
 class PlaylistWorkflowTests final : public juce::UnitTest
 {
 public:
