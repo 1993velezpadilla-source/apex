@@ -521,6 +521,7 @@ class PrismPresetBrowser final : public juce::Component, private juce::ListBoxMo
 {
 public:
     struct Entry { int id; juce::String name, category; bool enabled; };
+    struct ActionRow { juce::String title, detail; bool enabled = true; std::function<void()> invoke; };
     std::function<bool(int)> recall;
     std::function<void(int)> toggleFavorite;
     std::function<void()> close, options;
@@ -537,20 +538,23 @@ public:
         };
         search.onEscapeKey = [this] { if (close) close(); };
         addAndMakeVisible (category);
-        category.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff241923));
-        category.setColour (juce::ComboBox::outlineColourId, juce::Colour (0xff584050));
-        category.setColour (juce::ComboBox::textColourId, juce::Colour (0xfff2f4fa));
-        category.setColour (juce::ComboBox::arrowColourId, juce::Colour (0xffffbb67));
-        category.setColour (juce::ComboBox::focusedOutlineColourId, juce::Colour (0xffff1678));
-        category.addItem ("All presets", 1);
-        category.setSelectedId (1, juce::dontSendNotification);
-        category.onChange = [this] { recentOrder = recents; filter(); };
+        category.setButtonText ("All presets");
+        category.setTooltip ("Choose a preset category");
+        category.onClick = [this]
+        {
+            if (actionPage) { returnToPresets(); return; }
+            std::vector<ActionRow> rows;
+            for (int i = 0; i < categoryNames.size(); ++i)
+                rows.push_back ({ categoryNames[i], i == selectedCategory ? "Selected" : "", true,
+                    [this, i] { setCategory (i); returnToPresets(); } });
+            showActionPage ("Categories", std::move (rows));
+        };
         addAndMakeVisible (list);
         list.setModel (this);
         list.setRowHeight (44);
         list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff120d15));
         list.setColour (juce::ListBox::outlineColourId, juce::Colour (0xff493442));
-        list.setOutlineThickness (1);
+        list.setOutlineThickness (0);
         list.getViewport()->getVerticalScrollBar().setColour (
             juce::ScrollBar::thumbColourId, juce::Colour (0xffc04b83));
         list.getViewport()->getVerticalScrollBar().setColour (
@@ -559,7 +563,7 @@ public:
             addAndMakeVisible (*b);
         previous.onClick = [this] { step (-1); };
         next.onClick = [this] { step (1); };
-        manage.onClick = [this] { if (options) options(); };
+        manage.onClick = [this] { if (actionPage) returnToPresets(); else if (options) options(); };
         done.onClick = [this] { if (close) close(); };
         favorite.onClick = [this] { if (toggleFavorite && activeId >= 0) toggleFavorite (activeId); };
         favorite.setTooltip ("Add or remove the active preset from Favorites");
@@ -572,18 +576,12 @@ public:
         entries = std::move (values);
         activeId = active;
         search.setText ({}, false);
-        category.clear (juce::dontSendNotification);
-        category.addItem ("All presets", 1);
-        category.addItem ("Favorites", 2);
-        category.addItem ("Recent presets", 3);
-        juce::StringArray categories;
-        for (const auto& item : entries)
-            if (! categories.contains (item.category)) categories.add (item.category);
-        for (int i = 0; i < categories.size(); ++i)
-            category.addItem (categories[i], i + 4);
-        category.setSelectedId (1, juce::dontSendNotification);
+        categoryNames.clear();
+        for (const auto* name : { "All presets", "Favorites", "Recent presets" }) categoryNames.add (name);
+        for (const auto& item : entries) categoryNames.addIfNotAlreadyThere (item.category);
+        selectedCategory = 0;
         recentOrder = recents;
-        filter();
+        returnToPresets();
     }
     void setActive (int id) { activeId = id; syncFavorite(); list.repaint(); }
     void setNavigation (juce::StringArray stars, juce::StringArray recent)
@@ -592,7 +590,7 @@ public:
         recents = std::move (recent);
         // Freeze traversal order while auditioning Recent presets. Updating
         // the persisted MRU must not make Next bounce between two entries.
-        if (category.getSelectedId() != 3) recentOrder = recents;
+        if (selectedCategory != 2) recentOrder = recents;
         filter();
     }
     static juce::String keyFor (const Entry& entry)
@@ -602,6 +600,7 @@ public:
     }
     void step (int delta)
     {
+        if (actionPage) return;
         const int n = static_cast<int> (visible.size());
         if (n == 0) return;
         int start = -1;
@@ -635,13 +634,23 @@ public:
     }
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0xff171019));
-        g.setColour (juce::Colour (0xffff1678).withAlpha (0.55f));
-        g.drawRect (getLocalBounds(), 1);
+        const auto b = getLocalBounds().toFloat().reduced (1.5f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff291c29), b.getTopLeft(),
+            juce::Colour (0xff120d15), b.getBottomRight(), false));
+        g.fillRoundedRectangle (b, 14.0f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffffbb67).withAlpha (0.55f), b.getTopLeft(),
+            juce::Colour (0xffff1678).withAlpha (0.65f), b.getBottomRight(), false));
+        g.drawRoundedRectangle (b, 14.0f, 1.0f);
+        if (actionPage)
+        {
+            g.setColour (juce::Colour (0xffffd8a1));
+            g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+            g.drawFittedText (pageTitle, search.getBounds(), juce::Justification::centredLeft, 1);
+        }
     }
     void paintOverChildren (juce::Graphics& g) override
     {
-        if (visible.empty())
+        if (getNumRowsConst() == 0)
         {
             g.setColour (juce::Colour (0xffa6adbc));
             g.setFont (juce::FontOptions (13.0f));
@@ -652,7 +661,7 @@ public:
     bool keyPressed (const juce::KeyPress& key) override
     {
         if (key.getKeyCode() == juce::KeyPress::escapeKey)
-        { if (close) close(); return true; }
+        { if (actionPage) returnToPresets(); else if (close) close(); return true; }
         if (key.getKeyCode() == '[') { step (-1); return true; }
         if (key.getKeyCode() == ']') { step (1); return true; }
         return false;
@@ -660,37 +669,70 @@ public:
     void setSearchForTesting (const juce::String& q) { search.setText (q, false); filter(); }
     void setCategoryForTesting (const juce::String& name)
     {
-        category.setText (name, juce::dontSendNotification);
-        recentOrder = recents;
+        const int index = categoryNames.indexOf (name);
+        if (index >= 0) setCategory (index);
+    }
+    void showActionPage (const juce::String& heading, std::vector<ActionRow> rows)
+    {
+        pageTitle = heading;
+        actions = std::move (rows);
+        actionPage = true;
+        search.setVisible (false);
+        category.setButtonText ("< Back to presets");
+        manage.setButtonText ("Back");
+        for (auto* button : { &previous, &next, &favorite }) button->setVisible (false);
+        list.deselectAllRows();
+        list.updateContent();
+        list.scrollToEnsureRowIsOnscreen (0);
+        list.repaint(); repaint();
+    }
+    void returnToPresets()
+    {
+        actionPage = false;
+        actions.clear();
+        search.setVisible (true);
+        category.setButtonText (categoryNames[selectedCategory] + "  v");
+        manage.setButtonText ("Options");
+        for (auto* button : { &previous, &next, &favorite }) button->setVisible (true);
         filter();
     }
+    bool actionPageForTesting() const { return actionPage; }
+    int actionCountForTesting() const { return static_cast<int> (actions.size()); }
     int visibleCountForTesting() const { return static_cast<int> (visible.size()); }
     int visibleIdForTesting (int row) const
     {
-        return row >= 0 && row < getNumRowsConst() ? entries[visible[static_cast<std::size_t> (row)]].id : -1;
+        return row >= 0 && row < static_cast<int> (visible.size()) ? entries[visible[static_cast<std::size_t> (row)]].id : -1;
     }
     void chooseForTesting (int row) { choose (row); }
 private:
-    int getNumRowsConst() const { return static_cast<int> (visible.size()); }
+    int getNumRowsConst() const { return actionPage ? static_cast<int> (actions.size()) : static_cast<int> (visible.size()); }
+    void setCategory (int index)
+    {
+        selectedCategory = juce::jlimit (0, std::max (0, categoryNames.size() - 1), index);
+        category.setButtonText (categoryNames[selectedCategory] + "  v");
+        recentOrder = recents;
+        if (! actionPage) filter();
+    }
     int getNumRows() override { return getNumRowsConst(); }
     void filter()
     {
+        if (actionPage) return;
         visible.clear();
         const auto query = search.getText().trim();
         const auto words = juce::StringArray::fromTokens (query, false);
         for (std::size_t i = 0; i < entries.size(); ++i)
         {
             const auto haystack = entries[i].name + " " + entries[i].category;
-            const int categoryId = category.getSelectedId();
+            const int categoryId = selectedCategory + 1;
             const auto key = keyFor (entries[i]);
             bool match = categoryId <= 1 || (categoryId == 2 && favorites.contains (key, true))
                 || (categoryId == 3 && recentOrder.contains (key, true))
-                || (categoryId >= 4 && entries[i].category == category.getText());
+                || (categoryId >= 4 && entries[i].category == categoryNames[selectedCategory]);
             for (const auto& word : words)
                 if (word.isNotEmpty() && ! haystack.containsIgnoreCase (word)) match = false;
             if (match) visible.push_back (i);
         }
-        if (category.getSelectedId() == 3)
+        if (selectedCategory == 2)
             std::stable_sort (visible.begin(), visible.end(), [this] (std::size_t a, std::size_t b)
             {
                 return recentOrder.indexOf (keyFor (entries[a]), true)
@@ -717,6 +759,26 @@ private:
     void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
     {
         if (row < 0 || row >= getNumRowsConst()) return;
+        if (actionPage)
+        {
+            const auto& action = actions[static_cast<std::size_t> (row)];
+            if (selected)
+            {
+                g.setColour (juce::Colour (0xff422338));
+                g.fillRoundedRectangle (2.0f, 1.0f, static_cast<float> (w - 4), static_cast<float> (h - 2), 7.0f);
+            }
+            g.setColour (juce::Colour (0xfff2f4fa).withAlpha (action.enabled ? 1.0f : 0.45f));
+            g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+            g.drawFittedText (action.title, 12, 3, w - 32, action.detail.isEmpty() ? h - 6 : 22,
+                              juce::Justification::centredLeft, 1);
+            if (action.detail.isNotEmpty())
+            {
+                g.setColour (juce::Colour (0xffa6adbc));
+                g.setFont (juce::FontOptions (11.0f));
+                g.drawFittedText (action.detail, 12, 25, w - 32, 15, juce::Justification::centredLeft, 1);
+            }
+            return;
+        }
         const auto& item = entries[visible[static_cast<std::size_t> (row)]];
         if (selected || item.id == activeId)
         {
@@ -745,6 +807,12 @@ private:
     void choose (int row)
     {
         if (row < 0 || row >= getNumRowsConst()) return;
+        if (actionPage)
+        {
+            const auto action = actions[static_cast<std::size_t> (row)];
+            if (action.enabled && action.invoke) action.invoke();
+            return;
+        }
         const auto item = entries[visible[static_cast<std::size_t> (row)]];
         if (! item.enabled || ! recall || ! recall (item.id)) return;
         activeId = item.id;
@@ -761,7 +829,12 @@ private:
     juce::StringArray favorites, recents, recentOrder;
     int activeId = -1;
     juce::TextEditor search;
-    juce::ComboBox category;
+    juce::TextButton category;
+    juce::StringArray categoryNames { "All presets", "Favorites", "Recent presets" };
+    int selectedCategory = 0;
+    bool actionPage = false;
+    juce::String pageTitle;
+    std::vector<ActionRow> actions;
     juce::ListBox list;
     juce::TextButton previous { "< Prev" }, next { "Next >" }, manage { "Options" }, done { "X" }, favorite { "Fav +" };
 };
@@ -930,7 +1003,7 @@ public:
             presetBrowser_.setNavigation (nav.favorites, nav.recents);
         };
         presetBrowser_.close = [this] { closePresetBrowser(); };
-        presetBrowser_.options = [this] { closePresetBrowser(); openPresetActions(); };
+        presetBrowser_.options = [this] { openPresetActions(); };
         attach (phase_, "Zero Latency");
         attach (analyzer_, "ANALYZER: PRE + POST");
         attach (displayRange_, "12 dB");
@@ -2605,6 +2678,7 @@ public:
     PrismPresetBrowser& presetBrowserForTesting() { return presetBrowser_; }
     bool presetScrimVisibleForTesting() const { return presetScrim_.isVisible(); }
     PrismPresetSheet& presetSheetForTesting() { return presetSheet_; }
+    void openPresetActionsForTesting() { openPresetActions(); }
     void showPresetErrorForTesting() { presetError ("Preset requires the prepared spectral engine."); }
     void showPresetSaveForTesting() { promptUserPresetName(); }
     juce::Rectangle<int> presetScrimBoundsForTesting() const { return presetScrim_.getBounds(); }
@@ -5720,98 +5794,45 @@ private:
     }
     void openPresetActions()
     {
-        juce::PopupMenu menu, vocal, drums, bass, instruments, mix, utility, spectral;
-        const bool spectralReady = spectralPresetsReady();
-        for (int i = 0; i < static_cast<int> (factoryNames.size()); ++i)
-        {
-            auto& category = i >= firstSpectralPreset ? spectral
-                : (i < 6 || (i >= 12 && i < 26)) ? vocal
-                : (i == 6 || (i >= 26 && i < 33)) ? drums
-                : (i == 7 || (i >= 33 && i < 38)) ? bass
-                : (i == 8 || i == 9 || (i >= 38 && i < 46)) ? instruments
-                : (i == 10 || (i >= 46 && i < 53)) ? mix : utility;
-            category.addItem (100 + i, factoryNames[static_cast<std::size_t> (i)],
-                              i < firstSpectralPreset || spectralReady);
-        }
-        menu.addSubMenu ("Vocals", vocal);
-        menu.addSubMenu ("Drums and Percussion", drums);
-        menu.addSubMenu ("Bass", bass);
-        menu.addSubMenu ("Instruments", instruments);
-        menu.addSubMenu ("Mix and Mastering", mix);
-        menu.addSubMenu ("Dynamic and Utility", utility);
-        if (! spectralReady)
-        {
-            spectral.addSeparator();
-            if (! param (kSpectralArmParameter)->getBool())
-                spectral.addItem (5, "Arm spectral engine (restart audio)");
-            else
-                spectral.addItem (6, "Restart audio to activate", false);
-        }
-        menu.addSubMenu ("Spectral EQ", spectral);
+        using Row = PrismPresetBrowser::ActionRow;
+        std::vector<Row> rows;
+        rows.push_back ({ "Save current as...", "My Presets", true, [this] { promptUserPresetName(); } });
         PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
-        const auto userNames = store.names();
-        juce::PopupMenu user, load, rename, remove;
-        user.addItem (4, "Save current as...");
-        for (int i = 0; i < std::min (userNames.size(), PrismUserPresetStore::maxPresets); ++i)
-        {
-            load.addItem (1000 + i, userNames[i]);
-            rename.addItem (2000 + i, userNames[i]);
-            remove.addItem (3000 + i, userNames[i]);
-        }
-        user.addSubMenu ("Load", load, ! userNames.isEmpty());
-        user.addSubMenu ("Rename", rename, ! userNames.isEmpty());
-        user.addSubMenu ("Delete", remove, ! userNames.isEmpty());
-        menu.addSubMenu ("My Presets", user);
-        menu.addSeparator();
-        menu.addItem (1, "Copy current EQ to A/B");
-        menu.addItem (2, "Swap A/B", hasCopy_);
-        menu.addItem (3, "Reset to flat");
-        juce::Component::SafePointer<ApexQ4Editor> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&preset_).withMinimumWidth (190)
-            .withStandardItemHeight (getWidth() < 670 || usesLandscapeBandStrip() ? 40 : 30),
-            [safe, userNames] (int id)
-        {
-            if (auto* e = safe.getComponent())
-            {
-                if (id == 1) e->copySnapshot();
-                if (id == 2) e->switchCompare();
-                if (id == 3) e->resetToFlat();
-                if (id == 4) e->promptUserPresetName();
-                if (id == 5)
+        const auto names = store.names();
+        for (bool rename : { true, false })
+            rows.push_back ({ rename ? "Rename a preset" : "Delete a preset", "My Presets",
+                ! names.isEmpty(), [this, names, rename]
                 {
-                    // User explicitly requests the prepare-latched engine.
-                    // No host restart, live PDC jump or recipe load is forced.
-                    if (! e->param (kSpectralArmParameter)->getBool())
-                        e->toggleParameter (kSpectralArmParameter);
-                    e->presetError ("Spectral engine armed. Restart the audio engine before loading spectral presets.");
-                }
-                if (id >= 100 && id < 1000)
-                {
-                    if (e->loadFactoryPreset (id - 100))
-                        e->recordPresetNavigation (PrismPresetNavigation::factoryKey (id));
-                    else e->presetError ("Spectral engine not ready. Restart audio after arming it.");
-                }
-                if (id >= 1000 && id < 4000)
-                {
-                    const int action = id / 1000;
-                    const int index = id % 1000;
-                    if (index >= 0 && index < userNames.size())
-                    {
-                        const auto name = userNames[index];
-                        if (action == 1)
+                    std::vector<Row> choices;
+                    for (const auto& name : names)
+                        choices.push_back ({ name, "My Presets", true, [this, name, rename]
                         {
-                            if (e->loadUserPreset (name))
-                                e->recordPresetNavigation (PrismPresetNavigation::userKey (name));
-                            else e->presetError ("Preset is missing, invalid, or requires the prepared spectral engine.");
-                        }
-                        if (action == 2) e->promptUserPresetName (name);
-                        if (action == 3) e->confirmDeleteUserPreset (name);
-                    }
-                }
-                e->curveDirty_ = true; e->repaint();
-            }
-        });
+                            if (rename) promptUserPresetName (name);
+                            else confirmDeleteUserPreset (name);
+                        } });
+                    presetBrowser_.showActionPage (rename ? "Rename preset" : "Delete preset", std::move (choices));
+                } });
+        rows.push_back ({ "Undo", "Previous EQ state", historyPosition_ > 0,
+            [this] { closePresetBrowser(); historyStep (-1); } });
+        rows.push_back ({ "Redo", "Next EQ state", historyPosition_ + 1 < historyCount_,
+            [this] { closePresetBrowser(); historyStep (1); } });
+        rows.push_back ({ "Copy current EQ to A/B", "", true,
+            [this] { copySnapshot(); presetBrowser_.returnToPresets(); } });
+        rows.push_back ({ "Swap A/B", "", hasCopy_,
+            [this] { switchCompare(); presetBrowser_.returnToPresets(); } });
+        rows.push_back ({ "Reset to flat", "", true,
+            [this] { closePresetBrowser(); resetToFlat(); } });
+        if (! spectralPresetsReady())
+        {
+            const bool armed = param (kSpectralArmParameter)->getBool();
+            rows.push_back ({ armed ? "Restart audio to activate" : "Arm spectral engine",
+                "Requires audio restart", ! armed, [this]
+                {
+                    if (! param (kSpectralArmParameter)->getBool()) toggleParameter (kSpectralArmParameter);
+                    presetError ("Spectral engine armed. Restart audio before loading spectral presets.");
+                } });
+        }
+        presetBrowser_.showActionPage ("Preset options", std::move (rows));
     }
     void drawSpectralActivity (juce::Graphics& g) const
     {
