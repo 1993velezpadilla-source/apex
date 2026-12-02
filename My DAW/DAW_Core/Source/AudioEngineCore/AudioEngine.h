@@ -174,6 +174,40 @@ public:
         return playlistAuditSession_->tick(revision,sampleRate_,stable,
                                             std::forward<Proof>(proof));
     }
+    // Conservative real-engine eligibility for a drained diagnostic tick.
+    // Never inspect the audio-thread ramp maps while callbacks can run.
+    // Connected processing subsystems are rejected until per-clip absence
+    // can be proven without racing their mutable state.
+    SoundEngine::PlaylistAuditSession::Status tickDrainedPlaylistAuditForTests(
+        uint64_t revision,bool callbacksDrained,bool stable)
+    {
+        using Status=SoundEngine::PlaylistAuditSession::Status;
+        if(!callbacksDrained || !stable)
+        {
+            invalidatePlaylistAuditSessionForTests();
+            return Status::Suspended;
+        }
+        auto proof=[this](const AudioClip& clip)
+        {
+            using Eligibility=SoundEngine::PlaylistIdentityRenderDescriptor::Eligibility;
+            const bool absent=clipRegionPlugins_==nullptr && automationManager_==nullptr
+                              && vocalTuneIntegration_==nullptr;
+            if(!absent)return Eligibility{};
+            const auto gain=clip.getGain(),pan=clip.getClipPan();
+            if(!std::isfinite(gain) || !std::isfinite(pan))return Eligibility{};
+            const auto gainIt=lastClipGain_.find(clip.getID());
+            const auto panIt=clipPanRampMap_.find(clip.getID());
+            const auto targetPan=juce::jlimit(-1.0f,1.0f,pan);
+            const bool gainSteady=gainIt!=lastClipGain_.end()
+                ? gainIt->second==gain
+                : SoundEngine::ApexClipGainFadeCore::initialGain(
+                    gain,clip.hasBakedStereoMix(),false)==gain;
+            const bool panSteady=panIt==clipPanRampMap_.end()
+                || !panIt->second.initialised || panIt->second.smoothedPan==targetPan;
+            return Eligibility{true,gainSteady && panSteady};
+        };
+        return tickPlaylistAuditSessionForTests(revision,true,proof);
+    }
     void invalidatePlaylistAuditSessionForTests() noexcept
     {
         if(playlistAuditSession_)playlistAuditSession_->invalidate();
