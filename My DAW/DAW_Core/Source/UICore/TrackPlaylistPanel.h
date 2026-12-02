@@ -126,6 +126,7 @@ public:
     std::function<bool(const TrackID&,const juce::String&)> onCreateChecked;
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t)> onPromoteChecked;
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t)> onMoveChecked;
+    std::function<bool(const TrackID&,const juce::String&,int64_t)> onSplitChecked;
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t,bool,bool)> onTransferToNewChecked;
 
     // Clicking the always-visible arrow in the owning TrackList header must
@@ -1023,6 +1024,21 @@ private:
             notifyMutation();
         else reportError("This phrase could not be copied safely. Check source audio, locks and processing.");
     }
+    // Explicit cursor command for mouse and touch; no destructive action
+    // occurs from a plain tap or a drag. Header navigation retains its slots.
+    bool splitSelectedClipAtCursor()
+    {
+        auto* track=tracks_.getTrack(trackId_);
+        if (!track || !modificationAllowed(true) || selectionDragging_
+            || batch_.mode || !batch_.ids.isEmpty() || selectedPlaylist_.isEmpty()
+            || selectedPlaylist_==track->getMainPlaylistId()
+            || !visiblePlaylistIds(*track).contains(selectedPlaylist_)
+            || selectionStart_<0 || selectionEnd_!=selectionStart_) return false;
+        if (!onSplitChecked || !onSplitChecked(trackId_,selectedPlaylist_,selectionStart_))
+        {reportError("Cannot safely split this alternate clip at the cursor.");return false;}
+        notifyMutation();
+        return true;
+    }
     void movePhrase()
     {
         auto* track=tracks_.getTrack(trackId_);
@@ -1219,6 +1235,15 @@ private:
             }
         });
         navigation.addSeparator();
+        navigation.addItem("Split Clip at Cursor",canStructure && onSplitChecked
+                && !isMain && selectedAtOpen==id && startAtOpen>=0 && startAtOpen==endAtOpen
+                && auditionAtOpen.isEmpty(),false,
+            [weakThis,validContext,selectedAtOpen,startAtOpen,endAtOpen]
+        {
+            if (validContext() && weakThis->selectedPlaylist_==selectedAtOpen
+                && weakThis->selectionStart_==startAtOpen && weakThis->selectionEnd_==endAtOpen)
+                weakThis->splitSelectedClipAtCursor();
+        });
         navigation.addItem("Move Highlight to Target",canStructure && canPromoteForLane(trackId_,id),false,
             [weakThis,validContext,selectedAtOpen,startAtOpen,endAtOpen,targetAtOpen]
         {
