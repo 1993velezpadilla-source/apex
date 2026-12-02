@@ -7657,6 +7657,13 @@ namespace ArrangementEditor
         return snapshots;
     }
 
+    void ArrangementViewCore::notifyPlaylistEditCommitted(const DAW::TrackID& trackId,bool applied)
+    {
+        ++m_playlistEditRevision;
+        if(onPlaylistEditCommitted)
+            onPlaylistEditCommitted(trackId,m_playlistEditRevision,applied);
+    }
+
     bool ArrangementViewCore::editPlaylistChecked(const DAW::TrackID& trackId,
         const juce::StringArray& lanes,const juce::String& renameTo)
     {
@@ -7682,11 +7689,12 @@ namespace ArrangementEditor
                 && tracks->getTrack(trackId)
                 && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
         };
-        auto changed=[safe,tracks,manager](bool)
+        auto changed=[safe,tracks,manager,trackId](bool applied)
         {
             if(!safe) return;
             DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
             safe->refreshAutoCrossfadesForAllTracks();
+            safe->notifyPlaylistEditCommitted(trackId,applied);
         };
         if(renameTo.isNotEmpty())
         {
@@ -7818,11 +7826,12 @@ namespace ArrangementEditor
             copy=std::make_unique<ClipCheckedCopy>(*manager,*files,snapshots,dest,
                 "Duplicate playlist clips",copyGuard,ClipCheckedCopy::Changed{},fx);
         }
-        auto changed=[safe,tracks,manager](bool applied)
+        auto changed=[safe,tracks,manager,trackId](bool applied)
         {
             if(!safe) return;
             DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
             safe->refreshAutoCrossfadesForAllTracks();
+            safe->notifyPlaylistEditCommitted(trackId,applied);
             if(safe->onClipEditInfoChanged)
                 safe->onClipEditInfoChanged(applied?"Playlist created":"Playlist creation undone");
         };
@@ -7898,11 +7907,12 @@ namespace ArrangementEditor
             || clip->getFineTuneCents()!=0.0f || clip->getFormantSemitones()!=0.0f
             || clip->getPreserveFormants() || clip->getTimePitchMode()==DAW::TimePitchModeIds::Resample) return false;
         const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
-        auto changed=[safe,tracks,manager](bool applied)
+        auto changed=[safe,tracks,manager,trackId](bool applied)
         {
             if (!safe) return;
             DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
             safe->refreshAutoCrossfadesForAllTracks();
+            safe->notifyPlaylistEditCommitted(trackId,applied);
             if(safe->onClipEditInfoChanged)
                 safe->onClipEditInfoChanged(applied?"Moved alternate clip":"Alternate clip move undone");
         };
@@ -8008,11 +8018,12 @@ namespace ArrangementEditor
         };
         auto validate=[safe,manager](const DAW::ClipID& clipId)
         {return safe && manager->getClip(clipId) && safe->playlistClipUnlocked(clipId);};
-        auto changed=[safe,tracks,manager,split](bool applied)
+        auto changed=[safe,tracks,manager,trackId,split](bool applied)
         {
             if (!safe) return;
             DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
             safe->refreshAutoCrossfadesForAllTracks();
+            safe->notifyPlaylistEditCommitted(trackId,applied);
             if (safe->onClipEditInfoChanged)
                 safe->onClipEditInfoChanged(split?(applied?"Split alternate clip":"Alternate clip split undone")
                     :(applied?"Trimmed alternate clip":"Alternate clip trim undone"));
@@ -8181,11 +8192,12 @@ namespace ArrangementEditor
                 if (manager->getClip(d.id) && !safe->playlistClipUnlocked(d.id)) return false;
             return true;
         };
-        auto changed=[safe,tracks,manager,moveSource](bool applied)
+        auto changed=[safe,tracks,manager,trackId,moveSource](bool applied)
         {
             if (!safe) return;
             DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
             safe->refreshAutoCrossfadesForAllTracks();
+            safe->notifyPlaylistEditCommitted(trackId,applied);
             if (safe->onClipEditInfoChanged)
                 safe->onClipEditInfoChanged(moveSource ? (applied?"Moved highlight to target":"Playlist move undone")
                     : (applied?"Promoted highlight to target":"Playlist promotion undone"));
