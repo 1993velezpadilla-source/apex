@@ -21,6 +21,14 @@ public:
     template<class Proof,class Sink>
     Status tick(uint64_t editRevision,double rate,bool stable,Proof&& proof,Sink& sink)
     {
+        // Edit revisions are monotonic within one session lifetime. A
+        // delayed control tick must not re-stage or flush obsolete work.
+        if(editRevision<highestEditRevision_)
+        {
+            if(observed_)invalidate();
+            return Status::Suspended;
+        }
+        highestEditRevision_=editRevision;
         if(!stable || !std::isfinite(rate) || rate<=0)
         {
             // Invalidate pending work even if the source revision has not
@@ -55,6 +63,14 @@ public:
         const auto result=publisher_.flush(generation_,sink);
         if(result==Publisher::Flush::Published)
         {
+            // A background cache writer can race the final exchange store.
+            // The managed audit is still suspended until this tick returns.
+            // Reject that publication as current and recapture next tick.
+            if(!(stamp==readStamp(editRevision,rate)))
+            {
+                invalidate();
+                return Status::Suspended;
+            }
             current_=true;
             return Status::Published;
         }
@@ -100,6 +116,7 @@ private:
     Publisher publisher_;
     Stamp observedStamp_{};
     uint64_t generation_=0;
+    uint64_t highestEditRevision_=0;
     bool observed_=false,current_=false;
     Capture::Failure lastFailure_=Capture::Failure::None;
 };
