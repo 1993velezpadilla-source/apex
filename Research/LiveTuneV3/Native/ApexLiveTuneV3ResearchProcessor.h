@@ -47,9 +47,10 @@ public:
     }
     void reset() override{
         ready=engine->prepare(sr,TransportProfile::Standard25ms,AcquisitionProfile::ExperimentalRecent10ms);
+        visual.peak.store(0.f,std::memory_order_relaxed);
         bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;
     }
-    void releaseResources() override{ready=false;bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;}
+    void releaseResources() override{ready=false;visual.peak.store(0.f,std::memory_order_relaxed);bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;}
     void processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,false);}
     void processBlockBypassed(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,true);}
     double getTailLengthSeconds() const override{return .06;}
@@ -62,7 +63,7 @@ public:
     const juce::String getProgramName(int) override{return {};}
     void changeProgramName(int,const juce::String&) override{}
     bool hasEditor() const override{return true;}
-    juce::AudioProcessorEditor* createEditor() override{return new ResearchEditor(*this,state);}
+    juce::AudioProcessorEditor* createEditor() override{return new ResearchEditor(*this,state,visual);}
     void getStateInformation(juce::MemoryBlock& dest) override{
         if(auto xml=state.copyState().createXml())copyXmlToBinary(*xml,dest);
     }
@@ -82,6 +83,7 @@ private:
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("scale",1),"Scale",juce::StringArray{"Chromatic","Major","Minor"},0));
         return p;
     }
+    VoiceVisualSignal visual;
     juce::AudioProcessorValueTreeState state;
     std::unique_ptr<VocalCorrectionPrototype> engine;
     std::atomic<float>* speed=nullptr,*human=nullptr,*flex=nullptr,*a4=nullptr,*range=nullptr,*key=nullptr,*scale=nullptr;
@@ -112,12 +114,15 @@ private:
         const double target=bypass?1.:0.;
         if(!bypassInitialized){bypassBlend=target;bypassInitialized=true;}
         const double step=1./std::max(1,int(std::round(sr*.005)));
+        const bool meter=visual.enabled.load(std::memory_order_relaxed)&&!bypass;
+        float inputPeak=0.f;
         std::array<float,256> delayed{};
         for(int offset=0;offset<buffer.getNumSamples();){
             const int count=std::min(256,buffer.getNumSamples()-offset);
             for(int i=0;i<count;++i){
                 float& sample=x[offset+i];
                 if(!std::isfinite(sample))sample=0;
+                if(meter)inputPeak=std::max(inputPeak,std::abs(sample));
                 delayed[i]=bypassHistory[(bypassWrite+int(bypassHistory.size())-delay)%int(bypassHistory.size())];
                 bypassHistory[bypassWrite]=sample;
                 bypassWrite=(bypassWrite+1)%int(bypassHistory.size());
@@ -131,6 +136,7 @@ private:
             }
             offset+=count;
         }
+        if(meter)visual.peak.store(std::min(1.f,inputPeak),std::memory_order_relaxed);
     }
 };
 }

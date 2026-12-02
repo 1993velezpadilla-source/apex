@@ -9,11 +9,13 @@ using apex::v3::native::Monitor;
 class Panel final : public juce::Component, private juce::Timer {
 public:
     Panel(){
-        addAndMakeVisible(tuneTab);tuneTab.setButtonText("LIVE TUNE");
-        addAndMakeVisible(audioTab);audioTab.setButtonText("AUDIO");
-        tuneTab.onClick=[this]{if(ensureEditor()){showAudio=false;resized();}};
-        audioTab.onClick=[this]{showAudio=true;resized();};
-        addAndMakeVisible(stopButton);stopButton.setButtonText("STOP / MUTE");
+        addAndMakeVisible(audioTab);audioTab.setButtonText("SET");audioTab.setTitle("Audio settings");audioTab.setTooltip("Audio settings");
+        audioTab.onClick=[this]{if(showAudio&&!ensureEditor())return;showAudio=!showAudio;resized();};
+        addAndMakeVisible(stopButton);stopButton.setButtonText("MUTE");stopButton.setTitle("Stop / mute monitor");
+        for(auto* button:{&audioTab,&stopButton}){
+            button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff111522));
+            button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffa6adbc));
+        }
         stopButton.onClick=[this]{stop();};
         addAndMakeVisible(status);status.setJustificationType(juce::Justification::centredLeft);
         status.setText("Muted - configure audio.",juce::dontSendNotification);
@@ -34,7 +36,7 @@ public:
         start.setButtonText("START WET MONITOR");
         start.onClick=[this]{startListening();};
 
-        updateButtons();setSize(360,700);startTimerHz(5);
+        showAudio=!ensureEditor();updateButtons();setSize(360,700);startTimerHz(5);
     }
     ~Panel() override{
         stopTimer();foreground=false;
@@ -56,13 +58,20 @@ public:
     void resized() override{
         auto b=safeBounds().reduced(4);
         lastSafe=safeBounds();
-        // Standalone safety controls are outside the plug-in, never overlay knobs.
-        auto top=b.removeFromBottom(44);
-        const int third=top.getWidth()/3;
-        tuneTab.setBounds(top.removeFromLeft(third).reduced(2));
-        audioTab.setBounds(top.removeFromLeft(third).reduced(2));
-        stopButton.setBounds(top.reduced(2));
-        status.setBounds(b.removeFromBottom(22));
+        // No permanent footer on the tuning surface. Emergency mute remains
+        // visible whenever listening; audio device controls are on demand.
+        status.setVisible(showAudio);
+        if(showAudio){
+            auto toolbar=b.removeFromTop(44);
+            audioTab.setBounds(toolbar.removeFromRight(60));
+            stopButton.setBounds(toolbar.removeFromLeft(70));
+            status.setBounds(b.removeFromBottom(36));
+        }else{
+            const int contentW=std::min(b.getWidth(),std::max(300,b.getHeight()*19/10));
+            b=b.withSizeKeepingCentre(contentW,b.getHeight());
+            audioTab.setBounds(b.getRight()-52,b.getY()+5,44,44);
+            stopButton.setBounds(b.getX()+8,b.getY()+5,65,44);
+        }
         view.setBounds(b);
         view.setScrollBarsShown(showAudio,false);
         const int width=std::max(1,b.getWidth()-(showAudio?view.getScrollBarThickness():0));
@@ -80,8 +89,10 @@ public:
             editor->setSize(width,std::max(1,b.getHeight()));
             view.setViewPosition(0,0);
         }
-        tuneTab.setToggleState(!showAudio,juce::dontSendNotification);
-        audioTab.setToggleState(showAudio,juce::dontSendNotification);
+        audioTab.setButtonText(showAudio?"BACK":juce::String::fromUTF8("\xe2\x9a\x99"));
+        audioTab.setTitle(showAudio?"Back to Live Tune":"Audio settings");
+        audioTab.setTooltip(showAudio?"Back to Live Tune":"Audio settings");
+        audioTab.toFront(false);stopButton.toFront(false);
     }
 private:
     std::unique_ptr<Processor> processor;
@@ -92,7 +103,7 @@ private:
     juce::Component audioPage;
     juce::Viewport view;
     juce::Label warning,status;
-    juce::TextButton tuneTab,audioTab,configure,start,stopButton;
+    juce::TextButton audioTab,configure,start,stopButton;
     juce::ToggleButton headphones;
     bool showAudio=true,foreground=true,configured=false,listening=false,permissionPending=false;
     juce::Rectangle<int> lastSafe;
@@ -109,7 +120,7 @@ private:
     void updateButtons(){
         configure.setEnabled(foreground&&!configured&&!permissionPending);
         start.setEnabled(foreground&&configured&&!listening&&headphones.getToggleState());
-        stopButton.setEnabled(listening);
+        stopButton.setEnabled(listening);stopButton.setVisible(listening);
         if(selector)selector->setEnabled(foreground&&configured&&!listening);
     }
     // First visible screen is UI-only; no device enumeration at startup.

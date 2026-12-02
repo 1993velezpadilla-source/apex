@@ -4,11 +4,16 @@
 #include <memory>
 #include <cmath>
 #include <algorithm>
+#include <atomic>
 
 namespace apex::v3::native {
 // Isolated native editor, using the canonical ThemeCore ApexTokens palette.
 // Parameter attachments remain the only path from UI to processor state.
-class ResearchEditor final : public juce::AudioProcessorEditor {
+struct VoiceVisualSignal {
+    std::atomic<float> peak{0.f};
+    std::atomic<bool> enabled{false};
+};
+class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Timer {
     using SliderAttachment=juce::AudioProcessorValueTreeState::SliderAttachment;
     using ComboAttachment=juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     static juce::Colour base(){return juce::Colour(0xff05070c);}
@@ -21,7 +26,8 @@ class ResearchEditor final : public juce::AudioProcessorEditor {
     static juce::Colour cyan(){return juce::Colour(0xff00c8ff);}
     static juce::Colour violet(){return juce::Colour(0xff813cff);}
     static juce::Font font(float n,bool bold=false){
-        return juce::Font(juce::FontOptions(n).withStyle(bold?"Bold":"Regular"));
+        auto f=juce::Font(juce::FontOptions(n));
+        return bold?f.withBold():f;
     }
     static juce::Colour accent(int i){return i==0?magenta():i==1?cyan():violet();}
     static int choiceIndex(const juce::ComboBox& c){
@@ -52,6 +58,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor {
     }
     class Skin final : public juce::LookAndFeel_V4 {
     public:
+        float voice=0.f;
         Skin(){
             setColour(juce::PopupMenu::backgroundColourId,raised());
             setColour(juce::PopupMenu::textColourId,ink());
@@ -71,6 +78,20 @@ class ResearchEditor final : public juce::AudioProcessorEditor {
             const float d=std::max(4.f,std::min(b.getWidth(),b.getHeight())-8.f);
             auto r=b.withSizeKeepingCentre(d,d);
             const auto c=r.getCentre();const float radius=d*.5f;
+            // Input-energy halo, independent of the parameter position.
+            // Remains dark when no audio is received.
+            if(voice>.005f){
+                const float glow=voice*(hero?1.f:.42f);
+                for(int i=0;i<3;++i){
+                    const float outer=radius+1.f+float(i);
+                    juce::ColourGradient spectrum(a.withAlpha(glow*.38f),r.getX(),c.y,
+                        (hero?cyan():a).withAlpha(glow*.38f),r.getRight(),c.y,false);
+                    if(hero)spectrum.addColour(.5,ink().withAlpha(glow*.24f));
+                    g.setGradientFill(spectrum);
+                    juce::Path edge;edge.addCentredArc(c.x,c.y,outer,outer,0.f,-1.4f,1.4f,true);
+                    g.strokePath(edge,juce::PathStrokeType(1.f));
+                }
+            }
             // Layered graphite construction, a directional metallic bevel
             // and satin face, drawn entirely with native JUCE geometry.
             g.setColour(juce::Colour(0xff020306));g.fillEllipse(r.translated(0,2));
@@ -100,7 +121,16 @@ class ResearchEditor final : public juce::AudioProcessorEditor {
             g.setColour(ink().withAlpha(.14f));g.strokePath(bevel,juce::PathStrokeType(1.f));
             // Restrained machined lip, with accent only at the lower edge.
             juce::Path lip;lip.addCentredArc(c.x,c.y,face.getWidth()*.5f-1,face.getHeight()*.5f-1,0.f,2.55f,3.73f,true);
-            g.setColour(a.withAlpha(.28f));g.strokePath(lip,juce::PathStrokeType(1.f));
+            g.setColour(a.withAlpha(.28f+voice*.55f));g.strokePath(lip,juce::PathStrokeType(1.f+voice*1.5f));
+            if(hero&&voice>.005f){
+                juce::Path energy;
+                const float ir=face.getWidth()*.5f-3.f;
+                if(ir>1.f){
+                    energy.addCentredArc(c.x,c.y,ir,ir,0.f,3.14159f-voice*.95f,3.14159f+voice*.95f,true);
+                    g.setColour(magenta().withAlpha(voice*.18f));g.strokePath(energy,juce::PathStrokeType(5.f));
+                    g.setColour(magenta().withAlpha(voice*.9f));g.strokePath(energy,juce::PathStrokeType(1.5f));
+                }
+            }
             const float arcR=radius*.86f,stroke=std::max(2.5f,d*.043f);
             juce::Path track;track.addCentredArc(c.x,c.y,arcR,arcR,0,start,end,true);
             g.setColour(base());g.strokePath(track,juce::PathStrokeType(stroke+3.f));
@@ -220,7 +250,20 @@ class ResearchEditor final : public juce::AudioProcessorEditor {
             g.drawText("A4 REFERENCE",getLocalBounds().withHeight(23),juce::Justification::centred);
         }
     };
+    VoiceVisualSignal& visual;
     Skin theme;
+    void timerCallback() override {
+        const bool visible=isShowing();
+        visual.enabled.store(visible,std::memory_order_relaxed);
+        const float peak=visual.peak.exchange(0.f,std::memory_order_relaxed);
+        const float target=visible?std::sqrt(std::clamp(peak,0.f,1.f)):0.f;
+        const float next=theme.voice+(target-theme.voice)*(target>theme.voice?.68f:.20f);
+        const float settled=next<.005f?0.f:next;
+        if(std::abs(settled-theme.voice)<.004f&&settled!=0.f)return;
+        if(settled==theme.voice)return;
+        theme.voice=settled;
+        if(visible)for(size_t i=0;i<3;++i)knobs[i].repaint();
+    }
     std::array<juce::Slider,4> knobs;
     std::array<juce::ComboBox,3> choices;
     std::array<juce::Label,2> labels;
@@ -242,8 +285,8 @@ class ResearchEditor final : public juce::AudioProcessorEditor {
         g.setColour(juce::Colour(0xff465064));g.strokePath(p,juce::PathStrokeType(1.3f));
     }
 public:
-    ResearchEditor(juce::AudioProcessor& processor,juce::AudioProcessorValueTreeState& state)
-        :juce::AudioProcessorEditor(processor){
+    ResearchEditor(juce::AudioProcessor& processor,juce::AudioProcessorValueTreeState& state,VoiceVisualSignal& signal)
+        :juce::AudioProcessorEditor(processor),visual(signal){
         setLookAndFeel(&theme);
         const std::array<const char*,4> ids{"retune","humanize","flex","a4"};
         const std::array<const char*,4> names{"Retune Speed","Humanize","Flex Tune","A4 Reference"};
@@ -292,9 +335,9 @@ public:
         };
         settings.setButtonText(juce::String(knobs[3].getValue(),2)+" Hz");
         setWantsKeyboardFocus(true);
-        setResizable(true,true);setResizeLimits(300,220,1600,1200);setSize(420,520);setAdvanced(false);
+        setResizable(true,true);setResizeLimits(300,220,1600,1200);setSize(420,520);setAdvanced(false);startTimerHz(30);
     }
-    ~ResearchEditor() override{setLookAndFeel(nullptr);}
+    ~ResearchEditor() override{stopTimer();visual.enabled.store(false,std::memory_order_relaxed);visual.peak.store(0.f,std::memory_order_relaxed);setLookAndFeel(nullptr);}
     void setAdvanced(bool open){
         advanced=open;
         calibrationCard.setVisible(open);
@@ -358,13 +401,22 @@ public:
         g.setColour(magenta().withAlpha(.8f));g.strokePath(leftEdge,juce::PathStrokeType(1.f));
         g.setColour(violet().withAlpha(.18f));g.strokePath(rightEdge,juce::PathStrokeType(3.f));
         g.setColour(violet().withAlpha(.8f));g.strokePath(rightEdge,juce::PathStrokeType(1.f));
-        eye(g,{cx-76,13,34,19});g.setColour(ink());g.setFont(font(20.f,true));
-        g.drawText("APEX",juce::Rectangle<int>(int(cx-36),8,74,30),juce::Justification::centredLeft);
-        const auto titleFont=font(18.f,true);
-        const int titleW=juce::roundToInt(std::ceil(titleFont.getStringWidthFloat("LIVE TUNE")));
-        const int titleX=int(cx)-(titleW+24)/2;
-        g.setFont(titleFont);g.drawText("LIVE TUNE",titleX,35,titleW+2,26,juce::Justification::centredLeft);
-        g.setFont(font(10.f,true));g.setColour(magenta());g.drawText("V3",titleX+titleW+6,39,18,20,juce::Justification::centredLeft);
+        const auto brandFont=font(19.f,true).withExtraKerningFactor(.17f);
+        const int brandW=int(std::ceil(brandFont.getStringWidthFloat("APEX")));
+        const int brandX=int(cx)-(brandW+44)/2;
+        eye(g,{float(brandX),13,34,19});
+        g.setColour(ink());g.setFont(brandFont);
+        g.drawText("APEX",brandX+42,8,brandW+2,30,juce::Justification::centredLeft);
+        const auto titleFont=font(17.f,true).withExtraKerningFactor(.105f);
+        const int titleW=int(std::ceil(titleFont.getStringWidthFloat("LIVE TUNE")));
+        const int titleX=int(cx)-(titleW+34)/2;
+        g.setColour(ink());g.setFont(titleFont);
+        g.drawText("LIVE TUNE",titleX,34,titleW+2,26,juce::Justification::centredLeft);
+        juce::Rectangle<float> badge(float(titleX+titleW+7),40.f,25.f,15.f);
+        g.setColour(magenta().withAlpha(.10f));g.fillRoundedRectangle(badge,3.f);
+        g.setColour(magenta().withAlpha(.65f));g.drawRoundedRectangle(badge,3.f,1.f);
+        g.setFont(font(10.f,true).withExtraKerningFactor(.07f));g.setColour(magenta());
+        g.drawText("V3",badge.toNearestInt(),juce::Justification::centred);
         g.setColour(border());g.drawHorizontalLine(63,b.getX()+14,b.getRight()-14);
         g.setColour(cyan().withAlpha(.12f));g.fillRoundedRectangle(cx-25,61.f,50.f,4.f,2.f);
         g.setColour(cyan().withAlpha(.8f));g.drawHorizontalLine(63,cx-24,cx+24);

@@ -46,26 +46,40 @@ public:
             }
             listening=true;selector.setEnabled(false);updateButtons();
             status.setText("LIVE — 100% wet, 25 ms nominal DSP delay, conservative output gain.",juce::dontSendNotification);
+            showAudio=false;resized();
         };
         addAndMakeVisible(stopButton);stopButton.setButtonText("Stop / mute");
         stopButton.onClick=[this]{stop();};
         addAndMakeVisible(status);status.setJustificationType(juce::Justification::topLeft);
         status.setText("MUTED. No audio device opened.",juce::dontSendNotification);
+        addAndMakeVisible(audioSettings);audioSettings.setTitle("Audio settings");audioSettings.setTooltip("Audio settings");
+        audioSettings.onClick=[this]{showAudio=!showAudio;resized();};
         updateButtons();setSize(880,600);startTimerHz(4);
     }
     ~Panel() override{stopTimer();monitor.disarm();if(listening)devices.removeAudioCallback(&monitor);devices.closeAudioDevice();}
     void paint(juce::Graphics& g) override{g.fillAll(juce::Colour::fromRGB(5,11,19));}
     void resized() override{
         auto b=getLocalBounds().reduced(12);
-        auto left=b.removeFromLeft(420);
-        editor->setBounds(left.withHeight(std::min(560,left.getHeight())));
-        b.removeFromLeft(12);
+        editor->setVisible(!showAudio);
+        for(juce::Component* c:std::array<juce::Component*,5>{&warning,&configure,&headphones,&start,&selector})c->setVisible(showAudio);
+        status.setVisible(showAudio);
+        if(!showAudio){
+            editor->setBounds(b);
+            audioSettings.setBounds(b.getRight()-48,b.getY()+6,44,44);
+            stopButton.setBounds(b.getX()+5,b.getY()+6,82,44);
+        }else{
+            auto bar=b.removeFromTop(44);
+            audioSettings.setBounds(bar.removeFromRight(70));
+            stopButton.setBounds(bar.removeFromLeft(100));
+        }
+        audioSettings.setButtonText(showAudio?"BACK":juce::String::fromUTF8("\xe2\x9a\x99"));
+        audioSettings.setTitle(showAudio?"Back to Live Tune":"Audio settings");
+        audioSettings.toFront(false);stopButton.toFront(false);
+        if(!showAudio)return;
         warning.setBounds(b.removeFromTop(64));
         configure.setBounds(b.removeFromTop(34));
         headphones.setBounds(b.removeFromTop(34));
-        auto controls=b.removeFromTop(38);
-        start.setBounds(controls.removeFromLeft(controls.getWidth()/2).reduced(2));
-        stopButton.setBounds(controls.reduced(2));
+        start.setBounds(b.removeFromTop(38).reduced(2));
         status.setBounds(b.removeFromBottom(64));
         selector.setBounds(b.reduced(2));
     }
@@ -76,12 +90,12 @@ private:
     juce::AudioDeviceSelectorComponent selector;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
     juce::Label warning,status;
-    juce::TextButton configure,start,stopButton;
+    juce::TextButton configure,start,stopButton,audioSettings;
     juce::ToggleButton headphones;
-    bool configured=false,listening=false;
+    bool configured=false,listening=false,showAudio=false;
     void updateButtons(){
         start.setEnabled(configured&&!listening&&headphones.getToggleState());
-        stopButton.setEnabled(listening);
+        stopButton.setEnabled(listening);stopButton.setVisible(listening);
     }
     void stop(){
         monitor.disarm();

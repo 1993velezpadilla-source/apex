@@ -57,22 +57,21 @@ with (out/"launch-live.log").open("wb") as stream:
             assert dark/len(pixels)>.25,"Expected painted APEX panel, not blank startup"
         print("Android startup screen PASS (emulator only)")
 
-        # Open the actual tuning editor, not merely the muted configuration page.
-        # Locate the tab via Android accessibility rather than hard-coded pixels.
-        def tap_tune():
+        # The editor now opens muted. Exercise settings and return via accessibility.
+        def tap_named(target):
             adb("shell","uiautomator","dump","/sdcard/v3-window.xml")
             xml=adb("shell","cat","/sdcard/v3-window.xml")
             (out/"tune-window.xml").write_bytes(xml)
             nodes=ET.fromstring(xml).iter("node")
             for node in nodes:
-                names=[node.get("text","").strip().upper(),node.get("content-desc","").strip().upper()]
-                if "LIVE TUNE" not in names:
+                names=[node.get("text","").strip().lower(),node.get("content-desc","").strip().lower()]
+                if not any(target in name for name in names) and not (target=="audio settings" and "⚙" in names) and not (target=="back to live tune" and "back" in names):
                     continue
                 coords=[int(v) for v in re.findall(r"\d+",node.get("bounds",""))]
                 if len(coords)==4 and coords[2]>coords[0] and coords[3]>coords[1]:
                     adb("shell","input","tap",str((coords[0]+coords[2])//2),str((coords[1]+coords[3])//2))
                     return
-            raise AssertionError("Accessible LIVE TUNE tab not found; see tune-window.xml")
+            raise AssertionError("Accessible control not found: "+target)
 
         def capture_editor(name,landscape):
             for attempt in range(10):
@@ -102,7 +101,9 @@ with (out/"launch-live.log").open("wb") as stream:
             adb("shell","settings","put","system","accelerometer_rotation","0")
             adb("shell","settings","put","system","user_rotation","0")
             time.sleep(2)
-            tap_tune()
+            tap_named("audio settings")
+            time.sleep(1)
+            tap_named("back to live tune")
             capture_editor("editor-portrait",False)
             # Capture the real A4 settings card through accessibility, without
             # enabling audio or changing the reference frequency.
