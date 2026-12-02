@@ -43,14 +43,22 @@ int main(){
     juce::Slider* a4Knob=nullptr;
     juce::ComboBox* keyBox=nullptr;
     juce::ComboBox* scaleBox=nullptr;
-    juce::Button* settingsButton=nullptr;
+    juce::TextButton* settingsButton=nullptr;
+    juce::Component* calibrationCard=nullptr;
+    juce::TextButton* resetButton=nullptr;
+    juce::Slider* humanKnob=nullptr;
+    juce::Slider* flexKnob=nullptr;
     for(auto* child:editor->getChildren()){
         if(child->getComponentID()=="a4")a4Knob=dynamic_cast<juce::Slider*>(child);
         if(child->getComponentID()=="key")keyBox=dynamic_cast<juce::ComboBox*>(child);
         if(child->getComponentID()=="scale")scaleBox=dynamic_cast<juce::ComboBox*>(child);
-        if(child->getComponentID()=="settings")settingsButton=dynamic_cast<juce::Button*>(child);
+        if(child->getComponentID()=="settings")settingsButton=dynamic_cast<juce::TextButton*>(child);
+        if(child->getComponentID()=="a4Card")calibrationCard=child;
+        if(child->getComponentID()=="resetA4")resetButton=dynamic_cast<juce::TextButton*>(child);
+        if(child->getComponentID()=="humanize")humanKnob=dynamic_cast<juce::Slider*>(child);
+        if(child->getComponentID()=="flex")flexKnob=dynamic_cast<juce::Slider*>(child);
     }
-    if(!a4Knob||!keyBox||!scaleBox||!settingsButton||a4Knob->isVisible()||keyBox->getNumItems()!=12||scaleBox->getNumItems()!=3)return fail(23,__LINE__);
+    if(!a4Knob||!keyBox||!scaleBox||!settingsButton||!calibrationCard||!resetButton||!humanKnob||!flexKnob||calibrationCard->isVisible()||a4Knob->isVisible()||keyBox->getNumItems()!=12||scaleBox->getNumItems()!=3)return fail(23,__LINE__);
     // The current Apex parameter ranges are intentionally preserved here;
     // these assertions are not a certificate of vendor DLL parity.
     for(int i=0;i<3;++i){
@@ -69,13 +77,24 @@ int main(){
     }
     // All choice combinations must fit and keep independent hit targets at
     // both narrow portrait and short landscape editor sizes.
-    for(auto size:{juce::Point<int>{320,560},juce::Point<int>{600,240},juce::Point<int>{740,300}}){
+    for(auto size:{juce::Point<int>{320,560},juce::Point<int>{420,720},juce::Point<int>{600,240},juce::Point<int>{740,300},juce::Point<int>{1000,760}}){
         editor->setSize(size.x,size.y);
         for(int ri=1;ri<=4;++ri)for(int ki=1;ki<=12;++ki)for(int si=1;si<=3;++si){
             rangeBox->setSelectedId(ri,juce::sendNotificationSync);
             keyBox->setSelectedId(ki,juce::sendNotificationSync);
             scaleBox->setSelectedId(si,juce::sendNotificationSync);
             if(!ui->selectorGeometryValid())return fail(41,__LINE__);
+            const auto hero=retuneKnob->getBounds();
+            const auto left=humanKnob->getBounds(),right=flexKnob->getBounds();
+            const bool landscape=size.x>size.y*1.15f;
+            const int maxSide=landscape?hero.getWidth()*60/100:hero.getWidth()*48/100;
+            if(left.getWidth()>maxSide+1||right.getWidth()>maxSide+1||
+               hero.intersects(left)||hero.intersects(right)||left.intersects(right))return fail(43,__LINE__);
+            if(landscape&&(left.getRight()+8!=hero.getX()||hero.getRight()+8!=right.getX()))return fail(44,__LINE__);
+            if(settingsButton->getWidth()<44||settingsButton->getHeight()<44||
+               !editor->getLocalBounds().contains(settingsButton->getBounds()))return fail(45,__LINE__);
+            for(auto* c:{rangeBox,keyBox,scaleBox})
+                if(c->getBounds().intersects(settingsButton->getBounds()))return fail(46,__LINE__);
             const std::array<juce::ComboBox*,3> boxes{rangeBox,keyBox,scaleBox};
             for(size_t i=0;i<boxes.size();++i){
                 const auto r=boxes[i]->getBounds();
@@ -87,7 +106,7 @@ int main(){
     rangeBox->setSelectedId(1,juce::sendNotificationSync);
     keyBox->setSelectedId(1,juce::sendNotificationSync);
     scaleBox->setSelectedId(1,juce::sendNotificationSync);
-    std::cout<<"GUI selector layout: 432 combinations; measured text and arrow bounds; current knob bounds verified\n";
+    std::cout<<"GUI selector layout: 720 combinations; measured text, compact knob geometry and A4 hit target verified\n";
 
     const juce::StringArray expected{"C / B#","C# / Db","D","D# / Eb","E / Fb","F / E#","F# / Gb","G","G# / Ab","A","A# / Bb","B / Cb"};
     for(int i=0;i<12;++i){
@@ -101,8 +120,16 @@ int main(){
         if(std::abs(p->getParameters()[6]->getValue()-float(i)/2.f)>1e-5f)return fail(26,__LINE__);
     }
     scaleBox->setSelectedId(1,juce::sendNotificationSync);
-    ui->setAdvanced(true);
-    if(!ui->isAdvanced()||!a4Knob->isVisible()||retuneKnob->isVisible()||keyBox->isVisible())return fail(27,__LINE__);
+    settingsButton->onClick();
+    if(!ui->isAdvanced()||!calibrationCard->isVisible()||!a4Knob->isVisible()||
+       !retuneKnob->isVisible()||!keyBox->isVisible())return fail(27,__LINE__);
+    if(calibrationCard->getHeight()>100||calibrationCard->getWidth()>258)return fail(47,__LINE__);
+    for(auto size:{juce::Point<int>{320,460},juce::Point<int>{600,240},juce::Point<int>{740,300}}){
+        editor->setSize(size.x,size.y);
+        const auto card=calibrationCard->getBounds();
+        if(!editor->getLocalBounds().contains(card)||!card.contains(a4Knob->getBounds())||
+           !card.contains(resetButton->getBounds()))return fail(48,__LINE__);
+    }
     a4Knob->setValue(442.,juce::sendNotificationSync);
     auto* calibration=dynamic_cast<juce::AudioParameterFloat*>(p->getParameters()[3]);
     if(!calibration||std::abs(calibration->get()-442.f)>1e-4f)return fail(28,__LINE__);
@@ -112,11 +139,11 @@ int main(){
     if(std::abs(calibration->get()-float(a4Knob->getMinimum()))>1e-4f)return fail(33,__LINE__);
     a4Knob->setValue(480.,juce::sendNotificationSync);
     if(std::abs(calibration->get()-float(a4Knob->getMaximum()))>1e-4f)return fail(34,__LINE__);
-    a4Knob->setValue(440.,juce::sendNotificationSync);
-    if(std::abs(calibration->get()-440.f)>1e-4f)return fail(42,__LINE__);
+    resetButton->onClick();
+    if(std::abs(calibration->get()-440.f)>1e-4f||settingsButton->getButtonText()!="440.00 Hz")return fail(42,__LINE__);
     std::cout<<"A4 calibration: exact 442 and 440 Hz; endpoints and clamps verified"<<std::endl;
-    ui->setAdvanced(false);
-    if(a4Knob->isVisible()||!retuneKnob->isVisible())return fail(29,__LINE__);
+    settingsButton->onClick();
+    if(ui->isAdvanced()||calibrationCard->isVisible()||a4Knob->isVisible()||!retuneKnob->isVisible())return fail(29,__LINE__);
     auto snapshot=[&](int w,int h,const char* filename){
         editor->setSize(w,h);
         for(auto* child:editor->getChildren())
@@ -126,11 +153,16 @@ int main(){
         juce::PNGImageFormat png;
         return out&&png.writeImageToStream(image,*out);
     };
+    // Screenshot evidence represents realistic settings, not endpoint tests.
+    retuneKnob->setValue(20.,juce::sendNotificationSync);
+    humanKnob->setValue(.27,juce::sendNotificationSync);
     if(!snapshot(420,720,"APEX_Live_Tune_V3_Actual_JUCE.png"))return fail(16,__LINE__);
     if(!snapshot(740,300,"APEX_Live_Tune_V3_Landscape_JUCE.png"))return fail(30,__LINE__);
     ui->setAdvanced(true);
-    if(!snapshot(420,520,"APEX_Live_Tune_V3_Settings_JUCE.png"))return fail(31,__LINE__);
+    if(!snapshot(420,720,"APEX_Live_Tune_V3_Settings_JUCE.png"))return fail(31,__LINE__);
     ui->setAdvanced(false);
+    humanKnob->setValue(0.,juce::sendNotificationSync);
+    retuneKnob->setValue(40.,juce::sendNotificationSync);
     editor.reset();
     juce::MidiBuffer midi;
     for(double sr:{44100.,48000.,96000.}){
