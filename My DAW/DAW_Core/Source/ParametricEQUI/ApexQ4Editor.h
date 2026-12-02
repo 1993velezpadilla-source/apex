@@ -431,11 +431,98 @@ private:
 
 // Searchable, scrollable native preset browser. One tap loads a row;
 // leave it open to compare sounds. No graph events pass through the overlay.
+class PrismPresetNavigation final
+{
+public:
+    static constexpr int recentLimit = 20;
+    explicit PrismPresetNavigation (juce::File directory)
+        : root (std::move (directory)) { reload(); }
+    juce::StringArray favorites, recents;
+    static juce::String factoryKey (int id) { return "F:" + juce::String (id); }
+    static juce::String userKey (const juce::String& name) { return "U:" + name; }
+    static bool validKey (const juce::String& key)
+    {
+        if (key.startsWith ("U:")) return PrismUserPresetStore::validName (key.substring (2));
+        if (! key.startsWith ("F:")) return false;
+        const auto value = key.substring (2);
+        return value.length() == 3 && value.containsOnly ("0123456789")
+            && value.getIntValue() >= 100 && value.getIntValue() < 1000;
+    }
+    void reload()
+    {
+        favorites.clear(); recents.clear();
+        const auto file = root.getChildFile ("Navigation-v1.txt");
+        if (! file.existsAsFile() || file.getSize() > 65536) return;
+        juce::StringArray lines;
+        lines.addLines (file.loadFileAsString());
+        if (lines.isEmpty() || lines[0] != "APEX-PRISM-NAV-1") return;
+        for (int i = 1; i < lines.size(); ++i)
+        {
+            const auto line = lines[i];
+            const auto key = line.substring (2);
+            if (! validKey (key)) continue;
+            if (line.startsWith ("S|") && favorites.size() < 512)
+                favorites.addIfNotAlreadyThere (key, true);
+            if (line.startsWith ("R|") && recents.size() < recentLimit)
+                recents.addIfNotAlreadyThere (key, true);
+        }
+    }
+    bool toggleFavorite (const juce::String& key)
+    {
+        if (! validKey (key)) return false;
+        reload();
+        if (favorites.contains (key, true)) favorites.removeString (key, true);
+        else
+        {
+            if (favorites.size() >= 512) return false;
+            favorites.add (key);
+        }
+        return persist();
+    }
+    bool record (const juce::String& key)
+    {
+        if (! validKey (key)) return false;
+        reload();
+        if (! recents.isEmpty() && recents[0].equalsIgnoreCase (key)) return true;
+        recents.removeString (key, true);
+        recents.insert (0, key);
+        while (recents.size() > recentLimit) recents.remove (recents.size() - 1);
+        return persist();
+    }
+    bool migrate (const juce::String& oldKey, const juce::String& newKey = {})
+    {
+        if (! validKey (oldKey) || (newKey.isNotEmpty() && ! validKey (newKey))) return false;
+        reload();
+        bool changed = false;
+        for (auto* list : { &favorites, &recents })
+        {
+            const int index = list->indexOf (oldKey, true);
+            if (index < 0) continue;
+            changed = true;
+            if (newKey.isEmpty() || list->contains (newKey, true)) list->remove (index);
+            else list->set (index, newKey);
+        }
+        return ! changed || persist();
+    }
+private:
+    bool persist()
+    {
+        if (root.createDirectory().failed()) return false;
+        juce::String data = "APEX-PRISM-NAV-1\n";
+        for (const auto& key : favorites) data += "S|" + key + "\n";
+        for (const auto& key : recents) data += "R|" + key + "\n";
+        juce::TemporaryFile temp (root.getChildFile ("Navigation-v1.txt"));
+        return temp.getFile().replaceWithText (data) && temp.overwriteTargetFileWithTemporary();
+    }
+    juce::File root;
+};
+
 class PrismPresetBrowser final : public juce::Component, private juce::ListBoxModel
 {
 public:
     struct Entry { int id; juce::String name, category; bool enabled; };
     std::function<bool(int)> recall;
+    std::function<void(int)> toggleFavorite;
     std::function<void()> close, options;
     PrismPresetBrowser()
     {
@@ -459,12 +546,15 @@ public:
         list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff120d15));
         list.setColour (juce::ListBox::outlineColourId, juce::Colour (0xff493442));
         list.setOutlineThickness (1);
-        for (auto* b : { &previous, &next, &manage, &done })
+        for (auto* b : { &previous, &next, &manage, &done, &favorite })
             addAndMakeVisible (*b);
         previous.onClick = [this] { step (-1); };
         next.onClick = [this] { step (1); };
         manage.onClick = [this] { if (options) options(); };
         done.onClick = [this] { if (close) close(); };
+        favorite.onClick = [this] { if (toggleFavorite && activeId >= 0) toggleFavorite (activeId); };
+        favorite.setTooltip ("Add or remove the active preset from Favorites");
+        favorite.setEnabled (false);
         setWantsKeyboardFocus (true);
     }
     ~PrismPresetBrowser() override { list.setModel (nullptr); }
@@ -475,15 +565,28 @@ public:
         search.setText ({}, false);
         category.clear (juce::dontSendNotification);
         category.addItem ("All presets", 1);
+        category.addItem ("Favorites", 2);
+        category.addItem ("Recent presets", 3);
         juce::StringArray categories;
         for (const auto& item : entries)
             if (! categories.contains (item.category)) categories.add (item.category);
         for (int i = 0; i < categories.size(); ++i)
-            category.addItem (categories[i], i + 2);
+            category.addItem (categories[i], i + 4);
         category.setSelectedId (1, juce::dontSendNotification);
         filter();
     }
-    void setActive (int id) { activeId = id; list.repaint(); }
+    void setActive (int id) { activeId = id; syncFavorite(); list.repaint(); }
+    void setNavigation (juce::StringArray stars, juce::StringArray recent)
+    {
+        favorites = std::move (stars);
+        recents = std::move (recent);
+        filter();
+    }
+    static juce::String keyFor (const Entry& entry)
+    {
+        return entry.id < 1000 ? PrismPresetNavigation::factoryKey (entry.id)
+                              : PrismPresetNavigation::userKey (entry.name);
+    }
     void step (int delta)
     {
         const int n = static_cast<int> (visible.size());
@@ -513,6 +616,7 @@ public:
         auto nav = area.removeFromBottom (44);
         previous.setBounds (nav.removeFromLeft (86).reduced (1));
         next.setBounds (nav.removeFromRight (86).reduced (1));
+        favorite.setBounds (nav.withSizeKeepingCentre (std::min (102, nav.getWidth()), 42));
         area.removeFromBottom (5);
         list.setBounds (area);
     }
@@ -521,10 +625,13 @@ public:
         g.fillAll (juce::Colour (0xff171019));
         g.setColour (juce::Colour (0xffff1678).withAlpha (0.55f));
         g.drawRect (getLocalBounds(), 1);
-        g.setColour (juce::Colour (0xffa6adbc));
-        g.setFont (juce::FontOptions (11.0f));
-        g.drawFittedText (juce::String (static_cast<int> (visible.size())) + " presets",
-            getLocalBounds().removeFromBottom (54).reduced (98, 4), juce::Justification::centred, 1);
+        if (visible.empty())
+        {
+            g.setColour (juce::Colour (0xffa6adbc));
+            g.setFont (juce::FontOptions (13.0f));
+            g.drawFittedText ("No matching presets", list.getBounds().reduced (12),
+                              juce::Justification::centred, 1);
+        }
     }
     bool keyPressed (const juce::KeyPress& key) override
     {
@@ -553,17 +660,38 @@ private:
         for (std::size_t i = 0; i < entries.size(); ++i)
         {
             const auto haystack = entries[i].name + " " + entries[i].category;
-            bool match = category.getSelectedId() <= 1 || entries[i].category == category.getText();
+            const int categoryId = category.getSelectedId();
+            const auto key = keyFor (entries[i]);
+            bool match = categoryId <= 1 || (categoryId == 2 && favorites.contains (key, true))
+                || (categoryId == 3 && recents.contains (key, true))
+                || (categoryId >= 4 && entries[i].category == category.getText());
             for (const auto& word : words)
                 if (word.isNotEmpty() && ! haystack.containsIgnoreCase (word)) match = false;
             if (match) visible.push_back (i);
         }
+        if (category.getSelectedId() == 3)
+            std::stable_sort (visible.begin(), visible.end(), [this] (std::size_t a, std::size_t b)
+            {
+                return recents.indexOf (keyFor (entries[a]), true)
+                    < recents.indexOf (keyFor (entries[b]), true);
+            });
         list.deselectAllRows();
         list.updateContent();
         for (int i = 0; i < getNumRowsConst(); ++i)
             if (visibleIdForTesting (i) == activeId)
             { list.selectRow (i); break; }
+        syncFavorite();
         list.repaint(); repaint();
+    }
+    void syncFavorite()
+    {
+        const auto item = std::find_if (entries.begin(), entries.end(),
+            [this] (const Entry& e) { return e.id == activeId; });
+        const bool available = item != entries.end();
+        const bool starred = available && favorites.contains (keyFor (*item), true);
+        favorite.setEnabled (available);
+        favorite.setButtonText (starred ? "Fav -" : "Fav +");
+        favorite.setToggleState (starred, juce::dontSendNotification);
     }
     void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
     {
@@ -581,6 +709,12 @@ private:
         g.setColour (juce::Colour (0xffa6adbc));
         g.setFont (juce::FontOptions (10.5f));
         g.drawFittedText (item.category, 12, 25, std::max (1, w - 37), 15, juce::Justification::centredLeft, 1);
+        if (favorites.contains (keyFor (item), true))
+        {
+            g.setColour (juce::Colour (0xffffbb67));
+            g.setFont (juce::FontOptions (13.0f));
+            g.drawFittedText ("*", w - 28, 3, 20, 17, juce::Justification::centred, 1);
+        }
         if (item.id == activeId)
         {
             g.setColour (juce::Colour (0xffffbb67));
@@ -593,19 +727,22 @@ private:
         const auto item = entries[visible[static_cast<std::size_t> (row)]];
         if (! item.enabled || ! recall || ! recall (item.id)) return;
         activeId = item.id;
-        list.selectRow (row);
-        list.scrollToEnsureRowIsOnscreen (row);
+        filter();
+        for (int i = 0; i < getNumRowsConst(); ++i)
+            if (visibleIdForTesting (i) == activeId)
+            { list.selectRow (i); list.scrollToEnsureRowIsOnscreen (i); break; }
         list.repaint();
     }
     void listBoxItemClicked (int row, const juce::MouseEvent&) override { choose (row); }
     void returnKeyPressed (int row) override { choose (row); }
     std::vector<Entry> entries;
     std::vector<std::size_t> visible;
+    juce::StringArray favorites, recents;
     int activeId = -1;
     juce::TextEditor search;
     juce::ComboBox category;
     juce::ListBox list;
-    juce::TextButton previous { "< Prev" }, next { "Next >" }, manage { "Options" }, done { "X" };
+    juce::TextButton previous { "< Prev" }, next { "Next >" }, manage { "Options" }, done { "X" }, favorite { "Fav +" };
 };
 
 class ApexQ4Editor final : public juce::AudioProcessorEditor,
@@ -638,6 +775,13 @@ public:
         presetNext_.setTooltip ("Next factory preset");
         addChildComponent (presetBrowser_);
         presetBrowser_.recall = [this] (int id) { return recallBrowserPreset (id); };
+        presetBrowser_.toggleFavorite = [this] (int id)
+        {
+            const auto key = browserPresetKey (id);
+            PrismPresetNavigation nav (PrismUserPresetStore::defaultDirectory());
+            if (! nav.toggleFavorite (key)) { presetError ("Unable to update Favorites."); return; }
+            presetBrowser_.setNavigation (nav.favorites, nav.recents);
+        };
         presetBrowser_.close = [this] { presetBrowser_.setVisible (false); };
         presetBrowser_.options = [this] { presetBrowser_.setVisible (false); openPresetActions(); };
         attach (phase_, "Zero Latency");
@@ -5259,6 +5403,16 @@ private:
                                                      : store.save (name, e->capture());
                 if (! ok) e->presetError ("Preset not saved. Check the name, available storage, "
                                          "or whether a preset with that name already exists.");
+                else if (oldName.isNotEmpty())
+                {
+                    PrismPresetNavigation nav (PrismUserPresetStore::defaultDirectory());
+                    if (! nav.migrate (PrismPresetNavigation::userKey (oldName), PrismPresetNavigation::userKey (name)))
+                        e->presetError ("Preset renamed, but navigation history could not be updated.");
+                    if (e->activePresetName_ == oldName && e->activePresetId_ < 100)
+                    { e->activePresetName_ = name; e->refreshPresetCaption(); }
+                    else if (e->activePresetId_ >= 1000 && e->activePresetName_ == oldName)
+                    { e->activePresetName_ = name; e->refreshPresetCaption(); }
+                }
             }), true);
     }
     void confirmDeleteUserPreset (const juce::String& name)
@@ -5272,6 +5426,19 @@ private:
                 {
                     PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
                     if (! store.remove (name)) e->presetError ("Unable to delete preset.");
+                    else
+                    {
+                        PrismPresetNavigation nav (PrismUserPresetStore::defaultDirectory());
+                        if (! nav.migrate (PrismPresetNavigation::userKey (name)))
+                            e->presetError ("Preset deleted, but navigation history could not be updated.");
+                        if ((e->activePresetId_ < 100 || e->activePresetId_ >= 1000) && e->activePresetName_ == name)
+                        {
+                            e->activePresetId_ = -1;
+                            e->activePresetName_.clear();
+                            e->activePresetState_.reset();
+                            e->refreshPresetCaption();
+                        }
+                    }
                 }
             }));
     }
@@ -5307,18 +5474,39 @@ private:
         const int n = spectralPresetsReady() ? static_cast<int> (factoryNames.size()) : firstSpectralPreset;
         const int current = activePresetId_ >= 100 && activePresetId_ < 100 + n
             ? activePresetId_ - 100 : direction > 0 ? -1 : 0;
-        loadFactoryPreset ((current + direction + n) % n);
+        const int index = (current + direction + n) % n;
+        if (loadFactoryPreset (index)) recordPresetNavigation (PrismPresetNavigation::factoryKey (100 + index));
+    }
+    juce::String browserPresetKey (int id) const
+    {
+        if (id >= 100 && id < 100 + static_cast<int> (factoryNames.size()))
+            return PrismPresetNavigation::factoryKey (id);
+        const int index = id - 1000;
+        if (index >= 0 && index < browserUserNames_.size())
+            return PrismPresetNavigation::userKey (browserUserNames_[index]);
+        return {};
+    }
+    void recordPresetNavigation (const juce::String& key)
+    {
+        PrismPresetNavigation nav (PrismUserPresetStore::defaultDirectory());
+        if (nav.record (key) && presetBrowser_.isVisible())
+            presetBrowser_.setNavigation (nav.favorites, nav.recents);
     }
     bool recallBrowserPreset (int id)
     {
         if (id >= 100 && id < 100 + static_cast<int> (factoryNames.size()))
-            return loadFactoryPreset (id - 100);
+        {
+            if (! loadFactoryPreset (id - 100)) return false;
+            recordPresetNavigation (browserPresetKey (id));
+            return true;
+        }
         const int index = id - 1000;
         if (index < 0 || index >= browserUserNames_.size()) return false;
         if (! loadUserPreset (browserUserNames_[index]))
         { presetError ("Preset is missing or invalid."); return false; }
         activePresetId_ = id;
         presetBrowser_.setActive (id);
+        recordPresetNavigation (browserPresetKey (id));
         return true;
     }
     void togglePresetBrowser()
@@ -5334,9 +5522,12 @@ private:
         for (int i = 0; i < std::min (browserUserNames_.size(), PrismUserPresetStore::maxPresets); ++i)
         {
             items.push_back ({ 1000 + i, browserUserNames_[i], "My Presets", true });
-            if (activePresetId_ >= 1000 && browserUserNames_[i] == activePresetName_) selectedId = 1000 + i;
+            if ((activePresetId_ < 100 || activePresetId_ >= 1000)
+                && browserUserNames_[i] == activePresetName_) selectedId = 1000 + i;
         }
         presetBrowser_.setEntries (std::move (items), selectedId);
+        PrismPresetNavigation nav (PrismUserPresetStore::defaultDirectory());
+        presetBrowser_.setNavigation (nav.favorites, nav.recents);
         presetBrowser_.setVisible (true);
         presetBrowser_.toFront (false);
     }
@@ -5408,8 +5599,12 @@ private:
                         e->toggleParameter (kSpectralArmParameter);
                     e->presetError ("Spectral engine armed. Restart the audio engine before loading spectral presets.");
                 }
-                if (id >= 100 && id < 1000 && ! e->loadFactoryPreset (id - 100))
-                    e->presetError ("Spectral engine not ready. Restart audio after arming it.");
+                if (id >= 100 && id < 1000)
+                {
+                    if (e->loadFactoryPreset (id - 100))
+                        e->recordPresetNavigation (PrismPresetNavigation::factoryKey (id));
+                    else e->presetError ("Spectral engine not ready. Restart audio after arming it.");
+                }
                 if (id >= 1000 && id < 4000)
                 {
                     const int action = id / 1000;
@@ -5417,8 +5612,12 @@ private:
                     if (index >= 0 && index < userNames.size())
                     {
                         const auto name = userNames[index];
-                        if (action == 1 && ! e->loadUserPreset (name))
-                            e->presetError ("Preset is missing or has an invalid format.");
+                        if (action == 1)
+                        {
+                            if (e->loadUserPreset (name))
+                                e->recordPresetNavigation (PrismPresetNavigation::userKey (name));
+                            else e->presetError ("Preset is missing or has an invalid format.");
+                        }
                         if (action == 2) e->promptUserPresetName (name);
                         if (action == 3) e->confirmDeleteUserPreset (name);
                     }
