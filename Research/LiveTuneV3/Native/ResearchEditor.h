@@ -343,6 +343,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
     VoiceVisualSignal& visual;
     Skin theme;
     int framesWithoutNote=0;
+    float lastPaintedVoice=0.f;
     void timerCallback() override { refreshVisuals(isShowing()); }
     void refreshVisuals(bool visible) {
         visual.enabled.store(visible,std::memory_order_relaxed);
@@ -357,12 +358,17 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         else if(++framesWithoutNote>=5){nextPair=0;framesWithoutNote=5;}
         const bool notesChanged=nextPair!=theme.notePair;
         theme.notePair=nextPair;
-        const bool levelChanged=std::abs(settled-theme.voice)>=.004f||(settled==0.f&&theme.voice!=0.f);
-        if(levelChanged)theme.voice=settled;
+        // Advance the envelope on every tick. Quantize only the repaint
+        // decision: quantizing the envelope itself stalls the release tail.
+        theme.voice=settled;
+        const bool levelChanged=std::abs(settled-lastPaintedVoice)>=.004f
+                             ||(settled==0.f&&lastPaintedVoice!=0.f);
         if(visible){
-            if(levelChanged)for(size_t i=0;i<3;++i)knobs[i].repaint();
-            else if(notesChanged)knobs[0].repaint();
-        }
+            if(levelChanged){
+                lastPaintedVoice=settled;
+                for(size_t i=0;i<3;++i)knobs[i].repaint();
+            }else if(notesChanged)knobs[0].repaint();
+        }else lastPaintedVoice=0.f;
     }
     std::array<juce::Slider,4> knobs;
     std::array<juce::ComboBox,3> choices;
