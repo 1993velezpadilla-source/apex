@@ -65,7 +65,14 @@ int main(){
     ui->setAdvanced(true);
     if(!ui->isAdvanced()||!a4Knob->isVisible()||retuneKnob->isVisible()||keyBox->isVisible())return 27;
     a4Knob->setValue(442.,juce::sendNotificationSync);
-    if(std::abs(p->getParameters()[3]->getValue()-.525f)>1e-5f)return 28;
+    auto* calibration=dynamic_cast<juce::AudioParameterFloat*>(p->getParameters()[3]);
+    if(!calibration||std::abs(calibration->get()-442.f)>1e-4f)return 28;
+    if(std::abs(a4Knob->getMinimum()-440.*std::exp2(-1./12.))>1e-3 ||
+       std::abs(a4Knob->getMaximum()-440.*std::exp2(1./12.))>1e-3)return 32;
+    a4Knob->setValue(400.,juce::sendNotificationSync);
+    if(std::abs(calibration->get()-float(a4Knob->getMinimum()))>1e-4f)return 33;
+    a4Knob->setValue(480.,juce::sendNotificationSync);
+    if(std::abs(calibration->get()-float(a4Knob->getMaximum()))>1e-4f)return 34;
     a4Knob->setValue(440.,juce::sendNotificationSync);
     ui->setAdvanced(false);
     if(a4Knob->isVisible()||!retuneKnob->isVisible())return 29;
