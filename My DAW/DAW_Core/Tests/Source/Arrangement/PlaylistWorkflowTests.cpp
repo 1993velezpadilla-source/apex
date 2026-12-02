@@ -12,11 +12,73 @@
 #include "../../../Source/SoundEngineCore/PlaylistTrackCapture.h"
 #include "../../../Source/SoundEngineCore/PlaylistSnapshotPublisher.h"
 #include "../../../Source/SoundEngineCore/PlaylistTrackSynchronizer.h"
+#include "../../../Source/SoundEngineCore/PlaylistRecordCoverage.h"
 #include <thread>
 #include <atomic>
 
 namespace
 {
+class PlaylistRecordCoverageTests final : public juce::UnitTest
+{
+public:
+    PlaylistRecordCoverageTests():juce::UnitTest("playlist.record.coverage.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using Coverage=DAW::SoundEngine::PlaylistRecordCoverage;
+        beginTest("Every accepted segment and missing gap preserves hardware callback length");
+        for(int total=1;total<=48;++total)
+            for(int first=0;first<total;++first)
+                for(int size=1;size<=total-first;++size)
+                {
+                    Coverage c;
+                    c.begin(total);
+                    auto claim=c.claim(first,size);
+                    expect(claim.accepted);
+                    expectEquals(claim.gap,first);
+                    expectEquals(c.covered(),first+size);
+                    expect(!c.claim(first,size).accepted);
+                    expect(!c.claim(-1,1).accepted);
+                    expect(!c.claim(total,1).accepted);
+                    expect(!c.claim(c.covered(),0).accepted);
+                    int offered=claim.gap+size;
+                    if(c.remaining()>1)
+                    {
+                        const int offset=c.covered()+1;
+                        const auto next=c.claim(offset,1);
+                        expect(next.accepted);
+                        expectEquals(next.gap,1);
+                        offered+=next.gap+1;
+                    }
+                    offered+=c.finish();
+                    expectEquals(offered,total);
+                    expectEquals(c.remaining(),0);
+                    expect(!c.claim(0,1).accepted);
+                    expectEquals(c.finish(),0);
+                }
+        beginTest("Missing full callback, dry full callback and partial dry fallback");
+        Coverage c;
+        c.begin(512);
+        expectEquals(c.finish(),512);
+        c.begin(512);
+        expect(c.claim(0,512).accepted);
+        expect(!c.claim(0,512).accepted);
+        expectEquals(c.finish(),0);
+        c.begin(512);
+        expect(c.claim(0,173).accepted);
+        expect(!c.claim(0,512).accepted);
+        expectEquals(c.finish(),339);
+        c.begin(std::numeric_limits<int>::max());
+        const auto last=c.claim(std::numeric_limits<int>::max()-1,1);
+        expect(last.accepted);
+        expectEquals(last.gap,std::numeric_limits<int>::max()-1);
+        expectEquals(c.finish(),0);
+        c.begin(-1);
+        expect(!c.claim(0,1).accepted);
+        expectEquals(c.finish(),0);
+    }
+};
+static PlaylistRecordCoverageTests playlistRecordCoverageTests;
+
 class PlaylistLoopSegmentPlanTests final : public juce::UnitTest
 {
 public:

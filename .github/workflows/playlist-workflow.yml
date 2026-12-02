@@ -15,6 +15,7 @@ on:
       - 'My DAW/DAW_Core/Source/SoundEngineCore/Playlist*.h'
       - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioEngine.h'
       - 'My DAW/DAW_Core/Source/TransportCore/TransportController.*'
+      - 'My DAW/DAW_Core/Source/RecordingCore/RecordingEngine.h'
       - 'My DAW/DAW_Core/Tests/Source/QuickTrack/TrackCreationInputTests.cpp'
       - 'My DAW/DAW_Core/Tests/APEXTests.jucer'
   pull_request:
@@ -32,6 +33,7 @@ on:
       - 'My DAW/DAW_Core/Source/SoundEngineCore/Playlist*.h'
       - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioEngine.h'
       - 'My DAW/DAW_Core/Source/TransportCore/TransportController.*'
+      - 'My DAW/DAW_Core/Source/RecordingCore/RecordingEngine.h'
       - 'My DAW/DAW_Core/Tests/Source/QuickTrack/TrackCreationInputTests.cpp'
       - 'My DAW/DAW_Core/Tests/APEXTests.jucer'
   workflow_dispatch:
