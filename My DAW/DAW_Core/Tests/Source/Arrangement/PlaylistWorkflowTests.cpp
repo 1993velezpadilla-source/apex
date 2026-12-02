@@ -353,10 +353,12 @@ public:
     void runTest() override
     {
         juce::ScopedJuceInitialiser_GUI gui;
-        for (bool reversed : {false,true}) for (int stride : {1,2})
+        for (bool reversed : {false,true}) for (int sourceRate : {44100,48000,72000,96000})
         {
+            constexpr int phraseLength=960,cutStart=320,cutEnd=640;
+            const int sourceLength=phraseLength*sourceRate/48000;
             beginTest("Checked move retains exact source/target PCM, fades and history; reverse="
-                +juce::String(reversed?1:0)+" stride="+juce::String(stride));
+                +juce::String(reversed?1:0)+" source rate="+juce::String(sourceRate));
             DAW::TrackManager tracks;
             DAW::ClipManager clips;
             DAW::AudioFileManager files;
@@ -385,17 +387,17 @@ public:
                 if(!clip) return DAW::ClipID();
                 clip->setTrackID(track->getID());
                 clip->setPlaylistId(playlist);
-                clip->setLength(200);
+                clip->setLength(phraseLength);
                 clip->setSourceOffset(0);
                 clip->setSourceStartSample(0);
-                clip->setSourceEndSample(200*stride);
+                clip->setSourceEndSample(sourceLength);
                 clip->setReversed(reversed);
                 clip->setFadeInLength(20);
                 clip->setFadeOutLength(20);
                 auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
-                pcm->sampleRate=48000*stride;
-                pcm->buffer.setSize(1,200*stride);
-                for(int i=0;i<200*stride;++i)pcm->buffer.setSample(0,i,value+float(i%37)/1000.f);
+                pcm->sampleRate=sourceRate;
+                pcm->buffer.setSize(1,sourceLength);
+                for(int i=0;i<sourceLength;++i)pcm->buffer.setSample(0,i,value+float(i%37)/1000.f);
                 files.shareSnapshotForClip(pcm,clip->getID());
                 return clip->getID();
             };
@@ -405,7 +407,7 @@ public:
             const auto originalTarget=clips.getClip(targetId)->getState().createCopy();
             auto render=[&](const juce::String& playlist)
             {
-                std::vector<float> output(200,0);
+                std::vector<float> output(phraseLength,0);
                 for(auto* item:clips.getClipsOnTrack(track->getID()))
                 {
                     auto* audio=dynamic_cast<DAW::AudioClip*>(item);
@@ -418,25 +420,25 @@ public:
                     for(int i=0;i<count;++i)
                     {
                         const int at=int(audio->getStartPosition())+i;
-                        if(at>=0 && at<200)output[size_t(at)]+=block.getSample(0,i);
+                        if(at>=0 && at<phraseLength)output[size_t(at)]+=block.getSample(0,i);
                     }
                 }
                 return output;
             };
             const auto beforeSource=render(lane),beforeTarget=render("main");
             stopped=false;
-            expect(!core.movePlaylistRangeChecked(track->getID(),lane,"main",50,100));
+            expect(!core.movePlaylistRangeChecked(track->getID(),lane,"main",cutStart,cutEnd));
             expect(!history.canUndo());
             stopped=true;
-            expect(core.movePlaylistRangeChecked(track->getID(),lane,"main",50,100));
+            expect(core.movePlaylistRangeChecked(track->getID(),lane,"main",cutStart,cutEnd));
             const auto applied=clips.getState().createCopy();
             for(int cycle=0;cycle<8;++cycle)
             {
                 const auto movedSource=render(lane),movedTarget=render("main");
-                for(int i=0;i<200;++i)
+                for(int i=0;i<phraseLength;++i)
                 {
-                    expectEquals(movedSource[size_t(i)],i>=50&&i<100?0.0f:beforeSource[size_t(i)]);
-                    expectEquals(movedTarget[size_t(i)],i>=50&&i<100?beforeSource[size_t(i)]:beforeTarget[size_t(i)]);
+                    expectEquals(movedSource[size_t(i)],i>=cutStart&&i<cutEnd?0.0f:beforeSource[size_t(i)]);
+                    expectEquals(movedTarget[size_t(i)],i>=cutStart&&i<cutEnd?beforeSource[size_t(i)]:beforeTarget[size_t(i)]);
                 }
                 expectEquals(track->getMainPlaylistId(),juce::String("main"));
                 expectEquals(track->getTargetPlaylistId(),juce::String("main"));
@@ -452,7 +454,7 @@ public:
             }
             const auto lateId=seed(lane,0.4f);
             auto* late=clips.getClip(lateId);
-            if(late){late->setStartPosition(60);late->setLength(20);}
+            if(late){late->setStartPosition(cutStart+10);late->setLength(20);}
             expect(!history.undo()); // Never overwrite a recording added in the cut range.
             expect(clips.deleteClip(lateId));
             files.unloadClip(lateId);
@@ -520,6 +522,54 @@ public:
     }
 };
 static PlaylistProcessedSpanTests playlistProcessedSpanTests;
+
+class PlaylistMixedRatePhaseTests final : public juce::UnitTest
+{
+public:
+    PlaylistMixedRatePhaseTests():juce::UnitTest("playlist.mixed.rate.phase.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using Reader=DAW::SoundEngine::ApexIdentityFallbackReadPlanCore;
+        for(bool reversed : {false,true})
+            for(int rate : {24000,32000,44100,48000,64000,72000,96000})
+            {
+                beginTest("Exact source index proof, rate="+juce::String(rate)
+                    +" reverse="+juce::String(reversed?1:0));
+                constexpr int64_t length=960,origin=37;
+                const double ratio=rate/48000.0;
+                const int64_t end=origin+std::llround(length*ratio),total=end+19;
+                for(int64_t lo : {0,1,159,160,319,320,640})
+                    for(int64_t hi : {160,320,640,960})
+                    {
+                        if(hi<=lo) continue;
+                        const auto left=std::llround(lo*ratio),right=std::llround(hi*ratio);
+                        const auto expectedFirst=reversed?end-right:origin+left;
+                        const auto expectedLast=reversed?end-left:origin+right;
+                        bool equivalent=expectedLast>expectedFirst;
+                        for(int k=0;k<hi-lo && equivalent;++k)
+                        {
+                            const auto a=Reader::makeReadPlan(lo,k,ratio,reversed,origin,end,total);
+                            const auto b=Reader::makeReadPlan(0,k,ratio,reversed,
+                                expectedFirst,expectedLast,total);
+                            equivalent=a.valid && b.valid && a.sourceIndex==b.sourceIndex;
+                        }
+                        int64_t first=0,last=0;
+                        const bool accepted=playlistIdentitySliceBounds(ratio,length,origin,end,
+                            total,reversed,lo,hi,first,last);
+                        expectEquals(accepted?1:0,equivalent?1:0);
+                        if(accepted) expect(first==expectedFirst && last==expectedLast);
+                    }
+            }
+        beginTest("Fractional proof is bounded and malformed source bounds fail closed");
+        int64_t first=0,last=0;
+        expect(!playlistIdentitySliceBounds(0.5,960,0,480,480,false,0,320,first,last));
+        expect(!playlistIdentitySliceBounds(1.5,1000000,0,1500000,1500000,false,0,1000000,first,last));
+        expect(playlistIdentitySliceBounds(2.0,1000000,0,2000000,2000000,false,0,1000000,first,last));
+        expect(!playlistIdentitySliceBounds(1.0,960,0,961,961,false,0,320,first,last));
+    }
+};
+static PlaylistMixedRatePhaseTests playlistMixedRatePhaseTests;
 
 class PlaylistNewDestinationWorkflowTests final : public juce::UnitTest
 {

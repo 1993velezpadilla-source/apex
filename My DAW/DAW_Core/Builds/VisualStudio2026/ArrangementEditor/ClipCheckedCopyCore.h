@@ -2,6 +2,7 @@
 #include "ClipCheckedDeleteCore.h"
 #include "ClipAutomationCopyCore.h"
 #include "../../../Source/TrackCore/Track.h"
+#include "../../../Source/SoundEngineCore/ApexIdentityFallbackReadPlanCore.h"
 #include <cmath>
 #include <limits>
 
@@ -490,6 +491,42 @@ namespace ArrangementEditor
         return true;
     }
 
+    // Mixed-rate identity slices must keep the exact source indices used by
+    // the engine. A rounded boundary alone does not prove phase equivalence.
+    // Limit the synchronous proof for fractional strides; integral reads
+    // retain their constant-time proof, including long recordings.
+    inline bool playlistIdentitySliceBounds(double ratio,int64_t length,
+        int64_t sourceStart,int64_t sourceEnd,int64_t sourceTotal,bool reverse,
+        int64_t lo,int64_t hi,int64_t& first,int64_t& last) noexcept
+    {
+        if (!std::isfinite(ratio) || ratio<=0.0 || ratio>16.0
+            || length<=0 || length>std::numeric_limits<int>::max()
+            || sourceStart<0 || sourceEnd<=sourceStart || sourceEnd>sourceTotal
+            || lo<0 || hi<=lo || hi>length) return false;
+        const double span=static_cast<double>(length)*ratio;
+        if (!std::isfinite(span) || span>=static_cast<double>(std::numeric_limits<int>::max())
+            || std::llround(span)!=sourceEnd-sourceStart) return false;
+        const auto left=std::llround(static_cast<double>(lo)*ratio);
+        const auto right=std::llround(static_cast<double>(hi)*ratio);
+        first=reverse?sourceEnd-right:sourceStart+left;
+        last=reverse?sourceEnd-left:sourceStart+right;
+        if(first<sourceStart || last>sourceEnd || last<=first) return false;
+        if (ratio>=1.0 && std::floor(ratio)==ratio) return true;
+        constexpr int64_t maxFractionalProofSamples=262144;
+        if (hi-lo>maxFractionalProofSamples) return false;
+        using Reader=DAW::SoundEngine::ApexIdentityFallbackReadPlanCore;
+        for (int64_t i=0;i<hi-lo;++i)
+        {
+            const auto original=Reader::makeReadPlan(lo,static_cast<int>(i),ratio,reverse,
+                sourceStart,sourceEnd,sourceTotal);
+            const auto retained=Reader::makeReadPlan(0,static_cast<int>(i),ratio,reverse,
+                first,last,sourceTotal);
+            if (!original.valid || !retained.valid || original.sourceIndex!=retained.sourceIndex)
+                return false;
+        }
+        return true;
+    }
+
     // Build retained destination pieces in project samples. No mutation occurs
     // until every slice has been proven safe. Complex DSP/automation needs a
     // separate verified slicing contract (never silently discard attachments).
@@ -536,16 +573,13 @@ namespace ArrangementEditor
             || clip.getTimePitchMode()==DAW::TimePitchModeIds::Resample)
             return false;
         const double ratio=original.audio->sampleRate/projectRate;
-        // Integral source strides preserve the source reader phase across cuts.
-        if (!std::isfinite(ratio) || ratio<1.0 || ratio>16.0 || std::floor(ratio)!=ratio)
+        if (!std::isfinite(ratio) || ratio<=0.0 || ratio>16.0)
             return false;
-        const auto step=static_cast<int64_t>(ratio);
         const int64_t offset=clip.getSourceOffset(), sourceStart=clip.getSourceStartSample();
         const int64_t sourceEnd=clip.getSourceEndSample();
         const int64_t total=original.audio->getBufferRef().getNumSamples();
         if (offset<0 || offset!=sourceStart || sourceEnd<=sourceStart
-            || sourceEnd>total || length>(sourceEnd-sourceStart)/step
-            || sourceEnd-sourceStart!=length*step) return false;
+            || sourceEnd>total) return false;
         if (original.tuning)
         {
             // Vocal Tune uses full-source coordinates; cloning a committed
@@ -568,13 +602,14 @@ namespace ArrangementEditor
             if ((lo>a && lo<a+fadeIn) || (hi<b && hi>b-fadeOut)
                 || (lo==a && hi-a<fadeIn) || (hi==b && b-lo<fadeOut))
                 return false;
+            int64_t first=0,last=0;
+            if (!playlistIdentitySliceBounds(ratio,length,sourceStart,sourceEnd,total,
+                clip.isReversed(),lo-a,hi-a,first,last)) return false;
             auto piece=original;
             if (!retainPlaylistAutomation(original.automation,original.id,lo,hi,piece.automation,
                 original.fx.get()))
                 return false;
             piece.state=original.state.createCopy();
-            const int64_t first=clip.isReversed()?sourceEnd-(hi-a)*step:sourceStart+(lo-a)*step;
-            const int64_t last=clip.isReversed()?sourceEnd-(lo-a)*step:sourceStart+(hi-a)*step;
             piece.state.setProperty("startPosition",(juce::int64)lo,nullptr);
             piece.state.setProperty("length",(juce::int64)(hi-lo),nullptr);
             piece.state.setProperty("sourceOffset",(juce::int64)first,nullptr);
