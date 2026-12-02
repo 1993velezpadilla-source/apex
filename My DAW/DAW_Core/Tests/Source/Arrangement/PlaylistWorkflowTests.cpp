@@ -7,6 +7,7 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipCheckedCopyCore.h"
 #include "../../../Source/SoundEngineCore/PlaylistSnapshotExchange.h"
 #include "../../../Source/SoundEngineCore/PlaylistIdentityRenderSnapshot.h"
+#include "../../../Source/SoundEngineCore/PlaylistIdentityTransitionRender.h"
 #include <thread>
 #include <atomic>
 
@@ -156,6 +157,110 @@ public:
     }
 };
 static PlaylistIdentityRenderSnapshotTests playlistIdentityRenderSnapshotTests;
+
+class PlaylistTransitionTests final : public juce::UnitTest
+{
+public:
+    PlaylistTransitionTests():juce::UnitTest("playlist.snapshot.transition.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using namespace DAW::SoundEngine;
+        using Snapshot=PlaylistIdentityRenderSnapshot;
+        using Descriptor=PlaylistIdentityRenderDescriptor;
+        using Exchange=PlaylistSnapshotExchange<Snapshot>;
+        auto publish=[](Exchange& exchange,uint64_t generation,float value)
+        {
+            DAW::AudioClip clip("transition","Transition");
+            clip.setTrackID("track");clip.setPlaylistId("take");
+            clip.setLength(2048);clip.setSourceStartSample(0);clip.setSourceEndSample(2048);
+            auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            pcm->sampleRate=48000;pcm->buffer.setSize(1,2048);
+            for(int i=0;i<2048;++i)pcm->buffer.setSample(0,i,value);
+            auto descriptor=Descriptor::capture(clip,pcm,48000,{true,true});
+            if(!descriptor)return false;
+            auto snapshot=std::make_unique<Snapshot>();snapshot->generation=generation;
+            snapshot->clips.push_back(std::move(descriptor));
+            std::unique_ptr<const Snapshot> next=std::move(snapshot);
+            return exchange.tryPublish(next);
+        };
+        beginTest("Five millisecond duration and exact constant-sum endpoints");
+        expectEquals(PlaylistTransitionCurve::framesForRate(44100),221);
+        expectEquals(PlaylistTransitionCurve::framesForRate(48000),240);
+        expectEquals(PlaylistTransitionCurve::framesForRate(96000),480);
+        expectEquals(PlaylistTransitionCurve::framesForRate(0),0);
+        for(int n:{2,17,221,240,480})
+        {
+            float previous=-1.f;
+            for(int i=0;i<n;++i)
+            {
+                const float w=PlaylistTransitionCurve::weight(i,n);
+                expect(w>=previous && w>=0.f && w<=1.f);
+                expectEquals(PlaylistTransitionCurve::mix(0.7f,0.7f,w),0.7f);
+                previous=w;
+            }
+            expectEquals(PlaylistTransitionCurve::weight(0,n),0.f);
+            expectEquals(PlaylistTransitionCurve::weight(n-1,n),1.f);
+        }
+        beginTest("Actual detached PCM transition is independent of callback block partition");
+        std::vector<float> reference;
+        for(int size:{1,17,31,64,128,256,512})
+        {
+            Exchange exchange;
+            PlaylistIdentityTransitionRender::Reader reader;
+            constexpr int frames=240,extent=512;
+            expect(publish(exchange,1,0.4f));
+            auto initial=reader.beginBlock(exchange,1,frames);
+            expect(initial.to && !initial.transitioning());
+            juce::AudioBuffer<float> out(2,size),old(2,size),next(2,size);
+            out.clear();
+            expect(PlaylistIdentityTransitionRender::addTrackBlock(initial,"track",0,out,old,next));
+            const float before=out.getSample(0,0);
+            expect(publish(exchange,2,-0.4f));
+            std::vector<float> actual;actual.reserve(extent);
+            for(int pos=0;pos<extent;)
+            {
+                const int count=std::min(size,extent-pos);
+                auto block=reader.beginBlock(exchange,count,frames);
+                out.clear();
+                expect(PlaylistIdentityTransitionRender::addTrackBlock(block,"track",pos+1,out,old,next));
+                for(int i=0;i<count;++i)
+                {
+                    const float sample=out.getSample(0,i);
+                    const float target=PlaylistTransitionCurve::mix(before,-before,
+                        PlaylistTransitionCurve::weight(pos+i,frames));
+                    expectEquals(sample,target);
+                    actual.push_back(sample);
+                }
+                pos+=count;
+            }
+            if(reference.empty())reference=actual;else expect(actual==reference);
+            reader.reset();
+        }
+        beginTest("Rapid publication defers handover until outgoing generation finishes");
+        Exchange exchange;
+        PlaylistIdentityTransitionRender::Reader reader;
+        expect(publish(exchange,1,0.4f));
+        expect(reader.beginBlock(exchange,64,240).to!=nullptr);
+        expect(publish(exchange,2,-0.4f));
+        auto block=reader.beginBlock(exchange,64,240);
+        expect(block.from && block.to && block.from->generation==1 && block.to->generation==2);
+        expect(publish(exchange,3,0.1f));
+        expect(!publish(exchange,4,0.2f)); // two leases plus published slot
+        for(int i=0;i<3;++i)
+        {
+            block=reader.beginBlock(exchange,64,240);
+            expect(block.from && block.to && block.from->generation==1 && block.to->generation==2);
+        }
+        block=reader.beginBlock(exchange,64,240);
+        expect(block.from && block.to && block.from->generation==2 && block.to->generation==3);
+        expect(publish(exchange,4,0.2f));
+        Exchange empty;
+        expect(reader.beginBlock(empty,64,240).to==nullptr);
+        reader.reset();
+    }
+};
+static PlaylistTransitionTests playlistTransitionTests;
+
 
 
 class PlaylistWorkflowTests final : public juce::UnitTest
