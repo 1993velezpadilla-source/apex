@@ -3,6 +3,7 @@
 #include "../../../Source/CommandCore/RecordCommands.h"
 #include "../../../Source/RecordingCore/RecordingClipFinalizerCore.h"
 #include "../../../Source/RecordingCore/LoopPlaylistTakePlanCore.h"
+#include "../../../Source/RecordingCore/LoopPlaylistTakeFinalizerCore.h"
 #include <set>
 
 class RecordingIdentityRegressionTests final : public juce::UnitTest
@@ -157,6 +158,69 @@ public:
             expect(Finalizer::finalize(req)==nullptr);
             expectEquals(recovered.getAllClips().size(),count);
             expect(takeFile.existsAsFile());
+        }
+
+
+        beginTest("Loop recording batch preserves full source coverage and rolls back partial publication");
+        {
+            DAW::TrackManager loopTracks;
+            DAW::ClipManager loopClips;
+            DAW::AudioFileManager loopFiles;
+            auto* track=loopTracks.createTrack("Loop batch");
+            expect(track!=nullptr);if(!track)return;
+            const auto original=track->getPlaylistState().createCopy();
+            const auto main=track->getMainPlaylistId();
+            DAW::RecordingClipFinalizerCore::FinalizeRequest req;
+            req.trackId=track->getID();req.playlistId=main;
+            req.outputFile=takeFile;req.sampleRate=48000.0;req.samplesWritten=256;
+            req.startPosition=35;req.loopStart=10;req.loopEnd=100;req.autoLoopPlaylists=true;
+            req.trackManager=&loopTracks;req.clipManager=&loopClips;req.audioFiles=&loopFiles;
+            using Plan=DAW::LoopPlaylistTakePlanCore;
+            using Batch=DAW::LoopPlaylistTakeFinalizerCore;
+            const auto passes=Plan::make(35,10,100,256,true);
+            expectEquals(static_cast<int>(passes.size()),4);
+            auto malformed=passes;
+            if(malformed.size()!=4)return;
+            malformed[1].sourceStart++;
+            expect(Batch::finalize(req,malformed).empty());
+            expectEquals(loopClips.getAllClips().size(),0);
+            int calls=0;
+            DAW::ClipID rolledBackId;
+            const auto failed=Batch::finalizeWith(req,passes,[&](const Batch::Request& part)
+                -> DAW::AudioClip*
+            {
+                if(++calls==2)return nullptr;
+                auto* clip=DAW::RecordingClipFinalizerCore::finalize(part);
+                if(clip)rolledBackId=clip->getID();
+                return clip;
+            });
+            expectEquals(calls,2);expect(failed.empty());
+            expectEquals(loopClips.getAllClips().size(),0);
+            expectEquals(track->getMainPlaylistId(),main);
+            expect(track->getPlaylistState().isEquivalentTo(original));
+            expect(rolledBackId.isNotEmpty());
+            expect(!loopFiles.hasAudio(rolledBackId));
+            expect(takeFile.existsAsFile());
+
+            const auto completed=Batch::finalize(req,passes);
+            expectEquals(static_cast<int>(completed.size()),4);
+            int64_t cursor=0;
+            std::set<std::string> lanes;
+            for(std::size_t i=0;i<completed.size();++i)
+            {
+                auto* clip=completed[i];
+                expect(clip->getSourceStartSample()==cursor);
+                expect(clip->getSourceEndSample()==cursor+passes[i].length);
+                expect(clip->getStartPosition()==passes[i].timelineStart);
+                expect(clip->getLength()==passes[i].length);
+                expectEquals(clip->getSourceFile().getFullPathName(),takeFile.getFullPathName());
+                expect(loopFiles.hasAudio(clip->getID()));
+                lanes.insert(clip->getPlaylistId().toStdString());
+                cursor+=passes[i].length;
+            }
+            expect(cursor==256);expectEquals(static_cast<int>(lanes.size()),4);
+            if(!completed.empty())expectEquals(track->getMainPlaylistId(),completed.back()->getPlaylistId());
+            expectEquals(DAW::RecordingClipFinalizerCore::verifiedFrameCount(takeFile,48000.0),256);
         }
 
         importedBeat->setSourceFile (beatFile);

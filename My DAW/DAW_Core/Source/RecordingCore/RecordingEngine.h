@@ -7,6 +7,7 @@
 #include "RecordingDiskWriterCore.h"
 #include "RecordingClipFinalizerCore.h"
 #include "LoopPlaylistTakePlanCore.h"
+#include "LoopPlaylistTakeFinalizerCore.h"
 #include "../TrackCore/TrackPlaylistCompCore.h"
 #include "RecordingInputValidityCore.h"
 #include "RecordingLifecycleStateCore.h"
@@ -925,31 +926,17 @@ private:
                     registerTake(RecordingClipFinalizerCore::finalize(req));
                     continue;
                 }
-                ClipID firstSourceId;
-                for (const auto& pass : passPlan)
+                const auto completed=LoopPlaylistTakeFinalizerCore::finalize(req,passPlan);
+                if(completed.empty())
                 {
-                    auto part = req;
-                    part.startPosition = pass.timelineStart;
-                    part.samplesWritten = (int)pass.length;
-                    part.sourceWindowEnabled = true;
-                    part.sourceStartSample = pass.sourceStart;
-                    part.sourceEndSample = pass.sourceStart + pass.length;
-                    const auto beforePass=track->getPlaylistState().createCopy();
-                    const auto beforeAudition=track->getAuditionPlaylistId();
-                    part.playlistId = track->createPlaylist();
-                    part.shareExistingAudioClipId = firstSourceId;
-                    auto* clip = RecordingClipFinalizerCore::finalize(part);
-                    if(!clip)
-                    {
-                        track->restorePlaylistState(beforePass);
-                        if(beforeAudition.isNotEmpty()) track->soloPlaylistLane(beforeAudition);
-                        juce::Logger::writeToLog("[REC] Loop pass not published; original WAV preserved: "
-                            +req.outputFile.getFullPathName());
-                        continue;
-                    }
-                    if (firstSourceId.isEmpty()) firstSourceId = clip->getID();
-                    registerTake(clip);
+                    // No partial set of loop passes: retain the original full
+                    // take on its REC-time playlist if split publication fails.
+                    juce::Logger::writeToLog("[REC] Loop split rolled back; preserving whole WAV: "
+                        +req.outputFile.getFullPathName());
+                    registerTake(RecordingClipFinalizerCore::finalize(req));
                 }
+                else
+                    for(auto* clip:completed)registerTake(clip);
             }
             if (tracks_ != nullptr)
                 for (auto& change : playlistChanges)
