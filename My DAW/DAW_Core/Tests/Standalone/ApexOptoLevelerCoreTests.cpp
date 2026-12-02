@@ -6,6 +6,8 @@
 #include <cmath>
 #include <iostream>
 #include <vector>
+#include <limits>
+#include <cstring>
 
 using namespace APEX::Compressor;
 static constexpr double fs = 48000.0;
@@ -318,6 +320,47 @@ static void testVuBallistics()
         assert(std::isfinite(vu.getIndicatedRmsDbfs()));
     }
 }
+static void testExactDryHeadroomAndEmphasisAutomation()
+{
+    for (double rate : {44100.0,48000.0,96000.0})
+    {
+        for (bool bypass : {false,true})
+        {
+            OptoParameters p; p.bypass=bypass; p.mix=bypass ? 1.0 : 0.0;
+            p.peakReduction=100; p.gainDb=40; p.colorDrive=4;
+            ApexOptoLevelerCore core; core.setParameters(p); core.prepare(rate);
+            std::vector<float> l{0.f,-0.f,8.f,-8.f,12.f,-15.f,
+                                 std::numeric_limits<float>::max(),
+                                 -std::numeric_limits<float>::max()};
+            auto r=l; const auto original=l;
+            core.process(l.data(),r.data(),static_cast<int>(l.size()));
+            assert(std::memcmp(l.data(),original.data(),l.size()*sizeof(float))==0);
+            assert(std::memcmp(r.data(),original.data(),r.size()*sizeof(float))==0);
+        }
+        const auto render=[rate](int block) {
+            ApexOptoLevelerCore core; OptoParameters p;
+            p.peakReduction=80; p.colorEnabled=true;
+            core.setParameters(p); core.prepare(rate);
+            std::vector<float> signal(8192,.5f);
+            for(int pos=0;pos<8192;)
+            {
+                if(pos==4096){p.emphasis=1.0;core.setParameters(p);}
+                const int next=pos<4096?4096:8192;
+                const int n=std::min(block,next-pos);
+                core.process(signal.data()+pos,nullptr,n);pos+=n;
+            }
+            return signal;
+        };
+        const auto a=render(128),b=render(31),c=render(512);
+        for(size_t i=0;i<a.size();++i)
+        {
+            assert(std::isfinite(a[i]));
+            near(a[i],b[i],1e-7);near(a[i],c[i],1e-7);
+        }
+        assert(std::abs(a[4096]-a[4095])<.005f);
+    }
+}
+
 int main()
 {
     std::cerr << "dry\n"; testDryAndSilence(); std::cerr << "compress\n"; testCompressionAndStereoLink(); std::cerr << "release\n";testTwoStageRelease();
@@ -328,5 +371,6 @@ int main()
     testClickBoundedColorAutomation();
     testMovingAutomationAtAudioBlockBoundaries();
     testPeakReductionZeroUsesContinuousOpticalRelease();
-    std::cout<<"APEX Opto Core: 11 suites PASS (algorithm scaffold only; no hardware match claim)\n";
+    testExactDryHeadroomAndEmphasisAutomation();
+    std::cout<<"APEX Opto Core: 12 suites PASS (algorithm scaffold only; no hardware match claim)\n";
 }
