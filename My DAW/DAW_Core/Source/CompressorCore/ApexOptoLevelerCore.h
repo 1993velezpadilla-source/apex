@@ -67,6 +67,7 @@ public:
         fastReduction_ = slowReduction_ = compressionMemory_ = 0.0;
         scLowL_ = scLowR_ = 0.0;
         currentMix_ = parameters_.mix;
+        currentEmphasis_ = parameters_.emphasis;
         currentGain_ = dbToGain(parameters_.gainDb);
         currentColorDrive_ = parameters_.colorDrive;
         currentColorBlend_ = parameters_.colorEnabled ? 1.0 : 0.0;
@@ -91,6 +92,7 @@ public:
         {
             activeMix_ = parameters_.bypass ? 0.0 : 1.0;
             currentMix_ = parameters_.mix;
+            currentEmphasis_ = parameters_.emphasis;
             currentGain_ = dbToGain(parameters_.gainDb);
             currentColorDrive_ = parameters_.colorDrive;
             currentColorBlend_ = parameters_.colorEnabled ? 1.0 : 0.0;
@@ -114,14 +116,21 @@ public:
         const double thresholdDb = -(parameters_.peakReduction * 0.40);
         const double thresholdActive = parameters_.peakReduction > 0.0 ? 1.0 : 0.0;
         const double targetMix = parameters_.mix;
+        const double targetEmphasis = parameters_.emphasis;
         const double targetGain = dbToGain(parameters_.gainDb);
         const double targetColorBlend = parameters_.colorEnabled ? 1.0 : 0.0;
         const double targetColorDrive = parameters_.colorDrive;
         for (int n = 0; n < frames; ++n)
         {
-            const double dryL = sanitiseInput(left[n]);
-            const double dryR = stereo ? sanitiseInput(right[n]) : dryL;
+            // Preserve finite host samples in the dry branch, including
+            // headroom beyond +/-8 FS. Bound only the nonlinear wet path.
+            const double dryL = finiteInput(left[n]);
+            const double dryR = stereo ? finiteInput(right[n]) : dryL;
+            const double boundedL = std::clamp(dryL,-8.0,8.0);
+            const double boundedR = std::clamp(dryR,-8.0,8.0);
             currentMix_ = controlCoeff_ * currentMix_ + (1.0 - controlCoeff_) * targetMix;
+            currentEmphasis_ = controlCoeff_ * currentEmphasis_ + (1.0 - controlCoeff_) * targetEmphasis;
+            if (std::abs(currentMix_ - targetMix) < 1.0e-10) currentMix_ = targetMix;
             currentGain_ = controlCoeff_ * currentGain_ + (1.0 - controlCoeff_) * targetGain;
             currentColorBlend_ = controlCoeff_ * currentColorBlend_
                                + (1.0 - controlCoeff_) * targetColorBlend;
@@ -136,10 +145,10 @@ public:
             // smoothed DRY crossfade at the output prevents discontinuities
             // when automation toggles it under loud program material.
             // Programmable frequency sensitivity, inspired by hardware R37.
-            scLowL_ = scLowpassCoeff_ * scLowL_ + (1.0 - scLowpassCoeff_) * dryL;
-            scLowR_ = scLowpassCoeff_ * scLowR_ + (1.0 - scLowpassCoeff_) * dryR;
-            const double scL = dryL - parameters_.emphasis * scLowL_;
-            const double scR = dryR - parameters_.emphasis * scLowR_;
+            scLowL_ = scLowpassCoeff_ * scLowL_ + (1.0 - scLowpassCoeff_) * boundedL;
+            scLowR_ = scLowpassCoeff_ * scLowR_ + (1.0 - scLowpassCoeff_) * boundedR;
+            const double scL = boundedL - currentEmphasis_ * scLowL_;
+            const double scR = boundedR - currentEmphasis_ * scLowR_;
             double targetReduction = 0.0;
             if (thresholdActive != 0.0)
             {
@@ -207,8 +216,8 @@ public:
             }
             gainReductionDb_ = std::max(0.0, fastReduction_ + slowReduction_);
             const double appliedGain = dbToGain(-gainReductionDb_);
-            double wetL = dryL * appliedGain;
-            double wetR = dryR * appliedGain;
+            double wetL = boundedL * appliedGain;
+            double wetR = boundedR * appliedGain;
             // Moving the Color toggle/drive while monitoring must not
             // instantaneously replace the waveform.  Keep saturation out
             // of the zero-blend path (no extra CPU at factory default).
@@ -225,16 +234,26 @@ public:
             // Linear mixing maintains time alignment (both are 0 latency).
             // 50% may be louder than pure wet; that is the intent of parallel.
             const double effectiveMix = currentMix_ * activeMix_;
-            left[n] = static_cast<float>(dryL * (1.0 - effectiveMix) + wetL * effectiveMix);
-            if (stereo)
-                right[n] = static_cast<float>(dryR * (1.0 - effectiveMix) + wetR * effectiveMix);
+            // Exact settled bypass/dry path; avoid unnecessary arithmetic
+            // on signed zero and full floating-point headroom.
+            if (effectiveMix == 0.0)
+            {
+                left[n] = static_cast<float>(dryL);
+                if (stereo) right[n] = static_cast<float>(dryR);
+            }
+            else
+            {
+                left[n] = static_cast<float>(dryL * (1.0 - effectiveMix) + wetL * effectiveMix);
+                if (stereo)
+                    right[n] = static_cast<float>(dryR * (1.0 - effectiveMix) + wetR * effectiveMix);
+            }
         }
     }
 
 private:
-    static double sanitiseInput (float x) noexcept
+    static double finiteInput (float x) noexcept
     {
-        return std::isfinite(x) ? std::clamp(static_cast<double>(x), -8.0, 8.0) : 0.0;
+        return std::isfinite(x) ? static_cast<double>(x) : 0.0;
     }
     static double dbToGain (double db) noexcept { return std::exp(db * 0.11512925464970229); }
     double timeCoefficient (double seconds) const noexcept
@@ -260,7 +279,7 @@ private:
     double fastReduction_ = 0.0, slowReduction_ = 0.0, compressionMemory_ = 0.0;
     double scLowL_ = 0.0, scLowR_ = 0.0, currentMix_ = 1.0, currentGain_ = 1.0;
     double gainReductionDb_ = 0.0;
-    double activeMix_ = 1.0;
+    double activeMix_ = 1.0, currentEmphasis_ = 0.0;
     double currentColorBlend_ = 0.0, currentColorDrive_ = 1.0;
     bool hasProcessed_ = false;
     double cachedSlowCoeff_ = 1.0;
