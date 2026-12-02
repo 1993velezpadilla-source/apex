@@ -495,6 +495,34 @@ namespace ArrangementEditor
     // the engine. A rounded boundary alone does not prove phase equivalence.
     // Limit the synchronous proof for fractional strides; integral reads
     // retain their constant-time proof, including long recordings.
+    // Exact translation proof for the engine's rounded source index.
+    // Dyadic ratios are exactly representable when the largest integer
+    // numerator product fits the double mantissa. Odd rational denominators
+    // cannot land on half-integer ties; require a conservative error margin
+    // for both division and multiplication before using that fact.
+    inline bool playlistPhaseTranslationProven(double ratio,int64_t length,int64_t lo) noexcept
+    {
+        if (lo==0) return true;
+        constexpr int64_t exactDoubleInteger=9007199254740992LL;
+        for (int64_t q=1;q<=65536;q*=2)
+        {
+            const double scaled=ratio*static_cast<double>(q);
+            if (std::floor(scaled)!=scaled || scaled<1.0) continue;
+            const auto p=static_cast<int64_t>(scaled);
+            if (p>exactDoubleInteger/length) break;
+            return (lo*p)%q==0;
+        }
+        for (int64_t q=3;q<=511;q+=2)
+        {
+            const auto p=std::llround(ratio*q);
+            if (p<=0 || ratio!=static_cast<double>(p)/q) continue;
+            const double error=4.0*std::numeric_limits<double>::epsilon()*ratio*length;
+            if (error>=0.5/static_cast<double>(q)) return false;
+            return (lo*p)%q==0;
+        }
+        return false;
+    }
+
     inline bool playlistIdentitySliceBounds(double ratio,int64_t length,
         int64_t sourceStart,int64_t sourceEnd,int64_t sourceTotal,bool reverse,
         int64_t lo,int64_t hi,int64_t& first,int64_t& last) noexcept
@@ -511,19 +539,23 @@ namespace ArrangementEditor
         first=reverse?sourceEnd-right:sourceStart+left;
         last=reverse?sourceEnd-left:sourceStart+right;
         if(first<sourceStart || last>sourceEnd || last<=first) return false;
-        if (ratio>=1.0 && std::floor(ratio)==ratio) return true;
-        constexpr int64_t maxFractionalProofSamples=262144;
-        if (hi-lo>maxFractionalProofSamples) return false;
         using Reader=DAW::SoundEngine::ApexIdentityFallbackReadPlanCore;
-        for (int64_t i=0;i<hi-lo;++i)
+        const auto sameRead=[&](int64_t i)
         {
             const auto original=Reader::makeReadPlan(lo,static_cast<int>(i),ratio,reverse,
                 sourceStart,sourceEnd,sourceTotal);
             const auto retained=Reader::makeReadPlan(0,static_cast<int>(i),ratio,reverse,
                 first,last,sourceTotal);
-            if (!original.valid || !retained.valid || original.sourceIndex!=retained.sourceIndex)
-                return false;
-        }
+            return original.valid && retained.valid && original.sourceIndex==retained.sourceIndex;
+        };
+        // Translation plus monotonic source indices makes the endpoint
+        // checks sufficient for all interior reads, in either direction.
+        if (playlistPhaseTranslationProven(ratio,length,lo))
+            return sameRead(0) && sameRead(hi-lo-1);
+        constexpr int64_t maxFractionalProofSamples=262144;
+        if (hi-lo>maxFractionalProofSamples) return false;
+        for (int64_t i=0;i<hi-lo;++i)
+            if (!sameRead(i)) return false;
         return true;
     }
 

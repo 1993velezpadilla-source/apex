@@ -564,9 +564,30 @@ public:
         beginTest("Fractional proof is bounded and malformed source bounds fail closed");
         int64_t first=0,last=0;
         expect(!playlistIdentitySliceBounds(0.5,960,0,480,480,false,0,320,first,last));
-        expect(!playlistIdentitySliceBounds(1.5,1000000,0,1500000,1500000,false,0,1000000,first,last));
+        expect(playlistIdentitySliceBounds(1.5,1000000,0,1500000,1500000,false,0,1000000,first,last));
+        expect(!playlistIdentitySliceBounds(1.5,1000000,0,1500000,1500000,false,1,999999,first,last));
         expect(playlistIdentitySliceBounds(2.0,1000000,0,2000000,2000000,false,0,1000000,first,last));
         expect(!playlistIdentitySliceBounds(1.0,960,0,961,961,false,0,320,first,last));
+        beginTest("Long aligned and prefix cuts preserve every rounded source index");
+        for (double ratio : {1.5,2.0,160.0/147.0,147.0/160.0})
+            for (bool reversed : {false,true})
+            {
+                constexpr int64_t length=2940000,origin=37;
+                const int64_t lo=ratio==147.0/160.0?0:294000,hi=lo+588000;
+                const auto end=origin+std::llround(length*ratio),total=end+19;
+                const bool accepted=playlistIdentitySliceBounds(ratio,length,origin,end,total,
+                    reversed,lo,hi,first,last);
+                expect(accepted);
+                if (!accepted) continue;
+                bool equivalent=true;
+                for (int k=0;k<hi-lo && equivalent;++k)
+                {
+                    const auto a=Reader::makeReadPlan(lo,k,ratio,reversed,origin,end,total);
+                    const auto b=Reader::makeReadPlan(0,k,ratio,reversed,first,last,total);
+                    equivalent=a.valid && b.valid && a.sourceIndex==b.sourceIndex;
+                }
+                expect(equivalent);
+            }
     }
 };
 static PlaylistMixedRatePhaseTests playlistMixedRatePhaseTests;
