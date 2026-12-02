@@ -30,7 +30,10 @@ public:
             soundBank_.getAccentSample().size(), soundBank_.getRegularSample().size())));
     }
 
-    void releaseResources() {}
+    void releaseResources() { preparedBlockSize_ = 0; }
+
+    bool canProcessBlock(int count) const noexcept
+    { return count > 0 && count <= preparedBlockSize_; }
 
     void beginCountIn()
     {
@@ -61,7 +64,11 @@ public:
 
     bool processBlock(int64_t blockStartSamples, int numSamples)
     {
-        if (numSamples <= 0 || numSamples > preparedBlockSize_) return false;
+        if (!canProcessBlock(numSamples))
+        {
+            routing_.clear(0); // reject without consuming tails or exposing a stale mix
+            return false;
+        }
         routing_.clear(numSamples);
         routing_.carryTailIntoBlock();   // C9: finish truncated bursts across the boundary
 

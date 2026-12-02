@@ -35,12 +35,14 @@ public:
 
     void prepare(double sampleRate, int blockSize) noexcept
     {
+        preparedBlockSize_ = blockSize;
         engine_.prepare(sampleRate, blockSize);
         phaseWidth_.prepare(sampleRate, blockSize);
     }
 
     void releaseResources() noexcept
     {
+        preparedBlockSize_ = 0;
         engine_.releaseResources();
         phaseWidth_.releaseResources();
     }
@@ -70,6 +72,9 @@ public:
         engine_.processMonitorPath(L, R, ns, state_, speakers_);
     }
 
+    bool canProcessBlock(int count) const noexcept
+    { return count > 0 && count <= preparedBlockSize_; }
+
     // ── Accessors (UI thread) ────────────────────────────────────────────
     MonitorStateModel&       getState()    noexcept { return state_; }
     const MonitorStateModel& getState()    const noexcept { return state_; }
@@ -79,6 +84,7 @@ public:
     const PhaseWidthFacadeCore& getPhaseWidth() const noexcept { return phaseWidth_; }
 
 private:
+    int                  preparedBlockSize_ = 0;
     MonitorStateModel    state_;
     MonitorEngine        engine_;
     SpeakerSetManager    speakers_;

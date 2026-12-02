@@ -1310,6 +1310,150 @@ public:
             mh.transport.stop();
         }
         monitorFile.getParentDirectory().deleteRecursively();
+
+        beginTest("Full callback variable partitions, failure preflight and monitor reference");
+        const auto certFile=writeStereoWav(0.25f,0.6f,65536,"playlist_callback_cert");
+        {
+            EngineHarness cert;
+            auto* source=cert.addTrack("Certification source");
+            expect(source!=nullptr);if(!source)return;
+            auto* clip=cert.clips.createAudioClip("Certification PCM",certFile);
+            expect(clip!=nullptr);if(!clip)return;
+            const auto loaded=cert.audioFiles.loadForClip(clip->getID(),certFile,true);
+            expect(loaded.success);if(!loaded.success)return;
+            clip->setTrackID(source->getID());
+            clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+            clip->setStartPosition(0);clip->setLength(65536);
+            clip->setSourceStartSample(0);clip->setSourceEndSample(65536);
+            cert.transport.play();cert.processBlocks(20);
+            MasterBusEngine master;
+            master.prepare(44100.0,512);
+            master.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+            master.getDither().setMode(MasterDitherCore::Mode::Off);
+            auto hosted=std::make_shared<PluginChainCore>();
+            hosted->prepare(44100.0,512);
+            auto delay=std::make_unique<PlaylistHostedDelayProcessor>();
+            auto* counter=delay.get();
+            const auto slot=hosted->appendPluginInstanceForTesting(std::move(delay));
+            expectEquals(slot,0);if(slot!=0)return;
+            master.setPluginChain(hosted.get());
+            ClickStateModel clickState;
+            clickState.activeMode.store(static_cast<int>(ClickActiveMode::Off));
+            ClickEngineCore click;
+            click.setSubsystems(&cert.transport,&clickState);click.prepare(44100.0,512);
+            ControlRoomEngine monitor,reference;
+            monitor.prepare(44100.0,512);reference.prepare(44100.0,512);
+            for(auto* cr:{&monitor,&reference})
+            {
+                cr->getState().monitorGain.store(0.7f);
+                cr->getPhaseWidth().getMonoCheck().setEnabled(true);
+            }
+            juce::AudioBuffer<float> device(2,544),expected(2,512);
+            const auto sentinel=[&]()
+            {
+                for(int ch=0;ch<2;++ch)
+                    for(int i=0;i<544;++i)device.setSample(ch,i,-0.875f);
+            };
+            const auto untouched=[&]()
+            {
+                for(int ch=0;ch<2;++ch)
+                    for(int i=0;i<544;++i)expectEquals(device.getSample(ch,i),-0.875f);
+            };
+            cert.transport.setPosition(0);
+            cert.transport.setLoopRange(0,192);cert.transport.setLooping(true);
+            const juce::AudioSourceChannelInfo full(&device,16,512);
+            sentinel();
+            const auto initial=counter->processed;
+            ControlRoomEngine undersized;
+            undersized.prepare(44100.0,64);
+            expect(!PlaylistSegmentedMonitorProof::process(cert.engine,master,click,undersized,full,32));
+            untouched();expect(counter->processed==initial);
+            click.prepare(44100.0,64);
+            expect(!PlaylistSegmentedMonitorProof::process(cert.engine,master,click,monitor,full,32));
+            untouched();expect(counter->processed==initial);
+            click.prepare(44100.0,512);
+            juce::AudioBuffer<float> input(1,512);
+            cert.engine.setLiveInputBuffer(&input,512,1);
+            expect(!PlaylistSegmentedMonitorProof::process(cert.engine,master,click,monitor,full,32));
+            untouched();expect(counter->processed==initial);
+            cert.engine.clearLiveInputBuffer();
+            cert.engine.setPostFaderRecordCaptureEnabled(true);
+            expect(!PlaylistSegmentedMonitorProof::process(cert.engine,master,click,monitor,full,32));
+            untouched();expect(counter->processed==initial);
+            cert.engine.setPostFaderRecordCaptureEnabled(false);
+            expect(cert.transport.getPosition()==0);
+
+            int64_t totalFrames=0;
+            int callbacks=0;
+            for(int loopLength:{32,192,509})
+            {
+                cert.transport.setPosition(0);
+                cert.transport.setLoopRange(0,loopLength);
+                int cursor=0;
+                for(int block=0;block<32;++block)
+                {
+                    const int n=1+(block*73+loopLength)%512;
+                    const int offset=1+(block*7)%16;
+                    sentinel();
+                    const juce::AudioSourceChannelInfo range(&device,offset,n);
+                    const auto before=counter->processed;
+                    expect(PlaylistSegmentedMonitorProof::process(cert.engine,master,click,monitor,range,32));
+                    cursor=(cursor+n)%loopLength;
+                    expect(cert.transport.getPosition()==cursor);
+                    expect(counter->processed==before+n);
+                    const auto& tap=master.getRenderSource().getRenderBuffer();
+                    for(int ch=0;ch<2;++ch)
+                        expected.copyFrom(ch,0,tap,ch,0,n);
+                    reference.processBlock(juce::AudioSourceChannelInfo(&expected,0,n));
+                    for(int ch=0;ch<2;++ch)
+                    {
+                        for(int i=0;i<offset;++i)expectEquals(device.getSample(ch,i),-0.875f);
+                        for(int i=offset+n;i<544;++i)expectEquals(device.getSample(ch,i),-0.875f);
+                        for(int i=0;i<n;++i)
+                        {
+                            expect(std::isfinite(tap.getSample(ch,i)));
+                            expectWithinAbsoluteError(device.getSample(ch,offset+i),expected.getSample(ch,i),1.0e-6f);
+                        }
+                    }
+                    expectEquals(monitor.getState().meterPeakL.load(),reference.getState().meterPeakL.load());
+                    expectEquals(monitor.getState().meterPeakR.load(),reference.getState().meterPeakR.load());
+                    expectEquals(monitor.getPhaseWidth().getCorrelation().getCorrelation(),
+                                 reference.getPhaseWidth().getCorrelation().getCorrelation());
+                    expectEquals(monitor.getPhaseWidth().getWidth().getWidthPercent(),
+                                 reference.getPhaseWidth().getWidth().getWidthPercent());
+                    totalFrames+=n;++callbacks;
+                }
+            }
+            expectEquals(callbacks,96);
+            expect(counter->processed==initial+totalFrames);
+            expect(master.getRenderSource().getRenderBuffer().getMagnitude(1,0,1)>0.001f);
+
+            beginTest("Mid-dispatch transport invalidation cannot commit master or monitor meters");
+            cert.transport.setPosition(0);cert.transport.setLoopRange(0,192);
+            sentinel();
+            const auto oldMaster=master.getMeter().getPeakL();
+            const auto oldMonitor=monitor.getState().meterPeakL.load();
+            const auto oldPhase=monitor.getPhaseWidth().getCorrelation().getCorrelation();
+            const auto before=counter->processed;
+            counter->restartTransportOnNextBlock=&cert.transport;
+            expect(!PlaylistSegmentedMonitorProof::process(cert.engine,master,click,monitor,full,3));
+            expect(counter->processed==before+192);
+            expectEquals(master.getMeter().getPeakL(),oldMaster);
+            expectEquals(monitor.getState().meterPeakL.load(),oldMonitor);
+            expectEquals(monitor.getPhaseWidth().getCorrelation().getCorrelation(),oldPhase);
+            for(int ch=0;ch<2;++ch)
+                for(int i=208;i<544;++i)expectEquals(device.getSample(ch,i),-0.875f);
+            // Partial DSP cannot be rolled back. Explicit reposition and a new
+            // callback verify transaction recovery, not a bit-exact replay.
+            cert.transport.setPosition(0);
+            sentinel();
+            expect(PlaylistSegmentedMonitorProof::process(cert.engine,master,click,monitor,full,3));
+            expect(counter->processed==before+192+512);
+            expect(cert.transport.getPosition()==128);
+            cert.transport.stop();
+            master.setPluginChain(nullptr);
+        }
+        certFile.getParentDirectory().deleteRecursively();
     }
 };
 static PlaylistMasterClickProofTests playlistMasterClickProofTests;
