@@ -50,6 +50,43 @@ int main(){
         if(child->getComponentID()=="settings")settingsButton=dynamic_cast<juce::Button*>(child);
     }
     if(!a4Knob||!keyBox||!scaleBox||!settingsButton||a4Knob->isVisible()||keyBox->getNumItems()!=12||scaleBox->getNumItems()!=3)return 23;
+    // The current Apex parameter ranges are intentionally preserved here;
+    // these assertions are not a certificate of vendor DLL parity.
+    for(int i=0;i<3;++i){
+        const auto id=juce::String(i==0?"retune":i==1?"humanize":"flex");
+        juce::Slider* slider=nullptr;
+        for(auto* child:editor->getChildren())
+            if(child->getComponentID()==id)slider=dynamic_cast<juce::Slider*>(child);
+        if(!slider||slider->getMinimum()!=0.||slider->getMaximum()!=(i==0?400.:1.))return 35;
+        auto* param=dynamic_cast<juce::AudioParameterFloat*>(p->getParameters()[i]);
+        if(!param)return 36;
+        slider->setValue(-1.,juce::sendNotificationSync);
+        if(param->get()!=0.f)return 37;
+        slider->setValue(i==0?500.:2.,juce::sendNotificationSync);
+        if(param->get()!=(i==0?400.f:1.f))return 38;
+        slider->setValue(i==0?40.:0.,juce::sendNotificationSync);
+    }
+    // All choice combinations must fit and keep independent hit targets at
+    // both narrow portrait and short landscape editor sizes.
+    for(auto size:{juce::Point<int>{320,560},juce::Point<int>{600,240},juce::Point<int>{740,300}}){
+        editor->setSize(size.x,size.y);
+        for(int ri=1;ri<=4;++ri)for(int ki=1;ki<=12;++ki)for(int si=1;si<=3;++si){
+            rangeBox->setSelectedId(ri,juce::sendNotificationSync);
+            keyBox->setSelectedId(ki,juce::sendNotificationSync);
+            scaleBox->setSelectedId(si,juce::sendNotificationSync);
+            const std::array<juce::ComboBox*,3> boxes{rangeBox,keyBox,scaleBox};
+            for(size_t i=0;i<boxes.size();++i){
+                const auto r=boxes[i]->getBounds();
+                if(r.getWidth()<44||r.getHeight()<44||!editor->getLocalBounds().contains(r))return 39;
+                for(size_t j=i+1;j<boxes.size();++j)if(r.intersects(boxes[j]->getBounds()))return 40;
+            }
+        }
+    }
+    rangeBox->setSelectedId(1,juce::sendNotificationSync);
+    keyBox->setSelectedId(1,juce::sendNotificationSync);
+    scaleBox->setSelectedId(1,juce::sendNotificationSync);
+    std::cout<<"GUI selector layout: 432 combinations; current knob bounds verified\n";
+
     const juce::StringArray expected{"C / B#","C# / Db","D","D# / Eb","E / Fb","F / E#","F# / Gb","G","G# / Ab","A","A# / Bb","B / Cb"};
     for(int i=0;i<12;++i){
         if(keyBox->getItemText(i)!=expected[i])return 24;
