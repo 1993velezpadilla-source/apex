@@ -5,6 +5,7 @@
 #include "../../../Source/AudioEngineCore/AudioEngine.h"
 #include "../../../Source/PDCCore/ProgrammeRoutePdcSnapshotHandoffResearchCore.h"
 #include "../../../Source/CompressorCore/ApexPrecisionCompressorProcessor.h"
+#include "../../../Source/LiveTuneV3Core/ApexLiveTuneV3Processor.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -95,6 +96,60 @@ public:
     void runTest() override {
         constexpr int sr=48000;
         juce::MidiBuffer midi;
+        beginTest("Live Tune V3 mono insert: host bus mapping, power bypass and declared dry latency");
+        for(const double rate:{44100.,48000.,96000.}){
+            constexpr int frames=127;
+            DAW::PluginChainCore chain;
+            chain.prepare(rate,frames);
+            auto tune=std::make_unique<apex::v3::native::Processor>();
+            auto* processor=tune.get();
+            auto* bypass=processor->getBypassParameter();
+            expect(bypass!=nullptr);
+            if(!bypass)continue;
+            bypass->setValueNotifyingHost(1.f);
+            const int slot=chain.appendPluginInstanceForTesting(std::move(tune));
+            expectEquals(slot,0);
+            if(slot!=0)continue;
+            chain.setSlotMix(0,1.f);
+            chain.setChainOutputMix(1.f);
+            const int delay=int(std::lround(rate*.025));
+            expectEquals(chain.totalLatencySamples(),delay);
+            expectEquals(processor->getTotalNumInputChannels(),1);
+            expectEquals(processor->getTotalNumOutputChannels(),1);
+            // Host adapter downmixes stereo to mono then duplicates output.
+            // .4 + .2 input must become .3 on both channels, exactly once.
+            for(int base=0;base<delay+frames*3;base+=frames){
+                juce::AudioBuffer<float> audio(2,frames);audio.clear();
+                if(base==0){audio.setSample(0,0,.4f);audio.setSample(1,0,.2f);}
+                chain.processBlock(audio,frames);
+                for(int i=0;i<frames;++i){
+                    const float want=base+i==delay?.3f:0.f;
+                    expectWithinAbsoluteError(audio.getSample(0,i),want,1.e-5f);
+                    expectWithinAbsoluteError(audio.getSample(1,i),want,1.e-5f);
+                }
+            }
+            // Actual editor Power control must update the host parameter, not
+            // alter transport, create devices, or change the reported latency.
+            std::unique_ptr<juce::AudioProcessorEditor> editor(processor->createEditor());
+            expect(editor!=nullptr);
+            if(editor){
+                juce::Button* power=nullptr;
+                for(auto* child:editor->getChildren())
+                    if(child->getComponentID()=="liveTunePower")power=dynamic_cast<juce::Button*>(child);
+                expect(power!=nullptr);
+                if(power&&power->onClick){
+                    expect(!power->getToggleState());
+                    power->onClick();
+                    expect(bypass->getValue()<.5f);
+                    expect(power->getToggleState());
+                    power->onClick();
+                    expect(bypass->getValue()>.5f);
+                    expect(!power->getToggleState());
+                    expectEquals(chain.totalLatencySamples(),delay);
+                }
+            }
+        }
+
         beginTest("Hosted JUCE plugin dynamic latency 16->32 restages actual PDC routes");
         for(const int frames:{31,64,128,256,512}) {
             DAW::TrackManager tracks;
