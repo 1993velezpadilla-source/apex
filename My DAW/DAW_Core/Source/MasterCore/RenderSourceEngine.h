@@ -35,14 +35,17 @@ public:
      * Captures the current master output into the render buffer.
      * Called from audio thread AFTER master processing, BEFORE monitor section.
      */
-    void captureBlock(const float* L, const float* R, int numSamples)
+    void captureBlock(const float* L, const float* R, int numSamples, int destinationOffset = 0)
     {
-        if (renderBuffer_.getNumSamples() < numSamples)
+        const int capacity = renderBuffer_.getNumSamples();
+        if (!L || !R || numSamples <= 0 || destinationOffset < 0 ||
+            destinationOffset > capacity || numSamples > capacity - destinationOffset ||
+            renderBuffer_.getNumChannels() == 0)
             return;
 
-        auto* dstL = renderBuffer_.getWritePointer(0);
+        auto* dstL = renderBuffer_.getWritePointer(0, destinationOffset);
         auto* dstR = renderBuffer_.getNumChannels() > 1
-                     ? renderBuffer_.getWritePointer(1) : dstL;
+                     ? renderBuffer_.getWritePointer(1, destinationOffset) : dstL;
 
         juce::FloatVectorOperations::copy(dstL, L, numSamples);
         juce::FloatVectorOperations::copy(dstR, R, numSamples);

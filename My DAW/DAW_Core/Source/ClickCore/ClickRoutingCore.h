@@ -9,20 +9,25 @@ public:
     void prepare(int blockSize) noexcept
     {
         clickBus_.setSize(2, juce::jmax(1, blockSize), false, true, true);
+        activeSamples_ = 0;
+        anyContent_ = false;
+        pendingTail_ = {};
     }
 
     void clear(int numSamples) noexcept
     {
-        if (numSamples <= clickBus_.getNumSamples())
-            clickBus_.clear(0, numSamples);
+        activeSamples_ = numSamples > 0 && numSamples <= clickBus_.getNumSamples()
+            ? numSamples : 0;
+        if (activeSamples_ > 0)
+            clickBus_.clear(0, activeSamples_);
         anyContent_ = false;
     }
 
     void addClickAtOffset(int sampleOffset, const float* clickSample, int clickSampleLength, float gain) noexcept
     {
         if (clickSample == nullptr || clickSampleLength <= 0) return;
-        const int busLen = clickBus_.getNumSamples();
-        if (sampleOffset >= busLen) return;
+        const int busLen = activeSamples_;
+        if (sampleOffset < 0 || sampleOffset >= busLen) return;
 
         const int copyLen = juce::jmin(clickSampleLength, busLen - sampleOffset);
         if (copyLen <= 0) return;
@@ -51,8 +56,8 @@ public:
      *  per block after clear() and before adding new beats. */
     void carryTailIntoBlock() noexcept
     {
-        if (pendingTail_.clickSample == nullptr || pendingTail_.remaining <= 0) return;
-        const int busLen = clickBus_.getNumSamples();
+        if (activeSamples_ <= 0 || pendingTail_.clickSample == nullptr || pendingTail_.remaining <= 0) return;
+        const int busLen = activeSamples_;
         const int copyLen = juce::jmin(pendingTail_.remaining, busLen);
         for (int ch = 0; ch < 2; ++ch)
         {
@@ -70,7 +75,7 @@ public:
     void sumIntoOutput(float* outL, float* outR, int numSamples, const float* gainRamp = nullptr) const noexcept
     {
         if (!anyContent_ || numSamples <= 0) return;
-        if (numSamples > clickBus_.getNumSamples()) return;
+        if (numSamples > activeSamples_) return;
         if (gainRamp != nullptr)
         {
             // C9: fade the click with the engine's transport fade ramp so a
@@ -100,6 +105,7 @@ private:
     };
 
     juce::AudioBuffer<float> clickBus_;
+    int activeSamples_ { 0 };
     bool anyContent_ { false };
     PendingTail pendingTail_;
 };

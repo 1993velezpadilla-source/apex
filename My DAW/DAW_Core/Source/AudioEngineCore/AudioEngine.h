@@ -1009,6 +1009,17 @@ public:
     bool processPlaylistLoopForTests(const juce::AudioSourceChannelInfo& output,
                                      int segmentBudget)
     {
+        return processPlaylistLoopWithStagesForTests(output, segmentBudget,
+            [](int64_t, int) {}, [](const juce::AudioSourceChannelInfo&, int) {});
+    }
+
+    // QA-only stage hooks: run click generation before each graph slice and
+    // master/click output immediately after it, while the slice clock/fade is current.
+    // Fixture owns all stage lifetimes; no shipping caller or count-in support.
+    template <typename Before, typename After>
+    bool processPlaylistLoopWithStagesForTests(const juce::AudioSourceChannelInfo& output,
+                                              int segmentBudget, Before before, After after)
+    {
         if(!transport_ || !tracks_ || !routing_ || !transport_->isPlaying() ||
            transport_->isRecording() || liveInputBuffer_!=nullptr ||
            postFaderRecordCaptureEnabled_ || !transport_->isLooping() ||
@@ -1065,6 +1076,7 @@ public:
 #endif
             const juce::AudioSourceChannelInfo slice(
                 output.buffer,output.startSample+segment.offset,segment.count);
+            before(segment.position, segment.count);
             process(slice);
             // A mid-dispatch failure may have produced partial QA output.
             // Never treat false as permission to re-render the whole buffer.
@@ -1076,6 +1088,8 @@ public:
             if(observedAuthority!=-1 && observedAuthority!=authority)return false;
             observedAuthority=authority;
 #endif
+            after(slice, segment.offset);
+            if(!stable())return false;
         }
         return stable() && transport_->getPosition()==plan.nextPosition();
     }

@@ -16,6 +16,8 @@
 #include "../../../Source/TrackCore/Track.h"
 #include "../../../Source/RoutingCore/RoutingGraph.h"
 #include "../../../Source/AudioEngineCore/AudioEngine.h"
+#include "../../../Source/ClickCore/ClickEngineCore.h"
+#include "../../../Source/MasterCore/MasterBusEngine.h"
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/TransportCore/TransportController.h"
 #include "../../../Source/StateCore/ApplicationState.h"
@@ -861,6 +863,130 @@ public:
     }
 };
 static PlaylistHostedLatencyTests playlistHostedLatencyTests;
+
+// Independent PCM oracle for the click tail on actual short blocks.
+class PlaylistMasterClickProofTests final : public juce::UnitTest
+{
+public:
+    PlaylistMasterClickProofTests():juce::UnitTest("playlist.master.click.proof.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        beginTest("Click tail follows active length, not prepared capacity");
+        ClickRoutingCore click;
+        click.prepare(512);
+        std::array<float,1103> impulse{};
+        for(int i=0;i<static_cast<int>(impulse.size());++i)
+            impulse[i]=static_cast<float>((i%127)-63)/128.f;
+        int cursor=0;
+        for(int n:{31,173,64,244,17,512,62,128})
+        {
+            click.clear(n);
+            click.carryTailIntoBlock();
+            if(cursor==0)click.addClickAtOffset(7,impulse.data(),static_cast<int>(impulse.size()),0.5f);
+            std::array<float,512> left{},right{},ramp{};
+            for(int i=0;i<n;++i)ramp[i]=static_cast<float>(i+1)/static_cast<float>(n);
+            click.sumIntoOutput(left.data(),right.data(),n,ramp.data());
+            for(int i=0;i<n;++i)
+            {
+                const int source=cursor+i-7;
+                const float expected=source>=0 && source<static_cast<int>(impulse.size())
+                    ? impulse[source]*0.5f*ramp[i]:0.f;
+                expectWithinAbsoluteError(left[i],expected,1.0e-7f);
+                expectWithinAbsoluteError(right[i],expected,1.0e-7f);
+            }
+            cursor+=n;
+        }
+        beginTest("Master render tap preserves callback offsets and rejects invalid ranges");
+        MasterBusEngine master;
+        master.prepare(44100.0,512);
+        master.getDither().setMode(MasterDitherCore::Mode::Off);
+        std::array<float,512> l{},r{};
+        for(int i=0;i<512;++i){l[i]=0.1f+0.0001f*i;r[i]=-0.2f+0.0001f*i;}
+        int offset=0;
+        for(int n:{192,192,128})
+        {
+            master.processBlock(l.data()+offset,r.data()+offset,n,offset);
+            offset+=n;
+        }
+        const auto& tap=master.getRenderSource().getRenderBuffer();
+        for(int i=0;i<512;++i)
+        {
+            expectEquals(tap.getSample(0,i),l[i]);
+            expectEquals(tap.getSample(1,i),r[i]);
+        }
+        std::array<float,2> bad{9.f,9.f};
+        master.getRenderSource().captureBlock(bad.data(),bad.data(),2,511);
+        master.getRenderSource().captureBlock(bad.data(),bad.data(),2,-1);
+        expectEquals(tap.getSample(0,511),l[511]);
+        expectEquals(tap.getSample(0,0),l[0]);
+
+        beginTest("Real graph, hosted master chain and click stages preserve callback ownership");
+        EngineHarness h;
+        auto* track=h.addTrack("Master click proof");
+        expect(track!=nullptr);if(!track)return;
+        MasterBusEngine liveMaster;
+        liveMaster.prepare(44100.0,512);
+        auto chain=std::make_shared<PluginChainCore>();
+        chain->prepare(44100.0,512);
+        auto plugin=std::make_unique<PlaylistHostedDelayProcessor>();
+        auto* probe=plugin.get();
+        const auto slot=chain->appendPluginInstanceForTesting(std::move(plugin));
+        expectEquals(slot,0);if(slot!=0)return;
+        liveMaster.setPluginChain(chain.get());
+        ClickStateModel state;
+        state.activeMode.store(static_cast<int>(ClickActiveMode::Always));
+        ClickEngineCore metronome;
+        metronome.setSubsystems(&h.transport,&state);
+        metronome.prepare(44100.0,512);
+        h.transport.play();
+        h.processBlocks(20);
+        h.transport.setPosition(0);
+        h.transport.setLoopRange(0,192);
+        h.transport.setLooping(true);
+        juce::AudioBuffer<float> out(2,544);
+        for(int ch=0;ch<2;++ch)
+            for(int i=0;i<544;++i)out.setSample(ch,i,-0.75f);
+        const juce::AudioSourceChannelInfo range(&out,16,512);
+        int stages=0,frames=0;
+        const auto before=[&](int64_t pos,int n)
+        {
+            expect(pos==0);
+            expect(!metronome.processBlock(pos,n));
+        };
+        const auto after=[&](const juce::AudioSourceChannelInfo& slice,int relative)
+        {
+            expectEquals(relative,frames);
+            auto* left=slice.buffer->getWritePointer(0,slice.startSample);
+            auto* right=slice.buffer->getWritePointer(1,slice.startSample);
+            liveMaster.processBlock(left,right,slice.numSamples,relative);
+            metronome.sumIntoOutput(left,right,slice.numSamples,
+                                    h.engine.getTransportFadeRamp(slice.numSamples));
+            frames+=slice.numSamples;++stages;
+        };
+        const auto processed=probe->processed;
+        expect(!h.engine.processPlaylistLoopWithStagesForTests(range,2,before,after));
+        expectEquals(stages,0);expect(probe->processed==processed);
+        expect(h.engine.processPlaylistLoopWithStagesForTests(range,3,before,after));
+        expectEquals(stages,3);expectEquals(frames,512);
+        expect(probe->processed==processed+512);
+        expect(h.transport.getPosition()==128);
+        const auto& render=liveMaster.getRenderSource().getRenderBuffer();
+        for(int ch=0;ch<2;++ch)
+        {
+            for(int i=0;i<16;++i)expectEquals(out.getSample(ch,i),-0.75f);
+            for(int i=528;i<544;++i)expectEquals(out.getSample(ch,i),-0.75f);
+            for(int i=0;i<512;++i)
+            {
+                expect(std::isfinite(out.getSample(ch,16+i)));
+                expectWithinAbsoluteError(render.getSample(ch,i),0.f,1.0e-6f);
+            }
+            expect(out.getMagnitude(ch,16,512)>0.001f,"Click audible but not captured in master render tap");
+        }
+        h.transport.stop();
+        liveMaster.setPluginChain(nullptr);
+    }
+};
+static PlaylistMasterClickProofTests playlistMasterClickProofTests;
 #endif
 
 class PlaylistSegmentPdcProofTests final : public juce::UnitTest
