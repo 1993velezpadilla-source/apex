@@ -216,10 +216,10 @@ public:
             for (auto mode : {ArrangementEditor::TimePitchMode::Stretch,ArrangementEditor::TimePitchMode::Vocal})
             for (int fadeCase : {-1,0,1,2,3})
         {
-            // Keep all 108 impulse fixtures and add 12 constant-envelope
-            // fixtures covering each curve and half/normal/double duration.
+            // Keep all 108 impulse fixtures and add 24 constant-envelope
+            // fixtures covering each curve, reverse, and half/normal/double duration.
             const bool fadeFixture=fadeCase>=0;
-            if (fadeFixture && (total!=200 || crop!=0 || reversed
+            if (fadeFixture && (total!=65536 || crop!=0
                 || mode!=ArrangementEditor::TimePitchMode::Stretch)) continue;
             beginTest(juce::String(fadeFixture?"Constant fade envelope: shape=":"Known-source transient alignment: shape=")
                 +juce::String(fadeCase)+" samples="+juce::String(total)
@@ -235,6 +235,10 @@ public:
             track->showPlaylistAsMain("main"); track->setTargetPlaylist("main");
             const int first=crop?total/5:0, last=crop?total*9/10:total;
             const int impulse=total*2/5, retained=last-first;
+            // Multiple positive and negative PCM samples per visible column
+            // are necessary even at maximum stretch; avoid a sub-sample
+            // fixture whose apparent envelope depends on waveform sampling.
+            const int fadeSamples=retained/5;
             auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
             pcm->sampleRate=48000;
             pcm->buffer.setSize(1,total);
@@ -260,9 +264,9 @@ public:
             model.reversed=reversed; model.trackColour=juce::Colour(0xff11ddcc);
             if (fadeFixture)
             {
-                clip->setFadeInLength(40); clip->setFadeOutLength(40);
+                clip->setFadeInLength(fadeSamples); clip->setFadeOutLength(fadeSamples);
                 clip->setFadeInCurve(fadeCase); clip->setFadeOutCurve((fadeCase+1)%4);
-                model.fadeInLength=40.0f/48000.0f; model.fadeOutLength=model.fadeInLength;
+                model.fadeInLength=static_cast<float>(fadeSamples)/48000.0f; model.fadeOutLength=model.fadeInLength;
                 model.fadeInCurve=static_cast<float>(fadeCase);
                 model.fadeOutCurve=static_cast<float>((fadeCase+1)%4);
             }
@@ -309,7 +313,7 @@ public:
                     const int x=static_cast<int>(fraction*width);
                     const auto position=static_cast<int>((x+0.5)/width*length);
                     const auto expected=DAW::SoundEngine::ApexClipGainFadeCore::fade(
-                        position,static_cast<int>(length),40,40,fadeCase,(fadeCase+1)%4);
+                        position,static_cast<int>(length),fadeSamples,fadeSamples,fadeCase,(fadeCase+1)%4);
                     const double mainGain=static_cast<double>(extent(mainImage,mainBlank,x))/mainUnity;
                     const double altGain=static_cast<double>(extent(alternateImage,alternateBlank,161+x))/altUnity;
                     expect(std::abs(mainGain-expected)<0.16,
