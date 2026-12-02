@@ -12,6 +12,9 @@ on:
       - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipRenderCore.*'
       - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipWaveformCacheCore.*'
       - 'My DAW/DAW_Core/Tests/Source/Arrangement/PlaylistWorkflowTests.cpp'
+      - 'My DAW/DAW_Core/Source/SoundEngineCore/Playlist*.h'
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioEngine.h'
+      - 'My DAW/DAW_Core/Tests/Source/QuickTrack/TrackCreationInputTests.cpp'
       - 'My DAW/DAW_Core/Tests/APEXTests.jucer'
   pull_request:
     paths:
@@ -25,6 +28,9 @@ on:
       - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipRenderCore.*'
       - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipWaveformCacheCore.*'
       - 'My DAW/DAW_Core/Tests/Source/Arrangement/PlaylistWorkflowTests.cpp'
+      - 'My DAW/DAW_Core/Source/SoundEngineCore/Playlist*.h'
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioEngine.h'
+      - 'My DAW/DAW_Core/Tests/Source/QuickTrack/TrackCreationInputTests.cpp'
       - 'My DAW/DAW_Core/Tests/APEXTests.jucer'
   workflow_dispatch:
 permissions:
