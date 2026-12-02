@@ -859,9 +859,14 @@ public:
         const int clusterWidth = 3 * cw + 2 * dialGap;
         const int clusterX = px + (controlWidth - clusterWidth) / 2;
         const int sliderHeight = controlHeight - (dock ? 49 : narrow ? 53 : 47);
+        const int readoutWidth = std::max (1, cw - 4);
         for (auto* dial : std::array<juce::Slider*, 3> {{ &freq_, &gain_, &q_ }})
-            dial->setTextBoxStyle (juce::Slider::TextBoxBelow, false,
-                                   std::max (1, cw - 4), 21);
+        {
+            // Moving the contextual surface with a node should never rebuild
+            // the editable readout or disturb its active keyboard focus.
+            if (dial->getTextBoxWidth() != readoutWidth)
+                dial->setTextBoxStyle (juce::Slider::TextBoxBelow, false, readoutWidth, 21);
+        }
         freq_.setBounds (clusterX, sliderY, cw, sliderHeight);
         gain_.setBounds (clusterX + cw + dialGap, sliderY, cw, sliderHeight);
         q_.setBounds (clusterX + 2 * (cw + dialGap), sliderY, cw, sliderHeight);
@@ -1655,6 +1660,16 @@ public:
     juce::Rectangle<int> graphBoundsForTesting() const noexcept { return graph_; }
     juce::Rectangle<int> panelBoundsForTesting() const noexcept { return panel_; }
     static constexpr float floatingOpacityForTesting() noexcept { return floatingSurfaceOpacity; }
+    static juce::Colour floatingSurfacePixelForTesting (juce::Colour underlay, bool sculpted)
+    {
+        juce::Image image (juce::Image::RGB, 382, 146, true);
+        {
+            juce::Graphics g (image);
+            g.fillAll (underlay);
+            paintFloatingSurface (g, image.getBounds().toFloat(), sculpted);
+        }
+        return image.getPixelAt (191, 73);
+    }
     std::array<juce::Rectangle<int>, 3> primaryDialBoundsForTesting() const noexcept
     {
         return {{ freq_.getBounds(), gain_.getBounds(), q_.getBounds() }};
