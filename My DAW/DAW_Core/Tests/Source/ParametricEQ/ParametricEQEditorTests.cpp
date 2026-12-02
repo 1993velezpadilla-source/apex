@@ -373,8 +373,24 @@ private:
             editor->injectGraphPointerForTesting (next, 2);
             expect (editor->bandHudVisibleForTesting());
             expect (editor->panelBoundsForTesting() == panel);
+            const auto workspace = juce::SystemStats::getEnvironmentVariable ("GITHUB_WORKSPACE", {});
+            const auto capture = [&] (const juce::String& state)
+            {
+                if (workspace.isEmpty()) return;
+                const auto dir = juce::File (workspace).getChildFile ("apex-eq-ui-snapshots");
+                expect (dir.createDirectory().wasOk());
+                juce::Image image (juce::Image::RGB, size.x, size.y, true);
+                { juce::Graphics g (image); editor->paintEntireComponent (g, false); }
+                auto stream = dir.getChildFile ("APEX-EQ-MOBILE-HUD-" + state + "-"
+                    + juce::String (size.x) + "x" + juce::String (size.y) + ".png").createOutputStream();
+                expect (stream != nullptr);
+                if (stream != nullptr)
+                { juce::PNGImageFormat png; expect (png.writeImageToStream (image, *stream)); }
+            };
+            capture ("OPEN");
             editor->closeBandHudForTesting();
             expect (! editor->bandHudVisibleForTesting());
+            capture ("CLOSED");
             const auto blank = juce::Point<float> { 4.0f, static_cast<float> (editor->graphBoundsForTesting().getY() + 4) };
             editor->injectGraphPointerForTesting (blank, 0);
             editor->injectGraphPointerForTesting (blank, 2);
