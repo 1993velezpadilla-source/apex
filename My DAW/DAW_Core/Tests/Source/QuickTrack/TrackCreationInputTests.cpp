@@ -732,6 +732,80 @@ public:
 };
 static PlaylistAuditSessionLifecycleTests playlistAuditSessionLifecycleTests;
 
+class PlaylistLiveInputWindowTests final : public juce::UnitTest
+{
+public:
+    PlaylistLiveInputWindowTests()
+        :juce::UnitTest("playlist.live.input.window.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        beginTest("Nonuniform hardware input windows preserve routed samples and channel mapping");
+        for(bool mono:{true,false})
+        {
+            EngineHarness h;
+            auto* track=h.addTrack("Segmented monitoring");
+            expect(track!=nullptr);if(!track)return;
+            track->setArmed(true);
+            track->setInputSource(0,mono);
+            juce::AudioBuffer<float> input(2,512),reference(2,512);
+            for(int i=0;i<512;++i)
+            {
+                input.setSample(0,i,0.15f+0.5f*static_cast<float>(i)/511.f);
+                input.setSample(1,i,0.7f-0.4f*static_cast<float>(i)/511.f);
+            }
+            for(int i=0;i<40;++i)
+            {
+                h.engine.setLiveInputBuffer(&input,512,2);
+                h.processInto(reference);
+            }
+            expect(reference.getMagnitude(0,0,512)>0.1f);
+            expect(std::abs(reference.getSample(0,0)-reference.getSample(0,511))>0.05f);
+            if(!mono)expect(std::abs(reference.getSample(0,0)-reference.getSample(1,0))>0.05f);
+            int offset=0;
+            for(int count:{173,177,162})
+            {
+                juce::AudioBuffer<float> output(2,count);
+                expect(h.engine.setLiveInputBufferWindow(&input,512,2,offset,count));
+                h.processInto(output);
+                for(int ch=0;ch<2;++ch)
+                    for(int i=0;i<count;++i)
+                        expectWithinAbsoluteError(output.getSample(ch,i),
+                            reference.getSample(ch,offset+i),1.0e-5f);
+                offset+=count;
+            }
+            expectEquals(offset,512);
+            beginTest("Invalid window and missing physical channels do not read stale input");
+            juce::AudioBuffer<float> out(2,32);
+            expect(!h.engine.setLiveInputBufferWindow(&input,512,2,500,32));
+            h.processInto(out);
+            expect(out.getMagnitude(0,0,32)<1.0e-6f);
+            expect(!h.engine.setLiveInputBufferWindow(&input,513,2,0,32));
+            expect(!h.engine.setLiveInputBufferWindow(&input,512,2,-1,32));
+            expect(!h.engine.setLiveInputBufferWindow(&input,512,2,0,0));
+            expect(!h.engine.setLiveInputBufferWindow(nullptr,512,2,0,32));
+            expect(!h.engine.setLiveInputBufferWindow(&input,64,2,48,32));
+            expect(h.engine.setLiveInputBufferWindow(&input,512,0,128,32));
+            h.processInto(out);
+            expect(out.getMagnitude(0,0,32)<1.0e-6f);
+            if(!mono)
+            {
+                expect(h.engine.setLiveInputBufferWindow(&input,512,1,128,32));
+                h.processInto(out);
+                expect(out.getMagnitude(0,0,32)<1.0e-6f);
+            }
+            beginTest("Full-buffer setter clears old segment offset");
+            expect(h.engine.setLiveInputBufferWindow(&input,512,2,128,32));
+            h.engine.setLiveInputBuffer(&input,512,2);
+            h.processInto(reference);
+            expect(reference.getMagnitude(0,0,512)>0.1f);
+            h.engine.clearLiveInputBuffer();
+            h.processInto(out);
+            expect(out.getMagnitude(0,0,32)<1.0e-6f);
+        }
+    }
+};
+static PlaylistLiveInputWindowTests playlistLiveInputWindowTests;
+
 class PlaylistEngineEligibilityTests final : public juce::UnitTest
 {
 public:

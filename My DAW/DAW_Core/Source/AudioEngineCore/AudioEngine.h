@@ -472,14 +472,34 @@ public:
                             int validInputChannels) noexcept
     {
         liveInputBuffer_ = inputBuffer;
+        liveInputOffset_ = 0;
         liveInputNumSamples_ = numSamples;
         liveInputValidChannels_ = inputBuffer != nullptr
             ? juce::jmin(inputBuffer->getNumChannels(), juce::jmax(0, validInputChannels))
             : 0;
     }
+    // A non-owning window into one hardware callback. The caller must
+    // keep the original input alive and restore/clear the view after use.
+    // No copy, allocation or pointer arithmetic until all bounds are valid.
+    bool setLiveInputBufferWindow(const juce::AudioBuffer<float>* inputBuffer,
+                                  int validSamples,int validInputChannels,
+                                  int offset,int count) noexcept
+    {
+        if(inputBuffer==nullptr || validSamples<=0 ||
+           validSamples>inputBuffer->getNumSamples() || offset<0 ||
+           offset>validSamples || count<=0 || count>validSamples-offset)
+        {
+            clearLiveInputBuffer();
+            return false;
+        }
+        setLiveInputBuffer(inputBuffer,count,validInputChannels);
+        liveInputOffset_=offset;
+        return true;
+    }
     void clearLiveInputBuffer() noexcept
     {
         liveInputBuffer_ = nullptr;
+        liveInputOffset_ = 0;
         liveInputNumSamples_ = 0;
         liveInputValidChannels_ = 0;
     }
@@ -1362,6 +1382,7 @@ private:
     apex::vocaltune::ApexTuneIntegrationCore* vocalTuneIntegration_ = nullptr;
     const juce::AudioBuffer<float>* liveInputBuffer_ = nullptr;
     int liveInputNumSamples_ = 0;
+    int liveInputOffset_ = 0;
     int liveInputValidChannels_ = 0;
     void* postFaderRecordContext_ = nullptr;
     PostFaderRecordTap postFaderRecordTap_ = nullptr;
@@ -2358,10 +2379,18 @@ private:
         return false;
     }
 
+    bool hasLiveInputWindow(int count) const noexcept
+    {
+        return liveInputBuffer_!=nullptr && count>0 &&
+            liveInputNumSamples_==count && liveInputOffset_>=0 &&
+            liveInputOffset_<=liveInputBuffer_->getNumSamples() &&
+            count<=liveInputBuffer_->getNumSamples()-liveInputOffset_;
+    }
+
     bool usesLiveInputOnlyForTrimMeter(const Track& track, int numSamples) const noexcept
     {
-        if (!track.isArmed() || liveInputBuffer_ == nullptr
-            || liveInputNumSamples_ != numSamples || transport_ == nullptr
+        if (!track.isArmed() || !hasLiveInputWindow(numSamples)
+            || transport_ == nullptr
             || shouldMonitorLiveInputForTrack(track))
             return false;
 
@@ -2393,8 +2422,7 @@ private:
             diagLastMonitorTrackHash_.store((int64_t) track.getID().hashCode64(), std::memory_order_relaxed);
         }
 
-        const bool haveValidLiveInput = liveInputBuffer_ != nullptr
-            && liveInputNumSamples_ == numSamples
+        const bool haveValidLiveInput = hasLiveInputWindow(numSamples)
             && RecordingInputValidityCore::isRouteAvailable(
                 track.getInputFirstChannel(), track.isInputMono(), liveInputValidChannels_)
             && numSamples > 0;
@@ -2405,7 +2433,7 @@ private:
             {
                 if (liveInputBuffer_ == nullptr || liveInputValidChannels_ <= 0 || numSamples <= 0)
                     diagMonitorZeroInputRejects_.fetch_add(1, std::memory_order_relaxed);
-                else if (liveInputNumSamples_ != numSamples)
+                else if (!hasLiveInputWindow(numSamples))
                     diagMonitorShortRejects_.fetch_add(1, std::memory_order_relaxed);
             }
             smoothedGain = targetGain;
@@ -2418,8 +2446,8 @@ private:
         const bool mono     = track.isInputMono();
         const int srcL = wantFirst;
         const int srcR = mono ? wantFirst : wantFirst + 1;
-        const float* inL = liveInputBuffer_->getReadPointer(srcL);
-        const float* inR = liveInputBuffer_->getReadPointer(srcR);
+        const float* inL = liveInputBuffer_->getReadPointer(srcL,liveInputOffset_);
+        const float* inR = liveInputBuffer_->getReadPointer(srcR,liveInputOffset_);
 
         auto& tb = activeTrackBuffer();
         auto* dstL = tb.getWritePointer(0);
