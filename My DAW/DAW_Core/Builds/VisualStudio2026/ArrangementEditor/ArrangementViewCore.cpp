@@ -7832,10 +7832,76 @@ namespace ArrangementEditor
                 duplicateSource.isEmpty()?"New Playlist":"Duplicate Playlist"));
     }
 
+    bool ArrangementViewCore::moveAlternatePlaylistClipChecked(const DAW::TrackID& trackId,
+        const juce::String& lane,const DAW::ClipID& id,int64_t from,int64_t to)
+    {
+        if (id.isEmpty() || lane.isEmpty() || from<0 || to<0 || from==to
+            || m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy
+            || !m_engineTrackManager || !m_engineClipManager || !m_engineAudioFiles
+            || !glueProjectFile || !glueTransportStopped || !glueTransportStopped()) return false;
+        auto* tracks=m_engineTrackManager;auto* manager=m_engineClipManager;auto* files=m_engineAudioFiles;
+        auto* track=tracks->getTrack(trackId);
+        auto* clip=dynamic_cast<DAW::AudioClip*>(manager->getClip(id));
+        if (!track || !clip || clip->getTrackID()!=trackId || clip->getPlaylistId()!=lane
+            || clip->getStartPosition()!=from || lane==track->getMainPlaylistId()
+            || track->getAuditionPlaylistId().isNotEmpty() || !playlistClipUnlocked(id)) return false;
+        const auto project=glueProjectFile();const auto rate=m_engineSampleRate;
+        const auto manifest=track->getPlaylistState().createCopy();
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto guard=[safe,tracks,manager,files,trackId,lane,id,project,rate,manifest,tuning]()
+        {
+            if (!safe || safe->m_viewOnlyMode || safe->glueRenderBusy || safe->m_voiceCleanerBusy
+                || safe->m_engineTrackManager!=tracks || safe->m_engineClipManager!=manager
+                || safe->m_engineAudioFiles!=files || safe->m_engineSampleRate!=rate
+                || !safe->glueProjectFile || safe->glueProjectFile()!=project
+                || !safe->glueTransportStopped || !safe->glueTransportStopped()
+                || !safe->playlistClipUnlocked(id)
+                || (tuning && (!safe->editVocalTuneIntegration || safe->editVocalTuneIntegration()!=tuning)))
+                return false;
+            auto* current=tracks->getTrack(trackId);
+            return current && current->getMainPlaylistId()!=lane && current->getAuditionPlaylistId().isEmpty()
+                && playlistMetadataMatches(current->getPlaylistState(),manifest)
+                && std::any_of(current->getPlaylists().begin(),current->getPlaylists().end(),
+                    [&](const auto& p){return p.id==lane;});
+        };
+        if (!guard()) return false;
+        auto originals=captureCopyAudioById({id});
+        if (originals.size()!=1) return false;
+        const auto& original=originals.front();
+        // Position-dependent automation and stateful DSP need their own
+        // relocation contract. Do not silently detach or retime them.
+        if (original.tuning || (original.fx && !original.fx->empty())
+            || original.automation.getNumChildren()!=0 || clip->isPeakNormalizeActive()
+            || clip->getTimeStretch()!=1.0f || clip->getPitch()!=0.0f
+            || clip->getFineTuneCents()!=0.0f || clip->getFormantSemitones()!=0.0f
+            || clip->getPreserveFormants() || clip->getTimePitchMode()==DAW::TimePitchModeIds::Resample) return false;
+        const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
+        auto changed=[safe,tracks,manager](bool applied)
+        {
+            if (!safe) return;
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
+            safe->refreshAutoCrossfadesForAllTracks();
+            if(safe->onClipEditInfoChanged)
+                safe->onClipEditInfoChanged(applied?"Moved alternate clip":"Alternate clip move undone");
+        };
+        return DAW::CommandManager::getInstance().executeChecked(
+            std::make_unique<ClipCheckedPlaylistTimelineMove>(*manager,*files,original,to,guard,changed,fx));
+    }
+
     bool ArrangementViewCore::splitAlternatePlaylistClipChecked(const DAW::TrackID& trackId,
         const juce::String& lane,int64_t cursor)
+    { return editAlternatePlaylistClipChecked(trackId,lane,cursor,cursor,true); }
+
+    bool ArrangementViewCore::trimAlternatePlaylistClipChecked(const DAW::TrackID& trackId,
+        const juce::String& lane,int64_t first,int64_t last)
+    { return editAlternatePlaylistClipChecked(trackId,lane,first,last,false); }
+
+    bool ArrangementViewCore::editAlternatePlaylistClipChecked(const DAW::TrackID& trackId,
+        const juce::String& lane,int64_t cursor,int64_t selectionEnd,bool split)
     {
-        if (lane.isEmpty() || cursor<0 || m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy
+        if (lane.isEmpty() || cursor<0 || (split ? selectionEnd!=cursor : selectionEnd<=cursor)
+            || m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy
             || !m_engineTrackManager || !m_engineClipManager || !m_engineAudioFiles
             || !glueProjectFile || !glueTransportStopped || !glueTransportStopped()) return false;
         auto* tracks=m_engineTrackManager;
@@ -7873,7 +7939,8 @@ namespace ArrangementEditor
             if (!item || item->getPlaylistId()!=lane) continue;
             int64_t a=0,b=0;
             if (!playlistClipSpan(*item,a,b)) return false;
-            if (cursor<=a || cursor>=b) continue;
+            if (split ? (cursor<=a || cursor>=b) : (selectionEnd<=a || cursor>=b)) continue;
+            if (!split && (cursor<a || selectionEnd>b || (cursor==a && selectionEnd==b))) return false;
             auto* audio=dynamic_cast<DAW::AudioClip*>(item);
             if (id.isNotEmpty() || !audio || !playlistClipUnlocked(item->getID())
                 || audio->getAutoCrossfadeState().hasAnyRange()
@@ -7881,13 +7948,26 @@ namespace ArrangementEditor
             id=item->getID();begin=a;end=b;
         }
         if (id.isEmpty()) return false;
+        // Undo must be able to restore the entire original interval without
+        // overwriting an existing overlapping clip, even outside a trim.
+        for (auto* other:manager->getClipsOnTrack(trackId))
+        {
+            if (!other || other->getID()==id || other->getPlaylistId()!=lane) continue;
+            int64_t a=0,b=0;
+            if (!playlistClipSpan(*other,a,b) || (a<end && b>begin)) return false;
+        }
         auto originals=captureCopyAudioById({id});
         if (originals.size()!=1) return false;
         std::vector<ClipCheckedCopy::Snapshot> pieces;
         std::vector<ClipCheckedCopy::Destination> dest;
-        if (!planPlaylistReplacementTails(originals.front(),begin,cursor,rate,pieces,dest,true)
-            || !planPlaylistReplacementTails(originals.front(),cursor,end,rate,pieces,dest,true)
-            || pieces.size()!=2 || dest.size()!=2) return false;
+        if (split)
+        {
+            if (!planPlaylistReplacementTails(originals.front(),begin,cursor,rate,pieces,dest,true)
+                || !planPlaylistReplacementTails(originals.front(),cursor,end,rate,pieces,dest,true)
+                || pieces.size()!=2 || dest.size()!=2) return false;
+        }
+        else if (!planPlaylistReplacementTails(originals.front(),cursor,selectionEnd,rate,pieces,dest,true)
+            || pieces.size()!=1 || dest.size()!=1) return false;
         auto preflight=playlistReplacementPreflight(*manager,playlistOriginalSpans(originals),
             playlistCopySpans(pieces,dest),guard);
         auto copyGuard=[guard,manager,pieces,dest,safe]()
@@ -7899,22 +7979,23 @@ namespace ArrangementEditor
         };
         auto validate=[safe,manager](const DAW::ClipID& clipId)
         {return safe && manager->getClip(clipId) && safe->playlistClipUnlocked(clipId);};
-        auto changed=[safe,tracks,manager](bool applied)
+        auto changed=[safe,tracks,manager,split](bool applied)
         {
             if (!safe) return;
             DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
             safe->refreshAutoCrossfadesForAllTracks();
             if (safe->onClipEditInfoChanged)
-                safe->onClipEditInfoChanged(applied?"Split alternate clip":"Alternate clip split undone");
+                safe->onClipEditInfoChanged(split?(applied?"Split alternate clip":"Alternate clip split undone")
+                    :(applied?"Trimmed alternate clip":"Alternate clip trim undone"));
         };
         const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
         auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(originals),
-            "Split alternate clip",guard,validate,ClipCheckedDelete::Changed{},fx,true);
+            split?"Split alternate clip":"Trim alternate clip",guard,validate,ClipCheckedDelete::Changed{},fx,true);
         auto copy=std::make_unique<ClipCheckedCopy>(*manager,*files,pieces,dest,
-            "Create split fragments",copyGuard,ClipCheckedCopy::Changed{},fx);
+            "Create retained clip fragments",copyGuard,ClipCheckedCopy::Changed{},fx);
         return DAW::CommandManager::getInstance().executeChecked(
             std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),std::move(copy),
-                "Split Alternate Clip",changed,preflight));
+                split?"Split Alternate Clip":"Trim Alternate Clip",changed,preflight));
     }
 
     bool ArrangementViewCore::promotePlaylistRangeChecked(const DAW::TrackID& track,

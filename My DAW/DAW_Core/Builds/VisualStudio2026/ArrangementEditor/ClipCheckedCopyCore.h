@@ -95,6 +95,64 @@ namespace ArrangementEditor
         bool applied_=false;
     };
 
+    // Position-only move: preserve the live clip identity and its pinned PCM.
+    // The host gates attachments requiring timeline remapping.
+    class ClipCheckedPlaylistTimelineMove final : public DAW::Command
+    {
+    public:
+        using Snapshot=ClipCheckedDelete::Snapshot;
+        using Guard=ClipCheckedDelete::Guard;
+        using Changed=ClipCheckedDelete::Changed;
+        ClipCheckedPlaylistTimelineMove(DAW::ClipManager& clips,DAW::AudioFileManager& files,
+            Snapshot original,int64_t destination,Guard guard,Changed changed,CheckedClipFx fx)
+            : clips_(clips),files_(files),original_(std::move(original)),destination_(destination),
+              guard_(std::move(guard)),changed_(std::move(changed)),fx_(fx)
+        {
+            start_=static_cast<juce::int64>(original_.state.getProperty("startPosition",-1));
+            length_=playlistSnapshotLength(original_.state);
+        }
+        juce::String getDescription() const override {return "Move Alternate Clip";}
+        juce::String getCategory() const override {return "Clip";}
+        void execute() override {(void)tryExecute();}
+        void undo() override {(void)tryUndo();}
+        bool tryExecute() override {return !applied_ && transfer(start_,destination_,true);}
+        bool tryUndo() override {return applied_ && transfer(destination_,start_,false);}
+    private:
+        bool transfer(int64_t from,int64_t to,bool applied)
+        {
+            if (!guard_ || !guard_() || from==to || from<0 || to<0 || length_<=0
+                || from>std::numeric_limits<int64_t>::max()-length_
+                || to>std::numeric_limits<int64_t>::max()-length_) return false;
+            auto* clip=dynamic_cast<DAW::AudioClip*>(clips_.getClip(original_.id));
+            auto cache=files_.getCachedAudioSnapshot(original_.id);
+            if (!clip || !cache || !original_.audio || !fx_.matches(original_)
+                || &cache->getBufferRef()!=&original_.audio->getBufferRef()
+                || cache->sampleRate!=original_.audio->sampleRate
+                || clip->getAutoCrossfadeState().hasAnyRange()) return false;
+            auto expected=original_.state.createCopy();
+            expected.setProperty("startPosition",static_cast<juce::int64>(from),nullptr);
+            auto actual=clip->getState().createCopy();
+            expected.removeProperty("selected",nullptr);actual.removeProperty("selected",nullptr);
+            if (!actual.isEquivalentTo(expected)) return false;
+            for (auto* other:clips_.getClipsOnTrack(clip->getTrackID()))
+            {
+                if (!other || other->getID()==clip->getID() || other->getPlaylistId()!=clip->getPlaylistId()) continue;
+                int64_t a=0,b=0;
+                if (!playlistClipSpan(*other,a,b) || (a<to+length_ && b>to)
+                    || (a<from+length_ && b>from)) return false;
+            }
+            clip->setStartPosition(to);
+            applied_=applied;
+            if(changed_)changed_(applied);
+            return true;
+        }
+        DAW::ClipManager& clips_;DAW::AudioFileManager& files_;
+        Snapshot original_;
+        int64_t start_=0,length_=0,destination_=0;
+        Guard guard_;Changed changed_;CheckedClipFx fx_;
+        bool applied_=false;
+    };
+
     // A clipboard owns immutable engine state and pinned audio, not a visual
     // model or a pointer to a live region that might subsequently be deleted.
     class ClipCheckedCopy final : public DAW::Command
