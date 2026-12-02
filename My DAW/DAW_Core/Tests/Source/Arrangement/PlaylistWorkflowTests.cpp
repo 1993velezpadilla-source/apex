@@ -46,24 +46,44 @@ public:
         auto fourth=exchange.tryAcquire();
         if(fourth)expectEquals(fourth->generation,uint32_t(4));else expect(false);
         second.reset();third.reset();fourth.reset();
+        beginTest("One block keeps a single generation even if a new publication arrives mid-block");
+        DAW::SoundEngine::PlaylistBlockSnapshotReader<Snapshot> reader;
+        auto* block=reader.beginBlock(exchange);
+        expect(block!=nullptr);
+        if(block)expectEquals(block->generation,uint32_t(4));
+        expect(publish(5));
+        expect(reader.current()==block);
+        if(block)expectEquals(block->generation,uint32_t(4));
+        block=reader.beginBlock(exchange);
+        if(block)expectEquals(block->generation,uint32_t(5));else expect(false);
+        Exchange other;
+        expect(reader.beginBlock(other)==nullptr); // no old project audio
+        reader.reset();
         beginTest("Parallel readers see immutable coherent generations under publication");
         std::atomic<bool> stop{false};
-        std::atomic<uint32_t> errors{0},reads{0};
+        std::atomic<uint32_t> errors{0},reads{0},ready{0};
         std::array<std::thread,4> workers;
         for(auto& worker:workers)worker=std::thread([&]
         {
-            auto retained=exchange.tryAcquire();
+            DAW::SoundEngine::PlaylistBlockSnapshotReader<Snapshot> blockReader;
+            uint32_t previous=0;
+            // Wait for each worker to complete a real initial read before
+            // starting the writer; avoid a scheduler-dependent zero-read test.
+            while(!blockReader.beginBlock(exchange))std::this_thread::yield();
+            ++reads;++ready;
             while(!stop.load())
             {
-                auto fresh=exchange.tryAcquire();
-                if(fresh)retained=std::move(fresh);
-                if(!retained)continue;
+                const auto* retained=blockReader.beginBlock(exchange);
+                if(!retained){++errors;continue;}
                 const auto generation=retained->generation;
+                if(generation<previous)++errors;
+                previous=generation;
                 for(auto word:retained->words)if(word!=generation)++errors;
                 ++reads;
             }
         });
-        for(uint32_t g=5;g<20005;++g)publish(g);
+        while(ready.load()!=workers.size())std::this_thread::yield();
+        for(uint32_t g=6;g<20006;++g)publish(g);
         stop.store(true);
         for(auto& worker:workers)worker.join();
         expectEquals(errors.load(),uint32_t(0));

@@ -97,4 +97,32 @@ private:
     std::array<Slot,SlotCount> slots_{};
     std::atomic<uint32_t> published_{noSlot};
 };
+
+// The coordinator advances once before dispatching a complete audio block.
+// Workers receive the same immutable pointer and must finish before the
+// next beginBlock/reset. A failed acquisition retains the prior generation.
+// The exchange owner must outlive this reader and its workers.
+template<class Snapshot, std::size_t SlotCount=3>
+class PlaylistBlockSnapshotReader final
+{
+public:
+    using Exchange=PlaylistSnapshotExchange<Snapshot,SlotCount>;
+    const Snapshot* beginBlock(Exchange& exchange) noexcept
+    {
+        // Never fall back to a lease from an unrelated project/exchange.
+        if(owner_!=&exchange)
+        {
+            held_.reset();
+            owner_=&exchange;
+        }
+        auto next=exchange.tryAcquire();
+        if(next)held_=std::move(next);
+        return held_.get();
+    }
+    const Snapshot* current() const noexcept{return held_.get();}
+    void reset() noexcept {held_.reset();owner_=nullptr;}
+private:
+    Exchange* owner_=nullptr;
+    typename Exchange::Lease held_;
+};
 }
