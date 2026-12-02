@@ -2576,6 +2576,17 @@ public:
     }
     // Never seeds artificial analyser data. Only latches a worker FFT frame.
     void refreshMeasuredSpectrumForTesting() { timerCallback(); }
+    unsigned int spectrumPathBuildsForTesting (bool post, bool peak) const noexcept
+    { return spectrumPaths_[static_cast<std::size_t> ((post ? 1 : 0) + (peak ? 2 : 0))].builds; }
+    juce::Rectangle<float> spectrumPathBoundsForTesting (bool post, bool peak) const
+    { return spectrumPaths_[static_cast<std::size_t> ((post ? 1 : 0) + (peak ? 2 : 0))].line.getBounds(); }
+    juce::Image renderSpectrumLayerForTesting()
+    {
+        juce::Image image (juce::Image::ARGB, getWidth(), getHeight(), true);
+        juce::Graphics g (image);
+        drawSpectrum (g);
+        return image;
+    }
     unsigned int timerCanvasRepaintsForTesting() const noexcept { return timerCanvasRepaints_; }
     unsigned int timerCanvasSkipsForTesting() const noexcept { return timerCanvasSkips_; }
     void setSpectrumFreezeForTesting (bool frozen) { setAnalyzerFrozen (frozen); }
@@ -4505,6 +4516,68 @@ private:
         }
         return trace.db;
     }
+    struct SpectrumPathCache
+    {
+        juce::Path line, fill, dashed;
+        juce::Rectangle<int> graph;
+        std::uint64_t revision = 0;
+        unsigned int builds = 0;
+        bool valid = false;
+    };
+    SpectrumPathCache& cachedSpectrumPath (int mode, bool peak, int points,
+                                           float firstX, float lastX)
+    {
+        auto& path = spectrumPaths_[static_cast<std::size_t> (mode + (peak ? 2 : 0))];
+        const auto& trace = cachedSpectrumTrace (mode, peak, points);
+        if (path.revision == spectrumRenderRevision_ && path.graph == graph_)
+            return path;
+        path.revision = spectrumRenderRevision_;
+        path.graph = graph_;
+        ++path.builds;
+        path.line.clear();
+        path.fill.clear();
+        path.dashed.clear();
+        path.valid = false;
+        const float bottom = static_cast<float> (graph_.getBottom() - 25);
+        float firstDrawnX = firstX, lastDrawnX = firstX;
+        for (int sample = 0; sample <= points; ++sample)
+        {
+            // Exactly the measured frequency domain; never extrapolate
+            // beyond the last actual FFT bin (Nyquist).
+            const float x = firstX + (lastX - firstX) * static_cast<float> (sample)
+                / static_cast<float> (points);
+            if (xToHz (x) < 20.0) continue;
+            const float db = trace[static_cast<std::size_t> (sample)];
+            if (! std::isfinite (db)) continue;
+            const float y = bottom - (std::clamp (db, -108.0f, -8.0f) + 108.0f)
+                * (graph_.getHeight() - 49) / 100.0f;
+            if (! path.valid)
+            {
+                path.line.startNewSubPath (x, y);
+                firstDrawnX = x;
+                path.valid = true;
+            }
+            else path.line.lineTo (x, y);
+            lastDrawnX = x;
+        }
+        if (path.valid)
+        {
+            if (peak)
+            {
+                constexpr float dash[] = { 3.0f, 4.0f };
+                juce::PathStrokeType (1.0f).createDashedStroke (
+                    path.dashed, path.line, dash, 2);
+            }
+            else
+            {
+                path.fill = path.line;
+                path.fill.lineTo (lastDrawnX, bottom);
+                path.fill.lineTo (firstDrawnX, bottom);
+                path.fill.closeSubPath();
+            }
+        }
+        return path;
+    }
     void drawSpectrum (juce::Graphics& g)
     {
         if (! spectrumReady_) return;
@@ -4514,92 +4587,30 @@ private:
         if (lastMeasuredX <= firstMeasuredX) return;
         const int points = std::clamp (getWidth() / 2, 160, 950);
         prepareSpectrumKernel (points, firstMeasuredX, lastMeasuredX);
+        const float bottom = static_cast<float> (graph_.getBottom() - 25);
         for (int mode = 0; mode < 2; ++mode)
         {
             if (! spectrumShown_[mode]) continue;
-            const auto& trace = cachedSpectrumTrace (mode, false, points);
-            juce::Path spectrum;
-            bool begun = false;
-            const float bottom = static_cast<float> (graph_.getBottom() - 25);
-            float firstDrawnX = firstMeasuredX, lastDrawnX = firstMeasuredX;
-            for (int sample = 0; sample <= points; ++sample)
-            {
-                // Integrate PRE and POST only over the ACTUALLY measured
-                // frequency domain (and end at precisely the final FFT bin).
-                // The previous implementation sampled the full 30 kHz EQ
-                // canvas, then closed the spectrum fill at 30 kHz, creating
-                // a large fabricated triangular area above Nyquist.
-                const float x = firstMeasuredX
-                    + (lastMeasuredX - firstMeasuredX)
-                       * static_cast<float> (sample)
-                       / static_cast<float> (points);
-                const double hz = xToHz (x);
-                if (hz < 20.0) continue;
-                // Log-frequency power integration of ACTUAL FFT bins.
-                // Raw PRE/POST values remain untouched and testable.
-                const float db = trace[static_cast<std::size_t> (sample)];
-                if (! std::isfinite (db)) continue;
-                const float y = bottom
-                    - (std::clamp (db, -108.0f, -8.0f) + 108.0f)
-                      * (graph_.getHeight() - 49) / 100.0f;
-                if (! begun)
-                {
-                    spectrum.startNewSubPath (x, y);
-                    firstDrawnX = x;
-                    begun = true;
-                }
-                else spectrum.lineTo (x, y);
-                lastDrawnX = x;
-            }
-            if (! begun) continue;
-            // PASS 13: tinted cool FFT traces distinguish REAL measured
-            // audio from the warmer gold EQ transfer curve at a glance.
-            // Muted lilac PRE and teal POST remain distinguishable even
-            // under dense harmonic audio without claiming synthetic data.
-            juce::Path fill (spectrum);
-            fill.lineTo (lastDrawnX, bottom);
-            fill.lineTo (firstDrawnX, bottom);
-            fill.closeSubPath();
+            const auto& path = cachedSpectrumPath (mode, false, points,
+                                                    firstMeasuredX, lastMeasuredX);
+            if (! path.valid) continue;
             const auto ink = spectrumTraceColour (mode);
-            // A quiet, neutral teal trace with a fading fill, never a blue sheet.
             g.setGradientFill (juce::ColourGradient (
                 ink.withAlpha (mode == 0 ? 0.030f : 0.045f),
                 0.0f, static_cast<float> (graph_.getY()),
                 ink.withAlpha (0.0f), 0.0f, bottom, false));
-            g.fillPath (fill);
+            g.fillPath (path.fill);
             g.setColour (ink.withAlpha (mode == 0 ? 0.44f : 0.70f));
-            g.strokePath (spectrum, juce::PathStrokeType (
+            g.strokePath (path.line, juce::PathStrokeType (
                 mode == 0 ? 1.0f : 1.45f));
-            // Peak hold visualizes bin-wise maxima of REAL worker FFT frames.
-            // It never invents sound or infers peaks from the EQ response.
             if (peakHoldEnabled_ && heldPeakReady_[static_cast<std::size_t> (mode)])
             {
-                juce::Path peakPath, dashed;
-                const auto& peakTrace = cachedSpectrumTrace (mode, true, points);
-                bool first = true;
-                for (int sample = 0; sample <= points; ++sample)
+                const auto& peak = cachedSpectrumPath (mode, true, points,
+                                                        firstMeasuredX, lastMeasuredX);
+                if (peak.valid)
                 {
-                    const float x = firstMeasuredX
-                        + (lastMeasuredX - firstMeasuredX)
-                           * static_cast<float> (sample)
-                           / static_cast<float> (points);
-                    const double hz = xToHz (x);
-                    if (hz < 20.0) continue;
-                    const float db = peakTrace[static_cast<std::size_t> (sample)];
-                    if (! std::isfinite (db)) continue;
-                    const float y = bottom
-                        - (std::clamp (db, -108.0f, -8.0f) + 108.0f)
-                          * (graph_.getHeight() - 49) / 100.0f;
-                    if (first) { peakPath.startNewSubPath (x, y); first = false; }
-                    else peakPath.lineTo (x, y);
-                }
-                if (! first)
-                {
-                    constexpr float dash[] = { 3.0f, 4.0f };
-                    juce::PathStrokeType (1.0f).createDashedStroke (
-                        dashed, peakPath, dash, 2);
                     g.setColour (ink.withAlpha (mode == 0 ? 0.33f : 0.60f));
-                    g.strokePath (dashed, juce::PathStrokeType (1.0f));
+                    g.strokePath (peak.dashed, juce::PathStrokeType (1.0f));
                 }
             }
         }
@@ -6451,6 +6462,7 @@ private:
     };
     std::uint64_t spectrumRenderRevision_ = 1;
     std::array<SpectrumTraceCache, 4> spectrumTraceCache_ {};
+    std::array<SpectrumPathCache, 4> spectrumPaths_ {};
     Analysis::SpectrumTapMode lastAnalyzerMode_ = Analysis::SpectrumTapMode::Closed;
     bool analyzerAutoStarted_ = false;
     std::uint32_t auditionToken_ = 0;
