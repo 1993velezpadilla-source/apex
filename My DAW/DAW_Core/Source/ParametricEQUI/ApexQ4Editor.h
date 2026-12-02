@@ -366,7 +366,10 @@ public:
         autoGain_.setTooltip ("Automatic output gain compensation");
         for (auto* button : std::array<juce::TextButton*, 5> {{
             &phase_, &analyzer_, &displayRange_, &autoGain_, &globalBypass_ }})
+        {
             button->getProperties().set (juce::Identifier ("apexContextControl"), true);
+            button->getProperties().set (juce::Identifier ("apexFooterControl"), true);
+        }
         attach (bandPower_, "ON");
         attach (shape_, "Bell"); attach (slope_, "12 dB/oct");
         attach (placement_, "STEREO");
@@ -898,7 +901,7 @@ public:
             g.drawText (hz >= 1000
                       ? juce::String (static_cast<int> (hz / 1000)) + "k"
                       : juce::String (static_cast<int> (hz)),
-                premiumLayout_ ? std::clamp (x - 20, 1, std::max (1, getWidth() - 41)) : x - 20, graph_.getBottom() - 23, 40, 14,
+                std::clamp (x - 20, 1, std::max (1, getWidth() - 41)), graph_.getBottom() - 23, 40, 14,
                 juce::Justification::centred);
         }
         for (int tick = -4; tick <= 4; ++tick)
@@ -1189,7 +1192,9 @@ public:
         }
 
         const int footerY = getHeight() - footerHeight();
-        g.setColour (juce::Colour (0xff211d26));
+        g.setGradientFill (juce::ColourGradient (
+            juce::Colour (0xff29242e), 0.0f, static_cast<float> (footerY),
+            juce::Colour (0xff1c1921), 0.0f, static_cast<float> (getHeight()), false));
         g.fillRect (0, footerY, getWidth(), getHeight() - footerY);
         g.setColour (juce::Colour (0xff4d424d));
         g.drawHorizontalLine (footerY, 0.0f,
@@ -1937,10 +1942,11 @@ private:
             setColour (juce::Slider::rotarySliderFillColourId,
                        juce::Colour (0xffefca65));
             setColour (juce::Slider::textBoxTextColourId, juce::Colours::white);
-            setColour (juce::Slider::textBoxBackgroundColourId,
-                       juce::Colour (0xff27232c));
-            setColour (juce::Slider::textBoxOutlineColourId,
-                       juce::Colour (0xff544b58));
+            setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+            setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+            setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff211d26));
+            setColour (juce::TextEditor::outlineColourId, juce::Colour (0xff655c69));
+            setColour (juce::TextEditor::focusedOutlineColourId, juce::Colour (0xffefca65));
             setColour (juce::PopupMenu::backgroundColourId,
                        juce::Colour (0xff252029));
             setColour (juce::PopupMenu::textColourId, juce::Colours::white);
@@ -1949,10 +1955,18 @@ private:
         void setPremium (bool enabled)
         {
             premium = enabled;
-            setColour (juce::Slider::textBoxBackgroundColourId,
-                       enabled ? juce::Colours::transparentBlack : juce::Colour (0xff27232c));
-            setColour (juce::Slider::textBoxOutlineColourId,
-                       enabled ? juce::Colours::transparentBlack : juce::Colour (0xff544b58));
+            // Readout typography and transparent idle backgrounds are shared
+            // by both layouts. Editable numeric fields remain native labels.
+            setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+            setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        }
+        juce::Label* createSliderTextBox (juce::Slider& slider) override
+        {
+            auto* label = juce::LookAndFeel_V4::createSliderTextBox (slider);
+            label->setFont (juce::FontOptions (13.0f, juce::Font::bold));
+            label->setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff211d26));
+            label->setColour (juce::TextEditor::focusedOutlineColourId, juce::Colour (0xffefca65));
+            return label;
         }
         void drawButtonBackground (juce::Graphics& g, juce::Button& b,
                                    const juce::Colour&, bool over, bool down) override
@@ -1982,14 +1996,27 @@ private:
                              bool, bool) override
         {
             const auto label = b.getButtonText();
-            const bool active = label == "ON" || label.endsWith (" ON") || label == "BYPASS";
+            const bool active = label == "ON" || label.endsWith (" ON")
+                || label == "DYN EDIT" || label == "LINEAR" || label == "LINEAR PHASE";
+            const bool bypass = label == "BYPASS";
             const bool contextual = static_cast<bool> (
                 b.getProperties().getWithDefault (juce::Identifier ("apexContextControl"), false));
-            g.setColour (juce::Colour ((contextual || premium) && active ? 0xffefca65 : 0xffe8e1ed));
-            g.setFont (juce::FontOptions (
-                std::clamp (b.getHeight() * 0.33f, 10.0f, 12.0f)));
-            g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (2),
-                              juce::Justification::centred, 1);
+            const bool footer = static_cast<bool> (
+                b.getProperties().getWithDefault (juce::Identifier ("apexFooterControl"), false));
+            const auto colour = juce::Colour (bypass ? 0xffee9b87
+                : (contextual || premium) && active ? 0xffefca65 : 0xffeee8f1);
+            g.setColour (colour.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.42f));
+            g.setFont (juce::FontOptions (std::clamp (b.getHeight() * 0.35f, 11.0f, 12.5f),
+                (active || bypass) ? juce::Font::bold : juce::Font::plain));
+            auto textArea = b.getLocalBounds().reduced (2);
+            if (footer && (active || bypass))
+            {
+                auto indicator = juce::Rectangle<float> (0, 0, 16.0f, 2.0f)
+                    .withCentre ({ b.getWidth() * 0.5f, b.getHeight() - 5.0f });
+                g.fillRoundedRectangle (indicator, 1.0f);
+                textArea.translate (0, -2);
+            }
+            g.drawFittedText (label, textArea, juce::Justification::centred, 1);
         }
         void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h,
                                float value, float start, float end,
@@ -2006,20 +2033,25 @@ private:
                                  start, end, true);
             arc.addCentredArc (cx, cy, radius, radius, 0,
                                start, start + value * (end - start), true);
-            g.setColour (juce::Colour (0xff56505f));
-            g.strokePath (track, juce::PathStrokeType (2.0f));
+            g.setColour (juce::Colour (0xff625a6a));
+            g.strokePath (track, juce::PathStrokeType (2.0f,
+                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             // PASS 13: matching the selected band colour across the node
             // and its three interactive controls makes the active filter
             // legible without confusing its controls with the GOLD overall
             // response and the cool-colored measured PRE/POST audio.
             g.setColour (slider.findColour (
                 juce::Slider::rotarySliderFillColourId));
-            g.strokePath (arc, juce::PathStrokeType (2.4f));
+            g.strokePath (arc, juce::PathStrokeType (2.5f,
+                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             const float angle = start + value * (end - start);
             const float inner = std::max (1.0f, radius - 4.0f);
             g.setGradientFill (juce::ColourGradient (juce::Colour (0xff37303c), cx, cy - inner,
                 juce::Colour (0xff211d26), cx, cy + inner, false));
             g.fillEllipse (cx - inner, cy - inner, inner * 2.0f, inner * 2.0f);
+            g.setColour (juce::Colour (0xff756879).withAlpha (0.38f));
+            g.drawEllipse (cx - inner + 0.5f, cy - inner + 0.5f,
+                inner * 2.0f - 1.0f, inner * 2.0f - 1.0f, 0.8f);
             g.setColour (juce::Colour (0xfff1eaf2));
             const float needle = std::max (2.0f, radius - 6.0f);
             const float needleStart = needle * 0.45f;
@@ -2072,8 +2104,8 @@ private:
 
                 }
             }
-            g.setColour (juce::Colour (0xffe8e1ed));
-            g.setFont (juce::FontOptions (10.0f));
+            g.setColour (juce::Colour (0xffd2c9d7));
+            g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
             g.drawFittedText (slider.getTitle(), x, y + h - 15, w, 14,
                               juce::Justification::centred, 1);
         }
@@ -2201,7 +2233,7 @@ private:
         slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 88, 21);
         // Opaque numerals, discreet local backing for contrast over the FFT.
-        slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff211c27).withAlpha (0.72f));
+        slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
         slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         slider.setRange (0.0, 1.0);
         slider.setTitle (title);
@@ -2245,7 +2277,7 @@ private:
     {
         slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 65, 22);
-        slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff211c27).withAlpha (0.72f));
+        slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
         slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         slider.setRange (0.0, 1.0);
         slider.setMouseDragSensitivity (160);
@@ -2566,8 +2598,9 @@ private:
         for (int i = 0; i < 4; ++i)
         {
             auto& knob = dynamicSliders_[static_cast<std::size_t> (i)];
-            knob.setTextBoxStyle (juce::Slider::TextBoxBelow, false,
-                                  std::min (65, knobWidth - 2), 22);
+            const int readoutWidth = std::min (65, knobWidth - 2);
+            if (knob.getTextBoxWidth() != readoutWidth)
+                knob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, readoutWidth, 22);
             knob.setBounds (px + 6 + i * knobWidth, knobTop, knobWidth,
                             dynamicPanel_.getBottom() - knobTop - 5);
         }
