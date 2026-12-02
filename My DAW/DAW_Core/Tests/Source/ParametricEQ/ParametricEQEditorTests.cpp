@@ -2283,6 +2283,45 @@ private:
             static_cast<double> (range->getUnitsValue()),
             static_cast<double> (oldRange), 0.2,
             "range ring edit is one reversible host parameter transaction");
+
+        // Reacquire real audio after the undo transaction, then prove that
+        // old response frames cannot survive stopped playback or bypass.
+        const auto feedFresh = [&]
+        {
+            for (int i = 0; i < 24; ++i)
+            {
+                for (int sample = 0; sample < chunk.getNumSamples(); ++sample)
+                {
+                    const float v = static_cast<float> (0.35 * std::sin (phase));
+                    phase += increment;
+                    chunk.setSample (0, sample, v);
+                    chunk.setSample (1, sample, v);
+                }
+                processor->processBlock (chunk, midi);
+            }
+            editor->refreshMeasuredDynamicsForTesting();
+        };
+        feedFresh();
+        expect (editor->gainRingMeterValidForTesting());
+        setUnits (*processor, kGlobalBypassParameter, 1.0f);
+        editor->refreshMeasuredSpectrumForTesting();
+        expect (! editor->gainRingMeterValidForTesting());
+        expect (! editor->hasMeasuredDynamicFrameForTesting (0));
+        expectEquals (editor->graphRingMeasuredDbForTesting (0), 0.0f);
+        setUnits (*processor, kGlobalBypassParameter, 0.0f);
+        feedFresh();
+        expect (editor->gainRingMeterValidForTesting());
+        for (int tick = 0; tick < 9; ++tick)
+            editor->refreshMeasuredSpectrumForTesting();
+        expect (! editor->gainRingMeterValidForTesting(),
+                "nine polls without fresh audio expire the displayed meter");
+        expectEquals (editor->graphRingMeasuredDbForTesting (0), 0.0f);
+        feedFresh();
+        expect (editor->gainRingMeterValidForTesting(), "fresh PCM restores metering");
+        processor->prepareToPlay (44100.0, 128);
+        editor->refreshMeasuredSpectrumForTesting();
+        expect (! editor->gainRingMeterValidForTesting(),
+                "sample-rate reprepare cannot retain previous-epoch metering");
     }
 
     void testExpandedDynamicPanelAndHostAutomation()
