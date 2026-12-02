@@ -81,6 +81,7 @@ public:
         testMobileExplicitBandHud();
         testExternalAnalyzerModeTransitions();
         testBandResponseCache();
+        testStaticCanvasCache();
         testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
@@ -400,6 +401,66 @@ private:
             expect (! editor->bandHudVisibleForTesting());
         }
     }
+    void testStaticCanvasCache()
+    {
+        beginTest ("static canvas cache preserves pixels and invalidates only for display changes");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        enableBell (*processor, 0, 1000.0f, 3.0f, 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setMobileHudForTesting (true);
+        editor->setSize (320, 568);
+        const auto equivalent = [&] (const juce::Image& a, const juce::Image& b)
+        {
+            if (a.getBounds() != b.getBounds()) return false;
+            for (int y = 0; y < a.getHeight(); y += 3)
+                for (int x = 0; x < a.getWidth(); x += 3)
+                {
+                    const auto ca = a.getPixelAt (x, y), cb = b.getPixelAt (x, y);
+                    if (std::abs (int (ca.getRed()) - int (cb.getRed())) > 2
+                        || std::abs (int (ca.getGreen()) - int (cb.getGreen())) > 2
+                        || std::abs (int (ca.getBlue()) - int (cb.getBlue())) > 2)
+                        return false;
+                }
+            return true;
+        };
+        const auto verifyPixels = [&]
+        {
+            expect (equivalent (editor->renderStaticCanvasForTesting (true),
+                                editor->renderStaticCanvasForTesting (false)),
+                    "cached canvas matches the original vector renderer at 1x");
+        };
+        verifyPixels();
+        auto builds = editor->staticCanvasBuildsForTesting();
+        expect (editor->staticCanvasPixelsForTesting() == juce::Point<int> (320, 568));
+        for (int step = 0; step < 10; ++step)
+        {
+            setUnits (*processor, parameterIndex (0, BandParameterOffset::Gain), float (step));
+            editor->refreshForTesting();
+            verifyPixels();
+        }
+        expect (editor->staticCanvasBuildsForTesting() == builds,
+                "moving the Bell cannot rebuild the background");
+        editor->advanceDisplayRangeForTesting();
+        verifyPixels();
+        expect (editor->staticCanvasBuildsForTesting() == ++builds);
+        editor->setSize (480, 500);
+        verifyPixels();
+        expect (editor->staticCanvasBuildsForTesting() == ++builds);
+        editor->renderStaticCanvasForTesting (true, 2.0f);
+        expect (editor->staticCanvasPixelsForTesting() == juce::Point<int> (960, 1000));
+        expect (editor->staticCanvasBuildsForTesting() == ++builds);
+        editor->renderStaticCanvasForTesting (true, 2.0f);
+        expect (editor->staticCanvasBuildsForTesting() == builds);
+        // Large physical surfaces fall back to vectors instead of caching
+        // a potentially huge native-resolution bitmap on mobile.
+        const auto fallback = editor->renderStaticCanvasForTesting (true, 16.0f);
+        expect (equivalent (fallback, editor->renderStaticCanvasForTesting (false)));
+        expect (editor->staticCanvasBuildsForTesting() == builds);
+        verifyPixels();
+        expect (editor->staticCanvasBuildsForTesting() == ++builds);
+    }
+
     void testBandResponseCache()
     {
         beginTest ("response cache reuses unchanged bands and matches uncached DSP response");
