@@ -223,8 +223,10 @@ public:
     };
 
     explicit SpectrumAnalyzerCore (
-        const juce::String& workerName = "APEX Spectrum Analyzer")
-        : worker_ (workerName, *this)
+        const juce::String& workerName = "APEX Spectrum Analyzer",
+        int windowHop = kFftSize)
+        : worker_ (workerName, *this),
+          windowHop_ (std::clamp (windowHop, 256, kFftSize))
     {
         buildTwiddles();
     }
@@ -473,9 +475,9 @@ private:
                              postSmoothingInitialised_);
 
         consumeWindow (preAccumulatorLeft_, preAccumulatorRight_,
-                       preCount_, wantPre);
+                       preCount_, wantPre, windowHop_);
         consumeWindow (postAccumulatorLeft_, postAccumulatorRight_,
-                       postCount_, wantPost);
+                       postCount_, wantPost, windowHop_);
 
         // A pinned GUI frame may suppress publication, but it must never
         // freeze analysis age or preserve stale queued samples.
@@ -576,20 +578,23 @@ private:
     template <std::size_t Size>
     static void consumeWindow (std::array<float, Size>& accumulatorLeft,
                                std::array<float, Size>& accumulatorRight,
-                               int& count, bool wanted) noexcept
+                               int& count, bool wanted, int hop) noexcept
     {
         if (! wanted)
         {
             count = 0;
             return;
         }
-        const int keep = std::max (0, count - kFftSize);
+        // Keep the newest overlap for responsive Prism updates; the
+        // default non-overlapping analyzer retains its legacy remainder.
+        const int keep = hop < kFftSize ? kFftSize - hop : std::max (0, count - kFftSize);
+        const int start = count - keep;
         for (int sample = 0; sample < keep; ++sample)
         {
             accumulatorLeft[static_cast<std::size_t> (sample)]
-                = accumulatorLeft[static_cast<std::size_t> (kFftSize + sample)];
+                = accumulatorLeft[static_cast<std::size_t> (start + sample)];
             accumulatorRight[static_cast<std::size_t> (sample)]
-                = accumulatorRight[static_cast<std::size_t> (kFftSize + sample)];
+                = accumulatorRight[static_cast<std::size_t> (start + sample)];
         }
         count = keep;
     }
@@ -615,7 +620,10 @@ private:
                 std::max (1.0e-18, power))) - normalisationDb;
             db = std::clamp (db, -140.0f, 40.0f);
             auto& history = smoothed[static_cast<std::size_t> (bin)];
-            history = smoothingInitialised ? history * 0.55f + db * 0.45f : db;
+            // Fast mode rises quickly and decays more gently; this is a
+            // display-only envelope, not audio processing or FFT resolution.
+            const float blend = windowHop_ < kFftSize ? (db > history ? 0.70f : 0.28f) : 0.45f;
+            history = smoothingInitialised ? history * (1.0f - blend) + db * blend : db;
             outputDb[bin] = history;
         }
         smoothingInitialised = true;
@@ -746,6 +754,7 @@ private:
     SpectrumFifo preFifo_;
     SpectrumFifo postFifo_;
     Worker worker_;
+    const int windowHop_;
 
     std::atomic<int> mode_ { static_cast<int> (SpectrumTapMode::Closed) };
     std::atomic<float> rate_ { 48000.0f };

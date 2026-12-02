@@ -66,9 +66,43 @@ public:
         testObservationalAndRealtimeSafe();
         testPublicationAndModeEpochs();
         testSnapshotPinningAndFreshRecovery();
+        testOverlappingWindowCadence();
     }
 
 private:
+    void testOverlappingWindowCadence()
+    {
+        beginTest ("Prism publishes new measured FFT frames after 768 fresh samples, not 4096");
+        for (double rate : { 44100.0, 48000.0 })
+        {
+            auto processor = std::make_unique<Processor>();
+            processor->prepareToPlay (rate, 256);
+            processor->setAnalyzerMode (SpectrumTapMode::Both);
+            juce::AudioBuffer<float> block (2, 256);
+            juce::MidiBuffer midi;
+            int position = 0;
+            feedTone (*processor, block, midi, position, rate, 85, 1.0f, 1.0f, 16);
+            auto index = processor->getAnalyzer().waitForSnapshot (-1, 3000);
+            expect (index >= 0);
+            if (index < 0) continue;
+            for (int i = 0; i < 4; ++i)
+            {
+                feedTone (*processor, block, midi, position, rate, 85, 1.0f, 1.0f, 3);
+                const int next = processor->getAnalyzer().waitForSnapshot (index, 1000);
+                expect (next > index, "fresh overlapped measurement must publish");
+                if (next < 0) break;
+                index = next;
+                auto frame = processor->getAnalyzer().acquireSnapshot();
+                expect (frame.isValid() && frame.preActive() && frame.postActive());
+                if (frame.isValid())
+                    expectWithinAbsoluteError (frame.preDb()[85], -6.0206f, 0.35f);
+            }
+            expectEquals (processor->getAnalyzer().waitForSnapshot (index, 100), -1,
+                          "no new measurement without fresh PCM");
+            processor->setAnalyzerMode (SpectrumTapMode::Closed);
+        }
+    }
+
     void testClosedIsDormant()
     {
         beginTest ("closed default is dormant and performs no callback capture");

@@ -535,7 +535,7 @@ private:
 
     CharacterCore characterCore_;
     ResponseCore responseCore_;
-    Analysis::SpectrumAnalyzerCore analyzer_ { "APEX Parametric EQ Analyzer" };
+    Analysis::SpectrumAnalyzerCore analyzer_ { "APEX Parametric EQ Analyzer", 768 };
     double outputAutoGainDb_ = 0.0;
 };
 
