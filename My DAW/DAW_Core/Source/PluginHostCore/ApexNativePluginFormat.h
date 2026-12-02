@@ -9,6 +9,7 @@
 #include "../LimiterCore/ApexLimiterProcessor.h"
 #include "../DelayCore/ApexBubblegumDelayProcessor.h"
 #include "../ReverieCore/ApexReverieProcessor.h"
+#include "../LiveTuneV3Core/ApexLiveTuneV3Processor.h"
 
 namespace DAW {
 
@@ -67,6 +68,10 @@ public:
         APEX::Reverie::Processor reveriePrototype;
         reveriePrototype.fillInPluginDescription(reverie);
         results.add(new juce::PluginDescription(reverie));
+        juce::PluginDescription liveTune;
+        auto liveTunePrototype=std::make_unique<apex::v3::native::Processor>();
+        liveTunePrototype->fillInPluginDescription(liveTune);
+        results.add(new juce::PluginDescription(liveTune));
     }
 
     /** The manager matches on getName() AND this predicate; accept every
@@ -81,7 +86,8 @@ public:
             || fileOrIdentifier == APEX::PrecisionC3::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::Limiter::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::Delay::Processor::kFileOrIdentifier
-            || fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier;
+            || fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier
+            || fileOrIdentifier == apex::v3::native::Processor::identifier;
     }
 
     juce::String getNameOfPluginFromIdentifier (const juce::String& fileOrIdentifier) override
@@ -102,6 +108,8 @@ public:
             return APEX::Delay::Processor::kPluginName;
         if (fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier)
             return APEX::Reverie::Processor::kPluginName;
+        if (fileOrIdentifier == apex::v3::native::Processor::identifier)
+            return apex::v3::native::Processor::pluginName;
         return {};
     }
 
@@ -129,7 +137,10 @@ public:
                 && desc.fileOrIdentifier == APEX::Delay::Processor::kFileOrIdentifier)
             || (desc.uniqueId == APEX::Reverie::Processor::kUniqueId
                 && desc.pluginFormatName.equalsIgnoreCase(kFormatName)
-                && desc.fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier);
+                && desc.fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier)
+            || (desc.uniqueId == apex::v3::native::Processor::uniqueId
+                && desc.pluginFormatName.equalsIgnoreCase(kFormatName)
+                && desc.fileOrIdentifier == apex::v3::native::Processor::identifier);
     }
 
     bool canScanForPlugins() const override { return false; }
@@ -190,6 +201,10 @@ protected:
                 && description.pluginFormatName.equalsIgnoreCase(kFormatName)
                 && description.fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier)
                 instance = std::make_unique<APEX::Reverie::Processor>();
+            else if (description.uniqueId == apex::v3::native::Processor::uniqueId
+                && description.pluginFormatName.equalsIgnoreCase(kFormatName)
+                && description.fileOrIdentifier == apex::v3::native::Processor::identifier)
+                instance = std::make_unique<apex::v3::native::Processor>();
             else
                 error = "Not an APEX native plugin (identifier="
                     + description.fileOrIdentifier + ").";
