@@ -203,3 +203,8 @@ Added a control-thread per-track synchronizer that observes visibility revision,
 ### Live publication V9.5 — shadow audit safety gate (staged)
 
 Added a lock-free 32-bit permission/epoch token to the opt-in audit, with single control-thread suspend and resume requiring a fresh successful publication. Callback resets its transition reader on epoch changes; comparison ignores stale block permissions. This is diagnostic only and does not guarantee atomic revocation of audible playback. Invalid/missing routing resets the shadow transition coordinator. Tests exercise suspend, stale resume rejection, fresh publication, and suspend/publish/resume between begin and compare. Application owner must still wire lifecycle invalidation and synchronizer ticks; no audible route or structural playback editing is enabled. CI pending.
+
+
+### Live publication V9.6 — engine-owned diagnostic session (staged)
+
+AudioEngine now owns the optional synchronizer/session alongside its shadow audit, with explicit test-only configuration, control tick and invalidation APIs. Suspend before changed-stamp capture, resume only following fresh publication, retire session before audit destruction on subsystem replacement, releaseResources or device prepare (including same rate). Existing standalone audit fixtures remain supported. Caller must drain callbacks before configuration or destruction, invalidate before track deletion and supply stable attachment proof. Added engine lifecycle fixture covering capture, suspension, explicit invalidation, device restart and project replacement. No application timer or shipping enablement, no audible replacement. CI pending.
