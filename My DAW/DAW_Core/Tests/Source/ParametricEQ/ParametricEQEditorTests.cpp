@@ -75,6 +75,7 @@ public:
         testSpectralFactoryPresets();
         testSearchablePresetBrowser();
         testPresetNavigationHistory();
+        testPresetBrowserSafety();
         testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
@@ -331,6 +332,78 @@ private:
         browser.recall = [&] (int id) { recalled = id; return true; };
         browser.chooseForTesting (0);
         expectEquals (recalled, 112);
+    }
+    void testPresetBrowserSafety()
+    {
+        beginTest ("Recent audition order is stable while MRU updates; input shield and custom spectral readiness");
+        PrismPresetBrowser browser;
+        browser.setEntries ({
+            { 100, "Foundation", "Vocals", true },
+            { 101, "Air", "Vocals", true },
+            { 102, "Mud", "Vocals", true }
+        }, 100);
+        juce::StringArray stars, recent;
+        for (int id : { 100, 101, 102 }) recent.add (PrismPresetNavigation::factoryKey (id));
+        browser.setNavigation (stars, recent);
+        browser.setCategoryForTesting ("Recent presets");
+        int recalled = -1;
+        browser.recall = [&] (int id)
+        {
+            recalled = id;
+            const auto key = PrismPresetNavigation::factoryKey (id);
+            recent.removeString (key);
+            recent.insert (0, key);
+            browser.setNavigation (stars, recent);
+            return true;
+        };
+        browser.step (1);
+        expectEquals (recalled, 101);
+        browser.step (1);
+        expectEquals (recalled, 102);
+        browser.step (1);
+        expectEquals (recalled, 100);
+        browser.setCategoryForTesting ("All presets");
+        browser.setCategoryForTesting ("Recent presets");
+        expectEquals (browser.visibleIdForTesting (0), 100);
+        expectEquals (browser.visibleIdForTesting (1), 102);
+
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (900, 300);
+        editor->togglePresetBrowserForTesting();
+        expect (editor->presetScrimVisibleForTesting());
+        expect (editor->presetScrimBoundsForTesting() == editor->getLocalBounds());
+        editor->dismissPresetScrimForTesting();
+        expect (! editor->presetScrimVisibleForTesting());
+        expect (! editor->presetBrowserForTesting().isVisible());
+
+        const auto snapshot = [&]
+        {
+            std::array<float, kNumParameters> result {};
+            for (int i = 0; i < kNumParameters; ++i)
+                result[static_cast<std::size_t> (i)] = processor->getParametricEQParameter (i)->getValue();
+            return result;
+        };
+        const auto original = snapshot();
+        auto target = original;
+        for (int id : { parameterIndex (0, BandParameterOffset::Enabled),
+                        dynamicParameterIndex (0, DynamicBandOffset::Enable),
+                        spectralBandParameterIndex (0) })
+            target[static_cast<std::size_t> (id)] = 1.0f;
+        expect (! editor->applyUserPresetStateForTesting (target));
+        expect (snapshot() == original, "rejected recall cannot mutate parameters");
+        setUnits (*processor, kSpectralArmParameter, 1.0f);
+        const auto pending = snapshot();
+        expect (! editor->applyUserPresetStateForTesting (target));
+        expect (snapshot() == pending);
+        processor->releaseResources();
+        processor->prepareToPlay (48000.0, 512);
+        const int latency = processor->getLatencySamples();
+        expect (editor->applyUserPresetStateForTesting (target));
+        expectEquals (processor->getLatencySamples(), latency);
+        expect (processor->getParametricEQParameter (spectralBandParameterIndex (0))->getBool());
+        expect (processor->getParametricEQParameter (kSpectralArmParameter)->getBool());
     }
     void testSearchablePresetBrowser()
     {
