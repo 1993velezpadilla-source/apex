@@ -732,6 +732,73 @@ public:
 };
 static PlaylistAuditSessionLifecycleTests playlistAuditSessionLifecycleTests;
 
+class PlaylistGraphDispatchProofTests final : public juce::UnitTest
+{
+public:
+    PlaylistGraphDispatchProofTests()
+        :juce::UnitTest("playlist.graph.dispatch.proof.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        beginTest("Bounded segmented graph writes only the selected output range");
+        const auto file=writeStereoWav(0.25f,0.75f,65536,"playlist_graph_dispatch");
+        {
+            EngineHarness h;
+            auto* track=h.addTrack("Loop graph proof");
+            expect(track!=nullptr);if(!track)return;
+            auto* clip=h.clips.createAudioClip("Loop source",file);
+            expect(clip!=nullptr);if(!clip)return;
+            const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+            expect(loaded.success);if(!loaded.success)return;
+            clip->setTrackID(track->getID());
+            clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+            clip->setStartPosition(0);clip->setLength(65536);
+            clip->setSourceStartSample(0);clip->setSourceEndSample(65536);
+            h.transport.setPosition(1024);
+            h.transport.play();
+            h.processBlocks(20);
+            const auto start=h.transport.getPosition();
+            h.transport.setLoopRange(start-128,start+192);
+            h.transport.setLooping(true);
+            juce::AudioBuffer<float> output(2,544);
+            for(int ch=0;ch<2;++ch)
+                for(int i=0;i<544;++i)output.setSample(ch,i,-0.75f);
+            const juce::AudioSourceChannelInfo range(&output,16,512);
+            expect(!h.engine.processPlaylistLoopForTests(range,1));
+            expect(h.transport.getPosition()==start);
+            for(int ch=0;ch<2;++ch)
+                for(int i=0;i<544;++i)expectEquals(output.getSample(ch,i),-0.75f);
+            expect(h.engine.processPlaylistLoopForTests(range,2));
+            expect(h.transport.getPosition()==start-128);
+            for(int ch=0;ch<2;++ch)
+            {
+                for(int i=0;i<16;++i)expectEquals(output.getSample(ch,i),-0.75f);
+                for(int i=528;i<544;++i)expectEquals(output.getSample(ch,i),-0.75f);
+                for(int i=16;i<528;++i)
+                {
+                    expect(std::isfinite(output.getSample(ch,i)));
+                    expect(output.getSample(ch,i)>=0.f);
+                }
+            }
+            expect(output.getMagnitude(0,16,192)>0.05f);
+            expect(output.getMagnitude(1,208,320)>0.05f);
+            beginTest("Multiple short wraps and unsupported recording reject before dispatch");
+            h.transport.setLoopRange(start-128,start-96);
+            expect(h.engine.processPlaylistLoopForTests(range,16));
+            expect(h.transport.getPosition()==start-128);
+            juce::AudioBuffer<float> input(1,512);
+            h.engine.setLiveInputBuffer(&input,512,1);
+            expect(!h.engine.processPlaylistLoopForTests(range,16));
+            h.engine.clearLiveInputBuffer();
+            h.engine.setPostFaderRecordCaptureEnabled(true);
+            expect(!h.engine.processPlaylistLoopForTests(range,16));
+            h.engine.setPostFaderRecordCaptureEnabled(false);
+            h.transport.stop();
+        }
+        file.getParentDirectory().deleteRecursively();
+    }
+};
+static PlaylistGraphDispatchProofTests playlistGraphDispatchProofTests;
+
 class PlaylistSegmentTimelineTests final : public juce::UnitTest
 {
 public:
