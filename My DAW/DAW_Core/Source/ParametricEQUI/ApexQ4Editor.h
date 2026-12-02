@@ -409,6 +409,13 @@ public:
         };
         attach (dynClose_, "CLOSE");
         attach (dynClear_, "RESET");
+        // Flat contextual chrome is shared across floating and docked modes.
+        // Keep the main APEX toolbar and its established interaction styling.
+        for (auto* button : std::array<juce::Button*, 14> {{
+            &bandPower_, &shape_, &slope_, &placement_, &dynamic_, &soloHold_,
+            &advanced_, &closeBand_, &dynToggle_, &dynSpectral_, &dynFilter_,
+            &keyHold_, &dynClose_, &dynClear_ }})
+            button->getProperties().set (juce::Identifier ("apexContextControl"), true);
         dynClear_.setTooltip (
             "Clear the selected band's dynamic range, leaving the static"
             " frequency, gain and Q unchanged");
@@ -866,10 +873,10 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto full = getLocalBounds();
-        g.fillAll (juce::Colour (premiumLayout_ ? 0xff13151c : 0xff17161b));
+        g.fillAll (juce::Colour (0xff17161b));
         g.setGradientFill (juce::ColourGradient (
-            juce::Colour (premiumLayout_ ? 0xff20222b : 0xff28232c), 0.0f, 0.0f,
-            juce::Colour (premiumLayout_ ? 0xff11151c : 0xff111115), 0.0f,
+            juce::Colour (0xff28232c), 0.0f, 0.0f,
+            juce::Colour (0xff111115), 0.0f,
             static_cast<float> (getHeight()), false));
         g.fillRect (graph_);
 
@@ -1082,9 +1089,9 @@ public:
         if (usesPremiumDock())
         {
             // A separate work surface: no contextual control covers the FFT.
-            g.setColour (juce::Colour (0xff191c25));
+            g.setColour (juce::Colour (0xff211d26));
             g.fillRect (premiumRail_);
-            g.setColour (juce::Colour (0xff363b47));
+            g.setColour (juce::Colour (0xff464048));
             g.drawHorizontalLine (premiumRail_.getY(), 0.0f, static_cast<float> (getWidth()));
             if (selected_ < 0)
             {
@@ -1180,7 +1187,7 @@ public:
 
         const int footerY = getHeight()
             - (usesPremiumDock() ? 42 : getWidth() < 460 ? 84 : (getHeight() < 390 ? 40 : 44));
-        g.setColour (juce::Colour (premiumLayout_ ? 0xff14171e : 0xff211d26));
+        g.setColour (juce::Colour (0xff211d26));
         g.fillRect (0, footerY, getWidth(), getHeight() - footerY);
         g.setColour (juce::Colour (0xff4d424d));
         g.drawHorizontalLine (footerY, 0.0f,
@@ -1934,12 +1941,19 @@ private:
                                    const juce::Colour&, bool over, bool down) override
         {
             auto area = b.getLocalBounds().toFloat();
-            if (premium)
+            const bool contextual = static_cast<bool> (
+                b.getProperties().getWithDefault (juce::Identifier ("apexContextControl"), false));
+            if (contextual || premium)
             {
-                if (over || down)
+                if (over || down || b.hasKeyboardFocus (true))
                 {
-                    g.setColour (juce::Colour (down ? 0xff414653 : 0xff2a303b));
+                    g.setColour (juce::Colour (down ? 0xff504052 : 0xff37303c));
                     g.fillRoundedRectangle (area.reduced (2), 6.0f);
+                    if (b.hasKeyboardFocus (true))
+                    {
+                        g.setColour (juce::Colour (0xffefca65).withAlpha (0.75f));
+                        g.drawRoundedRectangle (area.reduced (2.5f), 6.0f, 1.0f);
+                    }
                 }
                 return;
             }
@@ -1952,7 +1966,9 @@ private:
         {
             const auto label = b.getButtonText();
             const bool active = label == "ON" || label.endsWith (" ON") || label == "BYPASS";
-            g.setColour (juce::Colour (premium && active ? 0xffefcc79 : premium ? 0xffc8ccd7 : 0xffe8e1ed));
+            const bool contextual = static_cast<bool> (
+                b.getProperties().getWithDefault (juce::Identifier ("apexContextControl"), false));
+            g.setColour (juce::Colour ((contextual || premium) && active ? 0xffefca65 : 0xffe8e1ed));
             g.setFont (juce::FontOptions (
                 std::clamp (b.getHeight() * 0.33f, 10.0f, 12.0f)));
             g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (2),
@@ -1984,8 +2000,8 @@ private:
             g.strokePath (arc, juce::PathStrokeType (2.4f));
             const float angle = start + value * (end - start);
             const float inner = std::max (1.0f, radius - 4.0f);
-            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff353a46), cx, cy - inner,
-                juce::Colour (0xff181b23), cx, cy + inner, false));
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff37303c), cx, cy - inner,
+                juce::Colour (0xff211d26), cx, cy + inner, false));
             g.fillEllipse (cx - inner, cy - inner, inner * 2.0f, inner * 2.0f);
             g.setColour (juce::Colour (0xfff1eaf2));
             const float needle = std::max (2.0f, radius - 6.0f);
@@ -2086,8 +2102,8 @@ private:
         else
             surface.addRoundedRectangle (b, 16.0f);
         g.setGradientFill (juce::ColourGradient (
-            juce::Colour (0xff222731).withAlpha (floatingSurfaceOpacity), b.getX(), b.getY(),
-            juce::Colour (0xff11151d).withAlpha (floatingSurfaceOpacity), b.getX(), b.getBottom(), false));
+            juce::Colour (0xff37303c).withAlpha (floatingSurfaceOpacity), b.getX(), b.getY(),
+            juce::Colour (0xff211c27).withAlpha (floatingSurfaceOpacity), b.getX(), b.getBottom(), false));
         g.fillPath (surface);
     }
     static juce::Colour responseCurveColour() noexcept
@@ -2167,6 +2183,9 @@ private:
     {
         slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 88, 21);
+        // Opaque numerals, discreet local backing for contrast over the FFT.
+        slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff211c27).withAlpha (0.72f));
+        slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         slider.setRange (0.0, 1.0);
         slider.setTitle (title);
         slider.onDragStart = [this, offset]
@@ -2209,6 +2228,8 @@ private:
     {
         slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 65, 22);
+        slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff211c27).withAlpha (0.72f));
+        slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         slider.setRange (0.0, 1.0);
         slider.setMouseDragSensitivity (160);
         slider.onDragStart = [this, offset]
