@@ -81,9 +81,17 @@ class ResearchEditor final : public juce::AudioProcessorEditor {
             // Restrained machined lip, with accent only at the lower edge.
             juce::Path lip;lip.addCentredArc(c.x,c.y,face.getWidth()*.5f-1,face.getHeight()*.5f-1,0.f,2.55f,3.73f,true);
             g.setColour(a.withAlpha(.28f));g.strokePath(lip,juce::PathStrokeType(1.f));
-            const float arcR=radius*.86f,stroke=std::max(3.f,d*.058f);
+            const float arcR=radius*.86f,stroke=std::max(2.5f,d*.043f);
             juce::Path track;track.addCentredArc(c.x,c.y,arcR,arcR,0,start,end,true);
+            g.setColour(base());g.strokePath(track,juce::PathStrokeType(stroke+3.f));
             g.setColour(juce::Colour(0xff374050));g.strokePath(track,juce::PathStrokeType(stroke));
+            for(int tick=0;tick<=12;++tick){
+                const float t=start+(end-start)*float(tick)/12.f;
+                const float inner=arcR-stroke*.85f,outer=inner-std::max(2.f,d*.018f);
+                g.setColour(muted().withAlpha(tick%3==0?.42f:.18f));
+                g.drawLine(c.x+std::sin(t)*inner,c.y-std::cos(t)*inner,
+                           c.x+std::sin(t)*outer,c.y-std::cos(t)*outer,1.f);
+            }
             const float angle=start+juce::jlimit(0.f,1.f,pos)*(end-start);
             if(pos>0.f){
                 juce::Path active;active.addCentredArc(c.x,c.y,arcR,arcR,0,start,angle,true);
@@ -107,7 +115,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor {
         // Layout the real JUCE label only as wide as its value; paint the
         // arrow adjacent to the measured string. Whole component is hit target.
         static juce::Font valueFont(const juce::ComboBox& c){
-            float size=std::clamp(float(c.getWidth())*.13f,10.f,15.f);
+            float size=13.f;
             const float available=float(std::max(1,c.getWidth()-16));
             auto f=font(size,true);
             while(size>8.f&&f.getStringWidthFloat(c.getText())>available){size-=.5f;f=font(size,true);}
@@ -132,7 +140,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor {
                 g.setColour(accent(i).withAlpha(.10f));g.fillRoundedRectangle(c.getLocalBounds().toFloat().reduced(2),5.f);
             }
             const auto label=juce::String(i==0?"RANGE":i==1?"KEY":"SCALE");
-            const auto lf=font(std::clamp(float(w)*.105f,9.f,12.f),true);
+            const auto lf=font(10.f,true);
             const int iw=13, gap=4, lw=juce::roundToInt(std::ceil(lf.getStringWidthFloat(label)));
             const int lx=(w-iw-gap-lw)/2;
             icon(g,i,{float(lx),float(h/4-6),float(iw),13.f});
@@ -145,31 +153,40 @@ class ResearchEditor final : public juce::AudioProcessorEditor {
             g.setColour(muted());g.strokePath(arrow,juce::PathStrokeType(1.4f));
         }
     };
-    class SettingsButton final : public juce::Button{
+    class CalibrationButton final : public juce::TextButton {
     public:
-        SettingsButton():juce::Button("Settings"){setComponentID("settings");setTitle("Settings");setTooltip("A4 calibration");}
+        CalibrationButton():juce::TextButton("440.00 Hz"){
+            setComponentID("settings");setTitle("A4 reference calibration");setTooltip("Adjust A4 concert pitch");
+        }
         void paintButton(juce::Graphics& g,bool over,bool down) override{
-            auto r=getLocalBounds().toFloat().reduced(5);
-            g.setColour(over||down?raised().brighter(.25f):raised());g.fillRoundedRectangle(r,6.f);
-            g.setColour(border());g.drawRoundedRectangle(r,6.f,1.f);
-            const auto c=r.getCentre();const float rad=std::min(r.getWidth(),r.getHeight())*.25f;
-            juce::Path gear;
-            for(int k=0;k<32;++k){
-                const float a=float(k)*juce::MathConstants<float>::twoPi/32.f;
-                const float rr=rad*((k%4==0||k%4==3)?1.f:.77f);
-                const auto p=c+juce::Point<float>(std::cos(a)*rr,std::sin(a)*rr);
-                if(k==0)gear.startNewSubPath(p);else gear.lineTo(p);
+            const auto b=getLocalBounds();
+            if(over||down||getToggleState()||hasKeyboardFocus(true)){
+                g.setColour(muted().withAlpha(.08f));g.fillRoundedRectangle(b.toFloat().reduced(2),5.f);
             }
-            gear.closeSubPath();g.setColour(ink());g.strokePath(gear,juce::PathStrokeType(1.5f));
-            g.drawEllipse(c.x-rad*.34f,c.y-rad*.34f,rad*.68f,rad*.68f,1.4f);
+            g.setColour(muted());g.setFont(font(10.f,true));
+            g.drawText("A4",b.withHeight(b.getHeight()/2),juce::Justification::centred);
+            g.setColour(ink());g.setFont(font(11.f));
+            g.drawFittedText(getButtonText(),b.withTrimmedTop(b.getHeight()/2).reduced(2,0),
+                             juce::Justification::centred,1);
+        }
+    };
+    class CalibrationCard final : public juce::Component {
+    public:
+        void paint(juce::Graphics& g) override{
+            auto b=getLocalBounds().toFloat().reduced(1.f);
+            g.setColour(raised());g.fillRoundedRectangle(b,8.f);
+            g.setColour(border().brighter(.15f));g.drawRoundedRectangle(b,8.f,1.f);
+            g.setColour(muted());g.setFont(font(11.f,true));
+            g.drawText("A4 REFERENCE",getLocalBounds().withHeight(23),juce::Justification::centred);
         }
     };
     Skin theme;
     std::array<juce::Slider,4> knobs;
     std::array<juce::ComboBox,3> choices;
     std::array<juce::Label,2> labels;
-    SettingsButton settings;
-    juce::TextButton resetA4{"Reset to 440 Hz"};
+    CalibrationButton settings;
+    CalibrationCard calibrationCard;
+    juce::TextButton resetA4{"Reset 440 Hz"};
     std::array<std::unique_ptr<SliderAttachment>,4> sliderLinks;
     std::array<std::unique_ptr<ComboAttachment>,3> comboLinks;
     bool advanced=false;
@@ -223,20 +240,38 @@ public:
         }
         addAndMakeVisible(settings);
         settings.onClick=[this]{setAdvanced(!advanced);};
+        addChildComponent(calibrationCard);calibrationCard.setComponentID("a4Card");
         addAndMakeVisible(resetA4);resetA4.setComponentID("resetA4");
         resetA4.setColour(juce::TextButton::buttonColourId,raised());
         resetA4.setColour(juce::TextButton::textColourOffId,ink());
         resetA4.onClick=[this]{knobs[3].setValue(440.,juce::sendNotificationSync);};
+        for(auto& choice:choices)choice.onChange=[this]{resized();repaint();};
+        knobs[3].onValueChange=[this]{
+            settings.setButtonText(juce::String(knobs[3].getValue(),2)+" Hz");
+            resized();repaint();
+        };
+        settings.setButtonText(juce::String(knobs[3].getValue(),2)+" Hz");
+        setWantsKeyboardFocus(true);
         setResizable(true,true);setResizeLimits(300,220,1600,1200);setSize(420,520);setAdvanced(false);
     }
     ~ResearchEditor() override{setLookAndFeel(nullptr);}
     void setAdvanced(bool open){
         advanced=open;
-        for(size_t i=0;i<3;++i){knobs[i].setVisible(!open);choices[i].setVisible(!open);}
-        for(auto& l:labels)l.setVisible(!open);
+        calibrationCard.setVisible(open);
         knobs[3].setVisible(open);resetA4.setVisible(open);
-        settings.setTitle(open?"Close settings":"Settings");
-        resized();repaint();
+        settings.setToggleState(open,juce::dontSendNotification);
+        settings.setTitle(open?"Close A4 calibration":"A4 reference calibration");
+        resized();
+        if(open){
+            calibrationCard.toFront(false);
+            knobs[3].toFront(false);resetA4.toFront(false);
+            settings.toFront(false);
+        }
+        repaint();
+    }
+    bool keyPressed(const juce::KeyPress& key) override {
+        if(advanced&&key==juce::KeyPress::escapeKey){setAdvanced(false);return true;}
+        return juce::AudioProcessorEditor::keyPressed(key);
     }
     bool isAdvanced() const noexcept{return advanced;}
     // Inspect exactly the same measured geometry used by the live paint path.
@@ -265,53 +300,90 @@ public:
         g.setFont(font(10.f,true));g.setColour(magenta());g.drawText("V3",titleX+titleW+6,39,18,20,juce::Justification::centredLeft);
         g.setColour(border());g.drawHorizontalLine(63,b.getX()+14,b.getRight()-14);
         g.setColour(cyan().withAlpha(.8f));g.drawHorizontalLine(63,cx-24,cx+24);
-        if(advanced){
-            g.setColour(ink());g.setFont(font(17.f,true));
-            g.drawText("A4 REFERENCE",12,72,getWidth()-24,30,juce::Justification::centred);
-            g.setColour(muted());g.setFont(font(12.f));
-            g.drawText("Concert pitch calibration",12,100,getWidth()-24,22,juce::Justification::centred);
-        }
+        // Small brand accents only; the controls, not decoration, own the panel.
+        g.setColour(violet().withAlpha(.35f));g.drawHorizontalLine(getHeight()-7,b.getX()+16,b.getX()+40);
+        g.setColour(cyan().withAlpha(.45f));g.drawHorizontalLine(getHeight()-7,b.getRight()-40,b.getRight()-16);
+    }
+    // Widths follow the currently selected string, not the full editor width.
+    int utilityWidth(const juce::ComboBox& c) const {
+        const auto label=juce::String(choiceIndex(c)==0?"RANGE":choiceIndex(c)==1?"KEY":"SCALE");
+        const int top=17+int(std::ceil(font(10.f,true).getStringWidthFloat(label)));
+        const int bottom=14+int(std::ceil(font(13.f,true).getStringWidthFloat(c.getText())));
+        return std::max({44,top+6,bottom+6});
     }
     void resized() override{
-        settings.setBounds(getWidth()-49,8,44,44);
-        auto body=getLocalBounds().reduced(10);body.removeFromTop(57);
-        if(advanced){
-            auto area=body.reduced(12);area.removeFromTop(49);
-            knobs[3].setBounds(area.removeFromTop(44));
-            resetA4.setBounds(area.removeFromTop(44).withSizeKeepingCentre(std::min(180,area.getWidth()),36));
-            return;
+        auto body=getLocalBounds().reduced(10);
+        body.removeFromTop(57);
+        if(body.isEmpty())return;
+        constexpr int utilityH=44;
+        constexpr int labelH=18;
+        constexpr int gap=8;
+        std::array<int,4> widths{utilityWidth(choices[0]),utilityWidth(choices[1]),
+                                 utilityWidth(choices[2]),78};
+        int total=widths[0]+widths[1]+widths[2]+widths[3]+3*gap;
+        // Preserve invisible touch targets and fit long enharmonic/range names
+        // without wasting screen width. Only wrap A4 when genuinely necessary.
+        const bool wrap=total>body.getWidth();
+        int rowWidth=wrap?widths[0]+widths[1]+widths[2]+2*gap:total;
+        while(rowWidth>body.getWidth()){
+            auto largest=std::max_element(widths.begin(),widths.begin()+3);
+            if(*largest<=44)break;
+            --*largest;--rowWidth;
         }
-        auto selectors=body.removeFromBottom(52);
-        // More room for long range and scale values; the visible contents are
-        // centered intrinsic-width runs, not fixed-width boxes.
-        const int total=std::min(selectors.getWidth(),440);
-        selectors=selectors.withSizeKeepingCentre(total,selectors.getHeight());
-        const int rangeW=total*38/100,keyW=total*30/100;
-        choices[0].setBounds(selectors.removeFromLeft(rangeW));
-        choices[1].setBounds(selectors.removeFromLeft(keyW));
-        choices[2].setBounds(selectors);
-        if(getWidth()>getHeight()*1.15f){
-            // Center the three-knob group instead of stretching the side knobs
-            // toward the edges on a wide, shallow phone display.
-            const int groupW=std::min(body.getWidth(),std::max(1,body.getHeight()*3));
-            body=body.withSizeKeepingCentre(groupW,body.getHeight());
-            auto left=body.removeFromLeft(body.getWidth()*29/100);
-            auto right=body.removeFromRight(left.getWidth());
-            const int heroD=std::min(body.getWidth(),body.getHeight());
-            auto side=[&](juce::Rectangle<int> r,int i){
-                const int d=std::min({r.getWidth(),std::max(1,r.getHeight()-20),std::max(1,heroD*64/100)});
-                auto group=r.withSizeKeepingCentre(d,d+20);
-                labels[size_t(i-1)].setBounds(group.removeFromTop(20));
-                knobs[size_t(i)].setBounds(group);
-            };
-            side(left,1);side(right,2);knobs[0].setBounds(body);
+        const int utilityTotal=utilityH+(wrap?utilityH:0);
+        const bool landscape=getWidth()>getHeight()*1.15f;
+        const int available=std::max(1,body.getHeight()-utilityTotal-10);
+        int heroD=0,sideD=0,knobHeight=0;
+        if(landscape){
+            heroD=std::max(1,std::min(available, (body.getWidth()-2*gap)*100/224));
+            sideD=std::max(1,heroD*60/100);
+            knobHeight=std::max(heroD,sideD+labelH);
         }else{
-            auto hero=body.removeFromTop(body.getHeight()*58/100);
-            const int heroD=std::min({hero.getWidth(),hero.getHeight(),getWidth()*72/100});
-            knobs[0].setBounds(hero.withSizeKeepingCentre(heroD,heroD));
-            auto left=body.removeFromLeft(body.getWidth()/2);
-            labels[0].setBounds(left.removeFromTop(20));labels[1].setBounds(body.removeFromTop(20));
-            knobs[1].setBounds(left);knobs[2].setBounds(body);
+            heroD=std::max(1,std::min(body.getWidth()*68/100,(available-labelH-gap)*100/148));
+            sideD=std::max(1,heroD*48/100);
+            knobHeight=heroD+gap+labelH+sideD;
+        }
+        auto cluster=body.withSizeKeepingCentre(body.getWidth(),std::min(body.getHeight(),knobHeight+10+utilityTotal));
+        auto knobArea=cluster.removeFromTop(knobHeight);
+        auto side=[&](juce::Rectangle<int> bounds,int i){
+            labels[size_t(i-1)].setBounds(bounds.removeFromTop(labelH));
+            knobs[size_t(i)].setBounds(bounds);
+        };
+        if(landscape){
+            const int clusterW=heroD+2*sideD+2*gap;
+            auto row=knobArea.withSizeKeepingCentre(clusterW,knobHeight);
+            side(row.removeFromLeft(sideD).withSizeKeepingCentre(sideD,sideD+labelH),1);
+            row.removeFromLeft(gap);
+            knobs[0].setBounds(row.removeFromLeft(heroD).withSizeKeepingCentre(heroD,heroD));
+            row.removeFromLeft(gap);
+            side(row.removeFromLeft(sideD).withSizeKeepingCentre(sideD,sideD+labelH),2);
+        }else{
+            knobs[0].setBounds(knobArea.removeFromTop(heroD).withSizeKeepingCentre(heroD,heroD));
+            knobArea.removeFromTop(gap);
+            const int sideGap=std::max(12,sideD/6);
+            auto row=knobArea.withSizeKeepingCentre(2*sideD+sideGap,labelH+sideD);
+            side(row.removeFromLeft(sideD),1);
+            row.removeFromLeft(sideGap);
+            side(row.removeFromLeft(sideD),2);
+        }
+        cluster.removeFromTop(10);
+        auto row=cluster.removeFromTop(utilityH).withSizeKeepingCentre(rowWidth,utilityH);
+        for(size_t i=0;i<3;++i){
+            choices[i].setBounds(row.removeFromLeft(widths[i]));
+            if(i<2||!wrap)row.removeFromLeft(gap);
+        }
+        if(wrap)settings.setBounds(cluster.removeFromTop(utilityH).withSizeKeepingCentre(78,utilityH));
+        else settings.setBounds(row.removeFromLeft(widths[3]));
+        if(advanced){
+            const int cardW=std::min(258,body.getWidth());
+            const int cardH=100;
+            const int cardY=juce::jlimit(body.getY(),std::max(body.getY(),getHeight()-cardH-8),
+                                        settings.getY()-cardH-4);
+            auto card=juce::Rectangle<int>((getWidth()-cardW)/2,cardY,cardW,cardH);
+            calibrationCard.setBounds(card);
+            auto inner=card.reduced(10);inner.removeFromTop(14);
+            knobs[3].setBounds(inner.removeFromTop(32));
+            resetA4.setBounds(inner.removeFromTop(32).withSizeKeepingCentre(132,30));
         }
     }
 };
