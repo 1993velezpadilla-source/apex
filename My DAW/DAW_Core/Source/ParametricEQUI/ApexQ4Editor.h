@@ -623,13 +623,19 @@ public:
         manage.setBounds (bar.removeFromRight (78).reduced (1));
         search.setBounds (bar.reduced (2));
         area.removeFromTop (5);
-        category.setBounds (area.removeFromTop (36));
-        area.removeFromTop (4);
-        auto nav = area.removeFromBottom (44);
-        previous.setBounds (nav.removeFromLeft (86).reduced (1));
-        next.setBounds (nav.removeFromRight (86).reduced (1));
-        favorite.setBounds (nav.withSizeKeepingCentre (std::min (102, nav.getWidth()), 42));
-        area.removeFromBottom (5);
+        // Action pages do not need the category strip or audition footer.
+        // Reclaim both for additional 44px rows, especially on short landscape.
+        category.setVisible (! actionPage);
+        if (! actionPage)
+        {
+            category.setBounds (area.removeFromTop (36));
+            area.removeFromTop (4);
+            auto nav = area.removeFromBottom (44);
+            previous.setBounds (nav.removeFromLeft (86).reduced (1));
+            next.setBounds (nav.removeFromRight (86).reduced (1));
+            favorite.setBounds (nav.withSizeKeepingCentre (std::min (102, nav.getWidth()), 42));
+            area.removeFromBottom (5);
+        }
         list.setBounds (area);
     }
     void paint (juce::Graphics& g) override
@@ -678,12 +684,13 @@ public:
         actions = std::move (rows);
         actionPage = true;
         search.setVisible (false);
-        category.setButtonText ("< Back to presets");
         manage.setButtonText ("Back");
+        manage.setTooltip ("Return to presets");
         for (auto* button : { &previous, &next, &favorite }) button->setVisible (false);
         list.deselectAllRows();
         list.updateContent();
-        list.scrollToEnsureRowIsOnscreen (0);
+        resized();
+        if (getNumRowsConst() > 0) list.scrollToEnsureRowIsOnscreen (0);
         list.repaint(); repaint();
     }
     void returnToPresets()
@@ -693,10 +700,16 @@ public:
         search.setVisible (true);
         category.setButtonText (categoryNames[selectedCategory] + "  v");
         manage.setButtonText ("Options");
+        manage.setTooltip ("Preset options");
         for (auto* button : { &previous, &next, &favorite }) button->setVisible (true);
+        resized();
         filter();
     }
     bool actionPageForTesting() const { return actionPage; }
+    juce::Rectangle<int> listBoundsForTesting() const { return list.getBounds(); }
+    int rowHeightForTesting() const { return list.getRowHeight(); }
+    bool categoryVisibleForTesting() const { return category.isVisible(); }
+    juce::Rectangle<int> backBoundsForTesting() const { return manage.getBounds(); }
     int actionCountForTesting() const { return static_cast<int> (actions.size()); }
     int visibleCountForTesting() const { return static_cast<int> (visible.size()); }
     int visibleIdForTesting (int row) const
