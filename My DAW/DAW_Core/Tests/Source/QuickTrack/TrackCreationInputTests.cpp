@@ -695,12 +695,12 @@ public:
             // Real callback warmup (no device thread exists in this harness).
             h.transport.play();
             h.processBlocks(40);
-            expect(h.engine.tickDrainedPlaylistAuditForTests(1,true,true)==Status::Published);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(0,true,true)==Status::Published);
             beginTest("Gain edit invalidates settled eligibility until the real ramp catches up");
             clip->setGain(0.5f);
-            expect(h.engine.tickDrainedPlaylistAuditForTests(2,true,true)==Status::InvalidCapture);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(0,true,true)==Status::InvalidCapture);
             h.processBlocks(40);
-            expect(h.engine.tickDrainedPlaylistAuditForTests(3,true,true)==Status::Published);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(0,true,true)==Status::Published);
             beginTest("Connected unrelated processing does not reject an identity clip");
             DAW::AutomationManagerCore automation;
             DAW::ClipRegionPluginCore regionPlugins;
@@ -712,13 +712,19 @@ public:
             beginTest("Own clip automation and legacy track Tape Stop reject capture");
             const auto parameter=DAW::AutomationLaneCore::makeClipPanParameterId(clip->getID());
             automation.setLaneEnabled(track->getID(),parameter,false);
-            expect(h.engine.tickDrainedPlaylistAuditForTests(5,true,true)==Status::InvalidCapture);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::InvalidCapture);
             automation.clearLane(track->getID(),parameter);
-            expect(h.engine.tickDrainedPlaylistAuditForTests(6,true,true)==Status::Published);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::Published);
             automation.setLaneEnabled(track->getID(),DAW::AutomationLaneCore::trackTapeStopParameterId,true);
-            expect(h.engine.tickDrainedPlaylistAuditForTests(7,true,true)==Status::InvalidCapture);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::InvalidCapture);
             automation.clearLane(track->getID(),DAW::AutomationLaneCore::trackTapeStopParameterId);
-            expect(h.engine.tickDrainedPlaylistAuditForTests(8,true,true)==Status::Published);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::Published);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::Idle);
+            // A lane on another clip cannot spuriously invalidate the
+            // already eligible track if nothing else changed.
+            automation.setLaneEnabled(track->getID(),
+                DAW::AutomationLaneCore::makeClipPanParameterId("other"),true);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::Idle);
             h.engine.setAutomationManager(nullptr);
             h.engine.setClipRegionPluginCore(nullptr);
             h.transport.stop();
