@@ -76,7 +76,7 @@ private:
         p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("retune",1),"Retune Speed",0.f,400.f,20.f));
         p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("humanize",1),"Humanize",0.f,1.f,0.f));
         p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("flex",1),"Flex Tune",0.f,1.f,0.f));
-        p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("a4",1),"A4 Reference",a4Min,a4Max,440.f));
+        p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("a4",1),"A4 Reference",juce::NormalisableRange<float>{a4Min,a4Max,0.f},440.f));
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("range",1),"Vocal Range",juce::StringArray{"Full","Baritone / Bass","Alto / Tenor","Soprano"},0));
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("key",1),"Key",juce::StringArray{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"},0));
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("scale",1),"Scale",juce::StringArray{"Chromatic","Major","Minor"},0));
