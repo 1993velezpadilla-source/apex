@@ -24,7 +24,8 @@ public:
         soundBank_.prepare(sampleRate);
         pattern_.setSampleRate(sampleRate);
         countIn_.prepare(sampleRate);
-        routing_.prepare(blockSize);
+        routing_.prepare(blockSize, static_cast<int>(std::max(
+            soundBank_.getAccentSample().size(), soundBank_.getRegularSample().size())));
     }
 
     void releaseResources() {}
