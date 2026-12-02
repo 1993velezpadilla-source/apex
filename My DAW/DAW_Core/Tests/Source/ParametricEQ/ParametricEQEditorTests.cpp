@@ -2227,6 +2227,9 @@ private:
         expect (editor->hasMeasuredDynamicFrameForTesting (0),
             "visible dynamic meter must originate from actual audio thread");
         const auto measured = editor->measuredDynamicDbForTesting (0);
+        expectWithinAbsoluteError (editor->graphRingMeasuredDbForTesting (0),
+                                   editor->gainRingMeasuredDbForTesting(), 0.000001f,
+                                   "Bell and knob consume the same DSP frame before any full UI sync");
         editor->refreshForTesting();
         expect (editor->gainRingMeterValidForTesting(),
             "GAIN dial inner yellow arc is authorised ONLY after real DSP"
@@ -2257,6 +2260,12 @@ private:
         editor->injectGraphPointerForTesting (origin, 0);
         editor->injectGraphPointerForTesting (
             origin + juce::Point<float> { 0.0f, -28.0f }, 1);
+        expectWithinAbsoluteError (editor->gainRingRangeForTesting(),
+                                   editor->graphRingRangeForTesting (0), 0.000001f,
+                                   "graph drag updates knob before mouseUp or timer");
+        expectWithinAbsoluteError (editor->dynamicSlidersForTesting()[1]->getValue(),
+                                   1.0 - static_cast<double> (range->getValue()), 0.000001,
+                                   "graph drag updates RANGE dial immediately");
         editor->injectGraphPointerForTesting (
             origin + juce::Point<float> { 0.0f, -28.0f }, 2);
         expect (range->getUnitsValue() > oldRange + 3.0f,
