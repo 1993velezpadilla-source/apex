@@ -69,8 +69,7 @@ public:
         }else{
             const int contentW=std::min(b.getWidth(),std::max(300,b.getHeight()*19/10));
             b=b.withSizeKeepingCentre(contentW,b.getHeight());
-            audioTab.setBounds(b.getRight()-52,b.getY()+5,44,44);
-            stopButton.setBounds(b.getX()+8,b.getY()+5,65,44);
+            // Position the actions after the editor computes its actual frame.
         }
         view.setBounds(b);
         view.setScrollBarsShown(showAudio,false);
@@ -88,6 +87,11 @@ public:
             if(view.getViewedComponent()!=editor.get())view.setViewedComponent(editor.get(),false);
             editor->setSize(width,std::max(1,b.getHeight()));
             view.setViewPosition(0,0);
+            if(auto* ui=dynamic_cast<apex::v3::native::ResearchEditor*>(editor.get())){
+                const auto frame=getLocalArea(ui,ui->panelBounds());
+                audioTab.setBounds(ui->monitorHeaderBounds(frame,true));
+                stopButton.setBounds(ui->monitorHeaderBounds(frame,false));
+            }
         }
         audioTab.setButtonText(showAudio?"BACK":juce::String::fromUTF8("\xe2\x9a\x99"));
         audioTab.setTitle(showAudio?"Back to Live Tune":"Audio settings");
@@ -103,7 +107,8 @@ private:
     juce::Component audioPage;
     juce::Viewport view;
     juce::Label warning,status;
-    juce::TextButton audioTab,configure,start,stopButton;
+    apex::v3::native::MonitorHeaderButton audioTab{true},stopButton{false};
+    juce::TextButton configure,start;
     juce::ToggleButton headphones;
     bool showAudio=true,foreground=true,configured=false,listening=false,permissionPending=false;
     juce::Rectangle<int> lastSafe;

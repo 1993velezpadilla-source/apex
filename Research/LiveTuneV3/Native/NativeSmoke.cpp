@@ -84,6 +84,12 @@ int main(){
             keyBox->setSelectedId(ki,juce::sendNotificationSync);
             scaleBox->setSelectedId(si,juce::sendNotificationSync);
             if(!ui->selectorGeometryValid())return fail(41,__LINE__);
+            const auto frame=ui->panelBounds();
+            const auto gear=ui->monitorHeaderBounds(frame,true),mute=ui->monitorHeaderBounds(frame,false);
+            if(!frame.contains(gear)||!frame.contains(mute)||gear.intersects(mute)||
+               gear.getWidth()!=44||mute.getWidth()!=44||
+               gear.getBottom()>retuneKnob->getY()||mute.getBottom()>retuneKnob->getY())
+                return fail(64,__LINE__);
             const auto hero=retuneKnob->getBounds();
             const auto left=humanKnob->getBounds(),right=flexKnob->getBounds();
             const bool landscape=size.x>size.y*1.15f;

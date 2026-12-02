@@ -21,6 +21,41 @@ struct VoiceVisualSignal {
     static int inputNote(int packed) noexcept {return packed>0?(packed>>8)-1:-1;}
     static int targetNote(int packed) noexcept {return packed>0?(packed&255)-1:-1;}
 };
+// Standalone-only header controls. Retain a 44-point touch width, with no
+// permanently visible button rectangle. Text/title remain accessible.
+class MonitorHeaderButton final : public juce::TextButton {
+public:
+    explicit MonitorHeaderButton(bool settings=false):isSettings(settings){}
+    void paintButton(juce::Graphics& g,bool over,bool down) override {
+        auto b=getLocalBounds().toFloat();
+        if(over||down||hasKeyboardFocus(true)){
+            g.setColour(juce::Colour(0xff212838));
+            g.fillRoundedRectangle(b.reduced(3.f),5.f);
+        }
+        const auto c=b.getCentre();
+        if(isSettings&&getButtonText()!="BACK"){
+            const float radius=8.4f;
+            juce::Path gear;
+            for(int i=0;i<32;++i){
+                const float a=juce::MathConstants<float>::twoPi*float(i)/32.f;
+                const float r=(i%4==1||i%4==2)?radius:radius*.73f;
+                const float x=c.x+std::cos(a)*r,y=c.y+std::sin(a)*r;
+                if(i==0)gear.startNewSubPath(x,y);else gear.lineTo(x,y);
+            }
+            gear.closeSubPath();
+            g.setColour(juce::Colour(over?0xfff2f4fa:0xffa6adbc));
+            g.strokePath(gear,juce::PathStrokeType(1.2f));
+            g.drawEllipse(c.x-3.f,c.y-3.f,6.f,6.f,1.2f);
+        }else{
+            g.setColour(juce::Colour(isSettings?0xffa6adbc:0xffff659e));
+            g.setFont(juce::Font(juce::FontOptions(11.f)));
+            g.drawFittedText(isSettings?"Back":"Mute",getLocalBounds().reduced(3),juce::Justification::centred,1);
+        }
+    }
+private:
+    bool isSettings;
+};
+
 class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Timer {
     using SliderAttachment=juce::AudioProcessorValueTreeState::SliderAttachment;
     using ComboAttachment=juce::AudioProcessorValueTreeState::ComboBoxAttachment;
@@ -458,6 +493,9 @@ public:
         }
         if(!content.isEmpty())frame.setBottom(std::min(frame.getBottom(),content.getBottom()+12));
         return frame;
+    }
+    static juce::Rectangle<int> monitorHeaderBounds(juce::Rectangle<int> frame,bool settings) noexcept{
+        return {settings?frame.getRight()-49:frame.getX()+5,frame.getY()+1,44,36};
     }
     void paint(juce::Graphics& g) override{
         g.fillAll(base());

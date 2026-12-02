@@ -65,8 +65,11 @@ public:
         status.setVisible(showAudio);
         if(!showAudio){
             editor->setBounds(b);
-            audioSettings.setBounds(b.getRight()-48,b.getY()+6,44,44);
-            stopButton.setBounds(b.getX()+5,b.getY()+6,82,44);
+            if(auto* ui=dynamic_cast<apex::v3::native::ResearchEditor*>(editor.get())){
+                const auto frame=getLocalArea(ui,ui->panelBounds());
+                audioSettings.setBounds(ui->monitorHeaderBounds(frame,true));
+                stopButton.setBounds(ui->monitorHeaderBounds(frame,false));
+            }
         }else{
             auto bar=b.removeFromTop(44);
             audioSettings.setBounds(bar.removeFromRight(70));
@@ -90,7 +93,8 @@ private:
     juce::AudioDeviceSelectorComponent selector;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
     juce::Label warning,status;
-    juce::TextButton configure,start,stopButton,audioSettings;
+    juce::TextButton configure,start;
+    apex::v3::native::MonitorHeaderButton audioSettings{true},stopButton{false};
     juce::ToggleButton headphones;
     bool configured=false,listening=false,showAudio=false;
     void updateButtons(){
