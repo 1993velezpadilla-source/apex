@@ -70,6 +70,7 @@ public:
     {
         testApexQ4CleanRoomProductionEditor();
         testCompactRotaryAndSpectralSnapshots();
+        testCompactDynamicCardProtectsBothNodes();
         testManualGraphCreationAndModifierModes();
         testNativeMultiSelectionRelativeGroupedDragAndHistory();
         testTouchModeGroupLinkingAndOuterDynamicRing();
@@ -2040,6 +2041,35 @@ private:
         expectEquals (editor->activeBandsForTesting(), 3);
         expect (editor->selectedBandForTesting() >= 0,
                 "new EQ4 creation binds a persistent hosted band");
+    }
+
+    void testCompactDynamicCardProtectsBothNodes()
+    {
+        beginTest ("portrait dynamics leaves both real nodes visible and editable");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 930.0f, 8.0f, 2.4f);
+        enableBell (*processor, 1, 5200.0f, -5.0f, 3.0f);
+        setUnits (*processor, dynamicParameterIndex (0, DynamicBandOffset::Enable), 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        for (auto size : std::array<juce::Point<int>, 2> {{ {320, 568}, {480, 800} }})
+        {
+            editor->setSize (size.x, size.y);
+            editor->selectBandForTesting (0);
+            editor->expandDynamicForTesting (true);
+            const auto area = editor->dynamicPanelBoundsForTesting();
+            expect (editor->graphBoundsForTesting().contains (area));
+            expect (! area.intersects (editor->nodeHitAreaForTesting (0)));
+            expect (! area.intersects (editor->nodeHitAreaForTesting (1)),
+                "dynamic card must not conceal the inactive 5.2 kHz node");
+            expect (! area.intersects (editor->selectedTagBoundsForTesting()));
+            for (auto* dial : editor->dynamicSlidersForTesting())
+            {
+                expect (dial->isVisible() && area.contains (dial->getBounds()));
+                expect (editor->dialRadiusForTesting (*dial) >= 17.0f);
+            }
+            editor->expandDynamicForTesting (false);
+        }
     }
 
     void testCompactRotaryAndSpectralSnapshots()
