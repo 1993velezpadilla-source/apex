@@ -3,6 +3,7 @@
 #include <array>
 #include <memory>
 #include <cmath>
+#include <algorithm>
 
 namespace apex::v3::native {
 // Isolated native editor, using the canonical ThemeCore ApexTokens palette.
@@ -193,7 +194,7 @@ public:
         const std::array<const char*,3> choiceNames{"Vocal Range","Key","Scale"};
         const std::array<juce::StringArray,3> items{
             juce::StringArray{"Full","Baritone / Bass","Alto / Tenor","Soprano"},
-            juce::StringArray{"C","C# / Db","D","D# / Eb","E","F","F# / Gb","G","G# / Ab","A","A# / Bb","B"},
+            juce::StringArray{"C / B#","C# / Db","D","D# / Eb","E / Fb","F / E#","F# / Gb","G","G# / Ab","A","A# / Bb","B / Cb"},
             juce::StringArray{"Chromatic","Major","Minor"}};
         for(size_t i=0;i<choices.size();++i){
             auto& c=choices[i];c.setName(choiceNames[i]);c.setTitle(choiceNames[i]);c.setComponentID(choiceIds[i]);
@@ -254,7 +255,7 @@ public:
         // centered intrinsic-width runs, not fixed-width boxes.
         const int total=std::min(selectors.getWidth(),440);
         selectors=selectors.withSizeKeepingCentre(total,selectors.getHeight());
-        const int rangeW=total*40/100,keyW=total*24/100;
+        const int rangeW=total*38/100,keyW=total*30/100;
         choices[0].setBounds(selectors.removeFromLeft(rangeW));
         choices[1].setBounds(selectors.removeFromLeft(keyW));
         choices[2].setBounds(selectors);
