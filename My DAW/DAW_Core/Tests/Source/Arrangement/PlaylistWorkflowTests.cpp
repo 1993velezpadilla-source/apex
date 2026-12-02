@@ -630,11 +630,14 @@ public:
             bool accept=true;
             int attempts=0;
             std::unique_ptr<const Snapshot> active;
+            std::function<void()> afterPublish;
             bool publish(std::unique_ptr<const Snapshot>& next) noexcept
             {
                 ++attempts;
                 if(!accept)return false;
-                active=std::move(next);return true;
+                active=std::move(next);
+                if(afterPublish)afterPublish();
+                return true;
             }
         } sink;
         auto proof=[](const DAW::AudioClip&)
@@ -696,6 +699,14 @@ public:
         expect(tick(7,48000,false)==Sync::Status::Suspended);
         expect(tick(6)==Sync::Status::Suspended);
         expect(tick(7)==Sync::Status::Published);
+        beginTest("Publication cannot certify a candidate if its source stamp changed");
+        sink.afterPublish=visibility;
+        expect(tick(8)==Sync::Status::Suspended);
+        expect(!sync.current());
+        sink.afterPublish={};
+        expect(tick(8)==Sync::Status::Published);
+        expect(sync.current());
+        expect(tick(8)==Sync::Status::Idle);
     }
 };
 static PlaylistTrackSynchronizerTests playlistTrackSynchronizerTests;
