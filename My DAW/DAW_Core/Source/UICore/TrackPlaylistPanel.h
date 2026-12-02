@@ -9,6 +9,7 @@
 #include <set>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include "../TrackCore/TrackPlaylistCompCore.h"
 #include "../CommandCore/CommandManager.h"
 
@@ -475,14 +476,53 @@ public:
         return nullptr;
     }
 
+    // Whole-clip selection uses the processed timeline extent, not the
+    // unprocessed source length. Do not guess which clip owns an overlap.
+    bool selectWholeClipAtSample(const juce::String& lane,int64_t sample)
+    {
+        const auto* track=tracks_.getTrack(trackId_);
+        if (!track || sample<0 || batch_.mode || !batch_.ids.isEmpty()
+            || !visiblePlaylistIds(*track).contains(lane)) return false;
+        const AudioClip* hit=nullptr;
+        int64_t start=0,end=0;
+        for (auto* item:clips_.getClipsOnTrack(trackId_))
+        {
+            if (!item || item->getPlaylistId()!=lane) continue;
+            const auto* audio=dynamic_cast<const AudioClip*>(item);
+            if (!audio) continue;
+            const int64_t a=audio->getStartPosition(),length=audio->getProcessedTimelineLength();
+            if (a<0 || length<=0 || a>std::numeric_limits<int64_t>::max()-length)
+                return false;
+            const auto b=a+length;
+            if (sample<a || sample>=b) continue;
+            if (hit) return false;
+            hit=audio;start=a;end=b;
+        }
+        if (!hit) return false;
+        selectionDragging_=false;
+        selectedPlaylist_=lane;
+        selectionStart_=start;selectionEnd_=end;dragAnchor_=start;
+        ++contextGeneration_;
+        grabKeyboardFocus();
+        if (onSelectionChanged) onSelectionChanged();
+        repaint();
+        return true;
+    }
+
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
-        if (ApexPointerPolicy::isDirect(e)) return; // rename via the explicit wheel action
-        if (e.x < 12 || e.x >= 126 || batch_.mode || e.mods.isShiftDown()
-            || e.mods.isCtrlDown() || e.mods.isCommandDown()) return;
+        if (ApexPointerPolicy::isDirect(e)) return; // preserve direct-touch gesture policy
+        if (batch_.mode || !batch_.ids.isEmpty() || e.mods.isShiftDown()
+            || e.mods.isCtrlDown() || e.mods.isCommandDown() || e.mods.isAltDown()
+            || e.mods.isPopupMenu()) return;
         int y = 0;
         if (const auto* playlist = playlistAtY(e.y, y))
-            beginRename(playlist->id, playlist->name, y);
+        {
+            if (e.x>=12 && e.x<126)
+                beginRename(playlist->id, playlist->name, y);
+            else if (getTimelineBounds(y).contains(e.getPosition()))
+                selectWholeClipAtSample(playlist->id,sampleForX(e.x));
+        }
     }
 
     int touchControlAt(const juce::MouseEvent& e,juce::String& lane) const

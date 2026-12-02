@@ -197,6 +197,36 @@ public:
         const auto slipped=render();
         expectEquals(peaks(slipped,181),0);
 
+        beginTest("Whole clip selection uses processed bounds and the real double-click handler");
+        clip->setStartPosition(100);clip->setLength(180);clip->setTimeStretch(2.0f);
+        const auto expectedEnd=100+clip->getProcessedTimelineLength();
+        int wholeRequests=0;
+        panel.onPromoteChecked=[&](const DAW::TrackID& id,const juce::String& from,
+            const juce::String& target,int64_t begin,int64_t end)
+        {
+            expectEquals(id,track->getID());
+            expectEquals(from,lanes[0]);
+            expectEquals(target,juce::String("main"));
+            expectEquals(begin,int64_t(100));
+            expectEquals(end,int64_t(expectedEnd));
+            ++wholeRequests;return true;
+        };
+        panel.mouseDoubleClick(event(561,20,{561,20})); // project sample 400, beyond dry end
+        panel.mouseUp(event(561,20,{561,20}));
+        expect(panel.canPromoteForLane(track->getID(),lanes[0]));
+        panel.promoteFromTrackHeader(track->getID(),lanes[0]);
+        expectEquals(wholeRequests,1);
+        expect(!panel.selectWholeClipAtSample(lanes[0],expectedEnd));
+        expect(!panel.selectWholeClipAtSample(lanes[1],400));
+        auto* overlap=clips.createAudioClip("Overlap",juce::File());
+        if(overlap)
+        {
+            overlap->setTrackID(track->getID());overlap->setPlaylistId(lanes[0]);
+            overlap->setStartPosition(390);overlap->setLength(20);
+            expect(!panel.selectWholeClipAtSample(lanes[0],400));
+            expect(panel.selectWholeClipAtSample(lanes[0],350));
+        }
+        else expect(false);
     }
 };
 static PlaylistWorkflowTests playlistWorkflowTests;
