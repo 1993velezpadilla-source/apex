@@ -104,23 +104,27 @@ namespace ArrangementEditor
         using Guard=ClipCheckedDelete::Guard;
         using Changed=ClipCheckedDelete::Changed;
         ClipCheckedPlaylistTimelineMove(DAW::ClipManager& clips,DAW::AudioFileManager& files,
-            Snapshot original,int64_t destination,Guard guard,Changed changed,CheckedClipFx fx)
+            Snapshot original,int64_t destination,Guard guard,Changed changed,CheckedClipFx fx,
+            juce::String destinationLane={})
             : clips_(clips),files_(files),original_(std::move(original)),destination_(destination),
               guard_(std::move(guard)),changed_(std::move(changed)),fx_(fx)
         {
             start_=static_cast<juce::int64>(original_.state.getProperty("startPosition",-1));
             length_=playlistSnapshotLength(original_.state);
+            sourceLane_=original_.state.getProperty("playlistId").toString();
+            destinationLane_=destinationLane.isEmpty()?sourceLane_:std::move(destinationLane);
         }
         juce::String getDescription() const override {return "Move Alternate Clip";}
         juce::String getCategory() const override {return "Clip";}
         void execute() override {(void)tryExecute();}
         void undo() override {(void)tryUndo();}
-        bool tryExecute() override {return !applied_ && transfer(start_,destination_,true);}
-        bool tryUndo() override {return applied_ && transfer(destination_,start_,false);}
+        bool tryExecute() override {return !applied_ && transfer(start_,destination_,sourceLane_,destinationLane_,true);}
+        bool tryUndo() override {return applied_ && transfer(destination_,start_,destinationLane_,sourceLane_,false);}
     private:
-        bool transfer(int64_t from,int64_t to,bool applied)
+        bool transfer(int64_t from,int64_t to,const juce::String& fromLane,const juce::String& toLane,bool applied)
         {
-            if (!guard_ || !guard_() || from==to || from<0 || to<0 || length_<=0
+            if (!guard_ || !guard_() || (from==to && fromLane==toLane)
+                || fromLane.isEmpty() || toLane.isEmpty() || from<0 || to<0 || length_<=0
                 || from>std::numeric_limits<int64_t>::max()-length_
                 || to>std::numeric_limits<int64_t>::max()-length_) return false;
             auto* clip=dynamic_cast<DAW::AudioClip*>(clips_.getClip(original_.id));
@@ -131,17 +135,24 @@ namespace ArrangementEditor
                 || clip->getAutoCrossfadeState().hasAnyRange()) return false;
             auto expected=original_.state.createCopy();
             expected.setProperty("startPosition",static_cast<juce::int64>(from),nullptr);
+            expected.setProperty("playlistId",fromLane,nullptr);
             auto actual=clip->getState().createCopy();
             expected.removeProperty("selected",nullptr);actual.removeProperty("selected",nullptr);
             if (!actual.isEquivalentTo(expected)) return false;
             for (auto* other:clips_.getClipsOnTrack(clip->getTrackID()))
             {
-                if (!other || other->getID()==clip->getID() || other->getPlaylistId()!=clip->getPlaylistId()) continue;
+                if (!other || other->getID()==clip->getID()) continue;
+                const auto lane=other->getPlaylistId();
+                if(lane!=fromLane && lane!=toLane)continue;
                 int64_t a=0,b=0;
-                if (!playlistClipSpan(*other,a,b) || (a<to+length_ && b>to)
-                    || (a<from+length_ && b>from)) return false;
+                if (!playlistClipSpan(*other,a,b)
+                    || (lane==toLane && a<to+length_ && b>to)
+                    || (lane==fromLane && a<from+length_ && b>from)) return false;
             }
+            // Both source and destination are hidden alternate lanes; the
+            // stopped transport guard excludes live rendering during mutation.
             clip->setStartPosition(to);
+            if(fromLane!=toLane)clip->setPlaylistId(toLane);
             applied_=applied;
             if(changed_)changed_(applied);
             return true;
@@ -149,6 +160,7 @@ namespace ArrangementEditor
         DAW::ClipManager& clips_;DAW::AudioFileManager& files_;
         Snapshot original_;
         int64_t start_=0,length_=0,destination_=0;
+        juce::String sourceLane_,destinationLane_;
         Guard guard_;Changed changed_;CheckedClipFx fx_;
         bool applied_=false;
     };
