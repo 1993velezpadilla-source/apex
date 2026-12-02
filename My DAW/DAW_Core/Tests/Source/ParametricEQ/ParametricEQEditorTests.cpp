@@ -1862,6 +1862,23 @@ private:
             expect (graph.getHeight() >= 140);
             expect (graph.getWidth() == size.x,
                     "no old Prism dock or side pane reduces graph width");
+            const auto footer = editor->footerBoundsForTesting();
+            for (std::size_t i = 0; i < footer.size(); ++i)
+            {
+                expect (editor->getLocalBounds().contains (footer[i]));
+                expect (! graph.intersects (footer[i]),
+                    "command rail cannot consume the spectrum's hit targets");
+                expect (footer[i].getWidth() >= 44 && footer[i].getHeight() >= 40,
+                    "each footer action remains directly reachable");
+                expectEquals (footer[i].getY(), footer.front().getY(),
+                    "portrait and landscape use a single command row");
+                if (i > 0)
+                    expectEquals (footer[i].getX(), footer[i - 1].getRight(),
+                        "command rail has no gaps or overlapping touch targets");
+            }
+            expect (std::abs (footer.front().getUnion (footer.back()).getCentreX()
+                              - editor->getLocalBounds().getCentreX()) <= 1,
+                    "command rail is centred at every editor size");
 
             // Populate two REAL hosted bands. The graph and band controls
             // must paint from processor values, not mocked view-only points.
