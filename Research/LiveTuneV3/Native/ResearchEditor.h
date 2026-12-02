@@ -5,6 +5,7 @@
 #include <cmath>
 #include <algorithm>
 #include <atomic>
+#include <functional>
 
 namespace apex::v3::native {
 // Isolated native editor, using the canonical ThemeCore ApexTokens palette.
@@ -26,6 +27,12 @@ struct VoiceVisualSignal {
 class MonitorHeaderButton final : public juce::TextButton {
 public:
     explicit MonitorHeaderButton(bool settings=false):isSettings(settings){}
+    void setMonitorPowerState(bool live){
+        setToggleState(live,juce::dontSendNotification);
+        const auto name=live?"Power off monitor":"Power on monitor";
+        setButtonText(name);setTitle(name);setTooltip(name);
+        repaint();
+    }
     void paintButton(juce::Graphics& g,bool over,bool down) override {
         auto b=getLocalBounds().toFloat();
         if(over||down||hasKeyboardFocus(true)){
@@ -46,10 +53,23 @@ public:
             g.setColour(juce::Colour(over?0xfff2f4fa:0xffa6adbc));
             g.strokePath(gear,juce::PathStrokeType(1.2f));
             g.drawEllipse(c.x-3.f,c.y-3.f,6.f,6.f,1.2f);
-        }else{
-            g.setColour(juce::Colour(isSettings?0xffa6adbc:0xffff659e));
+        }else if(isSettings){
+            g.setColour(juce::Colour(0xffa6adbc));
             g.setFont(juce::Font(juce::FontOptions(11.f)));
-            g.drawFittedText(isSettings?"Back":"Mute",getLocalBounds().reduced(3),juce::Justification::centred,1);
+            g.drawFittedText("Back",getLocalBounds().reduced(3),juce::Justification::centred,1);
+        }else{
+            const bool live=getToggleState();
+            const auto tint=juce::Colour(live?0xff00c8ff:0xff788292);
+            juce::Path ring;
+            ring.addCentredArc(c.x,c.y,8.f,8.f,0.f,.60f,juce::MathConstants<float>::twoPi-.60f,true);
+            juce::Path stem;stem.startNewSubPath(c.x,c.y-10.f);stem.lineTo(c.x,c.y-1.f);
+            if(live){
+                g.setColour(tint.withAlpha(.16f));
+                g.fillEllipse(c.x-13.f,c.y-13.f,26.f,26.f);
+            }
+            g.setColour(tint);
+            auto stroke=juce::PathStrokeType(1.65f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded);
+            g.strokePath(ring,stroke);g.strokePath(stem,stroke);
         }
     }
 private:
@@ -374,6 +394,58 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
             g.setColour(muted());g.strokePath(arrow,juce::PathStrokeType(1.4f));
         }
     };
+    // Keep JUCE ComboBox attachments, keyboard/accessibility entry points and
+    // actual item IDs. Replace only the platform popup presentation.
+    class CompactChoice final : public juce::ComboBox {
+    public:
+        std::function<void()> onOpen;
+        void showPopup() override {if(isEnabled()&&onOpen)onOpen();}
+    };
+    class ChoiceRow final : public juce::TextButton {
+    public:
+        juce::Colour tint{0xff00c8ff};
+        void paintButton(juce::Graphics& g,bool over,bool down) override {
+            auto r=getLocalBounds().toFloat().reduced(2.f,1.f);
+            const bool selected=getToggleState();
+            if(selected||over||down||hasKeyboardFocus(true)){
+                g.setColour(tint.withAlpha(selected?.17f:.08f));
+                g.fillRoundedRectangle(r,4.f);
+            }
+            if(selected){
+                g.setColour(tint);
+                g.fillRoundedRectangle(r.getX()+3.f,r.getCentreY()-6.f,2.f,12.f,1.f);
+            }
+            g.setColour(selected?ink():muted());
+            g.setFont(font(13.f,selected));
+            g.drawFittedText(getButtonText(),getLocalBounds().reduced(11,2),juce::Justification::centred,1,.85f);
+        }
+    };
+    class ChoiceOverlay final : public juce::Component {
+    public:
+        juce::Rectangle<int> card;
+        std::array<ChoiceRow,12> rows;
+        std::function<void()> dismiss;
+        ChoiceOverlay(){
+            setWantsKeyboardFocus(true);
+            for(size_t i=0;i<rows.size();++i){
+                rows[i].setComponentID("choiceMenuItem"+juce::String(int(i+1)));
+                addChildComponent(rows[i]);
+            }
+        }
+        void paint(juce::Graphics& g) override{
+            const auto b=card.toFloat();
+            g.setColour(base().withAlpha(.78f));g.fillRoundedRectangle(b.translated(0.f,3.f),7.f);
+            g.setColour(raised());g.fillRoundedRectangle(b,7.f);
+            g.setColour(border().brighter(.2f));g.drawRoundedRectangle(b,7.f,1.f);
+        }
+        void mouseDown(const juce::MouseEvent& event) override{
+            if(!card.contains(event.getPosition())&&dismiss)dismiss();
+        }
+        bool keyPressed(const juce::KeyPress& key) override{
+            if(key==juce::KeyPress::escapeKey&&dismiss){dismiss();return true;}
+            return false;
+        }
+    };
     class CalibrationButton final : public juce::TextButton {
     public:
         CalibrationButton():juce::TextButton("440.00 Hz"){
@@ -432,7 +504,9 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         }else lastPaintedVoice=0.f;
     }
     std::array<juce::Slider,4> knobs;
-    std::array<juce::ComboBox,3> choices;
+    std::array<CompactChoice,3> choices;
+    ChoiceOverlay choiceOverlay;
+    int openChoice=-1;
     std::array<juce::Label,2> labels;
     CalibrationButton settings;
     CalibrationCard calibrationCard;
@@ -440,6 +514,54 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
     std::array<std::unique_ptr<SliderAttachment>,4> sliderLinks;
     std::array<std::unique_ptr<ComboAttachment>,3> comboLinks;
     bool advanced=false;
+    void layoutChoiceMenu(){
+        if(openChoice<0)return;
+        choiceOverlay.setBounds(getLocalBounds());
+        const auto& box=choices[size_t(openChoice)];
+        const int count=box.getNumItems();
+        auto safe=panelBounds().getIntersection(getLocalBounds()).reduced(6);
+        constexpr int rowH=44,pad=4;
+        const int columns=openChoice==1?(safe.getHeight()>=6*rowH+2*pad?2:3):1;
+        const int rows=(count+columns-1)/columns;
+        const int width=std::min(safe.getWidth(),openChoice==0?152:openChoice==2?120:columns*88+2*pad);
+        const int height=rows*rowH+2*pad;
+        const int x=juce::jlimit(safe.getX(),std::max(safe.getX(),safe.getRight()-width),box.getBounds().getCentreX()-width/2);
+        const int y=juce::jlimit(safe.getY(),std::max(safe.getY(),safe.getBottom()-height),box.getY()-height-5);
+        choiceOverlay.card={x,y,width,height};
+        const auto inner=choiceOverlay.card.reduced(pad);
+        for(int i=0;i<count;++i){
+            const int col=i/rows,row=i%rows;
+            const int x0=inner.getX()+inner.getWidth()*col/columns;
+            const int x1=inner.getX()+inner.getWidth()*(col+1)/columns;
+            choiceOverlay.rows[size_t(i)].setBounds(x0,inner.getY()+row*rowH,x1-x0,rowH);
+        }
+        choiceOverlay.repaint();
+    }
+    void openChoiceMenu(int index){
+        if(openChoice==index)return;
+        dismissChoiceMenu();
+        if(advanced)setAdvanced(false);
+        openChoice=index;
+        auto& box=choices[size_t(index)];
+        for(size_t i=0;i<choiceOverlay.rows.size();++i){
+            auto& row=choiceOverlay.rows[i];
+            const bool used=int(i)<box.getNumItems();
+            row.setVisible(used);
+            if(!used)continue;
+            const int id=box.getItemId(int(i));
+            row.tint=accent(index);
+            row.setButtonText(box.getItemText(int(i)));
+            row.setTitle("Choose "+box.getItemText(int(i)));
+            row.setToggleState(id==box.getSelectedId(),juce::dontSendNotification);
+            row.onClick=[this,index,id]{
+                dismissChoiceMenu();
+                choices[size_t(index)].setSelectedId(id,juce::sendNotificationSync);
+            };
+        }
+        layoutChoiceMenu();
+        choiceOverlay.setVisible(true);choiceOverlay.toFront(false);
+        if(choiceOverlay.isShowing())choiceOverlay.grabKeyboardFocus();
+    }
     // Original geometric wordmark, built from four connected-style glyphs.
     // No font dependency, no external logo asset, no raster decoration.
     static void wordmark(juce::Graphics& g,juce::Rectangle<float> b){
@@ -489,6 +611,8 @@ public:
         for(size_t i=0;i<choices.size();++i){
             auto& c=choices[i];c.setName(choiceNames[i]);c.setTitle(choiceNames[i]);c.setComponentID(choiceIds[i]);
             c.addItemList(items[i],1);addAndMakeVisible(c);
+            c.setScrollWheelEnabled(false);
+            c.onOpen=[this,i]{openChoiceMenu(int(i));};
             comboLinks[i]=std::make_unique<ComboAttachment>(state,choiceIds[i],c);
         }
         for(size_t i=0;i<labels.size();++i){
@@ -509,11 +633,42 @@ public:
             resized();repaint();
         };
         settings.setButtonText(juce::String(knobs[3].getValue(),2)+" Hz");
+        choiceOverlay.setComponentID("choiceMenu");
+        choiceOverlay.dismiss=[this]{dismissChoiceMenu();};
+        addChildComponent(choiceOverlay);
         setWantsKeyboardFocus(true);
         setResizable(true,true);setResizeLimits(300,220,1600,1200);setSize(420,520);setAdvanced(false);startTimerHz(30);
     }
     ~ResearchEditor() override{stopTimer();visual.enabled.store(false,std::memory_order_relaxed);visual.peak.store(0.f,std::memory_order_relaxed);visual.notes.store(0,std::memory_order_relaxed);setLookAndFeel(nullptr);}
+    void dismissChoiceMenu(){
+        const int old=openChoice;openChoice=-1;
+        choiceOverlay.setVisible(false);
+        if(old>=0)choices[size_t(old)].hidePopup();
+    }
+    void visibilityChanged() override {
+        if(!isVisible())dismissChoiceMenu();
+    }
+    bool choiceMenuGeometryValid() const {
+        if(openChoice<0||!choiceOverlay.isVisible())return false;
+        const auto card=choiceOverlay.card;
+        if(!getLocalBounds().contains(card)||!panelBounds().contains(card))return false;
+        const auto& box=choices[size_t(openChoice)];
+        for(size_t i=0;i<choiceOverlay.rows.size();++i){
+            const auto& row=choiceOverlay.rows[i];
+            if(row.isVisible()!=(int(i)<box.getNumItems()))return false;
+            if(!row.isVisible())continue;
+            if(row.getButtonText()!=box.getItemText(int(i))||!card.contains(row.getBounds())||
+               row.getHeight()!=44||row.getWidth()<44)return false;
+            for(size_t j=0;j<i;++j)if(choiceOverlay.rows[j].getBounds().intersects(row.getBounds()))return false;
+        }
+        return true;
+    }
+    int visibleChoiceCount() const {
+        int count=0;for(const auto& row:choiceOverlay.rows)if(row.isVisible())++count;
+        return choiceOverlay.isVisible()?count:0;
+    }
     void setAdvanced(bool open){
+        if(open)dismissChoiceMenu();
         advanced=open;
         calibrationCard.setVisible(open);
         knobs[3].setVisible(open);resetA4.setVisible(open);
@@ -528,6 +683,7 @@ public:
         repaint();
     }
     bool keyPressed(const juce::KeyPress& key) override {
+        if(openChoice>=0&&key==juce::KeyPress::escapeKey){dismissChoiceMenu();return true;}
         if(advanced&&key==juce::KeyPress::escapeKey){setAdvanced(false);return true;}
         return juce::AudioProcessorEditor::keyPressed(key);
     }
@@ -692,6 +848,7 @@ public:
             knobs[3].setBounds(inner.removeFromTop(32));
             resetA4.setBounds(inner.removeFromTop(32).withSizeKeepingCentre(132,30));
         }
+        layoutChoiceMenu();
     }
 };
 }

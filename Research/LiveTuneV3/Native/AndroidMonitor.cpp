@@ -16,7 +16,11 @@ public:
             button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff111522));
             button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffa6adbc));
         }
-        stopButton.onClick=[this]{stop();};
+        stopButton.onClick=[this]{
+            if(listening){stop();return;}
+            startListening();
+            if(!listening){showAudio=true;resized();}
+        };
         addAndMakeVisible(status);status.setJustificationType(juce::Justification::centredLeft);
         status.setText("Muted - configure audio.",juce::dontSendNotification);
         addAndMakeVisible(view);
@@ -59,7 +63,9 @@ public:
         auto b=safeBounds().reduced(4);
         lastSafe=safeBounds();
         // No permanent footer on the tuning surface. Emergency mute remains
-        // visible whenever listening; audio device controls are on demand.
+        // The power switch stays visible whether monitoring is on or off.
+        if(auto* ui=dynamic_cast<apex::v3::native::ResearchEditor*>(editor.get()))
+            if(showAudio)ui->dismissChoiceMenu();
         status.setVisible(showAudio);
         if(showAudio){
             auto toolbar=b.removeFromTop(44);
@@ -125,7 +131,8 @@ private:
     void updateButtons(){
         configure.setEnabled(foreground&&!configured&&!permissionPending);
         start.setEnabled(foreground&&configured&&!listening&&headphones.getToggleState());
-        stopButton.setEnabled(listening);stopButton.setVisible(listening);
+        stopButton.setVisible(true);stopButton.setEnabled(foreground&&!permissionPending);
+        stopButton.setMonitorPowerState(listening);
         if(selector)selector->setEnabled(foreground&&configured&&!listening);
     }
     // First visible screen is UI-only; no device enumeration at startup.

@@ -112,6 +112,32 @@ int main(){
             }
         }
     }
+    for(auto size:{juce::Point<int>{320,560},juce::Point<int>{420,720},juce::Point<int>{600,240},juce::Point<int>{740,300},juce::Point<int>{1000,760}}){
+        editor->setSize(size.x,size.y);
+        for(auto* box:{rangeBox,keyBox,scaleBox}){
+            box->showPopup();
+            if(!ui->choiceMenuGeometryValid()||ui->visibleChoiceCount()!=box->getNumItems())return fail(66,__LINE__);
+            juce::Button* last=nullptr;
+            for(auto* child:editor->getChildren())if(child->getComponentID()=="choiceMenu")
+                for(auto* row:child->getChildren())if(row->getComponentID()=="choiceMenuItem"+juce::String(box->getNumItems()))
+                    last=dynamic_cast<juce::Button*>(row);
+            if(!last||!last->onClick)return fail(67,__LINE__);
+            last->onClick();
+            if(box->getSelectedId()!=box->getItemId(box->getNumItems()-1)||ui->visibleChoiceCount()!=0)return fail(68,__LINE__);
+            box->showPopup();
+            if(!ui->choiceMenuGeometryValid())return fail(69,__LINE__);
+            ui->dismissChoiceMenu();
+        }
+    }
+    {
+        apex::v3::native::MonitorHeaderButton power(false);
+        power.setVisible(true);
+        for(bool live:{false,true,false,true}){
+            power.setMonitorPowerState(live);
+            if(!power.isVisible()||power.getToggleState()!=live||power.getButtonText()!=(live?"Power off monitor":"Power on monitor"))return fail(70,__LINE__);
+        }
+    }
+    std::cout<<"Compact menus: all 4/12/3 items visible at five sizes, selection and reopen verified; persistent power states verified\n";
     rangeBox->setSelectedId(1,juce::sendNotificationSync);
     keyBox->setSelectedId(1,juce::sendNotificationSync);
     scaleBox->setSelectedId(1,juce::sendNotificationSync);

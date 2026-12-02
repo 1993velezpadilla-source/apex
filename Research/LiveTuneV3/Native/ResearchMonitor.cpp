@@ -32,24 +32,13 @@ public:
         headphones.setButtonText("Headphones on; direct monitoring off");
         headphones.onClick=[this]{if(!headphones.getToggleState())stop();updateButtons();};
         addAndMakeVisible(start);start.setButtonText("Start wet monitor");
-        start.onClick=[this]{
-            if(!configured||listening||!headphones.getToggleState())return;
-            auto* d=devices.getCurrentAudioDevice();
-            if(!d||d->getActiveInputChannels().countNumberOfSetBits()<1||
-                d->getActiveOutputChannels().countNumberOfSetBits()<1){
-                status.setText("Select a duplex audio device.",juce::dontSendNotification);return;
-            }
-            devices.addAudioCallback(&monitor);
-            if(!monitor.arm()){
-                devices.removeAudioCallback(&monitor);
-                status.setText("Cannot arm monitor. Use 8–96 kHz.",juce::dontSendNotification);return;
-            }
-            listening=true;selector.setEnabled(false);updateButtons();
-            status.setText("LIVE — 100% wet, 25 ms nominal DSP delay, conservative output gain.",juce::dontSendNotification);
-            showAudio=false;resized();
-        };
+        start.onClick=[this]{startListening();};
         addAndMakeVisible(stopButton);stopButton.setButtonText("Stop / mute");
-        stopButton.onClick=[this]{stop();};
+        stopButton.onClick=[this]{
+            if(listening){stop();return;}
+            startListening();
+            if(!listening){showAudio=true;resized();}
+        };
         addAndMakeVisible(status);status.setJustificationType(juce::Justification::topLeft);
         status.setText("MUTED. No audio device opened.",juce::dontSendNotification);
         addAndMakeVisible(audioSettings);audioSettings.setTitle("Audio settings");audioSettings.setTooltip("Audio settings");
@@ -60,6 +49,7 @@ public:
     void paint(juce::Graphics& g) override{g.fillAll(juce::Colour::fromRGB(5,11,19));}
     void resized() override{
         auto b=getLocalBounds().reduced(12);
+        if(showAudio)if(auto* ui=dynamic_cast<apex::v3::native::ResearchEditor*>(editor.get()))ui->dismissChoiceMenu();
         editor->setVisible(!showAudio);
         for(juce::Component* c:std::array<juce::Component*,5>{&warning,&configure,&headphones,&start,&selector})c->setVisible(showAudio);
         status.setVisible(showAudio);
@@ -99,7 +89,24 @@ private:
     bool configured=false,listening=false,showAudio=false;
     void updateButtons(){
         start.setEnabled(configured&&!listening&&headphones.getToggleState());
-        stopButton.setEnabled(listening);stopButton.setVisible(listening);
+        stopButton.setEnabled(true);stopButton.setVisible(true);
+        stopButton.setMonitorPowerState(listening);
+    }
+    void startListening(){
+            if(!configured||listening||!headphones.getToggleState())return;
+            auto* d=devices.getCurrentAudioDevice();
+            if(!d||d->getActiveInputChannels().countNumberOfSetBits()<1||
+                d->getActiveOutputChannels().countNumberOfSetBits()<1){
+                status.setText("Select a duplex audio device.",juce::dontSendNotification);return;
+            }
+            devices.addAudioCallback(&monitor);
+            if(!monitor.arm()){
+                devices.removeAudioCallback(&monitor);
+                status.setText("Cannot arm monitor. Use 8–96 kHz.",juce::dontSendNotification);return;
+            }
+            listening=true;selector.setEnabled(false);updateButtons();
+            status.setText("LIVE — 100% wet, 25 ms nominal DSP delay, conservative output gain.",juce::dontSendNotification);
+            showAudio=false;resized();
     }
     void stop(){
         monitor.disarm();
@@ -111,6 +118,7 @@ private:
     void timerCallback() override{
         if(listening&&!monitor.isArmed()){
             stop();
+            headphones.setToggleState(false,juce::dontSendNotification);updateButtons();
             status.setText("Audio device interrupted. Confirm settings and restart explicitly.",juce::dontSendNotification);
         }
     }
