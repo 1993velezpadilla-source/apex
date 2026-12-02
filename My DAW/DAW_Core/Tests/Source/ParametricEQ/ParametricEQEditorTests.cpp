@@ -77,6 +77,7 @@ public:
         testPresetNavigationHistory();
         testPresetBrowserSafety();
         testEmbeddedPresetSheets();
+        testEmbeddedPresetOptions();
         testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
@@ -333,6 +334,60 @@ private:
         browser.recall = [&] (int id) { recalled = id; return true; };
         browser.chooseForTesting (0);
         expectEquals (recalled, 112);
+    }
+    void testEmbeddedPresetOptions()
+    {
+        beginTest ("preset options and category selection use embedded pages, not external windows");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (320, 568);
+        editor->togglePresetBrowserForTesting();
+        auto& browser = editor->presetBrowserForTesting();
+        editor->openPresetActionsForTesting();
+        expect (browser.actionPageForTesting());
+        expect (browser.actionCountForTesting() >= 8);
+        expect (browser.getParentComponent() == editor.get() && ! browser.isOnDesktop());
+        expect (editor->presetScrimVisibleForTesting());
+        const auto workspace = juce::SystemStats::getEnvironmentVariable ("GITHUB_WORKSPACE", {});
+        if (workspace.isNotEmpty())
+        {
+            const auto dir = juce::File (workspace).getChildFile ("apex-eq-ui-snapshots");
+            expect (dir.createDirectory().wasOk());
+            for (const auto size : { juce::Point<int> { 320, 568 }, juce::Point<int> { 900, 300 },
+                                     juce::Point<int> { 1280, 720 } })
+            {
+                editor->setSize (size.x, size.y);
+                juce::Image image (juce::Image::RGB, size.x, size.y, true);
+                { juce::Graphics g (image); editor->paintEntireComponent (g, false); }
+                const auto file = dir.getChildFile ("APEX-EQ-PRESET-OPTIONS-" + juce::String (size.x)
+                    + "x" + juce::String (size.y) + ".png");
+                auto stream = file.createOutputStream();
+                expect (stream != nullptr);
+                if (stream != nullptr)
+                { juce::PNGImageFormat png; expect (png.writeImageToStream (image, *stream)); }
+            }
+        }
+        browser.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+        expect (! browser.actionPageForTesting());
+        browser.setCategoryForTesting ("Vocals");
+        expectEquals (browser.visibleCountForTesting(), 20);
+        editor->openPresetActionsForTesting();
+        browser.chooseForTesting (0);
+        expect (editor->presetSheetForTesting().isVisible());
+        expect (! browser.isVisible());
+        editor->presetSheetForTesting().close();
+        expect (! editor->presetScrimVisibleForTesting());
+        int calls = 0;
+        browser.showActionPage ("Test", {
+            { "Disabled", "", false, [&] { ++calls; } },
+            { "Enabled", "", true, [&] { ++calls; browser.returnToPresets(); } }
+        });
+        browser.chooseForTesting (0);
+        expectEquals (calls, 0);
+        browser.chooseForTesting (1);
+        expectEquals (calls, 1);
+        expect (! browser.actionPageForTesting());
     }
     void testEmbeddedPresetSheets()
     {
