@@ -79,6 +79,7 @@ public:
         testEmbeddedPresetSheets();
         testEmbeddedPresetOptions();
         testMobileExplicitBandHud();
+        testExternalAnalyzerModeTransitions();
         testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
@@ -398,6 +399,72 @@ private:
             expect (! editor->bandHudVisibleForTesting());
         }
     }
+    void testExternalAnalyzerModeTransitions()
+    {
+        beginTest ("external FFT mode changes retire frozen traces and peaks before fresh PCM");
+        using Mode = APEX::Analysis::SpectrumTapMode;
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        juce::AudioBuffer<float> block (2, 512);
+        juce::MidiBuffer midi;
+        const auto feed = [&] (int previous)
+        {
+            for (int n = 0; n < 12; ++n)
+            {
+                for (int i = 0; i < block.getNumSamples(); ++i)
+                {
+                    const auto v = 0.25f * static_cast<float> (std::sin (
+                        2.0 * juce::MathConstants<double>::pi * 1500.0 * i / 48000.0));
+                    block.setSample (0, i, v);
+                    block.setSample (1, i, v);
+                }
+                processor->processBlock (block, midi);
+            }
+            const int index = processor->getAnalyzer().waitForSnapshot (previous, 3000);
+            expect (index > previous && index >= 0);
+            editor->refreshMeasuredSpectrumForTesting();
+            return editor->spectrumFrameIndexForTesting();
+        };
+        const int both = feed (-1);
+        expect (editor->hasMeasuredSpectrumForTesting());
+        expect (editor->measuredSpectrumAtHzForTesting (false, 1500.0f) > -40.0f);
+        expect (editor->measuredSpectrumAtHzForTesting (true, 1500.0f) > -40.0f);
+        editor->setPeakHoldForTesting (true);
+        editor->setSpectrumFreezeForTesting (true);
+        expect (editor->spectrumFrozenForTesting());
+        expect (editor->hasPeakHoldForTesting (false) && editor->hasPeakHoldForTesting (true));
+
+        processor->setAnalyzerMode (Mode::Post);
+        editor->refreshMeasuredSpectrumForTesting();
+        expect (! editor->spectrumFrozenForTesting());
+        expect (! editor->hasMeasuredSpectrumForTesting());
+        expect (! editor->hasPeakHoldForTesting (false) && ! editor->hasPeakHoldForTesting (true));
+        expectEquals (editor->spectrumFrameIndexForTesting(), -1);
+        const int post = feed (both);
+        expect (post > both);
+        expectEquals (editor->measuredSpectrumAtHzForTesting (false, 1500.0f), -120.0f);
+        expect (editor->measuredSpectrumAtHzForTesting (true, 1500.0f) > -40.0f);
+
+        editor->setSpectrumFreezeForTesting (true);
+        processor->setAnalyzerMode (Mode::Closed);
+        editor->refreshMeasuredSpectrumForTesting();
+        expect (! editor->spectrumFrozenForTesting());
+        expect (! editor->hasMeasuredSpectrumForTesting());
+        expect (! editor->hasPeakHoldForTesting (true));
+        expectEquals (editor->spectrumFrameIndexForTesting(), -1);
+
+        processor->setAnalyzerMode (Mode::Pre);
+        editor->refreshMeasuredSpectrumForTesting();
+        expect (! editor->hasMeasuredSpectrumForTesting());
+        const int pre = feed (post);
+        expect (pre > post);
+        expect (editor->measuredSpectrumAtHzForTesting (false, 1500.0f) > -40.0f);
+        expectEquals (editor->measuredSpectrumAtHzForTesting (true, 1500.0f), -120.0f);
+        expect (! editor->hasPeakHoldForTesting (false), "OFF disables peak hold");
+        processor->setAnalyzerMode (Mode::Closed);
+    }
+
     void testEmbeddedPresetOptions()
     {
         beginTest ("preset options and category selection use embedded pages, not external windows");
