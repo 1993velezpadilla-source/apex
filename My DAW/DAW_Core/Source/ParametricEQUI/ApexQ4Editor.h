@@ -14,6 +14,7 @@
 #include <limits>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace APEX::ParametricEQ
 {
@@ -428,6 +429,169 @@ private:
     bool pointerActive_ = false;
 };
 
+// Searchable, scrollable native preset browser. One tap loads a row;
+// leave it open to compare sounds. No graph events pass through the overlay.
+class PrismPresetBrowser final : public juce::Component, private juce::ListBoxModel
+{
+public:
+    struct Entry { int id; juce::String name, category; bool enabled; };
+    std::function<bool(int)> recall;
+    std::function<void()> close, options;
+    PrismPresetBrowser()
+    {
+        addAndMakeVisible (search);
+        search.setTextToShowWhenEmpty ("Search presets...", juce::Colour (0xffa6adbc));
+        search.setSingleLine (true);
+        search.onTextChange = [this] { filter(); };
+        search.onReturnKey = [this]
+        {
+            const int row = list.getSelectedRow();
+            choose (row >= 0 ? row : 0);
+        };
+        search.onEscapeKey = [this] { if (close) close(); };
+        addAndMakeVisible (list);
+        list.setModel (this);
+        list.setRowHeight (44);
+        list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff120d15));
+        list.setColour (juce::ListBox::outlineColourId, juce::Colour (0xff493442));
+        list.setOutlineThickness (1);
+        for (auto* b : { &previous, &next, &manage, &done })
+            addAndMakeVisible (*b);
+        previous.onClick = [this] { step (-1); };
+        next.onClick = [this] { step (1); };
+        manage.onClick = [this] { if (options) options(); };
+        done.onClick = [this] { if (close) close(); };
+        setWantsKeyboardFocus (true);
+    }
+    ~PrismPresetBrowser() override { list.setModel (nullptr); }
+    void setEntries (std::vector<Entry> values, int active)
+    {
+        entries = std::move (values);
+        activeId = active;
+        search.clear();
+        filter();
+    }
+    void setActive (int id) { activeId = id; list.repaint(); }
+    void step (int delta)
+    {
+        const int n = static_cast<int> (visible.size());
+        if (n == 0) return;
+        int start = -1;
+        for (int i = 0; i < n; ++i)
+            if (entries[visible[static_cast<std::size_t> (i)]].id == activeId)
+            { start = i; break; }
+        if (start < 0) start = delta > 0 ? -1 : 0;
+        for (int offset = 1; offset <= n; ++offset)
+        {
+            const int row = (start + delta * offset + n * 2) % n;
+            if (entries[visible[static_cast<std::size_t> (row)]].enabled)
+            { choose (row); return; }
+        }
+    }
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (10);
+        auto bar = area.removeFromTop (40);
+        done.setBounds (bar.removeFromRight (44).reduced (1));
+        manage.setBounds (bar.removeFromRight (78).reduced (1));
+        search.setBounds (bar.reduced (2));
+        area.removeFromTop (5);
+        auto nav = area.removeFromBottom (44);
+        previous.setBounds (nav.removeFromLeft (86).reduced (1));
+        next.setBounds (nav.removeFromRight (86).reduced (1));
+        area.removeFromBottom (5);
+        list.setBounds (area);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (juce::Colour (0xff171019));
+        g.setColour (juce::Colour (0xffff1678).withAlpha (0.55f));
+        g.drawRect (getLocalBounds(), 1);
+        g.setColour (juce::Colour (0xffa6adbc));
+        g.setFont (juce::FontOptions (11.0f));
+        g.drawFittedText (juce::String (static_cast<int> (visible.size())) + " presets",
+            getLocalBounds().removeFromBottom (54).reduced (98, 4), juce::Justification::centred, 1);
+    }
+    bool keyPressed (const juce::KeyPress& key) override
+    {
+        if (key.getKeyCode() == juce::KeyPress::escapeKey)
+        { if (close) close(); return true; }
+        if (key.getKeyCode() == '[') { step (-1); return true; }
+        if (key.getKeyCode() == ']') { step (1); return true; }
+        return false;
+    }
+    void setSearchForTesting (const juce::String& q) { search.setText (q, false); filter(); }
+    int visibleCountForTesting() const { return static_cast<int> (visible.size()); }
+    int visibleIdForTesting (int row) const
+    {
+        return row >= 0 && row < getNumRowsConst() ? entries[visible[static_cast<std::size_t> (row)]].id : -1;
+    }
+    void chooseForTesting (int row) { choose (row); }
+private:
+    int getNumRowsConst() const { return static_cast<int> (visible.size()); }
+    int getNumRows() override { return getNumRowsConst(); }
+    void filter()
+    {
+        visible.clear();
+        const auto query = search.getText().trim();
+        const auto words = juce::StringArray::fromTokens (query, false);
+        for (std::size_t i = 0; i < entries.size(); ++i)
+        {
+            const auto haystack = entries[i].name + " " + entries[i].category;
+            bool match = true;
+            for (const auto& word : words)
+                if (word.isNotEmpty() && ! haystack.containsIgnoreCase (word)) match = false;
+            if (match) visible.push_back (i);
+        }
+        list.deselectAllRows();
+        list.updateContent();
+        for (int i = 0; i < getNumRowsConst(); ++i)
+            if (visibleIdForTesting (i) == activeId)
+            { list.selectRow (i); break; }
+        list.repaint(); repaint();
+    }
+    void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
+    {
+        if (row < 0 || row >= getNumRowsConst()) return;
+        const auto& item = entries[visible[static_cast<std::size_t> (row)]];
+        if (selected || item.id == activeId)
+        {
+            g.setColour (juce::Colour (0xff422338));
+            g.fillRoundedRectangle (2.0f, 1.0f, static_cast<float> (w - 4),
+                                    static_cast<float> (h - 2), 5.0f);
+        }
+        g.setColour (juce::Colour (0xfff2f4fa).withAlpha (item.enabled ? 1.0f : 0.42f));
+        g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        g.drawFittedText (item.name, 12, 3, std::max (1, w - 37), 22, juce::Justification::centredLeft, 1);
+        g.setColour (juce::Colour (0xffa6adbc));
+        g.setFont (juce::FontOptions (10.5f));
+        g.drawFittedText (item.category, 12, 25, std::max (1, w - 37), 15, juce::Justification::centredLeft, 1);
+        if (item.id == activeId)
+        {
+            g.setColour (juce::Colour (0xffffbb67));
+            g.fillEllipse (static_cast<float> (w - 19), static_cast<float> (h / 2 - 4), 8.0f, 8.0f);
+        }
+    }
+    void choose (int row)
+    {
+        if (row < 0 || row >= getNumRowsConst()) return;
+        const auto item = entries[visible[static_cast<std::size_t> (row)]];
+        if (! item.enabled || ! recall || ! recall (item.id)) return;
+        activeId = item.id;
+        list.selectRow (row);
+        list.scrollToEnsureRowIsOnscreen (row);
+        list.repaint();
+    }
+    void listBoxItemClicked (int row, const juce::MouseEvent&) override { choose (row); }
+    void returnKeyPressed (int row) override { choose (row); }
+    std::vector<Entry> entries;
+    std::vector<std::size_t> visible;
+    int activeId = -1;
+    juce::TextEditor search;
+    juce::ListBox list;
+    juce::TextButton previous { "< Prev" }, next { "Next >" }, manage { "Options" }, done { "X" };
+};
+
 class ApexQ4Editor final : public juce::AudioProcessorEditor,
                            private juce::Timer
 {
@@ -451,6 +615,15 @@ public:
         attach (undo_, "UNDO"); attach (redo_, "REDO");
         attach (compare_, "A/B"); attach (copy_, "COPY");
         attach (preset_, "Presets");
+        preset_.setTooltip ("Browse and search presets");
+        attach (presetPrevious_, "<");
+        attach (presetNext_, ">");
+        presetPrevious_.setTooltip ("Previous factory preset");
+        presetNext_.setTooltip ("Next factory preset");
+        addChildComponent (presetBrowser_);
+        presetBrowser_.recall = [this] (int id) { return recallBrowserPreset (id); };
+        presetBrowser_.close = [this] { presetBrowser_.setVisible (false); };
+        presetBrowser_.options = [this] { openPresetActions(); };
         attach (phase_, "Zero Latency");
         attach (analyzer_, "ANALYZER: PRE + POST");
         attach (displayRange_, "12 dB");
@@ -578,7 +751,9 @@ public:
         redo_.onClick = [this] { historyStep (1); };
         compare_.onClick = [this] { switchCompare(); };
         copy_.onClick = [this] { copySnapshot(); };
-        preset_.onClick = [this] { openPresetActions(); };
+        preset_.onClick = [this] { togglePresetBrowser(); };
+        presetPrevious_.onClick = [this] { stepFactoryPreset (-1); };
+        presetNext_.onClick = [this] { stepFactoryPreset (1); };
         phase_.onClick = [this] { toggleParameter (kPhaseModeParameter); sync(); };
         analyzer_.onClick = [this] { showAnalyzerMenu(); };
         displayRange_.onClick = [this]
@@ -716,6 +891,21 @@ public:
                                std::min (220, std::max (92,
                                    w - std::max (405, w / 2 - 110)
                                    - logoWidth - 30)), b);
+        auto presetSlot = preset_.getBounds();
+        const bool inlineArrows = presetSlot.getWidth() >= 168;
+        presetPrevious_.setVisible (inlineArrows);
+        presetNext_.setVisible (inlineArrows);
+        if (inlineArrows)
+        {
+            presetPrevious_.setBounds (presetSlot.removeFromLeft (32));
+            presetNext_.setBounds (presetSlot.removeFromRight (32));
+            preset_.setBounds (presetSlot);
+        }
+        presetBrowser_.setBounds (getLocalBounds().reduced (6)
+            .withSizeKeepingCentre (std::min (520, std::max (1, w - 12)),
+                                    std::min (560, std::max (1, h - 12))));
+        if (presetBrowser_.isVisible()) presetBrowser_.toFront (false);
+        refreshPresetCaption();
         for (auto* secondary : { &undo_, &redo_, &compare_, &copy_ })
             secondary->setVisible (! phone);
         // One responsive command rail, including narrow portrait. Keep every
@@ -1719,6 +1909,13 @@ public:
         const bool command = modifiers.isCtrlDown()
                           || modifiers.isCommandDown();
         const int code = key.getKeyCode();
+        if (presetBrowser_.isVisible())
+        {
+            if (code == juce::KeyPress::escapeKey) presetBrowser_.setVisible (false);
+            else if (code == '[') presetBrowser_.step (-1);
+            else if (code == ']') presetBrowser_.step (1);
+            return true;
+        }
         if (command && (code == 'z' || code == 'Z'))
         {
             historyStep (modifiers.isShiftDown() ? 1 : -1);
@@ -4953,6 +5150,7 @@ private:
             default: return false;
         }
         applyPresetSnapshot (target);
+        rememberPreset (index + 100, factoryNames[static_cast<std::size_t> (index)]);
         return true;
     }
     void applyPresetSnapshot (const Snapshot& target)
@@ -5008,6 +5206,7 @@ private:
         for (int id : { kPhaseModeParameter, kSpectralArmParameter, kGlobalBypassParameter })
             (*state)[static_cast<std::size_t> (id)] = param (id)->getValue();
         applyPresetSnapshot (*state);
+        rememberPreset (-1, name);
         return true;
     }
     void presetError (const juce::String& message)
@@ -5054,6 +5253,71 @@ private:
                     if (! store.remove (name)) e->presetError ("Unable to delete preset.");
                 }
             }));
+    }
+    static const char* factoryCategory (int i)
+    {
+        if (i >= firstSpectralPreset) return "Spectral EQ";
+        if (i < 6 || (i >= 12 && i < 26)) return "Vocals";
+        if (i == 6 || (i >= 26 && i < 33)) return "Drums and Percussion";
+        if (i == 7 || (i >= 33 && i < 38)) return "Bass";
+        if (i == 8 || i == 9 || (i >= 38 && i < 46)) return "Instruments";
+        if (i == 10 || (i >= 46 && i < 53)) return "Mix and Mastering";
+        return "Dynamic and Utility";
+    }
+    void rememberPreset (int id, const juce::String& name)
+    {
+        activePresetId_ = id;
+        activePresetName_ = name;
+        activePresetState_ = capture();
+        presetBrowser_.setActive (id);
+        refreshPresetCaption();
+    }
+    void refreshPresetCaption()
+    {
+        const bool edited = activePresetState_.has_value() && capture() != *activePresetState_;
+        const auto name = activePresetName_.isEmpty() ? juce::String ("Presets") : activePresetName_;
+        const auto label = name + (edited ? " *" : "");
+        const auto shown = preset_.getWidth() >= 106 ? label : juce::String ("Presets") + (edited ? " *" : "");
+        if (preset_.getButtonText() != shown) preset_.setButtonText (shown);
+        preset_.setTooltip (label + " - Browse presets");
+    }
+    void stepFactoryPreset (int direction)
+    {
+        const int n = spectralPresetsReady() ? static_cast<int> (factoryNames.size()) : firstSpectralPreset;
+        const int current = activePresetId_ >= 100 && activePresetId_ < 100 + n
+            ? activePresetId_ - 100 : direction > 0 ? -1 : 0;
+        loadFactoryPreset ((current + direction + n) % n);
+    }
+    bool recallBrowserPreset (int id)
+    {
+        if (id >= 100 && id < 100 + static_cast<int> (factoryNames.size()))
+            return loadFactoryPreset (id - 100);
+        const int index = id - 1000;
+        if (index < 0 || index >= browserUserNames_.size()) return false;
+        if (! loadUserPreset (browserUserNames_[index]))
+        { presetError ("Preset is missing or invalid."); return false; }
+        activePresetId_ = id;
+        presetBrowser_.setActive (id);
+        return true;
+    }
+    void togglePresetBrowser()
+    {
+        if (presetBrowser_.isVisible()) { presetBrowser_.setVisible (false); return; }
+        std::vector<PrismPresetBrowser::Entry> items;
+        for (int i = 0; i < static_cast<int> (factoryNames.size()); ++i)
+            items.push_back ({ 100 + i, factoryNames[static_cast<std::size_t> (i)],
+                factoryCategory (i), i < firstSpectralPreset || spectralPresetsReady() });
+        PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
+        browserUserNames_ = store.names();
+        int selectedId = activePresetId_ >= 100 && activePresetId_ < 1000 ? activePresetId_ : -1;
+        for (int i = 0; i < std::min (browserUserNames_.size(), PrismUserPresetStore::maxPresets); ++i)
+        {
+            items.push_back ({ 1000 + i, browserUserNames_[i], "My Presets", true });
+            if (activePresetId_ >= 1000 && browserUserNames_[i] == activePresetName_) selectedId = 1000 + i;
+        }
+        presetBrowser_.setEntries (std::move (items), selectedId);
+        presetBrowser_.setVisible (true);
+        presetBrowser_.toFront (false);
     }
     void openPresetActions()
     {
@@ -5264,6 +5528,11 @@ private:
             gain_.repaint();
         }
         syncAnalyzerText();
+        if (++presetCaptionTick_ >= 5)
+        {
+            presetCaptionTick_ = 0;
+            refreshPresetCaption();
+        }
         repaint();
     }
 
@@ -5274,7 +5543,12 @@ private:
     juce::Rectangle<int> graph_ {}, panel_ {}, dynamicPanel_ {},
                          unifiedDynamicBounds_ {}, bootEyeBounds_ {};
     juce::TextButton undo_, redo_, compare_, copy_, preset_, phase_,
-        analyzer_, displayRange_, globalBypass_, autoGain_;
+        analyzer_, displayRange_, globalBypass_, autoGain_, presetPrevious_, presetNext_;
+    PrismPresetBrowser presetBrowser_;
+    juce::StringArray browserUserNames_;
+    juce::String activePresetName_;
+    int activePresetId_ = -1, presetCaptionTick_ = 0;
+    std::optional<std::array<float, kNumParameters>> activePresetState_;
     juce::TextButton bandPower_, shape_, placement_, dynamic_,
         advanced_, closeBand_;
     ApexQ4SlopeButton slope_;
