@@ -612,7 +612,29 @@ public:
             counts=audit->counts();
             expectEquals(counts.compared,before.compared+1);
             expectEquals(counts.mismatched,before.mismatched+1);
+            beginTest("Explicit same-position seek discards obsolete transition history");
+            // A new identity snapshot would normally transition from the
+            // empty generation. Explicit seek to the expected next sample
+            // must instead adopt it directly, even though positions agree.
+            auto restored=makeSnapshot(generation++,false);
+            expect(audit->publish(restored));
+            const auto oldEpoch=h.transport.playlistTransportEpoch();
+            const auto samePosition=h.transport.getPosition();
+            h.transport.setPosition(samePosition);
+            const auto seekEpoch=h.transport.playlistTransportEpoch();
+            expect(seekEpoch!=oldEpoch);
+            expect(h.transport.getPosition()==samePosition);
+            const auto preSeek=audit->counts();
+            checkOutput(512);
+            const auto postSeek=audit->counts();
+            expectEquals(postSeek.compared,preSeek.compared+1);
+            expectEquals(postSeek.transitions,preSeek.transitions);
+            expectEquals(postSeek.mismatched,preSeek.mismatched);
+            expectEquals(h.transport.playlistTransportEpoch(),seekEpoch);
+            checkOutput(128);
+            expectEquals(h.transport.playlistTransportEpoch(),seekEpoch);
             h.transport.stop();
+            expect(h.transport.playlistTransportEpoch()!=seekEpoch);
             h.processBlocks(2);
             h.engine.setPlaylistCallbackAuditForTests(nullptr);
         }
