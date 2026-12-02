@@ -1004,9 +1004,17 @@ public:
             // unchanged hit geometry as the original flat dot.
             juce::ColourGradient jewel (colour.brighter (0.55f),
                 face.getTopLeft(), colour.darker (0.75f), face.getBottomRight(), false);
-            jewel.addColour (0.42, colour);
+            jewel.addColour (0.26, colour.brighter (0.20f));
+            jewel.addColour (0.58, colour.darker (0.30f));
+            jewel.addColour (0.83, colour);
             g.setGradientFill (jewel);
             g.fillEllipse (face);
+            const auto glint = face.reduced (nodeRadius * 0.48f)
+                .translated (-nodeRadius * 0.17f, -nodeRadius * 0.28f);
+            g.setGradientFill (juce::ColourGradient (
+                juce::Colours::white.withAlpha (0.46f), glint.getTopLeft(),
+                juce::Colours::white.withAlpha (0.0f), glint.getBottomRight(), false));
+            g.fillEllipse (glint);
             g.setColour (colour.brighter (0.45f).withAlpha (0.92f));
             g.drawEllipse (face.reduced (0.5f), 0.8f);
             g.setColour (juce::Colour (0xff09070b));
@@ -2072,6 +2080,17 @@ private:
             g.setFont (juce::FontOptions (std::clamp (b.getHeight() * 0.35f, 11.0f, 12.5f),
                 (active || bypass || fftActive) ? juce::Font::bold : juce::Font::plain));
             auto textArea = b.getLocalBounds().reduced (2);
+            // Fine separators give the footer a machined-console rhythm
+            // without introducing new controls or shrinking hit targets.
+            if (footer && label != "ZERO" && label != "ZERO LATENCY"
+                && label != "LINEAR" && label != "LINEAR PHASE"
+                && label != "NATURAL" && label != "NATURAL PHASE")
+            {
+                g.setColour (juce::Colour (0xff94677f).withAlpha (0.28f));
+                const float mid = b.getHeight() * 0.5f;
+                g.drawLine (0.5f, mid - 8.0f, 0.5f, mid + 8.0f, 0.7f);
+                g.setColour (colour.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.42f));
+            }
             if (fftActive)
             {
                 const float cx = b.getWidth() * 0.5f;
@@ -2120,6 +2139,41 @@ private:
             }
             g.drawFittedText (label, textArea, juce::Justification::centred, 1);
         }
+        // Procedural radial metal is generated once, on first GUI paint.
+        // The same tiny texture serves every dial and orientation; no per-frame
+        // pixel loops, external artwork or work on the audio thread.
+        static const juce::Image& radialMetalFace()
+        {
+            static const juce::Image texture = []
+            {
+                constexpr int size = 128;
+                juce::Image image (juce::Image::ARGB, size, size, true);
+                for (int y = 0; y < size; ++y)
+                    for (int x = 0; x < size; ++x)
+                    {
+                        const float dx = (x + 0.5f - size * 0.5f) / (size * 0.5f);
+                        const float dy = (y + 0.5f - size * 0.5f) / (size * 0.5f);
+                        const float r2 = dx * dx + dy * dy;
+                        if (r2 >= 1.0f) continue;
+                        const float r = std::sqrt (r2);
+                        const float a = std::atan2 (dy, dx);
+                        const float sweep = 0.5f + 0.5f * std::cos (2.0f * (a - 0.80f));
+                        const float sheen = std::pow (sweep, 3.0f);
+                        const float grain = 0.5f + 0.5f * std::sin (r * 180.0f);
+                        const float hub = std::min (1.0f, r * 12.0f);
+                        const float v = std::clamp (24.0f + hub * (12.0f + 94.0f * sheen
+                            + 4.0f * grain) + 12.0f * r, 0.0f, 220.0f);
+                        image.setPixelAt (x, y, juce::Colour::fromRGB (
+                            static_cast<juce::uint8> (v + 5.0f),
+                            static_cast<juce::uint8> (v),
+                            static_cast<juce::uint8> (v + 3.0f)).withAlpha (
+                                std::clamp ((1.0f - r) * size * 0.5f, 0.0f, 1.0f)));
+                    }
+                return image;
+            }();
+            return texture;
+        }
+
         void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h,
                                float value, float start, float end,
                                juce::Slider& slider) override
@@ -2155,25 +2209,29 @@ private:
             g.setColour (juce::Colour (0xff080609));
             g.fillEllipse (face);
             const auto brushed = face.reduced (std::min (2.0f, inner * 0.12f));
-            juce::ColourGradient metal (juce::Colour (0xffa69ca1), brushed.getTopLeft(),
-                juce::Colour (0xff151117), brushed.getBottomRight(), false);
-            metal.addColour (0.33, juce::Colour (0xff40383e));
-            metal.addColour (0.56, juce::Colour (0xff161217));
-            metal.addColour (0.82, juce::Colour (0xff70646c));
-            g.setGradientFill (metal);
-            g.fillEllipse (brushed);
+            g.setOpacity (1.0f);
+            g.drawImage (radialMetalFace(), brushed, juce::RectanglePlacement::stretchToFit);
+            // Fine warm-metal bevel, independent of the coloured value arc.
+            juce::ColourGradient bevel (juce::Colour (0xffffe3af).withAlpha (0.56f),
+                brushed.getTopLeft(), juce::Colour (0xff5f4651).withAlpha (0.70f),
+                brushed.getBottomRight(), false);
+            bevel.addColour (0.5, juce::Colour (0xff30232e));
+            g.setGradientFill (bevel);
+            g.drawEllipse (brushed.reduced (0.3f), 0.9f);
             g.setColour (juce::Colour (0xffe9d1b6).withAlpha (0.36f));
             g.drawEllipse (brushed.reduced (0.5f), 0.65f);
             g.setColour (juce::Colour (0xffc3b5bd).withAlpha (0.38f));
             g.drawEllipse (cx - inner + 0.5f, cy - inner + 0.5f,
                 inner * 2.0f - 1.0f, inner * 2.0f - 1.0f, 0.8f);
-            g.setColour (juce::Colour (0xffffe3af));
             const float needle = std::max (2.0f, radius - 6.0f);
             const float needleStart = needle * 0.45f;
-            g.drawLine (cx + std::sin (angle) * needleStart,
-                        cy - std::cos (angle) * needleStart,
-                        cx + std::sin (angle) * needle,
-                        cy - std::cos (angle) * needle, 1.8f);
+            const juce::Line<float> index (
+                cx + std::sin (angle) * needleStart, cy - std::cos (angle) * needleStart,
+                cx + std::sin (angle) * needle, cy - std::cos (angle) * needle);
+            g.setColour (juce::Colour (0xffffbb67).withAlpha (0.22f));
+            g.drawLine (index, 3.6f);
+            g.setColour (juce::Colour (0xffffe3af));
+            g.drawLine (index, 1.8f);
 
             // Visible on the selected GAIN knob: editable DYN range ring
             // (red attenuation / magenta expansion) + a yellow *measured*
@@ -2268,15 +2326,24 @@ private:
         juce::ColourGradient glass (
             juce::Colour (0xff3c2435).withAlpha (floatingSurfaceOpacity), b.getX(), b.getY(),
             juce::Colour (0xff181019).withAlpha (floatingSurfaceOpacity), b.getX(), b.getBottom(), false);
+        glass.addColour (0.18, juce::Colour (0xff30222d).withAlpha (floatingSurfaceOpacity));
         glass.addColour (0.48, juce::Colour (0xff211921).withAlpha (floatingSurfaceOpacity));
+        glass.addColour (0.86, juce::Colour (0xff231721).withAlpha (floatingSurfaceOpacity));
         g.setGradientFill (glass);
         g.fillPath (surface);
-        // One thin perimeter only; no extra translucent fill passes.
-        // The interior still transmits precisely the approved 45% underlay.
+        // Edge-only specular reflection. No extra interior fill passes:
+        // the interior still transmits precisely the approved 45% underlay.
+        juce::ColourGradient edgeLight (
+            juce::Colour (0xffffbb67).withAlpha (0.13f), b.getTopLeft(),
+            juce::Colour (0xffff1678).withAlpha (0.19f), b.getBottomRight(), false);
+        edgeLight.addColour (0.48, juce::Colour (0xffff1678).withAlpha (0.015f));
+        g.setGradientFill (edgeLight);
+        g.strokePath (surface, juce::PathStrokeType (2.4f));
         juce::ColourGradient rim (
             juce::Colour (0xffffd8a1).withAlpha (0.68f), b.getTopLeft(),
             juce::Colour (0xffff1678).withAlpha (0.68f), b.getBottomRight(), false);
-        rim.addColour (0.48, juce::Colour (0xff94677f).withAlpha (0.30f));
+        rim.addColour (0.30, juce::Colour (0xff94677f).withAlpha (0.24f));
+        rim.addColour (0.66, juce::Colour (0xfff05a9b).withAlpha (0.46f));
         g.setGradientFill (rim);
         g.strokePath (surface, juce::PathStrokeType (0.9f));
     }
