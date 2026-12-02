@@ -539,6 +539,45 @@ public:
 };
 static PlaylistSnapshotPublisherTests playlistSnapshotPublisherTests;
 
+class PlaylistVisibilityRevisionTests final : public juce::UnitTest
+{
+public:
+    PlaylistVisibilityRevisionTests():juce::UnitTest("playlist.visibility.revision.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        DAW::TrackManager tracks;
+        DAW::ClipManager clips;
+        auto* track=tracks.createTrack("Vocal");
+        auto* other=tracks.createTrack("Other");
+        expect(track && other);if(!track || !other)return;
+        const auto alternate=track->createPlaylist();
+        const auto before=track->getPlaylistState();
+        const auto initial=track->playlistVisibilityRevision();
+        const auto otherInitial=other->playlistVisibilityRevision();
+        auto publish=[&]{DAW::TrackPlaylistCompCore::publishPlaybackVisibility(tracks,clips);};
+        beginTest("Navigation invalidates only on completed visibility publication");
+        expect(track->showPlaylistAsMain("main"));
+        expect(track->setTargetPlaylist(alternate));
+        expect(track->playlistVisibilityRevision()==initial);
+        publish();
+        expect(track->playlistVisibilityRevision()==initial+1);
+        expect(other->playlistVisibilityRevision()==otherInitial+1);
+        expect(track->soloPlaylistLane(alternate));publish();
+        expect(track->playlistVisibilityRevision()==initial+2);
+        expect(track->soloPlaylistLane({}));publish();
+        expect(track->playlistVisibilityRevision()==initial+3);
+        beginTest("Restore and recording-style republication cannot roll back revision");
+        track->restorePlaylistState(before);
+        expect(track->playlistVisibilityRevision()==initial+3);
+        publish();publish();
+        expect(track->playlistVisibilityRevision()==initial+5);
+        expect(other->playlistVisibilityRevision()==otherInitial+5);
+        expect(track->getPlaylistState().isEquivalentTo(before));
+    }
+};
+static PlaylistVisibilityRevisionTests playlistVisibilityRevisionTests;
+
+
 
 
 
