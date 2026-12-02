@@ -72,6 +72,7 @@ public:
     {
         testApexQ4CleanRoomProductionEditor();
         testNativeFactoryPresets();
+        testSpectralFactoryPresets();
         testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
@@ -212,9 +213,9 @@ private:
             0, 0, 0, 0, 1, 0, 0,
             1, 1, 1, 1, 1, 0, 0
         }};
-        expectEquals (editor->factoryPresetCountForTesting(), static_cast<int> (counts.size()));
+        expectEquals (editor->factoryPresetCountForTesting(), static_cast<int> (counts.size()) + 6);
         std::vector<std::array<float, kNumParameters>> distinctStates;
-        for (int i = 0; i < editor->factoryPresetCountForTesting(); ++i)
+        for (int i = 0; i < static_cast<int> (counts.size()); ++i)
         {
             const auto before = snapshot();
             expect (editor->loadFactoryPresetForTesting (i));
@@ -255,6 +256,72 @@ private:
         restored->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
         for (int i = 0; i < kNumParameters; ++i)
             expectWithinAbsoluteError (restored->getParametricEQParameter (i)->getValue(), read (i), 0.0001f);
+    }
+    void testSpectralFactoryPresets()
+    {
+        beginTest ("six spectral factory presets require a prepared engine and preserve PDC");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        enableBell (*processor, 0, 1000.0f, 2.0f, 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (480, 800);
+        const auto read = [&] (int id) { return processor->getParametricEQParameter (id)->getValue(); };
+        const auto snapshot = [&]
+        {
+            std::array<float, kNumParameters> result {};
+            for (int i = 0; i < kNumParameters; ++i)
+                result[static_cast<std::size_t> (i)] = read (i);
+            return result;
+        };
+        const auto unarmed = snapshot();
+        const int latencyBefore = processor->getLatencySamples();
+        for (int i = 60; i < 66; ++i)
+            expect (! editor->loadFactoryPresetForTesting (i));
+        expect (snapshot() == unarmed);
+        setUnits (*processor, kSpectralArmParameter, 1.0f);
+        const auto pending = snapshot();
+        expect (! editor->loadFactoryPresetForTesting (60));
+        expect (snapshot() == pending);
+        expectEquals (processor->getLatencySamples(), latencyBefore);
+        processor->releaseResources();
+        processor->prepareToPlay (48000.0, 512);
+        expect (processor->isSpectralModeArmedForTesting());
+        const int armedLatency = processor->getLatencySamples();
+        expect (armedLatency > latencyBefore);
+        for (int i = 60; i < 66; ++i)
+        {
+            const auto before = snapshot();
+            expect (editor->loadFactoryPresetForTesting (i));
+            const auto after = snapshot();
+            expectEquals (editor->activeBandsForTesting(), i == 65 ? 2 : 1);
+            processBlocks (*processor, 8);
+            expectEquals (processor->getLatencySamples(), armedLatency);
+            for (int band = 0; band < kMaxBands; ++band)
+            {
+                const bool enabled = band == 0 || (band == 1 && i == 65);
+                expect (processor->getParametricEQParameter (spectralBandParameterIndex (band))->getBool() == enabled);
+                expect (processor->spectralBandForTesting (band).enabled == enabled);
+                if (enabled)
+                {
+                    expect (processor->getParametricEQParameter (
+                        dynamicAutoThresholdParameterIndex (band))->getBool());
+                    expect (processor->getParametricEQParameter (
+                        spectralAdaptiveTimingParameterIndex (band))->getBool());
+                    expect (processor->getParametricEQParameter (
+                        spectralOverrideParameterIndex (band, SpectralOverrideOffset::DensityOverride))->getBool());
+                }
+            }
+            expect (editor->sendKeyboardShortcutForTesting (juce::KeyPress (
+                'z', juce::ModifierKeys (juce::ModifierKeys::ctrlModifier), 0)));
+            expect (snapshot() == before);
+            expect (editor->sendKeyboardShortcutForTesting (juce::KeyPress (
+                'y', juce::ModifierKeys (juce::ModifierKeys::ctrlModifier), 0)));
+            expect (snapshot() == after);
+        }
+        expect (editor->loadFactoryPresetForTesting (0));
+        processBlocks (*processor, 8);
+        expect (! processor->spectralBandForTesting (0).enabled);
+        expectEquals (processor->getLatencySamples(), armedLatency);
     }
     void testSpectralDensityGestures()
     {
