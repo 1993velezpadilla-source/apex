@@ -1882,6 +1882,25 @@ private:
                     "boot logo may never cover the actual preset control");
             expect (popover.getHeight() <= 146 && popover.getWidth() <= 382,
                     "no giant inspector covering the entire EQ");
+            expect (std::abs (editor->floatingOpacityForTesting() - 0.55f) < 0.0001f,
+                    "floating surface uses the approved 55 percent background opacity");
+            const auto compactDials = editor->primaryDialBoundsForTesting();
+            for (const auto& dial : compactDials)
+            {
+                expect (popover.contains (dial), "compact dial remains inside the panel");
+                expect (dial.getWidth() >= 48 && dial.getWidth() <= 88
+                        && dial.getHeight() >= 48,
+                        "compact dial retains an independent touch target");
+            }
+            for (std::size_t i = 1; i < compactDials.size(); ++i)
+            {
+                expectEquals (compactDials[i].getX() - compactDials[i - 1].getRight(), 4,
+                              "four logical pixels between independent dial targets");
+                expect (! compactDials[i].intersects (compactDials[i - 1]));
+            }
+            const auto cluster = compactDials.front().getUnion (compactDials.back());
+            expect (std::abs (cluster.getCentreX() - popover.getCentreX()) <= 1,
+                    "compact rotary cluster is centred");
             // Adversarial critic: geometry-only snapshots previously hid
             // collisions between tiny SOLOS, MORE, channel and filter icons.
             const auto controls = editor->contextualHeaderBoundsForTesting();
