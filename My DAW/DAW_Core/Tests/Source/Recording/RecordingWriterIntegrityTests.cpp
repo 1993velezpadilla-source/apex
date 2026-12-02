@@ -6,6 +6,7 @@
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/RecordingCore/RecordingDiskWriterCore.h"
 #include "../../../Source/RecordingCore/RecordingEngine.h"
+#include "../../../Source/RecordingCore/PunchCaptureWindowCore.h"
 #include "../../../Source/RoutingCore/RoutingGraph.h"
 #include "../../../Source/StateCore/ApplicationState.h"
 #include "../../../Source/TrackCore/Track.h"
@@ -31,6 +32,7 @@ public:
         testPostFaderFloatWavRetainsHeadroom();
         testPostFaderTakeWritesProcessedAudioAndPreservesClock();
         testDryCallbackOwnership();
+        testPunchCaptureWindow();
         testTrackRecordModePersistence();
         testSeekableStreamFailure();
         testWavHeaderPrefix();
@@ -665,6 +667,117 @@ private:
                     expectWithinAbsoluteError(decoded.getSample(0,i),l,1.0e-4f);
                     expectWithinAbsoluteError(decoded.getSample(1,i),r,1.0e-4f);
                 }
+            }
+        }
+        dir.deleteRecursively();
+    }
+
+    void testPunchCaptureWindow()
+    {
+        using Punch=DAW::PunchCaptureWindowCore;
+        beginTest("recording.punch-window.half-open-and-partition-invariance.v1");
+        for (int cap:{1,7,31,128,512})
+        {
+            constexpr int64_t first=173,last=1049;
+            int64_t captured=0;
+            int finishes=0;
+            for (int64_t pos=0;pos<1400;)
+            {
+                const int n=static_cast<int>(std::min<int64_t>(cap,1400-pos));
+                const auto w=Punch::make(pos,n,first,last);
+                for (int i=0;i<n;++i)
+                {
+                    const bool expected=pos+i>=first && pos+i<last;
+                    const bool actual=w.status==Punch::Status::Capture &&
+                        i>=w.hardwareOffset && i<w.hardwareOffset+w.count;
+                    expect(expected==actual);
+                }
+                if (w.status==Punch::Status::Capture)
+                {
+                    expect(w.timelineStart==pos+w.hardwareOffset);
+                    expect(w.takeOffset==captured);
+                    captured+=w.count;
+                    if(w.reachesPunchOut)++finishes;
+                }
+                pos+=n;
+            }
+            expect(captured==last-first);expectEquals(finishes,1);
+        }
+        expect(Punch::make(0,128,128,256).status==Punch::Status::Outside);
+        expect(Punch::make(256,128,128,256).status==Punch::Status::Outside);
+        expect(Punch::make(-1,128,0,256).status==Punch::Status::Invalid);
+        expect(Punch::make(0,0,0,256).status==Punch::Status::Invalid);
+        expect(Punch::make(0,128,256,256).status==Punch::Status::Invalid);
+        expect(Punch::make(std::numeric_limits<int64_t>::max()-1,2,0,256).status==Punch::Status::Invalid);
+
+        beginTest("recording.punch-window.actual-dry-wav.v1");
+        constexpr int64_t first=173,last=1049;
+        constexpr int cap=128;
+        const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("apex_punch_window_"+juce::Uuid().toString());
+        dir.createDirectory();
+        juce::Array<juce::File> files;
+        const auto sample=[](int64_t pos,int ch)
+        {return static_cast<float>((pos%127)-63)/128.f*(ch==0?1.f:-0.5f);};
+        {
+            DAW::ApplicationState state;
+            DAW::TransportController transport(state);
+            DAW::TrackManager tracks;
+            DAW::RecordingEngine recorder;
+            tracks.createMasterTrack();
+            recorder.setSubsystems(&tracks,nullptr,&transport,nullptr);
+            recorder.setProjectDirectory(dir);
+            recorder.prepare(kSampleRate,cap);
+            auto* track=tracks.createTrack("Punch window fixture");
+            expect(track!=nullptr);if(!track)return;
+            track->setArmed(true);track->setRecordMode(DAW::TrackRecordMode::Dry);
+            track->setInputSource(0,false);
+
+            // QA controls lifecycle explicitly. Production transport and
+            // pre-roll are NOT driven by this planner yet.
+            transport.setPosition(first);
+            transport.recordWithoutSafetyCheck();
+            expect(recorder.isActivelyRecording());
+            juce::AudioBuffer<float> hardware(2,cap);
+            int64_t written=0;
+            for(int64_t pos=0;pos<1400;pos+=cap)
+            {
+                for(int ch=0;ch<2;++ch)
+                    for(int i=0;i<cap;++i)hardware.setSample(ch,i,sample(pos+i,ch));
+                const auto w=Punch::make(pos,cap,first,last);
+                if(w.status!=Punch::Status::Capture)continue;
+                expect(w.takeOffset==written);
+                float* channels[]={hardware.getWritePointer(0,w.hardwareOffset),
+                                   hardware.getWritePointer(1,w.hardwareOffset)};
+                juce::AudioBuffer<float> view(channels,2,w.count);
+                {
+                    DAW::RecordingEngine::AudioCallbackScope scope(recorder,w.count);
+                    expect(scope.shouldCapture());
+                    recorder.processBlock(view,w.count,2,scope.shouldCapture());
+                    recorder.processBlock(view,w.count,2,scope.shouldCapture());
+                }
+                written+=w.count;
+            }
+            expect(written==last-first);
+            transport.stopRecording();
+            dir.getChildFile("Recordings").findChildFiles(files,juce::File::findFiles,false,"*.wav");
+            expectEquals(files.size(),1);
+        }
+        if(files.size()==1)
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatReader> reader(
+                wav.createReaderFor(files.getReference(0).createInputStream().release(),true));
+            expect(reader!=nullptr);
+            if(reader)
+            {
+                constexpr int count=static_cast<int>(last-first);
+                expectEquals(reader->lengthInSamples,static_cast<juce::int64>(count));
+                juce::AudioBuffer<float> decoded(2,count);
+                expect(reader->read(&decoded,0,count,0,true,true));
+                for(int ch=0;ch<2;++ch)
+                    for(int i=0;i<count;++i)
+                        expectWithinAbsoluteError(decoded.getSample(ch,i),sample(first+i,ch),1.0e-4f);
             }
         }
         dir.deleteRecursively();
