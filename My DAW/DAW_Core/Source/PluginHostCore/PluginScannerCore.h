@@ -16,6 +16,7 @@
 #include "../LimiterCore/ApexLimiterProcessor.h"
 #include "../DelayCore/ApexBubblegumDelayProcessor.h"
 #include "../ReverieCore/ApexReverieProcessor.h"
+#include "../LiveTuneV3Core/ApexLiveTuneV3Processor.h"
 
 namespace DAW {
 
@@ -45,6 +46,7 @@ public:
         seedNativeBubblegumLimiterEntry();
         seedNativeBubblegumDelayEntry();
         seedNativeReverieEntry();
+        seedNativeLiveTuneEntry();
         browserFeed_.rebuildFromCache(cache_, knownPlugins_);
 
         PluginScanAuditLogCore::appendStartupTrace(
@@ -283,6 +285,7 @@ private:
         seedNativeBubblegumLimiterEntry();
         seedNativeBubblegumDelayEntry();
         seedNativeReverieEntry();
+        seedNativeLiveTuneEntry();
 
         coordinator_.startScan(
             [progressCb](const PluginScanHostCoordinatorCore::ScanProgress& p)
@@ -381,6 +384,14 @@ private:
         APEX::Reverie::Processor prototype;
         juce::PluginDescription description;
         prototype.fillInPluginDescription(description);
+        cache_.cacheFromDescription(description);
+    }
+
+    void seedNativeLiveTuneEntry()
+    {
+        auto prototype=std::make_unique<apex::v3::native::Processor>();
+        juce::PluginDescription description;
+        prototype->fillInPluginDescription(description);
         cache_.cacheFromDescription(description);
     }
 

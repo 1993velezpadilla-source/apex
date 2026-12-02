@@ -29,7 +29,7 @@ public:
         DAW::ApexNativePluginFormat native;
         juce::OwnedArray<juce::PluginDescription> results;
         native.findAllTypesForFile(results,{});
-        expectEquals(results.size(),7,"G10, EQ, Opto, Precision C, Limiter, Delay and Reverie visible");
+        expectEquals(results.size(),8,"G10, EQ, Opto, Precision C, Limiter, Delay, Reverie and Live Tune visible");
         int limiterMatches=0;
         int precisionMatches=0;
         for(const auto* item:results)
@@ -55,6 +55,50 @@ public:
         expect(native.doesPluginStillExist(description));
         expect(native.fileMightContainThisPluginType(description.fileOrIdentifier));
         expect(!native.fileMightContainThisPluginType("APEX::NotAPlugin"));
+
+        beginTest("Live Tune V3 native insert identity, state and compensated bypass");
+        {
+            using Tune=apex::v3::native::Processor;
+            juce::PluginDescription tuneDesc;
+            int tuneMatches=0;
+            for(auto* item:results)if(item->fileOrIdentifier==Tune::identifier){
+                tuneDesc=*item;++tuneMatches;
+            }
+            expectEquals(tuneMatches,1);
+            expect(native.doesPluginStillExist(tuneDesc));
+            juce::AudioPluginFormatManager tuneManager;
+            tuneManager.addFormat(std::make_unique<DAW::ApexNativePluginFormat>());
+            juce::String tuneError;
+            auto tune=tuneManager.createPluginInstance(tuneDesc,48000.,128,tuneError);
+            expect(tune!=nullptr,tuneError);
+            if(tune){
+                expectEquals(tune->getParameters().size(),8);
+                auto* bypass=tune->getBypassParameter();
+                expect(bypass!=nullptr);
+                if(bypass){
+                    bypass->setValueNotifyingHost(1.f);
+                    juce::MemoryBlock saved;tune->getStateInformation(saved);
+                    bypass->setValueNotifyingHost(0.f);
+                    tune->setStateInformation(saved.getData(),int(saved.getSize()));
+                    expect(bypass->getValue()>.5f,"effect bypass survives session recall");
+                    for(double rate:{44100.,48000.,96000.}){
+                        tune->prepareToPlay(rate,127);
+                        const int delay=int(std::round(rate*.025));
+                        expectEquals(tune->getLatencySamples(),delay);
+                        juce::MidiBuffer midi;
+                        for(int at=0;at<delay+254;at+=127){
+                            juce::AudioBuffer<float> block(1,127);block.clear();
+                            if(at==0)block.setSample(0,0,.5f);
+                            tune->processBlock(block,midi);
+                            for(int i=0;i<127;++i)
+                                expect(std::abs(block.getSample(0,i)-(at+i==delay?.5f:0.f))<1.e-6f,
+                                       "bypassed insert preserves delayed dry impulse");
+                        }
+                        tune->releaseResources();
+                    }
+                }
+            }
+        }
 
         beginTest("Plugin manager instantiates via unified native format");
         juce::AudioPluginFormatManager manager;
