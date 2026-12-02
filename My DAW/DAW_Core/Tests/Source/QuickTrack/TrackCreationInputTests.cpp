@@ -18,6 +18,7 @@
 #include "../../../Source/AudioEngineCore/AudioEngine.h"
 #include "../../../Source/ClickCore/ClickEngineCore.h"
 #include "../../../Source/MasterCore/MasterBusEngine.h"
+#include "../../../Source/AppCore/PlaylistSegmentedMonitorProof.h"
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/TransportCore/TransportController.h"
 #include "../../../Source/StateCore/ApplicationState.h"
@@ -1204,6 +1205,111 @@ public:
         }
         h.transport.stop();
         liveMaster.setPluginChain(nullptr);
+
+        beginTest("Composed graph/master/click/control-room path keeps monitor DSP out of render");
+        const auto monitorFile=writeStereoWav(0.2f,0.65f,65536,"playlist_control_room_proof");
+        {
+            EngineHarness mh;
+            auto* source=mh.addTrack("Control room stereo source");
+            expect(source!=nullptr);if(!source)return;
+            auto* clip=mh.clips.createAudioClip("Monitor source",monitorFile);
+            expect(clip!=nullptr);if(!clip)return;
+            const auto load=mh.audioFiles.loadForClip(clip->getID(),monitorFile,true);
+            expect(load.success);if(!load.success)return;
+            clip->setTrackID(source->getID());
+            clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+            clip->setStartPosition(0);clip->setLength(65536);
+            clip->setSourceStartSample(0);clip->setSourceEndSample(65536);
+            mh.transport.play();mh.processBlocks(20);
+            mh.transport.setPosition(0);
+            mh.transport.setLoopRange(0,192);mh.transport.setLooping(true);
+
+            MasterBusEngine bus;
+            bus.prepare(44100.0,512);
+            bus.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+            bus.getDither().setMode(MasterDitherCore::Mode::Off);
+            ClickStateModel cs;
+            cs.activeMode.store(static_cast<int>(ClickActiveMode::Off));
+            ClickEngineCore clk;
+            clk.setSubsystems(&mh.transport,&cs);clk.prepare(44100.0,512);
+            ControlRoomEngine room;
+            room.prepare(44100.0,512);
+            room.getState().monoActive.store(true);
+            room.getState().dimActive.store(true);
+            room.getState().dimAmountDb.store(-6.0f);
+
+            juce::AudioBuffer<float> hw(2,544);
+            const juce::AudioSourceChannelInfo hwRange(&hw,16,512);
+            const auto fillSentinel=[&]()
+            {
+                for(int ch=0;ch<2;++ch)
+                    for(int i=0;i<544;++i)hw.setSample(ch,i,-0.75f);
+            };
+            const auto checkSentinels=[&]()
+            {
+                for(int ch=0;ch<2;++ch)
+                {
+                    for(int i=0;i<16;++i)expectEquals(hw.getSample(ch,i),-0.75f);
+                    for(int i=528;i<544;++i)expectEquals(hw.getSample(ch,i),-0.75f);
+                }
+            };
+
+            fillSentinel();
+            const auto phaseBefore=room.getPhaseWidth().getCorrelation().getCorrelation();
+            expect(!PlaylistSegmentedMonitorProof::process(mh.engine,bus,clk,room,hwRange,2));
+            expect(mh.transport.getPosition()==0);
+            expectEquals(room.getPhaseWidth().getCorrelation().getCorrelation(),phaseBefore);
+            for(int ch=0;ch<2;++ch)
+                for(int i=0;i<544;++i)expectEquals(hw.getSample(ch,i),-0.75f);
+            clk.beginCountIn();
+            expect(clk.isCountInActive());
+            expect(!PlaylistSegmentedMonitorProof::process(mh.engine,bus,clk,room,hwRange,4));
+            expect(mh.transport.getPosition()==0);
+            expect(clk.isCountInActive());
+            expectEquals(clk.getCountInProgress(),0.f);
+            clk.cancelCountIn();
+
+            // Let the existing 15 ms monitor gain ramp settle, then compare
+            // every hardware sample with an independent mono/dim PCM oracle.
+            for(int block=0;block<4;++block)
+            {
+                fillSentinel();
+                expect(PlaylistSegmentedMonitorProof::process(mh.engine,bus,clk,room,hwRange,4));
+                checkSentinels();
+            }
+            const auto& captured=bus.getRenderSource().getRenderBuffer();
+            expect(captured.getMagnitude(0,0,512)>0.01f);
+            expect(captured.getMagnitude(1,0,512)>0.01f);
+            expect(captured.getMagnitude(1,0,512)>captured.getMagnitude(0,0,512));
+            float expectedPeak=0.f;
+            const float dim=std::pow(10.0f,-6.0f/20.0f);
+            for(int i=0;i<512;++i)
+            {
+                const float expected=(captured.getSample(0,i)+captured.getSample(1,i))*0.5f*dim;
+                expectWithinAbsoluteError(hw.getSample(0,16+i),expected,1.0e-6f);
+                expectWithinAbsoluteError(hw.getSample(1,16+i),expected,1.0e-6f);
+                expectedPeak=std::max(expectedPeak,std::abs(expected));
+            }
+            expectWithinAbsoluteError(room.getState().meterPeakL.load(),expectedPeak,1.0e-6f);
+            expectWithinAbsoluteError(room.getState().meterPeakR.load(),expectedPeak,1.0e-6f);
+
+            room.getState().muteActive.store(true);
+            cs.activeMode.store(static_cast<int>(ClickActiveMode::Always));
+            for(int block=0;block<4;++block)
+            {
+                fillSentinel();
+                expect(PlaylistSegmentedMonitorProof::process(mh.engine,bus,clk,room,hwRange,4));
+                checkSentinels();
+            }
+            expect(hw.getMagnitude(0,16,512)<1.0e-6f);
+            expect(hw.getMagnitude(1,16,512)<1.0e-6f);
+            expect(captured.getMagnitude(0,0,512)>0.01f);
+            expect(captured.getMagnitude(1,0,512)>0.01f);
+            expectEquals(room.getState().meterPeakL.load(),0.f);
+            expectEquals(room.getState().meterPeakR.load(),0.f);
+            mh.transport.stop();
+        }
+        monitorFile.getParentDirectory().deleteRecursively();
     }
 };
 static PlaylistMasterClickProofTests playlistMasterClickProofTests;
