@@ -2658,6 +2658,24 @@ public:
         spectrumSmoothingOctaves_ = std::clamp (octaveWidth,
                                                 1.0 / 72.0, 1.0 / 6.0);
     }
+    float cachedSpectrumErrorForTesting (bool post)
+    {
+        const auto domain = measuredSpectrumDomainX();
+        const int points = std::clamp (getWidth() / 2, 160, 950);
+        prepareSpectrumKernel (points, domain.getStart(), domain.getEnd());
+        const auto& bins = spectrum_[post ? 1 : 0];
+        prepareSpectrumPower (bins, spectrumRenderPower_);
+        float maximum = 0.0f;
+        for (int i = 0; i <= points; ++i)
+        {
+            const float x = domain.getStart() + domain.getLength() * static_cast<float> (i) / points;
+            const double hz = xToHz (x);
+            if (hz < 20.0 || hz / spectrumBinHz_ > Analysis::SpectrumAnalyzerCore::kSpectrumBins - 1.0) continue;
+            maximum = std::max (maximum, std::abs (displayedSpectrumDb (post ? 1 : 0, hz)
+                - renderSpectrumDb (i, spectrumRenderPower_, bins)));
+        }
+        return maximum;
+    }
     float displayedSpectrumDbForTesting (bool post, float frequencyHz)
         const noexcept
     {
@@ -4255,6 +4273,65 @@ private:
             20.0, 30000.0);
         return { hzToX (20.0), hzToX (highestMeasuredHz) };
     }
+    // Cache the logarithmic Gaussian kernel for the current display geometry.
+    // Recompute only on resize, FFT bin spacing or smoothing changes, never
+    // for every sample of every paint. All work remains on the UI thread.
+    struct SpectrumKernelPoint
+    {
+        int first = 1, nearest = 1;
+        std::vector<float> weights;
+    };
+    void prepareSpectrumKernel (int points, float firstX, float lastX)
+    {
+        if (spectrumKernelWidth_ == getWidth() && spectrumKernelBinHz_ == spectrumBinHz_
+            && spectrumKernelSmoothing_ == spectrumSmoothingOctaves_
+            && spectrumKernel_.size() == static_cast<std::size_t> (points + 1)) return;
+        spectrumKernelWidth_ = getWidth();
+        spectrumKernelBinHz_ = spectrumBinHz_;
+        spectrumKernelSmoothing_ = spectrumSmoothingOctaves_;
+        spectrumKernel_.resize (static_cast<std::size_t> (points + 1));
+        const auto sigma = spectrumSmoothingOctaves_ * std::log (2.0);
+        const double lowFactor = std::exp (-2.5 * sigma), highFactor = std::exp (2.5 * sigma);
+        constexpr int count = Analysis::SpectrumAnalyzerCore::kSpectrumBins;
+        for (int i = 0; i <= points; ++i)
+        {
+            const float x = firstX + (lastX - firstX) * static_cast<float> (i) / points;
+            const auto hz = xToHz (x);
+            auto& p = spectrumKernel_[static_cast<std::size_t> (i)];
+            p.first = std::max (1, static_cast<int> (std::floor (hz * lowFactor / spectrumBinHz_)));
+            const int last = std::min (count - 1, static_cast<int> (std::ceil (hz * highFactor / spectrumBinHz_)));
+            p.nearest = std::clamp (static_cast<int> (std::round (hz / spectrumBinHz_)), 1, count - 1);
+            p.weights.resize (static_cast<std::size_t> (std::max (0, last - p.first + 1)));
+            for (int bin = p.first; bin <= last; ++bin)
+            {
+                const double distance = std::log (bin * static_cast<double> (spectrumBinHz_) / hz) / sigma;
+                p.weights[static_cast<std::size_t> (bin - p.first)] = static_cast<float> (std::exp (-0.5 * distance * distance));
+            }
+        }
+    }
+    using SpectrumBins = std::array<float, Analysis::SpectrumAnalyzerCore::kSpectrumBins>;
+    static void prepareSpectrumPower (const SpectrumBins& source, SpectrumBins& power) noexcept
+    {
+        for (std::size_t i = 0; i < source.size(); ++i)
+            power[i] = std::isfinite (source[i])
+                ? static_cast<float> (std::pow (10.0, source[i] * 0.1))
+                : -1.0f;
+    }
+    float renderSpectrumDb (int sample, const SpectrumBins& power, const SpectrumBins& source) const noexcept
+    {
+        const auto& p = spectrumKernel_[static_cast<std::size_t> (sample)];
+        double sum = 0.0, weightSum = 0.0;
+        for (std::size_t k = 0; k < p.weights.size(); ++k)
+        {
+            const float v = power[static_cast<std::size_t> (p.first) + k];
+            if (v < 0.0f) continue;
+            sum += static_cast<double> (v) * p.weights[k];
+            weightSum += p.weights[k];
+        }
+        return weightSum > 1.0e-8
+            ? static_cast<float> (10.0 * std::log10 (std::max (1.0e-13, sum / weightSum)))
+            : source[static_cast<std::size_t> (p.nearest)];
+    }
     void drawSpectrum (juce::Graphics& g)
     {
         if (! spectrumReady_) return;
@@ -4262,14 +4339,16 @@ private:
         const float firstMeasuredX = measuredDomain.getStart();
         const float lastMeasuredX = measuredDomain.getEnd();
         if (lastMeasuredX <= firstMeasuredX) return;
-        const int count = Analysis::SpectrumAnalyzerCore::kSpectrumBins;
+        const int points = std::clamp (getWidth() / 2, 160, 950);
+        prepareSpectrumKernel (points, firstMeasuredX, lastMeasuredX);
         for (int mode = 0; mode < 2; ++mode)
         {
             if (! spectrumShown_[mode]) continue;
+            const auto& source = spectrum_[static_cast<std::size_t> (mode)];
+            prepareSpectrumPower (source, spectrumRenderPower_);
             juce::Path spectrum;
             bool begun = false;
             const float bottom = static_cast<float> (graph_.getBottom() - 25);
-            const int points = std::clamp (getWidth() / 2, 160, 950);
             float firstDrawnX = firstMeasuredX, lastDrawnX = firstMeasuredX;
             for (int sample = 0; sample <= points; ++sample)
             {
@@ -4286,7 +4365,7 @@ private:
                 if (hz < 20.0) continue;
                 // Log-frequency power integration of ACTUAL FFT bins.
                 // Raw PRE/POST values remain untouched and testable.
-                const float db = displayedSpectrumDb (mode, hz);
+                const float db = renderSpectrumDb (sample, spectrumRenderPower_, source);
                 if (! std::isfinite (db)) continue;
                 const float y = bottom
                     - (std::clamp (db, -108.0f, -8.0f) + 108.0f)
@@ -4324,6 +4403,8 @@ private:
             if (peakHoldEnabled_ && heldPeakReady_[static_cast<std::size_t> (mode)])
             {
                 juce::Path peakPath, dashed;
+                const auto& held = heldPeaks_[static_cast<std::size_t> (mode)];
+                prepareSpectrumPower (held, spectrumRenderPower_);
                 bool first = true;
                 for (int sample = 0; sample <= points; ++sample)
                 {
@@ -4333,7 +4414,7 @@ private:
                            / static_cast<float> (points);
                     const double hz = xToHz (x);
                     if (hz < 20.0) continue;
-                    const float db = displayedSpectrumDb (mode, hz, true);
+                    const float db = renderSpectrumDb (sample, spectrumRenderPower_, held);
                     if (! std::isfinite (db)) continue;
                     const float y = bottom
                         - (std::clamp (db, -108.0f, -8.0f) + 108.0f)
@@ -6104,6 +6185,11 @@ private:
         heldPeaks_ {};
     std::array<bool, 2> heldPeakReady_ {{ false, false }};
     double spectrumSmoothingOctaves_ = 1.0 / 18.0;
+    int spectrumKernelWidth_ = -1;
+    float spectrumKernelBinHz_ = 0.0f;
+    double spectrumKernelSmoothing_ = 0.0;
+    std::vector<SpectrumKernelPoint> spectrumKernel_;
+    SpectrumBins spectrumRenderPower_ {};
     Analysis::SpectrumTapMode lastAnalyzerMode_ = Analysis::SpectrumTapMode::Closed;
     bool analyzerAutoStarted_ = false;
     std::uint32_t auditionToken_ = 0;
