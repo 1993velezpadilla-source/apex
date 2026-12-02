@@ -2153,8 +2153,20 @@ private:
                 const auto dir = juce::File (workspace).getChildFile ("apex-eq-ui-snapshots");
                 expect (dir.createDirectory().wasOk());
                 juce::Image image (juce::Image::RGB, size.x, size.y, true);
-                juce::Graphics graphics (image);
-                editor->paintEntireComponent (graphics, false);
+                {
+                    // Finish the native graphics context before reading or
+                    // encoding the pixels (Windows image backend may defer).
+                    juce::Graphics graphics (image);
+                    editor->paintEntireComponent (graphics, false);
+                }
+                const auto firstPixel = image.getPixelAt (0, 0);
+                int different = 0;
+                for (int y = 0; y < image.getHeight(); y += 4)
+                    for (int x = 0; x < image.getWidth(); x += 4)
+                        if (image.getPixelAt (x, y) != firstPixel) ++different;
+                expect (different > 100,
+                    "spectral review capture must contain real nonuniform rendered pixels");
+                if (different <= 100) continue;
                 const auto file = dir.getChildFile ("APEX-EQ-SPECTRAL-ACTIVE-"
                     + juce::String (size.x) + "x" + juce::String (size.y) + ".png");
                 auto stream = file.createOutputStream();
