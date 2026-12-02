@@ -4300,6 +4300,7 @@ private:
         if (spectrumKernelWidth_ == getWidth() && spectrumKernelBinHz_ == spectrumBinHz_
             && spectrumKernelSmoothing_ == spectrumSmoothingOctaves_
             && spectrumKernel_.size() == static_cast<std::size_t> (points + 1)) return;
+        ++spectrumRenderRevision_;
         spectrumKernelWidth_ = getWidth();
         spectrumKernelBinHz_ = spectrumBinHz_;
         spectrumKernelSmoothing_ = spectrumSmoothingOctaves_;
@@ -4346,6 +4347,22 @@ private:
             ? static_cast<float> (10.0 * std::log10 (std::max (1.0e-13, sum / weightSum)))
             : source[static_cast<std::size_t> (p.nearest)];
     }
+    const std::vector<float>& cachedSpectrumTrace (int mode, bool peak, int points)
+    {
+        auto& trace = spectrumTraceCache_[static_cast<std::size_t> (mode + (peak ? 2 : 0))];
+        if (trace.revision != spectrumRenderRevision_
+            || trace.db.size() != static_cast<std::size_t> (points + 1))
+        {
+            const auto& source = peak ? heldPeaks_[static_cast<std::size_t> (mode)]
+                                      : spectrum_[static_cast<std::size_t> (mode)];
+            prepareSpectrumPower (source, spectrumRenderPower_);
+            trace.db.resize (static_cast<std::size_t> (points + 1));
+            for (int i = 0; i <= points; ++i)
+                trace.db[static_cast<std::size_t> (i)] = renderSpectrumDb (i, spectrumRenderPower_, source);
+            trace.revision = spectrumRenderRevision_;
+        }
+        return trace.db;
+    }
     void drawSpectrum (juce::Graphics& g)
     {
         if (! spectrumReady_) return;
@@ -4358,8 +4375,7 @@ private:
         for (int mode = 0; mode < 2; ++mode)
         {
             if (! spectrumShown_[mode]) continue;
-            const auto& source = spectrum_[static_cast<std::size_t> (mode)];
-            prepareSpectrumPower (source, spectrumRenderPower_);
+            const auto& trace = cachedSpectrumTrace (mode, false, points);
             juce::Path spectrum;
             bool begun = false;
             const float bottom = static_cast<float> (graph_.getBottom() - 25);
@@ -4379,7 +4395,7 @@ private:
                 if (hz < 20.0) continue;
                 // Log-frequency power integration of ACTUAL FFT bins.
                 // Raw PRE/POST values remain untouched and testable.
-                const float db = renderSpectrumDb (sample, spectrumRenderPower_, source);
+                const float db = trace[static_cast<std::size_t> (sample)];
                 if (! std::isfinite (db)) continue;
                 const float y = bottom
                     - (std::clamp (db, -108.0f, -8.0f) + 108.0f)
@@ -4417,8 +4433,7 @@ private:
             if (peakHoldEnabled_ && heldPeakReady_[static_cast<std::size_t> (mode)])
             {
                 juce::Path peakPath, dashed;
-                const auto& held = heldPeaks_[static_cast<std::size_t> (mode)];
-                prepareSpectrumPower (held, spectrumRenderPower_);
+                const auto& peakTrace = cachedSpectrumTrace (mode, true, points);
                 bool first = true;
                 for (int sample = 0; sample <= points; ++sample)
                 {
@@ -4428,7 +4443,7 @@ private:
                            / static_cast<float> (points);
                     const double hz = xToHz (x);
                     if (hz < 20.0) continue;
-                    const float db = renderSpectrumDb (sample, spectrumRenderPower_, held);
+                    const float db = peakTrace[static_cast<std::size_t> (sample)];
                     if (! std::isfinite (db)) continue;
                     const float y = bottom
                         - (std::clamp (db, -108.0f, -8.0f) + 108.0f)
@@ -4458,12 +4473,14 @@ private:
 
     void clearHeldPeaks() noexcept
     {
+        ++spectrumRenderRevision_;
         for (auto& bins : heldPeaks_) bins.fill (-120.0f);
         heldPeakReady_.fill (false);
     }
     void collectMeasuredPeaks() noexcept
     {
         if (! peakHoldEnabled_ || ! spectrumReady_) return;
+        ++spectrumRenderRevision_;
         for (int mode = 0; mode < 2; ++mode)
         {
             if (! spectrumShown_[static_cast<std::size_t> (mode)]) continue;
@@ -6062,6 +6079,7 @@ private:
             if (capture.discontinuous()
                 || std::abs (capture.binHz() - spectrumBinHz_) > 0.01f)
                 clearHeldPeaks();
+            ++spectrumRenderRevision_;
             spectrumIndex_ = capture.index();
             spectrumBinHz_ = std::max (0.1f, capture.binHz());
             spectrumShown_[0] = capture.preActive() && capture.preDb() != nullptr;
@@ -6204,6 +6222,13 @@ private:
     double spectrumKernelSmoothing_ = 0.0;
     std::vector<SpectrumKernelPoint> spectrumKernel_;
     SpectrumBins spectrumRenderPower_ {};
+    struct SpectrumTraceCache
+    {
+        std::uint64_t revision = 0;
+        std::vector<float> db;
+    };
+    std::uint64_t spectrumRenderRevision_ = 1;
+    std::array<SpectrumTraceCache, 4> spectrumTraceCache_ {};
     Analysis::SpectrumTapMode lastAnalyzerMode_ = Analysis::SpectrumTapMode::Closed;
     bool analyzerAutoStarted_ = false;
     std::uint32_t auditionToken_ = 0;
