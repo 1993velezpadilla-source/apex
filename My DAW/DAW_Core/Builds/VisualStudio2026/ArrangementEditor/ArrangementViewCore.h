@@ -250,6 +250,7 @@ namespace ArrangementEditor
         bool trimAlternatePlaylistClipChecked(const DAW::TrackID&,const juce::String&,int64_t,int64_t);
         bool moveAlternatePlaylistClipChecked(const DAW::TrackID&,const juce::String&,const DAW::ClipID&,int64_t,int64_t);
         int64_t snapPlaylistMoveDestination(int64_t original,int64_t requested) const;
+        bool moveAlternatePlaylistClipToLaneChecked(const DAW::TrackID&,const juce::String&,const juce::String&,const DAW::ClipID&,int64_t,int64_t);
         bool editAlternatePlaylistClipChecked(const DAW::TrackID&,const juce::String&,int64_t,int64_t,bool);
         bool transferPlaylistRangeChecked(const DAW::TrackID&,const juce::String&,const juce::String&,int64_t,int64_t,bool moveSource,int createMode=0);
         bool createPlaylistChecked(const DAW::TrackID&,const juce::String& duplicateSource);

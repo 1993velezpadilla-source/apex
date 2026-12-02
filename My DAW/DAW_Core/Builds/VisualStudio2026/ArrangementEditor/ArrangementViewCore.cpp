@@ -7846,8 +7846,13 @@ namespace ArrangementEditor
 
     bool ArrangementViewCore::moveAlternatePlaylistClipChecked(const DAW::TrackID& trackId,
         const juce::String& lane,const DAW::ClipID& id,int64_t from,int64_t to)
+    {return moveAlternatePlaylistClipToLaneChecked(trackId,lane,lane,id,from,to);}
+
+    bool ArrangementViewCore::moveAlternatePlaylistClipToLaneChecked(const DAW::TrackID& trackId,
+        const juce::String& lane,const juce::String& destinationLane,const DAW::ClipID& id,int64_t from,int64_t to)
     {
-        if (id.isEmpty() || lane.isEmpty() || from<0 || to<0 || from==to
+        if (id.isEmpty() || lane.isEmpty() || destinationLane.isEmpty() || from<0 || to<0
+            || (from==to && lane==destinationLane)
             || m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy
             || !m_engineTrackManager || !m_engineClipManager || !m_engineAudioFiles
             || !glueProjectFile || !glueTransportStopped || !glueTransportStopped()) return false;
@@ -7856,12 +7861,13 @@ namespace ArrangementEditor
         auto* clip=dynamic_cast<DAW::AudioClip*>(manager->getClip(id));
         if (!track || !clip || clip->getTrackID()!=trackId || clip->getPlaylistId()!=lane
             || clip->getStartPosition()!=from || lane==track->getMainPlaylistId()
+            || destinationLane==track->getMainPlaylistId()
             || track->getAuditionPlaylistId().isNotEmpty() || !playlistClipUnlocked(id)) return false;
         const auto project=glueProjectFile();const auto rate=m_engineSampleRate;
         const auto manifest=track->getPlaylistState().createCopy();
         auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
         const juce::Component::SafePointer<ArrangementViewCore> safe(this);
-        auto guard=[safe,tracks,manager,files,trackId,lane,id,project,rate,manifest,tuning]()
+        auto guard=[safe,tracks,manager,files,trackId,lane,destinationLane,id,project,rate,manifest,tuning]()
         {
             if (!safe || safe->m_viewOnlyMode || safe->glueRenderBusy || safe->m_voiceCleanerBusy
                 || safe->m_engineTrackManager!=tracks || safe->m_engineClipManager!=manager
@@ -7872,10 +7878,13 @@ namespace ArrangementEditor
                 || (tuning && (!safe->editVocalTuneIntegration || safe->editVocalTuneIntegration()!=tuning)))
                 return false;
             auto* current=tracks->getTrack(trackId);
-            return current && current->getMainPlaylistId()!=lane && current->getAuditionPlaylistId().isEmpty()
+            return current && current->getMainPlaylistId()!=lane
+                && current->getMainPlaylistId()!=destinationLane && current->getAuditionPlaylistId().isEmpty()
                 && playlistMetadataMatches(current->getPlaylistState(),manifest)
                 && std::any_of(current->getPlaylists().begin(),current->getPlaylists().end(),
-                    [&](const auto& p){return p.id==lane;});
+                    [&](const auto& p){return p.id==lane;})
+                && std::any_of(current->getPlaylists().begin(),current->getPlaylists().end(),
+                    [&](const auto& p){return p.id==destinationLane;});
         };
         if (!guard()) return false;
         auto originals=captureCopyAudioById({id});
@@ -7898,7 +7907,7 @@ namespace ArrangementEditor
                 safe->onClipEditInfoChanged(applied?"Moved alternate clip":"Alternate clip move undone");
         };
         return DAW::CommandManager::getInstance().executeChecked(
-            std::make_unique<ClipCheckedPlaylistTimelineMove>(*manager,*files,original,to,guard,changed,fx));
+            std::make_unique<ClipCheckedPlaylistTimelineMove>(*manager,*files,original,to,guard,changed,fx,destinationLane));
     }
 
     bool ArrangementViewCore::splitAlternatePlaylistClipChecked(const DAW::TrackID& trackId,
@@ -7952,7 +7961,9 @@ namespace ArrangementEditor
             int64_t a=0,b=0;
             if (!playlistClipSpan(*item,a,b)) return false;
             if (split ? (cursor<=a || cursor>=b) : (selectionEnd<=a || cursor>=b)) continue;
-            if (!split && (cursor<a || selectionEnd>b || (cursor==a && selectionEnd==b))) return false;
+            if (!split && (cursor==a && selectionEnd==b)) return false;
+            if (!split && (cursor<a || selectionEnd>b)
+                && !((cursor<a && selectionEnd==b)||(cursor==a && selectionEnd>b))) return false;
             auto* audio=dynamic_cast<DAW::AudioClip*>(item);
             if (id.isNotEmpty() || !audio || !playlistClipUnlocked(item->getID())
                 || audio->getAutoCrossfadeState().hasAnyRange()
@@ -7978,8 +7989,14 @@ namespace ArrangementEditor
                 || !planPlaylistReplacementTails(originals.front(),cursor,end,rate,pieces,dest,true)
                 || pieces.size()!=2 || dest.size()!=2) return false;
         }
-        else if (!planPlaylistReplacementTails(originals.front(),cursor,selectionEnd,rate,pieces,dest,true)
-            || pieces.size()!=1 || dest.size()!=1) return false;
+        else
+        {
+            const bool extending=cursor<begin || selectionEnd>end;
+            const bool planned=extending
+                ? planPlaylistIdentityExtension(originals.front(),cursor,selectionEnd,rate,pieces,dest)
+                : planPlaylistReplacementTails(originals.front(),cursor,selectionEnd,rate,pieces,dest,true);
+            if(!planned || pieces.size()!=1 || dest.size()!=1) return false;
+        }
         auto preflight=playlistReplacementPreflight(*manager,playlistOriginalSpans(originals),
             playlistCopySpans(pieces,dest),guard);
         auto copyGuard=[guard,manager,pieces,dest,safe]()

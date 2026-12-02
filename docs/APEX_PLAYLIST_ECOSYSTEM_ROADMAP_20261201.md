@@ -129,3 +129,11 @@ Share the native arranger grid and horizontal lock with alternate timeline movem
 ## Alternate lane direct edge Trim — staged (runtime pending)
 
 Shift+Alt+drag near an alternate clip edge or the one-shot Arm Touch Trim action previews an inward trim. The existing checked Trim callback commits only on release, with the native snap/horizontal-lock policy, source context guard, single history entry, multitouch cancellation and Escape. Outward extension is intentionally not enabled. Tests simulate actual mouse edge drags for both edges, cancellation, no mutation during preview and outward no-op. Device touch and Windows integration remain pending. No DSP/Tools or original WAV changes.
+
+## Cross-playlist drag — staged (runtime pending)
+
+Extend existing identity-preserving stopped-transport movement to a different visible alternate lane of the same track. Preview follows the destination row, vertical-only drops preserve sample start, diagonal drops use existing snap, and the same checked command validates source/destination collisions and stable history. Both lanes must remain alternate, with no audition, incompatible DSP or automation. Main, other tracks and occupied intervals are excluded. Added 12 cross-lane PCM/history scenarios, including same-time and shifted moves, destination collision rejection and late-source recording protection. No runtime or physical Android certification claimed. No changes to Tools or source WAVs.
+
+## Direct edge extension — staged (runtime pending)
+
+Allow one-edge outward trim for integer-stride identity audio, preserving original reader indices in forward/reverse. Clamp preview to available cached source samples and timeline zero; a fade on the expanded edge, legacy inconsistent offsets, fractional stride, active normalization, additional DSP or automation fail closed. Extension shares the existing checked replacement/history transaction and collision preflight. Added 12 source-index fixtures and actual panel outward clamp test. The new clip receives a new ID, original restored by Undo. Physical touch, real PCM/history extension and Windows validation remain pending. No source WAV writes or DSP/Tools changes.

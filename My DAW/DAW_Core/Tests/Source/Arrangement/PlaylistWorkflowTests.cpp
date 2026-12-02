@@ -296,7 +296,12 @@ public:
         expect(panel.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)));
         panel.mouseUp(edgeEvent(305,265));expectEquals(edgeCalls,2);
         panel.mouseDown(edgeEvent(265,265));panel.mouseDrag(edgeEvent(245,265));
-        panel.mouseUp(edgeEvent(245,265));expectEquals(edgeCalls,2); // outward trim is a no-op
+        panel.mouseUp(edgeEvent(245,265));expectEquals(edgeCalls,2); // legacy offset is not a proven source window
+        clip->setSourceStartSample(20);
+        panel.onTrimChecked=[&](const DAW::TrackID&,const juce::String&,int64_t first,int64_t last)
+        {expectEquals(first,int64_t(80));expectEquals(last,int64_t(280));++edgeCalls;return true;};
+        panel.mouseDown(edgeEvent(265,265));panel.mouseDrag(edgeEvent(225,265));
+        expectEquals(edgeCalls,2);panel.mouseUp(edgeEvent(225,265));expectEquals(edgeCalls,3);
     }
 };
 static PlaylistWorkflowTests playlistWorkflowTests;
@@ -325,6 +330,54 @@ public:
     }
 };
 static PlaylistMoveSnapTests playlistMoveSnapTests;
+
+class PlaylistIdentityExtensionTests final : public juce::UnitTest
+{
+public:
+    PlaylistIdentityExtensionTests():juce::UnitTest("playlist.extension.source.phase.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using Reader=DAW::SoundEngine::ApexIdentityFallbackReadPlanCore;
+        for(bool reverse:{false,true}) for(int stride:{1,2,3})
+            for(bool left:{false,true})
+        {
+            beginTest("Extension retains original reader indices and source bounds");
+            DAW::AudioClip clip("extension","Extension");
+            clip.setStartPosition(100);clip.setLength(200);
+            clip.setSourceOffset(60*stride);clip.setSourceStartSample(60*stride);
+            clip.setSourceEndSample(260*stride);clip.setReversed(reverse);
+            clip.setFadeInLength(left?0:10);clip.setFadeOutLength(left?10:0);
+            auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            pcm->sampleRate=48000*stride;pcm->buffer.setSize(1,320*stride);
+            ClipCheckedCopy::Snapshot snapshot;
+            snapshot.id=clip.getID();snapshot.state=clip.getState();snapshot.audio=pcm;
+            std::vector<ClipCheckedCopy::Snapshot> pieces;
+            std::vector<ClipCheckedCopy::Destination> dest;
+            const int64_t a=left?60:100,b=left?300:340;
+            const bool ok=planPlaylistIdentityExtension(snapshot,a,b,48000,pieces,dest);
+            expect(ok);if(!ok)continue;
+            DAW::AudioClip extended("extended","Extended");extended.restoreState(pieces.front().state);
+            expectEquals(extended.getLength(),int64_t(240));
+            expectEquals(extended.getFadeInLength(),clip.getFadeInLength());
+            expectEquals(extended.getFadeOutLength(),clip.getFadeOutLength());
+            for(int k=0;k<200;++k)
+            {
+                const auto old=Reader::makeReadPlan(0,k,stride,reverse,60*stride,260*stride,320*stride);
+                const auto now=Reader::makeReadPlan(left?40:0,k,stride,reverse,
+                    extended.getSourceStartSample(),extended.getSourceEndSample(),320*stride);
+                expect(old.valid && now.valid && old.sourceIndex==now.sourceIndex);
+            }
+            pieces.clear();dest.clear();
+            expect(!planPlaylistIdentityExtension(snapshot,left?0:100,left?300:400,48000,pieces,dest));
+            expect(pieces.empty() && dest.empty());
+            clip.setFadeInLength(10);clip.setFadeOutLength(10);
+            snapshot.state=clip.getState();
+            expect(!planPlaylistIdentityExtension(snapshot,a,b,48000,pieces,dest));
+        }
+    }
+};
+static PlaylistIdentityExtensionTests playlistIdentityExtensionTests;
 
 // Use the actual Main and alternate renderers with the same source, rather
 // than testing a second implementation of the coordinate formula. The high
@@ -810,7 +863,7 @@ public:
     {
         juce::ScopedJuceInitialiser_GUI gui;
         for (bool reverse : {false,true}) for(int sourceRate : {44100,48000,96000})
-            for(int edit : {0,1,2,3,4})
+            for(int edit : {0,1,2,3,4,5,6})
         {
             beginTest("Checked alternate split/trim exact PCM and one undo; rate="+juce::String(sourceRate)
                 +" reverse="+juce::String(reverse?1:0)+" edit="+juce::String(edit));
@@ -835,11 +888,13 @@ public:
             auto* clip=clips.createAudioClip("Phrase",juce::File());
             if (!track || !clip){expect(false);return;}
             const auto lane=track->createPlaylist();
+            const auto destinationLane=track->createPlaylist();
             track->showPlaylistAsMain("main");track->setTargetPlaylist("main");
             constexpr int frames=960,cut=320;
             const int keepFirst=edit==1 || edit==3?cut:0;
             const int keepLast=edit==2 || edit==3?2*cut:frames;
             constexpr int moveBy=160;
+            const int displacement=edit==5?0:moveBy;
             const int sourceLength=frames*sourceRate/48000;
             clip->setTrackID(track->getID());clip->setPlaylistId(lane);
             clip->setLength(frames);clip->setSourceOffset(0);clip->setSourceStartSample(0);
@@ -852,13 +907,13 @@ public:
             const auto id=clip->getID();
             files.shareSnapshotForClip(pcm,id);
             const auto original=clip->getState().createCopy();
-            auto render=[&]()
+            auto render=[&](const juce::String& renderLane)
             {
                 std::vector<float> result(frames+moveBy,0);
                 for(auto* item:clips.getClipsOnTrack(track->getID()))
                 {
                     auto* audio=dynamic_cast<DAW::AudioClip*>(item);
-                    if (!audio || audio->getPlaylistId()!=lane) continue;
+                    if (!audio || audio->getPlaylistId()!=renderLane) continue;
                     const auto n=static_cast<int>(audio->getLength());
                     ArrangementEditor::GlueRender::StaticClipDsp dsp;
                     juce::AudioBuffer<float> block(2,n);
@@ -872,7 +927,7 @@ public:
                 }
                 return result;
             };
-            const auto before=render();
+            const auto before=render(lane);
             expect(!core.splitAlternatePlaylistClipChecked(track->getID(),"main",cut));
             expect(!core.splitAlternatePlaylistClipChecked(track->getID(),lane,0));
             expect(!core.splitAlternatePlaylistClipChecked(track->getID(),lane,10)); // partial fade
@@ -888,17 +943,33 @@ public:
             expect(!core.moveAlternatePlaylistClipChecked(track->getID(),lane,id,1,moveBy));
             expect(!core.moveAlternatePlaylistClipChecked(track->getID(),lane,id,0,-1));
             expect(!history.canUndo());
-            const bool applied=edit==4
+            expect(!core.moveAlternatePlaylistClipToLaneChecked(track->getID(),lane,"main",id,0,0));
+            expect(!core.moveAlternatePlaylistClipToLaneChecked(track->getID(),lane,"missing",id,0,0));
+            if(edit>=5)
+            {
+                auto* obstacle=clips.createAudioClip("Destination collision",juce::File());
+                if(!obstacle){expect(false);return;}
+                obstacle->setTrackID(track->getID());obstacle->setPlaylistId(destinationLane);
+                obstacle->setStartPosition(displacement);obstacle->setLength(20);
+                const auto obstacleId=obstacle->getID();
+                expect(!core.moveAlternatePlaylistClipToLaneChecked(track->getID(),lane,destinationLane,id,0,displacement));
+                expect(!history.canUndo());
+                expect(clips.deleteClip(obstacleId));
+            }
+            const bool applied=edit>=5
+                ? core.moveAlternatePlaylistClipToLaneChecked(track->getID(),lane,destinationLane,id,0,displacement)
+                : edit==4
                 ? core.moveAlternatePlaylistClipChecked(track->getID(),lane,id,0,moveBy)
                 : edit==0 ? core.splitAlternatePlaylistClipChecked(track->getID(),lane,cut)
                 : core.trimAlternatePlaylistClipChecked(track->getID(),lane,keepFirst,keepLast);
             expect(applied);
             if(!applied)continue;
             expect(clips.getClipsOnTrack(track->getID()).size()==(edit==0?2:1));
-            if(edit==4)
+            if(edit>=4)
             {
                 expect(clips.getClip(id)==clip);
-                expect(clip->getStartPosition()==moveBy);
+                expect(clip->getStartPosition()==displacement);
+                expect(clip->getPlaylistId()==(edit>=5?destinationLane:lane));
                 auto* obstacle=clips.createAudioClip("Late recording",juce::File());
                 if(obstacle)
                 {
@@ -912,10 +983,11 @@ public:
             const auto after=clips.getState().createCopy();
             for(int cycle=0;cycle<8;++cycle)
             {
-                const auto current=render();
+                const auto current=render(edit>=5?destinationLane:lane);
+                if(edit>=5)for(float sample:render(lane))expectEquals(sample,0.f);
                 for(int i=0;i<frames+moveBy;++i)
-                    expectEquals(current[size_t(i)],edit==4
-                        ? (i>=moveBy?before[size_t(i-moveBy)]:0.0f)
+                    expectEquals(current[size_t(i)],edit>=4
+                        ? (i>=displacement?before[size_t(i-displacement)]:0.0f)
                         : (i>=keepFirst && i<keepLast?before[size_t(i)]:0.0f));
                 if(!history.undo()){expect(false);break;}
                 expect(clips.getClip(id)!=nullptr && clips.getClip(id)->getState().isEquivalentTo(original));
