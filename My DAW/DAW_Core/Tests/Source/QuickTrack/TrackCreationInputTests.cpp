@@ -683,6 +683,8 @@ public:
             const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
             expect(loaded.success);if(!loaded.success)return;
             clip->setTrackID(track->getID());
+            clip->setPlaylistId("main");
+            clip->setPlaylistAudible(true);
             clip->setLength(65536);clip->setStartPosition(0);
             clip->setSourceStartSample(0);clip->setSourceEndSample(65536);
             clip->setGain(1.f);
@@ -725,6 +727,36 @@ public:
             automation.setLaneEnabled(track->getID(),
                 DAW::AutomationLaneCore::makeClipPanParameterId("other"),true);
             expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::Idle);
+            beginTest("Managed audit suspension and recovery leave real routed master unchanged");
+            juce::AudioBuffer<float> reference(2,512),suspended(2,512),resumed(2,512);
+            const auto prior=h.engine.playlistAuditCountsForTests();
+            h.processInto(reference);
+            const auto active=h.engine.playlistAuditCountsForTests();
+            expect(reference.getMagnitude(0,0,512)>0.01f);
+            expect(active.compared==prior.compared+1);
+            expect(active.mismatched==prior.mismatched);
+            // Disabled automation still makes the descriptor ineligible,
+            // but the legacy output must remain identical.
+            automation.setLaneEnabled(track->getID(),parameter,false);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::InvalidCapture);
+            h.processInto(suspended);
+            const auto inactive=h.engine.playlistAuditCountsForTests();
+            expect(inactive.compared==active.compared);
+            automation.clearLane(track->getID(),parameter);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::Published);
+            h.processInto(resumed);
+            const auto recovered=h.engine.playlistAuditCountsForTests();
+            expect(recovered.compared==active.compared+1);
+            expect(recovered.mismatched==active.mismatched);
+            expect(recovered.transitions==active.transitions);
+            for(int ch=0;ch<2;++ch)
+                for(int sample=0;sample<512;++sample)
+                {
+                    expectWithinAbsoluteError(suspended.getSample(ch,sample),
+                        reference.getSample(ch,sample),1.0e-6f);
+                    expectWithinAbsoluteError(resumed.getSample(ch,sample),
+                        reference.getSample(ch,sample),1.0e-6f);
+                }
             h.engine.setAutomationManager(nullptr);
             h.engine.setClipRegionPluginCore(nullptr);
             h.transport.stop();
