@@ -16,7 +16,7 @@ public:
         addAndMakeVisible(stopButton);stopButton.setButtonText("STOP / MUTE");
         stopButton.onClick=[this]{stop();};
         addAndMakeVisible(status);status.setJustificationType(juce::Justification::centredLeft);
-        status.setText("STARTUP FIX • MUTED — configure audio.",juce::dontSendNotification);
+        status.setText("Muted - configure audio.",juce::dontSendNotification);
         addAndMakeVisible(view);
         view.setScrollBarsShown(true,true);
         addAndMakeVisible(audioPage);
@@ -49,20 +49,23 @@ public:
         if(devices)devices->closeAudioDevice();
         headphones.setToggleState(false,juce::dontSendNotification);
         updateButtons();
-        status.setText("MUTED — app suspended. Configure again.",juce::dontSendNotification);
+        status.setText("Muted - app suspended. Configure again.",juce::dontSendNotification);
     }
     void resume(){foreground=true;updateButtons();}
-    void paint(juce::Graphics& g) override{g.fillAll(juce::Colour::fromRGB(5,11,19));}
+    void paint(juce::Graphics& g) override{g.fillAll(juce::Colour(0xff05070c));}
     void resized() override{
-        auto b=getLocalBounds().reduced(6);
-        auto top=b.removeFromTop(44);
+        auto b=safeBounds().reduced(4);
+        lastSafe=safeBounds();
+        // Standalone safety controls are outside the plug-in, never overlay knobs.
+        auto top=b.removeFromBottom(44);
         const int third=top.getWidth()/3;
         tuneTab.setBounds(top.removeFromLeft(third).reduced(2));
         audioTab.setBounds(top.removeFromLeft(third).reduced(2));
         stopButton.setBounds(top.reduced(2));
-        status.setBounds(b.removeFromBottom(34));
+        status.setBounds(b.removeFromBottom(22));
         view.setBounds(b);
-        const int width=std::max(320,b.getWidth()-view.getScrollBarThickness());
+        view.setScrollBarsShown(showAudio,false);
+        const int width=std::max(1,b.getWidth()-(showAudio?view.getScrollBarThickness():0));
         if(showAudio){
             if(view.getViewedComponent()!=&audioPage)view.setViewedComponent(&audioPage,false);
             audioPage.setSize(width,std::max(580,b.getHeight()));
@@ -74,7 +77,8 @@ public:
             if(selector)selector->setBounds(a.reduced(1));
         }else if(editor){
             if(view.getViewedComponent()!=editor.get())view.setViewedComponent(editor.get(),false);
-            editor->setSize(width,std::max(460,b.getHeight()-2));
+            editor->setSize(width,std::max(1,b.getHeight()));
+            view.setViewPosition(0,0);
         }
         tuneTab.setToggleState(!showAudio,juce::dontSendNotification);
         audioTab.setToggleState(showAudio,juce::dontSendNotification);
@@ -91,6 +95,17 @@ private:
     juce::TextButton tuneTab,audioTab,configure,start,stopButton;
     juce::ToggleButton headphones;
     bool showAudio=true,foreground=true,configured=false,listening=false,permissionPending=false;
+    juce::Rectangle<int> lastSafe;
+    juce::Rectangle<int> safeBounds() const {
+        auto local=getLocalBounds();
+        if(getPeer())if(auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds())){
+            auto safe=display->userArea;
+            display->safeAreaInsets.subtractFrom(safe);
+            const auto origin=getScreenBounds().getPosition();
+            local=local.getIntersection(safe.translated(-origin.x,-origin.y));
+        }
+        return local;
+    }
     void updateButtons(){
         configure.setEnabled(foreground&&!configured&&!permissionPending);
         start.setEnabled(foreground&&configured&&!listening&&headphones.getToggleState());
@@ -150,16 +165,17 @@ private:
             status.setText("Cannot arm. Use 8–96 kHz.",juce::dontSendNotification);return;
         }
         listening=true;updateButtons();
-        status.setText("LIVE • 100% wet • "+juce::String(d->getCurrentSampleRate(),0)+" Hz / "+juce::String(d->getCurrentBufferSizeSamples()),juce::dontSendNotification);
+        status.setText("Live | 100% wet | "+juce::String(d->getCurrentSampleRate(),0)+" Hz / "+juce::String(d->getCurrentBufferSizeSamples()),juce::dontSendNotification);
         showAudio=false;resized();
     }
     void stop(){
         if(monitor)monitor->disarm();
         if(listening){devices->removeAudioCallback(monitor.get());listening=false;}
-        status.setText("MUTED — monitoring stopped.",juce::dontSendNotification);
+        status.setText("Muted - monitoring stopped.",juce::dontSendNotification);
         updateButtons();
     }
     void timerCallback() override{
+        if(safeBounds()!=lastSafe)resized();
         if(listening&&(!monitor||!monitor->isArmed())){
             stop();headphones.setToggleState(false,juce::dontSendNotification);
             updateButtons();
@@ -171,7 +187,7 @@ private:
 class App final : public juce::JUCEApplication {
     class Window final : public juce::DocumentWindow {
     public:
-        Window():juce::DocumentWindow("APEX Live Tune V3 Research",juce::Colour::fromRGB(5,11,19),0){
+        Window():juce::DocumentWindow("APEX Live Tune V3 Research",juce::Colour(0xff05070c),0){
             setContentOwned(new Panel(),true);
             setUsingNativeTitleBar(true);
             setFullScreen(true);setVisible(true);
