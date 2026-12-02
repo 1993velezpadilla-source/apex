@@ -1156,7 +1156,8 @@ public:
                 masterWasProcessed_ = false;
                 if(playlistCallbackAudit_)
                     playlistCallbackAudit_->begin(effectivePosition,numSamples,sampleRate_,
-                        effectivePlaying,transportDiscontinuous || playlistExplicitSeek);
+                        effectivePlaying,transportDiscontinuous || playlistExplicitSeek,
+                        transport_->playlistTransportEpoch());
                 processWithSnapshot(snap.get(), output, numSamples, effectivePlaying, effectivePosition, anySolo, fbSnap.get(), automationSnap.get());
                 if(playlistCallbackAudit_)playlistCallbackAudit_->end();
                 apexSoundEngineCore_.finalizeMasterContract(masterWasProcessed_, renderContext, output);
