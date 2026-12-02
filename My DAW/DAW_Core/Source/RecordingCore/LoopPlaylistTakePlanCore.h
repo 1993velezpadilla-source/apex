@@ -1,5 +1,6 @@
 #pragma once
-#include <JuceHeader.h>
+#include <algorithm>
+#include <cstdint>
 #include <vector>
 
 namespace DAW
@@ -39,11 +40,11 @@ struct LoopPlaylistTakePlanCore final
         // Limit clip and playlist allocation even on corrupted transport data.
         if (additional >= 1024)
             return passes;
-        passes.reserve((size_t)(1 + additional));
+        passes.reserve(static_cast<std::size_t>(1 + additional));
         passes.push_back({ 0, firstPassLength, recordTimelineStart });
         for (int64_t offset = firstPassLength; offset < capturedSamples;)
         {
-            const int64_t length = juce::jmin(loopLength, capturedSamples - offset);
+            const int64_t length = std::min(loopLength, capturedSamples - offset);
             passes.push_back({ offset, length, loopStart });
             offset += length;
         }
