@@ -273,3 +273,8 @@ V10.7 and V10.8 all workflows passed. QA-only explicit AudioEngine entry point p
 ### V11.0 — segmented master PDC sample proof (staged)
 
 Add independent chronological PCM oracle for the actual MasterPdcCore at 1, 73, 733 and 4097 samples of declared latency, 100,000 stereo frames per delay, variable partitions, scratch chunking and repeated ring wraps. Add routed AudioEngine fixture with a silent track reporting 73 samples of latency and a newly audible source: prewarm the compensation ring, dispatch a 512-sample output across 192/192/128-sample loop segments, verify initial silent delayed history, subsequent audible signal, finite PCM and exact final cursor. This fixture tests legacy master compensation with synthetic latency metadata, not an actual external plugin or V2 graph authority handoff. No production PDC or loop changes. V10.9 workflow list was empty at initial check; V11.0 certification pending.
+
+
+### V11.1 — hosted physical latency fixture (staged)
+
+Under existing APEX_ENABLE_TEST_HOOKS, add a real JUCE AudioPluginInstance with a fixed 73-sample stereo delay ring and matching reported latency. Exercise the production PluginChainCore host path across 48 variable blocks and compare every output sample to a chronological delay oracle. Publish the actual chain and reported latency into the AudioEngine and verify the hosted processor consumes exactly 512 frames across 192/192/128 loop segments; budget rejection consumes no frames. No external VST binary, no production plugin code changes and no graph PDC V2 authority handoff proof. V10.9/V11.0 workflow lists still empty when checked; V11.1 pending.
