@@ -630,11 +630,14 @@ public:
             bool accept=true;
             int attempts=0;
             std::unique_ptr<const Snapshot> active;
+            std::function<void()> afterPublish;
             bool publish(std::unique_ptr<const Snapshot>& next) noexcept
             {
                 ++attempts;
                 if(!accept)return false;
-                active=std::move(next);return true;
+                active=std::move(next);
+                if(afterPublish)afterPublish();
+                return true;
             }
         } sink;
         auto proof=[](const DAW::AudioClip&)
@@ -680,6 +683,30 @@ public:
         sync.invalidate();
         expect(!sync.current());
         expect(tick(3,44100)==Sync::Status::Published);
+        beginTest("Delayed revisions cannot re-stage obsolete capture or flush pending work");
+        sink.accept=false;
+        expect(tick(5)==Sync::Status::Deferred);
+        const auto last=sync.publishedGeneration();
+        const int attempted=sink.attempts;
+        sink.accept=true;
+        expect(tick(4)==Sync::Status::Suspended);
+        expect(!sync.current());
+        expectEquals(sink.attempts,attempted);
+        expect(sync.publishedGeneration()==last);
+        expect(tick(4)==Sync::Status::Suspended);
+        expect(tick(5)==Sync::Status::Published);
+        expect(tick(5)==Sync::Status::Idle);
+        expect(tick(7,48000,false)==Sync::Status::Suspended);
+        expect(tick(6)==Sync::Status::Suspended);
+        expect(tick(7)==Sync::Status::Published);
+        beginTest("Publication cannot certify a candidate if its source stamp changed");
+        sink.afterPublish=visibility;
+        expect(tick(8)==Sync::Status::Suspended);
+        expect(!sync.current());
+        sink.afterPublish={};
+        expect(tick(8)==Sync::Status::Published);
+        expect(sync.current());
+        expect(tick(8)==Sync::Status::Idle);
     }
 };
 static PlaylistTrackSynchronizerTests playlistTrackSynchronizerTests;

@@ -10,6 +10,7 @@
 #include "../SoundEngineCore/ApexClipGainFadeCore.h"
 #include "../SoundEngineCore/PlaylistCallbackAudit.h"
 #include "../SoundEngineCore/PlaylistAuditSession.h"
+#include <array>
 #include "AudioFileManager.h"
 #include "VolumeRampCore.h"
 #include "ConnectionGainRampCore.h"
@@ -139,6 +140,9 @@ public:
         playlistAuditSession_.reset();
         playlistAuditTrack_=nullptr;
         playlistAuditTrackId_.clear();
+        playlistAuditProofKnown_=false;
+        playlistAuditProofEligible_=false;
+        playlistAuditClipStamps_.clear();
         playlistCallbackAudit_=std::move(audit);
     }
 
@@ -177,12 +181,19 @@ public:
     // Conservative real-engine eligibility for a drained diagnostic tick.
     // Never inspect the audio-thread ramp maps while callbacks can run.
     // Check per-clip processing attachments in a stable, drained interval.
-    // Caller must invalidate/advance revision on attachment edits.
+    // Recheck track-wide attachment/steady-ramp eligibility each drained tick.
+    // Compare exact render parameters and audible order, not UI metadata.
     SoundEngine::PlaylistAuditSession::Status tickDrainedPlaylistAuditForTests(
         uint64_t revision,bool callbacksDrained,bool stable)
     {
         using Status=SoundEngine::PlaylistAuditSession::Status;
         if(!callbacksDrained || !stable)
+        {
+            invalidatePlaylistAuditSessionForTests();
+            return Status::Suspended;
+        }
+        if(!playlistAuditSession_ || !tracks_ || !clips_ ||
+           tracks_->getTrack(playlistAuditTrackId_)!=playlistAuditTrack_)
         {
             invalidatePlaylistAuditSessionForTests();
             return Status::Suspended;
@@ -234,10 +245,47 @@ public:
                 || !panIt->second.initialised || panIt->second.smoothedPan==targetPan;
             return Eligibility{true,gainSteady && panSteady};
         };
-        return tickPlaylistAuditSessionForTests(revision,true,proof);
+        // Entire track must be eligible. A change in this aggregate proof
+        // forces a fresh capture even if editor/visibility/cache revisions
+        // did not advance (e.g. Vocal Tune or automation attachment edits).
+        bool eligible=true;
+        std::vector<PlaylistAuditClipStamp> stamps;
+        {
+            const juce::ScopedLock lock(clips_->getLock());
+            for(auto* item:clips_->getClipsOnTrack(playlistAuditTrackId_))
+            {
+                if(!item){eligible=false;break;}
+                if(item->isMuted() || !item->isPlaylistAudible())continue;
+                const auto* clip=dynamic_cast<const AudioClip*>(item);
+                if(!clip){eligible=false;break;}
+                stamps.push_back(playlistAuditClipStamp(*clip));
+                const auto result=proof(*clip);
+                if(!result.attachmentsAbsent || !result.steadyGainAndPan)
+                {eligible=false;break;}
+            }
+        }
+        if(!playlistAuditProofKnown_ || eligible!=playlistAuditProofEligible_ ||
+           stamps!=playlistAuditClipStamps_)
+            playlistAuditSession_->invalidate();
+        playlistAuditClipStamps_=std::move(stamps);
+        playlistAuditProofKnown_=true;
+        playlistAuditProofEligible_=eligible;
+        // If eligibility is absent, the complete capture must fail; a
+        // previous eligible generation must never be treated as current.
+        return tickPlaylistAuditSessionForTests(revision,true,
+            [&](const AudioClip& clip)
+            {
+                return eligible?proof(clip):
+                    SoundEngine::PlaylistIdentityRenderDescriptor::Eligibility{};
+            });
+    }
+    PlaylistAudit::Counts playlistAuditCountsForTests() const noexcept
+    {
+        return playlistCallbackAudit_?playlistCallbackAudit_->counts():PlaylistAudit::Counts{};
     }
     void invalidatePlaylistAuditSessionForTests() noexcept
     {
+        playlistAuditProofKnown_=false;
         if(playlistAuditSession_)playlistAuditSession_->invalidate();
     }
     void setSubsystems(TrackManager* tracks, ClipManager* clips,
@@ -1254,6 +1302,37 @@ private:
     std::unique_ptr<SoundEngine::PlaylistAuditSession> playlistAuditSession_;
     const Track* playlistAuditTrack_=nullptr;
     TrackID playlistAuditTrackId_;
+    bool playlistAuditProofKnown_=false;
+    bool playlistAuditProofEligible_=false;
+    // Exact, control-thread-only identity input stamp. No hashes, no
+    // serializing UI properties, and no reads from the audio callback.
+    struct PlaylistAuditClipStamp
+    {
+        ClipID id;
+        juce::String lane;
+        std::array<int64_t,10> geometry;
+        std::array<float,6> parameters;
+        std::array<bool,5> flags;
+        bool operator==(const PlaylistAuditClipStamp& other) const noexcept
+        {
+            return id==other.id && lane==other.lane &&
+                   geometry==other.geometry && parameters==other.parameters &&
+                   flags==other.flags;
+        }
+    };
+    static PlaylistAuditClipStamp playlistAuditClipStamp(const AudioClip& clip)
+    {
+        return {clip.getID(),clip.getPlaylistId(),
+            {clip.getStartPosition(),clip.getLength(),clip.getSourceOffset(),
+             clip.getSourceStartSample(),clip.getSourceEndSample(),
+             clip.getFadeInLength(),clip.getFadeOutLength(),
+             clip.getFadeInCurve(),clip.getFadeOutCurve(),clip.getTimePitchMode()},
+            {clip.getGain(),clip.getClipPan(),clip.getPitch(),clip.getTimeStretch(),
+             clip.getFineTuneCents(),clip.getFormantSemitones()},
+            {clip.isReversed(),clip.hasBakedStereoMix(),clip.getPreserveFormants(),
+             clip.isPeakNormalizeActive(),clip.getAutoCrossfadeState().hasAnyRange()}};
+    }
+    std::vector<PlaylistAuditClipStamp> playlistAuditClipStamps_;
     // Published plugin-chain map (C3). pluginChainsBlockSnap_ is refreshed
     // once per block in processWithSnapshot() and used by all chain lookups.
     std::shared_ptr<const PluginChainSnapshotMap> pluginChainsSnapshot_;

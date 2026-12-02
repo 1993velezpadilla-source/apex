@@ -683,6 +683,8 @@ public:
             const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
             expect(loaded.success);if(!loaded.success)return;
             clip->setTrackID(track->getID());
+            clip->setPlaylistId("main");
+            clip->setPlaylistAudible(true);
             clip->setLength(65536);clip->setStartPosition(0);
             clip->setSourceStartSample(0);clip->setSourceEndSample(65536);
             clip->setGain(1.f);
@@ -695,12 +697,12 @@ public:
             // Real callback warmup (no device thread exists in this harness).
             h.transport.play();
             h.processBlocks(40);
-            expect(h.engine.tickDrainedPlaylistAuditForTests(1,true,true)==Status::Published);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(0,true,true)==Status::Published);
             beginTest("Gain edit invalidates settled eligibility until the real ramp catches up");
             clip->setGain(0.5f);
-            expect(h.engine.tickDrainedPlaylistAuditForTests(2,true,true)==Status::InvalidCapture);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(0,true,true)==Status::InvalidCapture);
             h.processBlocks(40);
-            expect(h.engine.tickDrainedPlaylistAuditForTests(3,true,true)==Status::Published);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(0,true,true)==Status::Published);
             beginTest("Connected unrelated processing does not reject an identity clip");
             DAW::AutomationManagerCore automation;
             DAW::ClipRegionPluginCore regionPlugins;
@@ -712,13 +714,75 @@ public:
             beginTest("Own clip automation and legacy track Tape Stop reject capture");
             const auto parameter=DAW::AutomationLaneCore::makeClipPanParameterId(clip->getID());
             automation.setLaneEnabled(track->getID(),parameter,false);
-            expect(h.engine.tickDrainedPlaylistAuditForTests(5,true,true)==Status::InvalidCapture);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::InvalidCapture);
             automation.clearLane(track->getID(),parameter);
-            expect(h.engine.tickDrainedPlaylistAuditForTests(6,true,true)==Status::Published);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::Published);
             automation.setLaneEnabled(track->getID(),DAW::AutomationLaneCore::trackTapeStopParameterId,true);
-            expect(h.engine.tickDrainedPlaylistAuditForTests(7,true,true)==Status::InvalidCapture);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::InvalidCapture);
             automation.clearLane(track->getID(),DAW::AutomationLaneCore::trackTapeStopParameterId);
-            expect(h.engine.tickDrainedPlaylistAuditForTests(8,true,true)==Status::Published);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::Published);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::Idle);
+            // A lane on another clip cannot spuriously invalidate the
+            // already eligible track if nothing else changed.
+            automation.setLaneEnabled(track->getID(),
+                DAW::AutomationLaneCore::makeClipPanParameterId("other"),true);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::Idle);
+            beginTest("Managed audit suspension and recovery leave real routed master unchanged");
+            juce::AudioBuffer<float> reference(2,512),suspended(2,512),resumed(2,512);
+            const auto prior=h.engine.playlistAuditCountsForTests();
+            h.processInto(reference);
+            const auto active=h.engine.playlistAuditCountsForTests();
+            expect(reference.getMagnitude(0,0,512)>0.01f);
+            expect(active.compared==prior.compared+1);
+            expect(active.mismatched==prior.mismatched);
+            // Disabled automation still makes the descriptor ineligible,
+            // but the legacy output must remain identical.
+            automation.setLaneEnabled(track->getID(),parameter,false);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::InvalidCapture);
+            h.processInto(suspended);
+            const auto inactive=h.engine.playlistAuditCountsForTests();
+            expect(inactive.compared==active.compared);
+            automation.clearLane(track->getID(),parameter);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::Published);
+            h.processInto(resumed);
+            const auto recovered=h.engine.playlistAuditCountsForTests();
+            expect(recovered.compared==active.compared+1);
+            expect(recovered.mismatched==active.mismatched);
+            expect(recovered.transitions==active.transitions);
+            for(int ch=0;ch<2;++ch)
+                for(int sample=0;sample<512;++sample)
+                {
+                    expectWithinAbsoluteError(suspended.getSample(ch,sample),
+                        reference.getSample(ch,sample),1.0e-6f);
+                    expectWithinAbsoluteError(resumed.getSample(ch,sample),
+                        reference.getSample(ch,sample),1.0e-6f);
+                }
+            beginTest("Direct clip render edits invalidate even without editor revision");
+            auto tick=[&]{return h.engine.tickDrainedPlaylistAuditForTests(4,true,true);};
+            clip->setName("Display only rename");
+            expect(tick()==Status::Idle);
+            clip->setStartPosition(64);
+            expect(tick()==Status::Published);
+            expect(tick()==Status::Idle);
+            clip->setFadeInLength(32);
+            expect(tick()==Status::Published);
+            clip->setReversed(true);
+            expect(tick()==Status::Published);
+            clip->setPitchTargetFromUI(1.f);
+            expect(tick()==Status::InvalidCapture);
+            expect(tick()==Status::InvalidCapture);
+            clip->setPitchTargetFromUI(0.f);
+            expect(tick()==Status::Published);
+            clip->setMuted(true);
+            expect(tick()==Status::Published);
+            expect(tick()==Status::Idle);
+            clip->setMuted(false);
+            expect(tick()==Status::Published);
+            clip->setPlaylistAudible(false);
+            expect(tick()==Status::Published);
+            clip->setPlaylistAudible(true);
+            expect(tick()==Status::Published);
+            expect(tick()==Status::Idle);
             h.engine.setAutomationManager(nullptr);
             h.engine.setClipRegionPluginCore(nullptr);
             h.transport.stop();
