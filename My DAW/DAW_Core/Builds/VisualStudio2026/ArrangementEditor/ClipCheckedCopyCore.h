@@ -495,6 +495,34 @@ namespace ArrangementEditor
     // the engine. A rounded boundary alone does not prove phase equivalence.
     // Limit the synchronous proof for fractional strides; integral reads
     // retain their constant-time proof, including long recordings.
+    // Exact translation proof for the engine's rounded source index.
+    // Dyadic ratios are exactly representable when the largest integer
+    // numerator product fits the double mantissa. Odd rational denominators
+    // cannot land on half-integer ties; require a conservative error margin
+    // for both division and multiplication before using that fact.
+    inline bool playlistPhaseTranslationProven(double ratio,int64_t length,int64_t lo) noexcept
+    {
+        if (lo==0) return true;
+        constexpr int64_t exactDoubleInteger=9007199254740992LL;
+        for (int64_t q=1;q<=65536;q*=2)
+        {
+            const double scaled=ratio*static_cast<double>(q);
+            if (std::floor(scaled)!=scaled || scaled<1.0) continue;
+            const auto p=static_cast<int64_t>(scaled);
+            if (p>exactDoubleInteger/length) break;
+            return (lo*p)%q==0;
+        }
+        for (int64_t q=3;q<=511;q+=2)
+        {
+            const auto p=std::llround(ratio*q);
+            if (p<=0 || ratio!=static_cast<double>(p)/q) continue;
+            const double error=4.0*std::numeric_limits<double>::epsilon()*ratio*length;
+            if (error>=0.5/static_cast<double>(q)) return false;
+            return (lo*p)%q==0;
+        }
+        return false;
+    }
+
     inline bool playlistIdentitySliceBounds(double ratio,int64_t length,
         int64_t sourceStart,int64_t sourceEnd,int64_t sourceTotal,bool reverse,
         int64_t lo,int64_t hi,int64_t& first,int64_t& last) noexcept
@@ -511,20 +539,44 @@ namespace ArrangementEditor
         first=reverse?sourceEnd-right:sourceStart+left;
         last=reverse?sourceEnd-left:sourceStart+right;
         if(first<sourceStart || last>sourceEnd || last<=first) return false;
-        if (ratio>=1.0 && std::floor(ratio)==ratio) return true;
-        constexpr int64_t maxFractionalProofSamples=262144;
-        if (hi-lo>maxFractionalProofSamples) return false;
         using Reader=DAW::SoundEngine::ApexIdentityFallbackReadPlanCore;
-        for (int64_t i=0;i<hi-lo;++i)
+        const auto sameRead=[&](int64_t i)
         {
             const auto original=Reader::makeReadPlan(lo,static_cast<int>(i),ratio,reverse,
                 sourceStart,sourceEnd,sourceTotal);
             const auto retained=Reader::makeReadPlan(0,static_cast<int>(i),ratio,reverse,
                 first,last,sourceTotal);
-            if (!original.valid || !retained.valid || original.sourceIndex!=retained.sourceIndex)
-                return false;
-        }
+            return original.valid && retained.valid && original.sourceIndex==retained.sourceIndex;
+        };
+        // Translation plus monotonic source indices makes the endpoint
+        // checks sufficient for all interior reads, in either direction.
+        if (playlistPhaseTranslationProven(ratio,length,lo))
+            return sameRead(0) && sameRead(hi-lo-1);
+        constexpr int64_t maxFractionalProofSamples=262144;
+        if (hi-lo>maxFractionalProofSamples) return false;
+        for (int64_t i=0;i<hi-lo;++i)
+            if (!sameRead(i)) return false;
         return true;
+    }
+
+    // Whole stretched clips can retain their editable transform and source
+    // window without introducing a new processing boundary. Keep additional
+    // stateful processors and automation gated until their independent
+    // playback-equivalence tests exist.
+    inline bool playlistWholeProcessedSnapshotSafe(const ClipCheckedCopy::Snapshot& snapshot)
+    {
+        if (!snapshot.audio || !snapshot.state.hasType("AudioClip")) return false;
+        const auto dry=static_cast<int64_t>(static_cast<juce::int64>(snapshot.state.getProperty("length",0)));
+        const auto processed=playlistSnapshotLength(snapshot.state);
+        if (dry<=0 || processed<=0) return false;
+        if (processed==dry) return true;
+        DAW::AudioClip clip(snapshot.id,"Playlist processed source");
+        clip.restoreState(snapshot.state);
+        return std::isfinite(snapshot.audio->sampleRate) && snapshot.audio->sampleRate>0.0
+            && snapshot.audio->getBufferRef().getNumSamples()>0
+            && !clip.isPeakNormalizeActive() && !snapshot.tuning
+            && (!snapshot.fx || snapshot.fx->empty())
+            && snapshot.automation.getNumChildren()==0;
     }
 
     // Build retained destination pieces in project samples. No mutation occurs
@@ -540,10 +592,8 @@ namespace ArrangementEditor
             return false;
         DAW::AudioClip clip(original.id,"Playlist destination");
         clip.restoreState(original.state);
-        const int64_t a=clip.getStartPosition(), length=clip.getLength();
-        // Partial processing is deliberately still gated until retained
-        // samples and processor history can be proven equivalent.
-        if (playlistSnapshotLength(original.state)!=length
+        const int64_t a=clip.getStartPosition(), length=playlistSnapshotLength(original.state);
+        if (!playlistWholeProcessedSnapshotSafe(original)
             || a<0 || length<=0 || a>std::numeric_limits<int64_t>::max()-length) return false;
         const int64_t b=a+length;
         if (b<=begin || a>=end) return false;
@@ -556,6 +606,9 @@ namespace ArrangementEditor
             }
             return true;
         }
+        // Only complete processed clips are transferable. A cut would
+        // restart stretch/pitch state at a new source boundary.
+        if (length!=clip.getLength()) return false;
         // Same-rate identity reads are exact even at one-sample boundaries.
         // Non-identity reads can reset phase/state at the cut; fail closed.
         // Inactive chains contribute no samples. Preserve the editable preset

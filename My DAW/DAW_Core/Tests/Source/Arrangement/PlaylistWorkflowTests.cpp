@@ -564,12 +564,118 @@ public:
         beginTest("Fractional proof is bounded and malformed source bounds fail closed");
         int64_t first=0,last=0;
         expect(!playlistIdentitySliceBounds(0.5,960,0,480,480,false,0,320,first,last));
-        expect(!playlistIdentitySliceBounds(1.5,1000000,0,1500000,1500000,false,0,1000000,first,last));
+        expect(playlistIdentitySliceBounds(1.5,1000000,0,1500000,1500000,false,0,1000000,first,last));
+        expect(!playlistIdentitySliceBounds(1.5,1000000,0,1500000,1500000,false,1,999999,first,last));
         expect(playlistIdentitySliceBounds(2.0,1000000,0,2000000,2000000,false,0,1000000,first,last));
         expect(!playlistIdentitySliceBounds(1.0,960,0,961,961,false,0,320,first,last));
+        beginTest("Long aligned and prefix cuts preserve every rounded source index");
+        for (double ratio : {1.5,2.0,160.0/147.0,147.0/160.0})
+            for (bool reversed : {false,true})
+            {
+                constexpr int64_t length=2940000,origin=37;
+                const int64_t lo=ratio==147.0/160.0?0:294000,hi=lo+588000;
+                const auto end=origin+std::llround(length*ratio),total=end+19;
+                const bool accepted=playlistIdentitySliceBounds(ratio,length,origin,end,total,
+                    reversed,lo,hi,first,last);
+                expect(accepted);
+                if (!accepted) continue;
+                bool equivalent=true;
+                for (int k=0;k<hi-lo && equivalent;++k)
+                {
+                    const auto a=Reader::makeReadPlan(lo,k,ratio,reversed,origin,end,total);
+                    const auto b=Reader::makeReadPlan(0,k,ratio,reversed,first,last,total);
+                    equivalent=a.valid && b.valid && a.sourceIndex==b.sourceIndex;
+                }
+                expect(equivalent);
+            }
     }
 };
 static PlaylistMixedRatePhaseTests playlistMixedRatePhaseTests;
+
+class PlaylistWholeProcessedWorkflowTests final : public juce::UnitTest
+{
+public:
+    PlaylistWholeProcessedWorkflowTests():juce::UnitTest("playlist.processed.whole.history.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        for(float stretch : {0.5f,1.5f,2.0f}) for(bool move : {false,true})
+        {
+            beginTest("Whole processed transfer retains editable state; stretch="
+                +juce::String(stretch)+" move="+juce::String(move?1:0));
+            DAW::TrackManager tracks;
+            DAW::ClipManager clips;
+            DAW::AudioFileManager files;
+            DAW::AutomationManagerCore automation;
+            DAW::ClipRegionPluginCore fx;
+            juce::AudioPluginFormatManager formats;
+            fx.prepare(48000,128);
+            ArrangementEditor::ArrangementViewCore core;
+            core.setAudioEngineBridge(&clips,&files,&tracks,48000,&fx,&formats);
+            core.setAutomationManager(&automation);
+            core.glueTransportStopped=[] {return true;};
+            core.glueHasVocalTuneState=[](const DAW::ClipID&) {return false;};
+            core.glueProjectFile=[] {return juce::File();};
+            auto& history=DAW::CommandManager::getInstance();
+            history.clearHistory();
+            struct Clear { ~Clear(){DAW::CommandManager::getInstance().clearHistory();} } clear;
+            auto* track=tracks.createTrack("Processed take");
+            auto* clip=clips.createAudioClip("Editable stretch",juce::File());
+            if(!track || !clip){expect(false);return;}
+            const auto lane=track->createPlaylist();
+            track->showPlaylistAsMain("main"); track->setTargetPlaylist("main");
+            clip->setTrackID(track->getID()); clip->setPlaylistId(lane);
+            clip->setStartPosition(100); clip->setLength(200);
+            clip->setSourceOffset(0); clip->setSourceStartSample(0); clip->setSourceEndSample(200);
+            clip->setTimeStretch(stretch); clip->setTimePitchMode(DAW::TimePitchModeIds::Stretch);
+            clip->setReversed(true); clip->setFadeInLength(20); clip->setFadeOutLength(10);
+            clip->setFadeInCurve(2); clip->setFadeOutCurve(3);
+            auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            pcm->sampleRate=48000; pcm->buffer.setSize(1,200);
+            for(int i=0;i<200;++i) pcm->buffer.setSample(0,i,float(i)/200.f);
+            const auto id=clip->getID();
+            files.shareSnapshotForClip(pcm,id);
+            const auto original=clip->getState().createCopy();
+            const auto sourceHandle=files.getCachedAudioSnapshot(id);
+            const auto end=100+clip->getProcessedTimelineLength();
+            expect(!core.transferPlaylistRangeChecked(track->getID(),lane,"main",101,end,move,0));
+            expect(!history.canUndo());
+            expect(clips.getClip(id)!=nullptr && clips.getClip(id)->getState().isEquivalentTo(original));
+            const bool transferred=core.transferPlaylistRangeChecked(track->getID(),lane,"main",100,end,move,0);
+            expect(transferred);
+            if(!transferred) continue;
+            DAW::ClipID copied;
+            for(auto* item:clips.getClipsOnTrack(track->getID()))
+                if(item && item->getPlaylistId()=="main")
+                {
+                    expect(copied.isEmpty());
+                    copied=item->getID();
+                    auto expected=original.createCopy();
+                    expected.setProperty("id",copied,nullptr);
+                    expected.setProperty("playlistId","main",nullptr);
+                    auto actual=item->getState().createCopy();
+                    expected.removeProperty("selected",nullptr); actual.removeProperty("selected",nullptr);
+                    expect(actual.isEquivalentTo(expected));
+                    auto cache=files.getCachedAudioSnapshot(copied);
+                    expect(cache && sourceHandle && &cache->getBufferRef()==&sourceHandle->getBufferRef());
+                }
+            expect(copied.isNotEmpty());
+            expect((clips.getClip(id)==nullptr)==move);
+            const auto applied=clips.getState().createCopy();
+            for(int cycle=0;cycle<8;++cycle)
+            {
+                if(!history.undo()){expect(false,"Undo processed transfer");break;}
+                expect(clips.getClip(copied)==nullptr);
+                expect(clips.getClip(id)!=nullptr && clips.getClip(id)->getState().isEquivalentTo(original));
+                expect(!history.canUndo());
+                if(!history.redo()){expect(false,"Redo processed transfer");break;}
+                expect(clips.getState().isEquivalentTo(applied));
+                expect(clips.getClip(copied)!=nullptr);
+            }
+        }
+    }
+};
+static PlaylistWholeProcessedWorkflowTests playlistWholeProcessedWorkflowTests;
 
 class PlaylistNewDestinationWorkflowTests final : public juce::UnitTest
 {

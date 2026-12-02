@@ -7917,10 +7917,12 @@ namespace ArrangementEditor
             if (!playlistClipSpan(*clip,first,last)) return fail();
             const bool intersects=first<end && last>begin;
             if ((!sourceLane || !intersects) && (!targetLane || (!creating && !intersects))) continue;
-            // Preserve the verified slice contract, including off-range clips
-            // copied into a duplicated destination. Do not guess DSP phase.
-            if (!audio || audio->getProcessedTimelineLength()!=audio->getLength()
-                || !playlistClipUnlocked(clip->getID()) || audio->getAutoCrossfadeState().hasAnyRange()) return fail();
+            // Whole processed regions may retain their original boundaries.
+            // Partial processed regions still fail before any mutation.
+            if (!audio || !playlistClipUnlocked(clip->getID())
+                || audio->getAutoCrossfadeState().hasAnyRange()) return fail();
+            if (intersects && audio->getProcessedTimelineLength()!=audio->getLength()
+                && !(begin<=first && end>=last)) return fail();
             if (sourceLane && intersects) sourceIds.push_back(clip->getID());
             if (targetLane && (creating || intersects)) targetIds.push_back(clip->getID());
         }
@@ -7943,6 +7945,7 @@ namespace ArrangementEditor
             const auto offset=dest.size();
             if (creating && (start>=end || start+length<=begin))
             {
+                if (!playlistWholeProcessedSnapshotSafe(item)) return fail();
                 pieces.push_back(item);
                 dest.push_back({juce::Uuid().toString(),trackId,target,start});
             }
