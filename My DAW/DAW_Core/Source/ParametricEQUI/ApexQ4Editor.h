@@ -1676,58 +1676,29 @@ public:
             g.setColour (band == selected_ && ! s.bypassed
                 ? juce::Colour (0xffffd8a1) : colour.brighter (0.35f).withAlpha (0.85f));
             g.drawEllipse (bezel.reduced (0.8f), 0.65f);
-            if (param (dynamicParameterIndex (
-                    band, DynamicBandOffset::Enable))->getBool()
-                && ! s.bypassed)
+            const auto dyn = dynamicRingState (band);
+            if (dyn.enabled && dyn.editable && ! s.bypassed)
             {
-                const float hostedRange = param (
-                    dynamicParameterIndex (band, DynamicBandOffset::Range))
-                        ->getUnitsValue();
-                const float maxRange = std::abs (hostedRange);
-                // Outer range arc is tied to the REAL hosted parameter.
-                // A second, thinner arc represents the last coherent
-                // audio-thread ResponseFrame gain, never a fake meter.
-                const float maxAngle = juce::MathConstants<float>::pi
-                                       * 2.0f * std::clamp (
-                                           maxRange / 24.0f, 0.0f, 1.0f);
-                if (maxAngle > 0.003f)
+                const float rangeRatio = std::clamp (std::abs (dyn.rangeDb) / 24.0f, 0.0f, 1.0f);
+                const float span = juce::MathConstants<float>::twoPi;
+                const float startAngle = juce::MathConstants<float>::pi * 0.25f;
+                if (rangeRatio > 0.001f)
                 {
                     juce::Path rangeArc;
-                    const float startAngle =
-                        juce::MathConstants<float>::pi * 0.25f;
-                    rangeArc.addCentredArc (static_cast<float> (pt.x),
-                        static_cast<float> (pt.y), 17.0f, 17.0f, 0.0f,
-                        startAngle, startAngle + maxAngle, true);
-                    // Shared visual sign semantics: red for downward
-                    // compression (positive legacy HOST range), magenta
-                    // for upward expansion (negative legacy HOST range).
-                    // The user's manual display sign is its inverse.
-                    g.setColour ((hostedRange > 0.0f
-                        ? juce::Colour (0xfff45c75)
-                        : juce::Colour (0xffff1678)).withAlpha (0.77f));
+                    rangeArc.addCentredArc (pt.x, pt.y, 20.0f, 20.0f, 0.0f,
+                        startAngle, startAngle + rangeRatio * span, true);
+                    g.setColour (dyn.rangeDb < 0.0f
+                        ? juce::Colour (0xfff45c75) : juce::Colour (0xffff1678));
                     g.strokePath (rangeArc, juce::PathStrokeType (2.2f));
-                }
-                if (dynamicMeterValid_
-                    && (lastDynamicActiveMask_ & (1u << band)) != 0)
-                {
-                    const float measuredDb = dynamicGainDbDisplay_[
-                        static_cast<std::size_t> (band)];
-                    const float gr = std::abs (measuredDb);
-                    if (gr >= 0.1f)
+                    const float measuredRatio = std::clamp (
+                        std::abs (dyn.measuredDb) / 24.0f, 0.0f, rangeRatio);
+                    if (dyn.meterValid && std::abs (dyn.measuredDb) > 0.05f)
                     {
                         juce::Path actualArc;
-                        const float radians = juce::MathConstants<float>::pi
-                            * 2.0f * std::clamp (gr / 24.0f, 0.0f, 1.0f);
-                        const float start =
-                            juce::MathConstants<float>::pi * 0.25f;
-                        actualArc.addCentredArc (
-                            static_cast<float> (pt.x),
-                            static_cast<float> (pt.y), 21.0f, 21.0f, 0.0f,
-                            start, start + radians, true);
-                        g.setColour (measuredDb < 0.0f
-                            ? juce::Colour (0xffee8e65)
-                            : juce::Colour (0xff78d5af));
-                        g.strokePath (actualArc, juce::PathStrokeType (2.7f));
+                        actualArc.addCentredArc (pt.x, pt.y, 16.0f, 16.0f, 0.0f,
+                            startAngle, startAngle + measuredRatio * span, true);
+                        g.setColour (juce::Colour (0xffffbb67));
+                        g.strokePath (actualArc, juce::PathStrokeType (2.5f));
                     }
                 }
             }
@@ -2072,6 +2043,7 @@ public:
                 rangeDragBand_, DynamicBandOffset::Range),
                 rangeDragStartDb_
                     + (rangeDragOriginY_ - e.position.y) * multiplier);
+            syncDynamicRing();
             repaint();
             return;
         }
@@ -2338,7 +2310,7 @@ public:
         return dynamicMeterValid_ && band >= 0 && band < kMaxBands
             && (lastDynamicActiveMask_ & (1u << band)) != 0;
     }
-    void refreshMeasuredDynamicsForTesting() { updateMeasuredDynamics(); }
+    void refreshMeasuredDynamicsForTesting() { updateMeasuredDynamics(); syncDynamicRing(); }
 
     // Native mouse event injection for CI adversarial gesture tests.
     // Production callbacks are invoked, rather than simulating parameters.
@@ -2514,6 +2486,8 @@ public:
         return gain_.ringEditable;
     }
     float gainRingRangeForTesting() const noexcept { return gain_.rangeDb; }
+    float graphRingRangeForTesting (int band) const { return dynamicRingState (band).rangeDb; }
+    float graphRingMeasuredDbForTesting (int band) const { return dynamicRingState (band).measuredDb; }
     bool gainRingMeterValidForTesting() const noexcept
     {
         return gain_.meterValid;
@@ -3466,6 +3440,8 @@ private:
                 p->setValueNotifyingHost (next);
                 if (offset == DynamicBandOffset::Threshold)
                     sync();
+                else if (offset == DynamicBandOffset::Range)
+                    syncDynamicRing();
                 if (! slider.isMouseButtonDown())
                     commitHistory();
                 repaint();
@@ -3995,6 +3971,41 @@ private:
         update (freq_); update (gain_); update (q_);
         for (auto& dial : dynamicSliders_) update (dial);
     }
+    struct DynamicRingState
+    {
+        bool editable = false, enabled = false, meterValid = false;
+        float rangeDb = 0.0f, measuredDb = 0.0f;
+    };
+    DynamicRingState dynamicRingState (int band) const
+    {
+        DynamicRingState state;
+        if (band < 0 || band >= kMaxBands) return state;
+        state.editable = supportsDynamicShape (param (parameterIndex (
+            band, BandParameterOffset::Shape))->getChoiceIndex());
+        state.enabled = param (dynamicParameterIndex (band, DynamicBandOffset::Enable))->getBool()
+            && ! param (parameterIndex (band, BandParameterOffset::Bypass))->getBool();
+        state.rangeDb = -param (dynamicParameterIndex (band, DynamicBandOffset::Range))->getUnitsValue();
+        state.meterValid = state.enabled && dynamicMeterValid_
+            && (lastDynamicActiveMask_ & (1u << band)) != 0;
+        state.measuredDb = state.meterValid ? dynamicGainDbDisplay_[static_cast<std::size_t> (band)] : 0.0f;
+        return state;
+    }
+    void syncDynamicRing()
+    {
+        const auto state = dynamicRingState (selected_);
+        const bool changed = gain_.ringEditable != state.editable || gain_.rangeEnabled != state.enabled
+            || gain_.rangeDb != state.rangeDb || gain_.meterValid != state.meterValid
+            || gain_.measuredDb != state.measuredDb;
+        gain_.ringEditable = state.editable;
+        gain_.rangeEnabled = state.enabled;
+        gain_.rangeDb = state.rangeDb;
+        gain_.meterValid = state.meterValid;
+        gain_.measuredDb = state.measuredDb;
+        if (changed) gain_.repaint();
+        if (selected_ >= 0)
+            dynamicSliders_[1].setValue (1.0f - param (dynamicParameterIndex (
+                selected_, DynamicBandOffset::Range))->getValue(), juce::dontSendNotification);
+    }
     void sync()
     {
         syncDialColours();
@@ -4025,19 +4036,7 @@ private:
             bandPower_.setButtonText (by ? "OFF" : "ON");
             const bool isDynamic = param (dynamicParameterIndex (
                 selected_, DynamicBandOffset::Enable))->getBool();
-            const auto shapeId = param (parameterIndex (
-                selected_, BandParameterOffset::Shape))->getChoiceIndex();
-            // Pro-Q-style dynamic ring is only meaningful for gain-bearing
-            // Bell / shelving / Flat Tilt bands. No nonfunctional rings
-            // on cut filters, notch or all-pass.
-            gain_.ringEditable = supportsDynamicShape (shapeId);
-            gain_.rangeEnabled = isDynamic;
-            gain_.rangeDb = -param (dynamicParameterIndex (
-                selected_, DynamicBandOffset::Range))->getUnitsValue();
-            gain_.meterValid = dynamicMeterValid_
-                && (lastDynamicActiveMask_ & (1u << selected_)) != 0;
-            gain_.measuredDb = dynamicGainDbDisplay_[
-                static_cast<std::size_t> (selected_)];
+            syncDynamicRing();
             const bool autoThreshold = param (
                 dynamicAutoThresholdParameterIndex (selected_))->getBool();
             dynamicSliders_[0].setTitle (autoThreshold ? "THR AUTO" : "THRESHOLD");
@@ -6215,11 +6214,10 @@ private:
                 && std::isfinite (frame.dynamicGainDb[index])
                 ? std::clamp (frame.dynamicGainDb[index], -24.0, 24.0)
                 : 0.0;
-            // Motion smoothing only applies to the visual meter. The
-            // audio/DSP values and original ResponseFrame remain untouched.
-            const float incoming = static_cast<float> (value);
-            dynamicGainDbDisplay_[index] = 0.194f * incoming
-                + 0.806f * dynamicGainDbDisplay_[index];
+            // ResponseFrame is already the DSP attack/release envelope.
+            // Do not add a second GUI envelope (~93 ms time constant at
+            // 50 Hz) that lags the actual applied gain.
+            dynamicGainDbDisplay_[index] = static_cast<float> (value);
         }
     }
     void timerCallback() override
@@ -6309,28 +6307,11 @@ private:
         // Preserve live spectral bars and repaint once when their data expires.
         canvasChanged = canvasChanged || spectralOverlayWasVisible_ || previousSpectralVisible;
         if (changed) curveDirty_ = true;
-        const bool previousRingEditable = gain_.ringEditable;
-        const bool previousRangeEnabled = gain_.rangeEnabled;
-        const float previousRangeDb = gain_.rangeDb;
-        const bool previousGainMeter = gain_.meterValid;
-        const float previousGainDb = gain_.measuredDb;
         if (selected_ >= 0 && (++controlRefreshTick_ % 2 == 0)
             && (dragBand_ < 0 || (mobileHudMode() && bandHudVisible()))) sync();
-        // Refresh measured response without polling audio-owned state
-        // from the GUI paint path. The visuals are never synthetic.
-        if (selected_ >= 0)
-        {
-            gain_.meterValid = dynamicMeterValid_
-                && (lastDynamicActiveMask_ & (1u << selected_)) != 0;
-            gain_.measuredDb = dynamicGainDbDisplay_[
-                static_cast<std::size_t> (selected_)];
-            if (previousRingEditable != gain_.ringEditable
-                || previousRangeEnabled != gain_.rangeEnabled
-                || previousRangeDb != gain_.rangeDb
-                || previousGainMeter != gain_.meterValid
-                || (gain_.meterValid && previousGainDb != gain_.measuredDb))
-                gain_.repaint();
-        }
+        // Range and actual gain are synchronized at every poll even while
+        // dragging, rather than waiting for the slower full-control sync.
+        syncDynamicRing();
         syncAnalyzerText();
         if (++presetCaptionTick_ >= 10)
         {
