@@ -13,6 +13,8 @@ on:
       - 'My DAW/DAW_Core/Tests/Portable/TouchNavigationMathPortableTests.cpp'
       - 'My DAW/DAW_Core/Tests/Portable/ApexRadialGeometryPortableTests.cpp'
       - 'My DAW/DAW_Core/Source/UICore/ApexRadialGeometry.h'
+      - 'My DAW/DAW_Core/Source/UICore/PlaylistWaveformGeometryCore.h'
+      - 'My DAW/DAW_Core/Tests/Portable/PlaylistWaveformGeometryPortableTests.cpp'
       - 'My DAW/DAW_Core/Source/UICore/MobilePanelGeometry.h'
       - 'My DAW/DAW_Core/Source/FloatingWindowCore/FloatingPanelChrome.h'
       - 'My DAW/DAW_Core/Source/PluginHostCore/PluginBrowserPanel.h'
@@ -47,6 +49,10 @@ jobs:
         shell: bash
         run: |
           cd "My DAW/DAW_Core"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror Tests/Portable/PlaylistWaveformGeometryPortableTests.cpp -o /tmp/apex_playlist_waveform_tests
+          /tmp/apex_playlist_waveform_tests
+          g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all Tests/Portable/PlaylistWaveformGeometryPortableTests.cpp -o /tmp/apex_playlist_waveform_ubsan
+          /tmp/apex_playlist_waveform_ubsan
           g++ -std=c++17 -O2 -Wall -Wextra -Werror Tests/Portable/TouchNavigationMathPortableTests.cpp -o /tmp/apex_touch_navigation_tests
           /tmp/apex_touch_navigation_tests
           g++ -std=c++17 -O2 -Wall -Wextra -Werror Tests/Portable/ArrangementZoomPortableTests.cpp -o /tmp/apex_arrangement_zoom_tests

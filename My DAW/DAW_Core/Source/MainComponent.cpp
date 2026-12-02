@@ -1572,6 +1572,17 @@ MainComponent::MainComponent()
             && !appCore_.getRecordingEngine().isRecording()
             && !appCore_.getTransport().isRecording();
     };
+    trackList_->onCanEditPlaylistStructureRequested = [this]
+    {
+        return activeExportLifecycleGeneration_ == 0
+            && !appCore_.getRecordingEngine().isRecording()
+            && !appCore_.getTransport().isRecording()
+            && !appCore_.getTransport().isPlaying();
+    };
+    trackList_->onPlaylistActionRejectedRequested = [](const juce::String& message)
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Playlists",message);
+    };
     trackList_->onPlaylistStateChangedRequested = [this](const DAW::TrackID&)
     {
         DAW::TrackPlaylistCompCore::publishPlaybackVisibility(
@@ -2248,6 +2259,28 @@ MainComponent::MainComponent()
             && !appCore_.getRecordingEngine().isRecording()
             && !appCore_.getTransport().isRecording();
     };
+    playlistPanel_->canEditStructure = [this]
+    {
+        return activeExportLifecycleGeneration_ == 0
+            && !appCore_.getRecordingEngine().isRecording()
+            && !appCore_.getTransport().isPlaying()
+            && !appCore_.getTransport().isRecording();
+    };
+    playlistPanel_->onRevealTake = [this](int top,int height)
+    {
+        if (!timelineViewport_ || !arrangement_ || !playlistPanel_) return;
+        const auto bounds=arrangement_->getLocalArea(playlistPanel_.get(),juce::Rectangle<int>{0,top,1,height});
+        const auto position=timelineViewport_->getViewPosition();
+        const int available=timelineViewport_->getViewHeight();
+        // Leave the pinned ruler/transport strip clear when revealing a take.
+        const int pinned=80;
+        int y=position.y;
+        if (bounds.getY()<y+pinned) y=bounds.getY()-pinned;
+        else if (bounds.getBottom()>y+available) y=bounds.getBottom()-available;
+        y=juce::jlimit(0,juce::jmax(0,arrangement_->getHeight()-available),y);
+        timelineViewport_->setViewPosition(position.x,y);
+        if (trackList_) trackList_->setScrollOffset(y);
+    };
     playlistPanel_->onEditChecked = [this](const DAW::TrackID& track,const juce::StringArray& lanes,const juce::String& renameTo)
     {
         return activeExportLifecycleGeneration_ == 0 && arrangement_ && arrangement_->editPlaylistChecked(track,lanes,renameTo);
@@ -2260,6 +2293,18 @@ MainComponent::MainComponent()
         const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
     {
         return activeExportLifecycleGeneration_ == 0 && arrangement_ && arrangement_->promotePlaylistRangeChecked(track,source,target,begin,end);
+    };
+    playlistPanel_->onMoveChecked = [this](const DAW::TrackID& track,
+        const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_
+            && arrangement_->movePlaylistRangeChecked(track,source,target,begin,end);
+    };
+    playlistPanel_->onTransferToNewChecked = [this](const DAW::TrackID& track,
+        const juce::String& source,const juce::String& target,int64_t begin,int64_t end,bool duplicate,bool move)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_
+            && arrangement_->transferPlaylistToNewChecked(track,source,target,begin,end,duplicate,move);
     };
     playlistPanel_->onSelectionChanged = [this]
     {

@@ -1,0 +1,99 @@
+# Complete APEX playlist ecosystem — active implementation
+
+User scope: finish the complete Pro Tools-style playlist ecosystem in APEX, optimize it and verify its real interactions. This is an ongoing implementation, not a claim that parity is complete. Keep Tools unchanged and preserve current audio, recording, persistence and checked history.
+
+Reference: Avid's official Playlists View guide, retrieved 2026-12-01:
+https://apps.avid.com/ProToolsHelp/versioncurrent/enu/Content/Pro%20Tools%20Reference%20Guide/Part5_Editing/Playlists_View.htm
+
+## Resume
+
+Source branch: `feature/mobile-portrait-playlist-ecosystem-20261201`, based on verified rename PR #188 (`028a14a4` documentation head, runtime `51832c87`). Previous audit is PR #187. Existing uncommitted AudioEngine/VST3 diagnostic edits predate this work and must not be staged or overwritten.
+
+## Coverage and work remaining
+
+| Workflow | Current status / next gate |
+| --- | --- |
+| Names and checked history | Rename WAV regression already verified: 61 assertions, zero failures. |
+| Cursor/phrase navigation | Implemented preservation of the same project-sample phrase, batch isolation and selected-take reveal callback; actual panel keyboard regression passed in Windows Debug and Release. |
+| Playback interaction | Implemented separate state/audition and structural-edit permissions, disabled structural menu entries, and failure feedback. Verify real controls, stopped/playing/recording/finalization/export transitions. |
+| Live comping edits during playback | Still open: structural edits retain the stopped-transport gate. Add safe render-snapshot publication before permitting realtime composition; audition remains available. |
+| Take visibility beyond 128 | Removed the 128-row cutoff consistently in view size, header, paint, hit testing and navigation; integer coordinate safety bound remains. 260-take geometry, hit testing and expanded-header bitmap suppression passed in the actual UI regression. |
+| Waveform/time alignment | Replaced per-file thumbnails with immutable engine peak overviews; visible pixel windows reflect source crop, reverse, stretch duration, gain and fades. No source decode in paint. Portable geometry passed 63,069 checks in normal and UBSan builds; alternate-lane image regression passed in Windows Debug and Release. Not a full spectral visualization of arbitrary clip FX. |
+| Paint cost | One track clip enumeration/index per paint, dirty-row culling and batched visible waveform columns. Measure runtime before claiming frame-rate improvement. |
+| Main/target/audition identity | Existing separation preserved; new navigation test asserts unchanged identity. Continue save/reopen and export checks. |
+| Copy/move phrase destinations | Added checked Move-to-Target using the same replacement planner: cut/source edges and target replacement form one history entry, with collision preflight on apply/undo/redo. Added real editor/PCM regression for forward/reverse and 1x/2x source stride, 8 redo cycles, stable IDs and newly recorded source material. Added Copy/Move to empty or duplicated Target via a checked generic transaction envelope. Metadata and all audio fragments publish together in one history entry; source and previous Target remain independently recoverable. Runtime regression includes both source/target identities, forward/reverse, two integral sample strides, repeated history and late destination recordings. Slicing restrictions remain. |
+| Processed/mixed-rate comping | Still open. Preserve phase, fades, FX/automation and editable source state; retain safety guards until sample-equivalence tests pass. |
+| Lane editing / clip transfer | Still open. Integrate existing trim/move/split/drag authorities rather than create competing edit models. |
+| Ordering, rating and filters | Still open. Stable IDs and serialized metadata, checked commands, consistent header/panel ordering, undo and stale-menu protection are required. |
+| View/role changes with history | Added role-aware history restoration for create/duplicate and new-destination transfers; changed lane metadata and late clips remain guarded. New runtime regressions pending. Removal/recording history need their own follow-up review. |
+| Main versus alternate waveform | Compare the same impulse fixture through ClipRenderCore and the playlist panel, including stretch modes; inspect Main readRatio versus visualLength before claiming complete visual parity. |
+| Keyboard compatibility | Verify native platform shortcuts and APEX equivalents without stealing global arranger commands. |
+| Individual lane size | Still open; proportional group sizing exists. |
+| Multiple unfolded tracks | Still open; current host owns one inline panel. |
+| Empty insertion lane | Still open; requires checked clip drop/new-playlist transaction. |
+| Recording and loop capture | Existing verified recording/history/recovery infrastructure must pass full regression; test interaction with navigation, finalization and unbounded take visibility. |
+| Physical interaction | Windows mouse/keyboard and Pixel Fold touch acceptance remain required for full feature sign-off. |
+
+## Current files and authority
+
+Track owns stable playlist metadata. TrackPlaylistPanel owns phrase/batch UI selection; TrackList owns headers; ArrangementView/ArrangementViewCore own shared lane geometry, checked clip commands and viewport layout. MainComponent owns transport/export permission and viewport reveal. All new work is on the message/UI thread. Audio playback uses the existing published playlist visibility.
+
+New `PlaylistWaveformGeometryCore.h` only maps project fractions to a bounded source window and fade envelope. The panel borrows the already-loaded immutable PCM overview; absent/loading audio remains undrawn until the engine supplies it. This avoids opening every take WAV and scanning all clips again for each lane. A new Windows workflow runs `APEX.Arrangement` in Debug/Release to exercise the actual panel and command suites before global app certification.
+
+## Validation for this batch
+
+- Local source-window/reverse/fade regression: 63,069 checks passed; same result with UBSan and no recovery.
+- XML project parse and diff whitespace checks passed before initial publication.
+- Follow-up uses the engine source-bounds contract for legacy sourceOffset and the shared audio fade curves; fractional source windows are tested without rounding their endpoints.
+- Added `playlist.move.target.history.v1` against the real checked editor/history and shared identity renderer; runtime passed in Windows Debug and Release. It supplies explicit steady initial clip gain for sample comparisons and does not certify device monitoring transitions.
+- New `playlist.workflow.interaction.v1` exercises real mouse phrase gestures, keyboard navigation, promotion dispatch, >128 row hit tests, playback-safe audition, failure feedback and rendered reverse/stretch impulses.
+- Verified runtime source: `fb3ab42cc646fa19bf7c277fceddecf478f7b755`, tree `e4625bfacf8d8f75d2df4fe07575d741d6e1a150`. CI merge `9a76c3d1ebbe45e10a21c6920842564d2ea19e16` has the same tree (GitHub Git commit API checked).
+- Full Windows Release: [run 46744259683](https://github.com/1993velezpadilla-source/apex/actions/runs/46744259683), **2,752,552 assertions / 2,021 groups / zero failures**. Application build and new/save/new/load startup probe also passed.
+- Focused Windows Debug/Release: [run 46744259765](https://github.com/1993velezpadilla-source/apex/actions/runs/46744259765), both passed. Debug arrangement category: **200,807 assertions / 240 groups / zero failures**.
+- New suites: interaction 847/8 groups, Move-to-Target 13,116/4 groups, transfer-to-new/duplicate 156,832/32 groups: **170,795 new passing assertions**. Full suite additionally covers batch, management, touch, session and WAV rename.
+- Evidence archives and every manifest-listed artifact were verified against recorded SHA-256 and size. Compact manifests, suite totals, archive digests and provenance are committed in `APEX_PLAYLIST_ECOSYSTEM_20261201.evidence.json`. CI evidence grade is diagnostic; generated build trees report dirty. This is not an independently clean release attestation.
+- Optimized Android Release [run 46744243883](https://github.com/1993velezpadilla-source/apex/actions/runs/46744243883) built and generated the APK. Full-shell audit [run 46744243839](https://github.com/1993velezpadilla-source/apex/actions/runs/46744243839) first failed before native compile because Maven Central returned HTTP 429; only the failed job was retried; **attempt 2 passed**, unchanged runtime source.
+
+Complete the remaining rows, update their evidence and keep the branch/source/evidence recoverable in GitHub. Do not stop at a visual facelift or equate a passing build with full ecosystem parity.
+
+Follow-up local validation: `PlaylistWorkflowTests.cpp` and `ArrangementViewCore.cpp` passed GCC C++17 syntax checks against JUCE 8.0.12 headers. The first Windows app attempt exposed an ambiguous integer/float `getLocalArea` call; this was corrected to an explicit integer rectangle. The initial image fixture also used a private overview builder and unsupported uint32 test formatting; both were replaced with public rendering and Colour comparisons. MainComponent local syntax is blocked by absent Signalsmith Linear headers; Windows/Android remain its authority.
+
+New-destination checkpoint: `ClipCheckedCreatePlaylist` now accepts a generic checked child transaction. Copy and Move into a fresh or duplicated target run without child UI publication; metadata becomes Main/Target after successful audio staging. The source may itself be the old Target. Missing duplication references, unsupported processing and invalid modes reject before mutation. Dedicated new-destination regression covers all four action variants, 1x/2x source stride, reverse, own-target duplication, exact retained PCM, stable IDs and late material blocking Undo. All 32 new-destination runtime scenarios passed in Windows Debug and Release (156,832 assertions).
+
+Large-take paint/memory follow-up: expanded TrackRow headers now bypass their full-component bitmap cache, including after height-zoom cache restoration; collapsing preserves the caller's requested buffering state. This prevents virtual take count from forcing a single very tall cached image. Actual cached-component presence is covered by the UI regression; no device FPS number is claimed.
+
+## Main/alternate waveform follow-up (runtime pending)
+
+`ClipRenderCore` previously applied inverse stretch after its component width already reflected the stretched timeline, shifting or truncating source transients. It also treated the fixed 16,384-column source overview as integer-sized buckets: for a 200-sample source that rounded 0.0122 samples/column up to one, and for non-divisible larger sources it distorted crop positions. Main now maps the retained source interval over its displayed width once, uses fractional overview density, and honors legacy Source Offset alongside explicit source bounds and reverse. File/buffer integer peak buckets retain their own geometry. This is a UI mapping change; source audio and processing are unchanged.
+
+New `playlist.waveform.main.alternate.v1` uses the real Main and alternate renderers with known high/low impulse sources across **108 scenarios**: source lengths 200/65,536/65,539, explicit and legacy crops, forward/reverse, 0.5x/1x/2x stretch and Stretch/Vocal modes. It compares waveform-only image changes against no-waveform baselines and known source positions. Both modified implementation translation units and the test translation unit passed local GCC C++17 syntax checks against JUCE 8.0.12. Windows runtime is pending; earlier passing assertion counts apply only to the fb3ab42c checkpoint. No arbitrary-FX spectral or PitchOnly duration parity is claimed.
+
+## Navigation and structural history follow-up (runtime pending)
+
+Creating/duplicating a playlist or transferring into a new destination previously required the entire Main/Target snapshot and an exact audition state to match before Undo. A later listening/view choice could therefore block an otherwise valid audio transaction. `playlistMetadataMatches` now keeps ordered lane membership, names and all other metadata guarded while treating Main/Target separately. Create history restores roles owned by the command, preserves later explicit role choices when their lanes survive, and falls back to valid prior roles/audition when removing the created lane. Membership and audible state publish together through the existing track authority. The transfer child guard uses the same metadata comparison.
+
+The 32 existing PCM transfer scenarios now exercise role/audition changes, repeated Undo/Redo, the currently auditioned created lane disappearing, stale metadata rejection, and the existing late-recording protection. New `playlist.create.role.history.v1` covers the actual New/Duplicate entry points, initial audition restoration, subsequent Main/Target/audition navigation and playback rejection over repeated history. Both the real editor and tests passed GCC C++17 syntax checks; Windows runtime pending. This change does not relax project, transport, clip processing, source snapshot or new-recording checks.
+
+## Removal history and host-key routing follow-up (runtime pending)
+
+Removal now uses the same role-aware metadata restoration. Undo/Redo can retain a later Main/Target/audition choice on surviving lanes. Redo still refuses to delete the current Main, Comp Target or auditioned lane, and exact clip membership and source snapshots remain checked. The real management regression retains its 32 audio-cache identity cycles and adds navigation across removal history, protected roles, and late-material rejection.
+
+Playlist-local shortcuts no longer consume Ctrl/Command chords. The concrete conflict was Ctrl+Shift+S: all current host key-binding profiles assign it to Project Save As, but the panel previously accepted any Shift+S lacking Alt and could audition instead. The UI regression now checks host combinations return unconsumed and cause no playlist mutation. Existing Shift+S, Shift+Alt+Up and Shift+Alt+M APEX equivalents remain. The official Avid guide uses Start-based Windows commands and Control-based Mac commands; native platform shortcut parity remains open and these equivalents are not labeled identical Pro Tools shortcuts.
+
+Live structural comping remains gated deliberately: `ClipManager::getLock()` documents a message-thread mutation lock and audio-thread try-lock around the render loop. Allowing compound create/delete edits during playback without staged immutable publication risks skipping render blocks. Implement publication/lifetime protection and callback continuity tests before changing that permission.
+
+## Work continuation — Main/alternate fade envelope (runtime pending)
+
+Resumed directly from `d4f876d0` in PR #189. Main waveform columns now use `PlaylistWaveformGeometryCore::fadeGain` with the processed timeline length, project-pixel centre and actual engine curve indices, mirrored through `ArrangementView`. Reverse still applies only to the source window. Audio DSP, history and Tools are unchanged. The existing Main fade-handle overlay is not modified or certified by this waveform correction.
+
+The actual-renderer parity suite retains 108 impulse fixtures and adds 24 constant-amplitude envelope scenarios (four curve pairs, forward/reverse, 0.5x/1x/2x Stretch). The constant-amplitude source is dense enough that both painters aggregate many samples per column, avoiding a sub-sample waveform artifact. Tests compare image differences with the no-PCM baseline and normalized envelope with the engine curve oracle. Runtime and device results remain pending; do not reuse earlier assertion counts for this commit.
+
+Next gate: focused Windows Debug/Release and full regression; inspect any failed fixture before allowing advanced processed/mixed-rate comping, lane editing or realtime structural changes. Keep Main untouched until the original roadmap and physical acceptance are satisfied.
+
+## Processed comping prerequisite — snapshot timeline collision parity (runtime pending)
+
+Advanced comping audit identified dry-duration reads in persisted replacement spans, destination collision guards, duplicate-target planning and overlap checks. The live and snapshot paths now share a bounded, rounded processed-duration calculation. Added `playlist.processed.span.v1` covering 48 live/state combinations, half-open stretched-tail collisions, and invalid/overflowed durations. The current processed-range and fractional-stride rejection gates remain in place: this is a safety prerequisite, not permission to slice processed audio. No realtime mutation, DSP, Tools or original files changed. Next: certify this gate and design an exact retained-reader/DSP phase contract.
+
+## Mixed-rate identity comping — exact source-index proof (runtime pending)
+
+The stopped-transport checked slice planner no longer categorically rejects fractional source strides. Candidate retained windows are rounded to integer source bounds and compared against the real identity fallback reader at every retained project sample; mismatched or invalid reads reject the entire transaction. Integral strides retain their constant-time path. Fractional proofs are bounded to 262,144 samples per retained fragment to avoid unbounded UI-thread work; longer fractional fragments remain gated. Active processing, partial fades, unsupported automation and crossfade protections remain. Added seven-rate forward/reverse source-index tests and expanded the existing real checked Move/Undo/Redo PCM fixture to 44.1/48/72/96 kHz source audio at 48 kHz project rate. This is not a general resampler or processed-DSP slicing implementation, and runtime certification remains pending.

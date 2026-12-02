@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "MobilePanelGeometry.h"
+#include <limits>
 
 namespace DAW
 {
@@ -10,7 +11,8 @@ namespace DAW
 // changes. Gap is inserted after the owning track's main band.
 struct TrackPlaylistInlineLayoutCore final
 {
-    static constexpr int maxTakeRows = 128;
+    // Bound only by integer UI coordinates; all recorded takes remain reachable.
+    static constexpr int maxTakeRows = std::numeric_limits<int>::max() / 300 - 1;
     static constexpr int minTakeHeight = 40;
     static constexpr int maxTakeHeight = 300;
     // Keep each virtual take proportional to the parent's native vertical

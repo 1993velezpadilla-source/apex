@@ -309,6 +309,14 @@ trackManager_.addListener(this);
         return core_ && core_->createPlaylistChecked(track,source);
     }
 
+    bool transferPlaylistToNewChecked(const TrackID& track,const juce::String& source,
+        const juce::String& oldTarget,int64_t begin,int64_t end,bool duplicate,bool move)
+    { return core_ && core_->transferPlaylistRangeChecked(track,source,oldTarget,begin,end,move,duplicate?2:1); }
+
+    bool movePlaylistRangeChecked(const TrackID& track,const juce::String& source,
+        const juce::String& target,int64_t begin,int64_t end)
+    { return core_ && core_->movePlaylistRangeChecked(track,source,target,begin,end); }
+
     bool promotePlaylistRangeChecked(const TrackID& track,const juce::String& source,
         const juce::String& target,int64_t begin,int64_t end)
     {
@@ -1350,7 +1358,7 @@ void trackPropertyChanged(Track* track) override
         {
             const int index = trackManager_.getTrackIndex(trackId)
                 + (trackManager_.hasMasterTrack() ? 1 : 0);
-            const int required = juce::jmin(128, juce::jmax(0,
+            const int required = juce::jmin(TrackPlaylistInlineLayoutCore::maxTakeRows, juce::jmax(0,
                 (int)track->getPlaylists().size() - 1))
                 * TrackPlaylistInlineLayoutCore::takeHeightForTrackHeight(
                     (int)core_->getZoom().getTrackHeightPx());
@@ -1730,6 +1738,8 @@ void trackPropertyChanged(Track* track) override
             model.reversed = audioClip->isReversed();
             model.fadeInLength = (float)((double)audioClip->getFadeInLength() / juce::jmax(1.0, core_->m_engineSampleRate));
             model.fadeOutLength = (float)((double)audioClip->getFadeOutLength() / juce::jmax(1.0, core_->m_engineSampleRate));
+            model.fadeInCurve = static_cast<float>(audioClip->getFadeInCurve());
+            model.fadeOutCurve = static_cast<float>(audioClip->getFadeOutCurve());
         }
 
         // Canonical waveform colour source: the owning track's colour, not the

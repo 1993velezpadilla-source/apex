@@ -2,18 +2,42 @@
 #include "ClipCheckedDeleteCore.h"
 #include "ClipAutomationCopyCore.h"
 #include "../../../Source/TrackCore/Track.h"
+#include "../../../Source/SoundEngineCore/ApexIdentityFallbackReadPlanCore.h"
 #include <cmath>
 #include <limits>
 
 namespace ArrangementEditor
 {
+    // Use the same float stretch and rounding as AudioClip's processed
+    // timeline contract, with a range check BEFORE llround. Saved snapshots
+    // and live clips must describe the same footprint during Undo/Redo.
+    inline int64_t playlistProcessedLength(int64_t dryLength,double stretch) noexcept
+    {
+        if (dryLength<=0 || !std::isfinite(stretch) || stretch<=0.0)
+            return 0;
+        const double processed=static_cast<double>(dryLength)*std::max(0.01,stretch);
+        if (!std::isfinite(processed)
+            || processed>=static_cast<double>(std::numeric_limits<int64_t>::max()))
+            return 0;
+        return std::max<int64_t>(1,std::llround(processed));
+    }
+
+    inline int64_t playlistSnapshotLength(const juce::ValueTree& state) noexcept
+    {
+        const auto dry=static_cast<int64_t>(static_cast<juce::int64>(state.getProperty("length",0)));
+        if (dry<=0 || !state.isValid()) return 0;
+        return state.hasType("AudioClip")
+            ? playlistProcessedLength(dry,static_cast<float>(state.getProperty("timeStretch",1.0f)))
+            : dry;
+    }
+
     // Treat stretched playback as its actual timeline footprint, not the dry
     // clip length. Malformed intervals fail closed instead of wrapping.
     inline bool playlistClipSpan(const DAW::Clip& clip,int64_t& start,int64_t& end)
     {
         start=clip.getStartPosition();
         const auto* audio=dynamic_cast<const DAW::AudioClip*>(&clip);
-        const int64_t length=audio?audio->getProcessedTimelineLength():clip.getLength();
+        const int64_t length=audio?playlistProcessedLength(audio->getLength(),audio->getTimeStretch()):clip.getLength();
         if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length)
             return false;
         end=start+length;
@@ -207,6 +231,53 @@ namespace ArrangementEditor
         bool applied_=false;
     };
 
+    // Main/Target are navigation roles, not playlist membership. Changing
+    // those roles must not strand a valid structural edit in Undo history.
+    // Every other root property and all ordered lane metadata remain guarded.
+    inline bool playlistMetadataMatches(const juce::ValueTree& actual,const juce::ValueTree& expected)
+    {
+        if (!actual.isValid() || !expected.isValid() || actual.getType()!=expected.getType()
+            || actual.getNumChildren()!=expected.getNumChildren()) return false;
+        for (const auto& root : {actual,expected})
+            for (int i=0;i<root.getNumProperties();++i)
+            {
+                const auto key=root.getPropertyName(i);
+                if (key!=juce::Identifier("main") && key!=juce::Identifier("target") && actual.getProperty(key)!=expected.getProperty(key))
+                    return false;
+            }
+        for (int i=0;i<actual.getNumChildren();++i)
+            if (!actual.getChild(i).isEquivalentTo(expected.getChild(i))) return false;
+        return true;
+    }
+
+    inline void restorePlaylistStateWithNavigation(DAW::Track& track,const juce::ValueTree& expected,
+        const juce::ValueTree& desired,const juce::String& expectedAudition,const juce::String& desiredAudition)
+    {
+        auto next=desired.createCopy();
+        const auto current=track.getPlaylistState();
+        auto exists=[&](const juce::String& id)
+        {
+            for (int i=0;i<next.getNumChildren();++i)
+                if(next.getChild(i).getProperty("id").toString()==id) return true;
+            return false;
+        };
+        for (const char* key : {"main","target"})
+        {
+            const auto id=current.getProperty(key).toString();
+            // Retain a later explicit role selection if its lane survives.
+            // Otherwise restore this command's corresponding prior role.
+            if(id!=expected.getProperty(key).toString() && exists(id))
+                next.setProperty(key,id,nullptr);
+        }
+        auto audition=track.getAuditionPlaylistId();
+        if(audition==expectedAudition || (audition.isNotEmpty() && !exists(audition)))
+            audition=desiredAudition;
+        if(audition.isNotEmpty() && !exists(audition)) audition.clear();
+        // Publish once, after both membership and audible-lane state exist.
+        track.restorePlaylistState(next,false);
+        track.soloPlaylistLane(audition);
+    }
+
     // New/Duplicate Playlist is one history step. Do not publish a new Main
     // until all copied audio and edit attachments have been restored.
     class ClipCheckedCreatePlaylist final : public DAW::Command
@@ -217,7 +288,7 @@ namespace ArrangementEditor
         ClipCheckedCreatePlaylist(DAW::TrackManager& tracks,DAW::ClipManager& clips,
             DAW::TrackID trackId,juce::ValueTree before,juce::ValueTree after,
             juce::String audition,juce::String newId,std::set<DAW::ClipID> expectedClips,
-            std::unique_ptr<ClipCheckedCopy> copy,Guard guard,Changed changed,juce::String label)
+            std::unique_ptr<DAW::Command> copy,Guard guard,Changed changed,juce::String label)
             : tracks_(tracks),clips_(clips),trackId_(std::move(trackId)),before_(std::move(before)),
               after_(std::move(after)),audition_(std::move(audition)),newId_(std::move(newId)),
               expectedClips_(std::move(expectedClips)),copy_(std::move(copy)),guard_(std::move(guard)),
@@ -230,10 +301,10 @@ namespace ArrangementEditor
         {
             if(applied_ || !guard_ || !guard_()) return false;
             auto* track=tracks_.getTrack(trackId_);
-            if(!track || !track->getPlaylistState().isEquivalentTo(before_)
-                || track->getAuditionPlaylistId()!=audition_ || !laneMatches({})) return false;
+            if(!track || !playlistMetadataMatches(track->getPlaylistState(),before_)
+                || !laneMatches({})) return false;
             if(copy_ && !copy_->tryExecute()) return false;
-            track->restorePlaylistState(after_);
+            restorePlaylistStateWithNavigation(*track,before_,after_,audition_,{});
             applied_=true;
             if(changed_) changed_(true);
             return true;
@@ -242,12 +313,10 @@ namespace ArrangementEditor
         {
             if(!applied_ || !guard_ || !guard_()) return false;
             auto* track=tracks_.getTrack(trackId_);
-            if(!track || !track->getPlaylistState().isEquivalentTo(after_)
-                || track->getAuditionPlaylistId().isNotEmpty()
+            if(!track || !playlistMetadataMatches(track->getPlaylistState(),after_)
                 || !laneMatches(expectedClips_)) return false;
             if(copy_ && !copy_->tryUndo()) return false;
-            track->restorePlaylistState(before_);
-            if(audition_.isNotEmpty()) track->soloPlaylistLane(audition_);
+            restorePlaylistStateWithNavigation(*track,after_,before_,{},audition_);
             applied_=false;
             if(changed_) changed_(false);
             return true;
@@ -266,7 +335,7 @@ namespace ArrangementEditor
         juce::ValueTree before_,after_;
         juce::String audition_,newId_;
         std::set<DAW::ClipID> expectedClips_;
-        std::unique_ptr<ClipCheckedCopy> copy_;
+        std::unique_ptr<DAW::Command> copy_;
         Guard guard_;
         Changed changed_;
         juce::String label_;
@@ -339,12 +408,12 @@ namespace ArrangementEditor
         {
             if(applied_ || !guard_ || !guard_()) return false;
             auto* track=tracks_.getTrack(track_);
-            if(!track || !track->getPlaylistState().isEquivalentTo(before_)
-                || track->getAuditionPlaylistId().isNotEmpty() || !laneMatches(expected_)) return false;
+            if(!track || !playlistMetadataMatches(track->getPlaylistState(),before_)
+                || lanes_.contains(track->getAuditionPlaylistId()) || !laneMatches(expected_)) return false;
             for(const auto& lane:lanes_)
                 if(lane=="main" || lane==track->getMainPlaylistId() || lane==track->getTargetPlaylistId()) return false;
             if(removal_ && !removal_->tryExecute()) return false;
-            track->restorePlaylistState(after_);
+            restorePlaylistStateWithNavigation(*track,before_,after_,{},{});
             applied_=true;
             if(changed_) changed_(true);
             return true;
@@ -353,10 +422,10 @@ namespace ArrangementEditor
         {
             if(!applied_ || !guard_ || !guard_()) return false;
             auto* track=tracks_.getTrack(track_);
-            if(!track || !track->getPlaylistState().isEquivalentTo(after_)
-                || track->getAuditionPlaylistId().isNotEmpty() || !laneMatches({})) return false;
+            if(!track || !playlistMetadataMatches(track->getPlaylistState(),after_)
+                || !laneMatches({})) return false;
             if(removal_ && !removal_->tryUndo()) return false;
-            track->restorePlaylistState(before_);
+            restorePlaylistStateWithNavigation(*track,after_,before_,{},{});
             applied_=false;
             if(changed_) changed_(false);
             return true;
@@ -422,6 +491,42 @@ namespace ArrangementEditor
         return true;
     }
 
+    // Mixed-rate identity slices must keep the exact source indices used by
+    // the engine. A rounded boundary alone does not prove phase equivalence.
+    // Limit the synchronous proof for fractional strides; integral reads
+    // retain their constant-time proof, including long recordings.
+    inline bool playlistIdentitySliceBounds(double ratio,int64_t length,
+        int64_t sourceStart,int64_t sourceEnd,int64_t sourceTotal,bool reverse,
+        int64_t lo,int64_t hi,int64_t& first,int64_t& last) noexcept
+    {
+        if (!std::isfinite(ratio) || ratio<=0.0 || ratio>16.0
+            || length<=0 || length>std::numeric_limits<int>::max()
+            || sourceStart<0 || sourceEnd<=sourceStart || sourceEnd>sourceTotal
+            || lo<0 || hi<=lo || hi>length) return false;
+        const double span=static_cast<double>(length)*ratio;
+        if (!std::isfinite(span) || span>=static_cast<double>(std::numeric_limits<int>::max())
+            || std::llround(span)!=sourceEnd-sourceStart) return false;
+        const auto left=std::llround(static_cast<double>(lo)*ratio);
+        const auto right=std::llround(static_cast<double>(hi)*ratio);
+        first=reverse?sourceEnd-right:sourceStart+left;
+        last=reverse?sourceEnd-left:sourceStart+right;
+        if(first<sourceStart || last>sourceEnd || last<=first) return false;
+        if (ratio>=1.0 && std::floor(ratio)==ratio) return true;
+        constexpr int64_t maxFractionalProofSamples=262144;
+        if (hi-lo>maxFractionalProofSamples) return false;
+        using Reader=DAW::SoundEngine::ApexIdentityFallbackReadPlanCore;
+        for (int64_t i=0;i<hi-lo;++i)
+        {
+            const auto original=Reader::makeReadPlan(lo,static_cast<int>(i),ratio,reverse,
+                sourceStart,sourceEnd,sourceTotal);
+            const auto retained=Reader::makeReadPlan(0,static_cast<int>(i),ratio,reverse,
+                first,last,sourceTotal);
+            if (!original.valid || !retained.valid || original.sourceIndex!=retained.sourceIndex)
+                return false;
+        }
+        return true;
+    }
+
     // Build retained destination pieces in project samples. No mutation occurs
     // until every slice has been proven safe. Complex DSP/automation needs a
     // separate verified slicing contract (never silently discard attachments).
@@ -436,7 +541,10 @@ namespace ArrangementEditor
         DAW::AudioClip clip(original.id,"Playlist destination");
         clip.restoreState(original.state);
         const int64_t a=clip.getStartPosition(), length=clip.getLength();
-        if (a<0 || length<=0 || a>std::numeric_limits<int64_t>::max()-length) return false;
+        // Partial processing is deliberately still gated until retained
+        // samples and processor history can be proven equivalent.
+        if (playlistSnapshotLength(original.state)!=length
+            || a<0 || length<=0 || a>std::numeric_limits<int64_t>::max()-length) return false;
         const int64_t b=a+length;
         if (b<=begin || a>=end) return false;
         if (begin<=a && end>=b)
@@ -465,16 +573,13 @@ namespace ArrangementEditor
             || clip.getTimePitchMode()==DAW::TimePitchModeIds::Resample)
             return false;
         const double ratio=original.audio->sampleRate/projectRate;
-        // Integral source strides preserve the source reader phase across cuts.
-        if (!std::isfinite(ratio) || ratio<1.0 || ratio>16.0 || std::floor(ratio)!=ratio)
+        if (!std::isfinite(ratio) || ratio<=0.0 || ratio>16.0)
             return false;
-        const auto step=static_cast<int64_t>(ratio);
         const int64_t offset=clip.getSourceOffset(), sourceStart=clip.getSourceStartSample();
         const int64_t sourceEnd=clip.getSourceEndSample();
         const int64_t total=original.audio->getBufferRef().getNumSamples();
         if (offset<0 || offset!=sourceStart || sourceEnd<=sourceStart
-            || sourceEnd>total || length>(sourceEnd-sourceStart)/step
-            || sourceEnd-sourceStart!=length*step) return false;
+            || sourceEnd>total) return false;
         if (original.tuning)
         {
             // Vocal Tune uses full-source coordinates; cloning a committed
@@ -497,13 +602,14 @@ namespace ArrangementEditor
             if ((lo>a && lo<a+fadeIn) || (hi<b && hi>b-fadeOut)
                 || (lo==a && hi-a<fadeIn) || (hi==b && b-lo<fadeOut))
                 return false;
+            int64_t first=0,last=0;
+            if (!playlistIdentitySliceBounds(ratio,length,sourceStart,sourceEnd,total,
+                clip.isReversed(),lo-a,hi-a,first,last)) return false;
             auto piece=original;
             if (!retainPlaylistAutomation(original.automation,original.id,lo,hi,piece.automation,
                 original.fx.get()))
                 return false;
             piece.state=original.state.createCopy();
-            const int64_t first=clip.isReversed()?sourceEnd-(hi-a)*step:sourceStart+(lo-a)*step;
-            const int64_t last=clip.isReversed()?sourceEnd-(lo-a)*step:sourceStart+(hi-a)*step;
             piece.state.setProperty("startPosition",(juce::int64)lo,nullptr);
             piece.state.setProperty("length",(juce::int64)(hi-lo),nullptr);
             piece.state.setProperty("sourceOffset",(juce::int64)first,nullptr);
@@ -539,7 +645,7 @@ namespace ArrangementEditor
         for (size_t i=0;i<destinations.size();++i)
         {
             const auto& d=destinations[i];
-            const auto length=(int64_t)(juce::int64)sources[i].state.getProperty("length");
+            const auto length=playlistSnapshotLength(sources[i].state);
             if (length<=0 || d.start<0 || d.start>std::numeric_limits<int64_t>::max()-length)
                 return false;
             if (clips.getClip(d.id)) continue; // undo validates its exact snapshot
@@ -595,7 +701,7 @@ namespace ArrangementEditor
             result.push_back({item.id,item.state.getProperty("trackID").toString(),
                 item.state.getProperty("playlistId").toString(),
                 (int64_t)(juce::int64)item.state.getProperty("startPosition"),
-                (int64_t)(juce::int64)item.state.getProperty("length")});
+                playlistSnapshotLength(item.state)});
         return result;
     }
 
@@ -609,7 +715,7 @@ namespace ArrangementEditor
         {
             const auto& d=destinations[i];
             result.push_back({d.id,d.track,d.playlist,d.start,
-                (int64_t)(juce::int64)snapshots[i].state.getProperty("length")});
+                playlistSnapshotLength(snapshots[i].state)});
         }
         return result;
     }

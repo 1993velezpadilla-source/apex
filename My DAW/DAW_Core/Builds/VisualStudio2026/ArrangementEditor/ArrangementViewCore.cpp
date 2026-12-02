@@ -7832,15 +7832,24 @@ namespace ArrangementEditor
                 duplicateSource.isEmpty()?"New Playlist":"Duplicate Playlist"));
     }
 
-    bool ArrangementViewCore::promotePlaylistRangeChecked(const DAW::TrackID& trackId,
+    bool ArrangementViewCore::promotePlaylistRangeChecked(const DAW::TrackID& track,
         const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
+    { return transferPlaylistRangeChecked(track,source,target,begin,end,false); }
+
+    bool ArrangementViewCore::movePlaylistRangeChecked(const DAW::TrackID& track,
+        const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
+    { return transferPlaylistRangeChecked(track,source,target,begin,end,true); }
+
+    bool ArrangementViewCore::transferPlaylistRangeChecked(const DAW::TrackID& trackId,
+        const juce::String& source,const juce::String& targetInput,int64_t begin,int64_t end,bool moveSource,int createMode)
     {
         auto fail=[this]()
         {
-            if (onClipEditInfoChanged) onClipEditInfoChanged("Cannot safely promote this range. Stop playback and check locks, processing and source audio.");
+            if (onClipEditInfoChanged) onClipEditInfoChanged("Cannot safely transfer this range. Stop playback and check locks, processing and source audio.");
             return false;
         };
-        if (begin<0 || end<=begin || source==target || source.isEmpty() || target.isEmpty()
+        if (createMode<0 || createMode>2 || begin<0 || end<=begin
+            || (createMode==0 && source==targetInput) || source.isEmpty() || targetInput.isEmpty()
             || m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy || !m_engineTrackManager
             || !m_engineClipManager || !m_engineAudioFiles || !glueProjectFile
             || !glueTransportStopped || !glueTransportStopped()) return fail();
@@ -7849,9 +7858,31 @@ namespace ArrangementEditor
         auto* files=m_engineAudioFiles;
         const auto project=glueProjectFile();
         const auto rate=m_engineSampleRate;
+        auto* originalTrack=tracks->getTrack(trackId);
+        if (!originalTrack) return fail();
+        if (createMode==2 && std::none_of(originalTrack->getPlaylists().begin(),originalTrack->getPlaylists().end(),
+            [&](const auto& lane){return lane.id==targetInput;})) return fail();
+        const bool creating=createMode!=0;
+        const juce::String target=creating?juce::Uuid().toString():targetInput;
+        const auto before=originalTrack->getPlaylistState();
+        auto after=before.createCopy();
+        const auto audition=originalTrack->getAuditionPlaylistId();
+        if (creating)
+        {
+            juce::StringArray names;
+            for (const auto& lane:originalTrack->getPlaylists()) names.add(lane.name);
+            juce::String name;
+            int number=1;
+            do { name=originalTrack->getName()+"."+juce::String(number++).paddedLeft('0',2); }
+            while (names.contains(name,true));
+            juce::ValueTree lane("Playlist");
+            lane.setProperty("id",target,nullptr); lane.setProperty("name",name,nullptr);
+            after.addChild(lane,-1,nullptr);
+            after.setProperty("main",target,nullptr); after.setProperty("target",target,nullptr);
+        }
         const juce::Component::SafePointer<ArrangementViewCore> safe(this);
         auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
-        auto guard=[safe,tracks,manager,files,project,rate,tuning,trackId,source,target]()
+        auto guard=[safe,tracks,manager,files,project,rate,tuning,trackId,source,target,creating,before,after]()
         {
             if (!safe || safe->m_viewOnlyMode || safe->glueRenderBusy || safe->m_voiceCleanerBusy
                 || safe->m_engineTrackManager!=tracks || safe->m_engineClipManager!=manager
@@ -7868,43 +7899,81 @@ namespace ArrangementEditor
                 hasSource|=p.id==source;
                 hasTarget|=p.id==target;
             }
-            return hasSource && hasTarget;
+            return hasSource && (hasTarget || creating)
+                && (!creating || playlistMetadataMatches(track->getPlaylistState(),before)
+                    || playlistMetadataMatches(track->getPlaylistState(),after));
         };
         if (!guard()) return fail();
         std::vector<DAW::ClipID> sourceIds,targetIds;
         for (auto* clip:manager->getClipsOnTrack(trackId))
         {
-            if (!clip || (clip->getPlaylistId()!=source && clip->getPlaylistId()!=target)) continue;
+            if (!clip) continue;
+            const auto lane=clip->getPlaylistId();
+            const bool sourceLane=lane==source;
+            const bool targetLane=creating ? (createMode==2 && lane==targetInput) : lane==target;
+            if (!sourceLane && !targetLane) continue;
             auto* audio=dynamic_cast<DAW::AudioClip*>(clip);
             int64_t first=0,last=0;
             if (!playlistClipSpan(*clip,first,last)) return fail();
-            if (first>=end || last<=begin) continue;
-            // Unrelated stretched material outside the selection is harmless.
-            if (audio && audio->getProcessedTimelineLength()!=audio->getLength()) return fail();
-            if (!audio || !playlistClipUnlocked(clip->getID())) return fail();
-            if (audio->getAutoCrossfadeState().hasAnyRange()) return fail();
-            (clip->getPlaylistId()==source?sourceIds:targetIds).push_back(clip->getID());
+            const bool intersects=first<end && last>begin;
+            if ((!sourceLane || !intersects) && (!targetLane || (!creating && !intersects))) continue;
+            // Preserve the verified slice contract, including off-range clips
+            // copied into a duplicated destination. Do not guess DSP phase.
+            if (!audio || audio->getProcessedTimelineLength()!=audio->getLength()
+                || !playlistClipUnlocked(clip->getID()) || audio->getAutoCrossfadeState().hasAnyRange()) return fail();
+            if (sourceLane && intersects) sourceIds.push_back(clip->getID());
+            if (targetLane && (creating || intersects)) targetIds.push_back(clip->getID());
         }
         if (sourceIds.empty()) return fail();
         auto from=captureCopyAudioById(sourceIds);
-        auto covered=captureCopyAudioById(targetIds);
-        if (from.size()!=sourceIds.size() || covered.size()!=targetIds.size()) return fail();
+        auto targetSnapshots=captureCopyAudioById(targetIds);
+        if (from.size()!=sourceIds.size() || targetSnapshots.size()!=targetIds.size()) return fail();
+        auto covered=creating?std::vector<ClipCheckedCopy::Snapshot>{}:targetSnapshots;
         std::vector<ClipCheckedCopy::Snapshot> pieces;
         std::vector<ClipCheckedCopy::Destination> dest;
         for (const auto& item:from)
             if (!planPlaylistReplacementTails(item,begin,end,rate,pieces,dest,true)) return fail();
         if (pieces.empty()) return fail();
         for (auto& d:dest) d.playlist=target;
-        for (const auto& item:covered)
-            if (!planPlaylistReplacementTails(item,begin,end,rate,pieces,dest)) return fail();
+        for (const auto& item:targetSnapshots)
+        {
+            const auto start=(int64_t)(juce::int64)item.state.getProperty("startPosition");
+            const auto length=playlistSnapshotLength(item.state);
+            if (length<=0 || start<0 || start>std::numeric_limits<int64_t>::max()-length) return fail();
+            const auto offset=dest.size();
+            if (creating && (start>=end || start+length<=begin))
+            {
+                pieces.push_back(item);
+                dest.push_back({juce::Uuid().toString(),trackId,target,start});
+            }
+            else if (!planPlaylistReplacementTails(item,begin,end,rate,pieces,dest)) return fail();
+            if (creating) for(size_t i=offset;i<dest.size();++i) dest[i].playlist=target;
+        }
+        if (moveSource)
+        {
+            // Cut the source only in the same checked replacement transaction.
+            // Its retained edges keep exact source coordinates and attachments.
+            for (const auto& item:from)
+                if (!planPlaylistReplacementTails(item,begin,end,rate,pieces,dest)) return fail();
+            covered.insert(covered.end(),from.begin(),from.end());
+        }
         // Source overlaps need a separate layered-comp policy, never silently
         // pick one region. All emitted intervals must be disjoint.
+        std::vector<int64_t> processedLengths;
+        processedLengths.reserve(pieces.size());
+        for (size_t i=0;i<dest.size();++i)
+        {
+            const auto length=playlistSnapshotLength(pieces[i].state);
+            if (length<=0 || dest[i].start<0
+                || dest[i].start>std::numeric_limits<int64_t>::max()-length) return fail();
+            processedLengths.push_back(length);
+        }
         for (size_t i=0;i<dest.size();++i)
             for (size_t j=i+1;j<dest.size();++j)
             {
-                const auto li=(int64_t)(juce::int64)pieces[i].state.getProperty("length");
-                const auto lj=(int64_t)(juce::int64)pieces[j].state.getProperty("length");
-                if (dest[i].start<dest[j].start+lj && dest[j].start<dest[i].start+li) return fail();
+                if (dest[i].track==dest[j].track && dest[i].playlist==dest[j].playlist
+                    && dest[i].start<dest[j].start+processedLengths[j]
+                    && dest[j].start<dest[i].start+processedLengths[i]) return fail();
             }
         const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
         auto copyGuard=[guard,manager,pieces,dest,safe]()
@@ -7914,22 +7983,26 @@ namespace ArrangementEditor
                 if (manager->getClip(d.id) && !safe->playlistClipUnlocked(d.id)) return false;
             return true;
         };
-        auto changed=[safe,tracks,manager](bool applied)
+        auto changed=[safe,tracks,manager,moveSource](bool applied)
         {
             if (!safe) return;
             DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
             safe->refreshAutoCrossfadesForAllTracks();
             if (safe->onClipEditInfoChanged)
-                safe->onClipEditInfoChanged(applied?"Promoted highlight to target":"Playlist promotion undone");
+                safe->onClipEditInfoChanged(moveSource ? (applied?"Moved highlight to target":"Playlist move undone")
+                    : (applied?"Promoted highlight to target":"Playlist promotion undone"));
         };
         auto validate=[safe,manager](const DAW::ClipID& id)
         {
             return safe && manager->getClip(id) && safe->playlistClipUnlocked(id);
         };
+        const juce::String label=creating
+            ? (moveSource?"Move Selection to ":"Copy Selection to ")+juce::String(createMode==2?"Duplicate Playlist":"New Playlist")
+            : juce::String(moveSource?"Move Playlist Selection":"Promote Playlist Selection");
         std::unique_ptr<DAW::Command> action;
         if (covered.empty())
             action=std::make_unique<ClipCheckedCopy>(*manager,*files,pieces,dest,
-                "Promote Playlist Selection",copyGuard,changed,fx);
+                label,copyGuard,creating?ClipCheckedCopy::Changed{}:changed,fx);
         else
         {
             auto preflight=playlistReplacementPreflight(*manager,playlistOriginalSpans(covered),
@@ -7939,7 +8012,16 @@ namespace ArrangementEditor
             auto copy=std::make_unique<ClipCheckedCopy>(*manager,*files,pieces,dest,
                 "Copy selected phrase and retain edges",copyGuard,ClipCheckedCopy::Changed{},fx);
             action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),std::move(copy),
-                "Promote Playlist Selection",changed,preflight);
+                label,creating?ClipCheckedDelete::Changed{}:changed,preflight);
+        }
+        if (creating)
+        {
+            std::set<DAW::ClipID> expected;
+            for (const auto& d:dest) if(d.playlist==target) expected.insert(d.id);
+            // The child transaction stages audio with no UI publication. The
+            // envelope publishes Main/Target only after every fragment exists.
+            action=std::make_unique<ClipCheckedCreatePlaylist>(*tracks,*manager,trackId,
+                before,after,audition,target,std::move(expected),std::move(action),guard,changed,label);
         }
         return DAW::CommandManager::getInstance().executeChecked(std::move(action)) || fail();
     }
