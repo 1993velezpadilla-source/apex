@@ -70,6 +70,7 @@ public:
     {
         testApexQ4CleanRoomProductionEditor();
         testNativeFactoryPresets();
+        testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
         testPremiumDockWorkspace();
@@ -110,6 +111,63 @@ public:
     }
 
 private:
+    void testPersistentUserPresetStore()
+    {
+        beginTest ("Prism My Presets: exact persistent state, safe names, duplicates, rename, corrupt input and deletion");
+        const auto directory = juce::File::getSpecialLocation (juce::File::tempDirectory)
+            .getNonexistentChildFile ("APEX-Prism-Preset-Test", "", false);
+        struct Cleanup
+        {
+            juce::File root;
+            ~Cleanup() { root.deleteRecursively(); }
+        } cleanup { directory };
+        PrismUserPresetStore store (directory);
+        PrismUserPresetStore::State original {};
+        for (int i = 0; i < kNumParameters; ++i)
+            original[static_cast<std::size_t> (i)] = static_cast<float> (i) / kNumParameters;
+        expect (store.names().isEmpty());
+        expect (! store.save ("../outside", original));
+        expect (! store.save (" ", original));
+        expect (! store.save ("x/y", original));
+        expect (! store.save ("x:y", original));
+        expect (! store.save (juce::String::repeatedString ("A", 65), original));
+        auto invalid = original;
+        invalid[0] = std::numeric_limits<float>::quiet_NaN();
+        expect (! store.save ("Invalid", invalid));
+        invalid[0] = 1.01f;
+        expect (! store.save ("Out of range", invalid));
+        expect (store.save ("Lead Vocal 01", original));
+        expect (! store.save ("lead vocal 01", original));
+        expectEquals (store.names().size(), 1);
+        {
+            // New store instance, same persistent directory.
+            PrismUserPresetStore reopened (directory);
+            const auto loaded = reopened.load ("Lead Vocal 01");
+            expect (loaded.has_value() && *loaded == original);
+            expect (reopened.save ("Mix Bus", original));
+            expect (! reopened.rename ("Lead Vocal 01", "Mix Bus"));
+            expect (! reopened.rename ("Lead Vocal 01", "../escape"));
+            expect (reopened.rename ("Lead Vocal 01", "Lead Vocal 02"));
+            expect (! reopened.load ("Lead Vocal 01"));
+            const auto renamed = reopened.load ("Lead Vocal 02");
+            expect (renamed.has_value() && *renamed == original);
+            const auto malformed = directory.getChildFile ("Preset-Corrupt.apexpreset");
+            expect (malformed.replaceWithText ("broken preset"));
+            expect (! reopened.load ("Corrupt"));
+            // Correct byte count but invalid header must not be accepted.
+            juce::MemoryBlock wrongHeader (12 + 4 * kNumParameters, true);
+            expect (malformed.replaceWithData (wrongHeader.getData(), wrongHeader.getSize()));
+            expect (! reopened.load ("Corrupt"));
+            expect (reopened.remove ("Corrupt"));
+            expect (reopened.remove ("Lead Vocal 02"));
+            expect (! reopened.remove ("Lead Vocal 02"));
+            expect (! reopened.load ("Lead Vocal 02"));
+            expectEquals (reopened.names().size(), 1);
+        }
+        expect (store.names().contains ("Mix Bus"));
+        expect (store.remove ("Mix Bus"));
+        expect (store.names().isEmpty());
+    }
     void testNativeFactoryPresets()
     {
         beginTest ("native factory presets replace stale band state, preserve globals and undo atomically");
