@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <utility>
 
 namespace APEX::Analysis
@@ -540,13 +541,9 @@ private:
         if (incoming >= capacity)
         {
             const int start = incoming - capacity;
-            for (int sample = 0; sample < capacity; ++sample)
-            {
-                accumulatorLeft[static_cast<std::size_t> (sample)]
-                    = stagingLeft[static_cast<std::size_t> (start + sample)];
-                accumulatorRight[static_cast<std::size_t> (sample)]
-                    = stagingRight[static_cast<std::size_t> (start + sample)];
-            }
+            const auto bytes = static_cast<std::size_t> (capacity) * sizeof (float);
+            std::memcpy (accumulatorLeft.data(), stagingLeft.data() + start, bytes);
+            std::memcpy (accumulatorRight.data(), stagingRight.data() + start, bytes);
             count = capacity;
             return;
         }
@@ -555,23 +552,15 @@ private:
         if (discard > 0)
         {
             const int keep = count - discard;
-            for (int sample = 0; sample < keep; ++sample)
-            {
-                accumulatorLeft[static_cast<std::size_t> (sample)]
-                    = accumulatorLeft[static_cast<std::size_t> (discard + sample)];
-                accumulatorRight[static_cast<std::size_t> (sample)]
-                    = accumulatorRight[static_cast<std::size_t> (discard + sample)];
-            }
+            const auto bytes = static_cast<std::size_t> (keep) * sizeof (float);
+            std::memmove (accumulatorLeft.data(), accumulatorLeft.data() + discard, bytes);
+            std::memmove (accumulatorRight.data(), accumulatorRight.data() + discard, bytes);
             count = keep;
         }
 
-        for (int sample = 0; sample < incoming; ++sample)
-        {
-            accumulatorLeft[static_cast<std::size_t> (count + sample)]
-                = stagingLeft[static_cast<std::size_t> (sample)];
-            accumulatorRight[static_cast<std::size_t> (count + sample)]
-                = stagingRight[static_cast<std::size_t> (sample)];
-        }
+        const auto bytes = static_cast<std::size_t> (incoming) * sizeof (float);
+        std::memcpy (accumulatorLeft.data() + count, stagingLeft.data(), bytes);
+        std::memcpy (accumulatorRight.data() + count, stagingRight.data(), bytes);
         count += incoming;
     }
 
@@ -589,13 +578,9 @@ private:
         // default non-overlapping analyzer retains its legacy remainder.
         const int keep = hop < kFftSize ? kFftSize - hop : std::max (0, count - kFftSize);
         const int start = count - keep;
-        for (int sample = 0; sample < keep; ++sample)
-        {
-            accumulatorLeft[static_cast<std::size_t> (sample)]
-                = accumulatorLeft[static_cast<std::size_t> (start + sample)];
-            accumulatorRight[static_cast<std::size_t> (sample)]
-                = accumulatorRight[static_cast<std::size_t> (start + sample)];
-        }
+        const auto bytes = static_cast<std::size_t> (keep) * sizeof (float);
+        std::memmove (accumulatorLeft.data(), accumulatorLeft.data() + start, bytes);
+        std::memmove (accumulatorRight.data(), accumulatorRight.data() + start, bytes);
         count = keep;
     }
 
@@ -646,13 +631,17 @@ private:
         // symmetric. (|Z[k]|^2 + |Z[-k]|^2)/4 equals
         // (|L[k]|^2 + |R[k]|^2)/2: identical equal-power stereo energy,
         // including DC and Nyquist (where the mirrored index is itself).
+        // Gather the window in bit-reversed order directly. The immutable
+        // table replaces a separate branchy in-place permutation per FFT.
         for (int sample = 0; sample < kFftSize; ++sample)
         {
             const auto i = static_cast<std::size_t> (sample);
-            fftReal_[i] = left[sample] * hann_[i];
-            fftImaginary_[i] = right[sample] * hann_[i];
+            const auto source = packedBitReverse_[i];
+            const float window = packedHann_[i];
+            fftReal_[i] = left[source] * window;
+            fftImaginary_[i] = right[source] * window;
         }
-        fft (fftReal_.data(), fftImaginary_.data());
+        fftButterflies (fftReal_.data(), fftImaginary_.data());
         const auto magnitudeSquared = [this] (std::size_t i) noexcept
         {
             const double r = fftReal_[i], im = fftImaginary_[i];
@@ -703,6 +692,19 @@ private:
             hann_[static_cast<std::size_t> (sample)] = static_cast<float> (
                 0.5 - 0.5 * std::cos (2.0 * juce::MathConstants<double>::pi
                                       * sample / (kFftSize - 1)));
+        if (windowHop_ < kFftSize)
+        {
+            for (int index = 0, reversed = 0; index < kFftSize; ++index)
+            {
+                const auto i = static_cast<std::size_t> (index);
+                packedBitReverse_[i] = static_cast<std::uint16_t> (reversed);
+                packedHann_[i] = hann_[static_cast<std::size_t> (reversed)];
+                if (index + 1 == kFftSize) break;
+                int bit = kFftSize >> 1;
+                for (; reversed & bit; bit >>= 1) reversed ^= bit;
+                reversed ^= bit;
+            }
+        }
     }
 
     void fft (float* real, float* imaginary) const noexcept
@@ -719,7 +721,11 @@ private:
                 std::swap (imaginary[index], imaginary[reversed]);
             }
         }
+        fftButterflies (real, imaginary);
+    }
 
+    void fftButterflies (float* real, float* imaginary) const noexcept
+    {
         for (int length = 2; length <= kFftSize; length <<= 1)
         {
             const int half = length >> 1;
@@ -831,6 +837,9 @@ private:
     std::array<float, kFftSize / 2> twiddleCos_ {};
     std::array<float, kFftSize / 2> twiddleSin_ {};
     std::array<float, kFftSize> hann_ {};
+    // Constructed once before the worker starts; never allocated in a tick.
+    std::array<std::uint16_t, kFftSize> packedBitReverse_ {};
+    std::array<float, kFftSize> packedHann_ {};
 };
 
 } // namespace APEX::Analysis
