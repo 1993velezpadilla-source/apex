@@ -896,6 +896,65 @@ public:
             }
             cursor+=n;
         }
+
+        beginTest("Overlapping clicks match independent chronological PCM at every frame");
+        for(int capacity:{1,7,31,192,512})
+        {
+            ClickRoutingCore overlapping;
+            overlapping.prepare(capacity,1103);
+            constexpr int total=8192;
+            std::vector<float> oracle(total+1103,0.f);
+            std::array<float,1103> accent{};
+            std::array<float,971> regular{};
+            for(int i=0;i<1103;++i)accent[i]=static_cast<float>((i%97)-48)/512.f;
+            for(int i=0;i<971;++i)regular[i]=static_cast<float>((i%73)-36)/512.f;
+            int absolute=0,block=0;
+            while(absolute<total)
+            {
+                const int n=std::min(total-absolute,1+(block*37)%capacity);
+                overlapping.clear(n);
+                overlapping.carryTailIntoBlock();
+                overlapping.carryTailIntoBlock(); // idempotent within the active block
+                for(int event=0;event<2;++event)
+                {
+                    const int at=event==0?0:n-1;
+                    const bool accented=(block+event)%2==0;
+                    const float* source=accented?accent.data():regular.data();
+                    const int length=accented?1103:971;
+                    const float gain=event==0?0.125f:0.25f;
+                    overlapping.addClickAtOffset(at,source,length,gain);
+                    for(int i=0;i<length;++i)oracle[absolute+at+i]+=source[i]*gain;
+                }
+                std::array<float,512> left{},right{};
+                overlapping.sumIntoOutput(left.data(),right.data(),n);
+                for(int i=0;i<n;++i)
+                {
+                    expectWithinAbsoluteError(left[i],oracle[absolute+i],2.0e-5f);
+                    expectWithinAbsoluteError(right[i],oracle[absolute+i],2.0e-5f);
+                }
+                absolute+=n;++block;
+            }
+            // Invalid block does not consume future samples.
+            overlapping.clear(capacity+1);
+            overlapping.carryTailIntoBlock();
+            for(int tail=0;tail<1103;)
+            {
+                const int n=std::min(capacity,1103-tail);
+                overlapping.clear(n);overlapping.carryTailIntoBlock();
+                std::array<float,512> left{},right{};
+                overlapping.sumIntoOutput(left.data(),right.data(),n);
+                for(int i=0;i<n;++i)
+                {
+                    expectWithinAbsoluteError(left[i],oracle[total+tail+i],2.0e-5f);
+                    expectWithinAbsoluteError(right[i],oracle[total+tail+i],2.0e-5f);
+                }
+                tail+=n;
+            }
+            overlapping.prepare(capacity,1103);
+            overlapping.clear(1);overlapping.carryTailIntoBlock();
+            expect(!overlapping.hasContent());
+        }
+
         beginTest("Master render tap preserves callback offsets and rejects invalid ranges");
         MasterBusEngine master;
         master.prepare(44100.0,512);
