@@ -7,13 +7,36 @@
 
 namespace ArrangementEditor
 {
+    // Use the same float stretch and rounding as AudioClip's processed
+    // timeline contract, with a range check BEFORE llround. Saved snapshots
+    // and live clips must describe the same footprint during Undo/Redo.
+    inline int64_t playlistProcessedLength(int64_t dryLength,double stretch) noexcept
+    {
+        if (dryLength<=0 || !std::isfinite(stretch) || stretch<=0.0)
+            return 0;
+        const double processed=static_cast<double>(dryLength)*std::max(0.01,stretch);
+        if (!std::isfinite(processed)
+            || processed>=static_cast<double>(std::numeric_limits<int64_t>::max()))
+            return 0;
+        return std::max<int64_t>(1,std::llround(processed));
+    }
+
+    inline int64_t playlistSnapshotLength(const juce::ValueTree& state) noexcept
+    {
+        const auto dry=static_cast<int64_t>(static_cast<juce::int64>(state.getProperty("length",0)));
+        if (dry<=0 || !state.isValid()) return 0;
+        return state.hasType("AudioClip")
+            ? playlistProcessedLength(dry,static_cast<float>(state.getProperty("timeStretch",1.0f)))
+            : dry;
+    }
+
     // Treat stretched playback as its actual timeline footprint, not the dry
     // clip length. Malformed intervals fail closed instead of wrapping.
     inline bool playlistClipSpan(const DAW::Clip& clip,int64_t& start,int64_t& end)
     {
         start=clip.getStartPosition();
         const auto* audio=dynamic_cast<const DAW::AudioClip*>(&clip);
-        const int64_t length=audio?audio->getProcessedTimelineLength():clip.getLength();
+        const int64_t length=audio?playlistProcessedLength(audio->getLength(),audio->getTimeStretch()):clip.getLength();
         if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length)
             return false;
         end=start+length;
@@ -481,7 +504,10 @@ namespace ArrangementEditor
         DAW::AudioClip clip(original.id,"Playlist destination");
         clip.restoreState(original.state);
         const int64_t a=clip.getStartPosition(), length=clip.getLength();
-        if (a<0 || length<=0 || a>std::numeric_limits<int64_t>::max()-length) return false;
+        // Partial processing is deliberately still gated until retained
+        // samples and processor history can be proven equivalent.
+        if (playlistSnapshotLength(original.state)!=length
+            || a<0 || length<=0 || a>std::numeric_limits<int64_t>::max()-length) return false;
         const int64_t b=a+length;
         if (b<=begin || a>=end) return false;
         if (begin<=a && end>=b)
@@ -584,7 +610,7 @@ namespace ArrangementEditor
         for (size_t i=0;i<destinations.size();++i)
         {
             const auto& d=destinations[i];
-            const auto length=(int64_t)(juce::int64)sources[i].state.getProperty("length");
+            const auto length=playlistSnapshotLength(sources[i].state);
             if (length<=0 || d.start<0 || d.start>std::numeric_limits<int64_t>::max()-length)
                 return false;
             if (clips.getClip(d.id)) continue; // undo validates its exact snapshot
@@ -640,7 +666,7 @@ namespace ArrangementEditor
             result.push_back({item.id,item.state.getProperty("trackID").toString(),
                 item.state.getProperty("playlistId").toString(),
                 (int64_t)(juce::int64)item.state.getProperty("startPosition"),
-                (int64_t)(juce::int64)item.state.getProperty("length")});
+                playlistSnapshotLength(item.state)});
         return result;
     }
 
@@ -654,7 +680,7 @@ namespace ArrangementEditor
         {
             const auto& d=destinations[i];
             result.push_back({d.id,d.track,d.playlist,d.start,
-                (int64_t)(juce::int64)snapshots[i].state.getProperty("length")});
+                playlistSnapshotLength(snapshots[i].state)});
         }
         return result;
     }

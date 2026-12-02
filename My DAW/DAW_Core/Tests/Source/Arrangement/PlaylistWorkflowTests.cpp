@@ -4,6 +4,7 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementViewCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticDspCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipRenderCore.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipCheckedCopyCore.h"
 
 namespace
 {
@@ -461,6 +462,65 @@ public:
     }
 };
 static PlaylistMoveWorkflowTests playlistMoveWorkflowTests;
+
+class PlaylistProcessedSpanTests final : public juce::UnitTest
+{
+public:
+    PlaylistProcessedSpanTests():juce::UnitTest("playlist.processed.span.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        beginTest("Live and persisted processed lengths agree at rounded sample boundaries");
+        DAW::ClipManager clips;
+        DAW::TrackManager tracks;
+        auto* track=tracks.createTrack("Processed spans");
+        auto* audio=clips.createAudioClip("Stretched source",juce::File());
+        if (!track || !audio) {expect(false);return;}
+        audio->setTrackID(track->getID()); audio->setPlaylistId("main");
+        audio->setStartPosition(100);
+        for (int length : {1,3,199,200,44100,48000})
+            for (float stretch : {0.1f,0.5f,0.75f,1.f,1.25f,1.5f,2.f,4.f})
+            {
+                audio->setLength(length); audio->setTimeStretch(stretch);
+                const auto expected=static_cast<int64_t>(audio->getProcessedTimelineLength());
+                int64_t first=0,last=0;
+                expect(playlistClipSpan(*audio,first,last));
+                expect(first==100 && last-first==expected);
+                expect(playlistSnapshotLength(audio->getState())==expected);
+            }
+        beginTest("Half-open collision checks use the stretched tail, not the dry end");
+        audio->setLength(200); audio->setTimeStretch(2.f);
+        ClipCheckedCopy::Snapshot snapshot;
+        snapshot.id=audio->getID(); snapshot.state=audio->getState().createCopy();
+        const auto original=playlistOriginalSpans({snapshot});
+        const std::vector<ClipCheckedCopy::Destination> destinations{
+            {juce::Uuid().toString(),track->getID(),"main",200}};
+        const auto copies=playlistCopySpans({snapshot},destinations);
+        expect(original.size()==1 && original.front().length==400);
+        expect(copies.size()==1 && copies.front().length==400);
+        expect(!playlistEditSpansClear(clips,copies,{}));
+        auto touches=copies;
+        if(touches.empty()) {expect(false);return;}
+        touches.front().start=500;
+        expect(playlistEditSpansClear(clips,touches,{}));
+        touches.front().start=499;
+        expect(!playlistEditSpansClear(clips,touches,{}));
+        expect(playlistEditSpansClear(clips,touches,{audio->getID()}));
+        beginTest("Reject non-finite, negative and overflowing durations");
+        expect(playlistProcessedLength(0,1.0)==0);
+        expect(playlistProcessedLength(-1,1.0)==0);
+        expect(playlistProcessedLength(200,0.0)==0);
+        expect(playlistProcessedLength(200,-1.0)==0);
+        expect(playlistProcessedLength(200,std::numeric_limits<double>::infinity())==0);
+        expect(playlistProcessedLength(200,std::numeric_limits<double>::quiet_NaN())==0);
+        expect(playlistProcessedLength(std::numeric_limits<int64_t>::max(),2.0)==0);
+        auto malformed=snapshot.state.createCopy();
+        malformed.setProperty("length",static_cast<juce::int64>(-1),nullptr);
+        expect(playlistSnapshotLength(malformed)==0);
+    }
+};
+static PlaylistProcessedSpanTests playlistProcessedSpanTests;
+
 class PlaylistNewDestinationWorkflowTests final : public juce::UnitTest
 {
 public:

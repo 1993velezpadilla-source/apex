@@ -7938,7 +7938,8 @@ namespace ArrangementEditor
         for (const auto& item:targetSnapshots)
         {
             const auto start=(int64_t)(juce::int64)item.state.getProperty("startPosition");
-            const auto length=(int64_t)(juce::int64)item.state.getProperty("length");
+            const auto length=playlistSnapshotLength(item.state);
+            if (length<=0 || start<0 || start>std::numeric_limits<int64_t>::max()-length) return fail();
             const auto offset=dest.size();
             if (creating && (start>=end || start+length<=begin))
             {
@@ -7958,13 +7959,21 @@ namespace ArrangementEditor
         }
         // Source overlaps need a separate layered-comp policy, never silently
         // pick one region. All emitted intervals must be disjoint.
+        std::vector<int64_t> processedLengths;
+        processedLengths.reserve(pieces.size());
+        for (size_t i=0;i<dest.size();++i)
+        {
+            const auto length=playlistSnapshotLength(pieces[i].state);
+            if (length<=0 || dest[i].start<0
+                || dest[i].start>std::numeric_limits<int64_t>::max()-length) return fail();
+            processedLengths.push_back(length);
+        }
         for (size_t i=0;i<dest.size();++i)
             for (size_t j=i+1;j<dest.size();++j)
             {
-                const auto li=(int64_t)(juce::int64)pieces[i].state.getProperty("length");
-                const auto lj=(int64_t)(juce::int64)pieces[j].state.getProperty("length");
                 if (dest[i].track==dest[j].track && dest[i].playlist==dest[j].playlist
-                    && dest[i].start<dest[j].start+lj && dest[j].start<dest[i].start+li) return fail();
+                    && dest[i].start<dest[j].start+processedLengths[j]
+                    && dest[j].start<dest[i].start+processedLengths[i]) return fail();
             }
         const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
         auto copyGuard=[guard,manager,pieces,dest,safe]()
