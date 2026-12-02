@@ -6,21 +6,22 @@
 #include <algorithm>
 #include <limits>
 int main(){
+    auto fail=[](int code,int line){std::cerr<<"V3 smoke failure code="<<code<<" line="<<line<<std::endl;return code;};
     juce::ScopedJuceInitialiser_GUI initialise;
     auto p=std::make_unique<apex::v3::native::Processor>();
     juce::PluginDescription d;p->fillInPluginDescription(d);
-    if(d.uniqueId!=0x41544c33||d.fileOrIdentifier!="APEX::LiveTuneV3"||p->getParameters().size()!=7)return 1;
+    if(d.uniqueId!=0x41544c33||d.fileOrIdentifier!="APEX::LiveTuneV3"||p->getParameters().size()!=7)return fail(1,__LINE__);
     auto* retune=p->getParameters()[0];
     retune->setValueNotifyingHost(.4f);
     juce::MemoryBlock state;p->getStateInformation(state);
     retune->setValueNotifyingHost(.1f);p->setStateInformation(state.getData(),int(state.getSize()));
-    if(std::abs(retune->getValue()-.4f)>1e-5f)return 2;
+    if(std::abs(retune->getValue()-.4f)>1e-5f)return fail(2,__LINE__);
     std::unique_ptr<juce::AudioProcessorEditor> editor(p->createEditor());
-    if(!editor||dynamic_cast<apex::v3::native::ResearchEditor*>(editor.get())==nullptr)return 3;
+    if(!editor||dynamic_cast<apex::v3::native::ResearchEditor*>(editor.get())==nullptr)return fail(3,__LINE__);
     for(auto size:{juce::Point<int>{320,460},juce::Point<int>{420,520},juce::Point<int>{1000,760},juce::Point<int>{740,300},juce::Point<int>{320,560},juce::Point<int>{600,240}}){
         editor->setSize(size.x,size.y);
         for(auto* child:editor->getChildren())
-            if(child->isVisible()&&!editor->getLocalBounds().contains(child->getBounds()))return 12;
+            if(child->isVisible()&&!editor->getLocalBounds().contains(child->getBounds()))return fail(12,__LINE__);
     }
     juce::Slider* retuneKnob=nullptr;
     juce::ComboBox* rangeBox=nullptr;
@@ -28,15 +29,15 @@ int main(){
         if(child->getComponentID()=="retune")retuneKnob=dynamic_cast<juce::Slider*>(child);
         if(child->getComponentID()=="range")rangeBox=dynamic_cast<juce::ComboBox*>(child);
     }
-    if(!retuneKnob||!rangeBox||rangeBox->getNumItems()!=4)return 13;
+    if(!retuneKnob||!rangeBox||rangeBox->getNumItems()!=4)return fail(13,__LINE__);
     retuneKnob->setValue(40.,juce::sendNotificationSync);
-    if(std::abs(retune->getValue()-.1f)>1e-5f)return 14;
+    if(std::abs(retune->getValue()-.1f)>1e-5f)return fail(14,__LINE__);
     rangeBox->setSelectedId(4,juce::sendNotificationSync);
     bool rangeMapped=false;
     for(auto* parameter:p->getParameters())
         if(auto* id=dynamic_cast<juce::AudioProcessorParameterWithID*>(parameter))
             if(id->paramID=="range")rangeMapped=std::abs(id->getValue()-1.f)<1e-5f;
-    if(!rangeMapped)return 15;
+    if(!rangeMapped)return fail(15,__LINE__);
     rangeBox->setSelectedId(1,juce::sendNotificationSync);
     auto* ui=dynamic_cast<apex::v3::native::ResearchEditor*>(editor.get());
     juce::Slider* a4Knob=nullptr;
@@ -49,7 +50,7 @@ int main(){
         if(child->getComponentID()=="scale")scaleBox=dynamic_cast<juce::ComboBox*>(child);
         if(child->getComponentID()=="settings")settingsButton=dynamic_cast<juce::Button*>(child);
     }
-    if(!a4Knob||!keyBox||!scaleBox||!settingsButton||a4Knob->isVisible()||keyBox->getNumItems()!=12||scaleBox->getNumItems()!=3)return 23;
+    if(!a4Knob||!keyBox||!scaleBox||!settingsButton||a4Knob->isVisible()||keyBox->getNumItems()!=12||scaleBox->getNumItems()!=3)return fail(23,__LINE__);
     // The current Apex parameter ranges are intentionally preserved here;
     // these assertions are not a certificate of vendor DLL parity.
     for(int i=0;i<3;++i){
@@ -57,13 +58,13 @@ int main(){
         juce::Slider* slider=nullptr;
         for(auto* child:editor->getChildren())
             if(child->getComponentID()==id)slider=dynamic_cast<juce::Slider*>(child);
-        if(!slider||slider->getMinimum()!=0.||slider->getMaximum()!=(i==0?400.:1.))return 35;
+        if(!slider||slider->getMinimum()!=0.||slider->getMaximum()!=(i==0?400.:1.))return fail(35,__LINE__);
         auto* param=dynamic_cast<juce::AudioParameterFloat*>(p->getParameters()[i]);
-        if(!param)return 36;
+        if(!param)return fail(36,__LINE__);
         slider->setValue(-1.,juce::sendNotificationSync);
-        if(param->get()!=0.f)return 37;
+        if(param->get()!=0.f)return fail(37,__LINE__);
         slider->setValue(i==0?500.:2.,juce::sendNotificationSync);
-        if(param->get()!=(i==0?400.f:1.f))return 38;
+        if(param->get()!=(i==0?400.f:1.f))return fail(38,__LINE__);
         slider->setValue(i==0?40.:0.,juce::sendNotificationSync);
     }
     // All choice combinations must fit and keep independent hit targets at
@@ -74,12 +75,12 @@ int main(){
             rangeBox->setSelectedId(ri,juce::sendNotificationSync);
             keyBox->setSelectedId(ki,juce::sendNotificationSync);
             scaleBox->setSelectedId(si,juce::sendNotificationSync);
-            if(!ui->selectorGeometryValid())return 41;
+            if(!ui->selectorGeometryValid())return fail(41,__LINE__);
             const std::array<juce::ComboBox*,3> boxes{rangeBox,keyBox,scaleBox};
             for(size_t i=0;i<boxes.size();++i){
                 const auto r=boxes[i]->getBounds();
-                if(r.getWidth()<44||r.getHeight()<44||!editor->getLocalBounds().contains(r))return 39;
-                for(size_t j=i+1;j<boxes.size();++j)if(r.intersects(boxes[j]->getBounds()))return 40;
+                if(r.getWidth()<44||r.getHeight()<44||!editor->getLocalBounds().contains(r))return fail(39,__LINE__);
+                for(size_t j=i+1;j<boxes.size();++j)if(r.intersects(boxes[j]->getBounds()))return fail(40,__LINE__);
             }
         }
     }
@@ -90,30 +91,32 @@ int main(){
 
     const juce::StringArray expected{"C / B#","C# / Db","D","D# / Eb","E / Fb","F / E#","F# / Gb","G","G# / Ab","A","A# / Bb","B / Cb"};
     for(int i=0;i<12;++i){
-        if(keyBox->getItemText(i)!=expected[i])return 24;
+        if(keyBox->getItemText(i)!=expected[i])return fail(24,__LINE__);
         keyBox->setSelectedId(i+1,juce::sendNotificationSync);
-        if(std::abs(p->getParameters()[5]->getValue()-float(i)/11.f)>1e-5f)return 25;
+        if(std::abs(p->getParameters()[5]->getValue()-float(i)/11.f)>1e-5f)return fail(25,__LINE__);
     }
     keyBox->setSelectedId(1,juce::sendNotificationSync);
     for(int i=0;i<3;++i){
         scaleBox->setSelectedId(i+1,juce::sendNotificationSync);
-        if(std::abs(p->getParameters()[6]->getValue()-float(i)/2.f)>1e-5f)return 26;
+        if(std::abs(p->getParameters()[6]->getValue()-float(i)/2.f)>1e-5f)return fail(26,__LINE__);
     }
     scaleBox->setSelectedId(1,juce::sendNotificationSync);
     ui->setAdvanced(true);
-    if(!ui->isAdvanced()||!a4Knob->isVisible()||retuneKnob->isVisible()||keyBox->isVisible())return 27;
+    if(!ui->isAdvanced()||!a4Knob->isVisible()||retuneKnob->isVisible()||keyBox->isVisible())return fail(27,__LINE__);
     a4Knob->setValue(442.,juce::sendNotificationSync);
     auto* calibration=dynamic_cast<juce::AudioParameterFloat*>(p->getParameters()[3]);
-    if(!calibration||std::abs(calibration->get()-442.f)>1e-4f)return 28;
+    if(!calibration||std::abs(calibration->get()-442.f)>1e-4f)return fail(28,__LINE__);
     if(std::abs(a4Knob->getMinimum()-440.*std::exp2(-1./12.))>1e-3 ||
-       std::abs(a4Knob->getMaximum()-440.*std::exp2(1./12.))>1e-3)return 32;
+       std::abs(a4Knob->getMaximum()-440.*std::exp2(1./12.))>1e-3)return fail(32,__LINE__);
     a4Knob->setValue(400.,juce::sendNotificationSync);
-    if(std::abs(calibration->get()-float(a4Knob->getMinimum()))>1e-4f)return 33;
+    if(std::abs(calibration->get()-float(a4Knob->getMinimum()))>1e-4f)return fail(33,__LINE__);
     a4Knob->setValue(480.,juce::sendNotificationSync);
-    if(std::abs(calibration->get()-float(a4Knob->getMaximum()))>1e-4f)return 34;
+    if(std::abs(calibration->get()-float(a4Knob->getMaximum()))>1e-4f)return fail(34,__LINE__);
     a4Knob->setValue(440.,juce::sendNotificationSync);
+    if(std::abs(calibration->get()-440.f)>1e-4f)return fail(42,__LINE__);
+    std::cout<<"A4 calibration: exact 442 and 440 Hz; endpoints and clamps verified"<<std::endl;
     ui->setAdvanced(false);
-    if(a4Knob->isVisible()||!retuneKnob->isVisible())return 29;
+    if(a4Knob->isVisible()||!retuneKnob->isVisible())return fail(29,__LINE__);
     auto snapshot=[&](int w,int h,const char* filename){
         editor->setSize(w,h);
         for(auto* child:editor->getChildren())
@@ -123,17 +126,17 @@ int main(){
         juce::PNGImageFormat png;
         return out&&png.writeImageToStream(image,*out);
     };
-    if(!snapshot(420,720,"APEX_Live_Tune_V3_Actual_JUCE.png"))return 16;
-    if(!snapshot(740,300,"APEX_Live_Tune_V3_Landscape_JUCE.png"))return 30;
+    if(!snapshot(420,720,"APEX_Live_Tune_V3_Actual_JUCE.png"))return fail(16,__LINE__);
+    if(!snapshot(740,300,"APEX_Live_Tune_V3_Landscape_JUCE.png"))return fail(30,__LINE__);
     ui->setAdvanced(true);
-    if(!snapshot(420,520,"APEX_Live_Tune_V3_Settings_JUCE.png"))return 31;
+    if(!snapshot(420,520,"APEX_Live_Tune_V3_Settings_JUCE.png"))return fail(31,__LINE__);
     ui->setAdvanced(false);
     editor.reset();
     juce::MidiBuffer midi;
     for(double sr:{44100.,48000.,96000.}){
         p->prepareToPlay(sr,127);
         const int delay=int(std::round(sr*.025));
-        if(p->getLatencySamples()!=delay)return 4;
+        if(p->getLatencySamples()!=delay)return fail(4,__LINE__);
         for(bool bypass:{false,true}){
             p->reset();
             int at=0;
@@ -142,7 +145,7 @@ int main(){
                 if(at==0)b.setSample(0,0,.5f);
                 if(bypass)p->processBlockBypassed(b,midi);else p->processBlock(b,midi);
                 for(int i=0;i<b.getNumSamples();++i)
-                    if(std::abs(b.getSample(0,i)-(at+i==delay?.5f:0.f))>1e-6f)return 5;
+                    if(std::abs(b.getSample(0,i)-(at+i==delay?.5f:0.f))>1e-6f)return fail(5,__LINE__);
                 at+=b.getNumSamples();
             }
         }
@@ -154,11 +157,11 @@ int main(){
             p->processBlock(b,midi);
             for(int i=0;i<127;++i){
                 const float v=b.getSample(0,i);
-                if(!std::isfinite(v))return 6;
+                if(!std::isfinite(v))return fail(6,__LINE__);
                 energy+=double(v)*v;
             }
         }
-        if(energy<=0)return 7;
+        if(energy<=0)return fail(7,__LINE__);
         p->releaseResources();
     }
     // Compare active native output to the exact underlying prototype,
@@ -168,7 +171,7 @@ int main(){
         auto a=std::make_unique<native::Processor>(),b=std::make_unique<native::Processor>();
         auto reference=std::make_unique<VocalCorrectionPrototype>();
         a->prepareToPlay(sr,511);b->prepareToPlay(sr,511);
-        if(!reference->prepare(sr,TransportProfile::Standard25ms,AcquisitionProfile::ExperimentalRecent10ms))return 8;
+        if(!reference->prepare(sr,TransportProfile::Standard25ms,AcquisitionProfile::ExperimentalRecent10ms))return fail(8,__LINE__);
         const int n=int(sr*.65),off=int(sr*.23),on=int(sr*.41);
         std::vector<float>x(n),ref(n),y(n),z(n);
         for(int i=0;i<n;++i){
@@ -192,9 +195,9 @@ int main(){
         const int delay=a->getLatencySamples(),fade=int(std::round(sr*.005))+2;
         double maxStep=0;
         for(int i=0;i<n;++i){
-            if(!std::isfinite(y[i])||y[i]!=z[i])return 9;
-            if(i<off||i>=on+fade)if(y[i]!=ref[i])return 10;
-            if(i>=off+fade&&i<on)if(y[i]!=x[i-delay])return 11;
+            if(!std::isfinite(y[i])||y[i]!=z[i])return fail(9,__LINE__);
+            if(i<off||i>=on+fade)if(y[i]!=ref[i])return fail(10,__LINE__);
+            if(i>=off+fade&&i<on)if(y[i]!=x[i-delay])return fail(11,__LINE__);
             if(i>0)maxStep=std::max(maxStep,std::abs(double(y[i])-y[i-1]));
         }
         std::cout<<"Native chunk and bypass parity sr="<<sr<<" max_step="<<maxStep<<"\\n";
@@ -248,17 +251,17 @@ int main(){
         run(*a,x,y,true);run(*b,clean,z,false);
         double maxDelta=0,energy=0;
         for(int i=0;i<n;++i){
-            if(!std::isfinite(y[i])||!std::isfinite(z[i]))return 17;
+            if(!std::isfinite(y[i])||!std::isfinite(z[i]))return fail(17,__LINE__);
             maxDelta=std::max(maxDelta,std::abs(double(y[i])-z[i]));
             energy+=double(y[i])*y[i];
         }
-        if(maxDelta>1e-6||energy<=0)return 18;
+        if(maxDelta>1e-6||energy<=0)return fail(18,__LINE__);
         // Reset must discard audio history even after sustained input and automation.
         a->reset();
         for(int at=0;at<a->getLatencySamples()+512;at+=127){
             juce::AudioBuffer<float> block(1,127);block.clear();
             a->processBlock(block,midi);
-            for(int i=0;i<127;++i)if(block.getSample(0,i)!=0.f)return 19;
+            for(int i=0;i<127;++i)if(block.getSample(0,i)!=0.f)return fail(19,__LINE__);
         }
         // Released processors must fail silent in both active and bypass callbacks.
         a->releaseResources();
@@ -266,15 +269,15 @@ int main(){
             juce::AudioBuffer<float> block(1,127);
             std::fill_n(block.getWritePointer(0),127,.25f);
             if(bypass)a->processBlockBypassed(block,midi);else a->processBlock(block,midi);
-            for(int i=0;i<127;++i)if(block.getSample(0,i)!=0.f)return 20;
+            for(int i=0;i<127;++i)if(block.getSample(0,i)!=0.f)return fail(20,__LINE__);
         }
         // Re-prepare at a different rate: latency and history must be reinitialized.
         const double nextRate=sr==48000.?44100.:48000.;
         a->prepareToPlay(nextRate,64);
-        if(a->getLatencySamples()!=int(std::round(nextRate*.025)))return 21;
+        if(a->getLatencySamples()!=int(std::round(nextRate*.025)))return fail(21,__LINE__);
         juce::AudioBuffer<float> zero(1,64);zero.clear();
         a->processBlock(zero,midi);
-        for(int i=0;i<64;++i)if(zero.getSample(0,i)!=0.f)return 22;
+        for(int i=0;i<64;++i)if(zero.getSample(0,i)!=0.f)return fail(22,__LINE__);
         std::cout<<"Native automation, nonfinite, reset, release, rate change sr="<<sr<<" max_delta="<<maxDelta<<"\n";
     }
     std::cout<<"V3 isolated linked JUCE research smoke PASS\n";
