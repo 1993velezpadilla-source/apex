@@ -1244,7 +1244,7 @@ public:
     }
     bool usesPremiumDock() const noexcept
     {
-        return premiumLayout_ && getWidth() >= 320 && getHeight() >= 440;
+        return premiumLayout_ && ! mobileHudMode() && getWidth() >= 320 && getHeight() >= 440;
     }
 
     int footerHeight() const noexcept
@@ -1352,7 +1352,7 @@ public:
         // Preserve large dials whenever a collision-free placement exists.
         // Landscape can use the space beside a node instead of forcing
         // the three controls into a tiny vertical strip underneath it.
-        const int preferredHeight = compactMobile ? 124 : shortWide ? 146 : h <= 420 ? 116 : 146;
+        const int preferredHeight = compactMobile ? 132 : shortWide ? 146 : h <= 420 ? 116 : 146;
         int controlHeight = preferredHeight;
         if (dock)
         {
@@ -1557,6 +1557,7 @@ public:
         {
             // Moving the contextual surface with a node should never rebuild
             // the editable readout or disturb its active keyboard focus.
+            dial->getProperties().set (juce::Identifier ("apexUniformDial"), compactMobile);
             if (dial->getTextBoxWidth() != readoutWidth)
                 dial->setTextBoxStyle (juce::Slider::TextBoxBelow, false, readoutWidth, 21);
         }
@@ -3025,8 +3026,10 @@ private:
                                juce::Slider& slider) override
         {
             auto* rangeDial = dynamic_cast<ApexQ4DynamicGainDial*> (&slider);
+            const bool uniform = static_cast<bool> (slider.getProperties().getWithDefault (
+                juce::Identifier ("apexUniformDial"), false));
             const auto geometry = ApexQ4DialGeometry::from ({ x, y, w, h },
-                                                            rangeDial != nullptr && rangeDial->ringEditable);
+                uniform || (rangeDial != nullptr && rangeDial->ringEditable));
             const float radius = geometry.radius;
             const auto cx = geometry.centre.x;
             const auto cy = geometry.centre.y;
@@ -3480,7 +3483,7 @@ private:
     void setDynamicExpanded (bool expanded)
     {
         if (! expanded) invalidateDetectorMenu();
-        dynamicExpanded_ = expanded && selected_ >= 0;
+        dynamicExpanded_ = expanded && bandHudVisible();
         setDynamicControlsVisible (dynamicExpanded_);
         resized();
         repaint();
