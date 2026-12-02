@@ -1641,12 +1641,8 @@ public:
             if (! settings.enabled || settings.bypassed)
                 continue;
             const auto colour = bandColour (band);
-            juce::Path area (bandCurves_[static_cast<std::size_t> (band)]);
-            area.lineTo (graph_.getRight(), dbToY (0));
-            area.lineTo (graph_.getX(), dbToY (0));
-            area.closeSubPath();
             g.setColour (colour.withAlpha (0.07f));
-            g.fillPath (area);
+            g.fillPath (bandAreas_[static_cast<std::size_t> (band)]);
             g.setColour (colour.withAlpha (0.34f));
             g.strokePath (bandCurves_[static_cast<std::size_t> (band)],
                           juce::PathStrokeType (1.2f));
@@ -2762,6 +2758,26 @@ public:
     juce::String activePresetNameForTesting() const { return activePresetName_; }
     static int factoryPresetCountForTesting() noexcept { return static_cast<int> (factoryNames.size()); }
     void refreshForTesting() { curveDirty_ = true; sync(); repaint(); }
+    void rebuildResponseForTesting() { rebuildResponse(); }
+    unsigned int bandResponseBuildsForTesting (int band) const noexcept
+    { return bandResponseBuilds_[static_cast<std::size_t> (band)]; }
+    double responseCacheErrorForTesting (int band) const
+    {
+        const auto index = static_cast<std::size_t> (band);
+        const auto s = settingsForBand (band);
+        if (! s.enabled || s.bypassed) return 0.0;
+        double error = 0.0;
+        const int count = juce::jlimit (200, 510, getWidth() / 3);
+        for (int i = 0; i < count; ++i)
+        {
+            const float x = getWidth() * static_cast<float> (i) / static_cast<float> (count - 1);
+            const double amp = std::abs (ResponseCore::bandResponse (
+                s, responseDesignMode(), std::max (8000.0, processor_.getSampleRate()), xToHz (x)));
+            error = std::max (error, std::abs (bandResponseDb_[index][static_cast<std::size_t> (i)]
+                - 20.0 * std::log10 (std::max (1.0e-8, amp))));
+        }
+        return error;
+    }
 
 private:
     struct EQ4Look final : juce::LookAndFeel_V4
@@ -4197,37 +4213,95 @@ private:
             band, BandParameterOffset::Slope))->getUnitsValue();
         return s;
     }
+    static bool sameResponseSettings (const BandSettings& a, const BandSettings& b) noexcept
+    {
+        return a.enabled == b.enabled && a.bypassed == b.bypassed
+            && a.shape == b.shape && a.placement == b.placement
+            && a.frequencyHz == b.frequencyHz && a.gainDb == b.gainDb
+            && a.q == b.q && a.slopeDbPerOctave == b.slopeDbPerOctave;
+    }
+    DesignMode responseDesignMode() const
+    {
+        return param (kDesignModeParameter)->getBool()
+            ? DesignMode::AnalogMatched : DesignMode::Realtime;
+    }
     void rebuildResponse()
     {
         response_.clear();
-        for (auto& p : bandCurves_) p.clear();
         const int count = juce::jlimit (200, 510, getWidth() / 3);
         const auto rate = std::max (8000.0, processor_.getSampleRate());
-        const auto mode = param (kDesignModeParameter)->getBool()
-            ? DesignMode::AnalogMatched : DesignMode::Realtime;
-        for (int i = 0; i < kMaxBands; ++i)
-            cachedBands_[static_cast<std::size_t> (i)] = settingsForBand (i);
-
+        const auto mode = responseDesignMode();
+        const bool domainChanged = responseWidth_ != getWidth()
+            || responseRate_ != rate || responseMode_ != mode;
+        const bool geometryChanged = domainChanged
+            || responseGraph_ != graph_ || responseRange_ != rangeDb_;
+        if (domainChanged)
+        {
+            responseWidth_ = getWidth();
+            responseRate_ = rate;
+            responseMode_ = mode;
+            for (int i = 0; i < count; ++i)
+            {
+                const float x = getWidth() * static_cast<float> (i)
+                    / static_cast<float> (count - 1);
+                responseHz_[static_cast<std::size_t> (i)] = xToHz (x);
+            }
+        }
+        responseGraph_ = graph_;
+        responseRange_ = rangeDb_;
+        std::array<double, 510> total {};
+        for (int band = 0; band < kMaxBands; ++band)
+        {
+            const auto index = static_cast<std::size_t> (band);
+            const auto s = settingsForBand (band);
+            const bool settingsChanged = ! sameResponseSettings (s, cachedBands_[index]);
+            cachedBands_[index] = s;
+            if (! s.enabled || s.bypassed)
+            {
+                bandCurves_[index].clear();
+                bandAreas_[index].clear();
+                continue;
+            }
+            auto& values = bandResponseDb_[index];
+            if (domainChanged || settingsChanged)
+            {
+                ++bandResponseBuilds_[index];
+                for (int i = 0; i < count; ++i)
+                {
+                    const auto point = static_cast<std::size_t> (i);
+                    const double amp = std::abs (ResponseCore::bandResponse (
+                        s, mode, rate, responseHz_[point]));
+                    values[point] = 20.0 * std::log10 (std::max (1.0e-8, amp));
+                }
+            }
+            if (geometryChanged || settingsChanged)
+            {
+                auto& path = bandCurves_[index];
+                path.clear();
+                for (int i = 0; i < count; ++i)
+                {
+                    const float x = getWidth() * static_cast<float> (i)
+                        / static_cast<float> (count - 1);
+                    const float y = dbToY (values[static_cast<std::size_t> (i)]);
+                    if (i == 0) path.startNewSubPath (x, y);
+                    else path.lineTo (x, y);
+                }
+                auto& area = bandAreas_[index];
+                area = path;
+                area.lineTo (graph_.getRight(), dbToY (0));
+                area.lineTo (graph_.getX(), dbToY (0));
+                area.closeSubPath();
+            }
+            for (int i = 0; i < count; ++i)
+                total[static_cast<std::size_t> (i)] += values[static_cast<std::size_t> (i)];
+        }
         for (int i = 0; i < count; ++i)
         {
             const float x = getWidth() * static_cast<float> (i)
-                                      / static_cast<float> (count - 1);
-            const double hz = xToHz (x);
-            double result = 0.0;
-            for (int b = 0; b < kMaxBands; ++b)
-            {
-                const auto& s = cachedBands_[static_cast<std::size_t> (b)];
-                if (! s.enabled || s.bypassed) continue;
-                const double amp = std::abs (ResponseCore::bandResponse (
-                    s, mode, rate, hz));
-                const double db = 20.0 * std::log10 (std::max (1.0e-8, amp));
-                result += db;
-                auto& path = bandCurves_[static_cast<std::size_t> (b)];
-                if (i == 0) path.startNewSubPath (x, dbToY (db));
-                else path.lineTo (x, dbToY (db));
-            }
-            if (i == 0) response_.startNewSubPath (x, dbToY (result));
-            else response_.lineTo (x, dbToY (result));
+                / static_cast<float> (count - 1);
+            const float y = dbToY (total[static_cast<std::size_t> (i)]);
+            if (i == 0) response_.startNewSubPath (x, y);
+            else response_.lineTo (x, y);
         }
         curveDirty_ = false;
     }
@@ -6110,17 +6184,11 @@ private:
             collectMeasuredPeaks();
           }
         }
-        bool changed = false;
+        bool changed = responseRate_ != std::max (8000.0, processor_.getSampleRate())
+            || responseMode_ != responseDesignMode();
         for (int b = 0; b < kMaxBands; ++b)
-        {
-            const auto s = settingsForBand (b);
-            const auto& old = cachedBands_[static_cast<std::size_t> (b)];
-            if (s.enabled != old.enabled || s.bypassed != old.bypassed
-                || s.frequencyHz != old.frequencyHz || s.gainDb != old.gainDb
-                || s.q != old.q || s.shape != old.shape
-                || s.slopeDbPerOctave != old.slopeDbPerOctave)
+            if (! sameResponseSettings (settingsForBand (b), cachedBands_[static_cast<std::size_t> (b)]))
                 changed = true;
-        }
         if (changed) curveDirty_ = true;
         if (selected_ >= 0 && (++controlRefreshTick_ % 2 == 0)
             && (dragBand_ < 0 || (mobileHudMode() && bandHudVisible()))) sync();
@@ -6217,8 +6285,16 @@ private:
     juce::Point<float> dragOrigin_;
     float dragStartHz_ = 1000.0f, dragStartGain_ = 0.0f;
     juce::Path response_;
-    std::array<juce::Path, kMaxBands> bandCurves_ {};
+    std::array<juce::Path, kMaxBands> bandCurves_ {}, bandAreas_ {};
     std::array<BandSettings, kMaxBands> cachedBands_ {};
+    std::array<std::array<double, 510>, kMaxBands> bandResponseDb_ {};
+    std::array<double, 510> responseHz_ {};
+    std::array<unsigned int, kMaxBands> bandResponseBuilds_ {};
+    int responseWidth_ = -1;
+    double responseRate_ = 0.0;
+    DesignMode responseMode_ = DesignMode::Realtime;
+    juce::Rectangle<int> responseGraph_ {};
+    float responseRange_ = 0.0f;
     std::array<std::array<float, Analysis::SpectrumAnalyzerCore::kSpectrumBins>, 2>
         spectrum_ {};
     std::array<bool, 2> spectrumShown_ {{ false, false }};
