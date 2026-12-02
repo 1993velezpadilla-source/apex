@@ -344,6 +344,25 @@ private:
         editor->setSize (320, 568);
         editor->togglePresetBrowserForTesting();
         auto& browser = editor->presetBrowserForTesting();
+        for (const auto size : { juce::Point<int> { 320, 568 }, juce::Point<int> { 900, 300 },
+                                 juce::Point<int> { 1280, 720 } })
+        {
+            editor->setSize (size.x, size.y);
+            const int normalHeight = browser.listBoundsForTesting().getHeight();
+            expect (browser.categoryVisibleForTesting());
+            editor->openPresetActionsForTesting();
+            const auto listBounds = browser.listBoundsForTesting();
+            expect (listBounds.getHeight() >= normalHeight + 85);
+            expectEquals (browser.rowHeightForTesting(), 44);
+            expect (! browser.categoryVisibleForTesting());
+            expect (browser.getLocalBounds().contains (listBounds));
+            expect (! listBounds.intersects (browser.backBoundsForTesting()));
+            if (size.y == 300) expect (listBounds.getHeight() / browser.rowHeightForTesting() >= 5);
+            browser.returnToPresets();
+            expect (browser.categoryVisibleForTesting());
+            expectEquals (browser.listBoundsForTesting().getHeight(), normalHeight);
+        }
+        editor->setSize (320, 568);
         editor->openPresetActionsForTesting();
         expect (browser.actionPageForTesting());
         expect (browser.actionCountForTesting() >= 8);
