@@ -17,6 +17,81 @@
 
 namespace
 {
+class PlaylistLoopSegmentPlanTests final : public juce::UnitTest
+{
+public:
+    PlaylistLoopSegmentPlanTests():juce::UnitTest("playlist.loop.segment.plan.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using Plan=DAW::SoundEngine::PlaylistLoopSegmentPlan;
+        using Status=Plan::Status;
+        beginTest("Segment offsets, exclusive bounds, multiple wraps and budget preflight");
+        for(int start=0;start<5;++start)
+            for(int length=1;length<=8;++length)
+                for(int position=0;position<=start+length*2;++position)
+                    for(int count=1;count<=33;++count)
+                    {
+                        const int end=start+length;
+                        int cursor=position;
+                        bool wrap=cursor>=end;
+                        if(wrap)cursor=start+(cursor-end)%length;
+                        auto plan=Plan::make(position,count,true,start,end,count);
+                        expect(plan.status()==Status::Ready);
+                        Plan::Segment segment;
+                        int offset=0,segments=0;
+                        while(plan.next(segment))
+                        {
+                            ++segments;
+                            expect(segment.count>0 && segment.count<=count-offset);
+                            if(segment.count<=0 || segment.count>count-offset)break;
+                            expect(segment.offset==offset);
+                            expect(segment.position==cursor);
+                            expect(segment.discontinuity==wrap);
+                            expect(segment.position+segment.count<=end);
+                            for(int i=0;i<segment.count;++i)
+                            {
+                                expect(segment.position+i==cursor);
+                                ++cursor;
+                                wrap=cursor==end;
+                                if(wrap)cursor=start;
+                            }
+                            offset+=segment.count;
+                        }
+                        expectEquals(offset,count);
+                        expectEquals(segments,plan.segmentCount());
+                        expect(plan.nextPosition()==cursor);
+                        if(segments>1)
+                        {
+                            auto rejected=Plan::make(position,count,true,start,end,segments-1);
+                            expect(rejected.status()==Status::BudgetExceeded);
+                            expect(!rejected.next(segment));
+                        }
+                    }
+        beginTest("Invalid, overflow and maximal short-loop cases are constant-time preflight");
+        const auto max=std::numeric_limits<int64_t>::max();
+        expect(Plan::make(-1,1,false,0,0,1).status()==Status::Invalid);
+        expect(Plan::make(0,0,false,0,0,1).status()==Status::Invalid);
+        expect(Plan::make(0,1,true,5,5,1).status()==Status::Invalid);
+        expect(Plan::make(0,1,true,-1,5,1).status()==Status::Invalid);
+        expect(Plan::make(max,1,false,0,0,1).status()==Status::Invalid);
+        auto edge=Plan::make(max-1,2,true,max-2,max,2);
+        expect(edge.status()==Status::Ready);
+        expect(edge.nextPosition()==max-1);
+        auto straight=Plan::make(max-1,1,false,0,0,1);
+        expect(straight.status()==Status::Ready);
+        expect(straight.nextPosition()==max);
+        Plan::Segment segment;
+        expect(straight.next(segment));
+        expect(segment.position==max-1 && segment.offset==0 && segment.count==1 && !segment.discontinuity);
+        expect(!straight.next(segment));
+        auto huge=Plan::make(0,std::numeric_limits<int>::max(),true,0,1,64);
+        expect(huge.status()==Status::BudgetExceeded);
+        expectEquals(huge.segmentCount(),std::numeric_limits<int>::max());
+        expect(!huge.next(segment));
+    }
+};
+static PlaylistLoopSegmentPlanTests playlistLoopSegmentPlanTests;
+
 class PlaylistSnapshotPublicationTests final : public juce::UnitTest
 {
 public:
