@@ -157,6 +157,37 @@ jobs:
           path: apex-eq-ui-snapshots/APEX-EQ-MOBILE-HUD-*.png
           if-no-files-found: warn
           retention-days: 14
+      - name: Validate Prism render performance evidence
+        if: github.head_ref == 'feature/mobile-portrait-prism-eq-20261202' || github.ref_name == 'feature/mobile-portrait-prism-eq-20261202'
+        run: |
+          $file = Join-Path $env:GITHUB_WORKSPACE 'apex-eq-ui-snapshots/APEX-EQ-RENDER-PERFORMANCE.json'
+          $report = Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json
+          if ($report.schema -ne 1 -or $report.physical_device_fps_measured -ne $false -or $report.cases.Count -ne 12) { throw 'Invalid Prism render report' }
+          $scenarios = @('analyzer_off_idle', 'measured_pre_post', 'bell_drag_pre_post', 'frozen_idle')
+          foreach ($size in @('320x568','480x800','900x300')) {
+            $sizeCases = @($report.cases | Where-Object { "$($_.width)x$($_.height)" -eq $size })
+            if ($sizeCases.Count -ne 4) { throw "Missing cases for $size" }
+            foreach ($scenario in $scenarios) {
+              $matches = @($sizeCases | Where-Object { $_.scenario -eq $scenario })
+              if ($matches.Count -ne 1) { throw "Missing or duplicate $size $scenario" }
+              $case = $matches[0]
+              if ($case.poll_samples -ne 16 -or ($case.timer_repaints + $case.timer_skips) -ne 16) { throw "Invalid timer counts: $size $scenario" }
+              if ($scenario -in @('analyzer_off_idle','frozen_idle')) {
+                if ($case.timer_repaints -ne 0 -or $case.offscreen_paints -ne 0 -or $null -ne $case.render_p95_ms) { throw "Static repaint regression: $size $scenario" }
+              } else {
+                if ($case.offscreen_paints -le 0 -or $null -eq $case.render_p95_ms -or $case.render_p95_ms -lt 0) { throw "Missing measured render costs: $size $scenario" }
+              }
+              Write-Host "$size $scenario : poll p95 $($case.poll_and_input_p95_ms) ms; offscreen render p95 $($case.render_p95_ms) ms; skipped $($case.timer_skips)/16"
+            }
+          }
+      - name: Publish Prism render performance evidence
+        if: ${{ always() && (github.head_ref == 'feature/mobile-portrait-prism-eq-20261202' || github.ref_name == 'feature/mobile-portrait-prism-eq-20261202') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Prism-EQ-Render-Performance-${{ github.sha }}
+          path: apex-eq-ui-snapshots/APEX-EQ-RENDER-PERFORMANCE.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Smoke real APEX GUI and project automation persistence
         run: .\Scripts\smoke_apex_app_launch.ps1 -Configuration ${{ matrix.configuration }}
       - name: Preserve test results
