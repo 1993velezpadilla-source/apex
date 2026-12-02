@@ -92,6 +92,28 @@ with (out/"launch-live.log").open("wb") as stream:
             time.sleep(2)
             tap_tune()
             capture_editor("editor-portrait",False)
+            # Capture the real A4 settings card through accessibility, without
+            # enabling audio or changing the reference frequency.
+            def tap_calibration(opening):
+                adb("shell","uiautomator","dump","/sdcard/v3-calibration.xml")
+                xml=adb("shell","cat","/sdcard/v3-calibration.xml")
+                (out/("calibration-before.xml" if opening else "calibration-open.xml")).write_bytes(xml)
+                nodes=list(ET.fromstring(xml).iter("node"))
+                if not opening:
+                    assert any("reset 440 hz" in (n.get("text","")+" "+n.get("content-desc","")).lower() for n in nodes), "A4 reset control not accessible"
+                target="a4 reference calibration" if opening else "close a4 calibration"
+                for n in nodes:
+                    label=(n.get("text","")+" "+n.get("content-desc","")).lower()
+                    if target not in label and not ("440.00 hz" in label and n.get("class")=="android.widget.Button"):
+                        continue
+                    coords=[int(v) for v in re.findall(r"\d+",n.get("bounds",""))]
+                    if len(coords)==4 and coords[2]>coords[0] and coords[3]>coords[1]:
+                        adb("shell","input","tap",str((coords[0]+coords[2])//2),str((coords[1]+coords[3])//2))
+                        return
+                raise AssertionError("Accessible A4 calibration toggle not found")
+            tap_calibration(True)
+            capture_editor("editor-settings",False)
+            tap_calibration(False)
             adb("shell","settings","put","system","user_rotation","1")
             capture_editor("editor-landscape",True)
             print("Native editor orientation screenshots PASS (emulator only; no audio)",flush=True)
