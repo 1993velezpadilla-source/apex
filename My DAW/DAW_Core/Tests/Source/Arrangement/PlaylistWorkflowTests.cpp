@@ -336,7 +336,7 @@ public:
     {
         using namespace DAW::SoundEngine;
         using Audit=PlaylistCallbackAudit;
-        auto makeSnapshot=[](int generation,const TrackID& track)
+        auto makeSnapshot=[](int generation,const DAW::TrackID& track)
         {
             auto snapshot=std::make_unique<Audit::Snapshot>();
             snapshot->generation=static_cast<uint64_t>(generation);
