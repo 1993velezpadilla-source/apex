@@ -762,6 +762,11 @@ public:
             cursor_=(cursor_+1)%latency;
             ++processed;
         }
+        if(auto* transport=restartTransportOnNextBlock)
+        {
+            restartTransportOnNextBlock=nullptr;
+            transport->applyPlayRT(transport->getPosition());
+        }
     }
     void processBlock(juce::AudioBuffer<double>&,juce::MidiBuffer&) override{}
     bool hasEditor() const override{return false;}
@@ -783,6 +788,7 @@ public:
         d.deprecatedUid=d.uniqueId;d.numInputChannels=2;d.numOutputChannels=2;
     }
     int64_t processed=0; // single-thread fixture
+    TransportController* restartTransportOnNextBlock=nullptr;
 private:
     std::array<std::array<float,latency>,2> ring_{};
     int cursor_=0;
@@ -839,6 +845,17 @@ public:
         expect(h.engine.processPlaylistLoopForTests(range,3));
         expect(probe->processed==before+512);
         expect(h.transport.getPosition()==1152);
+        beginTest("Explicit transport command during first segment prevents further QA dispatch");
+        h.transport.setPosition(1024);
+        for(int ch=0;ch<2;++ch)
+            for(int i=0;i<512;++i)out.setSample(ch,i,-0.75f);
+        const auto restartBefore=probe->processed;
+        probe->restartTransportOnNextBlock=&h.transport;
+        expect(!h.engine.processPlaylistLoopForTests(range,3));
+        expect(probe->processed==restartBefore+192);
+        expect(h.transport.getPosition()==1024);
+        for(int ch=0;ch<2;++ch)
+            for(int i=192;i<512;++i)expectEquals(out.getSample(ch,i),-0.75f);
         h.transport.stop();
         h.engine.publishPluginChainsSnapshot(nullptr);
     }
