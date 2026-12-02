@@ -17,7 +17,7 @@ int main(){
     if(std::abs(retune->getValue()-.4f)>1e-5f)return 2;
     std::unique_ptr<juce::AudioProcessorEditor> editor(p->createEditor());
     if(!editor||dynamic_cast<apex::v3::native::ResearchEditor*>(editor.get())==nullptr)return 3;
-    for(auto size:{juce::Point<int>{320,460},juce::Point<int>{420,520},juce::Point<int>{1000,760}}){
+    for(auto size:{juce::Point<int>{320,460},juce::Point<int>{420,520},juce::Point<int>{1000,760},juce::Point<int>{740,300},juce::Point<int>{320,560},juce::Point<int>{600,240}}){
         editor->setSize(size.x,size.y);
         for(auto* child:editor->getChildren())
             if(child->isVisible()&&!editor->getLocalBounds().contains(child->getBounds()))return 12;
@@ -38,13 +38,51 @@ int main(){
             if(id->paramID=="range")rangeMapped=std::abs(id->getValue()-1.f)<1e-5f;
     if(!rangeMapped)return 15;
     rangeBox->setSelectedId(1,juce::sendNotificationSync);
-    editor->setSize(420,520);
-    {
-        const auto image=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);
-        auto out=juce::File::getCurrentWorkingDirectory().getChildFile("APEX_Live_Tune_V3_Actual_JUCE.png").createOutputStream();
-        juce::PNGImageFormat png;
-        if(!out||!png.writeImageToStream(image,*out))return 16;
+    auto* ui=dynamic_cast<apex::v3::native::ResearchEditor*>(editor.get());
+    juce::Slider* a4Knob=nullptr;
+    juce::ComboBox* keyBox=nullptr;
+    juce::ComboBox* scaleBox=nullptr;
+    juce::Button* settingsButton=nullptr;
+    for(auto* child:editor->getChildren()){
+        if(child->getComponentID()=="a4")a4Knob=dynamic_cast<juce::Slider*>(child);
+        if(child->getComponentID()=="key")keyBox=dynamic_cast<juce::ComboBox*>(child);
+        if(child->getComponentID()=="scale")scaleBox=dynamic_cast<juce::ComboBox*>(child);
+        if(child->getComponentID()=="settings")settingsButton=dynamic_cast<juce::Button*>(child);
     }
+    if(!a4Knob||!keyBox||!scaleBox||!settingsButton||a4Knob->isVisible()||keyBox->getNumItems()!=12||scaleBox->getNumItems()!=3)return 23;
+    const juce::StringArray expected{"C / B#","C# / Db","D","D# / Eb","E / Fb","F / E#","F# / Gb","G","G# / Ab","A","A# / Bb","B / Cb"};
+    for(int i=0;i<12;++i){
+        if(keyBox->getItemText(i)!=expected[i])return 24;
+        keyBox->setSelectedId(i+1,juce::sendNotificationSync);
+        if(std::abs(p->getParameters()[5]->getValue()-float(i)/11.f)>1e-5f)return 25;
+    }
+    keyBox->setSelectedId(1,juce::sendNotificationSync);
+    for(int i=0;i<3;++i){
+        scaleBox->setSelectedId(i+1,juce::sendNotificationSync);
+        if(std::abs(p->getParameters()[6]->getValue()-float(i)/2.f)>1e-5f)return 26;
+    }
+    scaleBox->setSelectedId(1,juce::sendNotificationSync);
+    ui->setAdvanced(true);
+    if(!ui->isAdvanced()||!a4Knob->isVisible()||retuneKnob->isVisible()||keyBox->isVisible())return 27;
+    a4Knob->setValue(442.,juce::sendNotificationSync);
+    if(std::abs(p->getParameters()[3]->getValue()-.525f)>1e-5f)return 28;
+    a4Knob->setValue(440.,juce::sendNotificationSync);
+    ui->setAdvanced(false);
+    if(a4Knob->isVisible()||!retuneKnob->isVisible())return 29;
+    auto snapshot=[&](int w,int h,const char* filename){
+        editor->setSize(w,h);
+        for(auto* child:editor->getChildren())
+            if(child->isVisible()&&!editor->getLocalBounds().contains(child->getBounds()))return false;
+        const auto image=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);
+        auto out=juce::File::getCurrentWorkingDirectory().getChildFile(filename).createOutputStream();
+        juce::PNGImageFormat png;
+        return out&&png.writeImageToStream(image,*out);
+    };
+    if(!snapshot(420,720,"APEX_Live_Tune_V3_Actual_JUCE.png"))return 16;
+    if(!snapshot(740,300,"APEX_Live_Tune_V3_Landscape_JUCE.png"))return 30;
+    ui->setAdvanced(true);
+    if(!snapshot(420,520,"APEX_Live_Tune_V3_Settings_JUCE.png"))return 31;
+    ui->setAdvanced(false);
     editor.reset();
     juce::MidiBuffer midi;
     for(double sr:{44100.,48000.,96000.}){
