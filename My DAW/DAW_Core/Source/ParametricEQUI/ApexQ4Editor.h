@@ -2576,6 +2576,8 @@ public:
     }
     // Never seeds artificial analyser data. Only latches a worker FFT frame.
     void refreshMeasuredSpectrumForTesting() { timerCallback(); }
+    unsigned int timerCanvasRepaintsForTesting() const noexcept { return timerCanvasRepaints_; }
+    unsigned int timerCanvasSkipsForTesting() const noexcept { return timerCanvasSkips_; }
     void setSpectrumFreezeForTesting (bool frozen) { setAnalyzerFrozen (frozen); }
     bool spectrumFrozenForTesting() const noexcept { return analyzerFrozen_; }
     void setPeakHoldForTesting (bool enabled) { setPeakHoldEnabled (enabled); }
@@ -6211,6 +6213,13 @@ private:
     }
     void timerCallback() override
     {
+        // Keep the 50 Hz polling cadence. Only invalidate the canvas when
+        // its visible inputs change, not merely because a timer fired.
+        const auto previousMeter = dynamicGainDbDisplay_;
+        const auto previousMask = lastDynamicActiveMask_;
+        const bool previousMeterValid = dynamicMeterValid_;
+        const bool previousSpectralVisible = spectralOverlayWasVisible_;
+        bool canvasChanged = detectorGraphMode_;
         if (detectorGraphMode_ && ! canEditDetector (selected_)) invalidateDetectorMenu();
         if (spectralDensityEditBand_ >= 0 && ! canEditSpectralDensity (spectralDensityEditBand_))
             invalidateDetectorMenu();
@@ -6222,6 +6231,7 @@ private:
         {
             analyzerAutoStarted_ = false;
             resetSpectrumForMode (mode);
+            canvasChanged = true;
         }
         // Visual freeze must not block the FFT worker or the DSP meter.
         if (! analyzerFrozen_ && mode != Analysis::SpectrumTapMode::Closed)
@@ -6232,6 +6242,7 @@ private:
             if (capture.discontinuous()
                 || std::abs (capture.binHz() - spectrumBinHz_) > 0.01f)
                 clearHeldPeaks();
+            canvasChanged = true;
             ++spectrumRenderRevision_;
             spectrumIndex_ = capture.index();
             spectrumBinHz_ = std::max (0.1f, capture.binHz());
@@ -6252,9 +6263,46 @@ private:
         bool changed = responseRate_ != std::max (8000.0, processor_.getSampleRate())
             || responseMode_ != responseDesignMode();
         for (int b = 0; b < kMaxBands; ++b)
-            if (! sameResponseSettings (settingsForBand (b), cachedBands_[static_cast<std::size_t> (b)]))
+        {
+            const auto index = static_cast<std::size_t> (b);
+            const auto settings = settingsForBand (b);
+            if (! sameResponseSettings (settings, cachedBands_[index]))
                 changed = true;
+            const bool dynamic = settings.enabled && ! settings.bypassed
+                && param (dynamicParameterIndex (b, DynamicBandOffset::Enable))->getBool();
+            const float range = dynamic ? param (dynamicParameterIndex (
+                b, DynamicBandOffset::Range))->getUnitsValue() : 0.0f;
+            if (dynamic != lastPaintDynamic_[index] || range != lastPaintRange_[index])
+                canvasChanged = true;
+            lastPaintDynamic_[index] = dynamic;
+            lastPaintRange_[index] = range;
+            // Only an active, visible band meter can change the graph.
+            // Selected dynamic readouts also depend on validity and mask.
+            if ((settings.enabled && dynamic) || b == selected_)
+            {
+                const auto bit = 1u << b;
+                const bool wasActive = previousMeterValid && (previousMask & bit) != 0;
+                const bool active = dynamicMeterValid_ && (lastDynamicActiveMask_ & bit) != 0;
+                if (wasActive != active
+                    || (active && previousMeter[index] != dynamicGainDbDisplay_[index]))
+                    canvasChanged = true;
+            }
+        }
+        spectralOverlayWasVisible_ = ! detectorGraphMode_ && selected_ >= 0
+            && spectralActivity_.band == selected_
+            && spectralActivityEpoch_ == processor_.getResponseCore().getPrepareEpoch()
+            && param (spectralBandParameterIndex (selected_))->getBool()
+            && param (dynamicParameterIndex (selected_, DynamicBandOffset::Enable))->getBool()
+            && ! param (kGlobalBypassParameter)->getBool()
+            && spectralMeterAge_ <= 8;
+        // Preserve live spectral bars and repaint once when their data expires.
+        canvasChanged = canvasChanged || spectralOverlayWasVisible_ || previousSpectralVisible;
         if (changed) curveDirty_ = true;
+        const bool previousRingEditable = gain_.ringEditable;
+        const bool previousRangeEnabled = gain_.rangeEnabled;
+        const float previousRangeDb = gain_.rangeDb;
+        const bool previousGainMeter = gain_.meterValid;
+        const float previousGainDb = gain_.measuredDb;
         if (selected_ >= 0 && (++controlRefreshTick_ % 2 == 0)
             && (dragBand_ < 0 || (mobileHudMode() && bandHudVisible()))) sync();
         // Refresh measured response without polling audio-owned state
@@ -6265,7 +6313,12 @@ private:
                 && (lastDynamicActiveMask_ & (1u << selected_)) != 0;
             gain_.measuredDb = dynamicGainDbDisplay_[
                 static_cast<std::size_t> (selected_)];
-            gain_.repaint();
+            if (previousRingEditable != gain_.ringEditable
+                || previousRangeEnabled != gain_.rangeEnabled
+                || previousRangeDb != gain_.rangeDb
+                || previousGainMeter != gain_.meterValid
+                || (gain_.meterValid && previousGainDb != gain_.measuredDb))
+                gain_.repaint();
         }
         syncAnalyzerText();
         if (++presetCaptionTick_ >= 10)
@@ -6273,7 +6326,13 @@ private:
             presetCaptionTick_ = 0;
             refreshPresetCaption();
         }
-        repaint();
+        if (canvasChanged || curveDirty_)
+        {
+            ++timerCanvasRepaints_;
+            repaint();
+        }
+        else
+            ++timerCanvasSkips_;
     }
 
     Processor& processor_;
@@ -6292,6 +6351,10 @@ private:
     juce::String activePresetName_;
     int activePresetId_ = -1, presetCaptionTick_ = 0;
     unsigned int controlRefreshTick_ = 0;
+    unsigned int timerCanvasRepaints_ = 0, timerCanvasSkips_ = 0;
+    bool spectralOverlayWasVisible_ = false;
+    std::array<bool, kMaxBands> lastPaintDynamic_ {};
+    std::array<float, kMaxBands> lastPaintRange_ {};
     std::optional<std::array<float, kNumParameters>> activePresetState_;
     juce::TextButton bandPower_, shape_, placement_, dynamic_,
         advanced_, closeBand_;
