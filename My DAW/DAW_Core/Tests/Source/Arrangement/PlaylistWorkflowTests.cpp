@@ -680,6 +680,22 @@ public:
         sync.invalidate();
         expect(!sync.current());
         expect(tick(3,44100)==Sync::Status::Published);
+        beginTest("Delayed revisions cannot re-stage obsolete capture or flush pending work");
+        sink.accept=false;
+        expect(tick(5)==Sync::Status::Deferred);
+        const auto last=sync.publishedGeneration();
+        const int attempted=sink.attempts;
+        sink.accept=true;
+        expect(tick(4)==Sync::Status::Suspended);
+        expect(!sync.current());
+        expectEquals(sink.attempts,attempted);
+        expect(sync.publishedGeneration()==last);
+        expect(tick(4)==Sync::Status::Suspended);
+        expect(tick(5)==Sync::Status::Published);
+        expect(tick(5)==Sync::Status::Idle);
+        expect(tick(7,48000,false)==Sync::Status::Suspended);
+        expect(tick(6)==Sync::Status::Suspended);
+        expect(tick(7)==Sync::Status::Published);
     }
 };
 static PlaylistTrackSynchronizerTests playlistTrackSynchronizerTests;
