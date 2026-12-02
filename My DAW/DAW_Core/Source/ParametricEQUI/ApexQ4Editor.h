@@ -813,26 +813,18 @@ public:
         }
         } // floating rollback layout
         const int px = panel_.getX(), py = panel_.getY();
-        if (dock && phone)
+        if (phone || shortWide)
         {
-            const int total = controlWidth - 8;
-            const int weights[] = { 14, 24, 15, 15, 19, 13 };
-            juce::Component* buttons[] = { &bandPower_, &shape_, &dynamic_, &soloHold_, &advanced_, &closeBand_ };
-            int x = px + 4, pct = 0;
-            for (int i = 0; i < 6; ++i)
-            {
-                pct += weights[i];
-                const int right = px + 4 + total * pct / 100;
-                buttons[i]->setBounds (x, py + 3, right - x, 40);
-                x = right;
-            }
-        }
-        else if (shortWide)
-        {
-            // Short landscape hosts use six full-size touch actions instead
-            // of eight desktop-sized targets. Slope and placement remain in
-            // MORE, while the dedicated dynamics and solo controls stay direct.
-            constexpr std::array<int, 6> widths {{ 44, 80, 56, 56, 56, 44 }};
+            // One touch strip for portrait and short landscape. Keep all
+            // six direct actions in the same order through orientation changes.
+            const int usable = controlWidth - 8;
+            const int base = std::min (44, usable / 6);
+            const int extra = usable - 6 * base;
+            const std::array<int, 6> widths {{
+                base, base + extra / 2, base + extra / 6,
+                base + extra / 6, base + extra / 6,
+                base + extra - extra / 2 - 3 * (extra / 6)
+            }};
             juce::Component* buttons[] = {
                 &bandPower_, &shape_, &dynamic_, &soloHold_, &advanced_, &closeBand_
             };
@@ -842,29 +834,6 @@ public:
                 buttons[i]->setBounds (x, py + 3, widths[i], 44);
                 x += widths[i];
             }
-        }
-        else if (narrow)
-        {
-            // 320px portrait: prioritized touch gestures, other features in MORE.
-            bandPower_.setBounds (px + 3, py + 5, 44, 40);
-            shape_.setBounds (px + 49, py + 5, 90, 40);
-            soloHold_.setBounds (px + 141, py + 5, 62, 40);
-            advanced_.setBounds (px + 205, py + 5, 56, 40);
-            closeBand_.setBounds (px + 263, py + 5, 34, 40);
-            slope_.setVisible (false);
-            placement_.setVisible (false);
-            dynamic_.setVisible (false);
-        }
-        else if (phone)
-        {
-            bandPower_.setBounds (px + 4, py + 5, 35, 36);
-            shape_.setBounds (px + 41, py + 5, 70, 36);
-            slope_.setBounds (px + 113, py + 5, 73, 36);
-            soloHold_.setBounds (px + 188, py + 5, 49, 36);
-            advanced_.setBounds (px + 239, py + 5, 57, 36);
-            closeBand_.setBounds (px + 298, py + 5, 42, 36);
-            placement_.setVisible (false);
-            dynamic_.setVisible (false);
         }
         else
         {
@@ -879,14 +848,15 @@ public:
             closeBand_.setBounds (px + 352, py + 7, 26, 30);
             dynamic_.setVisible (selected_ >= 0);
         }
-        const int sliderY = py + (dock ? 45 : (narrow || shortWide) ? 49 : 43);
+        const bool touchStrip = phone || shortWide;
+        const int sliderY = py + (touchStrip ? 49 : dock ? 45 : 43);
         // Compact centred cluster: independent hit rectangles and editable
         // readouts, rather than stretching the three dials across the toolbar.
         constexpr int dialGap = 4;
         const int cw = std::max (1, std::min (88, (controlWidth - 18 - 2 * dialGap) / 3));
         const int clusterWidth = 3 * cw + 2 * dialGap;
         const int clusterX = px + (controlWidth - clusterWidth) / 2;
-        const int sliderHeight = controlHeight - (dock ? 49 : (narrow || shortWide) ? 53 : 47);
+        const int sliderHeight = controlHeight - (touchStrip ? 53 : dock ? 49 : 47);
         const int readoutWidth = std::max (1, cw - 4);
         for (auto* dial : std::array<juce::Slider*, 3> {{ &freq_, &gain_, &q_ }})
         {
@@ -2656,19 +2626,29 @@ private:
         const int px = dynamicPanel_.getX(), py = dynamicPanel_.getY();
         const int pw = dynamicPanel_.getWidth();
         const bool shortCard = dynamicPanel_.getHeight() < 172;
+        const bool touchCard = getWidth() < 670 || usesLandscapeBandStrip();
         const int top = shortCard ? 3 : 5;
-        const int topHeight = shortCard ? 30 : 31;
-        const int second = shortCard ? 34 : 38;
-        const int secondHeight = shortCard ? 30 : 35;
+        // Spend additional vertical space on touch commands only where
+        // enough room remains for the four editable parameter dials.
+        const int touchRow = juce::jlimit (32, 38,
+            (dynamicPanel_.getHeight() - 88) / 2);
+        const int topHeight = touchCard ? touchRow : (shortCard ? 30 : 31);
+        const int second = touchCard ? top + topHeight + 2 : (shortCard ? 34 : 38);
+        const int secondHeight = touchCard ? touchRow : (shortCard ? 30 : 35);
         dynClose_.setBounds (px + pw - 59, py + top, 51, topHeight);
         // Compact variant exposes reset inside KEY/MORE menu instead of
         // squeezing a sub-44px button over the live threshold readout.
         // LISTEN replaces the redundant reset shortcut (still in KEY menu).
         keyHold_.setBounds (px + pw - 132, py + top, 70, topHeight);
         dynClear_.setVisible (false);
-        dynToggle_.setBounds (px + 9, py + second, 72, secondHeight);
-        dynSpectral_.setBounds (px + 84, py + second, 89, secondHeight);
-        dynFilter_.setBounds (px + 176, py + second, pw - 185, secondHeight);
+        const int actionWidth = pw - 24;
+        const int toggleWidth = actionWidth * 27 / 100;
+        const int spectralWidth = actionWidth * 33 / 100;
+        dynToggle_.setBounds (px + 8, py + second, toggleWidth, secondHeight);
+        dynSpectral_.setBounds (px + 12 + toggleWidth, py + second,
+                                spectralWidth, secondHeight);
+        dynFilter_.setBounds (px + 16 + toggleWidth + spectralWidth, py + second,
+                              actionWidth - toggleWidth - spectralWidth, secondHeight);
         const int knobTop = py + second + secondHeight + 2;
         const int knobWidth = (pw - 12) / 4;
         for (int i = 0; i < 4; ++i)
@@ -2711,17 +2691,11 @@ private:
         }};
         for (auto* widget : widgets)
             widget->setVisible (visible);
-        if (visible && usesLandscapeBandStrip())
+        if (visible && (usesLandscapeBandStrip() || getWidth() < 670))
         {
+            // Both controls remain in MORE; DYN is always a direct action.
             slope_.setVisible (false);
             placement_.setVisible (false);
-        }
-        else if (visible && getWidth() < 670)
-        {
-            placement_.setVisible (false);
-            dynamic_.setVisible (usesPremiumDock());
-            if (getWidth() < 460 || usesPremiumDock())
-                slope_.setVisible (false);
         }
     }
     int selectedCount() const noexcept
