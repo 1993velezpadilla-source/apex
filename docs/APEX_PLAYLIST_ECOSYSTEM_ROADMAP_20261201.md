@@ -308,3 +308,10 @@ Add QA-only PlaylistSegmentedMonitorProof composing actual AudioEngine graph sli
 ### V11.9 — full callback certification coverage (staged)
 
 QA composition rejects mismatched prepared click/control-room capacities before graph or master processing. Invalid click block clears stale current mix without consuming tails. Add real nonzero stereo graph with hosted 73-sample master processor over 96 variable callbacks and 32/192/509-sample loops, independent per-frame cursor arithmetic and direct full-block ControlRoomEngine reference, monitor peaks, phase/width and sentinels. Explicit reject tests for undersized stages, live input, post-fader capture, and injected master-plugin transport restart after first slice; incomplete meter/monitor publication rejected, subsequent explicit seek permits new callback. No rollback of partial DSP, no physical device or realtime deadline measurement, no active recording/count-in or production callback activation. CI pending. Earlier V11.4–V11.8 runs 9 successful, 14 running at authoring.
+
+
+### V12.0 — production safety gate (NOT release activation)
+
+Add a compile-time disabled production gate, asserted in ApplicationCore's existing device path, and explicit QA dispatch outcomes (preflight rejection, interruption after dispatch, complete). Mark dispatch before click generation; a partial execution must never trigger a second graph/master pass. Existing bool QA API remains compatible. Add outcome regression to real fixture and policy checks. ApplicationCore signal flow is unchanged.
+
+Release blockers: all stacked CI must pass; real callback ownership (record/input/count-in including stale async handoff), graph/plugin adoption and partial-failure recovery policy, master/monitor DSP partition equivalence including ceiling/dither, physical Windows/Android device timing and dropout budgets, and regression of editing/comping/recording workflows must be verified before opt-in production dispatch. A no-input playback-only QA proof cannot certify recording. No runtime bypass or shipping opt-in. At authoring 11/27 prior workflows passed, 16 pending, no reported failures.

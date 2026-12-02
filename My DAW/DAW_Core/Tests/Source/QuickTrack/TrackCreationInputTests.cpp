@@ -1311,6 +1311,20 @@ public:
         }
         monitorFile.getParentDirectory().deleteRecursively();
 
+        beginTest("Production gate stays disabled and dispatch outcomes prohibit double DSP");
+        using Safety=PlaylistCallbackSafetyCore;
+        expect(!Safety::productionEnabled);
+        Safety::DispatchAudit audit;
+        expect(audit.failure()==Safety::Outcome::RejectedBeforeDispatch);
+        expect(Safety::actionFor(audit.failure())==Safety::Action::UseLegacyOnce);
+        audit.markStarted();
+        expect(audit.failure()==Safety::Outcome::InterruptedAfterDispatch);
+        expect(Safety::actionFor(audit.failure())==Safety::Action::SilenceWithoutReplay);
+        audit.markStarted();
+        expect(audit.failure()==Safety::Outcome::InterruptedAfterDispatch);
+        expect(Safety::actionFor(Safety::Outcome::Completed)==Safety::Action::AcceptOutput);
+        expect(Safety::actionFor(static_cast<Safety::Outcome>(99))==Safety::Action::SilenceWithoutReplay);
+
         beginTest("Full callback variable partitions, failure preflight and monitor reference");
         const auto certFile=writeStereoWav(0.25f,0.6f,65536,"playlist_callback_cert");
         {
@@ -1366,7 +1380,8 @@ public:
             const auto initial=counter->processed;
             ControlRoomEngine undersized;
             undersized.prepare(44100.0,64);
-            expect(!PlaylistSegmentedMonitorProof::process(cert.engine,master,click,undersized,full,32));
+            expect(PlaylistSegmentedMonitorProof::processWithOutcome(cert.engine,master,click,undersized,full,32)
+                   ==Safety::Outcome::RejectedBeforeDispatch);
             untouched();expect(counter->processed==initial);
             click.prepare(44100.0,64);
             expect(!PlaylistSegmentedMonitorProof::process(cert.engine,master,click,monitor,full,32));
@@ -1436,7 +1451,8 @@ public:
             const auto oldPhase=monitor.getPhaseWidth().getCorrelation().getCorrelation();
             const auto before=counter->processed;
             counter->restartTransportOnNextBlock=&cert.transport;
-            expect(!PlaylistSegmentedMonitorProof::process(cert.engine,master,click,monitor,full,3));
+            expect(PlaylistSegmentedMonitorProof::processWithOutcome(cert.engine,master,click,monitor,full,3)
+                   ==Safety::Outcome::InterruptedAfterDispatch);
             expect(counter->processed==before+192);
             expectEquals(master.getMeter().getPeakL(),oldMaster);
             expectEquals(monitor.getState().meterPeakL.load(),oldMonitor);
@@ -1447,7 +1463,8 @@ public:
             // callback verify transaction recovery, not a bit-exact replay.
             cert.transport.setPosition(0);
             sentinel();
-            expect(PlaylistSegmentedMonitorProof::process(cert.engine,master,click,monitor,full,3));
+            expect(PlaylistSegmentedMonitorProof::processWithOutcome(cert.engine,master,click,monitor,full,3)
+                   ==Safety::Outcome::Completed);
             expect(counter->processed==before+192+512);
             expect(cert.transport.getPosition()==128);
             cert.transport.stop();

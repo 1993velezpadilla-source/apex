@@ -1,4 +1,5 @@
 #pragma once
+#include "PlaylistCallbackSafetyCore.h"
 #include "../AudioEngineCore/AudioEngine.h"
 #include "../MasterCore/MasterBusEngine.h"
 #include "../ClickCore/ClickEngineCore.h"
@@ -14,7 +15,17 @@ namespace DAW {
 class PlaylistSegmentedMonitorProof
 {
 public:
+    using Outcome = PlaylistCallbackSafetyCore::Outcome;
+
     static bool process(AudioEngine& engine, MasterBusEngine& master,
+                        ClickEngineCore& click, ControlRoomEngine& controlRoom,
+                        const juce::AudioSourceChannelInfo& output, int segmentBudget)
+    {
+        return processWithOutcome(engine,master,click,controlRoom,output,segmentBudget)
+            == Outcome::Completed;
+    }
+
+    static Outcome processWithOutcome(AudioEngine& engine, MasterBusEngine& master,
                         ClickEngineCore& click, ControlRoomEngine& controlRoom,
                         const juce::AudioSourceChannelInfo& output, int segmentBudget)
     {
@@ -23,8 +34,8 @@ public:
             output.numSamples<=0 || output.startSample>output.buffer->getNumSamples() ||
             output.numSamples>output.buffer->getNumSamples()-output.startSample ||
             segmentBudget<=0 || !click.canProcessBlock(output.numSamples) ||
-            !controlRoom.canProcessBlock(output.numSamples)) return false;
-        if (!master.beginSegmentedMeterBlock(output.numSamples)) return false;
+            !controlRoom.canProcessBlock(output.numSamples)) return Outcome::RejectedBeforeDispatch;
+        if (!master.beginSegmentedMeterBlock(output.numSamples)) return Outcome::RejectedBeforeDispatch;
 
         // Even a failed graph preflight must release the meter transaction.
         struct CancelOnExit
@@ -32,9 +43,11 @@ public:
             MasterBusEngine& bus;
             ~CancelOnExit() { bus.cancelSegmentedMeterBlock(); }
         } cancel{master};
+        PlaylistCallbackSafetyCore::DispatchAudit audit;
         bool unexpectedCountIn=false;
         const auto before=[&](int64_t position,int count)
         {
+            audit.markStarted();
             if (click.isCountInActive()) { unexpectedCountIn=true; return; }
             if (click.processBlock(position,count)) unexpectedCountIn=true;
         };
@@ -48,14 +61,14 @@ public:
                                 engine.getTransportFadeRamp(slice.numSamples));
         };
         if (!engine.processPlaylistLoopWithStagesForTests(output,segmentBudget,before,after)
-            || unexpectedCountIn || click.isCountInActive()) return false;
-        if (!master.finishSegmentedMeterBlock()) return false;
+            || unexpectedCountIn || click.isCountInActive()) return audit.failure();
+        if (!master.finishSegmentedMeterBlock()) return audit.failure();
 
         // The render tap excludes click and monitor DSP. Phase, stereo width,
         // mono-check, dim, mute, trim and monitor peaks consume the completed
         // hardware block once, preserving the existing callback granularity.
         controlRoom.processBlock(output);
-        return true;
+        return Outcome::Completed;
     }
 };
 
