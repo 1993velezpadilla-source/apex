@@ -273,6 +273,10 @@ public:
                     SoundEngine::PlaylistIdentityRenderDescriptor::Eligibility{};
             });
     }
+    PlaylistAudit::Counts playlistAuditCountsForTests() const noexcept
+    {
+        return playlistCallbackAudit_?playlistCallbackAudit_->counts():PlaylistAudit::Counts{};
+    }
     void invalidatePlaylistAuditSessionForTests() noexcept
     {
         playlistAuditProofKnown_=false;
