@@ -73,6 +73,7 @@ public:
         testApexQ4CleanRoomProductionEditor();
         testNativeFactoryPresets();
         testSpectralFactoryPresets();
+        testSearchablePresetBrowser();
         testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
@@ -256,6 +257,53 @@ private:
         restored->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
         for (int i = 0; i < kNumParameters; ++i)
             expectWithinAbsoluteError (restored->getParametricEQParameter (i)->getValue(), read (i), 0.0001f);
+    }
+    void testSearchablePresetBrowser()
+    {
+        beginTest ("native preset browser search, categories, direct recall, wrap navigation and responsive bounds");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (320, 568);
+        editor->togglePresetBrowserForTesting();
+        auto& browser = editor->presetBrowserForTesting();
+        expect (browser.isVisible());
+        expect (browser.visibleCountForTesting() >= 66);
+        browser.setSearchForTesting ("rap lead");
+        expectEquals (browser.visibleCountForTesting(), 1);
+        expectEquals (browser.visibleIdForTesting (0), 112);
+        browser.chooseForTesting (0);
+        expectEquals (editor->activePresetNameForTesting(), juce::String ("Rap Lead Focus"));
+        expectEquals (editor->activeBandsForTesting(), 4);
+        expect (browser.isVisible(), "direct recall keeps browser open for audition");
+        browser.setSearchForTesting ("");
+        browser.setCategoryForTesting ("Vocals");
+        expectEquals (browser.visibleCountForTesting(), 20);
+        browser.setSearchForTesting ("not a real preset");
+        expectEquals (browser.visibleCountForTesting(), 0);
+        browser.step (1);
+        expectEquals (editor->activePresetNameForTesting(), juce::String ("Rap Lead Focus"));
+        browser.setCategoryForTesting ("Spectral EQ");
+        browser.setSearchForTesting ("");
+        expectEquals (browser.visibleCountForTesting(), 6);
+        browser.chooseForTesting (0);
+        expectEquals (editor->activePresetNameForTesting(), juce::String ("Rap Lead Focus"),
+                      "disabled spectral entries must not alter current preset");
+        for (const auto size : { juce::Point<int> { 320, 568 }, juce::Point<int> { 480, 800 },
+                                 juce::Point<int> { 900, 300 }, juce::Point<int> { 1280, 720 } })
+        {
+            editor->setSize (size.x, size.y);
+            expect (editor->getLocalBounds().contains (browser.getBounds()));
+            expect (browser.getWidth() > 240);
+            expect (browser.getHeight() >= 280);
+        }
+        editor->togglePresetBrowserForTesting();
+        expect (! browser.isVisible());
+        expect (editor->loadFactoryPresetForTesting (59));
+        editor->stepFactoryPresetForTesting (1);
+        expectEquals (editor->activePresetNameForTesting(), juce::String ("Vocal Foundation"));
+        editor->stepFactoryPresetForTesting (-1);
+        expectEquals (editor->activePresetNameForTesting(), juce::String ("Band Limited Monitor"));
     }
     void testSpectralFactoryPresets()
     {
