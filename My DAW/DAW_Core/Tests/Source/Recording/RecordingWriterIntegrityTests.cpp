@@ -30,6 +30,7 @@ public:
         testNormalRoundtrip();
         testPostFaderFloatWavRetainsHeadroom();
         testPostFaderTakeWritesProcessedAudioAndPreservesClock();
+        testDryCallbackOwnership();
         testTrackRecordModePersistence();
         testSeekableStreamFailure();
         testWavHeaderPrefix();
@@ -517,6 +518,7 @@ private:
                 juce::AudioSourceChannelInfo info (output);
                 audioEngine.process (info);
                 audioEngine.setPostFaderRecordCaptureEnabled (false);
+                recorder.processBlock (dryInput, blockSize, 2, callback.shouldCapture());
                 expect (track->getMonitoringState().getMode() == DAW::InputMonitorMode::Off,
                         "recording fallback does not turn live monitoring back on");
             }
@@ -529,6 +531,17 @@ private:
                 recorder.processBlock (dryInput, blockSize, 2, callback.shouldCapture());
             }
 
+            // Two real printed segments with an uncovered middle and tail.
+            // A duplicate is refused before queueing; silence fills only gaps.
+            {
+                DAW::RecordingEngine::AudioCallbackScope callback (recorder, blockSize);
+                juce::AudioBuffer<float> segment (2, 32);
+                for (int i=0;i<32;++i)
+                { segment.setSample(0,i,0.25f); segment.setSample(1,i,-0.5f); }
+                recorder.processPostFaderSegment(track->getID(),segment,0,32,callback.shouldCapture());
+                recorder.processPostFaderSegment(track->getID(),segment,0,32,callback.shouldCapture());
+                recorder.processPostFaderSegment(track->getID(),segment,64,32,callback.shouldCapture());
+            }
             transport.stopRecording();
             recordDir.findChildFiles (takeFiles, juce::File::findFiles, false, "*.wav");
             expectEquals (takeFiles.size(), 1, "one post-fader take is finalized");
@@ -543,10 +556,10 @@ private:
             if (reader != nullptr)
             {
                 expect (reader->usesFloatingPointData, "post-fader take remains float WAV");
-                expectEquals ((int) reader->lengthInSamples, 3 * blockSize,
+                expectEquals ((int) reader->lengthInSamples, 4 * blockSize,
                               "wet, monitor-off dry, and missing-tap callbacks are present");
 
-                juce::AudioBuffer<float> decoded (2, 3 * blockSize);
+                juce::AudioBuffer<float> decoded (2, 4 * blockSize);
                 expect (reader->read (&decoded, 0, decoded.getNumSamples(), 0, true, true),
                         "post-fader take decodes");
                 const float expectedLeft = 0.7f * 0.5f
@@ -565,10 +578,96 @@ private:
                                            "missing active-monitor tap writes silence instead of dry input");
                 expectWithinAbsoluteError (decoded.getSample (1, 2 * blockSize), 0.0f, 1.0e-7f,
                                            "silent fallback preserves stereo alignment");
+                for(int i=0;i<blockSize;++i)
+                {
+                    const bool present=i<32 || (i>=64 && i<96);
+                    expectWithinAbsoluteError(decoded.getSample(0,3*blockSize+i),present?0.25f:0.f,1.0e-6f);
+                    expectWithinAbsoluteError(decoded.getSample(1,3*blockSize+i),present?-0.5f:0.f,1.0e-6f);
+                }
             }
         }
 
         projectDir.deleteRecursively();
+    }
+
+    void testDryCallbackOwnership()
+    {
+        beginTest("recording.dry-callback-ownership.wav-clock.v1");
+        constexpr int n=128;
+        const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("apex_dry_ownership_"+juce::Uuid().toString());
+        dir.createDirectory();
+        juce::Array<juce::File> files;
+        {
+            DAW::ApplicationState state;
+            DAW::TransportController transport(state);
+            DAW::TrackManager tracks;
+            DAW::RecordingEngine recorder;
+            tracks.createMasterTrack();
+            recorder.setSubsystems(&tracks,nullptr,&transport,nullptr);
+            recorder.setProjectDirectory(dir);
+            recorder.prepare(kSampleRate,n);
+            auto* track=tracks.createTrack("Dry callback ownership");
+            expect(track!=nullptr);if(!track)return;
+            track->setArmed(true);
+            track->setRecordMode(DAW::TrackRecordMode::Dry);
+            track->setInputSource(0,false);
+            transport.recordWithoutSafetyCheck();
+            expect(recorder.isActivelyRecording());
+            juce::AudioBuffer<float> input(2,n),shortInput(2,31);
+            for(int i=0;i<n;++i)
+            { input.setSample(0,i,0.25f);input.setSample(1,i,-0.5f); }
+            for(int i=0;i<31;++i)
+            { shortInput.setSample(0,i,0.125f);shortInput.setSample(1,i,-0.25f); }
+            {
+                DAW::RecordingEngine::AudioCallbackScope scope(recorder,n);
+                expect(scope.shouldCapture());
+                recorder.processBlock(input,n,2,scope.shouldCapture());
+                recorder.processBlock(input,n,2,scope.shouldCapture());
+            }
+            {
+                DAW::RecordingEngine::AudioCallbackScope scope(recorder,n);
+                recorder.processBlock(shortInput,n,2,scope.shouldCapture());
+            }
+            {
+                DAW::RecordingEngine::AudioCallbackScope scope(recorder,n);
+                // No hardware delivery: fill the callback once with silence.
+            }
+            {
+                DAW::RecordingEngine::AudioCallbackScope scope(recorder,n);
+                recorder.processBlock(input,n,0,scope.shouldCapture());
+            }
+            {
+                DAW::RecordingEngine::AudioCallbackScope scope(recorder,n);
+                recorder.processBlock(input,n,2,scope.shouldCapture());
+            }
+            transport.stopRecording();
+            dir.getChildFile("Recordings").findChildFiles(files,juce::File::findFiles,false,"*.wav");
+            expectEquals(files.size(),1);
+        }
+        if(files.size()==1)
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatReader> reader(
+                wav.createReaderFor(files.getReference(0).createInputStream().release(),true));
+            expect(reader!=nullptr);
+            if(reader)
+            {
+                expectEquals(reader->lengthInSamples,static_cast<juce::int64>(5*n));
+                juce::AudioBuffer<float> decoded(2,5*n);
+                expect(reader->read(&decoded,0,5*n,0,true,true));
+                for(int i=0;i<5*n;++i)
+                {
+                    const bool full=i<n || i>=4*n;
+                    const bool prefix=i>=n && i<n+31;
+                    const float l=full?0.25f:(prefix?0.125f:0.f);
+                    const float r=full?-0.5f:(prefix?-0.25f:0.f);
+                    expectWithinAbsoluteError(decoded.getSample(0,i),l,1.0e-4f);
+                    expectWithinAbsoluteError(decoded.getSample(1,i),r,1.0e-4f);
+                }
+            }
+        }
+        dir.deleteRecursively();
     }
 
     void testWavHeaderPrefix()
