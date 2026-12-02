@@ -216,6 +216,22 @@ public:
         expect(panel.canPromoteForLane(track->getID(),lanes[0]));
         panel.promoteFromTrackHeader(track->getID(),lanes[0]);
         expectEquals(wholeRequests,1);
+        int trimRequests=0;
+        panel.onTrimChecked=[&](const DAW::TrackID& id,const juce::String& lane,int64_t first,int64_t last)
+        {
+            expectEquals(id,track->getID());expectEquals(lane,lanes[0]);
+            expectEquals(first,int64_t(200));expectEquals(last,int64_t(300));
+            ++trimRequests;return true;
+        };
+        panel.mouseDown(event(361,20,{361,20}));
+        panel.mouseDrag(event(461,20,{361,20}));
+        panel.mouseUp(event(461,20,{361,20}));
+        expect(panel.trimSelectedClipToHighlight());
+        expectEquals(trimRequests,1);
+        structural=false;
+        expect(!panel.trimSelectedClipToHighlight());
+        structural=true;
+        expectEquals(trimRequests,1);
         expect(!panel.selectWholeClipAtSample(lanes[0],expectedEnd));
         expect(!panel.selectWholeClipAtSample(lanes[1],400));
         auto* overlap=clips.createAudioClip("Overlap",juce::File());
@@ -715,9 +731,10 @@ public:
     {
         juce::ScopedJuceInitialiser_GUI gui;
         for (bool reverse : {false,true}) for(int sourceRate : {44100,48000,96000})
+            for(int edit : {0,1,2,3})
         {
-            beginTest("Checked alternate split exact PCM and one undo; rate="+juce::String(sourceRate)
-                +" reverse="+juce::String(reverse?1:0));
+            beginTest("Checked alternate split/trim exact PCM and one undo; rate="+juce::String(sourceRate)
+                +" reverse="+juce::String(reverse?1:0)+" edit="+juce::String(edit));
             DAW::TrackManager tracks;
             DAW::ClipManager clips;
             DAW::AudioFileManager files;
@@ -741,6 +758,8 @@ public:
             const auto lane=track->createPlaylist();
             track->showPlaylistAsMain("main");track->setTargetPlaylist("main");
             constexpr int frames=960,cut=320;
+            const int keepFirst=edit==1 || edit==3?cut:0;
+            const int keepLast=edit==2 || edit==3?2*cut:frames;
             const int sourceLength=frames*sourceRate/48000;
             clip->setTrackID(track->getID());clip->setPlaylistId(lane);
             clip->setLength(frames);clip->setSourceOffset(0);clip->setSourceStartSample(0);
@@ -777,19 +796,27 @@ public:
             expect(!core.splitAlternatePlaylistClipChecked(track->getID(),"main",cut));
             expect(!core.splitAlternatePlaylistClipChecked(track->getID(),lane,0));
             expect(!core.splitAlternatePlaylistClipChecked(track->getID(),lane,10)); // partial fade
+            expect(!core.trimAlternatePlaylistClipChecked(track->getID(),"main",cut,2*cut));
+            expect(!core.trimAlternatePlaylistClipChecked(track->getID(),lane,0,frames));
+            expect(!core.trimAlternatePlaylistClipChecked(track->getID(),lane,10,frames));
+            expect(!core.trimAlternatePlaylistClipChecked(track->getID(),lane,cut,frames+1));
             stopped=false;
             expect(!core.splitAlternatePlaylistClipChecked(track->getID(),lane,cut));
+            expect(!core.trimAlternatePlaylistClipChecked(track->getID(),lane,cut,2*cut));
             stopped=true;
             expect(!history.canUndo());
-            const bool applied=core.splitAlternatePlaylistClipChecked(track->getID(),lane,cut);
+            const bool applied=edit==0
+                ? core.splitAlternatePlaylistClipChecked(track->getID(),lane,cut)
+                : core.trimAlternatePlaylistClipChecked(track->getID(),lane,keepFirst,keepLast);
             expect(applied);
             if(!applied)continue;
-            expect(clips.getClipsOnTrack(track->getID()).size()==2);
+            expect(clips.getClipsOnTrack(track->getID()).size()==(edit==0?2:1));
             const auto after=clips.getState().createCopy();
             for(int cycle=0;cycle<8;++cycle)
             {
                 const auto current=render();
-                for(int i=0;i<frames;++i)expectEquals(current[size_t(i)],before[size_t(i)]);
+                for(int i=0;i<frames;++i)
+                    expectEquals(current[size_t(i)],i>=keepFirst && i<keepLast?before[size_t(i)]:0.0f);
                 if(!history.undo()){expect(false);break;}
                 expect(clips.getClip(id)!=nullptr && clips.getClip(id)->getState().isEquivalentTo(original));
                 expect(!history.canUndo());

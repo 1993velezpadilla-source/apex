@@ -127,6 +127,7 @@ public:
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t)> onPromoteChecked;
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t)> onMoveChecked;
     std::function<bool(const TrackID&,const juce::String&,int64_t)> onSplitChecked;
+    std::function<bool(const TrackID&,const juce::String&,int64_t,int64_t)> onTrimChecked;
     std::function<bool(const TrackID&,const juce::String&,const juce::String&,int64_t,int64_t,bool,bool)> onTransferToNewChecked;
 
     // Clicking the always-visible arrow in the owning TrackList header must
@@ -507,6 +508,18 @@ public:
         grabKeyboardFocus();
         if (onSelectionChanged) onSelectionChanged();
         repaint();
+        return true;
+    }
+
+    bool trimSelectedClipToHighlight()
+    {
+        auto* track=tracks_.getTrack(trackId_);
+        if (!track || !hasPhraseForLane(trackId_,selectedPlaylist_)
+            || selectedPlaylist_==track->getMainPlaylistId()
+            || track->getAuditionPlaylistId().isNotEmpty()) return false;
+        if (!onTrimChecked || !onTrimChecked(trackId_,selectedPlaylist_,selectionStart_,selectionEnd_))
+        {reportError("Cannot safely trim this alternate clip to the highlight.");return false;}
+        notifyMutation();
         return true;
     }
 
@@ -1243,6 +1256,14 @@ private:
             if (validContext() && weakThis->selectedPlaylist_==selectedAtOpen
                 && weakThis->selectionStart_==startAtOpen && weakThis->selectionEnd_==endAtOpen)
                 weakThis->splitSelectedClipAtCursor();
+        });
+        navigation.addItem("Trim Clip to Highlight",canStructure && onTrimChecked
+                && !isMain && hasPhraseForLane(trackId_,id) && auditionAtOpen.isEmpty(),false,
+            [weakThis,validContext,selectedAtOpen,startAtOpen,endAtOpen]
+        {
+            if (validContext() && weakThis->selectedPlaylist_==selectedAtOpen
+                && weakThis->selectionStart_==startAtOpen && weakThis->selectionEnd_==endAtOpen)
+                weakThis->trimSelectedClipToHighlight();
         });
         navigation.addItem("Move Highlight to Target",canStructure && canPromoteForLane(trackId_,id),false,
             [weakThis,validContext,selectedAtOpen,startAtOpen,endAtOpen,targetAtOpen]

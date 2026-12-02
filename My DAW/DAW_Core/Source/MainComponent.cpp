@@ -2300,6 +2300,12 @@ MainComponent::MainComponent()
         return activeExportLifecycleGeneration_ == 0 && arrangement_
             && arrangement_->splitAlternatePlaylistClipChecked(track,lane,cursor);
     };
+    playlistPanel_->onTrimChecked = [this](const DAW::TrackID& track,
+        const juce::String& lane,int64_t first,int64_t last)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_
+            && arrangement_->trimAlternatePlaylistClipChecked(track,lane,first,last);
+    };
     playlistPanel_->onMoveChecked = [this](const DAW::TrackID& track,
         const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
     {
