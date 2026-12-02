@@ -8,6 +8,8 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <vector>
+#include <algorithm>
 
 namespace
 {
@@ -192,12 +194,36 @@ private:
         expect (! editor->loadFactoryPresetForTesting (-1));
         expect (! editor->loadFactoryPresetForTesting (editor->factoryPresetCountForTesting()));
         expect (snapshot() == original, "invalid preset IDs must not mutate the instance");
-        constexpr std::array<int, 12> counts {{ 3, 3, 2, 1, 1, 3, 4, 3, 3, 3, 3, 1 }};
+        constexpr std::array<int, 60> counts {{
+            3, 3, 2, 1, 1, 3, 4, 3, 3, 3, 3, 1,
+            4, 3, 3, 4, 3, 3, 2, 4, 3, 2, 1, 2, 3, 2,
+            3, 3, 1, 2, 3, 3, 2,
+            3, 4, 2, 1, 3,
+            3, 4, 3, 1, 2, 2, 3, 3,
+            1, 2, 2, 2, 1, 1, 2,
+            1, 1, 1, 1, 1, 2, 2
+        }};
+        constexpr std::array<unsigned, 60> dynamicMasks {{
+            0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 4, 2, 0, 1, 0, 0, 2, 1, 2, 0, 1,
+            0, 0, 1, 2, 0, 0, 2,
+            2, 0, 0, 1, 0,
+            0, 0, 0, 1, 0, 2, 0, 0,
+            0, 0, 0, 0, 1, 0, 0,
+            1, 1, 1, 1, 1, 0, 0
+        }};
+        expectEquals (editor->factoryPresetCountForTesting(), static_cast<int> (counts.size()));
+        std::vector<std::array<float, kNumParameters>> distinctStates;
         for (int i = 0; i < editor->factoryPresetCountForTesting(); ++i)
         {
             const auto before = snapshot();
             expect (editor->loadFactoryPresetForTesting (i));
             const auto loaded = snapshot();
+            expect (std::find (distinctStates.begin(), distinctStates.end(), loaded) == distinctStates.end(),
+                    "each factory preset must have a distinct parameter state");
+            distinctStates.push_back (loaded);
+            for (auto value : loaded)
+                expect (std::isfinite (value) && value >= 0.0f && value <= 1.0f);
             expectEquals (editor->activeBandsForTesting(), counts[static_cast<std::size_t> (i)]);
             for (int id : { kOutputGainParameter, kPhaseModeParameter, kSpectralArmParameter,
                             kGlobalBypassParameter, kCharacterModeParameter })
@@ -207,7 +233,7 @@ private:
                 expect (! processor->getParametricEQParameter (spectralBandParameterIndex (band))->getBool());
                 expect (! processor->getParametricEQParameter (
                     dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::Enable))->getBool());
-                const bool expectedDynamic = band == 0 && (i == 3 || i == 4);
+                const bool expectedDynamic = (dynamicMasks[static_cast<std::size_t> (i)] & (1u << band)) != 0;
                 expect (processor->getParametricEQParameter (
                     dynamicParameterIndex (band, DynamicBandOffset::Enable))->getBool() == expectedDynamic);
             }
