@@ -979,6 +979,86 @@ public:
         expectEquals(tap.getSample(0,511),l[511]);
         expectEquals(tap.getSample(0,0),l[0]);
 
+
+        beginTest("Segmented meters equal full callback with actual pre/post/final PCM");
+        MasterBusEngine wholeMeter, splitMeter;
+        for(auto* bus:{&wholeMeter,&splitMeter})
+        {
+            bus->prepare(44100.0,512);
+            bus->getCeiling().setMode(MasterCeilingCore::Mode::Off);
+            bus->getDither().setMode(MasterDitherCore::Mode::Off);
+            bus->getState().masterGain.store(0.5f);
+            bus->getGainRamp().setTargetGain(0.5f);
+            bus->getGainRamp().reset();
+        }
+        const auto compareChannel=[&](const MeteringFacadeCore::ChannelMetrics& a,
+                                      const MeteringFacadeCore::ChannelMetrics& b)
+        {
+            expectWithinAbsoluteError(a.samplePeak,b.samplePeak,1.0e-6f);
+            expectWithinAbsoluteError(a.truePeak,b.truePeak,1.0e-6f);
+            expectWithinAbsoluteError(a.rms,b.rms,1.0e-6f);
+            const auto checkLufs=[&](float x,float y)
+            {
+                if(std::isinf(x) || std::isinf(y))expectEquals(x,y);
+                else expectWithinAbsoluteError(x,y,1.0e-5f);
+            };
+            checkLufs(a.momentaryLufs,b.momentaryLufs);
+            checkLufs(a.shortTermLufs,b.shortTermLufs);
+            checkLufs(a.integratedLufs,b.integratedLufs);
+        };
+        for(int block=0;block<96;++block)
+        {
+            std::array<float,512> wholeL{},wholeR{},splitL{},splitR{};
+            for(int i=0;i<512;++i)
+            {
+                wholeL[i]=splitL[i]=i<192?0.9f*std::sin(float(i+block*512)*0.37f):0.02f;
+                wholeR[i]=splitR[i]=i<192?0.7f*std::cos(float(i+block*512)*0.51f):-0.03f;
+            }
+            wholeMeter.processBlock(wholeL.data(),wholeR.data(),512);
+            const float prior=splitMeter.getMeter().getPeakL();
+            expect(splitMeter.beginSegmentedMeterBlock(512));
+            expect(!splitMeter.beginSegmentedMeterBlock(512));
+            int pos=0;
+            for(int n:{192,192,128})
+            {
+                splitMeter.processBlock(splitL.data()+pos,splitR.data()+pos,n,pos);
+                expectEquals(splitMeter.getMeter().getPeakL(),prior);
+                pos+=n;
+            }
+            expect(splitMeter.finishSegmentedMeterBlock());
+            expectWithinAbsoluteError(splitMeter.getMeter().getPeakL(),wholeMeter.getMeter().getPeakL(),1.0e-6f);
+            expectWithinAbsoluteError(splitMeter.getMeter().getPeakR(),wholeMeter.getMeter().getPeakR(),1.0e-6f);
+            const auto preA=wholeMeter.getPreMeter().getPreFaderMetrics();
+            const auto preB=splitMeter.getPreMeter().getPreFaderMetrics();
+            const auto postA=wholeMeter.getPostMeter().getPostFaderMetrics();
+            const auto postB=splitMeter.getPostMeter().getPostFaderMetrics();
+            compareChannel(preA.left,preB.left);compareChannel(preA.right,preB.right);
+            compareChannel(postA.left,postB.left);compareChannel(postA.right,postB.right);
+            for(int i=0;i<512;++i)
+            {
+                expectWithinAbsoluteError(splitL[i],wholeL[i],1.0e-6f);
+                expectWithinAbsoluteError(splitR[i],wholeR[i],1.0e-6f);
+            }
+        }
+        beginTest("Incomplete or duplicate meter coverage cannot publish");
+        const float lastPeak=splitMeter.getMeter().getPeakL();
+        expect(!splitMeter.beginSegmentedMeterBlock(513));
+        expect(!splitMeter.beginSegmentedMeterBlock(0));
+        std::array<float,32> rejectL{},rejectR{};
+        expect(splitMeter.beginSegmentedMeterBlock(64));
+        splitMeter.processBlock(rejectL.data(),rejectR.data(),32,0);
+        expect(!splitMeter.finishSegmentedMeterBlock());
+        expectEquals(splitMeter.getMeter().getPeakL(),lastPeak);
+        expect(splitMeter.beginSegmentedMeterBlock(64));
+        splitMeter.processBlock(rejectL.data(),rejectR.data(),32,0);
+        splitMeter.processBlock(rejectL.data(),rejectR.data(),32,0);
+        expect(!splitMeter.finishSegmentedMeterBlock());
+        expectEquals(splitMeter.getMeter().getPeakL(),lastPeak);
+        expect(splitMeter.beginSegmentedMeterBlock(32));
+        splitMeter.cancelSegmentedMeterBlock();
+        expect(!splitMeter.finishSegmentedMeterBlock());
+        expectEquals(splitMeter.getMeter().getPeakL(),lastPeak);
+
         beginTest("Real graph, hosted master chain and click stages preserve callback ownership");
         EngineHarness h;
         auto* track=h.addTrack("Master click proof");
@@ -1025,7 +1105,9 @@ public:
         const auto processed=probe->processed;
         expect(!h.engine.processPlaylistLoopWithStagesForTests(range,2,before,after));
         expectEquals(stages,0);expect(probe->processed==processed);
+        expect(liveMaster.beginSegmentedMeterBlock(512));
         expect(h.engine.processPlaylistLoopWithStagesForTests(range,3,before,after));
+        expect(liveMaster.finishSegmentedMeterBlock());
         expectEquals(stages,3);expectEquals(frames,512);
         expect(probe->processed==processed+512);
         expect(h.transport.getPosition()==128);

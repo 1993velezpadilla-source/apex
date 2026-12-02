@@ -55,12 +55,55 @@ public:
         dither_.prepare(sampleRate, blockSize, 24);
         preMeter_.prepare(sampleRate, blockSize);
         postMeter_.prepare(sampleRate, blockSize);
+        segmentedPre_.setSize(2, blockSize);
+        segmentedPost_.setSize(2, blockSize);
+        cancelSegmentedMeterBlock();
     }
 
     void releaseResources()
     {
         inserts_.releaseResources();
         renderSource_.releaseResources();
+        segmentedPre_.setSize(0, 0);
+        segmentedPost_.setSize(0, 0);
+        cancelSegmentedMeterBlock();
+    }
+
+    // Explicit audio-thread-only callback transaction. Ordinary callers
+    // retain the existing one-block path. No allocation or meter history
+    // mutation until a complete chronological coverage has been captured.
+    bool beginSegmentedMeterBlock(int totalSamples) noexcept
+    {
+        if (segmentedTotal_ != 0 || totalSamples <= 0 ||
+            totalSamples > segmentedPre_.getNumSamples() ||
+            totalSamples > segmentedPost_.getNumSamples() ||
+            totalSamples > renderSource_.getRenderBuffer().getNumSamples()) return false;
+        segmentedTotal_ = totalSamples;
+        segmentedWritten_ = 0;
+        segmentedFailed_ = false;
+        return true;
+    }
+
+    void cancelSegmentedMeterBlock() noexcept
+    {
+        segmentedTotal_ = segmentedWritten_ = 0;
+        segmentedFailed_ = false;
+    }
+
+    bool finishSegmentedMeterBlock() noexcept
+    {
+        const bool complete = segmentedTotal_ > 0 && !segmentedFailed_ &&
+                              segmentedWritten_ == segmentedTotal_;
+        if (complete)
+        {
+            const int n = segmentedTotal_;
+            publishPreMeter(segmentedPre_.getReadPointer(0), segmentedPre_.getReadPointer(1), n);
+            publishPostMeter(segmentedPost_.getReadPointer(0), segmentedPost_.getReadPointer(1), n);
+            const auto& render = renderSource_.getRenderBuffer();
+            publishFinalMeter(render.getReadPointer(0), render.getReadPointer(1), n);
+        }
+        cancelSegmentedMeterBlock();
+        return complete;
     }
 
     /**
@@ -71,6 +114,13 @@ public:
     {
         juce::ScopedNoDenormals noDenormals;
         jassert(L != nullptr && R != nullptr && numSamples > 0);
+        const bool segmented = segmentedTotal_ > 0;
+        if (segmented && (segmentedFailed_ || !L || !R || numSamples <= 0 ||
+            renderOffset != segmentedWritten_ || numSamples > segmentedTotal_ - segmentedWritten_))
+        {
+            segmentedFailed_ = true;
+            return; // QA caller must discard partial output, not replay DSP.
+        }
 
         if (masterTrack_ != nullptr)
         {
@@ -100,8 +150,8 @@ public:
         }
 
         // 3. Master pre-fader meter tap
-        preMeter_.processBlock(L, R, numSamples);
-        preMeter_.setPreFaderMetrics(preMeter_.getMetrics());
+        if (segmented) captureMeterSlice(segmentedPre_, L, R, renderOffset, numSamples);
+        else publishPreMeter(L, R, numSamples);
 
         // 4. Master fader gain + mute on the same final signal path.
         // Mute is handled by ramping the gain to 0 (preventing the click
@@ -112,23 +162,17 @@ public:
         gainRamp_.applyToStereoBuffer(L, R, numSamples);
 
         // 5. Master post-fader meter tap, then ceiling and final dither.
-        postMeter_.processBlock(L, R, numSamples);
-        postMeter_.setPostFaderMetrics(postMeter_.getMetrics());
+        if (segmented) captureMeterSlice(segmentedPost_, L, R, renderOffset, numSamples);
+        else publishPostMeter(L, R, numSamples);
         ceiling_.process(L, R, numSamples);
         dither_.process(L, R, numSamples);
 
         // 6. Legacy master meter bridge (post-fader, post-mute, post-ceiling)
-        meter_.pushBlock(L, R, numSamples);
-        state_.peakL.store(meter_.getPeakL(), std::memory_order_relaxed);
-        state_.peakR.store(meter_.getPeakR(), std::memory_order_relaxed);
-        if (meter_.isClipped())
-            state_.clipped.store(true, std::memory_order_relaxed);
-
-        if (masterTrack_ != nullptr)
-            masterTrack_->setPeakLevels(meter_.getPeakL(), meter_.getPeakR());
+        if (!segmented) publishFinalMeter(L, R, numSamples);
 
         // 7. Render source capture (BEFORE monitor section)
         renderSource_.captureBlock(L, R, numSamples, renderOffset);
+        if (segmented) segmentedWritten_ += numSamples;
     }
 
     // ── Accessors ────────────────────────────────────────────────────────
@@ -144,6 +188,40 @@ public:
     MeteringFacadeCore&     getPostMeter()    noexcept { return postMeter_; }
 
 private:
+    static void captureMeterSlice(juce::AudioBuffer<float>& buffer, const float* L,
+                                  const float* R, int offset, int count) noexcept
+    {
+        juce::FloatVectorOperations::copy(buffer.getWritePointer(0, offset), L, count);
+        juce::FloatVectorOperations::copy(buffer.getWritePointer(1, offset), R, count);
+    }
+
+    void publishPreMeter(const float* L, const float* R, int numSamples) noexcept
+    {
+        preMeter_.processBlock(L, R, numSamples);
+        preMeter_.setPreFaderMetrics(preMeter_.getMetrics());
+    }
+
+    void publishPostMeter(const float* L, const float* R, int numSamples) noexcept
+    {
+        postMeter_.processBlock(L, R, numSamples);
+        postMeter_.setPostFaderMetrics(postMeter_.getMetrics());
+    }
+
+    void publishFinalMeter(const float* L, const float* R, int numSamples) noexcept
+    {
+        meter_.pushBlock(L, R, numSamples);
+        state_.peakL.store(meter_.getPeakL(), std::memory_order_relaxed);
+        state_.peakR.store(meter_.getPeakR(), std::memory_order_relaxed);
+        if (meter_.isClipped())
+            state_.clipped.store(true, std::memory_order_relaxed);
+
+        if (masterTrack_ != nullptr)
+            masterTrack_->setPeakLevels(meter_.getPeakL(), meter_.getPeakR());
+    }
+
+    juce::AudioBuffer<float> segmentedPre_, segmentedPost_;
+    int segmentedTotal_ = 0, segmentedWritten_ = 0;
+    bool segmentedFailed_ = false;
     MasterTrackStateModel  state_;
     MasterInsertChain      inserts_;
     MasterMeterEngine      meter_;
