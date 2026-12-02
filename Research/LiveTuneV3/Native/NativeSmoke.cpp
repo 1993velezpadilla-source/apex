@@ -312,6 +312,37 @@ int main(){
         for(int i=0;i<64;++i)if(zero.getSample(0,i)!=0.f)return fail(22,__LINE__);
         std::cout<<"Native automation, nonfinite, reset, release, rate change sr="<<sr<<" max_delta="<<maxDelta<<"\n";
     }
+    // Verify the real signal-fed visual path is transparent to the audio.
+    // This test explicitly enables telemetry without an open desktop window.
+    for(double sr:{44100.,48000.,96000.}){
+        using apex::v3::native::Processor;
+        auto a=std::make_unique<Processor>(),b=std::make_unique<Processor>();
+        a->prepareToPlay(sr,127);b->prepareToPlay(sr,127);
+        auto& visual=a->visualSignal();
+        visual.enabled.store(true,std::memory_order_relaxed);
+        for(int block=0;block<96;++block){
+            juce::AudioBuffer<float> x(1,127),y(1,127);
+            for(int i=0;i<127;++i){
+                const float v=block==0&&i==0?.75f:
+                    block<64?float(.22*std::sin(6.283185307179586*222.55*(block*127+i)/sr)):0.f;
+                x.setSample(0,i,v);y.setSample(0,i,v);
+            }
+            const bool bypass=block>=80&&block<88;
+            if(bypass){a->processBlockBypassed(x,midi);b->processBlockBypassed(y,midi);}
+            else{a->processBlock(x,midi);b->processBlock(y,midi);}
+            for(int i=0;i<127;++i)if(x.getSample(0,i)!=y.getSample(0,i))return fail(49,__LINE__);
+            if(block==1&&visual.peak.exchange(0.f,std::memory_order_relaxed)!=.75f)return fail(50,__LINE__);
+            if(block>=64&&block<80&&visual.peak.exchange(0.f,std::memory_order_relaxed)!=0.f&&block>64)return fail(51,__LINE__);
+            if(bypass&&visual.peak.load(std::memory_order_relaxed)!=0.f)return fail(52,__LINE__);
+            if(b->visualSignal().peak.load(std::memory_order_relaxed)!=0.f)return fail(53,__LINE__);
+        }
+        visual.enabled.store(false,std::memory_order_relaxed);
+        juce::AudioBuffer<float> tone(1,127);std::fill_n(tone.getWritePointer(0),127,.4f);
+        a->processBlock(tone,midi);
+        if(visual.peak.load(std::memory_order_relaxed)!=0.f)return fail(54,__LINE__);
+        a->releaseResources();
+        std::cout<<"Visual telemetry enabled/disabled parity sr="<<sr<<" delta=0; peak hold, silence and bypass verified\n";
+    }
     std::cout<<"V3 isolated linked JUCE research smoke PASS\n";
     return 0;
 }

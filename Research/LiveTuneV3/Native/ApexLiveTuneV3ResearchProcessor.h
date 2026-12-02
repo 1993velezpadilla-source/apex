@@ -62,6 +62,8 @@ public:
     void setCurrentProgram(int) override{}
     const juce::String getProgramName(int) override{return {};}
     void changeProgramName(int,const juce::String&) override{}
+    // UI telemetry only. Exposed to the isolated native acceptance harness.
+    VoiceVisualSignal& visualSignal() noexcept{return visual;}
     bool hasEditor() const override{return true;}
     juce::AudioProcessorEditor* createEditor() override{return new ResearchEditor(*this,state,visual);}
     void getStateInformation(juce::MemoryBlock& dest) override{
@@ -136,7 +138,14 @@ private:
             }
             offset+=count;
         }
-        if(meter)visual.peak.store(std::min(1.f,inputPeak),std::memory_order_relaxed);
+        if(meter){
+            // Preserve short peaks across multiple callbacks before the UI
+            // consumes the meter. Single audio producer, one UI consumer.
+            const float peak=std::min(1.f,inputPeak);
+            float previous=visual.peak.load(std::memory_order_relaxed);
+            for(int attempt=0;attempt<2&&previous<peak;++attempt)
+                if(visual.peak.compare_exchange_strong(previous,peak,std::memory_order_relaxed))break;
+        }else visual.peak.store(0.f,std::memory_order_relaxed);
     }
 };
 }
