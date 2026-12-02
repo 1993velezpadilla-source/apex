@@ -48,6 +48,8 @@ jobs:
           path: |
             build-v3-native/V3ResearchMonitor_artefacts/Release/APEX Live Tune V3 Research Monitor.exe
             APEX_Live_Tune_V3_Actual_JUCE.png
+            APEX_Live_Tune_V3_Landscape_JUCE.png
+            APEX_Live_Tune_V3_Settings_JUCE.png
             Research/LiveTuneV3/Native/RESEARCH_MONITOR_README.txt
           if-no-files-found: error
           retention-days: 7
