@@ -25,6 +25,9 @@
 #include "../../../Source/RoutingCore/MasterRouteStateCore.h"
 #include "../../../Source/Bubblegum/BubblegumSendStateCore.h"
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
+#include <atomic>
+#include <thread>
+#include <vector>
 
 // Vocal Tune is linked from the production implementation in APEXTests.jucer.
 // Do not provide duplicate test-only definitions of its playback methods.
@@ -508,11 +511,17 @@ public:
                 juce::AudioBuffer<float> actual(2,size);
                 h.processInto(actual);
                 float difference=0.f;
+                bool finite=true;
                 for(int ch=0;ch<2;++ch)
                     for(int i=0;i<size;++i)
-                        difference=std::max(difference,std::abs(
-                            actual.getSample(ch,i)-reference.getSample(ch,i)));
-                expect(difference<=1.0e-6f,"Audit must not change audible master PCM");
+                    {
+                        const float value=actual.getSample(ch,i);
+                        const float expected=reference.getSample(ch,i);
+                        if(!std::isfinite(value) || !std::isfinite(expected))finite=false;
+                        else difference=std::max(difference,std::abs(value-expected));
+                    }
+                expect(finite && difference<=1.0e-6f,
+                       "Audit must not change audible master PCM");
             };
             for(int size:{31,64,128,256,512})checkOutput(size);
             auto counts=audit->counts();
@@ -532,6 +541,68 @@ public:
             expect(counts.transitions>=12);
             expectEquals(counts.mismatched,uint32_t(0));
             expectEquals(counts.rejected,uint32_t(0));
+            beginTest("Concurrent immutable publication bursts during actual routed callbacks");
+            constexpr int rounds=96,burst=8;
+            std::vector<std::unique_ptr<const Audit::Snapshot>> prepared;
+            prepared.reserve(rounds*burst);
+            for(int i=0;i<rounds*burst;++i)
+            {
+                auto next=makeSnapshot(generation++,false);
+                expect(next!=nullptr);if(!next)return;
+                prepared.push_back(std::move(next));
+            }
+            // The message-thread fixture captures all Clip/cache state before
+            // starting the publisher. Only immutable ownership moves on the
+            // writer thread; it never touches the live clip or engine state.
+            std::atomic<int> requested{0},finished{0};
+            int accepted=0,deferred=0,ownershipErrors=0;
+            const auto preStress=audit->counts();
+            std::thread publisher([&]
+            {
+                for(int round=1;round<=rounds;++round)
+                {
+                    while(requested.load(std::memory_order_acquire)<round)
+                        std::this_thread::yield();
+                    for(int i=0;i<burst;++i)
+                    {
+                        auto& pending=prepared[static_cast<std::size_t>((round-1)*burst+i)];
+                        if(audit->publish(pending))
+                        {
+                            ++accepted;
+                            if(pending)++ownershipErrors;
+                        }
+                        else
+                        {
+                            ++deferred;
+                            if(!pending)++ownershipErrors;
+                        }
+                    }
+                    finished.store(round,std::memory_order_release);
+                }
+            });
+            constexpr int sizes[]={31,64,128,256,512};
+            for(int round=1;round<=rounds;++round)
+            {
+                requested.store(round,std::memory_order_release);
+                checkOutput(sizes[(round-1)%5]);
+                // Control/test thread only. No waiting inside AudioEngine.
+                while(finished.load(std::memory_order_acquire)<round)
+                    std::this_thread::yield();
+            }
+            publisher.join();
+            expectEquals(accepted+deferred,rounds*burst);
+            expect(accepted>0,"At least one concurrent publication accepted");
+            expectEquals(ownershipErrors,0);
+            counts=audit->counts();
+            expectEquals((counts.compared-preStress.compared)+
+                         (counts.transitions-preStress.transitions),uint32_t(rounds));
+            expectEquals(counts.mismatched,preStress.mismatched);
+            expectEquals(counts.rejected,preStress.rejected);
+            logMessage("Playlist callback publication: accepted="+juce::String(accepted)
+                       +" deferred="+juce::String(deferred));
+            // Drain outgoing and coalesced generations before forcing the
+            // deterministic mismatch below. Each block exceeds the fade.
+            for(int i=0;i<3;++i)checkOutput(512);
             beginTest("Intentional shadow mismatch is detected without modifying the real signal");
             auto empty=makeSnapshot(generation++,true);
             expect(audit->publish(empty));
