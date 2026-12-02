@@ -758,6 +758,56 @@ namespace ArrangementEditor
         return true;
     }
 
+    // Extend only an identity read whose retained source phase is exact.
+    // Integer strides permit a constant-time proof; no re-anchoring fades
+    // or position-dependent attachments on the extended boundary.
+    inline bool planPlaylistIdentityExtension(const ClipCheckedCopy::Snapshot& original,
+        int64_t begin,int64_t end,double projectRate,
+        std::vector<ClipCheckedCopy::Snapshot>& sources,
+        std::vector<ClipCheckedCopy::Destination>& destinations)
+    {
+        if (!original.audio || !original.state.hasType("AudioClip") || begin<0 || end<=begin
+            || !std::isfinite(projectRate) || projectRate<=0.0 || original.tuning
+            || (original.fx && !original.fx->empty()) || original.automation.getNumChildren()!=0
+            || original.audio->hasReversibleNormalization()) return false;
+        DAW::AudioClip clip(original.id,"Playlist extension");
+        clip.restoreState(original.state);
+        const int64_t a=clip.getStartPosition(),length=clip.getLength();
+        if(a<0 || length<=0 || a>std::numeric_limits<int64_t>::max()-length
+            || clip.isPeakNormalizeActive() || clip.getTimeStretch()!=1.0f
+            || clip.getPitch()!=0.0f || clip.getFineTuneCents()!=0.0f
+            || clip.getFormantSemitones()!=0.0f || clip.getPreserveFormants()
+            || clip.getTimePitchMode()==DAW::TimePitchModeIds::Resample) return false;
+        const auto b=a+length;
+        if (!((begin<a && end==b)||(begin==a && end>b))) return false;
+        if ((begin<a && clip.getFadeInLength()!=0)||(end>b && clip.getFadeOutLength()!=0)
+            || clip.getFadeInLength()<0 || clip.getFadeOutLength()<0
+            || clip.getFadeInLength()>length || clip.getFadeOutLength()>length) return false;
+        const double ratio=original.audio->sampleRate/projectRate;
+        if(!std::isfinite(ratio) || ratio<1.0 || ratio>16.0 || std::floor(ratio)!=ratio) return false;
+        const auto step=static_cast<int64_t>(ratio);
+        const int64_t first=clip.getSourceStartSample(),last=clip.getSourceEndSample();
+        const int64_t total=original.audio->getBufferRef().getNumSamples();
+        if(first<0 || clip.getSourceOffset()!=first || last<=first || last>total
+            || length>(last-first)/step || length*step!=last-first) return false;
+        const auto left=a-begin,right=end-b;
+        const auto low=clip.isReversed()?right:left;
+        const auto high=clip.isReversed()?left:right;
+        if(low>first/step || high>(total-last)/step || end-begin>std::numeric_limits<int>::max())
+            return false;
+        const auto newFirst=first-low*step,newLast=last+high*step;
+        auto piece=original;
+        piece.state=original.state.createCopy();
+        piece.state.setProperty("startPosition",static_cast<juce::int64>(begin),nullptr);
+        piece.state.setProperty("length",static_cast<juce::int64>(end-begin),nullptr);
+        piece.state.setProperty("sourceOffset",static_cast<juce::int64>(newFirst),nullptr);
+        piece.state.setProperty("sourceStartSample",static_cast<juce::int64>(newFirst),nullptr);
+        piece.state.setProperty("sourceEndSample",static_cast<juce::int64>(newLast),nullptr);
+        sources.push_back(std::move(piece));
+        destinations.push_back({juce::Uuid().toString(),clip.getTrackID(),clip.getPlaylistId(),begin});
+        return true;
+    }
+
     // Tail IDs and spans are fixed for all redo cycles. Reject unrelated
     // material that appeared in a retained interval before replay.
     inline bool playlistTailDestinationsClear(DAW::ClipManager& clips,

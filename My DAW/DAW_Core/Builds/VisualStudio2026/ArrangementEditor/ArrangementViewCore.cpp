@@ -7961,7 +7961,9 @@ namespace ArrangementEditor
             int64_t a=0,b=0;
             if (!playlistClipSpan(*item,a,b)) return false;
             if (split ? (cursor<=a || cursor>=b) : (selectionEnd<=a || cursor>=b)) continue;
-            if (!split && (cursor<a || selectionEnd>b || (cursor==a && selectionEnd==b))) return false;
+            if (!split && (cursor==a && selectionEnd==b)) return false;
+            if (!split && (cursor<a || selectionEnd>b)
+                && !((cursor<a && selectionEnd==b)||(cursor==a && selectionEnd>b))) return false;
             auto* audio=dynamic_cast<DAW::AudioClip*>(item);
             if (id.isNotEmpty() || !audio || !playlistClipUnlocked(item->getID())
                 || audio->getAutoCrossfadeState().hasAnyRange()
@@ -7987,8 +7989,14 @@ namespace ArrangementEditor
                 || !planPlaylistReplacementTails(originals.front(),cursor,end,rate,pieces,dest,true)
                 || pieces.size()!=2 || dest.size()!=2) return false;
         }
-        else if (!planPlaylistReplacementTails(originals.front(),cursor,selectionEnd,rate,pieces,dest,true)
-            || pieces.size()!=1 || dest.size()!=1) return false;
+        else
+        {
+            const bool extending=cursor<begin || selectionEnd>end;
+            const bool planned=extending
+                ? planPlaylistIdentityExtension(originals.front(),cursor,selectionEnd,rate,pieces,dest)
+                : planPlaylistReplacementTails(originals.front(),cursor,selectionEnd,rate,pieces,dest,true);
+            if(!planned || pieces.size()!=1 || dest.size()!=1) return false;
+        }
         auto preflight=playlistReplacementPreflight(*manager,playlistOriginalSpans(originals),
             playlistCopySpans(pieces,dest),guard);
         auto copyGuard=[guard,manager,pieces,dest,safe]()

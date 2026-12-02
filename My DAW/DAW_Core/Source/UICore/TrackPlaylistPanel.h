@@ -1469,7 +1469,7 @@ private:
     {
         bool active=false,direct=false;
         ClipID id;juce::String lane,previewLane;
-        int64_t start=0,length=0,anchor=0,preview=-1;
+        int64_t start=0,length=0,anchor=0,preview=-1,extendLeft=0,extendRight=0;
         int pointer=0,width=0,edge=0;
         double viewStart=0,viewEnd=0;
         uint64_t generation=0;
@@ -1508,8 +1508,10 @@ private:
         const auto raw=juce::jmax<int64_t>(0,sample-offset);
         const auto result=raw==original?raw:(onSnapTimelineMove?onSnapTimelineMove(original,raw):raw);
         if(result<0)return -1;
-        if(moveDrag_.edge<0)return juce::jlimit(moveDrag_.start,moveDrag_.start+moveDrag_.length-1,result);
-        if(moveDrag_.edge>0)return juce::jlimit(moveDrag_.start+1,moveDrag_.start+moveDrag_.length,result);
+        if(moveDrag_.edge<0)return juce::jlimit(moveDrag_.start-moveDrag_.extendLeft,
+            moveDrag_.start+moveDrag_.length-1,result);
+        if(moveDrag_.edge>0)return juce::jlimit(moveDrag_.start+1,
+            moveDrag_.start+moveDrag_.length+moveDrag_.extendRight,result);
         return result>std::numeric_limits<int64_t>::max()-moveDrag_.length?-1:result;
     }
     void beginTimelineMove(const juce::String& lane,int64_t sample,int pointer,bool direct=false,bool trim=false)
@@ -1536,6 +1538,33 @@ private:
             moveDrag_.active=true;moveDrag_.direct=direct;moveDrag_.id=item->getID();moveDrag_.lane=lane;moveDrag_.previewLane=lane;
             moveDrag_.start=selectionStart_;moveDrag_.length=selectionEnd_-selectionStart_;
             moveDrag_.edge=edge;
+            moveDrag_.extendLeft=moveDrag_.extendRight=0;
+            if(edge!=0)
+            {
+                const auto cache=audioFiles_.getCachedAudioSnapshot(audio->getID());
+                const double ratio=cache && sampleRate_>0.0?cache->sampleRate/sampleRate_:0.0;
+                const auto first=audio->getSourceStartSample(),last=audio->getSourceEndSample();
+                const int64_t total=cache?cache->getBufferRef().getNumSamples():0;
+                if(std::isfinite(ratio) && ratio>=1.0 && ratio<=16.0 && std::floor(ratio)==ratio
+                    && first>=0 && first==audio->getSourceOffset() && last>first && last<=total
+                    && audio->getTimeStretch()==1.0f && audio->getPitch()==0.0f
+                    && audio->getFineTuneCents()==0.0f && audio->getFormantSemitones()==0.0f
+                    && !audio->getPreserveFormants() && !audio->isPeakNormalizeActive()
+                    && !cache->hasReversibleNormalization()
+                    && audio->getTimePitchMode()!=TimePitchModeIds::Resample)
+                {
+                    const auto step=static_cast<int64_t>(ratio);
+                    if(audio->getLength()<=(last-first)/step && audio->getLength()*step==last-first)
+                    {
+                        const auto low=first/step,high=(total-last)/step;
+                        if(audio->getFadeInLength()==0)
+                            moveDrag_.extendLeft=std::min(moveDrag_.start,audio->isReversed()?high:low);
+                        if(audio->getFadeOutLength()==0)
+                            moveDrag_.extendRight=std::min(std::numeric_limits<int64_t>::max()-selectionEnd_,
+                                audio->isReversed()?low:high);
+                    }
+                }
+            }
             moveDrag_.anchor=sample;moveDrag_.preview=edge>0?selectionEnd_:selectionStart_;moveDrag_.pointer=pointer;
             moveDrag_.width=getWidth();moveDrag_.viewStart=viewStart_;moveDrag_.viewEnd=viewEnd_;
             moveDrag_.generation=contextGeneration_;moveDrag_.state=item->getState().createCopy();

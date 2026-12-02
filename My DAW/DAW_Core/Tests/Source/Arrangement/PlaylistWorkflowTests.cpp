@@ -296,7 +296,12 @@ public:
         expect(panel.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)));
         panel.mouseUp(edgeEvent(305,265));expectEquals(edgeCalls,2);
         panel.mouseDown(edgeEvent(265,265));panel.mouseDrag(edgeEvent(245,265));
-        panel.mouseUp(edgeEvent(245,265));expectEquals(edgeCalls,2); // outward trim is a no-op
+        panel.mouseUp(edgeEvent(245,265));expectEquals(edgeCalls,2); // legacy offset is not a proven source window
+        clip->setSourceStartSample(20);
+        panel.onTrimChecked=[&](const DAW::TrackID&,const juce::String&,int64_t first,int64_t last)
+        {expectEquals(first,int64_t(80));expectEquals(last,int64_t(280));++edgeCalls;return true;};
+        panel.mouseDown(edgeEvent(265,265));panel.mouseDrag(edgeEvent(225,265));
+        expectEquals(edgeCalls,2);panel.mouseUp(edgeEvent(225,265));expectEquals(edgeCalls,3);
     }
 };
 static PlaylistWorkflowTests playlistWorkflowTests;
@@ -325,6 +330,54 @@ public:
     }
 };
 static PlaylistMoveSnapTests playlistMoveSnapTests;
+
+class PlaylistIdentityExtensionTests final : public juce::UnitTest
+{
+public:
+    PlaylistIdentityExtensionTests():juce::UnitTest("playlist.extension.source.phase.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using Reader=DAW::SoundEngine::ApexIdentityFallbackReadPlanCore;
+        for(bool reverse:{false,true}) for(int stride:{1,2,3})
+            for(bool left:{false,true})
+        {
+            beginTest("Extension retains original reader indices and source bounds");
+            DAW::AudioClip clip("extension","Extension");
+            clip.setStartPosition(100);clip.setLength(200);
+            clip.setSourceOffset(60*stride);clip.setSourceStartSample(60*stride);
+            clip.setSourceEndSample(260*stride);clip.setReversed(reverse);
+            clip.setFadeInLength(left?0:10);clip.setFadeOutLength(left?10:0);
+            auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            pcm->sampleRate=48000*stride;pcm->buffer.setSize(1,320*stride);
+            ClipCheckedCopy::Snapshot snapshot;
+            snapshot.id=clip.getID();snapshot.state=clip.getState();snapshot.audio=pcm;
+            std::vector<ClipCheckedCopy::Snapshot> pieces;
+            std::vector<ClipCheckedCopy::Destination> dest;
+            const int64_t a=left?60:100,b=left?300:340;
+            const bool ok=planPlaylistIdentityExtension(snapshot,a,b,48000,pieces,dest);
+            expect(ok);if(!ok)continue;
+            DAW::AudioClip extended("extended","Extended");extended.restoreState(pieces.front().state);
+            expectEquals(extended.getLength(),int64_t(240));
+            expectEquals(extended.getFadeInLength(),clip.getFadeInLength());
+            expectEquals(extended.getFadeOutLength(),clip.getFadeOutLength());
+            for(int k=0;k<200;++k)
+            {
+                const auto old=Reader::makeReadPlan(0,k,stride,reverse,60*stride,260*stride,320*stride);
+                const auto now=Reader::makeReadPlan(left?40:0,k,stride,reverse,
+                    extended.getSourceStartSample(),extended.getSourceEndSample(),320*stride);
+                expect(old.valid && now.valid && old.sourceIndex==now.sourceIndex);
+            }
+            pieces.clear();dest.clear();
+            expect(!planPlaylistIdentityExtension(snapshot,left?0:100,left?300:400,48000,pieces,dest));
+            expect(pieces.empty() && dest.empty());
+            clip.setFadeInLength(10);clip.setFadeOutLength(10);
+            snapshot.state=clip.getState();
+            expect(!planPlaylistIdentityExtension(snapshot,a,b,48000,pieces,dest));
+        }
+    }
+};
+static PlaylistIdentityExtensionTests playlistIdentityExtensionTests;
 
 // Use the actual Main and alternate renderers with the same source, rather
 // than testing a second implementation of the coordinate formula. The high
