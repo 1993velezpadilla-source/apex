@@ -50,7 +50,7 @@ public:
            legacy.getNumChannels()!=2 || legacy.getNumSamples()<count)
         { ++rejected_;return; }
         shadow_.clear(0,count);
-        if(!PlaylistIdentityTransitionRender::addTrackBlock(block_,track,position,count,
+        if(!PlaylistIdentityTransitionRender::addTrackBlock(block_,track,position,
                                                              shadow_,old_,next_))
         { ++rejected_;return; }
         if(block_.transitioning())
