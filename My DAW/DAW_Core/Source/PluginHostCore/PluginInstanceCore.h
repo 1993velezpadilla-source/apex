@@ -117,6 +117,9 @@ public:
 
         ~PluginEditorWindow() override
         {
+           #if JUCE_ANDROID
+            exitPrismLandscapeFullscreen();
+           #endif
             // ResizableWindow normally deletes owned content from its base
             // destructor, after this class's callback members have died.
             // Destroy the SafeEditorHost (and native plugin view) now, while
@@ -185,6 +188,9 @@ public:
 
         void minimiseButtonPressed() override
         {
+           #if JUCE_ANDROID
+            exitPrismLandscapeFullscreen();
+           #endif
             minimiseRequestedByUser_ = true;
             juce::Logger::writeToLog("[PluginEditorWindow] minimiseButtonPressed");
             setVisible(false);
@@ -238,6 +244,16 @@ public:
 
         void maximiseButtonPressed() override
         {
+           #if JUCE_ANDROID
+            if (prismLandscapeEligible_)
+            {
+                if (prismLandscapeActive_)
+                    exitPrismLandscapeFullscreen();
+                else
+                    enterPrismLandscapeFullscreen();
+                return;
+            }
+           #endif
             if (!maximized_)
             {
                 restoreBounds_ = getBounds();
@@ -266,6 +282,49 @@ public:
             clampToScreen();
         }
 
+        // Only the native Prism editor opts into Android orientation changes.
+        // Third-party plugins and the desktop window workflow remain unchanged.
+        void setPrismLandscapeEligible(bool enabled)
+        {
+           #if JUCE_ANDROID
+            prismLandscapeEligible_ = enabled;
+           #else
+            juce::ignoreUnused(enabled);
+           #endif
+        }
+       #if JUCE_ANDROID
+        void enterPrismLandscapeFullscreen()
+        {
+            if (prismLandscapeActive_) return;
+            if (auto* previous = activePrismLandscape_.getComponent())
+                if (previous != this) previous->exitPrismLandscapeFullscreen();
+            auto& desktop = juce::Desktop::getInstance();
+            previousOrientations_ = 0;
+            for (auto orientation : { juce::Desktop::upright, juce::Desktop::upsideDown,
+                                      juce::Desktop::rotatedClockwise, juce::Desktop::rotatedAntiClockwise })
+                if (desktop.isOrientationEnabled(orientation))
+                    previousOrientations_ |= static_cast<int>(orientation);
+            restoreBounds_ = getBounds();
+            prismLandscapeActive_ = true;
+            maximized_ = true;
+            activePrismLandscape_ = this;
+            desktop.setOrientationsEnabled(juce::Desktop::rotatedClockwise
+                                         | juce::Desktop::rotatedAntiClockwise);
+            setFullScreen(true);
+        }
+        void exitPrismLandscapeFullscreen()
+        {
+            if (!prismLandscapeActive_) return;
+            prismLandscapeActive_ = false;
+            maximized_ = false;
+            if (activePrismLandscape_.getComponent() == this)
+                activePrismLandscape_ = nullptr;
+            if (previousOrientations_ != 0)
+                juce::Desktop::getInstance().setOrientationsEnabled(previousOrientations_);
+            setFullScreen(false);
+            if (!restoreBounds_.isEmpty()) setBounds(restoreBounds_);
+        }
+       #endif
         void setPluginKey(const juce::String& key) { pluginKey_ = key; }
         const juce::String& getPluginKey() const { return pluginKey_; }
 
@@ -445,6 +504,9 @@ public:
 
         void clampToScreen()
         {
+           #if JUCE_ANDROID
+            if (prismLandscapeActive_) return;
+           #endif
             auto displays = juce::Desktop::getInstance().getDisplays();
             auto* display = displays.getDisplayForPoint(getBounds().getCentre());
             if (display == nullptr)
@@ -1050,6 +1112,12 @@ public:
         int nativeEditorH_ = 0;
         bool editorIsResizable_ = false;
         bool maximized_ = false;
+       #if JUCE_ANDROID
+        bool prismLandscapeEligible_ = false;
+        bool prismLandscapeActive_ = false;
+        int previousOrientations_ = 0;
+        inline static juce::Component::SafePointer<PluginEditorWindow> activePrismLandscape_ {};
+       #endif
         bool closeRequestedByUser_ = false;
         bool minimiseRequestedByUser_ = false;
         float currentScale_ = 1.0f;
@@ -2216,6 +2284,8 @@ public:
         auto name = plugin_->getName() + " \u2014 " + desc.manufacturerName;
         logOpen("window_create_start", "safeFallback=1 name=\"" + name + "\"");
         auto window = std::make_unique<PluginEditorWindow>(name, ownerComponent);
+        window->setPrismLandscapeEligible(pluginResizable
+            && plugin_->getName() == "APEX Prism EQ");
         logOpen("window_create_success", "windowValid=" + juce::String(window != nullptr ? 1 : 0));
         std::weak_ptr<void> weak = lifetimeToken_;
         window->onGetSlotMix = [weak, this]() -> float

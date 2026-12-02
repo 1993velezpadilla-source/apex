@@ -43,7 +43,9 @@ def main() -> int:
                     and not args.benchmark_x86)
     # Compare OpenGL in the emulator while the device preview uses the measured Canvas path.
     gpu_arranger = args.benchmark_x86
-    if tune_preview:
+    if os.environ.get("GITHUB_REF_NAME") == "feature/mobile-portrait-prism-eq-20261202" and not args.benchmark_x86:
+        name, app_id = "APEX Prism EQ Preview", "com.xziel.apex.prismeqpreview"
+    elif tune_preview:
         name, app_id = "APEX Mobile Tune Preview", "com.xziel.apex.tunelivepreview"
     elif frame_cache_preview:
         name, app_id = "APEX Mobile 9.10.0", "com.xziel.apex.framecache"

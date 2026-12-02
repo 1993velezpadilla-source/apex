@@ -152,6 +152,9 @@ jobs:
           elif [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-zoom-rewrite" ]]; then
             grep -q "com.xziel.apex.zoomrewrite.ApexImmersiveActivity" "$MANIFEST"
             test -s "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/java/com/xziel/apex/zoomrewrite/ApexImmersiveActivity.java"
+          elif [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-prism-eq-20261202" ]]; then
+            grep -q "com.xziel.apex.prismeqpreview.ApexImmersiveActivity" "$MANIFEST"
+            test -s "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/java/com/xziel/apex/prismeqpreview/ApexImmersiveActivity.java"
           elif [[ "$GITHUB_REF_NAME" == feature/mobile-portrait-* ]]; then
             grep -q "com.xziel.apex.mobileportrait.ApexImmersiveActivity" "$MANIFEST"
             test -s "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/java/com/xziel/apex/mobileportrait/ApexImmersiveActivity.java"
@@ -227,7 +230,9 @@ jobs:
             unsigned="android-release-real-apk/apex-release-unsigned-tmp-${found}.apk"
             aligned="android-release-real-apk/apex-release-aligned-tmp-${found}.apk"
             output="android-release-real-apk/APEX-Android-Original-Release-Optimized-ARM64-Preview-${found}.apk"
-            if [[ "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" == "feature/mobile-portrait-premium-gui-20261130" ]]; then
+            if [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-prism-eq-20261202" ]]; then
+              output="android-release-real-apk/APEX-Prism-EQ-V685-${GITHUB_SHA:0:8}-ARM64-${found}.apk"
+            elif [[ "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" == "feature/mobile-portrait-premium-gui-20261130" ]]; then
               source_sha="$(git rev-parse --short=8 HEAD)"
               output="android-release-real-apk/APEX-Mobile-Premium-GUI-${source_sha}-ARM64-${found}.apk"
             elif [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-tunelive-20261123" ]]; then

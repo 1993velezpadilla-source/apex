@@ -155,11 +155,11 @@ private:
 
     void testFrozenAbiAndAppendedPlacements()
     {
-        beginTest ("Phase 11 AUTO threshold: 375 frozen IDs plus 24 append-only IDs");
+        beginTest ("615 stable hosted IDs including all append-only dynamic and spectral controls");
         auto processorStorage = std::make_unique<Processor>();
         auto& processor = *processorStorage;
         expectEquals (processor.getParameters().size(), kNumParameters);
-        expectEquals (kNumParameters, 399);
+        expectEquals (kNumParameters, 615);
 
         std::set<std::string> ids;
         for (int index = 0; index < kNumParameters; ++index)
@@ -227,11 +227,29 @@ private:
                 expected = "peq.spectral.density";
             else if (index == kSpectralTiltParameter)
                 expected = "peq.spectral.tilt";
-            else if (index >= kFirstDynamicAutoThresholdParameter)
-                expected = "peq.band"
-                    + juce::String (index - kFirstDynamicAutoThresholdParameter + 1)
-                        .paddedLeft ('0', 2)
+            else if (index >= 375 && index < 399)
+                expected = "peq.band" + juce::String (index - 375 + 1).paddedLeft ('0', 2)
                     + ".dynamic.autoThreshold";
+            else if (index >= 399 && index < 423)
+                expected = "peq.band" + juce::String (index - 399 + 1).paddedLeft ('0', 2)
+                    + ".dynamic.source";
+            else if (index >= 423 && index < 495)
+            {
+                const int local = index - 423;
+                static constexpr const char* suffixes[] = { "enabled", "lowHz", "highHz" };
+                expected = "peq.band" + juce::String (local / 3 + 1).paddedLeft ('0', 2)
+                    + ".dynamic.freeKey." + suffixes[local % 3];
+            }
+            else if (index >= 495 && index < 591)
+            {
+                const int local = index - 495;
+                static constexpr const char* suffixes[] = { "densityOverride", "density", "tiltOverride", "tilt" };
+                expected = "peq.band" + juce::String (local / 4 + 1).paddedLeft ('0', 2)
+                    + ".spectral." + suffixes[local % 4];
+            }
+            else if (index >= 591 && index < 615)
+                expected = "peq.band" + juce::String (index - 591 + 1).paddedLeft ('0', 2)
+                    + ".spectral.adaptiveTiming";
             else
             {
                 const int band = index / 7;
@@ -254,7 +272,7 @@ private:
             expect (parameter->isStorageLockFree(),
                     "atomic storage must be lock-free: " + parameter->paramID);
         }
-        expectEquals (ids.size(), static_cast<std::size_t> (399));
+        expectEquals (ids.size(), static_cast<std::size_t> (615));
         expectEquals (Processor::getParameterId (170),
                       juce::String ("peq.band01.placement"));
         expectEquals (Processor::getParameterId (193),

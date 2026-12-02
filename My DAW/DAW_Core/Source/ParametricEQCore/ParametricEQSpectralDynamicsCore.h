@@ -1,6 +1,9 @@
 #pragma once
 
 #include "ParametricEQTypes.h"
+#include "ParametricEQSpectralAutoThreshold.h"
+#include "ParametricEQSpectralBallistics.h"
+#include "ParametricEQSpectralDetectorMath.h"
 
 #include <algorithm>
 #include <array>
@@ -23,15 +26,45 @@ namespace APEX::ParametricEQ
 //
 // Embedded in Processor behind the prepareToPlay-latched spectral ARM and
 // host PDC gate. This core alone does not communicate latency to the host.
-class SpectralDynamicsCore final
+template <int FftSize, bool Staged = false, bool CachedMasks = false, bool FastDetector = false>
+class SpectralDynamicsCoreT final
 {
 public:
-    static constexpr int kFftSize = 1024;
-    static constexpr int kHopSize = 256;
+    static_assert (FftSize == 1024 || FftSize == 2048 || FftSize == 4096,
+                   "Only validated experimental FFT sizes are admitted");
+    static constexpr int kFftSize = FftSize;
+    static constexpr int kHopSize = FftSize / 4;
     static constexpr int kBins = kFftSize / 2 + 1;
     static constexpr int kChannels = 2;
-    static constexpr int kOutputRing = 4096;
-    static constexpr int kLatencySamples = kFftSize;
+    static constexpr int kOutputRing = 4 * FftSize;
+    static constexpr int kLatencySamples = kFftSize + (Staged ? kHopSize : 0);
+
+    // Audio-thread-only meter: actual gain applied to FFT components,
+    // strongest signed magnitude across the active stereo components.
+    struct Activity
+    {
+        int band = -1;
+        std::array<float, kBins> gainDb {};
+    };
+    void setActivityBand (int band) noexcept
+    {
+        const int next = band >= 0 && band < kMaxBands ? band : -1;
+        if (next != activityBand_)
+        {
+            activityBand_ = next;
+            activity_.band = -1;
+            if constexpr (Staged)
+            {
+                completedActivity_.band = -1;
+                stagedMeterValid_ = false;
+            }
+        }
+    }
+    const Activity& activity() const noexcept
+    {
+        if constexpr (Staged) return completedActivity_;
+        else return activity_;
+    }
 
     struct Band
     {
@@ -41,11 +74,13 @@ public:
         double frequencyHz = 1000.0;
         double q = 2.0;
         DynamicBandParameters dynamic {};
+        bool autoThreshold = false;
+        bool adaptiveTiming = false;
         double density = 0.5;  // [0,1]; higher means tighter spectral focus
         bool tilt = true;       // +3 dB/oct detector weighting
     };
 
-    SpectralDynamicsCore() noexcept
+    SpectralDynamicsCoreT() noexcept
     {
         prepare (48000.0);
     }
@@ -65,6 +100,15 @@ public:
             totalWindow += window_[static_cast<std::size_t> (index)];
         }
         binAmplitudeScale_ = 2.0 / std::max (1.0, totalWindow);
+        if constexpr (FastDetector)
+        {
+            binAmplitudeScaleSquared_ = binAmplitudeScale_ * binAmplitudeScale_;
+            for (int bin = 0; bin < kBins; ++bin)
+            {
+                const double hz = bin * sampleRate_ / kFftSize;
+                adaptiveFrequencyWeight_[static_cast<std::size_t> (bin)] = hz / (hz + 1000.0);
+            }
+        }
         for (int index = 0; index < kFftSize / 2; ++index)
         {
             const double radians = -2.0 * pi * index / kFftSize;
@@ -83,7 +127,19 @@ public:
         for (auto& band : envelopeDb_)
             for (auto& channel : band)
                 channel.fill (0.0);
+        for (auto& band : autoBaselineDb_)
+            for (auto& channel : band) channel.fill (SpectralAutoThreshold::uninitialised);
+        autoMode_.fill (false);
+        autoRise_ = std::exp (-static_cast<double> (kHopSize) / (sampleRate_ * SpectralAutoThreshold::riseSeconds));
+        autoFall_ = std::exp (-static_cast<double> (kHopSize) / (sampleRate_ * SpectralAutoThreshold::fallSeconds));
         sampleCounter_ = 0;
+        activity_ = {};
+        if constexpr (Staged)
+        {
+            completedActivity_ = {};
+            stagedNext_ = 0;
+            stagedMeterValid_ = false;
+        }
         engaged_.fill (false);
     }
 
@@ -103,7 +159,7 @@ public:
             return;
         // Rebuild expensive logarithmic masks only when relevant per-band
         // controls change, NEVER 24 x 513 exp/log/tanh per FFT hop.
-        updateMaskCaches (bands);
+        if constexpr (! Staged) updateMaskCaches (bands);
         for (int index = 0; index < count; ++index)
         {
             const std::uint32_t inputIndex = static_cast<std::uint32_t> (
@@ -118,7 +174,17 @@ public:
                 inputRing_[static_cast<std::size_t> (channel)][inputIndex] = in;
             }
 
-            if (((sampleCounter_ + 1) & (kHopSize - 1)) == 0)
+            if constexpr (Staged)
+            {
+                // Complete the old frame before starting the next one.
+                // Every phase executes on a fixed sample timeline, independent
+                // of callback fragmentation, not on a worker thread.
+                if (stagedNext_ > 0 && sampleCounter_ >= stagedDue_)
+                    advanceStagedFrame();
+                if (((sampleCounter_ + 1) & (kHopSize - 1)) == 0)
+                    startStagedFrame (channelCount, bands);
+            }
+            else if (((sampleCounter_ + 1) & (kHopSize - 1)) == 0)
                 processFrame (channelCount, bands);
 
             for (int channel = 0; channel < channelCount; ++channel)
@@ -218,27 +284,52 @@ private:
                          Complex& component,
                          const DynamicBandParameters& params,
                          double attackCoefficient, double releaseCoefficient,
-                         double weightForBin, double tiltDb) noexcept
+                         double weightForBin, double tiltDb,
+                         const SpectralBallistics* adaptive) noexcept
     {
         if (weightForBin < 1.0e-5)
             return;
-        const double level = 20.0 * std::log10 (std::max (
-            1.0e-10, std::abs (component) * binAmplitudeScale_));
+        const double level = FastDetector
+            ? SpectralDetectorMath::levelDb (component, binAmplitudeScale_, binAmplitudeScaleSquared_)
+            : 20.0 * std::log10 (std::max (1.0e-10, std::abs (component) * binAmplitudeScale_));
         const double levelDb = std::clamp (level + tiltDb, -144.0, 48.0);
-        const double target = dynamicGainDbForLevel (
-            levelDb, params);
+        const bool automatic = autoMode_[static_cast<std::size_t> (bandIndex)];
+        double target = FastDetector && automatic ? 0.0 : dynamicGainDbForLevel (levelDb, params);
+        if (automatic)
+        {
+            auto& baseline = autoBaselineDb_[static_cast<std::size_t> (bandIndex)]
+                [static_cast<std::size_t> (envelopeChannel)][static_cast<std::size_t> (bin)];
+            target = SpectralAutoThreshold::advance (baseline, level, tiltDb, params.rangeDb, autoRise_, autoFall_);
+        }
 
         auto& state = envelopeDb_[static_cast<std::size_t> (bandIndex)]
             [static_cast<std::size_t> (envelopeChannel)]
             [static_cast<std::size_t> (bin)];
         const bool attack = std::abs (target) > std::abs (state);
-        const double smoothing = attack ? attackCoefficient
-                                         : releaseCoefficient;
+        const double smoothing = adaptive != nullptr
+            ? (FastDetector
+                ? adaptive->coefficientFromWeight (target, state,
+                    adaptiveFrequencyWeight_[static_cast<std::size_t> (bin)], attack)
+                : adaptive->coefficient (target, state, bin * sampleRate_ / kFftSize, attack))
+            : (attack ? attackCoefficient : releaseCoefficient);
         const double next = smoothing * state + (1.0 - smoothing) * target;
         state = std::isfinite (next) ? next : 0.0;
         const double gainDb = std::clamp (state * weightForBin, -24.0, 24.0);
-        const double linearGain = std::pow (10.0, gainDb / 20.0);
-        component *= linearGain;
+        if constexpr (CachedMasks)
+        {
+            if (gainDb != 0.0) component *= std::pow (10.0, gainDb / 20.0);
+        }
+        else
+        {
+            const double linearGain = std::pow (10.0, gainDb / 20.0);
+            component *= linearGain;
+        }
+        if (bandIndex == activityBand_)
+        {
+            activity_.band = bandIndex;
+            auto& displayed = activity_.gainDb[static_cast<std::size_t> (bin)];
+            if (std::abs (gainDb) > std::abs (displayed)) displayed = static_cast<float> (gainDb);
+        }
     }
 
 
@@ -252,12 +343,13 @@ private:
         bool tiltEnabled = false;
         std::array<double, kBins> mask {};
         std::array<double, kBins> tilt {};
+        std::array<double, CachedMasks ? kBins : 0> octave {};
     };
 
     void updateMaskCaches (
-        const std::array<Band, kMaxBands>& bands) noexcept
+        const std::array<Band, kMaxBands>& bands, int first = 0, int end = kMaxBands) noexcept
     {
-        for (int index = 0; index < kMaxBands; ++index)
+        for (int index = first; index < end; ++index)
         {
             const auto& band = bands[static_cast<std::size_t> (index)];
             if (! band.enabled || ! band.dynamic.enabled)
@@ -268,12 +360,53 @@ private:
                 && cache.q == band.q && cache.density == band.density
                 && cache.tiltEnabled == band.tilt)
                 continue;
+            const bool centerChanged = ! cache.valid || cache.frequencyHz != band.frequencyHz;
+            const bool tiltChanged = centerChanged || cache.tiltEnabled != band.tilt;
+            if constexpr (CachedMasks)
+            {
+                // Exactly the same arithmetic as weight(), but Q/density-only
+                // automation no longer recalculates octave or detector tilt.
+                const bool centerValid = std::isfinite (band.frequencyHz) && band.frequencyHz > 0.0;
+                const bool qValid = std::isfinite (band.q);
+                const double q = std::clamp (band.q, 0.1, 100.0);
+                const double bandwidthOctaves = std::clamp (
+                    2.0 * std::asinh (1.0 / (2.0 * q)) / std::log (2.0), 0.10, 6.0);
+                const double density = std::clamp (
+                    std::isfinite (band.density) ? band.density : 0.5, 0.0, 1.0);
+                const double sigma = std::clamp (
+                    bandwidthOctaves * (1.25 - 0.95 * density), 0.03, 8.0);
+                for (int bin = 0; bin < kBins; ++bin)
+                {
+                    const auto i = static_cast<std::size_t> (bin);
+                    const double frequencyHz = bin * sampleRate_ / kFftSize;
+                    if (centerChanged)
+                        cache.octave[i] = centerValid && frequencyHz > 0.0
+                            ? std::log2 (frequencyHz / band.frequencyHz) : 0.0;
+                    if (tiltChanged)
+                        cache.tilt[i] = band.tilt && centerValid && frequencyHz > 0.0
+                            ? std::clamp (3.0 * std::log2 (frequencyHz /
+                                std::max (20.0, band.frequencyHz)), -18.0, 18.0) : 0.0;
+                    double value = 0.0;
+                    if (centerValid && qValid && frequencyHz > 0.0)
+                    {
+                        const double x = cache.octave[i] / sigma;
+                        if (band.shape == FilterShape::Bell)
+                            value = std::abs (x) > 9.0 ? 0.0 : std::exp (-0.5 * x * x);
+                        else if (band.shape == FilterShape::LowShelf)
+                            value = 0.5 * (1.0 - std::tanh (x));
+                        else if (band.shape == FilterShape::HighShelf)
+                            value = 0.5 * (1.0 + std::tanh (x));
+                    }
+                    cache.mask[i] = value;
+                }
+            }
             cache.valid = true;
             cache.shape = band.shape;
             cache.frequencyHz = band.frequencyHz;
             cache.q = band.q;
             cache.density = band.density;
             cache.tiltEnabled = band.tilt;
+            if constexpr (CachedMasks) continue;
             for (int bin = 0; bin < kBins; ++bin)
             {
                 const double frequencyHz = bin * sampleRate_ / kFftSize;
@@ -292,9 +425,9 @@ private:
 
     void applySpectralBands (
         int channelCount,
-        const std::array<Band, kMaxBands>& bands) noexcept
+        const std::array<Band, kMaxBands>& bands, int first = 0, int end = kMaxBands) noexcept
     {
-        for (int bandIndex = 0; bandIndex < kMaxBands; ++bandIndex)
+        for (int bandIndex = first; bandIndex < end; ++bandIndex)
         {
             const auto& band = bands[static_cast<std::size_t> (bandIndex)];
             const auto& cache = maskCache_[static_cast<std::size_t> (bandIndex)];
@@ -315,7 +448,11 @@ private:
                     static_cast<std::size_t> (bandIndex)])
                     envelopeChannel.fill (0.0);
             }
-            engaged_[static_cast<std::size_t> (bandIndex)] = active;
+            const auto slot = static_cast<std::size_t> (bandIndex);
+            if (active && (! engaged_[slot] || placementChanged || autoMode_[slot] != band.autoThreshold))
+                for (auto& channel : autoBaselineDb_[slot]) channel.fill (SpectralAutoThreshold::uninitialised);
+            autoMode_[slot] = band.autoThreshold;
+            engaged_[slot] = active;
             oldPlacement_[static_cast<std::size_t> (bandIndex)] =
                 band.placement;
             if (! active)
@@ -329,13 +466,23 @@ private:
             const double releaseCoefficient = std::exp (
                 -static_cast<double> (kHopSize)
                     / (sampleRate_ * params.releaseSeconds));
+            const auto adaptive = band.adaptiveTiming
+                ? SpectralBallistics::prepare (static_cast<double> (kHopSize) / sampleRate_,
+                                               params.attackSeconds, params.releaseSeconds)
+                : SpectralBallistics {};
+            const auto* timing = band.adaptiveTiming ? &adaptive : nullptr;
 
             for (int bin = 1; bin < kBins; ++bin)
             {
                 const double spectralWeight = cache.mask[
                     static_cast<std::size_t> (bin)];
                 if (spectralWeight <= 1.0e-5)
+                {
+                    if (band.autoThreshold)
+                        for (auto& lane : autoBaselineDb_[slot])
+                            lane[static_cast<std::size_t> (bin)] = SpectralAutoThreshold::uninitialised;
                     continue;
+                }
                 const double tiltDb = cache.tilt[
                     static_cast<std::size_t> (bin)];
 
@@ -350,7 +497,7 @@ private:
                         && band.placement != ChannelPlacement::Side)
                         applyComponent (bandIndex, bin, 0, left, params,
                                         attackCoefficient, releaseCoefficient,
-                                        spectralWeight, tiltDb);
+                                        spectralWeight, tiltDb, timing);
                     continue;
                 }
                 auto& right = spectrum_[1][static_cast<std::size_t> (bin)];
@@ -359,20 +506,20 @@ private:
                     case ChannelPlacement::Stereo:
                         applyComponent (bandIndex, bin, 0, left, params,
                                         attackCoefficient, releaseCoefficient,
-                                        spectralWeight, tiltDb);
+                                        spectralWeight, tiltDb, timing);
                         applyComponent (bandIndex, bin, 1, right, params,
                                         attackCoefficient, releaseCoefficient,
-                                        spectralWeight, tiltDb);
+                                        spectralWeight, tiltDb, timing);
                         break;
                     case ChannelPlacement::Left:
                         applyComponent (bandIndex, bin, 0, left, params,
                                         attackCoefficient, releaseCoefficient,
-                                        spectralWeight, tiltDb);
+                                        spectralWeight, tiltDb, timing);
                         break;
                     case ChannelPlacement::Right:
                         applyComponent (bandIndex, bin, 1, right, params,
                                         attackCoefficient, releaseCoefficient,
-                                        spectralWeight, tiltDb);
+                                        spectralWeight, tiltDb, timing);
                         break;
                     case ChannelPlacement::Mid:
                     case ChannelPlacement::Side:
@@ -382,11 +529,11 @@ private:
                         if (band.placement == ChannelPlacement::Mid)
                             applyComponent (bandIndex, bin, 0, mid, params,
                                             attackCoefficient, releaseCoefficient,
-                                            spectralWeight, tiltDb);
+                                            spectralWeight, tiltDb, timing);
                         else
                             applyComponent (bandIndex, bin, 1, side, params,
                                             attackCoefficient, releaseCoefficient,
-                                            spectralWeight, tiltDb);
+                                            spectralWeight, tiltDb, timing);
                         left = mid + side;
                         right = mid - side;
                         break;
@@ -394,6 +541,10 @@ private:
                 }
             }
         }
+    }
+
+    void enforceSymmetry (int channelCount) noexcept
+    {
         // Explicit Hermitian symmetry keeps the inverse transform real.
         for (int channel = 0; channel < channelCount; ++channel)
         {
@@ -408,8 +559,7 @@ private:
         }
     }
 
-    void processFrame (int channelCount,
-                       const std::array<Band, kMaxBands>& bands) noexcept
+    void captureFrame (int channelCount) noexcept
     {
         const auto start = static_cast<std::uint32_t> (
             (sampleCounter_ + 1) & (kFftSize - 1));
@@ -428,7 +578,13 @@ private:
             }
             fft (spectrum, false);
         }
-        applySpectralBands (channelCount, bands);
+        activity_.band = -1;
+        if (activityBand_ >= 0) activity_.gainDb.fill (0.0f);
+    }
+
+    void synthesiseFrame (int channelCount, std::uint64_t outputStart) noexcept
+    {
+        enforceSymmetry (channelCount);
         for (int channel = 0; channel < channelCount; ++channel)
         {
             auto& spectrum = spectrum_[static_cast<std::size_t> (channel)];
@@ -437,7 +593,7 @@ private:
             for (int index = 0; index < kFftSize; ++index)
             {
                 const auto ring = static_cast<std::size_t> (
-                    (sampleCounter_ + 1 + index) & (kOutputRing - 1));
+                    (outputStart + index) & (kOutputRing - 1));
                 const double addition = 0.5
                     * spectrum[static_cast<std::size_t> (index)].real()
                     * window_[static_cast<std::size_t> (index)];
@@ -447,8 +603,61 @@ private:
         }
     }
 
+    void processFrame (int channelCount,
+                       const std::array<Band, kMaxBands>& bands) noexcept
+    {
+        captureFrame (channelCount);
+        applySpectralBands (channelCount, bands);
+        synthesiseFrame (channelCount, sampleCounter_ + 1);
+    }
+
+    // Experimental schedule: capture + forward transforms at hop boundary,
+    // then eight ordered groups of three bands, then inverse transforms/OLA.
+    // The original frame gets one extra hop of causal scheduling slack.
+    static_assert (kMaxBands == 24, "Revisit the eight-group schedule if band count changes");
+    static constexpr int kStageInterval = kHopSize / 10;
+    static_assert (9 * kStageInterval < kHopSize);
+    void startStagedFrame (int channels, const std::array<Band, kMaxBands>& bands) noexcept
+    {
+        stagedBands_ = bands;
+        stagedChannels_ = channels;
+        stagedOutputStart_ = sampleCounter_ + 1 + kHopSize;
+        stagedMeterValid_ = true;
+        captureFrame (channels);
+        stagedNext_ = 1;
+        stagedDue_ = sampleCounter_ + kStageInterval;
+    }
+    void advanceStagedFrame() noexcept
+    {
+        if (stagedNext_ <= 8)
+        {
+            const int first = (stagedNext_ - 1) * 3;
+            updateMaskCaches (stagedBands_, first, first + 3);
+            applySpectralBands (stagedChannels_, stagedBands_, first, first + 3);
+            ++stagedNext_;
+            stagedDue_ += kStageInterval;
+        }
+        else
+        {
+            synthesiseFrame (stagedChannels_, stagedOutputStart_);
+            if (stagedMeterValid_) completedActivity_ = activity_;
+            else completedActivity_.band = -1;
+            stagedNext_ = 0;
+        }
+    }
+    // Only the prototype uses these fields; production scheduling is unchanged.
+    std::array<Band, kMaxBands> stagedBands_ {};
+    Activity completedActivity_ {};
+    int stagedNext_ = 0, stagedChannels_ = 0;
+    std::uint64_t stagedDue_ = 0, stagedOutputStart_ = 0;
+    bool stagedMeterValid_ = false;
+
+    int activityBand_ = -1;
+    Activity activity_ {};
     double sampleRate_ = 48000.0;
     double binAmplitudeScale_ = 1.0;
+    double binAmplitudeScaleSquared_ = 1.0;
+    std::array<double, FastDetector ? kBins : 0> adaptiveFrequencyWeight_ {};
     std::uint64_t sampleCounter_ = 0;
     std::array<double, kFftSize> window_ {};
     std::array<Complex, kFftSize / 2> twiddles_ {};
@@ -457,9 +666,15 @@ private:
     std::array<std::array<Complex, kFftSize>, kChannels> spectrum_ {};
     std::array<std::array<std::array<double, kBins>, kChannels>, kMaxBands>
         envelopeDb_ {};
+    std::array<std::array<std::array<float, kBins>, kChannels>, kMaxBands> autoBaselineDb_ {};
+    std::array<bool, kMaxBands> autoMode_ {};
+    double autoRise_ = 0.0, autoFall_ = 0.0;
     std::array<MaskCache, kMaxBands> maskCache_ {};
     std::array<bool, kMaxBands> engaged_ {};
     std::array<ChannelPlacement, kMaxBands> oldPlacement_ {};
 };
+
+// Production alias stays at its original resolution and latency.
+using SpectralDynamicsCore = SpectralDynamicsCoreT<1024>;
 
 } // namespace APEX::ParametricEQ
