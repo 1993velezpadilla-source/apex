@@ -260,6 +260,14 @@ namespace ArrangementEditor
         // when the wrapper removes the Main waveform from the arranger.
         std::set<DAW::ClipID> playlistHiddenLockedClips;
 
+        // Experimental control-plane notification only. Called after an
+        // outer checked playlist command completes its visibility/crossfade
+        // update, including Undo/Redo. Listener must only mark work dirty;
+        // capture/publication belongs to a later stable control tick.
+        std::function<void(const DAW::TrackID&,uint64_t,bool)> onPlaylistEditCommitted;
+        uint64_t playlistEditRevision() const noexcept { return m_playlistEditRevision; }
+
+
         ArrangementSelectionCore& getSelection() { return m_selection; }
         const TimelineZoomController& getZoom() const noexcept { return m_zoom; }
         bool isApplyingZoom() const noexcept { return m_applyingZoom; }
@@ -810,6 +818,8 @@ namespace ArrangementEditor
         double m_clipboardRate = 0.0;
         std::vector<ClipCheckedCopy::Snapshot> captureCopyAudio(const std::vector<ArrangementClipModel>& models);
         std::vector<ClipCheckedCopy::Snapshot> captureCopyAudioById(const std::vector<DAW::ClipID>& ids);
+        uint64_t m_playlistEditRevision=0;
+        void notifyPlaylistEditCommitted(const DAW::TrackID&,bool applied);
         bool playlistClipUnlocked(const DAW::ClipID& id) const;
         bool publishCopiedAudio(const std::vector<ClipCheckedCopy::Snapshot>& sources,
             const std::vector<ArrangementClipModel>& destinations, const juce::String& label,
