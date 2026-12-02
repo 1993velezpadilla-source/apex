@@ -1,3 +1,4 @@
+#include "PlaylistCallbackSafetyCore.h"
 #include "ApplicationCore.h"
 #include "../UICore/CrashRecoveryDialogComponent.h"
 #include "../VocalTuneCore/IApexTuneEngineAdapter.h"
@@ -1580,6 +1581,12 @@ void ApplicationCore::endProjectStateRestore(bool restoreSucceeded) noexcept
         projectStateRestoreSuspensionActive_.store(false, std::memory_order_release);
     }
 }
+
+// The segmented proof path must not be activated by a QA flag or an
+// unrelated release configuration. This assertion forces an explicit
+// production callback integration review before the gate can be changed.
+static_assert(!PlaylistCallbackSafetyCore::productionEnabled,
+              "Playlist segmented device callback has not been qualified");
 
 bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& bufferToFill,
                                         const juce::AudioBuffer<float>* hardwareInputBuffer,
