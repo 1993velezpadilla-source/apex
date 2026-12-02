@@ -308,8 +308,8 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
     VoiceVisualSignal& visual;
     Skin theme;
     int framesWithoutNote=0;
-    void timerCallback() override {
-        const bool visible=isShowing();
+    void timerCallback() override { refreshVisuals(isShowing()); }
+    void refreshVisuals(bool visible) {
         visual.enabled.store(visible,std::memory_order_relaxed);
         const float peak=visual.peak.exchange(0.f,std::memory_order_relaxed);
         const float target=visible?std::sqrt(std::clamp(peak,0.f,1.f)):0.f;
@@ -430,6 +430,11 @@ public:
         return juce::AudioProcessorEditor::keyPressed(key);
     }
     bool isAdvanced() const noexcept{return advanced;}
+    // The linked research harness renders off-screen snapshots. Consume the
+    // same actual processor telemetry through the normal GUI refresh path.
+    void refreshEvidenceFrame(){refreshVisuals(true);}
+    int displayedNotePair() const noexcept{return theme.notePair;}
+    float displayedVoiceLevel() const noexcept{return theme.voice;}
     // Inspect exactly the same measured geometry used by the live paint path.
     bool selectorGeometryValid() {
         for(auto& c:choices){

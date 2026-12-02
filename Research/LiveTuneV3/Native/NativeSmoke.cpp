@@ -161,6 +161,31 @@ int main(){
     ui->setAdvanced(true);
     if(!snapshot(420,720,"APEX_Live_Tune_V3_Settings_JUCE.png"))return fail(31,__LINE__);
     ui->setAdvanced(false);
+    // Capture actual note selection and input-energy glow via a generated
+    // test tone, not a hard-coded note or a mock GUI. No device access.
+    scaleBox->setSelectedId(2,juce::sendNotificationSync);
+    p->prepareToPlay(48000.,127);
+    juce::MidiBuffer evidenceMidi;
+    ui->refreshEvidenceFrame();
+    for(int at=0;at<15360;at+=127){
+        juce::AudioBuffer<float> block(1,127);
+        for(int i=0;i<127;++i)
+            block.setSample(0,i,float(.3*std::sin(6.283185307179586*273.5*(at+i)/48000.)));
+        p->processBlock(block,evidenceMidi);
+        if((at/127)%8==0)ui->refreshEvidenceFrame();
+    }
+    ui->refreshEvidenceFrame();
+    using VisualSignal=apex::v3::native::VoiceVisualSignal;
+    if(VisualSignal::inputNote(ui->displayedNotePair())!=61||
+       VisualSignal::targetNote(ui->displayedNotePair())!=60||
+       ui->displayedVoiceLevel()<=.1f)return fail(59,__LINE__);
+    if(!snapshot(420,720,"APEX_Live_Tune_V3_Active_Portrait_JUCE.png"))return fail(60,__LINE__);
+    if(!snapshot(740,300,"APEX_Live_Tune_V3_Active_Landscape_JUCE.png"))return fail(61,__LINE__);
+    p->releaseResources();
+    for(int i=0;i<40;++i)ui->refreshEvidenceFrame();
+    if(ui->displayedNotePair()!=0||ui->displayedVoiceLevel()!=0.f)return fail(62,__LINE__);
+    std::cout<<"Native active GUI evidence: actual C#4 input, C4 target, signal halo and silent decay verified\n";
+    scaleBox->setSelectedId(1,juce::sendNotificationSync);
     humanKnob->setValue(0.,juce::sendNotificationSync);
     retuneKnob->setValue(40.,juce::sendNotificationSync);
     editor.reset();
