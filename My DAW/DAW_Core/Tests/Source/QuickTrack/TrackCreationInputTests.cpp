@@ -732,6 +732,64 @@ public:
 };
 static PlaylistAuditSessionLifecycleTests playlistAuditSessionLifecycleTests;
 
+class PlaylistSegmentTimelineTests final : public juce::UnitTest
+{
+public:
+    PlaylistSegmentTimelineTests()
+        :juce::UnitTest("playlist.segment.timeline.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        beginTest("Real callbacks publish matching plugin and native automation timeline");
+        PluginPlayheadInfoCore playhead;
+        EngineHarness h;
+        h.engine.setPluginPlayheadInfoCore(&playhead);
+        auto& clock=apex::automation::AutomationSystem::getInstance().getClock();
+        h.transport.setTempo(137.0);
+        h.transport.setPosition(8192);
+        h.transport.play();
+        auto check=[&](int count,bool playing)
+        {
+            const auto start=h.transport.getPosition();
+            juce::AudioBuffer<float> output(2,count);
+            h.processInto(output);
+            const auto info=playhead.getPlayhead()->getPosition();
+            expect(static_cast<bool>(info));
+            if(!info)return;
+            const auto samples=info->getTimeInSamples();
+            const auto ppq=info->getPpqPosition();
+            const auto bpm=info->getBpm();
+            expect(static_cast<bool>(samples) && static_cast<bool>(ppq) && static_cast<bool>(bpm));
+            if(!samples || !ppq || !bpm)return;
+            expect(*samples==start);
+            expectWithinAbsoluteError(*bpm,h.transport.getTempo(),1.0e-12);
+            const double expected=(static_cast<double>(start)/44100.0/60.0)*(*bpm);
+            expectWithinAbsoluteError(*ppq,expected,1.0e-12);
+            expectWithinAbsoluteError(clock.captureInputPPQ(),*ppq,1.0e-12);
+            expect(info->getIsPlaying()==playing);
+            expect(clock.isTransportRollingRT()==playing);
+        };
+        for(int count:{31,177,304})check(count,true);
+        h.transport.setTempo(93.5);
+        check(128,true);
+        beginTest("Exact loop boundary publishes wrapped PPQ on following callback");
+        const auto pos=h.transport.getPosition();
+        h.transport.setLoopRange(pos-256,pos+64);
+        h.transport.setLooping(true);
+        check(64,true);
+        expect(h.transport.getPosition()==pos-256);
+        check(128,true);
+        h.transport.setLooping(false);
+        h.transport.setPosition(1024);
+        check(64,true);
+        beginTest("Stop fade preserves stopped plugin and automation timeline");
+        h.transport.stop();
+        check(128,false);
+        check(64,false);
+        h.engine.setPluginPlayheadInfoCore(nullptr);
+    }
+};
+static PlaylistSegmentTimelineTests playlistSegmentTimelineTests;
+
 class PlaylistLiveInputWindowTests final : public juce::UnitTest
 {
 public:
