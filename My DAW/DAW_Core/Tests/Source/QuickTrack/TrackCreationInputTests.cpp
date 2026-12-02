@@ -665,6 +665,51 @@ public:
 };
 static PlaylistAuditSessionLifecycleTests playlistAuditSessionLifecycleTests;
 
+class PlaylistEngineEligibilityTests final : public juce::UnitTest
+{
+public:
+    PlaylistEngineEligibilityTests()
+        :juce::UnitTest("playlist.engine.eligibility.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using Status=SoundEngine::PlaylistAuditSession::Status;
+        const auto file=writeStereoWav(0.25f,0.75f,65536,"playlist_eligibility");
+        {
+            EngineHarness h;
+            auto* track=h.addTrack("Eligibility");
+            expect(track!=nullptr);if(!track)return;
+            auto* clip=h.clips.createAudioClip("Identity",file);
+            expect(clip!=nullptr);if(!clip)return;
+            const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+            expect(loaded.success);if(!loaded.success)return;
+            clip->setTrackID(track->getID());
+            clip->setLength(65536);clip->setStartPosition(0);
+            clip->setSourceStartSample(0);clip->setSourceEndSample(65536);
+            clip->setGain(1.f);
+            expect(h.engine.configurePlaylistAuditSessionForTests(track->getID(),512));
+            beginTest("No ramp state inspection without callback drain");
+            expect(h.engine.tickDrainedPlaylistAuditForTests(0,false,true)==Status::Suspended);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(0,true,false)==Status::Suspended);
+            beginTest("Unsettled initial ordinary clip gain rejects capture");
+            expect(h.engine.tickDrainedPlaylistAuditForTests(0,true,true)==Status::InvalidCapture);
+            // Real callback warmup (no device thread exists in this harness).
+            h.transport.play();
+            h.processBlocks(40);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(1,true,true)==Status::Published);
+            beginTest("Gain edit invalidates settled eligibility until the real ramp catches up");
+            clip->setGain(0.5f);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(2,true,true)==Status::InvalidCapture);
+            h.processBlocks(40);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(3,true,true)==Status::Published);
+            h.transport.stop();
+            h.engine.setPlaylistCallbackAuditForTests(nullptr);
+        }
+        file.getParentDirectory().deleteRecursively();
+    }
+};
+static PlaylistEngineEligibilityTests playlistEngineEligibilityTests;
+
+
 
 
 } // namespace
