@@ -17,6 +17,100 @@
 
 namespace APEX::ParametricEQ
 {
+// User presets are independent of plugin instances and DAW session files.
+// All I/O is invoked by the editor/message thread, never from processBlock.
+// Version 1 uses the append-only canonical parameter index ABI.
+class PrismUserPresetStore final
+{
+public:
+    using State = std::array<float, kNumParameters>;
+    static constexpr int maxPresets = 256;
+    explicit PrismUserPresetStore (juce::File directory) : root (std::move (directory)) {}
+
+    static juce::File defaultDirectory()
+    {
+        return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+            .getChildFile ("APEX").getChildFile ("Prism EQ").getChildFile ("Presets");
+    }
+    static bool validName (const juce::String& name)
+    {
+        return name.isNotEmpty() && name.length() <= 64 && name == name.trim()
+            && name.containsOnly ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-")
+            && name.containsAnyOf ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+    }
+    juce::StringArray names() const
+    {
+        juce::StringArray result;
+        for (const auto& file : root.findChildFiles (juce::File::findFiles, false, "Preset-*.apexpreset"))
+        {
+            const auto name = file.getFileNameWithoutExtension().substring (7);
+            if (validName (name)) result.add (name);
+        }
+        result.sort (true);
+        return result;
+    }
+    bool save (const juce::String& name, const State& state)
+    {
+        if (! validName (name) || names().contains (name, true) || names().size() >= maxPresets
+            || root.createDirectory().failed()) return false;
+        juce::MemoryOutputStream bytes;
+        bytes.writeInt (magic);
+        bytes.writeInt (version);
+        bytes.writeInt (kNumParameters);
+        for (const float value : state)
+        {
+            if (! std::isfinite (value) || value < 0.0f || value > 1.0f) return false;
+            bytes.writeFloat (value);
+        }
+        const auto destination = pathFor (name);
+        juce::TemporaryFile temp (destination);
+        if (! temp.getFile().replaceWithData (bytes.getData(), bytes.getDataSize())) return false;
+        if (destination.exists()) return false;
+        return temp.overwriteTargetFileWithTemporary();
+    }
+    std::optional<State> load (const juce::String& name) const
+    {
+        if (! validName (name)) return std::nullopt;
+        const auto file = pathFor (name);
+        // Reject oversized/truncated/corrupt input before any host mutation.
+        const auto size = file.getSize();
+        if (size != 12 + 4 * kNumParameters) return std::nullopt;
+        juce::MemoryBlock bytes;
+        if (! file.loadFileAsData (bytes) || bytes.getSize() != static_cast<std::size_t> (size))
+            return std::nullopt;
+        juce::MemoryInputStream in (bytes, false);
+        if (in.readInt() != magic || in.readInt() != version || in.readInt() != kNumParameters)
+            return std::nullopt;
+        State result {};
+        for (auto& value : result)
+        {
+            value = in.readFloat();
+            if (! std::isfinite (value) || value < 0.0f || value > 1.0f) return std::nullopt;
+        }
+        return result;
+    }
+    bool rename (const juce::String& oldName, const juce::String& newName)
+    {
+        if (! validName (oldName) || ! validName (newName)
+            || names().contains (newName, true) || ! load (oldName)) return false;
+        return pathFor (oldName).moveFileTo (pathFor (newName));
+    }
+    bool remove (const juce::String& name)
+    {
+        if (! validName (name)) return false;
+        const auto file = pathFor (name);
+        return file.existsAsFile() && file.deleteFile();
+    }
+private:
+    static constexpr int magic = 0x50525841; // AXRP, little endian
+    static constexpr int version = 1;
+    juce::File pathFor (const juce::String& name) const
+    {
+        return root.getChildFile ("Preset-" + name + ".apexpreset");
+    }
+    juce::File root;
+};
+
 // Real press-and-hold audition — never starts from touching an EQ node.
 class ApexQ4SoloHold final : public juce::TextButton
 {
@@ -4733,6 +4827,11 @@ private:
             case 11: add ({ F::LowCut, 35, 0, 0.707f, 24 }); break;
             default: return false;
         }
+        applyPresetSnapshot (target);
+        return true;
+    }
+    void applyPresetSnapshot (const Snapshot& target)
+    {
         const auto write = [&](int id, float value)
         {
             auto* p = param (id);
@@ -4757,8 +4856,79 @@ private:
         }
         commitHistory();
         curveDirty_ = true;
-        select (0);
+        int first = -1;
+        for (int band = 0; band < kMaxBands; ++band)
+            if (param (parameterIndex (band, BandParameterOffset::Enabled))->getBool())
+            { first = band; break; }
+        select (first);
+    }
+    bool loadUserPreset (const juce::String& name)
+    {
+        PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
+        auto state = store.load (name);
+        if (! state) return false;
+        invalidateDetectorMenu();
+        ++slopeMenuSerial_;
+        slope_.cancelPointer();
+        endSlopeEdit();
+        if (auditionHolding_)
+        {
+            processor_.endAudition (auditionToken_);
+            keyHolding_ = auditionHolding_ = false;
+        }
+        select (-1);
+        commitHistory();
+        // Loading a preset must not arm new latency while recording, or
+        // un-bypass a plugin the user intentionally disabled.
+        for (int id : { kPhaseModeParameter, kSpectralArmParameter, kGlobalBypassParameter })
+            (*state)[static_cast<std::size_t> (id)] = param (id)->getValue();
+        applyPresetSnapshot (*state);
         return true;
+    }
+    void presetError (const juce::String& message)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+            "Prism EQ Presets", message, "OK", this);
+    }
+    void promptUserPresetName (const juce::String& oldName = {})
+    {
+        const bool renaming = oldName.isNotEmpty();
+        auto* dialog = new juce::AlertWindow (renaming ? "Rename preset" : "Save preset",
+            "Use 1-64 letters, numbers, spaces, hyphens or underscores.",
+            juce::MessageBoxIconType::NoIcon, this);
+        dialog->addTextEditor ("name", renaming ? oldName : "My Vocal EQ", "Name");
+        dialog->addButton (renaming ? "Rename" : "Save", 1,
+            juce::KeyPress (juce::KeyPress::returnKey));
+        dialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<ApexQ4Editor> safe (this);
+        juce::Component::SafePointer<juce::AlertWindow> safeDialog (dialog);
+        dialog->enterModalState (true, juce::ModalCallbackFunction::create (
+            [safe, safeDialog, oldName] (int result)
+            {
+                auto* e = safe.getComponent();
+                auto* d = safeDialog.getComponent();
+                if (result != 1 || e == nullptr || d == nullptr) return;
+                const auto name = d->getTextEditorContents ("name").trim();
+                PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
+                const bool ok = oldName.isNotEmpty() ? store.rename (oldName, name)
+                                                     : store.save (name, e->capture());
+                if (! ok) e->presetError ("Preset not saved. Check the name, available storage, "
+                                         "or whether a preset with that name already exists.");
+            }), true);
+    }
+    void confirmDeleteUserPreset (const juce::String& name)
+    {
+        juce::Component::SafePointer<ApexQ4Editor> safe (this);
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon,
+            "Delete preset?", "Permanently delete " + name + "?", "Delete", "Cancel", this,
+            juce::ModalCallbackFunction::create ([safe, name] (int result)
+            {
+                if (auto* e = safe.getComponent(); e != nullptr && result == 1)
+                {
+                    PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
+                    if (! store.remove (name)) e->presetError ("Unable to delete preset.");
+                }
+            }));
     }
     void openPresetActions()
     {
@@ -4771,6 +4941,20 @@ private:
         menu.addSubMenu ("Vocals", vocal);
         menu.addSubMenu ("Instruments", instruments);
         menu.addSubMenu ("Mix / Utility", utility);
+        PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
+        const auto userNames = store.names();
+        juce::PopupMenu user, load, rename, remove;
+        user.addItem (4, "Save current as...");
+        for (int i = 0; i < std::min (userNames.size(), PrismUserPresetStore::maxPresets); ++i)
+        {
+            load.addItem (1000 + i, userNames[i]);
+            rename.addItem (2000 + i, userNames[i]);
+            remove.addItem (3000 + i, userNames[i]);
+        }
+        user.addSubMenu ("Load", load, ! userNames.isEmpty());
+        user.addSubMenu ("Rename", rename, ! userNames.isEmpty());
+        user.addSubMenu ("Delete", remove, ! userNames.isEmpty());
+        menu.addSubMenu ("My Presets", user);
         menu.addSeparator();
         menu.addItem (1, "Copy current EQ to A/B");
         menu.addItem (2, "Swap A/B", hasCopy_);
@@ -4779,14 +4963,28 @@ private:
         menu.showMenuAsync (juce::PopupMenu::Options()
             .withTargetComponent (&preset_).withMinimumWidth (190)
             .withStandardItemHeight (getWidth() < 670 || usesLandscapeBandStrip() ? 40 : 30),
-            [safe] (int id)
+            [safe, userNames] (int id)
         {
             if (auto* e = safe.getComponent())
             {
                 if (id == 1) e->copySnapshot();
                 if (id == 2) e->switchCompare();
                 if (id == 3) e->resetToFlat();
-                if (id >= 100) e->loadFactoryPreset (id - 100);
+                if (id == 4) e->promptUserPresetName();
+                if (id >= 100 && id < 1000) e->loadFactoryPreset (id - 100);
+                if (id >= 1000 && id < 4000)
+                {
+                    const int action = id / 1000;
+                    const int index = id % 1000;
+                    if (index >= 0 && index < userNames.size())
+                    {
+                        const auto name = userNames[index];
+                        if (action == 1 && ! e->loadUserPreset (name))
+                            e->presetError ("Preset is missing or has an invalid format.");
+                        if (action == 2) e->promptUserPresetName (name);
+                        if (action == 3) e->confirmDeleteUserPreset (name);
+                    }
+                }
                 e->curveDirty_ = true; e->repaint();
             }
         });
