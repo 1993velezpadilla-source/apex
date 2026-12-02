@@ -95,6 +95,65 @@ with (out/"launch-live.log").open("wb") as stream:
             assert min(pink,cyan,violet)>5,"Missing native APEX editor accents"
             assert initial_pid in adb("shell","pidof",package).decode().split(),"Editor process restarted"
 
+        # Exercise the production custom popup through actual Android taps.
+        # No microphone permission or audio device is used by this test.
+        def menu_nodes(name):
+            adb("shell","uiautomator","dump","/sdcard/v3-menu.xml")
+            xml=adb("shell","cat","/sdcard/v3-menu.xml")
+            (out/(name+".xml")).write_bytes(xml)
+            return list(ET.fromstring(xml).iter("node"))
+        def node_label(n):
+            return (n.get("text","")+" "+n.get("content-desc","")).strip().lower()
+        def node_bounds(n):
+            return tuple(int(v) for v in re.findall(r"\d+",n.get("bounds","")))
+        def tap_node(n):
+            x1,y1,x2,y2=node_bounds(n)
+            assert x2>x1 and y2>y1
+            adb("shell","input","tap",str((x1+x2)//2),str((y1+y2)//2))
+        def exercise_menus(orientation):
+            specs=[
+                ("range","vocal range",["Full","Baritone / Bass","Alto / Tenor","Soprano"]),
+                ("key","key",["C / B#","C# / Db","D","D# / Eb","E / Fb","F / E#","F# / Gb","G","G# / Ab","A","A# / Bb","B / Cb"]),
+                ("scale","scale",["Chromatic","Major","Minor"])
+            ]
+            def spinner(nodes,title):
+                return next(n for n in nodes if n.get("class")=="android.widget.Spinner" and title in node_label(n))
+            for name,title,items in specs:
+                prefix="menu-"+name+"-"+orientation
+                tap_node(spinner(menu_nodes(prefix+"-closed"),title))
+                time.sleep(.5)
+                nodes=menu_nodes(prefix+"-open")
+                rows=[]
+                for item in items:
+                    matches=[n for n in nodes if n.get("class")=="android.widget.Button" and "choose "+item.lower() in node_label(n)]
+                    # Require exact option identity; a bare D cannot match D#.
+                    matches=[n for n in matches if any(v.strip().lower()=="choose "+item.lower()
+                        for v in (n.get("text",""),n.get("content-desc","")))]
+                    assert len(matches)==1,(prefix,item,"option absent or ambiguous")
+                    rows.append(matches[0])
+                raw=adb("exec-out","screencap","-p")
+                (out/(prefix+".png")).write_bytes(raw)
+                width,height=Image.open(io.BytesIO(raw)).size
+                boxes=[node_bounds(n) for n in rows]
+                for i,(x1,y1,x2,y2) in enumerate(boxes):
+                    assert 0<=x1<x2<=width and 0<=y1<y2<=height,(prefix,"clipped",boxes[i])
+                    assert all(x2<=a or b<=x1 or y2<=c or d<=y1
+                        for a,c,b,d in boxes[:i]),(prefix,"overlap",boxes[i])
+                tap_node(rows[-1])
+                time.sleep(.5)
+                closed=menu_nodes(prefix+"-selected")
+                assert items[-1].lower() in node_label(spinner(closed,title)),(prefix,"selection not applied")
+                assert not any("choose "+items[-1].lower() in node_label(n) for n in closed),(prefix,"menu did not close")
+                tap_node(spinner(closed,title))
+                time.sleep(.5)
+                reopened=menu_nodes(prefix+"-reopened")
+                first=next(n for n in reopened if n.get("class")=="android.widget.Button" and any(
+                    v.strip().lower()=="choose "+items[0].lower() for v in (n.get("text",""),n.get("content-desc",""))))
+                tap_node(first)
+                time.sleep(.4)
+                assert items[0].lower() in node_label(spinner(menu_nodes(prefix+"-restored"),title))
+                print(prefix,len(items),"visible, selection, close and reopen PASS",flush=True)
+
         old_auto=pre_auto
         old_rotation=pre_rotation
         try:
@@ -110,6 +169,7 @@ with (out/"launch-live.log").open("wb") as stream:
             time.sleep(1)
             tap_named("back to live tune")
             capture_editor("editor-portrait",False)
+            exercise_menus("portrait")
             # Capture the real A4 settings card through accessibility, without
             # enabling audio or changing the reference frequency.
             def tap_calibration(opening):
@@ -134,6 +194,7 @@ with (out/"launch-live.log").open("wb") as stream:
             tap_calibration(False)
             adb("shell","settings","put","system","user_rotation","1")
             capture_editor("editor-landscape",True)
+            exercise_menus("landscape")
             print("Native editor orientation screenshots PASS (emulator only; no audio)",flush=True)
         finally:
             for key,value in (("user_rotation",old_rotation),("accelerometer_rotation",old_auto)):
