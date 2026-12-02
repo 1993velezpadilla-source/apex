@@ -223,3 +223,8 @@ Replace global subsystem rejection with per-clip checks during the caller-certif
 ### Live publication V9.9 — automatic eligibility invalidation on drained ticks (staged)
 
 Re-evaluate all audible clips of the diagnostic track on each caller-certified stable drained tick. A change in aggregate attachment/steady-ramp eligibility forces suspension and fresh capture without requiring an editor revision increment; unchanged eligibility avoids redundant snapshot publication. Explicit invalidation and session teardown clear remembered proof. Tests reuse identical revisions across initial gain warmup, gain edits, attachment addition/removal and unrelated automation; assert idle once stable. This is a control-tick check, not immediate event delivery or a realtime safety gate: the caller must still provide a stable interval and schedule ticks, and ordinary clip edits must publish their existing revisions. No shipping timer, physical device certification or audible substitution. CI pending.
+
+
+### V10.1 — certification hardening (staged)
+
+Reject delayed edit revisions within a diagnostic session even across suspension; stale ticks discard pending candidates without publishing. Recheck the source stamp after successful exchange publication before certifying the generation as current. Regression fixtures cover stale pending work, suspended revision ordering and a source visibility change during publication. This does not revoke an already stored exchange slot; the managed audit must remain suspended until a fresh valid tick. V9.4 focused regression passed. V8.2 Debug retry and latest integration CI remain pending. Do not enable production rendering or periodically drain device callbacks.
