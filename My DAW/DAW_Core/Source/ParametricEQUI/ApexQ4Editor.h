@@ -1205,7 +1205,7 @@ public:
         history_[0] = capture();
         historyCount_ = 1;
         historyPosition_ = 0;
-        startTimerHz (25);
+        startTimerHz (50);
     }
 
     ~ApexQ4Editor() override
@@ -1252,6 +1252,18 @@ public:
         return getWidth() < 670 ? 48 : 44;
     }
     bool compactFooter() const noexcept { return getWidth() < 670; }
+    bool mobileHudMode() const noexcept
+    {
+       #if JUCE_ANDROID || JUCE_IOS
+        return true;
+       #else
+        return mobileHudForTesting_;
+       #endif
+    }
+    bool bandHudVisible() const noexcept
+    {
+        return selected_ >= 0 && (! mobileHudMode() || mobileHudOpen_);
+    }
     bool usesLandscapeBandStrip() const noexcept
     {
         return getWidth() >= 720 && getHeight() <= 420;
@@ -1334,12 +1346,13 @@ public:
         // contextual strip, never a large persistent parameter sheet.
         // Preserve 44px+ touch controls and a fully-visible 20px text box.
         const bool shortWide = usesLandscapeBandStrip();
+        const bool compactMobile = mobileHudMode() && (phone || shortWide);
         const int controlWidth = std::min (
-            narrow ? 302 : ((phone || shortWide) ? 344 : 382), w - 18);
+            compactMobile ? 304 : narrow ? 302 : ((phone || shortWide) ? 344 : 382), w - 18);
         // Preserve large dials whenever a collision-free placement exists.
         // Landscape can use the space beside a node instead of forcing
         // the three controls into a tiny vertical strip underneath it.
-        const int preferredHeight = shortWide ? 146 : h <= 420 ? 116 : 146;
+        const int preferredHeight = compactMobile ? 124 : shortWide ? 146 : h <= 420 ? 116 : 146;
         int controlHeight = preferredHeight;
         if (dock)
         {
@@ -1370,7 +1383,7 @@ public:
         juce::Rectangle<int> bestPanel { baseX, minY, controlWidth, preferredHeight };
         for (const int height : std::array<int, 4> {{ preferredHeight, 126, 116, 104 }})
         {
-            if (height > preferredHeight) continue;
+            if (height > preferredHeight || (compactMobile && height != preferredHeight)) continue;
             const int maxY = std::max (minY, graph_.getBottom() - height - hudBottomInset);
             const auto clampY = [=] (int y) { return juce::jlimit (minY, maxY, y); };
             const int below = clampY (juce::roundToInt (selectedPoint.y) + 49);
@@ -1502,11 +1515,11 @@ public:
             const int usable = controlWidth - 8;
             const int base = std::min (44, usable / 6);
             const int extra = usable - 6 * base;
-            const std::array<int, 6> widths {{
-                base, base + extra / 2, base + extra / 6,
-                base + extra / 6, base + extra / 6,
-                base + extra - extra / 2 - 3 * (extra / 6)
-            }};
+            const std::array<int, 6> widths = compactMobile
+                ? std::array<int, 6> {{ base, base + extra, base, base, base, base }}
+                : std::array<int, 6> {{ base, base + extra / 2, base + extra / 6,
+                    base + extra / 6, base + extra / 6,
+                    base + extra - extra / 2 - 3 * (extra / 6) }};
             juce::Component* buttons[] = {
                 &bandPower_, &shape_, &dynamic_, &soloHold_, &advanced_, &closeBand_
             };
@@ -1528,7 +1541,7 @@ public:
             soloHold_.setBounds (px + 276, py + 7, 38, 30);
             advanced_.setBounds (px + 316, py + 7, 34, 30);
             closeBand_.setBounds (px + 352, py + 7, 26, 30);
-            dynamic_.setVisible (selected_ >= 0);
+            dynamic_.setVisible (bandHudVisible());
         }
         const bool touchStrip = phone || shortWide;
         const int sliderY = py + (touchStrip ? 49 : dock ? 45 : 43);
@@ -1559,12 +1572,12 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto full = getLocalBounds();
-        g.fillAll (juce::Colour (0xff09070b));
-        juce::ColourGradient canvas (juce::Colour (0xff1c111b),
-            graph_.getTopLeft().toFloat(), juce::Colour (0xff09070b),
+        g.fillAll (juce::Colour (0xff090b0e));
+        juce::ColourGradient canvas (juce::Colour (0xff161c20),
+            graph_.getTopLeft().toFloat(), juce::Colour (0xff090b0e),
             graph_.getBottomRight().toFloat(), false);
-        canvas.addColour (0.48, juce::Colour (0xff120d15));
-        canvas.addColour (0.78, juce::Colour (0xff0b080d));
+        canvas.addColour (0.48, juce::Colour (0xff101518));
+        canvas.addColour (0.78, juce::Colour (0xff0c1013));
         g.setGradientFill (canvas);
         g.fillRect (graph_);
         // Restrained APEX magenta light in the corners, not a decorative
@@ -1575,12 +1588,12 @@ public:
             const auto b = graph_.toFloat();
             const auto magenta = juce::Colour (0xffff1678);
             g.setGradientFill (juce::ColourGradient (
-                magenta.withAlpha (0.075f), b.getTopLeft(),
+                magenta.withAlpha (0.035f), b.getTopLeft(),
                 magenta.withAlpha (0.0f),
                 b.getTopLeft() + juce::Point<float> (b.getWidth() * 0.55f, b.getHeight() * 0.30f), true));
             g.fillRect (b);
             g.setGradientFill (juce::ColourGradient (
-                magenta.withAlpha (0.055f), b.getBottomRight(),
+                magenta.withAlpha (0.025f), b.getBottomRight(),
                 magenta.withAlpha (0.0f),
                 b.getBottomRight() - juce::Point<float> (b.getWidth() * 0.45f, b.getHeight() * 0.32f), true));
             g.fillRect (b);
@@ -1594,7 +1607,7 @@ public:
         for (double hz : marks)
         {
             const int x = hzToX (hz);
-            g.setColour (juce::Colour (0xff332332).withAlpha (0.60f));
+            g.setColour (juce::Colour (0xff364147).withAlpha (0.45f));
             g.drawVerticalLine (x, static_cast<float> (graph_.getY()),
                                static_cast<float> (graph_.getBottom()));
             g.setColour (juce::Colour (0xff8996aa));
@@ -1608,8 +1621,8 @@ public:
         {
             const float db = tick * rangeDb_ / 4.0f;
             const int y = dbToY (db);
-            g.setColour (tick == 0 ? juce::Colour (0xff4c3948)
-                                    : juce::Colour (0xff291e29));
+            g.setColour (tick == 0 ? juce::Colour (0xff536067)
+                                    : juce::Colour (0xff252e33));
             g.drawHorizontalLine (y, 0.0f,
                                   static_cast<float> (getWidth()));
             g.setColour (juce::Colour (0xffa6adbc));
@@ -1785,7 +1798,8 @@ public:
                     band == selected_ ? 0.90f : 0.54f));
                 g.drawEllipse (bezel.reduced (0.8f), 1.0f);
             }
-            if (band == selected_ && (! usesPremiumDock() || dragBand_ >= 0 || (dynamicExpanded_ && getWidth() < 720)))
+            if (band == selected_ && (! mobileHudMode() || ! bandHudVisible())
+                && (! usesPremiumDock() || dragBand_ >= 0 || (dynamicExpanded_ && getWidth() < 720)))
             {
                 g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
                 auto label = juce::String (s.frequencyHz, 0) + " Hz   "
@@ -1932,7 +1946,7 @@ public:
         // In narrow portraits and low-height landscape host windows there
         // isn't space for BOTH editing cards at once. Show the requested
         // dynamics controls alone and restore FREQ/GAIN/Q when closed.
-        if (! detectorGraphMode_ && selected_ >= 0 && ! hideBandHudForDynamics()
+        if (! detectorGraphMode_ && bandHudVisible() && ! hideBandHudForDynamics()
             && ! isWideUnifiedDynamics() && ! usesPremiumDock())
         {
             paintFloatingSurface (g, panel_.toFloat(), true);
@@ -1964,7 +1978,7 @@ public:
         rangeDragBand_ = -1;
         hover_.reset();
         if (! graph_.contains (e.getPosition())
-            || (selected_ >= 0 && ! hideBandHudForDynamics() && panel_.contains (e.getPosition()))
+            || (bandHudVisible() && ! hideBandHudForDynamics() && panel_.contains (e.getPosition()))
             || (isWideUnifiedDynamics()
                 && unifiedDynamicBounds_.contains (e.getPosition())))
             return;
@@ -2028,7 +2042,8 @@ public:
             }
             const bool keepGroup = selectedMask_[
                 static_cast<std::size_t> (dragBand_)] && selectedCount() > 1;
-            select (dragBand_, keepGroup);
+            if (! mobileHudMode() || selected_ != dragBand_)
+                select (dragBand_, keepGroup);
             beginNodeGesture (dragBand_, e.position);
             return;
         }
@@ -2064,7 +2079,7 @@ public:
     void mouseMove (const juce::MouseEvent& e) override
     {
         if (! detectorGraphMode_ && graph_.contains (e.getPosition())
-            && (selected_ < 0 || ! panel_.contains (e.getPosition()))
+            && (! bandHudVisible() || ! panel_.contains (e.getPosition()))
             && hitBand (e.position) < 0)
             hover_ = e.position;
         else
@@ -2186,9 +2201,9 @@ public:
         dragBand_ = -1;
         createdDuringGesture_ = false;
         sync();
-        // Do not shift graph geometry during the pointer drag; only move
-        // the contextual HUD AFTER all grouped gestures are balanced.
-        resized();
+        // A touch HUD is parked at its opening position. Releasing a node
+        // must not make the panel jump or obscure the next intended tap.
+        if (! mobileHudMode()) resized();
         repaint();
     }
 
@@ -2196,7 +2211,7 @@ public:
     {
         if (detectorGraphMode_ || touchMultiSelectMode_) return; // explicit modes do not add nodes
         if (! graph_.contains (e.getPosition())
-            || (selected_ >= 0 && ! hideBandHudForDynamics() && panel_.contains (e.getPosition()))
+            || (bandHudVisible() && ! hideBandHudForDynamics() && panel_.contains (e.getPosition()))
             || (isWideUnifiedDynamics()
                 && unifiedDynamicBounds_.contains (e.getPosition())))
             return;
@@ -2205,6 +2220,12 @@ public:
         if (band >= 0)
         {
             select (band);
+            if (mobileHudMode())
+            {
+                mobileHudOpen_ = true;
+                resized();
+                sync(); repaint();
+            }
             return;
         }
         createBand (e.position, e.mods.isAltDown(),
@@ -2407,6 +2428,14 @@ public:
     }
 
     // Exact native-offscreen snapshot test (not a generated concept image).
+    void setMobileHudForTesting (bool enabled)
+    {
+        mobileHudForTesting_ = enabled;
+        mobileHudOpen_ = false;
+        resized();
+    }
+    bool bandHudVisibleForTesting() const noexcept { return bandHudVisible(); }
+    void closeBandHudForTesting() { select (-1); }
     int selectedBandForTesting() const noexcept { return selected_; }
     int selectedBandCountForTesting() const noexcept { return selectedCount(); }
     bool isBandSelectedForTesting (int band) const noexcept
@@ -3626,6 +3655,7 @@ private:
     }
     void setSelectedVisible (bool visible)
     {
+        visible = visible && bandHudVisible();
         // CRITIC FIX: visibility is breakpoint-specific. Calling the old
         // blanket "visible=true" inside layoutDynamicControls() incorrectly
         // re-enabled hidden mobile controls using stale desktop coordinates.
@@ -3668,6 +3698,11 @@ private:
             endGainRingGesture();
         }
         if (index != selected_ && keyHolding_) keyHold_.setHolding (false);
+        if (mobileHudMode() && (index != selected_ || index < 0))
+        {
+            mobileHudOpen_ = false;
+            dynamicExpanded_ = false;
+        }
         selected_ = index;
         if (index >= 0)
             selectedMask_[static_cast<std::size_t> (index)] = true;
@@ -3800,7 +3835,10 @@ private:
         }
         setSelectedVisible (selected_ >= 0);
         if (selected_ < 0)
+        {
             dynamicExpanded_ = false;
+            mobileHudOpen_ = false;
+        }
         setDynamicControlsVisible (dynamicExpanded_);
         sync(); resized(); repaint();
     }
@@ -5908,8 +5946,8 @@ private:
             // Motion smoothing only applies to the visual meter. The
             // audio/DSP values and original ResponseFrame remain untouched.
             const float incoming = static_cast<float> (value);
-            dynamicGainDbDisplay_[index] = 0.35f * incoming
-                + 0.65f * dynamicGainDbDisplay_[index];
+            dynamicGainDbDisplay_[index] = 0.194f * incoming
+                + 0.806f * dynamicGainDbDisplay_[index];
         }
     }
     void timerCallback() override
@@ -5957,7 +5995,8 @@ private:
                 changed = true;
         }
         if (changed) curveDirty_ = true;
-        if (selected_ >= 0 && dragBand_ < 0) sync();
+        if (selected_ >= 0 && (++controlRefreshTick_ % 2 == 0)
+            && (dragBand_ < 0 || (mobileHudMode() && bandHudVisible()))) sync();
         // Refresh measured response without polling audio-owned state
         // from the GUI paint path. The visuals are never synthetic.
         if (selected_ >= 0)
@@ -5969,7 +6008,7 @@ private:
             gain_.repaint();
         }
         syncAnalyzerText();
-        if (++presetCaptionTick_ >= 5)
+        if (++presetCaptionTick_ >= 10)
         {
             presetCaptionTick_ = 0;
             refreshPresetCaption();
@@ -5980,6 +6019,7 @@ private:
     Processor& processor_;
     EQ4Look look_;
     bool premiumLayout_ = false;
+    bool mobileHudForTesting_ = false, mobileHudOpen_ = false;
     juce::Rectangle<int> premiumRail_ {};
     juce::Rectangle<int> graph_ {}, panel_ {}, dynamicPanel_ {},
                          unifiedDynamicBounds_ {}, bootEyeBounds_ {};
@@ -5991,6 +6031,7 @@ private:
     juce::StringArray browserUserNames_;
     juce::String activePresetName_;
     int activePresetId_ = -1, presetCaptionTick_ = 0;
+    unsigned int controlRefreshTick_ = 0;
     std::optional<std::array<float, kNumParameters>> activePresetState_;
     juce::TextButton bandPower_, shape_, placement_, dynamic_,
         advanced_, closeBand_;
