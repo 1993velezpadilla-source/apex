@@ -217,7 +217,7 @@ public:
             addAndMakeVisible(k);
             sliderLinks[i]=std::make_unique<SliderAttachment>(state,ids[i],k);
             if(i==3){
-                k.textFromValueFunction=[](double v){return juce::String(v,2)+" Hz";};
+                k.textFromValueFunction=[](double v){return juce::String(v,2);};
                 k.valueFromTextFunction=[](const juce::String& t){return t.getDoubleValue();};
                 k.updateText();
             }
@@ -377,8 +377,12 @@ public:
         if(advanced){
             const int cardW=std::min(258,body.getWidth());
             const int cardH=100;
-            const int cardY=juce::jlimit(body.getY(),std::max(body.getY(),getHeight()-cardH-8),
-                                        settings.getY()-cardH-4);
+            // Prefer the unused space below the utility row when available.
+            // Otherwise anchor above it, without ever extending outside the editor.
+            const int below=settings.getBottom()+4;
+            const int lastY=std::max(body.getY(),getHeight()-cardH-8);
+            const int cardY=below<=lastY?below:
+                juce::jlimit(body.getY(),lastY,settings.getY()-cardH-4);
             auto card=juce::Rectangle<int>((getWidth()-cardW)/2,cardY,cardW,cardH);
             calibrationCard.setBounds(card);
             auto inner=card.reduced(10);inner.removeFromTop(14);
