@@ -1059,6 +1059,85 @@ public:
         expect(!splitMeter.finishSegmentedMeterBlock());
         expectEquals(splitMeter.getMeter().getPeakL(),lastPeak);
 
+
+        beginTest("Count-in clock is invariant to callback partitions and time-signature denominator");
+        for(int unit:{4,8,16})
+        {
+            constexpr double sr=44100.0,bpm=137.0;
+            constexpr int bars=2,beats=7;
+            const double beat=60.0/bpm*sr*4.0/unit;
+            const auto total=static_cast<int64_t>(std::llround(beat*bars*beats));
+            for(int cap:{31,192,512,1024})
+            {
+                CountInCore clock;
+                clock.prepare(sr);
+                clock.begin(bars,bpm,beats,unit);
+                std::vector<std::pair<int64_t,bool>> hits;
+                int64_t elapsed=0;
+                int block=0,finished=0;
+                while(clock.isActive())
+                {
+                    const int n=1+(block++*37)%cap;
+                    const auto step=clock.advance(n);
+                    expect(step.elapsed==elapsed);
+                    expect(step.count>0 && step.count<=n);
+                    CountInCore::forEachBeat(step,[&](int offset,bool accent)
+                    {hits.emplace_back(elapsed+offset,accent);});
+                    elapsed+=step.count;
+                    if(step.finished)++finished;
+                }
+                expect(elapsed==total);expectEquals(finished,1);
+                expectEquals(static_cast<int>(hits.size()),bars*beats);
+                for(int i=0;i<static_cast<int>(hits.size());++i)
+                {
+                    expect(hits[i].first==std::llround(i*beat));
+                    expect(hits[i].second==(i%beats==0));
+                }
+                expect(!clock.advance(512).finished);
+                expectEquals(clock.getProgress(),1.f);
+                clock.begin(1,bpm,beats,unit);
+                clock.advance(31);
+                clock.cancel();
+                expect(!clock.isActive());expectEquals(clock.advance(31).count,0);
+                clock.begin(1,bpm,beats,unit);
+                expect(clock.advance(1).elapsed==0);
+                clock.prepare(sr);
+                expect(!clock.isActive());
+                clock.begin(1,0.0,beats,unit);
+                expect(!clock.isActive());
+            }
+        }
+
+        beginTest("Actual ClickEngine count-in audio ignores stationary project cursor");
+        {
+            EngineHarness countHarness;
+            ClickStateModel countStateA,countStateB;
+            countStateA.beatsPerBar.store(3);countStateB.beatsPerBar.store(3);
+            countStateA.beatUnit.store(8);countStateB.beatUnit.store(8);
+            ClickEngineCore clickA,clickB;
+            clickA.setSubsystems(&countHarness.transport,&countStateA);
+            clickB.setSubsystems(&countHarness.transport,&countStateB);
+            clickA.prepare(44100.0,512);clickB.prepare(44100.0,512);
+            clickA.beginCountIn();clickB.beginCountIn();
+            std::array<float,512> leftA{},rightA{},leftB{},rightB{};
+            int audible=0,ends=0;
+            for(int block=0;block<200 && clickA.isCountInActive();++block)
+            {
+                leftA.fill(0.f);rightA.fill(0.f);leftB.fill(0.f);rightB.fill(0.f);
+                const bool a=clickA.processBlock(0,512);
+                const bool b=clickB.processBlock(1234567,512);
+                expect(a==b);if(a)++ends;
+                clickA.sumIntoOutput(leftA.data(),rightA.data(),512);
+                clickB.sumIntoOutput(leftB.data(),rightB.data(),512);
+                for(int i=0;i<512;++i)
+                {
+                    expectEquals(leftA[i],leftB[i]);expectEquals(rightA[i],rightB[i]);
+                    if(std::abs(leftA[i])>1.0e-5f)++audible;
+                }
+            }
+            expectEquals(ends,1);expect(audible>0);expect(!clickB.isCountInActive());
+        }
+
         beginTest("Real graph, hosted master chain and click stages preserve callback ownership");
         EngineHarness h;
         auto* track=h.addTrack("Master click proof");
