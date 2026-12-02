@@ -1647,6 +1647,11 @@ public:
     }
     juce::Rectangle<int> graphBoundsForTesting() const noexcept { return graph_; }
     juce::Rectangle<int> panelBoundsForTesting() const noexcept { return panel_; }
+    static constexpr float floatingOpacityForTesting() noexcept { return floatingSurfaceOpacity; }
+    std::array<juce::Rectangle<int>, 3> primaryDialBoundsForTesting() const noexcept
+    {
+        return {{ freq_.getBounds(), gain_.getBounds(), q_.getBounds() }};
+    }
     juce::Rectangle<int> selectedTagBoundsForTesting() const noexcept
     {
         return selectedTagBounds (selected_);
