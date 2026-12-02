@@ -845,13 +845,19 @@ public:
             dynamic_.setVisible (selected_ >= 0);
         }
         const int sliderY = py + (dock ? 45 : narrow ? 49 : 43);
-        const int sliderSpace = controlWidth - 18;
-        const int cw = sliderSpace / 3;
+        // Compact centred cluster: independent hit rectangles and editable
+        // readouts, rather than stretching the three dials across the toolbar.
+        constexpr int dialGap = 4;
+        const int cw = std::max (1, std::min (88, (controlWidth - 18 - 2 * dialGap) / 3));
+        const int clusterWidth = 3 * cw + 2 * dialGap;
+        const int clusterX = px + (controlWidth - clusterWidth) / 2;
         const int sliderHeight = controlHeight - (dock ? 49 : narrow ? 53 : 47);
-        freq_.setBounds (px + 9, sliderY, cw, sliderHeight);
-        gain_.setBounds (px + 9 + cw, sliderY, cw, sliderHeight);
-        q_.setBounds (px + 9 + 2 * cw, sliderY,
-                      sliderSpace - 2 * cw, sliderHeight);
+        for (auto* dial : std::array<juce::Slider*, 3> {{ &freq_, &gain_, &q_ }})
+            dial->setTextBoxStyle (juce::Slider::TextBoxBelow, false,
+                                   std::max (1, cw - 4), 21);
+        freq_.setBounds (clusterX, sliderY, cw, sliderHeight);
+        gain_.setBounds (clusterX + cw + dialGap, sliderY, cw, sliderHeight);
+        q_.setBounds (clusterX + 2 * (cw + dialGap), sliderY, cw, sliderHeight);
         soloHold_.toFront (false);
         layoutDynamicControls();
         curveDirty_ = true;
@@ -1099,21 +1105,9 @@ public:
                                             : dynamicPanel_;
             if (! usesPremiumDock())
             {
-            g.setColour (juce::Colours::black.withAlpha (0.39f));
-            g.fillRoundedRectangle (
-                background.toFloat().translated (0, 3),
-                unified ? 14.0f : 9.0f);
-            g.setGradientFill (juce::ColourGradient (
-                juce::Colour (0xff39313e),
-                background.getX(), background.getY(),
-                juce::Colour (0xff211d28),
-                background.getX(), background.getBottom(), false));
-            g.fillRoundedRectangle (background.toFloat(),
-                                    unified ? 14.0f : 9.0f);
-            g.setColour (juce::Colour (0xff8b728f).withAlpha (0.75f));
-            g.drawRoundedRectangle (
-                background.toFloat().reduced (0.5f),
-                unified ? 14.0f : 9.0f, 1.0f);
+            // One translucent paint pass, no stacked shadow that would
+            // increase effective opacity. Controls remain fully opaque.
+            paintFloatingSurface (g, background.toFloat(), false);
             } // no card chrome in premium dock
             if (unified)
             {
@@ -1181,19 +1175,7 @@ public:
         if (! detectorGraphMode_ && selected_ >= 0 && ! hideBandHudForDynamics()
             && ! isWideUnifiedDynamics() && ! usesPremiumDock())
         {
-            g.setColour (juce::Colours::black.withAlpha (0.26f));
-            g.fillRoundedRectangle (panel_.toFloat().translated (0, 4), 12.0f);
-            g.setGradientFill (juce::ColourGradient (
-                juce::Colour (0xff37303c), panel_.getX(), panel_.getY(),
-                juce::Colour (0xff211c27), panel_.getX(), panel_.getBottom(),
-                false));
-            g.fillRoundedRectangle (panel_.toFloat(), 11.0f);
-            g.setColour (juce::Colour (0xff73677c).withAlpha (0.7f));
-            g.drawRoundedRectangle (panel_.toFloat().reduced (0.5f), 11.0f, 0.8f);
-            g.setColour (bandColour (selected_));
-            g.fillRoundedRectangle (static_cast<float> (panel_.getX() + 11),
-                static_cast<float> (panel_.getY() + 40),
-                static_cast<float> (panel_.getWidth() - 22), 1.5f, 1.0f);
+            paintFloatingSurface (g, panel_.toFloat(), true);
         }
 
         const int footerY = getHeight()
@@ -1987,25 +1969,26 @@ private:
             arc.addCentredArc (cx, cy, radius, radius, 0,
                                start, start + value * (end - start), true);
             g.setColour (juce::Colour (0xff56505f));
-            g.strokePath (track, juce::PathStrokeType (3.0f));
+            g.strokePath (track, juce::PathStrokeType (2.0f));
             // PASS 13: matching the selected band colour across the node
             // and its three interactive controls makes the active filter
             // legible without confusing its controls with the GOLD overall
             // response and the cool-colored measured PRE/POST audio.
             g.setColour (slider.findColour (
                 juce::Slider::rotarySliderFillColourId));
-            g.strokePath (arc, juce::PathStrokeType (3.1f));
+            g.strokePath (arc, juce::PathStrokeType (2.4f));
             const float angle = start + value * (end - start);
             const float inner = std::max (1.0f, radius - 4.0f);
-            if (premium)
-                g.setGradientFill (juce::ColourGradient (juce::Colour (0xff353a46), cx, cy - inner,
-                    juce::Colour (0xff181b23), cx, cy + inner, false));
-            else g.setColour (juce::Colour (0xff292531));
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff353a46), cx, cy - inner,
+                juce::Colour (0xff181b23), cx, cy + inner, false));
             g.fillEllipse (cx - inner, cy - inner, inner * 2.0f, inner * 2.0f);
             g.setColour (juce::Colour (0xfff1eaf2));
             const float needle = std::max (2.0f, radius - 6.0f);
-            g.drawLine (cx, cy, cx + std::sin (angle) * needle,
-                        cy - std::cos (angle) * needle, 2.0f);
+            const float needleStart = needle * 0.45f;
+            g.drawLine (cx + std::sin (angle) * needleStart,
+                        cy - std::cos (angle) * needleStart,
+                        cx + std::sin (angle) * needle,
+                        cy - std::cos (angle) * needle, 1.8f);
 
             // Visible on the selected GAIN knob: editable DYN range ring
             // (red attenuation / magenta expansion) + a yellow *measured*
@@ -2066,6 +2049,41 @@ private:
     {
         return mode == 0 ? juce::Colour (0xff9d93b2)
                          : juce::Colour (0xff69c5bf);
+    }
+    // Owner-approved 55% background alpha. Never apply Component::setAlpha:
+    // that would also fade rotary controls, labels and numeric readouts.
+    static constexpr float floatingSurfaceOpacity = 0.55f;
+    static void paintFloatingSurface (juce::Graphics& g, juce::Rectangle<float> b,
+                                      bool sculpted)
+    {
+        if (b.isEmpty()) return;
+        juce::Path surface;
+        if (sculpted)
+        {
+            const float x = b.getX(), y = b.getY(), right = b.getRight(), bottom = b.getBottom();
+            const float inset = std::min (24.0f, std::max (0.0f, (b.getWidth() - 280.0f) * 0.5f));
+            const float r = std::min (12.0f, b.getHeight() * 0.12f);
+            surface.startNewSubPath (x + r, y);
+            surface.lineTo (right - r, y);
+            surface.quadraticTo (right, y, right, y + r);
+            surface.lineTo (right, y + 40.0f);
+            surface.cubicTo (right, y + 52.0f, right - inset, y + 54.0f, right - inset, y + 64.0f);
+            surface.lineTo (right - inset, bottom - r);
+            surface.quadraticTo (right - inset, bottom, right - inset - r, bottom);
+            surface.lineTo (x + inset + r, bottom);
+            surface.quadraticTo (x + inset, bottom, x + inset, bottom - r);
+            surface.lineTo (x + inset, y + 64.0f);
+            surface.cubicTo (x + inset, y + 54.0f, x, y + 52.0f, x, y + 40.0f);
+            surface.lineTo (x, y + r);
+            surface.quadraticTo (x, y, x + r, y);
+            surface.closeSubPath();
+        }
+        else
+            surface.addRoundedRectangle (b, 16.0f);
+        g.setGradientFill (juce::ColourGradient (
+            juce::Colour (0xff222731).withAlpha (floatingSurfaceOpacity), b.getX(), b.getY(),
+            juce::Colour (0xff11151d).withAlpha (floatingSurfaceOpacity), b.getX(), b.getBottom(), false));
+        g.fillPath (surface);
     }
     static juce::Colour responseCurveColour() noexcept
     {
