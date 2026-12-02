@@ -2067,7 +2067,17 @@ public:
             select (-1);
             return;
         }
-        // A normal click on an unselected graph creates a genuine host band.
+        // On touch, an empty-grid tap must not create a node. A drag from
+        // the result curve or an explicit double tap still creates one.
+        if (mobileHudMode() && ! forceCreate)
+        {
+            pendingCurveCreate_ = nearResultCurve (e.position);
+            pendingOrigin_ = e.position;
+            pendingDynamic_ = e.mods.isAltDown();
+            pendingSpectral_ = pendingDynamic_ && e.mods.isShiftDown();
+            return;
+        }
+        // Desktop mouse click retains its original creation behavior.
         createBand (e.position, e.mods.isAltDown(),
                     e.mods.isAltDown() && e.mods.isShiftDown());
         if (selected_ >= 0)
