@@ -74,6 +74,7 @@ public:
         testNativeFactoryPresets();
         testSpectralFactoryPresets();
         testSearchablePresetBrowser();
+        testPresetNavigationHistory();
         testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
@@ -257,6 +258,79 @@ private:
         restored->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
         for (int i = 0; i < kNumParameters; ++i)
             expectWithinAbsoluteError (restored->getParametricEQParameter (i)->getValue(), read (i), 0.0001f);
+    }
+    void testPresetNavigationHistory()
+    {
+        beginTest ("preset favorites and recent history persist, deduplicate, cap and migrate");
+        const auto directory = juce::File::getSpecialLocation (juce::File::tempDirectory)
+            .getNonexistentChildFile ("APEX-Prism-Nav-Test", "", false);
+        struct Cleanup
+        {
+            juce::File root;
+            ~Cleanup() { root.deleteRecursively(); }
+        } cleanup { directory };
+        const auto factory = PrismPresetNavigation::factoryKey (112);
+        const auto custom = PrismPresetNavigation::userKey ("My Lead");
+        const auto renamed = PrismPresetNavigation::userKey ("Lead Take 2");
+        PrismPresetNavigation nav (directory);
+        expect (nav.favorites.isEmpty() && nav.recents.isEmpty());
+        expect (! nav.toggleFavorite ("invalid"));
+        expect (! nav.record ("U:../escape"));
+        expect (nav.toggleFavorite (factory));
+        expect (nav.toggleFavorite (custom));
+        expect (nav.record (factory));
+        expect (nav.record (custom));
+        expect (nav.record (factory));
+        {
+            PrismPresetNavigation reopened (directory);
+            expectEquals (reopened.favorites.size(), 2);
+            expectEquals (reopened.recents.size(), 2);
+            expectEquals (reopened.recents[0], factory);
+            expectEquals (reopened.recents[1], custom);
+            expect (reopened.migrate (custom, renamed));
+            expect (reopened.favorites.contains (renamed));
+            expect (! reopened.favorites.contains (custom));
+            expect (reopened.recents.contains (renamed));
+            expect (reopened.toggleFavorite (factory));
+            expect (! reopened.favorites.contains (factory));
+            expect (reopened.migrate (renamed));
+            expect (! reopened.favorites.contains (renamed));
+            expect (! reopened.recents.contains (renamed));
+            for (int i = 100; i < 130; ++i)
+                expect (reopened.record (PrismPresetNavigation::factoryKey (i)));
+            expectEquals (reopened.recents.size(), PrismPresetNavigation::recentLimit);
+            expectEquals (reopened.recents[0], PrismPresetNavigation::factoryKey (129));
+            expectEquals (reopened.recents[19], PrismPresetNavigation::factoryKey (110));
+        }
+        nav.reload();
+        expect (nav.favorites.isEmpty());
+        expectEquals (nav.recents.size(), 20);
+        PrismPresetBrowser browser;
+        browser.setEntries ({
+            { 100, "Vocal Foundation", "Vocals", true },
+            { 112, "Rap Lead Focus", "Vocals", true },
+            { 1000, "My Lead", "My Presets", true },
+            { 160, "Spectral Vocal", "Spectral EQ", false }
+        }, 112);
+        juce::StringArray stars, recent;
+        stars.add (factory);
+        stars.add (custom);
+        recent.add (custom);
+        recent.add (factory);
+        browser.setNavigation (stars, recent);
+        browser.setCategoryForTesting ("Favorites");
+        expectEquals (browser.visibleCountForTesting(), 2);
+        expectEquals (browser.visibleIdForTesting (0), 112);
+        browser.setCategoryForTesting ("Recent presets");
+        expectEquals (browser.visibleIdForTesting (0), 1000);
+        expectEquals (browser.visibleIdForTesting (1), 112);
+        browser.setSearchForTesting ("Rap");
+        expectEquals (browser.visibleCountForTesting(), 1);
+        expectEquals (browser.visibleIdForTesting (0), 112);
+        int recalled = -1;
+        browser.recall = [&] (int id) { recalled = id; return true; };
+        browser.chooseForTesting (0);
+        expectEquals (recalled, 112);
     }
     void testSearchablePresetBrowser()
     {
