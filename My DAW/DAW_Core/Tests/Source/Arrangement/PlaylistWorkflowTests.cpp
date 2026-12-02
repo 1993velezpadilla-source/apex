@@ -392,6 +392,38 @@ public:
         audit.begin(0,64,48000,false,true);
         audit.compare("track",0,64,legacy,true);
         expectEquals(audit.counts().compared,uint32_t(2));
+        beginTest("Suspension discards stale block permission and requires fresh publication");
+        audit.suspend();
+        expect(!audit.resume());
+        audit.begin(0,64,48000,true,false);
+        audit.compare("track",0,64,legacy,true);
+        expectEquals(audit.counts().compared,uint32_t(2));
+        audit.end();
+        auto third=makeSnapshot(3,"track");
+        expect(audit.publish(third));
+        expect(audit.resume());
+        legacy.clear();
+        auto reference=makeSnapshot(3,"track");
+        expect(reference!=nullptr);if(!reference)return;
+        expect(reference->addTrackBlock("track",0,64,legacy));
+        audit.begin(0,64,48000,true,false);
+        audit.compare("track",0,64,legacy,true);
+        expectEquals(audit.counts().compared,uint32_t(3));
+        expectEquals(audit.counts().transitions,uint32_t(1));
+        // A complete suspend/publish/resume sequence between begin and
+        // compare must not reuse the old callback's permission.
+        audit.suspend();
+        auto fourth=makeSnapshot(4,"track");
+        expect(audit.publish(fourth));
+        expect(audit.resume());
+        audit.compare("track",0,64,legacy,true);
+        expectEquals(audit.counts().compared,uint32_t(3));
+        audit.end();
+        audit.begin(64,64,48000,true,false);
+        audit.compare("track",64,64,legacy,true);
+        expectEquals(audit.counts().compared,uint32_t(4));
+        expectEquals(audit.counts().transitions,uint32_t(1));
+        audit.end();
     }
 };
 static PlaylistCallbackAuditTests playlistCallbackAuditTests;
