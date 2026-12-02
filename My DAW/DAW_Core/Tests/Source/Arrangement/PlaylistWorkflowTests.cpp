@@ -11,6 +11,7 @@
 #include "../../../Source/SoundEngineCore/PlaylistCallbackAudit.h"
 #include "../../../Source/SoundEngineCore/PlaylistTrackCapture.h"
 #include "../../../Source/SoundEngineCore/PlaylistSnapshotPublisher.h"
+#include "../../../Source/SoundEngineCore/PlaylistTrackSynchronizer.h"
 #include <thread>
 #include <atomic>
 
@@ -576,6 +577,81 @@ public:
     }
 };
 static PlaylistVisibilityRevisionTests playlistVisibilityRevisionTests;
+
+class PlaylistTrackSynchronizerTests final : public juce::UnitTest
+{
+public:
+    PlaylistTrackSynchronizerTests():juce::UnitTest("playlist.track.sync.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using namespace DAW::SoundEngine;
+        using Sync=PlaylistTrackSynchronizer;
+        using Snapshot=PlaylistIdentityRenderSnapshot;
+        DAW::TrackManager tracks;
+        DAW::ClipManager clips;
+        DAW::AudioFileManager files;
+        auto* track=tracks.createTrack("Sync");
+        expect(track!=nullptr);if(!track)return;
+        Sync sync(*track,clips,files);
+        struct Sink
+        {
+            bool accept=true;
+            int attempts=0;
+            std::unique_ptr<const Snapshot> active;
+            bool publish(std::unique_ptr<const Snapshot>& next) noexcept
+            {
+                ++attempts;
+                if(!accept)return false;
+                active=std::move(next);return true;
+            }
+        } sink;
+        auto proof=[](const DAW::AudioClip&)
+        {return PlaylistIdentityRenderDescriptor::Eligibility{true,true};};
+        auto tick=[&](uint64_t edit,double rate=48000,bool stable=true)
+        {return sync.tick(edit,rate,stable,proof,sink);};
+        auto visibility=[&]{DAW::TrackPlaylistCompCore::publishPlaybackVisibility(tracks,clips);};
+        beginTest("Initial capture, unchanged ticks, edit and visibility coalescing");
+        expect(tick(0)==Sync::Status::Published);
+        expect(sync.current());expectEquals(sink.attempts,1);
+        const auto initial=sync.publishedGeneration();
+        expect(tick(0)==Sync::Status::Idle);
+        expectEquals(sink.attempts,1);
+        visibility();visibility();
+        expect(tick(1)==Sync::Status::Published);
+        expect(sync.publishedGeneration()==initial+1);
+        expectEquals(sink.attempts,2);
+        beginTest("Pending publication retries once per stable tick");
+        sink.accept=false;
+        expect(tick(2)==Sync::Status::Deferred);
+        expect(!sync.current());
+        expect(tick(2)==Sync::Status::Deferred);
+        expectEquals(sink.attempts,4);
+        sink.accept=true;
+        expect(tick(2)==Sync::Status::Published);
+        expect(sync.current());
+        beginTest("Unstable capture drops pending work and resumes with a fresh generation");
+        sink.accept=false;
+        expect(tick(3)==Sync::Status::Deferred);
+        const auto before=sync.publishedGeneration();
+        const int attempts=sink.attempts;
+        expect(tick(3,48000,false)==Sync::Status::Suspended);
+        expect(!sync.current());
+        expect(tick(3,48000,false)==Sync::Status::Suspended);
+        expectEquals(sink.attempts,attempts);
+        sink.accept=true;
+        expect(tick(3)==Sync::Status::Published);
+        expect(sync.publishedGeneration()>before+1);
+        expect(tick(3,44100)==Sync::Status::Published);
+        expect(tick(3,0)==Sync::Status::Suspended);
+        expect(!sync.current());
+        expect(tick(3,44100)==Sync::Status::Published);
+        sync.invalidate();
+        expect(!sync.current());
+        expect(tick(3,44100)==Sync::Status::Published);
+    }
+};
+static PlaylistTrackSynchronizerTests playlistTrackSynchronizerTests;
+
 
 
 
