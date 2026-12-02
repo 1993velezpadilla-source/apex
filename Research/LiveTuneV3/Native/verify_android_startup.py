@@ -137,7 +137,10 @@ with (out/"launch-live.log").open("wb") as stream:
                 boxes=[node_bounds(n) for n in rows]
                 for i,(x1,y1,x2,y2) in enumerate(boxes):
                     assert 0<=x1<x2<=width and 0<=y1<y2<=height,(prefix,"clipped",boxes[i])
-                    assert all(x2<=a or b<=x1 or y2<=c or d<=y1
+                    # Accessibility bounds round outward at fractional Android
+                    # display scales: adjacent native rows can share 1 physical
+                    # pixel (observed at y=1249/1250). Any larger overlap fails.
+                    assert all(min(x2,b)-max(x1,a)<=1 or min(y2,d)-max(y1,c)<=1
                         for a,c,b,d in boxes[:i]),(prefix,"overlap",boxes[i])
                 tap_node(rows[-1])
                 time.sleep(.5)
