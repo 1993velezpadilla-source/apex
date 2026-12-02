@@ -1201,6 +1201,7 @@ public:
             processor_.setAnalyzerMode (Analysis::SpectrumTapMode::Both);
             analyzerAutoStarted_ = true;
         }
+        lastAnalyzerMode_ = processor_.getAnalyzerMode();
         setSize (1000, 640);
         history_[0] = capture();
         historyCount_ = 1;
@@ -4508,6 +4509,18 @@ private:
         syncAnalyzerText();
         repaint();
     }
+    // A processor-side mode change (state restore, automation or another
+    // controller) must retire the old UI epoch even while display is frozen.
+    void resetSpectrumForMode (Analysis::SpectrumTapMode mode)
+    {
+        lastAnalyzerMode_ = mode;
+        spectrumReady_ = false;
+        spectrumShown_.fill (false);
+        spectrumIndex_ = -1;
+        analyzerFrozen_ = false;
+        clearHeldPeaks();
+        if (mode == Analysis::SpectrumTapMode::Closed) peakHoldEnabled_ = false;
+    }
     void showAnalyzerMenu()
     {
         juce::PopupMenu menu;
@@ -4547,12 +4560,7 @@ private:
                     editor->processor_.setAnalyzerMode (
                         static_cast<Analysis::SpectrumTapMode> (id - 1));
                     editor->analyzerAutoStarted_ = false;
-                    editor->spectrumReady_ = false;
-                    editor->spectrumShown_.fill (false);
-                    editor->spectrumIndex_ = -1;
-                    editor->analyzerFrozen_ = false;
-                    editor->clearHeldPeaks();
-                    if (id == 1) editor->peakHoldEnabled_ = false;
+                    editor->resetSpectrumForMode (editor->processor_.getAnalyzerMode());
                     editor->syncAnalyzerText();
                 }
                 if (id == 21) editor->setAnalyzerFrozen (
@@ -6070,8 +6078,14 @@ private:
         processor_.setSpectralActivityBand (selected_ >= 0
             && param (spectralBandParameterIndex (selected_))->getBool() ? selected_ : -1);
         updateMeasuredDynamics();
+        const auto mode = processor_.getAnalyzerMode();
+        if (mode != lastAnalyzerMode_)
+        {
+            analyzerAutoStarted_ = false;
+            resetSpectrumForMode (mode);
+        }
         // Visual freeze must not block the FFT worker or the DSP meter.
-        if (! analyzerFrozen_)
+        if (! analyzerFrozen_ && mode != Analysis::SpectrumTapMode::Closed)
         {
           const auto capture = processor_.getAnalyzer().acquireSnapshot();
           if (capture.isValid() && capture.index() != spectrumIndex_)
