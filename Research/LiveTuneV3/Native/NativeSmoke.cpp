@@ -74,6 +74,7 @@ int main(){
             rangeBox->setSelectedId(ri,juce::sendNotificationSync);
             keyBox->setSelectedId(ki,juce::sendNotificationSync);
             scaleBox->setSelectedId(si,juce::sendNotificationSync);
+            if(!ui->selectorGeometryValid())return 41;
             const std::array<juce::ComboBox*,3> boxes{rangeBox,keyBox,scaleBox};
             for(size_t i=0;i<boxes.size();++i){
                 const auto r=boxes[i]->getBounds();
@@ -85,7 +86,7 @@ int main(){
     rangeBox->setSelectedId(1,juce::sendNotificationSync);
     keyBox->setSelectedId(1,juce::sendNotificationSync);
     scaleBox->setSelectedId(1,juce::sendNotificationSync);
-    std::cout<<"GUI selector layout: 432 combinations; current knob bounds verified\n";
+    std::cout<<"GUI selector layout: 432 combinations; measured text and arrow bounds; current knob bounds verified\n";
 
     const juce::StringArray expected{"C / B#","C# / Db","D","D# / Eb","E / Fb","F / E#","F# / Gb","G","G# / Ab","A","A# / Bb","B / Cb"};
     for(int i=0;i<12;++i){
