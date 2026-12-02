@@ -15,7 +15,7 @@ public:
     using Snapshot=PlaylistIdentityRenderSnapshot;
     using Coordinator=PlaylistTransportTransitionReader<Snapshot>;
     using Exchange=Coordinator::Exchange;
-    struct Counts { uint32_t compared,transitions,rejected,mismatched; };
+    struct Counts { uint32_t compared,transitions,rejected,mismatched,loopBoundarySkipped; };
     PlaylistCallbackAudit(TrackID track,int capacity)
         :track_(std::move(track)),capacity_(std::max(1,capacity)),
          shadow_(2,capacity_),old_(2,capacity_),next_(2,capacity_) {}
@@ -61,6 +61,20 @@ public:
         block_=coordinator_.beginSegment(exchange_,position,count,rate,transportEpoch);
         position_=position;
     }
+    // Legacy graph renders one contiguous block and wraps only its cursor.
+    // Never certify that PCM as a sample-accurate loop segment.
+    static bool crossesLoopBoundary(int64_t position,int count,
+                                    int64_t start,int64_t end) noexcept
+    {
+        if(end<=start || count<=0)return false;
+        if(position<0 || start<0 || position>=end)return true;
+        return static_cast<int64_t>(count)>end-position;
+    }
+    void skipLoopBoundary() noexcept
+    {
+        reset();
+        if(gate_.load(std::memory_order_acquire)&1u)++loopBoundarySkipped_;
+    }
     void end() noexcept { block_={}; }
     void reset() noexcept { end();coordinator_.reset(); }
     void compare(const TrackID& track,int64_t position,int count,
@@ -95,7 +109,7 @@ public:
         if(different)++mismatched_;
     }
     Counts counts() const noexcept
-    { return {compared_.load(),transitions_.load(),rejected_.load(),mismatched_.load()}; }
+    { return {compared_.load(),transitions_.load(),rejected_.load(),mismatched_.load(),loopBoundarySkipped_.load()}; }
 private:
     static_assert(std::atomic<uint32_t>::is_always_lock_free);
     TrackID track_;
@@ -110,6 +124,6 @@ private:
     std::atomic<uint32_t> gate_{1};
     uint32_t observedGate_=0; // callback thread only
     bool freshPublication_=false; // single control thread only
-    std::atomic<uint32_t> compared_{0},transitions_{0},rejected_{0},mismatched_{0};
+    std::atomic<uint32_t> compared_{0},transitions_{0},rejected_{0},mismatched_{0},loopBoundarySkipped_{0};
 };
 }
