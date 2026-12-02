@@ -25,6 +25,11 @@ struct TrackPlaylistCompCore final
             clip->setPlaylistAudible(track == nullptr
                 || clip->getPlaylistId() == track->getPlaybackPlaylistId());
         }
+        // Invalidate conservatively after all flags are coherent, even when
+        // the flags did not change (recording may have added new PCM).
+        // No listener invocation, capture or allocation is introduced here.
+        for(auto* track:tracks.getAllTracks())
+            if(track)track->notePlaylistVisibilityPublished();
     }
 
     // Message-thread preflight: Audition is a listening aid, never an
