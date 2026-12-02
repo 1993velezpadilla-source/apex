@@ -22,7 +22,8 @@ public:
             output.buffer->getNumChannels()!=2 || output.startSample<0 ||
             output.numSamples<=0 || output.startSample>output.buffer->getNumSamples() ||
             output.numSamples>output.buffer->getNumSamples()-output.startSample ||
-            segmentBudget<=0) return false;
+            segmentBudget<=0 || !click.canProcessBlock(output.numSamples) ||
+            !controlRoom.canProcessBlock(output.numSamples)) return false;
         if (!master.beginSegmentedMeterBlock(output.numSamples)) return false;
 
         // Even a failed graph preflight must release the meter transaction.
