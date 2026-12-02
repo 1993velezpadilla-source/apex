@@ -73,6 +73,10 @@ public:
         publisher_.stage(generation_,{nullptr,Capture::Failure::InvalidContext});
     }
     bool current() const noexcept{return current_;}
+    bool matchesCurrent(uint64_t edit,double rate) const noexcept
+    {
+        return observed_ && current_ && readStamp(edit,rate)==observedStamp_;
+    }
     uint64_t publishedGeneration() const noexcept{return publisher_.publishedRevision();}
     Capture::Failure lastFailure() const noexcept{return lastFailure_;}
 private:
