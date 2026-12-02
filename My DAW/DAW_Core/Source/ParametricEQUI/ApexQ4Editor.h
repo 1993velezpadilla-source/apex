@@ -4734,8 +4734,10 @@ private:
         float slope = 12.0f;
         float attenuation = 0.0f;
         float threshold = -24.0f;
+        float spectralDensity = -1.0f; // negative means conventional dynamic EQ
     };
-    inline static constexpr std::array<const char*, 60> factoryNames {{
+    static constexpr int firstSpectralPreset = 60;
+    inline static constexpr std::array<const char*, 66> factoryNames {{
         "Vocal Foundation", "Lead Vocal Air", "Vocal Mud Control",
         "Vocal Presence Control", "Vocal De-ess Dynamic", "Vocal Warmth",
         "Kick Definition", "Bass Clarity", "Guitar Body", "Keys Air",
@@ -4787,11 +4789,22 @@ private:
         "Dynamic Low Shelf",
         "Dynamic High Shelf",
         "Hum 60 Hz Cleanup",
-        "Band Limited Monitor"
+        "Band Limited Monitor",
+        "Spectral Vocal Resonance", "Spectral De-ess",
+        "Spectral Low Mid Cleanup", "Spectral Presence Softener",
+        "Spectral Cymbal Smooth", "Spectral Mix Polish"
     }};
+    bool spectralPresetsReady() const noexcept
+    {
+        return processor_.isSpectralModeArmedForTesting()
+            && ! processor_.isSpectralRepreparePendingForTesting();
+    }
     bool loadFactoryPreset (int index)
     {
         if (index < 0 || index >= static_cast<int> (factoryNames.size()))
+            return false;
+        // Never silently fall back to conventional dynamics for a spectral recipe.
+        if (index >= firstSpectralPreset && ! spectralPresetsReady())
             return false;
         invalidateDetectorMenu();
         ++slopeMenuSerial_;
@@ -4855,6 +4868,16 @@ private:
                 put (dynamicAutoThresholdParameterIndex (slot), 0.0f);
                 put (dynamicFilterParameterIndex (slot), 1.0f);
                 put (dynamicParameterIndex (slot, DynamicBandOffset::Enable), 1.0f);
+                if (b.spectralDensity >= 0.0f)
+                {
+                    put (spectralBandParameterIndex (slot), 1.0f);
+                    put (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::DensityOverride), 1.0f);
+                    put (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::Density), b.spectralDensity);
+                    put (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::TiltOverride), 1.0f);
+                    put (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::Tilt), 1.0f);
+                    put (spectralAdaptiveTimingParameterIndex (slot), 1.0f);
+                    put (dynamicAutoThresholdParameterIndex (slot), 1.0f);
+                }
             }
             put (parameterIndex (slot, BandParameterOffset::Enabled), 1.0f);
         };
@@ -4921,6 +4944,12 @@ private:
             case 57: add ({ F::HighShelf, 8500, 0, 0.7f, 12, 2.5f, -22 }); break;
             case 58: add ({ F::Notch, 60, 0, 10.0f }); add ({ F::Notch, 120, 0, 10.0f }); break;
             case 59: add ({ F::LowCut, 300, 0, 0.707f, 24 }); add ({ F::HighCut, 3400, 0, 0.707f, 24 }); break;
+            case 60: add ({ F::Bell, 2400, 0, 1.3f, 12, 3.0f, -24, 0.60f }); break;
+            case 61: add ({ F::Bell, 6800, 0, 2.2f, 12, 4.0f, -26, 0.70f }); break;
+            case 62: add ({ F::Bell, 320, 0, 1.0f, 12, 3.0f, -24, 0.55f }); break;
+            case 63: add ({ F::Bell, 3900, 0, 1.5f, 12, 2.5f, -24, 0.65f }); break;
+            case 64: add ({ F::HighShelf, 7500, 0, 0.8f, 12, 3.0f, -24, 0.75f }); break;
+            case 65: add ({ F::Bell, 420, 0, 0.9f, 12, 1.2f, -20, 0.40f }); add ({ F::Bell, 3100, 0, 1.1f, 12, 1.5f, -20, 0.45f }); break;
             default: return false;
         }
         applyPresetSnapshot (target);
@@ -5028,15 +5057,18 @@ private:
     }
     void openPresetActions()
     {
-        juce::PopupMenu menu, vocal, drums, bass, instruments, mix, utility;
+        juce::PopupMenu menu, vocal, drums, bass, instruments, mix, utility, spectral;
+        const bool spectralReady = spectralPresetsReady();
         for (int i = 0; i < static_cast<int> (factoryNames.size()); ++i)
         {
-            auto& category = (i < 6 || (i >= 12 && i < 26)) ? vocal
+            auto& category = i >= firstSpectralPreset ? spectral
+                : (i < 6 || (i >= 12 && i < 26)) ? vocal
                 : (i == 6 || (i >= 26 && i < 33)) ? drums
                 : (i == 7 || (i >= 33 && i < 38)) ? bass
                 : (i == 8 || i == 9 || (i >= 38 && i < 46)) ? instruments
                 : (i == 10 || (i >= 46 && i < 53)) ? mix : utility;
-            category.addItem (100 + i, factoryNames[static_cast<std::size_t> (i)]);
+            category.addItem (100 + i, factoryNames[static_cast<std::size_t> (i)],
+                              i < firstSpectralPreset || spectralReady);
         }
         menu.addSubMenu ("Vocals", vocal);
         menu.addSubMenu ("Drums and Percussion", drums);
@@ -5044,6 +5076,15 @@ private:
         menu.addSubMenu ("Instruments", instruments);
         menu.addSubMenu ("Mix and Mastering", mix);
         menu.addSubMenu ("Dynamic and Utility", utility);
+        if (! spectralReady)
+        {
+            spectral.addSeparator();
+            if (! param (kSpectralArmParameter)->getBool())
+                spectral.addItem (5, "Arm spectral engine (restart audio)");
+            else
+                spectral.addItem (6, "Restart audio to activate", false);
+        }
+        menu.addSubMenu ("Spectral EQ", spectral);
         PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
         const auto userNames = store.names();
         juce::PopupMenu user, load, rename, remove;
@@ -5074,7 +5115,16 @@ private:
                 if (id == 2) e->switchCompare();
                 if (id == 3) e->resetToFlat();
                 if (id == 4) e->promptUserPresetName();
-                if (id >= 100 && id < 1000) e->loadFactoryPreset (id - 100);
+                if (id == 5)
+                {
+                    // User explicitly requests the prepare-latched engine.
+                    // No host restart, live PDC jump or recipe load is forced.
+                    if (! e->param (kSpectralArmParameter)->getBool())
+                        e->toggleParameter (kSpectralArmParameter);
+                    e->presetError ("Spectral engine armed. Restart the audio engine before loading spectral presets.");
+                }
+                if (id >= 100 && id < 1000 && ! e->loadFactoryPreset (id - 100))
+                    e->presetError ("Spectral engine not ready. Restart audio after arming it.");
                 if (id >= 1000 && id < 4000)
                 {
                     const int action = id / 1000;
