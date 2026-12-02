@@ -356,7 +356,7 @@ public:
         };
         attach (undo_, "UNDO"); attach (redo_, "REDO");
         attach (compare_, "A/B"); attach (copy_, "COPY");
-        attach (preset_, "Default Setting");
+        attach (preset_, "Presets");
         attach (phase_, "Zero Latency");
         attach (analyzer_, "ANALYZER: PRE + POST");
         attach (displayRange_, "12 dB");
@@ -1997,6 +1997,8 @@ public:
     void redoForTesting() { historyStep (1); }
     void createBandForTesting (juce::Point<float> pt) { createBand (pt); }
     void resetAllBandsForTesting() { resetToFlat(); }
+    bool loadFactoryPresetForTesting (int index) { return loadFactoryPreset (index); }
+    static int factoryPresetCountForTesting() noexcept { return 12; }
     void refreshForTesting() { curveDirty_ = true; sync(); repaint(); }
 
 private:
@@ -4628,22 +4630,163 @@ private:
         restore (compareCopy_);
         compareCopy_ = current;
     }
+    // Original APEX starting points; not imported third-party preset data.
+    // A preset changes the band bank only, preserving output, global bypass,
+    // processing phase, character, detector routing and spectral latency arm.
+    struct FactoryBand
+    {
+        FilterShape shape;
+        float hz, gain, q;
+        float slope = 12.0f;
+        float attenuation = 0.0f;
+        float threshold = -24.0f;
+    };
+    inline static constexpr std::array<const char*, 12> factoryNames {{
+        "Vocal Foundation", "Lead Vocal Air", "Vocal Mud Control",
+        "Vocal Presence Control", "Vocal De-ess Dynamic", "Vocal Warmth",
+        "Kick Definition", "Bass Clarity", "Guitar Body", "Keys Air",
+        "Mix Bus Gentle", "Rumble Cleanup"
+    }};
+    bool loadFactoryPreset (int index)
+    {
+        if (index < 0 || index >= static_cast<int> (factoryNames.size()))
+            return false;
+        invalidateDetectorMenu();
+        ++slopeMenuSerial_;
+        slope_.cancelPointer();
+        endSlopeEdit();
+        if (auditionHolding_)
+        {
+            processor_.endAudition (auditionToken_);
+            keyHolding_ = auditionHolding_ = false;
+        }
+        select (-1);
+        commitHistory();
+        auto target = capture();
+        const auto defaults = [&](int id)
+        {
+            target[static_cast<std::size_t> (id)] = param (id)->getDefaultValue();
+        };
+        const auto put = [&](int id, float units)
+        {
+            target[static_cast<std::size_t> (id)] = param (id)->toNormalised (units);
+        };
+        // Reset every per-band parameter, including disabled slots, before
+        // writing a recipe. No stale spectral / detector flags on reused bands.
+        for (int band = 0; band < kMaxBands; ++band)
+        {
+            for (int j = 0; j < kParametersPerBand; ++j)
+                defaults (parameterIndex (band, static_cast<BandParameterOffset> (j)));
+            for (int j = 0; j < kDynamicParametersPerBand; ++j)
+                defaults (dynamicParameterIndex (band, static_cast<DynamicBandOffset> (j)));
+            for (int j = 0; j < kDynamicFreeKeyParametersPerBand; ++j)
+                defaults (dynamicFreeKeyParameterIndex (band, static_cast<DynamicFreeKeyOffset> (j)));
+            for (int j = 0; j < kSpectralOverrideParametersPerBand; ++j)
+                defaults (spectralOverrideParameterIndex (band, static_cast<SpectralOverrideOffset> (j)));
+            defaults (placementParameterIndex (band));
+            defaults (dynamicFilterParameterIndex (band));
+            defaults (dynamicAutoThresholdParameterIndex (band));
+            defaults (dynamicSourceOverrideParameterIndex (band));
+            defaults (spectralAdaptiveTimingParameterIndex (band));
+            put (parameterIndex (band, BandParameterOffset::Enabled), 0.0f);
+            put (parameterIndex (band, BandParameterOffset::Bypass), 0.0f);
+            put (dynamicParameterIndex (band, DynamicBandOffset::Enable), 0.0f);
+            put (spectralBandParameterIndex (band), 0.0f);
+        }
+        int band = 0;
+        const auto add = [&](FactoryBand b)
+        {
+            if (band >= kMaxBands) return;
+            const int slot = band++;
+            put (parameterIndex (slot, BandParameterOffset::Shape), static_cast<float> (b.shape));
+            put (parameterIndex (slot, BandParameterOffset::Frequency), b.hz);
+            put (parameterIndex (slot, BandParameterOffset::Gain), b.gain);
+            put (parameterIndex (slot, BandParameterOffset::Q), b.q);
+            put (parameterIndex (slot, BandParameterOffset::Slope), b.slope);
+            put (placementParameterIndex (slot), static_cast<float> (ChannelPlacement::Stereo));
+            if (b.attenuation > 0.0f)
+            {
+                // Positive HOST range means downward attenuation; display
+                // sign is inverted by the editor, exactly like manual edits.
+                put (dynamicParameterIndex (slot, DynamicBandOffset::Range), b.attenuation);
+                put (dynamicParameterIndex (slot, DynamicBandOffset::Threshold), b.threshold);
+                put (dynamicAutoThresholdParameterIndex (slot), 0.0f);
+                put (dynamicFilterParameterIndex (slot), 1.0f);
+                put (dynamicParameterIndex (slot, DynamicBandOffset::Enable), 1.0f);
+            }
+            put (parameterIndex (slot, BandParameterOffset::Enabled), 1.0f);
+        };
+        using F = FilterShape;
+        switch (index)
+        {
+            case 0: add ({ F::LowCut, 75, 0, 0.707f }); add ({ F::Bell, 260, -2, 1.1f }); add ({ F::HighShelf, 11000, 1.5f, 0.7f }); break;
+            case 1: add ({ F::LowCut, 85, 0, 0.707f }); add ({ F::Bell, 350, -1.5f, 1.2f }); add ({ F::HighShelf, 12000, 3, 0.7f }); break;
+            case 2: add ({ F::Bell, 220, -2.5f, 1.1f }); add ({ F::Bell, 480, -1.5f, 1.5f }); break;
+            case 3: add ({ F::Bell, 3200, 0, 2.0f, 12, 3.0f, -22 }); break;
+            case 4: add ({ F::Bell, 6800, 0, 2.5f, 12, 5.0f, -24 }); break;
+            case 5: add ({ F::LowCut, 60, 0, 0.707f }); add ({ F::Bell, 160, 1.5f, 0.8f }); add ({ F::HighShelf, 9000, -1, 0.7f }); break;
+            case 6: add ({ F::LowCut, 28, 0, 0.707f }); add ({ F::Bell, 65, 2, 1.1f }); add ({ F::Bell, 350, -2, 1.4f }); add ({ F::Bell, 3500, 1.5f, 1.1f }); break;
+            case 7: add ({ F::LowCut, 28, 0, 0.707f }); add ({ F::Bell, 240, -2, 1.2f }); add ({ F::Bell, 900, 1.5f, 1.0f }); break;
+            case 8: add ({ F::LowCut, 90, 0, 0.707f }); add ({ F::Bell, 220, 1, 0.9f }); add ({ F::Bell, 2800, -1.5f, 1.8f }); break;
+            case 9: add ({ F::LowCut, 50, 0, 0.707f }); add ({ F::Bell, 350, -1, 1.0f }); add ({ F::HighShelf, 9000, 1.5f, 0.7f }); break;
+            case 10: add ({ F::LowShelf, 100, 0.7f, 0.7f }); add ({ F::Bell, 300, -0.7f, 1.0f }); add ({ F::HighShelf, 12000, 0.8f, 0.7f }); break;
+            case 11: add ({ F::LowCut, 35, 0, 0.707f, 24 }); break;
+            default: return false;
+        }
+        const auto write = [&](int id, float value)
+        {
+            auto* p = param (id);
+            if (p->getValue() == value) return;
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (value);
+            p->endChangeGesture();
+        };
+        // Disable old bands before changing their coefficients; enable the
+        // finished new bank last. Reuse the existing DSP smoothing path.
+        for (int i = 0; i < kMaxBands; ++i)
+            write (parameterIndex (i, BandParameterOffset::Enabled), 0.0f);
+        for (int id = 0; id < kNumParameters; ++id)
+        {
+            if (id < kBandParameterCount && id % kParametersPerBand == 0) continue;
+            write (id, target[static_cast<std::size_t> (id)]);
+        }
+        for (int i = 0; i < kMaxBands; ++i)
+        {
+            const int id = parameterIndex (i, BandParameterOffset::Enabled);
+            write (id, target[static_cast<std::size_t> (id)]);
+        }
+        commitHistory();
+        curveDirty_ = true;
+        select (0);
+        return true;
+    }
     void openPresetActions()
     {
-        juce::PopupMenu menu;
+        juce::PopupMenu menu, vocal, instruments, utility;
+        for (int i = 0; i < static_cast<int> (factoryNames.size()); ++i)
+        {
+            auto& category = i < 6 ? vocal : i < 10 ? instruments : utility;
+            category.addItem (100 + i, factoryNames[static_cast<std::size_t> (i)]);
+        }
+        menu.addSubMenu ("Vocals", vocal);
+        menu.addSubMenu ("Instruments", instruments);
+        menu.addSubMenu ("Mix / Utility", utility);
+        menu.addSeparator();
         menu.addItem (1, "Copy current EQ to A/B");
         menu.addItem (2, "Swap A/B", hasCopy_);
         menu.addItem (3, "Reset to flat");
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&preset_), [safe] (int id)
+            .withTargetComponent (&preset_).withMinimumWidth (190)
+            .withStandardItemHeight (getWidth() < 670 || usesLandscapeBandStrip() ? 40 : 30),
+            [safe] (int id)
         {
             if (auto* e = safe.getComponent())
             {
                 if (id == 1) e->copySnapshot();
                 if (id == 2) e->switchCompare();
-                if (id == 3)
-                    e->resetToFlat();
+                if (id == 3) e->resetToFlat();
+                if (id >= 100) e->loadFactoryPreset (id - 100);
                 e->curveDirty_ = true; e->repaint();
             }
         });
