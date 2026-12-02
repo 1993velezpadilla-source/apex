@@ -1074,52 +1074,9 @@ public:
 
         ++processCounter_;
 
-        // ===== APEX Automation Phase 1B integration ================================
-        // Drive the automation clock and evaluator before any audio processing reads
-        // parameter values for this block. The evaluator may update parameter values
-        // for any track currently in Read/Touch/Latch mode based on lane breakpoints;
-        // downstream code must see those updated values, NOT pre-block stale ones.
-        //
-        // This call is the ONLY thing that publishes transport-rolling state into
-        // the automation system. Without it the recorder's rolling check fails on
-        // every event and no writes ever land in lanes.
-        //
-        // Cost: one lock-free clock publish + a registry forEach that early-outs on
-        // parameters with no lane (zero-cost for unautomated params).
-        {
-            const double bpm_        = transport_->getTempo();
-            const double timeInSec_  = (sampleRate_ > 0.0)
-                                           ? (double) position / sampleRate_
-                                           : 0.0;
-            const double ppqPos_     = (timeInSec_ / 60.0) * bpm_;
-            const double ppqPerSamp_ = (sampleRate_ > 0.0)
-                                           ? (bpm_ / 60.0) / sampleRate_
-                                           : 0.0;
-
-#if APEX_AUDIO_DEBUG_LOGS
-            {
-                static int blockCount = 0;
-                ++blockCount;
-                if (blockCount % 90 == 0)
-                {
-                    juce::Logger::writeToLog (
-                        juce::String ("[AUTO-CLOCK] block#") + juce::String (blockCount)
-                        + " ppq=" + juce::String (ppqPos_)
-                        + " bpm=" + juce::String (bpm_)
-                        + " sr="  + juce::String (sampleRate_)
-                        + " rolling=" + juce::String ((int) isPlaying));
-                }
-            }
-#endif
-
-            apex::automation::AutomationSystem::getInstance()
-                .onAudioBlockStart (ppqPos_, ppqPerSamp_, isPlaying);
-        }
-        // ===== End Phase 1B automation integration =================================
-
-        const auto playheadSnapshot = buildPluginTransportSnapshot(position, isPlaying);
-        if (pluginPlayheadInfo_ != nullptr)
-            pluginPlayheadInfo_->updateSnapshot(playheadSnapshot);
+        // Publish one timeline snapshot for automation and hosted plugins.
+        // Preserve the real transport view for the legacy stop-fade block.
+        const auto playheadSnapshot=publishLiveSegmentTimeline(position,isPlaying);
 
         pluginPlayheadDebugSampleCounter_ += numSamples;
         const int64_t debugIntervalSamples = (int64_t)juce::jmax(1.0, sampleRate_);
@@ -2204,6 +2161,21 @@ private:
         lastClipUsingTunedAudio_.clear();
         lastClipSourceSampleRate_.clear();
         resampleReadStateMap_.clear();
+    }
+
+    // Call once before graph dispatch for each contiguous live segment.
+    // The existing callback still calls this once for the whole block.
+    // Reuse one tempo/position read so automation and hosted plugins agree.
+    PluginTransportSnapshot publishLiveSegmentTimeline(SamplePosition position,bool rolling)
+    {
+        const auto snapshot=buildPluginTransportSnapshot(position,rolling);
+        const double ppqPerSample=snapshot.sampleRate>0.0
+            ? (snapshot.bpm/60.0)/snapshot.sampleRate:0.0;
+        apex::automation::AutomationSystem::getInstance().onAudioBlockStart(
+            snapshot.ppqPosition,ppqPerSample,snapshot.isPlaying);
+        if(pluginPlayheadInfo_!=nullptr)
+            pluginPlayheadInfo_->updateSnapshot(snapshot);
+        return snapshot;
     }
 
     PluginTransportSnapshot buildPluginTransportSnapshot(SamplePosition position, bool isPlaying) const
