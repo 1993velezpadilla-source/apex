@@ -7,7 +7,19 @@ out = pathlib.Path("v3-startup-evidence")
 out.mkdir(exist_ok=True)
 def adb(*args, check=True):
     return subprocess.run(["adb", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=check, timeout=90).stdout
+# The emulator runner can report boot complete before device-profile overlays
+# finish applying. A UI-mode change during first launch recreates JuceActivity
+# and JUCE can exit the process cleanly. Settle the device before cold launch;
+# keep all existing foreground, PID and screenshot gates strict.
+adb("shell", "cmd", "wait-for-broadcast-idle")
 adb("install", "-r", sys.argv[1])
+adb("shell", "cmd", "wait-for-broadcast-idle")
+pre_auto=adb("shell","settings","get","system","accelerometer_rotation").decode().strip()
+pre_rotation=adb("shell","settings","get","system","user_rotation").decode().strip()
+adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+adb("shell", "settings", "put", "system", "user_rotation", "0")
+adb("shell", "cmd", "wait-for-broadcast-idle")
+time.sleep(5)
 adb("shell", "am", "force-stop", package)
 adb("logcat", "-b", "all", "-c")
 with (out/"launch-live.log").open("wb") as stream:
@@ -84,8 +96,8 @@ with (out/"launch-live.log").open("wb") as stream:
             assert min(pink,cyan,violet)>5,"Missing native APEX editor accents"
             assert initial_pid in adb("shell","pidof",package).decode().split(),"Editor process restarted"
 
-        old_auto=adb("shell","settings","get","system","accelerometer_rotation").decode().strip()
-        old_rotation=adb("shell","settings","get","system","user_rotation").decode().strip()
+        old_auto=pre_auto
+        old_rotation=pre_rotation
         try:
             adb("shell","settings","put","system","accelerometer_rotation","0")
             adb("shell","settings","put","system","user_rotation","0")
