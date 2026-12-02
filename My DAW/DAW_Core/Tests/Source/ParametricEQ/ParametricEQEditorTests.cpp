@@ -80,6 +80,7 @@ public:
         testEmbeddedPresetOptions();
         testMobileExplicitBandHud();
         testExternalAnalyzerModeTransitions();
+        testBandResponseCache();
         testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
@@ -399,6 +400,60 @@ private:
             expect (! editor->bandHudVisibleForTesting());
         }
     }
+    void testBandResponseCache()
+    {
+        beginTest ("response cache reuses unchanged bands and matches uncached DSP response");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        for (int band = 0; band < 6; ++band)
+            enableBell (*processor, band, 250.0f * (band + 1), 3.0f, 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (480, 568);
+        editor->rebuildResponseForTesting();
+        std::array<unsigned int, 6> builds {};
+        for (int band = 0; band < 6; ++band)
+            builds[static_cast<std::size_t> (band)] = editor->bandResponseBuildsForTesting (band);
+        for (int step = 0; step < 8; ++step)
+        {
+            setUnits (*processor, parameterIndex (2, BandParameterOffset::Gain),
+                      -4.0f + static_cast<float> (step));
+            editor->rebuildResponseForTesting();
+        }
+        for (int band = 0; band < 6; ++band)
+        {
+            expect (editor->bandResponseBuildsForTesting (band)
+                == builds[static_cast<std::size_t> (band)] + (band == 2 ? 8u : 0u));
+            expect (editor->responseCacheErrorForTesting (band) < 1.0e-8);
+            builds[static_cast<std::size_t> (band)] = editor->bandResponseBuildsForTesting (band);
+        }
+        editor->setSize (480, 800);
+        editor->rebuildResponseForTesting();
+        for (int band = 0; band < 6; ++band)
+            expect (editor->bandResponseBuildsForTesting (band) == builds[static_cast<std::size_t> (band)]);
+        editor->setSize (900, 500);
+        editor->rebuildResponseForTesting();
+        for (int band = 0; band < 6; ++band)
+        {
+            expect (editor->bandResponseBuildsForTesting (band) == builds[static_cast<std::size_t> (band)] + 1u);
+            expect (editor->responseCacheErrorForTesting (band) < 1.0e-8);
+        }
+        setUnits (*processor, parameterIndex (2, BandParameterOffset::Bypass), 1.0f);
+        editor->rebuildResponseForTesting();
+        const auto before = editor->bandResponseBuildsForTesting (2);
+        setUnits (*processor, parameterIndex (2, BandParameterOffset::Bypass), 0.0f);
+        editor->rebuildResponseForTesting();
+        expect (editor->bandResponseBuildsForTesting (2) == before + 1u);
+        expect (editor->responseCacheErrorForTesting (2) < 1.0e-8);
+        setUnits (*processor, kDesignModeParameter, 1.0f);
+        editor->rebuildResponseForTesting();
+        for (int band = 0; band < 6; ++band)
+            expect (editor->responseCacheErrorForTesting (band) < 1.0e-8);
+        processor->prepareToPlay (44100.0, 512);
+        editor->rebuildResponseForTesting();
+        for (int band = 0; band < 6; ++band)
+            expect (editor->responseCacheErrorForTesting (band) < 1.0e-8);
+    }
+
     void testExternalAnalyzerModeTransitions()
     {
         beginTest ("external FFT mode changes retire frozen traces and peaks before fresh PCM");
