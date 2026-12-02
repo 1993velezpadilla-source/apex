@@ -138,6 +138,25 @@ jobs:
           retention-days: 14
       - name: Run complete test suite
         run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
+      - name: Verify six Prism EQ mobile HUD captures
+        if: github.head_ref == 'feature/mobile-portrait-prism-eq-20261202' || github.ref_name == 'feature/mobile-portrait-prism-eq-20261202'
+        run: |
+          $dir = Join-Path $env:GITHUB_WORKSPACE 'apex-eq-ui-snapshots'
+          $open = @(Get-ChildItem -LiteralPath $dir -Filter 'APEX-EQ-MOBILE-HUD-OPEN-*.png' -File -ErrorAction Stop)
+          $closed = @(Get-ChildItem -LiteralPath $dir -Filter 'APEX-EQ-MOBILE-HUD-CLOSED-*.png' -File -ErrorAction Stop)
+          if ($open.Count -ne 3 -or $closed.Count -ne 3) { throw 'Expected three OPEN and three CLOSED HUD captures' }
+          foreach ($image in $open) {
+            $pair = Join-Path $dir ($image.Name.Replace('-OPEN-', '-CLOSED-'))
+            if ($image.Length -le 0 -or -not (Test-Path -LiteralPath $pair -PathType Leaf) -or (Get-Item -LiteralPath $pair).Length -le 0) { throw "Invalid HUD capture pair: $($image.Name)" }
+          }
+      - name: Publish real Prism EQ mobile HUD captures
+        if: ${{ always() && (github.head_ref == 'feature/mobile-portrait-prism-eq-20261202' || github.ref_name == 'feature/mobile-portrait-prism-eq-20261202') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Prism-EQ-Mobile-HUD-${{ github.sha }}
+          path: apex-eq-ui-snapshots/APEX-EQ-MOBILE-HUD-*.png
+          if-no-files-found: warn
+          retention-days: 14
       - name: Smoke real APEX GUI and project automation persistence
         run: .\Scripts\smoke_apex_app_launch.ps1 -Configuration ${{ matrix.configuration }}
       - name: Preserve test results
