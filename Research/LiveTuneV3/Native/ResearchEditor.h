@@ -29,7 +29,7 @@ public:
     explicit MonitorHeaderButton(bool settings=false):isSettings(settings){}
     void setMonitorPowerState(bool live){
         setToggleState(live,juce::dontSendNotification);
-        const auto name=live?"Power off monitor":"Power on monitor";
+        const auto name=live?"Bypass pitch correction":"Enable pitch correction";
         setButtonText(name);setTitle(name);setTooltip(name);
         repaint();
     }

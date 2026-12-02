@@ -17,9 +17,11 @@ public:
             button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffa6adbc));
         }
         stopButton.onClick=[this]{
-            if(listening){stop();return;}
-            startListening();
-            if(!listening){showAudio=true;resized();}
+            // Power is effect bypass only. Never navigate, request permission,
+            // stop the callback, or open a device from this control.
+            if(!listening||!monitor||!monitor->isArmed())return;
+            monitor->setEffectEnabled(!monitor->isEffectEnabled());
+            updateButtons();
         };
         addAndMakeVisible(status);status.setJustificationType(juce::Justification::centredLeft);
         status.setText("Muted - configure audio.",juce::dontSendNotification);
@@ -38,7 +40,7 @@ public:
         headphones.onClick=[this]{if(!headphones.getToggleState())stop();updateButtons();};
         audioPage.addAndMakeVisible(start);
         start.setButtonText("START WET MONITOR");
-        start.onClick=[this]{startListening();};
+        start.onClick=[this]{if(listening)stop();else startListening();};
 
         showAudio=!ensureEditor();updateButtons();setSize(360,700);startTimerHz(5);
     }
@@ -130,9 +132,10 @@ private:
     }
     void updateButtons(){
         configure.setEnabled(foreground&&!configured&&!permissionPending);
-        start.setEnabled(foreground&&configured&&!listening&&headphones.getToggleState());
-        stopButton.setVisible(true);stopButton.setEnabled(foreground&&!permissionPending);
-        stopButton.setMonitorPowerState(listening);
+        start.setButtonText(listening?"STOP MONITOR":"START WET MONITOR");
+        start.setEnabled(listening||(foreground&&configured&&headphones.getToggleState()));
+        stopButton.setVisible(true);stopButton.setEnabled(foreground&&listening&&monitor&&monitor->isArmed());
+        stopButton.setMonitorPowerState(listening&&monitor&&monitor->isArmed()&&monitor->isEffectEnabled());
         if(selector)selector->setEnabled(foreground&&configured&&!listening);
     }
     // First visible screen is UI-only; no device enumeration at startup.

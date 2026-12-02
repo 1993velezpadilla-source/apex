@@ -134,7 +134,7 @@ int main(){
         power.setVisible(true);
         for(bool live:{false,true,false,true}){
             power.setMonitorPowerState(live);
-            if(!power.isVisible()||power.getToggleState()!=live||power.getButtonText()!=(live?"Power off monitor":"Power on monitor"))return fail(70,__LINE__);
+            if(!power.isVisible()||power.getToggleState()!=live||power.getButtonText()!=(live?"Bypass pitch correction":"Enable pitch correction"))return fail(70,__LINE__);
         }
     }
     std::cout<<"Compact menus: all 4/12/3 items visible at five sizes, selection and reopen verified; persistent power states verified\n";

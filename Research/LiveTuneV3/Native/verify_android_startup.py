@@ -160,11 +160,10 @@ with (out/"launch-live.log").open("wb") as stream:
             adb("shell","settings","put","system","accelerometer_rotation","0")
             adb("shell","settings","put","system","user_rotation","0")
             time.sleep(2)
-            # Power stays available on cold muted startup. Without explicit
-            # device/headphone confirmation it must open settings, not arm.
-            tap_named("power on monitor")
+            # Bypass must never navigate to settings or open a device.
+            # On cold startup the power icon is visible but inactive.
+            tap_named("enable pitch correction")
             time.sleep(1)
-            tap_named("back to live tune")
             tap_named("audio settings")
             time.sleep(1)
             tap_named("back to live tune")
