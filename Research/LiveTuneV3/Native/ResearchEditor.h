@@ -74,9 +74,13 @@ class ResearchEditor final : public juce::AudioProcessorEditor {
             g.setColour(base().darker(.8f));g.fillEllipse(r.translated(0,2));
             juce::ColourGradient rim(juce::Colour(0xff465064),r.getTopLeft(),base(),r.getBottomRight(),false);
             rim.addColour(.43,juce::Colour(0xff222b39));g.setGradientFill(rim);g.fillEllipse(r);
+            g.setColour(juce::Colour(0xff465064).withAlpha(.65f));g.drawEllipse(r.reduced(.6f),1.f);
             auto face=r.reduced(d*.085f);
             g.setGradientFill(juce::ColourGradient(raised(),face.getTopLeft(),base(),face.getBottomRight(),false));
             g.fillEllipse(face);g.setColour(border());g.drawEllipse(face,1.f);
+            // Restrained machined lip, with accent only at the lower edge.
+            juce::Path lip;lip.addCentredArc(c.x,c.y,face.getWidth()*.5f-1,face.getHeight()*.5f-1,0.f,2.55f,3.73f,true);
+            g.setColour(a.withAlpha(.28f));g.strokePath(lip,juce::PathStrokeType(1.f));
             const float arcR=radius*.86f,stroke=std::max(3.f,d*.058f);
             juce::Path track;track.addCentredArc(c.x,c.y,arcR,arcR,0,start,end,true);
             g.setColour(juce::Colour(0xff374050));g.strokePath(track,juce::PathStrokeType(stroke));
@@ -90,12 +94,11 @@ class ResearchEditor final : public juce::AudioProcessorEditor {
             g.setColour(a);g.drawLine(c.x+dx*(arcR-stroke*.65f),c.y+dy*(arcR-stroke*.65f),c.x+dx*(arcR+stroke*.55f),c.y+dy*(arcR+stroke*.55f),std::max(2.f,d*.018f));
             if(hero){
                 g.setColour(muted());g.setFont(font(std::clamp(d*.078f,9.f,16.f),true));
-                g.drawText("RETUNE",face.withHeight(d*.10f).withY(c.y-d*.18f).toNearestInt(),juce::Justification::centred);
-                g.drawText("SPEED",face.withHeight(d*.10f).withY(c.y-d*.08f).toNearestInt(),juce::Justification::centred);
+                g.drawText("RETUNE SPEED",face.withHeight(d*.12f).withY(c.y-d*.15f).toNearestInt(),juce::Justification::centred);
             }
             const auto value=hero?juce::String(s.getValue(),1)+" ms":juce::String(juce::roundToInt(s.getValue()*100.))+"%";
             g.setColour(ink());g.setFont(font(std::clamp(d*(hero?.15f:.22f),13.f,34.f),true));
-            auto valueBounds=face.withHeight(d*.27f).withY(c.y+(hero?.055f:-.135f)*d).reduced(d*.04f,0);
+            auto valueBounds=face.withHeight(d*.27f).withY(c.y+(hero?-.005f:-.135f)*d).reduced(d*.04f,0);
             g.drawFittedText(value,valueBounds.toNearestInt(),juce::Justification::centred,1);
         }
         juce::Font getComboBoxFont(juce::ComboBox& c) override{
@@ -196,6 +199,11 @@ public:
             if(i==3)k.setTextValueSuffix(" Hz");
             addAndMakeVisible(k);
             sliderLinks[i]=std::make_unique<SliderAttachment>(state,ids[i],k);
+            if(i==3){
+                k.textFromValueFunction=[](double v){return juce::String(v,2)+" Hz";};
+                k.valueFromTextFunction=[](const juce::String& t){return t.getDoubleValue();};
+                k.updateText();
+            }
         }
         const std::array<const char*,3> choiceIds{"range","key","scale"};
         const std::array<const char*,3> choiceNames{"Vocal Range","Key","Scale"};
@@ -216,6 +224,8 @@ public:
         addAndMakeVisible(settings);
         settings.onClick=[this]{setAdvanced(!advanced);};
         addAndMakeVisible(resetA4);resetA4.setComponentID("resetA4");
+        resetA4.setColour(juce::TextButton::buttonColourId,raised());
+        resetA4.setColour(juce::TextButton::textColourOffId,ink());
         resetA4.onClick=[this]{knobs[3].setValue(440.,juce::sendNotificationSync);};
         setResizable(true,true);setResizeLimits(300,220,1600,1200);setSize(420,520);setAdvanced(false);
     }
@@ -248,8 +258,11 @@ public:
         g.setColour(violet());g.drawHorizontalLine(7,b.getRight()-48,b.getRight()-16);
         eye(g,{cx-76,13,34,19});g.setColour(ink());g.setFont(font(20.f,true));
         g.drawText("APEX",juce::Rectangle<int>(int(cx-36),8,74,30),juce::Justification::centredLeft);
-        g.setFont(font(18.f,true));g.drawText("LIVE TUNE",int(cx-77),35,136,26,juce::Justification::centred);
-        g.setFont(font(10.f,true));g.setColour(magenta());g.drawText("V3",int(cx+59),39,23,20,juce::Justification::centredLeft);
+        const auto titleFont=font(18.f,true);
+        const int titleW=juce::roundToInt(std::ceil(titleFont.getStringWidthFloat("LIVE TUNE")));
+        const int titleX=int(cx)-(titleW+24)/2;
+        g.setFont(titleFont);g.drawText("LIVE TUNE",titleX,35,titleW+2,26,juce::Justification::centredLeft);
+        g.setFont(font(10.f,true));g.setColour(magenta());g.drawText("V3",titleX+titleW+6,39,18,20,juce::Justification::centredLeft);
         g.setColour(border());g.drawHorizontalLine(63,b.getX()+14,b.getRight()-14);
         g.setColour(cyan().withAlpha(.8f));g.drawHorizontalLine(63,cx-24,cx+24);
         if(advanced){
@@ -278,6 +291,10 @@ public:
         choices[1].setBounds(selectors.removeFromLeft(keyW));
         choices[2].setBounds(selectors);
         if(getWidth()>getHeight()*1.15f){
+            // Center the three-knob group instead of stretching the side knobs
+            // toward the edges on a wide, shallow phone display.
+            const int groupW=std::min(body.getWidth(),std::max(1,body.getHeight()*3));
+            body=body.withSizeKeepingCentre(groupW,body.getHeight());
             auto left=body.removeFromLeft(body.getWidth()*29/100);
             auto right=body.removeFromRight(left.getWidth());
             const int heroD=std::min(body.getWidth(),body.getHeight());
@@ -290,7 +307,8 @@ public:
             side(left,1);side(right,2);knobs[0].setBounds(body);
         }else{
             auto hero=body.removeFromTop(body.getHeight()*58/100);
-            knobs[0].setBounds(hero);
+            const int heroD=std::min({hero.getWidth(),hero.getHeight(),getWidth()*72/100});
+            knobs[0].setBounds(hero.withSizeKeepingCentre(heroD,heroD));
             auto left=body.removeFromLeft(body.getWidth()/2);
             labels[0].setBounds(left.removeFromTop(20));labels[1].setBounds(body.removeFromTop(20));
             knobs[1].setBounds(left);knobs[2].setBounds(body);
