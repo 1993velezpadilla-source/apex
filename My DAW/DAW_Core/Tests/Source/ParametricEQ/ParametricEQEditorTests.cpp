@@ -69,6 +69,7 @@ public:
     void runTest() override
     {
         testApexQ4CleanRoomProductionEditor();
+        testNativeFactoryPresets();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
         testPremiumDockWorkspace();
@@ -109,6 +110,68 @@ public:
     }
 
 private:
+    void testNativeFactoryPresets()
+    {
+        beginTest ("native factory presets replace stale band state, preserve globals and undo atomically");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 1333.0f, 1.0f, 1.0f);
+        setUnits (*processor, spectralBandParameterIndex (0), 1.0f);
+        setUnits (*processor, dynamicFreeKeyParameterIndex (0, DynamicFreeKeyOffset::Enable), 1.0f);
+        setUnits (*processor, kOutputGainParameter, -2.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (480, 800);
+        const auto read = [&] (int id) { return processor->getParametricEQParameter (id)->getValue(); };
+        const auto units = [&] (int id) { return processor->getParametricEQParameter (id)->getUnitsValue(); };
+        const auto snapshot = [&]
+        {
+            std::array<float, kNumParameters> state {};
+            for (int i = 0; i < kNumParameters; ++i)
+                state[static_cast<std::size_t> (i)] = read (i);
+            return state;
+        };
+        const auto original = snapshot();
+        expect (! editor->loadFactoryPresetForTesting (-1));
+        expect (! editor->loadFactoryPresetForTesting (editor->factoryPresetCountForTesting()));
+        expect (snapshot() == original, "invalid preset IDs must not mutate the instance");
+        constexpr std::array<int, 12> counts {{ 3, 3, 2, 1, 1, 3, 4, 3, 3, 3, 3, 1 }};
+        for (int i = 0; i < editor->factoryPresetCountForTesting(); ++i)
+        {
+            const auto before = snapshot();
+            expect (editor->loadFactoryPresetForTesting (i));
+            const auto loaded = snapshot();
+            expectEquals (editor->activeBandsForTesting(), counts[static_cast<std::size_t> (i)]);
+            for (int id : { kOutputGainParameter, kPhaseModeParameter, kSpectralArmParameter,
+                            kGlobalBypassParameter, kCharacterModeParameter })
+                expectEquals (read (id), original[static_cast<std::size_t> (id)]);
+            for (int band = 0; band < kMaxBands; ++band)
+            {
+                expect (! processor->getParametricEQParameter (spectralBandParameterIndex (band))->getBool());
+                expect (! processor->getParametricEQParameter (
+                    dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::Enable))->getBool());
+                const bool expectedDynamic = band == 0 && (i == 3 || i == 4);
+                expect (processor->getParametricEQParameter (
+                    dynamicParameterIndex (band, DynamicBandOffset::Enable))->getBool() == expectedDynamic);
+            }
+            if (i == 4)
+            {
+                expectWithinAbsoluteError (units (parameterIndex (0, BandParameterOffset::Frequency)), 6800.0f, 2.0f);
+                expectWithinAbsoluteError (units (dynamicParameterIndex (0, DynamicBandOffset::Range)), 5.0f, 0.01f);
+            }
+            expect (editor->sendKeyboardShortcutForTesting (juce::KeyPress (
+                'z', juce::ModifierKeys (juce::ModifierKeys::ctrlModifier), 0)));
+            expect (snapshot() == before, "one Undo restores the complete previous EQ state");
+            expect (editor->sendKeyboardShortcutForTesting (juce::KeyPress (
+                'y', juce::ModifierKeys (juce::ModifierKeys::ctrlModifier), 0)));
+            expect (snapshot() == loaded, "one Redo restores the preset");
+        }
+        juce::MemoryBlock state;
+        processor->getStateInformation (state);
+        auto restored = std::make_unique<Processor>();
+        restored->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+        for (int i = 0; i < kNumParameters; ++i)
+            expectWithinAbsoluteError (restored->getParametricEQParameter (i)->getValue(), read (i), 0.0001f);
+    }
     void testSpectralDensityGestures()
     {
         beginTest ("continuous spectral density inherits until changed; undo and stale gestures");
