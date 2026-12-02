@@ -1346,7 +1346,7 @@ public:
         // contextual strip, never a large persistent parameter sheet.
         // Preserve 44px+ touch controls and a fully-visible 20px text box.
         const bool shortWide = usesLandscapeBandStrip();
-        const bool compactMobile = mobileHudMode() && (phone || shortWide);
+        const bool compactMobile = mobileHudMode();
         const int controlWidth = std::min (
             compactMobile ? 304 : narrow ? 302 : ((phone || shortWide) ? 344 : 382), w - 18);
         // Preserve large dials whenever a collision-free placement exists.
@@ -1508,7 +1508,7 @@ public:
         }
         } // floating rollback layout
         const int px = panel_.getX(), py = panel_.getY();
-        if (phone || shortWide)
+        if (phone || shortWide || compactMobile)
         {
             // One touch strip for portrait and short landscape. Keep all
             // six direct actions in the same order through orientation changes.
@@ -1543,7 +1543,7 @@ public:
             closeBand_.setBounds (px + 352, py + 7, 26, 30);
             dynamic_.setVisible (bandHudVisible());
         }
-        const bool touchStrip = phone || shortWide;
+        const bool touchStrip = phone || shortWide || compactMobile;
         const int sliderY = py + (touchStrip ? 49 : dock ? 45 : 43);
         // Compact centred cluster: independent hit rectangles and editable
         // readouts, rather than stretching the three dials across the toolbar.
@@ -3500,7 +3500,7 @@ private:
     }
     bool isWideUnifiedDynamics() const noexcept
     {
-        return ! usesPremiumDock() && dynamicExpanded_ && selected_ >= 0
+        return ! mobileHudMode() && ! usesPremiumDock() && dynamicExpanded_ && selected_ >= 0
             && getWidth() >= 1280 && graph_.getHeight() >= 460;
     }
     void layoutDynamicControls()
@@ -3679,6 +3679,7 @@ private:
         // The selected strip is 450px wide while the dynamics card is at
         // least 260px wide. At <=300px host height, keeping BOTH overlays
         // visible cannot be reliably collision-free across band positions.
+        if (mobileHudMode()) return dynamicExpanded_ && selected_ >= 0;
         if (usesPremiumDock()) return dynamicExpanded_ && selected_ >= 0 && getWidth() < 720;
         return dynamicExpanded_ && selected_ >= 0
             && (getWidth() < 460
@@ -3697,7 +3698,7 @@ private:
         }};
         for (auto* widget : widgets)
             widget->setVisible (visible);
-        if (visible && (usesLandscapeBandStrip() || getWidth() < 670))
+        if (visible && (mobileHudMode() || usesLandscapeBandStrip() || getWidth() < 670))
         {
             // Both controls remain in MORE; DYN is always a direct action.
             slope_.setVisible (false);
