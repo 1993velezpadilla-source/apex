@@ -1,5 +1,6 @@
 #pragma once
 #include "PlaylistIdentityTransitionRender.h"
+#include "PlaylistLoopSegmentPlan.h"
 #include <atomic>
 #include <cmath>
 
@@ -67,8 +68,9 @@ public:
                                     int64_t start,int64_t end) noexcept
     {
         if(end<=start || count<=0)return false;
-        if(position<0 || start<0 || position>=end)return true;
-        return static_cast<int64_t>(count)>end-position;
+        if(position>=end)return true; // legacy starts at the unnormalized cursor
+        const auto plan=PlaylistLoopSegmentPlan::make(position,count,true,start,end,1);
+        return plan.status()!=PlaylistLoopSegmentPlan::Status::Ready;
     }
     void skipLoopBoundary() noexcept
     {
