@@ -243,9 +243,61 @@ public:
             expect(panel.selectWholeClipAtSample(lanes[0],350));
         }
         else expect(false);
+        beginTest("Timeline move uses the same snap callback for preview and committed destination");
+        clip->setTimeStretch(1.0f);
+        int moveCalls=0,snapCalls=0;
+        panel.onSnapTimelineMove=[&](int64_t from,int64_t raw)
+        {
+            expectEquals(from,int64_t(100));expectEquals(raw,int64_t(200));
+            ++snapCalls;return int64_t(240);
+        };
+        panel.onTimelineMoveChecked=[&](const DAW::TrackID& id,const juce::String& lane,
+            const DAW::ClipID& clipId,int64_t from,int64_t to)
+        {
+            expectEquals(id,track->getID());expectEquals(lane,lanes[0]);
+            expectEquals(clipId,clip->getID());expectEquals(from,int64_t(100));
+            expectEquals(to,int64_t(240));++moveCalls;return true;
+        };
+        auto altEvent=[&](int x)
+        {
+            return juce::MouseEvent(source,{float(x),20.f},
+                juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier|juce::ModifierKeys::altModifier),
+                1,0,0,0,0,&panel,&panel,juce::Time::getCurrentTime(),{291.f,20.f},
+                juce::Time::getCurrentTime(),1,true);
+        };
+        panel.mouseDown(altEvent(291));panel.mouseDrag(altEvent(391));panel.mouseUp(altEvent(391));
+        expectEquals(moveCalls,1);expect(snapCalls>=2);
+        panel.mouseDown(altEvent(291));panel.mouseDrag(altEvent(391));
+        expect(panel.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)));
+        panel.mouseUp(altEvent(391));expectEquals(moveCalls,1);
     }
 };
 static PlaylistWorkflowTests playlistWorkflowTests;
+
+class PlaylistMoveSnapTests final : public juce::UnitTest
+{
+public:
+    PlaylistMoveSnapTests():juce::UnitTest("playlist.move.snap.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        DAW::TrackManager tracks;DAW::ClipManager clips;DAW::AudioFileManager files;
+        ArrangementEditor::ArrangementViewCore core;
+        core.setAudioEngineBridge(&clips,&files,&tracks,48000,nullptr,nullptr);
+        core.setTempoBpm(120.0);
+        beginTest("Alternate clip move follows arranger grid and horizontal lock");
+        core.setSnapMode(ArrangementEditor::SnapMode::Free);
+        expectEquals(core.snapPlaylistMoveDestination(1000,13500),int64_t(13500));
+        core.setSnapMode(ArrangementEditor::SnapMode::Quarter);
+        expectEquals(core.snapPlaylistMoveDestination(1000,13500),int64_t(24000));
+        core.setSnapMode(ArrangementEditor::SnapMode::Sixteenth);
+        expectEquals(core.snapPlaylistMoveDestination(1000,13500),int64_t(12000));
+        core.toggleHorizontalLock();
+        expectEquals(core.snapPlaylistMoveDestination(1000,13500),int64_t(1000));
+        expectEquals(core.snapPlaylistMoveDestination(1000,-1),int64_t(-1));
+    }
+};
+static PlaylistMoveSnapTests playlistMoveSnapTests;
 
 // Use the actual Main and alternate renderers with the same source, rather
 // than testing a second implementation of the coordinate formula. The high

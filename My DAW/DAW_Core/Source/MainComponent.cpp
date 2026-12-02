@@ -2300,6 +2300,10 @@ MainComponent::MainComponent()
         return activeExportLifecycleGeneration_ == 0 && arrangement_
             && arrangement_->splitAlternatePlaylistClipChecked(track,lane,cursor);
     };
+    playlistPanel_->onSnapTimelineMove = [this](int64_t original,int64_t requested)->int64_t
+    {
+        return arrangement_ ? arrangement_->snapPlaylistMoveDestination(original,requested) : -1;
+    };
     playlistPanel_->onTimelineMoveChecked = [this](const DAW::TrackID& track,
         const juce::String& lane,const DAW::ClipID& id,int64_t from,int64_t to)
     {
