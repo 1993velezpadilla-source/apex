@@ -1278,15 +1278,27 @@ private:
                     expect (mainHud.contains (bounds),
                         "every VISIBLE responsive HUD control must fit"
                         " after closing DYNAMIC EQ");
-            if (size.x < 460)
-                expect (buttons[2].isEmpty() && buttons[3].isEmpty()
-                        && buttons[7].isEmpty(),
-                    "narrow portrait must keep slope, placement, DYN hidden"
-                    " after reopening the regular HUD");
-            else if (size.x < 670)
-                expect (buttons[3].isEmpty() && buttons[7].isEmpty(),
-                    "phone landscape/480 width must not resurrect placement"
-                    " and DYN controls at stale desktop coordinates");
+            // V5.3 deliberately promotes DYN to a direct action in both
+            // phone orientations. Keep the stale-bounds regression, but
+            // require the new six-action touch strip rather than hiding DYN.
+            if (size.x < 670 || (size.x >= 720 && size.y <= 420))
+            {
+                expect (buttons[2].isEmpty() && buttons[3].isEmpty(),
+                    "touch strip hides slope and placement (available in MORE)");
+                constexpr std::array<int, 6> order {{ 0, 1, 7, 4, 5, 6 }};
+                int lastRight = mainHud.getX();
+                for (const int action : order)
+                {
+                    const auto bounds = buttons[static_cast<std::size_t> (action)];
+                    expect (! bounds.isEmpty() && mainHud.contains (bounds),
+                        "all six direct touch actions including DYN must remain live after CLOSE");
+                    expect (bounds.getWidth() >= 44 && bounds.getHeight() >= 44,
+                        "each direct touch action must retain a 44px hit target");
+                    expect (bounds.getX() >= lastRight,
+                        "touch actions must preserve order and never overlap");
+                    lastRight = bounds.getRight();
+                }
+            }
         }
 
         editor->setSize (1280, 720);
