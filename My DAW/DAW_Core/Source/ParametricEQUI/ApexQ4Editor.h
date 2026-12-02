@@ -1,6 +1,9 @@
 #pragma once
 // APEX EQ — clean-room, standalone native editor.
-// UI is reconstructed from interaction principles in the Pro-Q 4 user manual.
+// Native APEX visual language: deep-space navy, signal cyan and warm metal.
+// Palette references: ThemeCore/Theme.cpp (APEX tokens) and
+// TuneLiveUI/ApexTuneLiveVisualTheme.h (studio cyan / warm gold).
+// Interaction principles are independent of the visual skin.
 // It does NOT import or subclass the retired Prism GUI, its theme, inspectors,
 // toolbars or preset widgets. All DSP, IDs and serialized state stay APEX-owned.
 #include "../ParametricEQCore/ParametricEQProcessor.h"
@@ -11,9 +14,104 @@
 #include <limits>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace APEX::ParametricEQ
 {
+// User presets are independent of plugin instances and DAW session files.
+// All I/O is invoked by the editor/message thread, never from processBlock.
+// Version 1 uses the append-only canonical parameter index ABI.
+class PrismUserPresetStore final
+{
+public:
+    using State = std::array<float, kNumParameters>;
+    static constexpr int maxPresets = 256;
+    explicit PrismUserPresetStore (juce::File directory) : root (std::move (directory)) {}
+
+    static juce::File defaultDirectory()
+    {
+        return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+            .getChildFile ("APEX").getChildFile ("Prism EQ").getChildFile ("Presets");
+    }
+    static bool validName (const juce::String& name)
+    {
+        return name.isNotEmpty() && name.length() <= 64 && name == name.trim()
+            && name.containsOnly ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-")
+            && name.containsAnyOf ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+    }
+    juce::StringArray names() const
+    {
+        juce::StringArray result;
+        for (const auto& file : root.findChildFiles (juce::File::findFiles, false, "Preset-*.apexpreset"))
+        {
+            const auto name = file.getFileNameWithoutExtension().substring (7);
+            if (validName (name)) result.add (name);
+        }
+        result.sort (true);
+        return result;
+    }
+    bool save (const juce::String& name, const State& state)
+    {
+        if (! validName (name) || names().contains (name, true) || names().size() >= maxPresets
+            || root.createDirectory().failed()) return false;
+        juce::MemoryOutputStream bytes;
+        bytes.writeInt (magic);
+        bytes.writeInt (version);
+        bytes.writeInt (kNumParameters);
+        for (const float value : state)
+        {
+            if (! std::isfinite (value) || value < 0.0f || value > 1.0f) return false;
+            bytes.writeFloat (value);
+        }
+        const auto destination = pathFor (name);
+        juce::TemporaryFile temp (destination);
+        if (! temp.getFile().replaceWithData (bytes.getData(), bytes.getDataSize())) return false;
+        if (destination.exists()) return false;
+        return temp.overwriteTargetFileWithTemporary();
+    }
+    std::optional<State> load (const juce::String& name) const
+    {
+        if (! validName (name)) return std::nullopt;
+        const auto file = pathFor (name);
+        // Reject oversized/truncated/corrupt input before any host mutation.
+        const auto size = file.getSize();
+        if (size != 12 + 4 * kNumParameters) return std::nullopt;
+        juce::MemoryBlock bytes;
+        if (! file.loadFileAsData (bytes) || bytes.getSize() != static_cast<std::size_t> (size))
+            return std::nullopt;
+        juce::MemoryInputStream in (bytes, false);
+        if (in.readInt() != magic || in.readInt() != version || in.readInt() != kNumParameters)
+            return std::nullopt;
+        State result {};
+        for (auto& value : result)
+        {
+            value = in.readFloat();
+            if (! std::isfinite (value) || value < 0.0f || value > 1.0f) return std::nullopt;
+        }
+        return result;
+    }
+    bool rename (const juce::String& oldName, const juce::String& newName)
+    {
+        if (! validName (oldName) || ! validName (newName)
+            || names().contains (newName, true) || ! load (oldName)) return false;
+        return pathFor (oldName).moveFileTo (pathFor (newName));
+    }
+    bool remove (const juce::String& name)
+    {
+        if (! validName (name)) return false;
+        const auto file = pathFor (name);
+        return file.existsAsFile() && file.deleteFile();
+    }
+private:
+    static constexpr int magic = 0x50525841; // AXRP, little endian
+    static constexpr int version = 1;
+    juce::File pathFor (const juce::String& name) const
+    {
+        return root.getChildFile ("Preset-" + name + ".apexpreset");
+    }
+    juce::File root;
+};
+
 // Real press-and-hold audition — never starts from touching an EQ node.
 class ApexQ4SoloHold final : public juce::TextButton
 {
@@ -331,6 +429,541 @@ private:
     bool pointerActive_ = false;
 };
 
+// Searchable, scrollable native preset browser. One tap loads a row;
+// leave it open to compare sounds. No graph events pass through the overlay.
+class PrismPresetNavigation final
+{
+public:
+    static constexpr int recentLimit = 20;
+    explicit PrismPresetNavigation (juce::File directory)
+        : root (std::move (directory)) { reload(); }
+    juce::StringArray favorites, recents;
+    static juce::String factoryKey (int id) { return "F:" + juce::String (id); }
+    static juce::String userKey (const juce::String& name) { return "U:" + name; }
+    static bool validKey (const juce::String& key)
+    {
+        if (key.startsWith ("U:")) return PrismUserPresetStore::validName (key.substring (2));
+        if (! key.startsWith ("F:")) return false;
+        const auto value = key.substring (2);
+        return value.length() == 3 && value.containsOnly ("0123456789")
+            && value.getIntValue() >= 100 && value.getIntValue() < 1000;
+    }
+    void reload()
+    {
+        favorites.clear(); recents.clear();
+        const auto file = root.getChildFile ("Navigation-v1.txt");
+        if (! file.existsAsFile() || file.getSize() > 65536) return;
+        juce::StringArray lines;
+        lines.addLines (file.loadFileAsString());
+        if (lines.isEmpty() || lines[0] != "APEX-PRISM-NAV-1") return;
+        for (int i = 1; i < lines.size(); ++i)
+        {
+            const auto line = lines[i];
+            const auto key = line.substring (2);
+            if (! validKey (key)) continue;
+            if (line.startsWith ("S|") && favorites.size() < 512)
+                favorites.addIfNotAlreadyThere (key, true);
+            if (line.startsWith ("R|") && recents.size() < recentLimit)
+                recents.addIfNotAlreadyThere (key, true);
+        }
+    }
+    bool toggleFavorite (const juce::String& key)
+    {
+        if (! validKey (key)) return false;
+        reload();
+        if (favorites.contains (key, true)) favorites.removeString (key, true);
+        else
+        {
+            if (favorites.size() >= 512) return false;
+            favorites.add (key);
+        }
+        return persist();
+    }
+    bool record (const juce::String& key)
+    {
+        if (! validKey (key)) return false;
+        reload();
+        if (! recents.isEmpty() && recents[0].equalsIgnoreCase (key)) return true;
+        recents.removeString (key, true);
+        recents.insert (0, key);
+        while (recents.size() > recentLimit) recents.remove (recents.size() - 1);
+        return persist();
+    }
+    bool migrate (const juce::String& oldKey, const juce::String& newKey = {})
+    {
+        if (! validKey (oldKey) || (newKey.isNotEmpty() && ! validKey (newKey))) return false;
+        reload();
+        bool changed = false;
+        for (auto* list : { &favorites, &recents })
+        {
+            const int index = list->indexOf (oldKey, true);
+            if (index < 0) continue;
+            changed = true;
+            if (newKey.isEmpty() || list->contains (newKey, true)) list->remove (index);
+            else list->set (index, newKey);
+        }
+        return ! changed || persist();
+    }
+private:
+    bool persist()
+    {
+        if (root.createDirectory().failed()) return false;
+        juce::String data = "APEX-PRISM-NAV-1\n";
+        for (const auto& key : favorites) data += "S|" + key + "\n";
+        for (const auto& key : recents) data += "R|" + key + "\n";
+        juce::TemporaryFile temp (root.getChildFile ("Navigation-v1.txt"));
+        return temp.getFile().replaceWithText (data) && temp.overwriteTargetFileWithTemporary();
+    }
+    juce::File root;
+};
+
+class PrismPresetBrowser final : public juce::Component, private juce::ListBoxModel
+{
+public:
+    struct Entry { int id; juce::String name, category; bool enabled; };
+    struct ActionRow { juce::String title, detail; bool enabled = true; std::function<void()> invoke; };
+    std::function<bool(int)> recall;
+    std::function<void(int)> toggleFavorite;
+    std::function<void()> close, options;
+    PrismPresetBrowser()
+    {
+        addAndMakeVisible (search);
+        search.setTextToShowWhenEmpty ("Search presets...", juce::Colour (0xffa6adbc));
+        search.setMultiLine (false);
+        search.onTextChange = [this] { filter(); };
+        search.onReturnKey = [this]
+        {
+            const int row = list.getSelectedRow();
+            choose (row >= 0 ? row : 0);
+        };
+        search.onEscapeKey = [this] { if (close) close(); };
+        addAndMakeVisible (category);
+        category.setButtonText ("All presets");
+        category.setTooltip ("Choose a preset category");
+        category.onClick = [this]
+        {
+            if (actionPage) { returnToPresets(); return; }
+            std::vector<ActionRow> rows;
+            for (int i = 0; i < categoryNames.size(); ++i)
+                rows.push_back ({ categoryNames[i], i == selectedCategory ? "Selected" : "", true,
+                    [this, i] { setCategory (i); returnToPresets(); } });
+            showActionPage ("Categories", std::move (rows));
+        };
+        addAndMakeVisible (list);
+        list.setModel (this);
+        list.setRowHeight (44);
+        list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff120d15));
+        list.setColour (juce::ListBox::outlineColourId, juce::Colour (0xff493442));
+        list.setOutlineThickness (0);
+        list.getViewport()->getVerticalScrollBar().setColour (
+            juce::ScrollBar::thumbColourId, juce::Colour (0xffc04b83));
+        list.getViewport()->getVerticalScrollBar().setColour (
+            juce::ScrollBar::trackColourId, juce::Colour (0xff211921));
+        for (auto* b : { &previous, &next, &manage, &done, &favorite })
+            addAndMakeVisible (*b);
+        previous.onClick = [this] { step (-1); };
+        next.onClick = [this] { step (1); };
+        manage.onClick = [this] { if (actionPage) returnToPresets(); else if (options) options(); };
+        done.onClick = [this] { if (close) close(); };
+        favorite.onClick = [this] { if (toggleFavorite && activeId >= 0) toggleFavorite (activeId); };
+        favorite.setTooltip ("Add or remove the active preset from Favorites");
+        favorite.setEnabled (false);
+        setWantsKeyboardFocus (true);
+    }
+    ~PrismPresetBrowser() override { list.setModel (nullptr); }
+    void setEntries (std::vector<Entry> values, int active)
+    {
+        entries = std::move (values);
+        activeId = active;
+        search.setText ({}, false);
+        categoryNames.clear();
+        for (const auto* name : { "All presets", "Favorites", "Recent presets" }) categoryNames.add (name);
+        for (const auto& item : entries) categoryNames.addIfNotAlreadyThere (item.category);
+        selectedCategory = 0;
+        recentOrder = recents;
+        returnToPresets();
+    }
+    void setActive (int id) { activeId = id; syncFavorite(); list.repaint(); }
+    void setNavigation (juce::StringArray stars, juce::StringArray recent)
+    {
+        favorites = std::move (stars);
+        recents = std::move (recent);
+        // Freeze traversal order while auditioning Recent presets. Updating
+        // the persisted MRU must not make Next bounce between two entries.
+        if (selectedCategory != 2) recentOrder = recents;
+        filter();
+    }
+    static juce::String keyFor (const Entry& entry)
+    {
+        return entry.id < 1000 ? PrismPresetNavigation::factoryKey (entry.id)
+                              : PrismPresetNavigation::userKey (entry.name);
+    }
+    void step (int delta)
+    {
+        if (actionPage) return;
+        const int n = static_cast<int> (visible.size());
+        if (n == 0) return;
+        int start = -1;
+        for (int i = 0; i < n; ++i)
+            if (entries[visible[static_cast<std::size_t> (i)]].id == activeId)
+            { start = i; break; }
+        if (start < 0) start = delta > 0 ? -1 : 0;
+        for (int offset = 1; offset <= n; ++offset)
+        {
+            const int row = (start + delta * offset + n * 2) % n;
+            if (entries[visible[static_cast<std::size_t> (row)]].enabled)
+            { choose (row); return; }
+        }
+    }
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (10);
+        auto bar = area.removeFromTop (40);
+        done.setBounds (bar.removeFromRight (44).reduced (1));
+        manage.setBounds (bar.removeFromRight (78).reduced (1));
+        search.setBounds (bar.reduced (2));
+        area.removeFromTop (5);
+        // Action pages do not need the category strip or audition footer.
+        // Reclaim both for additional 44px rows, especially on short landscape.
+        category.setVisible (! actionPage);
+        if (! actionPage)
+        {
+            category.setBounds (area.removeFromTop (36));
+            area.removeFromTop (4);
+            auto nav = area.removeFromBottom (44);
+            previous.setBounds (nav.removeFromLeft (86).reduced (1));
+            next.setBounds (nav.removeFromRight (86).reduced (1));
+            favorite.setBounds (nav.withSizeKeepingCentre (std::min (102, nav.getWidth()), 42));
+            area.removeFromBottom (5);
+        }
+        list.setBounds (area);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat().reduced (1.5f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff291c29), b.getTopLeft(),
+            juce::Colour (0xff120d15), b.getBottomRight(), false));
+        g.fillRoundedRectangle (b, 14.0f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffffbb67).withAlpha (0.55f), b.getTopLeft(),
+            juce::Colour (0xffff1678).withAlpha (0.65f), b.getBottomRight(), false));
+        g.drawRoundedRectangle (b, 14.0f, 1.0f);
+        if (actionPage)
+        {
+            g.setColour (juce::Colour (0xffffd8a1));
+            g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+            g.drawFittedText (pageTitle, search.getBounds(), juce::Justification::centredLeft, 1);
+        }
+    }
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        if (getNumRowsConst() == 0)
+        {
+            g.setColour (juce::Colour (0xffa6adbc));
+            g.setFont (juce::FontOptions (13.0f));
+            g.drawFittedText ("No matching presets", list.getBounds().reduced (12),
+                              juce::Justification::centred, 1);
+        }
+    }
+    bool keyPressed (const juce::KeyPress& key) override
+    {
+        if (key.getKeyCode() == juce::KeyPress::escapeKey)
+        { if (actionPage) returnToPresets(); else if (close) close(); return true; }
+        if (key.getKeyCode() == '[') { step (-1); return true; }
+        if (key.getKeyCode() == ']') { step (1); return true; }
+        return false;
+    }
+    void setSearchForTesting (const juce::String& q) { search.setText (q, false); filter(); }
+    void setCategoryForTesting (const juce::String& name)
+    {
+        const int index = categoryNames.indexOf (name);
+        if (index >= 0) setCategory (index);
+    }
+    void showActionPage (const juce::String& heading, std::vector<ActionRow> rows)
+    {
+        pageTitle = heading;
+        actions = std::move (rows);
+        actionPage = true;
+        search.setVisible (false);
+        manage.setButtonText ("Back");
+        manage.setTooltip ("Return to presets");
+        for (auto* button : { &previous, &next, &favorite }) button->setVisible (false);
+        list.deselectAllRows();
+        list.updateContent();
+        resized();
+        if (getNumRowsConst() > 0) list.scrollToEnsureRowIsOnscreen (0);
+        list.repaint(); repaint();
+    }
+    void returnToPresets()
+    {
+        actionPage = false;
+        actions.clear();
+        search.setVisible (true);
+        category.setButtonText (categoryNames[selectedCategory] + "  v");
+        manage.setButtonText ("Options");
+        manage.setTooltip ("Preset options");
+        for (auto* button : { &previous, &next, &favorite }) button->setVisible (true);
+        resized();
+        filter();
+    }
+    bool actionPageForTesting() const { return actionPage; }
+    juce::Rectangle<int> listBoundsForTesting() const { return list.getBounds(); }
+    int rowHeightForTesting() const { return list.getRowHeight(); }
+    bool categoryVisibleForTesting() const { return category.isVisible(); }
+    juce::Rectangle<int> backBoundsForTesting() const { return manage.getBounds(); }
+    int actionCountForTesting() const { return static_cast<int> (actions.size()); }
+    int visibleCountForTesting() const { return static_cast<int> (visible.size()); }
+    int visibleIdForTesting (int row) const
+    {
+        return row >= 0 && row < static_cast<int> (visible.size()) ? entries[visible[static_cast<std::size_t> (row)]].id : -1;
+    }
+    void chooseForTesting (int row) { choose (row); }
+private:
+    int getNumRowsConst() const { return actionPage ? static_cast<int> (actions.size()) : static_cast<int> (visible.size()); }
+    void setCategory (int index)
+    {
+        selectedCategory = juce::jlimit (0, std::max (0, categoryNames.size() - 1), index);
+        category.setButtonText (categoryNames[selectedCategory] + "  v");
+        recentOrder = recents;
+        if (! actionPage) filter();
+    }
+    int getNumRows() override { return getNumRowsConst(); }
+    void filter()
+    {
+        if (actionPage) return;
+        visible.clear();
+        const auto query = search.getText().trim();
+        const auto words = juce::StringArray::fromTokens (query, false);
+        for (std::size_t i = 0; i < entries.size(); ++i)
+        {
+            const auto haystack = entries[i].name + " " + entries[i].category;
+            const int categoryId = selectedCategory + 1;
+            const auto key = keyFor (entries[i]);
+            bool match = categoryId <= 1 || (categoryId == 2 && favorites.contains (key, true))
+                || (categoryId == 3 && recentOrder.contains (key, true))
+                || (categoryId >= 4 && entries[i].category == categoryNames[selectedCategory]);
+            for (const auto& word : words)
+                if (word.isNotEmpty() && ! haystack.containsIgnoreCase (word)) match = false;
+            if (match) visible.push_back (i);
+        }
+        if (selectedCategory == 2)
+            std::stable_sort (visible.begin(), visible.end(), [this] (std::size_t a, std::size_t b)
+            {
+                return recentOrder.indexOf (keyFor (entries[a]), true)
+                    < recentOrder.indexOf (keyFor (entries[b]), true);
+            });
+        list.deselectAllRows();
+        list.updateContent();
+        for (int i = 0; i < getNumRowsConst(); ++i)
+            if (visibleIdForTesting (i) == activeId)
+            { list.selectRow (i); break; }
+        syncFavorite();
+        list.repaint(); repaint();
+    }
+    void syncFavorite()
+    {
+        const auto item = std::find_if (entries.begin(), entries.end(),
+            [this] (const Entry& e) { return e.id == activeId; });
+        const bool available = item != entries.end();
+        const bool starred = available && favorites.contains (keyFor (*item), true);
+        favorite.setEnabled (available);
+        favorite.setButtonText (starred ? "Fav -" : "Fav +");
+        favorite.setToggleState (starred, juce::dontSendNotification);
+    }
+    void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
+    {
+        if (row < 0 || row >= getNumRowsConst()) return;
+        if (actionPage)
+        {
+            const auto& action = actions[static_cast<std::size_t> (row)];
+            if (selected)
+            {
+                g.setColour (juce::Colour (0xff422338));
+                g.fillRoundedRectangle (2.0f, 1.0f, static_cast<float> (w - 4), static_cast<float> (h - 2), 7.0f);
+            }
+            g.setColour (juce::Colour (0xfff2f4fa).withAlpha (action.enabled ? 1.0f : 0.45f));
+            g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+            g.drawFittedText (action.title, 12, 3, w - 32, action.detail.isEmpty() ? h - 6 : 22,
+                              juce::Justification::centredLeft, 1);
+            if (action.detail.isNotEmpty())
+            {
+                g.setColour (juce::Colour (0xffa6adbc));
+                g.setFont (juce::FontOptions (11.0f));
+                g.drawFittedText (action.detail, 12, 25, w - 32, 15, juce::Justification::centredLeft, 1);
+            }
+            return;
+        }
+        const auto& item = entries[visible[static_cast<std::size_t> (row)]];
+        if (selected || item.id == activeId)
+        {
+            g.setColour (juce::Colour (0xff422338));
+            g.fillRoundedRectangle (2.0f, 1.0f, static_cast<float> (w - 4),
+                                    static_cast<float> (h - 2), 5.0f);
+        }
+        g.setColour (juce::Colour (0xfff2f4fa).withAlpha (item.enabled ? 1.0f : 0.42f));
+        g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        g.drawFittedText (item.name, 12, 3, std::max (1, w - 37), 22, juce::Justification::centredLeft, 1);
+        g.setColour (juce::Colour (0xffa6adbc));
+        g.setFont (juce::FontOptions (10.5f));
+        g.drawFittedText (item.category, 12, 25, std::max (1, w - 37), 15, juce::Justification::centredLeft, 1);
+        if (favorites.contains (keyFor (item), true))
+        {
+            g.setColour (juce::Colour (0xffffbb67));
+            g.setFont (juce::FontOptions (13.0f));
+            g.drawFittedText ("*", w - 28, 3, 20, 17, juce::Justification::centred, 1);
+        }
+        if (item.id == activeId)
+        {
+            g.setColour (juce::Colour (0xffffbb67));
+            g.fillEllipse (static_cast<float> (w - 19), static_cast<float> (h / 2 - 4), 8.0f, 8.0f);
+        }
+    }
+    void choose (int row)
+    {
+        if (row < 0 || row >= getNumRowsConst()) return;
+        if (actionPage)
+        {
+            const auto action = actions[static_cast<std::size_t> (row)];
+            if (action.enabled && action.invoke) action.invoke();
+            return;
+        }
+        const auto item = entries[visible[static_cast<std::size_t> (row)]];
+        if (! item.enabled || ! recall || ! recall (item.id)) return;
+        activeId = item.id;
+        filter();
+        for (int i = 0; i < getNumRowsConst(); ++i)
+            if (visibleIdForTesting (i) == activeId)
+            { list.selectRow (i); list.scrollToEnsureRowIsOnscreen (i); break; }
+        list.repaint();
+    }
+    void listBoxItemClicked (int row, const juce::MouseEvent&) override { choose (row); }
+    void returnKeyPressed (int row) override { choose (row); }
+    std::vector<Entry> entries;
+    std::vector<std::size_t> visible;
+    juce::StringArray favorites, recents, recentOrder;
+    int activeId = -1;
+    juce::TextEditor search;
+    juce::TextButton category;
+    juce::StringArray categoryNames { "All presets", "Favorites", "Recent presets" };
+    int selectedCategory = 0;
+    bool actionPage = false;
+    juce::String pageTitle;
+    std::vector<ActionRow> actions;
+    juce::ListBox list;
+    juce::TextButton previous { "< Prev" }, next { "Next >" }, manage { "Options" }, done { "X" }, favorite { "Fav +" };
+};
+
+// Full-editor input shield, underneath the preset browser only.
+// A dismissal consumes the initiating pointer event instead of editing EQ.
+class PrismPresetScrim final : public juce::Component
+{
+public:
+    std::function<void()> dismiss;
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (juce::Colours::black.withAlpha (0.28f));
+    }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (dismiss) dismiss();
+    }
+};
+
+// All preset confirmations and naming are embedded in the editor.
+class PrismPresetSheet final : public juce::Component
+{
+public:
+    using Action = std::function<void(const juce::String&)>;
+    std::function<void()> dismiss;
+    PrismPresetSheet()
+    {
+        addAndMakeVisible (input);
+        input.setMultiLine (false);
+        input.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff100c13));
+        input.setColour (juce::TextEditor::textColourId, juce::Colour (0xfff2f4fa));
+        input.setColour (juce::TextEditor::outlineColourId, juce::Colour (0xff5d3a50));
+        input.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colour (0xffffbb67));
+        addAndMakeVisible (accept);
+        addAndMakeVisible (cancel);
+        accept.onClick = [this] { submit(); };
+        cancel.onClick = [this] { close(); };
+        input.onReturnKey = [this] { submit(); };
+        input.onEscapeKey = [this] { close(); };
+        setWantsKeyboardFocus (true);
+        setAlwaysOnTop (true);
+    }
+    void configure (const juce::String& heading, const juce::String& description,
+                    const juce::String& verb, bool edit, const juce::String& value,
+                    Action callback, bool destructive = false)
+    {
+        title = heading; detail = description; action = std::move (callback);
+        input.setVisible (edit);
+        input.setText (value, false);
+        accept.setButtonText (verb);
+        cancel.setVisible (static_cast<bool> (action));
+        accept.getProperties().set ("apexPresetPrimary", true);
+        accept.getProperties().set ("apexPresetDestructive", destructive);
+        resized(); repaint();
+    }
+    void activate()
+    {
+        setVisible (true); toFront (false);
+        if (! isShowing()) return;
+        if (input.isVisible()) { input.grabKeyboardFocus(); input.selectAll(); }
+        else grabKeyboardFocus();
+    }
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (18);
+        auto bottom = area.removeFromBottom (44);
+        accept.setBounds (bottom.removeFromRight (std::min (130, bottom.getWidth() / 2)).reduced (2));
+        cancel.setBounds (bottom.removeFromRight (std::min (112, bottom.getWidth())).reduced (2));
+        area.removeFromTop (32);
+        if (input.isVisible()) input.setBounds (area.removeFromBottom (42).reduced (0, 3));
+    }
+    void paint (juce::Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat().reduced (1.5f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff30202d), b.getTopLeft(),
+            juce::Colour (0xff120d15), b.getBottomRight(), false));
+        g.fillRoundedRectangle (b, 14.0f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffffbb67).withAlpha (0.72f), b.getTopLeft(),
+            juce::Colour (0xffff1678).withAlpha (0.65f), b.getBottomRight(), false));
+        g.drawRoundedRectangle (b, 14.0f, 1.0f);
+        auto a = getLocalBounds().reduced (18);
+        g.setColour (juce::Colour (0xffffbb67));
+        g.setFont (juce::FontOptions (17.0f, juce::Font::bold));
+        g.drawFittedText (title, a.removeFromTop (29), juce::Justification::centredLeft, 1);
+        a.removeFromBottom (48 + (input.isVisible() ? 42 : 0));
+        g.setColour (juce::Colour (0xffd8ced9));
+        g.setFont (juce::FontOptions (13.0f));
+        g.drawFittedText (detail, a.reduced (0, 3), juce::Justification::centredLeft, 4);
+    }
+    bool keyPressed (const juce::KeyPress& key) override
+    {
+        if (key.getKeyCode() == juce::KeyPress::escapeKey) { close(); return true; }
+        if (key.getKeyCode() == juce::KeyPress::returnKey) { submit(); return true; }
+        return true;
+    }
+    void close()
+    {
+        action = {}; setVisible (false);
+        if (dismiss) dismiss();
+    }
+    void submit()
+    {
+        auto callback = std::move (action);
+        const auto value = input.getText().trim();
+        close();
+        if (callback) callback (value);
+    }
+    void setInputForTesting (const juce::String& value) { input.setText (value, false); }
+private:
+    juce::String title, detail;
+    juce::TextEditor input;
+    juce::TextButton accept, cancel { "Cancel" };
+    Action action;
+};
+
 class ApexQ4Editor final : public juce::AudioProcessorEditor,
                            private juce::Timer
 {
@@ -353,12 +986,53 @@ public:
         };
         attach (undo_, "UNDO"); attach (redo_, "REDO");
         attach (compare_, "A/B"); attach (copy_, "COPY");
-        attach (preset_, "Default Setting");
+        attach (preset_, "Presets");
+        preset_.setTooltip ("Browse and search presets");
+        attach (presetPrevious_, "<");
+        attach (presetNext_, ">");
+        presetPrevious_.setTooltip ("Previous factory preset");
+        presetNext_.setTooltip ("Next factory preset");
+        addChildComponent (presetScrim_);
+        addChildComponent (presetBrowser_);
+        addChildComponent (presetSheet_);
+        presetSheet_.dismiss = [this]
+        {
+            if (! presetBrowser_.isVisible()) presetScrim_.setVisible (false);
+            if (isShowing()) grabKeyboardFocus();
+        };
+        presetScrim_.setAlwaysOnTop (true);
+        presetBrowser_.setAlwaysOnTop (true);
+        presetScrim_.dismiss = [this]
+        {
+            if (presetSheet_.isVisible()) presetSheet_.close();
+            else closePresetBrowser();
+        };
+        presetBrowser_.recall = [this] (int id) { return recallBrowserPreset (id); };
+        presetBrowser_.toggleFavorite = [this] (int id)
+        {
+            const auto key = browserPresetKey (id);
+            PrismPresetNavigation nav (PrismUserPresetStore::defaultDirectory());
+            if (! nav.toggleFavorite (key)) { presetError ("Unable to update Favorites."); return; }
+            presetBrowser_.setNavigation (nav.favorites, nav.recents);
+        };
+        presetBrowser_.close = [this] { closePresetBrowser(); };
+        presetBrowser_.options = [this] { openPresetActions(); };
         attach (phase_, "Zero Latency");
         attach (analyzer_, "ANALYZER: PRE + POST");
         attach (displayRange_, "12 dB");
         attach (globalBypass_, "POWER");
         attach (autoGain_, "AUTO GAIN");
+        phase_.setTooltip ("Processing phase: Zero Latency or Linear Phase");
+        analyzer_.setTooltip ("Spectrum analyzer: Pre, Post, both or off");
+        displayRange_.setTooltip ("EQ display gain range");
+        globalBypass_.setTooltip ("Enable or bypass Prism EQ");
+        autoGain_.setTooltip ("Automatic output gain compensation");
+        for (auto* button : std::array<juce::TextButton*, 5> {{
+            &phase_, &analyzer_, &displayRange_, &autoGain_, &globalBypass_ }})
+        {
+            button->getProperties().set (juce::Identifier ("apexContextControl"), true);
+            button->getProperties().set (juce::Identifier ("apexFooterControl"), true);
+        }
         attach (bandPower_, "ON");
         attach (shape_, "Bell"); attach (slope_, "12 dB/oct");
         attach (placement_, "STEREO");
@@ -409,6 +1083,14 @@ public:
         };
         attach (dynClose_, "CLOSE");
         attach (dynClear_, "RESET");
+        // Flat contextual chrome is shared across floating and docked modes.
+        // Keep the main APEX toolbar and its established interaction styling.
+        for (auto* button : std::array<juce::Button*, 14> {{
+            &bandPower_, &shape_, &slope_, &placement_, &dynamic_, &soloHold_,
+            &advanced_, &closeBand_, &dynToggle_, &dynSpectral_, &dynFilter_,
+            &keyHold_, &dynClose_, &dynClear_ }})
+            button->getProperties().set (juce::Identifier ("apexContextControl"), true);
+        shape_.getProperties().set (juce::Identifier ("apexShapeControl"), true);
         dynClear_.setTooltip (
             "Clear the selected band's dynamic range, leaving the static"
             " frequency, gain and Q unchanged");
@@ -425,7 +1107,7 @@ public:
             dynamicNames_[static_cast<std::size_t> (i)].setText (
                 names[i], juce::dontSendNotification);
             dynamicNames_[static_cast<std::size_t> (i)].setColour (
-                juce::Label::textColourId, juce::Colour (0xffd4cbd5));
+                juce::Label::textColourId, juce::Colour (0xffa6adbc));
             dynamicNames_[static_cast<std::size_t> (i)].setJustificationType (
                 juce::Justification::centredLeft);
             addAndMakeVisible (dynamicNames_[static_cast<std::size_t> (i)]);
@@ -462,7 +1144,9 @@ public:
         redo_.onClick = [this] { historyStep (1); };
         compare_.onClick = [this] { switchCompare(); };
         copy_.onClick = [this] { copySnapshot(); };
-        preset_.onClick = [this] { openPresetActions(); };
+        preset_.onClick = [this] { togglePresetBrowser(); };
+        presetPrevious_.onClick = [this] { stepFactoryPreset (-1); };
+        presetNext_.onClick = [this] { stepFactoryPreset (1); };
         phase_.onClick = [this] { toggleParameter (kPhaseModeParameter); sync(); };
         analyzer_.onClick = [this] { showAnalyzerMenu(); };
         displayRange_.onClick = [this]
@@ -551,13 +1235,38 @@ public:
         setLookAndFeel (nullptr);
     }
 
+    void setPremiumLayout (bool enabled)
+    {
+        if (premiumLayout_ == enabled) return;
+        premiumLayout_ = enabled;
+        look_.setPremium (enabled);
+        resized(); sync(); syncAnalyzerText(); repaint();
+    }
+    bool usesPremiumDock() const noexcept
+    {
+        return premiumLayout_ && getWidth() >= 320 && getHeight() >= 440;
+    }
+
+    int footerHeight() const noexcept
+    {
+        return getWidth() < 670 ? 48 : 44;
+    }
+    bool compactFooter() const noexcept { return getWidth() < 670; }
+    bool usesLandscapeBandStrip() const noexcept
+    {
+        return getWidth() >= 720 && getHeight() <= 420;
+    }
     void resized() override
     {
         const int w = getWidth(), h = getHeight();
         const bool phone = w < 670;
         const bool narrow = w < 460;
-        const int foot = narrow ? 84 : (h < 390 ? 40 : 44);
-        graph_ = { 0, 42, w, std::max (140, h - 42 - foot) };
+        const bool dock = usesPremiumDock();
+        const int foot = footerHeight();
+        const int railHeight = dock ? 166 : 0;
+        graph_ = { 0, 42, w, std::max (140, h - 42 - foot - railHeight) };
+        premiumRail_ = dock ? juce::Rectangle<int> (0, graph_.getBottom(), w, railHeight)
+                            : juce::Rectangle<int>();
         const int b = 32;
         undo_.setBounds (w > 620 ? 222 : 137, 5, b, b);
         redo_.setBounds (w > 620 ? 256 : 169, 5, b, b);
@@ -575,29 +1284,48 @@ public:
                                std::min (220, std::max (92,
                                    w - std::max (405, w / 2 - 110)
                                    - logoWidth - 30)), b);
+        auto presetSlot = preset_.getBounds();
+        const bool inlineArrows = presetSlot.getWidth() >= 168;
+        presetPrevious_.setVisible (inlineArrows);
+        presetNext_.setVisible (inlineArrows);
+        if (inlineArrows)
+        {
+            presetPrevious_.setBounds (presetSlot.removeFromLeft (32));
+            presetNext_.setBounds (presetSlot.removeFromRight (32));
+            preset_.setBounds (presetSlot);
+        }
+        presetScrim_.setBounds (getLocalBounds());
+        presetSheet_.setBounds (getLocalBounds().withSizeKeepingCentre (
+            std::min (410, std::max (1, w - 20)), std::min (218, std::max (1, h - 12))));
+        if (presetSheet_.isVisible()) presetSheet_.toFront (false);
+        presetBrowser_.setBounds (getLocalBounds().reduced (6)
+            .withSizeKeepingCentre (std::min (520, std::max (1, w - 12)),
+                                    std::min (560, std::max (1, h - 12))));
+        if (presetBrowser_.isVisible()) presetBrowser_.toFront (false);
+        refreshPresetCaption();
         for (auto* secondary : { &undo_, &redo_, &compare_, &copy_ })
             secondary->setVisible (! phone);
-        if (narrow)
+        // One responsive command rail, including narrow portrait. Keep every
+        // action one tap away and avoid stretching controls across desktop.
+        // Keep desktop commands close; give the longer measured FFT mode
+        // extra breathing room on portrait without sacrificing footer height.
+        const int railWidth = std::min (std::max (0, w - 8), 580);
+        const int railX = (w - railWidth) / 2;
+        const int y = h - foot + 2;
+        const std::array<int, 5> widths = phone
+            ? std::array<int, 5> {{ 20, 32, 15, 16, 17 }}
+            : std::array<int, 5> {{ 23, 32, 13, 16, 16 }};
+        juce::TextButton* buttons[] = { &phase_, &analyzer_, &displayRange_, &autoGain_, &globalBypass_ };
+        int x = railX, pct = 0;
+        for (int i = 0; i < 5; ++i)
         {
-            const int y = h - foot + 4;
-            phase_.setBounds (5, y, 97, 35);
-            analyzer_.setBounds (104, y, w - 185, 35);
-            displayRange_.setBounds (w - 79, y, 74, 35);
-            autoGain_.setBounds (5, y + 40, 114, 35);
-            globalBypass_.setBounds (w - 120, y + 40, 115, 35);
+            pct += widths[i];
+            const int right = railX + railWidth * pct / 100;
+            buttons[i]->setBounds (x, y, right - x, foot - 4);
+            x = right;
         }
-        else
-        {
-            phase_.setBounds (6, h - foot + 5, phone ? 118 : 152, 33);
-            analyzer_.setBounds (phone ? 124 : 160, h - foot + 5,
-                                 phone ? 158 : 216, 33);
-            displayRange_.setBounds (phone ? 284 : 380, h - foot + 5,
-                                     phone ? 63 : 70, 33);
-            autoGain_.setBounds (phone ? 352 : std::max (465, w - 255),
-                                 h - foot + 5, phone ? 75 : 104, 33);
-            globalBypass_.setBounds (w - (phone ? 51 : 129), h - foot + 5,
-                                     phone ? 49 : 117, 33);
-        }
+        syncAnalyzerText();
+        syncFooterText();
 
         // Context controls are genuinely floating OVER the frequency display,
         // directly beneath the selected EQ nodes: NO permanent bottom sheet.
@@ -605,11 +1333,22 @@ public:
         // Adversarial visual pass: the manual uses a SMALL transient
         // contextual strip, never a large persistent parameter sheet.
         // Preserve 44px+ touch controls and a fully-visible 20px text box.
+        const bool shortWide = usesLandscapeBandStrip();
         const int controlWidth = std::min (
-            narrow ? 302 : (phone ? 344 : 382), w - 18);
+            narrow ? 302 : ((phone || shortWide) ? 344 : 382), w - 18);
         // Preserve large dials whenever a collision-free placement exists.
-        const int preferredHeight = h <= 420 ? 116 : 146;
+        // Landscape can use the space beside a node instead of forcing
+        // the three controls into a tiny vertical strip underneath it.
+        const int preferredHeight = shortWide ? 146 : h <= 420 ? 116 : 146;
         int controlHeight = preferredHeight;
+        if (dock)
+        {
+            controlHeight = 146;
+            const int total = dynamicExpanded_ && w >= 720 ? controlWidth + 8 + 306 : controlWidth;
+            panel_ = { (w - total) / 2, premiumRail_.getY() + 10, controlWidth, controlHeight };
+        }
+        else
+        {
         const int minX = 9, maxX = std::max (minX, w - controlWidth - 9);
         const int minY = graph_.getY() + 8;
         const int hudBottomInset = h <= 420 ? 8 : 29;
@@ -663,7 +1402,7 @@ public:
                         : std::min (std::abs (y - below), std::abs (y - above) + 37) * 2.2;
                     cost += std::abs (candidate.getCentreX() - juce::roundToInt (selectedPoint.x)) * 0.12;
                     cost += (preferredHeight - height) * 250.0;
-                    if (h <= 420 && y < tag.getBottom()) cost += 20000.0;
+                    if (h <= 420 && ! shortWide && y < tag.getBottom()) cost += 20000.0;
                     if (! tag.isEmpty() && candidate.expanded (3).intersects (tag)) cost += 120000.0;
                     for (int i = 0; i < nodeCount; ++i)
                         if (candidate.intersects (protectedNodes[static_cast<std::size_t> (i)]))
@@ -754,29 +1493,29 @@ public:
                 + (unitedHeight - controlHeight) / 2,
                 controlWidth, controlHeight };
         }
+        } // floating rollback layout
         const int px = panel_.getX(), py = panel_.getY();
-        if (narrow)
+        if (phone || shortWide)
         {
-            // 320px portrait: prioritized touch gestures, other features in MORE.
-            bandPower_.setBounds (px + 3, py + 5, 44, 40);
-            shape_.setBounds (px + 49, py + 5, 90, 40);
-            soloHold_.setBounds (px + 141, py + 5, 62, 40);
-            advanced_.setBounds (px + 205, py + 5, 56, 40);
-            closeBand_.setBounds (px + 263, py + 5, 34, 40);
-            slope_.setVisible (false);
-            placement_.setVisible (false);
-            dynamic_.setVisible (false);
-        }
-        else if (phone)
-        {
-            bandPower_.setBounds (px + 4, py + 5, 35, 36);
-            shape_.setBounds (px + 41, py + 5, 70, 36);
-            slope_.setBounds (px + 113, py + 5, 73, 36);
-            soloHold_.setBounds (px + 188, py + 5, 49, 36);
-            advanced_.setBounds (px + 239, py + 5, 57, 36);
-            closeBand_.setBounds (px + 298, py + 5, 42, 36);
-            placement_.setVisible (false);
-            dynamic_.setVisible (false);
+            // One touch strip for portrait and short landscape. Keep all
+            // six direct actions in the same order through orientation changes.
+            const int usable = controlWidth - 8;
+            const int base = std::min (44, usable / 6);
+            const int extra = usable - 6 * base;
+            const std::array<int, 6> widths {{
+                base, base + extra / 2, base + extra / 6,
+                base + extra / 6, base + extra / 6,
+                base + extra - extra / 2 - 3 * (extra / 6)
+            }};
+            juce::Component* buttons[] = {
+                &bandPower_, &shape_, &dynamic_, &soloHold_, &advanced_, &closeBand_
+            };
+            int x = px + 4;
+            for (std::size_t i = 0; i < widths.size(); ++i)
+            {
+                buttons[i]->setBounds (x, py + 3, widths[i], 44);
+                x += widths[i];
+            }
         }
         else
         {
@@ -791,28 +1530,61 @@ public:
             closeBand_.setBounds (px + 352, py + 7, 26, 30);
             dynamic_.setVisible (selected_ >= 0);
         }
-        const int sliderY = py + (narrow ? 49 : 43);
-        const int sliderSpace = controlWidth - 18;
-        const int cw = sliderSpace / 3;
-        const int sliderHeight = controlHeight - (narrow ? 53 : 47);
-        freq_.setBounds (px + 9, sliderY, cw, sliderHeight);
-        gain_.setBounds (px + 9 + cw, sliderY, cw, sliderHeight);
-        q_.setBounds (px + 9 + 2 * cw, sliderY,
-                      sliderSpace - 2 * cw, sliderHeight);
+        const bool touchStrip = phone || shortWide;
+        const int sliderY = py + (touchStrip ? 49 : dock ? 45 : 43);
+        // Compact centred cluster: independent hit rectangles and editable
+        // readouts, rather than stretching the three dials across the toolbar.
+        constexpr int dialGap = 4;
+        const int cw = std::max (1, std::min (88, (controlWidth - 18 - 2 * dialGap) / 3));
+        const int clusterWidth = 3 * cw + 2 * dialGap;
+        const int clusterX = px + (controlWidth - clusterWidth) / 2;
+        const int sliderHeight = controlHeight - (touchStrip ? 53 : dock ? 49 : 47);
+        const int readoutWidth = std::max (1, cw - 4);
+        for (auto* dial : std::array<juce::Slider*, 3> {{ &freq_, &gain_, &q_ }})
+        {
+            // Moving the contextual surface with a node should never rebuild
+            // the editable readout or disturb its active keyboard focus.
+            if (dial->getTextBoxWidth() != readoutWidth)
+                dial->setTextBoxStyle (juce::Slider::TextBoxBelow, false, readoutWidth, 21);
+        }
+        freq_.setBounds (clusterX, sliderY, cw, sliderHeight);
+        gain_.setBounds (clusterX + cw + dialGap, sliderY, cw, sliderHeight);
+        q_.setBounds (clusterX + 2 * (cw + dialGap), sliderY, cw, sliderHeight);
         soloHold_.toFront (false);
         layoutDynamicControls();
+        if (presetBrowser_.isVisible()) presetBrowser_.toFront (false);
         curveDirty_ = true;
     }
 
     void paint (juce::Graphics& g) override
     {
         const auto full = getLocalBounds();
-        g.fillAll (juce::Colour (0xff17161b));
-        g.setGradientFill (juce::ColourGradient (
-            juce::Colour (0xff28232c), 0.0f, 0.0f,
-            juce::Colour (0xff111115), 0.0f,
-            static_cast<float> (getHeight()), false));
+        g.fillAll (juce::Colour (0xff09070b));
+        juce::ColourGradient canvas (juce::Colour (0xff1c111b),
+            graph_.getTopLeft().toFloat(), juce::Colour (0xff09070b),
+            graph_.getBottomRight().toFloat(), false);
+        canvas.addColour (0.48, juce::Colour (0xff120d15));
+        canvas.addColour (0.78, juce::Colour (0xff0b080d));
+        g.setGradientFill (canvas);
         g.fillRect (graph_);
+        // Restrained APEX magenta light in the corners, not a decorative
+        // waveform: all plotted curves below remain measured audio / DSP.
+        {
+            juce::Graphics::ScopedSaveState clipped (g);
+            g.reduceClipRegion (graph_);
+            const auto b = graph_.toFloat();
+            const auto magenta = juce::Colour (0xffff1678);
+            g.setGradientFill (juce::ColourGradient (
+                magenta.withAlpha (0.075f), b.getTopLeft(),
+                magenta.withAlpha (0.0f),
+                b.getTopLeft() + juce::Point<float> (b.getWidth() * 0.55f, b.getHeight() * 0.30f), true));
+            g.fillRect (b);
+            g.setGradientFill (juce::ColourGradient (
+                magenta.withAlpha (0.055f), b.getBottomRight(),
+                magenta.withAlpha (0.0f),
+                b.getBottomRight() - juce::Point<float> (b.getWidth() * 0.45f, b.getHeight() * 0.32f), true));
+            g.fillRect (b);
+        }
 
         // Continuous low-contrast spectrum grid, without giant UI cards.
         constexpr std::array<double, 10> marks {{
@@ -822,25 +1594,25 @@ public:
         for (double hz : marks)
         {
             const int x = hzToX (hz);
-            g.setColour (juce::Colour (0xff39333d).withAlpha (0.60f));
+            g.setColour (juce::Colour (0xff332332).withAlpha (0.60f));
             g.drawVerticalLine (x, static_cast<float> (graph_.getY()),
                                static_cast<float> (graph_.getBottom()));
-            g.setColour (juce::Colour (0xff89818b));
+            g.setColour (juce::Colour (0xff8996aa));
             g.drawText (hz >= 1000
                       ? juce::String (static_cast<int> (hz / 1000)) + "k"
                       : juce::String (static_cast<int> (hz)),
-                x - 20, graph_.getBottom() - 23, 40, 14,
+                std::clamp (x - 20, 1, std::max (1, getWidth() - 41)), graph_.getBottom() - 23, 40, 14,
                 juce::Justification::centred);
         }
         for (int tick = -4; tick <= 4; ++tick)
         {
             const float db = tick * rangeDb_ / 4.0f;
             const int y = dbToY (db);
-            g.setColour (tick == 0 ? juce::Colour (0xff666067)
-                                    : juce::Colour (0xff38333d));
+            g.setColour (tick == 0 ? juce::Colour (0xff4c3948)
+                                    : juce::Colour (0xff291e29));
             g.drawHorizontalLine (y, 0.0f,
                                   static_cast<float> (getWidth()));
-            g.setColour (juce::Colour (0xff948b96));
+            g.setColour (juce::Colour (0xffa6adbc));
             g.drawText ((db > 0 ? "+" : "") + juce::String (db, 0),
                 getWidth() - 43, y - 10, 38, 18, juce::Justification::centredRight);
         }
@@ -864,7 +1636,7 @@ public:
             g.strokePath (bandCurves_[static_cast<std::size_t> (band)],
                           juce::PathStrokeType (1.2f));
         }
-        g.setColour (juce::Colour (0xfff6c53e).withAlpha (0.19f));
+        g.setColour (juce::Colour (0xffffbb67).withAlpha (0.19f));
         g.strokePath (response_, juce::PathStrokeType (5.0f,
             juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.setColour (responseCurveColour());
@@ -887,7 +1659,7 @@ public:
                 if (step == 0) preview.startNewSubPath (x, y);
                 else preview.lineTo (x, y);
             }
-            g.setColour (juce::Colour (0xfff1d78b).withAlpha (0.45f));
+            g.setColour (juce::Colour (0xffffd8a1).withAlpha (0.45f));
             if (selected_ >= 0)
             {
                 const float pattern[] = { 4.0f, 5.0f };
@@ -904,14 +1676,52 @@ public:
             const auto& s = cachedBands_[static_cast<std::size_t> (band)];
             if (! s.enabled) continue;
             const auto pt = nodePoint (band);
-            const float nodeRadius = band == selected_ ? 8.5f : 7.0f;
-            g.setColour (juce::Colour (0xff14131a).withAlpha (0.92f));
-            g.fillEllipse (pt.x - 11.0f, pt.y - 11.0f, 22.0f, 22.0f);
-            const auto colour = s.bypassed ? juce::Colour (0xff8a8492) : bandColour (band);
-            g.setColour (colour);
-            g.fillEllipse (pt.x - nodeRadius, pt.y - nodeRadius, nodeRadius * 2, nodeRadius * 2);
-            g.setColour (colour.brighter (0.35f).withAlpha (0.85f));
-            g.drawEllipse (pt.x - 10.0f, pt.y - 10.0f, 20.0f, 20.0f, 1.3f);
+            const bool primary = band == selected_;
+            const bool linked = selectedMask_[static_cast<std::size_t> (band)];
+            const float nodeRadius = primary ? 9.5f : 8.0f;
+            const float rimRadius = primary ? 12.0f : 10.5f;
+            const auto colour = s.bypassed ? juce::Colour (0xff687083) : bandColour (band);
+            const juce::Rectangle<float> bezel (pt.x - rimRadius, pt.y - rimRadius,
+                                                2.0f * rimRadius, 2.0f * rimRadius);
+            // Selected and linked markers get a restrained, local halo.
+            // Even at 15px radius the drawing fits the existing 22/24px hit envelope.
+            if (linked && ! s.bypassed)
+            {
+                g.setColour (colour.withAlpha (primary ? 0.14f : 0.08f));
+                g.fillEllipse (bezel.expanded (2.0f));
+            }
+            g.setColour (juce::Colour (0xff09070b).withAlpha (0.98f));
+            g.fillEllipse (bezel);
+            juce::ColourGradient nodeRim (
+                primary && ! s.bypassed ? juce::Colour (0xffffe3af) : colour.brighter (0.4f),
+                bezel.getTopLeft(), colour.darker (0.5f), bezel.getBottomRight(), false);
+            nodeRim.addColour (0.52, colour);
+            g.setGradientFill (nodeRim);
+            g.drawEllipse (bezel.reduced (0.8f), 1.5f);
+            const auto face = juce::Rectangle<float> (pt.x - nodeRadius, pt.y - nodeRadius,
+                                                        nodeRadius * 2, nodeRadius * 2);
+            // A miniature polished jewel, with the same band identity and
+            // unchanged hit geometry as the original flat dot.
+            juce::ColourGradient jewel (colour.brighter (0.55f),
+                face.getTopLeft(), colour.darker (0.75f), face.getBottomRight(), false);
+            jewel.addColour (0.26, colour.brighter (0.20f));
+            jewel.addColour (0.58, colour.darker (0.30f));
+            jewel.addColour (0.83, colour);
+            g.setGradientFill (jewel);
+            g.fillEllipse (face);
+            const auto glint = face.reduced (nodeRadius * 0.48f)
+                .translated (-nodeRadius * 0.17f, -nodeRadius * 0.28f);
+            g.setGradientFill (juce::ColourGradient (
+                juce::Colours::white.withAlpha (0.46f), glint.getTopLeft(),
+                juce::Colours::white.withAlpha (0.0f), glint.getBottomRight(), false));
+            g.fillEllipse (glint);
+            g.setColour (colour.brighter (0.45f).withAlpha (0.92f));
+            g.drawEllipse (face.reduced (0.5f), 0.8f);
+            g.setColour (juce::Colour (0xff09070b));
+            g.drawEllipse (face.expanded (1.0f), 1.0f);
+            g.setColour (band == selected_ && ! s.bypassed
+                ? juce::Colour (0xffffd8a1) : colour.brighter (0.35f).withAlpha (0.85f));
+            g.drawEllipse (bezel.reduced (0.8f), 0.65f);
             if (param (dynamicParameterIndex (
                     band, DynamicBandOffset::Enable))->getBool()
                 && ! s.bypassed)
@@ -939,8 +1749,8 @@ public:
                     // for upward expansion (negative legacy HOST range).
                     // The user's manual display sign is its inverse.
                     g.setColour ((hostedRange > 0.0f
-                        ? juce::Colour (0xffec6f80)
-                        : juce::Colour (0xffdb76d1)).withAlpha (0.77f));
+                        ? juce::Colour (0xfff45c75)
+                        : juce::Colour (0xffff1678)).withAlpha (0.77f));
                     g.strokePath (rangeArc, juce::PathStrokeType (2.2f));
                 }
                 if (dynamicMeterValid_
@@ -971,11 +1781,11 @@ public:
             {
                 // Multiple selected bands remain visibly linked while only
                 // the primary band gets the detailed value tooltip.
-                g.setColour (juce::Colours::white.withAlpha (
-                    band == selected_ ? 0.86f : 0.54f));
-                g.drawEllipse (pt.x - 10.0f, pt.y - 10.0f, 20.0f, 20.0f, 1.4f);
+                g.setColour (juce::Colour (0xffffd8a1).withAlpha (
+                    band == selected_ ? 0.90f : 0.54f));
+                g.drawEllipse (bezel.reduced (0.8f), 1.0f);
             }
-            if (band == selected_)
+            if (band == selected_ && (! usesPremiumDock() || dragBand_ >= 0 || (dynamicExpanded_ && getWidth() < 720)))
             {
                 g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
                 auto label = juce::String (s.frequencyHz, 0) + " Hz   "
@@ -990,8 +1800,10 @@ public:
                 // obscuring gain/Q values. Use a responsive measured-data tag
                 // without cutting off the audio-derived dynamic gain number.
                 const auto tag = selectedTagBounds (band);
-                g.setColour (juce::Colour (0xff25212c));
-                g.fillRoundedRectangle (tag.toFloat(), 5.0f);
+                g.setColour (juce::Colour (0xff1b141e));
+                g.fillRoundedRectangle (tag.toFloat(), 8.0f);
+                g.setColour (juce::Colour (0xffff1678).withAlpha (0.18f));
+                g.drawRoundedRectangle (tag.toFloat().reduced (0.5f), 8.0f, 0.7f);
                 g.setColour (juce::Colours::white);
                 g.drawFittedText (label, tag.reduced (4, 1),
                                   juce::Justification::centred, 1);
@@ -1020,6 +1832,21 @@ public:
                 badge.reduced (7, 1), juce::Justification::centredLeft, 1);
         }
 
+        if (usesPremiumDock())
+        {
+            // A separate work surface: no contextual control covers the FFT.
+            g.setColour (juce::Colour (0xff120d15));
+            g.fillRect (premiumRail_);
+            g.setColour (juce::Colour (0xff332332));
+            g.drawHorizontalLine (premiumRail_.getY(), 0.0f, static_cast<float> (getWidth()));
+            if (selected_ < 0)
+            {
+                g.setFont (juce::FontOptions (14.0f));
+                g.setColour (juce::Colour (0xffa6adbc));
+                g.drawFittedText ("Select or create a band to edit", premiumRail_.reduced (16),
+                                  juce::Justification::centred, 1);
+            }
+        }
         // Optional expanded dynamics, only while explicitly requested.
         // Never occupies permanent graph height or changes filter response
         // coordinates. The four editable rows bind directly to the DSP.
@@ -1029,27 +1856,18 @@ public:
                 && ! unifiedDynamicBounds_.isEmpty();
             const auto background = unified ? unifiedDynamicBounds_
                                             : dynamicPanel_;
-            g.setColour (juce::Colours::black.withAlpha (0.39f));
-            g.fillRoundedRectangle (
-                background.toFloat().translated (0, 3),
-                unified ? 14.0f : 9.0f);
-            g.setGradientFill (juce::ColourGradient (
-                juce::Colour (0xff39313e),
-                background.getX(), background.getY(),
-                juce::Colour (0xff211d28),
-                background.getX(), background.getBottom(), false));
-            g.fillRoundedRectangle (background.toFloat(),
-                                    unified ? 14.0f : 9.0f);
-            g.setColour (juce::Colour (0xff8b728f).withAlpha (0.75f));
-            g.drawRoundedRectangle (
-                background.toFloat().reduced (0.5f),
-                unified ? 14.0f : 9.0f, 1.0f);
+            if (! usesPremiumDock())
+            {
+            // One translucent paint pass, no stacked shadow that would
+            // increase effective opacity. Controls remain fully opaque.
+            paintFloatingSurface (g, background.toFloat(), false);
+            } // no card chrome in premium dock
             if (unified)
             {
                 // The band and dynamic controls share a single container:
                 // separator is decorative, not a detached second card.
                 const int seamX = panel_.getRight() + 4;
-                g.setColour (juce::Colour (0xff6b5a70).withAlpha (0.68f));
+                g.setColour (juce::Colour (0xff584050).withAlpha (0.68f));
                 g.drawVerticalLine (seamX,
                     static_cast<float> (background.getY() + 13),
                     static_cast<float> (background.getBottom() - 13));
@@ -1060,7 +1878,7 @@ public:
                     static_cast<float> (panel_.getWidth() - 20),
                     2.0f, 1.0f);
             }
-            g.setColour (juce::Colour (0xfff4ce70));
+            g.setColour (juce::Colour (0xffffbb67));
             g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
             const bool compactKeyHeader = dynamicPanel_.getWidth() < 330;
             const int titleWidth = compactKeyHeader ? 40 : 112;
@@ -1075,7 +1893,7 @@ public:
             const auto metering = dynamicMeterValid_
                 && (lastDynamicActiveMask_ & (1u << selected_)) != 0;
             g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-            g.setColour (juce::Colour (0xffe8dfe5));
+            g.setColour (juce::Colour (0xfff2f4fa));
             const auto readout = metering
                 ? juce::String (db >= 0.0f ? "+" : "")
                     + juce::String (db, 1) + " dB"
@@ -1087,15 +1905,22 @@ public:
         }
 
         // Small unobtrusive header — *not* the old Prism blue toolbar.
-        g.setColour (juce::Colour (0xff201d24));
+        g.setGradientFill (juce::ColourGradient (
+            juce::Colour (0xff1b141e), 0.0f, 0.0f,
+            juce::Colour (0xff0b080d), 0.0f, 42.0f, false));
         g.fillRect (0, 0, getWidth(), 42);
-        g.setColour (juce::Colour (0xff464048));
+        // A restrained magenta brand hairline; no extra height or hit targets.
+        g.setGradientFill (juce::ColourGradient (
+            juce::Colour (0xffff1678).withAlpha (0.68f), 12.0f, 39.0f,
+            juce::Colour (0xffff1678).withAlpha (0.0f), 88.0f, 39.0f, false));
+        g.fillRect (12.0f, 38.0f, 76.0f, 1.0f);
+        g.setColour (juce::Colour (0xff332332));
         g.drawHorizontalLine (41, 0.0f, static_cast<float> (getWidth()));
-        g.setColour (juce::Colour (0xfff6cf69));
+        g.setColour (juce::Colour (0xffffbb67));
         g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
         g.drawFittedText ("APEX", 12, 6, 87, 29,
                           juce::Justification::centredLeft, 1);
-        g.setColour (juce::Colour (0xffdbd7dc));
+        g.setColour (juce::Colour (0xffa6adbc));
         g.setFont (juce::FontOptions (13.5f));
         g.drawFittedText ("EQ", 94, 9, 43, 25,
                           juce::Justification::centredLeft, 1);
@@ -1108,28 +1933,17 @@ public:
         // isn't space for BOTH editing cards at once. Show the requested
         // dynamics controls alone and restore FREQ/GAIN/Q when closed.
         if (! detectorGraphMode_ && selected_ >= 0 && ! hideBandHudForDynamics()
-            && ! isWideUnifiedDynamics())
+            && ! isWideUnifiedDynamics() && ! usesPremiumDock())
         {
-            g.setColour (juce::Colours::black.withAlpha (0.26f));
-            g.fillRoundedRectangle (panel_.toFloat().translated (0, 4), 12.0f);
-            g.setGradientFill (juce::ColourGradient (
-                juce::Colour (0xff37303c), panel_.getX(), panel_.getY(),
-                juce::Colour (0xff211c27), panel_.getX(), panel_.getBottom(),
-                false));
-            g.fillRoundedRectangle (panel_.toFloat(), 11.0f);
-            g.setColour (juce::Colour (0xff73677c).withAlpha (0.7f));
-            g.drawRoundedRectangle (panel_.toFloat().reduced (0.5f), 11.0f, 0.8f);
-            g.setColour (bandColour (selected_));
-            g.fillRoundedRectangle (static_cast<float> (panel_.getX() + 11),
-                static_cast<float> (panel_.getY() + 40),
-                static_cast<float> (panel_.getWidth() - 22), 1.5f, 1.0f);
+            paintFloatingSurface (g, panel_.toFloat(), true);
         }
 
-        const int footerY = getHeight()
-            - (getWidth() < 460 ? 84 : (getHeight() < 390 ? 40 : 44));
-        g.setColour (juce::Colour (0xff211d26));
+        const int footerY = getHeight() - footerHeight();
+        g.setGradientFill (juce::ColourGradient (
+            juce::Colour (0xff1c111b), 0.0f, static_cast<float> (footerY),
+            juce::Colour (0xff0b080d), 0.0f, static_cast<float> (getHeight()), false));
         g.fillRect (0, footerY, getWidth(), getHeight() - footerY);
-        g.setColour (juce::Colour (0xff4d424d));
+        g.setColour (juce::Colour (0xff332332));
         g.drawHorizontalLine (footerY, 0.0f,
                               static_cast<float> (getWidth()));
     }
@@ -1493,6 +2307,14 @@ public:
         const bool command = modifiers.isCtrlDown()
                           || modifiers.isCommandDown();
         const int code = key.getKeyCode();
+        if (presetSheet_.isVisible()) return presetSheet_.keyPressed (key);
+        if (presetBrowser_.isVisible())
+        {
+            if (code == juce::KeyPress::escapeKey) closePresetBrowser();
+            else if (code == '[') presetBrowser_.step (-1);
+            else if (code == ']') presetBrowser_.step (1);
+            return true;
+        }
         if (command && (code == 'z' || code == 'Z'))
         {
             historyStep (modifiers.isShiftDown() ? 1 : -1);
@@ -1594,6 +2416,26 @@ public:
     }
     juce::Rectangle<int> graphBoundsForTesting() const noexcept { return graph_; }
     juce::Rectangle<int> panelBoundsForTesting() const noexcept { return panel_; }
+    static constexpr float floatingOpacityForTesting() noexcept { return floatingSurfaceOpacity; }
+    static juce::Colour floatingSurfacePixelForTesting (juce::Colour underlay, bool sculpted)
+    {
+        juce::Image image (juce::Image::RGB, 382, 146, true);
+        {
+            juce::Graphics g (image);
+            g.fillAll (underlay);
+            paintFloatingSurface (g, image.getBounds().toFloat(), sculpted);
+        }
+        return image.getPixelAt (191, 73);
+    }
+    std::array<juce::Rectangle<int>, 5> footerBoundsForTesting() const noexcept
+    {
+        return {{ phase_.getBounds(), analyzer_.getBounds(), displayRange_.getBounds(),
+                  autoGain_.getBounds(), globalBypass_.getBounds() }};
+    }
+    std::array<juce::Rectangle<int>, 3> primaryDialBoundsForTesting() const noexcept
+    {
+        return {{ freq_.getBounds(), gain_.getBounds(), q_.getBounds() }};
+    }
     juce::Rectangle<int> selectedTagBoundsForTesting() const noexcept
     {
         return selectedTagBounds (selected_);
@@ -1845,6 +2687,21 @@ public:
     void redoForTesting() { historyStep (1); }
     void createBandForTesting (juce::Point<float> pt) { createBand (pt); }
     void resetAllBandsForTesting() { resetToFlat(); }
+    bool loadFactoryPresetForTesting (int index) { return loadFactoryPreset (index); }
+    PrismPresetBrowser& presetBrowserForTesting() { return presetBrowser_; }
+    bool presetScrimVisibleForTesting() const { return presetScrim_.isVisible(); }
+    PrismPresetSheet& presetSheetForTesting() { return presetSheet_; }
+    void openPresetActionsForTesting() { openPresetActions(); }
+    void showPresetErrorForTesting() { presetError ("Preset requires the prepared spectral engine."); }
+    void showPresetSaveForTesting() { promptUserPresetName(); }
+    juce::Rectangle<int> presetScrimBoundsForTesting() const { return presetScrim_.getBounds(); }
+    void dismissPresetScrimForTesting() { if (presetScrim_.dismiss) presetScrim_.dismiss(); }
+    bool applyUserPresetStateForTesting (const std::array<float, kNumParameters>& state)
+    { return applyUserPresetState (state, "Test Preset"); }
+    void togglePresetBrowserForTesting() { togglePresetBrowser(); }
+    void stepFactoryPresetForTesting (int direction) { stepFactoryPreset (direction); }
+    juce::String activePresetNameForTesting() const { return activePresetName_; }
+    static int factoryPresetCountForTesting() noexcept { return static_cast<int> (factoryNames.size()); }
     void refreshForTesting() { curveDirty_ = true; sync(); repaint(); }
 
 private:
@@ -1853,33 +2710,269 @@ private:
         EQ4Look()
         {
             setColour (juce::Slider::rotarySliderFillColourId,
-                       juce::Colour (0xffefca65));
+                       juce::Colour (0xffffbb67));
             setColour (juce::Slider::textBoxTextColourId, juce::Colours::white);
-            setColour (juce::Slider::textBoxBackgroundColourId,
-                       juce::Colour (0xff27232c));
-            setColour (juce::Slider::textBoxOutlineColourId,
-                       juce::Colour (0xff544b58));
+            setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+            setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+            setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff120d15));
+            setColour (juce::TextEditor::outlineColourId, juce::Colour (0xff584050));
+            setColour (juce::TextEditor::focusedOutlineColourId, juce::Colour (0xffffbb67));
             setColour (juce::PopupMenu::backgroundColourId,
-                       juce::Colour (0xff252029));
-            setColour (juce::PopupMenu::textColourId, juce::Colours::white);
+                       juce::Colour (0xff171019));
+            setColour (juce::PopupMenu::textColourId, juce::Colour (0xfff2f4fa));
+            setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xff422338));
+            setColour (juce::PopupMenu::highlightedTextColourId, juce::Colour (0xffffd8a1));
         }
-        void drawButtonBackground (juce::Graphics& g, juce::Button&,
+        bool premium = false;
+        void setPremium (bool enabled)
+        {
+            premium = enabled;
+            // Readout typography and transparent idle backgrounds are shared
+            // by both layouts. Editable numeric fields remain native labels.
+            setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+            setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        }
+        juce::Label* createSliderTextBox (juce::Slider& slider) override
+        {
+            auto* label = juce::LookAndFeel_V4::createSliderTextBox (slider);
+            label->setFont (juce::FontOptions (13.0f, juce::Font::bold));
+            label->setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff120d15));
+            label->setColour (juce::TextEditor::focusedOutlineColourId, juce::Colour (0xffffbb67));
+            return label;
+        }
+        void drawButtonBackground (juce::Graphics& g, juce::Button& b,
                                    const juce::Colour&, bool over, bool down) override
         {
-            auto area = g.getClipBounds().toFloat();
-            g.setColour (juce::Colour (down ? 0xff504052
-                                   : over ? 0xff3c3342 : 0xff2d2733));
+            auto area = b.getLocalBounds().toFloat();
+            if (static_cast<bool> (b.getProperties().getWithDefault ("apexPresetPrimary", false)))
+            {
+                const bool destructive = static_cast<bool> (b.getProperties().getWithDefault ("apexPresetDestructive", false));
+                g.setColour (juce::Colour (destructive ? 0xff652039 : down ? 0xff522d43 : 0xff382335));
+                g.fillRoundedRectangle (area.reduced (1.0f), 9.0f);
+                g.setColour (juce::Colour (destructive ? 0xffff628d : 0xffffbb67).withAlpha (over ? 1.0f : 0.55f));
+                g.drawRoundedRectangle (area.reduced (1.5f), 9.0f, 1.0f);
+                return;
+            }
+            const bool contextual = static_cast<bool> (
+                b.getProperties().getWithDefault (juce::Identifier ("apexContextControl"), false));
+            const bool shapeControl = static_cast<bool> (
+                b.getProperties().getWithDefault (juce::Identifier ("apexShapeControl"), false));
+            if (shapeControl)
+            {
+                const float pillHeight = b.getButtonText() != "Bell" && b.getHeight() >= 40 ? 36.0f : 27.0f;
+                const auto pill = area.reduced (2.0f, std::max (2.0f, (area.getHeight() - pillHeight) * 0.5f));
+                g.setGradientFill (juce::ColourGradient (
+                    juce::Colour (over || down ? 0xff4b263b : 0xff30202d),
+                    pill.getTopLeft(), juce::Colour (0xff100b10), pill.getBottomRight(), false));
+                g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
+                g.setColour (juce::Colour (0xffffd8a1).withAlpha (b.hasKeyboardFocus (true) ? 1.0f : 0.46f));
+                g.drawRoundedRectangle (pill.reduced (0.5f), pill.getHeight() * 0.5f, 0.8f);
+                g.setColour (juce::Colour (0xffff1678).withAlpha (over || down ? 0.60f : 0.30f));
+                g.fillRoundedRectangle (pill.getCentreX() - pill.getWidth() * 0.22f,
+                    pill.getBottom() - 2.0f, pill.getWidth() * 0.44f, 1.0f, 0.5f);
+                return;
+            }
+            if (contextual || premium)
+            {
+                if (over || down || b.hasKeyboardFocus (true))
+                {
+                    g.setColour (juce::Colour (down ? 0xff462136 : 0xff3c2435));
+                    g.fillRoundedRectangle (area.reduced (2), 6.0f);
+                    if (b.hasKeyboardFocus (true))
+                    {
+                        g.setColour (juce::Colour (0xffffbb67).withAlpha (0.75f));
+                        g.drawRoundedRectangle (area.reduced (2.5f), 6.0f, 1.0f);
+                    }
+                }
+                return;
+            }
+            g.setColour (juce::Colour (down ? 0xff462136
+                                   : over ? 0xff30202d : 0xff1b141e));
             g.fillRoundedRectangle (area.reduced (1), 5.0f);
+            g.setColour (juce::Colour (0xffff1678).withAlpha (over || down ? 0.48f : 0.19f));
+            g.drawRoundedRectangle (area.reduced (1.5f), 5.0f, 0.75f);
+        }
+        // Common, resolution-independent filter symbols. These are icons,
+        // not sampled DSP curves, and never change the actual filter.
+        static juce::Path shapeGlyph (const juce::String& label)
+        {
+            juce::Path p;
+            if (label == "Bell" || label == "Notch" || label == "Band Pass")
+            {
+                const float base = label == "Band Pass" ? 14.0f : 9.0f;
+                const float peak = label == "Notch" ? 15.0f : 2.0f;
+                p.startNewSubPath (1, base);
+                p.cubicTo (7, base, 7, peak, 12, peak);
+                p.cubicTo (17, peak, 17, base, 23, base);
+            }
+            else if (label == "Low Shelf" || label == "High Shelf")
+            {
+                const float left = label == "Low Shelf" ? 3.0f : 12.0f;
+                const float right = label == "Low Shelf" ? 12.0f : 3.0f;
+                p.startNewSubPath (1, left);
+                p.cubicTo (10, left, 14, right, 23, right);
+            }
+            else if (label == "Low Cut" || label == "High Cut")
+            {
+                const bool low = label == "Low Cut";
+                p.startNewSubPath (1, low ? 15.0f : 3.0f);
+                p.cubicTo (9, low ? 15.0f : 3.0f,
+                           10, low ? 3.0f : 15.0f, 23, low ? 3.0f : 15.0f);
+            }
+            else if (label == "Tilt" || label == "Flat Tilt")
+            {
+                p.startNewSubPath (1, 3);
+                if (label == "Flat Tilt") p.lineTo (23, 13);
+                else p.cubicTo (7, 3, 17, 13, 23, 13);
+            }
+            else
+            {
+                p.startNewSubPath (1, 8);
+                p.lineTo (23, 8);
+            }
+            return p;
+        }
+        static void paintShapeGlyph (juce::Graphics& g, const juce::String& label,
+                                     juce::Rectangle<float> bounds)
+        {
+            auto p = shapeGlyph (label);
+            p.applyTransform (juce::AffineTransform::scale (bounds.getWidth() / 24.0f,
+                bounds.getHeight() / 16.0f).translated (bounds.getX(), bounds.getY()));
+            g.setColour (juce::Colour (0xffff1678).withAlpha (0.20f));
+            g.strokePath (p, juce::PathStrokeType (3.0f,
+                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (juce::Colour (0xffffe3af));
+            g.strokePath (p, juce::PathStrokeType (1.45f,
+                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
         void drawButtonText (juce::Graphics& g, juce::TextButton& b,
                              bool, bool) override
         {
-            g.setColour (juce::Colour (0xffe8e1ed));
-            g.setFont (juce::FontOptions (
-                std::clamp (b.getHeight() * 0.33f, 10.0f, 12.0f)));
-            g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (2),
-                              juce::Justification::centred, 1);
+            const auto label = b.getButtonText();
+            const bool active = label == "ON" || label.endsWith (" ON")
+                || label == "DYN EDIT" || label == "LINEAR" || label == "LINEAR PHASE";
+            const bool bypass = label == "BYPASS";
+            const bool contextual = static_cast<bool> (
+                b.getProperties().getWithDefault (juce::Identifier ("apexContextControl"), false));
+            const bool footer = static_cast<bool> (
+                b.getProperties().getWithDefault (juce::Identifier ("apexFooterControl"), false));
+            // Analyzer state is presentation metadata from the real tap,
+            // not guessed from abbreviated or localized button captions.
+            const int fftMode = static_cast<int> (b.getProperties().getWithDefault (
+                juce::Identifier ("apexAnalyzerMode"), -1));
+            const bool fftActive = footer && fftMode > 0;
+            const bool fftFrozen = static_cast<bool> (b.getProperties().getWithDefault (
+                juce::Identifier ("apexAnalyzerFrozen"), false));
+            const auto colour = fftActive && fftMode < 3
+                ? ApexQ4Editor::spectrumTraceColour (fftMode - 1)
+                : juce::Colour (bypass ? 0xffee9b87
+                    : (contextual || premium) && active ? 0xffffbb67 : 0xfff2f4fa);
+            g.setColour (colour.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.42f));
+            g.setFont (juce::FontOptions (std::clamp (b.getHeight() * 0.35f, 11.0f, 12.5f),
+                (active || bypass || fftActive) ? juce::Font::bold : juce::Font::plain));
+            auto textArea = b.getLocalBounds().reduced (2);
+            // Fine separators give the footer a machined-console rhythm
+            // without introducing new controls or shrinking hit targets.
+            if (footer && label != "ZERO" && label != "ZERO LATENCY"
+                && label != "LINEAR" && label != "LINEAR PHASE"
+                && label != "NATURAL" && label != "NATURAL PHASE")
+            {
+                g.setColour (juce::Colour (0xff94677f).withAlpha (0.28f));
+                const float mid = b.getHeight() * 0.5f;
+                g.drawLine (0.5f, mid - 8.0f, 0.5f, mid + 8.0f, 0.7f);
+                g.setColour (colour.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.42f));
+            }
+            if (fftActive)
+            {
+                const float cx = b.getWidth() * 0.5f;
+                const float y = static_cast<float> (b.getHeight()) - 6.0f;
+                const float alpha = (fftFrozen ? 0.55f : 1.0f)
+                    * (b.isEnabled() ? 1.0f : 0.42f);
+                if (fftMode == 1 || fftMode == 3)
+                {
+                    g.setColour (ApexQ4Editor::spectrumTraceColour (0).withAlpha (alpha));
+                    g.fillRoundedRectangle (cx - (fftMode == 3 ? 13.0f : 6.0f),
+                        y, 12.0f, 2.0f, 1.0f);
+                }
+                if (fftMode == 2 || fftMode == 3)
+                {
+                    g.setColour (ApexQ4Editor::spectrumTraceColour (1).withAlpha (alpha));
+                    g.fillRoundedRectangle (cx + (fftMode == 3 ? 1.0f : -6.0f),
+                        y, 12.0f, 2.0f, 1.0f);
+                }
+                g.setColour (colour.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.42f));
+                textArea.translate (0, -2);
+            }
+            else if (footer && (active || bypass))
+            {
+                auto indicator = juce::Rectangle<float> (0, 0, 16.0f, 2.0f)
+                    .withCentre ({ b.getWidth() * 0.5f, b.getHeight() - 5.0f });
+                g.fillRoundedRectangle (indicator, 1.0f);
+                textArea.translate (0, -2);
+            }
+            // At touch sizes, long filter names use two lines instead of
+            // shrinking the symbol or truncating the accessible full name.
+            const bool shapeControl = static_cast<bool> (
+                b.getProperties().getWithDefault (juce::Identifier ("apexShapeControl"), false));
+            if (shapeControl)
+            {
+                const bool stacked = label != "Bell" && b.getHeight() >= 40;
+                if (stacked)
+                {
+                    auto icon = textArea.removeFromTop (19).toFloat();
+                    paintShapeGlyph (g, label, icon.withSizeKeepingCentre (23.0f, 14.0f));
+                    g.setColour (colour.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.42f));
+                    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+                    g.drawFittedText (label, textArea.reduced (1, 0), juce::Justification::centredTop, 1);
+                    return;
+                }
+                if (b.getWidth() >= 54 && (label == "Bell" || b.getWidth() >= 94))
+                {
+                    const float gx = static_cast<float> (textArea.getX() + 3);
+                    const float gy = static_cast<float> (textArea.getCentreY()) - 7.0f;
+                    paintShapeGlyph (g, label, { gx, gy, 21.0f, 14.0f });
+                    textArea.removeFromLeft (23);
+                }
+                g.setColour (colour.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.42f));
+                g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+            }
+            g.drawFittedText (label, textArea, juce::Justification::centred, 1);
         }
+        // Procedural radial metal is generated once, on first GUI paint.
+        // The same tiny texture serves every dial and orientation; no per-frame
+        // pixel loops, external artwork or work on the audio thread.
+        static const juce::Image& radialMetalFace()
+        {
+            static const juce::Image texture = []
+            {
+                constexpr int size = 128;
+                juce::Image image (juce::Image::ARGB, size, size, true);
+                for (int y = 0; y < size; ++y)
+                    for (int x = 0; x < size; ++x)
+                    {
+                        const float dx = (x + 0.5f - size * 0.5f) / (size * 0.5f);
+                        const float dy = (y + 0.5f - size * 0.5f) / (size * 0.5f);
+                        const float r2 = dx * dx + dy * dy;
+                        if (r2 >= 1.0f) continue;
+                        const float r = std::sqrt (r2);
+                        const float a = std::atan2 (dy, dx);
+                        const float sweep = 0.5f + 0.5f * std::cos (2.0f * (a - 0.80f));
+                        const float sheen = std::pow (sweep, 3.0f);
+                        const float grain = 0.5f + 0.5f * std::sin (r * 180.0f);
+                        const float hub = std::min (1.0f, r * 12.0f);
+                        const float v = std::clamp (24.0f + hub * (12.0f + 94.0f * sheen
+                            + 4.0f * grain) + 12.0f * r, 0.0f, 220.0f);
+                        image.setPixelAt (x, y, juce::Colour::fromRGB (
+                            static_cast<juce::uint8> (v + 5.0f),
+                            static_cast<juce::uint8> (v),
+                            static_cast<juce::uint8> (v + 3.0f)).withAlpha (
+                                std::clamp ((1.0f - r) * size * 0.5f, 0.0f, 1.0f)));
+                    }
+                return image;
+            }();
+            return texture;
+        }
+
         void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h,
                                float value, float start, float end,
                                juce::Slider& slider) override
@@ -1895,23 +2988,49 @@ private:
                                  start, end, true);
             arc.addCentredArc (cx, cy, radius, radius, 0,
                                start, start + value * (end - start), true);
-            g.setColour (juce::Colour (0xff56505f));
-            g.strokePath (track, juce::PathStrokeType (3.0f));
+            g.setColour (juce::Colour (0xff51444e));
+            g.strokePath (track, juce::PathStrokeType (2.0f,
+                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             // PASS 13: matching the selected band colour across the node
             // and its three interactive controls makes the active filter
             // legible without confusing its controls with the GOLD overall
             // response and the cool-colored measured PRE/POST audio.
-            g.setColour (slider.findColour (
-                juce::Slider::rotarySliderFillColourId));
-            g.strokePath (arc, juce::PathStrokeType (3.1f));
+            const auto dialInk = slider.findColour (juce::Slider::rotarySliderFillColourId);
+            g.setColour (dialInk.withAlpha (0.13f));
+            g.strokePath (arc, juce::PathStrokeType (4.5f,
+                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (dialInk);
+            g.strokePath (arc, juce::PathStrokeType (2.9f,
+                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             const float angle = start + value * (end - start);
-            g.setColour (juce::Colour (0xff292531));
             const float inner = std::max (1.0f, radius - 4.0f);
-            g.fillEllipse (cx - inner, cy - inner, inner * 2.0f, inner * 2.0f);
-            g.setColour (juce::Colour (0xfff1eaf2));
+            const juce::Rectangle<float> face (cx - inner, cy - inner, inner * 2.0f, inner * 2.0f);
+            g.setColour (juce::Colour (0xff080609));
+            g.fillEllipse (face);
+            const auto brushed = face.reduced (std::min (2.0f, inner * 0.12f));
+            g.setOpacity (1.0f);
+            g.drawImage (radialMetalFace(), brushed, juce::RectanglePlacement::stretchToFit);
+            // Fine warm-metal bevel, independent of the coloured value arc.
+            juce::ColourGradient bevel (juce::Colour (0xffffe3af).withAlpha (0.56f),
+                brushed.getTopLeft(), juce::Colour (0xff5f4651).withAlpha (0.70f),
+                brushed.getBottomRight(), false);
+            bevel.addColour (0.5, juce::Colour (0xff30232e));
+            g.setGradientFill (bevel);
+            g.drawEllipse (brushed.reduced (0.3f), 0.9f);
+            g.setColour (juce::Colour (0xffe9d1b6).withAlpha (0.36f));
+            g.drawEllipse (brushed.reduced (0.5f), 0.65f);
+            g.setColour (juce::Colour (0xffc3b5bd).withAlpha (0.38f));
+            g.drawEllipse (cx - inner + 0.5f, cy - inner + 0.5f,
+                inner * 2.0f - 1.0f, inner * 2.0f - 1.0f, 0.8f);
             const float needle = std::max (2.0f, radius - 6.0f);
-            g.drawLine (cx, cy, cx + std::sin (angle) * needle,
-                        cy - std::cos (angle) * needle, 2.0f);
+            const float needleStart = needle * 0.45f;
+            const juce::Line<float> index (
+                cx + std::sin (angle) * needleStart, cy - std::cos (angle) * needleStart,
+                cx + std::sin (angle) * needle, cy - std::cos (angle) * needle);
+            g.setColour (juce::Colour (0xffffbb67).withAlpha (0.22f));
+            g.drawLine (index, 3.6f);
+            g.setColour (juce::Colour (0xffffe3af));
+            g.drawLine (index, 1.8f);
 
             // Visible on the selected GAIN knob: editable DYN range ring
             // (red attenuation / magenta expansion) + a yellow *measured*
@@ -1925,7 +3044,7 @@ private:
                     juce::Path rangeTrack, rangeStroke, measuredStroke;
                     rangeTrack.addCentredArc (cx, cy, outer, outer, 0.0f,
                                              start, end, true);
-                    g.setColour (juce::Colour (0xff77717f).withAlpha (0.45f));
+                    g.setColour (juce::Colour (0xff6c606c).withAlpha (0.45f));
                     g.strokePath (rangeTrack, juce::PathStrokeType (3.7f));
                     // Visual UI sign follows the manual; preserved host
                     // engine still clips the original ±24 dB parameter.
@@ -1936,8 +3055,8 @@ private:
                         rangeStroke.addCentredArc (cx, cy, outer, outer, 0.0f,
                             start, start + rangeRatio * (end - start), true);
                         g.setColour (gainDial->rangeDb < 0.0f
-                            ? juce::Colour (0xffec6f80)
-                            : juce::Colour (0xffdb76d1));
+                            ? juce::Colour (0xfff45c75)
+                            : juce::Colour (0xffff1678));
                         g.strokePath (rangeStroke, juce::PathStrokeType (4.0f));
                         if (gainDial->meterValid
                             && std::abs (gainDial->measuredDb) > 0.05f)
@@ -1949,7 +3068,7 @@ private:
                                 cx, cy, outer - 3.0f, outer - 3.0f, 0.0f,
                                 start, start + meteredRatio * (end - start),
                                 true);
-                            g.setColour (juce::Colour (0xfff4ce55));
+                            g.setColour (juce::Colour (0xffffbb67));
                             g.strokePath (measuredStroke,
                                           juce::PathStrokeType (2.5f));
                         }
@@ -1957,8 +3076,8 @@ private:
 
                 }
             }
-            g.setColour (juce::Colour (0xffe8e1ed));
-            g.setFont (juce::FontOptions (10.0f));
+            g.setColour (juce::Colour (0xffa6adbc));
+            g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
             g.drawFittedText (slider.getTitle(), x, y + h - 15, w, 14,
                               juce::Justification::centred, 1);
         }
@@ -1970,12 +3089,66 @@ private:
     // one and obscuring the actual shape while monitoring dense material.
     static juce::Colour spectrumTraceColour (int mode) noexcept
     {
-        return mode == 0 ? juce::Colour (0xff9d93b2)
-                         : juce::Colour (0xff69c5bf);
+        return mode == 0 ? juce::Colour (0xffa34cff)
+                         : juce::Colour (0xff68a4a4);
+    }
+    // Owner-approved 55% background alpha. Never apply Component::setAlpha:
+    // that would also fade rotary controls, labels and numeric readouts.
+    static constexpr float floatingSurfaceOpacity = 0.55f;
+    static void paintFloatingSurface (juce::Graphics& g, juce::Rectangle<float> b,
+                                      bool sculpted)
+    {
+        if (b.isEmpty()) return;
+        juce::Path surface;
+        if (sculpted)
+        {
+            const float x = b.getX(), y = b.getY(), right = b.getRight(), bottom = b.getBottom();
+            const float inset = std::min (24.0f, std::max (0.0f, (b.getWidth() - 280.0f) * 0.5f));
+            const float r = std::min (12.0f, b.getHeight() * 0.12f);
+            surface.startNewSubPath (x + r, y);
+            surface.lineTo (right - r, y);
+            surface.quadraticTo (right, y, right, y + r);
+            surface.lineTo (right, y + 40.0f);
+            surface.cubicTo (right, y + 52.0f, right - inset, y + 54.0f, right - inset, y + 64.0f);
+            surface.lineTo (right - inset, bottom - r);
+            surface.quadraticTo (right - inset, bottom, right - inset - r, bottom);
+            surface.lineTo (x + inset + r, bottom);
+            surface.quadraticTo (x + inset, bottom, x + inset, bottom - r);
+            surface.lineTo (x + inset, y + 64.0f);
+            surface.cubicTo (x + inset, y + 54.0f, x, y + 52.0f, x, y + 40.0f);
+            surface.lineTo (x, y + r);
+            surface.quadraticTo (x, y, x + r, y);
+            surface.closeSubPath();
+        }
+        else
+            surface.addRoundedRectangle (b, 16.0f);
+        juce::ColourGradient glass (
+            juce::Colour (0xff3c2435).withAlpha (floatingSurfaceOpacity), b.getX(), b.getY(),
+            juce::Colour (0xff181019).withAlpha (floatingSurfaceOpacity), b.getX(), b.getBottom(), false);
+        glass.addColour (0.18, juce::Colour (0xff30222d).withAlpha (floatingSurfaceOpacity));
+        glass.addColour (0.48, juce::Colour (0xff211921).withAlpha (floatingSurfaceOpacity));
+        glass.addColour (0.86, juce::Colour (0xff231721).withAlpha (floatingSurfaceOpacity));
+        g.setGradientFill (glass);
+        g.fillPath (surface);
+        // Edge-only specular reflection. No extra interior fill passes:
+        // the interior still transmits precisely the approved 45% underlay.
+        juce::ColourGradient edgeLight (
+            juce::Colour (0xffffbb67).withAlpha (0.13f), b.getTopLeft(),
+            juce::Colour (0xffff1678).withAlpha (0.19f), b.getBottomRight(), false);
+        edgeLight.addColour (0.48, juce::Colour (0xffff1678).withAlpha (0.015f));
+        g.setGradientFill (edgeLight);
+        g.strokePath (surface, juce::PathStrokeType (2.4f));
+        juce::ColourGradient rim (
+            juce::Colour (0xffffd8a1).withAlpha (0.68f), b.getTopLeft(),
+            juce::Colour (0xffff1678).withAlpha (0.68f), b.getBottomRight(), false);
+        rim.addColour (0.30, juce::Colour (0xff94677f).withAlpha (0.24f));
+        rim.addColour (0.66, juce::Colour (0xfff05a9b).withAlpha (0.46f));
+        g.setGradientFill (rim);
+        g.strokePath (surface, juce::PathStrokeType (0.9f));
     }
     static juce::Colour responseCurveColour() noexcept
     {
-        return juce::Colour (0xfff4ce55);
+        return juce::Colour (0xffffbb67);
     }
     juce::Rectangle<int> spectrumLegendBounds() const noexcept
     {
@@ -1990,10 +3163,13 @@ private:
     {
         const auto area = spectrumLegendBounds();
         if (area.isEmpty()) return;
-        g.setColour (juce::Colour (0xff24202a).withAlpha (0.91f));
-        g.fillRoundedRectangle (area.toFloat(), 5.0f);
-        g.setColour (juce::Colour (0xff5c535f).withAlpha (0.70f));
-        g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 5.0f, 0.7f);
+        if (! premiumLayout_)
+        {
+            g.setColour (juce::Colour (0xff1b141e).withAlpha (0.91f));
+            g.fillRoundedRectangle (area.toFloat(), 5.0f);
+            g.setColour (juce::Colour (0xff584050).withAlpha (0.70f));
+            g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 5.0f, 0.7f);
+        }
         g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
         int x = area.getX() + 8;
         for (int mode = 0; mode < 2; ++mode)
@@ -2002,7 +3178,7 @@ private:
             g.setColour (spectrumTraceColour (mode));
             g.fillEllipse (static_cast<float> (x),
                            static_cast<float> (area.getCentreY() - 3), 7.0f, 7.0f);
-            g.setColour (juce::Colour (0xffe5dfe9));
+            g.setColour (juce::Colour (0xfff2f4fa));
             g.drawText (mode == 0 ? "PRE" : "POST", x + 11,
                         area.getY() + 2, 43, 17,
                         juce::Justification::centredLeft);
@@ -2019,7 +3195,7 @@ private:
     static juce::Colour bandColour (int index)
     {
         constexpr std::array<juce::uint32, 10> hex {{
-            0xffd87ed5, 0xff59c5e5, 0xffedc24a, 0xff70c883, 0xffe88664,
+            0xffff3dce, 0xff00c8ff, 0xffedc24a, 0xff70c883, 0xffe88664,
             0xff8377e3, 0xff79d2a6, 0xffef89aa, 0xffa7d86a, 0xffddaa72
         }};
         return juce::Colour (hex[static_cast<std::size_t> (index % 10)]);
@@ -2047,6 +3223,9 @@ private:
     {
         slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 88, 21);
+        // Opaque numerals, discreet local backing for contrast over the FFT.
+        slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+        slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         slider.setRange (0.0, 1.0);
         slider.setTitle (title);
         slider.onDragStart = [this, offset]
@@ -2089,6 +3268,8 @@ private:
     {
         slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 65, 22);
+        slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+        slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         slider.setRange (0.0, 1.0);
         slider.setMouseDragSensitivity (160);
         slider.onDragStart = [this, offset]
@@ -2259,7 +3440,7 @@ private:
     }
     bool isWideUnifiedDynamics() const noexcept
     {
-        return dynamicExpanded_ && selected_ >= 0
+        return ! usesPremiumDock() && dynamicExpanded_ && selected_ >= 0
             && getWidth() >= 1280 && graph_.getHeight() >= 460;
     }
     void layoutDynamicControls()
@@ -2282,7 +3463,13 @@ private:
         const bool compactDynamics = hideBandHudForDynamics();
         setSelectedVisible (selected_ >= 0 && ! compactDynamics);
         if (! visible) return;
-        if (isWideUnifiedDynamics())
+        if (usesPremiumDock())
+        {
+            const int width = std::min (306, getWidth() - 18);
+            const int x = getWidth() >= 720 ? panel_.getRight() + 8 : (getWidth() - width) / 2;
+            dynamicPanel_ = { x, premiumRail_.getY() + 2, width, 164 };
+        }
+        else if (isWideUnifiedDynamics())
         {
             constexpr int dynamicsWidth = 306;
             constexpr int unitedHeight = 172;
@@ -2384,26 +3571,37 @@ private:
         const int px = dynamicPanel_.getX(), py = dynamicPanel_.getY();
         const int pw = dynamicPanel_.getWidth();
         const bool shortCard = dynamicPanel_.getHeight() < 172;
+        const bool touchCard = getWidth() < 670 || usesLandscapeBandStrip();
         const int top = shortCard ? 3 : 5;
-        const int topHeight = shortCard ? 30 : 31;
-        const int second = shortCard ? 34 : 38;
-        const int secondHeight = shortCard ? 30 : 35;
+        // Spend additional vertical space on touch commands only where
+        // enough room remains for the four editable parameter dials.
+        const int touchRow = juce::jlimit (32, 38,
+            (dynamicPanel_.getHeight() - 88) / 2);
+        const int topHeight = touchCard ? touchRow : (shortCard ? 30 : 31);
+        const int second = touchCard ? top + topHeight + 2 : (shortCard ? 34 : 38);
+        const int secondHeight = touchCard ? touchRow : (shortCard ? 30 : 35);
         dynClose_.setBounds (px + pw - 59, py + top, 51, topHeight);
         // Compact variant exposes reset inside KEY/MORE menu instead of
         // squeezing a sub-44px button over the live threshold readout.
         // LISTEN replaces the redundant reset shortcut (still in KEY menu).
         keyHold_.setBounds (px + pw - 132, py + top, 70, topHeight);
         dynClear_.setVisible (false);
-        dynToggle_.setBounds (px + 9, py + second, 72, secondHeight);
-        dynSpectral_.setBounds (px + 84, py + second, 89, secondHeight);
-        dynFilter_.setBounds (px + 176, py + second, pw - 185, secondHeight);
+        const int actionWidth = pw - 24;
+        const int toggleWidth = actionWidth * 27 / 100;
+        const int spectralWidth = actionWidth * 33 / 100;
+        dynToggle_.setBounds (px + 8, py + second, toggleWidth, secondHeight);
+        dynSpectral_.setBounds (px + 12 + toggleWidth, py + second,
+                                spectralWidth, secondHeight);
+        dynFilter_.setBounds (px + 16 + toggleWidth + spectralWidth, py + second,
+                              actionWidth - toggleWidth - spectralWidth, secondHeight);
         const int knobTop = py + second + secondHeight + 2;
         const int knobWidth = (pw - 12) / 4;
         for (int i = 0; i < 4; ++i)
         {
             auto& knob = dynamicSliders_[static_cast<std::size_t> (i)];
-            knob.setTextBoxStyle (juce::Slider::TextBoxBelow, false,
-                                  std::min (65, knobWidth - 2), 22);
+            const int readoutWidth = std::min (65, knobWidth - 2);
+            if (knob.getTextBoxWidth() != readoutWidth)
+                knob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, readoutWidth, 22);
             knob.setBounds (px + 6 + i * knobWidth, knobTop, knobWidth,
                             dynamicPanel_.getBottom() - knobTop - 5);
         }
@@ -2421,6 +3619,7 @@ private:
         // The selected strip is 450px wide while the dynamics card is at
         // least 260px wide. At <=300px host height, keeping BOTH overlays
         // visible cannot be reliably collision-free across band positions.
+        if (usesPremiumDock()) return dynamicExpanded_ && selected_ >= 0 && getWidth() < 720;
         return dynamicExpanded_ && selected_ >= 0
             && (getWidth() < 460
                 || (getWidth() >= 720 && graph_.getHeight() < 260));
@@ -2437,12 +3636,11 @@ private:
         }};
         for (auto* widget : widgets)
             widget->setVisible (visible);
-        if (visible && getWidth() < 670)
+        if (visible && (usesLandscapeBandStrip() || getWidth() < 670))
         {
+            // Both controls remain in MORE; DYN is always a direct action.
+            slope_.setVisible (false);
             placement_.setVisible (false);
-            dynamic_.setVisible (false);
-            if (getWidth() < 460)
-                slope_.setVisible (false);
         }
     }
     int selectedCount() const noexcept
@@ -2623,7 +3821,7 @@ private:
     }
     void syncDialColours()
     {
-        const auto ink = selected_ >= 0 ? bandColour (selected_) : juce::Colour (0xffefca65);
+        const auto ink = selected_ >= 0 ? bandColour (selected_) : juce::Colour (0xffffbb67);
         const auto update = [ink] (juce::Slider& dial)
         {
             if (dial.findColour (juce::Slider::rotarySliderFillColourId) != ink)
@@ -2636,12 +3834,7 @@ private:
     {
         syncDialColours();
         syncing_ = true;
-        phase_.setButtonText (param (kPhaseModeParameter)->getBool()
-                               ? "LINEAR PHASE" : "ZERO LATENCY");
-        globalBypass_.setButtonText (param (kGlobalBypassParameter)->getBool()
-                                  ? "BYPASS" : (getWidth() < 670 ? "ON" : "POWER ON"));
-        autoGain_.setButtonText (param (kOutputAutoGainParameter)->getBool()
-                              ? "AUTO ON" : (getWidth() < 670 ? "AUTO" : "AUTO GAIN"));
+        syncFooterText();
         if (selected_ >= 0)
         {
             freq_.setValue (param (parameterIndex (selected_,
@@ -3079,9 +4272,13 @@ private:
             fill.lineTo (firstDrawnX, bottom);
             fill.closeSubPath();
             const auto ink = spectrumTraceColour (mode);
-            g.setColour (ink.withAlpha (mode == 0 ? 0.045f : 0.085f));
+            // A quiet, neutral teal trace with a fading fill, never a blue sheet.
+            g.setGradientFill (juce::ColourGradient (
+                ink.withAlpha (mode == 0 ? 0.030f : 0.045f),
+                0.0f, static_cast<float> (graph_.getY()),
+                ink.withAlpha (0.0f), 0.0f, bottom, false));
             g.fillPath (fill);
-            g.setColour (ink.withAlpha (mode == 0 ? 0.52f : 0.79f));
+            g.setColour (ink.withAlpha (mode == 0 ? 0.44f : 0.70f));
             g.strokePath (spectrum, juce::PathStrokeType (
                 mode == 0 ? 1.0f : 1.45f));
             // Peak hold visualizes bin-wise maxima of REAL worker FFT frames.
@@ -3118,7 +4315,7 @@ private:
         }
         if (analyzerFrozen_)
         {
-            g.setColour (juce::Colour (0xffe6c474).withAlpha (0.85f));
+            g.setColour (juce::Colour (0xffffbb67).withAlpha (0.85f));
             g.setFont (juce::FontOptions (11.0f));
             g.drawText ("FFT FROZEN", graph_.getX() + 16,
                         graph_.getY() + 8, 105, 20,
@@ -3221,15 +4418,38 @@ private:
             }
         });
     }
+    void syncFooterText()
+    {
+        const bool linear = param (kPhaseModeParameter)->getBool();
+        const bool bypass = param (kGlobalBypassParameter)->getBool();
+        const bool automatic = param (kOutputAutoGainParameter)->getBool();
+        phase_.setButtonText (linear ? (compactFooter() ? "LINEAR" : "LINEAR PHASE")
+                                    : (compactFooter() ? "ZERO" : "ZERO LATENCY"));
+        globalBypass_.setButtonText (bypass ? "BYPASS" : (compactFooter() ? "ON" : "POWER ON"));
+        autoGain_.setButtonText (automatic ? "AUTO ON" : (compactFooter() ? "AUTO" : "AUTO GAIN"));
+    }
     void syncAnalyzerText()
     {
         static const char* labels[] = {
             "ANALYZER OFF", "ANALYZER: PRE", "ANALYZER: POST",
             "ANALYZER: PRE + POST"
         };
+        static const char* compact[] = { "FFT OFF", "FFT PRE", "FFT POST", "PRE + POST" };
+        const int mode = juce::jlimit (0, 3,
+            static_cast<int> (processor_.getAnalyzerMode()));
+        auto& properties = analyzer_.getProperties();
+        const bool changed = static_cast<int> (properties.getWithDefault (
+            juce::Identifier ("apexAnalyzerMode"), -1)) != mode
+            || static_cast<bool> (properties.getWithDefault (
+                juce::Identifier ("apexAnalyzerFrozen"), false)) != analyzerFrozen_;
+        if (changed)
+        {
+            properties.set (juce::Identifier ("apexAnalyzerMode"), mode);
+            properties.set (juce::Identifier ("apexAnalyzerFrozen"), analyzerFrozen_);
+            analyzer_.repaint();
+        }
         analyzer_.setButtonText (analyzerFrozen_ ? "FFT FROZEN"
-            : labels[juce::jlimit (0, 3,
-                static_cast<int> (processor_.getAnalyzerMode()))]);
+            : (compactFooter() ? compact : labels)[mode]);
     }
     // A contextual choice belongs to the selection that opened it.
     // Do not retarget an asynchronous popup after a touch selection change.
@@ -3271,14 +4491,21 @@ private:
             "Notch", "Band Pass", "Tilt", "Flat Tilt", "All Pass"
         };
         for (int i = 0; i < 10; ++i)
+        {
+            juce::Image icon (juce::Image::ARGB, 32, 24, true);
+            juce::Graphics iconGraphics (icon);
+            EQ4Look::paintShapeGlyph (iconGraphics, names[i], { 4.0f, 4.0f, 24.0f, 16.0f });
             menu.addItem (i + 1, names[i], true,
                 param (parameterIndex (selected_, BandParameterOffset::Shape))
-                    ->getChoiceIndex() == i);
+                    ->getChoiceIndex() == i, icon);
+        }
         const auto primary = selected_;
         const auto mask = selectedMask_;
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&shape_), [safe, primary, mask] (int id)
+            .withTargetComponent (&shape_).withMinimumWidth (180)
+            .withStandardItemHeight (getWidth() < 670 || usesLandscapeBandStrip() ? 40 : 30),
+            [safe, primary, mask] (int id)
         {
             if (auto* e = safe.getComponent(); e != nullptr && id >= 1 && id <= 10)
                 e->applyBandMenuChoice (primary, mask, 0, static_cast<float> (id - 1));
@@ -3555,7 +4782,7 @@ private:
                            static_cast<float> (graph_.getBottom() - 25));
         g.drawVerticalLine (juce::roundToInt (b), static_cast<float> (graph_.getY() + 47),
                            static_cast<float> (graph_.getBottom() - 25));
-        g.setColour (juce::Colour (0xff28212e).withAlpha (0.95f));
+        g.setColour (juce::Colour (0xff1b141e).withAlpha (0.95f));
         g.fillRect (graph_.getX(), graph_.getY(), graph_.getWidth(), 44);
         g.setColour (ink);
         g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
@@ -3569,7 +4796,7 @@ private:
         for (const auto offset : { DynamicFreeKeyOffset::LowHz, DynamicFreeKeyOffset::HighHz })
         {
             const auto bounds = detectorHandle (offset);
-            g.setColour (juce::Colour (0xff31263d));
+            g.setColour (juce::Colour (0xff291e29));
             g.fillRoundedRectangle (bounds.toFloat().reduced (3.0f), 8.0f);
             g.setColour (ink);
             g.drawRoundedRectangle (bounds.toFloat().reduced (3.5f), 8.0f, 1.5f);
@@ -3964,6 +5191,8 @@ private:
         menu.addItem (6, "Filter slope...");
         menu.addItem (7, "Channel placement...");
         menu.addItem (8, "Filter shape...");
+        menu.addSeparator();
+        menu.addItem (40, "Premium workspace (preview)", true, premiumLayout_);
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options()
             .withTargetComponent (&advanced_), [safe] (int id)
@@ -4015,6 +5244,8 @@ private:
                     e->showPlacementMenu();
                 else if (id == 8)
                     e->showShapeMenu();
+                else if (id == 40)
+                    e->setPremiumLayout (! e->premiumLayout_);
                 e->curveDirty_ = true; e->sync(); e->repaint();
             }
         });
@@ -4113,25 +5344,508 @@ private:
         restore (compareCopy_);
         compareCopy_ = current;
     }
+    // Original APEX starting points; not imported third-party preset data.
+    // A preset changes the band bank only, preserving output, global bypass,
+    // processing phase, character, detector routing and spectral latency arm.
+    struct FactoryBand
+    {
+        FilterShape shape;
+        float hz, gain, q;
+        float slope = 12.0f;
+        float attenuation = 0.0f;
+        float threshold = -24.0f;
+        float spectralDensity = -1.0f; // negative means conventional dynamic EQ
+    };
+    static constexpr int firstSpectralPreset = 60;
+    inline static constexpr std::array<const char*, 66> factoryNames {{
+        "Vocal Foundation", "Lead Vocal Air", "Vocal Mud Control",
+        "Vocal Presence Control", "Vocal De-ess Dynamic", "Vocal Warmth",
+        "Kick Definition", "Bass Clarity", "Guitar Body", "Keys Air",
+        "Mix Bus Gentle", "Rumble Cleanup",
+        "Rap Lead Focus",
+        "Rap Double Tuck",
+        "Adlib Telephone",
+        "Pop Lead Polish",
+        "Breathy Vocal Balance",
+        "Deep Voice Clarity",
+        "Bright Voice Softener",
+        "Backing Vocal Space",
+        "Vocal Bus Cohesion",
+        "Plosive Control",
+        "Nasal Vocal Control",
+        "Vocal Boxiness Control",
+        "Spoken Word Clean",
+        "Air Without Sibilance",
+        "Kick Sub Weight",
+        "Snare Crack",
+        "Snare Ring Control",
+        "Hi Hat Smooth",
+        "Overhead Balance",
+        "Tom Punch",
+        "Drum Bus Tame",
+        "808 Sub Control",
+        "Electric Bass Punch",
+        "Bass Mid Translation",
+        "Bass Boom Control",
+        "Synth Bass Slot",
+        "Acoustic Guitar Clean",
+        "Electric Guitar Edge",
+        "Piano Balance",
+        "Piano Hammer Tame",
+        "Synth Pad Space",
+        "Strings Smooth",
+        "Brass Presence",
+        "Pluck Definition",
+        "Master Air",
+        "Master Low Balance",
+        "Master Warmth",
+        "Mix Presence Polish",
+        "Mix Harshness Tame",
+        "Master Sub Cleanup",
+        "Mix Broad Tilt",
+        "Dynamic Low Mud",
+        "Dynamic Upper Mid",
+        "Dynamic Sibilance High",
+        "Dynamic Low Shelf",
+        "Dynamic High Shelf",
+        "Hum 60 Hz Cleanup",
+        "Band Limited Monitor",
+        "Spectral Vocal Resonance", "Spectral De-ess",
+        "Spectral Low Mid Cleanup", "Spectral Presence Softener",
+        "Spectral Cymbal Smooth", "Spectral Mix Polish"
+    }};
+    bool spectralPresetsReady() const noexcept
+    {
+        return processor_.isSpectralModeArmedForTesting()
+            && ! processor_.isSpectralRepreparePendingForTesting();
+    }
+    bool loadFactoryPreset (int index)
+    {
+        if (index < 0 || index >= static_cast<int> (factoryNames.size()))
+            return false;
+        // Never silently fall back to conventional dynamics for a spectral recipe.
+        if (index >= firstSpectralPreset && ! spectralPresetsReady())
+            return false;
+        invalidateDetectorMenu();
+        ++slopeMenuSerial_;
+        slope_.cancelPointer();
+        endSlopeEdit();
+        if (auditionHolding_)
+        {
+            processor_.endAudition (auditionToken_);
+            keyHolding_ = auditionHolding_ = false;
+        }
+        select (-1);
+        commitHistory();
+        auto target = capture();
+        const auto defaults = [&](int id)
+        {
+            target[static_cast<std::size_t> (id)] = param (id)->getDefaultValue();
+        };
+        const auto put = [&](int id, float units)
+        {
+            target[static_cast<std::size_t> (id)] = param (id)->toNormalised (units);
+        };
+        // Reset every per-band parameter, including disabled slots, before
+        // writing a recipe. No stale spectral / detector flags on reused bands.
+        for (int band = 0; band < kMaxBands; ++band)
+        {
+            for (int j = 0; j < kParametersPerBand; ++j)
+                defaults (parameterIndex (band, static_cast<BandParameterOffset> (j)));
+            for (int j = 0; j < kDynamicParametersPerBand; ++j)
+                defaults (dynamicParameterIndex (band, static_cast<DynamicBandOffset> (j)));
+            for (int j = 0; j < kDynamicFreeKeyParametersPerBand; ++j)
+                defaults (dynamicFreeKeyParameterIndex (band, static_cast<DynamicFreeKeyOffset> (j)));
+            for (int j = 0; j < kSpectralOverrideParametersPerBand; ++j)
+                defaults (spectralOverrideParameterIndex (band, static_cast<SpectralOverrideOffset> (j)));
+            defaults (placementParameterIndex (band));
+            defaults (dynamicFilterParameterIndex (band));
+            defaults (dynamicAutoThresholdParameterIndex (band));
+            defaults (dynamicSourceOverrideParameterIndex (band));
+            defaults (spectralAdaptiveTimingParameterIndex (band));
+            put (parameterIndex (band, BandParameterOffset::Enabled), 0.0f);
+            put (parameterIndex (band, BandParameterOffset::Bypass), 0.0f);
+            put (dynamicParameterIndex (band, DynamicBandOffset::Enable), 0.0f);
+            put (spectralBandParameterIndex (band), 0.0f);
+        }
+        int band = 0;
+        const auto add = [&](FactoryBand b)
+        {
+            if (band >= kMaxBands) return;
+            const int slot = band++;
+            put (parameterIndex (slot, BandParameterOffset::Shape), static_cast<float> (b.shape));
+            put (parameterIndex (slot, BandParameterOffset::Frequency), b.hz);
+            put (parameterIndex (slot, BandParameterOffset::Gain), b.gain);
+            put (parameterIndex (slot, BandParameterOffset::Q), b.q);
+            put (parameterIndex (slot, BandParameterOffset::Slope), b.slope);
+            put (placementParameterIndex (slot), static_cast<float> (ChannelPlacement::Stereo));
+            if (b.attenuation > 0.0f)
+            {
+                // Positive HOST range means downward attenuation; display
+                // sign is inverted by the editor, exactly like manual edits.
+                put (dynamicParameterIndex (slot, DynamicBandOffset::Range), b.attenuation);
+                put (dynamicParameterIndex (slot, DynamicBandOffset::Threshold), b.threshold);
+                put (dynamicAutoThresholdParameterIndex (slot), 0.0f);
+                put (dynamicFilterParameterIndex (slot), 1.0f);
+                put (dynamicParameterIndex (slot, DynamicBandOffset::Enable), 1.0f);
+                if (b.spectralDensity >= 0.0f)
+                {
+                    put (spectralBandParameterIndex (slot), 1.0f);
+                    put (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::DensityOverride), 1.0f);
+                    put (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::Density), b.spectralDensity);
+                    put (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::TiltOverride), 1.0f);
+                    put (spectralOverrideParameterIndex (slot, SpectralOverrideOffset::Tilt), 1.0f);
+                    put (spectralAdaptiveTimingParameterIndex (slot), 1.0f);
+                    put (dynamicAutoThresholdParameterIndex (slot), 1.0f);
+                }
+            }
+            put (parameterIndex (slot, BandParameterOffset::Enabled), 1.0f);
+        };
+        using F = FilterShape;
+        switch (index)
+        {
+            case 0: add ({ F::LowCut, 75, 0, 0.707f }); add ({ F::Bell, 260, -2, 1.1f }); add ({ F::HighShelf, 11000, 1.5f, 0.7f }); break;
+            case 1: add ({ F::LowCut, 85, 0, 0.707f }); add ({ F::Bell, 350, -1.5f, 1.2f }); add ({ F::HighShelf, 12000, 3, 0.7f }); break;
+            case 2: add ({ F::Bell, 220, -2.5f, 1.1f }); add ({ F::Bell, 480, -1.5f, 1.5f }); break;
+            case 3: add ({ F::Bell, 3200, 0, 2.0f, 12, 3.0f, -22 }); break;
+            case 4: add ({ F::Bell, 6800, 0, 2.5f, 12, 5.0f, -24 }); break;
+            case 5: add ({ F::LowCut, 60, 0, 0.707f }); add ({ F::Bell, 160, 1.5f, 0.8f }); add ({ F::HighShelf, 9000, -1, 0.7f }); break;
+            case 6: add ({ F::LowCut, 28, 0, 0.707f }); add ({ F::Bell, 65, 2, 1.1f }); add ({ F::Bell, 350, -2, 1.4f }); add ({ F::Bell, 3500, 1.5f, 1.1f }); break;
+            case 7: add ({ F::LowCut, 28, 0, 0.707f }); add ({ F::Bell, 240, -2, 1.2f }); add ({ F::Bell, 900, 1.5f, 1.0f }); break;
+            case 8: add ({ F::LowCut, 90, 0, 0.707f }); add ({ F::Bell, 220, 1, 0.9f }); add ({ F::Bell, 2800, -1.5f, 1.8f }); break;
+            case 9: add ({ F::LowCut, 50, 0, 0.707f }); add ({ F::Bell, 350, -1, 1.0f }); add ({ F::HighShelf, 9000, 1.5f, 0.7f }); break;
+            case 10: add ({ F::LowShelf, 100, 0.7f, 0.7f }); add ({ F::Bell, 300, -0.7f, 1.0f }); add ({ F::HighShelf, 12000, 0.8f, 0.7f }); break;
+            case 11: add ({ F::LowCut, 35, 0, 0.707f, 24 }); break;
+            case 12: add ({ F::LowCut, 85, 0, 0.707f }); add ({ F::Bell, 230, -2.5f, 1.1f }); add ({ F::Bell, 2400, 1.5f, 0.9f }); add ({ F::HighShelf, 10500, 1.5f, 0.7f }); break;
+            case 13: add ({ F::LowCut, 120, 0, 0.707f }); add ({ F::Bell, 2500, -2, 1.1f }); add ({ F::HighShelf, 9500, -1.5f, 0.7f }); break;
+            case 14: add ({ F::LowCut, 350, 0, 0.707f, 24 }); add ({ F::HighCut, 4200, 0, 0.707f, 24 }); add ({ F::Bell, 1500, 2, 1.0f }); break;
+            case 15: add ({ F::LowCut, 75, 0, 0.707f }); add ({ F::Bell, 320, -1.5f, 1.2f }); add ({ F::Bell, 4500, 0, 2.0f, 12, 2.5f, -22 }); add ({ F::HighShelf, 12500, 2, 0.7f }); break;
+            case 16: add ({ F::LowCut, 95, 0, 0.707f }); add ({ F::Bell, 7200, 0, 2.5f, 12, 3.5f, -26 }); add ({ F::HighShelf, 13000, -1.5f, 0.7f }); break;
+            case 17: add ({ F::LowCut, 55, 0, 0.707f }); add ({ F::Bell, 180, -2, 1.0f }); add ({ F::Bell, 2800, 1.5f, 0.9f }); break;
+            case 18: add ({ F::Bell, 3000, 0, 1.5f, 12, 3.0f, -24 }); add ({ F::HighShelf, 9500, -1.5f, 0.7f }); break;
+            case 19: add ({ F::LowCut, 125, 0, 0.707f }); add ({ F::Bell, 400, -2, 1.2f }); add ({ F::Bell, 2200, -1.5f, 1.0f }); add ({ F::HighShelf, 10000, 1, 0.7f }); break;
+            case 20: add ({ F::LowCut, 65, 0, 0.707f }); add ({ F::Bell, 290, -1, 1.0f }); add ({ F::HighShelf, 11500, 1, 0.7f }); break;
+            case 21: add ({ F::LowCut, 65, 0, 0.707f }); add ({ F::LowShelf, 125, 0, 0.8f, 12, 5.0f, -20 }); break;
+            case 22: add ({ F::Bell, 950, 0, 2.4f, 12, 3.5f, -22 }); break;
+            case 23: add ({ F::Bell, 480, -1, 1.3f }); add ({ F::Bell, 680, 0, 2.2f, 12, 3.0f, -24 }); break;
+            case 24: add ({ F::LowCut, 90, 0, 0.707f }); add ({ F::Bell, 260, -2, 1.2f }); add ({ F::Bell, 3300, 1, 1.0f }); break;
+            case 25: add ({ F::Bell, 6200, 0, 2.8f, 12, 4.0f, -24 }); add ({ F::HighShelf, 14500, 2, 0.7f }); break;
+            case 26: add ({ F::LowCut, 25, 0, 0.707f }); add ({ F::Bell, 48, 2.5f, 1.1f }); add ({ F::Bell, 230, -2, 1.2f }); break;
+            case 27: add ({ F::LowCut, 90, 0, 0.707f }); add ({ F::Bell, 200, 1.5f, 1.1f }); add ({ F::Bell, 4200, 2, 1.3f }); break;
+            case 28: add ({ F::Bell, 780, 0, 4.0f, 12, 4.0f, -20 }); break;
+            case 29: add ({ F::LowCut, 350, 0, 0.707f }); add ({ F::Bell, 7800, 0, 2.0f, 12, 3.5f, -25 }); break;
+            case 30: add ({ F::LowCut, 90, 0, 0.707f }); add ({ F::Bell, 3500, -1, 1.2f }); add ({ F::HighShelf, 12000, 1, 0.7f }); break;
+            case 31: add ({ F::LowCut, 45, 0, 0.707f }); add ({ F::Bell, 110, 2, 1.0f }); add ({ F::Bell, 430, -2, 1.4f }); break;
+            case 32: add ({ F::Bell, 300, -1, 1.0f }); add ({ F::HighShelf, 7500, 0, 0.8f, 12, 2.0f, -16 }); break;
+            case 33: add ({ F::LowCut, 23, 0, 0.707f }); add ({ F::Bell, 45, 0, 1.0f, 12, 3.0f, -18 }); add ({ F::HighCut, 11000, 0, 0.707f }); break;
+            case 34: add ({ F::LowCut, 35, 0, 0.707f }); add ({ F::Bell, 95, 1.5f, 1.0f }); add ({ F::Bell, 320, -1.5f, 1.2f }); add ({ F::Bell, 1800, 1.5f, 0.9f }); break;
+            case 35: add ({ F::Bell, 700, 2, 0.9f }); add ({ F::Bell, 1800, 1, 1.1f }); break;
+            case 36: add ({ F::Bell, 95, 0, 1.1f, 12, 4.0f, -20 }); break;
+            case 37: add ({ F::LowCut, 28, 0, 0.707f }); add ({ F::Bell, 65, -1.5f, 1.2f }); add ({ F::Bell, 220, -2, 1.0f }); break;
+            case 38: add ({ F::LowCut, 85, 0, 0.707f }); add ({ F::Bell, 220, -1.5f, 1.1f }); add ({ F::HighShelf, 10000, 1.5f, 0.7f }); break;
+            case 39: add ({ F::LowCut, 95, 0, 0.707f }); add ({ F::Bell, 350, -2, 1.2f }); add ({ F::Bell, 2200, 1.5f, 1.0f }); add ({ F::HighCut, 10000, 0, 0.707f }); break;
+            case 40: add ({ F::LowCut, 40, 0, 0.707f }); add ({ F::Bell, 280, -1.5f, 1.0f }); add ({ F::HighShelf, 10000, 1, 0.7f }); break;
+            case 41: add ({ F::Bell, 2800, 0, 1.8f, 12, 3.0f, -22 }); break;
+            case 42: add ({ F::LowCut, 130, 0, 0.707f }); add ({ F::Bell, 2800, -1.5f, 0.9f }); break;
+            case 43: add ({ F::LowCut, 75, 0, 0.707f }); add ({ F::Bell, 4300, 0, 1.8f, 12, 3.0f, -24 }); break;
+            case 44: add ({ F::LowCut, 70, 0, 0.707f }); add ({ F::Bell, 400, -1.5f, 1.2f }); add ({ F::Bell, 1700, 1.5f, 0.9f }); break;
+            case 45: add ({ F::LowCut, 100, 0, 0.707f }); add ({ F::Bell, 650, -1, 1.3f }); add ({ F::HighShelf, 8500, 1.5f, 0.7f }); break;
+            case 46: add ({ F::HighShelf, 14000, 0.8f, 0.7f }); break;
+            case 47: add ({ F::LowShelf, 95, -0.8f, 0.7f }); add ({ F::Bell, 270, -0.5f, 1.0f }); break;
+            case 48: add ({ F::LowShelf, 140, 0.6f, 0.7f }); add ({ F::HighShelf, 10000, -0.5f, 0.7f }); break;
+            case 49: add ({ F::Bell, 1800, 0.7f, 0.8f }); add ({ F::HighShelf, 12000, 0.5f, 0.7f }); break;
+            case 50: add ({ F::Bell, 3600, 0, 1.5f, 12, 1.5f, -14 }); break;
+            case 51: add ({ F::LowCut, 22, 0, 0.707f, 12 }); break;
+            case 52: add ({ F::LowShelf, 160, -0.5f, 0.7f }); add ({ F::HighShelf, 7000, 0.5f, 0.7f }); break;
+            case 53: add ({ F::Bell, 240, 0, 1.2f, 12, 3.0f, -20 }); break;
+            case 54: add ({ F::Bell, 2500, 0, 1.7f, 12, 3.0f, -22 }); break;
+            case 55: add ({ F::Bell, 8500, 0, 2.5f, 12, 4.0f, -25 }); break;
+            case 56: add ({ F::LowShelf, 110, 0, 0.7f, 12, 3.0f, -18 }); break;
+            case 57: add ({ F::HighShelf, 8500, 0, 0.7f, 12, 2.5f, -22 }); break;
+            case 58: add ({ F::Notch, 60, 0, 10.0f }); add ({ F::Notch, 120, 0, 10.0f }); break;
+            case 59: add ({ F::LowCut, 300, 0, 0.707f, 24 }); add ({ F::HighCut, 3400, 0, 0.707f, 24 }); break;
+            case 60: add ({ F::Bell, 2400, 0, 1.3f, 12, 3.0f, -24, 0.60f }); break;
+            case 61: add ({ F::Bell, 6800, 0, 2.2f, 12, 4.0f, -26, 0.70f }); break;
+            case 62: add ({ F::Bell, 320, 0, 1.0f, 12, 3.0f, -24, 0.55f }); break;
+            case 63: add ({ F::Bell, 3900, 0, 1.5f, 12, 2.5f, -24, 0.65f }); break;
+            case 64: add ({ F::HighShelf, 7500, 0, 0.8f, 12, 3.0f, -24, 0.75f }); break;
+            case 65: add ({ F::Bell, 420, 0, 0.9f, 12, 1.2f, -20, 0.40f }); add ({ F::Bell, 3100, 0, 1.1f, 12, 1.5f, -20, 0.45f }); break;
+            default: return false;
+        }
+        applyPresetSnapshot (target);
+        rememberPreset (index + 100, factoryNames[static_cast<std::size_t> (index)]);
+        return true;
+    }
+    void applyPresetSnapshot (const Snapshot& target)
+    {
+        const auto write = [&](int id, float value)
+        {
+            auto* p = param (id);
+            if (p->getValue() == value) return;
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (value);
+            p->endChangeGesture();
+        };
+        // Disable old bands before changing their coefficients; enable the
+        // finished new bank last. Reuse the existing DSP smoothing path.
+        for (int i = 0; i < kMaxBands; ++i)
+            write (parameterIndex (i, BandParameterOffset::Enabled), 0.0f);
+        for (int id = 0; id < kNumParameters; ++id)
+        {
+            if (id < kBandParameterCount && id % kParametersPerBand == 0) continue;
+            write (id, target[static_cast<std::size_t> (id)]);
+        }
+        for (int i = 0; i < kMaxBands; ++i)
+        {
+            const int id = parameterIndex (i, BandParameterOffset::Enabled);
+            write (id, target[static_cast<std::size_t> (id)]);
+        }
+        commitHistory();
+        curveDirty_ = true;
+        int first = -1;
+        for (int band = 0; band < kMaxBands; ++band)
+            if (param (parameterIndex (band, BandParameterOffset::Enabled))->getBool())
+            { first = band; break; }
+        select (first);
+    }
+    bool loadUserPreset (const juce::String& name)
+    {
+        PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
+        auto state = store.load (name);
+        return state.has_value() && applyUserPresetState (*state, name);
+    }
+    bool applyUserPresetState (Snapshot state, const juce::String& name)
+    {
+        // Custom files can contain spectral bands too. Reject before history,
+        // gestures or parameters change if the required engine is unavailable.
+        for (int band = 0; band < kMaxBands; ++band)
+        {
+            const auto enabled = [&](int id) { return state[static_cast<std::size_t> (id)] >= 0.5f; };
+            if (enabled (parameterIndex (band, BandParameterOffset::Enabled))
+                && ! enabled (parameterIndex (band, BandParameterOffset::Bypass))
+                && enabled (dynamicParameterIndex (band, DynamicBandOffset::Enable))
+                && enabled (spectralBandParameterIndex (band))
+                && ! spectralPresetsReady())
+                return false;
+        }
+        invalidateDetectorMenu();
+        ++slopeMenuSerial_;
+        slope_.cancelPointer();
+        endSlopeEdit();
+        if (auditionHolding_)
+        {
+            processor_.endAudition (auditionToken_);
+            keyHolding_ = auditionHolding_ = false;
+        }
+        select (-1);
+        commitHistory();
+        // Loading a preset must not arm new latency while recording, or
+        // un-bypass a plugin the user intentionally disabled.
+        for (int id : { kPhaseModeParameter, kSpectralArmParameter, kGlobalBypassParameter })
+            state[static_cast<std::size_t> (id)] = param (id)->getValue();
+        applyPresetSnapshot (state);
+        rememberPreset (-1, name);
+        return true;
+    }
+    void showPresetSheet (const juce::String& title, const juce::String& description,
+                          const juce::String& verb, bool edit = false,
+                          const juce::String& initial = {}, PrismPresetSheet::Action action = {},
+                          bool destructive = false)
+    {
+        closePresetBrowser();
+        presetSheet_.configure (title, description, verb, edit, initial, std::move (action), destructive);
+        presetScrim_.setVisible (true);
+        presetScrim_.toFront (false);
+        presetSheet_.activate();
+    }
+    void presetError (const juce::String& message)
+    {
+        showPresetSheet ("Prism EQ", message, "OK");
+    }
+    void promptUserPresetName (const juce::String& oldName = {})
+    {
+        const bool renaming = oldName.isNotEmpty();
+        showPresetSheet (renaming ? "Rename preset" : "Save preset",
+            "Use 1-64 letters, numbers, spaces, hyphens or underscores.",
+            renaming ? "Rename" : "Save", true, renaming ? oldName : "My Vocal EQ",
+            [this, oldName] (const juce::String& name)
+            {
+                PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
+                const bool ok = oldName.isNotEmpty() ? store.rename (oldName, name)
+                                                     : store.save (name, capture());
+                if (! ok) { presetError ("Preset not saved. Check the name, storage, or duplicates."); return; }
+                if (oldName.isNotEmpty())
+                {
+                    PrismPresetNavigation nav (PrismUserPresetStore::defaultDirectory());
+                    if (! nav.migrate (PrismPresetNavigation::userKey (oldName), PrismPresetNavigation::userKey (name)))
+                        presetError ("Preset renamed, but navigation history could not be updated.");
+                    if ((activePresetId_ < 100 || activePresetId_ >= 1000) && activePresetName_ == oldName)
+                    { activePresetName_ = name; refreshPresetCaption(); }
+                }
+                else
+                {
+                    rememberPreset (-1, name);
+                    recordPresetNavigation (PrismPresetNavigation::userKey (name));
+                }
+            });
+    }
+    void confirmDeleteUserPreset (const juce::String& name)
+    {
+        showPresetSheet ("Delete preset", "Permanently delete " + name + "?",
+            "Delete", false, {}, [this, name] (const juce::String&)
+            {
+                PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
+                if (! store.remove (name)) { presetError ("Unable to delete preset."); return; }
+                PrismPresetNavigation nav (PrismUserPresetStore::defaultDirectory());
+                if (! nav.migrate (PrismPresetNavigation::userKey (name)))
+                    presetError ("Preset deleted, but navigation history could not be updated.");
+                if ((activePresetId_ < 100 || activePresetId_ >= 1000) && activePresetName_ == name)
+                {
+                    activePresetId_ = -1;
+                    activePresetName_.clear();
+                    activePresetState_.reset();
+                    refreshPresetCaption();
+                }
+            }, true);
+    }
+    static const char* factoryCategory (int i)
+    {
+        if (i >= firstSpectralPreset) return "Spectral EQ";
+        if (i < 6 || (i >= 12 && i < 26)) return "Vocals";
+        if (i == 6 || (i >= 26 && i < 33)) return "Drums and Percussion";
+        if (i == 7 || (i >= 33 && i < 38)) return "Bass";
+        if (i == 8 || i == 9 || (i >= 38 && i < 46)) return "Instruments";
+        if (i == 10 || (i >= 46 && i < 53)) return "Mix and Mastering";
+        return "Dynamic and Utility";
+    }
+    void rememberPreset (int id, const juce::String& name)
+    {
+        activePresetId_ = id;
+        activePresetName_ = name;
+        activePresetState_ = capture();
+        presetBrowser_.setActive (id);
+        refreshPresetCaption();
+    }
+    void refreshPresetCaption()
+    {
+        const bool edited = activePresetState_.has_value() && capture() != *activePresetState_;
+        const auto name = activePresetName_.isEmpty() ? juce::String ("Presets") : activePresetName_;
+        const auto label = name + (edited ? " *" : "");
+        const auto shown = preset_.getWidth() >= 106 ? label : juce::String ("Presets") + (edited ? " *" : "");
+        if (preset_.getButtonText() != shown) preset_.setButtonText (shown);
+        preset_.setTooltip (label + " - Browse presets");
+    }
+    void stepFactoryPreset (int direction)
+    {
+        const int n = spectralPresetsReady() ? static_cast<int> (factoryNames.size()) : firstSpectralPreset;
+        const int current = activePresetId_ >= 100 && activePresetId_ < 100 + n
+            ? activePresetId_ - 100 : direction > 0 ? -1 : 0;
+        const int index = (current + direction + n) % n;
+        if (loadFactoryPreset (index)) recordPresetNavigation (PrismPresetNavigation::factoryKey (100 + index));
+    }
+    juce::String browserPresetKey (int id) const
+    {
+        if (id >= 100 && id < 100 + static_cast<int> (factoryNames.size()))
+            return PrismPresetNavigation::factoryKey (id);
+        const int index = id - 1000;
+        if (index >= 0 && index < browserUserNames_.size())
+            return PrismPresetNavigation::userKey (browserUserNames_[index]);
+        return {};
+    }
+    void recordPresetNavigation (const juce::String& key)
+    {
+        PrismPresetNavigation nav (PrismUserPresetStore::defaultDirectory());
+        if (nav.record (key) && presetBrowser_.isVisible())
+            presetBrowser_.setNavigation (nav.favorites, nav.recents);
+    }
+    bool recallBrowserPreset (int id)
+    {
+        if (id >= 100 && id < 100 + static_cast<int> (factoryNames.size()))
+        {
+            if (! loadFactoryPreset (id - 100)) return false;
+            recordPresetNavigation (browserPresetKey (id));
+            return true;
+        }
+        const int index = id - 1000;
+        if (index < 0 || index >= browserUserNames_.size()) return false;
+        if (! loadUserPreset (browserUserNames_[index]))
+        { presetError ("Preset is missing, invalid, or requires the prepared spectral engine."); return false; }
+        activePresetId_ = id;
+        presetBrowser_.setActive (id);
+        recordPresetNavigation (browserPresetKey (id));
+        return true;
+    }
+    void closePresetBrowser()
+    {
+        presetBrowser_.setVisible (false);
+        presetScrim_.setVisible (false);
+        if (isShowing()) grabKeyboardFocus();
+    }
+    void togglePresetBrowser()
+    {
+        if (presetBrowser_.isVisible()) { closePresetBrowser(); return; }
+        std::vector<PrismPresetBrowser::Entry> items;
+        for (int i = 0; i < static_cast<int> (factoryNames.size()); ++i)
+            items.push_back ({ 100 + i, factoryNames[static_cast<std::size_t> (i)],
+                factoryCategory (i), i < firstSpectralPreset || spectralPresetsReady() });
+        PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
+        browserUserNames_ = store.names();
+        int selectedId = activePresetId_ >= 100 && activePresetId_ < 1000 ? activePresetId_ : -1;
+        for (int i = 0; i < std::min (browserUserNames_.size(), PrismUserPresetStore::maxPresets); ++i)
+        {
+            items.push_back ({ 1000 + i, browserUserNames_[i], "My Presets", true });
+            if ((activePresetId_ < 100 || activePresetId_ >= 1000)
+                && browserUserNames_[i] == activePresetName_) selectedId = 1000 + i;
+        }
+        presetBrowser_.setEntries (std::move (items), selectedId);
+        PrismPresetNavigation nav (PrismUserPresetStore::defaultDirectory());
+        presetBrowser_.setNavigation (nav.favorites, nav.recents);
+        presetScrim_.setVisible (true);
+        presetScrim_.toFront (false);
+        presetBrowser_.setVisible (true);
+        presetBrowser_.toFront (false);
+    }
     void openPresetActions()
     {
-        juce::PopupMenu menu;
-        menu.addItem (1, "Copy current EQ to A/B");
-        menu.addItem (2, "Swap A/B", hasCopy_);
-        menu.addItem (3, "Reset to flat");
-        juce::Component::SafePointer<ApexQ4Editor> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&preset_), [safe] (int id)
+        using Row = PrismPresetBrowser::ActionRow;
+        std::vector<Row> rows;
+        rows.push_back ({ "Save current as...", "My Presets", true, [this] { promptUserPresetName(); } });
+        PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
+        const auto names = store.names();
+        for (bool rename : { true, false })
+            rows.push_back ({ rename ? "Rename a preset" : "Delete a preset", "My Presets",
+                ! names.isEmpty(), [this, names, rename]
+                {
+                    std::vector<Row> choices;
+                    for (const auto& name : names)
+                        choices.push_back ({ name, "My Presets", true, [this, name, rename]
+                        {
+                            if (rename) promptUserPresetName (name);
+                            else confirmDeleteUserPreset (name);
+                        } });
+                    presetBrowser_.showActionPage (rename ? "Rename preset" : "Delete preset", std::move (choices));
+                } });
+        rows.push_back ({ "Undo", "Previous EQ state", historyPosition_ > 0,
+            [this] { closePresetBrowser(); historyStep (-1); } });
+        rows.push_back ({ "Redo", "Next EQ state", historyPosition_ + 1 < historyCount_,
+            [this] { closePresetBrowser(); historyStep (1); } });
+        rows.push_back ({ "Copy current EQ to A/B", "", true,
+            [this] { copySnapshot(); presetBrowser_.returnToPresets(); } });
+        rows.push_back ({ "Swap A/B", "", hasCopy_,
+            [this] { switchCompare(); presetBrowser_.returnToPresets(); } });
+        rows.push_back ({ "Reset to flat", "", true,
+            [this] { closePresetBrowser(); resetToFlat(); } });
+        if (! spectralPresetsReady())
         {
-            if (auto* e = safe.getComponent())
-            {
-                if (id == 1) e->copySnapshot();
-                if (id == 2) e->switchCompare();
-                if (id == 3)
-                    e->resetToFlat();
-                e->curveDirty_ = true; e->repaint();
-            }
-        });
+            const bool armed = param (kSpectralArmParameter)->getBool();
+            rows.push_back ({ armed ? "Restart audio to activate" : "Arm spectral engine",
+                "Requires audio restart", ! armed, [this]
+                {
+                    if (! param (kSpectralArmParameter)->getBool()) toggleParameter (kSpectralArmParameter);
+                    presetError ("Spectral engine armed. Restart audio before loading spectral presets.");
+                } });
+        }
+        presetBrowser_.showActionPage ("Preset options", std::move (rows));
     }
     void drawSpectralActivity (juce::Graphics& g) const
     {
@@ -4160,7 +5874,7 @@ private:
         const auto legend = juce::Rectangle<int> (graph_.getRight() - 166, graph_.getY() + 5, 160, 20);
         if (graph_.getWidth() >= 320)
         {
-            g.setColour (juce::Colour (0xff24202a).withAlpha (0.92f));
+            g.setColour (juce::Colour (0xff1b141e).withAlpha (0.92f));
             g.fillRoundedRectangle (legend.toFloat(), 4.0f);
             g.setColour (juce::Colour (0xffd5b6ef));
             g.setFont (juce::FontOptions (10.0f));
@@ -4255,15 +5969,29 @@ private:
             gain_.repaint();
         }
         syncAnalyzerText();
+        if (++presetCaptionTick_ >= 5)
+        {
+            presetCaptionTick_ = 0;
+            refreshPresetCaption();
+        }
         repaint();
     }
 
     Processor& processor_;
     EQ4Look look_;
+    bool premiumLayout_ = false;
+    juce::Rectangle<int> premiumRail_ {};
     juce::Rectangle<int> graph_ {}, panel_ {}, dynamicPanel_ {},
                          unifiedDynamicBounds_ {}, bootEyeBounds_ {};
     juce::TextButton undo_, redo_, compare_, copy_, preset_, phase_,
-        analyzer_, displayRange_, globalBypass_, autoGain_;
+        analyzer_, displayRange_, globalBypass_, autoGain_, presetPrevious_, presetNext_;
+    PrismPresetScrim presetScrim_;
+    PrismPresetBrowser presetBrowser_;
+    PrismPresetSheet presetSheet_;
+    juce::StringArray browserUserNames_;
+    juce::String activePresetName_;
+    int activePresetId_ = -1, presetCaptionTick_ = 0;
+    std::optional<std::array<float, kNumParameters>> activePresetState_;
     juce::TextButton bandPower_, shape_, placement_, dynamic_,
         advanced_, closeBand_;
     ApexQ4SlopeButton slope_;

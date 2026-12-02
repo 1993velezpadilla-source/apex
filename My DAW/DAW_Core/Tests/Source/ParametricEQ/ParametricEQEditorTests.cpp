@@ -8,6 +8,8 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <vector>
+#include <algorithm>
 
 namespace
 {
@@ -69,8 +71,17 @@ public:
     void runTest() override
     {
         testApexQ4CleanRoomProductionEditor();
+        testNativeFactoryPresets();
+        testSpectralFactoryPresets();
+        testSearchablePresetBrowser();
+        testPresetNavigationHistory();
+        testPresetBrowserSafety();
+        testEmbeddedPresetSheets();
+        testEmbeddedPresetOptions();
+        testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
+        testPremiumDockWorkspace();
         testManualGraphCreationAndModifierModes();
         testNativeMultiSelectionRelativeGroupedDragAndHistory();
         testTouchModeGroupLinkingAndOuterDynamicRing();
@@ -108,6 +119,566 @@ public:
     }
 
 private:
+    void testPersistentUserPresetStore()
+    {
+        beginTest ("Prism My Presets: exact persistent state, safe names, duplicates, rename, corrupt input and deletion");
+        const auto directory = juce::File::getSpecialLocation (juce::File::tempDirectory)
+            .getNonexistentChildFile ("APEX-Prism-Preset-Test", "", false);
+        struct Cleanup
+        {
+            juce::File root;
+            ~Cleanup() { root.deleteRecursively(); }
+        } cleanup { directory };
+        PrismUserPresetStore store (directory);
+        PrismUserPresetStore::State original {};
+        for (int i = 0; i < kNumParameters; ++i)
+            original[static_cast<std::size_t> (i)] = static_cast<float> (i) / kNumParameters;
+        expect (store.names().isEmpty());
+        expect (! store.save ("../outside", original));
+        expect (! store.save (" ", original));
+        expect (! store.save ("x/y", original));
+        expect (! store.save ("x:y", original));
+        expect (! store.save (juce::String::repeatedString ("A", 65), original));
+        auto invalid = original;
+        invalid[0] = std::numeric_limits<float>::quiet_NaN();
+        expect (! store.save ("Invalid", invalid));
+        invalid[0] = 1.01f;
+        expect (! store.save ("Out of range", invalid));
+        expect (store.save ("Lead Vocal 01", original));
+        expect (! store.save ("lead vocal 01", original));
+        expectEquals (store.names().size(), 1);
+        {
+            // New store instance, same persistent directory.
+            PrismUserPresetStore reopened (directory);
+            const auto loaded = reopened.load ("Lead Vocal 01");
+            expect (loaded.has_value() && *loaded == original);
+            expect (reopened.save ("Mix Bus", original));
+            expect (! reopened.rename ("Lead Vocal 01", "Mix Bus"));
+            expect (! reopened.rename ("Lead Vocal 01", "../escape"));
+            expect (reopened.rename ("Lead Vocal 01", "Lead Vocal 02"));
+            expect (! reopened.load ("Lead Vocal 01"));
+            const auto renamed = reopened.load ("Lead Vocal 02");
+            expect (renamed.has_value() && *renamed == original);
+            const auto malformed = directory.getChildFile ("Preset-Corrupt.apexpreset");
+            expect (malformed.replaceWithText ("broken preset"));
+            expect (! reopened.load ("Corrupt"));
+            // Correct byte count but invalid header must not be accepted.
+            juce::MemoryBlock wrongHeader (12 + 4 * kNumParameters, true);
+            expect (malformed.replaceWithData (wrongHeader.getData(), wrongHeader.getSize()));
+            expect (! reopened.load ("Corrupt"));
+            expect (reopened.remove ("Corrupt"));
+            expect (reopened.remove ("Lead Vocal 02"));
+            expect (! reopened.remove ("Lead Vocal 02"));
+            expect (! reopened.load ("Lead Vocal 02"));
+            expectEquals (reopened.names().size(), 1);
+        }
+        expect (store.names().contains ("Mix Bus"));
+        expect (store.remove ("Mix Bus"));
+        expect (store.names().isEmpty());
+    }
+    void testNativeFactoryPresets()
+    {
+        beginTest ("native factory presets replace stale band state, preserve globals and undo atomically");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 1333.0f, 1.0f, 1.0f);
+        setUnits (*processor, spectralBandParameterIndex (0), 1.0f);
+        setUnits (*processor, dynamicFreeKeyParameterIndex (0, DynamicFreeKeyOffset::Enable), 1.0f);
+        setUnits (*processor, kOutputGainParameter, -2.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (480, 800);
+        const auto read = [&] (int id) { return processor->getParametricEQParameter (id)->getValue(); };
+        const auto units = [&] (int id) { return processor->getParametricEQParameter (id)->getUnitsValue(); };
+        const auto snapshot = [&]
+        {
+            std::array<float, kNumParameters> state {};
+            for (int i = 0; i < kNumParameters; ++i)
+                state[static_cast<std::size_t> (i)] = read (i);
+            return state;
+        };
+        const auto original = snapshot();
+        expect (! editor->loadFactoryPresetForTesting (-1));
+        expect (! editor->loadFactoryPresetForTesting (editor->factoryPresetCountForTesting()));
+        expect (snapshot() == original, "invalid preset IDs must not mutate the instance");
+        constexpr std::array<int, 60> counts {{
+            3, 3, 2, 1, 1, 3, 4, 3, 3, 3, 3, 1,
+            4, 3, 3, 4, 3, 3, 2, 4, 3, 2, 1, 2, 3, 2,
+            3, 3, 1, 2, 3, 3, 2,
+            3, 4, 2, 1, 3,
+            3, 4, 3, 1, 2, 2, 3, 3,
+            1, 2, 2, 2, 1, 1, 2,
+            1, 1, 1, 1, 1, 2, 2
+        }};
+        constexpr std::array<unsigned, 60> dynamicMasks {{
+            0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 4, 2, 0, 1, 0, 0, 2, 1, 2, 0, 1,
+            0, 0, 1, 2, 0, 0, 2,
+            2, 0, 0, 1, 0,
+            0, 0, 0, 1, 0, 2, 0, 0,
+            0, 0, 0, 0, 1, 0, 0,
+            1, 1, 1, 1, 1, 0, 0
+        }};
+        expectEquals (editor->factoryPresetCountForTesting(), static_cast<int> (counts.size()) + 6);
+        std::vector<std::array<float, kNumParameters>> distinctStates;
+        for (int i = 0; i < static_cast<int> (counts.size()); ++i)
+        {
+            const auto before = snapshot();
+            expect (editor->loadFactoryPresetForTesting (i));
+            const auto loaded = snapshot();
+            expect (std::find (distinctStates.begin(), distinctStates.end(), loaded) == distinctStates.end(),
+                    "each factory preset must have a distinct parameter state");
+            distinctStates.push_back (loaded);
+            for (auto value : loaded)
+                expect (std::isfinite (value) && value >= 0.0f && value <= 1.0f);
+            expectEquals (editor->activeBandsForTesting(), counts[static_cast<std::size_t> (i)]);
+            for (int id : { kOutputGainParameter, kPhaseModeParameter, kSpectralArmParameter,
+                            kGlobalBypassParameter, kCharacterModeParameter })
+                expectEquals (read (id), original[static_cast<std::size_t> (id)]);
+            for (int band = 0; band < kMaxBands; ++band)
+            {
+                expect (! processor->getParametricEQParameter (spectralBandParameterIndex (band))->getBool());
+                expect (! processor->getParametricEQParameter (
+                    dynamicFreeKeyParameterIndex (band, DynamicFreeKeyOffset::Enable))->getBool());
+                const bool expectedDynamic = (dynamicMasks[static_cast<std::size_t> (i)] & (1u << band)) != 0;
+                expect (processor->getParametricEQParameter (
+                    dynamicParameterIndex (band, DynamicBandOffset::Enable))->getBool() == expectedDynamic);
+            }
+            if (i == 4)
+            {
+                expectWithinAbsoluteError (units (parameterIndex (0, BandParameterOffset::Frequency)), 6800.0f, 2.0f);
+                expectWithinAbsoluteError (units (dynamicParameterIndex (0, DynamicBandOffset::Range)), 5.0f, 0.01f);
+            }
+            expect (editor->sendKeyboardShortcutForTesting (juce::KeyPress (
+                'z', juce::ModifierKeys (juce::ModifierKeys::ctrlModifier), 0)));
+            expect (snapshot() == before, "one Undo restores the complete previous EQ state");
+            expect (editor->sendKeyboardShortcutForTesting (juce::KeyPress (
+                'y', juce::ModifierKeys (juce::ModifierKeys::ctrlModifier), 0)));
+            expect (snapshot() == loaded, "one Redo restores the preset");
+        }
+        juce::MemoryBlock state;
+        processor->getStateInformation (state);
+        auto restored = std::make_unique<Processor>();
+        restored->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+        for (int i = 0; i < kNumParameters; ++i)
+            expectWithinAbsoluteError (restored->getParametricEQParameter (i)->getValue(), read (i), 0.0001f);
+    }
+    void testPresetNavigationHistory()
+    {
+        beginTest ("preset favorites and recent history persist, deduplicate, cap and migrate");
+        const auto directory = juce::File::getSpecialLocation (juce::File::tempDirectory)
+            .getNonexistentChildFile ("APEX-Prism-Nav-Test", "", false);
+        struct Cleanup
+        {
+            juce::File root;
+            ~Cleanup() { root.deleteRecursively(); }
+        } cleanup { directory };
+        const auto factory = PrismPresetNavigation::factoryKey (112);
+        const auto custom = PrismPresetNavigation::userKey ("My Lead");
+        const auto renamed = PrismPresetNavigation::userKey ("Lead Take 2");
+        PrismPresetNavigation nav (directory);
+        expect (nav.favorites.isEmpty() && nav.recents.isEmpty());
+        expect (! nav.toggleFavorite ("invalid"));
+        expect (! nav.record ("U:../escape"));
+        expect (nav.toggleFavorite (factory));
+        expect (nav.toggleFavorite (custom));
+        expect (nav.record (factory));
+        expect (nav.record (custom));
+        expect (nav.record (factory));
+        {
+            PrismPresetNavigation reopened (directory);
+            expectEquals (reopened.favorites.size(), 2);
+            expectEquals (reopened.recents.size(), 2);
+            expectEquals (reopened.recents[0], factory);
+            expectEquals (reopened.recents[1], custom);
+            expect (reopened.migrate (custom, renamed));
+            expect (reopened.favorites.contains (renamed));
+            expect (! reopened.favorites.contains (custom));
+            expect (reopened.recents.contains (renamed));
+            expect (reopened.toggleFavorite (factory));
+            expect (! reopened.favorites.contains (factory));
+            expect (reopened.migrate (renamed));
+            expect (! reopened.favorites.contains (renamed));
+            expect (! reopened.recents.contains (renamed));
+            for (int i = 100; i < 130; ++i)
+                expect (reopened.record (PrismPresetNavigation::factoryKey (i)));
+            expectEquals (reopened.recents.size(), PrismPresetNavigation::recentLimit);
+            expectEquals (reopened.recents[0], PrismPresetNavigation::factoryKey (129));
+            expectEquals (reopened.recents[19], PrismPresetNavigation::factoryKey (110));
+        }
+        nav.reload();
+        expect (nav.favorites.isEmpty());
+        expectEquals (nav.recents.size(), 20);
+        PrismPresetBrowser browser;
+        browser.setEntries ({
+            { 100, "Vocal Foundation", "Vocals", true },
+            { 112, "Rap Lead Focus", "Vocals", true },
+            { 1000, "My Lead", "My Presets", true },
+            { 160, "Spectral Vocal", "Spectral EQ", false }
+        }, 112);
+        juce::StringArray stars, recent;
+        stars.add (factory);
+        stars.add (custom);
+        recent.add (custom);
+        recent.add (factory);
+        browser.setNavigation (stars, recent);
+        browser.setCategoryForTesting ("Favorites");
+        expectEquals (browser.visibleCountForTesting(), 2);
+        expectEquals (browser.visibleIdForTesting (0), 112);
+        browser.setCategoryForTesting ("Recent presets");
+        expectEquals (browser.visibleIdForTesting (0), 1000);
+        expectEquals (browser.visibleIdForTesting (1), 112);
+        browser.setSearchForTesting ("Rap");
+        expectEquals (browser.visibleCountForTesting(), 1);
+        expectEquals (browser.visibleIdForTesting (0), 112);
+        int recalled = -1;
+        browser.recall = [&] (int id) { recalled = id; return true; };
+        browser.chooseForTesting (0);
+        expectEquals (recalled, 112);
+    }
+    void testEmbeddedPresetOptions()
+    {
+        beginTest ("preset options and category selection use embedded pages, not external windows");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (320, 568);
+        editor->togglePresetBrowserForTesting();
+        auto& browser = editor->presetBrowserForTesting();
+        for (const auto size : { juce::Point<int> { 320, 568 }, juce::Point<int> { 900, 300 },
+                                 juce::Point<int> { 1280, 720 } })
+        {
+            editor->setSize (size.x, size.y);
+            const int normalHeight = browser.listBoundsForTesting().getHeight();
+            expect (browser.categoryVisibleForTesting());
+            editor->openPresetActionsForTesting();
+            const auto listBounds = browser.listBoundsForTesting();
+            expect (listBounds.getHeight() >= normalHeight + 85);
+            expectEquals (browser.rowHeightForTesting(), 44);
+            expect (! browser.categoryVisibleForTesting());
+            expect (browser.getLocalBounds().contains (listBounds));
+            expect (! listBounds.intersects (browser.backBoundsForTesting()));
+            if (size.y == 300) expect (listBounds.getHeight() / browser.rowHeightForTesting() >= 5);
+            browser.returnToPresets();
+            expect (browser.categoryVisibleForTesting());
+            expectEquals (browser.listBoundsForTesting().getHeight(), normalHeight);
+        }
+        editor->setSize (320, 568);
+        editor->openPresetActionsForTesting();
+        expect (browser.actionPageForTesting());
+        expect (browser.actionCountForTesting() >= 8);
+        expect (browser.getParentComponent() == editor.get() && ! browser.isOnDesktop());
+        expect (editor->presetScrimVisibleForTesting());
+        const auto workspace = juce::SystemStats::getEnvironmentVariable ("GITHUB_WORKSPACE", {});
+        if (workspace.isNotEmpty())
+        {
+            const auto dir = juce::File (workspace).getChildFile ("apex-eq-ui-snapshots");
+            expect (dir.createDirectory().wasOk());
+            for (const auto size : { juce::Point<int> { 320, 568 }, juce::Point<int> { 900, 300 },
+                                     juce::Point<int> { 1280, 720 } })
+            {
+                editor->setSize (size.x, size.y);
+                juce::Image image (juce::Image::RGB, size.x, size.y, true);
+                { juce::Graphics g (image); editor->paintEntireComponent (g, false); }
+                const auto file = dir.getChildFile ("APEX-EQ-PRESET-OPTIONS-" + juce::String (size.x)
+                    + "x" + juce::String (size.y) + ".png");
+                auto stream = file.createOutputStream();
+                expect (stream != nullptr);
+                if (stream != nullptr)
+                { juce::PNGImageFormat png; expect (png.writeImageToStream (image, *stream)); }
+            }
+        }
+        browser.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+        expect (! browser.actionPageForTesting());
+        browser.setCategoryForTesting ("Vocals");
+        expectEquals (browser.visibleCountForTesting(), 20);
+        editor->openPresetActionsForTesting();
+        browser.chooseForTesting (0);
+        expect (editor->presetSheetForTesting().isVisible());
+        expect (! browser.isVisible());
+        editor->presetSheetForTesting().close();
+        expect (! editor->presetScrimVisibleForTesting());
+        int calls = 0;
+        browser.showActionPage ("Test", {
+            { "Disabled", "", false, [&] { ++calls; } },
+            { "Enabled", "", true, [&] { ++calls; browser.returnToPresets(); } }
+        });
+        browser.chooseForTesting (0);
+        expectEquals (calls, 0);
+        browser.chooseForTesting (1);
+        expectEquals (calls, 1);
+        expect (! browser.actionPageForTesting());
+    }
+    void testEmbeddedPresetSheets()
+    {
+        beginTest ("preset confirmations and text entry stay inside the plugin, with cancel and keyboard actions");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        auto& sheet = editor->presetSheetForTesting();
+        const auto workspace = juce::SystemStats::getEnvironmentVariable ("GITHUB_WORKSPACE", {});
+        for (const auto size : { juce::Point<int> { 320, 568 }, juce::Point<int> { 900, 300 },
+                                 juce::Point<int> { 1280, 720 } })
+        {
+            editor->setSize (size.x, size.y);
+            for (bool naming : { false, true })
+            {
+                if (naming) editor->showPresetSaveForTesting();
+                else editor->showPresetErrorForTesting();
+                expect (sheet.isVisible());
+                expect (sheet.getParentComponent() == editor.get());
+                expect (! sheet.isOnDesktop());
+                expect (editor->getLocalBounds().contains (sheet.getBounds()));
+                expect (editor->presetScrimVisibleForTesting());
+                if (workspace.isNotEmpty())
+                {
+                    const auto dir = juce::File (workspace).getChildFile ("apex-eq-ui-snapshots");
+                    expect (dir.createDirectory().wasOk());
+                    juce::Image image (juce::Image::RGB, size.x, size.y, true);
+                    { juce::Graphics g (image); editor->paintEntireComponent (g, false); }
+                    const auto file = dir.getChildFile (juce::String ("APEX-EQ-PRESET-SHEET-")
+                        + (naming ? "SAVE-" : "NOTICE-") + juce::String (size.x)
+                        + "x" + juce::String (size.y) + ".png");
+                    auto stream = file.createOutputStream();
+                    expect (stream != nullptr);
+                    if (stream != nullptr)
+                    { juce::PNGImageFormat png; expect (png.writeImageToStream (image, *stream)); }
+                }
+                sheet.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+                expect (! sheet.isVisible());
+                expect (! editor->presetScrimVisibleForTesting());
+            }
+        }
+        int callbacks = 0;
+        juce::String submitted;
+        sheet.configure ("Test", "Name", "Save", true, "My preset",
+            [&] (const juce::String& name) { ++callbacks; submitted = name; });
+        sheet.activate();
+        sheet.setInputForTesting ("  New name  ");
+        sheet.submit();
+        expectEquals (callbacks, 1);
+        expectEquals (submitted, juce::String ("New name"));
+        sheet.configure ("Delete", "Confirm", "Delete", false, {},
+            [&] (const juce::String&) { ++callbacks; }, true);
+        sheet.activate();
+        sheet.close();
+        expectEquals (callbacks, 1);
+    }
+    void testPresetBrowserSafety()
+    {
+        beginTest ("Recent audition order is stable while MRU updates; input shield and custom spectral readiness");
+        PrismPresetBrowser browser;
+        browser.setEntries ({
+            { 100, "Foundation", "Vocals", true },
+            { 101, "Air", "Vocals", true },
+            { 102, "Mud", "Vocals", true }
+        }, 100);
+        juce::StringArray stars, recent;
+        for (int id : { 100, 101, 102 }) recent.add (PrismPresetNavigation::factoryKey (id));
+        browser.setNavigation (stars, recent);
+        browser.setCategoryForTesting ("Recent presets");
+        int recalled = -1;
+        browser.recall = [&] (int id)
+        {
+            recalled = id;
+            const auto key = PrismPresetNavigation::factoryKey (id);
+            recent.removeString (key);
+            recent.insert (0, key);
+            browser.setNavigation (stars, recent);
+            return true;
+        };
+        browser.step (1);
+        expectEquals (recalled, 101);
+        browser.step (1);
+        expectEquals (recalled, 102);
+        browser.step (1);
+        expectEquals (recalled, 100);
+        browser.setCategoryForTesting ("All presets");
+        browser.setCategoryForTesting ("Recent presets");
+        expectEquals (browser.visibleIdForTesting (0), 100);
+        expectEquals (browser.visibleIdForTesting (1), 102);
+
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (900, 300);
+        editor->togglePresetBrowserForTesting();
+        expect (editor->presetScrimVisibleForTesting());
+        expect (editor->presetScrimBoundsForTesting() == editor->getLocalBounds());
+        editor->dismissPresetScrimForTesting();
+        expect (! editor->presetScrimVisibleForTesting());
+        expect (! editor->presetBrowserForTesting().isVisible());
+
+        const auto snapshot = [&]
+        {
+            std::array<float, kNumParameters> result {};
+            for (int i = 0; i < kNumParameters; ++i)
+                result[static_cast<std::size_t> (i)] = processor->getParametricEQParameter (i)->getValue();
+            return result;
+        };
+        const auto original = snapshot();
+        auto target = original;
+        for (int id : { parameterIndex (0, BandParameterOffset::Enabled),
+                        dynamicParameterIndex (0, DynamicBandOffset::Enable),
+                        spectralBandParameterIndex (0) })
+            target[static_cast<std::size_t> (id)] = 1.0f;
+        expect (! editor->applyUserPresetStateForTesting (target));
+        expect (snapshot() == original, "rejected recall cannot mutate parameters");
+        setUnits (*processor, kSpectralArmParameter, 1.0f);
+        const auto pending = snapshot();
+        expect (! editor->applyUserPresetStateForTesting (target));
+        expect (snapshot() == pending);
+        processor->releaseResources();
+        processor->prepareToPlay (48000.0, 512);
+        const int latency = processor->getLatencySamples();
+        expect (editor->applyUserPresetStateForTesting (target));
+        expectEquals (processor->getLatencySamples(), latency);
+        expect (processor->getParametricEQParameter (spectralBandParameterIndex (0))->getBool());
+        expect (processor->getParametricEQParameter (kSpectralArmParameter)->getBool());
+    }
+    void testSearchablePresetBrowser()
+    {
+        beginTest ("native preset browser search, categories, direct recall, wrap navigation and responsive bounds");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (320, 568);
+        editor->togglePresetBrowserForTesting();
+        auto& browser = editor->presetBrowserForTesting();
+        expect (browser.isVisible());
+        expect (browser.visibleCountForTesting() >= 66);
+        browser.setSearchForTesting ("rap lead");
+        expectEquals (browser.visibleCountForTesting(), 1);
+        expectEquals (browser.visibleIdForTesting (0), 112);
+        browser.chooseForTesting (0);
+        expectEquals (editor->activePresetNameForTesting(), juce::String ("Rap Lead Focus"));
+        expectEquals (editor->activeBandsForTesting(), 4);
+        expect (browser.isVisible(), "direct recall keeps browser open for audition");
+        browser.setSearchForTesting ("");
+        browser.setCategoryForTesting ("Vocals");
+        expectEquals (browser.visibleCountForTesting(), 20);
+        browser.setSearchForTesting ("not a real preset");
+        expectEquals (browser.visibleCountForTesting(), 0);
+        browser.step (1);
+        expectEquals (editor->activePresetNameForTesting(), juce::String ("Rap Lead Focus"));
+        browser.setCategoryForTesting ("Spectral EQ");
+        browser.setSearchForTesting ("");
+        expectEquals (browser.visibleCountForTesting(), 6);
+        browser.chooseForTesting (0);
+        expectEquals (editor->activePresetNameForTesting(), juce::String ("Rap Lead Focus"),
+                      "disabled spectral entries must not alter current preset");
+        const auto workspace = juce::SystemStats::getEnvironmentVariable ("GITHUB_WORKSPACE", {});
+        browser.setCategoryForTesting ("Vocals");
+        for (const auto size : { juce::Point<int> { 320, 568 }, juce::Point<int> { 480, 800 },
+                                 juce::Point<int> { 900, 300 }, juce::Point<int> { 1280, 720 } })
+        {
+            editor->setSize (size.x, size.y);
+            expect (editor->getLocalBounds().contains (browser.getBounds()));
+            expect (browser.getWidth() > 240);
+            expect (browser.getHeight() >= 280);
+            expectEquals (browser.visibleCountForTesting(), 20);
+            if (workspace.isNotEmpty())
+            {
+                const auto dir = juce::File (workspace).getChildFile ("apex-eq-ui-snapshots");
+                expect (dir.createDirectory().wasOk());
+                // Actual production editor with its native child controls,
+                // not a separate mockup. Capture both browse and search.
+                for (bool searching : { false, true })
+                {
+                    browser.setSearchForTesting (searching ? "rap lead" : "");
+                    expectEquals (browser.visibleCountForTesting(), searching ? 1 : 20);
+                    juce::Image image (juce::Image::RGB, size.x, size.y, true);
+                    {
+                        juce::Graphics graphics (image);
+                        editor->paintEntireComponent (graphics, false);
+                    }
+                    auto file = dir.getChildFile (juce::String ("APEX-EQ-PRESET-")
+                        + (searching ? "SEARCH-" : "BROWSER-")
+                        + juce::String (size.x) + "x" + juce::String (size.y) + ".png");
+                    auto stream = file.createOutputStream();
+                    expect (stream != nullptr);
+                    if (stream != nullptr)
+                    {
+                        juce::PNGImageFormat png;
+                        expect (png.writeImageToStream (image, *stream));
+                    }
+                }
+                browser.setSearchForTesting ("");
+            }
+        }
+        editor->togglePresetBrowserForTesting();
+        expect (! browser.isVisible());
+        expect (editor->loadFactoryPresetForTesting (59));
+        editor->stepFactoryPresetForTesting (1);
+        expectEquals (editor->activePresetNameForTesting(), juce::String ("Vocal Foundation"));
+        editor->stepFactoryPresetForTesting (-1);
+        expectEquals (editor->activePresetNameForTesting(), juce::String ("Band Limited Monitor"));
+    }
+    void testSpectralFactoryPresets()
+    {
+        beginTest ("six spectral factory presets require a prepared engine and preserve PDC");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        enableBell (*processor, 0, 1000.0f, 2.0f, 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (480, 800);
+        const auto read = [&] (int id) { return processor->getParametricEQParameter (id)->getValue(); };
+        const auto snapshot = [&]
+        {
+            std::array<float, kNumParameters> result {};
+            for (int i = 0; i < kNumParameters; ++i)
+                result[static_cast<std::size_t> (i)] = read (i);
+            return result;
+        };
+        const auto unarmed = snapshot();
+        const int latencyBefore = processor->getLatencySamples();
+        for (int i = 60; i < 66; ++i)
+            expect (! editor->loadFactoryPresetForTesting (i));
+        expect (snapshot() == unarmed);
+        setUnits (*processor, kSpectralArmParameter, 1.0f);
+        const auto pending = snapshot();
+        expect (! editor->loadFactoryPresetForTesting (60));
+        expect (snapshot() == pending);
+        expectEquals (processor->getLatencySamples(), latencyBefore);
+        processor->releaseResources();
+        processor->prepareToPlay (48000.0, 512);
+        expect (processor->isSpectralModeArmedForTesting());
+        const int armedLatency = processor->getLatencySamples();
+        expect (armedLatency > latencyBefore);
+        for (int i = 60; i < 66; ++i)
+        {
+            const auto before = snapshot();
+            expect (editor->loadFactoryPresetForTesting (i));
+            const auto after = snapshot();
+            expectEquals (editor->activeBandsForTesting(), i == 65 ? 2 : 1);
+            processBlocks (*processor, 8);
+            expectEquals (processor->getLatencySamples(), armedLatency);
+            for (int band = 0; band < kMaxBands; ++band)
+            {
+                const bool enabled = band == 0 || (band == 1 && i == 65);
+                expect (processor->getParametricEQParameter (spectralBandParameterIndex (band))->getBool() == enabled);
+                expect (processor->spectralBandForTesting (band).enabled == enabled);
+                if (enabled)
+                {
+                    expect (processor->getParametricEQParameter (
+                        dynamicAutoThresholdParameterIndex (band))->getBool());
+                    expect (processor->getParametricEQParameter (
+                        spectralAdaptiveTimingParameterIndex (band))->getBool());
+                    expect (processor->getParametricEQParameter (
+                        spectralOverrideParameterIndex (band, SpectralOverrideOffset::DensityOverride))->getBool());
+                }
+            }
+            expect (editor->sendKeyboardShortcutForTesting (juce::KeyPress (
+                'z', juce::ModifierKeys (juce::ModifierKeys::ctrlModifier), 0)));
+            expect (snapshot() == before);
+            expect (editor->sendKeyboardShortcutForTesting (juce::KeyPress (
+                'y', juce::ModifierKeys (juce::ModifierKeys::ctrlModifier), 0)));
+            expect (snapshot() == after);
+        }
+        expect (editor->loadFactoryPresetForTesting (0));
+        processBlocks (*processor, 8);
+        expect (! processor->spectralBandForTesting (0).enabled);
+        expectEquals (processor->getLatencySamples(), armedLatency);
+    }
     void testSpectralDensityGestures()
     {
         beginTest ("continuous spectral density inherits until changed; undo and stale gestures");
@@ -1277,15 +1848,27 @@ private:
                     expect (mainHud.contains (bounds),
                         "every VISIBLE responsive HUD control must fit"
                         " after closing DYNAMIC EQ");
-            if (size.x < 460)
-                expect (buttons[2].isEmpty() && buttons[3].isEmpty()
-                        && buttons[7].isEmpty(),
-                    "narrow portrait must keep slope, placement, DYN hidden"
-                    " after reopening the regular HUD");
-            else if (size.x < 670)
-                expect (buttons[3].isEmpty() && buttons[7].isEmpty(),
-                    "phone landscape/480 width must not resurrect placement"
-                    " and DYN controls at stale desktop coordinates");
+            // V5.3 deliberately promotes DYN to a direct action in both
+            // phone orientations. Keep the stale-bounds regression, but
+            // require the new six-action touch strip rather than hiding DYN.
+            if (size.x < 670 || (size.x >= 720 && size.y <= 420))
+            {
+                expect (buttons[2].isEmpty() && buttons[3].isEmpty(),
+                    "touch strip hides slope and placement (available in MORE)");
+                constexpr std::array<int, 6> order {{ 0, 1, 7, 4, 5, 6 }};
+                int lastRight = mainHud.getX();
+                for (const int action : order)
+                {
+                    const auto bounds = buttons[static_cast<std::size_t> (action)];
+                    expect (! bounds.isEmpty() && mainHud.contains (bounds),
+                        "all six direct touch actions including DYN must remain live after CLOSE");
+                    expect (bounds.getWidth() >= 44 && bounds.getHeight() >= 44,
+                        "each direct touch action must retain a 44px hit target");
+                    expect (bounds.getX() >= lastRight,
+                        "touch actions must preserve order and never overlap");
+                    lastRight = bounds.getRight();
+                }
+            }
         }
 
         editor->setSize (1280, 720);
@@ -1861,6 +2444,23 @@ private:
             expect (graph.getHeight() >= 140);
             expect (graph.getWidth() == size.x,
                     "no old Prism dock or side pane reduces graph width");
+            const auto footer = editor->footerBoundsForTesting();
+            for (std::size_t i = 0; i < footer.size(); ++i)
+            {
+                expect (editor->getLocalBounds().contains (footer[i]));
+                expect (! graph.intersects (footer[i]),
+                    "command rail cannot consume the spectrum's hit targets");
+                expect (footer[i].getWidth() >= 44 && footer[i].getHeight() >= 40,
+                    "each footer action remains directly reachable");
+                expectEquals (footer[i].getY(), footer.front().getY(),
+                    "portrait and landscape use a single command row");
+                if (i > 0)
+                    expectEquals (footer[i].getX(), footer[i - 1].getRight(),
+                        "command rail has no gaps or overlapping touch targets");
+            }
+            expect (std::abs (footer.front().getUnion (footer.back()).getCentreX()
+                              - editor->getLocalBounds().getCentreX()) <= 1,
+                    "command rail is centred at every editor size");
 
             // Populate two REAL hosted bands. The graph and band controls
             // must paint from processor values, not mocked view-only points.
@@ -1881,6 +2481,39 @@ private:
                     "boot logo may never cover the actual preset control");
             expect (popover.getHeight() <= 146 && popover.getWidth() <= 382,
                     "no giant inspector covering the entire EQ");
+            expect (std::abs (editor->floatingOpacityForTesting() - 0.55f) < 0.0001f,
+                    "floating surface uses the approved 55 percent background opacity");
+            // Render the actual production surface over both extremes.
+            // With 55% source alpha the residual underlay difference is
+            // 45% of 255, allowing only normal 8-bit compositing rounding.
+            for (const bool sculpted : { false, true })
+            {
+                const auto dark = editor->floatingSurfacePixelForTesting (juce::Colours::black, sculpted);
+                const auto light = editor->floatingSurfacePixelForTesting (juce::Colours::white, sculpted);
+                for (const int difference : {
+                    int (light.getRed()) - int (dark.getRed()),
+                    int (light.getGreen()) - int (dark.getGreen()),
+                    int (light.getBlue()) - int (dark.getBlue()) })
+                    expect (std::abs (difference - 115) <= 3,
+                        "real floating background paint retains 45 percent of the spectrum beneath it");
+            }
+            const auto compactDials = editor->primaryDialBoundsForTesting();
+            for (const auto& dial : compactDials)
+            {
+                expect (popover.contains (dial), "compact dial remains inside the panel");
+                expect (dial.getWidth() >= 48 && dial.getWidth() <= 88
+                        && dial.getHeight() >= 48,
+                        "compact dial retains an independent touch target");
+            }
+            for (std::size_t i = 1; i < compactDials.size(); ++i)
+            {
+                expectEquals (compactDials[i].getX() - compactDials[i - 1].getRight(), 4,
+                              "four logical pixels between independent dial targets");
+                expect (! compactDials[i].intersects (compactDials[i - 1]));
+            }
+            const auto cluster = compactDials.front().getUnion (compactDials.back());
+            expect (std::abs (cluster.getCentreX() - popover.getCentreX()) <= 1,
+                    "compact rotary cluster is centred");
             // Adversarial critic: geometry-only snapshots previously hid
             // collisions between tiny SOLOS, MORE, channel and filter icons.
             const auto controls = editor->contextualHeaderBoundsForTesting();
@@ -2041,6 +2674,82 @@ private:
         expectEquals (editor->activeBandsForTesting(), 3);
         expect (editor->selectedBandForTesting() >= 0,
                 "new EQ4 creation binds a persistent hosted band");
+    }
+
+    void testPremiumDockWorkspace()
+    {
+        beginTest ("premium workspace: fixed graph and separate rotary editor");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 930.0f, 8.0f, 2.4f);
+        enableBell (*processor, 1, 5200.0f, -5.0f, 3.0f);
+        setUnits (*processor, dynamicParameterIndex (0, DynamicBandOffset::Enable), 1.0f);
+        setUnits (*processor, dynamicParameterIndex (0, DynamicBandOffset::Threshold), -48.0f);
+        setUnits (*processor, dynamicParameterIndex (0, DynamicBandOffset::Range), 9.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setPremiumLayout (true);
+        juce::AudioBuffer<float> chunk (2,128);
+        juce::MidiBuffer midi;
+        for (int block = 0; block < 256; ++block)
+        {
+            for (int i = 0; i < 128; ++i)
+            {
+                const double n = block * 128 + i;
+                const float sample = static_cast<float> (0.16 * std::sin (n * 0.025)
+                    + 0.12 * std::sin (n * 0.122) + 0.06 * std::sin (n * 0.67));
+                chunk.setSample (0,i,sample); chunk.setSample (1,i,sample);
+            }
+            processor->processBlock (chunk,midi);
+            if (block % 8 == 0) { juce::Thread::sleep (2); editor->refreshMeasuredSpectrumForTesting(); }
+        }
+        const auto workspace = juce::SystemStats::getEnvironmentVariable ("GITHUB_WORKSPACE", {});
+        for (auto size : std::array<juce::Point<int>, 4> {{ {320,568}, {480,800}, {900,500}, {1280,720} }})
+        {
+            editor->setSize (size.x,size.y);
+            editor->selectBandForTesting (-1);
+            const auto graph = editor->graphBoundsForTesting();
+            expect (editor->usesPremiumDock());
+            expect (graph.getHeight() >= 140);
+            editor->selectBandForTesting (0);
+            expect (graph == editor->graphBoundsForTesting(), "selection cannot shift the graph");
+            expect (! graph.intersects (editor->panelBoundsForTesting()));
+            for (const auto& button : editor->contextualHeaderBoundsForTesting())
+                if (! button.isEmpty()) expect (editor->panelBoundsForTesting().contains (button));
+            for (bool dynamics : { false, true })
+            {
+                editor->expandDynamicForTesting (dynamics);
+                expect (graph == editor->graphBoundsForTesting(), "switching pages cannot move nodes");
+                if (dynamics)
+                {
+                    const auto card = editor->dynamicPanelBoundsForTesting();
+                    expect (editor->getLocalBounds().contains (card) && ! graph.intersects (card));
+                    for (auto* knob : editor->dynamicSlidersForTesting())
+                        expect (knob->isVisible() && card.contains (knob->getBounds()));
+                }
+                if (workspace.isNotEmpty())
+                {
+                    const auto dir = juce::File (workspace).getChildFile ("apex-eq-ui-snapshots");
+                    expect (dir.createDirectory().wasOk());
+                    juce::Image image (juce::Image::RGB,size.x,size.y,true);
+                    { juce::Graphics graphics (image); editor->paintEntireComponent (graphics,false); }
+                    expect (image.getPixelAt (0,0) != image.getPixelAt (size.x/2,size.y/2));
+                    auto file = dir.getChildFile (juce::String ("APEX-EQ-PREMIUM-")
+                        + (dynamics ? "DYNAMIC-" : "BAND-") + juce::String (size.x) + "x" + juce::String (size.y) + ".png");
+                    auto stream = file.createOutputStream();
+                    expect (stream != nullptr);
+                    if (stream != nullptr) { juce::PNGImageFormat png; expect (png.writeImageToStream (image,*stream)); }
+                }
+            }
+            editor->expandDynamicForTesting (false);
+            editor->setTouchMultiSelectForTesting (true);
+            const auto p = editor->nodeHitAreaForTesting (1).getCentre().toFloat();
+            editor->injectGraphPointerForTesting (p,0);
+            editor->injectGraphPointerForTesting (p,2);
+            expectEquals (editor->selectedBandCountForTesting(),2);
+            editor->setTouchMultiSelectForTesting (false);
+        }
+        editor->setPremiumLayout (false);
+        expect (! editor->usesPremiumDock(), "existing floating layout remains available");
     }
 
     void testCompactDynamicCardProtectsBothNodes()
