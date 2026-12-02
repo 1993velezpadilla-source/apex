@@ -757,6 +757,32 @@ public:
                     expectWithinAbsoluteError(resumed.getSample(ch,sample),
                         reference.getSample(ch,sample),1.0e-6f);
                 }
+            beginTest("Direct clip render edits invalidate even without editor revision");
+            auto tick=[&]{return h.engine.tickDrainedPlaylistAuditForTests(4,true,true);};
+            clip->setName("Display only rename");
+            expect(tick()==Status::Idle);
+            clip->setStartPosition(64);
+            expect(tick()==Status::Published);
+            expect(tick()==Status::Idle);
+            clip->setFadeInLength(32);
+            expect(tick()==Status::Published);
+            clip->setReversed(true);
+            expect(tick()==Status::Published);
+            clip->setPitchTargetFromUI(1.f);
+            expect(tick()==Status::InvalidCapture);
+            expect(tick()==Status::InvalidCapture);
+            clip->setPitchTargetFromUI(0.f);
+            expect(tick()==Status::Published);
+            clip->setMuted(true);
+            expect(tick()==Status::Published);
+            expect(tick()==Status::Idle);
+            clip->setMuted(false);
+            expect(tick()==Status::Published);
+            clip->setPlaylistAudible(false);
+            expect(tick()==Status::Published);
+            clip->setPlaylistAudible(true);
+            expect(tick()==Status::Published);
+            expect(tick()==Status::Idle);
             h.engine.setAutomationManager(nullptr);
             h.engine.setClipRegionPluginCore(nullptr);
             h.transport.stop();
