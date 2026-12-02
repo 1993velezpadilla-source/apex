@@ -372,7 +372,8 @@ private:
             expect (panel.getWidth() <= 304 && panel.getHeight() == 132);
             expect (editor->graphBoundsForTesting().contains (panel));
             const auto dials = editor->primaryDialBoundsForTesting();
-            expect (dials[0].getSize() == dials[1].getSize() && dials[1].getSize() == dials[2].getSize());
+            expect (dials[0].getWidth() == dials[1].getWidth() && dials[1].getWidth() == dials[2].getWidth()
+                && dials[0].getHeight() == dials[1].getHeight() && dials[1].getHeight() == dials[2].getHeight());
             const auto next = current + juce::Point<float> { -10.0f, 0.0f };
             editor->injectGraphPointerForTesting (current, 0);
             editor->injectGraphPointerForTesting (next, 1);
