@@ -606,16 +606,25 @@ private:
                           bool& smoothingInitialised) noexcept
     {
         const int start = count - kFftSize;
-        computePower (inputLeft + start, fftPowerLeft_);
-        computePower (inputRight + start, fftPowerRight_);
+        // Prism's overlapping FFT mode packs the two real channels into
+        // one complex transform. Other (legacy non-overlapping) consumers
+        // retain their existing independent-channel implementation.
+        const bool packedStereo = windowHop_ < kFftSize;
+        if (packedStereo)
+            computePackedStereoPower (inputLeft + start, inputRight + start, fftPowerLeft_);
+        else
+        {
+            computePower (inputLeft + start, fftPowerLeft_);
+            computePower (inputRight + start, fftPowerRight_);
+        }
 
         const auto normalisationDb = static_cast<float> (
             20.0 * std::log10 (static_cast<double> (kFftSize) * 0.25));
         for (int bin = 0; bin < kSpectrumBins; ++bin)
         {
-            const auto power = 0.5 * (
-                fftPowerLeft_[static_cast<std::size_t> (bin)]
-              + fftPowerRight_[static_cast<std::size_t> (bin)]);
+            const auto power = packedStereo ? fftPowerLeft_[static_cast<std::size_t> (bin)]
+                : 0.5 * (fftPowerLeft_[static_cast<std::size_t> (bin)]
+                        + fftPowerRight_[static_cast<std::size_t> (bin)]);
             auto db = static_cast<float> (10.0 * std::log10 (
                 std::max (1.0e-18, power))) - normalisationDb;
             db = std::clamp (db, -140.0f, 40.0f);
@@ -627,6 +636,34 @@ private:
             outputDb[bin] = history;
         }
         smoothingInitialised = true;
+    }
+
+    template <std::size_t PowerSize>
+    void computePackedStereoPower (const float* left, const float* right,
+                                   std::array<double, PowerSize>& power) noexcept
+    {
+        // Z = FFT(L + iR). For real L and R, their spectra are conjugate
+        // symmetric. (|Z[k]|^2 + |Z[-k]|^2)/4 equals
+        // (|L[k]|^2 + |R[k]|^2)/2: identical equal-power stereo energy,
+        // including DC and Nyquist (where the mirrored index is itself).
+        for (int sample = 0; sample < kFftSize; ++sample)
+        {
+            const auto i = static_cast<std::size_t> (sample);
+            fftReal_[i] = left[sample] * hann_[i];
+            fftImaginary_[i] = right[sample] * hann_[i];
+        }
+        fft (fftReal_.data(), fftImaginary_.data());
+        const auto magnitudeSquared = [this] (std::size_t i) noexcept
+        {
+            const double r = fftReal_[i], im = fftImaginary_[i];
+            return r * r + im * im;
+        };
+        for (int bin = 0; bin < kSpectrumBins; ++bin)
+        {
+            const auto k = static_cast<std::size_t> (bin);
+            const auto mirror = static_cast<std::size_t> ((kFftSize - bin) & (kFftSize - 1));
+            power[k] = 0.25 * (magnitudeSquared (k) + magnitudeSquared (mirror));
+        }
     }
 
     template <std::size_t PowerSize>
