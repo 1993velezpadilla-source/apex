@@ -782,6 +782,102 @@ public:
     }
 };
 
+// All preset confirmations and naming are embedded in the editor.
+class PrismPresetSheet final : public juce::Component
+{
+public:
+    using Action = std::function<void(const juce::String&)>;
+    std::function<void()> dismiss;
+    PrismPresetSheet()
+    {
+        addAndMakeVisible (input);
+        input.setMultiLine (false);
+        input.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff100c13));
+        input.setColour (juce::TextEditor::textColourId, juce::Colour (0xfff2f4fa));
+        input.setColour (juce::TextEditor::outlineColourId, juce::Colour (0xff5d3a50));
+        input.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colour (0xffffbb67));
+        addAndMakeVisible (accept);
+        addAndMakeVisible (cancel);
+        accept.onClick = [this] { submit(); };
+        cancel.onClick = [this] { close(); };
+        input.onReturnKey = [this] { submit(); };
+        input.onEscapeKey = [this] { close(); };
+        setWantsKeyboardFocus (true);
+        setAlwaysOnTop (true);
+    }
+    void configure (const juce::String& heading, const juce::String& description,
+                    const juce::String& verb, bool edit, const juce::String& value,
+                    Action callback, bool destructive = false)
+    {
+        title = heading; detail = description; action = std::move (callback);
+        input.setVisible (edit);
+        input.setText (value, false);
+        accept.setButtonText (verb);
+        cancel.setVisible (static_cast<bool> (action));
+        accept.getProperties().set ("apexPresetPrimary", true);
+        accept.getProperties().set ("apexPresetDestructive", destructive);
+        resized(); repaint();
+    }
+    void activate()
+    {
+        setVisible (true); toFront (false);
+        if (! isShowing()) return;
+        if (input.isVisible()) { input.grabKeyboardFocus(); input.selectAll(); }
+        else grabKeyboardFocus();
+    }
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (18);
+        auto bottom = area.removeFromBottom (44);
+        accept.setBounds (bottom.removeFromRight (std::min (130, bottom.getWidth() / 2)).reduced (2));
+        cancel.setBounds (bottom.removeFromRight (std::min (112, bottom.getWidth())).reduced (2));
+        area.removeFromTop (32);
+        if (input.isVisible()) input.setBounds (area.removeFromBottom (42).reduced (0, 3));
+    }
+    void paint (juce::Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat().reduced (1.5f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff30202d), b.getTopLeft(),
+            juce::Colour (0xff120d15), b.getBottomRight(), false));
+        g.fillRoundedRectangle (b, 14.0f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffffbb67).withAlpha (0.72f), b.getTopLeft(),
+            juce::Colour (0xffff1678).withAlpha (0.65f), b.getBottomRight(), false));
+        g.drawRoundedRectangle (b, 14.0f, 1.0f);
+        auto a = getLocalBounds().reduced (18);
+        g.setColour (juce::Colour (0xffffbb67));
+        g.setFont (juce::FontOptions (17.0f, juce::Font::bold));
+        g.drawFittedText (title, a.removeFromTop (29), juce::Justification::centredLeft, 1);
+        a.removeFromBottom (48 + (input.isVisible() ? 42 : 0));
+        g.setColour (juce::Colour (0xffd8ced9));
+        g.setFont (juce::FontOptions (13.0f));
+        g.drawFittedText (detail, a.reduced (0, 3), juce::Justification::centredLeft, 4);
+    }
+    bool keyPressed (const juce::KeyPress& key) override
+    {
+        if (key.getKeyCode() == juce::KeyPress::escapeKey) { close(); return true; }
+        if (key.getKeyCode() == juce::KeyPress::returnKey) { submit(); return true; }
+        return true;
+    }
+    void close()
+    {
+        action = {}; setVisible (false);
+        if (dismiss) dismiss();
+    }
+    void submit()
+    {
+        auto callback = std::move (action);
+        const auto value = input.getText().trim();
+        close();
+        if (callback) callback (value);
+    }
+    void setInputForTesting (const juce::String& value) { input.setText (value, false); }
+private:
+    juce::String title, detail;
+    juce::TextEditor input;
+    juce::TextButton accept, cancel { "Cancel" };
+    Action action;
+};
+
 class ApexQ4Editor final : public juce::AudioProcessorEditor,
                            private juce::Timer
 {
@@ -812,9 +908,19 @@ public:
         presetNext_.setTooltip ("Next factory preset");
         addChildComponent (presetScrim_);
         addChildComponent (presetBrowser_);
+        addChildComponent (presetSheet_);
+        presetSheet_.dismiss = [this]
+        {
+            if (! presetBrowser_.isVisible()) presetScrim_.setVisible (false);
+            if (isShowing()) grabKeyboardFocus();
+        };
         presetScrim_.setAlwaysOnTop (true);
         presetBrowser_.setAlwaysOnTop (true);
-        presetScrim_.dismiss = [this] { closePresetBrowser(); };
+        presetScrim_.dismiss = [this]
+        {
+            if (presetSheet_.isVisible()) presetSheet_.close();
+            else closePresetBrowser();
+        };
         presetBrowser_.recall = [this] (int id) { return recallBrowserPreset (id); };
         presetBrowser_.toggleFavorite = [this] (int id)
         {
@@ -1103,6 +1209,9 @@ public:
             preset_.setBounds (presetSlot);
         }
         presetScrim_.setBounds (getLocalBounds());
+        presetSheet_.setBounds (getLocalBounds().withSizeKeepingCentre (
+            std::min (410, std::max (1, w - 20)), std::min (218, std::max (1, h - 12))));
+        if (presetSheet_.isVisible()) presetSheet_.toFront (false);
         presetBrowser_.setBounds (getLocalBounds().reduced (6)
             .withSizeKeepingCentre (std::min (520, std::max (1, w - 12)),
                                     std::min (560, std::max (1, h - 12))));
@@ -2112,6 +2221,7 @@ public:
         const bool command = modifiers.isCtrlDown()
                           || modifiers.isCommandDown();
         const int code = key.getKeyCode();
+        if (presetSheet_.isVisible()) return presetSheet_.keyPressed (key);
         if (presetBrowser_.isVisible())
         {
             if (code == juce::KeyPress::escapeKey) closePresetBrowser();
@@ -2494,6 +2604,9 @@ public:
     bool loadFactoryPresetForTesting (int index) { return loadFactoryPreset (index); }
     PrismPresetBrowser& presetBrowserForTesting() { return presetBrowser_; }
     bool presetScrimVisibleForTesting() const { return presetScrim_.isVisible(); }
+    PrismPresetSheet& presetSheetForTesting() { return presetSheet_; }
+    void showPresetErrorForTesting() { presetError ("Preset requires the prepared spectral engine."); }
+    void showPresetSaveForTesting() { promptUserPresetName(); }
     juce::Rectangle<int> presetScrimBoundsForTesting() const { return presetScrim_.getBounds(); }
     void dismissPresetScrimForTesting() { if (presetScrim_.dismiss) presetScrim_.dismiss(); }
     bool applyUserPresetStateForTesting (const std::array<float, kNumParameters>& state)
@@ -2519,7 +2632,9 @@ private:
             setColour (juce::TextEditor::focusedOutlineColourId, juce::Colour (0xffffbb67));
             setColour (juce::PopupMenu::backgroundColourId,
                        juce::Colour (0xff171019));
-            setColour (juce::PopupMenu::textColourId, juce::Colours::white);
+            setColour (juce::PopupMenu::textColourId, juce::Colour (0xfff2f4fa));
+            setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xff422338));
+            setColour (juce::PopupMenu::highlightedTextColourId, juce::Colour (0xffffd8a1));
         }
         bool premium = false;
         void setPremium (bool enabled)
@@ -2542,6 +2657,15 @@ private:
                                    const juce::Colour&, bool over, bool down) override
         {
             auto area = b.getLocalBounds().toFloat();
+            if (static_cast<bool> (b.getProperties().getWithDefault ("apexPresetPrimary", false)))
+            {
+                const bool destructive = static_cast<bool> (b.getProperties().getWithDefault ("apexPresetDestructive", false));
+                g.setColour (juce::Colour (destructive ? 0xff652039 : down ? 0xff522d43 : 0xff382335));
+                g.fillRoundedRectangle (area.reduced (1.0f), 9.0f);
+                g.setColour (juce::Colour (destructive ? 0xffff628d : 0xffffbb67).withAlpha (over ? 1.0f : 0.55f));
+                g.drawRoundedRectangle (area.reduced (1.5f), 9.0f, 1.0f);
+                return;
+            }
             const bool contextual = static_cast<bool> (
                 b.getProperties().getWithDefault (juce::Identifier ("apexContextControl"), false));
             const bool shapeControl = static_cast<bool> (
@@ -5436,73 +5560,66 @@ private:
         rememberPreset (-1, name);
         return true;
     }
+    void showPresetSheet (const juce::String& title, const juce::String& description,
+                          const juce::String& verb, bool edit = false,
+                          const juce::String& initial = {}, PrismPresetSheet::Action action = {},
+                          bool destructive = false)
+    {
+        closePresetBrowser();
+        presetSheet_.configure (title, description, verb, edit, initial, std::move (action), destructive);
+        presetScrim_.setVisible (true);
+        presetScrim_.toFront (false);
+        presetSheet_.activate();
+    }
     void presetError (const juce::String& message)
     {
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-            "Prism EQ Presets", message, "OK", this);
+        showPresetSheet ("Prism EQ", message, "OK");
     }
     void promptUserPresetName (const juce::String& oldName = {})
     {
         const bool renaming = oldName.isNotEmpty();
-        auto* dialog = new juce::AlertWindow (renaming ? "Rename preset" : "Save preset",
+        showPresetSheet (renaming ? "Rename preset" : "Save preset",
             "Use 1-64 letters, numbers, spaces, hyphens or underscores.",
-            juce::MessageBoxIconType::NoIcon, this);
-        dialog->addTextEditor ("name", renaming ? oldName : "My Vocal EQ", "Name");
-        dialog->addButton (renaming ? "Rename" : "Save", 1,
-            juce::KeyPress (juce::KeyPress::returnKey));
-        dialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-        juce::Component::SafePointer<ApexQ4Editor> safe (this);
-        juce::Component::SafePointer<juce::AlertWindow> safeDialog (dialog);
-        dialog->enterModalState (true, juce::ModalCallbackFunction::create (
-            [safe, safeDialog, oldName] (int result)
+            renaming ? "Rename" : "Save", true, renaming ? oldName : "My Vocal EQ",
+            [this, oldName] (const juce::String& name)
             {
-                auto* e = safe.getComponent();
-                auto* d = safeDialog.getComponent();
-                if (result != 1 || e == nullptr || d == nullptr) return;
-                const auto name = d->getTextEditorContents ("name").trim();
                 PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
                 const bool ok = oldName.isNotEmpty() ? store.rename (oldName, name)
-                                                     : store.save (name, e->capture());
-                if (! ok) e->presetError ("Preset not saved. Check the name, available storage, "
-                                         "or whether a preset with that name already exists.");
-                else if (oldName.isNotEmpty())
+                                                     : store.save (name, capture());
+                if (! ok) { presetError ("Preset not saved. Check the name, storage, or duplicates."); return; }
+                if (oldName.isNotEmpty())
                 {
                     PrismPresetNavigation nav (PrismUserPresetStore::defaultDirectory());
                     if (! nav.migrate (PrismPresetNavigation::userKey (oldName), PrismPresetNavigation::userKey (name)))
-                        e->presetError ("Preset renamed, but navigation history could not be updated.");
-                    if (e->activePresetName_ == oldName && e->activePresetId_ < 100)
-                    { e->activePresetName_ = name; e->refreshPresetCaption(); }
-                    else if (e->activePresetId_ >= 1000 && e->activePresetName_ == oldName)
-                    { e->activePresetName_ = name; e->refreshPresetCaption(); }
+                        presetError ("Preset renamed, but navigation history could not be updated.");
+                    if ((activePresetId_ < 100 || activePresetId_ >= 1000) && activePresetName_ == oldName)
+                    { activePresetName_ = name; refreshPresetCaption(); }
                 }
-            }), true);
+                else
+                {
+                    rememberPreset (-1, name);
+                    recordPresetNavigation (PrismPresetNavigation::userKey (name));
+                }
+            });
     }
     void confirmDeleteUserPreset (const juce::String& name)
     {
-        juce::Component::SafePointer<ApexQ4Editor> safe (this);
-        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon,
-            "Delete preset?", "Permanently delete " + name + "?", "Delete", "Cancel", this,
-            juce::ModalCallbackFunction::create ([safe, name] (int result)
+        showPresetSheet ("Delete preset", "Permanently delete " + name + "?",
+            "Delete", false, {}, [this, name] (const juce::String&)
             {
-                if (auto* e = safe.getComponent(); e != nullptr && result == 1)
+                PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
+                if (! store.remove (name)) { presetError ("Unable to delete preset."); return; }
+                PrismPresetNavigation nav (PrismUserPresetStore::defaultDirectory());
+                if (! nav.migrate (PrismPresetNavigation::userKey (name)))
+                    presetError ("Preset deleted, but navigation history could not be updated.");
+                if ((activePresetId_ < 100 || activePresetId_ >= 1000) && activePresetName_ == name)
                 {
-                    PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
-                    if (! store.remove (name)) e->presetError ("Unable to delete preset.");
-                    else
-                    {
-                        PrismPresetNavigation nav (PrismUserPresetStore::defaultDirectory());
-                        if (! nav.migrate (PrismPresetNavigation::userKey (name)))
-                            e->presetError ("Preset deleted, but navigation history could not be updated.");
-                        if ((e->activePresetId_ < 100 || e->activePresetId_ >= 1000) && e->activePresetName_ == name)
-                        {
-                            e->activePresetId_ = -1;
-                            e->activePresetName_.clear();
-                            e->activePresetState_.reset();
-                            e->refreshPresetCaption();
-                        }
-                    }
+                    activePresetId_ = -1;
+                    activePresetName_.clear();
+                    activePresetState_.reset();
+                    refreshPresetCaption();
                 }
-            }));
+            }, true);
     }
     static const char* factoryCategory (int i)
     {
@@ -5836,6 +5953,7 @@ private:
         analyzer_, displayRange_, globalBypass_, autoGain_, presetPrevious_, presetNext_;
     PrismPresetScrim presetScrim_;
     PrismPresetBrowser presetBrowser_;
+    PrismPresetSheet presetSheet_;
     juce::StringArray browserUserNames_;
     juce::String activePresetName_;
     int activePresetId_ = -1, presetCaptionTick_ = 0;
