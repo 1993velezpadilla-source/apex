@@ -6,6 +6,7 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipRenderCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipCheckedCopyCore.h"
 #include "../../../Source/SoundEngineCore/PlaylistSnapshotExchange.h"
+#include "../../../Source/SoundEngineCore/PlaylistIdentityRenderSnapshot.h"
 #include <thread>
 #include <atomic>
 
@@ -91,6 +92,71 @@ public:
     }
 };
 static PlaylistSnapshotPublicationTests playlistSnapshotPublicationTests;
+
+class PlaylistIdentityRenderSnapshotTests final : public juce::UnitTest
+{
+public:
+    PlaylistIdentityRenderSnapshotTests():juce::UnitTest("playlist.snapshot.identity.render.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using namespace DAW::SoundEngine;
+        using Descriptor=PlaylistIdentityRenderDescriptor;
+        using Snapshot=PlaylistIdentityRenderSnapshot;
+        for(bool reverse:{false,true}) for(int channels:{1,2})
+            for(int rate:{44100,48000,96000}) for(int blockSize:{31,128})
+        {
+            beginTest("Detached identity PCM, source lifetime and block boundaries");
+            DAW::AudioFileManager files;
+            auto clip=std::make_unique<DAW::AudioClip>("identity","Identity");
+            clip->setTrackID("track");clip->setPlaylistId("take");
+            constexpr int length=480,start=17;
+            const int sourceLength=length*rate/48000;
+            clip->setStartPosition(start);clip->setLength(length);
+            clip->setSourceOffset(8);clip->setSourceStartSample(8);
+            clip->setSourceEndSample(8+sourceLength);
+            clip->setReversed(reverse);clip->setFadeInLength(40);clip->setFadeOutLength(50);
+            clip->setFadeInCurve(2);clip->setFadeOutCurve(3);
+            auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            pcm->sampleRate=rate;pcm->buffer.setSize(channels,sourceLength+16);
+            for(int ch=0;ch<channels;++ch)for(int i=0;i<sourceLength+16;++i)
+                pcm->buffer.setSample(ch,i,float((i+ch*7)%71-35)/100.f);
+            files.shareSnapshotForClip(pcm,clip->getID());
+            auto cache=files.getCachedAudioSnapshot(clip->getID());
+            expect(!Descriptor::capture(*clip,cache,48000,{}));
+            expect(!Descriptor::capture(*clip,cache,48000,{true,false}));
+            ArrangementEditor::GlueRender::StaticClipDsp oracle;
+            expect(oracle.prepare(*clip,cache,48000,clip->getGain()));
+            juce::AudioBuffer<float> expected(2,length);
+            expect(oracle.renderNext(expected,length));
+            auto descriptor=Descriptor::capture(*clip,cache,48000,{true,true});
+            expect(descriptor!=nullptr);if(!descriptor)continue;
+            auto next=std::make_unique<Snapshot>();next->generation=1;
+            next->clips.push_back(std::move(descriptor));
+            PlaylistSnapshotExchange<Snapshot> exchange;
+            std::unique_ptr<const Snapshot> immutable=std::move(next);
+            expect(exchange.tryPublish(immutable));
+            PlaylistBlockSnapshotReader<Snapshot> reader;
+            auto* published=reader.beginBlock(exchange);
+            expect(published!=nullptr);if(!published)continue;
+            files.unloadClip(clip->getID());clip.reset();cache.reset();pcm.reset();
+            juce::AudioBuffer<float> actual(2,blockSize);
+            for(int pos=0;pos<start+length+blockSize;pos+=blockSize)
+            {
+                actual.clear();
+                expect(published->addTrackBlock("track",pos,blockSize,actual));
+                for(int ch=0;ch<2;++ch)for(int i=0;i<blockSize;++i)
+                {
+                    const int relative=pos+i-start;
+                    expectEquals(actual.getSample(ch,i),
+                        relative>=0 && relative<length?expected.getSample(ch,relative):0.f);
+                }
+            }
+            reader.reset();
+        }
+    }
+};
+static PlaylistIdentityRenderSnapshotTests playlistIdentityRenderSnapshotTests;
+
 
 class PlaylistWorkflowTests final : public juce::UnitTest
 {
