@@ -1000,6 +1000,44 @@ public:
         lastClipRenderPath_.clear();
     }
 
+    // QA-only full-engine segmented dispatch. No ApplicationCore callback,
+    // input/recording, external transport mutation or master bus processing.
+    // The fixture owns the engine and all transport/routing/plugin state.
+    // Reuse process() so each segment receives the real graph, PDC, clock,
+    // output offset and transport discontinuity handling. Never call this
+    // from the production device callback: its outer contracts differ.
+    bool processPlaylistLoopForTests(const juce::AudioSourceChannelInfo& output,
+                                     int segmentBudget)
+    {
+        if(!transport_ || !tracks_ || !routing_ || !transport_->isPlaying() ||
+           transport_->isRecording() || liveInputBuffer_!=nullptr ||
+           postFaderRecordCaptureEnabled_ || !transport_->isLooping() ||
+           output.buffer==nullptr || output.buffer->getNumChannels()!=2 ||
+           output.startSample<0 || output.numSamples<=0 ||
+           output.startSample>output.buffer->getNumSamples() ||
+           output.numSamples>output.buffer->getNumSamples()-output.startSample)
+            return false;
+        const auto [start,end]=transport_->getLoopRange();
+        const auto position=transport_->getPosition();
+        if(position>=end)return false; // do not silently reposition transport
+        auto plan=SoundEngine::PlaylistLoopSegmentPlan::make(
+            position,output.numSamples,true,start,end,segmentBudget);
+        if(plan.status()!=SoundEngine::PlaylistLoopSegmentPlan::Status::Ready)
+            return false;
+        // Pin the automation lane generation across all subcallbacks.
+        const apex::automation::AutomationLaneStore::ScopedRtPin outerPin(
+            apex::automation::AutomationLaneStore::getInstance());
+        SoundEngine::PlaylistLoopSegmentPlan::Segment segment;
+        while(plan.next(segment))
+        {
+            if(transport_->getPosition()!=segment.position)return false;
+            const juce::AudioSourceChannelInfo slice(
+                output.buffer,output.startSample+segment.offset,segment.count);
+            process(slice);
+        }
+        return transport_->getPosition()==plan.nextPosition();
+    }
+
     /** Called on the audio thread. Fills the output buffer. */
     void process(const juce::AudioSourceChannelInfo& output)
     {
