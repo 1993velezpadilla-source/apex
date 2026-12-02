@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace DAW::SoundEngine
 {
@@ -85,5 +86,66 @@ private:
     Exchange* owner_=nullptr;
     typename Exchange::Lease active_,outgoing_;
     int offset_=0,frames_=0;
+};
+
+// Transport-aware coordinator for the eventual device callback integration.
+// Call once per contiguous project-time segment, after prior workers join.
+// The caller increments epoch on an explicit seek/restart even if the new
+// position equals the expected next sample. Loop wraps must be segmented
+// before dispatch. On discontinuity adopt the latest snapshot without
+// mixing generations across unrelated transport positions.
+template<class Snapshot,std::size_t SlotCount=3>
+class PlaylistTransportTransitionReader final
+{
+public:
+    using Reader=PlaylistTransitionReader<Snapshot,SlotCount>;
+    using Exchange=typename Reader::Exchange;
+    using Block=typename Reader::Block;
+
+    Block beginSegment(Exchange& exchange,int64_t position,int count,
+                       double sampleRate,uint64_t epoch) noexcept
+    {
+        const int frames=PlaylistTransitionCurve::framesForRate(sampleRate);
+        if(position<0 || count<=0 || frames<2 ||
+           position>std::numeric_limits<int64_t>::max()-count)
+        {
+            reset();
+            return {};
+        }
+        if(!valid_ || owner_!=&exchange || epoch_!=epoch ||
+           nextPosition_!=position || sampleRate_!=sampleRate)
+            reader_.reset();
+
+        auto block=reader_.beginBlock(exchange,count,frames);
+        if(!block.to)
+        {
+            reset();
+            return {};
+        }
+        valid_=true;
+        owner_=&exchange;
+        epoch_=epoch;
+        nextPosition_=position+count;
+        sampleRate_=sampleRate;
+        return block;
+    }
+
+    void reset() noexcept
+    {
+        reader_.reset();
+        valid_=false;
+        owner_=nullptr;
+        epoch_=0;
+        nextPosition_=0;
+        sampleRate_=0;
+    }
+
+private:
+    Reader reader_;
+    Exchange* owner_=nullptr;
+    bool valid_=false;
+    uint64_t epoch_=0;
+    int64_t nextPosition_=0;
+    double sampleRate_=0;
 };
 }
