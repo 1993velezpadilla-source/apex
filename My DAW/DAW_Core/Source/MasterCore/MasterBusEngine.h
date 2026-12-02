@@ -67,7 +67,7 @@ public:
      * Processes the master bus in-place.
      * Called from audio thread after all tracks have been mixed.
      */
-    void processBlock(float* L, float* R, int numSamples) noexcept
+    void processBlock(float* L, float* R, int numSamples, int renderOffset = 0) noexcept
     {
         juce::ScopedNoDenormals noDenormals;
         jassert(L != nullptr && R != nullptr && numSamples > 0);
@@ -128,7 +128,7 @@ public:
             masterTrack_->setPeakLevels(meter_.getPeakL(), meter_.getPeakR());
 
         // 7. Render source capture (BEFORE monitor section)
-        renderSource_.captureBlock(L, R, numSamples);
+        renderSource_.captureBlock(L, R, numSamples, renderOffset);
     }
 
     // ── Accessors ────────────────────────────────────────────────────────
