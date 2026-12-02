@@ -43,7 +43,8 @@ public:
         gate_.fetch_or(1u,std::memory_order_release);
         return true;
     }
-    void begin(int64_t position,int count,double rate,bool playing,bool discontinuity) noexcept
+    void begin(int64_t position,int count,double rate,bool playing,bool discontinuity,
+               uint32_t transportEpoch=0) noexcept
     {
         block_={};
         const auto gate=gate_.load(std::memory_order_acquire);
@@ -57,7 +58,7 @@ public:
             ++rejected_;
             return;
         }
-        block_=coordinator_.beginSegment(exchange_,position,count,rate,0);
+        block_=coordinator_.beginSegment(exchange_,position,count,rate,transportEpoch);
         position_=position;
     }
     void end() noexcept { block_={}; }
