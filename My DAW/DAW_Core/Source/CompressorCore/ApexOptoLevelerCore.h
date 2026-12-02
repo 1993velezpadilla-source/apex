@@ -147,6 +147,8 @@ public:
             // Programmable frequency sensitivity, inspired by hardware R37.
             scLowL_ = scLowpassCoeff_ * scLowL_ + (1.0 - scLowpassCoeff_) * boundedL;
             scLowR_ = scLowpassCoeff_ * scLowR_ + (1.0 - scLowpassCoeff_) * boundedR;
+            scLowL_ = suppressTinyState(scLowL_);
+            scLowR_ = suppressTinyState(scLowR_);
             const double scL = boundedL - currentEmphasis_ * scLowL_;
             const double scR = boundedR - currentEmphasis_ * scLowR_;
             double targetReduction = 0.0;
@@ -214,6 +216,9 @@ public:
                 compressionMemory_ = mc * compressionMemory_
                     + (1.0 - mc) * std::clamp(targetReduction / 15.0, 0.0, 1.0);
             }
+            fastReduction_ = suppressTinyState(fastReduction_);
+            slowReduction_ = suppressTinyState(slowReduction_);
+            compressionMemory_ = suppressTinyState(compressionMemory_);
             gainReductionDb_ = std::max(0.0, fastReduction_ + slowReduction_);
             const double effectiveMix = currentMix_ * activeMix_;
             // The optical detector and all smoothing clocks above stay warm.
@@ -250,6 +255,13 @@ public:
     }
 
 private:
+    // Portable state-only denormal avoidance. Does not change the host's
+    // floating point mode or flush the exact finite dry path. The cutoff
+    // is an APEX numerical safety choice, not a measured Silver constant.
+    static double suppressTinyState (double x) noexcept
+    {
+        return std::abs(x) < 1.0e-25 ? 0.0 : x;
+    }
     static double finiteInput (float x) noexcept
     {
         return std::isfinite(x) ? static_cast<double>(x) : 0.0;
