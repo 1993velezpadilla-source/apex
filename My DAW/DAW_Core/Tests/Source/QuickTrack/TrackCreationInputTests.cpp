@@ -859,6 +859,43 @@ public:
         expect(h.transport.getPosition()==1024);
         for(int ch=0;ch<2;++ch)
             for(int i=192;i<512;++i)expectEquals(out.getSample(ch,i),-0.75f);
+        beginTest("Same-object chain publication in before stage invalidates callback before graph DSP");
+        h.transport.setPosition(1024);
+        for(int ch=0;ch<2;++ch)
+            for(int i=0;i<512;++i)out.setSample(ch,i,-0.75f);
+        const auto prior=probe->processed;
+        int beforeCalls=0,afterCalls=0;
+        expect(!h.engine.processPlaylistLoopWithStagesForTests(range,3,
+            [&](int64_t,int)
+            {
+                ++beforeCalls;
+                // Deterministic control-plane publication on another thread.
+                // Join belongs only to this fixture, never to a device callback.
+                std::thread publisher([&]{h.engine.publishPluginChainsSnapshot(chains);});
+                publisher.join();
+            },
+            [&](const juce::AudioSourceChannelInfo&,int){++afterCalls;}));
+        expectEquals(beforeCalls,1);expectEquals(afterCalls,0);
+        expect(probe->processed==prior);
+        expect(h.transport.getPosition()==1024);
+        for(int ch=0;ch<2;++ch)
+            for(int i=0;i<512;++i)expectEquals(out.getSample(ch,i),-0.75f);
+
+        beginTest("Same-object latency publication after first slice invalidates remaining dispatch");
+        expect(!h.engine.processPlaylistLoopWithStagesForTests(range,3,
+            [](int64_t,int){},
+            [&](const juce::AudioSourceChannelInfo&,int)
+            {
+                std::thread publisher([&]{h.engine.publishChainLatencies(latencies);});
+                publisher.join();
+            }));
+        expect(probe->processed==prior+192);
+        for(int ch=0;ch<2;++ch)
+            for(int i=192;i<512;++i)expectEquals(out.getSample(ch,i),-0.75f);
+        h.transport.setPosition(1024);
+        expect(h.engine.processPlaylistLoopForTests(range,3));
+        expect(probe->processed==prior+192+512);
+        expect(h.transport.getPosition()==1152);
         h.transport.stop();
         h.engine.publishPluginChainsSnapshot(nullptr);
     }
