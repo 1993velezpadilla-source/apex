@@ -11,6 +11,8 @@ namespace apex::v3::native {
 class Processor final : public juce::AudioPluginInstance {
 public:
     static constexpr int uniqueId=0x41544c33;
+    // Evo manual specifies detune +/-100 cents around concert A440.
+    static constexpr float a4Min=415.3047f, a4Max=466.16376f;
     static constexpr const char* identifier="APEX::LiveTuneV3";
     Processor():juce::AudioPluginInstance(BusesProperties()
         .withInput("Input",juce::AudioChannelSet::mono(),true)
@@ -74,7 +76,7 @@ private:
         p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("retune",1),"Retune Speed",0.f,400.f,20.f));
         p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("humanize",1),"Humanize",0.f,1.f,0.f));
         p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("flex",1),"Flex Tune",0.f,1.f,0.f));
-        p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("a4",1),"A4 Reference",400.f,480.f,440.f));
+        p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("a4",1),"A4 Reference",a4Min,a4Max,440.f));
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("range",1),"Vocal Range",juce::StringArray{"Full","Baritone / Bass","Alto / Tenor","Soprano"},0));
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("key",1),"Key",juce::StringArray{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"},0));
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("scale",1),"Scale",juce::StringArray{"Chromatic","Major","Minor"},0));
@@ -96,7 +98,7 @@ private:
     void render(juce::AudioBuffer<float>& buffer,bool bypass) noexcept{
         if(!ready||buffer.getNumChannels()!=1){buffer.clear();return;}
         Controls c{};
-        c.retuneMs=read(speed,20,0,400);c.humanize=read(human,0,0,1);c.flexTune=read(flex,0,0,1);c.a4=read(a4,440,400,480);
+        c.retuneMs=read(speed,20,0,400);c.humanize=read(human,0,0,1);c.flexTune=read(flex,0,0,1);c.a4=read(a4,440,a4Min,a4Max);
         c.vocalRange=static_cast<VocalRange>(int(std::lround(read(range,0,0,3))));
         c.root=unsigned(std::lround(read(key,0,0,11)));
         const int mode=int(std::lround(read(scale,0,0,2)));
