@@ -215,6 +215,16 @@ public:
                     + (1.0 - mc) * std::clamp(targetReduction / 15.0, 0.0, 1.0);
             }
             gainReductionDb_ = std::max(0.0, fastReduction_ + slowReduction_);
+            const double effectiveMix = currentMix_ * activeMix_;
+            // The optical detector and all smoothing clocks above stay warm.
+            // The wet output stage is memoryless, so settled dry/bypass can
+            // skip its exponential and saturation without changing state.
+            if (effectiveMix == 0.0)
+            {
+                left[n] = static_cast<float>(dryL);
+                if (stereo) right[n] = static_cast<float>(dryR);
+                continue;
+            }
             const double appliedGain = dbToGain(-gainReductionDb_);
             double wetL = boundedL * appliedGain;
             double wetR = boundedR * appliedGain;
@@ -233,20 +243,9 @@ public:
             wetR *= currentGain_;
             // Linear mixing maintains time alignment (both are 0 latency).
             // 50% may be louder than pure wet; that is the intent of parallel.
-            const double effectiveMix = currentMix_ * activeMix_;
-            // Exact settled bypass/dry path; avoid unnecessary arithmetic
-            // on signed zero and full floating-point headroom.
-            if (effectiveMix == 0.0)
-            {
-                left[n] = static_cast<float>(dryL);
-                if (stereo) right[n] = static_cast<float>(dryR);
-            }
-            else
-            {
-                left[n] = static_cast<float>(dryL * (1.0 - effectiveMix) + wetL * effectiveMix);
-                if (stereo)
-                    right[n] = static_cast<float>(dryR * (1.0 - effectiveMix) + wetR * effectiveMix);
-            }
+            left[n] = static_cast<float>(dryL * (1.0 - effectiveMix) + wetL * effectiveMix);
+            if (stereo)
+                right[n] = static_cast<float>(dryR * (1.0 - effectiveMix) + wetR * effectiveMix);
         }
     }
 
