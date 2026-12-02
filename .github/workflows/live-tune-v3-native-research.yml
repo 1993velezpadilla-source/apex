@@ -33,6 +33,10 @@ jobs:
         run: |
           & "build-v3-native/V3ResearchNativeSmoke_artefacts/Release/V3ResearchNativeSmoke.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($capture in @('APEX_Live_Tune_V3_Actual_JUCE.png','APEX_Live_Tune_V3_Landscape_JUCE.png','APEX_Live_Tune_V3_Settings_JUCE.png','APEX_Live_Tune_V3_Active_Portrait_JUCE.png','APEX_Live_Tune_V3_Active_Landscape_JUCE.png')) {
+            if (-not (Test-Path $capture -PathType Leaf)) { throw "Missing GUI evidence: $capture" }
+            if ((Get-Item $capture).Length -lt 1024) { throw "Invalid GUI evidence: $capture" }
+          }
       - name: Build standalone opt-in research monitor
         shell: pwsh
         run: |
@@ -50,6 +54,8 @@ jobs:
             APEX_Live_Tune_V3_Actual_JUCE.png
             APEX_Live_Tune_V3_Landscape_JUCE.png
             APEX_Live_Tune_V3_Settings_JUCE.png
+            APEX_Live_Tune_V3_Active_Portrait_JUCE.png
+            APEX_Live_Tune_V3_Active_Landscape_JUCE.png
             Research/LiveTuneV3/Native/RESEARCH_MONITOR_README.txt
           if-no-files-found: error
           retention-days: 7
