@@ -443,4 +443,112 @@ public:
 
 static TrackCreationInputTests trackCreationInputTests;
 
+// Separate arrangement category so the focused playlist CI exercises the
+// production routing callback, not merely the detached shadow renderer.
+class PlaylistLiveCallbackProofTests final : public juce::UnitTest
+{
+public:
+    PlaylistLiveCallbackProofTests()
+        : juce::UnitTest("playlist.callback.real.engine.v1", "APEX.Arrangement") {}
+
+    void runTest() override
+    {
+        using Audit=AudioEngine::PlaylistAudit;
+        using Descriptor=SoundEngine::PlaylistIdentityRenderDescriptor;
+        beginTest("Real routed PCM: shadow parity and unchanged audible output");
+        constexpr int extent=65536;
+        const auto file=writeStereoWav(0.25f,0.75f,extent,"playlist_callback");
+        expect(file.existsAsFile());
+        {
+            EngineHarness h;
+            auto* track=h.addTrack("Live comping audit");
+            expect(track!=nullptr);if(!track)return;
+            auto* clip=h.clips.createAudioClip("Identity stereo",file);
+            expect(clip!=nullptr);if(!clip)return;
+            const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+            expect(loaded.success);if(!loaded.success)return;
+            clip->setTrackID(track->getID());
+            clip->setPlaylistId("main");
+            clip->setPlaylistAudible(true);
+            clip->setStartPosition(0);
+            clip->setLength(extent);
+            clip->setSourceStartSample(0);
+            clip->setSourceEndSample(extent);
+            auto pcm=h.audioFiles.getCachedAudioSnapshot(clip->getID());
+            expect(pcm!=nullptr);if(!pcm)return;
+            auto makeSnapshot=[&](uint64_t generation,bool silent)
+            {
+                auto snapshot=std::make_unique<Audit::Snapshot>();
+                snapshot->generation=generation;
+                if(!silent)
+                {
+                    auto d=Descriptor::capture(*clip,pcm,44100.0,{true,true});
+                    if(!d)return std::unique_ptr<const Audit::Snapshot>{};
+                    snapshot->clips.push_back(std::move(d));
+                }
+                return std::unique_ptr<const Audit::Snapshot>(std::move(snapshot));
+            };
+            // Attach only while the callback is quiescent. Warm up without
+            // a published snapshot so the existing gain/transport ramps
+            // settle before asserting steady-state PCM equivalence.
+            auto owned=std::make_unique<Audit>(track->getID(),512);
+            auto* audit=owned.get();
+            h.engine.setPlaylistCallbackAuditForTests(std::move(owned));
+            h.transport.play();
+            h.processBlocks(20);
+            juce::AudioBuffer<float> reference(2,512);
+            h.processInto(reference);
+            expect(reference.getMagnitude(0,0,512)>0.05f);
+            expect(reference.getMagnitude(1,0,512)>reference.getMagnitude(0,0,512));
+            auto initial=makeSnapshot(1,false);
+            expect(initial!=nullptr);if(!initial)return;
+            expect(audit->publish(initial));
+            auto checkOutput=[&](int size)
+            {
+                juce::AudioBuffer<float> actual(2,size);
+                h.processInto(actual);
+                float difference=0.f;
+                for(int ch=0;ch<2;++ch)
+                    for(int i=0;i<size;++i)
+                        difference=std::max(difference,std::abs(
+                            actual.getSample(ch,i)-reference.getSample(ch,i)));
+                expect(difference<=1.0e-6f,"Audit must not change audible master PCM");
+            };
+            for(int size:{31,64,128,256,512})checkOutput(size);
+            auto counts=audit->counts();
+            expectEquals(counts.compared,uint32_t(5));
+            expectEquals(counts.mismatched,uint32_t(0));
+            expectEquals(counts.rejected,uint32_t(0));
+            beginTest("Repeated publication: bounded callback partitions and non-audible transitions");
+            uint64_t generation=2;
+            for(int repeat=0;repeat<12;++repeat)
+            {
+                // Identical content, new immutable generation.
+                auto next=makeSnapshot(generation++,false);
+                expect(audit->publish(next));
+                for(int size:{31,64,128,256,512})checkOutput(size);
+            }
+            counts=audit->counts();
+            expect(counts.transitions>=12);
+            expectEquals(counts.mismatched,uint32_t(0));
+            expectEquals(counts.rejected,uint32_t(0));
+            beginTest("Intentional shadow mismatch is detected without modifying the real signal");
+            auto empty=makeSnapshot(generation++,true);
+            expect(audit->publish(empty));
+            checkOutput(512); // transition ends within this callback
+            const auto before=audit->counts();
+            checkOutput(512); // empty snapshot cannot match non-silent legacy
+            counts=audit->counts();
+            expectEquals(counts.compared,before.compared+1);
+            expectEquals(counts.mismatched,before.mismatched+1);
+            h.transport.stop();
+            h.processBlocks(2);
+            h.engine.setPlaylistCallbackAuditForTests(nullptr);
+        }
+        file.getParentDirectory().deleteRecursively();
+    }
+};
+static PlaylistLiveCallbackProofTests playlistLiveCallbackProofTests;
+
+
 } // namespace
