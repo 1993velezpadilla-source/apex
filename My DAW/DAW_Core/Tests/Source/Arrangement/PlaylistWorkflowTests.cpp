@@ -10,6 +10,7 @@
 #include "../../../Source/SoundEngineCore/PlaylistIdentityTransitionRender.h"
 #include "../../../Source/SoundEngineCore/PlaylistCallbackAudit.h"
 #include "../../../Source/SoundEngineCore/PlaylistTrackCapture.h"
+#include "../../../Source/SoundEngineCore/PlaylistSnapshotPublisher.h"
 #include <thread>
 #include <atomic>
 
@@ -465,6 +466,79 @@ public:
     }
 };
 static PlaylistTrackCaptureTests playlistTrackCaptureTests;
+
+class PlaylistSnapshotPublisherTests final : public juce::UnitTest
+{
+public:
+    PlaylistSnapshotPublisherTests():juce::UnitTest("playlist.snapshot.publisher.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using namespace DAW::SoundEngine;
+        using Publisher=PlaylistSnapshotPublisher;
+        using Snapshot=Publisher::Snapshot;
+        using Capture=Publisher::Capture;
+        struct Sink
+        {
+            PlaylistSnapshotExchange<Snapshot> exchange;
+            bool publish(std::unique_ptr<const Snapshot>& next) noexcept
+            {return exchange.tryPublish(next);}
+        } sink;
+        Publisher publisher;
+        auto capture=[](uint64_t revision)
+        {
+            auto next=std::make_unique<Snapshot>();
+            next->generation=revision;
+            return Capture::Result{std::move(next),Capture::Failure::None};
+        };
+        auto publish=[&](uint64_t revision)
+        {
+            expect(publisher.stage(revision,capture(revision))==Publisher::Stage::Ready);
+            expect(publisher.flush(revision,sink)==Publisher::Flush::Published);
+        };
+        beginTest("Retained generations saturate exchange without losing pending ownership");
+        publish(1);auto first=sink.exchange.tryAcquire();
+        publish(2);auto second=sink.exchange.tryAcquire();
+        publish(3);auto third=sink.exchange.tryAcquire();
+        expect(first && second && third);
+        expect(publisher.stage(4,capture(4))==Publisher::Stage::Ready);
+        expect(publisher.flush(4,sink)==Publisher::Flush::Deferred);
+        expect(publisher.hasPending());
+        expect(publisher.publishedRevision()==3);
+        beginTest("Newer edit coalesces pending generation; stale edit cannot overwrite it");
+        expect(publisher.stage(5,capture(5))==Publisher::Stage::Ready);
+        expect(publisher.stage(4,capture(4))==Publisher::Stage::StaleRevision);
+        expect(publisher.flush(4,sink)==Publisher::Flush::StaleRevision);
+        expect(publisher.hasPending());
+        first.reset();
+        expect(publisher.flush(5,sink)==Publisher::Flush::Published);
+        auto fifth=sink.exchange.tryAcquire();
+        expect(fifth && fifth->generation==5);
+        expect(second && second->generation==2);
+        expect(third && third->generation==3);
+        expect(!publisher.hasPending());
+        expect(publisher.publishedRevision()==5);
+        second.reset();third.reset();fifth.reset();
+        beginTest("Failed newer capture discards obsolete pending edit");
+        expect(publisher.stage(6,capture(6))==Publisher::Stage::Ready);
+        expect(publisher.stage(7,{nullptr,Capture::Failure::MissingPCM})==
+               Publisher::Stage::InvalidCapture);
+        expect(!publisher.hasPending());
+        expect(publisher.flush(7,sink)==Publisher::Flush::Idle);
+        expect(publisher.publishedRevision()==5);
+        beginTest("A newer observed project revision invalidates queued work");
+        expect(publisher.stage(8,capture(8))==Publisher::Stage::Ready);
+        expect(publisher.flush(9,sink)==Publisher::Flush::StaleRevision);
+        expect(!publisher.hasPending());
+        expect(publisher.stage(9,capture(9))==Publisher::Stage::Ready);
+        expect(publisher.flush(9,sink)==Publisher::Flush::Published);
+        expect(publisher.flush(9,sink)==Publisher::Flush::Idle);
+        expect(publisher.stage(10,capture(11))==Publisher::Stage::InvalidCapture);
+        expect(!publisher.hasPending());
+        expect(publisher.publishedRevision()==9);
+    }
+};
+static PlaylistSnapshotPublisherTests playlistSnapshotPublisherTests;
+
 
 
 
