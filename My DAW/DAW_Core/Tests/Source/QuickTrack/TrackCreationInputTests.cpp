@@ -621,5 +621,50 @@ public:
 };
 static PlaylistLiveCallbackProofTests playlistLiveCallbackProofTests;
 
+class PlaylistAuditSessionLifecycleTests final : public juce::UnitTest
+{
+public:
+    PlaylistAuditSessionLifecycleTests()
+        :juce::UnitTest("playlist.audit.session.lifecycle.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using Status=SoundEngine::PlaylistAuditSession::Status;
+        EngineHarness h;
+        auto* track=h.addTrack("Session owner");
+        expect(track!=nullptr);if(!track)return;
+        const auto id=track->getID();
+        auto proof=[](const DAW::AudioClip&)
+        {return SoundEngine::PlaylistIdentityRenderDescriptor::Eligibility{true,true};};
+        auto tick=[&](uint64_t revision,bool stable=true)
+        {return h.engine.tickPlaylistAuditSessionForTests(revision,stable,proof);};
+        beginTest("Explicit diagnostic session capture and suspension");
+        expect(tick(0)==Status::Suspended);
+        expect(!h.engine.configurePlaylistAuditSessionForTests("missing",512));
+        expect(!h.engine.configurePlaylistAuditSessionForTests(id,0));
+        expect(h.engine.configurePlaylistAuditSessionForTests(id,512));
+        expect(tick(0)==Status::Published);
+        expect(tick(0)==Status::Idle);
+        expect(tick(1,false)==Status::Suspended);
+        expect(tick(1)==Status::Published);
+        h.engine.invalidatePlaylistAuditSessionForTests();
+        expect(tick(1)==Status::Published);
+        beginTest("Device prepare and release retire the previous session");
+        h.engine.prepare(44100,512);
+        expect(tick(2)==Status::Suspended);
+        expect(h.engine.configurePlaylistAuditSessionForTests(id,512));
+        expect(tick(2)==Status::Published);
+        h.engine.releaseResources();
+        expect(tick(2)==Status::Suspended);
+        h.engine.prepare(44100,512);
+        expect(h.engine.configurePlaylistAuditSessionForTests(id,512));
+        expect(tick(3)==Status::Published);
+        beginTest("Subsystem replacement retires project-specific snapshot ownership");
+        h.engine.setSubsystems(&h.tracks,&h.clips,&h.transport,&h.graph,&h.audioFiles);
+        expect(tick(3)==Status::Suspended);
+    }
+};
+static PlaylistAuditSessionLifecycleTests playlistAuditSessionLifecycleTests;
+
+
 
 } // namespace
