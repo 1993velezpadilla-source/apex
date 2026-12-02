@@ -430,6 +430,7 @@ public:
             &advanced_, &closeBand_, &dynToggle_, &dynSpectral_, &dynFilter_,
             &keyHold_, &dynClose_, &dynClear_ }})
             button->getProperties().set (juce::Identifier ("apexContextControl"), true);
+        shape_.getProperties().set (juce::Identifier ("apexShapeControl"), true);
         dynClear_.setTooltip (
             "Clear the selected band's dynamic range, leaving the static"
             " frequency, gain and Q unchanged");
@@ -876,14 +877,32 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto full = getLocalBounds();
-        g.fillAll (juce::Colour (0xff05070c));
-        juce::ColourGradient canvas (juce::Colour (0xff111a2b),
-            graph_.getTopLeft().toFloat(), juce::Colour (0xff05070c),
+        g.fillAll (juce::Colour (0xff09070b));
+        juce::ColourGradient canvas (juce::Colour (0xff1c111b),
+            graph_.getTopLeft().toFloat(), juce::Colour (0xff09070b),
             graph_.getBottomRight().toFloat(), false);
-        canvas.addColour (0.48, juce::Colour (0xff0a0d15));
-        canvas.addColour (0.78, juce::Colour (0xff070a10));
+        canvas.addColour (0.48, juce::Colour (0xff120d15));
+        canvas.addColour (0.78, juce::Colour (0xff0b080d));
         g.setGradientFill (canvas);
         g.fillRect (graph_);
+        // Restrained APEX magenta light in the corners, not a decorative
+        // waveform: all plotted curves below remain measured audio / DSP.
+        {
+            juce::Graphics::ScopedSaveState clipped (g);
+            g.reduceClipRegion (graph_);
+            const auto b = graph_.toFloat();
+            const auto magenta = juce::Colour (0xffff1678);
+            g.setGradientFill (juce::ColourGradient (
+                magenta.withAlpha (0.075f), b.getTopLeft(),
+                magenta.withAlpha (0.0f),
+                b.getTopLeft() + juce::Point<float> (b.getWidth() * 0.55f, b.getHeight() * 0.30f), true));
+            g.fillRect (b);
+            g.setGradientFill (juce::ColourGradient (
+                magenta.withAlpha (0.055f), b.getBottomRight(),
+                magenta.withAlpha (0.0f),
+                b.getBottomRight() - juce::Point<float> (b.getWidth() * 0.45f, b.getHeight() * 0.32f), true));
+            g.fillRect (b);
+        }
 
         // Continuous low-contrast spectrum grid, without giant UI cards.
         constexpr std::array<double, 10> marks {{
@@ -893,7 +912,7 @@ public:
         for (double hz : marks)
         {
             const int x = hzToX (hz);
-            g.setColour (juce::Colour (0xff22283a).withAlpha (0.60f));
+            g.setColour (juce::Colour (0xff332332).withAlpha (0.60f));
             g.drawVerticalLine (x, static_cast<float> (graph_.getY()),
                                static_cast<float> (graph_.getBottom()));
             g.setColour (juce::Colour (0xff8996aa));
@@ -907,8 +926,8 @@ public:
         {
             const float db = tick * rangeDb_ / 4.0f;
             const int y = dbToY (db);
-            g.setColour (tick == 0 ? juce::Colour (0xff3a4b63)
-                                    : juce::Colour (0xff1a2233));
+            g.setColour (tick == 0 ? juce::Colour (0xff4c3948)
+                                    : juce::Colour (0xff291e29));
             g.drawHorizontalLine (y, 0.0f,
                                   static_cast<float> (getWidth()));
             g.setColour (juce::Colour (0xffa6adbc));
@@ -976,12 +995,24 @@ public:
             if (! s.enabled) continue;
             const auto pt = nodePoint (band);
             const float nodeRadius = band == selected_ ? 8.5f : 7.0f;
-            g.setColour (juce::Colour (0xff05070c).withAlpha (0.92f));
+            g.setColour (juce::Colour (0xff09070b).withAlpha (0.92f));
             g.fillEllipse (pt.x - 11.0f, pt.y - 11.0f, 22.0f, 22.0f);
             const auto colour = s.bypassed ? juce::Colour (0xff687083) : bandColour (band);
-            g.setColour (colour);
-            g.fillEllipse (pt.x - nodeRadius, pt.y - nodeRadius, nodeRadius * 2, nodeRadius * 2);
-            g.setColour (colour.brighter (0.35f).withAlpha (0.85f));
+            const auto face = juce::Rectangle<float> (pt.x - nodeRadius, pt.y - nodeRadius,
+                                                        nodeRadius * 2, nodeRadius * 2);
+            // A miniature polished jewel, with the same band identity and
+            // unchanged hit geometry as the original flat dot.
+            juce::ColourGradient jewel (colour.brighter (0.55f),
+                face.getTopLeft(), colour.darker (0.75f), face.getBottomRight(), false);
+            jewel.addColour (0.42, colour);
+            g.setGradientFill (jewel);
+            g.fillEllipse (face);
+            g.setColour (colour.brighter (0.45f).withAlpha (0.92f));
+            g.drawEllipse (face.reduced (0.5f), 0.8f);
+            g.setColour (juce::Colour (0xff09070b));
+            g.drawEllipse (face.expanded (1.0f), 1.0f);
+            g.setColour (band == selected_ && ! s.bypassed
+                ? juce::Colour (0xffffd8a1) : colour.brighter (0.35f).withAlpha (0.85f));
             g.drawEllipse (pt.x - 10.0f, pt.y - 10.0f, 20.0f, 20.0f, 1.3f);
             if (param (dynamicParameterIndex (
                     band, DynamicBandOffset::Enable))->getBool()
@@ -1010,8 +1041,8 @@ public:
                     // for upward expansion (negative legacy HOST range).
                     // The user's manual display sign is its inverse.
                     g.setColour ((hostedRange > 0.0f
-                        ? juce::Colour (0xffec6f80)
-                        : juce::Colour (0xffdb76d1)).withAlpha (0.77f));
+                        ? juce::Colour (0xfff45c75)
+                        : juce::Colour (0xffff1678)).withAlpha (0.77f));
                     g.strokePath (rangeArc, juce::PathStrokeType (2.2f));
                 }
                 if (dynamicMeterValid_
@@ -1042,8 +1073,8 @@ public:
             {
                 // Multiple selected bands remain visibly linked while only
                 // the primary band gets the detailed value tooltip.
-                g.setColour (juce::Colours::white.withAlpha (
-                    band == selected_ ? 0.86f : 0.54f));
+                g.setColour (juce::Colour (0xffffd8a1).withAlpha (
+                    band == selected_ ? 0.90f : 0.54f));
                 g.drawEllipse (pt.x - 10.0f, pt.y - 10.0f, 20.0f, 20.0f, 1.4f);
             }
             if (band == selected_ && (! usesPremiumDock() || dragBand_ >= 0 || (dynamicExpanded_ && getWidth() < 720)))
@@ -1061,8 +1092,10 @@ public:
                 // obscuring gain/Q values. Use a responsive measured-data tag
                 // without cutting off the audio-derived dynamic gain number.
                 const auto tag = selectedTagBounds (band);
-                g.setColour (juce::Colour (0xff111522));
-                g.fillRoundedRectangle (tag.toFloat(), 5.0f);
+                g.setColour (juce::Colour (0xff1b141e));
+                g.fillRoundedRectangle (tag.toFloat(), 8.0f);
+                g.setColour (juce::Colour (0xffff1678).withAlpha (0.18f));
+                g.drawRoundedRectangle (tag.toFloat().reduced (0.5f), 8.0f, 0.7f);
                 g.setColour (juce::Colours::white);
                 g.drawFittedText (label, tag.reduced (4, 1),
                                   juce::Justification::centred, 1);
@@ -1094,9 +1127,9 @@ public:
         if (usesPremiumDock())
         {
             // A separate work surface: no contextual control covers the FFT.
-            g.setColour (juce::Colour (0xff0a0d15));
+            g.setColour (juce::Colour (0xff120d15));
             g.fillRect (premiumRail_);
-            g.setColour (juce::Colour (0xff22283a));
+            g.setColour (juce::Colour (0xff332332));
             g.drawHorizontalLine (premiumRail_.getY(), 0.0f, static_cast<float> (getWidth()));
             if (selected_ < 0)
             {
@@ -1126,7 +1159,7 @@ public:
                 // The band and dynamic controls share a single container:
                 // separator is decorative, not a detached second card.
                 const int seamX = panel_.getRight() + 4;
-                g.setColour (juce::Colour (0xff34445e).withAlpha (0.68f));
+                g.setColour (juce::Colour (0xff584050).withAlpha (0.68f));
                 g.drawVerticalLine (seamX,
                     static_cast<float> (background.getY() + 13),
                     static_cast<float> (background.getBottom() - 13));
@@ -1165,15 +1198,15 @@ public:
 
         // Small unobtrusive header — *not* the old Prism blue toolbar.
         g.setGradientFill (juce::ColourGradient (
-            juce::Colour (0xff111522), 0.0f, 0.0f,
-            juce::Colour (0xff070a10), 0.0f, 42.0f, false));
+            juce::Colour (0xff1b141e), 0.0f, 0.0f,
+            juce::Colour (0xff0b080d), 0.0f, 42.0f, false));
         g.fillRect (0, 0, getWidth(), 42);
         // A restrained magenta brand hairline; no extra height or hit targets.
         g.setGradientFill (juce::ColourGradient (
             juce::Colour (0xffff1678).withAlpha (0.68f), 12.0f, 39.0f,
             juce::Colour (0xffff1678).withAlpha (0.0f), 88.0f, 39.0f, false));
         g.fillRect (12.0f, 38.0f, 76.0f, 1.0f);
-        g.setColour (juce::Colour (0xff22283a));
+        g.setColour (juce::Colour (0xff332332));
         g.drawHorizontalLine (41, 0.0f, static_cast<float> (getWidth()));
         g.setColour (juce::Colour (0xffffbb67));
         g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
@@ -1199,10 +1232,10 @@ public:
 
         const int footerY = getHeight() - footerHeight();
         g.setGradientFill (juce::ColourGradient (
-            juce::Colour (0xff111a2b), 0.0f, static_cast<float> (footerY),
-            juce::Colour (0xff070a10), 0.0f, static_cast<float> (getHeight()), false));
+            juce::Colour (0xff1c111b), 0.0f, static_cast<float> (footerY),
+            juce::Colour (0xff0b080d), 0.0f, static_cast<float> (getHeight()), false));
         g.fillRect (0, footerY, getWidth(), getHeight() - footerY);
-        g.setColour (juce::Colour (0xff22283a));
+        g.setColour (juce::Colour (0xff332332));
         g.drawHorizontalLine (footerY, 0.0f,
                               static_cast<float> (getWidth()));
     }
@@ -1950,11 +1983,11 @@ private:
             setColour (juce::Slider::textBoxTextColourId, juce::Colours::white);
             setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
             setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-            setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff0a0d15));
-            setColour (juce::TextEditor::outlineColourId, juce::Colour (0xff34445e));
+            setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff120d15));
+            setColour (juce::TextEditor::outlineColourId, juce::Colour (0xff584050));
             setColour (juce::TextEditor::focusedOutlineColourId, juce::Colour (0xffffbb67));
             setColour (juce::PopupMenu::backgroundColourId,
-                       juce::Colour (0xff0e111b));
+                       juce::Colour (0xff171019));
             setColour (juce::PopupMenu::textColourId, juce::Colours::white);
         }
         bool premium = false;
@@ -1970,7 +2003,7 @@ private:
         {
             auto* label = juce::LookAndFeel_V4::createSliderTextBox (slider);
             label->setFont (juce::FontOptions (13.0f, juce::Font::bold));
-            label->setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff0a0d15));
+            label->setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff120d15));
             label->setColour (juce::TextEditor::focusedOutlineColourId, juce::Colour (0xffffbb67));
             return label;
         }
@@ -1980,11 +2013,24 @@ private:
             auto area = b.getLocalBounds().toFloat();
             const bool contextual = static_cast<bool> (
                 b.getProperties().getWithDefault (juce::Identifier ("apexContextControl"), false));
+            const bool shapeControl = static_cast<bool> (
+                b.getProperties().getWithDefault (juce::Identifier ("apexShapeControl"), false));
+            if (shapeControl)
+            {
+                const auto pill = area.reduced (2.0f, std::max (2.0f, (area.getHeight() - 25.0f) * 0.5f));
+                g.setGradientFill (juce::ColourGradient (
+                    juce::Colour (over || down ? 0xff4b263b : 0xff30202d),
+                    pill.getTopLeft(), juce::Colour (0xff100b10), pill.getBottomRight(), false));
+                g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
+                g.setColour (juce::Colour (0xffffd8a1).withAlpha (b.hasKeyboardFocus (true) ? 1.0f : 0.46f));
+                g.drawRoundedRectangle (pill.reduced (0.5f), pill.getHeight() * 0.5f, 0.8f);
+                return;
+            }
             if (contextual || premium)
             {
                 if (over || down || b.hasKeyboardFocus (true))
                 {
-                    g.setColour (juce::Colour (down ? 0xff253251 : 0xff26364c));
+                    g.setColour (juce::Colour (down ? 0xff462136 : 0xff3c2435));
                     g.fillRoundedRectangle (area.reduced (2), 6.0f);
                     if (b.hasKeyboardFocus (true))
                     {
@@ -1994,10 +2040,10 @@ private:
                 }
                 return;
             }
-            g.setColour (juce::Colour (down ? 0xff253251
-                                   : over ? 0xff1e2d44 : 0xff111522));
+            g.setColour (juce::Colour (down ? 0xff462136
+                                   : over ? 0xff30202d : 0xff1b141e));
             g.fillRoundedRectangle (area.reduced (1), 5.0f);
-            g.setColour (juce::Colour (0xff19c0d4).withAlpha (over || down ? 0.36f : 0.13f));
+            g.setColour (juce::Colour (0xffff1678).withAlpha (over || down ? 0.48f : 0.19f));
             g.drawRoundedRectangle (area.reduced (1.5f), 5.0f, 0.75f);
         }
         void drawButtonText (juce::Graphics& g, juce::TextButton& b,
@@ -2054,6 +2100,24 @@ private:
                 g.fillRoundedRectangle (indicator, 1.0f);
                 textArea.translate (0, -2);
             }
+            // The existing shape selector gains a tiny Bell glyph when
+            // there is room; no new button, event handler or parameter.
+            if (label == "Bell" && b.getWidth() >= 56
+                && static_cast<bool> (b.getProperties().getWithDefault (
+                    juce::Identifier ("apexShapeControl"), false)))
+            {
+                const float gx = static_cast<float> (textArea.getX() + 4);
+                const float gy = static_cast<float> (textArea.getCentreY() + 4);
+                juce::Path bell;
+                bell.startNewSubPath (gx, gy);
+                bell.cubicTo (gx + 5, gy, gx + 5, gy - 9, gx + 8, gy - 9);
+                bell.cubicTo (gx + 11, gy - 9, gx + 11, gy, gx + 16, gy);
+                g.setColour (juce::Colour (0xffffd8a1));
+                g.strokePath (bell, juce::PathStrokeType (1.15f,
+                    juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                textArea.removeFromLeft (20);
+                g.setColour (colour.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.42f));
+            }
             g.drawFittedText (label, textArea, juce::Justification::centred, 1);
         }
         void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h,
@@ -2071,25 +2135,36 @@ private:
                                  start, end, true);
             arc.addCentredArc (cx, cy, radius, radius, 0,
                                start, start + value * (end - start), true);
-            g.setColour (juce::Colour (0xff45586e));
+            g.setColour (juce::Colour (0xff51444e));
             g.strokePath (track, juce::PathStrokeType (2.0f,
                 juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             // PASS 13: matching the selected band colour across the node
             // and its three interactive controls makes the active filter
             // legible without confusing its controls with the GOLD overall
             // response and the cool-colored measured PRE/POST audio.
-            g.setColour (slider.findColour (
-                juce::Slider::rotarySliderFillColourId));
-            g.strokePath (arc, juce::PathStrokeType (2.5f,
+            const auto dialInk = slider.findColour (juce::Slider::rotarySliderFillColourId);
+            g.setColour (dialInk.withAlpha (0.13f));
+            g.strokePath (arc, juce::PathStrokeType (4.5f,
+                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (dialInk);
+            g.strokePath (arc, juce::PathStrokeType (2.9f,
                 juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             const float angle = start + value * (end - start);
             const float inner = std::max (1.0f, radius - 4.0f);
-            juce::ColourGradient metal (juce::Colour (0xff324659), cx - inner, cy - inner,
-                juce::Colour (0xff07131e), cx + inner, cy + inner, false);
-            metal.addColour (0.48, juce::Colour (0xff1a2836));
+            const juce::Rectangle<float> face (cx - inner, cy - inner, inner * 2.0f, inner * 2.0f);
+            g.setColour (juce::Colour (0xff080609));
+            g.fillEllipse (face);
+            const auto brushed = face.reduced (std::min (2.0f, inner * 0.12f));
+            juce::ColourGradient metal (juce::Colour (0xffa69ca1), brushed.getTopLeft(),
+                juce::Colour (0xff151117), brushed.getBottomRight(), false);
+            metal.addColour (0.33, juce::Colour (0xff40383e));
+            metal.addColour (0.56, juce::Colour (0xff161217));
+            metal.addColour (0.82, juce::Colour (0xff70646c));
             g.setGradientFill (metal);
-            g.fillEllipse (cx - inner, cy - inner, inner * 2.0f, inner * 2.0f);
-            g.setColour (juce::Colour (0xff8fa4b1).withAlpha (0.38f));
+            g.fillEllipse (brushed);
+            g.setColour (juce::Colour (0xffe9d1b6).withAlpha (0.36f));
+            g.drawEllipse (brushed.reduced (0.5f), 0.65f);
+            g.setColour (juce::Colour (0xffc3b5bd).withAlpha (0.38f));
             g.drawEllipse (cx - inner + 0.5f, cy - inner + 0.5f,
                 inner * 2.0f - 1.0f, inner * 2.0f - 1.0f, 0.8f);
             g.setColour (juce::Colour (0xffffe3af));
@@ -2112,7 +2187,7 @@ private:
                     juce::Path rangeTrack, rangeStroke, measuredStroke;
                     rangeTrack.addCentredArc (cx, cy, outer, outer, 0.0f,
                                              start, end, true);
-                    g.setColour (juce::Colour (0xff687b91).withAlpha (0.45f));
+                    g.setColour (juce::Colour (0xff6c606c).withAlpha (0.45f));
                     g.strokePath (rangeTrack, juce::PathStrokeType (3.7f));
                     // Visual UI sign follows the manual; preserved host
                     // engine still clips the original ±24 dB parameter.
@@ -2123,8 +2198,8 @@ private:
                         rangeStroke.addCentredArc (cx, cy, outer, outer, 0.0f,
                             start, start + rangeRatio * (end - start), true);
                         g.setColour (gainDial->rangeDb < 0.0f
-                            ? juce::Colour (0xffec6f80)
-                            : juce::Colour (0xffdb76d1));
+                            ? juce::Colour (0xfff45c75)
+                            : juce::Colour (0xffff1678));
                         g.strokePath (rangeStroke, juce::PathStrokeType (4.0f));
                         if (gainDial->meterValid
                             && std::abs (gainDial->measuredDb) > 0.05f)
@@ -2157,8 +2232,8 @@ private:
     // one and obscuring the actual shape while monitoring dense material.
     static juce::Colour spectrumTraceColour (int mode) noexcept
     {
-        return mode == 0 ? juce::Colour (0xff9b8dc9)
-                         : juce::Colour (0xff19c0d4);
+        return mode == 0 ? juce::Colour (0xffa34cff)
+                         : juce::Colour (0xff68a4a4);
     }
     // Owner-approved 55% background alpha. Never apply Component::setAlpha:
     // that would also fade rotary controls, labels and numeric readouts.
@@ -2191,15 +2266,19 @@ private:
         else
             surface.addRoundedRectangle (b, 16.0f);
         juce::ColourGradient glass (
-            juce::Colour (0xff26364c).withAlpha (floatingSurfaceOpacity), b.getX(), b.getY(),
-            juce::Colour (0xff0b1825).withAlpha (floatingSurfaceOpacity), b.getX(), b.getBottom(), false);
-        glass.addColour (0.48, juce::Colour (0xff142237).withAlpha (floatingSurfaceOpacity));
+            juce::Colour (0xff3c2435).withAlpha (floatingSurfaceOpacity), b.getX(), b.getY(),
+            juce::Colour (0xff181019).withAlpha (floatingSurfaceOpacity), b.getX(), b.getBottom(), false);
+        glass.addColour (0.48, juce::Colour (0xff211921).withAlpha (floatingSurfaceOpacity));
         g.setGradientFill (glass);
         g.fillPath (surface);
         // One thin perimeter only; no extra translucent fill passes.
         // The interior still transmits precisely the approved 45% underlay.
-        g.setColour (juce::Colour (0xff19c0d4).withAlpha (0.15f));
-        g.strokePath (surface, juce::PathStrokeType (0.75f));
+        juce::ColourGradient rim (
+            juce::Colour (0xffffd8a1).withAlpha (0.68f), b.getTopLeft(),
+            juce::Colour (0xffff1678).withAlpha (0.68f), b.getBottomRight(), false);
+        rim.addColour (0.48, juce::Colour (0xff94677f).withAlpha (0.30f));
+        g.setGradientFill (rim);
+        g.strokePath (surface, juce::PathStrokeType (0.9f));
     }
     static juce::Colour responseCurveColour() noexcept
     {
@@ -2220,9 +2299,9 @@ private:
         if (area.isEmpty()) return;
         if (! premiumLayout_)
         {
-            g.setColour (juce::Colour (0xff111522).withAlpha (0.91f));
+            g.setColour (juce::Colour (0xff1b141e).withAlpha (0.91f));
             g.fillRoundedRectangle (area.toFloat(), 5.0f);
-            g.setColour (juce::Colour (0xff34445e).withAlpha (0.70f));
+            g.setColour (juce::Colour (0xff584050).withAlpha (0.70f));
             g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 5.0f, 0.7f);
         }
         g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
@@ -2250,7 +2329,7 @@ private:
     static juce::Colour bandColour (int index)
     {
         constexpr std::array<juce::uint32, 10> hex {{
-            0xffd87ed5, 0xff59c5e5, 0xffedc24a, 0xff70c883, 0xffe88664,
+            0xffff3dce, 0xff00c8ff, 0xffedc24a, 0xff70c883, 0xffe88664,
             0xff8377e3, 0xff79d2a6, 0xffef89aa, 0xffa7d86a, 0xffddaa72
         }};
         return juce::Colour (hex[static_cast<std::size_t> (index % 10)]);
@@ -3327,9 +3406,13 @@ private:
             fill.lineTo (firstDrawnX, bottom);
             fill.closeSubPath();
             const auto ink = spectrumTraceColour (mode);
-            g.setColour (ink.withAlpha (mode == 0 ? 0.045f : 0.085f));
+            // A quiet, neutral teal trace with a fading fill, never a blue sheet.
+            g.setGradientFill (juce::ColourGradient (
+                ink.withAlpha (mode == 0 ? 0.030f : 0.045f),
+                0.0f, static_cast<float> (graph_.getY()),
+                ink.withAlpha (0.0f), 0.0f, bottom, false));
             g.fillPath (fill);
-            g.setColour (ink.withAlpha (mode == 0 ? 0.52f : 0.79f));
+            g.setColour (ink.withAlpha (mode == 0 ? 0.44f : 0.70f));
             g.strokePath (spectrum, juce::PathStrokeType (
                 mode == 0 ? 1.0f : 1.45f));
             // Peak hold visualizes bin-wise maxima of REAL worker FFT frames.
@@ -3826,7 +3909,7 @@ private:
                            static_cast<float> (graph_.getBottom() - 25));
         g.drawVerticalLine (juce::roundToInt (b), static_cast<float> (graph_.getY() + 47),
                            static_cast<float> (graph_.getBottom() - 25));
-        g.setColour (juce::Colour (0xff111522).withAlpha (0.95f));
+        g.setColour (juce::Colour (0xff1b141e).withAlpha (0.95f));
         g.fillRect (graph_.getX(), graph_.getY(), graph_.getWidth(), 44);
         g.setColour (ink);
         g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
@@ -3840,7 +3923,7 @@ private:
         for (const auto offset : { DynamicFreeKeyOffset::LowHz, DynamicFreeKeyOffset::HighHz })
         {
             const auto bounds = detectorHandle (offset);
-            g.setColour (juce::Colour (0xff1a2233));
+            g.setColour (juce::Colour (0xff291e29));
             g.fillRoundedRectangle (bounds.toFloat().reduced (3.0f), 8.0f);
             g.setColour (ink);
             g.drawRoundedRectangle (bounds.toFloat().reduced (3.5f), 8.0f, 1.5f);
@@ -4435,7 +4518,7 @@ private:
         const auto legend = juce::Rectangle<int> (graph_.getRight() - 166, graph_.getY() + 5, 160, 20);
         if (graph_.getWidth() >= 320)
         {
-            g.setColour (juce::Colour (0xff111522).withAlpha (0.92f));
+            g.setColour (juce::Colour (0xff1b141e).withAlpha (0.92f));
             g.fillRoundedRectangle (legend.toFloat(), 4.0f);
             g.setColour (juce::Colour (0xffd5b6ef));
             g.setFont (juce::FontOptions (10.0f));
