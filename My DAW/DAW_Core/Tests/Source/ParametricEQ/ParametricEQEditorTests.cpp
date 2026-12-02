@@ -84,6 +84,7 @@ public:
         testStaticCanvasCache();
         testSmartTimerRepaint();
         testPrismRenderPerformanceEvidence();
+        testMeasuredSpectrumPathCache();
         testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
@@ -403,6 +404,95 @@ private:
             expect (! editor->bandHudVisibleForTesting());
         }
     }
+    void testMeasuredSpectrumPathCache()
+    {
+        beginTest ("measured spectrum paths are reused and invalidated by FFT, smoothing and geometry");
+        using Mode = APEX::Analysis::SpectrumTapMode;
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        enableBell (*processor, 0, 1000.0f, 3.0f, 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (480, 568);
+        juce::AudioBuffer<float> block (2, 512);
+        juce::MidiBuffer midi;
+        const auto feed = [&] (int previous, float amplitude)
+        {
+            for (int n = 0; n < 12; ++n)
+            {
+                for (int i = 0; i < block.getNumSamples(); ++i)
+                {
+                    const auto v = amplitude * static_cast<float> (std::sin (
+                        2.0 * juce::MathConstants<double>::pi * 1500.0 * i / 48000.0));
+                    block.setSample (0, i, v);
+                    block.setSample (1, i, v);
+                }
+                processor->processBlock (block, midi);
+            }
+            const int index = processor->getAnalyzer().waitForSnapshot (previous, 3000);
+            expect (index >= 0 && index > previous);
+            editor->refreshMeasuredSpectrumForTesting();
+        };
+        feed (-1, 0.25f);
+        expect (editor->hasMeasuredSpectrumForTesting());
+        editor->setPeakHoldForTesting (true);
+        editor->setSpectrumFreezeForTesting (true);
+        const auto original = editor->renderSpectrumLayerForTesting();
+        std::array<unsigned int, 4> builds {};
+        const auto checkBuilds = [&] (unsigned int delta)
+        {
+            for (int i = 0; i < 4; ++i)
+            {
+                const auto n = editor->spectrumPathBuildsForTesting ((i % 2) != 0, i >= 2);
+                expect (n == builds[static_cast<std::size_t> (i)] + delta);
+                builds[static_cast<std::size_t> (i)] = n;
+            }
+        };
+        checkBuilds (1u);
+        for (int step = 0; step < 8; ++step)
+        {
+            setUnits (*processor, parameterIndex (0, BandParameterOffset::Gain), float (step));
+            const auto next = editor->renderSpectrumLayerForTesting();
+            bool equal = true;
+            for (int y = 0; y < original.getHeight() && equal; y += 3)
+                for (int x = 0; x < original.getWidth(); x += 3)
+                    if (original.getPixelAt (x, y) != next.getPixelAt (x, y))
+                    { equal = false; break; }
+            expect (equal, "frozen measured spectrum remains pixel-identical during band editing");
+            checkBuilds (0u);
+        }
+        const auto domain = editor->measuredSpectrumDomainXForTesting();
+        for (bool post : { false, true })
+            for (bool peak : { false, true })
+            {
+                const auto bounds = editor->spectrumPathBoundsForTesting (post, peak);
+                expect (bounds.getWidth() > 0.0f);
+                expect (bounds.getRight() <= domain.getEnd() + 0.01f);
+                expectWithinAbsoluteError (bounds.getRight(), domain.getEnd(), 0.01f);
+            }
+        editor->setSize (480, 800);
+        editor->renderSpectrumLayerForTesting();
+        checkBuilds (1u);
+        editor->setSpectrumSmoothingForTesting (1.0 / 36.0);
+        editor->renderSpectrumLayerForTesting();
+        checkBuilds (1u);
+        editor->setSize (900, 300);
+        editor->renderSpectrumLayerForTesting();
+        checkBuilds (1u);
+        const auto frozen = editor->spectrumFrameIndexForTesting();
+        editor->setSpectrumFreezeForTesting (false);
+        feed (frozen, 0.5f);
+        editor->renderSpectrumLayerForTesting();
+        checkBuilds (1u);
+        editor->clearHeldPeaksForTesting();
+        editor->renderSpectrumLayerForTesting();
+        expect (editor->spectrumPathBuildsForTesting (false, true) == builds[2]);
+        expect (editor->spectrumPathBuildsForTesting (true, true) == builds[3]);
+        processor->setAnalyzerMode (Mode::Closed);
+        editor->refreshMeasuredSpectrumForTesting();
+        const auto off = editor->renderSpectrumLayerForTesting();
+        expect (off.getPixelAt (off.getWidth() / 2, off.getHeight() / 2).getAlpha() == 0);
+    }
+
     void testPrismRenderPerformanceEvidence()
     {
         beginTest ("Prism records measured offscreen render costs, not device FPS");
