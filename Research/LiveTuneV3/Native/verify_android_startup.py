@@ -1,6 +1,7 @@
 """Actual emulator startup; retain full launch/crash evidence even if process dies."""
 import pathlib, subprocess, sys, time, io, re
 from PIL import Image
+import xml.etree.ElementTree as ET
 package = "com.xziel.apex.livetunev3research.r2"
 out = pathlib.Path("v3-startup-evidence")
 out.mkdir(exist_ok=True)
@@ -43,6 +44,62 @@ with (out/"launch-live.log").open("wb") as stream:
             print("startup",index,"pid",pid,"background_fraction",dark/len(pixels),"bright_fraction",bright_fraction,flush=True)
             assert dark/len(pixels)>.25,"Expected painted APEX panel, not blank startup"
         print("Android startup screen PASS (emulator only)")
+
+        # Open the actual tuning editor, not merely the muted configuration page.
+        # Locate the tab via Android accessibility rather than hard-coded pixels.
+        def tap_tune():
+            adb("shell","uiautomator","dump","/sdcard/v3-window.xml")
+            xml=adb("shell","cat","/sdcard/v3-window.xml")
+            (out/"tune-window.xml").write_bytes(xml)
+            nodes=ET.fromstring(xml).iter("node")
+            for node in nodes:
+                names=[node.get("text","").strip().upper(),node.get("content-desc","").strip().upper()]
+                if "LIVE TUNE" not in names:
+                    continue
+                coords=[int(v) for v in re.findall(r"\d+",node.get("bounds",""))]
+                if len(coords)==4 and coords[2]>coords[0] and coords[3]>coords[1]:
+                    adb("shell","input","tap",str((coords[0]+coords[2])//2),str((coords[1]+coords[3])//2))
+                    return
+            raise AssertionError("Accessible LIVE TUNE tab not found; see tune-window.xml")
+
+        def capture_editor(name,landscape):
+            for attempt in range(10):
+                time.sleep(1)
+                raw=adb("exec-out","screencap","-p")
+                im=Image.open(io.BytesIO(raw)).convert("RGB")
+                w,h=im.size
+                if (w>h)==landscape:
+                    break
+            else:
+                raise AssertionError("Requested editor orientation not reached: "+name)
+            (out/(name+".png")).write_bytes(raw)
+            # Require the three actual APEX accent families, not just dark pixels.
+            # These broad thresholds tolerate emulator rasterization; they are not
+            # a substitute for visually reviewing text, spacing and hit targets.
+            px=list(im.crop((w//20,h//12,w*19//20,h*11//12)).getdata())
+            pink=sum(r>150 and g<110 and b>65 and r>b for r,g,b in px)
+            cyan=sum(r<100 and g>125 and b>165 for r,g,b in px)
+            violet=sum(r>70 and g<125 and b>150 and b>r+40 for r,g,b in px)
+            print("Editor",name,"size",w,h,"accents",pink,cyan,violet,flush=True)
+            assert min(pink,cyan,violet)>5,"Missing native APEX editor accents"
+            assert initial_pid in adb("shell","pidof",package).decode().split(),"Editor process restarted"
+
+        old_auto=adb("shell","settings","get","system","accelerometer_rotation").decode().strip()
+        old_rotation=adb("shell","settings","get","system","user_rotation").decode().strip()
+        try:
+            adb("shell","settings","put","system","accelerometer_rotation","0")
+            adb("shell","settings","put","system","user_rotation","0")
+            time.sleep(2)
+            tap_tune()
+            capture_editor("editor-portrait",False)
+            adb("shell","settings","put","system","user_rotation","1")
+            capture_editor("editor-landscape",True)
+            print("Native editor orientation screenshots PASS (emulator only; no audio)",flush=True)
+        finally:
+            for key,value in (("user_rotation",old_rotation),("accelerometer_rotation",old_auto)):
+                if value in ("0","1","2","3"):
+                    adb("shell","settings","put","system",key,value,check=False)
+
     finally:
         for name,args in [
             ("crash.txt",("logcat","-b","crash","-d")),
