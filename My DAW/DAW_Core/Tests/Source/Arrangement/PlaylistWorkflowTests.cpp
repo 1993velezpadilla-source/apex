@@ -270,6 +270,33 @@ public:
         panel.mouseDown(altEvent(291));panel.mouseDrag(altEvent(391));
         expect(panel.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)));
         panel.mouseUp(altEvent(391));expectEquals(moveCalls,1);
+        beginTest("Edge trim preview commits one inward range and shares snap");
+        int edgeCalls=0;
+        panel.onSnapTimelineMove=[](int64_t,int64_t raw){return raw;};
+        panel.onTrimChecked=[&](const DAW::TrackID& id,const juce::String& lane,int64_t first,int64_t last)
+        {
+            expectEquals(id,track->getID());expectEquals(lane,lanes[0]);
+            if(edgeCalls==0){expectEquals(first,int64_t(140));expectEquals(last,int64_t(280));}
+            else {expectEquals(first,int64_t(100));expectEquals(last,int64_t(240));}
+            ++edgeCalls;return true;
+        };
+        auto edgeEvent=[&](int x,int origin)
+        {
+            return juce::MouseEvent(source,{float(x),20.f},
+                juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier|juce::ModifierKeys::altModifier
+                    |juce::ModifierKeys::shiftModifier),
+                1,0,0,0,0,&panel,&panel,juce::Time::getCurrentTime(),{float(origin),20.f},
+                juce::Time::getCurrentTime(),1,true);
+        };
+        panel.mouseDown(edgeEvent(265,265));panel.mouseDrag(edgeEvent(305,265));
+        expectEquals(edgeCalls,0);panel.mouseUp(edgeEvent(305,265));expectEquals(edgeCalls,1);
+        panel.mouseDown(edgeEvent(437,437));panel.mouseDrag(edgeEvent(397,437));
+        expectEquals(edgeCalls,1);panel.mouseUp(edgeEvent(397,437));expectEquals(edgeCalls,2);
+        panel.mouseDown(edgeEvent(265,265));panel.mouseDrag(edgeEvent(305,265));
+        expect(panel.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)));
+        panel.mouseUp(edgeEvent(305,265));expectEquals(edgeCalls,2);
+        panel.mouseDown(edgeEvent(265,265));panel.mouseDrag(edgeEvent(245,265));
+        panel.mouseUp(edgeEvent(245,265));expectEquals(edgeCalls,2); // outward trim is a no-op
     }
 };
 static PlaylistWorkflowTests playlistWorkflowTests;
