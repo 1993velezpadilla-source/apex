@@ -229,6 +229,14 @@ class ImmersiveManifestTests(unittest.TestCase):
         self.assertEqual(self.run_patch(bundle).returncode, 0)
         self.assertEqual(self.run_patch(bundle, rerun=True).returncode, 0)
 
+    def test_isolated_prism_eq_preview_package_is_allowed(self):
+        bundle = "com.xziel.apex.prismeqpreview"
+        self.assertEqual(self.run_patch(bundle, rerun=True).returncode, 0)
+        self.assertEqual(self.run_patch(bundle, bundle).returncode, 0)
+        mismatch = self.run_patch(bundle, "com.xziel.apex.mobileportrait")
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("package mismatch", mismatch.stderr)
+
     def test_manifest_package_matching_project_is_allowed(self):
         bundle = "com.xziel.apex.mobileportrait"
         self.assertEqual(self.run_patch(bundle, bundle).returncode, 0)

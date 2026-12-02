@@ -142,7 +142,7 @@ def main() -> int:
     package = manifest_package or project_package
     if package not in ("com.xziel.apex.fulltest", "com.xziel.apex.mobileportrait",
                        "com.xziel.apex.zoomrewrite", "com.xziel.apex.framecache",
-                       "com.xziel.apex.tunelivepreview"):
+                       "com.xziel.apex.tunelivepreview", "com.xziel.apex.prismeqpreview"):
         raise RuntimeError("Unexpected APEX Android package: " + package)
     android_activity = package + "." + ACTIVITY_SIMPLE_NAME
     old = activity.get(f"{{{ANDROID_NS}}}name", "")
