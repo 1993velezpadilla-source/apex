@@ -1717,11 +1717,8 @@ public:
                 auto label = juce::String (s.frequencyHz, 0) + " Hz   "
                     + juce::String (s.gainDb, 2) + " dB   Q "
                     + juce::String (s.q, 2);
-                if (dynamicMeterValid_
-                    && (lastDynamicActiveMask_ & (1u << band)) != 0)
-                    label += "   DYN "
-                        + juce::String (dynamicGainDbDisplay_[
-                            static_cast<std::size_t> (band)], 1) + " dB";
+                if (dyn.meterValid)
+                    label += "   DYN " + juce::String (dyn.measuredDb, 1) + " dB";
                 // Long signed DYN readouts previously squeezed into 214px,
                 // obscuring gain/Q values. Use a responsive measured-data tag
                 // without cutting off the audio-derived dynamic gain number.
@@ -1814,10 +1811,9 @@ public:
             // Display actual DSP gain sampled from the lock-free ResponseCore.
             // This is a signed number because APEX supports upward as well
             // as downward dynamics; never label synthetic values as GR.
-            const auto db = dynamicGainDbDisplay_[
-                static_cast<std::size_t> (selected_)];
-            const auto metering = dynamicMeterValid_
-                && (lastDynamicActiveMask_ & (1u << selected_)) != 0;
+            const auto state = dynamicRingState (selected_);
+            const auto db = state.measuredDb;
+            const auto metering = state.meterValid;
             g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
             g.setColour (juce::Colour (0xfff2f4fa));
             const auto readout = metering
@@ -2301,14 +2297,11 @@ public:
 
     float measuredDynamicDbForTesting (int band) const noexcept
     {
-        return band >= 0 && band < kMaxBands && dynamicMeterValid_
-            ? dynamicGainDbDisplay_[static_cast<std::size_t> (band)]
-            : 0.0f;
+        return dynamicRingState (band).measuredDb;
     }
     bool hasMeasuredDynamicFrameForTesting (int band) const noexcept
     {
-        return dynamicMeterValid_ && band >= 0 && band < kMaxBands
-            && (lastDynamicActiveMask_ & (1u << band)) != 0;
+        return dynamicRingState (band).meterValid;
     }
     void refreshMeasuredDynamicsForTesting() { updateMeasuredDynamics(); syncDynamicRing(); }
 
@@ -3982,10 +3975,13 @@ private:
         if (band < 0 || band >= kMaxBands) return state;
         state.editable = supportsDynamicShape (param (parameterIndex (
             band, BandParameterOffset::Shape))->getChoiceIndex());
-        state.enabled = param (dynamicParameterIndex (band, DynamicBandOffset::Enable))->getBool()
+        state.enabled = param (parameterIndex (band, BandParameterOffset::Enabled))->getBool()
+            && param (dynamicParameterIndex (band, DynamicBandOffset::Enable))->getBool()
             && ! param (parameterIndex (band, BandParameterOffset::Bypass))->getBool();
         state.rangeDb = -param (dynamicParameterIndex (band, DynamicBandOffset::Range))->getUnitsValue();
-        state.meterValid = state.enabled && dynamicMeterValid_
+        state.meterValid = state.enabled && state.editable && dynamicMeterValid_
+            && spectralActivityEpoch_ == processor_.getResponseCore().getPrepareEpoch()
+            && ! param (kGlobalBypassParameter)->getBool()
             && (lastDynamicActiveMask_ & (1u << band)) != 0;
         state.measuredDb = state.meterValid ? dynamicGainDbDisplay_[static_cast<std::size_t> (band)] : 0.0f;
         return state;
@@ -6196,9 +6192,20 @@ private:
         // The audio thread publishes gain reduction in a coherent fixed-size
         // SPSC ResponseFrame. Never read audio-owned doubles directly!
         ResponseFrame frame;
-        if (! processor_.getResponseCore().consumeLatest (frame))
+        if (! processor_.getResponseCore().consumeLatest (frame)
+            || frame.prepareEpoch != processor_.getResponseCore().getPrepareEpoch())
         {
             spectralMeterAge_ = std::min (9, spectralMeterAge_ + 1);
+            // A stopped/invalidated audio stream cannot authorize an old
+            // gain-change meter indefinitely. Use the existing spectral
+            // freshness budget (nine 50 Hz polls); never fabricate a decay.
+            if (spectralMeterAge_ >= 9
+                || spectralActivityEpoch_ != processor_.getResponseCore().getPrepareEpoch())
+            {
+                dynamicMeterValid_ = false;
+                lastDynamicActiveMask_ = 0;
+                dynamicGainDbDisplay_.fill (0.0f);
+            }
             return;
         }
         spectralActivity_ = frame.spectralActivity;
@@ -6228,7 +6235,9 @@ private:
         const auto previousMask = lastDynamicActiveMask_;
         const bool previousMeterValid = dynamicMeterValid_;
         const bool previousSpectralVisible = spectralOverlayWasVisible_;
-        bool canvasChanged = detectorGraphMode_;
+        const bool globalBypassed = param (kGlobalBypassParameter)->getBool();
+        bool canvasChanged = detectorGraphMode_ || globalBypassed != lastPaintGlobalBypass_;
+        lastPaintGlobalBypass_ = globalBypassed;
         if (detectorGraphMode_ && ! canEditDetector (selected_)) invalidateDetectorMenu();
         if (spectralDensityEditBand_ >= 0 && ! canEditSpectralDensity (spectralDensityEditBand_))
             invalidateDetectorMenu();
@@ -6345,6 +6354,7 @@ private:
     unsigned int controlRefreshTick_ = 0;
     unsigned int timerCanvasRepaints_ = 0, timerCanvasSkips_ = 0;
     bool spectralOverlayWasVisible_ = false;
+    bool lastPaintGlobalBypass_ = false;
     std::array<bool, kMaxBands> lastPaintDynamic_ {};
     std::array<float, kMaxBands> lastPaintRange_ {};
     std::optional<std::array<float, kNumParameters>> activePresetState_;
