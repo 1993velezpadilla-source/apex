@@ -592,6 +592,91 @@ public:
 };
 static PlaylistMixedRatePhaseTests playlistMixedRatePhaseTests;
 
+class PlaylistWholeProcessedWorkflowTests final : public juce::UnitTest
+{
+public:
+    PlaylistWholeProcessedWorkflowTests():juce::UnitTest("playlist.processed.whole.history.v1","APEX.Arrangement") {}
+    void runTest() override
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        for(float stretch : {0.5f,1.5f,2.0f}) for(bool move : {false,true})
+        {
+            beginTest("Whole processed transfer retains editable state; stretch="
+                +juce::String(stretch)+" move="+juce::String(move?1:0));
+            DAW::TrackManager tracks;
+            DAW::ClipManager clips;
+            DAW::AudioFileManager files;
+            DAW::AutomationManagerCore automation;
+            DAW::ClipRegionPluginCore fx;
+            juce::AudioPluginFormatManager formats;
+            fx.prepare(48000,128);
+            ArrangementEditor::ArrangementViewCore core;
+            core.setAudioEngineBridge(&clips,&files,&tracks,48000,&fx,&formats);
+            core.setAutomationManager(&automation);
+            core.glueTransportStopped=[] {return true;};
+            core.glueHasVocalTuneState=[](const DAW::ClipID&) {return false;};
+            core.glueProjectFile=[] {return juce::File();};
+            auto& history=DAW::CommandManager::getInstance();
+            history.clearHistory();
+            struct Clear { ~Clear(){DAW::CommandManager::getInstance().clearHistory();} } clear;
+            auto* track=tracks.createTrack("Processed take");
+            auto* clip=clips.createAudioClip("Editable stretch",juce::File());
+            if(!track || !clip){expect(false);return;}
+            const auto lane=track->createPlaylist();
+            track->showPlaylistAsMain("main"); track->setTargetPlaylist("main");
+            clip->setTrackID(track->getID()); clip->setPlaylistId(lane);
+            clip->setStartPosition(100); clip->setLength(200);
+            clip->setSourceOffset(0); clip->setSourceStartSample(0); clip->setSourceEndSample(200);
+            clip->setTimeStretch(stretch); clip->setTimePitchMode(DAW::TimePitchModeIds::Stretch);
+            clip->setReversed(true); clip->setFadeInLength(20); clip->setFadeOutLength(10);
+            clip->setFadeInCurve(2); clip->setFadeOutCurve(3);
+            auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            pcm->sampleRate=48000; pcm->buffer.setSize(1,200);
+            for(int i=0;i<200;++i) pcm->buffer.setSample(0,i,float(i)/200.f);
+            const auto id=clip->getID();
+            files.shareSnapshotForClip(pcm,id);
+            const auto original=clip->getState().createCopy();
+            const auto sourceHandle=files.getCachedAudioSnapshot(id);
+            const auto end=100+clip->getProcessedTimelineLength();
+            expect(!core.transferPlaylistRangeChecked(track->getID(),lane,"main",101,end,move,0));
+            expect(!history.canUndo());
+            expect(clips.getClip(id)!=nullptr && clips.getClip(id)->getState().isEquivalentTo(original));
+            const bool transferred=core.transferPlaylistRangeChecked(track->getID(),lane,"main",100,end,move,0);
+            expect(transferred);
+            if(!transferred) continue;
+            DAW::ClipID copied;
+            for(auto* item:clips.getClipsOnTrack(track->getID()))
+                if(item && item->getPlaylistId()=="main")
+                {
+                    expect(copied.isEmpty());
+                    copied=item->getID();
+                    auto expected=original.createCopy();
+                    expected.setProperty("id",copied,nullptr);
+                    expected.setProperty("playlistId","main",nullptr);
+                    auto actual=item->getState().createCopy();
+                    expected.removeProperty("selected",nullptr); actual.removeProperty("selected",nullptr);
+                    expect(actual.isEquivalentTo(expected));
+                    auto cache=files.getCachedAudioSnapshot(copied);
+                    expect(cache && sourceHandle && &cache->getBufferRef()==&sourceHandle->getBufferRef());
+                }
+            expect(copied.isNotEmpty());
+            expect((clips.getClip(id)==nullptr)==move);
+            const auto applied=clips.getState().createCopy();
+            for(int cycle=0;cycle<8;++cycle)
+            {
+                if(!history.undo()){expect(false,"Undo processed transfer");break;}
+                expect(clips.getClip(copied)==nullptr);
+                expect(clips.getClip(id)!=nullptr && clips.getClip(id)->getState().isEquivalentTo(original));
+                expect(!history.canUndo());
+                if(!history.redo()){expect(false,"Redo processed transfer");break;}
+                expect(clips.getState().isEquivalentTo(applied));
+                expect(clips.getClip(copied)!=nullptr);
+            }
+        }
+    }
+};
+static PlaylistWholeProcessedWorkflowTests playlistWholeProcessedWorkflowTests;
+
 class PlaylistNewDestinationWorkflowTests final : public juce::UnitTest
 {
 public:

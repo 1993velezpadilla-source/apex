@@ -559,6 +559,26 @@ namespace ArrangementEditor
         return true;
     }
 
+    // Whole stretched clips can retain their editable transform and source
+    // window without introducing a new processing boundary. Keep additional
+    // stateful processors and automation gated until their independent
+    // playback-equivalence tests exist.
+    inline bool playlistWholeProcessedSnapshotSafe(const ClipCheckedCopy::Snapshot& snapshot)
+    {
+        if (!snapshot.audio || !snapshot.state.hasType("AudioClip")) return false;
+        const auto dry=static_cast<int64_t>(static_cast<juce::int64>(snapshot.state.getProperty("length",0)));
+        const auto processed=playlistSnapshotLength(snapshot.state);
+        if (dry<=0 || processed<=0) return false;
+        if (processed==dry) return true;
+        DAW::AudioClip clip(snapshot.id,"Playlist processed source");
+        clip.restoreState(snapshot.state);
+        return std::isfinite(snapshot.audio->sampleRate) && snapshot.audio->sampleRate>0.0
+            && snapshot.audio->getBufferRef().getNumSamples()>0
+            && !clip.isPeakNormalizeActive() && !snapshot.tuning
+            && (!snapshot.fx || snapshot.fx->empty())
+            && snapshot.automation.getNumChildren()==0;
+    }
+
     // Build retained destination pieces in project samples. No mutation occurs
     // until every slice has been proven safe. Complex DSP/automation needs a
     // separate verified slicing contract (never silently discard attachments).
@@ -572,10 +592,8 @@ namespace ArrangementEditor
             return false;
         DAW::AudioClip clip(original.id,"Playlist destination");
         clip.restoreState(original.state);
-        const int64_t a=clip.getStartPosition(), length=clip.getLength();
-        // Partial processing is deliberately still gated until retained
-        // samples and processor history can be proven equivalent.
-        if (playlistSnapshotLength(original.state)!=length
+        const int64_t a=clip.getStartPosition(), length=playlistSnapshotLength(original.state);
+        if (!playlistWholeProcessedSnapshotSafe(original)
             || a<0 || length<=0 || a>std::numeric_limits<int64_t>::max()-length) return false;
         const int64_t b=a+length;
         if (b<=begin || a>=end) return false;
@@ -588,6 +606,9 @@ namespace ArrangementEditor
             }
             return true;
         }
+        // Only complete processed clips are transferable. A cut would
+        // restart stretch/pitch state at a new source boundary.
+        if (length!=clip.getLength()) return false;
         // Same-rate identity reads are exact even at one-sample boundaries.
         // Non-identity reads can reset phase/state at the cut; fail closed.
         // Inactive chains contribute no samples. Preserve the editable preset
