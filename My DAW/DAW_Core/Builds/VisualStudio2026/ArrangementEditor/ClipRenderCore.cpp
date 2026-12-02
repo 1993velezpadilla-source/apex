@@ -8,6 +8,7 @@
 #include "ClipPitchCore.h"
 #include "ClipGainCore.h"
 #include "ClipWaveformColourCore.h"
+#include "../../../Source/UICore/PlaylistWaveformGeometryCore.h"
 #include "ClipBodyColourCore.h"
 #include "ArrangementViewCore.h"
 #include "EditorToolCore.h"
@@ -1201,39 +1202,26 @@ namespace ArrangementEditor
 
         const float clipGainLinear = m_model->gain; // already in linear 0..4
 
-        // For fade visual: clip length in samples at the engine rate
-        // (cancels against clipLengthSamples for pixel mapping; previously
-        // hardcoded 44.1k as "approximation for visual").
+        // Both Main and alternate lanes use the engine fade shapes over the
+        // processed project duration. Sample the centre of each pixel column,
+        // not the unstretched source position; reverse changes the source
+        // window but never reverses the project-time gain envelope.
         const double visualSampleRate = engineSampleRate_;
-        const int64_t clipLengthSamples = (int64_t)std::llround(m_model->length * visualSampleRate);
-        const int64_t fadeInSamp  = m_model->fadeInSamples(visualSampleRate);
+        const double visualLengthSamples = m_model->visualLength() * visualSampleRate;
+        if (!std::isfinite(visualLengthSamples) || visualLengthSamples <= 0.0)
+            return;
+        const int64_t clipLengthSamples = (int64_t)std::llround(visualLengthSamples);
+        const int64_t fadeInSamp = m_model->fadeInSamples(visualSampleRate);
         const int64_t fadeOutSamp = m_model->fadeOutSamples(visualSampleRate);
         const bool hasFade = fadeInSamp > 0 || fadeOutSamp > 0;
         const bool reversed = m_model->reversed;
-
-        // Helper: compute fade gain for a given pixel position
-        auto getFadeGainAtPixel = [&](int px) -> float
+        const auto getFadeGainAtPixel = [&](int px) -> float
         {
-            if (clipLengthSamples < 1) return 1.f;
-
-            // Map pixel â†’ sample position in clip
-            const int64_t samplePos = (int64_t)std::llround(
-                ((double)px / clipW) * clipLengthSamples);
-
-            float fadeGain = 1.f;
-
-            // Fade in
-            if (fadeInSamp > 0 && samplePos < fadeInSamp)
-                fadeGain *= (float)samplePos / (float)fadeInSamp;
-
-            // Fade out
-            if (fadeOutSamp > 0 && samplePos > (clipLengthSamples - fadeOutSamp))
-            {
-                const int64_t fromEnd = clipLengthSamples - samplePos;
-                fadeGain *= (float)fromEnd / (float)fadeOutSamp;
-            }
-
-            return juce::jlimit(0.f, 1.f, fadeGain);
+            return DAW::PlaylistWaveformGeometryCore::fadeGain(
+                (static_cast<double>(px) + 0.5) / clipW * clipLengthSamples,
+                clipLengthSamples, fadeInSamp, fadeOutSamp,
+                static_cast<int>(m_model->fadeInCurve),
+                static_cast<int>(m_model->fadeOutCurve));
         };
 
         // Waveform follows the TRACK colour (canonical authority â€” mirrored

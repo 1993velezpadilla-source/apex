@@ -1738,6 +1738,8 @@ void trackPropertyChanged(Track* track) override
             model.reversed = audioClip->isReversed();
             model.fadeInLength = (float)((double)audioClip->getFadeInLength() / juce::jmax(1.0, core_->m_engineSampleRate));
             model.fadeOutLength = (float)((double)audioClip->getFadeOutLength() / juce::jmax(1.0, core_->m_engineSampleRate));
+            model.fadeInCurve = static_cast<float>(audioClip->getFadeInCurve());
+            model.fadeOutCurve = static_cast<float>(audioClip->getFadeOutCurve());
         }
 
         // Canonical waveform colour source: the owning track's colour, not the

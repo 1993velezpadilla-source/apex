@@ -214,8 +214,15 @@ public:
         for (int total : {200,65536,65539}) for (int crop : {0,1,2})
             for (bool reversed : {false,true}) for (float stretch : {0.5f,1.f,2.f})
             for (auto mode : {ArrangementEditor::TimePitchMode::Stretch,ArrangementEditor::TimePitchMode::Vocal})
+            for (int fadeCase : {-1,0,1,2,3})
         {
-            beginTest("Known-source transient alignment: samples="+juce::String(total)
+            // Keep all 108 impulse fixtures and add 12 constant-envelope
+            // fixtures covering each curve and half/normal/double duration.
+            const bool fadeFixture=fadeCase>=0;
+            if (fadeFixture && (total!=200 || crop!=0 || reversed
+                || mode!=ArrangementEditor::TimePitchMode::Stretch)) continue;
+            beginTest(juce::String(fadeFixture?"Constant fade envelope: shape=":"Known-source transient alignment: shape=")
+                +juce::String(fadeCase)+" samples="+juce::String(total)
                 +" crop="+juce::String(crop)+" reverse="+juce::String(reversed?1:0)
                 +" stretch="+juce::String(stretch)+" mode="+juce::String(static_cast<int>(mode)));
             DAW::TrackManager tracks;
@@ -232,8 +239,13 @@ public:
             pcm->sampleRate=48000;
             pcm->buffer.setSize(1,total);
             pcm->buffer.clear();
-            pcm->buffer.setSample(0,impulse,0.9f);
-            pcm->buffer.setSample(0,total*4/5,0.3f);
+            if (fadeFixture)
+                for (int i=0;i<total;++i) pcm->buffer.setSample(0,i,i%2?0.8f:-0.8f);
+            else
+            {
+                pcm->buffer.setSample(0,impulse,0.9f);
+                pcm->buffer.setSample(0,total*4/5,0.3f);
+            }
             clip->setTrackID(track->getID()); clip->setPlaylistId(lane);
             clip->setLength(retained); clip->setSourceStartSample(crop==2?0:first);
             clip->setSourceOffset(crop==2?first:0); clip->setSourceEndSample(last);
@@ -246,6 +258,14 @@ public:
             model.sourceOffset=crop==2?first/48000.0:0.0;
             model.timePitch.mode=mode; model.timePitch.stretchRatio=stretch;
             model.reversed=reversed; model.trackColour=juce::Colour(0xff11ddcc);
+            if (fadeFixture)
+            {
+                clip->setFadeInLength(40); clip->setFadeOutLength(40);
+                clip->setFadeInCurve(fadeCase); clip->setFadeOutCurve((fadeCase+1)%4);
+                model.fadeInLength=40.0f/48000.0f; model.fadeOutLength=model.fadeInLength;
+                model.fadeInCurve=static_cast<float>(fadeCase);
+                model.fadeOutCurve=static_cast<float>((fadeCase+1)%4);
+            }
             ArrangementEditor::ClipRenderCore main(model,zoom,{},false);
             const int width=static_cast<int>(std::llround(model.visualLength()*48000.0/retained*320));
             main.setSize(width,120); main.setEngineSampleRate(48000);
@@ -265,6 +285,41 @@ public:
             files.drawWaveform(clip->getID(),overviewGraphics,{0.f,0.f,8.f,8.f},0,total,juce::Colours::white);
             expect(main.getWaveformCache().setPeaksFromCachedOverview(files.getCachedAudioSnapshot(clip->getID())));
             const auto mainImage=render(main), alternateImage=render(panel);
+            if (fadeFixture)
+            {
+                // Count changed waveform pixels relative to the same clip
+                // without its cached PCM. Normalize against the unity region.
+                // This exercises the real painters, not a second mapper.
+                const auto extent=[](const juce::Image& image,const juce::Image& blank,int x)
+                {
+                    int n=0;
+                    for(int y=0;y<image.getHeight();++y)
+                        if(image.getPixelAt(x,y)!=blank.getPixelAt(x,y)) ++n;
+                    return n;
+                };
+                const int mid=width/2;
+                const int mainUnity=extent(mainImage,mainBlank,mid);
+                const int altUnity=extent(alternateImage,alternateBlank,161+mid);
+                expect(mainUnity>10,"Main unity waveform must be visible");
+                expect(altUnity>10,"Alternate unity waveform must be visible");
+                if(mainUnity<=10 || altUnity<=10) continue;
+                const auto length=clip->getProcessedTimelineLength();
+                for(double fraction : {0.05,0.10,0.20,0.30,0.70,0.80,0.90,0.95})
+                {
+                    const int x=static_cast<int>(fraction*width);
+                    const auto position=static_cast<int>((x+0.5)/width*length);
+                    const auto expected=DAW::SoundEngine::ApexClipGainFadeCore::fade(
+                        position,static_cast<int>(length),40,40,fadeCase,(fadeCase+1)%4);
+                    const double mainGain=static_cast<double>(extent(mainImage,mainBlank,x))/mainUnity;
+                    const double altGain=static_cast<double>(extent(alternateImage,alternateBlank,161+x))/altUnity;
+                    expect(std::abs(mainGain-expected)<0.16,
+                        "Main processed fade at "+juce::String(fraction)+" expected="+juce::String(expected)+" actual="+juce::String(mainGain));
+                    expect(std::abs(altGain-expected)<0.16,
+                        "Alternate processed fade at "+juce::String(fraction)+" expected="+juce::String(expected)+" actual="+juce::String(altGain));
+                    expect(std::abs(mainGain-altGain)<0.16,"Main/alternate envelope parity");
+                }
+                continue;
+            }
             auto transientX=[](const juce::Image& image,const juce::Image& blank,
                 int origin,int width,int top,int bottom)
             {
