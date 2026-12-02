@@ -83,6 +83,7 @@ public:
         testBandResponseCache();
         testStaticCanvasCache();
         testSmartTimerRepaint();
+        testPrismRenderPerformanceEvidence();
         testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
@@ -402,6 +403,152 @@ private:
             expect (! editor->bandHudVisibleForTesting());
         }
     }
+    void testPrismRenderPerformanceEvidence()
+    {
+        beginTest ("Prism records measured offscreen render costs, not device FPS");
+        using Mode = APEX::Analysis::SpectrumTapMode;
+        const auto workspace = juce::SystemStats::getEnvironmentVariable ("GITHUB_WORKSPACE", {});
+        juce::Array<juce::var> records;
+        constexpr int samples = 16;
+        for (const auto size : { juce::Point<int> { 320, 568 }, juce::Point<int> { 480, 800 },
+                                 juce::Point<int> { 900, 300 } })
+        {
+            auto processor = std::make_unique<Processor>();
+            processor->prepareToPlay (48000.0, 512);
+            for (int b = 0; b < 6; ++b)
+                enableBell (*processor, b, 250.0f * (b + 1), 2.0f, 1.0f);
+            auto editor = std::make_unique<ApexQ4Editor> (*processor);
+            editor->setMobileHudForTesting (true);
+            editor->setSize (size.x, size.y);
+            juce::Image surface (juce::Image::RGB, size.x, size.y, true);
+            juce::AudioBuffer<float> block (2, 512);
+            juce::MidiBuffer midi;
+            int audioPosition = 0;
+            const auto paint = [&]
+            {
+                juce::Graphics g (surface);
+                editor->paintEntireComponent (g, false);
+            };
+            const auto feed = [&]
+            {
+                const int previous = editor->spectrumFrameIndexForTesting();
+                for (int n = 0; n < 12; ++n)
+                {
+                    for (int i = 0; i < block.getNumSamples(); ++i, ++audioPosition)
+                    {
+                        const auto v = 0.2f * static_cast<float> (std::sin (
+                            2.0 * juce::MathConstants<double>::pi * 1500.0 * audioPosition / 48000.0));
+                        block.setSample (0, i, v);
+                        block.setSample (1, i, v);
+                    }
+                    processor->processBlock (block, midi);
+                }
+                const int index = processor->getAnalyzer().waitForSnapshot (previous, 3000);
+                expect (index >= 0 && index > previous, "benchmark requires newly measured PCM");
+            };
+            const auto measure = [&] (const char* scenario, bool freshAudio, bool drag)
+            {
+                std::vector<double> polls, renders;
+                polls.reserve (samples);
+                renders.reserve (samples);
+                const auto draws = editor->timerCanvasRepaintsForTesting();
+                const auto skips = editor->timerCanvasSkipsForTesting();
+                const auto node = editor->nodeHitAreaForTesting (2).getCentre().toFloat();
+                if (drag) editor->injectGraphPointerForTesting (node, 0);
+                for (int i = 0; i < samples; ++i)
+                {
+                    // Worker wait is deliberately outside the timed GUI section.
+                    if (freshAudio) feed();
+                    const auto before = editor->timerCanvasRepaintsForTesting();
+                    const double t0 = juce::Time::getMillisecondCounterHiRes();
+                    if (drag) editor->injectGraphPointerForTesting (
+                        node + juce::Point<float> { float (i + 1), float (i % 4) }, 1);
+                    editor->refreshMeasuredSpectrumForTesting();
+                    const double t1 = juce::Time::getMillisecondCounterHiRes();
+                    polls.push_back (t1 - t0);
+                    if (drag || before != editor->timerCanvasRepaintsForTesting())
+                    {
+                        paint();
+                        renders.push_back (juce::Time::getMillisecondCounterHiRes() - t1);
+                    }
+                }
+                if (drag) editor->injectGraphPointerForTesting (node, 2);
+                const auto percentile = [] (std::vector<double> v, double q)
+                {
+                    if (v.empty()) return 0.0;
+                    std::sort (v.begin(), v.end());
+                    const auto rank = static_cast<std::size_t> (std::ceil (q * v.size()));
+                    return v[std::max (std::size_t (1), rank) - 1];
+                };
+                for (const auto& times : { polls, renders })
+                    for (const double ms : times)
+                        expect (std::isfinite (ms) && ms >= 0.0);
+                const auto requested = editor->timerCanvasRepaintsForTesting() - draws;
+                const auto skipped = editor->timerCanvasSkipsForTesting() - skips;
+                expect (requested + skipped == samples);
+                if (freshAudio || drag) expect (! renders.empty());
+                else expect (renders.empty(), "static state should not request timer paints");
+                auto* row = new juce::DynamicObject();
+                row->setProperty ("scenario", juce::String (scenario));
+                row->setProperty ("width", size.x);
+                row->setProperty ("height", size.y);
+                row->setProperty ("poll_samples", samples);
+                row->setProperty ("timer_repaints", static_cast<int> (requested));
+                row->setProperty ("timer_skips", static_cast<int> (skipped));
+                row->setProperty ("offscreen_paints", static_cast<int> (renders.size()));
+                row->setProperty ("poll_and_input_p50_ms", percentile (polls, 0.50));
+                row->setProperty ("poll_and_input_p95_ms", percentile (polls, 0.95));
+                row->setProperty ("render_p50_ms", renders.empty() ? juce::var() : juce::var (percentile (renders, 0.50)));
+                row->setProperty ("render_p95_ms", renders.empty() ? juce::var() : juce::var (percentile (renders, 0.95)));
+                row->setProperty ("render_max_ms", renders.empty() ? juce::var() : juce::var (percentile (renders, 1.0)));
+                row->setProperty ("render_over_20ms", static_cast<int> (std::count_if (
+                    renders.begin(), renders.end(), [] (double ms) { return ms > 20.0; })));
+                records.add (juce::var (row));
+            };
+            processor->setAnalyzerMode (Mode::Closed);
+            editor->refreshMeasuredSpectrumForTesting();
+            paint();
+            measure ("analyzer_off_idle", false, false);
+
+            processor->setAnalyzerMode (Mode::Both);
+            editor->refreshMeasuredSpectrumForTesting();
+            feed();
+            editor->refreshMeasuredSpectrumForTesting();
+            expect (editor->hasMeasuredSpectrumForTesting());
+            paint();
+            measure ("measured_pre_post", true, false);
+            measure ("bell_drag_pre_post", true, true);
+
+            editor->refreshMeasuredSpectrumForTesting();
+            editor->setSpectrumFreezeForTesting (true);
+            expect (editor->spectrumFrozenForTesting());
+            paint();
+            // PCM continues behind Freeze; exclude worker wait and do not
+            // artificially request any paint for an unchanged frozen image.
+            feed();
+            editor->refreshMeasuredSpectrumForTesting();
+            measure ("frozen_idle", false, false);
+            processor->setAnalyzerMode (Mode::Closed);
+        }
+        expectEquals (records.size(), 12);
+        if (workspace.isNotEmpty())
+        {
+            auto* report = new juce::DynamicObject();
+            report->setProperty ("schema", 1);
+            report->setProperty ("method", "JUCE software offscreen paintEntireComponent; no compositor or GPU presentation measurement");
+            report->setProperty ("physical_device_fps_measured", false);
+            report->setProperty ("audio_worker_wait_included", false);
+            report->setProperty ("sample_rate_hz", 48000);
+            report->setProperty ("active_bands", 6);
+            report->setProperty ("target_timer_hz", 50);
+            report->setProperty ("cases", juce::var (records));
+            const auto dir = juce::File (workspace).getChildFile ("apex-eq-ui-snapshots");
+            expect (dir.createDirectory().wasOk());
+            expect (dir.getChildFile ("APEX-EQ-RENDER-PERFORMANCE.json").replaceWithText (
+                juce::JSON::toString (juce::var (report))));
+        }
+    }
+
     void testSmartTimerRepaint()
     {
         beginTest ("smart timer skips static frames but retains real FFT and host automation");
