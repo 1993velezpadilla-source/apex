@@ -27,7 +27,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
     static juce::Colour violet(){return juce::Colour(0xff813cff);}
     static juce::Font font(float n,bool bold=false){
         auto f=juce::Font(juce::FontOptions(n));
-        return bold?f.withBold():f;
+        return bold?f.boldened():f;
     }
     static juce::Colour accent(int i){return i==0?magenta():i==1?cyan():violet();}
     static int choiceIndex(const juce::ComboBox& c){
