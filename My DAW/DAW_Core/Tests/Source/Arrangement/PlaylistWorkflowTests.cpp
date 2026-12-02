@@ -8,6 +8,7 @@
 #include "../../../Source/SoundEngineCore/PlaylistSnapshotExchange.h"
 #include "../../../Source/SoundEngineCore/PlaylistIdentityRenderSnapshot.h"
 #include "../../../Source/SoundEngineCore/PlaylistIdentityTransitionRender.h"
+#include "../../../Source/SoundEngineCore/PlaylistCallbackAudit.h"
 #include <thread>
 #include <atomic>
 
@@ -326,6 +327,72 @@ public:
     }
 };
 static PlaylistTransportTransitionTests playlistTransportTransitionTests;
+
+class PlaylistCallbackAuditTests final : public juce::UnitTest
+{
+public:
+    PlaylistCallbackAuditTests():juce::UnitTest("playlist.callback.audit.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using namespace DAW::SoundEngine;
+        using Audit=PlaylistCallbackAudit;
+        auto makeSnapshot=[](int generation,const DAW::TrackID& track)
+        {
+            auto snapshot=std::make_unique<Audit::Snapshot>();
+            snapshot->generation=static_cast<uint64_t>(generation);
+            DAW::AudioClip clip("audit","Audit");
+            clip.setTrackID(track);clip.setLength(2048);
+            clip.setSourceStartSample(0);clip.setSourceEndSample(2048);
+            auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+            pcm->sampleRate=48000;pcm->buffer.setSize(1,2048);
+            for(int i=0;i<2048;++i)pcm->buffer.setSample(0,i,0.4f);
+            auto descriptor=PlaylistIdentityRenderDescriptor::capture(clip,pcm,48000,{true,true});
+            if(!descriptor)return std::unique_ptr<const Audit::Snapshot>{};
+            snapshot->clips.push_back(std::move(descriptor));
+            return std::unique_ptr<const Audit::Snapshot>(std::move(snapshot));
+        };
+        beginTest("Shadow audit does not modify audible PCM, rejects incomplete legacy blocks");
+        Audit audit("track",64);
+        auto invalid=makeSnapshot(1,"other");
+        expect(invalid!=nullptr);expect(!audit.publish(invalid));expect(invalid!=nullptr);
+        auto first=makeSnapshot(1,"track");
+        expect(first!=nullptr);if(!first)return;
+        juce::AudioBuffer<float> legacy(2,64);
+        legacy.clear();
+        expect(first->addTrackBlock("track",0,64,legacy));
+        expect(audit.publish(first));
+        audit.begin(0,64,48000,true,false);
+        audit.compare("other",0,64,legacy,true);
+        audit.compare("track",0,64,legacy,false);
+        audit.compare("track",0,64,legacy,true);
+        expectEquals(audit.counts().compared,uint32_t(1));
+        expectEquals(audit.counts().rejected,uint32_t(1));
+        expectEquals(audit.counts().mismatched,uint32_t(0));
+        legacy.setSample(0,17,0.987f);
+        audit.compare("track",0,64,legacy,true);
+        expectEquals(audit.counts().mismatched,uint32_t(1));
+        expectEquals(legacy.getSample(0,17),0.987f);
+        audit.end();
+        audit.compare("track",0,64,legacy,true);
+        expectEquals(audit.counts().compared,uint32_t(2));
+        beginTest("Generation changes are tracked separately from steady-state parity");
+        auto second=makeSnapshot(2,"track");
+        expect(audit.publish(second));
+        audit.begin(64,64,48000,true,false);
+        audit.compare("track",64,64,legacy,true);
+        expectEquals(audit.counts().transitions,uint32_t(1));
+        expectEquals(audit.counts().mismatched,uint32_t(1));
+        audit.end();
+        audit.begin(128,65,48000,true,false);
+        expectEquals(audit.counts().rejected,uint32_t(2));
+        audit.end();
+        audit.begin(0,64,48000,false,true);
+        audit.compare("track",0,64,legacy,true);
+        expectEquals(audit.counts().compared,uint32_t(2));
+    }
+};
+static PlaylistCallbackAuditTests playlistCallbackAuditTests;
+
 
 
 
