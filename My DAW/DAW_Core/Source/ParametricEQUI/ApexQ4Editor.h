@@ -1573,64 +1573,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const auto full = getLocalBounds();
-        g.fillAll (juce::Colour (0xff090b0e));
-        juce::ColourGradient canvas (juce::Colour (0xff161c20),
-            graph_.getTopLeft().toFloat(), juce::Colour (0xff090b0e),
-            graph_.getBottomRight().toFloat(), false);
-        canvas.addColour (0.48, juce::Colour (0xff101518));
-        canvas.addColour (0.78, juce::Colour (0xff0c1013));
-        g.setGradientFill (canvas);
-        g.fillRect (graph_);
-        // Restrained APEX magenta light in the corners, not a decorative
-        // waveform: all plotted curves below remain measured audio / DSP.
-        {
-            juce::Graphics::ScopedSaveState clipped (g);
-            g.reduceClipRegion (graph_);
-            const auto b = graph_.toFloat();
-            const auto magenta = juce::Colour (0xffff1678);
-            g.setGradientFill (juce::ColourGradient (
-                magenta.withAlpha (0.035f), b.getTopLeft(),
-                magenta.withAlpha (0.0f),
-                b.getTopLeft() + juce::Point<float> (b.getWidth() * 0.55f, b.getHeight() * 0.30f), true));
-            g.fillRect (b);
-            g.setGradientFill (juce::ColourGradient (
-                magenta.withAlpha (0.025f), b.getBottomRight(),
-                magenta.withAlpha (0.0f),
-                b.getBottomRight() - juce::Point<float> (b.getWidth() * 0.45f, b.getHeight() * 0.32f), true));
-            g.fillRect (b);
-        }
-
-        // Continuous low-contrast spectrum grid, without giant UI cards.
-        constexpr std::array<double, 10> marks {{
-            20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000
-        }};
-        g.setFont (juce::FontOptions (10.0f));
-        for (double hz : marks)
-        {
-            const int x = hzToX (hz);
-            g.setColour (juce::Colour (0xff364147).withAlpha (0.45f));
-            g.drawVerticalLine (x, static_cast<float> (graph_.getY()),
-                               static_cast<float> (graph_.getBottom()));
-            g.setColour (juce::Colour (0xff8996aa));
-            g.drawText (hz >= 1000
-                      ? juce::String (static_cast<int> (hz / 1000)) + "k"
-                      : juce::String (static_cast<int> (hz)),
-                std::clamp (x - 20, 1, std::max (1, getWidth() - 41)), graph_.getBottom() - 23, 40, 14,
-                juce::Justification::centred);
-        }
-        for (int tick = -4; tick <= 4; ++tick)
-        {
-            const float db = tick * rangeDb_ / 4.0f;
-            const int y = dbToY (db);
-            g.setColour (tick == 0 ? juce::Colour (0xff536067)
-                                    : juce::Colour (0xff252e33));
-            g.drawHorizontalLine (y, 0.0f,
-                                  static_cast<float> (getWidth()));
-            g.setColour (juce::Colour (0xffa6adbc));
-            g.drawText ((db > 0 ? "+" : "") + juce::String (db, 0),
-                getWidth() - 43, y - 10, 38, 18, juce::Justification::centredRight);
-        }
+        drawCachedStaticCanvas (g, g.getInternalContext().getPhysicalPixelScaleFactor());
         drawSpectrum (g);
         if (! detectorGraphMode_) drawSpectralActivity (g);
         if (curveDirty_)
@@ -2759,6 +2702,18 @@ public:
     static int factoryPresetCountForTesting() noexcept { return static_cast<int> (factoryNames.size()); }
     void refreshForTesting() { curveDirty_ = true; sync(); repaint(); }
     void rebuildResponseForTesting() { rebuildResponse(); }
+    unsigned int staticCanvasBuildsForTesting() const noexcept { return staticCanvasBuilds_; }
+    juce::Point<int> staticCanvasPixelsForTesting() const noexcept
+    { return { staticCanvas_.getWidth(), staticCanvas_.getHeight() }; }
+    void advanceDisplayRangeForTesting() { displayRange_.onClick(); }
+    juce::Image renderStaticCanvasForTesting (bool useCache, float scale = 1.0f)
+    {
+        juce::Image image (juce::Image::RGB, getWidth(), getHeight(), true);
+        juce::Graphics g (image);
+        if (useCache) drawCachedStaticCanvas (g, scale);
+        else paintStaticCanvas (g);
+        return image;
+    }
     unsigned int bandResponseBuildsForTesting (int band) const noexcept
     { return bandResponseBuilds_[static_cast<std::size_t> (band)]; }
     double responseCacheErrorForTesting (int band) const
@@ -2780,6 +2735,116 @@ public:
     }
 
 private:
+    // Cache only the fixed background/grid, never measured FFT, controls,
+    // band nodes or meters. Match the actual graphics device's pixel scale.
+    void paintStaticCanvas (juce::Graphics& g) const
+    {
+        g.fillAll (juce::Colour (0xff090b0e));
+        juce::ColourGradient canvas (juce::Colour (0xff161c20),
+            graph_.getTopLeft().toFloat(), juce::Colour (0xff090b0e),
+            graph_.getBottomRight().toFloat(), false);
+        canvas.addColour (0.48, juce::Colour (0xff101518));
+        canvas.addColour (0.78, juce::Colour (0xff0c1013));
+        g.setGradientFill (canvas);
+        g.fillRect (graph_);
+        // Restrained APEX magenta light in the corners, not a decorative
+        // waveform: all plotted curves below remain measured audio / DSP.
+        {
+            juce::Graphics::ScopedSaveState clipped (g);
+            g.reduceClipRegion (graph_);
+            const auto b = graph_.toFloat();
+            const auto magenta = juce::Colour (0xffff1678);
+            g.setGradientFill (juce::ColourGradient (
+                magenta.withAlpha (0.035f), b.getTopLeft(),
+                magenta.withAlpha (0.0f),
+                b.getTopLeft() + juce::Point<float> (b.getWidth() * 0.55f, b.getHeight() * 0.30f), true));
+            g.fillRect (b);
+            g.setGradientFill (juce::ColourGradient (
+                magenta.withAlpha (0.025f), b.getBottomRight(),
+                magenta.withAlpha (0.0f),
+                b.getBottomRight() - juce::Point<float> (b.getWidth() * 0.45f, b.getHeight() * 0.32f), true));
+            g.fillRect (b);
+        }
+
+        // Continuous low-contrast spectrum grid, without giant UI cards.
+        constexpr std::array<double, 10> marks {{
+            20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000
+        }};
+        g.setFont (juce::FontOptions (10.0f));
+        for (double hz : marks)
+        {
+            const int x = hzToX (hz);
+            g.setColour (juce::Colour (0xff364147).withAlpha (0.45f));
+            g.drawVerticalLine (x, static_cast<float> (graph_.getY()),
+                               static_cast<float> (graph_.getBottom()));
+            g.setColour (juce::Colour (0xff8996aa));
+            g.drawText (hz >= 1000
+                      ? juce::String (static_cast<int> (hz / 1000)) + "k"
+                      : juce::String (static_cast<int> (hz)),
+                std::clamp (x - 20, 1, std::max (1, getWidth() - 41)), graph_.getBottom() - 23, 40, 14,
+                juce::Justification::centred);
+        }
+        for (int tick = -4; tick <= 4; ++tick)
+        {
+            const float db = tick * rangeDb_ / 4.0f;
+            const int y = dbToY (db);
+            g.setColour (tick == 0 ? juce::Colour (0xff536067)
+                                    : juce::Colour (0xff252e33));
+            g.drawHorizontalLine (y, 0.0f,
+                                  static_cast<float> (getWidth()));
+            g.setColour (juce::Colour (0xffa6adbc));
+            g.drawText ((db > 0 ? "+" : "") + juce::String (db, 0),
+                getWidth() - 43, y - 10, 38, 18, juce::Justification::centredRight);
+        }
+    }
+    void drawCachedStaticCanvas (juce::Graphics& g, float scale)
+    {
+        constexpr double maxPixels = 4.0 * 1024.0 * 1024.0;
+        const auto bounds = getLocalBounds();
+        if (bounds.isEmpty()) return;
+        if (! std::isfinite (scale) || scale < 1.0f
+            || static_cast<double> (bounds.getWidth()) * bounds.getHeight()
+                * scale * scale > maxPixels)
+        {
+            staticCanvas_ = {};
+            paintStaticCanvas (g);
+            return;
+        }
+        const int pixelW = static_cast<int> (std::ceil (bounds.getWidth() * scale));
+        const int pixelH = static_cast<int> (std::ceil (bounds.getHeight() * scale));
+        if (static_cast<double> (pixelW) * pixelH > maxPixels)
+        {
+            staticCanvas_ = {};
+            paintStaticCanvas (g);
+            return;
+        }
+        if (! staticCanvas_.isValid() || staticCanvasBounds_ != bounds
+            || staticCanvasGraph_ != graph_ || staticCanvasRange_ != rangeDb_
+            || staticCanvasScale_ != scale)
+        {
+            staticCanvas_ = {};
+            staticCanvas_ = juce::Image (juce::Image::RGB, pixelW, pixelH, true);
+            if (! staticCanvas_.isValid())
+            {
+                paintStaticCanvas (g);
+                return;
+            }
+            {
+                juce::Graphics cached (staticCanvas_);
+                cached.addTransform (juce::AffineTransform::scale (
+                    static_cast<float> (pixelW) / bounds.getWidth(),
+                    static_cast<float> (pixelH) / bounds.getHeight()));
+                paintStaticCanvas (cached);
+            }
+            staticCanvasBounds_ = bounds;
+            staticCanvasGraph_ = graph_;
+            staticCanvasRange_ = rangeDb_;
+            staticCanvasScale_ = scale;
+            ++staticCanvasBuilds_;
+        }
+        g.drawImage (staticCanvas_, bounds.toFloat(), juce::RectanglePlacement::stretchToFit);
+    }
+
     struct EQ4Look final : juce::LookAndFeel_V4
     {
         EQ4Look()
@@ -6280,6 +6345,10 @@ private:
     std::array<bool, kMaxBands> gestureMask_ {};
     std::array<double, kMaxBands> groupStartHz_ {};
     std::array<float, kMaxBands> groupStartGain_ {};
+    juce::Image staticCanvas_;
+    juce::Rectangle<int> staticCanvasBounds_ {}, staticCanvasGraph_ {};
+    float staticCanvasRange_ = 0.0f, staticCanvasScale_ = 0.0f;
+    unsigned int staticCanvasBuilds_ = 0;
     float rangeDb_ = 12.0f;
     bool syncing_ = false, curveDirty_ = true;
     juce::Point<float> dragOrigin_;
