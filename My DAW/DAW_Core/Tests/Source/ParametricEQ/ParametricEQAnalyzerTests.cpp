@@ -84,7 +84,7 @@ private:
         juce::AudioBuffer<float> history (2, n);
         std::array<float, SpectrumAnalyzerCore::kSpectrumBins> previous {};
         int position = 0, index = -1;
-        const auto sampleAt = [] (int p, int channel)
+        const auto sampleAt = [n] (int p, int channel)
         {
             const double phase = 2.0 * juce::MathConstants<double>::pi * p / n;
             const double envelope = 0.15 + 0.10 * std::sin (phase * 0.13);
