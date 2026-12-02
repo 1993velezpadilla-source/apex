@@ -1013,12 +1013,14 @@ public:
             }
             else
             {
+                if(playlistCallbackAudit_)playlistCallbackAudit_->reset();
                 output.clearActiveBufferRegion();
             }
         }
         else
         {
             // No routing graph wired — output silence.
+            if(playlistCallbackAudit_)playlistCallbackAudit_->reset();
             output.clearActiveBufferRegion();
         }
 
