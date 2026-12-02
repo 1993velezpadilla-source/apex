@@ -1721,6 +1721,23 @@ public:
     {
         return gain_.isOnRangeRing (p);
     }
+    int hitBandForTesting (juce::Point<float> p) const { return hitBand (p); }
+    float dialRadiusForTesting (juce::Slider& dial)
+    {
+        return ApexQ4DialGeometry::from (
+            dial.getLookAndFeel().getSliderLayout (dial).sliderBounds,
+            &dial == &gain_ && gain_.ringEditable).radius;
+    }
+    bool hasMeasuredSpectralGainForTesting() const noexcept
+    {
+        if (selected_ < 0 || spectralActivity_.band != selected_
+            || spectralMeterAge_ > 8
+            || spectralActivityEpoch_ != processor_.getResponseCore().getPrepareEpoch())
+            return false;
+        for (auto db : spectralActivity_.gainDb)
+            if (std::isfinite (db) && std::abs (db) >= 0.05f) return true;
+        return false;
+    }
     ApexQ4DialGeometry gainDialGeometryForTesting()
     {
         return ApexQ4DialGeometry::from (gain_.getLookAndFeel().getSliderLayout (gain_).sliderBounds, true);
@@ -2506,16 +2523,6 @@ private:
         selected_ = index;
         if (index >= 0)
             selectedMask_[static_cast<std::size_t> (index)] = true;
-        // Keep the three dial rings coherent with the currently selected
-        // band node. This is GUI-only: never changes hosted parameter values
-        // or the frequency response. Sync runs after the recoloring.
-        const auto dialInk = selected_ >= 0
-            ? bandColour (selected_) : juce::Colour (0xffefca65);
-        // gain_ derives from juce::Slider, unlike freq_ and q_. An
-        // explicit common-base array avoids MSVC C3535 in initializer lists.
-        for (juce::Slider* dial : std::array<juce::Slider*, 3> {{
-                 &freq_, static_cast<juce::Slider*> (&gain_), &q_ }})
-            dial->setColour (juce::Slider::rotarySliderFillColourId, dialInk);
         setSelectedVisible (selected_ >= 0);
         if (selected_ < 0)
             dynamicExpanded_ = false;
@@ -2664,8 +2671,20 @@ private:
         gestureMask_.fill (false);
         commitHistory();
     }
+    void syncDialColours()
+    {
+        const auto ink = selected_ >= 0 ? bandColour (selected_) : juce::Colour (0xffefca65);
+        const auto update = [ink] (juce::Slider& dial)
+        {
+            if (dial.findColour (juce::Slider::rotarySliderFillColourId) != ink)
+                dial.setColour (juce::Slider::rotarySliderFillColourId, ink);
+        };
+        update (freq_); update (gain_); update (q_);
+        for (auto& dial : dynamicSliders_) update (dial);
+    }
     void sync()
     {
+        syncDialColours();
         syncing_ = true;
         phase_.setButtonText (param (kPhaseModeParameter)->getBool()
                                ? "LINEAR PHASE" : "ZERO LATENCY");
