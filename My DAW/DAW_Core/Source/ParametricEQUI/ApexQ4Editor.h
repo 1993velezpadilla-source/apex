@@ -618,10 +618,14 @@ public:
             secondary->setVisible (! phone);
         // One responsive command rail, including narrow portrait. Keep every
         // action one tap away and avoid stretching controls across desktop.
-        const int railWidth = std::min (w - 8, 690);
+        // Keep desktop commands close; give the longer measured FFT mode
+        // extra breathing room on portrait without sacrificing footer height.
+        const int railWidth = std::min (std::max (0, w - 8), 580);
         const int railX = (w - railWidth) / 2;
         const int y = h - foot + 2;
-        const int widths[] = { 23, 28, 15, 16, 18 };
+        const std::array<int, 5> widths = phone
+            ? std::array<int, 5> {{ 20, 32, 15, 16, 17 }}
+            : std::array<int, 5> {{ 23, 32, 13, 16, 16 }};
         juce::TextButton* buttons[] = { &phase_, &analyzer_, &displayRange_, &autoGain_, &globalBypass_ };
         int x = railX, pct = 0;
         for (int i = 0; i < 5; ++i)
@@ -2003,13 +2007,43 @@ private:
                 b.getProperties().getWithDefault (juce::Identifier ("apexContextControl"), false));
             const bool footer = static_cast<bool> (
                 b.getProperties().getWithDefault (juce::Identifier ("apexFooterControl"), false));
-            const auto colour = juce::Colour (bypass ? 0xffee9b87
-                : (contextual || premium) && active ? 0xffefca65 : 0xffeee8f1);
+            // Analyzer state is presentation metadata from the real tap,
+            // not guessed from abbreviated or localized button captions.
+            const int fftMode = static_cast<int> (b.getProperties().getWithDefault (
+                juce::Identifier ("apexAnalyzerMode"), -1));
+            const bool fftActive = footer && fftMode > 0;
+            const bool fftFrozen = static_cast<bool> (b.getProperties().getWithDefault (
+                juce::Identifier ("apexAnalyzerFrozen"), false));
+            const auto colour = fftActive && fftMode < 3
+                ? ApexQ4Editor::spectrumTraceColour (fftMode - 1)
+                : juce::Colour (bypass ? 0xffee9b87
+                    : (contextual || premium) && active ? 0xffefca65 : 0xffeee8f1);
             g.setColour (colour.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.42f));
             g.setFont (juce::FontOptions (std::clamp (b.getHeight() * 0.35f, 11.0f, 12.5f),
-                (active || bypass) ? juce::Font::bold : juce::Font::plain));
+                (active || bypass || fftActive) ? juce::Font::bold : juce::Font::plain));
             auto textArea = b.getLocalBounds().reduced (2);
-            if (footer && (active || bypass))
+            if (fftActive)
+            {
+                const float cx = b.getWidth() * 0.5f;
+                const float y = static_cast<float> (b.getHeight()) - 6.0f;
+                const float alpha = (fftFrozen ? 0.55f : 1.0f)
+                    * (b.isEnabled() ? 1.0f : 0.42f);
+                if (fftMode == 1 || fftMode == 3)
+                {
+                    g.setColour (ApexQ4Editor::spectrumTraceColour (0).withAlpha (alpha));
+                    g.fillRoundedRectangle (cx - (fftMode == 3 ? 13.0f : 6.0f),
+                        y, 12.0f, 2.0f, 1.0f);
+                }
+                if (fftMode == 2 || fftMode == 3)
+                {
+                    g.setColour (ApexQ4Editor::spectrumTraceColour (1).withAlpha (alpha));
+                    g.fillRoundedRectangle (cx + (fftMode == 3 ? 1.0f : -6.0f),
+                        y, 12.0f, 2.0f, 1.0f);
+                }
+                g.setColour (colour.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.42f));
+                textArea.translate (0, -2);
+            }
+            else if (footer && (active || bypass))
             {
                 auto indicator = juce::Rectangle<float> (0, 0, 16.0f, 2.0f)
                     .withCentre ({ b.getWidth() * 0.5f, b.getHeight() - 5.0f });
@@ -3431,9 +3465,21 @@ private:
             "ANALYZER: PRE + POST"
         };
         static const char* compact[] = { "FFT OFF", "FFT PRE", "FFT POST", "PRE + POST" };
+        const int mode = juce::jlimit (0, 3,
+            static_cast<int> (processor_.getAnalyzerMode()));
+        auto& properties = analyzer_.getProperties();
+        const bool changed = static_cast<int> (properties.getWithDefault (
+            juce::Identifier ("apexAnalyzerMode"), -1)) != mode
+            || static_cast<bool> (properties.getWithDefault (
+                juce::Identifier ("apexAnalyzerFrozen"), false)) != analyzerFrozen_;
+        if (changed)
+        {
+            properties.set (juce::Identifier ("apexAnalyzerMode"), mode);
+            properties.set (juce::Identifier ("apexAnalyzerFrozen"), analyzerFrozen_);
+            analyzer_.repaint();
+        }
         analyzer_.setButtonText (analyzerFrozen_ ? "FFT FROZEN"
-            : (compactFooter() ? compact : labels)[juce::jlimit (0, 3,
-                static_cast<int> (processor_.getAnalyzerMode()))]);
+            : (compactFooter() ? compact : labels)[mode]);
     }
     // A contextual choice belongs to the selection that opened it.
     // Do not retarget an asynchronous popup after a touch selection change.
