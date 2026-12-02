@@ -441,7 +441,7 @@ public:
     {
         addAndMakeVisible (search);
         search.setTextToShowWhenEmpty ("Search presets...", juce::Colour (0xffa6adbc));
-        search.setSingleLine (true);
+        search.setMultiLine (false);
         search.onTextChange = [this] { filter(); };
         search.onReturnKey = [this]
         {
@@ -449,6 +449,10 @@ public:
             choose (row >= 0 ? row : 0);
         };
         search.onEscapeKey = [this] { if (close) close(); };
+        addAndMakeVisible (category);
+        category.addItem ("All presets", 1);
+        category.setSelectedId (1, juce::dontSendNotification);
+        category.onChange = [this] { filter(); };
         addAndMakeVisible (list);
         list.setModel (this);
         list.setRowHeight (44);
@@ -468,7 +472,15 @@ public:
     {
         entries = std::move (values);
         activeId = active;
-        search.clear();
+        search.setText ({}, false);
+        category.clear (juce::dontSendNotification);
+        category.addItem ("All presets", 1);
+        juce::StringArray categories;
+        for (const auto& item : entries)
+            if (! categories.contains (item.category)) categories.add (item.category);
+        for (int i = 0; i < categories.size(); ++i)
+            category.addItem (categories[i], i + 2);
+        category.setSelectedId (1, juce::dontSendNotification);
         filter();
     }
     void setActive (int id) { activeId = id; list.repaint(); }
@@ -496,6 +508,8 @@ public:
         manage.setBounds (bar.removeFromRight (78).reduced (1));
         search.setBounds (bar.reduced (2));
         area.removeFromTop (5);
+        category.setBounds (area.removeFromTop (36));
+        area.removeFromTop (4);
         auto nav = area.removeFromBottom (44);
         previous.setBounds (nav.removeFromLeft (86).reduced (1));
         next.setBounds (nav.removeFromRight (86).reduced (1));
@@ -521,6 +535,7 @@ public:
         return false;
     }
     void setSearchForTesting (const juce::String& q) { search.setText (q, false); filter(); }
+    void setCategoryForTesting (const juce::String& name) { category.setText (name, juce::dontSendNotification); filter(); }
     int visibleCountForTesting() const { return static_cast<int> (visible.size()); }
     int visibleIdForTesting (int row) const
     {
@@ -538,7 +553,7 @@ private:
         for (std::size_t i = 0; i < entries.size(); ++i)
         {
             const auto haystack = entries[i].name + " " + entries[i].category;
-            bool match = true;
+            bool match = category.getSelectedId() <= 1 || entries[i].category == category.getText();
             for (const auto& word : words)
                 if (word.isNotEmpty() && ! haystack.containsIgnoreCase (word)) match = false;
             if (match) visible.push_back (i);
@@ -588,6 +603,7 @@ private:
     std::vector<std::size_t> visible;
     int activeId = -1;
     juce::TextEditor search;
+    juce::ComboBox category;
     juce::ListBox list;
     juce::TextButton previous { "< Prev" }, next { "Next >" }, manage { "Options" }, done { "X" };
 };
@@ -623,7 +639,7 @@ public:
         addChildComponent (presetBrowser_);
         presetBrowser_.recall = [this] (int id) { return recallBrowserPreset (id); };
         presetBrowser_.close = [this] { presetBrowser_.setVisible (false); };
-        presetBrowser_.options = [this] { openPresetActions(); };
+        presetBrowser_.options = [this] { presetBrowser_.setVisible (false); openPresetActions(); };
         attach (phase_, "Zero Latency");
         attach (analyzer_, "ANALYZER: PRE + POST");
         attach (displayRange_, "12 dB");
@@ -1155,6 +1171,7 @@ public:
         q_.setBounds (clusterX + 2 * (cw + dialGap), sliderY, cw, sliderHeight);
         soloHold_.toFront (false);
         layoutDynamicControls();
+        if (presetBrowser_.isVisible()) presetBrowser_.toFront (false);
         curveDirty_ = true;
     }
 
@@ -2289,6 +2306,10 @@ public:
     void createBandForTesting (juce::Point<float> pt) { createBand (pt); }
     void resetAllBandsForTesting() { resetToFlat(); }
     bool loadFactoryPresetForTesting (int index) { return loadFactoryPreset (index); }
+    PrismPresetBrowser& presetBrowserForTesting() { return presetBrowser_; }
+    void togglePresetBrowserForTesting() { togglePresetBrowser(); }
+    void stepFactoryPresetForTesting (int direction) { stepFactoryPreset (direction); }
+    juce::String activePresetNameForTesting() const { return activePresetName_; }
     static int factoryPresetCountForTesting() noexcept { return static_cast<int> (factoryNames.size()); }
     void refreshForTesting() { curveDirty_ = true; sync(); repaint(); }
 
