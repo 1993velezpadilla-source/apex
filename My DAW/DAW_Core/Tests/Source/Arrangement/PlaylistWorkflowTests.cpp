@@ -9,6 +9,7 @@
 #include "../../../Source/SoundEngineCore/PlaylistIdentityRenderSnapshot.h"
 #include "../../../Source/SoundEngineCore/PlaylistIdentityTransitionRender.h"
 #include "../../../Source/SoundEngineCore/PlaylistCallbackAudit.h"
+#include "../../../Source/SoundEngineCore/PlaylistTrackCapture.h"
 #include <thread>
 #include <atomic>
 
@@ -392,6 +393,79 @@ public:
     }
 };
 static PlaylistCallbackAuditTests playlistCallbackAuditTests;
+
+class PlaylistTrackCaptureTests final : public juce::UnitTest
+{
+public:
+    PlaylistTrackCaptureTests():juce::UnitTest("playlist.track.capture.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using namespace DAW::SoundEngine;
+        using Capture=PlaylistTrackCapture;
+        using Failure=Capture::Failure;
+        DAW::AudioFileManager files;
+        DAW::AudioClip first("first","First"),second("second","Second"),hidden("hidden","Hidden");
+        auto configure=[](DAW::AudioClip& clip)
+        {
+            clip.setTrackID("track");clip.setLength(128);
+            clip.setSourceStartSample(0);clip.setSourceEndSample(128);
+        };
+        configure(first);configure(second);configure(hidden);
+        hidden.setPlaylistAudible(false);
+        auto pcm=std::make_shared<DAW::AudioFileManager::CachedAudio>();
+        pcm->sampleRate=48000;pcm->buffer.setSize(2,128);pcm->buffer.clear();
+        files.shareSnapshotForClip(pcm,first.getID());
+        files.shareSnapshotForClip(pcm,second.getID());
+        int proofs=0;
+        auto proof=[&](const DAW::AudioClip&)
+        {
+            ++proofs;
+            return PlaylistIdentityRenderDescriptor::Eligibility{true,true};
+        };
+        juce::Array<DAW::Clip*> track;
+        track.add(&second);track.add(&hidden);track.add(&first);
+        auto capture=[&]{return Capture::capture("track",track,files,48000,1,proof);};
+        beginTest("Whole track capture preserves legacy render order and excludes hidden takes");
+        auto result=capture();
+        expect(result.snapshot!=nullptr);
+        if(result)
+        {
+            expectEquals(int(result.snapshot->clips.size()),2);
+            if(result.snapshot->clips.size()==2)
+            {
+                expect(result.snapshot->clips[0]->id()==second.getID());
+                expect(result.snapshot->clips[1]->id()==first.getID());
+            }
+        }
+        expectEquals(proofs,2);
+        beginTest("Duplicate, invalid track and missing PCM fail without partial publication");
+        track.add(&first);
+        result=capture();expect(!result && result.failure==Failure::DuplicateClip);
+        track.removeLast();
+        first.setTrackID("other");
+        result=capture();expect(!result && result.failure==Failure::InvalidClip);
+        first.setTrackID("track");
+        files.unloadClip(first.getID());
+        result=capture();expect(!result && result.failure==Failure::MissingPCM);
+        files.shareSnapshotForClip(pcm,first.getID());
+        beginTest("Unproven attachments and unsupported processed clip reject entire generation");
+        result=Capture::capture("track",track,files,48000,2,
+            [](const DAW::AudioClip&){return PlaylistIdentityRenderDescriptor::Eligibility{};});
+        expect(!result && result.failure==Failure::UnprovenEligibility);
+        first.setTimeStretch(1.5f);
+        result=capture();expect(!result && result.failure==Failure::UnsupportedClip);
+        first.setTimeStretch(1.0f);
+        beginTest("Empty audible track is a legitimate silent generation");
+        first.setPlaylistAudible(false);second.setPlaylistAudible(false);
+        proofs=0;
+        result=capture();
+        expect(result && result.snapshot->clips.empty());expectEquals(proofs,0);
+        result=Capture::capture("track",track,files,0,1,proof);
+        expect(!result && result.failure==Failure::InvalidContext);
+    }
+};
+static PlaylistTrackCaptureTests playlistTrackCaptureTests;
+
 
 
 
