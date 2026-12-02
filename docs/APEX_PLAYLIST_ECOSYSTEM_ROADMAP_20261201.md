@@ -228,3 +228,8 @@ Re-evaluate all audible clips of the diagnostic track on each caller-certified s
 ### V10.1 — certification hardening (staged)
 
 Reject delayed edit revisions within a diagnostic session even across suspension; stale ticks discard pending candidates without publishing. Recheck the source stamp after successful exchange publication before certifying the generation as current. Regression fixtures cover stale pending work, suspended revision ordering and a source visibility change during publication. This does not revoke an already stored exchange slot; the managed audit must remain suspended until a fresh valid tick. V9.4 focused regression passed. V8.2 Debug retry and latest integration CI remain pending. Do not enable production rendering or periodically drain device callbacks.
+
+
+### V10.2 — exact audible render-state detection (staged)
+
+Drained diagnostic ticks compare ordered audible clip stamps (stable identity/lane, timeline and source bounds, fade lengths/curves, time-pitch mode, gain/pan/pitch/stretch/fine/formant and processing flags). Direct edits that leave the aggregate proof unchanged now invalidate capture without an editor revision increment; UI-only rename is ignored. Tests cover direct move, fade, reverse, atomic pitch target, mute and playlist visibility at a fixed revision. Cache generation remains a separate stamp. This is a control-thread vector scan, not an RT detector; it does not guarantee immediate invalidation between ticks or certify active DSP histories. V9.1 full Windows and focused regression passed. Latest accumulated CI pending; no shipping timer or audible activation.
