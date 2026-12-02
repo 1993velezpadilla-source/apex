@@ -37,6 +37,14 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         auto f=juce::Font(juce::FontOptions(n));
         return bold?f.boldened():f;
     }
+    static juce::Font valueTypeface(float n){
+        // Instrument readouts use fixed digit widths to avoid visual jitter.
+        return juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(),n,juce::Font::plain));
+    }
+    static juce::Font captionTypeface(float n){
+        return font(n,false).withExtraKerningFactor(.035f);
+    }
+    static constexpr int headerHeight=40;
     static juce::Colour accent(int i){return i==0?magenta():i==1?cyan():violet();}
     static int choiceIndex(const juce::ComboBox& c){
         return c.getComponentID()=="range"?0:c.getComponentID()=="key"?1:2;
@@ -184,8 +192,8 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
                 if(target>=0){
                     const auto from=noteName(detected);
                     const auto to=noteName(target);
-                    const auto noteFont=font(nf,true);
-                    const auto fromFont=font(nf*.69f);
+                    const auto noteFont=valueTypeface(nf);
+                    const auto fromFont=valueTypeface(nf*.69f);
                     const int toW=int(std::ceil(noteFont.getStringWidthFloat(to)))+3;
                     const int fromW=int(std::ceil(fromFont.getStringWidthFloat(from)))+3;
                     const int arrowW=std::max(9,int(nf*.72f));
@@ -207,13 +215,13 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
                     g.setColour(muted().withAlpha(.45f));g.setFont(font(nf*.75f));
                     g.drawText("--",noteBox.toNearestInt(),juce::Justification::centred);
                 }
-                g.setColour(muted());g.setFont(font(std::clamp(d*.052f,8.f,12.f),true).withExtraKerningFactor(.06f));
-                g.drawFittedText("RETUNE SPEED",face.withHeight(d*.10f).withY(c.y+d*.14f).reduced(d*.09f,0).toNearestInt(),juce::Justification::centred,1);
+                g.setColour(muted());g.setFont(captionTypeface(std::clamp(d*.057f,8.f,12.f)));
+                g.drawFittedText("Retune speed",face.withHeight(d*.10f).withY(c.y+d*.14f).reduced(d*.09f,0).toNearestInt(),juce::Justification::centred,1);
             }
             const auto number=hero?juce::String(s.getValue(),1):juce::String(juce::roundToInt(s.getValue()*100.));
             const auto unit=juce::String(hero?" ms":"%");
             const float valueSize=std::clamp(d*(hero?.15f:.22f),12.f,36.f);
-            const auto vf=font(valueSize,true),uf=font(valueSize*.65f);
+            const auto vf=valueTypeface(valueSize),uf=font(valueSize*.60f);
             auto valueBounds=face.withHeight(d*.23f).withY(c.y+(hero?-.115f:-.115f)*d).reduced(d*.04f,0);
             const int nw=int(std::ceil(vf.getStringWidthFloat(number)));
             const int uw=int(std::ceil(uf.getStringWidthFloat(unit)));
@@ -234,8 +242,8 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         static juce::Font valueFont(const juce::ComboBox& c){
             float size=13.f;
             const float available=float(std::max(1,c.getWidth()-16));
-            auto f=font(size,true);
-            while(size>8.f&&f.getStringWidthFloat(c.getText())>available){size-=.5f;f=font(size,true);}
+            auto f=font(size,false);
+            while(size>8.f&&f.getStringWidthFloat(c.getText())>available){size-=.5f;f=font(size,false);}
             return f;
         }
         static juce::Rectangle<int> valueBounds(juce::ComboBox& c){
@@ -257,7 +265,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
                 g.setColour(accent(i).withAlpha(.10f));g.fillRoundedRectangle(c.getLocalBounds().toFloat().reduced(2),5.f);
             }
             const auto label=juce::String(i==0?"RANGE":i==1?"KEY":"SCALE");
-            const auto lf=font(10.f,true);
+            const auto lf=captionTypeface(10.f);
             const int iw=13, gap=4, lw=juce::roundToInt(std::ceil(lf.getStringWidthFloat(label)));
             const int lx=(w-iw-gap-lw)/2;
             icon(g,i,{float(lx),float(h/4-6),float(iw),13.f});
@@ -280,7 +288,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
             if(over||down||getToggleState()||hasKeyboardFocus(true)){
                 g.setColour(muted().withAlpha(.08f));g.fillRoundedRectangle(b.toFloat().reduced(2),5.f);
             }
-            g.setColour(muted());g.setFont(font(10.f,true));
+            g.setColour(muted());g.setFont(captionTypeface(10.f));
             g.drawText("A4",b.withHeight(b.getHeight()/2),juce::Justification::centred);
             g.setColour(ink());g.setFont(font(11.f));
             g.drawFittedText(getButtonText(),b.withTrimmedTop(b.getHeight()/2).reduced(2,0),
@@ -293,7 +301,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
             auto b=getLocalBounds().toFloat().reduced(1.f);
             g.setColour(raised());g.fillRoundedRectangle(b,8.f);
             g.setColour(border().brighter(.15f));g.drawRoundedRectangle(b,8.f,1.f);
-            g.setColour(muted());g.setFont(font(11.f,true));
+            g.setColour(muted());g.setFont(captionTypeface(11.f));
             g.drawText("A4 REFERENCE",getLocalBounds().withHeight(23),juce::Justification::centred);
         }
     };
@@ -330,16 +338,24 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
     std::array<std::unique_ptr<SliderAttachment>,4> sliderLinks;
     std::array<std::unique_ptr<ComboAttachment>,3> comboLinks;
     bool advanced=false;
-    static void eye(juce::Graphics& g,juce::Rectangle<float> b){
-        const auto c=b.getCentre();juce::Path p;
-        p.startNewSubPath(b.getX(),c.y);
-        p.cubicTo(b.getX()+b.getWidth()*.26f,b.getY(),b.getX()+b.getWidth()*.74f,b.getY(),b.getRight(),c.y);
-        p.cubicTo(b.getX()+b.getWidth()*.74f,b.getBottom(),b.getX()+b.getWidth()*.26f,b.getBottom(),b.getX(),c.y);p.closeSubPath();
-        juce::ColourGradient iris(juce::Colour(0xffffb3d2),c.x-4,c.y-4,juce::Colour(0xff170a18),c.x,c.y,true);
-        iris.addColour(.38,juce::Colour(0xffc81c6e));iris.addColour(.65,juce::Colour(0xff7a1454));
-        g.setGradientFill(iris);g.fillPath(p);g.setColour(base());
-        g.fillEllipse(c.x-b.getWidth()*.045f,c.y-b.getHeight()*.31f,b.getWidth()*.09f,b.getHeight()*.62f);
-        g.setColour(juce::Colour(0xff465064));g.strokePath(p,juce::PathStrokeType(1.3f));
+    // Original geometric wordmark, built from four connected-style glyphs.
+    // No font dependency, no external logo asset, no raster decoration.
+    static void wordmark(juce::Graphics& g,juce::Rectangle<float> b){
+        juce::Path mark;
+        // A: chamfered apex and crossbar, P: squared bowl, E: stepped arms, X: diagonal.
+        mark.startNewSubPath(0.f,15.f);mark.lineTo(7.f,1.f);mark.lineTo(14.f,15.f);
+        mark.startNewSubPath(3.4f,9.f);mark.lineTo(10.6f,9.f);
+        mark.startNewSubPath(19.f,15.f);mark.lineTo(19.f,1.f);mark.lineTo(29.f,1.f);
+        mark.lineTo(32.f,4.f);mark.lineTo(32.f,7.f);mark.lineTo(29.f,10.f);mark.lineTo(19.f,10.f);
+        mark.startNewSubPath(49.f,1.f);mark.lineTo(37.f,1.f);mark.lineTo(37.f,15.f);mark.lineTo(49.f,15.f);
+        mark.startNewSubPath(37.f,8.f);mark.lineTo(46.f,8.f);
+        mark.startNewSubPath(54.f,1.f);mark.lineTo(67.f,15.f);
+        mark.startNewSubPath(67.f,1.f);mark.lineTo(54.f,15.f);
+        mark.applyTransform(juce::AffineTransform::scale(b.getWidth()/67.f,b.getHeight()/15.f)
+                            .translated(b.getX(),b.getY()));
+        juce::ColourGradient metal(ink(),b.getX(),b.getY(),muted(),b.getX(),b.getBottom(),false);
+        g.setGradientFill(metal);
+        g.strokePath(mark,juce::PathStrokeType(std::max(1.1f,b.getHeight()*.115f),juce::PathStrokeType::mitered,juce::PathStrokeType::square));
     }
 public:
     ResearchEditor(juce::AudioProcessor& processor,juce::AudioProcessorValueTreeState& state,VoiceVisualSignal& signal)
@@ -374,9 +390,9 @@ public:
             comboLinks[i]=std::make_unique<ComboAttachment>(state,choiceIds[i],c);
         }
         for(size_t i=0;i<labels.size();++i){
-            auto& l=labels[i];l.setText(i==0?"HUMANIZE":"FLEX TUNE",juce::dontSendNotification);
+            auto& l=labels[i];l.setText(i==0?"Humanize":"Flex tune",juce::dontSendNotification);
             l.setJustificationType(juce::Justification::centred);l.setColour(juce::Label::textColourId,muted());
-            l.setFont(font(12.f,true));l.setInterceptsMouseClicks(false,false);addAndMakeVisible(l);
+            l.setFont(captionTypeface(12.f));l.setInterceptsMouseClicks(false,false);addAndMakeVisible(l);
         }
         addAndMakeVisible(settings);
         settings.onClick=[this]{setAdvanced(!advanced);};
@@ -425,75 +441,57 @@ public:
         }
         return true;
     }
+    juce::Rectangle<int> panelBounds() const {
+        auto frame=getLocalBounds().reduced(5);
+        auto content=knobs[0].getBounds().getUnion(knobs[1].getBounds()).getUnion(knobs[2].getBounds());
+        for(const auto& choice:choices)content=content.getUnion(choice.getBounds());
+        content=content.getUnion(settings.getBounds());
+        if(advanced)content=content.getUnion(calibrationCard.getBounds());
+        if(getWidth()>getHeight()*1.15f){
+            const int w=std::min(frame.getWidth(),std::max(300,content.getWidth()+28));
+            frame=frame.withSizeKeepingCentre(w,frame.getHeight());
+        }
+        if(!content.isEmpty())frame.setBottom(std::min(frame.getBottom(),content.getBottom()+12));
+        return frame;
+    }
     void paint(juce::Graphics& g) override{
         g.fillAll(base());
-        auto frame=getLocalBounds().reduced(5);
-        // Keep the decorative frame around the actual control cluster, not
-        // stretched over an entire ultrawide or unusually tall display.
-        if(getWidth()>getHeight()*1.15f){
-            auto content=knobs[1].getBounds().getUnion(knobs[0].getBounds()).getUnion(knobs[2].getBounds());
-            for(auto& choice:choices)content=content.getUnion(choice.getBounds());
-            content=content.getUnion(settings.getBounds());
-            const int frameW=std::min(frame.getWidth(),std::max(300,content.getWidth()+40));
-            frame=frame.withSizeKeepingCentre(frameW,frame.getHeight());
-        }else if(!settings.getBounds().isEmpty()){
-            int bottom=settings.getBottom();
-            for(auto& choice:choices)bottom=std::max(bottom,choice.getBottom());
-            if(advanced)bottom=std::max(bottom,calibrationCard.getBottom());
-            frame.setBottom(std::min(frame.getBottom(),bottom+20));
-        }
-        auto b=frame.toFloat();
+        auto b=panelBounds().toFloat();
+        if(b.isEmpty())return;
         juce::ColourGradient chassis(juce::Colour(0xff101521),b.getCentreX(),b.getY(),
-                                      panel(),b.getCentreX(),b.getBottom(),false);
+                                    panel(),b.getCentreX(),b.getBottom(),false);
         chassis.addColour(.30,panel());
-        g.setGradientFill(chassis);g.fillRoundedRectangle(b,10.f);
-        g.setColour(border().brighter(.15f));g.drawRoundedRectangle(b,10.f,1.f);
-        g.setColour(base().withAlpha(.8f));g.drawRoundedRectangle(b.reduced(2.f),8.f,1.f);
-        const float cx=b.getCentreX();
-        // Subtle angular edge accents: no artificial waveform or excess chrome.
-        juce::Path leftEdge,rightEdge;
-        leftEdge.startNewSubPath(b.getX()+12,22.f);leftEdge.lineTo(b.getX()+26,8.f);leftEdge.lineTo(b.getX()+58,8.f);
-        rightEdge.startNewSubPath(b.getRight()-12,22.f);rightEdge.lineTo(b.getRight()-26,8.f);rightEdge.lineTo(b.getRight()-58,8.f);
-        g.setColour(magenta().withAlpha(.18f));g.strokePath(leftEdge,juce::PathStrokeType(3.f));
-        g.setColour(magenta().withAlpha(.8f));g.strokePath(leftEdge,juce::PathStrokeType(1.f));
-        g.setColour(violet().withAlpha(.18f));g.strokePath(rightEdge,juce::PathStrokeType(3.f));
-        g.setColour(violet().withAlpha(.8f));g.strokePath(rightEdge,juce::PathStrokeType(1.f));
-        const auto brandFont=font(19.f,true).withExtraKerningFactor(.17f);
-        const int brandW=int(std::ceil(brandFont.getStringWidthFloat("APEX")));
-        const int brandX=int(cx)-(brandW+44)/2;
-        eye(g,{float(brandX),13,34,19});
-        g.setColour(ink());g.setFont(brandFont);
-        g.drawText("APEX",brandX+42,8,brandW+2,30,juce::Justification::centredLeft);
-        const auto titleFont=font(17.f,true).withExtraKerningFactor(.105f);
-        const int titleW=int(std::ceil(titleFont.getStringWidthFloat("LIVE TUNE")));
-        const int titleX=int(cx)-(titleW+34)/2;
-        g.setColour(ink());g.setFont(titleFont);
-        g.drawText("LIVE TUNE",titleX,34,titleW+2,26,juce::Justification::centredLeft);
-        juce::Rectangle<float> badge(float(titleX+titleW+7),40.f,25.f,15.f);
-        g.setColour(magenta().withAlpha(.10f));g.fillRoundedRectangle(badge,3.f);
-        g.setColour(magenta().withAlpha(.65f));g.drawRoundedRectangle(badge,3.f,1.f);
-        g.setFont(font(10.f,true).withExtraKerningFactor(.07f));g.setColour(magenta());
-        g.drawText("V3",badge.toNearestInt(),juce::Justification::centred);
-        g.setColour(border());g.drawHorizontalLine(63,b.getX()+14,b.getRight()-14);
-        g.setColour(cyan().withAlpha(.12f));g.fillRoundedRectangle(cx-25,61.f,50.f,4.f,2.f);
-        g.setColour(cyan().withAlpha(.8f));g.drawHorizontalLine(63,cx-24,cx+24);
-        // Small brand accents only; the controls, not decoration, own the panel.
-        g.setColour(violet().withAlpha(.35f));g.drawHorizontalLine(int(b.getBottom())-2,b.getX()+16,b.getX()+40);
-        g.setColour(cyan().withAlpha(.45f));g.drawHorizontalLine(int(b.getBottom())-2,b.getRight()-40,b.getRight()-16);
+        g.setGradientFill(chassis);g.fillRoundedRectangle(b,9.f);
+        g.setColour(border().brighter(.12f));g.drawRoundedRectangle(b,9.f,1.f);
+        // One-line instrument header. All corner strokes and the old eye are gone.
+        const auto productFont=font(17.f,false).withExtraKerningFactor(.04f);
+        const int productW=int(std::ceil(productFont.getStringWidthFloat("Live Tune")))+2;
+        const float total=78.f+float(productW)+5.f+21.f;
+        const float x=b.getCentreX()-total*.5f;
+        const float y=b.getY()+9.f;
+        wordmark(g,{x,y+4.f,62.f,14.f});
+        g.setColour(border().brighter(.23f));g.drawVerticalLine(int(x+69.f),y+2.f,y+20.f);
+        g.setColour(ink());g.setFont(productFont);
+        g.drawText("Live Tune",int(x+78.f),int(y),productW,23,juce::Justification::centredLeft);
+        auto rev=juce::Rectangle<float>(x+78.f+productW+5.f,y+4.f,21.f,14.f);
+        g.setColour(raised().brighter(.1f));g.fillRoundedRectangle(rev,3.f);
+        g.setColour(muted());g.setFont(valueTypeface(10.f));g.drawText("V3",rev.toNearestInt(),juce::Justification::centred);
+        // A single recessed seam, no decorative neon corner marks.
+        g.setColour(border());g.drawHorizontalLine(int(b.getY())+headerHeight-3,b.getX()+10,b.getRight()-10);
     }
     // Widths follow the currently selected string, not the full editor width.
     int utilityWidth(const juce::ComboBox& c) const {
         const auto label=juce::String(choiceIndex(c)==0?"RANGE":choiceIndex(c)==1?"KEY":"SCALE");
-        const int top=17+int(std::ceil(font(10.f,true).getStringWidthFloat(label)));
-        const int bottom=14+int(std::ceil(font(13.f,true).getStringWidthFloat(c.getText())));
+        const int top=17+int(std::ceil(captionTypeface(10.f).getStringWidthFloat(label)));
+        const int bottom=14+int(std::ceil(font(13.f,false).getStringWidthFloat(c.getText())));
         return std::max({44,top+6,bottom+6});
     }
     void resized() override{
         auto body=getLocalBounds().reduced(10);
-        body.removeFromTop(57);
+        body.removeFromTop(headerHeight-2);
         if(body.isEmpty())return;
         constexpr int utilityH=44;
-        constexpr int labelH=18;
+        constexpr int labelH=16;
         constexpr int gap=8;
         std::array<int,4> widths{utilityWidth(choices[0]),utilityWidth(choices[1]),
                                  utilityWidth(choices[2]),78};
@@ -509,24 +507,22 @@ public:
         }
         const int utilityTotal=utilityH+(wrap?utilityH:0);
         const bool landscape=getWidth()>getHeight()*1.15f;
-        const int available=std::max(1,body.getHeight()-utilityTotal-10);
+        const int available=std::max(1,body.getHeight()-utilityTotal-6);
         int heroD=0,sideD=0,knobHeight=0;
         if(landscape){
             heroD=std::max(1,std::min(available, (body.getWidth()-2*gap)*100/224));
             sideD=std::max(1,heroD*60/100);
             knobHeight=std::max(heroD,sideD+labelH);
         }else{
-            heroD=std::max(1,std::min(body.getWidth()*68/100,(available-labelH-gap)*100/148));
+            heroD=std::max(1,std::min(body.getWidth()*73/100,(available-labelH-gap)*100/148));
             sideD=std::max(1,heroD*48/100);
             knobHeight=heroD+gap+labelH+sideD;
         }
-        const int clusterH=std::min(body.getHeight(),knobHeight+10+utilityTotal);
+        const int clusterH=std::min(body.getHeight(),knobHeight+6+utilityTotal);
         auto cluster=body.withSizeKeepingCentre(body.getWidth(),clusterH);
-        if(!landscape){
-            // On tall phones, cap the gap below branding and leave the
-            // remaining space available for an unobstructed A4 popover.
-            cluster.setY(body.getY()+std::min(28,std::max(0,(body.getHeight()-clusterH)/2)));
-        }
+        // Anchor the instruments just below the header in both orientations.
+        // Do not vertically center a short control group inside a tall panel.
+        cluster.setY(body.getY()+std::min(3,std::max(0,body.getHeight()-clusterH)));
         auto knobArea=cluster.removeFromTop(knobHeight);
         auto side=[&](juce::Rectangle<int> bounds,int i){
             labels[size_t(i-1)].setBounds(bounds.removeFromTop(labelH));
@@ -549,7 +545,7 @@ public:
             row.removeFromLeft(sideGap);
             side(row.removeFromLeft(sideD),2);
         }
-        cluster.removeFromTop(10);
+        cluster.removeFromTop(6);
         auto row=cluster.removeFromTop(utilityH).withSizeKeepingCentre(rowWidth,utilityH);
         for(size_t i=0;i<3;++i){
             choices[i].setBounds(row.removeFromLeft(widths[i]));
