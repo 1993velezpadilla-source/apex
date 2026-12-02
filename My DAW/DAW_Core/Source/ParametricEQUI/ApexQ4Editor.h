@@ -539,7 +539,7 @@ public:
         addAndMakeVisible (category);
         category.addItem ("All presets", 1);
         category.setSelectedId (1, juce::dontSendNotification);
-        category.onChange = [this] { filter(); };
+        category.onChange = [this] { recentOrder = recents; filter(); };
         addAndMakeVisible (list);
         list.setModel (this);
         list.setRowHeight (44);
@@ -573,6 +573,7 @@ public:
         for (int i = 0; i < categories.size(); ++i)
             category.addItem (categories[i], i + 4);
         category.setSelectedId (1, juce::dontSendNotification);
+        recentOrder = recents;
         filter();
     }
     void setActive (int id) { activeId = id; syncFavorite(); list.repaint(); }
@@ -580,6 +581,9 @@ public:
     {
         favorites = std::move (stars);
         recents = std::move (recent);
+        // Freeze traversal order while auditioning Recent presets. Updating
+        // the persisted MRU must not make Next bounce between two entries.
+        if (category.getSelectedId() != 3) recentOrder = recents;
         filter();
     }
     static juce::String keyFor (const Entry& entry)
@@ -642,7 +646,12 @@ public:
         return false;
     }
     void setSearchForTesting (const juce::String& q) { search.setText (q, false); filter(); }
-    void setCategoryForTesting (const juce::String& name) { category.setText (name, juce::dontSendNotification); filter(); }
+    void setCategoryForTesting (const juce::String& name)
+    {
+        category.setText (name, juce::dontSendNotification);
+        recentOrder = recents;
+        filter();
+    }
     int visibleCountForTesting() const { return static_cast<int> (visible.size()); }
     int visibleIdForTesting (int row) const
     {
@@ -663,7 +672,7 @@ private:
             const int categoryId = category.getSelectedId();
             const auto key = keyFor (entries[i]);
             bool match = categoryId <= 1 || (categoryId == 2 && favorites.contains (key, true))
-                || (categoryId == 3 && recents.contains (key, true))
+                || (categoryId == 3 && recentOrder.contains (key, true))
                 || (categoryId >= 4 && entries[i].category == category.getText());
             for (const auto& word : words)
                 if (word.isNotEmpty() && ! haystack.containsIgnoreCase (word)) match = false;
@@ -672,8 +681,8 @@ private:
         if (category.getSelectedId() == 3)
             std::stable_sort (visible.begin(), visible.end(), [this] (std::size_t a, std::size_t b)
             {
-                return recents.indexOf (keyFor (entries[a]), true)
-                    < recents.indexOf (keyFor (entries[b]), true);
+                return recentOrder.indexOf (keyFor (entries[a]), true)
+                    < recentOrder.indexOf (keyFor (entries[b]), true);
             });
         list.deselectAllRows();
         list.updateContent();
@@ -737,12 +746,28 @@ private:
     void returnKeyPressed (int row) override { choose (row); }
     std::vector<Entry> entries;
     std::vector<std::size_t> visible;
-    juce::StringArray favorites, recents;
+    juce::StringArray favorites, recents, recentOrder;
     int activeId = -1;
     juce::TextEditor search;
     juce::ComboBox category;
     juce::ListBox list;
     juce::TextButton previous { "< Prev" }, next { "Next >" }, manage { "Options" }, done { "X" }, favorite { "Fav +" };
+};
+
+// Full-editor input shield, underneath the preset browser only.
+// A dismissal consumes the initiating pointer event instead of editing EQ.
+class PrismPresetScrim final : public juce::Component
+{
+public:
+    std::function<void()> dismiss;
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (juce::Colours::black.withAlpha (0.28f));
+    }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (dismiss) dismiss();
+    }
 };
 
 class ApexQ4Editor final : public juce::AudioProcessorEditor,
@@ -773,7 +798,11 @@ public:
         attach (presetNext_, ">");
         presetPrevious_.setTooltip ("Previous factory preset");
         presetNext_.setTooltip ("Next factory preset");
+        addChildComponent (presetScrim_);
         addChildComponent (presetBrowser_);
+        presetScrim_.setAlwaysOnTop (true);
+        presetBrowser_.setAlwaysOnTop (true);
+        presetScrim_.dismiss = [this] { closePresetBrowser(); };
         presetBrowser_.recall = [this] (int id) { return recallBrowserPreset (id); };
         presetBrowser_.toggleFavorite = [this] (int id)
         {
@@ -782,8 +811,8 @@ public:
             if (! nav.toggleFavorite (key)) { presetError ("Unable to update Favorites."); return; }
             presetBrowser_.setNavigation (nav.favorites, nav.recents);
         };
-        presetBrowser_.close = [this] { presetBrowser_.setVisible (false); };
-        presetBrowser_.options = [this] { presetBrowser_.setVisible (false); openPresetActions(); };
+        presetBrowser_.close = [this] { closePresetBrowser(); };
+        presetBrowser_.options = [this] { closePresetBrowser(); openPresetActions(); };
         attach (phase_, "Zero Latency");
         attach (analyzer_, "ANALYZER: PRE + POST");
         attach (displayRange_, "12 dB");
@@ -1061,6 +1090,7 @@ public:
             presetNext_.setBounds (presetSlot.removeFromRight (32));
             preset_.setBounds (presetSlot);
         }
+        presetScrim_.setBounds (getLocalBounds());
         presetBrowser_.setBounds (getLocalBounds().reduced (6)
             .withSizeKeepingCentre (std::min (520, std::max (1, w - 12)),
                                     std::min (560, std::max (1, h - 12))));
@@ -2072,7 +2102,7 @@ public:
         const int code = key.getKeyCode();
         if (presetBrowser_.isVisible())
         {
-            if (code == juce::KeyPress::escapeKey) presetBrowser_.setVisible (false);
+            if (code == juce::KeyPress::escapeKey) closePresetBrowser();
             else if (code == '[') presetBrowser_.step (-1);
             else if (code == ']') presetBrowser_.step (1);
             return true;
@@ -2451,6 +2481,11 @@ public:
     void resetAllBandsForTesting() { resetToFlat(); }
     bool loadFactoryPresetForTesting (int index) { return loadFactoryPreset (index); }
     PrismPresetBrowser& presetBrowserForTesting() { return presetBrowser_; }
+    bool presetScrimVisibleForTesting() const { return presetScrim_.isVisible(); }
+    juce::Rectangle<int> presetScrimBoundsForTesting() const { return presetScrim_.getBounds(); }
+    void dismissPresetScrimForTesting() { if (presetScrim_.dismiss) presetScrim_.dismiss(); }
+    bool applyUserPresetStateForTesting (const std::array<float, kNumParameters>& state)
+    { return applyUserPresetState (state, "Test Preset"); }
     void togglePresetBrowserForTesting() { togglePresetBrowser(); }
     void stepFactoryPresetForTesting (int direction) { stepFactoryPreset (direction); }
     juce::String activePresetNameForTesting() const { return activePresetName_; }
@@ -5354,7 +5389,22 @@ private:
     {
         PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
         auto state = store.load (name);
-        if (! state) return false;
+        return state.has_value() && applyUserPresetState (*state, name);
+    }
+    bool applyUserPresetState (Snapshot state, const juce::String& name)
+    {
+        // Custom files can contain spectral bands too. Reject before history,
+        // gestures or parameters change if the required engine is unavailable.
+        for (int band = 0; band < kMaxBands; ++band)
+        {
+            const auto enabled = [&](int id) { return state[static_cast<std::size_t> (id)] >= 0.5f; };
+            if (enabled (parameterIndex (band, BandParameterOffset::Enabled))
+                && ! enabled (parameterIndex (band, BandParameterOffset::Bypass))
+                && enabled (dynamicParameterIndex (band, DynamicBandOffset::Enable))
+                && enabled (spectralBandParameterIndex (band))
+                && ! spectralPresetsReady())
+                return false;
+        }
         invalidateDetectorMenu();
         ++slopeMenuSerial_;
         slope_.cancelPointer();
@@ -5369,8 +5419,8 @@ private:
         // Loading a preset must not arm new latency while recording, or
         // un-bypass a plugin the user intentionally disabled.
         for (int id : { kPhaseModeParameter, kSpectralArmParameter, kGlobalBypassParameter })
-            (*state)[static_cast<std::size_t> (id)] = param (id)->getValue();
-        applyPresetSnapshot (*state);
+            state[static_cast<std::size_t> (id)] = param (id)->getValue();
+        applyPresetSnapshot (state);
         rememberPreset (-1, name);
         return true;
     }
@@ -5503,15 +5553,21 @@ private:
         const int index = id - 1000;
         if (index < 0 || index >= browserUserNames_.size()) return false;
         if (! loadUserPreset (browserUserNames_[index]))
-        { presetError ("Preset is missing or invalid."); return false; }
+        { presetError ("Preset is missing, invalid, or requires the prepared spectral engine."); return false; }
         activePresetId_ = id;
         presetBrowser_.setActive (id);
         recordPresetNavigation (browserPresetKey (id));
         return true;
     }
+    void closePresetBrowser()
+    {
+        presetBrowser_.setVisible (false);
+        presetScrim_.setVisible (false);
+        if (isShowing()) grabKeyboardFocus();
+    }
     void togglePresetBrowser()
     {
-        if (presetBrowser_.isVisible()) { presetBrowser_.setVisible (false); return; }
+        if (presetBrowser_.isVisible()) { closePresetBrowser(); return; }
         std::vector<PrismPresetBrowser::Entry> items;
         for (int i = 0; i < static_cast<int> (factoryNames.size()); ++i)
             items.push_back ({ 100 + i, factoryNames[static_cast<std::size_t> (i)],
@@ -5528,6 +5584,8 @@ private:
         presetBrowser_.setEntries (std::move (items), selectedId);
         PrismPresetNavigation nav (PrismUserPresetStore::defaultDirectory());
         presetBrowser_.setNavigation (nav.favorites, nav.recents);
+        presetScrim_.setVisible (true);
+        presetScrim_.toFront (false);
         presetBrowser_.setVisible (true);
         presetBrowser_.toFront (false);
     }
@@ -5616,7 +5674,7 @@ private:
                         {
                             if (e->loadUserPreset (name))
                                 e->recordPresetNavigation (PrismPresetNavigation::userKey (name));
-                            else e->presetError ("Preset is missing or has an invalid format.");
+                            else e->presetError ("Preset is missing, invalid, or requires the prepared spectral engine.");
                         }
                         if (action == 2) e->promptUserPresetName (name);
                         if (action == 3) e->confirmDeleteUserPreset (name);
@@ -5764,6 +5822,7 @@ private:
                          unifiedDynamicBounds_ {}, bootEyeBounds_ {};
     juce::TextButton undo_, redo_, compare_, copy_, preset_, phase_,
         analyzer_, displayRange_, globalBypass_, autoGain_, presetPrevious_, presetNext_;
+    PrismPresetScrim presetScrim_;
     PrismPresetBrowser presetBrowser_;
     juce::StringArray browserUserNames_;
     juce::String activePresetName_;
