@@ -99,8 +99,8 @@ private:
     juce::Rectangle<int> safeBounds() const {
         auto local=getLocalBounds();
         if(getPeer())if(auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds())){
-            auto safe=display->userArea;
-            display->safeAreaInsets.subtractFrom(safe);
+            // Insets are relative to totalArea, not the already reduced userArea.
+            auto safe=display->userArea.getIntersection(display->safeAreaInsets.subtractedFrom(display->totalArea));
             const auto origin=getScreenBounds().getPosition();
             local=local.getIntersection(safe.translated(-origin.x,-origin.y));
         }
