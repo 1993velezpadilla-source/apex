@@ -10,6 +10,7 @@
 #include "../SoundEngineCore/ApexClipGainFadeCore.h"
 #include "../SoundEngineCore/PlaylistCallbackAudit.h"
 #include "../SoundEngineCore/PlaylistAuditSession.h"
+#include <array>
 #include "AudioFileManager.h"
 #include "VolumeRampCore.h"
 #include "ConnectionGainRampCore.h"
@@ -141,6 +142,7 @@ public:
         playlistAuditTrackId_.clear();
         playlistAuditProofKnown_=false;
         playlistAuditProofEligible_=false;
+        playlistAuditClipStamps_.clear();
         playlistCallbackAudit_=std::move(audit);
     }
 
@@ -180,7 +182,7 @@ public:
     // Never inspect the audio-thread ramp maps while callbacks can run.
     // Check per-clip processing attachments in a stable, drained interval.
     // Recheck track-wide attachment/steady-ramp eligibility each drained tick.
-    // Other clip edits still require their normal revision/invalidation.
+    // Compare exact render parameters and audible order, not UI metadata.
     SoundEngine::PlaylistAuditSession::Status tickDrainedPlaylistAuditForTests(
         uint64_t revision,bool callbacksDrained,bool stable)
     {
@@ -247,6 +249,7 @@ public:
         // forces a fresh capture even if editor/visibility/cache revisions
         // did not advance (e.g. Vocal Tune or automation attachment edits).
         bool eligible=true;
+        std::vector<PlaylistAuditClipStamp> stamps;
         {
             const juce::ScopedLock lock(clips_->getLock());
             for(auto* item:clips_->getClipsOnTrack(playlistAuditTrackId_))
@@ -255,13 +258,16 @@ public:
                 if(item->isMuted() || !item->isPlaylistAudible())continue;
                 const auto* clip=dynamic_cast<const AudioClip*>(item);
                 if(!clip){eligible=false;break;}
+                stamps.push_back(playlistAuditClipStamp(*clip));
                 const auto result=proof(*clip);
                 if(!result.attachmentsAbsent || !result.steadyGainAndPan)
                 {eligible=false;break;}
             }
         }
-        if(!playlistAuditProofKnown_ || eligible!=playlistAuditProofEligible_)
+        if(!playlistAuditProofKnown_ || eligible!=playlistAuditProofEligible_ ||
+           stamps!=playlistAuditClipStamps_)
             playlistAuditSession_->invalidate();
+        playlistAuditClipStamps_=std::move(stamps);
         playlistAuditProofKnown_=true;
         playlistAuditProofEligible_=eligible;
         // If eligibility is absent, the complete capture must fail; a
@@ -1298,6 +1304,35 @@ private:
     TrackID playlistAuditTrackId_;
     bool playlistAuditProofKnown_=false;
     bool playlistAuditProofEligible_=false;
+    // Exact, control-thread-only identity input stamp. No hashes, no
+    // serializing UI properties, and no reads from the audio callback.
+    struct PlaylistAuditClipStamp
+    {
+        ClipID id;
+        juce::String lane;
+        std::array<int64_t,10> geometry;
+        std::array<float,6> parameters;
+        std::array<bool,5> flags;
+        bool operator==(const PlaylistAuditClipStamp& other) const noexcept
+        {
+            return id==other.id && lane==other.lane &&
+                   geometry==other.geometry && parameters==other.parameters &&
+                   flags==other.flags;
+        }
+    };
+    static PlaylistAuditClipStamp playlistAuditClipStamp(const AudioClip& clip)
+    {
+        return {clip.getID(),clip.getPlaylistId(),
+            {clip.getStartPosition(),clip.getLength(),clip.getSourceOffset(),
+             clip.getSourceStartSample(),clip.getSourceEndSample(),
+             clip.getFadeInLength(),clip.getFadeOutLength(),
+             clip.getFadeInCurve(),clip.getFadeOutCurve(),clip.getTimePitchMode()},
+            {clip.getGain(),clip.getClipPan(),clip.getPitch(),clip.getTimeStretch(),
+             clip.getFineTuneCents(),clip.getFormantSemitones()},
+            {clip.isReversed(),clip.hasBakedStereoMix(),clip.getPreserveFormants(),
+             clip.isPeakNormalizeActive(),clip.getAutoCrossfadeState().hasAnyRange()}};
+    }
+    std::vector<PlaylistAuditClipStamp> playlistAuditClipStamps_;
     // Published plugin-chain map (C3). pluginChainsBlockSnap_ is refreshed
     // once per block in processWithSnapshot() and used by all chain lookups.
     std::shared_ptr<const PluginChainSnapshotMap> pluginChainsSnapshot_;
