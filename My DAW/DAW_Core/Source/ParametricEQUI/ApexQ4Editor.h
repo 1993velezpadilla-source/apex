@@ -537,6 +537,11 @@ public:
         };
         search.onEscapeKey = [this] { if (close) close(); };
         addAndMakeVisible (category);
+        category.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff241923));
+        category.setColour (juce::ComboBox::outlineColourId, juce::Colour (0xff584050));
+        category.setColour (juce::ComboBox::textColourId, juce::Colour (0xfff2f4fa));
+        category.setColour (juce::ComboBox::arrowColourId, juce::Colour (0xffffbb67));
+        category.setColour (juce::ComboBox::focusedOutlineColourId, juce::Colour (0xffff1678));
         category.addItem ("All presets", 1);
         category.setSelectedId (1, juce::dontSendNotification);
         category.onChange = [this] { recentOrder = recents; filter(); };
@@ -546,6 +551,10 @@ public:
         list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff120d15));
         list.setColour (juce::ListBox::outlineColourId, juce::Colour (0xff493442));
         list.setOutlineThickness (1);
+        list.getViewport()->getVerticalScrollBar().setColour (
+            juce::ScrollBar::thumbColourId, juce::Colour (0xffc04b83));
+        list.getViewport()->getVerticalScrollBar().setColour (
+            juce::ScrollBar::trackColourId, juce::Colour (0xff211921));
         for (auto* b : { &previous, &next, &manage, &done, &favorite })
             addAndMakeVisible (*b);
         previous.onClick = [this] { step (-1); };
@@ -629,6 +638,9 @@ public:
         g.fillAll (juce::Colour (0xff171019));
         g.setColour (juce::Colour (0xffff1678).withAlpha (0.55f));
         g.drawRect (getLocalBounds(), 1);
+    }
+    void paintOverChildren (juce::Graphics& g) override
+    {
         if (visible.empty())
         {
             g.setColour (juce::Colour (0xffa6adbc));
