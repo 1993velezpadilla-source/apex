@@ -1884,6 +1884,20 @@ private:
                     "no giant inspector covering the entire EQ");
             expect (std::abs (editor->floatingOpacityForTesting() - 0.55f) < 0.0001f,
                     "floating surface uses the approved 55 percent background opacity");
+            // Render the actual production surface over both extremes.
+            // With 55% source alpha the residual underlay difference is
+            // 45% of 255, allowing only normal 8-bit compositing rounding.
+            for (const bool sculpted : { false, true })
+            {
+                const auto dark = editor->floatingSurfacePixelForTesting (juce::Colours::black, sculpted);
+                const auto light = editor->floatingSurfacePixelForTesting (juce::Colours::white, sculpted);
+                for (const int difference : {
+                    int (light.getRed()) - int (dark.getRed()),
+                    int (light.getGreen()) - int (dark.getGreen()),
+                    int (light.getBlue()) - int (dark.getBlue()) })
+                    expect (std::abs (difference - 115) <= 3,
+                        "real floating background paint retains 45 percent of the spectrum beneath it");
+            }
             const auto compactDials = editor->primaryDialBoundsForTesting();
             for (const auto& dial : compactDials)
             {
