@@ -80,6 +80,47 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         return font(n,false).withExtraKerningFactor(.035f);
     }
     static constexpr int headerHeight=40;
+    // A responsive two-column selector bank on tall displays uses real
+    // touch area rather than decorative filler or oversize empty margins.
+    static bool tallPortrait(int w,int h) noexcept {return h>=w*1.5f&&w>=300;}
+    static float digitRunWidth(const juce::String& number,float h){
+        float w=0.f;
+        for(auto c:number)w+=(c=='.'?.34f:.76f)*h;
+        return std::max(0.f,w-.12f*h);
+    }
+    // Original continuous-stroke instrument numerals. All digits share
+    // an advance; their chamfered corners echo the APEX vector wordmark.
+    static void drawInstrumentNumber(juce::Graphics& g,const juce::String& number,
+                                     juce::Rectangle<float> area,float h){
+        float x=area.getCentreX()-digitRunWidth(number,h)*.5f;
+        const float y=area.getCentreY()-h*.5f;
+        g.setColour(ink());
+        for(auto c:number){
+            if(c=='.'){
+                g.fillRoundedRectangle(x+.035f*h,y+.86f*h,.13f*h,.13f*h,.025f*h);
+                x+=.34f*h;continue;
+            }
+            juce::Path glyph;
+            auto m=[&](float a,float b){glyph.startNewSubPath(a,b);};
+            auto l=[&](float a,float b){glyph.lineTo(a,b);};
+            switch(c){
+                case '0':m(.15f,0);l(.47f,0);l(.62f,.15f);l(.62f,.85f);l(.47f,1);l(.15f,1);l(0,.85f);l(0,.15f);glyph.closeSubPath();break;
+                case '1':m(.12f,.21f);l(.33f,0);l(.33f,1);m(.09f,1);l(.58f,1);break;
+                case '2':m(0,.17f);l(.17f,0);l(.46f,0);l(.62f,.16f);l(.62f,.39f);l(0,.84f);l(0,1);l(.62f,1);break;
+                case '3':m(0,.13f);l(.14f,0);l(.46f,0);l(.62f,.16f);l(.62f,.39f);l(.49f,.5f);l(.62f,.61f);l(.62f,.84f);l(.46f,1);l(.14f,1);l(0,.87f);m(.23f,.5f);l(.49f,.5f);break;
+                case '4':m(.46f,0);l(0,.66f);l(.62f,.66f);m(.46f,.38f);l(.46f,1);break;
+                case '5':m(.62f,0);l(0,0);l(0,.45f);l(.46f,.45f);l(.62f,.61f);l(.62f,.84f);l(.46f,1);l(.14f,1);l(0,.86f);break;
+                case '6':m(.62f,.12f);l(.46f,0);l(.15f,0);l(0,.16f);l(0,.85f);l(.15f,1);l(.47f,1);l(.62f,.85f);l(.62f,.61f);l(.47f,.46f);l(.15f,.46f);l(0,.61f);break;
+                case '7':m(0,0);l(.62f,0);l(.21f,1);break;
+                case '8':m(.15f,.5f);l(0,.35f);l(0,.15f);l(.15f,0);l(.47f,0);l(.62f,.15f);l(.62f,.35f);l(.47f,.5f);l(.62f,.65f);l(.62f,.85f);l(.47f,1);l(.15f,1);l(0,.85f);l(0,.65f);glyph.closeSubPath();m(.15f,.5f);l(.47f,.5f);break;
+                case '9':m(.62f,.39f);l(.47f,.54f);l(.15f,.54f);l(0,.39f);l(0,.15f);l(.15f,0);l(.47f,0);l(.62f,.15f);l(.62f,.84f);l(.46f,1);l(.15f,1);l(0,.88f);break;
+                default:break;
+            }
+            glyph.applyTransform(juce::AffineTransform::scale(h).translated(x,y));
+            g.strokePath(glyph,juce::PathStrokeType(std::max(1.f,h*.092f),juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            x+=.76f*h;
+        }
+    }
     static juce::Colour accent(int i){return i==0?magenta():i==1?cyan():violet();}
     static int choiceIndex(const juce::ComboBox& c){
         return c.getComponentID()=="range"?0:c.getComponentID()=="key"?1:2;
@@ -138,16 +179,16 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
             // Input-energy halo, independent of the parameter position.
             // Remains dark when no audio is received.
             if(voice>.005f){
-                const float glow=voice*(hero?1.f:.42f);
-                for(int i=0;i<3;++i){
-                    const float outer=radius+1.f+float(i);
-                    juce::ColourGradient spectrum(a.withAlpha(glow*.38f),r.getX(),c.y,
-                        (hero?cyan():a).withAlpha(glow*.38f),r.getRight(),c.y,false);
-                    if(hero)spectrum.addColour(.5,ink().withAlpha(glow*.24f));
-                    g.setGradientFill(spectrum);
-                    juce::Path edge;edge.addCentredArc(c.x,c.y,outer,outer,0.f,-1.4f,1.4f,true);
-                    g.strokePath(edge,juce::PathStrokeType(1.f));
-                }
+                const float glow=voice*(hero?1.f:.48f);
+                const float outer=radius+1.f;
+                juce::Path edge;edge.addCentredArc(c.x,c.y,outer,outer,0.f,-1.75f,1.75f,true);
+                juce::ColourGradient spectrum(a.withAlpha(glow),r.getX(),c.y,
+                    (hero?cyan():a).withAlpha(glow),r.getRight(),c.y,false);
+                if(hero)spectrum.addColour(.5,ink().withAlpha(glow*.65f));
+                g.setGradientFill(spectrum);
+                g.strokePath(edge,juce::PathStrokeType(6.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+                g.setColour(base().withAlpha(.60f));g.strokePath(edge,juce::PathStrokeType(4.5f));
+                g.setGradientFill(spectrum);g.strokePath(edge,juce::PathStrokeType(1.7f));
             }
             // Layered graphite construction, a directional metallic bevel
             // and satin face, drawn entirely with native JUCE geometry.
@@ -184,8 +225,9 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
                 const float ir=face.getWidth()*.5f-3.f;
                 if(ir>1.f){
                     energy.addCentredArc(c.x,c.y,ir,ir,0.f,3.14159f-voice*.95f,3.14159f+voice*.95f,true);
-                    g.setColour(magenta().withAlpha(voice*.18f));g.strokePath(energy,juce::PathStrokeType(5.f));
-                    g.setColour(magenta().withAlpha(voice*.9f));g.strokePath(energy,juce::PathStrokeType(1.5f));
+                    g.setColour(magenta().withAlpha(voice*.26f));g.strokePath(energy,juce::PathStrokeType(7.f));
+                    g.setColour(magenta().withAlpha(voice*.53f));g.strokePath(energy,juce::PathStrokeType(3.5f));
+                    g.setColour(magenta().brighter(.30f).withAlpha(voice));g.strokePath(energy,juce::PathStrokeType(1.6f));
                 }
             }
             const float arcR=radius*.86f,stroke=std::max(2.5f,d*.043f);
@@ -255,19 +297,17 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
             }
             const auto number=hero?juce::String(s.getValue(),1):juce::String(juce::roundToInt(s.getValue()*100.));
             const auto unit=juce::String(hero?" ms":"%");
-            const float valueSize=std::clamp(d*(hero?.15f:.22f),12.f,36.f);
-            const auto vf=valueTypeface(valueSize),uf=font(valueSize*.60f);
-            auto valueBounds=face.withHeight(d*.23f).withY(c.y+(hero?-.115f:-.115f)*d).reduced(d*.04f,0);
-            const int nw=int(std::ceil(vf.getStringWidthFloat(number)));
-            const int uw=int(std::ceil(uf.getStringWidthFloat(unit)));
-            if(nw+uw+2<=valueBounds.getWidth()){
-                auto line=valueBounds.toNearestInt().withSizeKeepingCentre(nw+uw+2,valueBounds.toNearestInt().getHeight());
-                g.setColour(ink());g.setFont(vf);g.drawText(number,line.removeFromLeft(nw+1),juce::Justification::centred);
-                g.setColour(muted());g.setFont(uf);g.drawText(unit,line,juce::Justification::centred);
-            }else{
-                g.setColour(ink());g.setFont(vf);
-                g.drawFittedText(number+unit,valueBounds.toNearestInt(),juce::Justification::centred,1);
-            }
+            const float valueSize=std::clamp(d*(hero?.125f:.17f),10.f,31.f);
+            auto valueBounds=face.withHeight(d*.23f).withY(c.y-.115f*d).reduced(d*.04f,0);
+            const auto uf=font(valueSize*.69f);
+            const int uw=int(std::ceil(uf.getStringWidthFloat(unit)))+2;
+            const float digitH=std::min(valueSize,std::max(1.f,(valueBounds.getWidth()-uw-5.f)/digitRunWidth(number,1.f)));
+            const int nw=int(std::ceil(digitRunWidth(number,digitH)))+3;
+            auto line=valueBounds.withSizeKeepingCentre(float(nw+uw+3),valueBounds.getHeight());
+            drawInstrumentNumber(g,number,line.removeFromLeft(float(nw)),digitH);
+            line.removeFromLeft(3.f);
+            g.setColour(muted());g.setFont(uf);
+            g.drawFittedText(unit,line.toNearestInt(),juce::Justification::centred,1);
         }
         juce::Font getComboBoxFont(juce::ComboBox& c) override{
             return valueFont(c);
@@ -539,7 +579,8 @@ public:
         auto body=getLocalBounds().reduced(10);
         body.removeFromTop(headerHeight-2);
         if(body.isEmpty())return;
-        constexpr int utilityH=44;
+        const bool tall=tallPortrait(getWidth(),getHeight());
+        const int utilityH=tall?54:44;
         constexpr int labelH=16;
         constexpr int gap=8;
         std::array<int,4> widths{utilityWidth(choices[0]),utilityWidth(choices[1]),
@@ -554,7 +595,7 @@ public:
             if(*largest<=44)break;
             --*largest;--rowWidth;
         }
-        const int utilityTotal=utilityH+(wrap?utilityH:0);
+        const int utilityTotal=utilityH+((wrap||tall)?utilityH:0)+(tall?6:0);
         const bool landscape=getWidth()>getHeight()*1.15f;
         const int available=std::max(1,body.getHeight()-utilityTotal-6);
         int heroD=0,sideD=0,knobHeight=0;
@@ -563,8 +604,9 @@ public:
             sideD=std::max(1,heroD*60/100);
             knobHeight=std::max(heroD,sideD+labelH);
         }else{
-            heroD=std::max(1,std::min(body.getWidth()*73/100,(available-labelH-gap)*100/148));
-            sideD=std::max(1,heroD*48/100);
+            const int sideRatio=tall?54:48;
+            heroD=std::max(1,std::min(body.getWidth()*(tall?82:73)/100,(available-labelH-gap)*100/(100+sideRatio)));
+            sideD=std::max(1,heroD*sideRatio/100);
             knobHeight=heroD+gap+labelH+sideD;
         }
         const int clusterH=std::min(body.getHeight(),knobHeight+6+utilityTotal);
@@ -595,13 +637,24 @@ public:
             side(row.removeFromLeft(sideD),2);
         }
         cluster.removeFromTop(6);
-        auto row=cluster.removeFromTop(utilityH).withSizeKeepingCentre(rowWidth,utilityH);
-        for(size_t i=0;i<3;++i){
-            choices[i].setBounds(row.removeFromLeft(widths[i]));
-            if(i<2||!wrap)row.removeFromLeft(gap);
+        if(tall){
+            const int colW=(std::min(body.getWidth(),360)-gap)/2;
+            auto row=cluster.removeFromTop(utilityH).withSizeKeepingCentre(2*colW+gap,utilityH);
+            choices[0].setBounds(row.removeFromLeft(colW));row.removeFromLeft(gap);
+            choices[1].setBounds(row);
+            cluster.removeFromTop(6);
+            row=cluster.removeFromTop(utilityH).withSizeKeepingCentre(2*colW+gap,utilityH);
+            choices[2].setBounds(row.removeFromLeft(colW));row.removeFromLeft(gap);
+            settings.setBounds(row);
+        }else{
+            auto row=cluster.removeFromTop(utilityH).withSizeKeepingCentre(rowWidth,utilityH);
+            for(size_t i=0;i<3;++i){
+                choices[i].setBounds(row.removeFromLeft(widths[i]));
+                if(i<2||!wrap)row.removeFromLeft(gap);
+            }
+            if(wrap)settings.setBounds(cluster.removeFromTop(utilityH).withSizeKeepingCentre(78,utilityH));
+            else settings.setBounds(row.removeFromLeft(widths[3]));
         }
-        if(wrap)settings.setBounds(cluster.removeFromTop(utilityH).withSizeKeepingCentre(78,utilityH));
-        else settings.setBounds(row.removeFromLeft(widths[3]));
         if(advanced){
             const int cardW=std::min(258,body.getWidth());
             const int cardH=100;

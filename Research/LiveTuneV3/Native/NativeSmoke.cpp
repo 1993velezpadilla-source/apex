@@ -93,7 +93,10 @@ int main(){
             const auto hero=retuneKnob->getBounds();
             const auto left=humanKnob->getBounds(),right=flexKnob->getBounds();
             const bool landscape=size.x>size.y*1.15f;
-            const int maxSide=landscape?hero.getWidth()*60/100:hero.getWidth()*48/100;
+            const bool tall=size.y>=size.x*1.5f&&size.x>=300;
+            const int maxSide=hero.getWidth()*(landscape?60:tall?54:48)/100;
+            if(tall&&(rangeBox->getY()!=keyBox->getY()||scaleBox->getY()!=settingsButton->getY()||
+                      rangeBox->getBottom()>scaleBox->getY()||size.y-frame.getBottom()>size.y/5))return fail(65,__LINE__);
             if(left.getWidth()>maxSide+1||right.getWidth()>maxSide+1||
                hero.intersects(left)||hero.intersects(right)||left.intersects(right))return fail(43,__LINE__);
             if(landscape&&(left.getRight()+8!=hero.getX()||hero.getRight()+8!=right.getX()))return fail(44,__LINE__);
