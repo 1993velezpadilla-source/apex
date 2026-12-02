@@ -193,13 +193,21 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
             // Layered graphite construction, a directional metallic bevel
             // and satin face, drawn entirely with native JUCE geometry.
             g.setColour(juce::Colour(0xff020306));g.fillEllipse(r.translated(0,2));
-            juce::ColourGradient rim(juce::Colour(0xff677386),c.x,r.getY(),
-                                      juce::Colour(0xff090d15),c.x,r.getBottom(),false);
-            rim.addColour(.18,juce::Colour(0xff394353));
-            rim.addColour(.47,juce::Colour(0xff1b2330));
-            rim.addColour(.78,juce::Colour(0xff101620));
+            juce::ColourGradient rim(juce::Colour(0xff515a69),r.getX()+d*.28f,r.getY(),
+                                      juce::Colour(0xff090c12),r.getRight()-d*.12f,r.getBottom(),false);
+            rim.addColour(.12,juce::Colour(0xff343c49));
+            rim.addColour(.38,juce::Colour(0xff191e28));
+            rim.addColour(.72,juce::Colour(0xff10141c));
+            rim.addColour(.90,juce::Colour(0xff282e39));
             g.setGradientFill(rim);g.fillEllipse(r);
-            g.setColour(juce::Colour(0xff536174).withAlpha(.65f));g.drawEllipse(r.reduced(.6f),1.f);
+            g.setColour(juce::Colour(0xff536174).withAlpha(.42f));g.drawEllipse(r.reduced(.6f),1.f);
+            // Fine directional reflection follows the rim, not the value.
+            juce::Path edgeLight;
+            edgeLight.addCentredArc(c.x,c.y,radius-1.6f,radius-1.6f,0.f,-1.23f,.38f,true);
+            juce::ColourGradient edgeMetal(ink().withAlpha(.04f),r.getX(),c.y,
+                                         ink().withAlpha(.48f),c.x,r.getY(),false);
+            g.setGradientFill(edgeMetal);
+            g.strokePath(edgeLight,juce::PathStrokeType(std::max(1.f,d*.008f)));
             auto shoulder=r.reduced(d*.035f);
             g.setColour(juce::Colour(0xff080b11));g.fillEllipse(shoulder);
             auto ring=r.reduced(d*.052f);
@@ -208,11 +216,24 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
             metal.addColour(.36,juce::Colour(0xff293343));
             g.setGradientFill(metal);g.fillEllipse(ring);
             auto face=r.reduced(d*.108f);
-            juce::ColourGradient satin(juce::Colour(0xff1c2431),c.x,face.getY()+d*.06f,
-                                       juce::Colour(0xff080b12),c.x,face.getBottom(),false);
-            satin.addColour(.44,juce::Colour(0xff111722));
-            satin.addColour(.82,juce::Colour(0xff0a0d15));
+            juce::ColourGradient satin(juce::Colour(0xff252c38),face.getX()+face.getWidth()*.32f,face.getY()+face.getHeight()*.16f,
+                                       juce::Colour(0xff080b12),face.getRight(),face.getBottom(),true);
+            satin.addColour(.30,juce::Colour(0xff1a202b));
+            satin.addColour(.66,juce::Colour(0xff10141d));
+            satin.addColour(.86,juce::Colour(0xff090c13));
             g.setGradientFill(satin);g.fillEllipse(face);
+            // A broad, subdued reflection inside the dial gives depth without
+            // adding chrome or motion to the controls.
+            if(hero&&voice>.005f){
+                juce::Graphics::ScopedSaveState clip(g);
+                juce::Path disc;disc.addEllipse(face);g.reduceClipRegion(disc);
+                juce::ColourGradient bloom(magenta().withAlpha(voice*.095f),face.getX(),c.y,
+                                          magenta().withAlpha(0.f),c.x,c.y,true);
+                g.setGradientFill(bloom);g.fillEllipse(face);
+                juce::ColourGradient cool(cyan().withAlpha(voice*.07f),face.getRight(),c.y,
+                                          cyan().withAlpha(0.f),c.x,c.y,true);
+                g.setGradientFill(cool);g.fillEllipse(face);
+            }
             g.setColour(juce::Colour(0xff04060a));g.drawEllipse(face,1.5f);
             juce::Path bevel;
             bevel.addCentredArc(c.x,c.y,face.getWidth()*.5f-1,face.getHeight()*.5f-1,0.f,-1.05f,1.05f,true);
@@ -553,18 +574,19 @@ public:
         g.setGradientFill(chassis);g.fillRoundedRectangle(b,9.f);
         g.setColour(border().brighter(.12f));g.drawRoundedRectangle(b,9.f,1.f);
         // One-line instrument header. All corner strokes and the old eye are gone.
-        const auto productFont=font(17.f,false).withExtraKerningFactor(.04f);
-        const int productW=int(std::ceil(productFont.getStringWidthFloat("Live Tune")))+2;
+        const auto productFont=font(16.f,true).withExtraKerningFactor(.065f);
+        const int productW=int(std::ceil(productFont.getStringWidthFloat("Live Tune")))+3;
         const float total=78.f+float(productW)+5.f+21.f;
         const float x=b.getCentreX()-total*.5f;
         const float y=b.getY()+9.f;
         wordmark(g,{x,y+4.f,62.f,14.f});
         g.setColour(border().brighter(.23f));g.drawVerticalLine(int(x+69.f),y+2.f,y+20.f);
-        g.setColour(ink());g.setFont(productFont);
+        juce::ColourGradient titleMetal(ink(),x+78.f,y,muted(),x+78.f,y+23.f,false);
+        g.setGradientFill(titleMetal);g.setFont(productFont);
         g.drawText("Live Tune",int(x+78.f),int(y),productW,23,juce::Justification::centredLeft);
         auto rev=juce::Rectangle<float>(x+78.f+productW+5.f,y+4.f,21.f,14.f);
-        g.setColour(raised().brighter(.1f));g.fillRoundedRectangle(rev,3.f);
-        g.setColour(muted());g.setFont(valueTypeface(10.f));g.drawText("V3",rev.toNearestInt(),juce::Justification::centred);
+        g.setColour(magenta().withAlpha(.085f));g.fillRoundedRectangle(rev,3.f);
+        g.setColour(magenta().interpolatedWith(ink(),.34f));g.setFont(valueTypeface(10.f));g.drawText("V3",rev.toNearestInt(),juce::Justification::centred);
         // A single recessed seam, no decorative neon corner marks.
         g.setColour(border());g.drawHorizontalLine(int(b.getY())+headerHeight-3,b.getX()+10,b.getRight()-10);
     }
