@@ -139,6 +139,9 @@ public:
     }
     bool setControls(Controls c) noexcept { return controller.setControls(c); }
     int nominalDelaySamples() const noexcept { return shifter.nominalDelaySamples(); }
+    // Read-only observations, accessed exclusively by the audio producer.
+    int targetNote() const noexcept { return controller.targetNote(); }
+    double detectedHz() const noexcept { return controller.detectedHz(); }
     // Supports identical input/output buffers, not partially overlapping ranges.
     void process(const float* input,float* output,int n) noexcept {
         if(!ready||!input||!output||n<=0)return;

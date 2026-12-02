@@ -164,6 +164,7 @@ public:
         }
     }
     int targetNote() const noexcept { return note; }
+    double detectedHz() const noexcept { return fundamental; }
     int analysisWindow() const noexcept { return activeWindow(); }
     int analysisHop() const noexcept { return hop; }
 };

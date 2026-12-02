@@ -12,6 +12,14 @@ namespace apex::v3::native {
 struct VoiceVisualSignal {
     std::atomic<float> peak{0.f};
     std::atomic<bool> enabled{false};
+    // -1 = no fresh update, 0 = no valid pitch, otherwise both MIDI notes
+    // encoded in one atomic snapshot (detected+1 in high byte, target+1 low).
+    std::atomic<int> notes{-1};
+    static int pack(int input,int target) noexcept {
+        return input>=0&&input<=127&&target>=0&&target<=127?((input+1)<<8)|(target+1):0;
+    }
+    static int inputNote(int packed) noexcept {return packed>0?(packed>>8)-1:-1;}
+    static int targetNote(int packed) noexcept {return packed>0?(packed&255)-1:-1;}
 };
 class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Timer {
     using SliderAttachment=juce::AudioProcessorValueTreeState::SliderAttachment;
@@ -59,6 +67,12 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
     class Skin final : public juce::LookAndFeel_V4 {
     public:
         float voice=0.f;
+        int notePair=0;
+        static juce::String noteName(int midi){
+            static constexpr const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+            if(midi<0||midi>127)return {};
+            return juce::String(names[midi%12])+juce::String(midi/12-1);
+        }
         Skin(){
             setColour(juce::PopupMenu::backgroundColourId,raised());
             setColour(juce::PopupMenu::textColourId,ink());
@@ -160,14 +174,47 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
             g.setColour(a);g.drawLine(px,py,qx,qy,marker);
             g.setColour(a.interpolatedWith(ink(),.72f));g.drawLine(px,py,qx,qy,std::max(1.f,marker*.45f));
             if(hero){
-                g.setColour(muted());g.setFont(font(std::clamp(d*.078f,9.f,16.f),true));
-                g.drawText("RETUNE SPEED",face.withHeight(d*.12f).withY(c.y-d*.15f).toNearestInt(),juce::Justification::centred);
+                // The center now has an upper pitch readout and a compact lower
+                // Retune caption. Display the selected target, not a claim of
+                // measured output pitch (retune/flex/humanize can limit correction).
+                const int detected=VoiceVisualSignal::inputNote(notePair);
+                const int target=VoiceVisualSignal::targetNote(notePair);
+                const float nf=std::clamp(d*.15f,10.f,32.f);
+                auto noteBox=face.withHeight(d*.19f).withY(c.y-d*.28f).reduced(d*.10f,0);
+                if(target>=0){
+                    const auto from=noteName(detected);
+                    const auto to=noteName(target);
+                    const auto noteFont=font(nf,true);
+                    const auto fromFont=font(nf*.69f);
+                    const int toW=int(std::ceil(noteFont.getStringWidthFloat(to)))+3;
+                    const int fromW=int(std::ceil(fromFont.getStringWidthFloat(from)))+3;
+                    const int arrowW=std::max(9,int(nf*.72f));
+                    const int total=fromW+arrowW+toW+4;
+                    if(detected!=target&&total<=noteBox.getWidth()){
+                        auto row=noteBox.toNearestInt().withSizeKeepingCentre(total,noteBox.toNearestInt().getHeight());
+                        g.setFont(fromFont);g.setColour(muted());g.drawText(from,row.removeFromLeft(fromW),juce::Justification::centred);
+                        auto arrow=row.removeFromLeft(arrowW).toFloat();
+                        const auto cp=arrow.getCentre();
+                        juce::Path path;path.startNewSubPath(cp.x-4.f,cp.y);path.lineTo(cp.x+4.f,cp.y);
+                        path.startNewSubPath(cp.x+1.f,cp.y-3.f);path.lineTo(cp.x+4.f,cp.y);path.lineTo(cp.x+1.f,cp.y+3.f);
+                        g.setColour(cyan().withAlpha(.8f));g.strokePath(path,juce::PathStrokeType(1.15f));
+                        g.setFont(noteFont);g.setColour(cyan());g.drawFittedText(to,row,juce::Justification::centred,1);
+                    }else{
+                        g.setFont(noteFont);g.setColour(cyan());g.drawFittedText(to,noteBox.toNearestInt(),juce::Justification::centred,1);
+                    }
+                    g.setColour(cyan().withAlpha(.52f));g.drawHorizontalLine(int(noteBox.getBottom()),c.x-d*.055f,c.x+d*.055f);
+                }else{
+                    g.setColour(muted().withAlpha(.45f));g.setFont(font(nf*.75f));
+                    g.drawText("--",noteBox.toNearestInt(),juce::Justification::centred);
+                }
+                g.setColour(muted());g.setFont(font(std::clamp(d*.052f,8.f,12.f),true).withExtraKerningFactor(.06f));
+                g.drawFittedText("RETUNE SPEED",face.withHeight(d*.10f).withY(c.y+d*.14f).reduced(d*.09f,0).toNearestInt(),juce::Justification::centred,1);
             }
             const auto number=hero?juce::String(s.getValue(),1):juce::String(juce::roundToInt(s.getValue()*100.));
             const auto unit=juce::String(hero?" ms":"%");
             const float valueSize=std::clamp(d*(hero?.15f:.22f),12.f,36.f);
             const auto vf=font(valueSize,true),uf=font(valueSize*.65f);
-            auto valueBounds=face.withHeight(d*.27f).withY(c.y+(hero?-.005f:-.135f)*d).reduced(d*.04f,0);
+            auto valueBounds=face.withHeight(d*.23f).withY(c.y+(hero?-.115f:-.115f)*d).reduced(d*.04f,0);
             const int nw=int(std::ceil(vf.getStringWidthFloat(number)));
             const int uw=int(std::ceil(uf.getStringWidthFloat(unit)));
             if(nw+uw+2<=valueBounds.getWidth()){
@@ -252,6 +299,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
     };
     VoiceVisualSignal& visual;
     Skin theme;
+    int framesWithoutNote=0;
     void timerCallback() override {
         const bool visible=isShowing();
         visual.enabled.store(visible,std::memory_order_relaxed);
@@ -259,10 +307,19 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         const float target=visible?std::sqrt(std::clamp(peak,0.f,1.f)):0.f;
         const float next=theme.voice+(target-theme.voice)*(target>theme.voice?.68f:.20f);
         const float settled=next<.005f?0.f:next;
-        if(std::abs(settled-theme.voice)<.004f&&settled!=0.f)return;
-        if(settled==theme.voice)return;
-        theme.voice=settled;
-        if(visible)for(size_t i=0;i<3;++i)knobs[i].repaint();
+        const int fresh=visual.notes.exchange(-1,std::memory_order_relaxed);
+        int nextPair=theme.notePair;
+        if(!visible){nextPair=0;framesWithoutNote=0;}
+        else if(fresh>=0){nextPair=fresh;framesWithoutNote=0;}
+        else if(++framesWithoutNote>=5){nextPair=0;framesWithoutNote=5;}
+        const bool notesChanged=nextPair!=theme.notePair;
+        theme.notePair=nextPair;
+        const bool levelChanged=std::abs(settled-theme.voice)>=.004f||(settled==0.f&&theme.voice!=0.f);
+        if(levelChanged)theme.voice=settled;
+        if(visible){
+            if(levelChanged)for(size_t i=0;i<3;++i)knobs[i].repaint();
+            else if(notesChanged)knobs[0].repaint();
+        }
     }
     std::array<juce::Slider,4> knobs;
     std::array<juce::ComboBox,3> choices;
@@ -337,7 +394,7 @@ public:
         setWantsKeyboardFocus(true);
         setResizable(true,true);setResizeLimits(300,220,1600,1200);setSize(420,520);setAdvanced(false);startTimerHz(30);
     }
-    ~ResearchEditor() override{stopTimer();visual.enabled.store(false,std::memory_order_relaxed);visual.peak.store(0.f,std::memory_order_relaxed);setLookAndFeel(nullptr);}
+    ~ResearchEditor() override{stopTimer();visual.enabled.store(false,std::memory_order_relaxed);visual.peak.store(0.f,std::memory_order_relaxed);visual.notes.store(0,std::memory_order_relaxed);setLookAndFeel(nullptr);}
     void setAdvanced(bool open){
         advanced=open;
         calibrationCard.setVisible(open);

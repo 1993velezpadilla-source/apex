@@ -48,9 +48,10 @@ public:
     void reset() override{
         ready=engine->prepare(sr,TransportProfile::Standard25ms,AcquisitionProfile::ExperimentalRecent10ms);
         visual.peak.store(0.f,std::memory_order_relaxed);
+        visual.notes.store(0,std::memory_order_relaxed);
         bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;
     }
-    void releaseResources() override{ready=false;visual.peak.store(0.f,std::memory_order_relaxed);bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;}
+    void releaseResources() override{ready=false;visual.peak.store(0.f,std::memory_order_relaxed);visual.notes.store(0,std::memory_order_relaxed);bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;}
     void processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,false);}
     void processBlockBypassed(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,true);}
     double getTailLengthSeconds() const override{return .06;}
@@ -145,7 +146,19 @@ private:
             float previous=visual.peak.load(std::memory_order_relaxed);
             for(int attempt=0;attempt<2&&previous<peak;++attempt)
                 if(visual.peak.compare_exchange_strong(previous,peak,std::memory_order_relaxed))break;
-        }else visual.peak.store(0.f,std::memory_order_relaxed);
+            int pair=0;
+            const double hz=engine->detectedHz();
+            const int target=engine->targetNote();
+            if(inputPeak>1.e-4f&&std::isfinite(hz)&&hz>0.&&target>=0){
+                const double midi=69.+12.*std::log2(hz/c.a4);
+                if(std::isfinite(midi)&&midi>=-.5&&midi<127.5)
+                    pair=VoiceVisualSignal::pack(int(std::lround(midi)),target);
+            }
+            visual.notes.store(pair,std::memory_order_relaxed);
+        }else{
+            visual.peak.store(0.f,std::memory_order_relaxed);
+            visual.notes.store(0,std::memory_order_relaxed);
+        }
     }
 };
 }
