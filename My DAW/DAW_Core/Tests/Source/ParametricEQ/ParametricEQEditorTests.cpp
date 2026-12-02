@@ -76,6 +76,7 @@ public:
         testSearchablePresetBrowser();
         testPresetNavigationHistory();
         testPresetBrowserSafety();
+        testEmbeddedPresetSheets();
         testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
@@ -332,6 +333,61 @@ private:
         browser.recall = [&] (int id) { recalled = id; return true; };
         browser.chooseForTesting (0);
         expectEquals (recalled, 112);
+    }
+    void testEmbeddedPresetSheets()
+    {
+        beginTest ("preset confirmations and text entry stay inside the plugin, with cancel and keyboard actions");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        auto& sheet = editor->presetSheetForTesting();
+        const auto workspace = juce::SystemStats::getEnvironmentVariable ("GITHUB_WORKSPACE", {});
+        for (const auto size : { juce::Point<int> { 320, 568 }, juce::Point<int> { 900, 300 },
+                                 juce::Point<int> { 1280, 720 } })
+        {
+            editor->setSize (size.x, size.y);
+            for (bool naming : { false, true })
+            {
+                if (naming) editor->showPresetSaveForTesting();
+                else editor->showPresetErrorForTesting();
+                expect (sheet.isVisible());
+                expect (sheet.getParentComponent() == editor.get());
+                expect (! sheet.isOnDesktop());
+                expect (editor->getLocalBounds().contains (sheet.getBounds()));
+                expect (editor->presetScrimVisibleForTesting());
+                if (workspace.isNotEmpty())
+                {
+                    const auto dir = juce::File (workspace).getChildFile ("apex-eq-ui-snapshots");
+                    expect (dir.createDirectory().wasOk());
+                    juce::Image image (juce::Image::RGB, size.x, size.y, true);
+                    { juce::Graphics g (image); editor->paintEntireComponent (g, false); }
+                    const auto file = dir.getChildFile (juce::String ("APEX-EQ-PRESET-SHEET-")
+                        + (naming ? "SAVE-" : "NOTICE-") + juce::String (size.x)
+                        + "x" + juce::String (size.y) + ".png");
+                    auto stream = file.createOutputStream();
+                    expect (stream != nullptr);
+                    if (stream != nullptr)
+                    { juce::PNGImageFormat png; expect (png.writeImageToStream (image, *stream)); }
+                }
+                sheet.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+                expect (! sheet.isVisible());
+                expect (! editor->presetScrimVisibleForTesting());
+            }
+        }
+        int callbacks = 0;
+        juce::String submitted;
+        sheet.configure ("Test", "Name", "Save", true, "My preset",
+            [&] (const juce::String& name) { ++callbacks; submitted = name; });
+        sheet.activate();
+        sheet.setInputForTesting ("  New name  ");
+        sheet.submit();
+        expectEquals (callbacks, 1);
+        expectEquals (submitted, juce::String ("New name"));
+        sheet.configure ("Delete", "Confirm", "Delete", false, {},
+            [&] (const juce::String&) { ++callbacks; }, true);
+        sheet.activate();
+        sheet.close();
+        expectEquals (callbacks, 1);
     }
     void testPresetBrowserSafety()
     {
