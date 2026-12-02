@@ -82,6 +82,7 @@ public:
         testExternalAnalyzerModeTransitions();
         testBandResponseCache();
         testStaticCanvasCache();
+        testSmartTimerRepaint();
         testPersistentUserPresetStore();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
@@ -401,6 +402,82 @@ private:
             expect (! editor->bandHudVisibleForTesting());
         }
     }
+    void testSmartTimerRepaint()
+    {
+        beginTest ("smart timer skips static frames but retains real FFT and host automation");
+        using Mode = APEX::Analysis::SpectrumTapMode;
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 512);
+        enableBell (*processor, 0, 1000.0f, 3.0f, 1.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (480, 568);
+        processor->setAnalyzerMode (Mode::Closed);
+        editor->refreshMeasuredSpectrumForTesting();
+        editor->rebuildResponseForTesting();
+        auto draws = editor->timerCanvasRepaintsForTesting();
+        auto skips = editor->timerCanvasSkipsForTesting();
+        for (int i = 0; i < 20; ++i)
+            editor->refreshMeasuredSpectrumForTesting();
+        expectEquals (int (editor->timerCanvasRepaintsForTesting()), int (draws));
+        expectEquals (int (editor->timerCanvasSkipsForTesting()), int (skips + 20));
+
+        setUnits (*processor, parameterIndex (0, BandParameterOffset::Gain), 6.0f);
+        editor->refreshMeasuredSpectrumForTesting();
+        expectEquals (int (editor->timerCanvasRepaintsForTesting()), int (++draws));
+        editor->rebuildResponseForTesting();
+        setUnits (*processor, dynamicParameterIndex (0, DynamicBandOffset::Enable), 1.0f);
+        setUnits (*processor, dynamicParameterIndex (0, DynamicBandOffset::Range), 6.0f);
+        editor->refreshMeasuredSpectrumForTesting();
+        expectEquals (int (editor->timerCanvasRepaintsForTesting()), int (++draws));
+        setUnits (*processor, dynamicParameterIndex (0, DynamicBandOffset::Range), 9.0f);
+        editor->refreshMeasuredSpectrumForTesting();
+        expectEquals (int (editor->timerCanvasRepaintsForTesting()), int (++draws));
+        setUnits (*processor, dynamicParameterIndex (0, DynamicBandOffset::Enable), 0.0f);
+        editor->refreshMeasuredSpectrumForTesting();
+        expectEquals (int (editor->timerCanvasRepaintsForTesting()), int (++draws));
+
+        processor->setAnalyzerMode (Mode::Both);
+        editor->refreshMeasuredSpectrumForTesting();
+        expectEquals (int (editor->timerCanvasRepaintsForTesting()), int (++draws));
+        juce::AudioBuffer<float> block (2, 512);
+        juce::MidiBuffer midi;
+        const auto feed = [&] (int previous, float amplitude)
+        {
+            for (int n = 0; n < 12; ++n)
+            {
+                for (int i = 0; i < block.getNumSamples(); ++i)
+                {
+                    const auto v = amplitude * static_cast<float> (std::sin (
+                        2.0 * juce::MathConstants<double>::pi * 1500.0 * i / 48000.0));
+                    block.setSample (0, i, v);
+                    block.setSample (1, i, v);
+                }
+                processor->processBlock (block, midi);
+            }
+            return processor->getAnalyzer().waitForSnapshot (previous, 3000);
+        };
+        const auto first = feed (-1, 0.25f);
+        expect (first >= 0);
+        editor->refreshMeasuredSpectrumForTesting();
+        expect (editor->hasMeasuredSpectrumForTesting());
+        expectEquals (int (editor->timerCanvasRepaintsForTesting()), int (++draws));
+        const auto frozen = editor->spectrumFrameIndexForTesting();
+        editor->setSpectrumFreezeForTesting (true);
+        expect (editor->spectrumFrozenForTesting());
+        expect (feed (frozen, 0.5f) > frozen);
+        skips = editor->timerCanvasSkipsForTesting();
+        for (int i = 0; i < 20; ++i)
+            editor->refreshMeasuredSpectrumForTesting();
+        expectEquals (editor->spectrumFrameIndexForTesting(), frozen);
+        expectEquals (int (editor->timerCanvasRepaintsForTesting()), int (draws));
+        expectEquals (int (editor->timerCanvasSkipsForTesting()), int (skips + 20));
+        editor->setSpectrumFreezeForTesting (false);
+        editor->refreshMeasuredSpectrumForTesting();
+        expect (editor->spectrumFrameIndexForTesting() > frozen);
+        expectEquals (int (editor->timerCanvasRepaintsForTesting()), int (++draws));
+        processor->setAnalyzerMode (Mode::Closed);
+    }
+
     void testStaticCanvasCache()
     {
         beginTest ("static canvas cache preserves pixels and invalidates only for display changes");
