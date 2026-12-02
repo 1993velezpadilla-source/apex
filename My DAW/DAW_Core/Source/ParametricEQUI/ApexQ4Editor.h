@@ -2304,133 +2304,100 @@ private:
         const bool shortLandscape = w >= 720 && graph_.getHeight() < 260;
         const int panelWidth = std::min (
             w - 18, w < 460 ? 302 : (shortLandscape ? 286 : 306));
-        const int panelHeight = std::min (
-            172, std::max (148, graph_.getHeight() - 16));
-        const int minX = 9;
-        const int maxX = std::max (minX, w - panelWidth - 9);
+        // Keep the actual node interaction envelopes clear, including
+        // nonselected bands. In narrow portrait a shorter card may fit in
+        // the gap between two nodes where the full-height card cannot.
+        const int minX = 9, maxX = std::max (minX, w - panelWidth - 9);
         const int minY = graph_.getY() + 8;
-        const int maxY = std::max (minY, graph_.getBottom()
-                                          - panelHeight - 10);
-        // PASS 10 screenshot critic: the old four-corner solver put the
-        // DYNAMIC EQ card ON TOP of the frequency/gain/Q HUD at 480x800.
-        // Corners alone cannot find the available middle-height region.
-        // Search fixed, allocation-free candidates along both axes and
-        // consider *actual intersection area*, not a mere corner penalty.
-        //
-        // In portrait below 460px both cards cannot fit touch-safely at once.
-        // The explicitly opened dynamics editor temporarily replaces the
-        // selected-band HUD; closing it restores the ordinary EQ knobs.
-        const auto constrainX = [=] (int x) {
-            return juce::jlimit (minX, maxX, x);
-        };
-        const auto constrainY = [=] (int y) {
-            return juce::jlimit (minY, maxY, y);
-        };
-        const int middleX = constrainX ((minX + maxX) / 2);
-        const int middleY = constrainY ((minY + maxY) / 2);
+        const auto cx = [=] (int x) { return juce::jlimit (minX, maxX, x); };
         const auto node = nodePoint (selected_);
-        // A single contextual stack is easier to scan than two detached
-        // overlays. On desktop prefer attaching the dynamics extension
-        // directly BELOW (or above) the selected band's GAIN/Q strip,
-        // when actual nodes and value tags leave enough free room.
-        // The existing collision critic always overrules this preference.
-        const bool preferAttached = w >= 900
-            && graph_.getHeight() >= 460 && ! compactDynamics;
-        const int attachedLeft = constrainX (panel_.getX());
-        const int attachedRight = constrainX (
-            panel_.getRight() - panelWidth);
-        const int attachBelow = constrainY (panel_.getBottom() + 8);
-        const int attachAbove = constrainY (
-            panel_.getY() - panelHeight - 8);
-        const std::array<int, 5> candidateX {{
-            minX, maxX, middleX, attachedLeft, attachedRight
-        }};
-        const std::array<int, 9> candidateY {{
-            minY, maxY, middleY,
-            constrainY (minY + (maxY - minY) / 4),
-            constrainY (minY + (maxY - minY) * 3 / 4),
-            attachAbove, attachBelow,
-            constrainY (node.y - panelHeight - 32),
-            constrainY (node.y + 32)
-        }};
-        auto best = juce::Rectangle<int> (
-            minX, minY, panelWidth, panelHeight);
-        auto lowestPenalty = std::numeric_limits<double>::infinity();
-        for (const int x : candidateX)
+        const auto tag = selectedTagBounds (selected_).expanded (3);
+        std::array<juce::Rectangle<int>, kMaxBands + 2> obstacles {};
+        int count = 0;
+        obstacles[static_cast<std::size_t> (count++)] = tag;
+        if (! compactDynamics)
+            obstacles[static_cast<std::size_t> (count++)] = panel_.expanded (6);
+        for (int band = 0; band < kMaxBands; ++band)
         {
-            for (const int y : candidateY)
+            if (! param (parameterIndex (band, BandParameterOffset::Enabled))->getBool()) continue;
+            const auto p = nodePoint (band);
+            const int radius = band == selected_ ? 31 : 24;
+            obstacles[static_cast<std::size_t> (count++)] =
+                { p.x - radius, p.y - radius, 2 * radius, 2 * radius };
+        }
+        const bool preferAttached = w >= 900 && graph_.getHeight() >= 460 && ! compactDynamics;
+        const int preferredHeight = std::min (172, std::max (152, graph_.getHeight() - 18));
+        auto best = juce::Rectangle<int> (minX, minY, panelWidth, preferredHeight);
+        double lowestPenalty = std::numeric_limits<double>::infinity();
+        for (int height : std::array<int, 3> {{ preferredHeight, 160, 152 }})
+        {
+            if (height > preferredHeight) continue;
+            const int maxY = std::max (minY, graph_.getBottom() - height - 10);
+            const auto cy = [=] (int y) { return juce::jlimit (minY, maxY, y); };
+            const int attachLeft = cx (panel_.getX());
+            const int attachRight = cx (panel_.getRight() - panelWidth);
+            const int attachBelow = cy (panel_.getBottom() + 8);
+            const int attachAbove = cy (panel_.getY() - height - 8);
+            std::array<int, 5 + 2 * (kMaxBands + 2)> xs {};
+            std::array<int, 9 + 2 * (kMaxBands + 2)> ys {};
+            int nx = 0, ny = 0;
+            for (int x : { minX, maxX, cx ((minX + maxX) / 2), attachLeft, attachRight })
+                xs[static_cast<std::size_t> (nx++)] = x;
+            for (int y : { minY, maxY, cy ((minY + maxY) / 2),
+                cy (minY + (maxY - minY) / 4), cy (minY + (maxY - minY) * 3 / 4),
+                attachAbove, attachBelow, cy (node.y - height - 32), cy (node.y + 32) })
+                ys[static_cast<std::size_t> (ny++)] = y;
+            for (int i = 0; i < count; ++i)
             {
-                const juce::Rectangle<int> candidate {
-                    x, y, panelWidth, panelHeight
-                };
-                const auto collision = [] (juce::Rectangle<int> a,
-                                           juce::Rectangle<int> b) {
-                    const auto common = a.getIntersection (b);
-                    return common.isEmpty() ? 0
-                        : common.getWidth() * common.getHeight();
-                };
-                // Protect EVERY control, including SOLO and numeric boxes.
-                // The primary HUD does not paint or receive input in compact
-                // dynamics mode, so it no longer counts as a blocker there.
-                double cost = compactDynamics ? 0.0
-                    : static_cast<double> (collision (
-                          candidate.expanded (3), panel_.expanded (3)))
-                        * 4000.0;
-                // The selected value tag remains visible above its node.
-                // Dynamic controls must never hide actual hosted numbers.
-                cost += static_cast<double> (collision (
-                    candidate.expanded (3), selectedTagBounds (selected_)))
-                    * 1200.0;
-                for (int band = 0; band < kMaxBands; ++band)
-                {
-                    if (! param (parameterIndex (band,
-                            BandParameterOffset::Enabled))->getBool())
-                        continue;
-                    const auto point = nodePoint (band);
-                    if (candidate.expanded (25).contains (point))
-                        cost += band == selected_ ? 3000000.0 : 650000.0;
-                }
-                if (preferAttached)
-                {
-                    // Source-manual workflow: dynamic parameters expand
-                    // from the same floating band strip, not a remote card.
-                    // A small 8px gutter passes the expanded(3px) critic.
-                    const double leftDistance =
-                        std::abs (x - attachedLeft);
-                    const double rightDistance =
-                        std::abs (x - attachedRight);
-                    const double belowDistance =
-                        std::abs (y - attachBelow);
-                    const double aboveDistance =
-                        std::abs (y - attachAbove) + 35.0;
-                    cost += 12.0 * (
-                        std::min (leftDistance, rightDistance)
-                        + std::min (belowDistance, aboveDistance));
-                }
-                // On phones and cramped landscapes keep the original
-                // non-occluding corner preference.
-                cost += (maxY - y) * 0.12 + (x - minX) * 0.05;
-                if (cost < lowestPenalty)
-                {
-                    lowestPenalty = cost;
-                    best = candidate;
-                }
+                const auto obstacle = obstacles[static_cast<std::size_t> (i)];
+                xs[static_cast<std::size_t> (nx++)] = cx (obstacle.getX() - panelWidth);
+                xs[static_cast<std::size_t> (nx++)] = cx (obstacle.getRight());
+                ys[static_cast<std::size_t> (ny++)] = cy (obstacle.getY() - height);
+                ys[static_cast<std::size_t> (ny++)] = cy (obstacle.getBottom());
             }
+            for (int ix = 0; ix < nx; ++ix)
+                for (int iy = 0; iy < ny; ++iy)
+                {
+                    const int x = xs[static_cast<std::size_t> (ix)], y = ys[static_cast<std::size_t> (iy)];
+                    const juce::Rectangle<int> candidate { x, y, panelWidth, height };
+                    double cost = (preferredHeight - height) * 250.0
+                        + (maxY - y) * 0.12 + (x - minX) * 0.05;
+                    for (int i = 0; i < count; ++i)
+                    {
+                        const auto overlap = candidate.getIntersection (obstacles[static_cast<std::size_t> (i)]);
+                        if (! overlap.isEmpty())
+                            cost += 1000000.0 + 1000.0 * overlap.getWidth() * overlap.getHeight();
+                    }
+                    if (preferAttached)
+                        cost += 12.0 * (std::min (std::abs (x - attachLeft), std::abs (x - attachRight))
+                            + std::min (std::abs (y - attachBelow), std::abs (y - attachAbove) + 35));
+                    if (cost < lowestPenalty)
+                    {
+                        lowestPenalty = cost;
+                        best = candidate;
+                    }
+                }
+            if (height == preferredHeight && lowestPenalty < 100000.0) break;
         }
         dynamicPanel_ = best;
         } // legacy phone/tablet/short-height non-overlap placement
         const int px = dynamicPanel_.getX(), py = dynamicPanel_.getY();
         const int pw = dynamicPanel_.getWidth();
-        dynClose_.setBounds (px + pw - 59, py + 5, 51, 31);
+        const bool shortCard = dynamicPanel_.getHeight() < 172;
+        const int top = shortCard ? 3 : 5;
+        const int topHeight = shortCard ? 30 : 31;
+        const int second = shortCard ? 34 : 38;
+        const int secondHeight = shortCard ? 30 : 35;
+        dynClose_.setBounds (px + pw - 59, py + top, 51, topHeight);
         // Compact variant exposes reset inside KEY/MORE menu instead of
         // squeezing a sub-44px button over the live threshold readout.
         // LISTEN replaces the redundant reset shortcut (still in KEY menu).
-        keyHold_.setBounds (px + pw - 132, py + 5, 70, 31);
+        keyHold_.setBounds (px + pw - 132, py + top, 70, topHeight);
         dynClear_.setVisible (false);
-        dynToggle_.setBounds (px + 9, py + 38, 72, 35);
-        dynSpectral_.setBounds (px + 84, py + 38, 89, 35);
-        dynFilter_.setBounds (px + 176, py + 38, pw - 185, 35);
-        const int knobTop = py + 77;
+        dynToggle_.setBounds (px + 9, py + second, 72, secondHeight);
+        dynSpectral_.setBounds (px + 84, py + second, 89, secondHeight);
+        dynFilter_.setBounds (px + 176, py + second, pw - 185, secondHeight);
+        const int knobTop = py + second + secondHeight + 2;
         const int knobWidth = (pw - 12) / 4;
         for (int i = 0; i < 4; ++i)
         {
