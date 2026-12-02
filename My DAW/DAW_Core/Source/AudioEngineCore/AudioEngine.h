@@ -1024,18 +1024,60 @@ public:
             position,output.numSamples,true,start,end,segmentBudget);
         if(plan.status()!=SoundEngine::PlaylistLoopSegmentPlan::Status::Ready)
             return false;
+        // QA stability gate: keep these immutable publications alive and
+        // verify their identities at each segment boundary. This is NOT
+        // an atomic graph adoption protocol; concurrent edits are unsupported.
+        const auto graph=routing_->getSnapshotPublisher().get();
+        if(!graph || !apexSoundEngineCore_.validateSnapshot(graph.get()) ||
+           !std::isfinite(sampleRate_) || sampleRate_<=0.0)return false;
+        const auto chains=getPluginChainsSnapshotRT();
+        const auto latencies=getChainLatenciesRT();
+        const auto epoch=transport_->playlistTransportEpoch();
+        const auto rate=sampleRate_;
+        const auto stable=[&]()
+        {
+            return transport_->isPlaying() && !transport_->isRecording() &&
+                transport_->isLooping() && transport_->getLoopRange()==std::make_pair(start,end) &&
+                transport_->playlistTransportEpoch()==epoch && sampleRate_==rate &&
+                liveInputBuffer_==nullptr && !postFaderRecordCaptureEnabled_ &&
+                routing_->getSnapshotPublisher().get()==graph &&
+                getPluginChainsSnapshotRT()==chains && getChainLatenciesRT()==latencies;
+        };
+        // Check every slice's prepared capacity BEFORE modifying output.
+        auto preflight=plan;
+        SoundEngine::PlaylistLoopSegmentPlan::Segment segment;
+        while(preflight.next(segment))
+            if(segment.count>trackBuffer_.getNumSamples() ||
+               static_cast<std::size_t>(segment.count)>masterPdcScratchL_.size() ||
+               static_cast<std::size_t>(segment.count)>masterPdcScratchR_.size())
+                return false;
         // Pin the automation lane generation across all subcallbacks.
         const apex::automation::AutomationLaneStore::ScopedRtPin outerPin(
             apex::automation::AutomationLaneStore::getInstance());
-        SoundEngine::PlaylistLoopSegmentPlan::Segment segment;
+#if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
+        int observedAuthority=-1;
+#endif
         while(plan.next(segment))
         {
-            if(transport_->getPosition()!=segment.position)return false;
+            if(!stable() || transport_->getPosition()!=segment.position)return false;
+#if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
+            const auto beforePdc=graphPdcRenderedBlocks_.load(std::memory_order_relaxed);
+#endif
             const juce::AudioSourceChannelInfo slice(
                 output.buffer,output.startSample+segment.offset,segment.count);
             process(slice);
+            // A mid-dispatch failure may have produced partial QA output.
+            // Never treat false as permission to re-render the whole buffer.
+            if(!stable())return false;
+#if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
+            const auto rendered=graphPdcRenderedBlocks_.load(std::memory_order_relaxed)-beforePdc;
+            if(rendered>1)return false;
+            const int authority=rendered==1?1:0;
+            if(observedAuthority!=-1 && observedAuthority!=authority)return false;
+            observedAuthority=authority;
+#endif
         }
-        return transport_->getPosition()==plan.nextPosition();
+        return stable() && transport_->getPosition()==plan.nextPosition();
     }
 
     /** Called on the audio thread. Fills the output buffer. */
