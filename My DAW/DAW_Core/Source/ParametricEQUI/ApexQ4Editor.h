@@ -359,6 +359,14 @@ public:
         attach (displayRange_, "12 dB");
         attach (globalBypass_, "POWER");
         attach (autoGain_, "AUTO GAIN");
+        phase_.setTooltip ("Processing phase: Zero Latency or Linear Phase");
+        analyzer_.setTooltip ("Spectrum analyzer: Pre, Post, both or off");
+        displayRange_.setTooltip ("EQ display gain range");
+        globalBypass_.setTooltip ("Enable or bypass Prism EQ");
+        autoGain_.setTooltip ("Automatic output gain compensation");
+        for (auto* button : std::array<juce::TextButton*, 5> {{
+            &phase_, &analyzer_, &displayRange_, &autoGain_, &globalBypass_ }})
+            button->getProperties().set (juce::Identifier ("apexContextControl"), true);
         attach (bandPower_, "ON");
         attach (shape_, "Bell"); attach (slope_, "12 dB/oct");
         attach (placement_, "STEREO");
@@ -570,13 +578,18 @@ public:
         return premiumLayout_ && getWidth() >= 320 && getHeight() >= 440;
     }
 
+    int footerHeight() const noexcept
+    {
+        return getWidth() < 670 ? 48 : 44;
+    }
+    bool compactFooter() const noexcept { return getWidth() < 670; }
     void resized() override
     {
         const int w = getWidth(), h = getHeight();
         const bool phone = w < 670;
         const bool narrow = w < 460;
         const bool dock = usesPremiumDock();
-        const int foot = dock ? 42 : narrow ? 84 : (h < 390 ? 40 : 44);
+        const int foot = footerHeight();
         const int railHeight = dock ? 166 : 0;
         graph_ = { 0, 42, w, std::max (140, h - 42 - foot - railHeight) };
         premiumRail_ = dock ? juce::Rectangle<int> (0, graph_.getBottom(), w, railHeight)
@@ -600,41 +613,23 @@ public:
                                    - logoWidth - 30)), b);
         for (auto* secondary : { &undo_, &redo_, &compare_, &copy_ })
             secondary->setVisible (! phone);
-        if (dock)
+        // One responsive command rail, including narrow portrait. Keep every
+        // action one tap away and avoid stretching controls across desktop.
+        const int railWidth = std::min (w - 8, 690);
+        const int railX = (w - railWidth) / 2;
+        const int y = h - foot + 2;
+        const int widths[] = { 23, 28, 15, 16, 18 };
+        juce::TextButton* buttons[] = { &phase_, &analyzer_, &displayRange_, &autoGain_, &globalBypass_ };
+        int x = railX, pct = 0;
+        for (int i = 0; i < 5; ++i)
         {
-            const int y = h - foot + 3;
-            const int widths[] = { 25, 25, 16, 17, 17 };
-            juce::TextButton* buttons[] = { &phase_, &analyzer_, &displayRange_, &autoGain_, &globalBypass_ };
-            int x = 4, pct = 0;
-            for (int i = 0; i < 5; ++i)
-            {
-                pct += widths[i];
-                const int right = 4 + (w - 8) * pct / 100;
-                buttons[i]->setBounds (x, y, right - x, 36);
-                x = right;
-            }
+            pct += widths[i];
+            const int right = railX + railWidth * pct / 100;
+            buttons[i]->setBounds (x, y, right - x, foot - 4);
+            x = right;
         }
-        else if (narrow)
-        {
-            const int y = h - foot + 4;
-            phase_.setBounds (5, y, 97, 35);
-            analyzer_.setBounds (104, y, w - 185, 35);
-            displayRange_.setBounds (w - 79, y, 74, 35);
-            autoGain_.setBounds (5, y + 40, 114, 35);
-            globalBypass_.setBounds (w - 120, y + 40, 115, 35);
-        }
-        else
-        {
-            phase_.setBounds (6, h - foot + 5, phone ? 118 : 152, 33);
-            analyzer_.setBounds (phone ? 124 : 160, h - foot + 5,
-                                 phone ? 158 : 216, 33);
-            displayRange_.setBounds (phone ? 284 : 380, h - foot + 5,
-                                     phone ? 63 : 70, 33);
-            autoGain_.setBounds (phone ? 352 : std::max (465, w - 255),
-                                 h - foot + 5, phone ? 75 : 104, 33);
-            globalBypass_.setBounds (w - (phone ? 51 : 129), h - foot + 5,
-                                     phone ? 49 : 117, 33);
-        }
+        syncAnalyzerText();
+        syncFooterText();
 
         // Context controls are genuinely floating OVER the frequency display,
         // directly beneath the selected EQ nodes: NO permanent bottom sheet.
@@ -645,7 +640,10 @@ public:
         const int controlWidth = std::min (
             narrow ? 302 : (phone ? 344 : 382), w - 18);
         // Preserve large dials whenever a collision-free placement exists.
-        const int preferredHeight = h <= 420 ? 116 : 146;
+        const bool shortWide = w >= 720 && h <= 420;
+        // Landscape can use the space beside a node instead of forcing
+        // the three controls into a tiny vertical strip underneath it.
+        const int preferredHeight = shortWide ? 146 : h <= 420 ? 116 : 146;
         int controlHeight = preferredHeight;
         if (dock)
         {
@@ -708,7 +706,7 @@ public:
                         : std::min (std::abs (y - below), std::abs (y - above) + 37) * 2.2;
                     cost += std::abs (candidate.getCentreX() - juce::roundToInt (selectedPoint.x)) * 0.12;
                     cost += (preferredHeight - height) * 250.0;
-                    if (h <= 420 && y < tag.getBottom()) cost += 20000.0;
+                    if (h <= 420 && ! shortWide && y < tag.getBottom()) cost += 20000.0;
                     if (! tag.isEmpty() && candidate.expanded (3).intersects (tag)) cost += 120000.0;
                     for (int i = 0; i < nodeCount; ++i)
                         if (candidate.intersects (protectedNodes[static_cast<std::size_t> (i)]))
@@ -1190,8 +1188,7 @@ public:
             paintFloatingSurface (g, panel_.toFloat(), true);
         }
 
-        const int footerY = getHeight()
-            - (usesPremiumDock() ? 42 : getWidth() < 460 ? 84 : (getHeight() < 390 ? 40 : 44));
+        const int footerY = getHeight() - footerHeight();
         g.setColour (juce::Colour (0xff211d26));
         g.fillRect (0, footerY, getWidth(), getHeight() - footerY);
         g.setColour (juce::Colour (0xff4d424d));
@@ -1669,6 +1666,11 @@ public:
             paintFloatingSurface (g, image.getBounds().toFloat(), sculpted);
         }
         return image.getPixelAt (191, 73);
+    }
+    std::array<juce::Rectangle<int>, 5> footerBoundsForTesting() const noexcept
+    {
+        return {{ phase_.getBounds(), analyzer_.getBounds(), displayRange_.getBounds(),
+                  autoGain_.getBounds(), globalBypass_.getBounds() }};
     }
     std::array<juce::Rectangle<int>, 3> primaryDialBoundsForTesting() const noexcept
     {
@@ -2799,13 +2801,7 @@ private:
     {
         syncDialColours();
         syncing_ = true;
-        phase_.setButtonText (param (kPhaseModeParameter)->getBool()
-                               ? (usesPremiumDock() ? "LINEAR" : "LINEAR PHASE")
-                               : (usesPremiumDock() ? "ZERO" : "ZERO LATENCY"));
-        globalBypass_.setButtonText (param (kGlobalBypassParameter)->getBool()
-                                  ? "BYPASS" : (getWidth() < 670 ? "ON" : "POWER ON"));
-        autoGain_.setButtonText (param (kOutputAutoGainParameter)->getBool()
-                              ? "AUTO ON" : (getWidth() < 670 ? "AUTO" : "AUTO GAIN"));
+        syncFooterText();
         if (selected_ >= 0)
         {
             freq_.setValue (param (parameterIndex (selected_,
@@ -3385,15 +3381,25 @@ private:
             }
         });
     }
+    void syncFooterText()
+    {
+        const bool linear = param (kPhaseModeParameter)->getBool();
+        const bool bypass = param (kGlobalBypassParameter)->getBool();
+        const bool automatic = param (kOutputAutoGainParameter)->getBool();
+        phase_.setButtonText (linear ? (compactFooter() ? "LINEAR" : "LINEAR PHASE")
+                                    : (compactFooter() ? "ZERO" : "ZERO LATENCY"));
+        globalBypass_.setButtonText (bypass ? "BYPASS" : (compactFooter() ? "ON" : "POWER ON"));
+        autoGain_.setButtonText (automatic ? "AUTO ON" : (compactFooter() ? "AUTO" : "AUTO GAIN"));
+    }
     void syncAnalyzerText()
     {
         static const char* labels[] = {
             "ANALYZER OFF", "ANALYZER: PRE", "ANALYZER: POST",
             "ANALYZER: PRE + POST"
         };
-        static const char* compact[] = { "FFT OFF", "PRE", "POST", "PRE + POST" };
+        static const char* compact[] = { "FFT OFF", "FFT PRE", "FFT POST", "PRE + POST" };
         analyzer_.setButtonText (analyzerFrozen_ ? "FFT FROZEN"
-            : (usesPremiumDock() ? compact : labels)[juce::jlimit (0, 3,
+            : (compactFooter() ? compact : labels)[juce::jlimit (0, 3,
                 static_cast<int> (processor_.getAnalyzerMode()))]);
     }
     // A contextual choice belongs to the selection that opened it.
