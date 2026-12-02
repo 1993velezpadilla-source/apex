@@ -208,3 +208,8 @@ Added a lock-free 32-bit permission/epoch token to the opt-in audit, with single
 ### Live publication V9.6 — engine-owned diagnostic session (staged)
 
 AudioEngine now owns the optional synchronizer/session alongside its shadow audit, with explicit test-only configuration, control tick and invalidation APIs. Suspend before changed-stamp capture, resume only following fresh publication, retire session before audit destruction on subsystem replacement, releaseResources or device prepare (including same rate). Existing standalone audit fixtures remain supported. Caller must drain callbacks before configuration or destruction, invalidate before track deletion and supply stable attachment proof. Added engine lifecycle fixture covering capture, suspension, explicit invalidation, device restart and project replacement. No application timer or shipping enablement, no audible replacement. CI pending.
+
+
+### Live publication V9.7 — drained engine eligibility resolver (staged)
+
+Added a test-only control tick that rejects unproven callback drain/stability and inspects actual legacy gain/pan ramp state only during a caller-certified drained interval. Initial ordinary clip gain ramps from zero, so a new nonzero gain clip is rejected until settled. Exact gain/pan equality is deliberately conservative. Any connected clip-region plugin, automation or vocal-tune subsystem is rejected for audible clips until a race-free per-clip absence proof exists. Added actual callback warmup and gain change regression. Caller revisions must advance or explicitly invalidate when proof changes. No automatic application timer, shipping audio substitution or live structural guard change; the ordinary full application has connected subsystems and is not yet eligible. CI pending.
