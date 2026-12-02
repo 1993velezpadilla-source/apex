@@ -11,14 +11,14 @@ def adb(*args, check=True):
 # finish applying. A UI-mode change during first launch recreates JuceActivity
 # and JUCE can exit the process cleanly. Settle the device before cold launch;
 # keep all existing foreground, PID and screenshot gates strict.
-adb("shell", "cmd", "wait-for-broadcast-idle")
+adb("shell", "cmd", "activity", "wait-for-broadcast-idle")
 adb("install", "-r", sys.argv[1])
-adb("shell", "cmd", "wait-for-broadcast-idle")
+adb("shell", "cmd", "activity", "wait-for-broadcast-idle")
 pre_auto=adb("shell","settings","get","system","accelerometer_rotation").decode().strip()
 pre_rotation=adb("shell","settings","get","system","user_rotation").decode().strip()
 adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
 adb("shell", "settings", "put", "system", "user_rotation", "0")
-adb("shell", "cmd", "wait-for-broadcast-idle")
+adb("shell", "cmd", "activity", "wait-for-broadcast-idle")
 time.sleep(5)
 adb("shell", "am", "force-stop", package)
 adb("logcat", "-b", "all", "-c")
