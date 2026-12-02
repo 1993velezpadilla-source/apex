@@ -5,9 +5,73 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticDspCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipRenderCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipCheckedCopyCore.h"
+#include "../../../Source/SoundEngineCore/PlaylistSnapshotExchange.h"
+#include <thread>
+#include <atomic>
 
 namespace
 {
+class PlaylistSnapshotPublicationTests final : public juce::UnitTest
+{
+public:
+    PlaylistSnapshotPublicationTests():juce::UnitTest("playlist.snapshot.publication.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        struct Snapshot
+        {
+            uint32_t generation=0;
+            std::array<uint32_t,64> words{};
+            explicit Snapshot(uint32_t g):generation(g){words.fill(g);}
+        };
+        using Exchange=DAW::SoundEngine::PlaylistSnapshotExchange<Snapshot>;
+        beginTest("Pinned generations survive publication and bounded saturation");
+        Exchange exchange;
+        expect(!exchange.tryAcquire());
+        auto publish=[&](uint32_t g)
+        {
+            std::unique_ptr<const Snapshot> next=std::make_unique<Snapshot>(g);
+            return exchange.tryPublish(next);
+        };
+        expect(publish(1));auto first=exchange.tryAcquire();
+        expect(publish(2));auto second=exchange.tryAcquire();
+        expect(publish(3));auto third=exchange.tryAcquire();
+        expect(first && second && third);
+        std::unique_ptr<const Snapshot> pending=std::make_unique<Snapshot>(4);
+        expect(!exchange.tryPublish(pending));expect(pending!=nullptr);
+        if(first)expectEquals(first->generation,uint32_t(1));
+        if(second)expectEquals(second->generation,uint32_t(2));
+        if(third)expectEquals(third->generation,uint32_t(3));
+        first.reset();
+        expect(exchange.tryPublish(pending));expect(pending==nullptr);
+        auto fourth=exchange.tryAcquire();
+        if(fourth)expectEquals(fourth->generation,uint32_t(4));else expect(false);
+        second.reset();third.reset();fourth.reset();
+        beginTest("Parallel readers see immutable coherent generations under publication");
+        std::atomic<bool> stop{false};
+        std::atomic<uint32_t> errors{0},reads{0};
+        std::array<std::thread,4> workers;
+        for(auto& worker:workers)worker=std::thread([&]
+        {
+            auto retained=exchange.tryAcquire();
+            while(!stop.load())
+            {
+                auto fresh=exchange.tryAcquire();
+                if(fresh)retained=std::move(fresh);
+                if(!retained)continue;
+                const auto generation=retained->generation;
+                for(auto word:retained->words)if(word!=generation)++errors;
+                ++reads;
+            }
+        });
+        for(uint32_t g=5;g<20005;++g)publish(g);
+        stop.store(true);
+        for(auto& worker:workers)worker.join();
+        expectEquals(errors.load(),uint32_t(0));
+        expect(reads.load()>0);
+    }
+};
+static PlaylistSnapshotPublicationTests playlistSnapshotPublicationTests;
+
 class PlaylistWorkflowTests final : public juce::UnitTest
 {
 public:
