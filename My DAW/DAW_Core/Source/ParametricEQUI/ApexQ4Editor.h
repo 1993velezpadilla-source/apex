@@ -2092,7 +2092,7 @@ public:
     void createBandForTesting (juce::Point<float> pt) { createBand (pt); }
     void resetAllBandsForTesting() { resetToFlat(); }
     bool loadFactoryPresetForTesting (int index) { return loadFactoryPreset (index); }
-    static int factoryPresetCountForTesting() noexcept { return 12; }
+    static int factoryPresetCountForTesting() noexcept { return static_cast<int> (factoryNames.size()); }
     void refreshForTesting() { curveDirty_ = true; sync(); repaint(); }
 
 private:
@@ -4735,11 +4735,59 @@ private:
         float attenuation = 0.0f;
         float threshold = -24.0f;
     };
-    inline static constexpr std::array<const char*, 12> factoryNames {{
+    inline static constexpr std::array<const char*, 60> factoryNames {{
         "Vocal Foundation", "Lead Vocal Air", "Vocal Mud Control",
         "Vocal Presence Control", "Vocal De-ess Dynamic", "Vocal Warmth",
         "Kick Definition", "Bass Clarity", "Guitar Body", "Keys Air",
-        "Mix Bus Gentle", "Rumble Cleanup"
+        "Mix Bus Gentle", "Rumble Cleanup",
+        "Rap Lead Focus",
+        "Rap Double Tuck",
+        "Adlib Telephone",
+        "Pop Lead Polish",
+        "Breathy Vocal Balance",
+        "Deep Voice Clarity",
+        "Bright Voice Softener",
+        "Backing Vocal Space",
+        "Vocal Bus Cohesion",
+        "Plosive Control",
+        "Nasal Vocal Control",
+        "Vocal Boxiness Control",
+        "Spoken Word Clean",
+        "Air Without Sibilance",
+        "Kick Sub Weight",
+        "Snare Crack",
+        "Snare Ring Control",
+        "Hi Hat Smooth",
+        "Overhead Balance",
+        "Tom Punch",
+        "Drum Bus Tame",
+        "808 Sub Control",
+        "Electric Bass Punch",
+        "Bass Mid Translation",
+        "Bass Boom Control",
+        "Synth Bass Slot",
+        "Acoustic Guitar Clean",
+        "Electric Guitar Edge",
+        "Piano Balance",
+        "Piano Hammer Tame",
+        "Synth Pad Space",
+        "Strings Smooth",
+        "Brass Presence",
+        "Pluck Definition",
+        "Master Air",
+        "Master Low Balance",
+        "Master Warmth",
+        "Mix Presence Polish",
+        "Mix Harshness Tame",
+        "Master Sub Cleanup",
+        "Mix Broad Tilt",
+        "Dynamic Low Mud",
+        "Dynamic Upper Mid",
+        "Dynamic Sibilance High",
+        "Dynamic Low Shelf",
+        "Dynamic High Shelf",
+        "Hum 60 Hz Cleanup",
+        "Band Limited Monitor"
     }};
     bool loadFactoryPreset (int index)
     {
@@ -4825,6 +4873,54 @@ private:
             case 9: add ({ F::LowCut, 50, 0, 0.707f }); add ({ F::Bell, 350, -1, 1.0f }); add ({ F::HighShelf, 9000, 1.5f, 0.7f }); break;
             case 10: add ({ F::LowShelf, 100, 0.7f, 0.7f }); add ({ F::Bell, 300, -0.7f, 1.0f }); add ({ F::HighShelf, 12000, 0.8f, 0.7f }); break;
             case 11: add ({ F::LowCut, 35, 0, 0.707f, 24 }); break;
+            case 12: add ({ F::LowCut, 85, 0, 0.707f }); add ({ F::Bell, 230, -2.5f, 1.1f }); add ({ F::Bell, 2400, 1.5f, 0.9f }); add ({ F::HighShelf, 10500, 1.5f, 0.7f }); break;
+            case 13: add ({ F::LowCut, 120, 0, 0.707f }); add ({ F::Bell, 2500, -2, 1.1f }); add ({ F::HighShelf, 9500, -1.5f, 0.7f }); break;
+            case 14: add ({ F::LowCut, 350, 0, 0.707f, 24 }); add ({ F::HighCut, 4200, 0, 0.707f, 24 }); add ({ F::Bell, 1500, 2, 1.0f }); break;
+            case 15: add ({ F::LowCut, 75, 0, 0.707f }); add ({ F::Bell, 320, -1.5f, 1.2f }); add ({ F::Bell, 4500, 0, 2.0f, 12, 2.5f, -22 }); add ({ F::HighShelf, 12500, 2, 0.7f }); break;
+            case 16: add ({ F::LowCut, 95, 0, 0.707f }); add ({ F::Bell, 7200, 0, 2.5f, 12, 3.5f, -26 }); add ({ F::HighShelf, 13000, -1.5f, 0.7f }); break;
+            case 17: add ({ F::LowCut, 55, 0, 0.707f }); add ({ F::Bell, 180, -2, 1.0f }); add ({ F::Bell, 2800, 1.5f, 0.9f }); break;
+            case 18: add ({ F::Bell, 3000, 0, 1.5f, 12, 3.0f, -24 }); add ({ F::HighShelf, 9500, -1.5f, 0.7f }); break;
+            case 19: add ({ F::LowCut, 125, 0, 0.707f }); add ({ F::Bell, 400, -2, 1.2f }); add ({ F::Bell, 2200, -1.5f, 1.0f }); add ({ F::HighShelf, 10000, 1, 0.7f }); break;
+            case 20: add ({ F::LowCut, 65, 0, 0.707f }); add ({ F::Bell, 290, -1, 1.0f }); add ({ F::HighShelf, 11500, 1, 0.7f }); break;
+            case 21: add ({ F::LowCut, 65, 0, 0.707f }); add ({ F::LowShelf, 125, 0, 0.8f, 12, 5.0f, -20 }); break;
+            case 22: add ({ F::Bell, 950, 0, 2.4f, 12, 3.5f, -22 }); break;
+            case 23: add ({ F::Bell, 480, -1, 1.3f }); add ({ F::Bell, 680, 0, 2.2f, 12, 3.0f, -24 }); break;
+            case 24: add ({ F::LowCut, 90, 0, 0.707f }); add ({ F::Bell, 260, -2, 1.2f }); add ({ F::Bell, 3300, 1, 1.0f }); break;
+            case 25: add ({ F::Bell, 6200, 0, 2.8f, 12, 4.0f, -24 }); add ({ F::HighShelf, 14500, 2, 0.7f }); break;
+            case 26: add ({ F::LowCut, 25, 0, 0.707f }); add ({ F::Bell, 48, 2.5f, 1.1f }); add ({ F::Bell, 230, -2, 1.2f }); break;
+            case 27: add ({ F::LowCut, 90, 0, 0.707f }); add ({ F::Bell, 200, 1.5f, 1.1f }); add ({ F::Bell, 4200, 2, 1.3f }); break;
+            case 28: add ({ F::Bell, 780, 0, 4.0f, 12, 4.0f, -20 }); break;
+            case 29: add ({ F::LowCut, 350, 0, 0.707f }); add ({ F::Bell, 7800, 0, 2.0f, 12, 3.5f, -25 }); break;
+            case 30: add ({ F::LowCut, 90, 0, 0.707f }); add ({ F::Bell, 3500, -1, 1.2f }); add ({ F::HighShelf, 12000, 1, 0.7f }); break;
+            case 31: add ({ F::LowCut, 45, 0, 0.707f }); add ({ F::Bell, 110, 2, 1.0f }); add ({ F::Bell, 430, -2, 1.4f }); break;
+            case 32: add ({ F::Bell, 300, -1, 1.0f }); add ({ F::HighShelf, 7500, 0, 0.8f, 12, 2.0f, -16 }); break;
+            case 33: add ({ F::LowCut, 23, 0, 0.707f }); add ({ F::Bell, 45, 0, 1.0f, 12, 3.0f, -18 }); add ({ F::HighCut, 11000, 0, 0.707f }); break;
+            case 34: add ({ F::LowCut, 35, 0, 0.707f }); add ({ F::Bell, 95, 1.5f, 1.0f }); add ({ F::Bell, 320, -1.5f, 1.2f }); add ({ F::Bell, 1800, 1.5f, 0.9f }); break;
+            case 35: add ({ F::Bell, 700, 2, 0.9f }); add ({ F::Bell, 1800, 1, 1.1f }); break;
+            case 36: add ({ F::Bell, 95, 0, 1.1f, 12, 4.0f, -20 }); break;
+            case 37: add ({ F::LowCut, 28, 0, 0.707f }); add ({ F::Bell, 65, -1.5f, 1.2f }); add ({ F::Bell, 220, -2, 1.0f }); break;
+            case 38: add ({ F::LowCut, 85, 0, 0.707f }); add ({ F::Bell, 220, -1.5f, 1.1f }); add ({ F::HighShelf, 10000, 1.5f, 0.7f }); break;
+            case 39: add ({ F::LowCut, 95, 0, 0.707f }); add ({ F::Bell, 350, -2, 1.2f }); add ({ F::Bell, 2200, 1.5f, 1.0f }); add ({ F::HighCut, 10000, 0, 0.707f }); break;
+            case 40: add ({ F::LowCut, 40, 0, 0.707f }); add ({ F::Bell, 280, -1.5f, 1.0f }); add ({ F::HighShelf, 10000, 1, 0.7f }); break;
+            case 41: add ({ F::Bell, 2800, 0, 1.8f, 12, 3.0f, -22 }); break;
+            case 42: add ({ F::LowCut, 130, 0, 0.707f }); add ({ F::Bell, 2800, -1.5f, 0.9f }); break;
+            case 43: add ({ F::LowCut, 75, 0, 0.707f }); add ({ F::Bell, 4300, 0, 1.8f, 12, 3.0f, -24 }); break;
+            case 44: add ({ F::LowCut, 70, 0, 0.707f }); add ({ F::Bell, 400, -1.5f, 1.2f }); add ({ F::Bell, 1700, 1.5f, 0.9f }); break;
+            case 45: add ({ F::LowCut, 100, 0, 0.707f }); add ({ F::Bell, 650, -1, 1.3f }); add ({ F::HighShelf, 8500, 1.5f, 0.7f }); break;
+            case 46: add ({ F::HighShelf, 14000, 0.8f, 0.7f }); break;
+            case 47: add ({ F::LowShelf, 95, -0.8f, 0.7f }); add ({ F::Bell, 270, -0.5f, 1.0f }); break;
+            case 48: add ({ F::LowShelf, 140, 0.6f, 0.7f }); add ({ F::HighShelf, 10000, -0.5f, 0.7f }); break;
+            case 49: add ({ F::Bell, 1800, 0.7f, 0.8f }); add ({ F::HighShelf, 12000, 0.5f, 0.7f }); break;
+            case 50: add ({ F::Bell, 3600, 0, 1.5f, 12, 1.5f, -14 }); break;
+            case 51: add ({ F::LowCut, 22, 0, 0.707f, 12 }); break;
+            case 52: add ({ F::LowShelf, 160, -0.5f, 0.7f }); add ({ F::HighShelf, 7000, 0.5f, 0.7f }); break;
+            case 53: add ({ F::Bell, 240, 0, 1.2f, 12, 3.0f, -20 }); break;
+            case 54: add ({ F::Bell, 2500, 0, 1.7f, 12, 3.0f, -22 }); break;
+            case 55: add ({ F::Bell, 8500, 0, 2.5f, 12, 4.0f, -25 }); break;
+            case 56: add ({ F::LowShelf, 110, 0, 0.7f, 12, 3.0f, -18 }); break;
+            case 57: add ({ F::HighShelf, 8500, 0, 0.7f, 12, 2.5f, -22 }); break;
+            case 58: add ({ F::Notch, 60, 0, 10.0f }); add ({ F::Notch, 120, 0, 10.0f }); break;
+            case 59: add ({ F::LowCut, 300, 0, 0.707f, 24 }); add ({ F::HighCut, 3400, 0, 0.707f, 24 }); break;
             default: return false;
         }
         applyPresetSnapshot (target);
@@ -4932,15 +5028,22 @@ private:
     }
     void openPresetActions()
     {
-        juce::PopupMenu menu, vocal, instruments, utility;
+        juce::PopupMenu menu, vocal, drums, bass, instruments, mix, utility;
         for (int i = 0; i < static_cast<int> (factoryNames.size()); ++i)
         {
-            auto& category = i < 6 ? vocal : i < 10 ? instruments : utility;
+            auto& category = (i < 6 || (i >= 12 && i < 26)) ? vocal
+                : (i == 6 || (i >= 26 && i < 33)) ? drums
+                : (i == 7 || (i >= 33 && i < 38)) ? bass
+                : (i == 8 || i == 9 || (i >= 38 && i < 46)) ? instruments
+                : (i == 10 || (i >= 46 && i < 53)) ? mix : utility;
             category.addItem (100 + i, factoryNames[static_cast<std::size_t> (i)]);
         }
         menu.addSubMenu ("Vocals", vocal);
+        menu.addSubMenu ("Drums and Percussion", drums);
+        menu.addSubMenu ("Bass", bass);
         menu.addSubMenu ("Instruments", instruments);
-        menu.addSubMenu ("Mix / Utility", utility);
+        menu.addSubMenu ("Mix and Mastering", mix);
+        menu.addSubMenu ("Dynamic and Utility", utility);
         PrismUserPresetStore store (PrismUserPresetStore::defaultDirectory());
         const auto userNames = store.names();
         juce::PopupMenu user, load, rename, remove;
