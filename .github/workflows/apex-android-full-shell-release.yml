@@ -237,7 +237,7 @@ jobs:
             aligned="android-release-real-apk/apex-release-aligned-tmp-${found}.apk"
             output="android-release-real-apk/APEX-Android-Original-Release-Optimized-ARM64-Preview-${found}.apk"
             if [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-prism-eq-20261202" ]]; then
-              output="android-release-real-apk/APEX-Prism-EQ-V7011-${GITHUB_SHA:0:8}-ARM64-${found}.apk"
+              output="android-release-real-apk/APEX-Prism-EQ-V7012-${GITHUB_SHA:0:8}-ARM64-${found}.apk"
             elif [[ "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" == "feature/mobile-portrait-premium-gui-20261130" ]]; then
               source_sha="$(git rev-parse --short=8 HEAD)"
               output="android-release-real-apk/APEX-Mobile-Premium-GUI-${source_sha}-ARM64-${found}.apk"
