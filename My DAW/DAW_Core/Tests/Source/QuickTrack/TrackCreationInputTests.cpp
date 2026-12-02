@@ -701,6 +701,26 @@ public:
             expect(h.engine.tickDrainedPlaylistAuditForTests(2,true,true)==Status::InvalidCapture);
             h.processBlocks(40);
             expect(h.engine.tickDrainedPlaylistAuditForTests(3,true,true)==Status::Published);
+            beginTest("Connected unrelated processing does not reject an identity clip");
+            DAW::AutomationManagerCore automation;
+            DAW::ClipRegionPluginCore regionPlugins;
+            h.engine.setAutomationManager(&automation);
+            h.engine.setClipRegionPluginCore(&regionPlugins);
+            automation.setLaneEnabled(track->getID(),
+                DAW::AutomationLaneCore::makeClipGainParameterId("unrelated"),true);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(4,true,true)==Status::Published);
+            beginTest("Own clip automation and legacy track Tape Stop reject capture");
+            const auto parameter=DAW::AutomationLaneCore::makeClipPanParameterId(clip->getID());
+            automation.setLaneEnabled(track->getID(),parameter,false);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(5,true,true)==Status::InvalidCapture);
+            automation.clearLane(track->getID(),parameter);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(6,true,true)==Status::Published);
+            automation.setLaneEnabled(track->getID(),DAW::AutomationLaneCore::trackTapeStopParameterId,true);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(7,true,true)==Status::InvalidCapture);
+            automation.clearLane(track->getID(),DAW::AutomationLaneCore::trackTapeStopParameterId);
+            expect(h.engine.tickDrainedPlaylistAuditForTests(8,true,true)==Status::Published);
+            h.engine.setAutomationManager(nullptr);
+            h.engine.setClipRegionPluginCore(nullptr);
             h.transport.stop();
             h.engine.setPlaylistCallbackAuditForTests(nullptr);
         }
