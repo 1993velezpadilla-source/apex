@@ -732,6 +732,108 @@ public:
 };
 static PlaylistAuditSessionLifecycleTests playlistAuditSessionLifecycleTests;
 
+class PlaylistSegmentPdcProofTests final : public juce::UnitTest
+{
+public:
+    PlaylistSegmentPdcProofTests()
+        :juce::UnitTest("playlist.segment.pdc.proof.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        beginTest("Master PDC sample oracle across variable segments and repeated ring wraps");
+        RoutingSnapshot graph;
+        graph.nodes.push_back({"fast-node","fast-track",RoutingNodeType::Track,true});
+        graph.nodes.push_back({"slow-node","slow-track",RoutingNodeType::Track,true});
+        graph.nodeIndexById.emplace("fast-node",0);
+        graph.nodeIndexById.emplace("slow-node",1);
+        RoutingSnapshot::EdgeSnapshot fast;
+        fast.id="fast-edge";fast.sourceNodeId="fast-node";fast.destNodeId="master";
+        auto slow=fast;slow.id="slow-edge";slow.sourceNodeId="slow-node";
+        graph.edges.push_back(fast);graph.edges.push_back(slow);
+        constexpr int frames=100000;
+        const auto signal=[](int i,int ch) noexcept
+        {
+            return i<0?0.f:static_cast<float>((i*(ch?23:17)+ch*11)%251-125)/128.f;
+        };
+        for(int delay:{1,73,733,4097})
+        {
+            MasterPdcCore pdc;
+            pdc.prepare(44100.0,512);
+            const std::map<TrackID,int> latency{{"fast-track",0},{"slow-track",delay}};
+            pdc.sync(graph,&latency,512);
+            expectEquals(pdc.getEdgeDelay("fast-edge"),delay);
+            expectEquals(pdc.getEdgeDelay("slow-edge"),0);
+            int offset=0,part=0;
+            constexpr int sizes[]={1,17,31,64,173,256,512,127,1024};
+            std::array<float,1024> left{},right{};
+            int bad=0;
+            while(offset<frames)
+            {
+                const int count=std::min(sizes[part++%9],frames-offset);
+                for(int i=0;i<count;++i)
+                {
+                    left[i]=signal(offset+i,0);
+                    right[i]=signal(offset+i,1);
+                }
+                pdc.processEdge("fast-edge",left.data(),right.data(),count);
+                for(int i=0;i<count;++i)
+                    if(left[i]!=signal(offset+i-delay,0) ||
+                       right[i]!=signal(offset+i-delay,1))++bad;
+                offset+=count;
+            }
+            expectEquals(bad,0,"Independent delayed-sample oracle, delay="+juce::String(delay));
+            expectEquals(offset,frames);
+            expect(pdc.getRealtimeUnpreparedEdgeCount()==0);
+        }
+
+        beginTest("Real routed loop segments preserve nonzero legacy master compensation");
+        const auto file=writeStereoWav(0.25f,0.75f,65536,"playlist_segment_pdc");
+        {
+            EngineHarness h;
+            auto* source=h.addTrack("Fast source");
+            auto* silent=h.addTrack("Silent latency reference");
+            expect(source!=nullptr && silent!=nullptr);
+            if(!source || !silent)return;
+            auto latencies=std::make_shared<AudioEngine::ChainLatencyMap>();
+            (*latencies)[source->getID()]=0;
+            (*latencies)[silent->getID()]=73;
+            h.engine.publishChainLatencies(latencies);
+            // Reserve the actual master compensation ring on the control thread.
+            h.engine.prepare(44100.0,512);
+            h.engine.markMasterPdcDirty();
+            h.transport.play();
+            h.processBlocks(20); // silent, steady transport and routing ramps
+            const auto start=h.transport.getPosition();
+            auto* clip=h.clips.createAudioClip("Delayed source",file);
+            expect(clip!=nullptr);if(!clip)return;
+            const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+            expect(loaded.success);if(!loaded.success)return;
+            clip->setTrackID(source->getID());
+            clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+            clip->setStartPosition(start);clip->setLength(65536);
+            clip->setSourceStartSample(0);clip->setSourceEndSample(65536);
+            h.transport.setLoopRange(start,start+192);
+            h.transport.setLooping(true);
+            juce::AudioBuffer<float> out(2,512);
+            out.clear();
+            const juce::AudioSourceChannelInfo range(out);
+            expect(h.engine.processPlaylistLoopForTests(range,3));
+            expect(h.transport.getPosition()==start+128);
+            for(int ch=0;ch<2;++ch)
+                expect(out.getMagnitude(ch,0,73)<1.0e-6f,
+                       "First 73 samples must retain the pre-loop silent PDC history");
+            expect(out.getMagnitude(1,73,119)>0.01f,
+                   "Compensated source arrives within first segment");
+            expect(out.getMagnitude(1,192,192)>0.01f,
+                   "Compensated source continues after a loop wrap");
+            for(int ch=0;ch<2;++ch)
+                for(int i=0;i<512;++i)expect(std::isfinite(out.getSample(ch,i)));
+            h.transport.stop();
+        }
+        file.getParentDirectory().deleteRecursively();
+    }
+};
+static PlaylistSegmentPdcProofTests playlistSegmentPdcProofTests;
+
 class PlaylistGraphDispatchProofTests final : public juce::UnitTest
 {
 public:
