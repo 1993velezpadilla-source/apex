@@ -69,6 +69,7 @@ public:
     void runTest() override
     {
         testApexQ4CleanRoomProductionEditor();
+        testCompactRotaryAndSpectralSnapshots();
         testManualGraphCreationAndModifierModes();
         testNativeMultiSelectionRelativeGroupedDragAndHistory();
         testTouchModeGroupLinkingAndOuterDynamicRing();
@@ -2039,6 +2040,103 @@ private:
         expectEquals (editor->activeBandsForTesting(), 3);
         expect (editor->selectedBandForTesting() >= 0,
                 "new EQ4 creation binds a persistent hosted band");
+    }
+
+    void testCompactRotaryAndSpectralSnapshots()
+    {
+        beginTest ("compact rotary layout, nearest overlapping node, real spectral review evidence");
+        auto processor = std::make_unique<Processor>();
+        enableBell (*processor, 0, 930.0f, 0.0f, 1.2f);
+        enableBell (*processor, 1, 960.0f, 0.0f, 1.2f);
+        setUnits (*processor, dynamicParameterIndex (0, DynamicBandOffset::Enable), 1.0f);
+        setUnits (*processor, dynamicParameterIndex (0, DynamicBandOffset::Threshold), -60.0f);
+        setUnits (*processor, dynamicParameterIndex (0, DynamicBandOffset::Range), 9.0f);
+        setUnits (*processor, dynamicAutoThresholdParameterIndex (0), 0.0f);
+        setUnits (*processor, spectralBandParameterIndex (0), 1.0f);
+        setUnits (*processor, kSpectralArmParameter, 1.0f);
+        processor->prepareToPlay (48000.0, 128);
+        expectEquals (processor->getLatencySamples(), 1024);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setSize (1280, 720);
+        editor->selectBandForTesting (0);
+        auto p0 = editor->nodeHitAreaForTesting (0).getCentre();
+        auto p1 = editor->nodeHitAreaForTesting (1).getCentre();
+        expect (p0 != p1);
+        expect (p0.toFloat().getDistanceFrom (p1.toFloat()) < 22.0f);
+        expectEquals (editor->hitBandForTesting (p0.toFloat()), 0,
+            "overlapping hit targets must choose nearest node, not newest slot");
+        expectEquals (editor->hitBandForTesting (p1.toFloat()), 1);
+        // Separate the two nodes before testing the actual touch-link route.
+        enableBell (*processor, 1, 5200.0f, -5.0f, 3.0f);
+        editor->refreshForTesting();
+        editor->setTouchMultiSelectForTesting (true);
+        const auto other = editor->nodeHitAreaForTesting (1).getCentre().toFloat();
+        editor->injectGraphPointerForTesting (other, 0);
+        editor->injectGraphPointerForTesting (other, 2);
+        expectEquals (editor->selectedBandForTesting(), 1);
+        const auto groupedInk = editor->bandDialColourForTesting (0);
+        editor->setTouchMultiSelectForTesting (false);
+        editor->selectBandForTesting (1);
+        expect (editor->bandDialColourForTesting (0) == groupedInk,
+            "touch-link and ordinary selection use identical dial ink");
+        editor->selectBandForTesting (0);
+        editor->refreshMeasuredSpectrumForTesting();
+        juce::AudioBuffer<float> chunk (2, 128);
+        juce::MidiBuffer midi;
+        constexpr double pi = 3.14159265358979323846;
+        for (int block = 0; block < 512; ++block)
+        {
+            for (int i = 0; i < 128; ++i)
+            {
+                const auto n = block * 128 + i;
+                const auto value = static_cast<float> (
+                    0.24 * std::sin (2.0 * pi * 937.5 * n / 48000.0)
+                    + 0.10 * std::sin (2.0 * pi * 3000.0 * n / 48000.0));
+                chunk.setSample (0, i, value);
+                chunk.setSample (1, i, value);
+            }
+            processor->processBlock (chunk, midi);
+            if (block % 16 == 15) editor->refreshMeasuredSpectrumForTesting();
+        }
+        expect (editor->hasMeasuredSpectralGainForTesting(),
+            "spectral screenshot must show measured nonzero DSP gain, not mock data");
+        const auto workspace = juce::SystemStats::getEnvironmentVariable ("GITHUB_WORKSPACE", {});
+        for (auto size : std::array<juce::Point<int>, 5> {{
+            {320, 568}, {480, 800}, {900, 300}, {1280, 720}, {1920, 1080}
+        }})
+        {
+            editor->setSize (size.x, size.y);
+            editor->expandDynamicForTesting (true);
+            const auto area = editor->dynamicPanelBoundsForTesting();
+            expect (editor->graphBoundsForTesting().contains (area));
+            for (auto* dial : editor->dynamicSlidersForTesting())
+            {
+                expect (dial->isVisible() && area.contains (dial->getBounds()));
+                expect (editor->dialRadiusForTesting (*dial) >= 17.0f,
+                    "actual painted rotary diameter must be at least 34px");
+                const auto layout = dial->getLookAndFeel().getSliderLayout (*dial);
+                expect (! layout.sliderBounds.intersects (layout.textBoxBounds),
+                    "editable numeric values cannot collide with rotary area");
+            }
+            if (workspace.isNotEmpty() && editor->hasMeasuredSpectralGainForTesting())
+            {
+                const auto dir = juce::File (workspace).getChildFile ("apex-eq-ui-snapshots");
+                expect (dir.createDirectory().wasOk());
+                juce::Image image (juce::Image::RGB, size.x, size.y, true);
+                juce::Graphics graphics (image);
+                editor->paintEntireComponent (graphics, false);
+                const auto file = dir.getChildFile ("APEX-EQ-SPECTRAL-ACTIVE-"
+                    + juce::String (size.x) + "x" + juce::String (size.y) + ".png");
+                auto stream = file.createOutputStream();
+                expect (stream != nullptr);
+                if (stream != nullptr)
+                {
+                    juce::PNGImageFormat png;
+                    expect (png.writeImageToStream (image, *stream));
+                }
+            }
+            editor->expandDynamicForTesting (false);
+        }
     }
 
     void testStaticEvoEyeStamp()

@@ -607,92 +607,75 @@ public:
         // Preserve 44px+ touch controls and a fully-visible 20px text box.
         const int controlWidth = std::min (
             narrow ? 302 : (phone ? 344 : 382), w - 18);
-        const int controlHeight = h < 400 ? 128 : 146;
-        // PASS 11 screenshot review: at 480x800 and 1280x720 the old
-        // placement scoring forced the band controls to the very BOTTOM
-        // of the graph, hundreds of pixels from the selected EQ point.
-        // Prioritize a compact contextual panel directly below the band,
-        // then above if necessary. Keep the old bottom placement only while
-        // the expanded mobile Dynamic EQ panel needs its own free region.
-        // All placement decisions stay on the message thread.
-        const int minX = 9;
-        const int maxX = std::max (minX, w - controlWidth - 9);
+        // Preserve large dials whenever a collision-free placement exists.
+        const int preferredHeight = h <= 420 ? 116 : 146;
+        int controlHeight = preferredHeight;
+        const int minX = 9, maxX = std::max (minX, w - controlWidth - 9);
         const int minY = graph_.getY() + 8;
-        // PASS 11 RED at 640x400: the previous 29px bottom reserve left
-        // *no* legal position below a low-frequency-neighbouring tooltip.
-        // The selected band's readout collided with a bottom-clamped HUD,
-        // while the upper placement covered another active EQ node.
-        // Compact-height hosts need an 8px canvas-safe bottom reserve;
-        // the footer remains entirely outside graph_.
         const int hudBottomInset = h <= 420 ? 8 : 29;
-        const int maxY = std::max (minY, graph_.getBottom()
-                                          - controlHeight - hudBottomInset);
         const auto selectedPoint = selected_ < 0
-            ? graph_.getCentre().toFloat()
-            : nodePoint (selected_).toFloat();
-        const int baseX = juce::jlimit (minX, maxX,
-            juce::roundToInt (selectedPoint.x) - controlWidth / 2);
+            ? graph_.getCentre().toFloat() : nodePoint (selected_).toFloat();
         const auto clampX = [=] (int x) { return juce::jlimit (minX, maxX, x); };
-        const auto clampY = [=] (int y) { return juce::jlimit (minY, maxY, y); };
-        const std::array<int, 6> positionsX {{
-            baseX,
-            clampX (juce::roundToInt (selectedPoint.x) - controlWidth + 32),
-            clampX (juce::roundToInt (selectedPoint.x) + 32),
-            minX, maxX, clampX ((w - controlWidth) / 2)
-        }};
-        const int belowNodeY = clampY (
-            juce::roundToInt (selectedPoint.y) + 49);
-        const int aboveNodeY = clampY (
-            juce::roundToInt (selectedPoint.y) - controlHeight - 49);
-        const std::array<int, 9> positionsY {{
-            belowNodeY, aboveNodeY,
-            clampY (belowNodeY + 28), clampY (belowNodeY - 28),
-            clampY (aboveNodeY + 28), clampY (aboveNodeY - 28),
-            maxY, clampY (maxY - 48), minY
-        }};
+        const int baseX = clampX (juce::roundToInt (selectedPoint.x) - controlWidth / 2);
         const bool reserveDynamicRoom = dynamicExpanded_ && phone && ! narrow;
-        float bestPenalty = std::numeric_limits<float>::infinity();
-        juce::Rectangle<int> bestPanel { baseX, belowNodeY,
-                                          controlWidth, controlHeight };
-        for (const int y : positionsY)
+        std::array<juce::Rectangle<int>, kMaxBands> protectedNodes {};
+        int nodeCount = 0;
+        for (int band = 0; band < kMaxBands; ++band)
         {
-            for (const int x : positionsX)
+            if (! param (parameterIndex (band, BandParameterOffset::Enabled))->getBool()) continue;
+            const auto p = nodePoint (band);
+            protectedNodes[static_cast<std::size_t> (nodeCount++)] = { p.x - 24, p.y - 24, 48, 48 };
+        }
+        const auto tag = selected_ >= 0 ? selectedTagBounds (selected_) : juce::Rectangle<int>();
+        double bestPenalty = std::numeric_limits<double>::infinity();
+        juce::Rectangle<int> bestPanel { baseX, minY, controlWidth, preferredHeight };
+        for (const int height : std::array<int, 4> {{ preferredHeight, 126, 116, 104 }})
+        {
+            if (height > preferredHeight) continue;
+            const int maxY = std::max (minY, graph_.getBottom() - height - hudBottomInset);
+            const auto clampY = [=] (int y) { return juce::jlimit (minY, maxY, y); };
+            const int below = clampY (juce::roundToInt (selectedPoint.y) + 49);
+            const int above = clampY (juce::roundToInt (selectedPoint.y) - height - 49);
+            std::array<int, 6 + 2 * kMaxBands> xs {};
+            std::array<int, 11 + 2 * kMaxBands> ys {};
+            int nx = 0, ny = 0;
+            for (int x : { baseX, clampX (juce::roundToInt (selectedPoint.x) - controlWidth + 32),
+                clampX (juce::roundToInt (selectedPoint.x) + 32), minX, maxX,
+                clampX ((w - controlWidth) / 2) }) xs[static_cast<std::size_t> (nx++)] = x;
+            for (int y : { below, above, clampY (below + 28), clampY (below - 28),
+                clampY (above + 28), clampY (above - 28), maxY,
+                clampY (maxY - 48), minY, clampY (tag.getBottom() + 3),
+                clampY (tag.getY() - height - 3) }) ys[static_cast<std::size_t> (ny++)] = y;
+            for (int i = 0; i < nodeCount; ++i)
             {
-                const juce::Rectangle<int> candidate { x, y,
-                    controlWidth, controlHeight };
-                // Contextual placement wins over historical bottom-docking.
-                // Only when mobile Dynamics is OPEN, retain the lower band
-                // strip so the taller dynamics card can occupy upper space.
-                const float distanceBelow = static_cast<float> (
-                    std::abs (y - belowNodeY));
-                const float distanceAbove = static_cast<float> (
-                    std::abs (y - aboveNodeY)) + 37.0f;
-                float penalty = reserveDynamicRoom
-                    ? static_cast<float> (maxY - y) * 2.5f
-                    : std::min (distanceBelow, distanceAbove) * 2.2f;
-                penalty += std::abs (candidate.getCentreX()
-                    - juce::roundToInt (selectedPoint.x)) * 0.12f;
-                for (int band = 0; band < kMaxBands; ++band)
+                const auto node = protectedNodes[static_cast<std::size_t> (i)];
+                xs[static_cast<std::size_t> (nx++)] = clampX (node.getX() - controlWidth);
+                xs[static_cast<std::size_t> (nx++)] = clampX (node.getRight());
+                ys[static_cast<std::size_t> (ny++)] = clampY (node.getY() - height);
+                ys[static_cast<std::size_t> (ny++)] = clampY (node.getBottom());
+            }
+            for (int iy = 0; iy < ny; ++iy)
+                for (int ix = 0; ix < nx; ++ix)
                 {
-                    if (! param (parameterIndex (band,
-                                BandParameterOffset::Enabled))->getBool())
-                        continue;
-                    const auto point = nodePoint (band);
-                    if (candidate.expanded (24).contains (point))
-                        penalty += band == selected_ ? 500000.0f : 250000.0f;
-                    if (band == selected_)
+                    const int x = xs[static_cast<std::size_t> (ix)], y = ys[static_cast<std::size_t> (iy)];
+                    const juce::Rectangle<int> candidate { x, y, controlWidth, height };
+                    double cost = reserveDynamicRoom ? (maxY - y) * 2.5
+                        : std::min (std::abs (y - below), std::abs (y - above) + 37) * 2.2;
+                    cost += std::abs (candidate.getCentreX() - juce::roundToInt (selectedPoint.x)) * 0.12;
+                    cost += (preferredHeight - height) * 250.0;
+                    if (h <= 420 && y < tag.getBottom()) cost += 20000.0;
+                    if (! tag.isEmpty() && candidate.expanded (3).intersects (tag)) cost += 120000.0;
+                    for (int i = 0; i < nodeCount; ++i)
+                        if (candidate.intersects (protectedNodes[static_cast<std::size_t> (i)]))
+                            cost += 500000.0;
+                    if (cost < bestPenalty)
                     {
-                        const auto valueTag = selectedTagBounds (band);
-                        if (candidate.expanded (3).intersects (valueTag))
-                            penalty += 120000.0f;
+                        bestPenalty = cost;
+                        bestPanel = candidate;
+                        controlHeight = height;
                     }
                 }
-                if (penalty < bestPenalty)
-                {
-                    bestPenalty = penalty;
-                    bestPanel = candidate;
-                }
-            }
+            if (height == preferredHeight && bestPenalty < 10000.0) break;
         }
         panel_ = bestPanel;
         // PASS 15: on roomy desktop the expanded Dynamic EQ is an integral
@@ -1167,7 +1150,7 @@ public:
         rangeDragBand_ = -1;
         hover_.reset();
         if (! graph_.contains (e.getPosition())
-            || (selected_ >= 0 && panel_.contains (e.getPosition()))
+            || (selected_ >= 0 && ! hideBandHudForDynamics() && panel_.contains (e.getPosition()))
             || (isWideUnifiedDynamics()
                 && unifiedDynamicBounds_.contains (e.getPosition())))
             return;
@@ -1399,7 +1382,7 @@ public:
     {
         if (detectorGraphMode_ || touchMultiSelectMode_) return; // explicit modes do not add nodes
         if (! graph_.contains (e.getPosition())
-            || (selected_ >= 0 && panel_.contains (e.getPosition()))
+            || (selected_ >= 0 && ! hideBandHudForDynamics() && panel_.contains (e.getPosition()))
             || (isWideUnifiedDynamics()
                 && unifiedDynamicBounds_.contains (e.getPosition())))
             return;
@@ -1720,6 +1703,23 @@ public:
     bool gainRingTouchTargetForTesting (juce::Point<float> p) const noexcept
     {
         return gain_.isOnRangeRing (p);
+    }
+    int hitBandForTesting (juce::Point<float> p) const { return hitBand (p); }
+    float dialRadiusForTesting (juce::Slider& dial)
+    {
+        return ApexQ4DialGeometry::from (
+            dial.getLookAndFeel().getSliderLayout (dial).sliderBounds,
+            &dial == &gain_ && gain_.ringEditable).radius;
+    }
+    bool hasMeasuredSpectralGainForTesting() const noexcept
+    {
+        if (selected_ < 0 || spectralActivity_.band != selected_
+            || spectralMeterAge_ > 8
+            || spectralActivityEpoch_ != processor_.getResponseCore().getPrepareEpoch())
+            return false;
+        for (auto db : spectralActivity_.gainDb)
+            if (std::isfinite (db) && std::abs (db) >= 0.05f) return true;
+        return false;
     }
     ApexQ4DialGeometry gainDialGeometryForTesting()
     {
@@ -2506,16 +2506,6 @@ private:
         selected_ = index;
         if (index >= 0)
             selectedMask_[static_cast<std::size_t> (index)] = true;
-        // Keep the three dial rings coherent with the currently selected
-        // band node. This is GUI-only: never changes hosted parameter values
-        // or the frequency response. Sync runs after the recoloring.
-        const auto dialInk = selected_ >= 0
-            ? bandColour (selected_) : juce::Colour (0xffefca65);
-        // gain_ derives from juce::Slider, unlike freq_ and q_. An
-        // explicit common-base array avoids MSVC C3535 in initializer lists.
-        for (juce::Slider* dial : std::array<juce::Slider*, 3> {{
-                 &freq_, static_cast<juce::Slider*> (&gain_), &q_ }})
-            dial->setColour (juce::Slider::rotarySliderFillColourId, dialInk);
         setSelectedVisible (selected_ >= 0);
         if (selected_ < 0)
             dynamicExpanded_ = false;
@@ -2664,8 +2654,20 @@ private:
         gestureMask_.fill (false);
         commitHistory();
     }
+    void syncDialColours()
+    {
+        const auto ink = selected_ >= 0 ? bandColour (selected_) : juce::Colour (0xffefca65);
+        const auto update = [ink] (juce::Slider& dial)
+        {
+            if (dial.findColour (juce::Slider::rotarySliderFillColourId) != ink)
+                dial.setColour (juce::Slider::rotarySliderFillColourId, ink);
+        };
+        update (freq_); update (gain_); update (q_);
+        for (auto& dial : dynamicSliders_) update (dial);
+    }
     void sync()
     {
+        syncDialColours();
         syncing_ = true;
         phase_.setButtonText (param (kPhaseModeParameter)->getBool()
                                ? "LINEAR PHASE" : "ZERO LATENCY");
