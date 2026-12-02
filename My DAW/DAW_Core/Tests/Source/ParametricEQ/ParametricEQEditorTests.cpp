@@ -71,6 +71,7 @@ public:
         testApexQ4CleanRoomProductionEditor();
         testCompactRotaryAndSpectralSnapshots();
         testCompactDynamicCardProtectsBothNodes();
+        testPremiumDockWorkspace();
         testManualGraphCreationAndModifierModes();
         testNativeMultiSelectionRelativeGroupedDragAndHistory();
         testTouchModeGroupLinkingAndOuterDynamicRing();
@@ -2041,6 +2042,82 @@ private:
         expectEquals (editor->activeBandsForTesting(), 3);
         expect (editor->selectedBandForTesting() >= 0,
                 "new EQ4 creation binds a persistent hosted band");
+    }
+
+    void testPremiumDockWorkspace()
+    {
+        beginTest ("premium workspace: fixed graph and separate rotary editor");
+        auto processor = std::make_unique<Processor>();
+        processor->prepareToPlay (48000.0, 128);
+        enableBell (*processor, 0, 930.0f, 8.0f, 2.4f);
+        enableBell (*processor, 1, 5200.0f, -5.0f, 3.0f);
+        setUnits (*processor, dynamicParameterIndex (0, DynamicBandOffset::Enable), 1.0f);
+        setUnits (*processor, dynamicParameterIndex (0, DynamicBandOffset::Threshold), -48.0f);
+        setUnits (*processor, dynamicParameterIndex (0, DynamicBandOffset::Range), 9.0f);
+        auto editor = std::make_unique<ApexQ4Editor> (*processor);
+        editor->setPremiumLayout (true);
+        juce::AudioBuffer<float> chunk (2,128);
+        juce::MidiBuffer midi;
+        for (int block = 0; block < 256; ++block)
+        {
+            for (int i = 0; i < 128; ++i)
+            {
+                const double n = block * 128 + i;
+                const float sample = static_cast<float> (0.16 * std::sin (n * 0.025)
+                    + 0.12 * std::sin (n * 0.122) + 0.06 * std::sin (n * 0.67));
+                chunk.setSample (0,i,sample); chunk.setSample (1,i,sample);
+            }
+            processor->processBlock (chunk,midi);
+            if (block % 8 == 0) { juce::Thread::sleep (2); editor->refreshMeasuredSpectrumForTesting(); }
+        }
+        const auto workspace = juce::SystemStats::getEnvironmentVariable ("GITHUB_WORKSPACE", {});
+        for (auto size : std::array<juce::Point<int>, 4> {{ {320,568}, {480,800}, {900,500}, {1280,720} }})
+        {
+            editor->setSize (size.x,size.y);
+            editor->selectBandForTesting (-1);
+            const auto graph = editor->graphBoundsForTesting();
+            expect (editor->usesPremiumDock());
+            expect (graph.getHeight() >= 140);
+            editor->selectBandForTesting (0);
+            expect (graph == editor->graphBoundsForTesting(), "selection cannot shift the graph");
+            expect (! graph.intersects (editor->panelBoundsForTesting()));
+            for (const auto& button : editor->contextualHeaderBoundsForTesting())
+                if (! button.isEmpty()) expect (editor->panelBoundsForTesting().contains (button));
+            for (bool dynamics : { false, true })
+            {
+                editor->expandDynamicForTesting (dynamics);
+                expect (graph == editor->graphBoundsForTesting(), "switching pages cannot move nodes");
+                if (dynamics)
+                {
+                    const auto card = editor->dynamicPanelBoundsForTesting();
+                    expect (editor->getLocalBounds().contains (card) && ! graph.intersects (card));
+                    for (auto* knob : editor->dynamicSlidersForTesting())
+                        expect (knob->isVisible() && card.contains (knob->getBounds()));
+                }
+                if (workspace.isNotEmpty())
+                {
+                    const auto dir = juce::File (workspace).getChildFile ("apex-eq-ui-snapshots");
+                    expect (dir.createDirectory().wasOk());
+                    juce::Image image (juce::Image::RGB,size.x,size.y,true);
+                    { juce::Graphics graphics (image); editor->paintEntireComponent (graphics,false); }
+                    expect (image.getPixelAt (0,0) != image.getPixelAt (size.x/2,size.y/2));
+                    auto file = dir.getChildFile (juce::String ("APEX-EQ-PREMIUM-")
+                        + (dynamics ? "DYNAMIC-" : "BAND-") + juce::String (size.x) + "x" + juce::String (size.y) + ".png");
+                    auto stream = file.createOutputStream();
+                    expect (stream != nullptr);
+                    if (stream != nullptr) { juce::PNGImageFormat png; expect (png.writeImageToStream (image,*stream)); }
+                }
+            }
+            editor->expandDynamicForTesting (false);
+            editor->setTouchMultiSelectForTesting (true);
+            const auto p = editor->nodeHitAreaForTesting (1).getCentre().toFloat();
+            editor->injectGraphPointerForTesting (p,0);
+            editor->injectGraphPointerForTesting (p,2);
+            expectEquals (editor->selectedBandCountForTesting(),2);
+            editor->setTouchMultiSelectForTesting (false);
+        }
+        editor->setPremiumLayout (false);
+        expect (! editor->usesPremiumDock(), "existing floating layout remains available");
     }
 
     void testCompactDynamicCardProtectsBothNodes()

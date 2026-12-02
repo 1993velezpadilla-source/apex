@@ -551,13 +551,29 @@ public:
         setLookAndFeel (nullptr);
     }
 
+    void setPremiumLayout (bool enabled)
+    {
+        if (premiumLayout_ == enabled) return;
+        premiumLayout_ = enabled;
+        look_.setPremium (enabled);
+        resized(); sync(); syncAnalyzerText(); repaint();
+    }
+    bool usesPremiumDock() const noexcept
+    {
+        return premiumLayout_ && getWidth() >= 320 && getHeight() >= 440;
+    }
+
     void resized() override
     {
         const int w = getWidth(), h = getHeight();
         const bool phone = w < 670;
         const bool narrow = w < 460;
-        const int foot = narrow ? 84 : (h < 390 ? 40 : 44);
-        graph_ = { 0, 42, w, std::max (140, h - 42 - foot) };
+        const bool dock = usesPremiumDock();
+        const int foot = dock ? 42 : narrow ? 84 : (h < 390 ? 40 : 44);
+        const int railHeight = dock ? 166 : 0;
+        graph_ = { 0, 42, w, std::max (140, h - 42 - foot - railHeight) };
+        premiumRail_ = dock ? juce::Rectangle<int> (0, graph_.getBottom(), w, railHeight)
+                            : juce::Rectangle<int>();
         const int b = 32;
         undo_.setBounds (w > 620 ? 222 : 137, 5, b, b);
         redo_.setBounds (w > 620 ? 256 : 169, 5, b, b);
@@ -577,7 +593,21 @@ public:
                                    - logoWidth - 30)), b);
         for (auto* secondary : { &undo_, &redo_, &compare_, &copy_ })
             secondary->setVisible (! phone);
-        if (narrow)
+        if (dock)
+        {
+            const int y = h - foot + 3;
+            const int widths[] = { 25, 25, 16, 17, 17 };
+            juce::TextButton* buttons[] = { &phase_, &analyzer_, &displayRange_, &autoGain_, &globalBypass_ };
+            int x = 4, pct = 0;
+            for (int i = 0; i < 5; ++i)
+            {
+                pct += widths[i];
+                const int right = 4 + (w - 8) * pct / 100;
+                buttons[i]->setBounds (x, y, right - x, 36);
+                x = right;
+            }
+        }
+        else if (narrow)
         {
             const int y = h - foot + 4;
             phase_.setBounds (5, y, 97, 35);
@@ -610,6 +640,14 @@ public:
         // Preserve large dials whenever a collision-free placement exists.
         const int preferredHeight = h <= 420 ? 116 : 146;
         int controlHeight = preferredHeight;
+        if (dock)
+        {
+            controlHeight = 146;
+            const int total = dynamicExpanded_ && w >= 720 ? controlWidth + 8 + 306 : controlWidth;
+            panel_ = { (w - total) / 2, premiumRail_.getY() + 10, controlWidth, controlHeight };
+        }
+        else
+        {
         const int minX = 9, maxX = std::max (minX, w - controlWidth - 9);
         const int minY = graph_.getY() + 8;
         const int hudBottomInset = h <= 420 ? 8 : 29;
@@ -754,8 +792,23 @@ public:
                 + (unitedHeight - controlHeight) / 2,
                 controlWidth, controlHeight };
         }
+        } // floating rollback layout
         const int px = panel_.getX(), py = panel_.getY();
-        if (narrow)
+        if (dock && phone)
+        {
+            const int total = controlWidth - 8;
+            const int weights[] = { 14, 24, 15, 15, 19, 13 };
+            juce::Component* buttons[] = { &bandPower_, &shape_, &dynamic_, &soloHold_, &advanced_, &closeBand_ };
+            int x = px + 4, pct = 0;
+            for (int i = 0; i < 6; ++i)
+            {
+                pct += weights[i];
+                const int right = px + 4 + total * pct / 100;
+                buttons[i]->setBounds (x, py + 3, right - x, 40);
+                x = right;
+            }
+        }
+        else if (narrow)
         {
             // 320px portrait: prioritized touch gestures, other features in MORE.
             bandPower_.setBounds (px + 3, py + 5, 44, 40);
@@ -791,10 +844,10 @@ public:
             closeBand_.setBounds (px + 352, py + 7, 26, 30);
             dynamic_.setVisible (selected_ >= 0);
         }
-        const int sliderY = py + (narrow ? 49 : 43);
+        const int sliderY = py + (dock ? 45 : narrow ? 49 : 43);
         const int sliderSpace = controlWidth - 18;
         const int cw = sliderSpace / 3;
-        const int sliderHeight = controlHeight - (narrow ? 53 : 47);
+        const int sliderHeight = controlHeight - (dock ? 49 : narrow ? 53 : 47);
         freq_.setBounds (px + 9, sliderY, cw, sliderHeight);
         gain_.setBounds (px + 9 + cw, sliderY, cw, sliderHeight);
         q_.setBounds (px + 9 + 2 * cw, sliderY,
@@ -807,10 +860,10 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto full = getLocalBounds();
-        g.fillAll (juce::Colour (0xff17161b));
+        g.fillAll (juce::Colour (premiumLayout_ ? 0xff13151c : 0xff17161b));
         g.setGradientFill (juce::ColourGradient (
-            juce::Colour (0xff28232c), 0.0f, 0.0f,
-            juce::Colour (0xff111115), 0.0f,
+            juce::Colour (premiumLayout_ ? 0xff20222b : 0xff28232c), 0.0f, 0.0f,
+            juce::Colour (premiumLayout_ ? 0xff11151c : 0xff111115), 0.0f,
             static_cast<float> (getHeight()), false));
         g.fillRect (graph_);
 
@@ -829,7 +882,7 @@ public:
             g.drawText (hz >= 1000
                       ? juce::String (static_cast<int> (hz / 1000)) + "k"
                       : juce::String (static_cast<int> (hz)),
-                x - 20, graph_.getBottom() - 23, 40, 14,
+                premiumLayout_ ? std::clamp (x - 20, 1, std::max (1, getWidth() - 41)) : x - 20, graph_.getBottom() - 23, 40, 14,
                 juce::Justification::centred);
         }
         for (int tick = -4; tick <= 4; ++tick)
@@ -975,7 +1028,7 @@ public:
                     band == selected_ ? 0.86f : 0.54f));
                 g.drawEllipse (pt.x - 10.0f, pt.y - 10.0f, 20.0f, 20.0f, 1.4f);
             }
-            if (band == selected_)
+            if (band == selected_ && (! usesPremiumDock() || dragBand_ >= 0 || (dynamicExpanded_ && getWidth() < 720)))
             {
                 g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
                 auto label = juce::String (s.frequencyHz, 0) + " Hz   "
@@ -1020,6 +1073,21 @@ public:
                 badge.reduced (7, 1), juce::Justification::centredLeft, 1);
         }
 
+        if (usesPremiumDock())
+        {
+            // A separate work surface: no contextual control covers the FFT.
+            g.setColour (juce::Colour (0xff191c25));
+            g.fillRect (premiumRail_);
+            g.setColour (juce::Colour (0xff363b47));
+            g.drawHorizontalLine (premiumRail_.getY(), 0.0f, static_cast<float> (getWidth()));
+            if (selected_ < 0)
+            {
+                g.setFont (juce::FontOptions (14.0f));
+                g.setColour (juce::Colour (0xff9da3b2));
+                g.drawFittedText ("Select or create a band to edit", premiumRail_.reduced (16),
+                                  juce::Justification::centred, 1);
+            }
+        }
         // Optional expanded dynamics, only while explicitly requested.
         // Never occupies permanent graph height or changes filter response
         // coordinates. The four editable rows bind directly to the DSP.
@@ -1029,6 +1097,8 @@ public:
                 && ! unifiedDynamicBounds_.isEmpty();
             const auto background = unified ? unifiedDynamicBounds_
                                             : dynamicPanel_;
+            if (! usesPremiumDock())
+            {
             g.setColour (juce::Colours::black.withAlpha (0.39f));
             g.fillRoundedRectangle (
                 background.toFloat().translated (0, 3),
@@ -1044,6 +1114,7 @@ public:
             g.drawRoundedRectangle (
                 background.toFloat().reduced (0.5f),
                 unified ? 14.0f : 9.0f, 1.0f);
+            } // no card chrome in premium dock
             if (unified)
             {
                 // The band and dynamic controls share a single container:
@@ -1108,7 +1179,7 @@ public:
         // isn't space for BOTH editing cards at once. Show the requested
         // dynamics controls alone and restore FREQ/GAIN/Q when closed.
         if (! detectorGraphMode_ && selected_ >= 0 && ! hideBandHudForDynamics()
-            && ! isWideUnifiedDynamics())
+            && ! isWideUnifiedDynamics() && ! usesPremiumDock())
         {
             g.setColour (juce::Colours::black.withAlpha (0.26f));
             g.fillRoundedRectangle (panel_.toFloat().translated (0, 4), 12.0f);
@@ -1126,8 +1197,8 @@ public:
         }
 
         const int footerY = getHeight()
-            - (getWidth() < 460 ? 84 : (getHeight() < 390 ? 40 : 44));
-        g.setColour (juce::Colour (0xff211d26));
+            - (usesPremiumDock() ? 42 : getWidth() < 460 ? 84 : (getHeight() < 390 ? 40 : 44));
+        g.setColour (juce::Colour (premiumLayout_ ? 0xff14171e : 0xff211d26));
         g.fillRect (0, footerY, getWidth(), getHeight() - footerY);
         g.setColour (juce::Colour (0xff4d424d));
         g.drawHorizontalLine (footerY, 0.0f,
@@ -1863,10 +1934,28 @@ private:
                        juce::Colour (0xff252029));
             setColour (juce::PopupMenu::textColourId, juce::Colours::white);
         }
-        void drawButtonBackground (juce::Graphics& g, juce::Button&,
+        bool premium = false;
+        void setPremium (bool enabled)
+        {
+            premium = enabled;
+            setColour (juce::Slider::textBoxBackgroundColourId,
+                       enabled ? juce::Colours::transparentBlack : juce::Colour (0xff27232c));
+            setColour (juce::Slider::textBoxOutlineColourId,
+                       enabled ? juce::Colours::transparentBlack : juce::Colour (0xff544b58));
+        }
+        void drawButtonBackground (juce::Graphics& g, juce::Button& b,
                                    const juce::Colour&, bool over, bool down) override
         {
-            auto area = g.getClipBounds().toFloat();
+            auto area = b.getLocalBounds().toFloat();
+            if (premium)
+            {
+                if (over || down)
+                {
+                    g.setColour (juce::Colour (down ? 0xff414653 : 0xff2a303b));
+                    g.fillRoundedRectangle (area.reduced (2), 6.0f);
+                }
+                return;
+            }
             g.setColour (juce::Colour (down ? 0xff504052
                                    : over ? 0xff3c3342 : 0xff2d2733));
             g.fillRoundedRectangle (area.reduced (1), 5.0f);
@@ -1874,7 +1963,9 @@ private:
         void drawButtonText (juce::Graphics& g, juce::TextButton& b,
                              bool, bool) override
         {
-            g.setColour (juce::Colour (0xffe8e1ed));
+            const auto label = b.getButtonText();
+            const bool active = label == "ON" || label.endsWith (" ON") || label == "BYPASS";
+            g.setColour (juce::Colour (premium && active ? 0xffefcc79 : premium ? 0xffc8ccd7 : 0xffe8e1ed));
             g.setFont (juce::FontOptions (
                 std::clamp (b.getHeight() * 0.33f, 10.0f, 12.0f)));
             g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (2),
@@ -1905,8 +1996,11 @@ private:
                 juce::Slider::rotarySliderFillColourId));
             g.strokePath (arc, juce::PathStrokeType (3.1f));
             const float angle = start + value * (end - start);
-            g.setColour (juce::Colour (0xff292531));
             const float inner = std::max (1.0f, radius - 4.0f);
+            if (premium)
+                g.setGradientFill (juce::ColourGradient (juce::Colour (0xff353a46), cx, cy - inner,
+                    juce::Colour (0xff181b23), cx, cy + inner, false));
+            else g.setColour (juce::Colour (0xff292531));
             g.fillEllipse (cx - inner, cy - inner, inner * 2.0f, inner * 2.0f);
             g.setColour (juce::Colour (0xfff1eaf2));
             const float needle = std::max (2.0f, radius - 6.0f);
@@ -1990,10 +2084,13 @@ private:
     {
         const auto area = spectrumLegendBounds();
         if (area.isEmpty()) return;
-        g.setColour (juce::Colour (0xff24202a).withAlpha (0.91f));
-        g.fillRoundedRectangle (area.toFloat(), 5.0f);
-        g.setColour (juce::Colour (0xff5c535f).withAlpha (0.70f));
-        g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 5.0f, 0.7f);
+        if (! premiumLayout_)
+        {
+            g.setColour (juce::Colour (0xff24202a).withAlpha (0.91f));
+            g.fillRoundedRectangle (area.toFloat(), 5.0f);
+            g.setColour (juce::Colour (0xff5c535f).withAlpha (0.70f));
+            g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 5.0f, 0.7f);
+        }
         g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
         int x = area.getX() + 8;
         for (int mode = 0; mode < 2; ++mode)
@@ -2259,7 +2356,7 @@ private:
     }
     bool isWideUnifiedDynamics() const noexcept
     {
-        return dynamicExpanded_ && selected_ >= 0
+        return ! usesPremiumDock() && dynamicExpanded_ && selected_ >= 0
             && getWidth() >= 1280 && graph_.getHeight() >= 460;
     }
     void layoutDynamicControls()
@@ -2282,7 +2379,13 @@ private:
         const bool compactDynamics = hideBandHudForDynamics();
         setSelectedVisible (selected_ >= 0 && ! compactDynamics);
         if (! visible) return;
-        if (isWideUnifiedDynamics())
+        if (usesPremiumDock())
+        {
+            const int width = std::min (306, getWidth() - 18);
+            const int x = getWidth() >= 720 ? panel_.getRight() + 8 : (getWidth() - width) / 2;
+            dynamicPanel_ = { x, premiumRail_.getY() + 2, width, 164 };
+        }
+        else if (isWideUnifiedDynamics())
         {
             constexpr int dynamicsWidth = 306;
             constexpr int unitedHeight = 172;
@@ -2421,6 +2524,7 @@ private:
         // The selected strip is 450px wide while the dynamics card is at
         // least 260px wide. At <=300px host height, keeping BOTH overlays
         // visible cannot be reliably collision-free across band positions.
+        if (usesPremiumDock()) return dynamicExpanded_ && selected_ >= 0 && getWidth() < 720;
         return dynamicExpanded_ && selected_ >= 0
             && (getWidth() < 460
                 || (getWidth() >= 720 && graph_.getHeight() < 260));
@@ -2440,8 +2544,8 @@ private:
         if (visible && getWidth() < 670)
         {
             placement_.setVisible (false);
-            dynamic_.setVisible (false);
-            if (getWidth() < 460)
+            dynamic_.setVisible (usesPremiumDock());
+            if (getWidth() < 460 || usesPremiumDock())
                 slope_.setVisible (false);
         }
     }
@@ -2637,7 +2741,8 @@ private:
         syncDialColours();
         syncing_ = true;
         phase_.setButtonText (param (kPhaseModeParameter)->getBool()
-                               ? "LINEAR PHASE" : "ZERO LATENCY");
+                               ? (usesPremiumDock() ? "LINEAR" : "LINEAR PHASE")
+                               : (usesPremiumDock() ? "ZERO" : "ZERO LATENCY"));
         globalBypass_.setButtonText (param (kGlobalBypassParameter)->getBool()
                                   ? "BYPASS" : (getWidth() < 670 ? "ON" : "POWER ON"));
         autoGain_.setButtonText (param (kOutputAutoGainParameter)->getBool()
@@ -3227,8 +3332,9 @@ private:
             "ANALYZER OFF", "ANALYZER: PRE", "ANALYZER: POST",
             "ANALYZER: PRE + POST"
         };
+        static const char* compact[] = { "FFT OFF", "PRE", "POST", "PRE + POST" };
         analyzer_.setButtonText (analyzerFrozen_ ? "FFT FROZEN"
-            : labels[juce::jlimit (0, 3,
+            : (usesPremiumDock() ? compact : labels)[juce::jlimit (0, 3,
                 static_cast<int> (processor_.getAnalyzerMode()))]);
     }
     // A contextual choice belongs to the selection that opened it.
@@ -3964,6 +4070,8 @@ private:
         menu.addItem (6, "Filter slope...");
         menu.addItem (7, "Channel placement...");
         menu.addItem (8, "Filter shape...");
+        menu.addSeparator();
+        menu.addItem (40, "Premium workspace (preview)", true, premiumLayout_);
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options()
             .withTargetComponent (&advanced_), [safe] (int id)
@@ -4015,6 +4123,8 @@ private:
                     e->showPlacementMenu();
                 else if (id == 8)
                     e->showShapeMenu();
+                else if (id == 40)
+                    e->setPremiumLayout (! e->premiumLayout_);
                 e->curveDirty_ = true; e->sync(); e->repaint();
             }
         });
@@ -4260,6 +4370,8 @@ private:
 
     Processor& processor_;
     EQ4Look look_;
+    bool premiumLayout_ = false;
+    juce::Rectangle<int> premiumRail_ {};
     juce::Rectangle<int> graph_ {}, panel_ {}, dynamicPanel_ {},
                          unifiedDynamicBounds_ {}, bootEyeBounds_ {};
     juce::TextButton undo_, redo_, compare_, copy_, preset_, phase_,
