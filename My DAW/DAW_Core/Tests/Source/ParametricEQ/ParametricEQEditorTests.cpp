@@ -289,6 +289,8 @@ private:
         browser.chooseForTesting (0);
         expectEquals (editor->activePresetNameForTesting(), juce::String ("Rap Lead Focus"),
                       "disabled spectral entries must not alter current preset");
+        const auto workspace = juce::SystemStats::getEnvironmentVariable ("GITHUB_WORKSPACE", {});
+        browser.setCategoryForTesting ("Vocals");
         for (const auto size : { juce::Point<int> { 320, 568 }, juce::Point<int> { 480, 800 },
                                  juce::Point<int> { 900, 300 }, juce::Point<int> { 1280, 720 } })
         {
@@ -296,6 +298,35 @@ private:
             expect (editor->getLocalBounds().contains (browser.getBounds()));
             expect (browser.getWidth() > 240);
             expect (browser.getHeight() >= 280);
+            expectEquals (browser.visibleCountForTesting(), 20);
+            if (workspace.isNotEmpty())
+            {
+                const auto dir = juce::File (workspace).getChildFile ("apex-eq-ui-snapshots");
+                expect (dir.createDirectory().wasOk());
+                // Actual production editor with its native child controls,
+                // not a separate mockup. Capture both browse and search.
+                for (bool searching : { false, true })
+                {
+                    browser.setSearchForTesting (searching ? "rap lead" : "");
+                    expectEquals (browser.visibleCountForTesting(), searching ? 1 : 20);
+                    juce::Image image (juce::Image::RGB, size.x, size.y, true);
+                    {
+                        juce::Graphics graphics (image);
+                        editor->paintEntireComponent (graphics, false);
+                    }
+                    auto file = dir.getChildFile (juce::String ("APEX-EQ-PRESET-")
+                        + (searching ? "SEARCH-" : "BROWSER-")
+                        + juce::String (size.x) + "x" + juce::String (size.y) + ".png");
+                    auto stream = file.createOutputStream();
+                    expect (stream != nullptr);
+                    if (stream != nullptr)
+                    {
+                        juce::PNGImageFormat png;
+                        expect (png.writeImageToStream (image, *stream));
+                    }
+                }
+                browser.setSearchForTesting ("");
+            }
         }
         editor->togglePresetBrowserForTesting();
         expect (! browser.isVisible());
