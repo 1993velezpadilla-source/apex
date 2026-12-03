@@ -345,3 +345,23 @@ Add actual AudioEngine/MasterBus/Click/ControlRoom comparative benchmark in the 
 ### V12.6.3 — remote evidence visibility (staged)
 
 Remote review: #238 and #239 all workflows passed. #239 full Windows Release 4,927,943 assertions, zero failures. #236 full Windows failed only a missing PluginCreate worker response-send diagnostic assertion; retry requested. #232 retry still running. The previous audit synchronization proposal was not published; root cause remains unproven. Existing evidence publication prints only the last 25 stdout/stderr lines, hiding earlier benchmark rows. Surface up to 16 strictly formatted numeric Playlist timing records in the ordinary CI log while preserving the raw stdout and unchanged manifest and test exit semantics. This is evidence visibility, not a benchmark result or physical device certification. Production segmented gate remains disabled; no main changes.
+
+
+### V12.8 — remote performance requalification checkpoint (evidence only)
+
+Verified 48 unique per-run timing records from three successful full Windows Release jobs (16 per run, 256 timed callbacks per record, 12,288 total). All three report 4,927,943 passing assertions, zero failed, and zero observed benchmark overruns/failures; all percentile orders, case coverage, rates, callback counts and maxima versus budgets checked. Maximum observed callback/budget ratio across both paths per run: 17.34%, 14.02%, 17.90% respectively. Sources: [V12.6.4 run 47002515318](https://github.com/1993velezpadilla-source/apex/actions/runs/47002515318/job/143898735830), [V12.7 run 47003403993](https://github.com/1993velezpadilla-source/apex/actions/runs/47003403993/job/143901942178), [V12.7.1 run 47003902511](https://github.com/1993velezpadilla-source/apex/actions/runs/47003902511/job/143903671654).
+
+| Tracks | Frames | V12.6.4 L/S P99 (us) | V12.7 L/S P99 (us) | V12.7.1 L/S P99 (us) | Within-run S/L ratios (three runs) |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 64 | 64.6 / 63.3 | 40.8 / 40.2 | 57.1 / 50.3 | 0.980 / 0.985 / 0.881 |
+| 1 | 128 | 84.8 / 102.4 | 64.1 / 81.3 | 104.3 / 116.0 | 1.208 / 1.268 / 1.112 |
+| 1 | 256 | 132.6 / 165.1 | 114.4 / 121.1 | 141.2 / 158.6 | 1.245 / 1.059 / 1.123 |
+| 1 | 512 | 229.3 / 293.4 | 173.8 / 225.7 | 228.2 / 301.3 | 1.280 / 1.299 / 1.320 |
+| 8 | 64 | 244.4 / 240.1 | 200.9 / 201.2 | 243.3 / 246.0 | 0.982 / 1.001 / 1.011 |
+| 8 | 128 | 298.8 / 398.5 | 234.2 / 321.0 | 341.4 / 411.2 | 1.334 / 1.371 / 1.204 |
+| 8 | 256 | 369.2 / 549.2 | 323.4 / 449.1 | 378.3 / 551.8 | 1.488 / 1.389 / 1.459 |
+| 8 | 512 | 813.3 / 1024.5 | 589.4 / 818.2 | 757.9 / 1018.5 | 1.260 / 1.388 / 1.344 |
+
+L/S = legacy/segmented. Different hosted runs have variable scheduling and CPU availability. P99 ratios are descriptive within a run, not causal proof of an optimization; paths have different wrap semantics and omit ApplicationCore device, recorder and input work. No device xrun, physical timing or global heap certification. The eight optimizations V12.7 through V12.7.7 are staged across #241–#248; only #241 and #242 are fully green at this checkpoint. Do not extrapolate their measurements to #248. V12.6.4 (#240) evidence fix is fully green. V12.2 (#236) retry [46991304071](https://github.com/1993velezpadilla-source/apex/actions/runs/46991304071) passed 4,925,498 assertions, zero failures; the original missing sandbox diagnostic root cause remains unresolved.
+
+Next qualification gate: finish latest stacked Windows Release and focused Debug/Release tests, verify all 16 rows and allocation-audit assertions from the exact tested merge SHA; repeat the same case matrix on a consistent machine, at least three trials with alternating path order and fixed project/sample rate/buffer/warmup. Capture CPU/device/power/driver identity, callback tails and worst budget ratio; compare paired ratios and dispersion, not one cross-run number. Keep recording/count-in/monitor ownership and real hardware qualification as separate blockers. Production segmented path remains disabled. No new DSP change in this checkpoint.
