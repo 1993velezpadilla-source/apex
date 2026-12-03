@@ -140,6 +140,43 @@ public:
 };
 static PlaylistRoutingReadinessTests playlistRoutingReadinessTests;
 
+class PlaylistRoutingAllocationAuditTests final : public juce::UnitTest
+{
+public:
+    PlaylistRoutingAllocationAuditTests()
+        : juce::UnitTest("playlist.routing.sync.allocation.audit", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Warm graph sync requests no new buffers or explicit reservations");
+        SoundEngine::ApexRoutingBufferCore buffers;
+        buffers.prepare(8192, 8);
+        RoutingSnapshot graph;
+        graph.nodes.push_back({"master", "", RoutingNodeType::Master, true});
+        graph.nodes.push_back({"track", "t1", RoutingNodeType::Track, true});
+        buffers.syncFromSnapshot(graph, 512);
+        const auto cold = buffers.getSyncActivityForTests();
+        expect(cold.calls == 1 && cold.insertions == 4 && cold.resizeRequests == 4);
+        for (int i = 0; i < 256; ++i)
+            buffers.syncFromSnapshot(graph, 64 + (i % 8) * 64);
+        const auto warm = buffers.getSyncActivityForTests();
+        expect(warm.calls == cold.calls + 256);
+        expect(warm.reserveRequests == cold.reserveRequests);
+        expect(warm.insertions == cold.insertions);
+        expect(warm.resizeRequests == cold.resizeRequests);
+        graph.nodes.push_back({"new", "t2", RoutingNodeType::Track, true});
+        buffers.syncFromSnapshot(graph, 512);
+        const auto grown = buffers.getSyncActivityForTests();
+        expect(grown.insertions == warm.insertions + 2);
+        expect(grown.resizeRequests == warm.resizeRequests + 2);
+        buffers.syncFromSnapshot(graph, 8193);
+        const auto enlarged = buffers.getSyncActivityForTests();
+        expect(enlarged.insertions == grown.insertions);
+        expect(enlarged.resizeRequests == grown.resizeRequests + 6);
+        expect(buffers.inspectPreparedCapacity(graph, 8193).ready());
+    }
+};
+static PlaylistRoutingAllocationAuditTests playlistRoutingAllocationAuditTests;
+
 class PlaylistSidechainCapacityTests final : public juce::UnitTest
 {
 public:
