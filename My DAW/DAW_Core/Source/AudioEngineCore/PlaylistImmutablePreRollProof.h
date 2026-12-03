@@ -67,7 +67,8 @@ struct PlaylistImmutablePreRollProof {
               SoundEngine::PitchTimeInputPlan& plan) const noexcept
     {
         if(!source||preRoll<0||lead<0||dest.getNumChannels()<2
-           ||preRoll>dest.getNumSamples()||lead>std::numeric_limits<int>::max()/4)return false;
+           ||preRoll>dest.getNumSamples()||preRoll>std::numeric_limits<int>::max()-5120
+           ||lead>std::numeric_limits<int>::max()/4)return false;
         plan=SoundEngine::ApexPitchTimeInputPlanCore::makeInputPlan(
             frames,engineOffset,static_cast<float>(parameters.stretchRatio),
             dest.getNumSamples(),lead,preRoll);
