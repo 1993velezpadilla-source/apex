@@ -3474,6 +3474,9 @@ public:
                     int baselineOverruns=0,predictiveOverruns=0,prepareOverruns=0;
                     ClipStartupSeekProfileForTests oldSeek,newSeek;
                     double maxDelta=0.0,oldWrapMax=0.0,newWrapMax=0.0,prepMax=0.0;
+                    double oldHitMax=0.0,newHitMax=0.0;
+                    int hitOverruns=0;
+                    std::array<double,callbacks> oldTimes{},newTimes{};
                     const double budget=frames*1.0e6/rate;
                     const auto micros=[&](int64_t ticks){return ticks*1.0e6/frequency;};
                     for(int loop=0;loop<loops;++loop)
@@ -3492,6 +3495,7 @@ public:
                             const double oldUs=micros(juce::Time::getHighResolutionTicks()-oldStart);
                             const auto newStart=juce::Time::getHighResolutionTicks();
                             int lead=0;
+                            bool usedPrepared=false;
                             if(block==0)
                             {
                                 // Loop 2 simulates a control edit after preparation;
@@ -3499,7 +3503,7 @@ public:
                                 const int generation=loop==2?1:0;
                                 if(candidateLoop==loop && candidateGeneration==generation && candidateLead>0)
                                 {
-                                    active=1-active;lead=candidateLead;++hits;
+                                    active=1-active;lead=candidateLead;++hits;usedPrepared=true;
                                 }
                                 else
                                 {
@@ -3513,6 +3517,13 @@ public:
                             const float* nextInput[]{in[0]+lead,in[1]+lead};
                             core.processBlock(nextInput,out1,2,frames,q);
                             const double newUs=micros(juce::Time::getHighResolutionTicks()-newStart);
+                            oldTimes[static_cast<std::size_t>(loop*blocks+block)]=oldUs;
+                            newTimes[static_cast<std::size_t>(loop*blocks+block)]=newUs;
+                            if(usedPrepared)
+                            {
+                                oldHitMax=std::max(oldHitMax,oldUs);newHitMax=std::max(newHitMax,newUs);
+                                if(newUs>budget)++hitOverruns;
+                            }
                             if(oldUs>budget)++baselineOverruns;
                             if(newUs>budget)++predictiveOverruns;
                             if(block==0){oldWrapMax=std::max(oldWrapMax,oldUs);newWrapMax=std::max(newWrapMax,newUs);}
@@ -3552,6 +3563,8 @@ public:
                     expectEquals(hits,3);expectEquals(stale,1);expectEquals(missing,2);
                     expectEquals(prepared,4);expectEquals(oldSeek.calls,6);expectEquals(newSeek.calls,7);
                     expectEquals(failures,0);
+                    std::sort(oldTimes.begin(),oldTimes.end());std::sort(newTimes.begin(),newTimes.end());
+                    // Nearest-rank p99 is the maximum for a 48-block cell.
                     const auto us=[](double v){return juce::String(v,3);};
                     logMessage("[PLAYLIST-PREDICTIVE-LOOP] rate="+juce::String(static_cast<int>(rate))
                         +" block="+juce::String(frames)+" mode="+juce::String(mode)
@@ -3559,7 +3572,9 @@ public:
                         +" hits="+juce::String(hits)+" stale="+juce::String(stale)
                         +" missing="+juce::String(missing)+" prepared="+juce::String(prepared)
                         +" old_overruns="+juce::String(baselineOverruns)+" new_overruns="+juce::String(predictiveOverruns)
-                        +" prep_overruns="+juce::String(prepareOverruns)
+                        +" prep_overruns="+juce::String(prepareOverruns)+" hit_overruns="+juce::String(hitOverruns)
+                        +" old_p99_us="+us(oldTimes.back())+" new_p99_us="+us(newTimes.back())
+                        +" old_hit_max_us="+us(oldHitMax)+" new_hit_max_us="+us(newHitMax)
                         +" old_wrap_max_us="+us(oldWrapMax)+" new_wrap_max_us="+us(newWrapMax)
                         +" prep_max_us="+us(prepMax)+" budget_us="+us(budget)
                         +" max_delta="+juce::String(maxDelta,9)+" failures="+juce::String(failures));
