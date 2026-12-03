@@ -22,6 +22,11 @@ void reserveRoutingMapAtLeast(Map& map, std::size_t requested)
 class ApexRoutingBufferCore final
 {
 public:
+    ApexRoutingBufferCore() = default;
+    // Prepared views refer to this bank's map entries, not another owner.
+    ApexRoutingBufferCore(const ApexRoutingBufferCore&) = delete;
+    ApexRoutingBufferCore& operator=(const ApexRoutingBufferCore&) = delete;
+
     // Counts allocation-capable operations, not allocator calls or bytes.
     // Access only from the owner thread or after its writer has drained.
     struct SyncActivity
@@ -31,6 +36,7 @@ public:
         std::uint64_t insertions = 0; // logical audio/sidechain buffers
         std::uint64_t mapInsertions = 0; // physical paired entries
         std::uint64_t resizeRequests = 0;
+        std::uint64_t destinationReserveRequests = 0;
     };
     SyncActivity getSyncActivityForTests() const noexcept { return syncActivity_; }
 
@@ -39,10 +45,13 @@ public:
 		blockSize_ = juce::jmax(1, blockSize);
 		// Pre-allocate to 4x expected node count to prevent rehash during topology changes.
 		reserve(expectedNodeCount * 4);
+        preparedDestinations_.clear();
+        preparedDestinations_.reserve(static_cast<size_t>(juce::jmax(8, expectedNodeCount)));
 	}
 
 	void releaseResources()
 	{
+		preparedDestinations_.clear();
 		buffers_.clear();
 		blockSize_ = 512;
 	}
@@ -63,9 +72,15 @@ public:
             reserveRoutingMapAtLeast(map, nodeCount * 2);
         };
         reserveTracked(buffers_);
+        // Sync already owns this bank. Rebuild slots here, never in dispatch.
+        preparedDestinations_.clear();
+        if (preparedDestinations_.capacity() < snapshot.nodes.size())
+            ++syncActivity_.destinationReserveRequests;
+        preparedDestinations_.resize(snapshot.nodes.size());
 
-		for (const auto& node : snapshot.nodes)
-		{
+        for (size_t slot = 0; slot < snapshot.nodes.size(); ++slot)
+        {
+            const auto& node = snapshot.nodes[slot];
 			if (node.id.isEmpty())
 				continue;
 
@@ -83,6 +98,8 @@ public:
             };
             syncBuffer(result.first->second.audio);
             syncBuffer(result.first->second.sidechain);
+            preparedDestinations_[slot] = {&result.first->first,
+                {&result.first->second.audio, &result.first->second.sidechain}};
 		}
 	}
 
@@ -155,6 +172,22 @@ public:
         return {&it->second.audio, &it->second.sidechain};
     }
 
+    // Exact ID validation also handles a different graph with the same
+    // version, reordered slots, unindexed fixtures and removed destinations
+    // whose buffers remain retained. The legacy lookup is authoritative
+    // whenever the prepared slot cannot prove identity.
+    BufferView findDestinationBuffers(const RoutingSnapshot::EdgeSnapshot& edge) noexcept
+    {
+        const auto slot = edge.preparedDestinationIndex;
+        if (slot < preparedDestinations_.size())
+        {
+            const auto& prepared = preparedDestinations_[slot];
+            if (prepared.id != nullptr && *prepared.id == edge.destNodeId)
+                return prepared.view;
+        }
+        return findBufferPair(edge.destNodeId);
+    }
+
 	juce::AudioBuffer<float>* findNodeBuffer(const juce::String& nodeId) noexcept
 	{
         const auto it = buffers_.find(nodeId);
@@ -196,6 +229,13 @@ private:
         juce::AudioBuffer<float> sidechain;
     };
     std::unordered_map<juce::String, BufferPair, JuceStringHash> buffers_;
+    struct PreparedDestination
+    {
+        const juce::String* id = nullptr;
+        BufferView view;
+    };
+    // Map references survive rehash; clear before destroying the map entries.
+    std::vector<PreparedDestination> preparedDestinations_;
 };
 
 } // namespace DAW::SoundEngine

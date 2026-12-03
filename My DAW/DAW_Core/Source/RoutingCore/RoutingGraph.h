@@ -712,6 +712,7 @@ inline void RoutingSnapshotPublisher::publish(const RoutingGraph& graph)
     snap->buildOutgoingEdgeIndex();
     snap->buildIncomingSidechainIndex();
     snap->buildProcessingNodeIndex();
+    snap->buildDestinationIndices();
 
     // Retain the current generation BEFORE exchanging it, so even a failed
     // retirement-list allocation cannot publish an unowned old generation.
