@@ -1,10 +1,10 @@
-# APEX Research Ã¢â‚¬â€ LA-2A Silver Native Capture + REA
+# APEX Research ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â LA-2A Silver Native Capture + REA
 
 Continuity folder shared between OpenCode (local Windows) and ChatGPT.
 
 ## CURRENT_STATE
 
-- **Stage:** 116 Ã¢â‚¬â€ measurement complete for latency, transfer, frequency/emphasis, Comp/Limit, and attack/release; factory/parameter registration pass and APEX core calibration complete; REA 6.10.1 + Ghidra 12.2 online for this target.
+- **Stage:** 116 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â measurement complete for latency, transfer, frequency/emphasis, Comp/Limit, and attack/release; factory/parameter registration pass and APEX core calibration complete; REA 6.10.1 + Ghidra 12.2 online for this target.
 - **Date:** 2026-12-03
 - **Host:** Lenovo Legion Go, Windows 11 Home x64 (build 10.0.26200), no VM.
 - **Repository:** https://github.com/1993velezpadilla-source/apex
@@ -40,7 +40,7 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
 - `rea doctor --provider ghidra --json`: `healthy: true`; `environment_healthy: false` only because optional Hopper/IDA/JadX registrations are absent. Ghidra is fully usable.
 - REA bridge: `C:\APEX_WORK\apex-rea-bridge` (`plugin.json`, `stage116.json`, `commands.json`).
 - Sanitized published evidence: `research/la2a-silver/evidence/stage116/`.
-- REA factory/parameter pass: `GetPluginFactory` is a lazy singleton factory at `0x180041324`. A separate registration routine contains the public parameter names/IDs (`Peak Reduct`, `Gain`, `Comp/Limit`, `Emphasis`, `Meter`, `Power`) and the `Comp`/`Limit` enum labels. The embedded static manifest confirms the automatable order `peak_reduct`, `gain`, `comp_limit`, `emphasis`, `mix`; `power` is the bypass parameter (`bypass_value 0.0`). No DSP constants identified yet.
+- REA factory/parameter pass: `GetPluginFactory` is a lazy singleton factory at `0x180041324`. A separate registration routine contains the public parameter names/IDs (`Peak Reduct`, `Gain`, `Comp/Limit`, `Emphasis`, `Meter`, `Power`) and the `Comp`/`Limit` enum labels. The embedded static manifest confirms the automatable order `peak_reduct`, `gain`, `comp_limit`, `emphasis`, `mix`; `power` is the bypass parameter (`bypass_value 0.0`). The runtime path resolves to `JuceVST3Component` -> `UAPW::Application::processBlock` (`0x18004b534`) -> `UAPW::ServerRoot` -> inner vtable `+0x88`; no DSP constants were found in the factory/registration path.
 
 ### Stage 116 measurements (48 kHz unless noted)
 
@@ -48,9 +48,9 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
   - `44100/512`: `87 samples` = `1.972789 ms`.
   - `48000/64/512/2048`: `87 samples` = `1.8125 ms`.
   - `96000/512`: `119 samples` = `1.239583 ms`.
-  - The Stage 115 bypass correlation anomaly (`Ã¢â€°Ë†0.383`) is latency, not phase inversion.
-- **Peak Reduction Ãƒâ€” input:** 39 rows, `-40` to `-6 dBFS`.
-  - PR `0.25Ã¢â‚¬â€œ0.5` at low level: `+14.50 dB` applied gain.
+  - The Stage 115 bypass correlation anomaly (`ÃƒÂ¢Ã¢â‚¬Â°Ã‹â€ 0.383`) is latency, not phase inversion.
+- **Peak Reduction ÃƒÆ’Ã¢â‚¬â€ input:** 39 rows, `-40` to `-6 dBFS`.
+  - PR `0.25ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“0.5` at low level: `+14.50 dB` applied gain.
   - PR `0.5` at `-20 dBFS`: `+10.78 dB` (Comp) vs `+10.48 dB` (Limit).
   - PR `0.75` at `-20 dBFS`: `-2.48 dB`; PR `1`: Comp `-8.55 dB`, Limit `-12.33 dB`.
   - PR `0` at `-6 dBFS` clips: out `+2.38 dBFS`, THD `-15.02 dB`. Do not use that point as linear.
@@ -68,7 +68,7 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
 - `Peak Reduct` and `Gain` are normalized 0..1; low values display as `Min`.
 - `Gain = 0` mutes output; do not use it as a neutral reference.
 - `Mix = 0` is clean bypass; `Mix = 1` is fully processed.
-- `Emphasis` text is inverted: normalized `0` Ã¢â€ â€™ text `100`, `0.5` Ã¢â€ â€™ `50`, `1` Ã¢â€ â€™ `0`.
+- `Emphasis` text is inverted: normalized `0` ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ text `100`, `0.5` ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ `50`, `1` ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ `0`.
 - `Emphasis` appears stepped/quantized: normalized `0` and `0.5` produce identical 1 kHz results in the tested state.
 
 ### APEX core calibration (Stage 116, header harness)

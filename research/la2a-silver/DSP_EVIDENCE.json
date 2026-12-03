@@ -114,6 +114,23 @@
         "behavior": "Lazy singleton factory; allocates a 0x1f0-byte object and performs thread-safe initialization.",
         "evidence_id": "ev_7a9639a2706e141a61e263d77743e69c06574c15926de6dc4526834349531b9f"
       },
+      "architecture": {
+        "component_factory": "0x180040884 allocates a 0x398-byte JuceVST3Component",
+        "controller_factory": "0x1800408bc allocates a 0x6268-byte JuceVST3EditController",
+        "application": "FUN_180049a8c constructs UAPW::Application (0x368 bytes)",
+        "application_process_block": "0x18004b534",
+        "application_vtable": "0x180943640",
+        "inner_dispatch": "FUN_18017cbf4 resolves UAPW::ServerRoot and invokes the inner processor at vtable +0x88",
+        "evidence_ids": [
+          "ev_ba3c030de3d7631565a4b9d1e193a0937c9da94f2256f4f9aadc75603d747dfe",
+          "ev_2530c5002444dd1c66d4ca7a006bb59685b3a498bdbb1f9a1f5c4aa39b44d23f",
+          "ev_e7b375bfe30e1b7e152f02effb5969fbcaf68a68d9bd5ca65fc275caf92e8f5a",
+          "ev_882af7bbbf95897a31282ee60eaf877659500e03b2cfc5879561d98cb345d254",
+          "ev_2ee63b07cd92e8b62453b0b6b171b98ec197e5940366fade50c4f74791274b13",
+          "ev_d7a670cfeea457addb0087285876448de3834f3bd40b19705a72efd7c2d38346"
+        ],
+        "note": "Architecture summary only; raw pseudocode/strings remain local. No DSP constants were found in the factory path."
+      },
       "static_manifest": {
         "address": "0x1807d6c70",
         "evidence_id": "ev_7bb662bce1648d9b9ca6b95a487a451bb78fe7c150fbacc67936efcd07bc5810",
