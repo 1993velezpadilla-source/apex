@@ -38,6 +38,7 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedWorkerProof.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedScheduleProof.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedShadowAdmissionProof.h"
+#include "../../../Source/AudioEngineCore/PlaylistImmutablePreRollProof.h"
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -4504,6 +4505,143 @@ public:
     }
 };
 static PlaylistNativeDiscoveryPoolTests playlistNativeDiscoveryPoolTests;
+
+class PlaylistImmutablePreRollTests final : public juce::UnitTest
+{
+public:
+    PlaylistImmutablePreRollTests()
+        : juce::UnitTest("playlist.pitch.startup.immutable.source","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        beginTest("Owned cache snapshots, native input plan, reverse and source padding");
+        const auto file=writeStereoWav(0.07f,0.09f,65536,"immutable_preroll",true);
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        AudioFileManager manager;
+        const ClipID id="immutable_preroll";
+        constexpr int start=97,end=4800;
+        for(double rate:{44100.0,48000.0})
+            for(int frames:{64,256})
+                for(int reverse=0;reverse<2;++reverse)
+                    for(int mode=0;mode<2;++mode)
+                    {
+                        const auto loaded=manager.loadForClip(id,file,true);
+                        expect(loaded.success);if(!loaded.success)return;
+                        auto source=manager.getCachedAudioSnapshot(id);
+                        expect(source!=nullptr);if(!source)return;
+                        ClipIndependentPitchCore baseline,prepared;
+                        baseline.prepare(rate,512,2);prepared.prepare(rate,512,2);
+                        const int capacity=baseline.maxInputPreRollSamples()+5120;
+                        juce::AudioBuffer<float> native(2,capacity),workerInput(2,capacity),advanced(2,capacity);
+                        std::array<float,256> ramp{},l0{},l1{},r0{},r1{};
+                        for(int i=0;i<frames;++i)ramp[static_cast<std::size_t>(i)]=3.0f+0.01f*i;
+                        ClipPitchProcessParams p;
+                        p.sampleRate=static_cast<int>(rate);p.channels=2;
+                        p.pitchSemitones=mode==0?3.0:0.0;
+                        p.stretchRatio=mode==0?1.0:1.25;
+                        if(mode==0){p.pitchRampData=ramp.data();p.pitchRampLength=frames;}
+                        const int offset=mode==0?37:4150;
+                        const int preRoll=baseline.requiredStartupPreRollSamples(p.stretchRatio);
+                        const int needed=static_cast<int>(std::llround(frames/p.stretchRatio));
+                        const int inputCount=needed+preRoll;
+                        expect(preRoll>0&&inputCount<=capacity);if(preRoll<=0||inputCount>capacity)return;
+                        const int64_t first=std::llround(offset/p.stretchRatio);
+                        // Independent integer-position oracle, including zero padding.
+                        int padded=0;
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<inputCount;++j)
+                            {
+                                const int64_t index=reverse?end-1-first-j:start+first+j;
+                                const bool valid=index>=start&&index<end;
+                                if(!valid)++padded;
+                                native.setSample(ch,j,valid?source->getBufferRef().getSample(ch,static_cast<int>(index)):0.f);
+                            }
+                        PlaylistImmutablePreRollProof snapshot;
+                        expect(snapshot.capture(manager,id,start,end,offset,reverse!=0,frames,p));
+                        if(!snapshot.source)return;
+                        expect(snapshot.isCurrent(manager));
+                        expect(snapshot.source==source);
+                        // Move/copy is safe because params() reconstructs its ramp pointer.
+                        auto captured=snapshot;
+                        auto referenceParams=captured.params();
+                        referenceParams.startupPreRollSamples=preRoll;
+                        ramp.fill(-17.0f);
+                        if(mode==0)expectEquals(captured.params().pitchRampData[0],3.0f);
+                        source.reset();snapshot.source.reset();
+                        manager.unloadClip(id);
+                        expect(!captured.isCurrent(manager));
+                        expect(!manager.getCachedAudioSnapshot(id));
+                        bool workerOK=false;
+                        SoundEngine::PitchTimeInputPlan plan,advancedPlan;
+                        const auto immutable=captured;
+                        int lead=0;
+                        // Work is allowed for lifetime proof, but publication of this
+                        // intentionally stale result must be rejected by the caller.
+                        std::thread worker([&]{
+                            auto params=immutable.params();
+                            params.startupPreRollSamples=preRoll;
+                            if(!immutable.read(preRoll,0,workerInput,plan))return;
+                            lead=prepared.prepareStartupSeekForTests(workerInput.getArrayOfReadPointers(),2,params);
+                            if(lead!=preRoll)return;
+                            workerOK=immutable.read(0,lead,advanced,advancedPlan);
+                        });
+                        worker.join();
+                        expect(workerOK);if(!workerOK)return;
+                        expect(!immutable.isCurrent(manager));
+                        expectEquals(plan.safeInputSamples,inputCount);
+                        expectEquals(advancedPlan.safeInputSamples,needed);
+                        expect(advancedPlan.inputClipOffset==first+preRoll);
+                        int readCompared=0,pcmCompared=0,failures=0;
+                        double maxDelta=0.0;
+                        for(int ch=0;ch<2;++ch)
+                        {
+                            for(int j=0;j<inputCount;++j)
+                            {
+                                ++readCompared;
+                                if(native.getSample(ch,j)!=workerInput.getSample(ch,j))++failures;
+                            }
+                            for(int j=0;j<needed;++j)
+                            {
+                                ++readCompared;
+                                if(native.getSample(ch,j+lead)!=advanced.getSample(ch,j))++failures;
+                            }
+                        }
+                        float* oldOut[]{l0.data(),l1.data()};float* newOut[]{r0.data(),r1.data()};
+                        baseline.processBlock(native.getArrayOfReadPointers(),oldOut,2,frames,referenceParams);
+                        auto preparedParams=immutable.params();
+                        prepared.processBlock(advanced.getArrayOfReadPointers(),newOut,2,frames,preparedParams);
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                ++pcmCompared;
+                                const float x=oldOut[ch][j],y=newOut[ch][j];
+                                if(!std::isfinite(x)||!std::isfinite(y)){++failures;continue;}
+                                const double delta=std::abs(double(x)-double(y));
+                                maxDelta=std::max(maxDelta,delta);
+                                if(delta>1.0e-5)++failures;
+                            }
+                        if(baseline.activeInputLeadSamples()!=prepared.activeInputLeadSamples()||
+                           baseline.latencySamples()!=prepared.latencySamples()||
+                           baseline.getCurrentPitchFactor()!=prepared.getCurrentPitchFactor())++failures;
+                        juce::AudioBuffer<float> tiny(2,1);
+                        SoundEngine::PitchTimeInputPlan ignored;
+                        expect(!immutable.read(preRoll,0,tiny,ignored));
+                        expect(!snapshot.capture(manager,id,start,end,offset,reverse!=0,frames,p));
+                        expect(!snapshot.source);
+                        expectEquals(readCompared,2*(inputCount+needed));
+                        expectEquals(pcmCompared,2*frames);
+                        expect(padded>0);expectEquals(failures,0);
+                        logMessage("[PLAYLIST-IMMUTABLE-PREROLL] rate="+juce::String(static_cast<int>(rate))
+                            +" block="+juce::String(frames)+" reverse="+juce::String(reverse)
+                            +" mode="+juce::String(mode)+" pre_roll="+juce::String(preRoll)
+                            +" read_compared="+juce::String(readCompared)+" pcm_compared="+juce::String(pcmCompared)
+                            +" padded="+juce::String(padded)+" stale=1 max_delta="+juce::String(maxDelta,9)
+                            +" failures="+juce::String(failures));
+                    }
+    }
+};
+static PlaylistImmutablePreRollTests playlistImmutablePreRollTests;
 
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
