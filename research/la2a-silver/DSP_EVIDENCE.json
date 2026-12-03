@@ -648,7 +648,7 @@
                            "Gain release is fast early and mildly program dependent between 1 s and 10 s tones.",
                            "The Stage 115 bypass correlation anomaly is explained by 87-sample latency at 48 kHz, not phase inversion.",
                            "The static transfer curve compresses progressively above PR 0.5; Limit mode adds reduction at high PR.",
-                           "Frequency response is flat within about ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±0.25 dB from 50 Hz to 10 kHz at PR Min.",
+                           "Frequency response is flat within about ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±0.25 dB from 50 Hz to 10 kHz at PR Min.",
                            "Emphasis text is inverted relative to its normalized value: normalized 0 displays 100, normalized 1 displays 0.",
                            "Emphasis normalized 0 and 0.5 are identical at 1 kHz in the tested state; normalized 1 increases 1 kHz reduction.",
                            "Attack is fast (t63 about 1.5-3.5 ms) with a slower tail to t90 (about 13-40 ms).",
@@ -788,5 +788,45 @@
                                       "Full JUCE/VST3 build blocked by endpoint protection",
                                       "No authorized music corpus"
                                   ]
+                 },
+    "stage119":  {
+                     "schema":  "apex.stage119/1",
+                     "evidence":  "research/la2a-silver/evidence/stage119",
+                     "finding":  "PR 1.0 Limit recgate residual concentrated in first 1-2 ms attack overshoot.",
+                     "reference_peak":  {
+                                            "amplitude":  0.343547,
+                                            "time_ms":  502.542
+                                        },
+                     "stage118_core_peak":  {
+                                                "amplitude":  0.797096,
+                                                "time_ms":  501.958
+                                            },
+                     "attack":  {
+                                    "reference_a63_ms":  3.167,
+                                    "core_a63_ms":  1.5,
+                                    "reference_a90_ms":  25.146,
+                                    "core_a90_ms":  23.271
+                                },
+                     "attribution":  {
+                                         "attack_0_200ms_db":  -4.4,
+                                         "steady_high_db":  -30.2,
+                                         "release_db":  -27.2
+                                     },
+                     "rejected_models":  [
+                                             "2 ms fast attack stage",
+                                             "three-stage 0.2/3/21 ms attack"
+                                         ],
+                     "decision":  "Stage 118 DSP baseline retained; no Stage 119 code change accepted.",
+                     "preserved":  {
+                                       "static_mean_abs_error_db":  0.114,
+                                       "static_max_abs_error_db":  0.487,
+                                       "latency_samples":  {
+                                                               "48000":  87,
+                                                               "96000":  119,
+                                                               "44100":  87
+                                                           },
+                                       "harness_ns_per_sample":  51.91,
+                                       "bench_mean_ns_per_sample":  55.2
+                                   }
                  }
 }

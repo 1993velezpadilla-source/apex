@@ -1,0 +1,25 @@
+{
+  "schema": "apex.stage119.attack-residual/1",
+  "case": "PR 1.0 Limit recgate, 1 kHz, high -12 dBFS",
+  "reference_peak": { "amplitude": 0.343547, "time_ms": 502.542 },
+  "stage118_core_peak": { "amplitude": 0.797096, "time_ms": 501.958 },
+  "reference_envelope": { "a63_ms": 3.167, "a90_ms": 25.146, "r63_ms": 110.25, "r90_ms": 375.771 },
+  "stage118_core_envelope": { "a63_ms": 1.5, "a90_ms": 23.271, "r63_ms": 110.875, "r90_ms": 393.687 },
+  "null_residual_db": { "color_off": -11.232, "color_on": -13.10 },
+  "segment_attribution": {
+    "attack_0_200ms_db": -4.4,
+    "steady_high_200ms_db": -30.2,
+    "release_1500_3000ms_db": -27.2
+  },
+  "rejected_experiments": [
+    {
+      "name": "slow 2ms fast-attack stage",
+      "result": "color-on null -13.92 dB; color-off null -5.66 dB; large initial overshoot at 502 ms; rejected"
+    },
+    {
+      "name": "three-stage attack (0.2ms + 3ms + 21ms)",
+      "result": "color-on null -13.84 dB; color-off null -8.99 dB; baseline color-off regression; rejected"
+    }
+  ],
+  "conclusion": "The attack residual is a real initial overshoot, not a measurement-window artifact. The Stage 118 baseline is retained because the tested attack models regressed the default Color-off path."
+}

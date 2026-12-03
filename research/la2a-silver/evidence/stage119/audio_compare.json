@@ -1,0 +1,151 @@
+﻿{
+    "schema":  "apex.silver.audio-compare/3",
+    "generated_utc":  "2026-12-03T21:12:52.4329283Z",
+    "note":  "Stage 119 attack analysis; Stage 118 baseline core retained after candidate attack models regressed the default path.",
+    "rows":  [
+                 {
+                     "name":  "sine_pr050_comp",
+                     "zero_latency":  false,
+                     "color":  false,
+                     "latency_samples":  87,
+                     "core_vs_reference_rms_db":  0.539,
+                     "null_residual_db":  -23.357,
+                     "correlation":  0.999754
+                 },
+                 {
+                     "name":  "sine_pr050_comp",
+                     "zero_latency":  false,
+                     "color":  true,
+                     "latency_samples":  87,
+                     "core_vs_reference_rms_db":  0.515,
+                     "null_residual_db":  -23.678,
+                     "correlation":  0.999736
+                 },
+                 {
+                     "name":  "sine_pr050_comp",
+                     "zero_latency":  true,
+                     "color":  false,
+                     "latency_samples":  0,
+                     "core_vs_reference_rms_db":  0.539,
+                     "null_residual_db":  -23.357,
+                     "correlation":  0.999754
+                 },
+                 {
+                     "name":  "sine_pr050_comp",
+                     "zero_latency":  true,
+                     "color":  true,
+                     "latency_samples":  0,
+                     "core_vs_reference_rms_db":  0.515,
+                     "null_residual_db":  -23.678,
+                     "correlation":  0.999736
+                 },
+                 {
+                     "name":  "sine_pr100_limit",
+                     "zero_latency":  false,
+                     "color":  false,
+                     "latency_samples":  87,
+                     "core_vs_reference_rms_db":  0.076,
+                     "null_residual_db":  -27.460,
+                     "correlation":  0.999149
+                 },
+                 {
+                     "name":  "sine_pr100_limit",
+                     "zero_latency":  false,
+                     "color":  true,
+                     "latency_samples":  87,
+                     "core_vs_reference_rms_db":  -0.096,
+                     "null_residual_db":  -28.710,
+                     "correlation":  0.999381
+                 },
+                 {
+                     "name":  "sine_pr100_limit",
+                     "zero_latency":  true,
+                     "color":  false,
+                     "latency_samples":  0,
+                     "core_vs_reference_rms_db":  0.076,
+                     "null_residual_db":  -27.460,
+                     "correlation":  0.999149
+                 },
+                 {
+                     "name":  "sine_pr100_limit",
+                     "zero_latency":  true,
+                     "color":  true,
+                     "latency_samples":  0,
+                     "core_vs_reference_rms_db":  -0.096,
+                     "null_residual_db":  -28.711,
+                     "correlation":  0.999380
+                 },
+                 {
+                     "name":  "recgate_pr050_comp",
+                     "zero_latency":  false,
+                     "color":  false,
+                     "latency_samples":  87,
+                     "core_vs_reference_rms_db":  0.125,
+                     "null_residual_db":  -25.837,
+                     "correlation":  0.998818
+                 },
+                 {
+                     "name":  "recgate_pr050_comp",
+                     "zero_latency":  false,
+                     "color":  true,
+                     "latency_samples":  87,
+                     "core_vs_reference_rms_db":  0.088,
+                     "null_residual_db":  -26.330,
+                     "correlation":  0.998900
+                 },
+                 {
+                     "name":  "recgate_pr050_comp",
+                     "zero_latency":  true,
+                     "color":  false,
+                     "latency_samples":  0,
+                     "core_vs_reference_rms_db":  0.116,
+                     "null_residual_db":  -26.257,
+                     "correlation":  0.998924
+                 },
+                 {
+                     "name":  "recgate_pr050_comp",
+                     "zero_latency":  true,
+                     "color":  true,
+                     "latency_samples":  0,
+                     "core_vs_reference_rms_db":  0.080,
+                     "null_residual_db":  -26.768,
+                     "correlation":  0.999001
+                 },
+                 {
+                     "name":  "recgate_pr100_limit",
+                     "zero_latency":  false,
+                     "color":  false,
+                     "latency_samples":  87,
+                     "core_vs_reference_rms_db":  0.517,
+                     "null_residual_db":  -11.232,
+                     "correlation":  0.966301
+                 },
+                 {
+                     "name":  "recgate_pr100_limit",
+                     "zero_latency":  false,
+                     "color":  true,
+                     "latency_samples":  87,
+                     "core_vs_reference_rms_db":  -0.290,
+                     "null_residual_db":  -13.096,
+                     "correlation":  0.975214
+                 },
+                 {
+                     "name":  "recgate_pr100_limit",
+                     "zero_latency":  true,
+                     "color":  false,
+                     "latency_samples":  0,
+                     "core_vs_reference_rms_db":  0.513,
+                     "null_residual_db":  -11.217,
+                     "correlation":  0.966137
+                 },
+                 {
+                     "name":  "recgate_pr100_limit",
+                     "zero_latency":  true,
+                     "color":  true,
+                     "latency_samples":  0,
+                     "core_vs_reference_rms_db":  -0.294,
+                     "null_residual_db":  -13.073,
+                     "correlation":  0.975084
+                 }
+             ]
+}

@@ -1,4 +1,4 @@
-# NEXT_TASK ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â Stage 116+
+# NEXT_TASK ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â Stage 116+
 
 Owner: OpenCode (local Windows) + ChatGPT.
 
@@ -11,7 +11,7 @@ APEX Opto 2A Silver DSP without publishing proprietary artifacts.
 | # | Task | Status |
 |---:|---|---|
 | 1 | Latency quantification (44.1/48/96 kHz) | **COMPLETE** |
-| 2 | Static curve sweep (Peak Reduction ÃƒÆ’Ã¢â‚¬â€ input) | **COMPLETE** |
+| 2 | Static curve sweep (Peak Reduction ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â input) | **COMPLETE** |
 | 3 | Emphasis sweep | **COMPLETE** |
 | 4 | Comp/Limit A/B | **COMPLETE** |
 | 5 | Attack/release step tests | **COMPLETE** |
@@ -34,14 +34,18 @@ APEX Opto 2A Silver DSP without publishing proprietary artifacts.
 | 22 | Same-machine performance preservation | **PASS** (62.45 vs 62.28 ns/sample) |
 | 23 | Full JUCE/VST3 build + regression | **BLOCKED** (endpoint protection; JUCE absent) |
 | 24 | Musical corpus validation | **BLOCKED** (no authorized corpus) |
+| 25 | High-resolution attack capture (1/5 kHz) | **COMPLETE** |
+| 26 | Transient residual attribution | **COMPLETE** (initial attack overshoot) |
+| 27 | Candidate attack models | **TESTED/REJECTED** (default-path regression) |
+| 28 | Stage 119 DSP change | **NOT ACCEPTED** (Stage 118 baseline retained) |
 
 ## Immediate ordered tasks
 
-1. **REA DSP constants** ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â follow the registered parameter storage into the processing code
+1. **REA DSP constants** ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â follow the registered parameter storage into the processing code
    and locate DSP-side constants; save only APEX-owned summaries, not proprietary code.
-2. **DSP model** ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â fit static curve + attack/release + harmonic coloration + emphasis;
+2. **DSP model** ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â fit static curve + attack/release + harmonic coloration + emphasis;
    validate with null/THD tests against the measured data.
-3. **Publish** ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â commit `tools/apex-analysis`, `tools/apex-rea-bridge`, Stage 116 evidence,
+3. **Publish** ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â commit `tools/apex-analysis`, `tools/apex-rea-bridge`, Stage 116 evidence,
    and updated continuity docs. Never publish DLLs, WAV renders, licenses, or iLok data.
 
 Attack/release is complete: `t63` about `1.5-3.5 ms`, `t90` about `13-40 ms`; release

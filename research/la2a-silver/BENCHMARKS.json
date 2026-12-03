@@ -204,5 +204,30 @@
                          "best_db":  -13.1,
                          "note":  "Color on; attack segment dominates."
                      }
+                 ],
+    "stage119":  [
+                     {
+                         "task":  "Stage 119 high-resolution attack capture",
+                         "result":  "PASS",
+                         "reference_peak":  0.343547,
+                         "core_peak":  0.797096,
+                         "reference_a63_ms":  3.167,
+                         "core_a63_ms":  1.5,
+                         "note":  "PR 1.0 Limit recgate; 0.5 ms window."
+                     },
+                     {
+                         "task":  "Stage 119 candidate attack models",
+                         "result":  "REJECTED",
+                         "best_color_on_null_db":  -13.84,
+                         "color_off_regression_db":  -8.99,
+                         "note":  "Stage 118 baseline retained."
+                     },
+                     {
+                         "task":  "Stage 119 same-machine baseline benchmark",
+                         "result":  "PASS",
+                         "harness_ns_per_sample":  51.91,
+                         "bench_mean_ns_per_sample":  55.2,
+                         "note":  "No DSP change accepted."
+                     }
                  ]
 }

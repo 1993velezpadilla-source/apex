@@ -25,6 +25,8 @@
     { "stage": 117, "title": "Full APEX build + DAW regression", "status": "BLOCKED", "evidence": "endpoint protection blocked Scripts/verify_dependencies.ps1" },
     { "stage": 118, "title": "Adaptive attack/release + level interpolation", "status": "COMPLETE", "evidence": "research/la2a-silver/evidence/stage118; ApexOptoLevelerCore.h" },
     { "stage": 118, "title": "PR 1.0 Limit dynamic null target -25 dB", "status": "NOT_MET", "evidence": "best -13.10 dB with Color on; attack-segment residual" },
-    { "stage": 118, "title": "Full build + regression + musical corpus", "status": "BLOCKED", "evidence": "endpoint protection; no authorized corpus" }
+    { "stage": 118, "title": "Full build + regression + musical corpus", "status": "BLOCKED", "evidence": "endpoint protection; no authorized corpus" },
+    { "stage": 119, "title": "High-resolution attack capture + residual attribution", "status": "COMPLETE", "evidence": "research/la2a-silver/evidence/stage119/attack_hr.json, attack_1k.json, attack_residual.json" },
+    { "stage": 119, "title": "Candidate attack models", "status": "REJECTED", "evidence": "default Color-off path regressed; Stage 118 baseline retained" }
   ]
 }
