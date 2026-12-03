@@ -151,6 +151,24 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     }
     catch { Write-Warning "Could not summarize Playlist diagnostics; inspect preserved stdout." }
 }
+# Separate bounded shadow benchmark records; preserved stdout remains authoritative.
+if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
+    try {
+        $shadowPatterns = @(
+            @{ Name='BENCH'; Max=16; Pattern='^\[PARALLEL-SHADOW-BENCH\] tracks=(8|32) block=(64|256) order=(AB|BA) mode=(on|off) callbacks=128 p50_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ max_us=[0-9]+[.,][0-9]+ budget_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ failures=[0-9]+\z' }
+            @{ Name='PCM'; Max=8; Pattern='^\[PARALLEL-SHADOW-PCM\] tracks=(8|32) block=(64|256) order=(AB|BA) samples=[0-9]+ max_delta=[0-9]+[.,][0-9]+ mismatches=[0-9]+\z' }
+        )
+        foreach ($spec in $shadowPatterns) {
+            $rows = @(Select-String -LiteralPath $stdoutPath -Pattern $spec.Pattern -CaseSensitive -ErrorAction Stop | ForEach-Object { $_.Line })
+            if ($rows.Count -gt 0) {
+                Write-Host "[PARALLEL-SHADOW-$($spec.Name)-EVIDENCE] rows=$($rows.Count) configuration=$Configuration"
+                $rows | Select-Object -First $spec.Max | ForEach-Object { Write-Host $_ }
+                if ($rows.Count -ne $spec.Max) { Write-Warning "Unexpected shadow $($spec.Name) count; inspect preserved stdout." }
+            }
+        }
+    }
+    catch { Write-Warning "Could not summarize parallel shadow evidence; inspect preserved stdout." }
+}
 Write-Host "[evidence] $resultStatus : $runDir"
 if ($resultStatus -eq 'PASS') {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'validate_test_evidence.ps1') -Manifest (Join-Path $runDir 'manifest.json')
