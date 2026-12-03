@@ -2636,6 +2636,64 @@ public:
                         }
                     }
                 }
+                // Separate paired timing with no graph profiling sink.
+                // Identity fixture only: active DSP equivalence is tested
+                // independently. Repeated AB/BA order limits order bias.
+                if(tracks==32 && frames==64)
+                {
+                    constexpr int count=192;
+                    for(int order=0;order<2;++order)
+                    {
+                        std::vector<float> reference(static_cast<std::size_t>(count*frames*2));
+                        bool haveReference=false;
+                        for(bool reuse:{order==1,order!=1})
+                        {
+                            h.engine.setPlaylistResetReuseForTests(reuse);
+                            for(int i=0;i<24;++i)expect(dispatch());
+                            const auto before=probe->processed;
+                            const auto initialPosition=h.transport.getPosition();
+                            std::array<double,count> times{};
+                            int failures=0,overruns=0;
+                            float maxDelta=0.f;
+                            for(int i=0;i<count;++i)
+                            {
+                                const auto pos=h.transport.getPosition();
+                                const auto start=juce::Time::getHighResolutionTicks();
+                                const bool ok=dispatch();
+                                const auto elapsed=juce::Time::getHighResolutionTicks()-start;
+                                const auto us=ticksToUs(elapsed);
+                                times[static_cast<std::size_t>(i)]=us;
+                                if(us>budget)++overruns;
+                                if(!ok || h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
+                                for(int ch=0;ch<2;++ch)
+                                    for(int s=0;s<frames;++s)
+                                    {
+                                        const auto sample=buffer.getSample(ch,s);
+                                        const auto idx=static_cast<std::size_t>((i*2+ch)*frames+s);
+                                        if(!std::isfinite(sample))++failures;
+                                        else if(haveReference)
+                                            maxDelta=std::max(maxDelta,std::abs(sample-reference[idx]));
+                                        else reference[idx]=sample;
+                                    }
+                            }
+                            h.engine.setPlaylistResetReuseForTests(false);
+                            expectEquals(failures,0);
+                            expect(probe->processed==before+int64_t(count)*frames);
+                            expect(h.transport.getPosition()==initialPosition);
+                            if(haveReference)expect(maxDelta<=1.0e-5f);
+                            std::sort(times.begin(),times.end());
+                            logMessage("[PLAYLIST-RESET-QUALIFY] tracks=32 block=64 callbacks=192 mode="
+                                +juce::String(reuse?"reuse":"legacy")+" order="+juce::String(order==0?"AB":"BA")
+                                +" p50_us="+juce::String((times[95]+times[96])*0.5,3)
+                                +" p99_us="+juce::String(times[190],3)
+                                +" max_us="+juce::String(times.back(),3)
+                                +" overruns="+juce::String(overruns)
+                                +" pcm_compared="+juce::String(haveReference?1:0)
+                                +" max_delta="+juce::String(maxDelta,9)+" failures="+juce::String(failures));
+                            haveReference=true;
+                        }
+                    }
+                }
                 // Separate lookup-only experiment using the real ClipManager.
                 // Warm the scratch first; keep locks and allocations outside
                 // the measured interval. This is not a replacement for the
