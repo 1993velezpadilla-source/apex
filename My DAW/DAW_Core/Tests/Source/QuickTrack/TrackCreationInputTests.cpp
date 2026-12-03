@@ -22,6 +22,8 @@
 #include "../../../Source/DiagnosticsCore/CallbackAuditCore.h"
 #include <algorithm>
 #include <array>
+#include <functional>
+#include <new>
 #include <unordered_map>
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/TransportCore/TransportController.h"
@@ -1778,6 +1780,41 @@ static PlaylistMasterClickProofTests playlistMasterClickProofTests;
 
  // Timing measurements are diagnostic, not pass/fail realtime thresholds.
  // CI scheduling, debug instrumentation and device drivers are not equivalent.
+#if JUCE_ENABLE_ALLOCATION_HOOKS
+// APEXTests already supplies JUCE's global new/delete replacements. Use
+// its scoped checker in an isolated diagnostic runner rather than replacing
+// the allocator twice or turning known candidate allocations into CI failures.
+// This is a callback incidence probe, not an allocation/byte counter.
+class PlaylistAllocationProbe final : public juce::UnitTest
+{
+public:
+    PlaylistAllocationProbe(int count, std::function<bool()> callback)
+        : juce::UnitTest("playlist.allocation.probe.internal"),
+          count_(count), callback_(std::move(callback)) {}
+    void runTest() override
+    {
+        for(int i=0;i<count_;++i)
+        {
+            beginTest("callback "+juce::String(i));
+            bool ok=false;
+            {
+                juce::UnitTestAllocationChecker checker(*this);
+                ok=callback_();
+            }
+            if(!ok)++dispatchFailures;
+        }
+    }
+    int dispatchFailures=0;
+private:
+    int count_;
+    std::function<bool()> callback_;
+};
+class PlaylistAllocationProbeRunner final : public juce::UnitTestRunner
+{
+    void logMessage(const juce::String&) override {}
+};
+#endif
+
 class PlaylistCallbackPerformanceTests final : public juce::UnitTest
 {
 public:
@@ -1793,6 +1830,47 @@ public:
         expect(file.existsAsFile());if(!file.existsAsFile())return;
         const auto ticksPerSecond=static_cast<double>(juce::Time::getHighResolutionTicksPerSecond());
         expect(ticksPerSecond>0.0);if(ticksPerSecond<=0.0)return;
+#if JUCE_ENABLE_ALLOCATION_HOOKS
+        beginTest("Allocation interception positive and negative controls");
+        const auto countDirty=[&](int count,const std::function<bool()>& callback)
+        {
+            PlaylistAllocationProbe probeTest(count,callback);
+            PlaylistAllocationProbeRunner runner;
+            runner.setAssertOnFailure(false);
+            juce::Array<juce::UnitTest*> tests;
+            tests.add(&probeTest);
+            runner.runTests(tests,12345);
+            expectEquals(runner.getNumResults(),count);
+            expectEquals(probeTest.dispatchFailures,0);
+            int dirty=0;
+            for(int i=0;i<runner.getNumResults();++i)
+            {
+                const auto* result=runner.getResult(i);
+                if(!result){expect(false);continue;}
+                expect(result->passes+result->failures==1);
+                if(result->failures!=0)++dirty;
+            }
+            return dirty;
+        };
+        const auto cleanControl=countDirty(2,[](){return true;});
+        const auto dirtyControl=countDirty(2,[]()
+        {
+            // Indirect volatile calls avoid optimization of a new/delete pair.
+            void* (*volatile allocate)(std::size_t)=&::operator new;
+            void (*volatile release)(void*)=&::operator delete;
+            auto* p=allocate(32);
+            release(p);
+            return true;
+        });
+        expectEquals(cleanControl,0);
+        expectEquals(dirtyControl,2);
+        const bool allocationProbeReady=cleanControl==0 && dirtyControl==2;
+        logMessage("[PLAYLIST-ALLOC-CONTROL] clean_dirty="+juce::String(cleanControl)+
+                   " positive_dirty="+juce::String(dirtyControl)+" expected=2");
+        beginTest("Warm playback callback comparison and allocation incidence");
+#else
+        logMessage("[PLAYLIST-ALLOC-CONTROL] unavailable=JUCE_ENABLE_ALLOCATION_HOOKS");
+#endif
         for(int tracks:{1,8})
             for(int n:{64,128,256,512})
                 for(bool segmented:{false,true})
@@ -1959,6 +2037,21 @@ public:
                         profileLine+=" failures="+juce::String(profileFailures);
                         logMessage(profileLine);
                     }
+#if JUCE_ENABLE_ALLOCATION_HOOKS
+                    if(allocationProbeReady)
+                    {
+                        constexpr int allocationCallbacks=32;
+                        const auto processedBefore=probe->processed;
+                        const auto dirty=countDirty(allocationCallbacks,process);
+                        expect(probe->processed==processedBefore+static_cast<int64_t>(allocationCallbacks)*n);
+                        logMessage("[PLAYLIST-ALLOC] mode=wrap path="+juce::String(segmented?"segmented":"legacy")+
+                            " tracks="+juce::String(tracks)+" block="+juce::String(n)+
+                            " callbacks="+juce::String(allocationCallbacks)+
+                            " dirty_callbacks="+juce::String(dirty)+
+                            " clean_callbacks="+juce::String(allocationCallbacks-dirty)+
+                            " scope=juce_new_delete_current_thread");
+                    }
+#endif
                     h.transport.stop();
                     h.engine.publishPluginChainsSnapshot(nullptr);
                 }
@@ -2096,6 +2189,26 @@ public:
                         line+=" pcm_max_delta="+juce::String(maxDelta,9);
                         logMessage(line);
                         haveReference=true;
+#if JUCE_ENABLE_ALLOCATION_HOOKS
+                        if(allocationProbeReady)
+                        {
+                            constexpr int allocationCallbacks=32;
+                            // Maximum (24+64+32)*512=61440, below the loop end.
+                            const auto positionBefore=h.transport.getPosition();
+                            const auto processedBefore=probe->processed;
+                            expect(positionBefore+allocationCallbacks*n<65536);
+                            const auto dirty=countDirty(allocationCallbacks,process);
+                            expect(h.transport.getPosition()==positionBefore+allocationCallbacks*n);
+                            expect(probe->processed==processedBefore+static_cast<int64_t>(allocationCallbacks)*n);
+                            logMessage("[PLAYLIST-ALLOC] mode=no_wrap path="+juce::String(segmented?"segmented":"legacy")+
+                                " order="+juce::String(trial==0?"AB":"BA")+
+                                " tracks="+juce::String(tracks)+" block="+juce::String(n)+
+                                " callbacks="+juce::String(allocationCallbacks)+
+                                " dirty_callbacks="+juce::String(dirty)+
+                                " clean_callbacks="+juce::String(allocationCallbacks-dirty)+
+                                " scope=juce_new_delete_current_thread");
+                        }
+#endif
                         h.transport.stop();
                         h.engine.publishPluginChainsSnapshot(nullptr);
                     }
