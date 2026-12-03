@@ -119,6 +119,7 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='MIXED-DSP'; Max=6; Pattern='^\[PLAYLIST-MIXED-DSP\] tracks=8 block=(64|256|512) callbacks=96 mode=(legacy|reuse) compared=[0-9]+ p50_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='ACTIVE-RESET'; Max=1; Pattern='^\[PLAYLIST-ACTIVE-RESET\] cells=4 phases=32 compared=[0-9]+ requests=[0-9]+ skipped=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='RESET-QUALIFY'; Max=4; Pattern='^\[PLAYLIST-RESET-QUALIFY\] tracks=32 block=64 callbacks=192 mode=(reuse|legacy) order=(AB|BA) p50_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ max_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ pcm_compared=[01] max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='RESET-REUSE'; Max=4; Pattern='^\[PLAYLIST-RESET-REUSE\] tracks=32 block=64 callbacks=96 mode=(reuse|legacy) order=(AB|BA) requests=[0-9]+ skipped=[0-9]+ p50_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ pcm_compared=[01] max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
