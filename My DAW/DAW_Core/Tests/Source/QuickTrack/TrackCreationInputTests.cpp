@@ -140,6 +140,54 @@ public:
 };
 static PlaylistRoutingReadinessTests playlistRoutingReadinessTests;
 
+class PlaylistSidechainCapacityTests final : public juce::UnitTest
+{
+public:
+    PlaylistSidechainCapacityTests()
+        : juce::UnitTest("playlist.sidechain.prepared.capacity", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        using Contract = SoundEngine::ApexPluginPdcContractCore;
+        using Status = Contract::PreparedLineStatus;
+        beginTest("Checked capacity agrees with legacy formula on supported ranges");
+        for (int frames : {1, 64, 128, 256, 512, 8192, 8193, 32768})
+            for (int delay : {0, 1, 73, 1024, 8192, 65536, 1000000})
+            {
+                int required = 0;
+                expect(Contract::tryPreparedDelayLineCapacity(delay, frames, required));
+                expectEquals(required, Contract::computeDelayLineCapacity(delay, frames));
+                expect(Contract::inspectPreparedLine(delay, frames, false, 0, 0) == Status::Missing);
+                expect(Contract::inspectPreparedLine(delay, frames, true, required - 1, delay) == Status::Undersized);
+                expect(Contract::inspectPreparedLine(delay, frames, true, required, delay + 1) == Status::DelayMismatch);
+                expect(Contract::inspectPreparedLine(delay, frames, true, required, delay) == Status::Ready);
+                expect(Contract::inspectPreparedLine(delay, frames, true, required + 1, delay) == Status::Ready);
+            }
+        beginTest("Malformed and overflow requests never enter ring arithmetic");
+        int required = 123;
+        expect(!Contract::tryPreparedDelayLineCapacity(-1, 512, required));
+        expectEquals(required, 0);
+        expect(!Contract::tryPreparedDelayLineCapacity(0, 0, required));
+        expect(!Contract::tryPreparedDelayLineCapacity(0, (std::numeric_limits<int>::max)(), required));
+        expect(!Contract::tryPreparedDelayLineCapacity((std::numeric_limits<int>::max)(), 8192, required));
+        expect(Contract::inspectPreparedLine(0, 512, true,
+            (std::numeric_limits<int>::max)(), 0) == Status::Undersized);
+
+        beginTest("Inspect real delay line without resetting buffered PCM");
+        SoundEngine::ApexPdcDelayLineCore line;
+        line.prepare(32768);
+        line.setDelaySamples(73);
+        std::array<float, 128> left{}, right{}, outLeft{}, outRight{};
+        left[0] = 0.75f; right[0] = -0.25f;
+        line.push(left.data(), right.data(), 128);
+        expect(Contract::inspectPreparedLine(73, 8192, true, line.getCapacity(),
+                                             line.getDelaySamples()) == Status::Ready);
+        line.read(outLeft.data(), outRight.data(), 128);
+        expectEquals(outLeft[73], 0.75f);
+        expectEquals(outRight[73], -0.25f);
+    }
+};
+static PlaylistSidechainCapacityTests playlistSidechainCapacityTests;
+
 // ── Engine harness (real AudioEngine + TransportController, no hardware) ────
 struct EngineHarness
 {
