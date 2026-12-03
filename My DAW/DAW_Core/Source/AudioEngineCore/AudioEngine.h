@@ -1127,6 +1127,62 @@ public:
             entries[count++]={clip,preRoll,frames};
         }
     };
+    // Owner-thread-only QA ticket. Buffers and standby core are prepared
+    // outside graph processing. No production producer, lifetime or RT
+    // scheduling contract is implied. Captured clip identity is fixture-local.
+    struct PlaylistPreparedGraphDispatchForTests
+    {
+        const Clip* target=nullptr;
+        int64_t position=0;
+        std::uint64_t sourceRevision=0;
+        std::uint32_t epoch=0;
+        int frames=0,preRoll=0;
+        bool captureRequested=false,armed=false;
+        int captures=0,hits=0,rejected=0;
+        juce::AudioBuffer<float> input;
+        std::array<float,512> ramp{};
+        ArrangementEditor::ClipPitchProcessParams params{};
+        std::unique_ptr<ArrangementEditor::ClipIndependentPitchCore> standby;
+        ArrangementEditor::ClipPitchProcessParams capturedParams() const noexcept
+        {
+            auto p=params;
+            p.pitchRampData=p.pitchRampLength>0?ramp.data():nullptr;
+            return p;
+        }
+        bool capture(const float* const* in,int channels,int count,int safe,
+                     const ArrangementEditor::ClipPitchProcessParams& p,
+                     std::uint64_t revision,std::uint32_t transportEpoch) noexcept
+        {
+            if(channels!=2||p.startupPreRollSamples<=0||p.startupPreRollSamples>safe
+                ||input.getNumChannels()<2||input.getNumSamples()<p.startupPreRollSamples
+                ||p.pitchRampLength<0||p.pitchRampLength>count||p.pitchRampLength>512
+                ||(p.pitchRampLength>0&&!p.pitchRampData))return false;
+            params=p;params.pitchRampData=nullptr;params.startupSeekProfileForTests=nullptr;
+            if(p.pitchRampLength>0)std::copy_n(p.pitchRampData,p.pitchRampLength,ramp.data());
+            for(int ch=0;ch<2;++ch)std::copy_n(in[ch],p.startupPreRollSamples,input.getWritePointer(ch));
+            frames=count;preRoll=p.startupPreRollSamples;sourceRevision=revision;epoch=transportEpoch;
+            ++captures;captureRequested=false;return true;
+        }
+        bool matches(const float* const* in,int channels,int count,int safe,
+                     const ArrangementEditor::ClipPitchProcessParams& p,
+                     std::uint64_t revision,std::uint32_t transportEpoch) const noexcept
+        {
+            if(!standby||captures!=1||channels!=2||frames!=count||preRoll<=0||preRoll>safe
+                ||p.startupPreRollSamples!=preRoll||sourceRevision!=revision||epoch!=transportEpoch
+                ||standby->activeInputLeadSamples()!=preRoll
+                ||standby->requiredStartupPreRollSamples(p.stretchRatio)!=0
+                ||p.pitchSemitones!=params.pitchSemitones||p.fineTuneCents!=params.fineTuneCents
+                ||p.formantSemitones!=params.formantSemitones||p.preserveFormants!=params.preserveFormants
+                ||p.sampleRate!=params.sampleRate||p.channels!=params.channels
+                ||p.stretchRatio!=params.stretchRatio||p.pitchRampLength!=params.pitchRampLength
+                ||p.reuseConstantPitchFactorForTests!=params.reuseConstantPitchFactorForTests
+                ||(p.pitchRampLength>0&&(!p.pitchRampData||
+                    !std::equal(ramp.begin(),ramp.begin()+p.pitchRampLength,p.pitchRampData))))return false;
+            for(int ch=0;ch<2;++ch)
+                if(!std::equal(input.getReadPointer(ch),input.getReadPointer(ch)+preRoll,in[ch]))return false;
+            return true;
+        }
+    };
     struct PlaylistGraphProfileForTests
     {
         int resets=0, routes=0, clipRenders=0;
@@ -1136,6 +1192,7 @@ public:
         int64_t independentResetTicks=0, inputReadTicks=0, independentTicks=0, fallbackTicks=0;
         int64_t startupTicks=0, startupSamples=0, independentMaxTicks=0, fallbackMaxTicks=0;
         PlaylistNativeDspDiscoveryForTests* nativeDiscovery=nullptr;
+        PlaylistPreparedGraphDispatchForTests* preparedDispatch=nullptr;
     };
     void setPlaylistGraphProfileForTests(PlaylistGraphProfileForTests* sink) noexcept
     {
@@ -4812,7 +4869,36 @@ private:
                             }
 #endif
                             const auto pitchStart=activeProfile?juce::Time::getHighResolutionTicks():0;
-                            pitchCore.processBlock(inPtrs, outPtrs, maxChans, count, pitchParams);
+                            auto* renderCore=&pitchCore;
+                            if(activeProfile && activeProfile->preparedDispatch)
+                            {
+                                auto& ticket=*activeProfile->preparedDispatch;
+                                if(ticket.target==clip&&ticket.position==playPos&&audioFiles_&&transport_)
+                                {
+                                    const auto revision=audioFiles_->getChangeGeneration();
+                                    const auto epoch=transport_->playlistTransportEpoch();
+                                    if(ticket.captureRequested)
+                                        ticket.capture(inPtrs,maxChans,count,inputPlan.safeInputSamples,pitchParams,revision,epoch);
+                                    else if(ticket.armed)
+                                    {
+                                        ticket.armed=false;
+                                        auto it=clipPitchCoreMap_.find(clip->getID());
+                                        if(it!=clipPitchCoreMap_.end()&&it->second.get()==&pitchCore
+                                           &&ticket.matches(inPtrs,maxChans,count,inputPlan.safeInputSamples,pitchParams,revision,epoch))
+                                        {
+                                            // Swap ownership without destruction. Old core remains in
+                                            // the fixture and the new core handles subsequent blocks.
+                                            it->second.swap(ticket.standby);
+                                            renderCore=it->second.get();
+                                            inPtrs[0]+=ticket.preRoll;inPtrs[1]+=ticket.preRoll;
+                                            pitchParams.startupPreRollSamples=0;
+                                            ++ticket.hits;
+                                        }
+                                        else ++ticket.rejected;
+                                    }
+                                }
+                            }
+                            renderCore->processBlock(inPtrs, outPtrs, maxChans, count, pitchParams);
                             if(activeProfile)
                             {
                                 const auto elapsed=juce::Time::getHighResolutionTicks()-pitchStart;
