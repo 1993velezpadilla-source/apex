@@ -72,6 +72,41 @@ struct RoutingSnapshot
     std::unordered_map<juce::String, std::vector<size_t>, StringHash> incomingSidechainIndices;
     bool incomingSidechainIndexReady = false;
 
+    // One slot per original topological entry, including duplicates and
+    // unresolved IDs. Built after the publisher's final master reordering.
+    static constexpr size_t missingProcessingNode = static_cast<size_t>(-1);
+    std::vector<size_t> processingNodeIndices;
+    bool processingNodeIndexReady = false;
+
+    size_t resolveProcessingNodeIndex(const juce::String& id) const noexcept
+    {
+        const auto indexed = nodeIndexById.find(id);
+        if (indexed != nodeIndexById.end() && indexed->second < nodes.size())
+            return indexed->second;
+        // Preserve legacy behavior for hand-built snapshots without a map.
+        for (size_t i = 0; i < nodes.size(); ++i)
+            if (nodes[i].id == id) return i;
+        return missingProcessingNode;
+    }
+
+    void buildProcessingNodeIndex()
+    {
+        processingNodeIndexReady = false;
+        processingNodeIndices.clear();
+        processingNodeIndices.reserve(processingOrder.size());
+        for (const auto& id : processingOrder)
+            processingNodeIndices.push_back(resolveProcessingNodeIndex(id));
+        processingNodeIndexReady = true;
+    }
+
+    const NodeSnapshot* processingNodeAt(size_t slot) const noexcept
+    {
+        if (slot >= processingOrder.size()) return nullptr;
+        const auto index = processingNodeIndexReady && processingNodeIndices.size() == processingOrder.size()
+            ? processingNodeIndices[slot] : resolveProcessingNodeIndex(processingOrder[slot]);
+        return index < nodes.size() ? &nodes[index] : nullptr;
+    }
+
     // Keep inactive and bypassed routes in the index; the renderer still
     // evaluates every existing eligibility predicate on the adopted generation.
     void buildIncomingSidechainIndex()
