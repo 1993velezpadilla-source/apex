@@ -42,6 +42,7 @@
 #include <vector>
 #if APEX_ENABLE_TEST_HOOKS
 #include "../../Research/ParallelFanoutPilot.h"
+#include "../../Research/PersistentFanoutPool.h"
 #endif
 
 // Vocal Tune is linked from the production implementation in APEXTests.jucer.
@@ -3137,6 +3138,28 @@ public:
     }
 };
 static ParallelFanoutPilotTests parallelFanoutPilotTests;
+
+class PersistentFanoutPoolTests final : public juce::UnitTest
+{
+public:
+    PersistentFanoutPoolTests():juce::UnitTest("parallel.fanout.persistent.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        beginTest("Persistent destination ownership, busy rejection, stale tickets and drain");
+        try
+        {
+            const auto s=DAW::Research::runPersistentFanoutPool();
+            expect(s.checks==2105445);
+            expect(s.batches==1024);
+            expect(s.pcm==2097152);
+            expect(s.busy==32&&s.timeouts==32);
+            expect(s.stale==1023&&s.workerCalls==4096);
+        }
+        catch(const std::exception& e){expect(false,juce::String(e.what()));}
+        catch(...){expect(false,"Unexpected persistent pool exception");}
+    }
+};
+static PersistentFanoutPoolTests persistentFanoutPoolTests;
 #endif
 
 class PlaylistHostedLatencyTests final : public juce::UnitTest
