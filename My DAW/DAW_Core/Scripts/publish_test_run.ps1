@@ -119,6 +119,8 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='WORKER-QUEUE'; Max=1; Pattern='^\[PLAYLIST-WORKER-QUEUE\] submitted=[0-9]+ received=[0-9]+ failures=[0-9]+\z' }
+            @{ Name='WORKER-DSP'; Max=8; Pattern='^\[PLAYLIST-WORKER-DSP\] rate=(44100|48000) mode=[0-3] admitted=[0-9]+ rejected=[0-9]+ discarded=[0-9]+ published=[0-9]+ acquired=[0-9]+ missing=[0-9]+ compared=[0-9]+ prep_max_us=[0-9]+[.,][0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='HANDOFF'; Max=1; Pattern='^\[PLAYLIST-HANDOFF\] published=[0-9]+ acquired=[0-9]+ stale=[0-9]+ compared=[0-9]+ failures=[0-9]+\z' }
             @{ Name='HANDOFF-DSP'; Max=8; Pattern='^\[PLAYLIST-HANDOFF-DSP\] rate=(44100|48000) mode=[0-3] transfers=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='PREDICTIVE-LOOP'; Max=16; Pattern='^\[PLAYLIST-PREDICTIVE-LOOP\] rate=(44100|48000) block=(64|256) mode=[0-3] callbacks=48 compared=[0-9]+ hits=[0-9]+ stale=[0-9]+ missing=[0-9]+ prepared=[0-9]+ old_overruns=[0-9]+ new_overruns=[0-9]+ prep_overruns=[0-9]+ hit_overruns=[0-9]+ old_p99_us=[0-9]+[.,][0-9]+ new_p99_us=[0-9]+[.,][0-9]+ old_hit_max_us=[0-9]+[.,][0-9]+ new_hit_max_us=[0-9]+[.,][0-9]+ old_wrap_max_us=[0-9]+[.,][0-9]+ new_wrap_max_us=[0-9]+[.,][0-9]+ prep_max_us=[0-9]+[.,][0-9]+ budget_us=[0-9]+[.,][0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
