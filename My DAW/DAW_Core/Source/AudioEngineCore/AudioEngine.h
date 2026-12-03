@@ -896,6 +896,7 @@ public:
         // snapshot here so replacing it in processWithSnapshot() can never
         // become the last-owner release of an old project on the audio thread.
         pluginChainsBlockSnap_.reset();
+        pruneRetiredClipHistoryAfterDrain();
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
         // New device timeline: stale delayed samples must not survive a
         // restart, including a restart at the SAME sample rate.
@@ -2335,6 +2336,29 @@ private:
 
         auto latencies = playlistGraphPin_ ? playlistGraphPin_->latencies : getChainLatenciesRT();
         rebuildPdcLines(snapshot, latencies.get(), numSamples);
+    }
+
+    // Only called from prepare(), whose caller owns the drained device/project
+    // callback gate. Transport stop alone does not authorize erasing nodes.
+    // Keep current clip IDs (including muted/inactive playlists) and reclaim
+    // deleted history records on the control thread. Do not touch DSP cores,
+    // audio cache handles or shared resources with separate ownership rules.
+    void pruneRetiredClipHistoryAfterDrain()
+    {
+        if (!clips_) return;
+        const juce::ScopedLock lock(clips_->getLock());
+        std::unordered_set<ClipID, JuceStringHash> live;
+        live.reserve(static_cast<size_t>(clips_->getAllClips().size()));
+        for (auto* clip : clips_->getAllClips())
+            if (clip != nullptr) live.insert(clip->getID());
+        const auto prune = [&live](auto& map)
+        {
+            for (auto it=map.begin(); it!=map.end();)
+                if (live.find(it->first)==live.end()) it=map.erase(it);
+                else ++it;
+        };
+        prune(clipRenderHistory_);
+        prune(resampleReadStateMap_);
     }
 
     void resetAllClipDSPState()
