@@ -437,6 +437,115 @@ public:
 };
 static PlaylistIndexedFanoutTests playlistIndexedFanoutTests;
 
+// Paired microbenchmark of the exact snapshot traversal used by track fanout.
+// No engine-level CPU claim: graph creation, plugin DSP and audio mixing are
+// deliberately excluded. Both paths visit the SAME immutable edge storage.
+class PlaylistFanoutPairedBenchmark final : public juce::UnitTest
+{
+public:
+    PlaylistFanoutPairedBenchmark()
+        : juce::UnitTest("playlist.routing.fanout.paired", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Paired indexed and full-scan fanout traversal");
+        constexpr int trials = 8, repeats = 64, routesPerSource = 4, passes = 3;
+        const auto frequency = juce::Time::getHighResolutionTicksPerSecond();
+        expect(frequency > 0);
+        if (frequency <= 0) return;
+        for (const int sources : {8, 32, 128})
+        {
+            RoutingSnapshot snap;
+            std::vector<juce::String> ids;
+            for (int i = 0; i < sources; ++i)
+                ids.push_back("source_" + juce::String(i));
+            // Interleave edges across sources, retaining original edge order.
+            for (int route = 0; route < routesPerSource; ++route)
+                for (int i = 0; i < sources; ++i)
+                {
+                    RoutingSnapshot::EdgeSnapshot edge;
+                    edge.sourceNodeId = ids[(size_t)i];
+                    edge.destNodeId = "master";
+                    edge.type = route == 0 ? ConnectionType::PreSend
+                              : route == 3 ? ConnectionType::Sidechain
+                                           : ConnectionType::Direct;
+                    edge.active = (i + route) % 7 != 0;
+                    edge.bypassed = (i + route) % 11 == 0;
+                    snap.edges.push_back(edge);
+                }
+            snap.buildOutgoingEdgeIndex();
+
+            struct Result { uint64_t visits = 0, accepted = 0, hash = 0; double us = 0; };
+            const auto measure = [&](bool indexed)
+            {
+                // QA fixture only, no readers or concurrent publications.
+                snap.outgoingEdgeIndexReady = indexed;
+                Result result;
+                const auto start = juce::Time::getHighResolutionTicks();
+                for (int repeat = 0; repeat < repeats; ++repeat)
+                    for (const auto& source : ids)
+                    {
+                        const auto outgoing = snap.outgoingEdges(source);
+                        for (int pass = 0; pass < passes; ++pass)
+                            for (const auto& edge : outgoing)
+                            {
+                                ++result.visits;
+                                if (edge.sourceNodeId != source || !edge.active || edge.bypassed)
+                                    continue;
+                                const int stage = edge.type == ConnectionType::PreSend ? 0
+                                                : edge.type == ConnectionType::Sidechain ? 2 : 1;
+                                if (stage != pass) continue;
+                                ++result.accepted;
+                                const auto ordinal = static_cast<uint64_t>(&edge - snap.edges.data());
+                                // Unsigned overflow is intentional: order-sensitive checksum.
+                                result.hash = result.hash * 1099511628211ull + ordinal + 1;
+                            }
+                    }
+                const auto end = juce::Time::getHighResolutionTicks();
+                result.us = (end - start) * 1.0e6 / static_cast<double>(frequency);
+                return result;
+            };
+            const auto warmLegacy = measure(false);
+            const auto warmIndexed = measure(true);
+            const auto expectedLegacy = uint64_t(repeats) * sources * passes * snap.edges.size();
+            const auto expectedIndexed = uint64_t(repeats) * passes * snap.edges.size();
+            expect(warmLegacy.accepted > 0 && warmLegacy.accepted == warmIndexed.accepted);
+            expect(warmLegacy.hash == warmIndexed.hash);
+            std::array<double, trials> legacyTimes{}, indexedTimes{};
+            int failures = 0;
+            for (int i = 0; i < trials; ++i)
+            {
+                Result legacy, indexed;
+                // Four AB and four BA trials reduce order/cache bias.
+                if (i % 2 == 0) { legacy = measure(false); indexed = measure(true); }
+                else { indexed = measure(true); legacy = measure(false); }
+                const bool equivalent = legacy.visits == expectedLegacy &&
+                    indexed.visits == expectedIndexed &&
+                    legacy.accepted == warmLegacy.accepted && indexed.accepted == legacy.accepted &&
+                    legacy.hash == warmLegacy.hash && indexed.hash == legacy.hash &&
+                    std::isfinite(legacy.us) && std::isfinite(indexed.us) &&
+                    legacy.us >= 0.0 && indexed.us >= 0.0;
+                expect(equivalent);
+                if (!equivalent) ++failures;
+                legacyTimes[(size_t)i] = legacy.us;
+                indexedTimes[(size_t)i] = indexed.us;
+            }
+            std::sort(legacyTimes.begin(), legacyTimes.end());
+            std::sort(indexedTimes.begin(), indexedTimes.end());
+            const auto median = [](const auto& times)
+            { return (times[3] + times[4]) * 0.5; };
+            logMessage("[PLAYLIST-FANOUT-PAIRED] sources=" + juce::String(sources)
+                + " edges=" + juce::String(static_cast<int>(snap.edges.size()))
+                + " trials=8 repeats=64 legacy_visits=" + juce::String(static_cast<juce::int64>(expectedLegacy))
+                + " indexed_visits=" + juce::String(static_cast<juce::int64>(expectedIndexed))
+                + " legacy_median_us=" + juce::String(median(legacyTimes),3)
+                + " indexed_median_us=" + juce::String(median(indexedTimes),3)
+                + " failures=" + juce::String(failures));
+            // Timing is reported, not a flaky CI pass/fail threshold.
+        }
+    }
+};
+static PlaylistFanoutPairedBenchmark playlistFanoutPairedBenchmark;
+
 juce::File writeStereoWav(float leftLevel, float rightLevel, int numSamples, const juce::String& tag)
 {
     const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
