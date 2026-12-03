@@ -56,6 +56,39 @@ public:
 		}
 	}
 
+    struct PreparedCapacity
+    {
+        bool validRequest = false;
+        std::size_t missing = 0;
+        std::size_t undersized = 0;
+        bool ready() const noexcept { return validRequest && missing == 0 && undersized == 0; }
+    };
+
+    // Read-only readiness probe. Caller must own the buffer bank or have
+    // drained its writer; this is not a concurrent publication mechanism.
+    // Match syncFromSnapshot's full prepared capacity, not just a short slice.
+    PreparedCapacity inspectPreparedCapacity(const RoutingSnapshot& snapshot, int numSamples) const noexcept
+    {
+        PreparedCapacity result;
+        if (numSamples <= 0 || snapshot.nodes.empty()) return result;
+        result.validRequest = true;
+        const int capacity = juce::jmax(numSamples, blockSize_);
+        for (const auto& node : snapshot.nodes)
+        {
+            if (node.id.isEmpty()) { result.validRequest = false; continue; }
+            const auto inspect = [&](const auto& buffers)
+            {
+                const auto it = buffers.find(node.id);
+                if (it == buffers.end()) ++result.missing;
+                else if (it->second.getNumChannels() < 2 || it->second.getNumSamples() < capacity)
+                    ++result.undersized;
+            };
+            inspect(nodeBuffers_);
+            inspect(sidechainBuffers_);
+        }
+        return result;
+    }
+
 	void clearSnapshotAudio(const RoutingSnapshot& snapshot, int numSamples) noexcept
 	{
 		for (const auto& nodeId : snapshot.processingOrder)
