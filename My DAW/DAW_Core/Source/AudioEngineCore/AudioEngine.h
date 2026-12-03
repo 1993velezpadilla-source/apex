@@ -1244,14 +1244,19 @@ public:
         // Zero locks in this path.
         if (routing_)
         {
-            auto snap = playlistGraphPin_ ? playlistGraphPin_->graph : routing_->getSnapshotPublisher().get();
+            // The QA pin already owns the graph for the whole hardware block.
+            // Only the unpinned path needs an additional shared owner here.
+            const auto* pin = playlistGraphPin_;
+            const auto ownedSnap = pin ? std::shared_ptr<const RoutingSnapshot>{}
+                                       : routing_->getSnapshotPublisher().get();
+            const auto* snap = pin ? pin->graph.get() : ownedSnap.get();
             auto automationSnap = automationManager_ != nullptr
                 ? automationManager_->getSnapshotPublisher().get()
                 : std::shared_ptr<const AutomationSnapshot>();
             // The QA loop preflight validates this exact immutable graph before
             // installing the pin. Publication/transport checks remain at every
             // stage boundary; unpinned production callbacks still validate normally.
-            if (snap && (playlistGraphPin_ != nullptr || apexSoundEngineCore_.validateSnapshot(snap.get())))
+            if (snap && (pin != nullptr || apexSoundEngineCore_.validateSnapshot(snap)))
             {
                 masterWasProcessed_ = false;
                 if(playlistCallbackAudit_)
@@ -1268,7 +1273,7 @@ public:
                         effectivePlaying,transportDiscontinuous || playlistExplicitSeek,
                         transport_->playlistTransportEpoch());
                 }
-                processWithSnapshot(snap.get(), output, numSamples, effectivePlaying, effectivePosition, anySolo, fbSnap.get(), automationSnap.get());
+                processWithSnapshot(snap, output, numSamples, effectivePlaying, effectivePosition, anySolo, fbSnap.get(), automationSnap.get());
                 if(playlistCallbackAudit_)playlistCallbackAudit_->end();
                 apexSoundEngineCore_.finalizeMasterContract(masterWasProcessed_, renderContext, output);
                 apexSoundEngineCore_.sanitizeOutput(*output.buffer, output.startSample, numSamples);
