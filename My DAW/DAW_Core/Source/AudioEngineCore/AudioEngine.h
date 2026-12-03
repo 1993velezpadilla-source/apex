@@ -1125,6 +1125,64 @@ public:
             [](int64_t, int) {}, [](const juce::AudioSourceChannelInfo&, int) {});
     }
 
+    // Read-only owner-thread observation, not a dispatch ticket. A positive
+    // scratch/buffer result is only partial capacity evidence: plugin and
+    // delay-line readiness and mutable object lifetimes are not proven here.
+    struct PlaylistPreflightObservation
+    {
+        bool planKnown = false;
+        bool planSupported = false;
+        bool scratchKnown = false;
+        bool scratchReady = false;
+        int segments = 0;
+        int largestSlice = 0;
+    };
+
+    PlaylistPreflightObservation inspectPlaylistPreflight(
+        const juce::AudioSourceChannelInfo& output, int segmentBudget) const noexcept
+    {
+        PlaylistPreflightObservation result;
+        if (!transport_) return result;
+        const auto epoch = transport_->playlistTransportEpoch();
+        const bool looping = transport_->isLooping();
+        const auto range = transport_->getLoopRange();
+        const auto position = transport_->getPosition();
+        const auto* out = output.buffer;
+        const bool validRange = out && out->getNumChannels() == 2 &&
+            output.startSample >= 0 && output.numSamples > 0 &&
+            output.startSample <= out->getNumSamples() &&
+            output.numSamples <= out->getNumSamples() - output.startSample;
+        result.planKnown = true;
+        // Bound work even if a diagnostic caller supplies an excessive budget.
+        if (looping && validRange && position < range.second &&
+            segmentBudget > 0 && segmentBudget <= 64)
+        {
+            auto plan = SoundEngine::PlaylistLoopSegmentPlan::make(position,
+                output.numSamples, true, range.first, range.second, segmentBudget);
+            result.planSupported = plan.status() == SoundEngine::PlaylistLoopSegmentPlan::Status::Ready;
+            if (result.planSupported)
+            {
+                result.segments = plan.segmentCount();
+                SoundEngine::PlaylistLoopSegmentPlan::Segment slice;
+                while (plan.next(slice))
+                    result.largestSlice = juce::jmax(result.largestSlice, slice.count);
+                const auto n = static_cast<size_t>(result.largestSlice);
+                result.scratchKnown = true;
+                result.scratchReady = std::isfinite(sampleRate_) && sampleRate_ > 0.0 &&
+                    trackBuffer_.getNumChannels() >= 2 &&
+                    trackBuffer_.getNumSamples() >= result.largestSlice &&
+                    masterPdcScratchL_.size() >= n && masterPdcScratchR_.size() >= n &&
+                    pdcScratchL_.size() >= n && pdcScratchR_.size() >= n;
+            }
+        }
+        // Observations are discarded if the transport changes while sampled.
+        // Equality is not a pin and must never authorize future dispatch.
+        if (epoch != transport_->playlistTransportEpoch() ||
+            looping != transport_->isLooping() || range != transport_->getLoopRange() ||
+            position != transport_->getPosition()) return {};
+        return result;
+    }
+
     // QA-only stage hooks: run click generation before each graph slice and
     // master/click output immediately after it, while the slice clock/fade is current.
     // Fixture owns all stage lifetimes; no shipping caller or count-in support.
