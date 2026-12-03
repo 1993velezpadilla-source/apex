@@ -1118,6 +1118,9 @@ public:
         int resets=0, routes=0, clipRenders=0;
         int timePitchResetRequests=0, timePitchResetsSkipped=0;
         int64_t resetTicks=0, routeTicks=0, clipTicks=0;
+        int independentResets=0, independentCalls=0, fallbackCalls=0, startupCalls=0;
+        int64_t independentResetTicks=0, inputReadTicks=0, independentTicks=0, fallbackTicks=0;
+        int64_t startupTicks=0, startupSamples=0, independentMaxTicks=0, fallbackMaxTicks=0;
     };
     void setPlaylistGraphProfileForTests(PlaylistGraphProfileForTests* sink) noexcept
     {
@@ -2484,7 +2487,16 @@ private:
 
         for (auto& [id, core] : clipPitchCoreMap_)
             if (core)
+            {
+                auto* profile=playlistGraphProfileForTests_;
+                const auto tick=profile?juce::Time::getHighResolutionTicks():0;
                 core->reset();
+                if(profile)
+                {
+                    ++profile->independentResets;
+                    profile->independentResetTicks+=juce::Time::getHighResolutionTicks()-tick;
+                }
+            }
 
         // C8: reset pitch smoothers to each clip's CURRENT pitch target
         // (AudioClip::getPitch is an audio-thread-safe atomic read), not
@@ -4631,6 +4643,8 @@ private:
                         auto& pitchCore = getOrCreateClipPitchCore(clip->getID());
                         const int startupPreRollSamples = pitchCore.requiredStartupPreRollSamples(clipStretch);
                         SoundEngine::PitchTimeInputPlan inputPlan;
+                        auto* activeProfile=playlistGraphProfileForTests_;
+                        const auto readStart=activeProfile?juce::Time::getHighResolutionTicks():0;
                         {
                             // Defensive: clear the full count region BEFORE reading so
                             // any samples not written by the loop below are zero, not stale.
@@ -4717,6 +4731,9 @@ private:
                             }
                         }
 
+                        if(activeProfile)
+                            activeProfile->inputReadTicks+=juce::Time::getHighResolutionTicks()-readStart;
+
                         if (pitchActive)
                             DBG("[INDEPENDENT PITCH] Read complete: " << count << " samples in pitch input buffer");
 
@@ -4779,7 +4796,21 @@ private:
                                 }
                             }
 #endif
+                            const auto pitchStart=activeProfile?juce::Time::getHighResolutionTicks():0;
                             pitchCore.processBlock(inPtrs, outPtrs, maxChans, count, pitchParams);
+                            if(activeProfile)
+                            {
+                                const auto elapsed=juce::Time::getHighResolutionTicks()-pitchStart;
+                                ++activeProfile->independentCalls;
+                                activeProfile->independentTicks+=elapsed;
+                                activeProfile->independentMaxTicks=std::max(activeProfile->independentMaxTicks,elapsed);
+                                if(pitchParams.startupPreRollSamples>0)
+                                {
+                                    ++activeProfile->startupCalls;
+                                    activeProfile->startupSamples+=pitchParams.startupPreRollSamples;
+                                    activeProfile->startupTicks+=elapsed;
+                                }
+                            }
 
                             DBG("[INDEPENDENT PITCH] OK PROOF: processBlock received " << count
                                 << " samples in, produced " << count << " samples out.");
@@ -5012,7 +5043,16 @@ private:
                                 ac->getFormantSemitones());
                         }
 
+                        auto* activeProfile=playlistGraphProfileForTests_;
+                        const auto fallbackStart=activeProfile?juce::Time::getHighResolutionTicks():0;
                         dspCore.renderClipSegment(req);
+                        if(activeProfile)
+                        {
+                            const auto elapsed=juce::Time::getHighResolutionTicks()-fallbackStart;
+                            ++activeProfile->fallbackCalls;
+                            activeProfile->fallbackTicks+=elapsed;
+                            activeProfile->fallbackMaxTicks=std::max(activeProfile->fallbackMaxTicks,elapsed);
+                        }
 
                         // Apply clip gain + fades to scratch, then mix to dst
                         for (int s = 0; s < count; ++s)

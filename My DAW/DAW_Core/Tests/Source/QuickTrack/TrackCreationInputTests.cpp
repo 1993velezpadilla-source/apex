@@ -3127,6 +3127,71 @@ public:
                             else peak=std::max(peak,std::abs(v));
                         }
                 }
+                // Separate profiled replay: restore initial parameters and
+                // timeline, warm up, then measure stage costs. Not used for
+                // the original uninstrumented latency distribution.
+                if(mode==1)active->setPitchTargetFromUI(3.0f);
+                if(mode==2)active->setTimeStretch(1.25f);
+                h.transport.setPosition(0);
+                for(int i=0;i<24;++i)expect(dispatch());
+                AudioEngine::PlaylistGraphProfileForTests totals;
+                int64_t worstTicks=0;
+                AudioEngine::PlaylistGraphProfileForTests worst;
+                int diagnosticFailures=0;
+                for(int i=0;i<callbacks;++i)
+                {
+                    if(i==48 && mode==1)active->setPitchTargetFromUI(0.0f);
+                    if(i==96 && mode==1)active->setPitchTargetFromUI(-2.0f);
+                    if(i==48 && mode==2)active->setTimeStretch(1.0f);
+                    if(i==96 && mode==2)active->setTimeStretch(1.15f);
+                    const auto pos=h.transport.getPosition();
+                    AudioEngine::PlaylistGraphProfileForTests p;
+                    h.engine.setPlaylistGraphProfileForTests(&p);
+                    const auto start=juce::Time::getHighResolutionTicks();
+                    const bool ok=dispatch();
+                    const auto elapsed=juce::Time::getHighResolutionTicks()-start;
+                    h.engine.setPlaylistGraphProfileForTests(nullptr);
+                    if(elapsed>worstTicks){worstTicks=elapsed;worst=p;}
+                    if(!ok || h.transport.getPosition()!=(pos+frames)%loopLength)++diagnosticFailures;
+                    totals.independentResets+=p.independentResets;
+                    totals.independentCalls+=p.independentCalls;
+                    totals.fallbackCalls+=p.fallbackCalls;
+                    totals.startupCalls+=p.startupCalls;
+                    totals.startupSamples+=p.startupSamples;
+                    totals.independentResetTicks+=p.independentResetTicks;
+                    totals.inputReadTicks+=p.inputReadTicks;
+                    totals.independentTicks+=p.independentTicks;
+                    totals.fallbackTicks+=p.fallbackTicks;
+                    totals.startupTicks+=p.startupTicks;
+                    totals.independentMaxTicks=std::max(totals.independentMaxTicks,p.independentMaxTicks);
+                    totals.fallbackMaxTicks=std::max(totals.fallbackMaxTicks,p.fallbackMaxTicks);
+                }
+                expectEquals(diagnosticFailures,0);
+                expect(totals.startupCalls<=totals.independentCalls);
+                expect(totals.startupTicks<=totals.independentTicks);
+                if(mode==0)expect(totals.independentCalls==0 && totals.fallbackCalls==0);
+                const auto us=[&](int64_t ticks){return juce::String(ticks*1.0e6/frequency,3);};
+                logMessage("[PLAYLIST-ACTIVE-STAGES] tracks=8 block="+juce::String(frames)
+                    +" mode="+juce::String(names[static_cast<std::size_t>(mode)])
+                    +" callbacks=192 independent_calls="+juce::String(totals.independentCalls)
+                    +" fallback_calls="+juce::String(totals.fallbackCalls)
+                    +" startup_calls="+juce::String(totals.startupCalls)
+                    +" startup_samples="+juce::String(totals.startupSamples)
+                    +" independent_resets="+juce::String(totals.independentResets)
+                    +" reset_total_us="+us(totals.independentResetTicks)
+                    +" input_total_us="+us(totals.inputReadTicks)
+                    +" independent_total_us="+us(totals.independentTicks)
+                    +" startup_total_us="+us(totals.startupTicks)
+                    +" fallback_total_us="+us(totals.fallbackTicks)
+                    +" independent_max_us="+us(totals.independentMaxTicks)
+                    +" fallback_max_us="+us(totals.fallbackMaxTicks)
+                    +" worst_callback_us="+us(worstTicks)
+                    +" worst_reset_us="+us(worst.independentResetTicks)
+                    +" worst_input_us="+us(worst.inputReadTicks)
+                    +" worst_independent_us="+us(worst.independentTicks)
+                    +" worst_startup_us="+us(worst.startupTicks)
+                    +" worst_fallback_us="+us(worst.fallbackTicks)
+                    +" failures="+juce::String(diagnosticFailures));
                 h.engine.setPlaylistResetReuseForTests(false);h.transport.stop();
                 expectEquals(failures,0);expect(peak>1.0e-5f);
                 expectEquals(overruns,wrapOverruns+steadyOverruns);
