@@ -1112,6 +1112,17 @@ public:
         clipRenderHistory_.clear();
     }
 
+    // Optional owner-thread-only diagnostic sink; null for normal playback.
+    struct PlaylistGraphProfileForTests
+    {
+        int resets=0, routes=0, clipRenders=0;
+        int64_t resetTicks=0, routeTicks=0, clipTicks=0;
+    };
+    void setPlaylistGraphProfileForTests(PlaylistGraphProfileForTests* sink) noexcept
+    {
+        playlistGraphProfileForTests_=sink;
+    }
+
     // QA-only full-engine segmented dispatch. No ApplicationCore callback,
     // input/recording, external transport mutation or master bus processing.
     // The fixture owns the engine and all transport/routing/plugin state.
@@ -1385,7 +1396,16 @@ public:
         if (transportDiscontinuous)
             clipRenderCore_.noteDspResetRequest();
         if (transportDiscontinuous)
+        {
+            auto* profile=playlistGraphProfileForTests_;
+            const auto start=profile ? juce::Time::getHighResolutionTicks() : 0;
             resetAllClipDSPState();
+            if(profile)
+            {
+                ++profile->resets;
+                profile->resetTicks+=juce::Time::getHighResolutionTicks()-start;
+            }
+        }
 
         // Seek while playing (position jump): the waveform is about to jump
         // mid-cycle. Re-arm the soft start so the jump is masked by a ~5 ms
@@ -1439,7 +1459,14 @@ public:
                         effectivePlaying,transportDiscontinuous || playlistExplicitSeek,
                         transport_->playlistTransportEpoch());
                 }
+                auto* profile=playlistGraphProfileForTests_;
+                const auto routeStart=profile ? juce::Time::getHighResolutionTicks() : 0;
                 processWithSnapshot(snap, output, numSamples, effectivePlaying, effectivePosition, anySolo, fbSnap.get(), automationSnap.get());
+                if(profile)
+                {
+                    ++profile->routes;
+                    profile->routeTicks+=juce::Time::getHighResolutionTicks()-routeStart;
+                }
                 if(playlistCallbackAudit_)playlistCallbackAudit_->end();
                 apexSoundEngineCore_.finalizeMasterContract(masterWasProcessed_, renderContext, output);
                 apexSoundEngineCore_.sanitizeOutput(*output.buffer, output.startSample, numSamples);
@@ -1861,6 +1888,7 @@ private:
         std::shared_ptr<const ChainLatencyMap> latencies;
     };
     const PlaylistGraphPin* playlistGraphPin_=nullptr; // QA audio thread only
+    PlaylistGraphProfileForTests* playlistGraphProfileForTests_=nullptr;
 
     // C6: monitoring-PDC mode (default Bypass per product decision) and the
     // Reduced-mode compensation cap, computed in prepare().
@@ -3189,7 +3217,16 @@ private:
                 {
                     if (clip->isMuted() || !clip->isPlaylistAudible()) continue;
                     if (isPlaying)
+                    {
+                        auto* profile=playlistGraphProfileForTests_;
+                        const auto start=profile ? juce::Time::getHighResolutionTicks() : 0;
                         renderClip(clip, position, numSamples, automationSnap);
+                        if(profile)
+                        {
+                            ++profile->clipRenders;
+                            profile->clipTicks+=juce::Time::getHighResolutionTicks()-start;
+                        }
+                    }
                 }
             }
             else
