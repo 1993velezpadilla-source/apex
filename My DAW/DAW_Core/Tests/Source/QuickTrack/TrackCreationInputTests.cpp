@@ -87,6 +87,59 @@ public:
 };
 static PlaylistRoutingCapacityTests playlistRoutingCapacityTests;
 
+class PlaylistRoutingReadinessTests final : public juce::UnitTest
+{
+public:
+    PlaylistRoutingReadinessTests()
+        : juce::UnitTest("playlist.routing.prepared.capacity", "APEX.Arrangement") {}
+
+    void runTest() override
+    {
+        beginTest("Readiness probe is read-only and covers both buffer banks");
+        SoundEngine::ApexRoutingBufferCore buffers;
+        buffers.prepare(8192, 8);
+        RoutingSnapshot snapshot;
+        snapshot.nodes.push_back({"master", "", RoutingNodeType::Master, true});
+        snapshot.nodes.push_back({"track", "t1", RoutingNodeType::Track, true});
+        snapshot.processingOrder = {"track", "master"};
+        auto report = buffers.inspectPreparedCapacity(snapshot, 64);
+        expect(!report.ready());
+        expect(report.missing == 4 && report.undersized == 0);
+        expect(buffers.findNodeBuffer("master") == nullptr);
+        expect(buffers.findSidechainBuffer("track") == nullptr);
+        buffers.syncFromSnapshot(snapshot, 64);
+        expect(buffers.inspectPreparedCapacity(snapshot, 64).ready());
+        expect(buffers.inspectPreparedCapacity(snapshot, 8192).ready());
+        auto* audio = buffers.findNodeBuffer("track");
+        auto* sidechain = buffers.findSidechainBuffer("track");
+        expect(audio != nullptr && sidechain != nullptr);
+        if (!audio || !sidechain) return;
+        audio->setSample(0, 0, 0.5f);
+        sidechain->setSample(1, 0, -0.25f);
+        report = buffers.inspectPreparedCapacity(snapshot, 8193);
+        expect(!report.ready() && report.missing == 0 && report.undersized == 4);
+        expectEquals(audio->getSample(0, 0), 0.5f);
+        expectEquals(sidechain->getSample(1, 0), -0.25f);
+        snapshot.nodes.push_back({"new", "t2", RoutingNodeType::Track, true});
+        report = buffers.inspectPreparedCapacity(snapshot, 64);
+        expect(!report.ready() && report.missing == 2 && report.undersized == 0);
+        expect(buffers.findNodeBuffer("new") == nullptr);
+        expect(buffers.findSidechainBuffer("new") == nullptr);
+        buffers.syncFromSnapshot(snapshot, 8193);
+        expect(buffers.inspectPreparedCapacity(snapshot, 8193).ready());
+        expect(!buffers.inspectPreparedCapacity(snapshot, 0).ready());
+        RoutingSnapshot empty;
+        expect(!buffers.inspectPreparedCapacity(empty, 64).ready());
+        snapshot.nodes.push_back({"", "", RoutingNodeType::Track, false});
+        expect(!buffers.inspectPreparedCapacity(snapshot, 64).ready());
+        snapshot.nodes.pop_back();
+        buffers.releaseResources();
+        report = buffers.inspectPreparedCapacity(snapshot, 64);
+        expect(!report.ready() && report.missing == 6);
+    }
+};
+static PlaylistRoutingReadinessTests playlistRoutingReadinessTests;
+
 // ── Engine harness (real AudioEngine + TransportController, no hardware) ────
 struct EngineHarness
 {
