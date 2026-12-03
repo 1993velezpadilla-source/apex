@@ -69,6 +69,20 @@ struct RoutingSnapshot
     // have been appended. Store indices, never pointers into movable vectors.
     std::unordered_map<juce::String, std::vector<size_t>, StringHash> outgoingEdgeIndices;
     bool outgoingEdgeIndexReady = false;
+    std::unordered_map<juce::String, std::vector<size_t>, StringHash> incomingSidechainIndices;
+    bool incomingSidechainIndexReady = false;
+
+    // Keep inactive and bypassed routes in the index; the renderer still
+    // evaluates every existing eligibility predicate on the adopted generation.
+    void buildIncomingSidechainIndex()
+    {
+        incomingSidechainIndexReady = false;
+        incomingSidechainIndices.clear();
+        for (size_t i = 0; i < edges.size(); ++i)
+            if (edges[i].type == ConnectionType::Sidechain)
+                incomingSidechainIndices[edges[i].destNodeId].push_back(i);
+        incomingSidechainIndexReady = true;
+    }
 
     void buildOutgoingEdgeIndex()
     {
@@ -108,6 +122,14 @@ struct RoutingSnapshot
         if (!outgoingEdgeIndexReady) return {&edges, nullptr, edges.size()};
         const auto it = outgoingEdgeIndices.find(source);
         if (it == outgoingEdgeIndices.end()) return {&edges, nullptr, 0};
+        return {&edges, &it->second, it->second.size()};
+    }
+
+    EdgeRange incomingSidechainEdges(const juce::String& destination) const noexcept
+    {
+        if (!incomingSidechainIndexReady) return {&edges, nullptr, edges.size()};
+        const auto it = incomingSidechainIndices.find(destination);
+        if (it == incomingSidechainIndices.end()) return {&edges, nullptr, 0};
         return {&edges, &it->second, it->second.size()};
     }
 };
