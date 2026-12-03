@@ -672,6 +672,20 @@ public:
         uint64_t graphVersion = 0;
     };
 
+    // Diagnostic-only totals per ApplicationCore call, not per device block.
+    // Independent relaxed reads can straddle an in-flight callback.
+    struct PlaylistShadowTotals
+    {
+        uint32_t outerBlocked, knownLegacy, incomplete, candidate;
+    };
+    PlaylistShadowTotals getPlaylistShadowTotals() const noexcept
+    {
+        return {shadowOuterBlocked_.load(std::memory_order_relaxed),
+                shadowKnownLegacy_.load(std::memory_order_relaxed),
+                shadowIncomplete_.load(std::memory_order_relaxed),
+                shadowCandidate_.load(std::memory_order_relaxed)};
+    }
+
     void setCallbackStageTimingArmed (bool armed) noexcept
     {
         callbackStageTimingArmed_.store (armed, std::memory_order_release);
@@ -685,6 +699,10 @@ public:
 private:
     std::atomic<bool> callbackStageTimingArmed_ { false };
     CallbackStageTelemetry callbackStageTelemetry_;
+    static_assert(std::atomic<uint32_t>::is_always_lock_free,
+                  "Shadow callback counters must be lock free");
+    std::atomic<uint32_t> shadowOuterBlocked_{0}, shadowKnownLegacy_{0},
+                          shadowIncomplete_{0}, shadowCandidate_{0};
 
 public:
 

@@ -9047,6 +9047,16 @@ void MainComponent::inputWatchdogTick()
                 + " blockSize=" + juce::String (blockSize)
                 + " streamGen=" + juce::String (callbackAuditStreamGeneration_));
 
+            // Separate cumulative ApplicationCore-call totals; these may
+            // include several prepared chunks per delivered device block.
+            const auto shadow = appCore_.getPlaylistShadowTotals();
+            juce::Logger::writeToLog("[APEX-PLAYLIST-SHADOW] scope=application_calls"
+                + juce::String(" outer_blocked=") + juce::String((juce::int64)shadow.outerBlocked)
+                + " known_legacy=" + juce::String((juce::int64)shadow.knownLegacy)
+                + " incomplete=" + juce::String((juce::int64)shadow.incomplete)
+                + " candidate=" + juce::String((juce::int64)shadow.candidate)
+                + " production_enabled=0");
+
             // Slowest-callback forensics: which stage consumed the time and
             // in what session context (transport/tracks/graph generation).
             if (snap.maxRecord.durationTicks > 0)

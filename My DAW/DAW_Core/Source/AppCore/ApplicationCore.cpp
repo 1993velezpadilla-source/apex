@@ -1594,6 +1594,25 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
                                         int validInputChannels)
 {
 
+    using ShadowPolicy = PlaylistCallbackSafetyCore;
+    const bool stageAudit = callbackStageTimingArmed_.load(std::memory_order_relaxed);
+    ShadowPolicy::ShadowObservation shadow;
+    const auto recordShadow = [&]() noexcept
+    {
+        if (!stageAudit) return;
+        switch (shadow.result())
+        {
+            case ShadowPolicy::ShadowResult::OuterBlocked:
+                shadowOuterBlocked_.fetch_add(1, std::memory_order_relaxed); break;
+            case ShadowPolicy::ShadowResult::KnownLegacy:
+                shadowKnownLegacy_.fetch_add(1, std::memory_order_relaxed); break;
+            case ShadowPolicy::ShadowResult::Incomplete:
+                shadowIncomplete_.fetch_add(1, std::memory_order_relaxed); break;
+            case ShadowPolicy::ShadowResult::Candidate:
+                shadowCandidate_.fetch_add(1, std::memory_order_relaxed); break;
+        }
+    };
+
     // This is the first shared-engine decision in the device path. Callbacks
     // already in flight are counted; callbacks entering after the flag publish
     // return without touching engine, monitor, or recorder state.
@@ -1601,9 +1620,11 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
             isOfflineRendering_.load(std::memory_order_acquire),
             projectStateRestoreSuspensionActive_.load(std::memory_order_acquire)))
     {
+        if (stageAudit) { shadow.observe(ShadowPolicy::Realtime, false); recordShadow(); }
         bufferToFill.clearActiveBufferRegion();
         return false;
     }
+    if (stageAudit) shadow.observe(ShadowPolicy::Realtime, true);
 
     // One immutable PPQ map for ALL tracks, sends, buses and master inserts
     // within this complete device callback. Nested chain/plugin snapshots
@@ -1636,7 +1657,6 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
 
     // ── Callback stage timing (armed only by APEX_CALLBACK_AUDIT=1) ──────
     // When disarmed this costs one relaxed atomic load per callback.
-    const bool stageAudit = callbackStageTimingArmed_.load (std::memory_order_relaxed);
     if (stageAudit)
         callbackStageTelemetry_.stageTicks.fill (0);
     int64_t stagePrevTicks = stageAudit ? juce::Time::getHighResolutionTicks() : 0;
@@ -1743,20 +1763,46 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
     // (sidechain bus reconfiguration). Recording capture above is
     // unaffected; engine/plugin processing is suppressed for the bounded
     // drain window instead of racing setBusesLayout/prepareToPlay.
+    if (stageAudit) shadow.observe(ShadowPolicy::Routing, routingGraphAvailable);
     if (pluginReprepareSuspensionActive_.load(std::memory_order_acquire))
     {
+        if (stageAudit) { shadow.observe(ShadowPolicy::Plugins, false); recordShadow(); }
         bufferToFill.clearActiveBufferRegion();
         audioEngine_.clearLiveInputBuffer();
         return false;
     }
 
+    if (stageAudit) shadow.observe(ShadowPolicy::Plugins, true);
+
     // In Release builds jassert is a no-op. Recording has already received
     // this block, but rendering still returns silence when the graph is absent.
     if (!routingGraphAvailable)
     {
+        recordShadow();
         bufferToFill.clearActiveBufferRegion();
         audioEngine_.clearLiveInputBuffer();
         return true;
+    }
+
+    if (stageAudit)
+    {
+        shadow.observe(ShadowPolicy::Playback, transport_ != nullptr && transport_->isPlaying());
+        shadow.observe(ShadowPolicy::RecorderInactive, transport_ != nullptr &&
+            !transport_->isRecording() && !recordingCallbackScope.shouldCapture() &&
+            !recordingEngine_.isRecording());
+        // An active input is a blocker. No fresh input is NOT proof that
+        // the hardware/live-monitor configuration is inactive.
+        if (hardwareInputChannelCount > 0 || hasFreshHardwareInput)
+            shadow.observe(ShadowPolicy::InputInactive, false);
+        shadow.observe(ShadowPolicy::CountInInactive, !clickEngine_.isCountInActive());
+        const auto* out = bufferToFill.buffer;
+        shadow.observe(ShadowPolicy::StereoRange, out != nullptr &&
+            out->getNumChannels() == 2 && bufferToFill.startSample >= 0 &&
+            bufferToFill.numSamples > 0 && bufferToFill.startSample <= out->getNumSamples() &&
+            bufferToFill.numSamples <= out->getNumSamples() - bufferToFill.startSample);
+        // Capacity, pinned graph/transport and loop plan are deliberately
+        // unknown until a non-mutating production preflight exists.
+        recordShadow();
     }
 
     const int64_t blockStart = transport_ ? (int64_t) transport_->getPosition() : 0;
