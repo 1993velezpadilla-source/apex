@@ -102,6 +102,28 @@ Move-Item -LiteralPath $temporaryManifest -Destination (Join-Path $runDir 'manif
 foreach ($log in @($stdoutPath,$stderrPath)) {
     if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 25 | Write-Host }
 }
+# Keep the normal short log tail, but surface the bounded Playlist benchmark
+# records too. Raw stdout and its manifest remain the authoritative evidence.
+# Only known numeric benchmark records are selected, never arbitrary log text.
+if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
+    $perfPattern = '^\[PLAYLIST-PERF\] path=(legacy|segmented) tracks=(1|8) block=(64|128|256|512) callbacks=256 rate=44100 p50_us=[0-9]+[.,][0-9]+ p95_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ max_us=[0-9]+[.,][0-9]+ budget_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ failures=[0-9]+
+if ($resultStatus -eq 'PASS') {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'validate_test_evidence.ps1') -Manifest (Join-Path $runDir 'manifest.json')
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    Write-Host "[PASS] APEXTests ${Configuration}: $($counts.assertionsPassed) passed assertions, $($counts.assertionsFailed) failed."
+    exit 0
+}
+exit $(if ($testExitCode -ne 0) { $testExitCode } else { 1 })
+
+    $perfRows = @(Select-String -LiteralPath $stdoutPath -Pattern $perfPattern | ForEach-Object { $_.Line })
+    if ($perfRows.Count -gt 0) {
+        Write-Host "[PLAYLIST-PERF-EVIDENCE] rows=$($perfRows.Count) configuration=$Configuration"
+        $perfRows | Select-Object -First 16 | ForEach-Object { Write-Host $_ }
+        if ($perfRows.Count -ne 16) {
+            Write-Warning "Expected 16 Playlist performance rows; inspect the preserved stdout."
+        }
+    }
+}
 Write-Host "[evidence] $resultStatus : $runDir"
 if ($resultStatus -eq 'PASS') {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'validate_test_evidence.ps1') -Manifest (Join-Path $runDir 'manifest.json')
