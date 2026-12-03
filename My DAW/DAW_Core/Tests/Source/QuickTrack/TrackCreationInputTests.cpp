@@ -2893,15 +2893,18 @@ public:
     void runTest() override
     {
         beginTest("Mixed active and identity clips through real segmented graph");
-        constexpr int sourceFrames=65536, callbacks=96, tracks=8, loopLength=1536;
+        constexpr int sourceFrames=65536, callbacks=96, loopLength=1536;
         constexpr double rate=44100.0;
         const auto file=writeStereoWav(0.07f,0.09f,sourceFrames,"mixed_dsp_graph",true);
         struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
         expect(file.existsAsFile());if(!file.existsAsFile())return;
         const auto frequency=double(juce::Time::getHighResolutionTicksPerSecond());
         expect(frequency>0.0);if(frequency<=0.0)return;
+        for(int tracks:{8,32,64})
         for(int frames:{64,256,512})
         {
+            // Keep the original eight-track matrix and bound the dense cases.
+            if(tracks>8 && frames==512)continue;
             std::vector<float> reference(static_cast<std::size_t>(callbacks*frames*2));
             for(bool reuse:{false,true})
             {
@@ -2911,7 +2914,7 @@ public:
                 auto chains=std::make_shared<AudioEngine::PluginChainSnapshotMap>();
                 auto latencies=std::make_shared<AudioEngine::ChainLatencyMap>();
                 PlaylistHostedDelayProcessor* probe=nullptr;
-                std::array<AudioClip*,tracks> clips{};
+                std::vector<AudioClip*> clips(static_cast<std::size_t>(tracks),nullptr);
                 for(int k=0;k<tracks;++k)
                 {
                     auto* track=h.addTrack("Mixed "+juce::String(k));
@@ -2987,14 +2990,38 @@ public:
                             else reference[idx]=v;
                         }
                 }
+                // Additional diagnostic pass, outside all timed and PCM
+                // comparisons: prove reset reuse is reached in each dense case.
+                const auto beforeDiagnostic=probe->processed;
+                int diagnosticFailures=0;
+                AudioEngine::PlaylistGraphProfileForTests counters;
+                for(int i=0;i<24;++i)
+                {
+                    const auto pos=h.transport.getPosition();
+                    h.engine.setPlaylistGraphProfileForTests(&counters);
+                    const bool ok=dispatch();
+                    h.engine.setPlaylistGraphProfileForTests(nullptr);
+                    if(!ok || h.transport.getPosition()!=(pos+frames)%loopLength)
+                        ++diagnosticFailures;
+                }
+                expectEquals(diagnosticFailures,0);
+                expect(probe->processed==beforeDiagnostic+int64_t(24)*frames);
+                expect(counters.timePitchResetRequests>0);
+                expect(counters.timePitchResetsSkipped<=counters.timePitchResetRequests);
+                expect(reuse ? counters.timePitchResetsSkipped>0 : counters.timePitchResetsSkipped==0);
+                logMessage("[PLAYLIST-MIXED-RESET] tracks="+juce::String(tracks)
+                    +" block="+juce::String(frames)+" callbacks=24 mode="+juce::String(reuse?"reuse":"legacy")
+                    +" requests="+juce::String(counters.timePitchResetRequests)
+                    +" skipped="+juce::String(counters.timePitchResetsSkipped)
+                    +" failures="+juce::String(diagnosticFailures));
                 h.engine.setPlaylistResetReuseForTests(false);
                 h.transport.stop();
                 expectEquals(failures,0);
                 expect(peak>1.0e-5f);
-                expect(probe->processed==before+int64_t(callbacks)*frames);
+                expect(beforeDiagnostic==before+int64_t(callbacks)*frames);
                 if(reuse){expectEquals(compared,callbacks*frames*2);expect(maxDelta<=1.0e-5f);}
                 std::sort(times.begin(),times.end());
-                logMessage("[PLAYLIST-MIXED-DSP] tracks=8 block="+juce::String(frames)
+                logMessage("[PLAYLIST-MIXED-DSP] tracks="+juce::String(tracks)+" block="+juce::String(frames)
                     +" callbacks=96 mode="+juce::String(reuse?"reuse":"legacy")
                     +" compared="+juce::String(compared)
                     +" p50_us="+juce::String((times[47]+times[48])*0.5,3)
