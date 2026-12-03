@@ -52,11 +52,13 @@ void Processor::buildLinearKernel (std::uint32_t generation) noexcept
 
 void Processor::requestLinearKernelRebuild() noexcept
 {
-    // The snapshot handoff is race-free: the audio thread writes the staging
-    // snapshot only while the worker is idle (request == 0), and the worker
-    // acquires the request only after the snapshot's release store. If a
-    // build is in flight, mark pending and re-request once it completes.
-    if (linearKernelRequest_.load (std::memory_order_acquire) != 0)
+    // Both slots are audio-owned during a fade. A published but not yet
+    // adopted generation also reserves its slot. Only an idle worker and
+    // a fully adopted, settled generation leave the other slot writable.
+    if (kernelTransitionActive_
+        || linearKernelRequest_.load (std::memory_order_acquire) != 0
+        || linearKernelGeneration_.load (std::memory_order_acquire)
+               != linearKernelAdoptedGeneration_)
     {
         kernelRebuildPending_ = true;
         return;
@@ -81,15 +83,10 @@ void Processor::adoptPhaseMode() noexcept
     modeStep_ = 1.0 / std::max (1.0, getSampleRate() * 0.010);
     if (requested)
     {
-        // Entering linear phase: clean convolvers, a fresh kernel request,
-        // and the minimum-phase engine keeps running while modeMix_ ramps.
-        convolverNextL_.reset();
-        convolverNextR_.reset();
+        // Re-entry must not discard an in-flight FIR transition or read
+        // a worker-published index before acquiring its generation.
+        // The existing fade resumes when the linear path runs again.
         requestLinearKernelRebuild();
-        currentKernelIndex_ = linearKernelActiveIndex_.load (
-            std::memory_order_acquire);
-        kernelTransitionActive_ = false;
-        kernelMix_ = 1.0;
     }
     else
     {
@@ -138,8 +135,6 @@ void Processor::processLinearPhase (juce::AudioBuffer<float>& buffer,
                 std::memory_order_acquire);
         }
         linearKernelAdoptedGeneration_ = generation;
-        if (kernelRebuildPending_)
-            requestLinearKernelRebuild();
     }
 
     const bool transitioning = kernelTransitionActive_ && kernelMix_ < 1.0;
@@ -770,9 +765,10 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
                              &convolverNextL_, &convolverNextR_,
                              &convolverNextLR_, &convolverNextRL_ })
         convolver->reset();
-    currentKernelIndex_ = linearKernelActiveIndex_.load (std::memory_order_acquire);
-    linearKernelAdoptedGeneration_ = linearKernelGeneration_.load (
-        std::memory_order_acquire);
+    // At a quiescent reprepare, finish any adopted transition. Do not
+    // consume a publication that may still be in flight on the worker.
+    if (kernelTransitionActive_)
+        currentKernelIndex_ = nextKernelIndex_;
     kernelTransitionActive_ = false;
     kernelMix_ = 1.0;
 
@@ -785,8 +781,6 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
     linearPhaseMode_ = linearRequested;
     linearPhaseTarget_ = linearRequested;
     modeMix_ = linearRequested ? 1.0 : 0.0;
-    if (linearRequested)
-        requestLinearKernelRebuild();
     setLatencySamples ((linearRequested ? kLinearPhaseLatencySamples : 0)
         + (spectralPreparedEnabled_
             ? SpectralAlignedBlend::kLatencySamples : 0));
@@ -816,6 +810,8 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
     responsePrepareEpoch_ = responseCore_.beginPrepareEpoch();
     prepared_ = true;
     snapToPublishedParameters (true);
+    if (linearRequested)
+        requestLinearKernelRebuild();
     characterCore_.prepare (rate, channels);
     characterCore_.setMode (readCharacterModeParameter());
     analyzer_.prepare (rate);
@@ -882,11 +878,12 @@ void Processor::reset()
                              &convolverNextL_, &convolverNextR_,
                              &convolverNextLR_, &convolverNextRL_ })
         convolver->reset();
+    if (kernelTransitionActive_)
+        currentKernelIndex_ = nextKernelIndex_;
     kernelTransitionActive_ = false;
     kernelMix_ = 1.0;
-    currentKernelIndex_ = linearKernelActiveIndex_.load (std::memory_order_acquire);
-    linearKernelAdoptedGeneration_ = linearKernelGeneration_.load (
-        std::memory_order_acquire);
+    if (linearPhaseTarget_)
+        requestLinearKernelRebuild();
     invalidateAudition (true);
     analyzer_.signalDiscontinuity();
 }
@@ -911,6 +908,9 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer,
     adoptPublishedParameters (bypassTarget);
     adoptDynamicParameters();
     adoptPhaseMode();
+    // Retry coalesced edits at a block boundary, never during a kernel fade.
+    if (kernelRebuildPending_ && linearPhaseTarget_)
+        requestLinearKernelRebuild();
     characterCore_.setMode (readCharacterModeParameter());
     adoptAuditionCommand();
 
@@ -1499,6 +1499,8 @@ bool Processor::adoptPublishedParameters (bool bypassTarget) noexcept
         pendingPlacementBands_ = 0;
         wetStateResetForBypass_ = true;
         responseDirty_ = true;
+        if (linearPhaseTarget_)
+            requestLinearKernelRebuild();
         return true;
     }
 
