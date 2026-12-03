@@ -1,290 +1,727 @@
 {
-  "generated": "2026-12-03",
-  "stage": 116,
-  "plugin": {
-    "name": "UADx LA-2A Silver Compressor",
-    "version": "1.3.16",
-    "uid": "VST3-UADx LA-2A Silver Compressor-87a40868-f6829d4b",
-    "parameter_count": 2088,
-    "buses": "2 in / 2 out",
-    "key_parameters": ["Peak Reduct", "Gain", "Comp/Limit", "Emphasis", "Meter", "Mix", "Power"]
-  },
-  "experiments": [
-    {
-      "id": "exp1_bypass",
-      "signal": "1 kHz sine, amp 0.1 (-20 dBFS), 2 s",
-      "sample_rate": 48000,
-      "block": 512,
-      "settings": { "Mix": 0 },
-      "result": {
-        "dry_rms": 0.0707107,
-        "wet_rms": 0.0707107,
-        "wet_over_dry_rms": 1.0,
-        "thd": 1.49941e-08,
-        "thd_dB": -156.48,
-        "interpretation": "Mix=0 is a true bypass (RMS identical, no measurable distortion)."
-      }
-    },
-    {
-      "id": "exp2_coloration",
-      "signal": "1 kHz sine, amp 0.1 (-20 dBFS), 2 s",
-      "settings": { "Peak Reduct": 0.0, "Gain": 0.5, "Mix": 1.0 },
-      "results": [
-        {
-          "sample_rate": 48000,
-          "block": 512,
-          "wet_rms": 0.375797,
-          "dry_rms": 0.0707107,
-          "wet_over_dry_rms": 5.31458,
-          "gain_dB": 14.51,
-          "thd": 0.00232369,
-          "thd_dB": -52.6764
-        },
-        {
-          "sample_rate": 44100,
-          "block": 512,
-          "wet_rms": 0.375798,
-          "dry_rms": 0.0707107,
-          "wet_over_dry_rms": 5.31458,
-          "gain_dB": 14.51,
-          "thd": 0.00232391,
-          "thd_dB": -52.6756
-        }
-      ],
-      "interpretation": "At minimum peak reduction the unit is not transparent: +14.5 dB applied gain and ~0.23% THD, identical at 44.1/48 kHz."
-    },
-    {
-      "id": "exp3_recovery_1s",
-      "signal": "1 s loud tone then continuous -40 dB probe, total 6 s",
-      "sample_rate": 48000,
-      "block": 512,
-      "settings": { "Peak Reduct": 0.5, "Gain": 0.5 },
-      "tone_rms": 0.239958,
-      "probe_baseline_rms": 0.0037446,
-      "probe_recovery_dB_vs_final": {
-        "0.05s": -1.6514,
-        "0.1s": -1.6604,
-        "0.25s": -1.1768,
-        "0.5s": -0.8247,
-        "1.0s": -0.5362,
-        "2.0s": -0.2334,
-        "5.0s": -0.0053
-      }
-    },
-    {
-      "id": "exp4_recovery_10s",
-      "signal": "10 s loud tone then continuous -40 dB probe, total 16 s",
-      "sample_rate": 48000,
-      "block": 512,
-      "settings": { "Peak Reduct": 0.5, "Gain": 0.5 },
-      "tone_rms": 0.236327,
-      "probe_baseline_rms": 0.00374907,
-      "probe_recovery_dB_vs_final": {
-        "0.05s": -1.8062,
-        "0.1s": -1.8463,
-        "0.25s": -1.3706,
-        "0.5s": -0.9769,
-        "1.0s": -0.6343,
-        "2.0s": -0.2811,
-        "5.0s": -0.0196
-      }
-    }
-  ],
-  "stage116": {
-    "target": {
-      "binary": "C:\\Program Files\\Common Files\\VST3\\uaudio_teletronix_la-2a_silver.vst3\\Contents\\x86_64-win\\uaudio_teletronix_la-2a_silver.vst3",
-      "sha256": "34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783",
-      "bytes": 11493672,
-      "format": "pe",
-      "architecture": "x86_64",
-      "image_base": "0x180000000",
-      "exports": ["ExitDll", "GetPluginFactory", "InitDll"]
-    },
-    "rea": {
-      "version": "6.10.1",
-      "provider": { "id": "ghidra", "name": "Ghidra", "version": "12.2" },
-      "procedures": 25981,
-      "strings": 15817,
-      "segments": 9,
-      "exports_evidence_id": "ev_c1327bf73b20ac040ead71d6ef66284d384412d651b7b7faf10ecbaa08413a53",
-      "analysis_evidence_id": "ev_e98b8a228197a2f878a85cf31cdd6fd2bc4699a0ddd34d2b3035eb93eb6f665b",
-      "factory": {
-        "export": "GetPluginFactory",
-        "address": "0x180041324",
-        "behavior": "Lazy singleton factory; allocates a 0x1f0-byte object and performs thread-safe initialization.",
-        "evidence_id": "ev_7a9639a2706e141a61e263d77743e69c06574c15926de6dc4526834349531b9f"
-      },
-      "architecture": {
-        "component_factory": "0x180040884 allocates a 0x398-byte JuceVST3Component",
-        "controller_factory": "0x1800408bc allocates a 0x6268-byte JuceVST3EditController",
-        "application": "FUN_180049a8c constructs UAPW::Application (0x368 bytes)",
-        "application_process_block": "0x18004b534",
-        "application_vtable": "0x180943640",
-        "inner_dispatch": "FUN_18017cbf4 resolves UAPW::ServerRoot and invokes the inner processor at vtable +0x88",
-        "evidence_ids": [
-          "ev_ba3c030de3d7631565a4b9d1e193a0937c9da94f2256f4f9aadc75603d747dfe",
-          "ev_2530c5002444dd1c66d4ca7a006bb59685b3a498bdbb1f9a1f5c4aa39b44d23f",
-          "ev_e7b375bfe30e1b7e152f02effb5969fbcaf68a68d9bd5ca65fc275caf92e8f5a",
-          "ev_882af7bbbf95897a31282ee60eaf877659500e03b2cfc5879561d98cb345d254",
-          "ev_2ee63b07cd92e8b62453b0b6b171b98ec197e5940366fade50c4f74791274b13",
-          "ev_d7a670cfeea457addb0087285876448de3834f3bd40b19705a72efd7c2d38346"
-        ],
-        "note": "Architecture summary only; raw pseudocode/strings remain local. No DSP constants were found in the factory path."
-      },
-      "static_manifest": {
-        "address": "0x1807d6c70",
-        "evidence_id": "ev_7bb662bce1648d9b9ca6b95a487a451bb78fe7c150fbacc67936efcd07bc5810",
-        "parameter_order": ["peak_reduct", "gain", "comp_limit", "emphasis", "mix"],
-        "comp_limit_display": ["Comp", "Limit"],
-        "bypass_parameter": { "id": "power", "bypass_value": 0.0 },
-        "plugin_version": "1.3.16",
-        "build_number": 1292,
-        "plugin_sdk_version": "v5.4.6"
-      },
-      "parameter_registration": {
-        "function": "FUN_180004240",
-        "evidence_id": "ev_15c70f84b03fa5ec9e24e9bc004d4ac16a17cfaa72a3b5d542005cc0274c76e9",
-        "string_xref_evidence_id": "ev_46ee2b455ec637ddd6ea25b0c928b8149912f9a6a4dd724658b79409eabccada",
-        "names": ["Peak Reduct", "peak_reduct", "Gain", "gain", "Comp/Limit", "comp_limit", "Emphasis", "emphasis", "Meter", "meter", "Power", "power"],
-        "enum_text": ["Comp", "Limit"],
-        "default_text_literals": ["25", "30", "GR"],
-        "note": "Parameter metadata/registration summary only; no pseudocode or proprietary strings are published."
-      }
-    },
-    "latency": [
-      { "sample_rate": 44100, "block": 512, "samples": 87, "ms": 1.972789, "xcorr": 0.93505 },
-      { "sample_rate": 48000, "block": 64, "samples": 87, "ms": 1.8125, "xcorr": 0.920807 },
-      { "sample_rate": 48000, "block": 512, "samples": 87, "ms": 1.8125, "xcorr": 0.920807 },
-      { "sample_rate": 48000, "block": 2048, "samples": 87, "ms": 1.8125, "xcorr": 0.920807 },
-      { "sample_rate": 96000, "block": 512, "samples": 119, "ms": 1.239583, "xcorr": 0.672336 }
-    ],
-    "transfer_sweep": {
-      "rows": 39,
-      "input_range_dBFS": [-40, -6],
-      "rules": [
-        { "peak_reduction": 0, "low_input_dBFS": -16, "low_applied_gain_dB": 14.5, "high_input_dBFS": -6, "high_applied_gain_dB": 11.39, "gain_reduction_change_dB": -3.11 },
-        { "peak_reduction": 0.25, "low_input_dBFS": -40, "low_applied_gain_dB": 14.5, "high_input_dBFS": -6, "high_applied_gain_dB": 9.92, "gain_reduction_change_dB": -4.58 },
-        { "peak_reduction": 0.5, "low_input_dBFS": -40, "low_applied_gain_dB": 14.5, "high_input_dBFS": -6, "high_applied_gain_dB": -0.5, "gain_reduction_change_dB": -15.01 },
-        { "peak_reduction": 0.75, "low_input_dBFS": -40, "low_applied_gain_dB": 13.1, "high_input_dBFS": -6, "high_applied_gain_dB": -13.23, "gain_reduction_change_dB": -26.33 },
-        { "peak_reduction": 1, "low_input_dBFS": -40, "low_applied_gain_dB": 7.73, "high_input_dBFS": -6, "high_applied_gain_dB": -18.6, "gain_reduction_change_dB": -26.33 }
-      ],
-      "comp_limit_probe_pr_0_5_minus20_dbfs": {
-        "comp": { "wet_rms": 0.244562, "ratio": 3.45862, "applied_gain_dB": 10.78, "thd_dB": -49.28 },
-        "limit": { "wet_rms": 0.236421, "ratio": 3.3435, "applied_gain_dB": 10.48, "thd_dB": -49.527 }
-      },
-      "gain_probe_pr_0_amp_0_01": [
-        { "gain": 0.25, "ratio": 1.12204, "applied_gain_dB": 1.0, "thd_dB": -84.7226 },
-        { "gain": 0.35, "ratio": 2.4614, "applied_gain_dB": 7.8, "thd_dB": -78.5417 },
-        { "gain": 0.5, "ratio": 5.30986, "applied_gain_dB": 14.5, "thd_dB": -71.9628 }
-      ],
-      "clipping": {
-        "peak_reduction": 0,
-        "input_dBFS": -6,
-        "output_dBFS": 2.38,
-        "thd_dB": -15.02,
-        "note": "Do not treat as a linear transfer point."
-      }
-    },
-    "frequency_response": {
-      "sample_rate": 48000,
-      "block": 512,
-      "input_dBFS": -30,
-      "pr_min": [
-        { "hz": 50, "applied_gain_dB": 14.50, "thd_dB": -61.53 },
-        { "hz": 100, "applied_gain_dB": 14.50, "thd_dB": -62.05 },
-        { "hz": 500, "applied_gain_dB": 14.50, "thd_dB": -62.21 },
-        { "hz": 1000, "applied_gain_dB": 14.50, "thd_dB": -62.20 },
-        { "hz": 2000, "applied_gain_dB": 14.51, "thd_dB": -62.19 },
-        { "hz": 5000, "applied_gain_dB": 14.56, "thd_dB": -62.15 },
-        { "hz": 10000, "applied_gain_dB": 14.74, "thd_dB": -62.16 }
-      ],
-      "pr_0_5": [
-        { "hz": 50, "applied_gain_dB": 14.38, "thd_dB": -57.71 },
-        { "hz": 100, "applied_gain_dB": 14.33, "thd_dB": -59.56 },
-        { "hz": 500, "applied_gain_dB": 14.49, "thd_dB": -62.22 },
-        { "hz": 1000, "applied_gain_dB": 14.50, "thd_dB": -62.20 },
-        { "hz": 2000, "applied_gain_dB": 14.51, "thd_dB": -62.19 },
-        { "hz": 5000, "applied_gain_dB": 14.57, "thd_dB": -62.15 },
-        { "hz": 10000, "applied_gain_dB": 14.77, "thd_dB": -62.13 }
-      ]
-    },
-    "emphasis": {
-      "peak_reduction": 0.5,
-      "input_dBFS": -20,
-      "runs": [
-        { "emphasis_normalized": 0.0, "emphasis_text": 100, "hz": 1000, "applied_gain_dB": 14.48, "thd_dB": -45.91 },
-        { "emphasis_normalized": 0.0, "emphasis_text": 100, "hz": 10000, "applied_gain_dB": 13.78, "thd_dB": -46.82 },
-        { "emphasis_normalized": 0.5, "emphasis_text": 50, "hz": 1000, "applied_gain_dB": 14.48, "thd_dB": -45.91 },
-        { "emphasis_normalized": 0.5, "emphasis_text": 50, "hz": 10000, "applied_gain_dB": 13.81, "thd_dB": -46.79 },
-        { "emphasis_normalized": 1.0, "emphasis_text": 0, "hz": 1000, "applied_gain_dB": 10.78, "thd_dB": -49.28 },
-        { "emphasis_normalized": 1.0, "emphasis_text": 0, "hz": 10000, "applied_gain_dB": 13.41, "thd_dB": -47.19 }
-      ],
-      "note": "UI text is inverted relative to normalized value: normalized 0 displays 100, normalized 1 displays 0."
-    },
-    "attack_release": {
-      "method": "1 kHz recgate: 0.5 s probe, 1.0 s high tone, probe to 6.5 s; 48 kHz, block 512, 1 ms RMS window, 0.25 ms hop, 87-sample latency correction.",
-      "settings": { "Gain": 0.5, "Emphasis": 1, "Emphasis_text": 0, "Mix": 1, "Power": 1 },
-      "runs": [
-        { "run": "ar_pr050_comp", "mode": "Comp", "peak_reduction": 0.5, "pre_db": 14.5016, "high_db": 4.3444, "final_db": 14.4284, "attack_t63_ms": 1.5, "attack_t90_ms": 36, "release_t50_ms": 88.25, "release_t63_ms": 175.25, "release_t90_ms": 1030, "probe_rel_0_05s_dB": -5.8295, "probe_rel_0_5s_dB": -1.8115, "probe_rel_1s_dB": -1.0388, "probe_rel_2s_dB": -0.4034 },
-        { "run": "ar_pr050_limit", "mode": "Limit", "peak_reduction": 0.5, "pre_db": 14.5016, "high_db": 3.5445, "final_db": 14.4264, "attack_t63_ms": 1.75, "attack_t90_ms": 40, "release_t50_ms": 89.25, "release_t63_ms": 171.5, "release_t90_ms": 988.5, "probe_rel_0_05s_dB": -6.4087, "probe_rel_0_5s_dB": -1.8958, "probe_rel_1s_dB": -1.076, "probe_rel_2s_dB": -0.4159 },
-        { "run": "ar_pr075_comp", "mode": "Comp", "peak_reduction": 0.75, "pre_db": 14.5035, "high_db": -8.7737, "final_db": 14.4152, "attack_t63_ms": 1.5, "attack_t90_ms": 13.5, "release_t50_ms": 78.5, "release_t63_ms": 129, "release_t90_ms": 559.5, "probe_rel_0_05s_dB": -14.4344, "probe_rel_0_5s_dB": -2.5732, "probe_rel_1s_dB": -1.335, "probe_rel_2s_dB": -0.4986 },
-        { "run": "ar_pr075_limit", "mode": "Limit", "peak_reduction": 0.75, "pre_db": 14.5035, "high_db": -12.6268, "final_db": 14.4136, "attack_t63_ms": 2.25, "attack_t90_ms": 23.75, "release_t50_ms": 78.5, "release_t63_ms": 122.75, "release_t90_ms": 495.5, "probe_rel_0_05s_dB": -17.2713, "probe_rel_0_5s_dB": -2.686, "probe_rel_1s_dB": -1.3687, "probe_rel_2s_dB": -0.5088 },
-        { "run": "ar_pr100_comp", "mode": "Comp", "peak_reduction": 1.0, "pre_db": 14.4608, "high_db": -14.4659, "final_db": 14.358, "attack_t63_ms": 2, "attack_t90_ms": 13, "release_t50_ms": 59.75, "release_t63_ms": 115.5, "release_t90_ms": 457.25, "probe_rel_0_05s_dB": -14.926, "probe_rel_0_5s_dB": -2.6449, "probe_rel_1s_dB": -1.3192, "probe_rel_2s_dB": -0.4725 },
-        { "run": "ar_pr100_limit", "mode": "Limit", "peak_reduction": 1.0, "pre_db": 14.444, "high_db": -21.2838, "final_db": 14.3343, "attack_t63_ms": 3.5, "attack_t90_ms": 26.75, "release_t50_ms": 81.5, "release_t63_ms": 119, "release_t90_ms": 404.25, "probe_rel_0_05s_dB": -23.06, "probe_rel_0_5s_dB": -2.8156, "probe_rel_1s_dB": -1.3469, "probe_rel_2s_dB": -0.475 }
-      ],
-      "interpretation": "Attack is fast (t63 about 1.5-3.5 ms, t90 about 13-40 ms). Release is multi-stage and program-dependent: t63 about 115-175 ms, t90 about 404-1030 ms. High-PR Limit reaches the largest initial gain reduction. Release t50 is measured after an initial 50 ms guard to avoid the gate-edge transient."
-    },
-    "opto_core": {
-      "harness": "tools/apex-analysis/opto-core-test.cpp",
-      "comparison": "research/la2a-silver/evidence/stage116/opto_core_comparison.json",
-      "baseline_comparison": "research/la2a-silver/evidence/stage116/opto_core_baseline_comparison.json",
-      "latency_samples": { "44100": 87, "48000": 87, "96000": 119 },
-      "static": {
-        "rows": 30,
-        "baseline_mean_abs_error_db": 6.737,
-        "baseline_max_abs_error_db": 14.556,
-        "calibrated_mean_abs_error_db": 0.112,
-        "calibrated_max_abs_error_db": 0.488
-      },
-      "envelope": {
-        "pr050_comp": { "a63_ms": 4.19, "a90_ms": 41.23, "t50_ms": 98.21, "t63_ms": 181.69, "t90_ms": 1042.98 },
-        "pr075_comp": { "a63_ms": 3.15, "a90_ms": 15.08, "t50_ms": 92.79, "t63_ms": 148.90, "t90_ms": 531.50 },
-        "pr100_comp": { "a63_ms": 3.00, "a90_ms": 14.52, "t50_ms": 88.65, "t63_ms": 137.94, "t90_ms": 508.69 }
-      },
-      "emphasis": {
-        "max_abs_error_db": 0.42,
-        "note": "1/10 kHz, PR 0.5, -20 dBFS, normalized 0/0.5/1"
-      },
-      "color": {
-        "enabled_thd_db": { "-20": -53.30, "-12": -50.05, "-6": -48.05 },
-        "target_thd_db": { "-20": -49.28, "-12": -49.45, "-6": -49.83 },
-        "note": "Optional APEX Color stage; disabled path remains clean."
-      },
-      "cpu_ns_per_sample": 50.54,
-      "stability_finite": true,
-      "note": "Header harness only; full JUCE/VST3 build and DAW regression are pending."
-    }
-  },
-  "interpretation": [
-    "Real audio processing through the licensed plugin is verified on-device.",
-    "Coloration and gain are sample-rate stable (44.1 vs 48 kHz).",
-    "Gain release is fast early and mildly program dependent between 1 s and 10 s tones.",
-    "The Stage 115 bypass correlation anomaly is explained by 87-sample latency at 48 kHz, not phase inversion.",
-    "The static transfer curve compresses progressively above PR 0.5; Limit mode adds reduction at high PR.",
-    "Frequency response is flat within about Â±0.25 dB from 50 Hz to 10 kHz at PR Min.",
-    "Emphasis text is inverted relative to its normalized value: normalized 0 displays 100, normalized 1 displays 0.",
-    "Emphasis normalized 0 and 0.5 are identical at 1 kHz in the tested state; normalized 1 increases 1 kHz reduction.",
-    "Attack is fast (t63 about 1.5-3.5 ms) with a slower tail to t90 (about 13-40 ms).",
-    "Release is multi-stage and program-dependent: t63 about 115-175 ms, t90 about 404-1030 ms.",
-    "Gain normalized 0 mutes output; Peak Reduct 0 / low Gain display as 'Min'."
-  ],
-  "provenance": {
-    "host": "tools/apex-vst3-lab (JUCE 8.0.6)",
-    "analysis": "tools/apex-analysis (latency, table, envelope)",
-    "rea": "REA 6.10.1 + Ghidra 12.2 (Windows native)",
-    "rea_bridge": "tools/apex-rea-bridge; C:\\APEX_WORK\\apex-rea-bridge",
-    "published_numeric_evidence": "research/la2a-silver/evidence/stage116",
-    "raw_wavs_committed": false,
-    "note": "WAV renders of the commercial plugin and raw REA disassembly/strings are kept local and are not published."
-  }
+    "generated":  "2026-12-03",
+    "stage":  116,
+    "plugin":  {
+                   "name":  "UADx LA-2A Silver Compressor",
+                   "version":  "1.3.16",
+                   "uid":  "VST3-UADx LA-2A Silver Compressor-87a40868-f6829d4b",
+                   "parameter_count":  2088,
+                   "buses":  "2 in / 2 out",
+                   "key_parameters":  [
+                                          "Peak Reduct",
+                                          "Gain",
+                                          "Comp/Limit",
+                                          "Emphasis",
+                                          "Meter",
+                                          "Mix",
+                                          "Power"
+                                      ]
+               },
+    "experiments":  [
+                        {
+                            "id":  "exp1_bypass",
+                            "signal":  "1 kHz sine, amp 0.1 (-20 dBFS), 2 s",
+                            "sample_rate":  48000,
+                            "block":  512,
+                            "settings":  {
+                                             "Mix":  0
+                                         },
+                            "result":  {
+                                           "dry_rms":  0.0707107,
+                                           "wet_rms":  0.0707107,
+                                           "wet_over_dry_rms":  1.0,
+                                           "thd":  1.49941E-08,
+                                           "thd_dB":  -156.48,
+                                           "interpretation":  "Mix=0 is a true bypass (RMS identical, no measurable distortion)."
+                                       }
+                        },
+                        {
+                            "id":  "exp2_coloration",
+                            "signal":  "1 kHz sine, amp 0.1 (-20 dBFS), 2 s",
+                            "settings":  {
+                                             "Peak Reduct":  0.0,
+                                             "Gain":  0.5,
+                                             "Mix":  1.0
+                                         },
+                            "results":  [
+                                            {
+                                                "sample_rate":  48000,
+                                                "block":  512,
+                                                "wet_rms":  0.375797,
+                                                "dry_rms":  0.0707107,
+                                                "wet_over_dry_rms":  5.31458,
+                                                "gain_dB":  14.51,
+                                                "thd":  0.00232369,
+                                                "thd_dB":  -52.6764
+                                            },
+                                            {
+                                                "sample_rate":  44100,
+                                                "block":  512,
+                                                "wet_rms":  0.375798,
+                                                "dry_rms":  0.0707107,
+                                                "wet_over_dry_rms":  5.31458,
+                                                "gain_dB":  14.51,
+                                                "thd":  0.00232391,
+                                                "thd_dB":  -52.6756
+                                            }
+                                        ],
+                            "interpretation":  "At minimum peak reduction the unit is not transparent: +14.5 dB applied gain and ~0.23% THD, identical at 44.1/48 kHz."
+                        },
+                        {
+                            "id":  "exp3_recovery_1s",
+                            "signal":  "1 s loud tone then continuous -40 dB probe, total 6 s",
+                            "sample_rate":  48000,
+                            "block":  512,
+                            "settings":  {
+                                             "Peak Reduct":  0.5,
+                                             "Gain":  0.5
+                                         },
+                            "tone_rms":  0.239958,
+                            "probe_baseline_rms":  0.0037446,
+                            "probe_recovery_dB_vs_final":  {
+                                                               "0.05s":  -1.6514,
+                                                               "0.1s":  -1.6604,
+                                                               "0.25s":  -1.1768,
+                                                               "0.5s":  -0.8247,
+                                                               "1.0s":  -0.5362,
+                                                               "2.0s":  -0.2334,
+                                                               "5.0s":  -0.0053
+                                                           }
+                        },
+                        {
+                            "id":  "exp4_recovery_10s",
+                            "signal":  "10 s loud tone then continuous -40 dB probe, total 16 s",
+                            "sample_rate":  48000,
+                            "block":  512,
+                            "settings":  {
+                                             "Peak Reduct":  0.5,
+                                             "Gain":  0.5
+                                         },
+                            "tone_rms":  0.236327,
+                            "probe_baseline_rms":  0.00374907,
+                            "probe_recovery_dB_vs_final":  {
+                                                               "0.05s":  -1.8062,
+                                                               "0.1s":  -1.8463,
+                                                               "0.25s":  -1.3706,
+                                                               "0.5s":  -0.9769,
+                                                               "1.0s":  -0.6343,
+                                                               "2.0s":  -0.2811,
+                                                               "5.0s":  -0.0196
+                                                           }
+                        }
+                    ],
+    "stage116":  {
+                     "target":  {
+                                    "binary":  "C:\\Program Files\\Common Files\\VST3\\uaudio_teletronix_la-2a_silver.vst3\\Contents\\x86_64-win\\uaudio_teletronix_la-2a_silver.vst3",
+                                    "sha256":  "34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783",
+                                    "bytes":  11493672,
+                                    "format":  "pe",
+                                    "architecture":  "x86_64",
+                                    "image_base":  "0x180000000",
+                                    "exports":  [
+                                                    "ExitDll",
+                                                    "GetPluginFactory",
+                                                    "InitDll"
+                                                ]
+                                },
+                     "rea":  {
+                                 "version":  "6.10.1",
+                                 "provider":  {
+                                                  "id":  "ghidra",
+                                                  "name":  "Ghidra",
+                                                  "version":  "12.2"
+                                              },
+                                 "procedures":  25981,
+                                 "strings":  15817,
+                                 "segments":  9,
+                                 "exports_evidence_id":  "ev_c1327bf73b20ac040ead71d6ef66284d384412d651b7b7faf10ecbaa08413a53",
+                                 "analysis_evidence_id":  "ev_e98b8a228197a2f878a85cf31cdd6fd2bc4699a0ddd34d2b3035eb93eb6f665b",
+                                 "factory":  {
+                                                 "export":  "GetPluginFactory",
+                                                 "address":  "0x180041324",
+                                                 "behavior":  "Lazy singleton factory; allocates a 0x1f0-byte object and performs thread-safe initialization.",
+                                                 "evidence_id":  "ev_7a9639a2706e141a61e263d77743e69c06574c15926de6dc4526834349531b9f"
+                                             },
+                                 "architecture":  {
+                                                      "component_factory":  "0x180040884 allocates a 0x398-byte JuceVST3Component",
+                                                      "controller_factory":  "0x1800408bc allocates a 0x6268-byte JuceVST3EditController",
+                                                      "application":  "FUN_180049a8c constructs UAPW::Application (0x368 bytes)",
+                                                      "application_process_block":  "0x18004b534",
+                                                      "application_vtable":  "0x180943640",
+                                                      "inner_dispatch":  "FUN_18017cbf4 resolves UAPW::ServerRoot and invokes the inner processor at vtable +0x88",
+                                                      "evidence_ids":  [
+                                                                           "ev_ba3c030de3d7631565a4b9d1e193a0937c9da94f2256f4f9aadc75603d747dfe",
+                                                                           "ev_2530c5002444dd1c66d4ca7a006bb59685b3a498bdbb1f9a1f5c4aa39b44d23f",
+                                                                           "ev_e7b375bfe30e1b7e152f02effb5969fbcaf68a68d9bd5ca65fc275caf92e8f5a",
+                                                                           "ev_882af7bbbf95897a31282ee60eaf877659500e03b2cfc5879561d98cb345d254",
+                                                                           "ev_2ee63b07cd92e8b62453b0b6b171b98ec197e5940366fade50c4f74791274b13",
+                                                                           "ev_d7a670cfeea457addb0087285876448de3834f3bd40b19705a72efd7c2d38346"
+                                                                       ],
+                                                      "note":  "Architecture summary only; raw pseudocode/strings remain local. No DSP constants were found in the factory path."
+                                                  },
+                                 "static_manifest":  {
+                                                         "address":  "0x1807d6c70",
+                                                         "evidence_id":  "ev_7bb662bce1648d9b9ca6b95a487a451bb78fe7c150fbacc67936efcd07bc5810",
+                                                         "parameter_order":  [
+                                                                                 "peak_reduct",
+                                                                                 "gain",
+                                                                                 "comp_limit",
+                                                                                 "emphasis",
+                                                                                 "mix"
+                                                                             ],
+                                                         "comp_limit_display":  [
+                                                                                    "Comp",
+                                                                                    "Limit"
+                                                                                ],
+                                                         "bypass_parameter":  {
+                                                                                  "id":  "power",
+                                                                                  "bypass_value":  0.0
+                                                                              },
+                                                         "plugin_version":  "1.3.16",
+                                                         "build_number":  1292,
+                                                         "plugin_sdk_version":  "v5.4.6"
+                                                     },
+                                 "parameter_registration":  {
+                                                                "function":  "FUN_180004240",
+                                                                "evidence_id":  "ev_15c70f84b03fa5ec9e24e9bc004d4ac16a17cfaa72a3b5d542005cc0274c76e9",
+                                                                "string_xref_evidence_id":  "ev_46ee2b455ec637ddd6ea25b0c928b8149912f9a6a4dd724658b79409eabccada",
+                                                                "names":  [
+                                                                              "Peak Reduct",
+                                                                              "peak_reduct",
+                                                                              "Gain",
+                                                                              "gain",
+                                                                              "Comp/Limit",
+                                                                              "comp_limit",
+                                                                              "Emphasis",
+                                                                              "emphasis",
+                                                                              "Meter",
+                                                                              "meter",
+                                                                              "Power",
+                                                                              "power"
+                                                                          ],
+                                                                "enum_text":  [
+                                                                                  "Comp",
+                                                                                  "Limit"
+                                                                              ],
+                                                                "default_text_literals":  [
+                                                                                              "25",
+                                                                                              "30",
+                                                                                              "GR"
+                                                                                          ],
+                                                                "note":  "Parameter metadata/registration summary only; no pseudocode or proprietary strings are published."
+                                                            }
+                             },
+                     "latency":  [
+                                     {
+                                         "sample_rate":  44100,
+                                         "block":  512,
+                                         "samples":  87,
+                                         "ms":  1.972789,
+                                         "xcorr":  0.93505
+                                     },
+                                     {
+                                         "sample_rate":  48000,
+                                         "block":  64,
+                                         "samples":  87,
+                                         "ms":  1.8125,
+                                         "xcorr":  0.920807
+                                     },
+                                     {
+                                         "sample_rate":  48000,
+                                         "block":  512,
+                                         "samples":  87,
+                                         "ms":  1.8125,
+                                         "xcorr":  0.920807
+                                     },
+                                     {
+                                         "sample_rate":  48000,
+                                         "block":  2048,
+                                         "samples":  87,
+                                         "ms":  1.8125,
+                                         "xcorr":  0.920807
+                                     },
+                                     {
+                                         "sample_rate":  96000,
+                                         "block":  512,
+                                         "samples":  119,
+                                         "ms":  1.239583,
+                                         "xcorr":  0.672336
+                                     }
+                                 ],
+                     "transfer_sweep":  {
+                                            "rows":  39,
+                                            "input_range_dBFS":  [
+                                                                     -40,
+                                                                     -6
+                                                                 ],
+                                            "rules":  [
+                                                          {
+                                                              "peak_reduction":  0,
+                                                              "low_input_dBFS":  -16,
+                                                              "low_applied_gain_dB":  14.5,
+                                                              "high_input_dBFS":  -6,
+                                                              "high_applied_gain_dB":  11.39,
+                                                              "gain_reduction_change_dB":  -3.11
+                                                          },
+                                                          {
+                                                              "peak_reduction":  0.25,
+                                                              "low_input_dBFS":  -40,
+                                                              "low_applied_gain_dB":  14.5,
+                                                              "high_input_dBFS":  -6,
+                                                              "high_applied_gain_dB":  9.92,
+                                                              "gain_reduction_change_dB":  -4.58
+                                                          },
+                                                          {
+                                                              "peak_reduction":  0.5,
+                                                              "low_input_dBFS":  -40,
+                                                              "low_applied_gain_dB":  14.5,
+                                                              "high_input_dBFS":  -6,
+                                                              "high_applied_gain_dB":  -0.5,
+                                                              "gain_reduction_change_dB":  -15.01
+                                                          },
+                                                          {
+                                                              "peak_reduction":  0.75,
+                                                              "low_input_dBFS":  -40,
+                                                              "low_applied_gain_dB":  13.1,
+                                                              "high_input_dBFS":  -6,
+                                                              "high_applied_gain_dB":  -13.23,
+                                                              "gain_reduction_change_dB":  -26.33
+                                                          },
+                                                          {
+                                                              "peak_reduction":  1,
+                                                              "low_input_dBFS":  -40,
+                                                              "low_applied_gain_dB":  7.73,
+                                                              "high_input_dBFS":  -6,
+                                                              "high_applied_gain_dB":  -18.6,
+                                                              "gain_reduction_change_dB":  -26.33
+                                                          }
+                                                      ],
+                                            "comp_limit_probe_pr_0_5_minus20_dbfs":  {
+                                                                                         "comp":  {
+                                                                                                      "wet_rms":  0.244562,
+                                                                                                      "ratio":  3.45862,
+                                                                                                      "applied_gain_dB":  10.78,
+                                                                                                      "thd_dB":  -49.28
+                                                                                                  },
+                                                                                         "limit":  {
+                                                                                                       "wet_rms":  0.236421,
+                                                                                                       "ratio":  3.3435,
+                                                                                                       "applied_gain_dB":  10.48,
+                                                                                                       "thd_dB":  -49.527
+                                                                                                   }
+                                                                                     },
+                                            "gain_probe_pr_0_amp_0_01":  [
+                                                                             {
+                                                                                 "gain":  0.25,
+                                                                                 "ratio":  1.12204,
+                                                                                 "applied_gain_dB":  1.0,
+                                                                                 "thd_dB":  -84.7226
+                                                                             },
+                                                                             {
+                                                                                 "gain":  0.35,
+                                                                                 "ratio":  2.4614,
+                                                                                 "applied_gain_dB":  7.8,
+                                                                                 "thd_dB":  -78.5417
+                                                                             },
+                                                                             {
+                                                                                 "gain":  0.5,
+                                                                                 "ratio":  5.30986,
+                                                                                 "applied_gain_dB":  14.5,
+                                                                                 "thd_dB":  -71.9628
+                                                                             }
+                                                                         ],
+                                            "clipping":  {
+                                                             "peak_reduction":  0,
+                                                             "input_dBFS":  -6,
+                                                             "output_dBFS":  2.38,
+                                                             "thd_dB":  -15.02,
+                                                             "note":  "Do not treat as a linear transfer point."
+                                                         }
+                                        },
+                     "frequency_response":  {
+                                                "sample_rate":  48000,
+                                                "block":  512,
+                                                "input_dBFS":  -30,
+                                                "pr_min":  [
+                                                               {
+                                                                   "hz":  50,
+                                                                   "applied_gain_dB":  14.50,
+                                                                   "thd_dB":  -61.53
+                                                               },
+                                                               {
+                                                                   "hz":  100,
+                                                                   "applied_gain_dB":  14.50,
+                                                                   "thd_dB":  -62.05
+                                                               },
+                                                               {
+                                                                   "hz":  500,
+                                                                   "applied_gain_dB":  14.50,
+                                                                   "thd_dB":  -62.21
+                                                               },
+                                                               {
+                                                                   "hz":  1000,
+                                                                   "applied_gain_dB":  14.50,
+                                                                   "thd_dB":  -62.20
+                                                               },
+                                                               {
+                                                                   "hz":  2000,
+                                                                   "applied_gain_dB":  14.51,
+                                                                   "thd_dB":  -62.19
+                                                               },
+                                                               {
+                                                                   "hz":  5000,
+                                                                   "applied_gain_dB":  14.56,
+                                                                   "thd_dB":  -62.15
+                                                               },
+                                                               {
+                                                                   "hz":  10000,
+                                                                   "applied_gain_dB":  14.74,
+                                                                   "thd_dB":  -62.16
+                                                               }
+                                                           ],
+                                                "pr_0_5":  [
+                                                               {
+                                                                   "hz":  50,
+                                                                   "applied_gain_dB":  14.38,
+                                                                   "thd_dB":  -57.71
+                                                               },
+                                                               {
+                                                                   "hz":  100,
+                                                                   "applied_gain_dB":  14.33,
+                                                                   "thd_dB":  -59.56
+                                                               },
+                                                               {
+                                                                   "hz":  500,
+                                                                   "applied_gain_dB":  14.49,
+                                                                   "thd_dB":  -62.22
+                                                               },
+                                                               {
+                                                                   "hz":  1000,
+                                                                   "applied_gain_dB":  14.50,
+                                                                   "thd_dB":  -62.20
+                                                               },
+                                                               {
+                                                                   "hz":  2000,
+                                                                   "applied_gain_dB":  14.51,
+                                                                   "thd_dB":  -62.19
+                                                               },
+                                                               {
+                                                                   "hz":  5000,
+                                                                   "applied_gain_dB":  14.57,
+                                                                   "thd_dB":  -62.15
+                                                               },
+                                                               {
+                                                                   "hz":  10000,
+                                                                   "applied_gain_dB":  14.77,
+                                                                   "thd_dB":  -62.13
+                                                               }
+                                                           ]
+                                            },
+                     "emphasis":  {
+                                      "peak_reduction":  0.5,
+                                      "input_dBFS":  -20,
+                                      "runs":  [
+                                                   {
+                                                       "emphasis_normalized":  0.0,
+                                                       "emphasis_text":  100,
+                                                       "hz":  1000,
+                                                       "applied_gain_dB":  14.48,
+                                                       "thd_dB":  -45.91
+                                                   },
+                                                   {
+                                                       "emphasis_normalized":  0.0,
+                                                       "emphasis_text":  100,
+                                                       "hz":  10000,
+                                                       "applied_gain_dB":  13.78,
+                                                       "thd_dB":  -46.82
+                                                   },
+                                                   {
+                                                       "emphasis_normalized":  0.5,
+                                                       "emphasis_text":  50,
+                                                       "hz":  1000,
+                                                       "applied_gain_dB":  14.48,
+                                                       "thd_dB":  -45.91
+                                                   },
+                                                   {
+                                                       "emphasis_normalized":  0.5,
+                                                       "emphasis_text":  50,
+                                                       "hz":  10000,
+                                                       "applied_gain_dB":  13.81,
+                                                       "thd_dB":  -46.79
+                                                   },
+                                                   {
+                                                       "emphasis_normalized":  1.0,
+                                                       "emphasis_text":  0,
+                                                       "hz":  1000,
+                                                       "applied_gain_dB":  10.78,
+                                                       "thd_dB":  -49.28
+                                                   },
+                                                   {
+                                                       "emphasis_normalized":  1.0,
+                                                       "emphasis_text":  0,
+                                                       "hz":  10000,
+                                                       "applied_gain_dB":  13.41,
+                                                       "thd_dB":  -47.19
+                                                   }
+                                               ],
+                                      "note":  "UI text is inverted relative to normalized value: normalized 0 displays 100, normalized 1 displays 0."
+                                  },
+                     "attack_release":  {
+                                            "method":  "1 kHz recgate: 0.5 s probe, 1.0 s high tone, probe to 6.5 s; 48 kHz, block 512, 1 ms RMS window, 0.25 ms hop, 87-sample latency correction.",
+                                            "settings":  {
+                                                             "Gain":  0.5,
+                                                             "Emphasis":  1,
+                                                             "Emphasis_text":  0,
+                                                             "Mix":  1,
+                                                             "Power":  1
+                                                         },
+                                            "runs":  [
+                                                         {
+                                                             "run":  "ar_pr050_comp",
+                                                             "mode":  "Comp",
+                                                             "peak_reduction":  0.5,
+                                                             "pre_db":  14.5016,
+                                                             "high_db":  4.3444,
+                                                             "final_db":  14.4284,
+                                                             "attack_t63_ms":  1.5,
+                                                             "attack_t90_ms":  36,
+                                                             "release_t50_ms":  88.25,
+                                                             "release_t63_ms":  175.25,
+                                                             "release_t90_ms":  1030,
+                                                             "probe_rel_0_05s_dB":  -5.8295,
+                                                             "probe_rel_0_5s_dB":  -1.8115,
+                                                             "probe_rel_1s_dB":  -1.0388,
+                                                             "probe_rel_2s_dB":  -0.4034
+                                                         },
+                                                         {
+                                                             "run":  "ar_pr050_limit",
+                                                             "mode":  "Limit",
+                                                             "peak_reduction":  0.5,
+                                                             "pre_db":  14.5016,
+                                                             "high_db":  3.5445,
+                                                             "final_db":  14.4264,
+                                                             "attack_t63_ms":  1.75,
+                                                             "attack_t90_ms":  40,
+                                                             "release_t50_ms":  89.25,
+                                                             "release_t63_ms":  171.5,
+                                                             "release_t90_ms":  988.5,
+                                                             "probe_rel_0_05s_dB":  -6.4087,
+                                                             "probe_rel_0_5s_dB":  -1.8958,
+                                                             "probe_rel_1s_dB":  -1.076,
+                                                             "probe_rel_2s_dB":  -0.4159
+                                                         },
+                                                         {
+                                                             "run":  "ar_pr075_comp",
+                                                             "mode":  "Comp",
+                                                             "peak_reduction":  0.75,
+                                                             "pre_db":  14.5035,
+                                                             "high_db":  -8.7737,
+                                                             "final_db":  14.4152,
+                                                             "attack_t63_ms":  1.5,
+                                                             "attack_t90_ms":  13.5,
+                                                             "release_t50_ms":  78.5,
+                                                             "release_t63_ms":  129,
+                                                             "release_t90_ms":  559.5,
+                                                             "probe_rel_0_05s_dB":  -14.4344,
+                                                             "probe_rel_0_5s_dB":  -2.5732,
+                                                             "probe_rel_1s_dB":  -1.335,
+                                                             "probe_rel_2s_dB":  -0.4986
+                                                         },
+                                                         {
+                                                             "run":  "ar_pr075_limit",
+                                                             "mode":  "Limit",
+                                                             "peak_reduction":  0.75,
+                                                             "pre_db":  14.5035,
+                                                             "high_db":  -12.6268,
+                                                             "final_db":  14.4136,
+                                                             "attack_t63_ms":  2.25,
+                                                             "attack_t90_ms":  23.75,
+                                                             "release_t50_ms":  78.5,
+                                                             "release_t63_ms":  122.75,
+                                                             "release_t90_ms":  495.5,
+                                                             "probe_rel_0_05s_dB":  -17.2713,
+                                                             "probe_rel_0_5s_dB":  -2.686,
+                                                             "probe_rel_1s_dB":  -1.3687,
+                                                             "probe_rel_2s_dB":  -0.5088
+                                                         },
+                                                         {
+                                                             "run":  "ar_pr100_comp",
+                                                             "mode":  "Comp",
+                                                             "peak_reduction":  1.0,
+                                                             "pre_db":  14.4608,
+                                                             "high_db":  -14.4659,
+                                                             "final_db":  14.358,
+                                                             "attack_t63_ms":  2,
+                                                             "attack_t90_ms":  13,
+                                                             "release_t50_ms":  59.75,
+                                                             "release_t63_ms":  115.5,
+                                                             "release_t90_ms":  457.25,
+                                                             "probe_rel_0_05s_dB":  -14.926,
+                                                             "probe_rel_0_5s_dB":  -2.6449,
+                                                             "probe_rel_1s_dB":  -1.3192,
+                                                             "probe_rel_2s_dB":  -0.4725
+                                                         },
+                                                         {
+                                                             "run":  "ar_pr100_limit",
+                                                             "mode":  "Limit",
+                                                             "peak_reduction":  1.0,
+                                                             "pre_db":  14.444,
+                                                             "high_db":  -21.2838,
+                                                             "final_db":  14.3343,
+                                                             "attack_t63_ms":  3.5,
+                                                             "attack_t90_ms":  26.75,
+                                                             "release_t50_ms":  81.5,
+                                                             "release_t63_ms":  119,
+                                                             "release_t90_ms":  404.25,
+                                                             "probe_rel_0_05s_dB":  -23.06,
+                                                             "probe_rel_0_5s_dB":  -2.8156,
+                                                             "probe_rel_1s_dB":  -1.3469,
+                                                             "probe_rel_2s_dB":  -0.475
+                                                         }
+                                                     ],
+                                            "interpretation":  "Attack is fast (t63 about 1.5-3.5 ms, t90 about 13-40 ms). Release is multi-stage and program-dependent: t63 about 115-175 ms, t90 about 404-1030 ms. High-PR Limit reaches the largest initial gain reduction. Release t50 is measured after an initial 50 ms guard to avoid the gate-edge transient."
+                                        },
+                     "opto_core":  {
+                                       "harness":  "tools/apex-analysis/opto-core-test.cpp",
+                                       "comparison":  "research/la2a-silver/evidence/stage116/opto_core_comparison.json",
+                                       "baseline_comparison":  "research/la2a-silver/evidence/stage116/opto_core_baseline_comparison.json",
+                                       "latency_samples":  {
+                                                               "44100":  87,
+                                                               "48000":  87,
+                                                               "96000":  119
+                                                           },
+                                       "static":  {
+                                                      "rows":  30,
+                                                      "baseline_mean_abs_error_db":  6.737,
+                                                      "baseline_max_abs_error_db":  14.556,
+                                                      "calibrated_mean_abs_error_db":  0.112,
+                                                      "calibrated_max_abs_error_db":  0.488
+                                                  },
+                                       "envelope":  {
+                                                        "pr050_comp":  {
+                                                                           "a63_ms":  4.19,
+                                                                           "a90_ms":  41.23,
+                                                                           "t50_ms":  98.21,
+                                                                           "t63_ms":  181.69,
+                                                                           "t90_ms":  1042.98
+                                                                       },
+                                                        "pr075_comp":  {
+                                                                           "a63_ms":  3.15,
+                                                                           "a90_ms":  15.08,
+                                                                           "t50_ms":  92.79,
+                                                                           "t63_ms":  148.90,
+                                                                           "t90_ms":  531.50
+                                                                       },
+                                                        "pr100_comp":  {
+                                                                           "a63_ms":  3.00,
+                                                                           "a90_ms":  14.52,
+                                                                           "t50_ms":  88.65,
+                                                                           "t63_ms":  137.94,
+                                                                           "t90_ms":  508.69
+                                                                       }
+                                                    },
+                                       "emphasis":  {
+                                                        "max_abs_error_db":  0.42,
+                                                        "note":  "1/10 kHz, PR 0.5, -20 dBFS, normalized 0/0.5/1"
+                                                    },
+                                       "color":  {
+                                                     "enabled_thd_db":  {
+                                                                            "-20":  -53.30,
+                                                                            "-12":  -50.05,
+                                                                            "-6":  -48.05
+                                                                        },
+                                                     "target_thd_db":  {
+                                                                           "-20":  -49.28,
+                                                                           "-12":  -49.45,
+                                                                           "-6":  -49.83
+                                                                       },
+                                                     "note":  "Optional APEX Color stage; disabled path remains clean."
+                                                 },
+                                       "cpu_ns_per_sample":  50.54,
+                                       "stability_finite":  true,
+                                       "note":  "Header harness only; full JUCE/VST3 build and DAW regression are pending."
+                                   }
+                 },
+    "interpretation":  [
+                           "Real audio processing through the licensed plugin is verified on-device.",
+                           "Coloration and gain are sample-rate stable (44.1 vs 48 kHz).",
+                           "Gain release is fast early and mildly program dependent between 1 s and 10 s tones.",
+                           "The Stage 115 bypass correlation anomaly is explained by 87-sample latency at 48 kHz, not phase inversion.",
+                           "The static transfer curve compresses progressively above PR 0.5; Limit mode adds reduction at high PR.",
+                           "Frequency response is flat within about Ãƒâ€šÃ‚Â±0.25 dB from 50 Hz to 10 kHz at PR Min.",
+                           "Emphasis text is inverted relative to its normalized value: normalized 0 displays 100, normalized 1 displays 0.",
+                           "Emphasis normalized 0 and 0.5 are identical at 1 kHz in the tested state; normalized 1 increases 1 kHz reduction.",
+                           "Attack is fast (t63 about 1.5-3.5 ms) with a slower tail to t90 (about 13-40 ms).",
+                           "Release is multi-stage and program-dependent: t63 about 115-175 ms, t90 about 404-1030 ms.",
+                           "Gain normalized 0 mutes output; Peak Reduct 0 / low Gain display as \u0027Min\u0027."
+                       ],
+    "provenance":  {
+                       "host":  "tools/apex-vst3-lab (JUCE 8.0.6)",
+                       "analysis":  "tools/apex-analysis (latency, table, envelope)",
+                       "rea":  "REA 6.10.1 + Ghidra 12.2 (Windows native)",
+                       "rea_bridge":  "tools/apex-rea-bridge; C:\\APEX_WORK\\apex-rea-bridge",
+                       "published_numeric_evidence":  "research/la2a-silver/evidence/stage116",
+                       "raw_wavs_committed":  false,
+                       "note":  "WAV renders of the commercial plugin and raw REA disassembly/strings are kept local and are not published."
+                   },
+    "stage117":  {
+                     "schema":  "apex.stage117/1",
+                     "evidence":  "research/la2a-silver/evidence/stage117",
+                     "target_harmonics":  {
+                                              "runs":  22,
+                                              "note":  "H2-H10 at 1 kHz plus 100 Hz/10 kHz; H2/H3 vary with PR and frequency."
+                                          },
+                     "target_dynamics":  {
+                                             "runs":  12,
+                                             "durations_ms":  [
+                                                                  100,
+                                                                  500,
+                                                                  1000,
+                                                                  5000,
+                                                                  10000,
+                                                                  30000
+                                                              ],
+                                             "note":  "Release stable from about 0.5 s; 0.1 s transient differs."
+                                         },
+                     "target_attack_level":  {
+                                                 "runs":  16,
+                                                 "input_dbfs":  [
+                                                                    -30,
+                                                                    -20,
+                                                                    -12,
+                                                                    -6
+                                                                ],
+                                                 "note":  "PR 0.5/1.0 Comp/Limit; level-dependent ballistics remain unresolved in core."
+                                             },
+                     "core":  {
+                                  "static_mean_abs_error_db":  0.111,
+                                  "static_max_abs_error_db":  0.488,
+                                  "latency_samples":  {
+                                                          "48000":  87,
+                                                          "96000":  119,
+                                                          "44100":  87
+                                                      },
+                                  "zero_latency_samples":  {
+                                                               "48000":  0,
+                                                               "96000":  0,
+                                                               "44100":  0
+                                                           },
+                                  "cpu_ns_per_sample_range":  [
+                                                                  49.52,
+                                                                  52.42
+                                                              ],
+                                  "deadline_overruns":  0,
+                                  "stability_finite":  true
+                              },
+                     "audio_compare":  {
+                                           "runs":  8,
+                                           "best_null_db":  -27.655,
+                                           "worst_null_db":  -10.889,
+                                           "note":  "Core vs Silver sine/recgate; zero-latency rows align reference by 87 samples."
+                                       },
+                     "blockers":  [
+                                      "Full JUCE/VST3 build blocked by endpoint protection on Scripts/verify_dependencies.ps1",
+                                      "No local music corpus for vocal/drum/bass comparison"
+                                  ]
+                 }
 }

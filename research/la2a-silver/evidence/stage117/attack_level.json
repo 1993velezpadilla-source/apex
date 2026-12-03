@@ -1,0 +1,472 @@
+{
+  "schema": "apex.silver.dynamics/1",
+  "generated_utc": "2026-12-03T19:35:56.904Z",
+  "kind": "attack_level",
+  "root": "C:\\APEX_WORK\\evidence\\stage117\\attack_level",
+  "rows": [
+    {
+      "tag": "pr05_comp_m12",
+      "peak_reduction": 0.05,
+      "mode": "comp",
+      "duration_ms": null,
+      "input_dbfs": -12,
+      "high_reduction_db": 10.190999999999999,
+      "gain_high_db": 4.3106,
+      "attack": {
+        "t10_ms": 0,
+        "t50_ms": 1,
+        "t63_ms": 1.5,
+        "t90_ms": 36
+      },
+      "release": {
+        "t50_ms": 88.25,
+        "t63_ms": 175.25,
+        "t90_ms": 1028.25
+      },
+      "probe_recovery_db": {
+        "0.05s": -5.8524,
+        "0.1s": -4.8692,
+        "0.25s": -2.9519,
+        "0.5s": -1.8152,
+        "1s": -1.0405,
+        "2s": -0.404,
+        "5s": 0.0234
+      }
+    },
+    {
+      "tag": "pr05_comp_m20",
+      "peak_reduction": 0.05,
+      "mode": "comp",
+      "duration_ms": null,
+      "input_dbfs": -20,
+      "high_reduction_db": 3.8774999999999995,
+      "gain_high_db": 10.6242,
+      "attack": {
+        "t10_ms": 0,
+        "t50_ms": 2.25,
+        "t63_ms": 4.25,
+        "t90_ms": 115.5
+      },
+      "release": {
+        "t50_ms": 50,
+        "t63_ms": 186.5,
+        "t90_ms": 1353.5
+      },
+      "probe_recovery_db": {
+        "0.05s": -1.6136,
+        "0.1s": -1.6542,
+        "0.25s": -1.1876,
+        "0.5s": -0.8121,
+        "1s": -0.5219,
+        "2s": -0.2167,
+        "5s": 0.0131
+      }
+    },
+    {
+      "tag": "pr05_comp_m30",
+      "peak_reduction": 0.05,
+      "mode": "comp",
+      "duration_ms": null,
+      "input_dbfs": -30,
+      "high_reduction_db": -0.0015999999999998238,
+      "gain_high_db": 14.5031,
+      "attack": {
+        "t10_ms": 0.5,
+        "t50_ms": 0.5,
+        "t63_ms": 0.5,
+        "t90_ms": 0.5
+      },
+      "release": {
+        "t50_ms": 181,
+        "t63_ms": 182,
+        "t90_ms": 184
+      },
+      "probe_recovery_db": {
+        "0.05s": 0.3804,
+        "0.1s": 0.1393,
+        "0.25s": 0.0068,
+        "0.5s": 0.0077,
+        "1s": 0.0003,
+        "2s": -0.0001,
+        "5s": 0
+      }
+    },
+    {
+      "tag": "pr05_comp_m6",
+      "peak_reduction": 0.05,
+      "mode": "comp",
+      "duration_ms": null,
+      "input_dbfs": -6,
+      "high_reduction_db": 15.088799999999999,
+      "gain_high_db": -0.5871,
+      "attack": {
+        "t10_ms": 0,
+        "t50_ms": 0.5,
+        "t63_ms": 1.25,
+        "t90_ms": 19
+      },
+      "release": {
+        "t50_ms": 85.75,
+        "t63_ms": 154.25,
+        "t90_ms": 798.75
+      },
+      "probe_recovery_db": {
+        "0.05s": -9.1066,
+        "0.1s": -7.0471,
+        "0.25s": -3.8991,
+        "0.5s": -2.2186,
+        "1s": -1.2102,
+        "2s": -0.4596,
+        "5s": 0.0263
+      }
+    },
+    {
+      "tag": "pr05_limit_m12",
+      "peak_reduction": 0.05,
+      "mode": "limit",
+      "duration_ms": null,
+      "input_dbfs": -12,
+      "high_reduction_db": 10.994399999999999,
+      "gain_high_db": 3.5072,
+      "attack": {
+        "t10_ms": 0,
+        "t50_ms": 1,
+        "t63_ms": 1.75,
+        "t90_ms": 39.75
+      },
+      "release": {
+        "t50_ms": 89.25,
+        "t63_ms": 171.5,
+        "t90_ms": 986.75
+      },
+      "probe_recovery_db": {
+        "0.05s": -6.4339,
+        "0.1s": -5.2591,
+        "0.25s": -3.1318,
+        "0.5s": -1.8996,
+        "1s": -1.0777,
+        "2s": -0.4164,
+        "5s": 0.0241
+      }
+    },
+    {
+      "tag": "pr05_limit_m20",
+      "peak_reduction": 0.05,
+      "mode": "limit",
+      "duration_ms": null,
+      "input_dbfs": -20,
+      "high_reduction_db": 4.183199999999999,
+      "gain_high_db": 10.3185,
+      "attack": {
+        "t10_ms": 0,
+        "t50_ms": 2.25,
+        "t63_ms": 4.25,
+        "t90_ms": 115
+      },
+      "release": {
+        "t50_ms": 50,
+        "t63_ms": 186.5,
+        "t90_ms": 1340.25
+      },
+      "probe_recovery_db": {
+        "0.05s": -1.8444,
+        "0.1s": -1.8235,
+        "0.25s": -1.2861,
+        "0.5s": -0.876,
+        "1s": -0.5576,
+        "2s": -0.2306,
+        "5s": 0.0138
+      }
+    },
+    {
+      "tag": "pr05_limit_m30",
+      "peak_reduction": 0.05,
+      "mode": "limit",
+      "duration_ms": null,
+      "input_dbfs": -30,
+      "high_reduction_db": -0.0002999999999993008,
+      "gain_high_db": 14.5018,
+      "attack": {
+        "t10_ms": 0.5,
+        "t50_ms": 0.5,
+        "t63_ms": 0.5,
+        "t90_ms": 0.5
+      },
+      "release": {
+        "t50_ms": 182,
+        "t63_ms": 182,
+        "t90_ms": 182
+      },
+      "probe_recovery_db": {
+        "0.05s": 0.3795,
+        "0.1s": 0.1388,
+        "0.25s": 0.0066,
+        "0.5s": 0.0075,
+        "1s": 0,
+        "2s": -0.0001,
+        "5s": 0
+      }
+    },
+    {
+      "tag": "pr05_limit_m6",
+      "peak_reduction": 0.05,
+      "mode": "limit",
+      "duration_ms": null,
+      "input_dbfs": -6,
+      "high_reduction_db": 16.5833,
+      "gain_high_db": -2.0816,
+      "attack": {
+        "t10_ms": 0,
+        "t50_ms": 0.75,
+        "t63_ms": 1.5,
+        "t90_ms": 26
+      },
+      "release": {
+        "t50_ms": 84.5,
+        "t63_ms": 148.5,
+        "t90_ms": 742.25
+      },
+      "probe_recovery_db": {
+        "0.05s": -10.1269,
+        "0.1s": -7.6626,
+        "0.25s": -4.1338,
+        "0.5s": -2.305,
+        "1s": -1.2428,
+        "2s": -0.4699,
+        "5s": 0.0268
+      }
+    },
+    {
+      "tag": "pr10_comp_m12",
+      "peak_reduction": 0.1,
+      "mode": "comp",
+      "duration_ms": null,
+      "input_dbfs": -12,
+      "high_reduction_db": 28.953,
+      "gain_high_db": -14.495,
+      "attack": {
+        "t10_ms": 0,
+        "t50_ms": 1.25,
+        "t63_ms": 2,
+        "t90_ms": 13
+      },
+      "release": {
+        "t50_ms": 59.75,
+        "t63_ms": 115.5,
+        "t90_ms": 456.5
+      },
+      "probe_recovery_db": {
+        "0.05s": -14.9532,
+        "0.1s": -11.72,
+        "0.25s": -5.4521,
+        "0.5s": -2.6424,
+        "1s": -1.3163,
+        "2s": -0.4706,
+        "5s": 0.0246
+      }
+    },
+    {
+      "tag": "pr10_comp_m20",
+      "peak_reduction": 0.1,
+      "mode": "comp",
+      "duration_ms": null,
+      "input_dbfs": -20,
+      "high_reduction_db": 23.0704,
+      "gain_high_db": -8.5589,
+      "attack": {
+        "t10_ms": 0,
+        "t50_ms": 1,
+        "t63_ms": 1.5,
+        "t90_ms": 12.75
+      },
+      "release": {
+        "t50_ms": 50,
+        "t63_ms": 122.25,
+        "t90_ms": 557
+      },
+      "probe_recovery_db": {
+        "0.05s": -10.7484,
+        "0.1s": -9.3446,
+        "0.25s": -4.8669,
+        "0.5s": -2.5224,
+        "1s": -1.3284,
+        "2s": -0.4968,
+        "5s": 0.0281
+      }
+    },
+    {
+      "tag": "pr10_comp_m30",
+      "peak_reduction": 0.1,
+      "mode": "comp",
+      "duration_ms": null,
+      "input_dbfs": -30,
+      "high_reduction_db": 15.0942,
+      "gain_high_db": -0.5828,
+      "attack": {
+        "t10_ms": 0,
+        "t50_ms": 0.75,
+        "t63_ms": 1.25,
+        "t90_ms": 19
+      },
+      "release": {
+        "t50_ms": 88.25,
+        "t63_ms": 154.5,
+        "t90_ms": 798.75
+      },
+      "probe_recovery_db": {
+        "0.05s": -9.3927,
+        "0.1s": -7.1124,
+        "0.25s": -3.9068,
+        "0.5s": -2.2229,
+        "1s": -1.2105,
+        "2s": -0.4596,
+        "5s": 0.0266
+      }
+    },
+    {
+      "tag": "pr10_comp_m6",
+      "peak_reduction": 0.1,
+      "mode": "comp",
+      "duration_ms": null,
+      "input_dbfs": -6,
+      "high_reduction_db": 30.7797,
+      "gain_high_db": -18.5975,
+      "attack": {
+        "t10_ms": 0,
+        "t50_ms": 1.5,
+        "t63_ms": 2.75,
+        "t90_ms": 15.5
+      },
+      "release": {
+        "t50_ms": 65.25,
+        "t63_ms": 100,
+        "t90_ms": 265.5
+      },
+      "probe_recovery_db": {
+        "0.05s": -17.0343,
+        "0.1s": -11.3475,
+        "0.25s": -3.4411,
+        "0.5s": -0.8663,
+        "1s": -0.2916,
+        "2s": -0.0565,
+        "5s": 0.0001
+      }
+    },
+    {
+      "tag": "pr10_limit_m12",
+      "peak_reduction": 0.1,
+      "mode": "limit",
+      "duration_ms": null,
+      "input_dbfs": -12,
+      "high_reduction_db": 35.7715,
+      "gain_high_db": -21.3309,
+      "attack": {
+        "t10_ms": 0,
+        "t50_ms": 1.5,
+        "t63_ms": 3.5,
+        "t90_ms": 26.75
+      },
+      "release": {
+        "t50_ms": 81.5,
+        "t63_ms": 119,
+        "t90_ms": 403.5
+      },
+      "probe_recovery_db": {
+        "0.05s": -23.1031,
+        "0.1s": -15.4226,
+        "0.25s": -6.216,
+        "0.5s": -2.8125,
+        "1s": -1.3434,
+        "2s": -0.4728,
+        "5s": 0.0242
+      }
+    },
+    {
+      "tag": "pr10_limit_m20",
+      "peak_reduction": 0.1,
+      "mode": "limit",
+      "duration_ms": null,
+      "input_dbfs": -20,
+      "high_reduction_db": 26.843600000000002,
+      "gain_high_db": -12.3321,
+      "attack": {
+        "t10_ms": 0,
+        "t50_ms": 1.25,
+        "t63_ms": 2,
+        "t90_ms": 23.25
+      },
+      "release": {
+        "t50_ms": 70.25,
+        "t63_ms": 120.25,
+        "t90_ms": 496.25
+      },
+      "probe_recovery_db": {
+        "0.05s": -15.1145,
+        "0.1s": -11.1919,
+        "0.25s": -5.3202,
+        "0.5s": -2.662,
+        "1s": -1.364,
+        "2s": -0.5075,
+        "5s": 0.0287
+      }
+    },
+    {
+      "tag": "pr10_limit_m30",
+      "peak_reduction": 0.1,
+      "mode": "limit",
+      "duration_ms": null,
+      "input_dbfs": -30,
+      "high_reduction_db": 16.5878,
+      "gain_high_db": -2.0764,
+      "attack": {
+        "t10_ms": 0,
+        "t50_ms": 1,
+        "t63_ms": 1.5,
+        "t90_ms": 25.75
+      },
+      "release": {
+        "t50_ms": 86,
+        "t63_ms": 148.5,
+        "t90_ms": 742
+      },
+      "probe_recovery_db": {
+        "0.05s": -10.3392,
+        "0.1s": -7.709,
+        "0.25s": -4.1391,
+        "0.5s": -2.3079,
+        "1s": -1.2431,
+        "2s": -0.47,
+        "5s": 0.0266
+      }
+    },
+    {
+      "tag": "pr10_limit_m6",
+      "peak_reduction": 0.1,
+      "mode": "limit",
+      "duration_ms": null,
+      "input_dbfs": -6,
+      "high_reduction_db": 38.8397,
+      "gain_high_db": -26.8709,
+      "attack": {
+        "t10_ms": 0,
+        "t50_ms": 2.75,
+        "t63_ms": 6.5,
+        "t90_ms": 37.25
+      },
+      "release": {
+        "t50_ms": 82.5,
+        "t63_ms": 112.25,
+        "t90_ms": 261
+      },
+      "probe_recovery_db": {
+        "0.05s": -26.0467,
+        "0.1s": -16.3122,
+        "0.25s": -4.2356,
+        "0.5s": -0.9087,
+        "1s": -0.2834,
+        "2s": -0.0521,
+        "5s": 0.0001
+      }
+    }
+  ]
+}

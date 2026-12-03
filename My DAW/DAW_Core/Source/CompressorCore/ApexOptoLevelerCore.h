@@ -48,7 +48,7 @@ public:
     {
         sampleRate_ = (std::isfinite(sampleRate) && sampleRate >= 8000.0)
                     ? sampleRate : 48000.0;
-        latencySamples_ = sampleRate_ <= 48000.0 ? 87 : 119;
+        latencySamples_ = zeroLatencyMode_ ? 0 : (sampleRate_ <= 48000.0 ? 87 : 119);
         scLowpassCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 1500.0));
         scHighCutCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 9000.0));
         scEnvAttackCoeff_ = timeCoefficient(0.0005);
@@ -101,6 +101,14 @@ public:
     double getGainReductionDb() const noexcept { return gainReductionDb_; }
     double getCompressionMemory() const noexcept { return compressionMemory_; }
     int latencySamples() const noexcept { return latencySamples_; }
+    void setZeroLatencyMode (bool enabled) noexcept
+    {
+        zeroLatencyMode_ = enabled;
+        latencySamples_ = enabled ? 0 : (sampleRate_ <= 48000.0 ? 87 : 119);
+        delayIndex_ = 0;
+        delayL_.fill (0.0);
+        delayR_.fill (0.0);
+    }
 
     void process (float* left, float* right, int frames) noexcept
     {
@@ -119,12 +127,18 @@ public:
         {
             const double inL = sanitiseInput(left[n]);
             const double inR = stereo ? sanitiseInput(right[n]) : inL;
-            const double dryL = delayL_[(std::size_t) delayIndex_];
-            const double dryR = stereo ? delayR_[(std::size_t) delayIndex_] : dryL;
-            delayL_[(std::size_t) delayIndex_] = inL;
-            delayR_[(std::size_t) delayIndex_] = inR;
-            ++delayIndex_;
-            if (delayIndex_ >= latencySamples_) delayIndex_ = 0;
+            double dryL = inL;
+            double dryR = inR;
+            if (latencySamples_ > 0)
+            {
+                dryL = delayL_[(std::size_t) delayIndex_];
+                dryR = stereo ? delayR_[(std::size_t) delayIndex_] : dryL;
+                delayL_[(std::size_t) delayIndex_] = inL;
+                delayR_[(std::size_t) delayIndex_] = inR;
+                ++delayIndex_;
+                if (delayIndex_ >= latencySamples_) delayIndex_ = 0;
+            }
+            if (! stereo) dryR = dryL;
 
             currentMix_ = controlCoeff_ * currentMix_ + (1.0 - controlCoeff_) * targetMix;
             currentGain_ = controlCoeff_ * currentGain_ + (1.0 - controlCoeff_) * targetGain;
@@ -189,8 +203,9 @@ public:
             double wetR = dryR * appliedGain;
             if (currentColorBlend_ > 1.0e-12)
             {
-                const double coloredL = color(wetL, currentColorDrive_);
-                const double coloredR = stereo ? color(wetR, currentColorDrive_) : coloredL;
+                const double drive = currentColorDrive_ * colorDriveScale_;
+                const double coloredL = color(wetL, drive);
+                const double coloredR = stereo ? color(wetR, drive) : coloredL;
                 wetL += (coloredL - wetL) * currentColorBlend_;
                 wetR += (coloredR - wetR) * currentColorBlend_;
             }
@@ -236,8 +251,8 @@ private:
         };
         static constexpr double releaseTau[3][4] = {
             {0.009, 0.050, 0.160, 0.930},
-            {0.0095, 0.050, 0.140, 0.430},
-            {0.0085, 0.044, 0.115, 0.420}
+            {0.0080, 0.045, 0.130, 0.450},
+            {0.0070, 0.040, 0.100, 0.350}
         };
 
         const auto lerp = [&] (const double (&a)[3])
@@ -255,6 +270,7 @@ private:
                                               : lerp (attackFastWeightComp);
         attackSlowWeight_ = parameters_.limit ? lerp (attackSlowWeightLimit)
                                               : lerp (attackSlowWeightComp);
+        colorDriveScale_ = std::clamp (0.375 * std::exp (9.9 * (pr - 0.5)), 0.1, 40.0);
         for (int i = 0; i < 4; ++i)
         {
             releaseWeight_[i] = releaseWeight[i0][i] * (1.0 - f)
@@ -355,6 +371,7 @@ private:
     double sampleRate_ = 48000.0;
     double attackFastCoeff_ = 0.0, attackSlowCoeff_ = 0.0;
     double attackFastWeight_ = 0.5, attackSlowWeight_ = 0.5;
+    double colorDriveScale_ = 1.0;
     std::array<double,4> releaseWeight_ {}, releaseCoeff_ {}, releaseState_ {};
     double scLowpassCoeff_ = 0.0;
     double scHighCutCoeff_ = 0.0;
@@ -370,6 +387,7 @@ private:
     double currentColorBlend_ = 0.0, currentColorDrive_ = 1.0;
     bool hasProcessed_ = false;
     int latencySamples_ = 87;
+    bool zeroLatencyMode_ = false;
     int delayIndex_ = 0;
     std::array<double,192> delayL_ {}, delayR_ {};
 };

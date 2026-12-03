@@ -1,6 +1,6 @@
 {
   "generated": "2026-12-03",
-  "base_commit": "6dbeec7",
+  "base_commit": "6e6fe42",
   "checkpoints": [
     { "stage": 99, "title": "Algorithmic DLL checkpoint", "status": "not_recovered", "note": "Archive not found locally; may be in ChatGPT Library." },
     { "stage": 102, "title": "GUI parameter analysis", "status": "not_recovered" },
@@ -20,6 +20,8 @@
     { "stage": 116, "title": "REA GetPluginFactory + parameter registration pass", "status": "COMPLETE", "evidence": "research/la2a-silver/DSP_EVIDENCE.json stage116.rea.factory/parameter_registration" },
     { "stage": 116, "title": "APEX core latency/static/ballistics/emphasis/color calibration", "status": "COMPLETE", "evidence": "research/la2a-silver/evidence/stage116/opto_core_*.json; tools/apex-analysis/opto-core-test.cpp" },
     { "stage": 116, "title": "Full APEX JUCE/VST3 build + DAW regression", "status": "PENDING", "evidence": "My DAW/DAW_Core/Scripts/build_apex.ps1" },
-    { "stage": 116, "title": "REA DSP constants + 44-experiment matrix + residual DSP fit", "status": "PENDING", "evidence": "research/la2a-silver/NEXT_TASK.md" }
+    { "stage": 116, "title": "REA DSP constants + 44-experiment matrix + residual DSP fit", "status": "PENDING", "evidence": "research/la2a-silver/NEXT_TASK.md" },
+    { "stage": 117, "title": "Silver H2-H10, duration dynamics, level dynamics, zero-latency, performance, synthetic nulls", "status": "COMPLETE", "evidence": "research/la2a-silver/evidence/stage117; tools/apex-analysis" },
+    { "stage": 117, "title": "Full APEX build + DAW regression", "status": "BLOCKED", "evidence": "endpoint protection blocked Scripts/verify_dependencies.ps1" }
   ]
 }

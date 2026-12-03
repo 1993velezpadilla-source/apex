@@ -1,6 +1,6 @@
 # RESEARCH_LOG
 
-## 2026-12-03 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â Stage 115 (OpenCode, Lenovo Legion Go)
+## 2026-12-03 ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â Stage 115 (OpenCode, Lenovo Legion Go)
 
 - Environment verified: Windows 11 Home x64 (10.0.26200), Visual Studio 18 2026 (MSVC 19.51),
   CMake 4.3.1, git 2.53, JUCE 8.0.6 fetched.
@@ -9,7 +9,7 @@
 - UA LA-2A Silver VST3 installed at
   `C:\Program Files\Common Files\VST3\uaudio_teletronix_la-2a_silver.vst3`
   (class `UADx LA-2A Silver Compressor`, v1.3.16).
-- Built the certified host pattern (`tools/vst3-lab` ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ extended `tools/apex-vst3-lab`) locally
+- Built the certified host pattern (`tools/vst3-lab` ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ extended `tools/apex-vst3-lab`) locally
   against JUCE 8.0.6. Fixture self-test (CTest) 1/1 PASS.
 - Headless discovery + instantiation of the real Silver plugin: PASS (2088 params, stereo).
 - First real audio renders: PASS at 48 kHz and 44.1 kHz. Render 2.5 s offline in ~65 ms.
@@ -20,14 +20,14 @@
 - Continuity docs + host source published to branch `research/stage115-la2a-silver-native-capture`.
 
 ### Notable findings
-- `Mix=0` is a true bypass (RMS identical, THD ÃƒÂ¢Ã¢â‚¬Â°Ã‹â€  ÃƒÂ¢Ã‹â€ Ã¢â‚¬â„¢156 dB).
-- Coloration at Peak Reduction Min / Gain 0.5: +14.51 dB, THD 0.23 % (ÃƒÂ¢Ã‹â€ Ã¢â‚¬â„¢52.7 dB), stable across
+- `Mix=0` is a true bypass (RMS identical, THD ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â°ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¹ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â  ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¹ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢156 dB).
+- Coloration at Peak Reduction Min / Gain 0.5: +14.51 dB, THD 0.23 % (ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¹ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢52.7 dB), stable across
   sample rates.
 - Gain-release with low-level probe: fast early release, mild program dependence between 1 s
-  and 10 s tones; within ~1 dB of final by 1ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“2 s.
+  and 10 s tones; within ~1 dB of final by 1ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ2 s.
 - `Gain=0` mutes; `Peak Reduct=0`/`Gain` low display as `Min`.
 
-## 2026-12-03 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â Stage 116 (OpenCode, Lenovo Legion Go)
+## 2026-12-03 ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â Stage 116 (OpenCode, Lenovo Legion Go)
 
 - Recovered certified REA Portable artifact from Drag-mini run `46671451407` (artifact
   `15502410618`), SHA-256 `1ab7e3ec...`; verified inner tarball `SHA256SUMS`.
@@ -38,14 +38,14 @@
 - REA deep analysis: image base `0x180000000`, `25981` procedures, `15817` strings, 9 segments.
 - Latency measured: 87 samples at 44.1/48 kHz; 119 samples at 96 kHz; block-independent.
   This resolves the Stage 115 bypass correlation anomaly.
-- 39-row Peak Reduction ÃƒÆ’Ã¢â‚¬â€ input sweep, 14-row frequency response, 6-row Emphasis sweep, plus
+- 39-row Peak Reduction ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â input sweep, 14-row frequency response, 6-row Emphasis sweep, plus
   Comp/Limit and Gain probes. Numeric data published under `evidence/stage116/`.
 - Created `tools/apex-analysis` (WAV latency/collect) and `tools/apex-rea-bridge`
   (plugin/evidence manifests and local exchange surface).
-- Key results: PR `0.25ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“0.5` ÃƒÂ¢Ã¢â‚¬Â°Ã‹â€  `+14.5 dB` at low input; PR `0.5` `-20 dBFS` Comp `+10.78 dB`
+- Key results: PR `0.25ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ0.5` ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â°ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¹ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â  `+14.5 dB` at low input; PR `0.5` `-20 dBFS` Comp `+10.78 dB`
   vs Limit `+10.48 dB`; PR `1` `-12 dBFS` Comp `-14.49 dB` vs Limit `-21.33 dB`.
-  Frequency response flat within `Ãƒâ€šÃ‚Â±0.25 dB`; Emphasis `0`/`0.5` identical at 1 kHz.
-- No REA Audio add-on; no historical Stage 99ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“114 archives; WSL2 absent.
+  Frequency response flat within `ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±0.25 dB`; Emphasis `0`/`0.5` identical at 1 kHz.
+- No REA Audio add-on; no historical Stage 99ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ114 archives; WSL2 absent.
 - Stage 116 changes are local and uncommitted.
 - Added `recgate` to `ApexVst3Lab`: `-40 dB` probe, 1 s high tone, probe to 6.5 s. Fixed
   `parameters.txt` to record values after `--set` rather than pre-set defaults.
@@ -54,7 +54,7 @@
 - Results: attack `t63` `1.5-3.5 ms`, `t90` `13-40 ms`; release `t63` `115-175 ms`,
   `t90` `404-1030 ms`. Release is multi-stage/program-dependent; PR 0.5 is slowest,
   PR 1 Limit has the largest initial reduction.
-- Emphasis mapping corrected: normalized `0` displays text `100`, `0.5` ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ `50`, `1` ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ `0`.
+- Emphasis mapping corrected: normalized `0` displays text `100`, `0.5` ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ `50`, `1` ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ `0`.
   Prior emphasis rows now carry both normalized value and displayed text.
 - REA factory pass: `GetPluginFactory` at `0x180041324` is a lazy singleton factory
   (0x1f0-byte object, thread-safe init). Parameter registration routine `FUN_180004240`
@@ -64,9 +64,8 @@
   `peak_reduct`, `gain`, `comp_limit`, `emphasis`, `mix`, and `power` as bypass.
   No DSP constants identified yet; raw pseudocode kept local.
 - APEX source inspection (HEAD, no checkout): `ApexOptoLevelerCore.h` is a clean-room
-  zero-latency model. It uses threshold `-0.4 * peakReduction` dB, a variable ratio
-  `2.4 + 1.4*tanh(...)` (Limit fixed 30:1), and 4/10/20 ms attack voicings. This does
-  not yet match the measured Silver static curve or 87/119-sample latency.
+  zero-latency model at HEAD. That historical model was superseded by the Stage 116
+  calibration and the Stage 117 zero-latency mode.
 - Static architecture traced beyond the factory: `GetPluginFactory` -> `JuceVST3Component`
   (`0x180040884`) -> `UAPW::Application` -> `0x18004b534` processBlock -> `FUN_18017cbf4`
   -> `UAPW::ServerRoot` -> inner processor vtable `+0x88`. No DSP constants in the
@@ -78,6 +77,19 @@
   is `50.54 ns/sample`; NaN/Inf stress remains finite.
 - Full JUCE/VST3 build and DAW regression are still pending; the header harness is
   not a substitute for hosted-plugin validation.
+- Stage 117 measured Silver H2-H10 (22 runs), release vs compression duration
+  (0.1-30 s), and attack/release vs input level (-30 to -6 dBFS). Release is stable
+  from about 0.5 s; level-dependent ballistics remain a core gap.
+- Added APEX core zero-latency mode. It reports 0 samples and matches the aligned
+  reference null exactly; reference mode preserves 87/87/119 samples.
+- Benchmarked the header core across 44.1/48/88.2/96/192 kHz and 32-2048 buffers:
+  `49.6-52.42 ns/sample`, about 400x realtime, zero benchmark deadline overruns.
+- Synthetic audio nulls: PR 0.5 Comp sine -23.8 dB, PR 1.0 Limit sine -27.2 dB,
+  PR 0.5 Comp recgate -27.7 dB, PR 1.0 Limit recgate -10.9 dB. No music corpus was
+  available locally.
+- Full JUCE/VST3 build and DAW regression were not run: endpoint protection blocked
+  `Scripts/verify_dependencies.ps1` as `ScriptContainedMaliciousContent`, and JUCE is
+  not materialized in the sparse checkout.
 - Stage 116 measurement is now complete for latency, transfer, frequency/emphasis,
   Comp/Limit, attack/release, factory/parameter registration, and core calibration.
   Remaining: full plugin regression, residual attack/release/THD tuning, 44-experiment

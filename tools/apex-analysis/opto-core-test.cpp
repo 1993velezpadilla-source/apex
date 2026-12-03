@@ -1,4 +1,4 @@
-﻿// APEX Opto core measurement harness.
+// APEX Opto core measurement harness.
 // Builds against the header-only core; no JUCE, no plugin bundle, no allocations
 // inside the measured audio path. Outputs JSON for continuity and regression.
 #include "ApexOptoLevelerCore.h"
@@ -143,10 +143,11 @@ EnvelopeResult envelope (double pr, bool limit)
     return out;
 }
 
-double impulseLatency (double sampleRate)
+double impulseLatency (double sampleRate, bool zeroLatency = false)
 {
     ApexOptoLevelerCore core;
     core.prepare (sampleRate);
+    if (zeroLatency) core.setZeroLatencyMode (true);
     core.setParameters (makeParams (0.0, 0.0, 0.0, false));
     const int n = (int) std::lround (sampleRate * 0.01);
     std::vector<float> l ((size_t) n, 0.0f), r ((size_t) n, 0.0f);
@@ -211,6 +212,9 @@ int main()
     std::printf ("  \"latency_samples_44100\": %.0f,\n", impulseLatency (44100.0));
     std::printf ("  \"latency_samples_48000\": %.0f,\n", impulseLatency (48000.0));
     std::printf ("  \"latency_samples_96000\": %.0f,\n", impulseLatency (96000.0));
+    std::printf ("  \"zero_latency_samples_44100\": %.0f,\n", impulseLatency (44100.0, true));
+    std::printf ("  \"zero_latency_samples_48000\": %.0f,\n", impulseLatency (48000.0, true));
+    std::printf ("  \"zero_latency_samples_96000\": %.0f,\n", impulseLatency (96000.0, true));
     std::printf ("  \"cpu_ns_per_sample\": %.2f,\n", cpuNanosecondsPerSample());
     std::printf ("  \"stability_finite\": %s,\n", stabilityCheck() ? "true" : "false");
 
