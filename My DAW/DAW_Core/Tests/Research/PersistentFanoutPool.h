@@ -52,7 +52,7 @@ private:
 struct PersistentFanoutStats {std::uint64_t checks=0,batches=0,pcm=0,busy=0,timeouts=0,stale=0,workerCalls=0;};
 inline PersistentFanoutStats runPersistentFanoutPool(){
     using Mix=SoundEngine::ApexMixFanoutCore;
-    constexpr unsigned frames=64,destinations=16,sources=32,batches=1024;
+    static constexpr unsigned frames=64,destinations=16,sources=32,batches=1024;
     using PCM=std::array<float,frames>;
     struct Stereo {PCM l{},r{};};
     struct Context {
