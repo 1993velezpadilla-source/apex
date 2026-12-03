@@ -232,6 +232,48 @@ struct EngineHarness
     }
 };
 
+class PlaylistDrainedPreparationTests final : public juce::UnitTest
+{
+public:
+    PlaylistDrainedPreparationTests()
+        : juce::UnitTest("playlist.routing.drained.preparation", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        using Status = SoundEngine::ApexPluginPdcContractCore::PreparedLineStatus;
+        beginTest("New sidechain is prepared before the first routed callback");
+        EngineHarness h;
+        auto* source = h.addTrack("Preparation source");
+        auto* target = h.addTrack("Preparation target");
+        expect(source != nullptr && target != nullptr);
+        if (!source || !target) return;
+        auto* src = h.graph.getNodeByTrackId(source->getID());
+        auto* dst = h.graph.getNodeByTrackId(target->getID());
+        expect(src != nullptr && dst != nullptr);
+        if (!src || !dst) return;
+        auto* edge = h.graph.connect(src->id, dst->id, ConnectionType::Sidechain);
+        expect(edge != nullptr);
+        if (!edge) return;
+        const auto route = edge->id;
+        h.graph.publishSnapshotOnly();
+        auto latency = std::make_shared<AudioEngine::ChainLatencyMap>();
+        (*latency)[source->getID()] = 73;
+        h.engine.publishChainLatencies(latency);
+        expect(h.engine.inspectPreparedSidechainLineForTests(route, 73, 512) == Status::Missing);
+        expect(!h.engine.prepareDrainedPlaylistRoutingForTests(0));
+        expect(!h.engine.prepareDrainedPlaylistRoutingForTests(8193));
+        expect(h.engine.inspectPreparedSidechainLineForTests(route, 73, 512) == Status::Missing);
+        expect(h.engine.prepareDrainedPlaylistRoutingForTests(512));
+        expect(h.engine.inspectPreparedSidechainLineForTests(route, 73, 8192) == Status::Ready);
+        expect(h.engine.prepareDrainedPlaylistRoutingForTests(8192));
+        h.transport.play();
+        expect(!h.engine.prepareDrainedPlaylistRoutingForTests(512));
+        h.processBlocks(1);
+        expect(h.engine.inspectPreparedSidechainLineForTests(route, 73, 512) == Status::Ready);
+        h.transport.stop();
+    }
+};
+static PlaylistDrainedPreparationTests playlistDrainedPreparationTests;
+
 juce::File writeStereoWav(float leftLevel, float rightLevel, int numSamples, const juce::String& tag)
 {
     const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
