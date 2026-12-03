@@ -35,6 +35,7 @@
 #include "../../../Source/Bubblegum/BubblegumSendStateCore.h"
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedHandoffProof.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedWorkerProof.h"
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -3785,6 +3786,221 @@ public:
     }
 };
 static PlaylistLockFreeHandoffTests playlistLockFreeHandoffTests;
+
+class PlaylistPreparedWorkerTests final : public juce::UnitTest
+{
+public:
+    PlaylistPreparedWorkerTests()
+        : juce::UnitTest("playlist.pitch.startup.worker.scheduling","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using Queue=ClipPreparedWorkerProof<16>;
+        using Admission=Queue::Admission;
+        const auto key=[](std::uint64_t n)
+        {return ClipPreparedHandoffKey{n,n/4,n/7,static_cast<std::int64_t>(n*64)};};
+        beginTest("Bounded FIFO, admission boundaries and overflow-safe slack");
+        Queue q;
+        ClipPreparedWorkRequest request{key(1),100,20,0},taken;
+        expect(!q.tryTake(taken));
+        for(unsigned i=0;i<15;++i){request.key=key(i);expect(q.trySubmit(request));}
+        expect(!q.trySubmit(request));
+        for(unsigned i=0;i<15;++i){expect(q.tryTake(taken));expect(taken.key==key(i));}
+        expect(!q.tryTake(taken));
+        request={key(1),100,20,0};
+        expect(Queue::admit(request,key(1),70,10)==Admission::Accepted);
+        expect(Queue::admit(request,key(1),71,10)==Admission::InsufficientSlack);
+        expect(Queue::admit(request,key(1),100,0)==Admission::Expired);
+        expect(Queue::admit(request,key(2),70,10)==Admission::Stale);
+        expect(Queue::admit(request,key(1),0,~std::uint64_t{0})==Admission::InsufficientSlack);
+        expect(Queue::canPublish(request,key(1),99));
+        expect(!Queue::canPublish(request,key(1),100));
+        expect(!Queue::canPublish(request,key(2),99));
+        request.slot=2;expect(Queue::admit(request,key(1),0,0)==Admission::Invalid);
+        request.slot=0;request.estimatedCost=0;expect(Queue::admit(request,key(1),0,0)==Admission::Invalid);
+
+        beginTest("Concurrent request ring integrity under backpressure");
+        Queue pipe;
+        constexpr int count=16384;
+        std::atomic<bool> abort{false};
+        std::atomic<int> submitted{0};
+        int received=0,failures=0;
+        const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(15);
+        std::thread producer([&]{
+            for(int n=0;n<count&&!abort.load(std::memory_order_relaxed);++n)
+            {
+                const auto i=static_cast<std::uint64_t>(n);
+                ClipPreparedWorkRequest item{key(i),i+1000,i+1,static_cast<unsigned>(n%2)};
+                while(!pipe.trySubmit(item))
+                {
+                    if(abort.load(std::memory_order_relaxed)||std::chrono::steady_clock::now()>=until)return;
+                    std::this_thread::yield();
+                }
+                ++submitted;
+            }
+        });
+        for(int n=0;n<count;++n)
+        {
+            ClipPreparedWorkRequest item;
+            bool ok=false;
+            while(!(ok=pipe.tryTake(item)))
+            {
+                if(std::chrono::steady_clock::now()>=until)break;
+                std::this_thread::yield();
+            }
+            if(!ok){++failures;break;}
+            ++received;
+            const auto i=static_cast<std::uint64_t>(n);
+            if(!(item.key==key(i))||item.deadline!=i+1000||item.estimatedCost!=i+1
+                ||item.slot!=static_cast<unsigned>(n%2))++failures;
+        }
+        abort.store(true,std::memory_order_relaxed);producer.join();
+        expectEquals(submitted.load(),count);expectEquals(received,count);expectEquals(failures,0);
+        logMessage("[PLAYLIST-WORKER-QUEUE] submitted="+juce::String(submitted.load())
+            +" received="+juce::String(received)+" failures="+juce::String(failures));
+
+        beginTest("Background SignalSmith requests: admit, prepare, revalidate, publish or discard");
+        using Core=ClipIndependentPitchCore;
+        using CorePipe=ClipPreparedHandoffProof<Core>;
+        constexpr int frames=64,jobs=8;
+        for(double rate:{44100.0,48000.0})
+            for(int mode=0;mode<4;++mode)
+            {
+                Queue work;
+                CorePipe handoff;
+                Core baseline;baseline.prepare(rate,512,2);
+                for(unsigned i=0;i<2;++i)handoff.setupPayload(i).prepare(rate,512,2);
+                const auto length=static_cast<std::size_t>(baseline.maxInputPreRollSamples()+5120);
+                std::vector<float> left(length),right(length);
+                for(std::size_t i=0;i<length;++i)
+                {
+                    left[i]=float(0.21*std::sin(double(i)*0.037));
+                    right[i]=float(0.17*std::cos(double(i)*0.061));
+                }
+                const float* input[]{left.data(),right.data()};
+                std::array<float,frames> ramp{},l0{},l1{},r0{},r1{};
+                for(int i=0;i<frames;++i)ramp[static_cast<std::size_t>(i)]=3.0f+0.01f*i;
+                ClipPitchProcessParams params;
+                params.sampleRate=static_cast<int>(rate);params.channels=2;
+                params.pitchSemitones=mode==1?0.0:3.0;
+                params.stretchRatio=(mode==1||mode==2)?1.25:1.0;
+                if(mode==3){params.pitchRampData=ramp.data();params.pitchRampLength=frames;}
+                std::atomic<bool> stop{false};
+                std::atomic<int> completed{0};
+                // Counters are worker-owned until join. Logical time scenarios
+                // deliberately do not claim real device deadline compliance.
+                int admitted=0,published=0,rejected=0,discarded=0,workerErrors=0;
+                int acquired=0,missing=0,pcm=0,errors=0;
+                double maxDelta=0.0;
+                int64_t maxPrepTicks=0;
+                const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(15);
+                std::thread worker([&]{
+                    for(int n=0;n<jobs&&!stop.load(std::memory_order_relaxed);++n)
+                    {
+                        ClipPreparedWorkRequest item;
+                        while(!work.tryTake(item))
+                        {
+                            if(stop.load(std::memory_order_relaxed)||std::chrono::steady_clock::now()>=deadline)return;
+                            std::this_thread::yield();
+                        }
+                        auto current=key(static_cast<std::uint64_t>(n));
+                        if(n==1)++current.sourceRevision;
+                        const std::uint64_t now=n==2?100:n==3?85:50;
+                        if(Queue::admit(item,current,now,10)!=Admission::Accepted)++rejected;
+                        else
+                        {
+                            ++admitted;
+                            auto* core=handoff.tryBegin(item.slot);
+                            if(!core)++workerErrors;
+                            else
+                            {
+                                const auto start=juce::Time::getHighResolutionTicks();
+                                core->reset();
+                                auto p=params;
+                                p.startupPreRollSamples=core->requiredStartupPreRollSamples(p.stretchRatio);
+                                const int lead=core->prepareStartupSeekForTests(input,2,p);
+                                maxPrepTicks=std::max(maxPrepTicks,juce::Time::getHighResolutionTicks()-start);
+                                if(lead<=0||lead!=p.startupPreRollSamples)
+                                {++workerErrors;handoff.cancel(item.slot);}
+                                else
+                                {
+                                    if(n==4)++current.parameterRevision;
+                                    const std::uint64_t finish=n==5?100:80;
+                                    if(Queue::canPublish(item,current,finish))
+                                    {handoff.publish(item.slot,item.key);++published;}
+                                    else{handoff.cancel(item.slot);++discarded;}
+                                }
+                            }
+                        }
+                        completed.store(n+1,std::memory_order_release);
+                    }
+                });
+                float* oldOut[]{l0.data(),l1.data()};
+                float* newOut[]{r0.data(),r1.data()};
+                for(int n=0;n<jobs;++n)
+                {
+                    const auto k=key(static_cast<std::uint64_t>(n));
+                    const auto slot=static_cast<unsigned>(n%2);
+                    if(!work.trySubmit({k,100,20,slot})){++errors;break;}
+                    // Fixture synchronization only; never a real-time wait.
+                    while(completed.load(std::memory_order_acquire)<n+1
+                        &&std::chrono::steady_clock::now()<deadline)std::this_thread::yield();
+                    if(completed.load(std::memory_order_acquire)<n+1){++errors;break;}
+                    Core* core=nullptr;
+                    const auto result=handoff.tryAcquire(slot,k,core);
+                    const bool expected=n==0||n==6||n==7;
+                    if(result!=CorePipe::Result::Acquired)
+                    {
+                        ++missing;
+                        if(expected||result!=CorePipe::Result::Unavailable)++errors;
+                        continue;
+                    }
+                    ++acquired;
+                    if(!expected||!core)++errors;
+                    if(core)
+                    {
+                        baseline.reset();
+                        auto p=params,q=params;
+                        p.startupPreRollSamples=baseline.requiredStartupPreRollSamples(p.stretchRatio);
+                        const int lead=core->activeInputLeadSamples();
+                        const float* advanced[]{input[0]+lead,input[1]+lead};
+                        baseline.processBlock(input,oldOut,2,frames,p);
+                        core->processBlock(advanced,newOut,2,frames,q);
+                        for(int ch=0;ch<2;++ch)
+                            for(int i=0;i<frames;++i)
+                            {
+                                ++pcm;
+                                const float x=oldOut[ch][i],y=newOut[ch][i];
+                                if(!std::isfinite(x)||!std::isfinite(y)){++errors;continue;}
+                                const double delta=std::abs(double(x)-double(y));
+                                maxDelta=std::max(maxDelta,delta);
+                                if(delta>1.0e-5)++errors;
+                            }
+                        if(baseline.latencySamples()!=core->latencySamples()
+                            ||baseline.activeInputLeadSamples()!=core->activeInputLeadSamples()
+                            ||baseline.getCurrentPitchFactor()!=core->getCurrentPitchFactor())++errors;
+                    }
+                    handoff.release(slot);
+                }
+                stop.store(true,std::memory_order_relaxed);worker.join();
+                errors+=workerErrors;
+                expectEquals(completed.load(),jobs);
+                expectEquals(admitted,5);expectEquals(rejected,3);expectEquals(discarded,2);
+                expectEquals(published,3);expectEquals(acquired,3);expectEquals(missing,5);
+                expectEquals(pcm,3*frames*2);expectEquals(errors,0);
+                const double hz=double(juce::Time::getHighResolutionTicksPerSecond());
+                expect(hz>0.0);
+                logMessage("[PLAYLIST-WORKER-DSP] rate="+juce::String(static_cast<int>(rate))
+                    +" mode="+juce::String(mode)+" admitted="+juce::String(admitted)
+                    +" rejected="+juce::String(rejected)+" discarded="+juce::String(discarded)
+                    +" published="+juce::String(published)+" acquired="+juce::String(acquired)
+                    +" missing="+juce::String(missing)+" compared="+juce::String(pcm)
+                    +" prep_max_us="+juce::String(hz>0.0?maxPrepTicks*1.0e6/hz:0.0,3)
+                    +" max_delta="+juce::String(maxDelta,9)+" failures="+juce::String(errors));
+            }
+    }
+};
+static PlaylistPreparedWorkerTests playlistPreparedWorkerTests;
 
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
