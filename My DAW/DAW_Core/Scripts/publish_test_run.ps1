@@ -119,6 +119,8 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='NATIVE-DISCOVERY'; Max=3; Pattern='^\[PLAYLIST-NATIVE-DISCOVERY\] tracks=(8|32|64) callbacks=48 calls=[0-9]+ matched=[0-9]+ startups=[0-9]+ overflow=[0-9]+ failures=[0-9]+\z' }
+            @{ Name='NATIVE-POOL'; Max=2; Pattern='^\[PLAYLIST-NATIVE-POOL\] rate=(44100|48000) slots=2 prepared=[0-9]+ blocked=[0-9]+ compared=[0-9]+ inline_bytes=[0-9]+ setup_us=[0-9]+[.,][0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='LIVE-SHADOW'; Max=6; Pattern='^\[PLAYLIST-LIVE-SHADOW\] tracks=(8|32|64) block=(64|256) callbacks=48 compared=[0-9]+ predictions=[0-9]+ admitted=[0-9]+ resource_blocked=[0-9]+ wraps=[0-9]+ valid=[0-9]+ stale=[0-9]+ unplanned=[0-9]+ startups=[0-9]+ wrap_startups=[0-9]+ shadow_max_us=[0-9]+[.,][0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='ADAPTIVE-SCHEDULE'; Max=3; Pattern='^\[PLAYLIST-ADAPTIVE-SCHEDULE\] tracks=(8|32|64) ready=[0-9]+ expired=[0-9]+ insufficient=[0-9]+ deferred=[0-9]+ windows=[0-9]+ failures=[0-9]+\z' }
             @{ Name='ADAPTIVE-COST'; Max=8; Pattern='^\[PLAYLIST-ADAPTIVE-COST\] rate=(44100|48000) mode=[0-3] prepared=[0-9]+ max_us=[0-9]+[.,][0-9]+ estimate_us=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
