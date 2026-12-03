@@ -541,6 +541,64 @@ public:
 };
 static PlaylistDrainedPreparationTests playlistDrainedPreparationTests;
 
+class PlaylistReadOnlyPreflightTests final : public juce::UnitTest
+{
+public:
+    PlaylistReadOnlyPreflightTests()
+        : juce::UnitTest("playlist.production.preflight.observation", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Bounded loop and scratch inspection does not dispatch or alter PCM");
+        EngineHarness h;
+        h.transport.setLoopRange(0,192);
+        h.transport.setLooping(true);
+        h.transport.setPosition(128);
+        juce::AudioBuffer<float> output(2,544);
+        for(int ch=0;ch<2;++ch)
+            for(int i=0;i<544;++i)
+                output.setSample(ch,i,ch==0?0.25f:-0.5f);
+        const juce::AudioSourceChannelInfo range(&output,16,512);
+        const auto initialPosition=h.transport.getPosition();
+        const auto initialEpoch=h.transport.playlistTransportEpoch();
+        expect(initialPosition==128);
+        const auto initialGraph=h.graph.getSnapshotPublisher().get();
+        for(int iteration=0;iteration<64;++iteration)
+        {
+            const auto ok=h.engine.inspectPlaylistPreflight(range,8);
+            expect(ok.planKnown && ok.planSupported && ok.scratchKnown && ok.scratchReady);
+            expectEquals(ok.segments,4);
+            expectEquals(ok.largestSlice,192);
+            const auto rejected=h.engine.inspectPlaylistPreflight(range,3);
+            expect(rejected.planKnown && !rejected.planSupported && !rejected.scratchKnown);
+            const auto excessive=h.engine.inspectPlaylistPreflight(range,65);
+            expect(excessive.planKnown && !excessive.planSupported && !excessive.scratchKnown);
+        }
+        expect(h.transport.getPosition()==initialPosition);
+        expect(h.transport.playlistTransportEpoch()==initialEpoch);
+        expect(h.graph.getSnapshotPublisher().get()==initialGraph);
+        for(int ch=0;ch<2;++ch)
+            for(int i=0;i<544;++i)
+                expectEquals(output.getSample(ch,i),ch==0?0.25f:-0.5f);
+
+        beginTest("Invalid ranges and unsupported loop mode stay blocked");
+        h.transport.setLooping(false);
+        const auto nonloop=h.engine.inspectPlaylistPreflight(range,8);
+        expect(nonloop.planKnown && !nonloop.planSupported);
+        h.transport.setLooping(true);
+        juce::AudioSourceChannelInfo invalid;
+        const auto bad=h.engine.inspectPlaylistPreflight(invalid,8);
+        expect(bad.planKnown && !bad.planSupported && !bad.scratchKnown);
+        juce::AudioBuffer<float> mono(1,512);
+        const juce::AudioSourceChannelInfo monoRange(mono);
+        const auto badChannels=h.engine.inspectPlaylistPreflight(monoRange,8);
+        expect(badChannels.planKnown && !badChannels.planSupported);
+        AudioEngine unconfigured;
+        const auto unknown=unconfigured.inspectPlaylistPreflight(range,8);
+        expect(!unknown.planKnown && !unknown.scratchKnown);
+    }
+};
+static PlaylistReadOnlyPreflightTests playlistReadOnlyPreflightTests;
+
 class PlaylistRoutingRetirementTests final : public juce::UnitTest
 {
 public:
