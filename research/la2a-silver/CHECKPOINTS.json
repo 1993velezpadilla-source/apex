@@ -1,6 +1,6 @@
 {
   "generated": "2026-12-03",
-  "base_commit": "fc431e5",
+  "base_commit": "1fa9b07",
   "checkpoints": [
     { "stage": 99, "title": "Algorithmic DLL checkpoint", "status": "not_recovered", "note": "Archive not found locally; may be in ChatGPT Library." },
     { "stage": 102, "title": "GUI parameter analysis", "status": "not_recovered" },
