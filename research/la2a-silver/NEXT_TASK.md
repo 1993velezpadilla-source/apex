@@ -1,4 +1,4 @@
-# NEXT_TASK ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â Stage 116+
+# NEXT_TASK ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â Stage 116+
 
 Owner: OpenCode (local Windows) + ChatGPT.
 
@@ -11,7 +11,7 @@ APEX Opto 2A Silver DSP without publishing proprietary artifacts.
 | # | Task | Status |
 |---:|---|---|
 | 1 | Latency quantification (44.1/48/96 kHz) | **COMPLETE** |
-| 2 | Static curve sweep (Peak Reduction ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â input) | **COMPLETE** |
+| 2 | Static curve sweep (Peak Reduction ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â input) | **COMPLETE** |
 | 3 | Emphasis sweep | **COMPLETE** |
 | 4 | Comp/Limit A/B | **COMPLETE** |
 | 5 | Attack/release step tests | **COMPLETE** |
@@ -38,14 +38,19 @@ APEX Opto 2A Silver DSP without publishing proprietary artifacts.
 | 26 | Transient residual attribution | **COMPLETE** (initial attack overshoot) |
 | 27 | Candidate attack models | **TESTED/REJECTED** (default-path regression) |
 | 28 | Stage 119 DSP change | **NOT ACCEPTED** (Stage 118 baseline retained) |
+| 29 | Detector architecture investigation | **COMPLETE** (delayed-path detector was the cause) |
+| 30 | Detector lookahead + gain-cell reconstruction | **COMPLETE** (60-sample lookahead; 1.5/2 ms stages; limit long tail) |
+| 31 | PR 1.0 Limit recgate null | **IMPROVED** -11.23 -> -18.19 dB (target -20 not met) |
+| 32 | Zero-latency fallback | **PRESERVED** (fast 0.3 ms attack; nulls -11.3/-13.2 dB) |
+| 33 | Stage 120 performance | **PRESERVED** (52.46 ns/sample; bench 53.88; zero overruns) |
 
 ## Immediate ordered tasks
 
-1. **REA DSP constants** ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â follow the registered parameter storage into the processing code
+1. **REA DSP constants** ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â follow the registered parameter storage into the processing code
    and locate DSP-side constants; save only APEX-owned summaries, not proprietary code.
-2. **DSP model** ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â fit static curve + attack/release + harmonic coloration + emphasis;
+2. **DSP model** ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â fit static curve + attack/release + harmonic coloration + emphasis;
    validate with null/THD tests against the measured data.
-3. **Publish** ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â commit `tools/apex-analysis`, `tools/apex-rea-bridge`, Stage 116 evidence,
+3. **Publish** ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â commit `tools/apex-analysis`, `tools/apex-rea-bridge`, Stage 116 evidence,
    and updated continuity docs. Never publish DLLs, WAV renders, licenses, or iLok data.
 
 Attack/release is complete: `t63` about `1.5-3.5 ms`, `t90` about `13-40 ms`; release

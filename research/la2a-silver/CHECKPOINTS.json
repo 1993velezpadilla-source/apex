@@ -27,6 +27,8 @@
     { "stage": 118, "title": "PR 1.0 Limit dynamic null target -25 dB", "status": "NOT_MET", "evidence": "best -13.10 dB with Color on; attack-segment residual" },
     { "stage": 118, "title": "Full build + regression + musical corpus", "status": "BLOCKED", "evidence": "endpoint protection; no authorized corpus" },
     { "stage": 119, "title": "High-resolution attack capture + residual attribution", "status": "COMPLETE", "evidence": "research/la2a-silver/evidence/stage119/attack_hr.json, attack_1k.json, attack_residual.json" },
-    { "stage": 119, "title": "Candidate attack models", "status": "REJECTED", "evidence": "default Color-off path regressed; Stage 118 baseline retained" }
+    { "stage": 119, "title": "Candidate attack models", "status": "REJECTED", "evidence": "default Color-off path regressed; Stage 118 baseline retained" },
+    { "stage": 120, "title": "Detector lookahead + gain-cell reconstruction", "status": "COMPLETE", "evidence": "ApexOptoLevelerCore.h; research/la2a-silver/evidence/stage120" },
+    { "stage": 120, "title": "PR 1.0 Limit recgate -20 dB target", "status": "NOT_MET", "evidence": "improved -11.23 -> -18.19 dB" }
   ]
 }

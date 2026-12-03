@@ -174,10 +174,12 @@ int main (int argc, char** argv)
     p.voicing = 1;
     const int refShift = argc > 8 ? std::atoi (argv[8]) : 0;
     const char* outWav = argc > 10 ? argv[10] : nullptr;
+    const int detectorLookahead = argc > 11 ? std::atoi (argv[11]) : 0;
 
     ApexOptoLevelerCore core;
     core.prepare (dry.sampleRate);
     if (argc > 7 && std::atoi (argv[7]) != 0) core.setZeroLatencyMode (true);
+    if (argc > 11) core.setDetectorLookaheadSamples (detectorLookahead);
     core.setParameters (p);
 
     std::vector<float> outL = dry.left;

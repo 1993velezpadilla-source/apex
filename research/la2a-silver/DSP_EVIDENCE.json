@@ -648,7 +648,7 @@
                            "Gain release is fast early and mildly program dependent between 1 s and 10 s tones.",
                            "The Stage 115 bypass correlation anomaly is explained by 87-sample latency at 48 kHz, not phase inversion.",
                            "The static transfer curve compresses progressively above PR 0.5; Limit mode adds reduction at high PR.",
-                           "Frequency response is flat within about ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±0.25 dB from 50 Hz to 10 kHz at PR Min.",
+                           "Frequency response is flat within about ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±0.25 dB from 50 Hz to 10 kHz at PR Min.",
                            "Emphasis text is inverted relative to its normalized value: normalized 0 displays 100, normalized 1 displays 0.",
                            "Emphasis normalized 0 and 0.5 are identical at 1 kHz in the tested state; normalized 1 increases 1 kHz reduction.",
                            "Attack is fast (t63 about 1.5-3.5 ms) with a slower tail to t90 (about 13-40 ms).",
@@ -828,5 +828,47 @@
                                        "harness_ns_per_sample":  51.91,
                                        "bench_mean_ns_per_sample":  55.2
                                    }
+                 },
+    "stage120":  {
+                     "schema":  "apex.stage120/1",
+                     "evidence":  "research/la2a-silver/evidence/stage120",
+                     "root_cause":  "Detector previously saw the delayed output path; first high-level samples passed before gain reduction began.",
+                     "accepted":  {
+                                      "detector_lookahead_samples":  60,
+                                      "attack_fast_ms":  {
+                                                             "limit":  "1.5-2",
+                                                             "comp":  1.5
+                                                         },
+                                      "limit_release_long_tail":  {
+                                                                      "tau_s":  4,
+                                                                      "weight":  0.03
+                                                                  },
+                                      "zero_latency_fast_attack_ms":  0.3
+                                  },
+                     "static":  {
+                                    "mean_abs_error_db":  0.112,
+                                    "max_abs_error_db":  0.492
+                                },
+                     "nulls":  {
+                                   "pr100_limit_recgate":  -18.19,
+                                   "pr050_comp_recgate":  -25.82,
+                                   "pr100_limit_sine":  -27.13,
+                                   "pr100_limit_recgate_zero":  -11.31
+                               },
+                     "performance":  {
+                                         "harness_ns_per_sample":  52.46,
+                                         "bench_mean_ns_per_sample":  53.88,
+                                         "deadline_overruns":  0
+                                     },
+                     "segments_pr100_limit":  {
+                                                  "attack_db":  -9.1,
+                                                  "high_db":  -29.8,
+                                                  "release_db":  -26.4,
+                                                  "probe_db":  -31.5
+                                              },
+                     "targets":  {
+                                     "below_20_db":  "NOT_MET (-18.19)",
+                                     "below_25_db":  "NOT_MET"
+                                 }
                  }
 }

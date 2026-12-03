@@ -229,5 +229,29 @@
                          "bench_mean_ns_per_sample":  55.2,
                          "note":  "No DSP change accepted."
                      }
+                 ],
+    "stage120":  [
+                     {
+                         "task":  "Stage 120 detector lookahead sweep",
+                         "result":  "PASS",
+                         "note":  "D0..D86 sweep; D=60 best for high-PR cases; D=86 best for PR 0.5."
+                     },
+                     {
+                         "task":  "Stage 120 PR 1.0 Limit recgate null",
+                         "result":  "IMPROVED",
+                         "before_db":  -11.23,
+                         "after_db":  -18.19,
+                         "color":  "off",
+                         "target_db":  -20
+                     },
+                     {
+                         "task":  "Stage 120 performance",
+                         "result":  "PASS",
+                         "harness_ns_per_sample":  52.46,
+                         "bench_mean_ns_per_sample":  53.88,
+                         "deadline_overruns":  0,
+                         "static_mean_abs_error_db":  0.112,
+                         "static_max_abs_error_db":  0.492
+                     }
                  ]
 }

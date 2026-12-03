@@ -49,6 +49,7 @@ public:
         sampleRate_ = (std::isfinite(sampleRate) && sampleRate >= 8000.0)
                     ? sampleRate : 48000.0;
         latencySamples_ = zeroLatencyMode_ ? 0 : (sampleRate_ <= 48000.0 ? 87 : 119);
+        detectorLookahead_ = latencySamples_ > 0 ? std::min (60, latencySamples_ - 1) : 0;
         scLowpassCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 1500.0));
         scHighCutCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 9000.0));
         scEnvAttackCoeff_ = timeCoefficient(0.0005);
@@ -111,6 +112,10 @@ public:
         delayL_.fill (0.0);
         delayR_.fill (0.0);
     }
+    void setDetectorLookaheadSamples (int samples) noexcept
+    {
+        detectorLookahead_ = std::clamp (samples, 0, std::max (0, latencySamples_ - 1));
+    }
 
     void process (float* left, float* right, int frames) noexcept
     {
@@ -142,6 +147,16 @@ public:
             }
             if (! stereo) dryR = dryL;
 
+            double detL = inL;
+            double detR = inR;
+            if (latencySamples_ > 0)
+            {
+                int idx = delayIndex_ + detectorLookahead_;
+                if (idx >= latencySamples_) idx -= latencySamples_;
+                detL = delayL_[(std::size_t) idx];
+                detR = stereo ? delayR_[(std::size_t) idx] : detL;
+            }
+
             currentMix_ = controlCoeff_ * currentMix_ + (1.0 - controlCoeff_) * targetMix;
             currentGain_ = controlCoeff_ * currentGain_ + (1.0 - controlCoeff_) * targetGain;
             currentColorBlend_ = controlCoeff_ * currentColorBlend_
@@ -153,10 +168,10 @@ public:
             if (std::abs(activeMix_ - targetActive) < 1.0e-10)
                 activeMix_ = targetActive;
 
-            scLowL_ = scLowpassCoeff_ * scLowL_ + (1.0 - scLowpassCoeff_) * dryL;
-            scLowR_ = scLowpassCoeff_ * scLowR_ + (1.0 - scLowpassCoeff_) * dryR;
-            const double hpL = dryL - highPass * scLowL_;
-            const double hpR = dryR - highPass * scLowR_;
+            scLowL_ = scLowpassCoeff_ * scLowL_ + (1.0 - scLowpassCoeff_) * detL;
+            scLowR_ = scLowpassCoeff_ * scLowR_ + (1.0 - scLowpassCoeff_) * detR;
+            const double hpL = detL - highPass * scLowL_;
+            const double hpR = detR - highPass * scLowR_;
             scHighCutL_ = scHighCutCoeff_ * scHighCutL_ + (1.0 - scHighCutCoeff_) * hpL;
             scHighCutR_ = scHighCutCoeff_ * scHighCutR_ + (1.0 - scHighCutCoeff_) * hpR;
             const double scL = scHighCutL_;
@@ -243,9 +258,9 @@ private:
         const int i0 = std::min (1, (int) std::floor (pos));
         const double f = pos - (double) i0;
 
-        static constexpr double attackFastComp[3] = {0.0003, 0.0003, 0.0003};
+        static constexpr double attackFastComp[3] = {0.0015, 0.0015, 0.0015};
         static constexpr double attackSlowComp[3] = {0.0330, 0.0113, 0.0108};
-        static constexpr double attackFastLimit[3] = {0.0003, 0.0003, 0.0003};
+        static constexpr double attackFastLimit[3] = {0.0015, 0.0015, 0.0020};
         static constexpr double attackSlowLimit[3] = {0.0310, 0.0190, 0.0210};
         static constexpr double attackFastWeightComp[3] = {0.70, 0.70, 0.70};
         static constexpr double attackSlowWeightComp[3] = {0.30, 0.30, 0.30};
@@ -261,13 +276,21 @@ private:
             {0.0080, 0.045, 0.130, 0.450},
             {0.0070, 0.040, 0.100, 0.350}
         };
+        static constexpr double releaseTauLimit[3][4] = {
+            {0.009, 0.050, 0.160, 0.930},
+            {0.0080, 0.045, 0.130, 0.450},
+            {0.0100, 0.055, 0.105, 0.350}
+        };
+        static constexpr double releaseLongWeightLimit[3] = {0.0, 0.005, 0.03};
+        static constexpr double releaseLongTauLimit = 4.0;
         const auto lerp = [&] (const double (&a)[3])
         {
             return a[i0] * (1.0 - f) + a[i0 + 1] * f;
         };
 
-        const double fast = parameters_.limit ? lerp (attackFastLimit)
-                                              : lerp (attackFastComp);
+        const double fast = zeroLatencyMode_ ? 0.0003
+                           : (parameters_.limit ? lerp (attackFastLimit)
+                                               : lerp (attackFastComp));
         const double slow = parameters_.limit ? lerp (attackSlowLimit)
                                               : lerp (attackSlowComp);
         attackFastBaseCoeff_ = timeCoefficient (fast);
@@ -280,15 +303,21 @@ private:
         attackSlowWeight_ = parameters_.limit ? lerp (attackSlowWeightLimit)
                                               : lerp (attackSlowWeightComp);
         colorDriveScale_ = std::clamp (0.375 * std::exp (9.9 * (pr - 0.5)), 0.1, 40.0);
+        const double longWeight = parameters_.limit
+            ? (releaseLongWeightLimit[i0] * (1.0 - f) + releaseLongWeightLimit[i0 + 1] * f)
+            : 0.0;
         for (int i = 0; i < 4; ++i)
         {
-            releaseWeight_[i] = releaseWeight[i0][i] * (1.0 - f)
-                              + releaseWeight[i0 + 1][i] * f;
-            const double tau = releaseTau[i0][i] * (1.0 - f)
-                             + releaseTau[i0 + 1][i] * f;
+            releaseWeight_[i] = (releaseWeight[i0][i] * (1.0 - f)
+                              + releaseWeight[i0 + 1][i] * f) * (1.0 - longWeight);
+            const double tau = (parameters_.limit ? releaseTauLimit[i0][i] : releaseTau[i0][i]) * (1.0 - f)
+                             + (parameters_.limit ? releaseTauLimit[i0 + 1][i] : releaseTau[i0 + 1][i]) * f;
             releaseBaseCoeff_[i] = timeCoefficient (tau);
             releaseCoeff_[i] = releaseBaseCoeff_[i];
         }
+        releaseWeight_[4] = longWeight;
+        releaseBaseCoeff_[4] = timeCoefficient (releaseLongTauLimit);
+        releaseCoeff_[4] = releaseBaseCoeff_[4];
     }
 
     static double quadScale (double x, double x0, double y0, double x1, double y1,
@@ -428,7 +457,7 @@ private:
     double attackFastCoeff_ = 0.0, attackSlowCoeff_ = 0.0;
     double attackFastWeight_ = 0.5, attackSlowWeight_ = 0.5;
     double colorDriveScale_ = 1.0;
-    std::array<double,4> releaseWeight_ {}, releaseBaseCoeff_ {}, releaseCoeff_ {}, releaseState_ {};
+    std::array<double,5> releaseWeight_ {}, releaseBaseCoeff_ {}, releaseCoeff_ {}, releaseState_ {};
     int adaptiveSamplesUntilRefresh_ = 0;
     double scLowpassCoeff_ = 0.0;
     double scHighCutCoeff_ = 0.0;
@@ -446,6 +475,7 @@ private:
     bool hasProcessed_ = false;
     int latencySamples_ = 87;
     bool zeroLatencyMode_ = false;
+    int detectorLookahead_ = 0;
     int delayIndex_ = 0;
     std::array<double,192> delayL_ {}, delayR_ {};
 };
