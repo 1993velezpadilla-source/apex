@@ -1962,6 +1962,144 @@ public:
                     h.transport.stop();
                     h.engine.publishPluginChainsSnapshot(nullptr);
                 }
+        beginTest("Matched no-wrap callback comparison with independent AB/BA fixtures");
+        constexpr int matchedCallbacks=64;
+        // Each order uses fresh fixtures, not two simultaneously live engines:
+        // automation singletons and engine ownership must not overlap.
+        for(int tracks:{1,8})
+            for(int n:{64,128,256,512})
+                for(int trial=0;trial<2;++trial)
+                {
+                    std::vector<float> reference(static_cast<std::size_t>(2*n*matchedCallbacks));
+                    bool haveReference=false;
+                    for(bool segmented:{trial==1,trial!=1})
+                    {
+                        EngineHarness h;
+                        auto chains=std::make_shared<AudioEngine::PluginChainSnapshotMap>();
+                        auto latencies=std::make_shared<AudioEngine::ChainLatencyMap>();
+                        PlaylistHostedDelayProcessor* probe=nullptr;
+                        for(int k=0;k<tracks;++k)
+                        {
+                            auto* track=h.addTrack("Perf "+juce::String(k));
+                            expect(track!=nullptr);if(!track)return;
+                            auto* clip=h.clips.createAudioClip("Perf PCM",file);
+                            expect(clip!=nullptr);if(!clip)return;
+                            const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+                            expect(loaded.success);if(!loaded.success)return;
+                            clip->setTrackID(track->getID());
+                            clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+                            clip->setStartPosition(0);clip->setLength(65536);
+                            clip->setSourceStartSample(0);clip->setSourceEndSample(65536);
+                            if(k==0)
+                            {
+                                auto chain=std::make_shared<PluginChainCore>();
+                                chain->prepare(rate,512);
+                                auto plugin=std::make_unique<PlaylistHostedDelayProcessor>();
+                                probe=plugin.get();
+                                const auto slot=chain->appendPluginInstanceForTesting(std::move(plugin));
+                                expectEquals(slot,0);if(slot!=0)return;
+                                (*chains)[track->getID()]=chain;
+                                (*latencies)[track->getID()]=chain->totalLatencySamples();
+                            }
+                        }
+                        h.engine.publishPluginChainsSnapshot(chains);
+                        h.engine.publishChainLatencies(latencies);
+                        h.engine.markMasterPdcDirty();
+                        MasterBusEngine master;
+                        master.prepare(rate,512);
+                        master.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+                        master.getDither().setMode(MasterDitherCore::Mode::Off);
+                        ClickStateModel clickState;
+                        clickState.activeMode.store(static_cast<int>(ClickActiveMode::Always));
+                        ClickEngineCore click;
+                        click.setSubsystems(&h.transport,&clickState);click.prepare(rate,512);
+                        ControlRoomEngine room;
+                        room.prepare(rate,512);
+                        juce::AudioBuffer<float> buffer(2,n);
+                        const juce::AudioSourceChannelInfo range(buffer);
+                        h.transport.play();h.processBlocks(20);
+                        h.transport.setPosition(0);
+                        h.transport.setLoopRange(0,65536);h.transport.setLooping(true);
+                        auto process=[&]()
+                        {
+                            if(segmented)
+                                return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);
+                            // Existing callback stage order; deliberately no device,
+                            // recorder, input copy or ApplicationCore outer overhead.
+                            click.processBlock(h.transport.getPosition(),n);
+                            h.engine.process(range);
+                            auto* l=buffer.getWritePointer(0);
+                            auto* r=buffer.getWritePointer(1);
+                            master.processBlock(l,r,n);
+                            click.sumIntoOutput(l,r,n,h.engine.getTransportFadeRamp(n));
+                            room.processBlock(range);
+                            return true;
+                        };
+                        for(int i=0;i<warmup;++i)expect(process());
+                        const auto initial=probe->processed;
+                        expect(h.transport.getPosition()==static_cast<int64_t>(warmup)*n);
+                        const auto period=computeCallbackPeriodTicks(n,rate,ticksPerSecond);
+                        expect(period>0);
+                        std::array<int64_t,matchedCallbacks> elapsed{};
+                        int failures=0,overruns=0,nonFinite=0;
+                        float maxDelta=0.f,peak=0.f;
+                        for(int i=0;i<matchedCallbacks;++i)
+                        {
+                            const auto expectedPosition=static_cast<int64_t>(warmup+i)*n;
+                            expect(h.transport.getPosition()==expectedPosition);
+                            expect(expectedPosition+n<65536);
+                            const auto startTick=juce::Time::getHighResolutionTicks();
+                            const bool ok=process();
+                            const auto duration=juce::Time::getHighResolutionTicks()-startTick;
+                            elapsed[static_cast<std::size_t>(i)]=duration;
+                            if(!ok)++failures;
+                            if(duration>period)++overruns;
+                            expect(h.transport.getPosition()==expectedPosition+n);
+                            for(int ch=0;ch<2;++ch)
+                                for(int sample=0;sample<n;++sample)
+                                {
+                                    const auto value=buffer.getSample(ch,sample);
+                                    const auto index=static_cast<std::size_t>((i*2+ch)*n+sample);
+                                    if(!std::isfinite(value))++nonFinite;
+                                    else
+                                    {
+                                        peak=std::max(peak,std::abs(value));
+                                        if(haveReference)
+                                            maxDelta=std::max(maxDelta,std::abs(value-reference[index]));
+                                        else reference[index]=value;
+                                    }
+                                }
+                        }
+                        expectEquals(failures,0);
+                        expectEquals(nonFinite,0);
+                        expect(peak>0.001f);
+                        expect(probe->processed==initial+static_cast<int64_t>(matchedCallbacks)*n);
+                        if(haveReference)expectWithinAbsoluteError(maxDelta,0.f,1.0e-5f);
+                        std::sort(elapsed.begin(),elapsed.end());
+                        expect(elapsed.front()>=0);
+                        const auto us=[&](int64_t ticks){return 1.0e6*ticks/ticksPerSecond;};
+                        const auto percentile=[&](double p)
+                        {
+                            return us(elapsed[static_cast<std::size_t>(std::ceil(p*matchedCallbacks))-1]);
+                        };
+                        juce::String line="[PLAYLIST-MATCHED] path="+juce::String(segmented?"segmented":"legacy");
+                        line+=" order="+juce::String(trial==0?"AB":"BA");
+                        line+=" tracks="+juce::String(tracks)+" block="+juce::String(n);
+                        line+=" callbacks="+juce::String(matchedCallbacks)+" segments_per_callback=1 rate=44100";
+                        line+=" p50_us="+juce::String(percentile(0.50),3);
+                        line+=" p95_us="+juce::String(percentile(0.95),3);
+                        line+=" p99_us="+juce::String(percentile(0.99),3);
+                        line+=" max_us="+juce::String(us(elapsed.back()),3);
+                        line+=" budget_us="+juce::String(us(period),3);
+                        line+=" overruns="+juce::String(overruns)+" failures="+juce::String(failures);
+                        line+=" pcm_compared="+juce::String(haveReference?1:0);
+                        line+=" pcm_max_delta="+juce::String(maxDelta,9);
+                        logMessage(line);
+                        haveReference=true;
+                        h.transport.stop();
+                        h.engine.publishPluginChainsSnapshot(nullptr);
+                    }
+                }
         file.getParentDirectory().deleteRecursively();
     }
 };
