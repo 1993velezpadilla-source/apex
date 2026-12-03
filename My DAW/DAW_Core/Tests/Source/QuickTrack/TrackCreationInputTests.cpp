@@ -34,6 +34,7 @@
 #include "../../../Source/RoutingCore/MasterRouteStateCore.h"
 #include "../../../Source/Bubblegum/BubblegumSendStateCore.h"
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedHandoffProof.h"
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -3582,6 +3583,208 @@ public:
     }
 };
 static PlaylistPredictiveLoopProofTests playlistPredictiveLoopProofTests;
+
+class PlaylistLockFreeHandoffTests final : public juce::UnitTest
+{
+public:
+    PlaylistLockFreeHandoffTests()
+        : juce::UnitTest("playlist.pitch.startup.lockfree.handoff","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        struct Payload { std::array<std::uint64_t,32> words{}; };
+        using Handoff=ClipPreparedHandoffProof<Payload>;
+        using Result=Handoff::Result;
+        const auto key=[](std::uint64_t n)
+        {return ClipPreparedHandoffKey{n,n/4,n/7,static_cast<std::int64_t>(n*64)};};
+        beginTest("Ownership, incomplete publication, cancellation and stale keys");
+        Handoff h;
+        Payload* out=nullptr;
+        expect(h.tryAcquire(0,key(1),out)==Result::Unavailable && out==nullptr);
+        auto* p=h.tryBegin(0);
+        expect(p!=nullptr);if(!p)return;
+        expect(h.tryBegin(0)==nullptr);
+        expect(h.tryAcquire(0,key(1),out)==Result::Unavailable && out==nullptr);
+        h.cancel(0);
+        p=h.tryBegin(0);expect(p!=nullptr);if(!p)return;
+        h.publish(0,key(1));
+        expect(h.tryBegin(0)==nullptr);
+        expect(h.tryAcquire(0,key(1),out)==Result::Acquired && out==p);
+        expect(h.tryBegin(0)==nullptr);
+        expect(h.tryAcquire(0,key(1),out)==Result::Unavailable && out==nullptr);
+        auto* other=h.tryBegin(1);expect(other!=nullptr);if(!other){h.release(0);return;}
+        h.publish(1,key(2));
+        expect(h.tryAcquire(1,key(3),out)==Result::Stale && out==nullptr);
+        expect(h.tryBegin(0)==nullptr);
+        h.release(0);
+        for(int field=0;field<4;++field)
+        {
+            p=h.tryBegin(0);expect(p!=nullptr);if(!p)return;
+            auto wrong=key(11);
+            if(field==0)++wrong.generation;
+            if(field==1)++wrong.sourceRevision;
+            if(field==2)++wrong.parameterRevision;
+            if(field==3)++wrong.position;
+            h.publish(0,wrong);
+            expect(h.tryAcquire(0,key(11),out)==Result::Stale && out==nullptr);
+        }
+        beginTest("Concurrent bounded two-slot publication and reuse");
+        Handoff pipe;
+        constexpr int count=8192;
+        std::atomic<bool> stop{false};
+        std::atomic<int> published{0};
+        int acquired=0,stale=0,failures=0,compared=0;
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(15);
+        std::thread worker([&]{
+            for(int n=0;n<count && !stop.load(std::memory_order_relaxed);++n)
+            {
+                const auto slot=static_cast<unsigned>(n%2);
+                Payload* dst=nullptr;
+                while(!(dst=pipe.tryBegin(slot)))
+                {
+                    if(stop.load(std::memory_order_relaxed)||std::chrono::steady_clock::now()>=deadline)return;
+                    std::this_thread::yield();
+                }
+                for(std::size_t j=0;j<dst->words.size();++j)
+                    dst->words[j]=static_cast<std::uint64_t>(n)*131u+j;
+                auto k=key(static_cast<std::uint64_t>(n));
+                if(n%7==0)++k.parameterRevision;
+                pipe.publish(slot,k);
+                ++published;
+            }
+        });
+        for(int n=0;n<count;++n)
+        {
+            const auto slot=static_cast<unsigned>(n%2);
+            Result status=Result::Unavailable;
+            // Test harness only: audio integration must use a single attempt.
+            while((status=pipe.tryAcquire(slot,key(static_cast<std::uint64_t>(n)),out))==Result::Unavailable)
+            {
+                if(std::chrono::steady_clock::now()>=deadline)break;
+                std::this_thread::yield();
+            }
+            if(status==Result::Unavailable){++failures;break;}
+            if(status==Result::Stale){++stale;if(n%7!=0)++failures;continue;}
+            ++acquired;
+            if(n%7==0||!out)++failures;
+            if(out)
+                for(std::size_t j=0;j<out->words.size();++j)
+                {
+                    ++compared;
+                    if(out->words[j]!=static_cast<std::uint64_t>(n)*131u+j)++failures;
+                }
+            pipe.release(slot);
+        }
+        stop.store(true,std::memory_order_relaxed);worker.join();
+        constexpr int staleExpected=(count+6)/7;
+        expectEquals(published.load(),count);
+        expectEquals(stale,staleExpected);expectEquals(acquired,count-staleExpected);
+        expectEquals(compared,(count-staleExpected)*32);expectEquals(failures,0);
+        logMessage("[PLAYLIST-HANDOFF] published="+juce::String(published.load())
+            +" acquired="+juce::String(acquired)+" stale="+juce::String(stale)
+            +" compared="+juce::String(compared)+" failures="+juce::String(failures));
+
+        beginTest("Worker prepares real SignalSmith core; consumer owns DSP until release");
+        using Core=ClipIndependentPitchCore;
+        using CorePipe=ClipPreparedHandoffProof<Core>;
+        constexpr int frames=64,starts=8,blocks=4;
+        for(double rate:{44100.0,48000.0})
+            for(int mode=0;mode<4;++mode)
+            {
+                CorePipe cores;
+                Core baseline;baseline.prepare(rate,512,2);
+                for(unsigned i=0;i<2;++i)cores.setupPayload(i).prepare(rate,512,2);
+                const auto size=static_cast<std::size_t>(baseline.maxInputPreRollSamples()+5120);
+                std::vector<float> left(size),right(size);
+                for(std::size_t i=0;i<size;++i)
+                {
+                    left[i]=float(0.21*std::sin(double(i)*0.037));
+                    right[i]=float(0.17*std::cos(double(i)*0.061));
+                }
+                const float* input[]{left.data(),right.data()};
+                std::array<float,frames> ramp{},l0{},l1{},r0{},r1{};
+                for(int i=0;i<frames;++i)ramp[static_cast<std::size_t>(i)]=3.0f+0.01f*i;
+                ClipPitchProcessParams params;
+                params.sampleRate=static_cast<int>(rate);params.channels=2;
+                params.pitchSemitones=mode==1?0.0:3.0;
+                params.stretchRatio=(mode==1||mode==2)?1.25:1.0;
+                if(mode==3){params.pitchRampData=ramp.data();params.pitchRampLength=frames;}
+                std::atomic<bool> abort{false};
+                std::atomic<int> workerFailures{0};
+                int errors=0,pcm=0,transfers=0;
+                double maxDelta=0.0;
+                float* oldOut[]{l0.data(),l1.data()};
+                float* newOut[]{r0.data(),r1.data()};
+                const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(15);
+                std::thread producer([&]{
+                    for(int n=0;n<starts && !abort.load(std::memory_order_relaxed);++n)
+                    {
+                        const auto slot=static_cast<unsigned>(n%2);
+                        Core* core=nullptr;
+                        while(!(core=cores.tryBegin(slot)))
+                        {
+                            if(abort.load(std::memory_order_relaxed)||std::chrono::steady_clock::now()>=until)return;
+                            std::this_thread::yield();
+                        }
+                        core->reset();
+                        auto p=params;
+                        p.startupPreRollSamples=core->requiredStartupPreRollSamples(p.stretchRatio);
+                        const int lead=core->prepareStartupSeekForTests(input,2,p);
+                        if(lead<=0||lead!=p.startupPreRollSamples)
+                        {++workerFailures;cores.cancel(slot);return;}
+                        cores.publish(slot,key(static_cast<std::uint64_t>(n)));
+                    }
+                });
+                for(int n=0;n<starts;++n)
+                {
+                    const auto slot=static_cast<unsigned>(n%2);
+                    Core* core=nullptr;
+                    auto status=CorePipe::Result::Unavailable;
+                    while((status=cores.tryAcquire(slot,key(static_cast<std::uint64_t>(n)),core))==CorePipe::Result::Unavailable)
+                    {
+                        if(std::chrono::steady_clock::now()>=until)break;
+                        std::this_thread::yield();
+                    }
+                    if(status!=CorePipe::Result::Acquired||!core){++errors;break;}
+                    ++transfers;
+                    baseline.reset();
+                    for(int block=0;block<blocks;++block)
+                    {
+                        auto p=params,q=params;
+                        p.startupPreRollSamples=baseline.requiredStartupPreRollSamples(p.stretchRatio);
+                        q.startupPreRollSamples=core->requiredStartupPreRollSamples(q.stretchRatio);
+                        const int lead=block==0?core->activeInputLeadSamples():0;
+                        const float* oldInput[]{input[0]+block*frames,input[1]+block*frames};
+                        const float* newInput[]{oldInput[0]+lead,oldInput[1]+lead};
+                        baseline.processBlock(oldInput,oldOut,2,frames,p);
+                        core->processBlock(newInput,newOut,2,frames,q);
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                ++pcm;
+                                const float x=oldOut[ch][j],y=newOut[ch][j];
+                                if(!std::isfinite(x)||!std::isfinite(y)){++errors;continue;}
+                                const double delta=std::abs(double(x)-double(y));
+                                maxDelta=std::max(maxDelta,delta);
+                                if(delta>1.0e-5)++errors;
+                            }
+                        if(baseline.latencySamples()!=core->latencySamples()
+                            || baseline.activeInputLeadSamples()!=core->activeInputLeadSamples()
+                            || baseline.getCurrentPitchFactor()!=core->getCurrentPitchFactor())++errors;
+                    }
+                    cores.release(slot);
+                }
+                abort.store(true,std::memory_order_relaxed);producer.join();
+                errors+=workerFailures.load();
+                expectEquals(transfers,starts);expectEquals(pcm,starts*blocks*frames*2);expectEquals(errors,0);
+                logMessage("[PLAYLIST-HANDOFF-DSP] rate="+juce::String(static_cast<int>(rate))
+                    +" mode="+juce::String(mode)+" transfers="+juce::String(transfers)
+                    +" compared="+juce::String(pcm)+" max_delta="+juce::String(maxDelta,9)
+                    +" failures="+juce::String(errors));
+            }
+    }
+};
+static PlaylistLockFreeHandoffTests playlistLockFreeHandoffTests;
 
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
