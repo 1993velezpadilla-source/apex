@@ -2993,7 +2993,9 @@ public:
     void runTest() override
     {
         beginTest("Real serial engine with observer OFF/ON: paired cost and PCM");
-        constexpr int measured=128,warmup=24,sourceFrames=65536;
+        // Static storage: MSVC must not treat the array extent as a lambda capture.
+        static constexpr int measured=128;
+        constexpr int warmup=24,sourceFrames=65536;
         constexpr double rate=44100.0;
         const auto file=writeStereoWav(0.005f,0.008f,sourceFrames,"parallel_shadow_benchmark");
         struct Cleanup { juce::File file; ~Cleanup(){file.getParentDirectory().deleteRecursively();} } cleanup{file};
