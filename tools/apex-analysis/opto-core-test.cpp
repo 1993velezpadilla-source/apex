@@ -92,7 +92,7 @@ struct EnvelopeResult
     double t50 = -1.0, t63 = -1.0, t90 = -1.0;
 };
 
-EnvelopeResult envelope (double pr, bool limit)
+EnvelopeResult envelope (double pr, bool limit, double high = 0.25)
 {
     ApexOptoLevelerCore core;
     core.prepare (kSampleRate);
@@ -101,7 +101,6 @@ EnvelopeResult envelope (double pr, bool limit)
     const int total = (int) std::lround (kSampleRate * 6.5);
     const int gateOn = (int) std::lround (kSampleRate * 0.5);
     const int gateOff = (int) std::lround (kSampleRate * 1.5);
-    const double high = 0.25;
     const double low = high * 0.01;
     std::vector<double> red ((size_t) total, 0.0);
 
@@ -247,6 +246,18 @@ int main()
             first = false;
         }
     }
+    std::printf ("  ],\n  \"level_envelope\": [\n");
+    first = true;
+    for (double pr : {0.5, 1.0})
+        for (bool limit : {false, true})
+            for (double db : {-20.0, -6.0})
+            {
+                const auto e = envelope (pr, limit, dbToAmp (db));
+                std::printf ("%s    {\"pr\": %.2f, \"limit\": %s, \"input_dbfs\": %.0f, \"steady_reduction_db\": %.3f, \"a90_ms\": %.2f, \"t50_ms\": %.2f, \"t63_ms\": %.2f, \"t90_ms\": %.2f}\n",
+                             first ? "" : ",\n", pr, limit ? "true" : "false", db, e.steadyReduction,
+                             e.a90, e.t50, e.t63, e.t90);
+                first = false;
+            }
     std::printf ("  ]\n}\n");
     return 0;
 }

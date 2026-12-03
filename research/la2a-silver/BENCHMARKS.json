@@ -181,5 +181,28 @@
                          "worst_null_db":  -10.889,
                          "note":  "Sine/recgate only; PR 1.0 Limit recgate remains dynamic residual."
                      }
+                 ],
+    "stage118":  [
+                     {
+                         "task":  "Adaptive attack/release stage 118",
+                         "result":  "PASS",
+                         "static_mean_abs_error_db":  0.114,
+                         "static_max_abs_error_db":  0.487,
+                         "note":  "Level interpolation from Stage 117 measured points."
+                     },
+                     {
+                         "task":  "Stage 117 vs 118 same-machine core benchmark",
+                         "result":  "PASS",
+                         "stage117_ns_per_sample":  62.45,
+                         "stage118_ns_per_sample":  62.28,
+                         "note":  "No regression on current machine state; earlier 49.5-52.4 absolute run was faster hardware state."
+                     },
+                     {
+                         "task":  "PR 1.0 Limit recgate dynamic null",
+                         "result":  "NOT_MET",
+                         "target_db":  -25,
+                         "best_db":  -13.1,
+                         "note":  "Color on; attack segment dominates."
+                     }
                  ]
 }

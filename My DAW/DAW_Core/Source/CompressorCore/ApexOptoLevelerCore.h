@@ -55,6 +55,7 @@ public:
         scEnvReleaseCoeff_ = timeCoefficient(0.010);
         memoryAttackCoeff_ = timeCoefficient(1.75);
         memoryReleaseCoeff_ = timeCoefficient(12.0);
+        releaseDriverCoeff_ = timeCoefficient(30.0 * 256.0);
         controlCoeff_ = timeCoefficient(0.005);
         updateBallistics();
         reset();
@@ -63,6 +64,7 @@ public:
     void reset() noexcept
     {
         fastReduction_ = slowReduction_ = compressionMemory_ = 0.0;
+        releaseDriver_ = 0.0;
         releaseState_.fill (0.0);
         scLowL_ = scLowR_ = 0.0;
         scHighCutL_ = scHighCutR_ = 0.0;
@@ -171,6 +173,11 @@ public:
                 std::max(epsilon, std::max(scEnvL_, scEnvR_)));
             double targetReduction = staticReductionDb(levelDb, pr, parameters_.limit);
             targetReduction = std::clamp(targetReduction, 0.0, 90.0);
+            if (--adaptiveSamplesUntilRefresh_ <= 0)
+            {
+                updateAdaptiveCoefficients (targetReduction, releaseDriver_);
+                adaptiveSamplesUntilRefresh_ = 256;
+            }
             const double reduction = fastReduction_ + slowReduction_;
             if (targetReduction > reduction)
             {
@@ -254,7 +261,6 @@ private:
             {0.0080, 0.045, 0.130, 0.450},
             {0.0070, 0.040, 0.100, 0.350}
         };
-
         const auto lerp = [&] (const double (&a)[3])
         {
             return a[i0] * (1.0 - f) + a[i0 + 1] * f;
@@ -264,8 +270,11 @@ private:
                                               : lerp (attackFastComp);
         const double slow = parameters_.limit ? lerp (attackSlowLimit)
                                               : lerp (attackSlowComp);
-        attackFastCoeff_ = timeCoefficient (fast);
-        attackSlowCoeff_ = timeCoefficient (slow);
+        attackFastBaseCoeff_ = timeCoefficient (fast);
+        attackSlowBaseCoeff_ = timeCoefficient (slow);
+        attackFastCoeff_ = attackFastBaseCoeff_;
+        attackSlowCoeff_ = attackSlowBaseCoeff_;
+        adaptiveSamplesUntilRefresh_ = 0;
         attackFastWeight_ = parameters_.limit ? lerp (attackFastWeightLimit)
                                               : lerp (attackFastWeightComp);
         attackSlowWeight_ = parameters_.limit ? lerp (attackSlowWeightLimit)
@@ -277,8 +286,54 @@ private:
                               + releaseWeight[i0 + 1][i] * f;
             const double tau = releaseTau[i0][i] * (1.0 - f)
                              + releaseTau[i0 + 1][i] * f;
-            releaseCoeff_[i] = timeCoefficient (tau);
+            releaseBaseCoeff_[i] = timeCoefficient (tau);
+            releaseCoeff_[i] = releaseBaseCoeff_[i];
         }
+    }
+
+    static double quadScale (double x, double x0, double y0, double x1, double y1,
+                             double x2, double y2) noexcept
+    {
+        x = std::clamp (x, x0, x2);
+        const double l0 = ((x - x1) * (x - x2)) / ((x0 - x1) * (x0 - x2));
+        const double l1 = ((x - x0) * (x - x2)) / ((x1 - x0) * (x1 - x2));
+        const double l2 = ((x - x0) * (x - x1)) / ((x2 - x0) * (x2 - x1));
+        return y0 * l0 + y1 * l1 + y2 * l2;
+    }
+
+    void updateAdaptiveCoefficients (double targetReduction, double currentReduction) noexcept
+    {
+        const double pr = std::clamp (parameters_.peakReduction * 0.01, 0.0, 1.0);
+        const bool limit = parameters_.limit;
+        const double ar = targetReduction;
+        const double rr = currentReduction;
+
+        double aScale = 1.0;
+        if (pr < 0.65)
+        {
+            aScale = limit ? quadScale (ar, 4.18, 2.862, 10.99, 0.989, 16.58, 0.647)
+                           : quadScale (ar, 3.88, 2.800, 10.19, 0.873, 15.09, 0.461);
+        }
+        else
+        {
+            aScale = limit ? quadScale (ar, 26.84, 0.870, 35.77, 1.001, 38.84, 1.394)
+                           : quadScale (ar, 23.07, 0.895, 28.95, 0.912, 30.78, 1.088);
+        }
+
+        releaseDriver_ = std::max (gainReductionDb_, releaseDriver_ * releaseDriverCoeff_);
+        const double t = std::clamp ((pr - 0.5) / 0.5, 0.0, 1.0);
+        const double rHalf = limit ? quadScale (rr, 4.18, 1.288, 10.99, 0.948, 16.58, 0.713)
+                                   : quadScale (rr, 3.88, 1.298, 10.19, 0.986, 15.09, 0.766);
+        const double rFull = limit ? quadScale (rr, 26.84, 1.161, 35.77, 0.944, 38.84, 0.611)
+                                   : quadScale (rr, 23.07, 1.294, 28.95, 1.060, 30.78, 0.450);
+        const double rScale = rHalf * (1.0 - t) + rFull * t;
+
+        aScale = std::clamp (aScale, 0.30, 4.0);
+        const double releaseScale = std::clamp (rScale, 0.50, 1.60);
+        attackFastCoeff_ = std::pow (attackFastBaseCoeff_, 1.0 / aScale);
+        attackSlowCoeff_ = std::pow (attackSlowBaseCoeff_, 1.0 / aScale);
+        for (std::size_t i = 0; i < releaseCoeff_.size(); ++i)
+            releaseCoeff_[i] = std::pow (releaseBaseCoeff_[i], 1.0 / releaseScale);
     }
 
     static double staticReductionDb (double inputDb, double pr, bool limit) noexcept
@@ -369,16 +424,19 @@ private:
 
     OptoParameters parameters_ {};
     double sampleRate_ = 48000.0;
+    double attackFastBaseCoeff_ = 0.0, attackSlowBaseCoeff_ = 0.0;
     double attackFastCoeff_ = 0.0, attackSlowCoeff_ = 0.0;
     double attackFastWeight_ = 0.5, attackSlowWeight_ = 0.5;
     double colorDriveScale_ = 1.0;
-    std::array<double,4> releaseWeight_ {}, releaseCoeff_ {}, releaseState_ {};
+    std::array<double,4> releaseWeight_ {}, releaseBaseCoeff_ {}, releaseCoeff_ {}, releaseState_ {};
+    int adaptiveSamplesUntilRefresh_ = 0;
     double scLowpassCoeff_ = 0.0;
     double scHighCutCoeff_ = 0.0;
     double scHighCutL_ = 0.0, scHighCutR_ = 0.0;
     double scEnvAttackCoeff_ = 0.0, scEnvReleaseCoeff_ = 0.0;
     double scEnvL_ = 0.0, scEnvR_ = 0.0;
     double memoryAttackCoeff_ = 0.0, memoryReleaseCoeff_ = 0.0;
+    double releaseDriverCoeff_ = 1.0, releaseDriver_ = 0.0;
     double controlCoeff_ = 0.0;
     double fastReduction_ = 0.0, slowReduction_ = 0.0, compressionMemory_ = 0.0;
     double scLowL_ = 0.0, scLowR_ = 0.0, currentMix_ = 1.0, currentGain_ = 1.0;

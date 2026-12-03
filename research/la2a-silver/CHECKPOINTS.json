@@ -22,6 +22,9 @@
     { "stage": 116, "title": "Full APEX JUCE/VST3 build + DAW regression", "status": "PENDING", "evidence": "My DAW/DAW_Core/Scripts/build_apex.ps1" },
     { "stage": 116, "title": "REA DSP constants + 44-experiment matrix + residual DSP fit", "status": "PENDING", "evidence": "research/la2a-silver/NEXT_TASK.md" },
     { "stage": 117, "title": "Silver H2-H10, duration dynamics, level dynamics, zero-latency, performance, synthetic nulls", "status": "COMPLETE", "evidence": "research/la2a-silver/evidence/stage117; tools/apex-analysis" },
-    { "stage": 117, "title": "Full APEX build + DAW regression", "status": "BLOCKED", "evidence": "endpoint protection blocked Scripts/verify_dependencies.ps1" }
+    { "stage": 117, "title": "Full APEX build + DAW regression", "status": "BLOCKED", "evidence": "endpoint protection blocked Scripts/verify_dependencies.ps1" },
+    { "stage": 118, "title": "Adaptive attack/release + level interpolation", "status": "COMPLETE", "evidence": "research/la2a-silver/evidence/stage118; ApexOptoLevelerCore.h" },
+    { "stage": 118, "title": "PR 1.0 Limit dynamic null target -25 dB", "status": "NOT_MET", "evidence": "best -13.10 dB with Color on; attack-segment residual" },
+    { "stage": 118, "title": "Full build + regression + musical corpus", "status": "BLOCKED", "evidence": "endpoint protection; no authorized corpus" }
   ]
 }

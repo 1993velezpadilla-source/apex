@@ -648,7 +648,7 @@
                            "Gain release is fast early and mildly program dependent between 1 s and 10 s tones.",
                            "The Stage 115 bypass correlation anomaly is explained by 87-sample latency at 48 kHz, not phase inversion.",
                            "The static transfer curve compresses progressively above PR 0.5; Limit mode adds reduction at high PR.",
-                           "Frequency response is flat within about Ãƒâ€šÃ‚Â±0.25 dB from 50 Hz to 10 kHz at PR Min.",
+                           "Frequency response is flat within about ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±0.25 dB from 50 Hz to 10 kHz at PR Min.",
                            "Emphasis text is inverted relative to its normalized value: normalized 0 displays 100, normalized 1 displays 0.",
                            "Emphasis normalized 0 and 0.5 are identical at 1 kHz in the tested state; normalized 1 increases 1 kHz reduction.",
                            "Attack is fast (t63 about 1.5-3.5 ms) with a slower tail to t90 (about 13-40 ms).",
@@ -722,6 +722,71 @@
                      "blockers":  [
                                       "Full JUCE/VST3 build blocked by endpoint protection on Scripts/verify_dependencies.ps1",
                                       "No local music corpus for vocal/drum/bass comparison"
+                                  ]
+                 },
+    "stage118":  {
+                     "schema":  "apex.stage118/1",
+                     "evidence":  "research/la2a-silver/evidence/stage118",
+                     "adaptive_attack":  "Input-dependent interpolation from Stage 117 a90 points; PR- and mode-specific.",
+                     "adaptive_release":  "Held release driver + gain-reduction-dependent interpolation; 4-stage release bank.",
+                     "static":  {
+                                    "mean_abs_error_db":  0.114,
+                                    "max_abs_error_db":  0.487
+                                },
+                     "level_envelope":  [
+                                            {
+                                                "pr":  0.5,
+                                                "mode":  "Comp",
+                                                "a90_ms":  [
+                                                               122.25,
+                                                               23.23
+                                                           ],
+                                                "r90_ms":  [
+                                                               1338.58,
+                                                               806.54
+                                                           ],
+                                                "input_dbfs":  [
+                                                                   -20,
+                                                                   -6
+                                                               ]
+                                            },
+                                            {
+                                                "pr":  1,
+                                                "mode":  "Limit",
+                                                "a90_ms":  [
+                                                               24.1,
+                                                               32.19
+                                                           ],
+                                                "r90_ms":  [
+                                                               490.9,
+                                                               273.92
+                                                           ],
+                                                "input_dbfs":  [
+                                                                   -20,
+                                                                   -6
+                                                               ]
+                                            }
+                                        ],
+                     "dynamic_null":  {
+                                          "target_db":  -25,
+                                          "best_db":  -13.1,
+                                          "metric":  "PR 1.0 Limit recgate, Color on",
+                                          "status":  "NOT_MET"
+                                      },
+                     "performance":  {
+                                         "stage117_ns_per_sample":  62.45,
+                                         "stage118_ns_per_sample":  62.28,
+                                         "zero_latency":  true,
+                                         "latency_samples":  {
+                                                                 "48000":  87,
+                                                                 "96000":  119,
+                                                                 "44100":  87
+                                                             }
+                                     },
+                     "blockers":  [
+                                      "Attack-segment residual for PR 1.0 Limit",
+                                      "Full JUCE/VST3 build blocked by endpoint protection",
+                                      "No authorized music corpus"
                                   ]
                  }
 }
