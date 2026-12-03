@@ -3419,6 +3419,170 @@ public:
 };
 static PlaylistPreparedStartupProofTests playlistPreparedStartupProofTests;
 
+// Isolated, serial model of predictive loop preparation. This does not
+// publish a live core or claim to model worker scheduling.
+class PlaylistPredictiveLoopProofTests final : public juce::UnitTest
+{
+public:
+    PlaylistPredictiveLoopProofTests()
+        : juce::UnitTest("playlist.pitch.startup.predictive.loop","APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Two cores: valid prediction, stale generation and missing preparation");
+        using namespace ArrangementEditor;
+        constexpr int loops=6, blocks=8, callbacks=loops*blocks;
+        const double frequency=double(juce::Time::getHighResolutionTicksPerSecond());
+        expect(frequency>0.0);if(frequency<=0.0)return;
+        for(double rate:{44100.0,48000.0})
+            for(int frames:{64,256})
+                for(int mode=0;mode<4;++mode)
+                {
+                    ClipIndependentPitchCore baseline;
+                    std::array<ClipIndependentPitchCore,2> cores;
+                    baseline.prepare(rate,512,2);
+                    for(auto& core:cores)core.prepare(rate,512,2);
+                    const auto length=static_cast<std::size_t>(baseline.maxInputPreRollSamples()+5120);
+                    std::vector<float> left(length),right(length),firstLeft(length),firstRight(length);
+                    std::array<float,256> l0{},l1{},r0{},r1{},ramp{},nextRamp{};
+                    float* out0[]{l0.data(),l1.data()};
+                    float* out1[]{r0.data(),r1.data()};
+                    const auto fill=[&](std::vector<float>& a,std::vector<float>& b,int position)
+                    {
+                        for(std::size_t j=0;j<length;++j)
+                        {
+                            a[j]=float(0.21*std::sin((double(j)+position)*0.037));
+                            b[j]=float(0.17*std::cos((double(j)+position)*0.061));
+                        }
+                    };
+                    fill(firstLeft,firstRight,0);
+                    const float* first[]{firstLeft.data(),firstRight.data()};
+                    const auto params=[&](int loop,std::array<float,256>& values)
+                    {
+                        ClipPitchProcessParams p;
+                        p.sampleRate=static_cast<int>(rate);p.channels=2;
+                        p.pitchSemitones=mode==1?0.0:(loop==2?-2.0:3.0);
+                        p.stretchRatio=(mode==1||mode==2)?(loop==2?1.15:1.25):1.0;
+                        if(mode==3)
+                        {
+                            for(int j=0;j<frames;++j)values[static_cast<std::size_t>(j)]=float(p.pitchSemitones)+0.01f*j;
+                            p.pitchRampData=values.data();p.pitchRampLength=frames;
+                        }
+                        return p;
+                    };
+                    int active=0, candidateLoop=-1, candidateGeneration=-1, candidateLead=0;
+                    int hits=0,stale=0,missing=0,prepared=0,failures=0,compared=0;
+                    int baselineOverruns=0,predictiveOverruns=0,prepareOverruns=0;
+                    ClipStartupSeekProfileForTests oldSeek,newSeek;
+                    double maxDelta=0.0,oldWrapMax=0.0,newWrapMax=0.0,prepMax=0.0;
+                    double oldHitMax=0.0,newHitMax=0.0;
+                    int hitOverruns=0;
+                    std::array<double,callbacks> oldTimes{},newTimes{};
+                    const double budget=frames*1.0e6/rate;
+                    const auto micros=[&](int64_t ticks){return ticks*1.0e6/frequency;};
+                    for(int loop=0;loop<loops;++loop)
+                        for(int block=0;block<blocks;++block)
+                        {
+                            fill(left,right,block*frames);
+                            const float* in[]{left.data(),right.data()};
+                            auto p=params(loop,ramp);
+                            auto q=p;
+                            p.startupSeekProfileForTests=&oldSeek;
+                            q.startupSeekProfileForTests=&newSeek;
+                            const auto oldStart=juce::Time::getHighResolutionTicks();
+                            if(block==0)baseline.reset();
+                            p.startupPreRollSamples=baseline.requiredStartupPreRollSamples(p.stretchRatio);
+                            baseline.processBlock(in,out0,2,frames,p);
+                            const double oldUs=micros(juce::Time::getHighResolutionTicks()-oldStart);
+                            const auto newStart=juce::Time::getHighResolutionTicks();
+                            int lead=0;
+                            bool usedPrepared=false;
+                            if(block==0)
+                            {
+                                // Loop 2 simulates a control edit after preparation;
+                                // loop 3 deliberately has no candidate.
+                                const int generation=loop==2?1:0;
+                                if(candidateLoop==loop && candidateGeneration==generation && candidateLead>0)
+                                {
+                                    active=1-active;lead=candidateLead;++hits;usedPrepared=true;
+                                }
+                                else
+                                {
+                                    if(candidateLoop==loop)++stale;else ++missing;
+                                    cores[active].reset();
+                                }
+                                candidateLoop=-1;candidateGeneration=-1;candidateLead=0;
+                            }
+                            auto& core=cores[active];
+                            q.startupPreRollSamples=core.requiredStartupPreRollSamples(q.stretchRatio);
+                            const float* nextInput[]{in[0]+lead,in[1]+lead};
+                            core.processBlock(nextInput,out1,2,frames,q);
+                            const double newUs=micros(juce::Time::getHighResolutionTicks()-newStart);
+                            oldTimes[static_cast<std::size_t>(loop*blocks+block)]=oldUs;
+                            newTimes[static_cast<std::size_t>(loop*blocks+block)]=newUs;
+                            if(usedPrepared)
+                            {
+                                oldHitMax=std::max(oldHitMax,oldUs);newHitMax=std::max(newHitMax,newUs);
+                                if(newUs>budget)++hitOverruns;
+                            }
+                            if(oldUs>budget)++baselineOverruns;
+                            if(newUs>budget)++predictiveOverruns;
+                            if(block==0){oldWrapMax=std::max(oldWrapMax,oldUs);newWrapMax=std::max(newWrapMax,newUs);}
+                            for(int ch=0;ch<2;++ch)
+                                for(int j=0;j<frames;++j)
+                                {
+                                    const float x=out0[ch][j],y=out1[ch][j];
+                                    ++compared;
+                                    if(!std::isfinite(x)||!std::isfinite(y)){++failures;continue;}
+                                    const double delta=std::abs(double(x)-double(y));
+                                    maxDelta=std::max(maxDelta,delta);
+                                    if(delta>1.0e-5)++failures;
+                                }
+                            if(baseline.latencySamples()!=core.latencySamples()
+                                || baseline.activeInputLeadSamples()!=core.activeInputLeadSamples()
+                                || baseline.getCurrentPitchFactor()!=core.getCurrentPitchFactor())++failures;
+
+                            // Prepare the next loop one full callback ahead, on
+                            // the inactive core only. Separate timing; serial fixture.
+                            if(block==blocks-2 && loop+1<loops && loop+1!=3)
+                            {
+                                auto& standby=cores[1-active];
+                                auto future=params(loop+1==2?1:loop+1,nextRamp);
+                                future.startupSeekProfileForTests=&newSeek;
+                                const auto prepStart=juce::Time::getHighResolutionTicks();
+                                standby.reset();
+                                future.startupPreRollSamples=standby.requiredStartupPreRollSamples(future.stretchRatio);
+                                candidateLead=standby.prepareStartupSeekForTests(first,2,future);
+                                const double prepUs=micros(juce::Time::getHighResolutionTicks()-prepStart);
+                                prepMax=std::max(prepMax,prepUs);
+                                if(prepUs>budget)++prepareOverruns;
+                                if(candidateLead<=0 || candidateLead!=future.startupPreRollSamples)++failures;
+                                candidateLoop=loop+1;candidateGeneration=0;++prepared;
+                            }
+                        }
+                    expectEquals(compared,callbacks*frames*2);
+                    expectEquals(hits,3);expectEquals(stale,1);expectEquals(missing,2);
+                    expectEquals(prepared,4);expectEquals(oldSeek.calls,6);expectEquals(newSeek.calls,7);
+                    expectEquals(failures,0);
+                    std::sort(oldTimes.begin(),oldTimes.end());std::sort(newTimes.begin(),newTimes.end());
+                    // Nearest-rank p99 is the maximum for a 48-block cell.
+                    const auto us=[](double v){return juce::String(v,3);};
+                    logMessage("[PLAYLIST-PREDICTIVE-LOOP] rate="+juce::String(static_cast<int>(rate))
+                        +" block="+juce::String(frames)+" mode="+juce::String(mode)
+                        +" callbacks=48 compared="+juce::String(compared)
+                        +" hits="+juce::String(hits)+" stale="+juce::String(stale)
+                        +" missing="+juce::String(missing)+" prepared="+juce::String(prepared)
+                        +" old_overruns="+juce::String(baselineOverruns)+" new_overruns="+juce::String(predictiveOverruns)
+                        +" prep_overruns="+juce::String(prepareOverruns)+" hit_overruns="+juce::String(hitOverruns)
+                        +" old_p99_us="+us(oldTimes.back())+" new_p99_us="+us(newTimes.back())
+                        +" old_hit_max_us="+us(oldHitMax)+" new_hit_max_us="+us(newHitMax)
+                        +" old_wrap_max_us="+us(oldWrapMax)+" new_wrap_max_us="+us(newWrapMax)
+                        +" prep_max_us="+us(prepMax)+" budget_us="+us(budget)
+                        +" max_delta="+juce::String(maxDelta,9)+" failures="+juce::String(failures));
+                }
+    }
+};
+static PlaylistPredictiveLoopProofTests playlistPredictiveLoopProofTests;
+
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
 public:
