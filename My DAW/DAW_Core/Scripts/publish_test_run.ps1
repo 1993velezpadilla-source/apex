@@ -119,6 +119,7 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='NATIVE-PIPELINE'; Max=8; Pattern='^\[PLAYLIST-NATIVE-PIPELINE\] rate=(44100|48000) block=(64|256) reverse=[01] scheduled=[0-9]+ prepared=[0-9]+ published=[0-9]+ hits=[0-9]+ stale_before=[0-9]+ stale_during=[0-9]+ stale_acquire=[0-9]+ missing=[0-9]+ compared=[0-9]+ worker_max_us=[0-9]+[.,][0-9]+ acquire_max_us=[0-9]+[.,][0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='IMMUTABLE-PREROLL'; Max=16; Pattern='^\[PLAYLIST-IMMUTABLE-PREROLL\] rate=(44100|48000) block=(64|256) reverse=[01] mode=[01] pre_roll=[0-9]+ read_compared=[0-9]+ pcm_compared=[0-9]+ padded=[0-9]+ stale=1 max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='NATIVE-DISCOVERY'; Max=3; Pattern='^\[PLAYLIST-NATIVE-DISCOVERY\] tracks=(8|32|64) callbacks=48 calls=[0-9]+ matched=[0-9]+ startups=[0-9]+ overflow=[0-9]+ failures=[0-9]+\z' }
             @{ Name='NATIVE-POOL'; Max=2; Pattern='^\[PLAYLIST-NATIVE-POOL\] rate=(44100|48000) slots=2 prepared=[0-9]+ blocked=[0-9]+ compared=[0-9]+ inline_bytes=[0-9]+ setup_us=[0-9]+[.,][0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }

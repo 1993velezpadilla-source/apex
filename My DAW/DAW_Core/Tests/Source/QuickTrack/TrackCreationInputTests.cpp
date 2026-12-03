@@ -4643,6 +4643,208 @@ public:
 };
 static PlaylistImmutablePreRollTests playlistImmutablePreRollTests;
 
+// End-to-end isolated pipeline using the native cache/input plan, worker
+// admission and fixed ownership pool. The test thread coordinates edits;
+// no waits, cache locks or shared_ptr releases are added to audio callbacks.
+class PlaylistNativePipelineTests final : public juce::UnitTest
+{
+public:
+    PlaylistNativePipelineTests()
+        : juce::UnitTest("playlist.pitch.startup.native.pipeline","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using Core=ClipIndependentPitchCore;
+        using Pool=ClipPreparedHandoffProof<Core>;
+        using Queue=ClipPreparedWorkerProof<16>;
+        using Schedule=ClipPreparedScheduleProof<64,8>;
+        beginTest("Native cached PCM through EDF, queue, worker, handoff and fresh fallback");
+        const auto original=writeStereoWav(0.07f,0.09f,65536,"pipeline_original",true);
+        const auto replacement=writeStereoWav(0.16f,0.12f,65536,"pipeline_replacement",true);
+        struct Cleanup { juce::File a,b; ~Cleanup(){a.getParentDirectory().deleteRecursively();b.getParentDirectory().deleteRecursively();} } cleanup{original,replacement};
+        expect(original.existsAsFile()&&replacement.existsAsFile());
+        if(!original.existsAsFile()||!replacement.existsAsFile())return;
+        const auto frequency=juce::Time::getHighResolutionTicksPerSecond();
+        expect(frequency>0);if(frequency<=0)return;
+        const auto clock=[](){return static_cast<std::uint64_t>(juce::Time::getHighResolutionTicks());};
+        for(double rate:{44100.0,48000.0})
+            for(int frames:{64,256})
+                for(int reverse=0;reverse<2;++reverse)
+                {
+                    AudioFileManager manager;
+                    const ClipID id="native_pipeline";
+                    Pool pool;
+                    Core baseline,fallback;
+                    baseline.prepare(rate,512,2);fallback.prepare(rate,512,2);
+                    for(unsigned i=0;i<2;++i)pool.setupPayload(i).prepare(rate,512,2);
+                    const int capacity=baseline.maxInputPreRollSamples()+5120;
+                    juce::AudioBuffer<float> oldInput(2,capacity),newInput(2,capacity),workerInput(2,capacity);
+                    std::array<float,256> ramp{},l0{},l1{},r0{},r1{};
+                    for(int i=0;i<frames;++i)ramp[static_cast<std::size_t>(i)]=3.0f+0.01f*i;
+                    ClipPitchProcessParams params;
+                    params.sampleRate=static_cast<int>(rate);params.channels=2;
+                    params.pitchSemitones=3.0;params.stretchRatio=1.25;
+                    params.pitchRampData=ramp.data();params.pitchRampLength=frames;
+                    ClipPreparedCostProof<8> costs(1);
+                    int scheduled=0,prepared=0,published=0,hits=0,staleBefore=0,staleDuring=0,staleAcquire=0,missing=0,compared=0,failures=0;
+                    double maxDelta=0.0;
+                    std::uint64_t maxWorkerTicks=0,maxAcquireTicks=0;
+                    for(int scenario=0;scenario<5;++scenario)
+                    {
+                        manager.unloadClip(id);
+                        const auto load=manager.loadForClip(id,original,true);
+                        expect(load.success);if(!load.success)return;
+                        PlaylistImmutablePreRollProof snapshot;
+                        expect(snapshot.capture(manager,id,97,12000,37,reverse!=0,frames,params));
+                        if(!snapshot.source)return;
+                        const auto slot=static_cast<unsigned>(scenario%2);
+                        const ClipPreparedHandoffKey key{static_cast<std::uint64_t>(scenario+1),snapshot.sourceRevision,1,0};
+                        const auto replaceSource=[&]{
+                            manager.unloadClip(id);
+                            return manager.loadForClip(id,replacement,true).success;
+                        };
+                        if(scenario==1&&!replaceSource()){++failures;break;}
+                        Queue queue;
+                        Schedule schedule;
+                        // Wide real-clock deadline is a fixture watchdog, not
+                        // the audio callback budget; do not claim RT timing.
+                        const auto now=clock();
+                        const auto deadline=now+static_cast<std::uint64_t>(frequency)*30;
+                        if(scenario!=4)
+                        {
+                            ClipPreparedScheduleJob job{{key,deadline,1,slot},0,0},selected;
+                            const auto budget=static_cast<std::uint64_t>(frequency)*10;
+                            if(schedule.submit(job)!=Schedule::Submit::Inserted||
+                               schedule.select(now,1,budget,costs,selected)!=Schedule::Select::Ready||
+                               !queue.trySubmit(selected.work)){++failures;break;}
+                            ++scheduled;
+                            std::atomic<int> phase{0};
+                            std::atomic<bool> abort{false};
+                            std::thread worker([&]{
+                                ClipPreparedWorkRequest item;
+                                if(!queue.tryTake(item)){++failures;return;}
+                                auto current=key;current.sourceRevision=manager.getChangeGeneration();
+                                const auto admission=Queue::admit(item,current,clock(),1);
+                                if(admission==Queue::Admission::Stale){++staleBefore;return;}
+                                if(admission!=Queue::Admission::Accepted){++failures;return;}
+                                auto* core=pool.tryBegin(item.slot);
+                                if(!core){++failures;return;}
+                                const auto started=clock();
+                                core->reset();
+                                auto p=snapshot.params();
+                                p.startupPreRollSamples=core->requiredStartupPreRollSamples(p.stretchRatio);
+                                SoundEngine::PitchTimeInputPlan plan;
+                                if(!snapshot.read(p.startupPreRollSamples,0,workerInput,plan)||
+                                   p.startupPreRollSamples<=0||
+                                   core->prepareStartupSeekForTests(workerInput.getArrayOfReadPointers(),2,p)!=p.startupPreRollSamples)
+                                {++failures;pool.cancel(item.slot);return;}
+                                const auto elapsed=clock()-started;
+                                maxWorkerTicks=std::max(maxWorkerTicks,elapsed);
+                                costs.observe(0,std::max<std::uint64_t>(1,elapsed));
+                                ++prepared;
+                                if(scenario==2)
+                                {
+                                    phase.store(1,std::memory_order_release);
+                                    while(phase.load(std::memory_order_acquire)!=2&&!abort.load(std::memory_order_relaxed)&&clock()<deadline)
+                                        std::this_thread::yield();
+                                    if(phase.load(std::memory_order_acquire)!=2||abort.load(std::memory_order_relaxed))
+                                    {++failures;pool.cancel(item.slot);return;}
+                                }
+                                current.sourceRevision=manager.getChangeGeneration();
+                                if(!Queue::canPublish(item,current,clock()))
+                                {++staleDuring;pool.cancel(item.slot);return;}
+                                pool.publish(item.slot,item.key);++published;
+                            });
+                            bool editOK=true;
+                            if(scenario==2)
+                            {
+                                while(phase.load(std::memory_order_acquire)!=1&&clock()<deadline)
+                                    std::this_thread::yield();
+                                if(phase.load(std::memory_order_acquire)==1)editOK=replaceSource();
+                                else editOK=false;
+                                abort.store(!editOK,std::memory_order_relaxed);
+                                phase.store(2,std::memory_order_release);
+                            }
+                            worker.join();
+                            if(!editOK){++failures;break;}
+                            if(scenario==3&&!replaceSource()){++failures;break;}
+                        }
+                        PlaylistImmutablePreRollProof currentSnapshot;
+                        if(!currentSnapshot.capture(manager,id,97,12000,37,reverse!=0,frames,params))
+                        {++failures;break;}
+                        auto current=key;current.sourceRevision=currentSnapshot.sourceRevision;
+                        if(scenario>=1&&scenario<=3)
+                        {
+                            if(snapshot.isCurrent(manager)||snapshot.source==currentSnapshot.source)++failures;
+                        }
+                        else if(!snapshot.isCurrent(manager))++failures;
+
+                        Core* core=nullptr;
+                        const auto acquireStart=clock();
+                        const auto status=pool.tryAcquire(slot,current,core);
+                        maxAcquireTicks=std::max(maxAcquireTicks,clock()-acquireStart);
+                        if(status==Pool::Result::Acquired)
+                        {++hits;if(scenario!=0||!core)++failures;}
+                        else if(status==Pool::Result::Stale)
+                        {++staleAcquire;if(scenario!=3)++failures;}
+                        else {++missing;if(scenario==0||scenario==3)++failures;}
+                        // Both routes render the CURRENT source, never the old
+                        // snapshot on fallback. All reads are bounded.
+                        baseline.reset();
+                        auto p=currentSnapshot.params();
+                        p.startupPreRollSamples=baseline.requiredStartupPreRollSamples(p.stretchRatio);
+                        SoundEngine::PitchTimeInputPlan oldPlan,newPlan;
+                        if(!currentSnapshot.read(p.startupPreRollSamples,0,oldInput,oldPlan))
+                        {++failures;if(status==Pool::Result::Acquired)pool.release(slot);break;}
+                        float* oldOut[]{l0.data(),l1.data()};float* newOut[]{r0.data(),r1.data()};
+                        baseline.processBlock(oldInput.getArrayOfReadPointers(),oldOut,2,frames,p);
+                        auto q=currentSnapshot.params();
+                        if(status==Pool::Result::Acquired&&core)
+                        {
+                            if(!currentSnapshot.read(0,core->activeInputLeadSamples(),newInput,newPlan))
+                            {++failures;pool.release(slot);break;}
+                            core->processBlock(newInput.getArrayOfReadPointers(),newOut,2,frames,q);
+                        }
+                        else
+                        {
+                            fallback.reset();core=&fallback;
+                            q.startupPreRollSamples=fallback.requiredStartupPreRollSamples(q.stretchRatio);
+                            fallback.processBlock(oldInput.getArrayOfReadPointers(),newOut,2,frames,q);
+                        }
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                ++compared;
+                                const float x=oldOut[ch][j],y=newOut[ch][j];
+                                if(!std::isfinite(x)||!std::isfinite(y)){++failures;continue;}
+                                const double delta=std::abs(double(x)-double(y));
+                                maxDelta=std::max(maxDelta,delta);
+                                if(delta>1.0e-5)++failures;
+                            }
+                        if(baseline.latencySamples()!=core->latencySamples()||
+                           baseline.activeInputLeadSamples()!=core->activeInputLeadSamples()||
+                           baseline.getCurrentPitchFactor()!=core->getCurrentPitchFactor())++failures;
+                        if(status==Pool::Result::Acquired)pool.release(slot);
+                    }
+                    expectEquals(scheduled,4);expectEquals(prepared,3);expectEquals(published,2);
+                    expectEquals(hits,1);expectEquals(staleBefore,1);expectEquals(staleDuring,1);
+                    expectEquals(staleAcquire,1);expectEquals(missing,3);
+                    expectEquals(compared,5*frames*2);expectEquals(failures,0);
+                    const auto us=[&](std::uint64_t ticks){return juce::String(double(ticks)*1.0e6/double(frequency),3);};
+                    logMessage("[PLAYLIST-NATIVE-PIPELINE] rate="+juce::String(static_cast<int>(rate))
+                        +" block="+juce::String(frames)+" reverse="+juce::String(reverse)
+                        +" scheduled="+juce::String(scheduled)+" prepared="+juce::String(prepared)
+                        +" published="+juce::String(published)+" hits="+juce::String(hits)
+                        +" stale_before="+juce::String(staleBefore)+" stale_during="+juce::String(staleDuring)
+                        +" stale_acquire="+juce::String(staleAcquire)+" missing="+juce::String(missing)
+                        +" compared="+juce::String(compared)+" worker_max_us="+us(maxWorkerTicks)
+                        +" acquire_max_us="+us(maxAcquireTicks)+" max_delta="+juce::String(maxDelta,9)
+                        +" failures="+juce::String(failures));
+                }
+    }
+};
+static PlaylistNativePipelineTests playlistNativePipelineTests;
+
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
 public:
