@@ -1016,7 +1016,7 @@ public:
 };
 static PlaylistFanoutPairedBenchmark playlistFanoutPairedBenchmark;
 
-juce::File writeStereoWav(float leftLevel, float rightLevel, int numSamples, const juce::String& tag)
+juce::File writeStereoWav(float leftLevel, float rightLevel, int numSamples, const juce::String& tag, bool varying=false)
 {
     const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
         .getChildFile("APEX_TT_" + tag + "_" + juce::Uuid().toString().substring(0, 8));
@@ -1067,8 +1067,8 @@ juce::File writeStereoWav(float leftLevel, float rightLevel, int numSamples, con
             d[idx]     = (uint8_t) (iv & 0xff);
             d[idx + 1] = (uint8_t) ((iv >> 8) & 0xff);
         };
-        putSample(44 + s * 4, leftLevel);
-        putSample(46 + s * 4, rightLevel);
+        putSample(44 + s * 4, varying ? leftLevel*static_cast<float>(0.65*std::sin(s*0.071)+0.35*std::cos(s*0.013)) : leftLevel);
+        putSample(46 + s * 4, varying ? rightLevel*static_cast<float>(0.55*std::cos(s*0.047)+0.45*std::sin(s*0.019)) : rightLevel);
     }
 
     file.replaceWithData(block.getData(), block.getSize());
@@ -2884,6 +2884,128 @@ public:
     }
 };
 static PlaylistActiveResetEquivalenceTests playlistActiveResetEquivalenceTests;
+
+class PlaylistMixedDspGraphTests final : public juce::UnitTest
+{
+public:
+    PlaylistMixedDspGraphTests()
+        : juce::UnitTest("playlist.routing.mixed.dsp.reset","APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Mixed active and identity clips through real segmented graph");
+        constexpr int sourceFrames=65536, callbacks=96, tracks=8, loopLength=1536;
+        constexpr double rate=44100.0;
+        const auto file=writeStereoWav(0.07f,0.09f,sourceFrames,"mixed_dsp_graph",true);
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        const auto frequency=double(juce::Time::getHighResolutionTicksPerSecond());
+        expect(frequency>0.0);if(frequency<=0.0)return;
+        for(int frames:{64,256,512})
+        {
+            std::vector<float> reference(static_cast<std::size_t>(callbacks*frames*2));
+            for(bool reuse:{false,true})
+            {
+                // Fresh engine and hosted processor per path; no DSP state
+                // from the preceding route can contaminate the comparison.
+                EngineHarness h;
+                auto chains=std::make_shared<AudioEngine::PluginChainSnapshotMap>();
+                auto latencies=std::make_shared<AudioEngine::ChainLatencyMap>();
+                PlaylistHostedDelayProcessor* probe=nullptr;
+                std::array<AudioClip*,tracks> clips{};
+                for(int k=0;k<tracks;++k)
+                {
+                    auto* track=h.addTrack("Mixed "+juce::String(k));
+                    auto* clip=h.clips.createAudioClip("Mixed PCM",file);
+                    expect(track && clip);if(!track || !clip)return;
+                    clips[static_cast<std::size_t>(k)]=clip;
+                    const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+                    expect(loaded.success);if(!loaded.success)return;
+                    clip->setTrackID(track->getID());
+                    clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+                    clip->setStartPosition(0);clip->setLength(sourceFrames);
+                    clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+                    if(k==2){clip->setTimePitchMode(DAW::TimePitchModeIds::PitchOnly);clip->setPitchTargetFromUI(3.0f);}
+                    if(k==3){clip->setTimePitchMode(DAW::TimePitchModeIds::Stretch);clip->setTimeStretch(1.25f);}
+                    if(k==4){clip->setTimePitchMode(DAW::TimePitchModeIds::Vocal);clip->setPitchTargetFromUI(-4.0f);clip->setPreserveFormants(true);}
+                    if(k==5){clip->setTimePitchMode(DAW::TimePitchModeIds::Resample);clip->setPitchTargetFromUI(2.0f);}
+                    if(k==6){clip->setTimePitchMode(DAW::TimePitchModeIds::Percussion);clip->setTimeStretch(1.2f);}
+                    if(k==0)
+                    {
+                        auto chain=std::make_shared<PluginChainCore>();chain->prepare(rate,512);
+                        auto plugin=std::make_unique<PlaylistHostedDelayProcessor>();
+                        probe=plugin.get();
+                        const int slot=chain->appendPluginInstanceForTesting(std::move(plugin));
+                        expectEquals(slot,0);if(slot!=0)return;
+                        (*chains)[track->getID()]=chain;
+                        (*latencies)[track->getID()]=chain->totalLatencySamples();
+                    }
+                }
+                h.engine.publishPluginChainsSnapshot(chains);
+                h.engine.publishChainLatencies(latencies);
+                h.engine.markMasterPdcDirty();
+                h.engine.setPlaylistResetReuseForTests(reuse);
+                h.transport.play();h.processBlocks(20);
+                h.transport.setPosition(0);
+                h.transport.setLoopRange(0,loopLength);h.transport.setLooping(true);
+                juce::AudioBuffer<float> buffer(2,frames);
+                const juce::AudioSourceChannelInfo range(buffer);
+                MasterBusEngine master;master.prepare(rate,512);
+                master.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+                master.getDither().setMode(MasterDitherCore::Mode::Off);
+                ClickStateModel clickState;
+                ClickEngineCore click;click.setSubsystems(&h.transport,&clickState);click.prepare(rate,512);
+                ControlRoomEngine room;room.prepare(rate,512);
+                const auto dispatch=[&]{return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);};
+                for(int i=0;i<24;++i)expect(dispatch());
+                const auto before=probe->processed;
+                const double budget=frames*1.0e6/rate;
+                std::array<double,callbacks> times{};
+                int failures=0,overruns=0,compared=0;
+                float peak=0.f,maxDelta=0.f;
+                for(int i=0;i<callbacks;++i)
+                {
+                    // Deterministic parameter edits between callbacks, no
+                    // concurrent publication or message-thread race claimed.
+                    if(i==24)clips[2]->setPitchTargetFromUI(0.0f);
+                    if(i==48)clips[3]->setTimeStretch(1.0f);
+                    if(i==72){clips[2]->setPitchTargetFromUI(-2.0f);clips[3]->setTimeStretch(1.15f);}
+                    const auto pos=h.transport.getPosition();
+                    const auto start=juce::Time::getHighResolutionTicks();
+                    const bool ok=dispatch();
+                    const auto us=(juce::Time::getHighResolutionTicks()-start)*1.0e6/frequency;
+                    times[static_cast<std::size_t>(i)]=us;
+                    if(us>budget)++overruns;
+                    if(!ok || h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
+                    for(int ch=0;ch<2;++ch)
+                        for(int s=0;s<frames;++s)
+                        {
+                            const auto v=buffer.getSample(ch,s);
+                            const auto idx=static_cast<std::size_t>((i*2+ch)*frames+s);
+                            if(!std::isfinite(v)){++failures;continue;}
+                            peak=std::max(peak,std::abs(v));
+                            if(reuse){++compared;maxDelta=std::max(maxDelta,std::abs(v-reference[idx]));}
+                            else reference[idx]=v;
+                        }
+                }
+                h.engine.setPlaylistResetReuseForTests(false);
+                h.transport.stop();
+                expectEquals(failures,0);
+                expect(peak>1.0e-5f);
+                expect(probe->processed==before+int64_t(callbacks)*frames);
+                if(reuse){expectEquals(compared,callbacks*frames*2);expect(maxDelta<=1.0e-5f);}
+                std::sort(times.begin(),times.end());
+                logMessage("[PLAYLIST-MIXED-DSP] tracks=8 block="+juce::String(frames)
+                    +" callbacks=96 mode="+juce::String(reuse?"reuse":"legacy")
+                    +" compared="+juce::String(compared)
+                    +" p50_us="+juce::String((times[47]+times[48])*0.5,3)
+                    +" p99_us="+juce::String(times.back(),3)
+                    +" overruns="+juce::String(overruns)
+                    +" max_delta="+juce::String(maxDelta,9)+" failures="+juce::String(failures));
+            }
+        }
+    }
+};
+static PlaylistMixedDspGraphTests playlistMixedDspGraphTests;
 
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
