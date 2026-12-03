@@ -1,0 +1,41 @@
+name: Windows audio host preflight
+on:
+  push:
+    branches:
+      - tools/windows-audio-host-preflight
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audio-host:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install audio host dependency
+        run: python -m pip install --disable-pip-version-check pedalboard
+      - name: Test synthetic stereo signal
+        shell: pwsh
+        run: |
+          @'
+          import platform
+          import numpy as np
+          import pedalboard as pb
+          from importlib.metadata import version
+          assert platform.system() == "Windows"
+          assert platform.machine().lower() in ("amd64", "x86_64")
+          print("Windows:", platform.platform())
+          print("Pedalboard:", version("pedalboard"))
+          for rate in (44100, 48000):
+              t = np.arange(rate, dtype=np.float64) / rate
+              x = np.stack([0.1*np.sin(2*np.pi*1000*t), 0.05*np.sin(2*np.pi*500*t)]).astype(np.float32)
+              y = pb.Pedalboard([pb.Gain(gain_db=-6)])(x, rate)
+              expected = x * 10**(-6/20)
+              assert y.shape == x.shape
+              assert np.isfinite(y).all()
+              np.testing.assert_allclose(y, expected, rtol=1e-5, atol=1e-7)
+              print(rate, "Hz stereo synthetic gain PASS")
+          print("Synthetic host only; no third-party plugin loaded or activated.")
+          '@ | python -
