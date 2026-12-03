@@ -1113,6 +1113,22 @@ public:
     }
 
     // Optional owner-thread-only diagnostic sink; null for normal playback.
+#if APEX_ENABLE_TEST_HOOKS
+    // Observation only, never a dispatch grant. Owner thread or drained fixture
+    // must install/remove the sink and retain it through the entire callback.
+    struct ParallelShadowObservationForTests
+    {
+        std::uint64_t graphVersion=0, transportEpoch=0;
+        unsigned activeTracks=0, armedTracks=0, hostedTracks=0;
+        unsigned incomingTracks=0, structuralRoots=0;
+        int frames=0;
+        bool valid=false, protectedBlock=true;
+    };
+    void setParallelShadowObservationForTests(ParallelShadowObservationForTests* sink) noexcept
+    {
+        parallelShadowSink_=sink;
+    }
+#endif
     struct PlaylistGraphProfileForTests
     {
         int resets=0, routes=0, clipRenders=0;
@@ -1895,6 +1911,9 @@ private:
     };
     const PlaylistGraphPin* playlistGraphPin_=nullptr; // QA audio thread only
     PlaylistGraphProfileForTests* playlistGraphProfileForTests_=nullptr;
+#if APEX_ENABLE_TEST_HOOKS
+    ParallelShadowObservationForTests* parallelShadowSink_=nullptr;
+#endif
     bool playlistResetReuseForTests_=false;
 
     // C6: monitoring-PDC mode (default Bypass per product decision) and the
@@ -2970,6 +2989,69 @@ private:
     }
 #endif
     // ── Snapshot-based routing processing (audio thread — zero locks) ────
+#if APEX_ENABLE_TEST_HOOKS
+    // Bounded observation of the adopted graph and chain view, not a pin of
+    // mutable clips/plugins/automation/PDC. No DSP, dispatch, allocation or
+    // buffer writes here; all existing serial rendering still runs.
+    void observeParallelShadowForTests(const RoutingSnapshot& snap,int frames,bool playing)
+    {
+        ParallelShadowObservationForTests result;
+        result.graphVersion=snap.version;
+        result.frames=frames;
+        if(transport_)result.transportEpoch=transport_->playlistTransportEpoch();
+        constexpr std::size_t maxNodes=128,maxEdges=4096;
+        if(!tracks_||!transport_||frames<=0||snap.nodes.empty()||
+            snap.nodes.size()>maxNodes||snap.edges.size()>maxEdges||
+            snap.processingOrder.size()!=snap.nodes.size())
+        { *parallelShadowSink_=result;return; }
+        std::array<bool,maxNodes> seen{},incoming{};
+        std::array<std::size_t,maxNodes> rank{};
+        const auto resolve=[&](const juce::String& id)
+        {
+            const auto it=snap.nodeIndexById.find(id);
+            return it!=snap.nodeIndexById.end()&&it->second<snap.nodes.size()&&
+                snap.nodes[it->second].id==id&&!id.isEmpty()?it->second:maxNodes;
+        };
+        for(std::size_t i=0;i<snap.processingOrder.size();++i)
+        {
+            const auto n=resolve(snap.processingOrder[i]);
+            if(n==maxNodes||seen[n])
+            { *parallelShadowSink_=result;return; }
+            seen[n]=true;rank[n]=i;
+        }
+        // Even dormant and retiring routes conservatively constrain roots.
+        for(const auto& edge:snap.edges)
+        {
+            const auto src=resolve(edge.sourceNodeId),dst=resolve(edge.destNodeId);
+            if(src==maxNodes||dst==maxNodes||rank[src]>=rank[dst])
+            { *parallelShadowSink_=result;return; }
+            incoming[dst]=true;
+        }
+        unsigned roots=0;
+        for(std::size_t i=0;i<snap.nodes.size();++i)
+        {
+            const auto& node=snap.nodes[i];
+            if(!node.active||node.type!=RoutingNodeType::Track)continue;
+            const auto* track=tracks_->getTrack(node.trackId);
+            if(!track){*parallelShadowSink_=result;return;}
+            ++result.activeTracks;
+            const bool armed=track->isArmed();
+            if(armed)++result.armedTracks;
+            const bool hosted=pluginChainsBlockSnap_&&
+                pluginChainsBlockSnap_->find(node.trackId)!=pluginChainsBlockSnap_->end();
+            if(hosted)++result.hostedTracks;
+            if(incoming[i])++result.incomingTracks;
+            if(!armed&&!hosted&&!incoming[i]&&track->getRole()==TrackRole::Audio)++roots;
+        }
+        result.protectedBlock=!playing||transport_->isRecording()||
+            liveInputBuffer_!=nullptr||postFaderRecordCaptureEnabled_||
+            offlineStemRenderMask_!=nullptr||result.armedTracks!=0;
+        result.structuralRoots=result.protectedBlock?0:roots;
+        result.valid=true;
+        *parallelShadowSink_=result;
+    }
+#endif
+
     void processWithSnapshot(const RoutingSnapshot* snap,
                              const juce::AudioSourceChannelInfo& output,
                              int numSamples, bool isPlaying,
@@ -3002,6 +3084,10 @@ private:
         // Refresh the per-block plugin-chain view from the published
         // snapshot (C3) — one atomic load per block, then lock-free finds.
         pluginChainsBlockSnap_ = playlistGraphPin_ ? playlistGraphPin_->chains : getPluginChainsSnapshotRT();
+#if APEX_ENABLE_TEST_HOOKS
+        if (parallelShadowSink_ != nullptr)
+            observeParallelShadowForTests(*snap,numSamples,isPlaying);
+#endif
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
         // The Reader outlives ALL routed edge processing in this callback.
         // Its destructor only decreases an atomic counter (RCU retirement is

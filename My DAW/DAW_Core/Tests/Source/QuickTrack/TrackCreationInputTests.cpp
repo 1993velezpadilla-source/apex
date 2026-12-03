@@ -2885,6 +2885,102 @@ public:
 };
 static PlaylistActiveResetEquivalenceTests playlistActiveResetEquivalenceTests;
 
+#if APEX_ENABLE_TEST_HOOKS
+class ParallelShadowObservationTests final : public juce::UnitTest
+{
+public:
+    ParallelShadowObservationTests():juce::UnitTest("parallel.shadow.observation.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        beginTest("Observe actual adopted routing without dispatching a second DSP pass");
+        constexpr int frames=256, blocks=8;
+        const auto file=writeStereoWav(0.2f,0.35f,4096,"parallel_shadow_observation");
+        struct Cleanup { juce::File file; ~Cleanup(){file.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        std::array<float,blocks*frames*2> baseline{},observed{};
+        const auto run=[&](bool enable,auto& captured)
+        {
+            EngineHarness h;
+            auto* source=h.addTrack("Shadow source");
+            auto* target=h.addTrack("Shadow hosted");
+            auto* independent=h.addTrack("Shadow independent");
+            expect(source&&target&&independent);if(!source||!target||!independent)return false;
+            auto* a=h.graph.getNodeByTrackId(source->getID());
+            auto* b=h.graph.getNodeByTrackId(target->getID());
+            expect(a&&b);if(!a||!b)return false;
+            auto* edge=h.graph.connect(a->id,b->id,ConnectionType::Sidechain);
+            expect(edge!=nullptr);if(!edge)return false;
+            h.graph.publishSnapshotOnly();
+            auto* clip=h.clips.createAudioClip("Shadow PCM",file);
+            expect(clip!=nullptr);if(!clip)return false;
+            const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+            expect(loaded.success);if(!loaded.success)return false;
+            clip->setTrackID(source->getID());
+            clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+            clip->setStartPosition(0);clip->setLength(4096);
+            clip->setSourceStartSample(0);clip->setSourceEndSample(4096);
+            clip->setTimePitchMode(DAW::TimePitchModeIds::Resample);
+            h.engine.prewarmClipDSP(clip->getID());
+            auto chain=std::make_shared<PluginChainCore>();
+            chain->prepare(44100.0,512);
+            auto plugin=std::make_unique<PlaylistHostedDelayProcessor>();
+            auto* probe=plugin.get();
+            const int slot=chain->appendPluginInstanceForTesting(std::move(plugin));
+            expectEquals(slot,0);if(slot!=0)return false;
+            auto chains=std::make_shared<AudioEngine::PluginChainSnapshotMap>();
+            (*chains)[target->getID()]=chain;
+            auto latencies=std::make_shared<AudioEngine::ChainLatencyMap>();
+            (*latencies)[target->getID()]=chain->totalLatencySamples();
+            h.engine.publishPluginChainsSnapshot(chains);
+            h.engine.publishChainLatencies(latencies);
+            h.engine.markMasterPdcDirty();
+            AudioEngine::ParallelShadowObservationForTests sink;
+            if(enable)h.engine.setParallelShadowObservationForTests(&sink);
+            h.transport.setPosition(0);h.transport.play();
+            juce::AudioBuffer<float> out(2,frames);
+            for(int block=0;block<blocks;++block)
+            {
+                const auto before=h.transport.getPosition();
+                const auto processed=probe->processed;
+                h.processInto(out);
+                expect(h.transport.getPosition()==before+frames);
+                expect(probe->processed==processed+frames);
+                for(int ch=0;ch<2;++ch)for(int i=0;i<frames;++i)
+                    captured[block*frames*2+ch*frames+i]=out.getSample(ch,i);
+                if(enable)
+                {
+                    expect(sink.valid&&!sink.protectedBlock);
+                    expect(sink.graphVersion==h.graph.getSnapshotPublisher().get()->version);
+                    expect(sink.transportEpoch==h.transport.playlistTransportEpoch());
+                    expectEquals(sink.frames,frames);
+                    expect(sink.activeTracks==3&&sink.hostedTracks==1&&sink.incomingTracks==1);
+                    expect(sink.structuralRoots==2&&sink.armedTracks==0);
+                }
+                else expect(!sink.valid);
+            }
+            if(enable)
+            {
+                source->setArmed(true);h.processInto(out);
+                expect(sink.valid&&sink.protectedBlock&&sink.armedTracks==1&&sink.structuralRoots==0);
+                h.engine.setParallelShadowObservationForTests(nullptr);
+                sink={};h.processInto(out);expect(!sink.valid);
+            }
+            h.transport.stop();return true;
+        };
+        if(!run(false,baseline)||!run(true,observed))return;
+        bool nonzero=false;
+        for(std::size_t i=0;i<baseline.size();++i)
+        {
+            expect(std::isfinite(baseline[i])&&std::isfinite(observed[i]));
+            expectWithinAbsoluteError(observed[i],baseline[i],1.0e-6f);
+            nonzero=nonzero||std::abs(baseline[i])>1.0e-5f;
+        }
+        expect(nonzero);
+    }
+};
+static ParallelShadowObservationTests parallelShadowObservationTests;
+#endif
+
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
 public:
