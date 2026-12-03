@@ -2956,6 +2956,34 @@ public:
         }
         monitorFile.getParentDirectory().deleteRecursively();
 
+        beginTest("Production admission fails closed across every callback eligibility combination");
+        {
+            using Policy=PlaylistCallbackSafetyCore;
+            using Admission=Policy::Admission;
+            int silence=0,legacy=0,candidate=0;
+            for(unsigned mask=0;mask<2048;++mask)
+            {
+                const auto bit=[&](unsigned n){return (mask&(1u<<n))!=0;};
+                const Policy::AdmissionFacts facts{
+                    bit(0),bit(1),bit(2),bit(3),bit(4),bit(5),
+                    bit(6),bit(7),bit(8),bit(9),bit(10)};
+                const auto expected=(mask&7u)!=7u ? Admission::OuterSilence :
+                    mask==2047u ? Admission::SegmentedCandidate : Admission::LegacyOnly;
+                const auto actual=Policy::classifyCandidate(facts);
+                expect(actual==expected);
+                if(actual==Admission::OuterSilence)++silence;
+                else if(actual==Admission::LegacyOnly)++legacy;
+                else ++candidate;
+                const auto production=Policy::productionAdmission(facts);
+                expect(production==(expected==Admission::OuterSilence ?
+                    Admission::OuterSilence : Admission::LegacyOnly));
+            }
+            expectEquals(silence,1792);
+            expectEquals(legacy,255);
+            expectEquals(candidate,1);
+            expect(Policy::classifyCandidate({})==Admission::OuterSilence);
+        }
+
         beginTest("Production gate stays disabled and dispatch outcomes prohibit double DSP");
         using Safety=PlaylistCallbackSafetyCore;
         expect(!Safety::productionEnabled);
