@@ -64,6 +64,52 @@ struct RoutingSnapshot
     std::vector<EdgeSnapshot>  edges;
     std::unordered_map<juce::String, size_t, StringHash> nodeIndexById;
     uint64_t                   version = 0;
+
+    // Built only on the control thread, after all retirement tombstones
+    // have been appended. Store indices, never pointers into movable vectors.
+    std::unordered_map<juce::String, std::vector<size_t>, StringHash> outgoingEdgeIndices;
+    bool outgoingEdgeIndexReady = false;
+
+    void buildOutgoingEdgeIndex()
+    {
+        outgoingEdgeIndexReady = false;
+        outgoingEdgeIndices.clear();
+        outgoingEdgeIndices.reserve(nodes.size());
+        for (size_t i = 0; i < edges.size(); ++i)
+            outgoingEdgeIndices[edges[i].sourceNodeId].push_back(i);
+        outgoingEdgeIndexReady = true;
+    }
+
+    // A non-owning range valid only for the lifetime of the adopted immutable
+    // snapshot. Unindexed hand-built snapshots retain the legacy full scan;
+    // callers still apply their existing source/type/active filters.
+    struct EdgeRange
+    {
+        const std::vector<EdgeSnapshot>* all;
+        const std::vector<size_t>* indices;
+        size_t count;
+        struct Iterator
+        {
+            const std::vector<EdgeSnapshot>* all;
+            const std::vector<size_t>* indices;
+            size_t pos;
+            const EdgeSnapshot& operator*() const noexcept
+            { return (*all)[indices ? (*indices)[pos] : pos]; }
+            Iterator& operator++() noexcept { ++pos; return *this; }
+            bool operator!=(const Iterator& other) const noexcept
+            { return pos != other.pos; }
+        };
+        Iterator begin() const noexcept { return {all, indices, 0}; }
+        Iterator end() const noexcept { return {all, indices, count}; }
+    };
+
+    EdgeRange outgoingEdges(const juce::String& source) const noexcept
+    {
+        if (!outgoingEdgeIndexReady) return {&edges, nullptr, edges.size()};
+        const auto it = outgoingEdgeIndices.find(source);
+        if (it == outgoingEdgeIndices.end()) return {&edges, nullptr, 0};
+        return {&edges, &it->second, it->second.size()};
+    }
 };
 
 } // namespace DAW
