@@ -28,7 +28,8 @@ public:
     {
         std::uint64_t calls = 0;
         std::uint64_t reserveRequests = 0;
-        std::uint64_t insertions = 0;
+        std::uint64_t insertions = 0; // logical audio/sidechain buffers
+        std::uint64_t mapInsertions = 0; // physical paired entries
         std::uint64_t resizeRequests = 0;
     };
     SyncActivity getSyncActivityForTests() const noexcept { return syncActivity_; }
@@ -42,8 +43,7 @@ public:
 
 	void releaseResources()
 	{
-		nodeBuffers_.clear();
-		sidechainBuffers_.clear();
+		buffers_.clear();
 		blockSize_ = 512;
 	}
 
@@ -62,25 +62,27 @@ public:
                 ++syncActivity_.reserveRequests;
             reserveRoutingMapAtLeast(map, nodeCount * 2);
         };
-        reserveTracked(nodeBuffers_);
-        reserveTracked(sidechainBuffers_);
+        reserveTracked(buffers_);
 
 		for (const auto& node : snapshot.nodes)
 		{
 			if (node.id.isEmpty())
 				continue;
 
-            const auto syncBuffer = [&](auto& map)
+            auto result = buffers_.try_emplace(node.id);
+            if (result.second)
             {
-                auto result = map.try_emplace(node.id);
-                if (result.second) ++syncActivity_.insertions;
-                auto& buffer = result.first->second;
+                ++syncActivity_.mapInsertions;
+                syncActivity_.insertions += 2;
+            }
+            const auto syncBuffer = [&](auto& buffer)
+            {
                 if (buffer.getNumChannels() < 2 || buffer.getNumSamples() < capacity)
                     ++syncActivity_.resizeRequests;
                 ensureStereoCapacity(buffer, capacity);
             };
-            syncBuffer(nodeBuffers_);
-            syncBuffer(sidechainBuffers_);
+            syncBuffer(result.first->second.audio);
+            syncBuffer(result.first->second.sidechain);
 		}
 	}
 
@@ -104,15 +106,15 @@ public:
         for (const auto& node : snapshot.nodes)
         {
             if (node.id.isEmpty()) { result.validRequest = false; continue; }
-            const auto inspect = [&](const auto& buffers)
+            const auto it = buffers_.find(node.id);
+            if (it == buffers_.end()) { result.missing += 2; continue; }
+            const auto inspect = [&](const auto& buffer)
             {
-                const auto it = buffers.find(node.id);
-                if (it == buffers.end()) ++result.missing;
-                else if (it->second.getNumChannels() < 2 || it->second.getNumSamples() < capacity)
+                if (buffer.getNumChannels() < 2 || buffer.getNumSamples() < capacity)
                     ++result.undersized;
             };
-            inspect(nodeBuffers_);
-            inspect(sidechainBuffers_);
+            inspect(it->second.audio);
+            inspect(it->second.sidechain);
         }
         return result;
     }
@@ -121,33 +123,32 @@ public:
 	{
 		for (const auto& nodeId : snapshot.processingOrder)
 		{
-			if (auto* buffer = findNodeBuffer(nodeId))
-				buffer->clear(0, numSamples);
-
-			if (auto* buffer = findSidechainBuffer(nodeId))
-				buffer->clear(0, numSamples);
+            const auto it = buffers_.find(nodeId);
+            if (it == buffers_.end()) continue;
+            it->second.audio.clear(0, numSamples);
+            it->second.sidechain.clear(0, numSamples);
 		}
 	}
 
 	void clearAllAudio() noexcept
 	{
-		for (auto& entry : nodeBuffers_)
-			entry.second.clear();
-
-		for (auto& entry : sidechainBuffers_)
-			entry.second.clear();
+        for (auto& entry : buffers_)
+        {
+            entry.second.audio.clear();
+            entry.second.sidechain.clear();
+        }
 	}
 
 	juce::AudioBuffer<float>* findNodeBuffer(const juce::String& nodeId) noexcept
 	{
-		auto it = nodeBuffers_.find(nodeId);
-		return it != nodeBuffers_.end() ? &it->second : nullptr;
+        const auto it = buffers_.find(nodeId);
+        return it != buffers_.end() ? &it->second.audio : nullptr;
 	}
 
 	juce::AudioBuffer<float>* findSidechainBuffer(const juce::String& nodeId) noexcept
 	{
-		auto it = sidechainBuffers_.find(nodeId);
-		return it != sidechainBuffers_.end() ? &it->second : nullptr;
+        const auto it = buffers_.find(nodeId);
+        return it != buffers_.end() ? &it->second.sidechain : nullptr;
 	}
 
 private:
@@ -165,14 +166,20 @@ private:
 	void reserve(int expectedNodeCount)
 	{
 		const auto capacity = (size_t) juce::jmax(8, expectedNodeCount);
-		reserveRoutingMapAtLeast(nodeBuffers_, capacity);
-		reserveRoutingMapAtLeast(sidechainBuffers_, capacity);
+        reserveRoutingMapAtLeast(buffers_, capacity);
 	}
 
     SyncActivity syncActivity_;
 	int blockSize_ = 512;
-	std::unordered_map<juce::String, juce::AudioBuffer<float>, JuceStringHash> nodeBuffers_;
-	std::unordered_map<juce::String, juce::AudioBuffer<float>, JuceStringHash> sidechainBuffers_;
+    // One stable map entry per node; audio and detector storage are still
+    // independent. Rehash preserves references to entries. Entries remain
+    // retained until releaseResources under the existing drained-owner gate.
+    struct BufferPair
+    {
+        juce::AudioBuffer<float> audio;
+        juce::AudioBuffer<float> sidechain;
+    };
+    std::unordered_map<juce::String, BufferPair, JuceStringHash> buffers_;
 };
 
 } // namespace DAW::SoundEngine
