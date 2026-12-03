@@ -4845,6 +4845,145 @@ public:
 };
 static PlaylistNativePipelineTests playlistNativePipelineTests;
 
+class PlaylistPreparedGraphDispatchTests final : public juce::UnitTest
+{
+public:
+    PlaylistPreparedGraphDispatchTests()
+        : juce::UnitTest("playlist.pitch.startup.graph.prepared.dispatch","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        beginTest("Native graph accepts exact prepared state and rejects changed ticket");
+        constexpr int tracks=8,callbacks=48,loopLength=1536,sourceFrames=65536;
+        constexpr double rate=44100.0;
+        const auto file=writeStereoWav(0.07f,0.09f,sourceFrames,"prepared_graph",true);
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        const double hz=double(juce::Time::getHighResolutionTicksPerSecond());
+        expect(hz>0.0);if(hz<=0.0)return;
+        for(int frames:{64,256})
+            for(int mode=0;mode<2;++mode)
+            {
+                std::vector<float> reference(static_cast<std::size_t>(callbacks*frames*2));
+                for(int route=0;route<3;++route)
+                {
+                    EngineHarness h;
+                    AudioClip* active=nullptr;
+                    for(int k=0;k<tracks;++k)
+                    {
+                        auto* track=h.addTrack("Prepared graph "+juce::String(k));
+                        auto* clip=h.clips.createAudioClip("Prepared PCM",file);
+                        expect(track&&clip);if(!track||!clip)return;
+                        const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+                        expect(loaded.success);if(!loaded.success)return;
+                        clip->setTrackID(track->getID());clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+                        clip->setStartPosition(0);clip->setLength(sourceFrames);
+                        clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+                        if(k==0)
+                        {
+                            active=clip;
+                            if(mode==0){clip->setTimePitchMode(DAW::TimePitchModeIds::PitchOnly);clip->setPitchTargetFromUI(3.0f);}
+                            else{clip->setTimePitchMode(DAW::TimePitchModeIds::Stretch);clip->setTimeStretch(1.25f);}
+                        }
+                    }
+                    h.engine.setPlaylistResetReuseForTests(true);
+                    h.transport.play();h.processBlocks(20);h.transport.setPosition(0);
+                    h.transport.setLoopRange(0,loopLength);h.transport.setLooping(true);
+                    juce::AudioBuffer<float> buffer(2,frames);
+                    const juce::AudioSourceChannelInfo range(buffer);
+                    MasterBusEngine master;master.prepare(rate,512);
+                    master.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+                    master.getDither().setMode(MasterDitherCore::Mode::Off);
+                    ClickStateModel clickState;
+                    ClickEngineCore click;click.setSubsystems(&h.transport,&clickState);click.prepare(rate,512);
+                    ControlRoomEngine room;room.prepare(rate,512);
+                    const auto dispatch=[&]{return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);};
+                    for(int i=0;i<loopLength/frames;++i)expect(dispatch());
+                    AudioEngine::PlaylistPreparedGraphDispatchForTests ticket;
+                    ticket.target=active;ticket.position=0;
+                    if(route)
+                    {
+                        ticket.standby=std::make_unique<ClipIndependentPitchCore>();
+                        ticket.standby->prepare(rate,512,2);
+                        ticket.input.setSize(2,ticket.standby->maxInputPreRollSamples());
+                        ticket.captureRequested=true;
+                    }
+                    int compared=0,failures=0,startups=0,followups=0;
+                    double maxDelta=0.0,prepareUs=0.0,attemptUs=0.0;
+                    float peak=0.f;
+                    bool workerPrepared=false;
+                    for(int i=0;i<callbacks;++i)
+                    {
+                        const auto pos=h.transport.getPosition();
+                        AudioEngine::PlaylistGraphProfileForTests profile;
+                        if(route)profile.preparedDispatch=&ticket;
+                        const bool attempting=route&&ticket.armed&&pos==0;
+                        h.engine.setPlaylistGraphProfileForTests(&profile);
+                        const auto start=juce::Time::getHighResolutionTicks();
+                        const bool ok=dispatch();
+                        const double elapsed=(juce::Time::getHighResolutionTicks()-start)*1.0e6/hz;
+                        h.engine.setPlaylistGraphProfileForTests(nullptr);
+                        if(attempting)attemptUs=elapsed;
+                        if(!ok||h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
+                        startups+=profile.startupCalls;
+                        if(ticket.hits>0&&!attempting)++followups;
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                const auto v=buffer.getSample(ch,j);
+                                const auto idx=static_cast<std::size_t>((i*2+ch)*frames+j);
+                                if(!std::isfinite(v)){++failures;continue;}
+                                peak=std::max(peak,std::abs(v));
+                                if(route)
+                                {
+                                    ++compared;
+                                    const auto delta=std::abs(double(v)-double(reference[idx]));
+                                    maxDelta=std::max(maxDelta,delta);
+                                    if(delta>1.0e-5)++failures;
+                                }
+                                else reference[idx]=v;
+                            }
+                        if(route&&ticket.captures==1&&!workerPrepared)
+                        {
+                            int lead=0;
+                            std::thread worker([&]{
+                                const auto started=juce::Time::getHighResolutionTicks();
+                                auto p=ticket.capturedParams();
+                                lead=ticket.standby->prepareStartupSeekForTests(ticket.input.getArrayOfReadPointers(),2,p);
+                                prepareUs=(juce::Time::getHighResolutionTicks()-started)*1.0e6/hz;
+                            });
+                            worker.join();
+                            if(lead!=ticket.preRoll||lead<=0){++failures;break;}
+                            // Corrupt the captured revision after real preparation;
+                            // the engine must keep the original DSP in this case.
+                            if(route==2)++ticket.sourceRevision;
+                            workerPrepared=true;ticket.armed=true;
+                        }
+                    }
+                    h.engine.setPlaylistResetReuseForTests(false);h.transport.stop();
+                    expectEquals(failures,0);expect(peak>1.0e-5f);
+                    if(route)
+                    {
+                        expect(workerPrepared);expectEquals(ticket.captures,1);
+                        expectEquals(ticket.hits,route==1?1:0);
+                        expectEquals(ticket.rejected,route==2?1:0);
+                        expect(!ticket.armed);expectEquals(compared,callbacks*frames*2);
+                        if(route==1)expect(followups>0);
+                    }
+                    logMessage("[PLAYLIST-PREPARED-GRAPH] block="+juce::String(frames)
+                        +" mode="+juce::String(mode)+" route="+juce::String(route)
+                        +" callbacks=48 captures="+juce::String(ticket.captures)
+                        +" hits="+juce::String(ticket.hits)+" rejected="+juce::String(ticket.rejected)
+                        +" followups="+juce::String(followups)+" startups="+juce::String(startups)
+                        +" compared="+juce::String(compared)+" prepare_us="+juce::String(prepareUs,3)
+                        +" attempt_us="+juce::String(attemptUs,3)+" max_delta="+juce::String(maxDelta,9)
+                        +" failures="+juce::String(failures));
+                }
+            }
+    }
+};
+static PlaylistPreparedGraphDispatchTests playlistPreparedGraphDispatchTests;
+
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
 public:
