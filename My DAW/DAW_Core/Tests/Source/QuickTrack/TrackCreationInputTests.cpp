@@ -2298,6 +2298,113 @@ public:
 };
 static PlaylistControlledPublicationTests playlistControlledPublicationTests;
 
+class PlaylistDenseGraphStressTests final : public juce::UnitTest
+{
+public:
+    PlaylistDenseGraphStressTests()
+        : juce::UnitTest("playlist.routing.dense.stress", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Dense real graph segmented playback, transport and finite PCM");
+        constexpr int measured=128, warmup=24, loopLength=192, sourceFrames=65536;
+        constexpr double rate=44100.0;
+        const auto file=writeStereoWav(0.005f,0.008f,sourceFrames,"dense_graph");
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        const auto frequency=double(juce::Time::getHighResolutionTicksPerSecond());
+        expect(frequency>0.0);if(frequency<=0.0)return;
+        for(int tracks:{16,32})
+            for(int frames:{64,256,512})
+            {
+                EngineHarness h;
+                auto chains=std::make_shared<AudioEngine::PluginChainSnapshotMap>();
+                auto latencies=std::make_shared<AudioEngine::ChainLatencyMap>();
+                PlaylistHostedDelayProcessor* probe=nullptr;
+                for(int k=0;k<tracks;++k)
+                {
+                    auto* track=h.addTrack("Dense "+juce::String(k));
+                    auto* clip=h.clips.createAudioClip("Dense PCM",file);
+                    expect(track && clip);if(!track || !clip)return;
+                    const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+                    expect(loaded.success);if(!loaded.success)return;
+                    clip->setTrackID(track->getID());clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+                    clip->setStartPosition(0);clip->setLength(sourceFrames);
+                    clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+                    if(k==0)
+                    {
+                        auto chain=std::make_shared<PluginChainCore>();
+                        chain->prepare(rate,512);
+                        auto plugin=std::make_unique<PlaylistHostedDelayProcessor>();
+                        probe=plugin.get();
+                        const auto slot=chain->appendPluginInstanceForTesting(std::move(plugin));
+                        expectEquals(slot,0);if(slot!=0)return;
+                        (*chains)[track->getID()]=chain;
+                        (*latencies)[track->getID()]=chain->totalLatencySamples();
+                    }
+                }
+                h.engine.publishPluginChainsSnapshot(chains);
+                h.engine.publishChainLatencies(latencies);
+                h.engine.markMasterPdcDirty();
+                h.transport.play();h.processBlocks(20);
+                h.transport.setPosition(0);
+                h.transport.setLoopRange(0,loopLength);h.transport.setLooping(true);
+                juce::AudioBuffer<float> buffer(2,frames);
+                const juce::AudioSourceChannelInfo range(buffer);
+                MasterBusEngine master;master.prepare(rate,512);
+                master.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+                master.getDither().setMode(MasterDitherCore::Mode::Off);
+                ClickStateModel clickState;
+                ClickEngineCore click;click.setSubsystems(&h.transport,&clickState);click.prepare(rate,512);
+                ControlRoomEngine room;room.prepare(rate,512);
+                const auto dispatch=[&]{
+                    return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);
+                };
+                for(int i=0;i<warmup;++i)expect(dispatch());
+                const auto initial=h.transport.getPosition();
+                const auto processedBefore=probe->processed;
+                const double budget=frames*1.0e6/rate;
+                std::array<double,measured> times{};
+                int failures=0,nonfinite=0,overruns=0,segments=0;
+                float peak=0.0f;
+                for(int i=0;i<measured;++i)
+                {
+                    const auto pos=h.transport.getPosition();
+                    if(pos<0 || pos>=loopLength)++failures;
+                    segments+=int(1+(pos+frames-1)/loopLength);
+                    const auto start=juce::Time::getHighResolutionTicks();
+                    const bool ok=dispatch();
+                    const auto end=juce::Time::getHighResolutionTicks();
+                    const auto us=(end-start)*1.0e6/frequency;
+                    times[(size_t)i]=us;
+                    if(us>budget)++overruns;
+                    if(!ok || h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
+                    for(int ch=0;ch<2;++ch)
+                        for(int j=0;j<frames;++j)
+                        {
+                            const auto v=buffer.getSample(ch,j);
+                            if(!std::isfinite(v))++nonfinite;
+                            else peak=std::max(peak,std::abs(v));
+                        }
+                }
+                expectEquals(failures,0);expectEquals(nonfinite,0);
+                expect(peak>1.0e-5f);
+                expect(probe->processed==processedBefore+int64_t(measured)*frames);
+                expect(h.transport.getPosition()==(initial+int64_t(measured)*frames)%loopLength);
+                std::sort(times.begin(),times.end());
+                logMessage("[PLAYLIST-DENSE-STRESS] tracks="+juce::String(tracks)+" block="+juce::String(frames)
+                    +" callbacks=128 segments="+juce::String(segments)
+                    +" p50_us="+juce::String((times[63]+times[64])*0.5,3)
+                    +" p99_us="+juce::String(times[126],3)
+                    +" max_us="+juce::String(times.back(),3)
+                    +" budget_us="+juce::String(budget,3)
+                    +" overruns="+juce::String(overruns)+" failures="+juce::String(failures)
+                    +" nonfinite="+juce::String(nonfinite)+" peak="+juce::String(peak,9));
+                h.transport.stop();
+            }
+    }
+};
+static PlaylistDenseGraphStressTests playlistDenseGraphStressTests;
+
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
 public:
