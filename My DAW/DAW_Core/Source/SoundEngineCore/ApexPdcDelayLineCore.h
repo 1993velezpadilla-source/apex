@@ -28,6 +28,41 @@ public:
 		fadeRemaining_ = 0;
 	}
 
+	// Owner-only, after the previous writer drains. Prepared storage only.
+	// Preserve the complete ring and all transition state; never resize.
+	bool copyPreparedHistoryFrom(const ApexPdcDelayLineCore& source) noexcept
+	{
+		const int capacity = getCapacity();
+		if (capacity <= 0 || capacity != source.getCapacity()
+			|| buffer_.getNumChannels() != 2 || source.buffer_.getNumChannels() != 2)
+			return false;
+		if (this == &source) return true;
+		for (int channel = 0; channel < 2; ++channel)
+			juce::FloatVectorOperations::copy(buffer_.getWritePointer(channel),
+				source.buffer_.getReadPointer(channel), capacity);
+		writePos_ = source.writePos_;
+		delaySamples_ = source.delaySamples_;
+		primed_ = source.primed_;
+		currentReadDelay_ = source.currentReadDelay_;
+		previousReadDelay_ = source.previousReadDelay_;
+		fadeRemaining_ = source.fadeRemaining_;
+		fadeSamples_ = source.fadeSamples_;
+		return true;
+	}
+
+	// Same history reset as prepare(), without setSize or capacity change.
+	bool resetPreparedHistory() noexcept
+	{
+		if (getCapacity() <= 0 || buffer_.getNumChannels() != 2) return false;
+		buffer_.clear();
+		writePos_ = 0;
+		primed_ = 0;
+		currentReadDelay_ = -1;
+		previousReadDelay_ = 0;
+		fadeRemaining_ = 0;
+		return true;
+	}
+
 	/** Arm the delay-change crossfade duration (samples). Call with
 	 *  ~0.005 * sampleRate; idempotent. */
 	void setCrossfadeSamples(int fadeSamples) noexcept
