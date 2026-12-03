@@ -3,6 +3,8 @@
 #include <memory>
 #include <atomic>
 #include <cstdint>
+#include <vector>
+#include <algorithm>
 #include "RoutingSnapshot.h"
 
 // Forward declaration — full include pulled in via RoutingGraph.h users.
@@ -14,7 +16,8 @@ namespace DAW {
  * RoutingSnapshotPublisher — lock-free bridge between message thread and audio thread.
  *
  * Message thread calls publish(graph) after any graph or connection-state change.
- * Audio thread calls get() — zero locks, zero graph pointer dereference.
+ * Audio thread calls get() — atomic shared ownership, no editable graph access.
+ * C++17 atomic shared_ptr operations are not guaranteed lock-free.
  *
  * Pattern mirrors FolderBusStateModel (see Source/FolderBusCore/FolderBusStateModel.h).
  */
@@ -32,7 +35,8 @@ public:
     void publish(const RoutingGraph& graph);
 
     /**
-     * Called from the audio thread.  Zero locks.
+     * Acquire a strong reader reference. Do not resurrect retired generations
+     * via weak_ptr::lock(); retirement assumes no new readers of retired data.
      */
     std::shared_ptr<const RoutingSnapshot> get() const noexcept
     {
@@ -41,9 +45,17 @@ public:
 
 private:
     std::shared_ptr<RoutingSnapshot> snapshot_;
-    // Replaced snapshot held until the next publish (message thread) so the
-    // audio thread is never the last owner of a retired snapshot.
-    std::shared_ptr<RoutingSnapshot> retiredSnapshot_;
+    // Single serialized control writer owns this list. Only reclaim an old
+    // generation when the list is its sole strong owner. Publisher teardown
+    // must occur after readers drain; no weak promotion of retired snapshots.
+    std::vector<std::shared_ptr<RoutingSnapshot>> retiredSnapshots_;
+    void collectRetiredOnControlThread()
+    {
+        retiredSnapshots_.erase(
+            std::remove_if(retiredSnapshots_.begin(), retiredSnapshots_.end(),
+                [](const auto& snapshot) { return snapshot.use_count() == 1; }),
+            retiredSnapshots_.end());
+    }
     uint64_t nextVersion_ = 1;
 };
 

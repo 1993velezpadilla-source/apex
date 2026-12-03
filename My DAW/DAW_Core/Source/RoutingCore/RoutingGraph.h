@@ -708,14 +708,12 @@ inline void RoutingSnapshotPublisher::publish(const RoutingGraph& graph)
         }
     }
 
-    // Publish with an exchange and hold the replaced snapshot in the retired
-    // slot (message thread). The retired snapshot is destroyed at the NEXT
-    // publish on this thread, so the audio thread is never the last owner of
-    // a replaced snapshot in any real cadence (documented residual: two
-    // publishes inside a single audio block, which UI action rates and the
-    // device-preparation gate make unreachable in practice).
-    auto oldSnap = std::atomic_exchange_explicit(&snapshot_, snap, std::memory_order_acq_rel);
-    retiredSnapshot_ = std::move(oldSnap);
+    // Retain the current generation BEFORE exchanging it, so even a failed
+    // retirement-list allocation cannot publish an unowned old generation.
+    // The graph lock serializes publishers; get() can only acquire current.
+    collectRetiredOnControlThread();
+    retiredSnapshots_.push_back(previous);
+    (void)std::atomic_exchange_explicit(&snapshot_, snap, std::memory_order_acq_rel);
 }
 
 } // namespace DAW
