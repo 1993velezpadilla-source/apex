@@ -36,6 +36,8 @@
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
 #include <atomic>
 #include <thread>
+#include <mutex>
+#include <condition_variable>
 #include <vector>
 
 // Vocal Tune is linked from the production implementation in APEXTests.jucer.
@@ -1199,6 +1201,112 @@ public:
     }
 };
 static PlaylistCacheRetirementTests playlistCacheRetirementTests;
+
+class PlaylistConcurrentCacheTests final : public juce::UnitTest
+{
+public:
+    PlaylistConcurrentCacheTests()
+        : juce::UnitTest("playlist.cache.concurrent.qualification","APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Reader survives concurrent replacement, normalize, revert, share, unload and clear");
+        const auto file=writeStereoWav(0.2f,0.35f,4096,"cache_concurrent");
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        {
+            AudioFileManager manager;
+            const auto prepared=manager.prepareAudioFile(file,true);
+            expect(prepared.result.success);if(!prepared.result.success)return;
+            const ClipID id="concurrent-target", source="concurrent-source";
+            constexpr int rounds=72;
+            for(int i=0;i<rounds;++i)
+            {
+                const int operation=i%6;
+                expect(manager.publishPreparedForClip(id,prepared).success);
+                expect(manager.publishPreparedForClip(source,prepared).success);
+                if(operation==2)
+                    expect(manager.normalizePeak(id,0,0,-6.f)==AudioFileManager::NormalizeResult::Applied);
+                auto initial=manager.getCachedAudioSnapshot(id);
+                expect(initial!=nullptr);if(!initial)return;
+                const float oldSample=initial->getBufferRef().getSample(0,128);
+                std::weak_ptr<const AudioFileManager::CachedAudio> old=initial;
+                initial.reset();
+                std::mutex mutex;
+                std::condition_variable cv;
+                bool acquired=false, published=false;
+                bool readerOK=false;
+                std::thread reader([&]()
+                {
+                    auto held=manager.getCachedAudioSnapshot(id);
+                    {
+                        std::lock_guard<std::mutex> lock(mutex);
+                        acquired=true;
+                    }
+                    cv.notify_one();
+                    {
+                        std::unique_lock<std::mutex> lock(mutex);
+                        cv.wait(lock,[&](){return published;});
+                    }
+                    // Read the retained immutable PCM and acquire the newest
+                    // live version only after the publisher has mutated it.
+                    const auto latest=manager.getCachedAudioSnapshot(id);
+                    const bool removed=operation==4 || operation==5;
+                    readerOK=held && held->getBufferRef().getNumSamples()==4096
+                        && held->getBufferRef().getSample(0,128)==oldSample
+                        && (removed ? !latest : latest && latest!=held
+                            && latest->getBufferRef().getNumSamples()==4096);
+                });
+                {
+                    std::unique_lock<std::mutex> lock(mutex);
+                    cv.wait(lock,[&](){return acquired;});
+                }
+                const auto gen=manager.getChangeGeneration();
+                bool success=true;
+                switch(operation)
+                {
+                    case 0: success=manager.publishPreparedForClip(id,prepared).success;break;
+                    case 1: success=manager.normalizePeak(id,0,0,-6.f)==AudioFileManager::NormalizeResult::Applied;break;
+                    case 2: success=manager.togglePeakNormalize(id,0,0,-6.f)==AudioFileManager::NormalizeResult::Applied;break;
+                    case 3: manager.shareForClip(source,id);break;
+                    case 4: manager.unloadClip(id);break;
+                    case 5: manager.clearAll();break;
+                }
+                manager.collectRetiredAudioOnControlThread();
+                const bool retainedWhileHeld=!old.expired();
+                const bool generationAdvanced=manager.getChangeGeneration()>gen;
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    published=true;
+                }
+                cv.notify_one();
+                reader.join();
+                expect(success);
+                expect(generationAdvanced);
+                expect(retainedWhileHeld);
+                expect(readerOK);
+                expect(!old.expired());
+                manager.collectRetiredAudioOnControlThread();
+                expect(old.expired());
+                const auto latest=manager.getCachedAudioSnapshot(id);
+                if(operation<4)
+                {
+                    expect(latest!=nullptr);
+                    if(latest)
+                    {
+                        const auto& pcm=latest->getBufferRef();
+                        const float expectedPeak=operation==1
+                            ? juce::Decibels::decibelsToGain(-6.f)
+                            : prepared.decodedSource->getBufferRef().getMagnitude(1,0,4096);
+                        expectWithinAbsoluteError(pcm.getMagnitude(1,0,4096),expectedPeak,1.0e-5f);
+                    }
+                }
+                else expect(!latest);
+            }
+            logMessage("[PLAYLIST-CACHE-CONCURRENT] rounds=72 operations=6 retained_reader=1");
+        }
+        file.getParentDirectory().deleteRecursively();
+    }
+};
+static PlaylistConcurrentCacheTests playlistConcurrentCacheTests;
 
 // A real JUCE hosted processor, with a physical fixed-delay ring and
 // matching reported latency. No external binary, no mocked audio output.
