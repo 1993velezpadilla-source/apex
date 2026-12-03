@@ -1032,21 +1032,29 @@ public:
             h.processInto(buffer);
             auto counts=h.engine.getResampleReadStateCountsForTesting();
             expect(counts.first==1 && counts.second==1);
+            auto history=h.engine.getClipRenderHistoryCountsForTesting();
+            expect(history.first==1 && history.second==1);
             for(int i=0;i<16;++i)
             {
                 h.transport.setPosition(8192);
                 h.processInto(buffer);
                 counts=h.engine.getResampleReadStateCountsForTesting();
                 expect(counts.first==1 && counts.second==0);
+                history=h.engine.getClipRenderHistoryCountsForTesting();
+                expect(history.first==1 && history.second==0);
                 h.transport.setPosition(0);
                 h.processInto(buffer);
                 counts=h.engine.getResampleReadStateCountsForTesting();
                 expect(counts.first==1 && counts.second==1);
+                history=h.engine.getClipRenderHistoryCountsForTesting();
+                expect(history.first==1 && history.second==1);
             }
             h.transport.stop();
             h.engine.releaseResources();
             counts=h.engine.getResampleReadStateCountsForTesting();
             expect(counts.first==0 && counts.second==0);
+            history=h.engine.getClipRenderHistoryCountsForTesting();
+            expect(history.first==0 && history.second==0);
         }
         file.getParentDirectory().deleteRecursively();
     }

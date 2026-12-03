@@ -116,6 +116,26 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
         }
     }
     catch { Write-Warning "Could not summarize Playlist performance evidence; inspect preserved stdout." }
+    # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
+    try {
+        $diagnosticPatterns = @(
+            @{ Name='STAGES'; Max=8; Pattern='^\[PLAYLIST-STAGES\] tracks=(1|8) block=(64|128|256|512) callbacks=64 segments=[0-9]+ click_mean_us=[0-9]+[.,][0-9]+ graph_guards_mean_us=[0-9]+[.,][0-9]+ master_sum_mean_us=[0-9]+[.,][0-9]+ monitor_mean_us=[0-9]+[.,][0-9]+ residual_mean_us=-?[0-9]+[.,][0-9]+ total_mean_us=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
+            @{ Name='MATCHED'; Max=32; Pattern='^\[PLAYLIST-MATCHED\] path=(legacy|segmented) order=(AB|BA) tracks=(1|8) block=(64|128|256|512) callbacks=64 segments_per_callback=1 rate=44100 p50_us=[0-9]+[.,][0-9]+ p95_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ max_us=[0-9]+[.,][0-9]+ budget_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ failures=[0-9]+ pcm_compared=[01] pcm_max_delta=[0-9]+[.,][0-9]+\z' }
+            @{ Name='ALLOC-CONTROL'; Max=1; Pattern='^\[PLAYLIST-ALLOC-CONTROL\] (clean_dirty=[0-9]+ positive_dirty=[0-9]+ expected=2|unavailable=JUCE_ENABLE_ALLOCATION_HOOKS)\z' }
+            @{ Name='ALLOC'; Max=48; Pattern='^\[PLAYLIST-ALLOC\] mode=(wrap|no_wrap) path=(legacy|segmented)( order=(AB|BA))? tracks=(1|8) block=(64|128|256|512) callbacks=32 dirty_callbacks=[0-9]+ clean_callbacks=[0-9]+ scope=juce_new_delete_current_thread\z' }
+        )
+        foreach ($diagnostic in $diagnosticPatterns) {
+            $rows = @(Select-String -LiteralPath $stdoutPath -Pattern $diagnostic.Pattern -CaseSensitive -ErrorAction Stop | ForEach-Object { $_.Line })
+            if ($rows.Count -gt 0) {
+                Write-Host "[PLAYLIST-$($diagnostic.Name)-EVIDENCE] rows=$($rows.Count) configuration=$Configuration"
+                $rows | Select-Object -First $diagnostic.Max | ForEach-Object { Write-Host $_ }
+                if ($rows.Count -ne $diagnostic.Max) {
+                    Write-Warning "Unexpected Playlist $($diagnostic.Name) row count; inspect preserved stdout."
+                }
+            }
+        }
+    }
+    catch { Write-Warning "Could not summarize Playlist diagnostics; inspect preserved stdout." }
 }
 Write-Host "[evidence] $resultStatus : $runDir"
 if ($resultStatus -eq 'PASS') {

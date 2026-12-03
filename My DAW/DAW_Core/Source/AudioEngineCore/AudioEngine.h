@@ -682,6 +682,14 @@ public:
         return {resampleReadStateMap_.size(), valid};
     }
 
+    std::pair<size_t, size_t> getClipRenderHistoryCountsForTesting() const
+    {
+        size_t valid=0;
+        for (const auto& entry : clipRenderHistory_)
+            if (entry.second.sourceValid) ++valid;
+        return {clipRenderHistory_.size(), valid};
+    }
+
     DeviceLifecycleSnapshotForTesting getDeviceLifecycleSnapshotForTesting() const
     {
         DeviceLifecycleSnapshotForTesting s;
@@ -695,10 +703,10 @@ public:
         s.clipTapeStopCount = clipTapeStopProcessorMap_.size();
         // Identity direct reads invalidate the logical cursor with a path sentinel.
         // Count only live continuity entries; keep map nodes allocated on the audio thread.
-        for (const auto& entry : lastClipRenderEndOffset_)
+        for (const auto& entry : clipRenderHistory_)
         {
-            const auto path = lastClipRenderPath_.find(entry.first);
-            if (path == lastClipRenderPath_.end() || path->second != kIdentityDirectRenderPath)
+            const auto& h=entry.second;
+            if (h.cursorValid && (!h.pathValid || h.path != kIdentityDirectRenderPath))
                 ++s.clipRenderCursorCount;
         }
         s.trackVolumeRampCount = trackVolumeRampMap_.size();
@@ -935,6 +943,7 @@ public:
         lastClipGain_.reserve(kMaxClips);
         clipTapeStopStateMap_.reserve(kMaxClips);
         resampleReadStateMap_.reserve(kMaxClips);
+        clipRenderHistory_.reserve(kMaxClips);
         liveInputMonitorGainByTrack_.reserve(kMaxTracks);
         // Routing edges: reserve buckets so first-use inserts never rehash
         // inside the audio callback. (Per-node first-use allocation is still
@@ -1090,10 +1099,7 @@ public:
         lastClipGain_.clear();
         trackVolumeRampMap_.clear();
         muteFadeMap_.clear();
-        lastClipRenderEndOffset_.clear();
-        lastClipRenderBlock_.clear();
-        lastClipRenderMode_.clear();
-        lastClipRenderPath_.clear();
+        clipRenderHistory_.clear();
     }
 
     // QA-only full-engine segmented dispatch. No ApplicationCore callback,
@@ -1620,18 +1626,21 @@ private:
 
     // Per-clip DSP cores for Mode 1-6 processing (one per unique ClipID)
     std::unordered_map<ClipID, std::unique_ptr<ArrangementEditor::TimePitchDSPCore>, JuceStringHash> clipDspMap_;
-    std::unordered_map<ClipID, SamplePosition, JuceStringHash> lastClipRenderEndOffset_;
-    std::unordered_map<ClipID, uint64_t, JuceStringHash>       lastClipRenderBlock_;
-    std::unordered_map<ClipID, int, JuceStringHash>            lastClipRenderMode_;
-    std::unordered_map<ClipID, bool, JuceStringHash>           lastClipUsingTunedAudio_;
-    std::unordered_map<ClipID, double, JuceStringHash>         lastClipSourceSampleRate_;
     static constexpr int kIdentityDirectRenderPath = std::numeric_limits<int>::min();
-
-    // Tracks which RenderPath last used the per-clip dspCore so we can reset
-    // it when switching between StretchThenPitch and Normal/StretchOnly.
-    // Without this, the dspCore retains Stretch-only WSOLA state when the path
-    // switches back to Normal, causing a reset glitch on the first Normal block.
-    std::unordered_map<ClipID, int, JuceStringHash>            lastClipRenderPath_;
+    // One retained node per clip; validity is independent for source metadata,
+    // fallback cursor and render path. A reset invalidates all three without
+    // destroying nodes or treating an old cursor as current.
+    struct ClipRenderHistory
+    {
+        SamplePosition endOffset = 0;
+        uint64_t block = 0;
+        int mode = 0, path = 0;
+        double sourceRate = 0.0;
+        bool tuned = false, sourceValid = false;
+        bool cursorValid = false, pathValid = false;
+        void setPath(int value) noexcept { path=value; pathValid=true; }
+    };
+    std::unordered_map<ClipID, ClipRenderHistory, JuceStringHash> clipRenderHistory_;
     uint64_t                         processCounter_ = 0;
     int64_t                          pluginPlayheadDebugSampleCounter_ = 0;
     bool                             masterWasProcessed_ = false;
@@ -1861,6 +1870,7 @@ public:
             clipId, AutomationLaneCore::makeClipTapeStopParameterId(clipId));
         clipTapeStopStateMap_.try_emplace(clipId);
         resampleReadStateMap_.try_emplace(clipId);
+        clipRenderHistory_.try_emplace(clipId);
     }
 
 private:
@@ -2384,12 +2394,8 @@ private:
         for (auto& [id, state] : clipTapeStopStateMap_)
             state = {};
 
-        lastClipRenderEndOffset_.clear();
-        lastClipRenderBlock_.clear();
-        lastClipRenderMode_.clear();
-        lastClipRenderPath_.clear();
-        lastClipUsingTunedAudio_.clear();
-        lastClipSourceSampleRate_.clear();
+        for (auto& entry : clipRenderHistory_)
+            entry.second = {};
         // A transport discontinuity invalidates the resample cursor, not its
         // storage. Preserve prewarmed nodes across seeks/loop wraps; the
         // next render re-anchors from engineClipOffset because valid=false.
@@ -3992,20 +3998,20 @@ private:
                 int srcChans = useTunedAudio ? 1 : srcBuf->getNumChannels();
                 double srcRate = useTunedAudio ? tuned.sampleRate : clipAudio.sourceRate;
 
-                const auto tunedStateIt = lastClipUsingTunedAudio_.find(clip->getID());
-                const auto srcRateIt = lastClipSourceSampleRate_.find(clip->getID());
-                const bool tunedStateChanged = tunedStateIt == lastClipUsingTunedAudio_.end()
-                    || tunedStateIt->second != useTunedAudio;
-                const bool srcRateChanged = srcRateIt == lastClipSourceSampleRate_.end()
-                    || std::abs(srcRateIt->second - srcRate) > 0.001;
+                auto& renderHistory = clipRenderHistory_[clip->getID()];
+                const bool tunedStateChanged = !renderHistory.sourceValid
+                    || renderHistory.tuned != useTunedAudio;
+                const bool srcRateChanged = !renderHistory.sourceValid
+                    || std::abs(renderHistory.sourceRate - srcRate) > 0.001;
                 if (tunedStateChanged || srcRateChanged)
                 {
                     FORENSIC_LOG("[VOCAL TUNE SOURCE] clipId=" << clip->getID()
                         << " source=" << (useTunedAudio ? "tuned" : "dry")
                         << " sampleRate=" << juce::String(srcRate, 2)
                         << " samples=" << juce::String(srcTotal));
-                    lastClipUsingTunedAudio_[clip->getID()] = useTunedAudio;
-                    lastClipSourceSampleRate_[clip->getID()] = srcRate;
+                    renderHistory.tuned = useTunedAudio;
+                    renderHistory.sourceRate = srcRate;
+                    renderHistory.sourceValid = true;
                 }
 
                 double srcPerEngineSample = srcRate / sampleRate_;
@@ -4694,7 +4700,7 @@ private:
                         // EXPLICIT RETURN: Bypass the old TimePitchDSPCore fallback path entirely
                         // Record which render path used the dspCore this block so the Normal
                         // fallback can detect a STP→Normal transition and reset accordingly.
-                        lastClipRenderPath_[clip->getID()] = (int)renderPath;
+                        renderHistory.setPath((int)renderPath);
                         return;
                     }
 
@@ -4718,22 +4724,15 @@ private:
                     // If not found, a new one is created (first time per clip).
                     auto& dspCore = getOrCreateClipDSP(clip->getID());
 
-                    const auto lastBlockIt = lastClipRenderBlock_.find(clip->getID());
-                    const auto lastEndIt   = lastClipRenderEndOffset_.find(clip->getID());
-                    const auto lastModeIt  = lastClipRenderMode_.find(clip->getID());
-                    const bool renderedLastBlock = (lastBlockIt != lastClipRenderBlock_.end()
-                                                    && lastBlockIt->second + 1 == processCounter_);
-                    const bool continuousOffset = (lastEndIt != lastClipRenderEndOffset_.end()
-                                                   && lastEndIt->second == engineClipOffset);
-                    const bool sameMode = (lastModeIt != lastClipRenderMode_.end()
-                                           && lastModeIt->second == tpMode);
-                    // Bug 15 fix: also reset if last block used StretchThenPitch path —
-                    // that path sets dspCore to Stretch-only state which is incompatible
-                    // with Normal/StretchOnly full-state processing.
-                    const auto lastPathIt = lastClipRenderPath_.find(clip->getID());
-                    const bool samePath = (lastPathIt == lastClipRenderPath_.end())
-                                       || (lastPathIt->second != (int)RenderPath::StretchThenPitch
-                                           && lastPathIt->second != kIdentityDirectRenderPath);
+                    const bool renderedLastBlock = renderHistory.cursorValid
+                        && renderHistory.block + 1 == processCounter_;
+                    const bool continuousOffset = renderHistory.cursorValid
+                        && renderHistory.endOffset == engineClipOffset;
+                    const bool sameMode = renderHistory.cursorValid && renderHistory.mode == tpMode;
+                    // Preserve the prior path compatibility rule (Bug 15).
+                    const bool samePath = !renderHistory.pathValid
+                        || (renderHistory.path != (int)RenderPath::StretchThenPitch
+                            && renderHistory.path != kIdentityDirectRenderPath);
                     const auto continuityPlan = SoundEngine::ApexFallbackTimePitchContractCore::makeContinuityPlan(
                         renderedLastBlock,
                         continuousOffset,
@@ -4820,7 +4819,7 @@ private:
 
                             // This direct-read path advances no DSP cursor. Mark prior continuity
                             // state invalid without erasing map nodes from the realtime thread.
-                            lastClipRenderPath_[clip->getID()] = kIdentityDirectRenderPath;
+                            renderHistory.setPath(kIdentityDirectRenderPath);
                             continue;
                         }
 
@@ -4896,10 +4895,11 @@ private:
                             processCounter_,
                             tpMode,
                             (int)renderPath);
-                        lastClipRenderEndOffset_[clip->getID()] = renderStatePlan.endOffset;
-                        lastClipRenderBlock_[clip->getID()]     = renderStatePlan.processBlock;
-                        lastClipRenderMode_[clip->getID()]      = renderStatePlan.mode;
-                        lastClipRenderPath_[clip->getID()]      = renderStatePlan.path;
+                        renderHistory.endOffset = renderStatePlan.endOffset;
+                        renderHistory.block = renderStatePlan.processBlock;
+                        renderHistory.mode = renderStatePlan.mode;
+                        renderHistory.cursorValid = true;
+                        renderHistory.setPath(renderStatePlan.path);
                     }
                 }
                 return;
