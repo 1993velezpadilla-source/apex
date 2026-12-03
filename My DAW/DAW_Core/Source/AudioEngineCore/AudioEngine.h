@@ -1113,6 +1113,20 @@ public:
     }
 
     // Optional owner-thread-only diagnostic sink; null for normal playback.
+    // QA-only bounded record of the actual independent render route.
+    // Clip pointers are borrowed identities for a stable, fixture-owned graph;
+    // never retain across graph edits or pass to another thread.
+    struct PlaylistNativeDspDiscoveryForTests
+    {
+        struct Entry { const Clip* clip=nullptr; int preRoll=0, frames=0; };
+        std::array<Entry,64> entries{};
+        unsigned count=0, overflow=0;
+        void record(const Clip* clip,int preRoll,int frames) noexcept
+        {
+            if(count>=entries.size()){++overflow;return;}
+            entries[count++]={clip,preRoll,frames};
+        }
+    };
     struct PlaylistGraphProfileForTests
     {
         int resets=0, routes=0, clipRenders=0;
@@ -1121,6 +1135,7 @@ public:
         int independentResets=0, independentCalls=0, fallbackCalls=0, startupCalls=0;
         int64_t independentResetTicks=0, inputReadTicks=0, independentTicks=0, fallbackTicks=0;
         int64_t startupTicks=0, startupSamples=0, independentMaxTicks=0, fallbackMaxTicks=0;
+        PlaylistNativeDspDiscoveryForTests* nativeDiscovery=nullptr;
     };
     void setPlaylistGraphProfileForTests(PlaylistGraphProfileForTests* sink) noexcept
     {
@@ -4802,6 +4817,8 @@ private:
                             {
                                 const auto elapsed=juce::Time::getHighResolutionTicks()-pitchStart;
                                 ++activeProfile->independentCalls;
+                                if(activeProfile->nativeDiscovery)
+                                    activeProfile->nativeDiscovery->record(clip,pitchParams.startupPreRollSamples,count);
                                 activeProfile->independentTicks+=elapsed;
                                 activeProfile->independentMaxTicks=std::max(activeProfile->independentMaxTicks,elapsed);
                                 if(pitchParams.startupPreRollSamples>0)
