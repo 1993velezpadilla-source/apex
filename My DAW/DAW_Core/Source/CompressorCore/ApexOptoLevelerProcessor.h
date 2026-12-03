@@ -1,6 +1,6 @@
 #pragma once
 
-// APEX Opto 2A — experimental native insert wrapper.
+// APEX Opto 2A â€” experimental native insert wrapper.
 // The DSP is an original optical-inspired prototype, NOT yet a measured
 // 1:1 hardware match. Do not ship this as a production emulation.
 #include <JuceHeader.h>
@@ -112,7 +112,7 @@ public:
         add(PeakReduction, "opto.peak", "Peak Reduction", 0, 100, 0);
         add(Gain, "opto.gain", "Gain (dB)", 0, 29, 0);
         add(Mix, "opto.mix", "Parallel Mix", 0, 100, 100);
-        add(Emphasis, "opto.emphasis", "Sidechain Emphasis", 0, 100, 0);
+        add(Emphasis, "opto.emphasis", "Sidechain Emphasis", 0, 100, 100);
         add(ColorDrive, "opto.drive", "Color Drive", 0.25f, 4.0f, 1.0f);
         add(Limit, "opto.limit", "Limit", 0, 1, 0, true);
         add(ColorEnabled, "opto.color", "Color (Experimental)", 0, 1, 0, true);

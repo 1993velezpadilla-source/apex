@@ -17,7 +17,7 @@ struct OptoParameters
     double peakReduction = 0.0;  // 0..100, musical control, NOT calibrated dB
     double gainDb = 0.0;         // 0..+29 dB, wet branch only
     double mix = 1.0;            // 0=dry, 1=wet; phase aligned / zero latency
-    double emphasis = 0.0;       // 0=maximum sidechain high-pass; 1=flat
+    double emphasis = 1.0;       // 0=maximum sidechain high-pass; 1=flat
     double colorDrive = 1.0;     // normalized saturation drive; not an LA-2A knob
     bool limit = false;          // false=Compress, true=Limit
     bool colorEnabled = true;    // analog-like output stage, bypassable for A/B
@@ -29,7 +29,7 @@ struct OptoParameters
         if (! std::isfinite(p.peakReduction)) p.peakReduction = 0.0;
         if (! std::isfinite(p.gainDb)) p.gainDb = 0.0;
         if (! std::isfinite(p.mix)) p.mix = 1.0;
-        if (! std::isfinite(p.emphasis)) p.emphasis = 0.0;
+        if (! std::isfinite(p.emphasis)) p.emphasis = 1.0;
         if (! std::isfinite(p.colorDrive)) p.colorDrive = 1.0;
         p.peakReduction = std::clamp(p.peakReduction, 0.0, 100.0);
         p.gainDb = std::clamp(p.gainDb, 0.0, 29.0);
@@ -49,7 +49,7 @@ public:
         sampleRate_ = (std::isfinite(sampleRate) && sampleRate >= 8000.0)
                     ? sampleRate : 48000.0;
         latencySamples_ = zeroLatencyMode_ ? 0 : (sampleRate_ <= 48000.0 ? 87 : 119);
-        detectorLookahead_ = latencySamples_ > 0 ? std::min (60, latencySamples_ - 1) : 0;
+        detectorLookahead_ = 0;
         scLowpassCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 1500.0));
         scHighCutCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 9000.0));
         scEnvAttackCoeff_ = timeCoefficient(0.0005);
@@ -111,6 +111,7 @@ public:
         delayIndex_ = 0;
         delayL_.fill (0.0);
         delayR_.fill (0.0);
+        updateBallistics();
     }
     void setDetectorLookaheadSamples (int samples) noexcept
     {
@@ -253,7 +254,8 @@ private:
 
     void updateBallistics() noexcept
     {
-        const double pr = std::clamp(parameters_.peakReduction * 0.01, 0.5, 1.0);
+        const double prRaw = std::clamp (parameters_.peakReduction * 0.01, 0.0, 1.0);
+        const double pr = std::clamp (prRaw, 0.5, 1.0);
         const double pos = (pr - 0.5) / 0.25;
         const int i0 = std::min (1, (int) std::floor (pos));
         const double f = pos - (double) i0;
@@ -293,8 +295,13 @@ private:
                                                : lerp (attackFastComp));
         const double slow = parameters_.limit ? lerp (attackSlowLimit)
                                               : lerp (attackSlowComp);
-        attackFastBaseCoeff_ = timeCoefficient (fast);
-        attackSlowBaseCoeff_ = timeCoefficient (slow);
+        static constexpr double voiceAttack[3] = {0.60, 1.0, 1.40};
+        static constexpr double voiceRelease[3] = {0.80, 1.0, 1.20};
+        const int voice = std::clamp (parameters_.voicing, 0, 2);
+        const double voiceA = voiceAttack[voice];
+        const double voiceR = voiceRelease[voice];
+        attackFastBaseCoeff_ = timeCoefficient (fast * voiceA);
+        attackSlowBaseCoeff_ = timeCoefficient (slow * voiceA);
         attackFastCoeff_ = attackFastBaseCoeff_;
         attackSlowCoeff_ = attackSlowBaseCoeff_;
         adaptiveSamplesUntilRefresh_ = 0;
@@ -303,6 +310,9 @@ private:
         attackSlowWeight_ = parameters_.limit ? lerp (attackSlowWeightLimit)
                                               : lerp (attackSlowWeightComp);
         colorDriveScale_ = std::clamp (0.375 * std::exp (9.9 * (pr - 0.5)), 0.1, 40.0);
+        const double lookaheadSamples = (86.0 - 36.0 * prRaw) * sampleRate_ / 48000.0;
+        detectorLookahead_ = std::clamp ((int) std::lround (lookaheadSamples), 0,
+                                         std::max (0, latencySamples_ - 1));
         const double longWeight = parameters_.limit
             ? (releaseLongWeightLimit[i0] * (1.0 - f) + releaseLongWeightLimit[i0 + 1] * f)
             : 0.0;
@@ -312,7 +322,7 @@ private:
                               + releaseWeight[i0 + 1][i] * f) * (1.0 - longWeight);
             const double tau = (parameters_.limit ? releaseTauLimit[i0][i] : releaseTau[i0][i]) * (1.0 - f)
                              + (parameters_.limit ? releaseTauLimit[i0 + 1][i] : releaseTau[i0 + 1][i]) * f;
-            releaseBaseCoeff_[i] = timeCoefficient (tau);
+            releaseBaseCoeff_[i] = timeCoefficient (tau * voiceR);
             releaseCoeff_[i] = releaseBaseCoeff_[i];
         }
         releaseWeight_[4] = longWeight;

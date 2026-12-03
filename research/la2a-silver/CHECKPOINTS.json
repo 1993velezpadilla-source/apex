@@ -29,6 +29,9 @@
     { "stage": 119, "title": "High-resolution attack capture + residual attribution", "status": "COMPLETE", "evidence": "research/la2a-silver/evidence/stage119/attack_hr.json, attack_1k.json, attack_residual.json" },
     { "stage": 119, "title": "Candidate attack models", "status": "REJECTED", "evidence": "default Color-off path regressed; Stage 118 baseline retained" },
     { "stage": 120, "title": "Detector lookahead + gain-cell reconstruction", "status": "COMPLETE", "evidence": "ApexOptoLevelerCore.h; research/la2a-silver/evidence/stage120" },
-    { "stage": 120, "title": "PR 1.0 Limit recgate -20 dB target", "status": "NOT_MET", "evidence": "improved -11.23 -> -18.19 dB" }
+    { "stage": 120, "title": "PR 1.0 Limit recgate -20 dB target", "status": "NOT_MET", "evidence": "improved -11.23 -> -18.19 dB" },
+    { "stage": 121, "title": "PR-dependent detector lookahead + flat default Emphasis", "status": "COMPLETE", "evidence": "ApexOptoLevelerCore.h; evidence/stage121" },
+    { "stage": 121, "title": "PR 1.0 Limit -20 dB target", "status": "MET", "evidence": "-20.13 dB Color off" },
+    { "stage": 121, "title": "Standalone MSVC DSP regression", "status": "PASS", "evidence": "ApexOptoLevelerCoreTests 11/11 suites" }
   ]
 }

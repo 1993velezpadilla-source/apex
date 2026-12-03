@@ -253,5 +253,34 @@
                          "static_mean_abs_error_db":  0.112,
                          "static_max_abs_error_db":  0.492
                      }
+                 ],
+    "stage121":  [
+                     {
+                         "task":  "Stage 121 PR-dependent lookahead sweep",
+                         "result":  "PASS",
+                         "mapping":  "round(86-36*PR) samples at 48k, time-scaled",
+                         "note":  "PR1 D50, PR0.5 D68."
+                     },
+                     {
+                         "task":  "Stage 121 PR 1.0 Limit recgate null",
+                         "result":  "MET",
+                         "value_db":  -20.13,
+                         "target_db":  -20,
+                         "color":  "off",
+                         "correlation":  0.9952
+                     },
+                     {
+                         "task":  "Stage 121 standalone MSVC DSP tests",
+                         "result":  "PASS",
+                         "suites":  11,
+                         "note":  "Includes zero-latency bypass/continuity gates."
+                     },
+                     {
+                         "task":  "Stage 121 performance",
+                         "result":  "PASS",
+                         "harness_ns_per_sample":  53.03,
+                         "bench_mean_ns_per_sample":  52.97,
+                         "deadline_overruns":  0
+                     }
                  ]
 }
