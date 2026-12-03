@@ -58,6 +58,7 @@ public:
         testProcessorResponseAndReset();
         testAutomationTransitionAndBlockIndependence();
         testRapidRealtimeBandEditsNeverMute();
+        testLinearKernelPublicationOwnership();
         testBypassContract();
         testOutputStageAndPhase9Abi();
         testRealtimeAllocation();
@@ -76,6 +77,61 @@ public:
     }
 
 private:
+    void testLinearKernelPublicationOwnership()
+    {
+        beginTest ("linear FIR publications wait for audio ownership");
+        auto storage = std::make_unique<Processor>();
+        auto& processor = *storage;
+        configureBell (processor, 0, 1000.0f, 3.0f, 1.0f);
+        setUnits (processor, kPhaseModeParameter, 1.0f);
+        processor.prepareToPlay (48000.0, 64);
+
+        auto waitForPublication = [&] (std::uint32_t previous)
+        {
+            for (int attempt = 0; attempt < 1000; ++attempt)
+            {
+                if (processor.linearKernelGenerationForTesting() != previous)
+                    return true;
+                juce::Thread::sleep (5);
+            }
+            return false;
+        };
+        if (! waitForPublication (0))
+        {
+            expect (false, "initial FIR publication timed out");
+            processor.releaseResources();
+            return;
+        }
+        const auto first = processor.linearKernelGenerationForTesting();
+        juce::AudioBuffer<float> block (2, 64);
+        juce::MidiBuffer midi;
+        auto render = [&]
+        {
+            block.clear();
+            processor.processBlock (block, midi);
+        };
+
+        // Edit before the initial publication has been adopted. The first
+        // block adopts it, but cannot give the worker the old audible slot.
+        configureBell (processor, 0, 1500.0f, -6.0f, 2.0f);
+        render();
+        juce::Thread::sleep (100);
+        expect (processor.linearKernelGenerationForTesting() == first,
+                "worker published another FIR while both slots were audible");
+
+        // A second block still leaves most of the 480-sample fade pending.
+        render();
+        juce::Thread::sleep (100);
+        expect (processor.linearKernelGenerationForTesting() == first,
+                "FIR publication advanced before the crossfade completed");
+
+        for (int i = 0; i < 16; ++i)
+            render();
+        expect (waitForPublication (first),
+                "latest coalesced edit was never rebuilt after the fade");
+        processor.releaseResources();
+    }
+
     void testIdentityAndParameterAbi()
     {
         beginTest ("identity and permanent 24-slot parameter ABI");
