@@ -1002,6 +1002,57 @@ public:
 static PlaylistAuditSessionLifecycleTests playlistAuditSessionLifecycleTests;
 
 #if APEX_ENABLE_TEST_HOOKS
+class PlaylistResampleStateRetentionTests final : public juce::UnitTest
+{
+public:
+    PlaylistResampleStateRetentionTests()
+        : juce::UnitTest("playlist.resample.state.retention","APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Resample cursor resets without destroying the retained node");
+        const auto file=writeStereoWav(0.2f,0.35f,4096,"resample_retention");
+        expect(file.existsAsFile());
+        if(!file.existsAsFile())return;
+        {
+            EngineHarness h;
+            auto* track=h.addTrack("Resample retention");
+            auto* clip=h.clips.createAudioClip("Resample PCM",file);
+            expect(track!=nullptr && clip!=nullptr);
+            if(!track || !clip)return;
+            const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+            expect(loaded.success);if(!loaded.success)return;
+            clip->setTrackID(track->getID());
+            clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+            clip->setStartPosition(0);clip->setLength(4096);
+            clip->setSourceStartSample(0);clip->setSourceEndSample(4096);
+            clip->setTimePitchMode(DAW::TimePitchModeIds::Resample);
+            h.transport.play();
+            juce::AudioBuffer<float> buffer(2,512);
+            h.transport.setPosition(0);
+            h.processInto(buffer);
+            auto counts=h.engine.getResampleReadStateCountsForTesting();
+            expect(counts.first==1 && counts.second==1);
+            for(int i=0;i<16;++i)
+            {
+                h.transport.setPosition(8192);
+                h.processInto(buffer);
+                counts=h.engine.getResampleReadStateCountsForTesting();
+                expect(counts.first==1 && counts.second==0);
+                h.transport.setPosition(0);
+                h.processInto(buffer);
+                counts=h.engine.getResampleReadStateCountsForTesting();
+                expect(counts.first==1 && counts.second==1);
+            }
+            h.transport.stop();
+            h.engine.releaseResources();
+            counts=h.engine.getResampleReadStateCountsForTesting();
+            expect(counts.first==0 && counts.second==0);
+        }
+        file.getParentDirectory().deleteRecursively();
+    }
+};
+static PlaylistResampleStateRetentionTests playlistResampleStateRetentionTests;
+
 // A real JUCE hosted processor, with a physical fixed-delay ring and
 // matching reported latency. No external binary, no mocked audio output.
 class PlaylistHostedDelayProcessor final : public juce::AudioPluginInstance

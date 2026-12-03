@@ -673,6 +673,15 @@ public:
         uint64_t routingSnapshotVersion = 0;
     };
 
+    // Owner-thread/drained fixture inspection only; never concurrent with DSP.
+    std::pair<size_t, size_t> getResampleReadStateCountsForTesting() const
+    {
+        size_t valid=0;
+        for (const auto& entry : resampleReadStateMap_)
+            if (entry.second.valid) ++valid;
+        return {resampleReadStateMap_.size(), valid};
+    }
+
     DeviceLifecycleSnapshotForTesting getDeviceLifecycleSnapshotForTesting() const
     {
         DeviceLifecycleSnapshotForTesting s;
@@ -2381,7 +2390,12 @@ private:
         lastClipRenderPath_.clear();
         lastClipUsingTunedAudio_.clear();
         lastClipSourceSampleRate_.clear();
-        resampleReadStateMap_.clear();
+        // A transport discontinuity invalidates the resample cursor, not its
+        // storage. Preserve prewarmed nodes across seeks/loop wraps; the
+        // next render re-anchors from engineClipOffset because valid=false.
+        // releaseResources() still destroys the device-lifetime map.
+        for (auto& entry : resampleReadStateMap_)
+            entry.second = {};
     }
 
     // Call once before graph dispatch for each contiguous live segment.
