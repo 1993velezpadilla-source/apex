@@ -1,0 +1,21 @@
+{
+  "generated": "2026-12-03",
+  "branch": "research/stage115-la2a-silver-native-capture",
+  "base_commit": "1667dac",
+  "checkpoints": [
+    { "stage": 99, "title": "Algorithmic DLL checkpoint", "status": "not_recovered", "note": "Archive not found locally; may be in ChatGPT Library." },
+    { "stage": 102, "title": "GUI parameter analysis", "status": "not_recovered" },
+    { "stage": 103, "title": "Parameter transport", "status": "not_recovered" },
+    { "stage": 104, "title": "Function inventory (11010 entries, unverified)", "status": "not_recovered", "note": "Prior static inventory; not re-validated; invalid instructions noted." },
+    { "stage": 105, "title": "Disassembly issue detection", "status": "not_recovered" },
+    { "stage": 106, "title": "Reproducibility", "status": "not_recovered" },
+    { "stage": 107, "title": "44-capture experimental matrix", "status": "not_recovered" },
+    { "stage": 108, "title": "Silver Capture Kit", "status": "not_recovered" },
+    { "stage": 109, "title": "Windows audio host validation", "status": "not_recovered" },
+    { "stage": 110, "title": "Windows audio host validation (cont.)", "status": "not_recovered" },
+    { "stage": 111, "title": "Installation/dependency check", "status": "not_recovered" },
+    { "stage": 112, "title": "Installation/dependency check (cont.)", "status": "not_recovered" },
+    { "stage": 114, "title": "Native VST3 host in C++", "status": "recovered_from_git", "evidence": "branch tools/windows-audio-host-preflight, commit 571b1286387b93cf2a96fe7eaa9607d1f4fca239; workflow run 47044559118" },
+    { "stage": 115, "title": "Real native LA-2A Silver capture on Legion Go", "status": "COMPLETE", "evidence": "research/la2a-silver/DSP_EVIDENCE.json; tools/apex-vst3-lab" }
+  ]
+}

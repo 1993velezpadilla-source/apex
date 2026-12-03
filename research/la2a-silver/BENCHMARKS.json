@@ -1,0 +1,34 @@
+{
+  "generated": "2026-12-03",
+  "stage": 115,
+  "machine": "Lenovo Legion Go (Windows 11 Home x64)",
+  "benchmarks": [
+    {
+      "task": "VST3 discovery (Silver)",
+      "scan_ms": 556.824,
+      "note": "Cold discovery via JUCE VST3PluginFormat.findAllTypesForFile."
+    },
+    {
+      "task": "Headless instantiation (Silver)",
+      "result": "PASS",
+      "parameters": 2088,
+      "channels": "2 in / 2 out"
+    },
+    {
+      "task": "Offline render 2.5 s @ 48 kHz, block 512",
+      "render_ms": 64.7889,
+      "realtime_factor": 38.6,
+      "note": "Single-process offline; excludes first-touch page-in."
+    },
+    {
+      "task": "CTest fixture self-test",
+      "result": "1/1 PASS",
+      "time_s": 0.08
+    }
+  ],
+  "reproduction": {
+    "host_source": "tools/apex-vst3-lab",
+    "build": "cmake -S tools/apex-vst3-lab -B build -G \"Visual Studio 18 2026\" -A x64 && cmake --build build --config Release",
+    "run_bench": "ApexVst3Lab --capture \"<silver.vst3>\" <outdir> --rate 48000 --block 512 --seconds 2 --signal sine --freq 1000 --amp 0.1 --set \"Peak Reduct=0\" --set \"Gain=0.5\""
+  }
+}

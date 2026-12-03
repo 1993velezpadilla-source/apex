@@ -1,0 +1,105 @@
+{
+  "generated": "2026-12-03",
+  "stage": 115,
+  "plugin": {
+    "name": "UADx LA-2A Silver Compressor",
+    "version": "1.3.16",
+    "uid": "VST3-UADx LA-2A Silver Compressor-87a40868-f6829d4b",
+    "parameter_count": 2088,
+    "buses": "2 in / 2 out",
+    "key_parameters": ["Peak Reduct", "Gain", "Comp/Limit", "Emphasis", "Meter", "Mix", "Power"]
+  },
+  "experiments": [
+    {
+      "id": "exp1_bypass",
+      "signal": "1 kHz sine, amp 0.1 (-20 dBFS), 2 s",
+      "sample_rate": 48000,
+      "block": 512,
+      "settings": { "Mix": 0 },
+      "result": {
+        "dry_rms": 0.0707107,
+        "wet_rms": 0.0707107,
+        "wet_over_dry_rms": 1.0,
+        "thd": 1.49941e-08,
+        "thd_dB": -156.48,
+        "interpretation": "Mix=0 is a true bypass (RMS identical, no measurable distortion)."
+      }
+    },
+    {
+      "id": "exp2_coloration",
+      "signal": "1 kHz sine, amp 0.1 (-20 dBFS), 2 s",
+      "settings": { "Peak Reduct": 0.0, "Gain": 0.5, "Mix": 1.0 },
+      "results": [
+        {
+          "sample_rate": 48000,
+          "block": 512,
+          "wet_rms": 0.375797,
+          "dry_rms": 0.0707107,
+          "wet_over_dry_rms": 5.31458,
+          "gain_dB": 14.51,
+          "thd": 0.00232369,
+          "thd_dB": -52.6764
+        },
+        {
+          "sample_rate": 44100,
+          "block": 512,
+          "wet_rms": 0.375798,
+          "dry_rms": 0.0707107,
+          "wet_over_dry_rms": 5.31458,
+          "gain_dB": 14.51,
+          "thd": 0.00232391,
+          "thd_dB": -52.6756
+        }
+      ],
+      "interpretation": "At minimum peak reduction the unit is not transparent: +14.5 dB applied gain and ~0.23% THD, identical at 44.1/48 kHz."
+    },
+    {
+      "id": "exp3_recovery_1s",
+      "signal": "1 s loud tone then continuous -40 dB probe, total 6 s",
+      "sample_rate": 48000,
+      "block": 512,
+      "settings": { "Peak Reduct": 0.5, "Gain": 0.5 },
+      "tone_rms": 0.239958,
+      "probe_baseline_rms": 0.0037446,
+      "probe_recovery_dB_vs_final": {
+        "0.05s": -1.6514,
+        "0.1s": -1.6604,
+        "0.25s": -1.1768,
+        "0.5s": -0.8247,
+        "1.0s": -0.5362,
+        "2.0s": -0.2334,
+        "5.0s": -0.0053
+      }
+    },
+    {
+      "id": "exp4_recovery_10s",
+      "signal": "10 s loud tone then continuous -40 dB probe, total 16 s",
+      "sample_rate": 48000,
+      "block": 512,
+      "settings": { "Peak Reduct": 0.5, "Gain": 0.5 },
+      "tone_rms": 0.236327,
+      "probe_baseline_rms": 0.00374907,
+      "probe_recovery_dB_vs_final": {
+        "0.05s": -1.8062,
+        "0.1s": -1.8463,
+        "0.25s": -1.3706,
+        "0.5s": -0.9769,
+        "1.0s": -0.6343,
+        "2.0s": -0.2811,
+        "5.0s": -0.0196
+      }
+    }
+  ],
+  "interpretation": [
+    "Real audio processing through the licensed plugin is verified on-device.",
+    "Coloration and gain are sample-rate stable (44.1 vs 48 kHz).",
+    "Gain release is fast early and mildly program dependent between 1 s and 10 s tones.",
+    "Mix=0 bypass correlation anomaly (approx 0.383) suggests unquantified latency; measure in Stage 116.",
+    "Gain normalized 0 mutes output; Peak Reduct 0 / low Gain display as 'Min'."
+  ],
+  "provenance": {
+    "host": "tools/apex-vst3-lab (JUCE 8.0.6)",
+    "raw_wavs_committed": false,
+    "note": "WAV renders of the commercial plugin are kept local and are not published."
+  }
+}
