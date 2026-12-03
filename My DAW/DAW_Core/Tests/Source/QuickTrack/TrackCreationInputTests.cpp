@@ -1104,6 +1104,7 @@ public:
             expect(!retiredHandles[0].expired());
             expect(externalOwner && externalOwner->getBufferRef().getNumSamples()==4096);
             externalOwner.reset();
+            h.audioFiles.collectRetiredAudioOnControlThread();
             expect(retiredHandles[0].expired());
             auto* survivor=dynamic_cast<AudioClip*>(h.clips.getClip(survivorId));
             expect(survivor!=nullptr);if(!survivor)return;
@@ -1124,6 +1125,80 @@ public:
     }
 };
 static PlaylistResampleStateRetentionTests playlistResampleStateRetentionTests;
+
+class PlaylistCacheRetirementTests final : public juce::UnitTest
+{
+public:
+    PlaylistCacheRetirementTests()
+        : juce::UnitTest("playlist.cache.publisher.retirement","APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("More than 256 retired cache versions remain safe for existing readers");
+        const auto file=writeStereoWav(0.2f,0.35f,4096,"cache_retirement");
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        {
+            AudioFileManager manager;
+            const auto prepared=manager.prepareAudioFile(file,true);
+            expect(prepared.result.success);if(!prepared.result.success)return;
+            const ClipID id="retirement-fixture";
+            constexpr int versions=300;
+            std::array<AudioFileManager::CachedAudioHandle,versions> readers;
+            std::array<std::weak_ptr<const AudioFileManager::CachedAudio>,versions> retired;
+            for(int i=0;i<versions;++i)
+            {
+                expect(manager.publishPreparedForClip(id,prepared).success);
+                readers[static_cast<size_t>(i)]=manager.getCachedAudioSnapshot(id);
+                expect(readers[static_cast<size_t>(i)]!=nullptr);
+                retired[static_cast<size_t>(i)]=readers[static_cast<size_t>(i)];
+            }
+            manager.unloadClip(id);
+            expect(!manager.getCachedAudioSnapshot(id));
+            for(const auto& weak:retired)expect(!weak.expired());
+            // This simulates readers dropping ownership on the audio thread;
+            // no retired wrapper may be destroyed by those drops.
+            std::thread reader([&readers](){for(auto& handle:readers)handle.reset();});
+            reader.join();
+            for(const auto& weak:retired)expect(!weak.expired());
+            manager.collectRetiredAudioOnControlThread();
+            for(const auto& weak:retired)expect(weak.expired());
+
+            beginTest("Engine adopts every new cache publication beyond old ring capacity");
+            EngineHarness h;
+            auto* track=h.addTrack("Cache retirement");
+            auto* clip=h.clips.createAudioClip("Cache PCM",file);
+            expect(track!=nullptr && clip!=nullptr);if(!track || !clip)return;
+            const auto clipId=clip->getID();
+            const auto enginePrepared=h.audioFiles.prepareAudioFile(file,true);
+            expect(enginePrepared.result.success);if(!enginePrepared.result.success)return;
+            expect(h.audioFiles.publishPreparedForClip(clipId,enginePrepared).success);
+            clip->setTrackID(track->getID());
+            clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+            clip->setStartPosition(0);clip->setLength(4096);
+            clip->setSourceStartSample(0);clip->setSourceEndSample(4096);
+            h.transport.play();
+            juce::AudioBuffer<float> buffer(2,64);
+            for(int i=0;i<24;++i)h.processInto(buffer);
+            for(int i=0;i<versions;++i)
+            {
+                std::weak_ptr<const AudioFileManager::CachedAudio> previous=h.audioFiles.getCachedAudioSnapshot(clipId);
+                expect(h.audioFiles.publishPreparedForClip(clipId,enginePrepared).success);
+                expect(!previous.expired());
+                h.transport.setPosition(0);
+                h.processInto(buffer);
+                expect(!previous.expired());
+                h.audioFiles.collectRetiredAudioOnControlThread();
+                expect(previous.expired());
+                expect(h.transport.getPosition()==64);
+                for(int ch=0;ch<2;++ch)
+                    for(int sample=0;sample<64;++sample)
+                        expect(std::isfinite(buffer.getSample(ch,sample)));
+            }
+            h.transport.stop();
+        }
+        file.getParentDirectory().deleteRecursively();
+    }
+};
+static PlaylistCacheRetirementTests playlistCacheRetirementTests;
 
 // A real JUCE hosted processor, with a physical fixed-delay ring and
 // matching reported latency. No external binary, no mocked audio output.

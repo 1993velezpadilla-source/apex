@@ -962,8 +962,7 @@ public:
         constexpr size_t kMaxEdges = 4096;
         connectionGainRamps_.reserve(kMaxEdges);
         clipAudioCacheMap_.reserve(kMaxClips);
-        retiredClipAudio_.reserve((size_t) kMaxRetiredClipAudio);
-        retiredClipAudio_.clear();
+        if (audioFiles_) audioFiles_->collectRetiredAudioOnControlThread();
 
         constexpr double liveInputTauSeconds = 0.005;
         liveInputMonitorSmoothingCoeff_ = (float) (1.0 - std::exp(-1.0 / juce::jmax(1.0, sampleRate_ * liveInputTauSeconds)));
@@ -1599,9 +1598,6 @@ private:
         std::uint64_t generation = ~0ull;
     };
     std::unordered_map<ClipID, ClipAudioCacheRef, JuceStringHash> clipAudioCacheMap_;
-    std::vector<AudioFileManager::CachedAudioHandle> retiredClipAudio_;
-    static constexpr int kMaxRetiredClipAudio = 256;
-    int retireWritePos_ = 0;
     float liveInputMonitorSmoothingCoeff_ = 1.0f;
     static constexpr float liveInputMonitorEpsilon_ = 1.0e-5f;
     struct MonitorJumpDiagState
@@ -2281,22 +2277,15 @@ private:
      *  generation. Steady-state blocks do one map find + one atomic load —
      *  no ReadWriteLock (previously taken twice per clip per block).
      *  Re-resolution happens only on the first block after a cache mutation
-     *  (load, normalize, share, unload, clear). Replaced handles are moved
-     *  into a bounded retire ring reclaimed in prepare() (message thread),
-     *  so large CachedAudio destruction never happens on the audio thread. */
+     *  (load, normalize, share, unload, clear). The cache publisher retains
+     *  replaced wrappers before removing their live-map ownership; the
+     *  engine can drop its old reference without a bounded retire ring. */
     const ClipAudioCacheRef& resolveClipAudio(const ClipID& clipId)
     {
         auto& ref = clipAudioCacheMap_[clipId];   // map reserved in prepare(); first-use node insert only
         const std::uint64_t gen = audioFiles_ != nullptr ? audioFiles_->getChangeGeneration() : 0;
         if (ref.generation != gen)
         {
-            if (ref.handle != nullptr)
-            {
-                if ((int) retiredClipAudio_.size() < kMaxRetiredClipAudio)
-                    retiredClipAudio_.push_back(std::move(ref.handle));
-                else
-                    retiredClipAudio_[(size_t)(retireWritePos_++ % kMaxRetiredClipAudio)] = std::move(ref.handle);
-            }
             ref.handle     = audioFiles_ != nullptr ? audioFiles_->getCachedAudioSnapshot(clipId) : nullptr;
             ref.buffer     = ref.handle ? &ref.handle->getBufferRef() : nullptr;
             ref.sourceRate = ref.handle ? ref.handle->sampleRate : 44100.0;
