@@ -119,6 +119,7 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='FANOUT-PAIRED'; Max=3; Pattern='^\[PLAYLIST-FANOUT-PAIRED\] sources=(8|32|128) edges=(32|128|512) trials=8 repeats=64 legacy_visits=[0-9]+ indexed_visits=[0-9]+ legacy_median_us=[0-9]+[.,][0-9]+ indexed_median_us=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='CACHE-ORACLE'; Max=1; Pattern='^\[PLAYLIST-CACHE-ORACLE\] warmup=256 stable_blocks=8 baseline_max_delta=[0-9]+[.,][0-9]+ finite=[01]\z' }
             @{ Name='CACHE-PCM'; Max=1; Pattern='^\[PLAYLIST-CACHE-PCM\] settled_samples=16384 max_delta=[0-9]+[.,][0-9]+ sign_failures=[0-9]+\z' }
             @{ Name='CACHE-STRESS'; Max=1; Pattern='^\[PLAYLIST-CACHE-STRESS\] rounds=128 writes=512 callbacks=256 overlap=[0-9]+ contended_p99_us=[0-9]+[.,][0-9]+ contended_max_us=[0-9]+[.,][0-9]+ settled_p99_us=[0-9]+[.,][0-9]+ settled_max_us=[0-9]+[.,][0-9]+ budget_us=[0-9]+[.,][0-9]+ contended_overruns=[0-9]+ settled_overruns=[0-9]+ publication_failures=[0-9]+ pcm_failures=[0-9]+\z' }
