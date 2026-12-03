@@ -2464,6 +2464,8 @@ public:
                 constexpr int profiled=64;
                 PlaylistSegmentedMonitorProof::StageProfile totals;
                 int64_t wholeTicks=0;
+                std::array<int64_t,profiled> fullTicks{}, graphTicks{};
+                int worstIndex=0, profileOverruns=0;
                 int profileFailures=0, expectedSegments=0;
                 const auto beforeProfile=probe->processed;
                 const auto profilePosition=h.transport.getPosition();
@@ -2475,7 +2477,12 @@ public:
                     const auto start=juce::Time::getHighResolutionTicks();
                     const auto outcome=PlaylistSegmentedMonitorProof::processWithOutcome(
                         h.engine,master,click,room,range,8,&profile);
-                    wholeTicks+=juce::Time::getHighResolutionTicks()-start;
+                    const auto elapsed=juce::Time::getHighResolutionTicks()-start;
+                    wholeTicks+=elapsed;
+                    fullTicks[static_cast<std::size_t>(i)]=elapsed;
+                    graphTicks[static_cast<std::size_t>(i)]=profile.graphAndGuardsTicks;
+                    if(elapsed>fullTicks[static_cast<std::size_t>(worstIndex)])worstIndex=i;
+                    if(elapsed*1.0e6/frequency>budget)++profileOverruns;
                     if(outcome!=PlaylistSegmentedMonitorProof::Outcome::Completed ||
                        h.transport.getPosition()!=(pos+frames)%loopLength)++profileFailures;
                     totals.segments+=profile.segments;
@@ -2500,6 +2507,52 @@ public:
                     +" residual_mean_us="+juce::String(mean(residual),3)
                     +" total_mean_us="+juce::String(mean(wholeTicks),3)
                     +" failures="+juce::String(profileFailures));
+                // Tail attribution uses the same callback's graph interval, not
+                // unrelated percentile samples. With 64 observations nearest-rank
+                // P99 equals the maximum; also report the more stable P95.
+                const auto ticksToUs=[&](int64_t ticks){return ticks*1.0e6/frequency;};
+                const auto worst=static_cast<std::size_t>(worstIndex);
+                const auto worstTotal=fullTicks[worst];
+                const auto worstGraph=graphTicks[worst];
+                std::sort(fullTicks.begin(),fullTicks.end());
+                std::sort(graphTicks.begin(),graphTicks.end());
+                logMessage("[PLAYLIST-DENSE-TAIL] tracks="+juce::String(tracks)
+                    +" block="+juce::String(frames)+" callbacks=64"
+                    +" total_p95_us="+juce::String(ticksToUs(fullTicks[60]),3)
+                    +" total_max_us="+juce::String(ticksToUs(worstTotal),3)
+                    +" graph_p95_us="+juce::String(ticksToUs(graphTicks[60]),3)
+                    +" graph_at_total_max_us="+juce::String(ticksToUs(worstGraph),3)
+                    +" overruns="+juce::String(profileOverruns));
+                // Separate lookup-only experiment using the real ClipManager.
+                // Warm the scratch first; keep locks and allocations outside
+                // the measured interval. This is not a replacement for the
+                // full callback or evidence of a production speedup.
+                if(tracks==32 && frames==64)
+                {
+                    juce::ScopedLock lock(h.clips.getLock());
+                    const auto& all=h.clips.getAllClips();
+                    juce::Array<Clip*> scratch;
+                    scratch.ensureStorageAllocated(all.size());
+                    constexpr int rounds=256;
+                    int lookupFailures=0, matched=0;
+                    int64_t lookupTicks=0;
+                    expectEquals(all.size(),tracks);
+                    for(int i=0;i<rounds;++i)
+                        for(auto* clip:all)
+                        {
+                            const auto t=juce::Time::getHighResolutionTicks();
+                            h.clips.getClipsOnTrack(clip->getTrackID(),scratch);
+                            lookupTicks+=juce::Time::getHighResolutionTicks()-t;
+                            if(scratch.size()!=1 || scratch[0]!=clip)++lookupFailures;
+                            else ++matched;
+                        }
+                    expectEquals(lookupFailures,0);
+                    expectEquals(matched,rounds*tracks);
+                    logMessage("[PLAYLIST-DENSE-LOOKUP] tracks=32 clips="+juce::String(all.size())
+                        +" rounds=256 matched="+juce::String(matched)
+                        +" lookup_per_graph_us="+juce::String(ticksToUs(lookupTicks)/rounds,3)
+                        +" failures="+juce::String(lookupFailures));
+                }
                 h.transport.stop();
             }
     }
