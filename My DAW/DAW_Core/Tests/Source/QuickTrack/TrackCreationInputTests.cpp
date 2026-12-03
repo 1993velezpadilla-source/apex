@@ -1907,6 +1907,58 @@ public:
                     expect(stats.callbacks==static_cast<uint64_t>(measured));
                     expect(stats.engineOverruns==stats.deadlineMisses);
                     expect(elapsed.front()>=0);
+                    // Separate instrumented pass: preserve historical uninstrumented
+                    // [PLAYLIST-PERF] rows and never gate CI on wall-clock speed.
+                    if (segmented)
+                    {
+                        constexpr int profileCallbacks=64;
+                        PlaylistSegmentedMonitorProof::StageProfile totals;
+                        int64_t totalTicks=0;
+                        int expectedSegments=0;
+                        int profileFailures=0;
+                        const auto processedBefore=probe->processed;
+                        for (int i=0;i<profileCallbacks;++i)
+                        {
+                            const auto position=h.transport.getPosition();
+                            expect(position>=0 && position<192);
+                            expectedSegments+=static_cast<int>(1+(position+n-1)/192);
+                            PlaylistSegmentedMonitorProof::StageProfile profile;
+                            const auto start=juce::Time::getHighResolutionTicks();
+                            const auto result=PlaylistSegmentedMonitorProof::processWithOutcome(
+                                h.engine,master,click,room,range,8,&profile);
+                            const auto duration=juce::Time::getHighResolutionTicks()-start;
+                            if (result!=PlaylistSegmentedMonitorProof::Outcome::Completed)
+                                ++profileFailures;
+                            expect(profile.segments==1+(position+n-1)/192);
+                            expect(profile.clickTicks>=0 && profile.graphAndGuardsTicks>=0 &&
+                                   profile.masterAndSumTicks>=0 && profile.monitorTicks>=0);
+                            expect(duration>=profile.clickTicks+profile.graphAndGuardsTicks+
+                                   profile.masterAndSumTicks+profile.monitorTicks);
+                            totals.segments+=profile.segments;
+                            totals.clickTicks+=profile.clickTicks;
+                            totals.graphAndGuardsTicks+=profile.graphAndGuardsTicks;
+                            totals.masterAndSumTicks+=profile.masterAndSumTicks;
+                            totals.monitorTicks+=profile.monitorTicks;
+                            totalTicks+=duration;
+                        }
+                        expectEquals(profileFailures,0);
+                        expectEquals(totals.segments,expectedSegments);
+                        expect(probe->processed==processedBefore+static_cast<int64_t>(profileCallbacks)*n);
+                        const auto meanUs=[&](int64_t ticks){return us(ticks)/profileCallbacks;};
+                        const auto residual=totalTicks-totals.clickTicks-totals.graphAndGuardsTicks-
+                            totals.masterAndSumTicks-totals.monitorTicks;
+                        juce::String profileLine="[PLAYLIST-STAGES] tracks="+juce::String(tracks);
+                        profileLine+=" block="+juce::String(n)+" callbacks="+juce::String(profileCallbacks);
+                        profileLine+=" segments="+juce::String(totals.segments);
+                        profileLine+=" click_mean_us="+juce::String(meanUs(totals.clickTicks),3);
+                        profileLine+=" graph_guards_mean_us="+juce::String(meanUs(totals.graphAndGuardsTicks),3);
+                        profileLine+=" master_sum_mean_us="+juce::String(meanUs(totals.masterAndSumTicks),3);
+                        profileLine+=" monitor_mean_us="+juce::String(meanUs(totals.monitorTicks),3);
+                        profileLine+=" residual_mean_us="+juce::String(meanUs(residual),3);
+                        profileLine+=" total_mean_us="+juce::String(meanUs(totalTicks),3);
+                        profileLine+=" failures="+juce::String(profileFailures);
+                        logMessage(profileLine);
+                    }
                     h.transport.stop();
                     h.engine.publishPluginChainsSnapshot(nullptr);
                 }
