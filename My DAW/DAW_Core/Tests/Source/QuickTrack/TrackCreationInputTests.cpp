@@ -540,6 +540,89 @@ public:
 };
 static PlaylistIncomingSidechainIndexTests playlistIncomingSidechainIndexTests;
 
+class PlaylistNodeOrderIndexTests final : public juce::UnitTest
+{
+public:
+    PlaylistNodeOrderIndexTests()
+        : juce::UnitTest("playlist.routing.node.order.index", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        const auto verify = [this](const RoutingSnapshot& snap)
+        {
+            for (size_t slot = 0; slot < snap.processingOrder.size(); ++slot)
+            {
+                const auto& id = snap.processingOrder[slot];
+                const RoutingSnapshot::NodeSnapshot* expected = nullptr;
+                const auto indexed = snap.nodeIndexById.find(id);
+                if (indexed != snap.nodeIndexById.end() && indexed->second < snap.nodes.size())
+                    expected = &snap.nodes[indexed->second];
+                else
+                    for (const auto& node : snap.nodes)
+                        if (node.id == id) { expected = &node; break; }
+                expect(snap.processingNodeAt(slot) == expected, "Exact legacy node identity at every slot");
+            }
+            expect(snap.processingNodeAt(snap.processingOrder.size()) == nullptr);
+        };
+
+        beginTest("Prepared slots preserve permutations, inactive nodes, missing IDs and duplicates");
+        RoutingSnapshot snap;
+        for (int i = 0; i < 128; ++i)
+        {
+            RoutingSnapshot::NodeSnapshot node;
+            node.id = "node_" + juce::String(i);
+            node.active = i % 3 != 0;
+            node.type = i % 2 == 0 ? RoutingNodeType::Track : RoutingNodeType::Bus;
+            if (i % 5 == 0) snap.nodeIndexById.emplace(node.id, 9999);
+            else if (i % 7 != 0) snap.nodeIndexById.emplace(node.id, snap.nodes.size());
+            snap.nodes.push_back(node);
+        }
+        for (int i = 0; i < 128; ++i)
+            snap.processingOrder.push_back("node_" + juce::String((i * 37) % 128));
+        snap.processingOrder.push_back("absent");
+        snap.processingOrder.push_back("node_0");
+        verify(snap); // missing or invalid hash entries use legacy scan
+        snap.buildProcessingNodeIndex();
+        expect(snap.processingNodeIndexReady);
+        expectEquals((int)snap.processingNodeIndices.size(), 130);
+        verify(snap);
+        expect(snap.processingNodeAt(128) == nullptr);
+        const auto copied = snap;
+        verify(copied);
+        auto moved = std::move(snap);
+        verify(moved);
+        moved.processingNodeIndices.pop_back(); // malformed length falls back
+        verify(moved);
+
+        beginTest("Final published order includes master retirement and old generations");
+        RoutingGraph graph;
+        auto* source = graph.addNode("Source", RoutingNodeType::Track, "source");
+        auto* bus = graph.addNode("Bus", RoutingNodeType::Bus, "bus");
+        expect(source && bus);
+        if (!source || !bus) return;
+        const auto sourceId = source->id, busId = bus->id;
+        expect(graph.connect(sourceId, busId, ConnectionType::Send) != nullptr);
+        const auto old = graph.getSnapshotPublisher().get();
+        expect(old->processingNodeIndexReady);
+        verify(*old);
+        expect(graph.disconnect(sourceId, "master", ConnectionType::Direct));
+        const auto retired = graph.getSnapshotPublisher().get();
+        expect(retired->processingNodeIndexReady);
+        verify(*retired);
+        expect(!retired->processingOrder.empty());
+        if (!retired->processingOrder.empty())
+        {
+            const auto* last = retired->processingNodeAt(retired->processingOrder.size() - 1);
+            expect(last != nullptr && last->id == "master");
+        }
+        graph.publishSnapshotOnly();
+        const auto next = graph.getSnapshotPublisher().get();
+        verify(*next);
+        verify(*retired);
+        verify(*old);
+    }
+};
+static PlaylistNodeOrderIndexTests playlistNodeOrderIndexTests;
+
 // Paired microbenchmark of the exact snapshot traversal used by track fanout.
 // No engine-level CPU claim: graph creation, plugin DSP and audio mixing are
 // deliberately excluded. Both paths visit the SAME immutable edge storage.
