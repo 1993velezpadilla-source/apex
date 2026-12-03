@@ -40,6 +40,9 @@
 #include <condition_variable>
 #include <chrono>
 #include <vector>
+#if APEX_ENABLE_TEST_HOOKS
+#include "../../Research/ParallelFanoutPilot.h"
+#endif
 
 // Vocal Tune is linked from the production implementation in APEXTests.jucer.
 // Do not provide duplicate test-only definitions of its playback methods.
@@ -3105,6 +3108,35 @@ public:
     }
 };
 static ParallelShadowBenchmarkTests parallelShadowBenchmarkTests;
+
+class ParallelFanoutPilotTests final : public juce::UnitTest
+{
+public:
+    ParallelFanoutPilotTests():juce::UnitTest("parallel.fanout.pilot.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        beginTest("Production mix kernels: disjoint destination ownership, exact serial equivalence");
+        try
+        {
+            const auto s=DAW::Research::runParallelFanoutPilot();
+            expect(s.cells==4);
+            expect(s.blocks==512);
+            expect(s.routeCalls==102400);
+            expect(s.pcm==2621440);
+            expect(s.guards==32768);
+            expect(s.failures==0);
+            logMessage("[PARALLEL-FANOUT-PILOT] cells="+juce::String(static_cast<int64_t>(s.cells))
+                +" blocks="+juce::String(static_cast<int64_t>(s.blocks))
+                +" route_calls="+juce::String(static_cast<int64_t>(s.routeCalls))
+                +" pcm_compared="+juce::String(static_cast<int64_t>(s.pcm))
+                +" guards="+juce::String(static_cast<int64_t>(s.guards))
+                +" failures="+juce::String(static_cast<int64_t>(s.failures)));
+        }
+        catch(const std::exception& e){expect(false,juce::String(e.what()));}
+        catch(...){expect(false,"Unexpected fanout pilot exception");}
+    }
+};
+static ParallelFanoutPilotTests parallelFanoutPilotTests;
 #endif
 
 class PlaylistHostedLatencyTests final : public juce::UnitTest
