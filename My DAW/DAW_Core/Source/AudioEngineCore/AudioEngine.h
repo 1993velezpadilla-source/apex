@@ -3441,7 +3441,7 @@ private:
             if (edge.type != ConnectionType::PreSend) continue;
             if (!isStemProgrammeEdgeAllowed(edge)) continue;
 
-            auto* destBufPtr = findNodeBuffer(edge.destNodeId);
+            auto* destBufPtr = routingBuffers_.findDestinationBuffers(edge).audio;
             if (destBufPtr == nullptr) continue;
 
             const float* sendGain = getConnectionGainRamp(edge.id, edge.gain, numSamples);
@@ -3482,7 +3482,7 @@ private:
                 continue;
             if (!isStemProgrammeEdgeAllowed(edge)) continue;
 
-            auto* destBufPtr = findNodeBuffer(edge.destNodeId);
+            auto* destBufPtr = routingBuffers_.findDestinationBuffers(edge).audio;
             if (destBufPtr == nullptr) continue;
 
             const float* routeGain = getConnectionGainRamp(edge.id, edge.gain, numSamples);
@@ -3542,7 +3542,7 @@ private:
             if (edge.type != ConnectionType::Sidechain) continue;
             if (!isStemSidechainEdgeAllowed(edge)) continue;
 
-            auto* scBufPtr = findSidechainBuffer(edge.destNodeId);
+            auto* scBufPtr = routingBuffers_.findDestinationBuffers(edge).sidechain;
             if (scBufPtr == nullptr) continue;
 
             const float* scGain = getConnectionGainRamp(edge.id, edge.gain, numSamples);
@@ -3717,7 +3717,7 @@ private:
             if (edge.type == ConnectionType::Sidechain) continue;
             if (!isStemProgrammeEdgeAllowed(edge)) continue;
 
-            auto* destBufPtr = findNodeBuffer(edge.destNodeId);
+            auto* destBufPtr = routingBuffers_.findDestinationBuffers(edge).audio;
             if (destBufPtr == nullptr) continue;
 
             const float* routeGain = getConnectionGainRamp(edge.id, edge.gain, numSamples);
@@ -3772,7 +3772,7 @@ private:
             if (edge.type != ConnectionType::Sidechain) continue;
             if (!isStemSidechainEdgeAllowed(edge)) continue;
 
-            auto* scBufPtr = findSidechainBuffer(edge.destNodeId);
+            auto* scBufPtr = routingBuffers_.findDestinationBuffers(edge).sidechain;
             if (scBufPtr == nullptr) continue;
 
             const float* scGain = getConnectionGainRamp(edge.id, edge.gain, numSamples);
