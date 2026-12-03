@@ -1116,11 +1116,17 @@ public:
     struct PlaylistGraphProfileForTests
     {
         int resets=0, routes=0, clipRenders=0;
+        int timePitchResetRequests=0, timePitchResetsSkipped=0;
         int64_t resetTicks=0, routeTicks=0, clipTicks=0;
     };
     void setPlaylistGraphProfileForTests(PlaylistGraphProfileForTests* sink) noexcept
     {
         playlistGraphProfileForTests_=sink;
+    }
+
+    void setPlaylistResetReuseForTests(bool enabled) noexcept
+    {
+        playlistResetReuseForTests_=enabled;
     }
 
     // QA-only full-engine segmented dispatch. No ApplicationCore callback,
@@ -1889,6 +1895,7 @@ private:
     };
     const PlaylistGraphPin* playlistGraphPin_=nullptr; // QA audio thread only
     PlaylistGraphProfileForTests* playlistGraphProfileForTests_=nullptr;
+    bool playlistResetReuseForTests_=false;
 
     // C6: monitoring-PDC mode (default Bypass per product decision) and the
     // Reduced-mode compensation cap, computed in prepare().
@@ -2456,11 +2463,24 @@ private:
         prune(clipAudioCacheMap_);
     }
 
+    void resetClipTimePitch(ArrangementEditor::TimePitchDSPCore& dsp)
+    {
+        auto* profile=playlistGraphProfileForTests_;
+        if(profile)++profile->timePitchResetRequests;
+        if(!playlistResetReuseForTests_)
+        {
+            dsp.reset();
+            return;
+        }
+        if(!dsp.resetIfRequiredForTests() && profile)
+            ++profile->timePitchResetsSkipped;
+    }
+
     void resetAllClipDSPState()
     {
         for (auto& [id, dsp] : clipDspMap_)
             if (dsp)
-                dsp->reset();
+                resetClipTimePitch(*dsp);
 
         for (auto& [id, core] : clipPitchCoreMap_)
             if (core)
@@ -4873,7 +4893,7 @@ private:
                     }
 
                     if (continuityPlan.shouldReset)
-                        dspCore.reset();
+                        resetClipTimePitch(dspCore);
 
                     // Publish state if changed
                     if (ac)

@@ -119,6 +119,7 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='RESET-REUSE'; Max=4; Pattern='^\[PLAYLIST-RESET-REUSE\] tracks=32 block=64 callbacks=96 mode=(reuse|legacy) order=(AB|BA) requests=[0-9]+ skipped=[0-9]+ p50_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ pcm_compared=[01] max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='GRAPH-SUBSTAGES'; Max=1; Pattern='^\[PLAYLIST-GRAPH-SUBSTAGES\] tracks=32 block=64 callbacks=96 resets=[0-9]+ reset_callbacks=[0-9]+ steady_callbacks=[0-9]+ reset_callback_mean_us=[0-9]+[.,][0-9]+ steady_callback_mean_us=[0-9]+[.,][0-9]+ reset_mean_per_callback_us=[0-9]+[.,][0-9]+ route_mean_us=[0-9]+[.,][0-9]+ clip_mean_us=[0-9]+[.,][0-9]+ routes=[0-9]+ renders=[0-9]+ failures=[0-9]+\z' }
             @{ Name='DENSE-TAIL'; Max=6; Pattern='^\[PLAYLIST-DENSE-TAIL\] tracks=(16|32) block=(64|256|512) callbacks=64 total_p95_us=[0-9]+[.,][0-9]+ total_max_us=[0-9]+[.,][0-9]+ graph_p95_us=[0-9]+[.,][0-9]+ graph_at_total_max_us=[0-9]+[.,][0-9]+ overruns=[0-9]+\z' }
             @{ Name='DENSE-LOOKUP'; Max=1; Pattern='^\[PLAYLIST-DENSE-LOOKUP\] tracks=32 clips=[0-9]+ rounds=256 matched=[0-9]+ lookup_per_graph_us=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
