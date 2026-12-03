@@ -570,6 +570,22 @@ public:
     double getSampleRate() const noexcept { return sampleRate_; }
     int getBlockSize() const noexcept { return blockSize_; }
 
+    // QA diagnostic only. The caller must own or drain the audio callback;
+    // pdcLines_ is mutable audio-thread state, not a published snapshot.
+    SoundEngine::ApexPluginPdcContractCore::PreparedLineStatus
+    inspectPreparedSidechainLineForTests(const RouteID& route, int expectedDelay,
+                                         int numSamples) const noexcept
+    {
+        using Contract = SoundEngine::ApexPluginPdcContractCore;
+        if (numSamples <= 0) return Contract::PreparedLineStatus::InvalidRequest;
+        const auto it = pdcLines_.find(route);
+        const bool exists = it != pdcLines_.end();
+        const int safeBlock = juce::jmax(juce::jmax(blockSize_, 8192), numSamples);
+        return Contract::inspectPreparedLine(expectedDelay, safeBlock, exists,
+            exists ? it->second.getCapacity() : 0,
+            exists ? it->second.getDelaySamples() : 0);
+    }
+
 #if APEX_ENABLE_TEST_HOOKS
     struct DeviceLifecycleSnapshotForTesting
     {
