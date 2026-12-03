@@ -1800,8 +1800,14 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
             out->getNumChannels() == 2 && bufferToFill.startSample >= 0 &&
             bufferToFill.numSamples > 0 && bufferToFill.startSample <= out->getNumSamples() &&
             bufferToFill.numSamples <= out->getNumSamples() - bufferToFill.startSample);
-        // Capacity, pinned graph/transport and loop plan are deliberately
-        // unknown until a non-mutating production preflight exists.
+        const auto preflight = audioEngine_.inspectPlaylistPreflight(bufferToFill, 8);
+        if (preflight.planKnown)
+            shadow.observe(ShadowPolicy::LoopPlan, preflight.planSupported);
+        // Scratch shortage is a definite blocker. Scratch success does not
+        // certify all plugin, routing or delay-line capacity; leave unknown.
+        if (preflight.scratchKnown && !preflight.scratchReady)
+            shadow.observe(ShadowPolicy::Capacity, false);
+        // Pinned graph/transport and positive full capacity remain unknown.
         recordShadow();
     }
 
