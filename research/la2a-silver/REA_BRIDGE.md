@@ -12,6 +12,7 @@ Local exchange surface between APEX measurements and REA 6.10.1 + Ghidra 12.2.
 - Published sanitized evidence: `research/la2a-silver/evidence/stage116/`.
 - Attack/release rows: `evidence/stage116/ar.json` (no raw curves).
 - Factory/parameter summary: `evidence/stage116/rea_factory.json` (no pseudocode).
+- Core calibration evidence: `evidence/stage116/opto_core_*.json` (header harness).
 - Static manifest summary: automatable order `peak_reduct`, `gain`, `comp_limit`, `emphasis`, `mix`; `power` is bypass.
 
 ## Target

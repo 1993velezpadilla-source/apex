@@ -39,6 +39,10 @@ const emphasis = readIf(evidenceDir, "emphasis.json") ?? [];
 const sweep = readIf(evidenceDir, "sweep.json") ?? [];
 const attackRelease = readIf(evidenceDir, "ar.json") ?? [];
 const factory = readIf(evidenceDir, "rea_factory.json");
+const coreComparison = readIf(evidenceDir, "opto_core_comparison.json");
+const coreBaselineComparison = readIf(evidenceDir, "opto_core_baseline_comparison.json");
+const coreEmphasis = readIf(evidenceDir, "opto_core_emphasis.json");
+const coreColor = readIf(evidenceDir, "opto_core_color.json");
 
 const latencyRuns = fs.readdirSync(evidenceDir, { withFileTypes: true })
   .filter((e) => e.isDirectory() && e.name.startsWith("latency_"))
@@ -64,7 +68,7 @@ const captureDirs = fs.readdirSync(evidenceDir, { withFileTypes: true })
   .sort();
 
 fs.mkdirSync(path.join(outDir, "evidence"), { recursive: true });
-for (const name of ["sweep.json", "sweep_derived.json", "sweep_table.md", "freq.json", "emphasis.json", "ar.json", "rea_factory.json"]) {
+for (const name of ["sweep.json", "sweep_derived.json", "sweep_table.md", "freq.json", "emphasis.json", "ar.json", "rea_factory.json", "opto_core_baseline.json", "opto_core_calibrated.json", "opto_core_baseline_comparison.json", "opto_core_comparison.json", "opto_core_emphasis.json", "opto_core_color.json"]) {
   const src = path.join(evidenceDir, name);
   if (fs.existsSync(src)) fs.copyFileSync(src, path.join(outDir, "evidence", name));
 }
@@ -128,6 +132,12 @@ const stage116 = {
   attack_release_runs: attackRelease.length,
   attack_release: attackRelease,
   factory_parameter_registration: factory,
+  opto_core: {
+    comparison: coreComparison,
+    baseline_comparison: coreBaselineComparison,
+    emphasis: coreEmphasis,
+    color: coreColor,
+  },
   captures: {
     evidence_root: evidenceDir,
     directories: captureDirs,
@@ -155,7 +165,7 @@ fs.writeFileSync(path.join(outDir, "commands.json"), JSON.stringify(commands, nu
 if (publishDir) {
   const publish = path.resolve(publishDir);
   fs.mkdirSync(publish, { recursive: true });
-  for (const name of ["sweep.json", "sweep_derived.json", "sweep_table.md", "freq.json", "emphasis.json", "ar.json", "rea_factory.json"]) {
+  for (const name of ["sweep.json", "sweep_derived.json", "sweep_table.md", "freq.json", "emphasis.json", "ar.json", "rea_factory.json", "opto_core_baseline.json", "opto_core_calibrated.json", "opto_core_baseline_comparison.json", "opto_core_comparison.json", "opto_core_emphasis.json", "opto_core_color.json"]) {
     const src = path.join(evidenceDir, name);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(publish, name));
   }
@@ -188,14 +198,14 @@ Local exchange surface between the APEX measurement harness and REA 6.10.1 + Ghi
 
 ## Read first
 
-- \`plugin.json\` — target binary identity, SHA-256, exports.
-- \`stage116.json\` — Stage 116 numeric evidence: latency, Peak Reduction transfer, frequency response, Emphasis, attack/release, and factory/parameter registration.
-- \`commands.json\` — exact Windows-native REA invocation paths.
+- \`plugin.json\` â€” target binary identity, SHA-256, exports.
+- \`stage116.json\` â€” Stage 116 numeric evidence: latency, Peak Reduction transfer, frequency response, Emphasis, attack/release, and factory/parameter registration.
+- \`commands.json\` â€” exact Windows-native REA invocation paths.
 
 ## Evidence
 
-- \`evidence/\` — sanitized numeric JSON/Markdown; no proprietary binaries or WAV renders.
-- \`analysis/\` — raw REA Evidence JSON for the target; keep local, do not publish wholesale.
+- \`evidence/\` â€” sanitized numeric JSON/Markdown; no proprietary binaries or WAV renders.
+- \`analysis/\` â€” raw REA Evidence JSON for the target; keep local, do not publish wholesale.
 
 ## Local-only inputs
 

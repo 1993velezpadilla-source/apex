@@ -15,9 +15,9 @@ namespace APEX::Compressor
 struct OptoParameters
 {
     double peakReduction = 0.0;  // 0..100, musical control, NOT calibrated dB
-    double gainDb = 0.0;         // 0..+40 dB, wet branch only
+    double gainDb = 0.0;         // 0..+29 dB, wet branch only
     double mix = 1.0;            // 0=dry, 1=wet; phase aligned / zero latency
-    double emphasis = 0.0;       // 0=flat sidechain; 1=low frequencies rejected
+    double emphasis = 0.0;       // 0=maximum sidechain high-pass; 1=flat
     double colorDrive = 1.0;     // normalized saturation drive; not an LA-2A knob
     bool limit = false;          // false=Compress, true=Limit
     bool colorEnabled = true;    // analog-like output stage, bypassable for A/B
@@ -32,7 +32,7 @@ struct OptoParameters
         if (! std::isfinite(p.emphasis)) p.emphasis = 0.0;
         if (! std::isfinite(p.colorDrive)) p.colorDrive = 1.0;
         p.peakReduction = std::clamp(p.peakReduction, 0.0, 100.0);
-        p.gainDb = std::clamp(p.gainDb, 0.0, 40.0);
+        p.gainDb = std::clamp(p.gainDb, 0.0, 29.0);
         p.mix = std::clamp(p.mix, 0.0, 1.0);
         p.emphasis = std::clamp(p.emphasis, 0.0, 1.0);
         p.colorDrive = std::clamp(p.colorDrive, 0.25, 4.0);
@@ -48,24 +48,28 @@ public:
     {
         sampleRate_ = (std::isfinite(sampleRate) && sampleRate >= 8000.0)
                     ? sampleRate : 48000.0;
-        // One optical plugin with three ORIGINAL envelope voicings. These
-        // are musical response choices, not measured Silver/Gray hardware.
-        attackCoeff_ = {timeCoefficient(0.004), timeCoefficient(0.010),
-                        timeCoefficient(0.020)};
-        fastReleaseCoeff_ = {timeCoefficient(0.008), timeCoefficient(0.014),
-                             timeCoefficient(0.030)};
-        // Sidechain high-pass audition is intentionally sidechain-only.
-        scLowpassCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 320.0));
+        latencySamples_ = sampleRate_ <= 48000.0 ? 87 : 119;
+        scLowpassCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 1500.0));
+        scHighCutCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 9000.0));
+        scEnvAttackCoeff_ = timeCoefficient(0.0005);
+        scEnvReleaseCoeff_ = timeCoefficient(0.010);
         memoryAttackCoeff_ = timeCoefficient(1.75);
         memoryReleaseCoeff_ = timeCoefficient(12.0);
         controlCoeff_ = timeCoefficient(0.005);
+        updateBallistics();
         reset();
     }
 
     void reset() noexcept
     {
         fastReduction_ = slowReduction_ = compressionMemory_ = 0.0;
+        releaseState_.fill (0.0);
         scLowL_ = scLowR_ = 0.0;
+        scHighCutL_ = scHighCutR_ = 0.0;
+        scEnvL_ = scEnvR_ = 0.0;
+        delayL_.fill (0.0);
+        delayR_.fill (0.0);
+        delayIndex_ = 0;
         currentMix_ = parameters_.mix;
         currentGain_ = dbToGain(parameters_.gainDb);
         currentColorDrive_ = parameters_.colorDrive;
@@ -73,18 +77,14 @@ public:
         activeMix_ = parameters_.bypass ? 0.0 : 1.0;
         hasProcessed_ = false;
         gainReductionDb_ = 0.0;
-        slowCoeffSamplesUntilRefresh_ = 0;
-        cachedSlowCoeff_ = 1.0;
     }
 
     void setParameters (const OptoParameters& requested) noexcept
     {
         // Call only at a safe control boundary; parent processor owns the
         // atomic parameter snapshot and automation handoff.
-        const int priorVoicing = parameters_.voicing;
         parameters_ = OptoParameters::sanitise(requested);
-        if (priorVoicing != parameters_.voicing)
-            slowCoeffSamplesUntilRefresh_ = 0;
+        updateBallistics();
         // Initial state restore before the first audio block should not
         // manufacture an audible ramp from the factory preset.
         if (!hasProcessed_)
@@ -100,27 +100,32 @@ public:
     OptoParameters getParameters() const noexcept { return parameters_; }
     double getGainReductionDb() const noexcept { return gainReductionDb_; }
     double getCompressionMemory() const noexcept { return compressionMemory_; }
-    static constexpr int latencySamples() noexcept { return 0; }
+    int latencySamples() const noexcept { return latencySamples_; }
 
     void process (float* left, float* right, int frames) noexcept
     {
         if (left == nullptr || frames <= 0) return;
         hasProcessed_ = true;
         const bool stereo = right != nullptr && right != left;
-        const auto voice = static_cast<std::size_t>(parameters_.voicing);
-        const double attack = attackCoeff_[voice];
-        const double release = fastReleaseCoeff_[voice];
         constexpr double epsilon = 1.0e-25;
-        const double thresholdDb = -(parameters_.peakReduction * 0.40);
-        const double thresholdActive = parameters_.peakReduction > 0.0 ? 1.0 : 0.0;
         const double targetMix = parameters_.mix;
         const double targetGain = dbToGain(parameters_.gainDb);
         const double targetColorBlend = parameters_.colorEnabled ? 1.0 : 0.0;
         const double targetColorDrive = parameters_.colorDrive;
+        const double emphasis = std::clamp((parameters_.emphasis - 0.5) * 2.0, 0.0, 1.0);
+        const double highPass = 1.0 - emphasis;
+        const double pr = parameters_.peakReduction * 0.01;
         for (int n = 0; n < frames; ++n)
         {
-            const double dryL = sanitiseInput(left[n]);
-            const double dryR = stereo ? sanitiseInput(right[n]) : dryL;
+            const double inL = sanitiseInput(left[n]);
+            const double inR = stereo ? sanitiseInput(right[n]) : inL;
+            const double dryL = delayL_[(std::size_t) delayIndex_];
+            const double dryR = stereo ? delayR_[(std::size_t) delayIndex_] : dryL;
+            delayL_[(std::size_t) delayIndex_] = inL;
+            delayR_[(std::size_t) delayIndex_] = inR;
+            ++delayIndex_;
+            if (delayIndex_ >= latencySamples_) delayIndex_ = 0;
+
             currentMix_ = controlCoeff_ * currentMix_ + (1.0 - controlCoeff_) * targetMix;
             currentGain_ = controlCoeff_ * currentGain_ + (1.0 - controlCoeff_) * targetGain;
             currentColorBlend_ = controlCoeff_ * currentColorBlend_
@@ -132,87 +137,56 @@ public:
             if (std::abs(activeMix_ - targetActive) < 1.0e-10)
                 activeMix_ = targetActive;
 
-            // Keep the gain cell warm even under bypass. Applying bypass as a
-            // smoothed DRY crossfade at the output prevents discontinuities
-            // when automation toggles it under loud program material.
-            // Programmable frequency sensitivity, inspired by hardware R37.
             scLowL_ = scLowpassCoeff_ * scLowL_ + (1.0 - scLowpassCoeff_) * dryL;
             scLowR_ = scLowpassCoeff_ * scLowR_ + (1.0 - scLowpassCoeff_) * dryR;
-            const double scL = dryL - parameters_.emphasis * scLowL_;
-            const double scR = dryR - parameters_.emphasis * scLowR_;
-            double targetReduction = 0.0;
-            if (thresholdActive != 0.0)
-            {
-                // Zero Peak Reduction must still advance the optical state
-                // (and its gradual recovery) but requires no logarithm or
-                // variable-ratio tanh on the audio callback. This is the
-                // factory default, particularly important while recording.
-                const double levelDb = 20.0 * std::log10(
-                    std::max(epsilon, std::max(std::abs(scL), std::abs(scR))));
-                const double overDb = levelDb - thresholdDb;
-                const double kneeHalfWidthDb = parameters_.limit ? 3.0 : 7.0;
-                // Simplified variable ratio: explicitly a model to CALIBRATE.
-                const double ratio = parameters_.limit ? 30.0
-                    : (2.4 + 1.4 * std::tanh(std::max(0.0, overDb) / 18.0));
-                const double slope = 1.0 - 1.0 / ratio;
-                if (overDb >= kneeHalfWidthDb)
-                    targetReduction = overDb * slope;
-                else if (overDb > -kneeHalfWidthDb)
-                {
-                    const double delta = overDb + kneeHalfWidthDb;
-                    targetReduction = slope * delta * delta / (4.0 * kneeHalfWidthDb);
-                }
-            }
+            const double hpL = dryL - highPass * scLowL_;
+            const double hpR = dryR - highPass * scLowR_;
+            scHighCutL_ = scHighCutCoeff_ * scHighCutL_ + (1.0 - scHighCutCoeff_) * hpL;
+            scHighCutR_ = scHighCutCoeff_ * scHighCutR_ + (1.0 - scHighCutCoeff_) * hpR;
+            const double scL = scHighCutL_;
+            const double scR = scHighCutR_;
+            const double rectL = std::abs(scL);
+            const double rectR = std::abs(scR);
+            scEnvL_ = (rectL > scEnvL_ ? scEnvAttackCoeff_ : scEnvReleaseCoeff_) * scEnvL_
+                    + (rectL > scEnvL_ ? (1.0 - scEnvAttackCoeff_)
+                                       : (1.0 - scEnvReleaseCoeff_)) * rectL;
+            scEnvR_ = (rectR > scEnvR_ ? scEnvAttackCoeff_ : scEnvReleaseCoeff_) * scEnvR_
+                    + (rectR > scEnvR_ ? (1.0 - scEnvAttackCoeff_)
+                                       : (1.0 - scEnvReleaseCoeff_)) * rectR;
+            const double levelDb = 20.0 * std::log10(
+                std::max(epsilon, std::max(scEnvL_, scEnvR_)));
+            double targetReduction = staticReductionDb(levelDb, pr, parameters_.limit);
             targetReduction = std::clamp(targetReduction, 0.0, 90.0);
             const double reduction = fastReduction_ + slowReduction_;
             if (targetReduction > reduction)
             {
-                const double next = attack * reduction
-                                  + (1.0 - attack) * targetReduction;
-                fastReduction_ = slowReduction_ = next * 0.5;
-                slowCoeffSamplesUntilRefresh_ = 0;
+                fastReduction_ = attackFastCoeff_ * fastReduction_
+                               + (1.0 - attackFastCoeff_) * (targetReduction * attackFastWeight_);
+                slowReduction_ = attackSlowCoeff_ * slowReduction_
+                               + (1.0 - attackSlowCoeff_) * (targetReduction * attackSlowWeight_);
+                gainReductionDb_ = std::clamp(fastReduction_ + slowReduction_, 0.0, 90.0);
+                releaseState_.fill (gainReductionDb_);
             }
             else
             {
-                // Multi-rate recovery. An abrupt reduction step recovers roughly
-                // half in 60 ms, while a program-dependent memory prolongs the
-                // remaining tail. A single one-pole release cannot do this.
-                const double memoryTarget = std::clamp(reduction / 15.0, 0.0, 1.0);
-                const bool rising = memoryTarget > compressionMemory_;
-                const double mc = rising ? memoryAttackCoeff_ : memoryReleaseCoeff_;
-                compressionMemory_ = mc * compressionMemory_
-                                   + (1.0 - mc) * memoryTarget;
-                // Coefficient changes much slower than audio; evaluate every
-                // 64 samples on the continuous sample clock, not per block.
-                if (slowCoeffSamplesUntilRefresh_ <= 0)
+                double sum = 0.0;
+                for (std::size_t i = 0; i < releaseState_.size(); ++i)
                 {
-                    const double baseTail = voice == 0 ? 0.7 : (voice == 1 ? 1.0 : 2.0);
-                    const double memoryTail = voice == 0 ? 6.0 : (voice == 1 ? 14.0 : 18.0);
-                    cachedSlowCoeff_ = timeCoefficient(baseTail + memoryTail * compressionMemory_);
-                    slowCoeffSamplesUntilRefresh_ = 64;
+                    releaseState_[i] = releaseCoeff_[i] * releaseState_[i]
+                                     + (1.0 - releaseCoeff_[i]) * targetReduction;
+                    sum += releaseWeight_[i] * releaseState_[i];
                 }
-                --slowCoeffSamplesUntilRefresh_;
-                const double slowCoeff = cachedSlowCoeff_;
-                fastReduction_ = release * fastReduction_
-                               + (1.0 - release) * (0.5 * targetReduction);
-                slowReduction_ = slowCoeff * slowReduction_
-                               + (1.0 - slowCoeff) * (0.5 * targetReduction);
+                gainReductionDb_ = std::clamp(sum, 0.0, 90.0);
+                fastReduction_ = slowReduction_ = gainReductionDb_ * 0.5;
             }
-            // Accumulate exposure even while actively compressing.
-            if (targetReduction > reduction)
-            {
-                const double mc = memoryAttackCoeff_;
-                compressionMemory_ = mc * compressionMemory_
-                    + (1.0 - mc) * std::clamp(targetReduction / 15.0, 0.0, 1.0);
-            }
-            gainReductionDb_ = std::max(0.0, fastReduction_ + slowReduction_);
+            const double memTarget = std::clamp(gainReductionDb_ / 30.0, 0.0, 1.0);
+            const double mc = memTarget > compressionMemory_ ? memoryAttackCoeff_
+                                                              : memoryReleaseCoeff_;
+            compressionMemory_ = mc * compressionMemory_ + (1.0 - mc) * memTarget;
+
             const double appliedGain = dbToGain(-gainReductionDb_);
             double wetL = dryL * appliedGain;
             double wetR = dryR * appliedGain;
-            // Moving the Color toggle/drive while monitoring must not
-            // instantaneously replace the waveform.  Keep saturation out
-            // of the zero-blend path (no extra CPU at factory default).
-            // The 5 ms response is invariant to host callback partitions.
             if (currentColorBlend_ > 1.0e-12)
             {
                 const double coloredL = color(wetL, currentColorDrive_);
@@ -222,8 +196,6 @@ public:
             }
             wetL *= currentGain_;
             wetR *= currentGain_;
-            // Linear mixing maintains time alignment (both are 0 latency).
-            // 50% may be louder than pure wet; that is the intent of parallel.
             const double effectiveMix = currentMix_ * activeMix_;
             left[n] = static_cast<float>(dryL * (1.0 - effectiveMix) + wetL * effectiveMix);
             if (stereo)
@@ -241,11 +213,139 @@ private:
     {
         return std::exp(-1.0 / (sampleRate_ * std::max(seconds, 0.000001)));
     }
+
+    void updateBallistics() noexcept
+    {
+        const double pr = std::clamp(parameters_.peakReduction * 0.01, 0.5, 1.0);
+        const double pos = (pr - 0.5) / 0.25;
+        const int i0 = std::min (1, (int) std::floor (pos));
+        const double f = pos - (double) i0;
+
+        static constexpr double attackFastComp[3] = {0.0003, 0.0003, 0.0003};
+        static constexpr double attackSlowComp[3] = {0.0330, 0.0113, 0.0108};
+        static constexpr double attackFastLimit[3] = {0.0003, 0.0003, 0.0003};
+        static constexpr double attackSlowLimit[3] = {0.0310, 0.0190, 0.0210};
+        static constexpr double attackFastWeightComp[3] = {0.70, 0.70, 0.70};
+        static constexpr double attackSlowWeightComp[3] = {0.30, 0.30, 0.30};
+        static constexpr double attackFastWeightLimit[3] = {0.70, 0.70, 0.70};
+        static constexpr double attackSlowWeightLimit[3] = {0.30, 0.30, 0.30};
+        static constexpr double releaseWeight[3][4] = {
+            {0.15, 0.22, 0.33, 0.30},
+            {0.15, 0.22, 0.33, 0.30},
+            {0.15, 0.22, 0.33, 0.30}
+        };
+        static constexpr double releaseTau[3][4] = {
+            {0.009, 0.050, 0.160, 0.930},
+            {0.0095, 0.050, 0.140, 0.430},
+            {0.0085, 0.044, 0.115, 0.420}
+        };
+
+        const auto lerp = [&] (const double (&a)[3])
+        {
+            return a[i0] * (1.0 - f) + a[i0 + 1] * f;
+        };
+
+        const double fast = parameters_.limit ? lerp (attackFastLimit)
+                                              : lerp (attackFastComp);
+        const double slow = parameters_.limit ? lerp (attackSlowLimit)
+                                              : lerp (attackSlowComp);
+        attackFastCoeff_ = timeCoefficient (fast);
+        attackSlowCoeff_ = timeCoefficient (slow);
+        attackFastWeight_ = parameters_.limit ? lerp (attackFastWeightLimit)
+                                              : lerp (attackFastWeightComp);
+        attackSlowWeight_ = parameters_.limit ? lerp (attackSlowWeightLimit)
+                                              : lerp (attackSlowWeightComp);
+        for (int i = 0; i < 4; ++i)
+        {
+            releaseWeight_[i] = releaseWeight[i0][i] * (1.0 - f)
+                              + releaseWeight[i0 + 1][i] * f;
+            const double tau = releaseTau[i0][i] * (1.0 - f)
+                             + releaseTau[i0 + 1][i] * f;
+            releaseCoeff_[i] = timeCoefficient (tau);
+        }
+    }
+
+    static double staticReductionDb (double inputDb, double pr, bool limit) noexcept
+    {
+        static constexpr double levels[7] = {-40.0, -30.0, -25.0, -20.0, -16.0, -12.0, -6.0};
+        static constexpr double comp[5][7] = {
+            {0.00, 0.00, 0.00, 0.00, 0.00, 0.16, 3.11},
+            {0.00, 0.00, 0.00, 0.00, 0.02, 0.61, 4.58},
+            {0.00, 0.00, 0.00, 3.72, 6.77, 10.03, 15.00},
+            {1.40, 8.71, 12.85, 16.98, 20.20, 23.30, 27.73},
+            {6.77, 15.00, 19.00, 23.05, 26.10, 29.00, 33.10}
+        };
+        static constexpr double lim[5][7] = {
+            {0.00, 0.00, 0.00, 0.00, 0.00, 0.16, 3.11},
+            {0.00, 0.00, 0.00, 0.00, 0.02, 0.68, 4.76},
+            {0.00, 0.00, 0.00, 4.02, 7.40, 10.82, 16.51},
+            {1.40, 9.50, 14.20, 18.89, 23.00, 27.17, 33.87},
+            {4.40, 15.60, 21.20, 26.83, 31.30, 35.83, 41.37}
+        };
+
+        const auto rowValue = [&] (int row, double x)
+        {
+            if (x < levels[0])
+            {
+                const double slope = (comp[row][1] - comp[row][0]) / (levels[1] - levels[0]);
+                return std::max (0.0, comp[row][0] + slope * (x - levels[0]));
+            }
+            if (x >= levels[6])
+            {
+                const double slope = (comp[row][6] - comp[row][5]) / 6.0;
+                return comp[row][6] + slope * (x - levels[6]);
+            }
+            for (int i = 0; i < 6; ++i)
+            {
+                if (x <= levels[i + 1])
+                {
+                    const double t = (x - levels[i]) / (levels[i + 1] - levels[i]);
+                    return comp[row][i] * (1.0 - t) + comp[row][i + 1] * t;
+                }
+            }
+            return 0.0;
+        };
+
+        const double prp = std::clamp (pr, 0.0, 1.0) * 4.0;
+        const int r0 = std::min (3, (int) std::floor (prp));
+        const double rf = prp - (double) r0;
+        const auto& table = limit ? lim : comp;
+        const auto value = [&] (int rowIndex, double x)
+        {
+            if (! limit) return rowValue (rowIndex, x);
+            if (x < levels[0])
+            {
+                const double slope = (table[rowIndex][1] - table[rowIndex][0]) / (levels[1] - levels[0]);
+                return std::max (0.0, table[rowIndex][0] + slope * (x - levels[0]));
+            }
+            if (x >= levels[6])
+            {
+                const double slope = (table[rowIndex][6] - table[rowIndex][5]) / 6.0;
+                return table[rowIndex][6] + slope * (x - levels[6]);
+            }
+            for (int i = 0; i < 6; ++i)
+            {
+                if (x <= levels[i + 1])
+                {
+                    const double t = (x - levels[i]) / (levels[i + 1] - levels[i]);
+                    return table[rowIndex][i] * (1.0 - t) + table[rowIndex][i + 1] * t;
+                }
+            }
+            return 0.0;
+        };
+
+        const double base = value (r0, inputDb) * (1.0 - rf)
+                          + value (r0 + 1, inputDb) * rf;
+        if (base <= 0.0) return 0.0;
+        const double trim = (limit ? 0.65 : 0.60) * std::min (1.0, base / 10.0);
+        return std::clamp (base + trim, 0.0, 90.0);
+    }
+
     static double color (double input, double drive) noexcept
     {
         // A simple level-dependent asymmetric saturation, not a validated
         // transformer/tube circuit clone. DC-free at zero input.
-        const double slope = 1.0 + 0.4 * drive;
+        const double slope = 1.0 + 1.5 * drive;
         constexpr double bias = 0.09;
         const double slopeAtZero = slope * (1.0 - std::tanh(bias) * std::tanh(bias));
         return (std::tanh(slope * input + bias) - std::tanh(bias)) / slopeAtZero;
@@ -253,8 +353,14 @@ private:
 
     OptoParameters parameters_ {};
     double sampleRate_ = 48000.0;
-    std::array<double,3> attackCoeff_ {}, fastReleaseCoeff_ {};
+    double attackFastCoeff_ = 0.0, attackSlowCoeff_ = 0.0;
+    double attackFastWeight_ = 0.5, attackSlowWeight_ = 0.5;
+    std::array<double,4> releaseWeight_ {}, releaseCoeff_ {}, releaseState_ {};
     double scLowpassCoeff_ = 0.0;
+    double scHighCutCoeff_ = 0.0;
+    double scHighCutL_ = 0.0, scHighCutR_ = 0.0;
+    double scEnvAttackCoeff_ = 0.0, scEnvReleaseCoeff_ = 0.0;
+    double scEnvL_ = 0.0, scEnvR_ = 0.0;
     double memoryAttackCoeff_ = 0.0, memoryReleaseCoeff_ = 0.0;
     double controlCoeff_ = 0.0;
     double fastReduction_ = 0.0, slowReduction_ = 0.0, compressionMemory_ = 0.0;
@@ -263,8 +369,9 @@ private:
     double activeMix_ = 1.0;
     double currentColorBlend_ = 0.0, currentColorDrive_ = 1.0;
     bool hasProcessed_ = false;
-    double cachedSlowCoeff_ = 1.0;
-    int slowCoeffSamplesUntilRefresh_ = 0;
+    int latencySamples_ = 87;
+    int delayIndex_ = 0;
+    std::array<double,192> delayL_ {}, delayR_ {};
 };
 
 } // namespace APEX::Compressor

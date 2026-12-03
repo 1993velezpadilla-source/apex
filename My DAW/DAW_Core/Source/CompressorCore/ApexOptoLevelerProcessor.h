@@ -110,7 +110,7 @@ public:
             .withOutput("Output", juce::AudioChannelSet::stereo(), true))
     {
         add(PeakReduction, "opto.peak", "Peak Reduction", 0, 100, 0);
-        add(Gain, "opto.gain", "Gain (dB)", 0, 40, 0);
+        add(Gain, "opto.gain", "Gain (dB)", 0, 29, 0);
         add(Mix, "opto.mix", "Parallel Mix", 0, 100, 100);
         add(Emphasis, "opto.emphasis", "Sidechain Emphasis", 0, 100, 0);
         add(ColorDrive, "opto.drive", "Color Drive", 0.25f, 4.0f, 1.0f);
@@ -145,7 +145,7 @@ public:
         dsp_.setParameters(readParameters());
         meterReductionDb_.store(0.0f,std::memory_order_relaxed);
         outputRmsDbfs_.store(-120.0f,std::memory_order_relaxed);
-        setLatencySamples(0);
+        setLatencySamples(dsp_.latencySamples());
     }
     void releaseResources() override {}
     void reset() override { dsp_.reset(); vu_.reset(); }

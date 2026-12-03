@@ -91,7 +91,7 @@
       "name": "apex-analysis",
       "status": "PRESENT",
       "path": "tools/apex-analysis",
-      "commands": ["latency <dry.wav> <wet.wav>", "collect <evidenceDir> <out.json>"]
+      "commands": ["latency <dry.wav> <wet.wav>", "collect <evidenceDir> <out.json>", "opto-core-test.exe", "compare-core.mjs"]
     },
     {
       "name": "apex-rea-bridge",

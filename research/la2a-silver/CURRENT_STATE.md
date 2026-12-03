@@ -1,10 +1,10 @@
-# APEX Research — LA-2A Silver Native Capture + REA
+# APEX Research Ã¢â‚¬â€ LA-2A Silver Native Capture + REA
 
 Continuity folder shared between OpenCode (local Windows) and ChatGPT.
 
 ## CURRENT_STATE
 
-- **Stage:** 116 — measurement complete for latency, transfer, frequency/emphasis, Comp/Limit, and attack/release; factory/parameter registration pass complete; REA 6.10.1 + Ghidra 12.2 online for this target.
+- **Stage:** 116 Ã¢â‚¬â€ measurement complete for latency, transfer, frequency/emphasis, Comp/Limit, and attack/release; factory/parameter registration pass and APEX core calibration complete; REA 6.10.1 + Ghidra 12.2 online for this target.
 - **Date:** 2026-12-03
 - **Host:** Lenovo Legion Go, Windows 11 Home x64 (build 10.0.26200), no VM.
 - **Repository:** https://github.com/1993velezpadilla-source/apex
@@ -48,9 +48,9 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
   - `44100/512`: `87 samples` = `1.972789 ms`.
   - `48000/64/512/2048`: `87 samples` = `1.8125 ms`.
   - `96000/512`: `119 samples` = `1.239583 ms`.
-  - The Stage 115 bypass correlation anomaly (`≈0.383`) is latency, not phase inversion.
-- **Peak Reduction × input:** 39 rows, `-40` to `-6 dBFS`.
-  - PR `0.25–0.5` at low level: `+14.50 dB` applied gain.
+  - The Stage 115 bypass correlation anomaly (`Ã¢â€°Ë†0.383`) is latency, not phase inversion.
+- **Peak Reduction Ãƒâ€” input:** 39 rows, `-40` to `-6 dBFS`.
+  - PR `0.25Ã¢â‚¬â€œ0.5` at low level: `+14.50 dB` applied gain.
   - PR `0.5` at `-20 dBFS`: `+10.78 dB` (Comp) vs `+10.48 dB` (Limit).
   - PR `0.75` at `-20 dBFS`: `-2.48 dB`; PR `1`: Comp `-8.55 dB`, Limit `-12.33 dB`.
   - PR `0` at `-6 dBFS` clips: out `+2.38 dBFS`, THD `-15.02 dB`. Do not use that point as linear.
@@ -68,18 +68,33 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
 - `Peak Reduct` and `Gain` are normalized 0..1; low values display as `Min`.
 - `Gain = 0` mutes output; do not use it as a neutral reference.
 - `Mix = 0` is clean bypass; `Mix = 1` is fully processed.
-- `Emphasis` text is inverted: normalized `0` → text `100`, `0.5` → `50`, `1` → `0`.
+- `Emphasis` text is inverted: normalized `0` Ã¢â€ â€™ text `100`, `0.5` Ã¢â€ â€™ `50`, `1` Ã¢â€ â€™ `0`.
 - `Emphasis` appears stepped/quantized: normalized `0` and `0.5` produce identical 1 kHz results in the tested state.
+
+### APEX core calibration (Stage 116, header harness)
+
+- Measured target and APEX core were rendered with the same `1 kHz`, `-40..-6 dBFS`,
+  PR/Comp/Limit grid. Static applied-gain error improved from mean `6.737 dB` / max
+  `14.556 dB` to mean `0.112 dB` / max `0.488 dB`.
+- Latency now matches `87` samples at `44.1/48 kHz` and `119` at `96 kHz`.
+- Envelope: PR `0.5` Comp attack `a63 4.19 ms`, `a90 41.23 ms`; release
+  `t50 98.21 ms`, `t63 181.69 ms`, `t90 1042.98 ms` (target `88.25/175.25/1030 ms`).
+- Emphasis error is within `0.42 dB` across `1/10 kHz`, normalized `0/0.5/1`.
+- Optional Color THD at PR `0.5`, `1 kHz`: `-53.3/-50.1/-48.1 dB` at `-20/-12/-6 dBFS`
+  (target about `-49 dB`); Color-off remains clean.
+- Core CPU is `50.54 ns/sample` at 48 kHz (about `385x` realtime); NaN/Inf/overload
+  stress test remains finite.
+- Evidence: `research/la2a-silver/evidence/stage116/opto_core_*.json`.
 
 ### Blockers / gaps
 
 - No official **REA Audio add-on** found. REA itself works, but the audio-specific add-on is absent; private Drive folder is inaccessible without user access.
 - Historical `APEX-Opto2A-Silver-REA-Stage*.zip` and `APEX-Silver-Stage108-CaptureKit.zip` still not found locally.
 - WSL2 is not installed; not needed for the working Windows-native path.
-- The full 44-experiment matrix and the APEX DSP model remain.
-- APEX Opto source at HEAD (`My DAW/DAW_Core/Source/CompressorCore/ApexOptoLevelerCore.h`) is a clean-room, zero-latency model with parameter order `PeakReduction, Gain, Mix, Emphasis, ColorDrive, Limit, ColorEnabled, Bypass, Voicing`; it is not calibrated to the measured Silver values (target latency `87`/`119` samples).
+- The full 44-experiment matrix remains.
+- The calibrated APEX core was tested through the standalone header harness; the full JUCE/VST3 build and DAW regression suite have not been rebuilt yet.
 - Prior 11,010-entry function inventory is still unverified and must not be treated as DSP ground truth.
 
 ## NEXT_TASK
 
-See `NEXT_TASK.md`. Immediate: follow parameter storage into the DSP code for constants, then fit the static curve + attack/release + emphasis model.
+See `NEXT_TASK.md`. Immediate: build the full APEX plugin against the calibrated core, run the DAW regression suite, and tune residual attack/release/THD differences.

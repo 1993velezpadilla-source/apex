@@ -1,0 +1,16 @@
+{
+  "schema": "apex.opto.core-emphasis/1",
+  "sample_rate": 48000,
+  "peak_reduction": 0.5,
+  "input_dbfs": -20.0,
+  "gain_db": 14.5,
+  "rows": [
+    { "frequency_hz": 1000, "emphasis": 0.0, "target_gain_db": 14.48, "core_gain_db": 14.50, "error_db": 0.02 },
+    { "frequency_hz": 1000, "emphasis": 0.5, "target_gain_db": 14.48, "core_gain_db": 14.50, "error_db": 0.02 },
+    { "frequency_hz": 1000, "emphasis": 1.0, "target_gain_db": 10.78, "core_gain_db": 11.15, "error_db": 0.37 },
+    { "frequency_hz": 10000, "emphasis": 0.0, "target_gain_db": 13.78, "core_gain_db": 14.20, "error_db": 0.42 },
+    { "frequency_hz": 10000, "emphasis": 0.5, "target_gain_db": 13.81, "core_gain_db": 14.20, "error_db": 0.39 },
+    { "frequency_hz": 10000, "emphasis": 1.0, "target_gain_db": 13.41, "core_gain_db": 13.43, "error_db": 0.02 }
+  ],
+  "note": "Emphasis is a sidechain band-pass: normalized 0/0.5 apply the high-pass path; normalized 1 is flat."
+}

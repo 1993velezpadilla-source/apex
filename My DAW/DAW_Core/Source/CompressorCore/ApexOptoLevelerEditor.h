@@ -80,7 +80,7 @@ public:
         : juce::AudioProcessorEditor(&processor), processor_(processor)
     {
         setLookAndFeel(&lookAndFeel_);
-        configureRotary(gain_,Gain,"GAIN",0.0,40.0);
+        configureRotary(gain_,Gain,"GAIN",0.0,29.0);
         configureRotary(peak_,PeakReduction,"PEAK REDUCTION",0.0,100.0);
         configureRotary(mix_,Mix,"PARALLEL MIX",0.0,100.0);
         configureRotary(emphasis_,Emphasis,"EMPHASIS / KEY",0.0,100.0);

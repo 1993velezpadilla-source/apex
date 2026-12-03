@@ -58,6 +58,19 @@
       "render_ms_range": [168.166, 173.97],
       "runs": 6,
       "note": "1 s high tone + -40 dB probe; 1 ms RMS window, 0.25 ms hop, 87-sample latency correction."
+    },
+    {
+      "task": "APEX Opto core calibration vs Silver static grid",
+      "result": "PASS",
+      "rows": 30,
+      "baseline_mean_abs_error_db": 6.737,
+      "baseline_max_abs_error_db": 14.556,
+      "calibrated_mean_abs_error_db": 0.112,
+      "calibrated_max_abs_error_db": 0.488,
+      "latency_samples": { "44100": 87, "48000": 87, "96000": 119 },
+      "cpu_ns_per_sample": 50.54,
+      "stability_finite": true,
+      "note": "Header-only core harness; full JUCE/VST3 build and DAW regression pending."
     }
   ],
   "stage115": [

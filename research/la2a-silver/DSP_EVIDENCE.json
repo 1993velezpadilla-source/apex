@@ -216,6 +216,36 @@
         { "run": "ar_pr100_limit", "mode": "Limit", "peak_reduction": 1.0, "pre_db": 14.444, "high_db": -21.2838, "final_db": 14.3343, "attack_t63_ms": 3.5, "attack_t90_ms": 26.75, "release_t50_ms": 81.5, "release_t63_ms": 119, "release_t90_ms": 404.25, "probe_rel_0_05s_dB": -23.06, "probe_rel_0_5s_dB": -2.8156, "probe_rel_1s_dB": -1.3469, "probe_rel_2s_dB": -0.475 }
       ],
       "interpretation": "Attack is fast (t63 about 1.5-3.5 ms, t90 about 13-40 ms). Release is multi-stage and program-dependent: t63 about 115-175 ms, t90 about 404-1030 ms. High-PR Limit reaches the largest initial gain reduction. Release t50 is measured after an initial 50 ms guard to avoid the gate-edge transient."
+    },
+    "opto_core": {
+      "harness": "tools/apex-analysis/opto-core-test.cpp",
+      "comparison": "research/la2a-silver/evidence/stage116/opto_core_comparison.json",
+      "baseline_comparison": "research/la2a-silver/evidence/stage116/opto_core_baseline_comparison.json",
+      "latency_samples": { "44100": 87, "48000": 87, "96000": 119 },
+      "static": {
+        "rows": 30,
+        "baseline_mean_abs_error_db": 6.737,
+        "baseline_max_abs_error_db": 14.556,
+        "calibrated_mean_abs_error_db": 0.112,
+        "calibrated_max_abs_error_db": 0.488
+      },
+      "envelope": {
+        "pr050_comp": { "a63_ms": 4.19, "a90_ms": 41.23, "t50_ms": 98.21, "t63_ms": 181.69, "t90_ms": 1042.98 },
+        "pr075_comp": { "a63_ms": 3.15, "a90_ms": 15.08, "t50_ms": 92.79, "t63_ms": 148.90, "t90_ms": 531.50 },
+        "pr100_comp": { "a63_ms": 3.00, "a90_ms": 14.52, "t50_ms": 88.65, "t63_ms": 137.94, "t90_ms": 508.69 }
+      },
+      "emphasis": {
+        "max_abs_error_db": 0.42,
+        "note": "1/10 kHz, PR 0.5, -20 dBFS, normalized 0/0.5/1"
+      },
+      "color": {
+        "enabled_thd_db": { "-20": -53.30, "-12": -50.05, "-6": -48.05 },
+        "target_thd_db": { "-20": -49.28, "-12": -49.45, "-6": -49.83 },
+        "note": "Optional APEX Color stage; disabled path remains clean."
+      },
+      "cpu_ns_per_sample": 50.54,
+      "stability_finite": true,
+      "note": "Header harness only; full JUCE/VST3 build and DAW regression are pending."
     }
   },
   "interpretation": [
@@ -224,7 +254,7 @@
     "Gain release is fast early and mildly program dependent between 1 s and 10 s tones.",
     "The Stage 115 bypass correlation anomaly is explained by 87-sample latency at 48 kHz, not phase inversion.",
     "The static transfer curve compresses progressively above PR 0.5; Limit mode adds reduction at high PR.",
-    "Frequency response is flat within about ±0.25 dB from 50 Hz to 10 kHz at PR Min.",
+    "Frequency response is flat within about Â±0.25 dB from 50 Hz to 10 kHz at PR Min.",
     "Emphasis text is inverted relative to its normalized value: normalized 0 displays 100, normalized 1 displays 0.",
     "Emphasis normalized 0 and 0.5 are identical at 1 kHz in the tested state; normalized 1 increases 1 kHz reduction.",
     "Attack is fast (t63 about 1.5-3.5 ms) with a slower tail to t90 (about 13-40 ms).",
