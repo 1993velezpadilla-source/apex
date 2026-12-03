@@ -8,6 +8,44 @@ struct PlaylistCallbackSafetyCore final
 {
     static constexpr bool productionEnabled = false;
 
+    // Candidate admission contract, evaluated before any stateful segmented
+    // stage. Unknown eligibility defaults to legacy. This does not replace
+    // the outer device callback guards, recorder scope, or final preflight.
+    struct AdmissionFacts
+    {
+        bool realtimePathAllowed = false;
+        bool pluginProcessingAllowed = false;
+        bool routingAvailable = false;
+        bool playbackOnly = false;
+        bool recordingInactive = false;
+        bool hardwareInputInactive = false;
+        bool countInInactive = false;
+        bool stereoRangeValid = false;
+        bool capacitiesPrepared = false;
+        bool graphAndTransportPinned = false;
+        bool loopPlanSupported = false;
+    };
+
+    enum class Admission { OuterSilence, LegacyOnly, SegmentedCandidate };
+
+    static constexpr Admission classifyCandidate(const AdmissionFacts& f) noexcept
+    {
+        if (!f.realtimePathAllowed || !f.pluginProcessingAllowed || !f.routingAvailable)
+            return Admission::OuterSilence;
+        if (!f.playbackOnly || !f.recordingInactive || !f.hardwareInputInactive ||
+            !f.countInInactive || !f.stereoRangeValid || !f.capacitiesPrepared ||
+            !f.graphAndTransportPinned || !f.loopPlanSupported)
+            return Admission::LegacyOnly;
+        return Admission::SegmentedCandidate;
+    }
+
+    static constexpr Admission productionAdmission(const AdmissionFacts& f) noexcept
+    {
+        const auto candidate = classifyCandidate(f);
+        return !productionEnabled && candidate == Admission::SegmentedCandidate
+            ? Admission::LegacyOnly : candidate;
+    }
+
     enum class Outcome { RejectedBeforeDispatch, InterruptedAfterDispatch, Completed };
     enum class Action { UseLegacyOnce, SilenceWithoutReplay, AcceptOutput };
 
