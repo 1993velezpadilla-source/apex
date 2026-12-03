@@ -119,6 +119,8 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='DENSE-TAIL'; Max=6; Pattern='^\[PLAYLIST-DENSE-TAIL\] tracks=(16|32) block=(64|256|512) callbacks=64 total_p95_us=[0-9]+[.,][0-9]+ total_max_us=[0-9]+[.,][0-9]+ graph_p95_us=[0-9]+[.,][0-9]+ graph_at_total_max_us=[0-9]+[.,][0-9]+ overruns=[0-9]+\z' }
+            @{ Name='DENSE-LOOKUP'; Max=1; Pattern='^\[PLAYLIST-DENSE-LOOKUP\] tracks=32 clips=[0-9]+ rounds=256 matched=[0-9]+ lookup_per_graph_us=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='DENSE-STAGES'; Max=6; Pattern='^\[PLAYLIST-DENSE-STAGES\] tracks=(16|32) block=(64|256|512) callbacks=64 segments=[0-9]+ click_mean_us=[0-9]+[.,][0-9]+ graph_guards_mean_us=[0-9]+[.,][0-9]+ master_sum_mean_us=[0-9]+[.,][0-9]+ monitor_mean_us=[0-9]+[.,][0-9]+ residual_mean_us=-?[0-9]+[.,][0-9]+ total_mean_us=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='CONTROLLED-PUBLICATION'; Max=1; Pattern='^\[PLAYLIST-CONTROLLED-PUBLICATION\] rounds=32 forced=[0-9]+ writes=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ publication_failures=[0-9]+ pcm_failures=[0-9]+\z' }
             @{ Name='DENSE-STRESS'; Max=6; Pattern='^\[PLAYLIST-DENSE-STRESS\] tracks=(16|32) block=(64|256|512) callbacks=128 segments=[0-9]+ p50_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ max_us=[0-9]+[.,][0-9]+ budget_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ failures=[0-9]+ nonfinite=[0-9]+ peak=[0-9]+[.,][0-9]+\z' }
