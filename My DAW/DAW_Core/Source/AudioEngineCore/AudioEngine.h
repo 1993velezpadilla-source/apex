@@ -1248,7 +1248,10 @@ public:
             auto automationSnap = automationManager_ != nullptr
                 ? automationManager_->getSnapshotPublisher().get()
                 : std::shared_ptr<const AutomationSnapshot>();
-            if (snap && apexSoundEngineCore_.validateSnapshot(snap.get()))
+            // The QA loop preflight validates this exact immutable graph before
+            // installing the pin. Publication/transport checks remain at every
+            // stage boundary; unpinned production callbacks still validate normally.
+            if (snap && (playlistGraphPin_ != nullptr || apexSoundEngineCore_.validateSnapshot(snap.get())))
             {
                 masterWasProcessed_ = false;
                 if(playlistCallbackAudit_)
