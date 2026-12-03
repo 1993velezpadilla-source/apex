@@ -36,6 +36,7 @@
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedHandoffProof.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedWorkerProof.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedScheduleProof.h"
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -4001,6 +4002,159 @@ public:
     }
 };
 static PlaylistPreparedWorkerTests playlistPreparedWorkerTests;
+
+class PlaylistAdaptiveScheduleTests final : public juce::UnitTest
+{
+public:
+    PlaylistAdaptiveScheduleTests()
+        : juce::UnitTest("playlist.pitch.startup.adaptive.schedule","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using Scheduler=ClipPreparedScheduleProof<64,8>;
+        using Submit=Scheduler::Submit;
+        using Select=Scheduler::Select;
+        const auto job=[](unsigned track,std::uint64_t generation,std::uint64_t deadline,
+                          std::uint64_t cost,unsigned cls=0)
+        {
+            ClipPreparedScheduleJob j;
+            j.track=track;j.costClass=cls;
+            j.work={{generation,1,1,0},deadline,cost,track%2};
+            return j;
+        };
+        beginTest("Cost observations, replacement, capacity and deterministic EDF");
+        ClipPreparedCostProof<8> costs(20);
+        expectEquals(static_cast<int>(costs.estimate(0)),20);
+        expect(costs.observe(0,100));expectEquals(static_cast<int>(costs.estimate(0)),100);
+        expect(costs.observe(0,20));expectEquals(static_cast<int>(costs.estimate(0)),90);
+        expectEquals(static_cast<int>(costs.estimate(1)),20);
+        expect(!costs.observe(8,1));expect(!costs.observe(0,0));
+        expect(costs.observe(7,~std::uint64_t{0}));
+        expect(costs.observe(7,1));expect(costs.estimate(7)>1);
+        Scheduler s;
+        expect(s.submit(job(0,1,500,20))==Submit::Inserted);
+        expect(s.submit(job(0,1,100,20))==Submit::Stale);
+        expect(s.submit(job(0,0,100,20))==Submit::Stale);
+        expect(s.submit(job(0,2,200,20))==Submit::Replaced);
+        expect(s.submit(job(1,1,200,20))==Submit::Inserted);
+        expect(s.submit(job(2,1,100,20))==Submit::Inserted);
+        ClipPreparedScheduleJob out;
+        expect(s.select(0,10,100,costs,out)==Select::Ready && out.track==2);
+        expect(s.select(0,10,89,costs,out)==Select::Deferred && s.size()==2);
+        expect(s.select(0,10,90,costs,out)==Select::Ready && out.track==0 && out.work.key.generation==2);
+        expect(s.select(0,10,90,costs,out)==Select::Ready && out.track==1);
+        expect(s.select(0,10,90,costs,out)==Select::Empty);
+        expect(s.submit(job(0,1,100,0))==Submit::Invalid);
+        expect(s.submit(job(0,1,100,20,8))==Submit::Invalid);
+        for(unsigned i=0;i<64;++i)expect(s.submit(job(i,1,1000,20))==Submit::Inserted);
+        expect(s.submit(job(64,1,1000,20))==Submit::Full);
+        expect(s.submit(job(63,2,1000,20))==Submit::Replaced);
+        expectEquals(static_cast<int>(s.size()),64);
+
+        beginTest("8, 32 and 64 tracks: fixed window budget and overload shedding");
+        for(unsigned tracks:{8u,32u,64u})
+        {
+            Scheduler sched;
+            ClipPreparedCostProof<8> estimate(20);
+            for(unsigned i=tracks;i>0;--i)
+            {
+                const unsigned track=i-1,group=track%4;
+                const std::uint64_t d=group==0?100:group==1?115:group==2?1000:2000;
+                expect(sched.submit(job(track,1,d,20))==Submit::Inserted);
+            }
+            unsigned ready=0,expired=0,insufficient=0,deferred=0,windows=0,failures=0;
+            std::uint64_t lastDeadline=0;
+            unsigned lastTrack=0;
+            for(std::uint64_t window=100;sched.size() && windows<64;window+=40)
+            {
+                ++windows;
+                std::uint64_t budget=40,now=window;
+                for(unsigned attempt=0;attempt<=tracks;++attempt)
+                {
+                    const auto result=sched.select(now,10,budget,estimate,out);
+                    if(result==Select::Empty)break;
+                    if(result==Select::Deferred){++deferred;break;}
+                    if(result==Select::Expired){++expired;continue;}
+                    if(result==Select::InsufficientSlack){++insufficient;continue;}
+                    if(out.work.deadline<lastDeadline ||
+                       (out.work.deadline==lastDeadline && out.track<=lastTrack))++failures;
+                    if(out.work.estimatedCost>budget || now+out.work.estimatedCost+10>out.work.deadline)
+                    {++failures;break;}
+                    lastDeadline=out.work.deadline;lastTrack=out.track;
+                    budget-=out.work.estimatedCost;now+=out.work.estimatedCost;++ready;
+                }
+                if(now-window>40)++failures;
+            }
+            expectEquals(static_cast<int>(ready),static_cast<int>(tracks/2));
+            expectEquals(static_cast<int>(expired),static_cast<int>(tracks/4));
+            expectEquals(static_cast<int>(insufficient),static_cast<int>(tracks/4));
+            expectEquals(static_cast<int>(deferred),static_cast<int>(tracks/4-1));
+            expectEquals(static_cast<int>(sched.size()),0);
+            expectEquals(static_cast<int>(failures),0);
+            logMessage("[PLAYLIST-ADAPTIVE-SCHEDULE] tracks="+juce::String(static_cast<int>(tracks))
+                +" ready="+juce::String(static_cast<int>(ready))
+                +" expired="+juce::String(static_cast<int>(expired))
+                +" insufficient="+juce::String(static_cast<int>(insufficient))
+                +" deferred="+juce::String(static_cast<int>(deferred))
+                +" windows="+juce::String(static_cast<int>(windows))
+                +" failures="+juce::String(static_cast<int>(failures)));
+        }
+
+        beginTest("Measured SignalSmith startup feeds independent adaptive cost classes");
+        const auto hz=double(juce::Time::getHighResolutionTicksPerSecond());
+        expect(hz>0.0);if(hz<=0.0)return;
+        for(double rate:{44100.0,48000.0})
+        {
+            ClipPreparedCostProof<8> observed(1);
+            std::array<ClipIndependentPitchCore,8> cores;
+            for(auto& core:cores)core.prepare(rate,512,2);
+            const auto length=static_cast<std::size_t>(cores[0].maxInputPreRollSamples()+5120);
+            std::vector<float> left(length),right(length);
+            for(std::size_t i=0;i<length;++i)
+            {
+                left[i]=float(0.21*std::sin(double(i)*0.037));
+                right[i]=float(0.17*std::cos(double(i)*0.061));
+            }
+            const float* input[]{left.data(),right.data()};
+            std::array<float,64> ramp{};
+            for(int i=0;i<64;++i)ramp[static_cast<std::size_t>(i)]=3.0f+0.01f*i;
+            for(unsigned mode=0;mode<4;++mode)
+            {
+                std::uint64_t maxTicks=0;
+                int failures=0,prepared=0;
+                for(unsigned track=mode;track<cores.size();track+=4)
+                    for(int repeat=0;repeat<2;++repeat)
+                    {
+                        auto& core=cores[track];
+                        ClipPitchProcessParams p;
+                        p.sampleRate=static_cast<int>(rate);p.channels=2;
+                        p.pitchSemitones=mode==1?0.0:3.0;
+                        p.stretchRatio=(mode==1||mode==2)?1.25:1.0;
+                        if(mode==3){p.pitchRampData=ramp.data();p.pitchRampLength=64;}
+                        const auto start=juce::Time::getHighResolutionTicks();
+                        core.reset();
+                        p.startupPreRollSamples=core.requiredStartupPreRollSamples(p.stretchRatio);
+                        const int lead=core.prepareStartupSeekForTests(input,2,p);
+                        const auto elapsed=juce::Time::getHighResolutionTicks()-start;
+                        if(lead<=0 || lead!=p.startupPreRollSamples || elapsed<=0){++failures;continue;}
+                        const auto ticks=static_cast<std::uint64_t>(elapsed);
+                        maxTicks=std::max(maxTicks,ticks);
+                        const auto prior=observed.estimate(mode);
+                        if(!observed.observe(mode,ticks) || observed.estimate(mode)<ticks ||
+                           (ticks>=prior && observed.estimate(mode)!=ticks))++failures;
+                        ++prepared;
+                    }
+                expectEquals(prepared,4);expectEquals(failures,0);
+                logMessage("[PLAYLIST-ADAPTIVE-COST] rate="+juce::String(static_cast<int>(rate))
+                    +" mode="+juce::String(static_cast<int>(mode))+" prepared="+juce::String(prepared)
+                    +" max_us="+juce::String(maxTicks*1.0e6/hz,3)
+                    +" estimate_us="+juce::String(observed.estimate(mode)*1.0e6/hz,3)
+                    +" failures="+juce::String(failures));
+            }
+        }
+    }
+};
+static PlaylistAdaptiveScheduleTests playlistAdaptiveScheduleTests;
 
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {

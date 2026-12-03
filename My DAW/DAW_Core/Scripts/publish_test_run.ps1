@@ -119,6 +119,8 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='ADAPTIVE-SCHEDULE'; Max=3; Pattern='^\[PLAYLIST-ADAPTIVE-SCHEDULE\] tracks=(8|32|64) ready=[0-9]+ expired=[0-9]+ insufficient=[0-9]+ deferred=[0-9]+ windows=[0-9]+ failures=[0-9]+\z' }
+            @{ Name='ADAPTIVE-COST'; Max=8; Pattern='^\[PLAYLIST-ADAPTIVE-COST\] rate=(44100|48000) mode=[0-3] prepared=[0-9]+ max_us=[0-9]+[.,][0-9]+ estimate_us=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='WORKER-QUEUE'; Max=1; Pattern='^\[PLAYLIST-WORKER-QUEUE\] submitted=[0-9]+ received=[0-9]+ failures=[0-9]+\z' }
             @{ Name='WORKER-DSP'; Max=8; Pattern='^\[PLAYLIST-WORKER-DSP\] rate=(44100|48000) mode=[0-3] admitted=[0-9]+ rejected=[0-9]+ discarded=[0-9]+ published=[0-9]+ acquired=[0-9]+ missing=[0-9]+ compared=[0-9]+ prep_max_us=[0-9]+[.,][0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='HANDOFF'; Max=1; Pattern='^\[PLAYLIST-HANDOFF\] published=[0-9]+ acquired=[0-9]+ stale=[0-9]+ compared=[0-9]+ failures=[0-9]+\z' }
