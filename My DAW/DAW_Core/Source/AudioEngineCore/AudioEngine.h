@@ -3103,7 +3103,8 @@ private:
         auto* track = tracks_->getTrack(nodeMeta->trackId);
         if (!track) return;
 
-        auto* nodeBufPtr = findNodeBuffer(nodeMeta->id);
+        const auto localBuffers = routingBuffers_.findBufferPair(nodeMeta->id);
+        auto* nodeBufPtr = localBuffers.audio;
         if (nodeBufPtr == nullptr) return;
 
         trackBuf.clear();
@@ -3306,7 +3307,7 @@ private:
                 emitMonitorJumpDiagIfNeeded(*track, liveInputWasAdded, numSamples);
 #endif
 
-                auto* sc = hasSidechainInput ? findSidechainBuffer(nodeMeta->id) : nullptr;
+                auto* sc = hasSidechainInput ? localBuffers.sidechain : nullptr;
                 chain.processBlockWithAutomation(
                     trackBuf,
                     hasMidiInput ? &trackMidi : nullptr,
@@ -3593,7 +3594,8 @@ private:
                         bool logRoutesThisBlock,
                          const apex::automation::NativeSoloBlockState& soloState)
     {
-        auto* nodeBufPtr = findNodeBuffer(nodeMeta->id);
+        const auto localBuffers = routingBuffers_.findBufferPair(nodeMeta->id);
+        auto* nodeBufPtr = localBuffers.audio;
         if (nodeBufPtr == nullptr) return;
         auto& nodeBuf = *nodeBufPtr;
 
@@ -3636,7 +3638,7 @@ private:
                     { hasSidechainInput = true; break; }
                 }
 
-                auto* sc = hasSidechainInput ? findSidechainBuffer(nodeMeta->id) : nullptr;
+                auto* sc = hasSidechainInput ? localBuffers.sidechain : nullptr;
                 it->second->processBlockWithAutomation(
                     nodeBuf, nullptr, sc, busTrack->getID(), automationSnap,
                     (int64_t)position, sampleRate_,
