@@ -1049,6 +1049,42 @@ public:
                 history=h.engine.getClipRenderHistoryCountsForTesting();
                 expect(history.first==1 && history.second==1);
             }
+            beginTest("Drained device prepare prunes deleted history and keeps inactive live clips");
+            const auto survivorId=clip->getID();
+            clip->setPlaylistAudible(false);
+            constexpr int churn=16;
+            for(int i=0;i<churn;++i)
+            {
+                auto* transient=h.clips.createAudioClip("Transient PCM",file);
+                expect(transient!=nullptr);if(!transient)return;
+                const auto id=transient->getID();
+                expect(id!=survivorId);
+                const auto transientLoad=h.audioFiles.loadForClip(id,file,true);
+                expect(transientLoad.success);if(!transientLoad.success)return;
+                transient->setTrackID(track->getID());
+                transient->setPlaylistId("main");transient->setPlaylistAudible(true);
+                transient->setStartPosition(0);transient->setLength(4096);
+                transient->setSourceStartSample(0);transient->setSourceEndSample(4096);
+                transient->setTimePitchMode(DAW::TimePitchModeIds::Resample);
+                h.transport.setPosition(0);
+                h.processInto(buffer);
+                expect(h.engine.getResampleReadStateCountsForTesting().first==static_cast<size_t>(i+2));
+                expect(h.engine.getClipRenderHistoryCountsForTesting().first==static_cast<size_t>(i+2));
+                expect(h.clips.deleteClip(id));
+            }
+            // No device/offline renderer is admitted in this synchronous fixture.
+            h.transport.stop();
+            h.engine.prepare(44100.0,512);
+            expect(h.engine.getResampleReadStateCountsForTesting().first==1);
+            expect(h.engine.getClipRenderHistoryCountsForTesting().first==1);
+            auto* survivor=dynamic_cast<AudioClip*>(h.clips.getClip(survivorId));
+            expect(survivor!=nullptr);if(!survivor)return;
+            survivor->setPlaylistAudible(true);
+            h.transport.play();
+            h.transport.setPosition(0);
+            h.processInto(buffer);
+            expect(h.engine.getResampleReadStateCountsForTesting().second==1);
+            expect(h.engine.getClipRenderHistoryCountsForTesting().second==1);
             h.transport.stop();
             h.engine.releaseResources();
             counts=h.engine.getResampleReadStateCountsForTesting();
