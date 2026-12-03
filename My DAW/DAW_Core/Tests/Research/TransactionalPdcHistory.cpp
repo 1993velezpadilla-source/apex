@@ -47,7 +47,10 @@ void run(){Bank bank;auto oracle=fresh();DAW::Research::PersistentFanoutPool poo
         auto a=bank.stage(key,mode==1||mode==2||mode==3||mode==5||mode==6?wrong:in);auto c=bank.stage(key,in);Output actual{},expected{};const auto rev=bank.revision();
         check(!bank.commit(a,key,actual));check(!bank.commit(c,key,actual));early+=2;check(bank.revision()==rev);
         struct Pair{Candidate* a;Candidate* c;};Pair pair{&a,&c};const auto job=+[](void* p,unsigned lane)noexcept{auto& q=*static_cast<Pair*>(p);render(*q.a->history,q.a->input,q.a->output,lane);render(*q.c->history,q.c->input,q.c->output,lane);};
-        std::uint64_t ticket=0;check(pool.submit(job,&pair,ticket));check(pool.wait(ticket,std::chrono::seconds(5)));a.drained=c.drained=true;
+        std::uint64_t ticket=0;
+        try{check(pool.submit(job,&pair,ticket));check(pool.wait(ticket,std::chrono::seconds(5)));}
+        catch(...){pool.close();throw;} // drain before pair and candidate lifetimes end
+        a.drained=c.drained=true;
         bool ok=false;
         if(mode==1){++key.epoch;check(!bank.commit(a,key,actual));++invalid;}
         else if(mode==2){a.output[0].l[0]=std::numeric_limits<float>::quiet_NaN();check(!bank.commit(a,key,actual));++invalid;}
