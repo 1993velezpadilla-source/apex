@@ -711,6 +711,7 @@ inline void RoutingSnapshotPublisher::publish(const RoutingGraph& graph)
     // Index final edge order, including runtime-only retirement tombstones.
     snap->buildOutgoingEdgeIndex();
     snap->buildIncomingSidechainIndex();
+    snap->buildProcessingNodeIndex();
 
     // Retain the current generation BEFORE exchanging it, so even a failed
     // retirement-list allocation cannot publish an unowned old generation.

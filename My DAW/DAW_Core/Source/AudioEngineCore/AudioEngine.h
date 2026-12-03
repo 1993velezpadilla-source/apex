@@ -3011,15 +3011,10 @@ private:
 
         // Sequential processing — parallel dispatch disabled for now
         // (parallel tracks race on shared node buffers).
-        for (const auto& nodeId : snap->processingOrder)
+        for (size_t slot = 0; slot < snap->processingOrder.size(); ++slot)
         {
-            const RoutingSnapshot::NodeSnapshot* nodeMeta = nullptr;
-            const auto indexed = snap->nodeIndexById.find(nodeId);
-            if (indexed != snap->nodeIndexById.end() && indexed->second < snap->nodes.size())
-                nodeMeta = &snap->nodes[indexed->second];
-            else
-                for (const auto& node : snap->nodes) // compatibility for hand-built test snapshots
-                    if (node.id == nodeId) { nodeMeta = &node; break; }
+            const auto& nodeId = snap->processingOrder[slot];
+            const auto* nodeMeta = snap->processingNodeAt(slot);
             if (!nodeMeta || !nodeMeta->active) continue;
 
             switch (nodeMeta->type)
