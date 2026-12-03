@@ -119,6 +119,8 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='CACHE-ORACLE'; Max=1; Pattern='^\[PLAYLIST-CACHE-ORACLE\] warmup=256 stable_blocks=8 baseline_max_delta=[0-9]+[.,][0-9]+ finite=[01]\z' }
+            @{ Name='CACHE-PCM'; Max=1; Pattern='^\[PLAYLIST-CACHE-PCM\] settled_samples=16384 max_delta=[0-9]+[.,][0-9]+ sign_failures=[0-9]+\z' }
             @{ Name='CACHE-STRESS'; Max=1; Pattern='^\[PLAYLIST-CACHE-STRESS\] rounds=128 writes=512 callbacks=256 overlap=[0-9]+ contended_p99_us=[0-9]+[.,][0-9]+ contended_max_us=[0-9]+[.,][0-9]+ settled_p99_us=[0-9]+[.,][0-9]+ settled_max_us=[0-9]+[.,][0-9]+ budget_us=[0-9]+[.,][0-9]+ contended_overruns=[0-9]+ settled_overruns=[0-9]+ publication_failures=[0-9]+ pcm_failures=[0-9]+\z' }
             @{ Name='CACHE-CONCURRENT'; Max=1; Pattern='^\[PLAYLIST-CACHE-CONCURRENT\] rounds=72 operations=6 retained_reader=1\z' }
             @{ Name='STAGES'; Max=8; Pattern='^\[PLAYLIST-STAGES\] tracks=(1|8) block=(64|128|256|512) callbacks=64 segments=[0-9]+ click_mean_us=[0-9]+[.,][0-9]+ graph_guards_mean_us=[0-9]+[.,][0-9]+ master_sum_mean_us=[0-9]+[.,][0-9]+ monitor_mean_us=[0-9]+[.,][0-9]+ residual_mean_us=-?[0-9]+[.,][0-9]+ total_mean_us=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }

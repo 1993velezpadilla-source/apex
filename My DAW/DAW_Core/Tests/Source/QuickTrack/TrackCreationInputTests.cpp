@@ -1343,14 +1343,43 @@ public:
         clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
         h.transport.play();
         juce::AudioBuffer<float> buffer(2,frames);
-        for(int i=0;i<24;++i)h.processInto(buffer);
-        const auto initial=h.transport.getPosition();
+        // The clip gain ramps from zero with a 10 ms one-pole time
+        // constant. 24 x 64 frames is only 34.8 ms at 44.1 kHz:
+        // it is not a settled PCM oracle at the 1e-5 tolerance.
+        constexpr int warmup=256, stableBlocks=8;
+        static_assert((warmup+stableBlocks+2*rounds)*frames<sourceFrames,
+            "Fixture must not run past its constant PCM source");
+        for(int i=0;i<warmup;++i)h.processInto(buffer);
         std::array<float,2> reference{};
         for(int ch=0;ch<2;++ch)
         {
             reference[static_cast<size_t>(ch)]=buffer.getSample(ch,frames/2);
             expect(reference[static_cast<size_t>(ch)]>0.01f);
         }
+        double baselineMaxDelta=0.0;
+        bool baselineFinite=true;
+        for(int i=0;i<stableBlocks;++i)
+        {
+            h.processInto(buffer);
+            for(int ch=0;ch<2;++ch)
+                for(int sample=0;sample<frames;++sample)
+                {
+                    const auto actual=buffer.getSample(ch,sample);
+                    baselineFinite=baselineFinite && std::isfinite(actual);
+                    baselineMaxDelta=std::max(baselineMaxDelta,
+                        std::abs(static_cast<double>(actual)-reference[static_cast<size_t>(ch)]));
+                }
+        }
+        logMessage("[PLAYLIST-CACHE-ORACLE] warmup=256 stable_blocks=8 baseline_max_delta="
+            +juce::String(baselineMaxDelta,9)+" finite="+juce::String(baselineFinite?1:0));
+        expect(baselineFinite && baselineMaxDelta<=1.0e-5,
+            "PCM reference must be stable before concurrent publications");
+        if(!baselineFinite || baselineMaxDelta>1.0e-5)
+        {
+            h.transport.stop();
+            return;
+        }
+        const auto initial=h.transport.getPosition();
         const auto ticksPerSecond=static_cast<double>(juce::Time::getHighResolutionTicksPerSecond());
         expect(ticksPerSecond>0.0);if(ticksPerSecond<=0.0)return;
         std::mutex mutex;
@@ -1386,6 +1415,8 @@ public:
         });
         std::array<double,rounds> contended{},settled{};
         int overlap=0,contendedOverruns=0,settledOverruns=0,pcmFailures=0;
+        double settledMaxDelta=0.0;
+        int settledSignFailures=0;
         for(int i=0;i<rounds;++i)
         {
             {
@@ -1423,8 +1454,13 @@ public:
                 {
                     const float expected=reference[static_cast<size_t>(ch)]*((i&1)?1.f:-1.f);
                     const auto actual=buffer.getSample(ch,sample);
+                    if(std::isfinite(actual))
+                        settledMaxDelta=std::max(settledMaxDelta,
+                            std::abs(static_cast<double>(actual)-expected));
                     if(!std::isfinite(actual) || std::abs(actual-expected)>1.0e-5f)
                         ++pcmFailures;
+                    if(!std::isfinite(actual) || (actual*expected<=0.f))
+                        ++settledSignFailures;
                 }
         }
         publisher.join();
@@ -1433,6 +1469,9 @@ public:
         h.audioFiles.collectRetiredAudioOnControlThread();
         expectEquals(publisherFailures,0);
         expectEquals(pcmFailures,0);
+        expectEquals(settledSignFailures,0);
+        logMessage("[PLAYLIST-CACHE-PCM] settled_samples=16384 max_delta="
+            +juce::String(settledMaxDelta,9)+" sign_failures="+juce::String(settledSignFailures));
         expect(finalPosition==initial+2*rounds*frames);
         std::sort(contended.begin(),contended.end());
         std::sort(settled.begin(),settled.end());
