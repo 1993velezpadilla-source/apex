@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <utility>
 
 namespace APEX::Analysis
@@ -223,8 +224,10 @@ public:
     };
 
     explicit SpectrumAnalyzerCore (
-        const juce::String& workerName = "APEX Spectrum Analyzer")
-        : worker_ (workerName, *this)
+        const juce::String& workerName = "APEX Spectrum Analyzer",
+        int windowHop = kFftSize)
+        : worker_ (workerName, *this),
+          windowHop_ (std::clamp (windowHop, 256, kFftSize))
     {
         buildTwiddles();
     }
@@ -473,9 +476,9 @@ private:
                              postSmoothingInitialised_);
 
         consumeWindow (preAccumulatorLeft_, preAccumulatorRight_,
-                       preCount_, wantPre);
+                       preCount_, wantPre, windowHop_);
         consumeWindow (postAccumulatorLeft_, postAccumulatorRight_,
-                       postCount_, wantPost);
+                       postCount_, wantPost, windowHop_);
 
         // A pinned GUI frame may suppress publication, but it must never
         // freeze analysis age or preserve stale queued samples.
@@ -538,13 +541,9 @@ private:
         if (incoming >= capacity)
         {
             const int start = incoming - capacity;
-            for (int sample = 0; sample < capacity; ++sample)
-            {
-                accumulatorLeft[static_cast<std::size_t> (sample)]
-                    = stagingLeft[static_cast<std::size_t> (start + sample)];
-                accumulatorRight[static_cast<std::size_t> (sample)]
-                    = stagingRight[static_cast<std::size_t> (start + sample)];
-            }
+            const auto bytes = static_cast<std::size_t> (capacity) * sizeof (float);
+            std::memcpy (accumulatorLeft.data(), stagingLeft.data() + start, bytes);
+            std::memcpy (accumulatorRight.data(), stagingRight.data() + start, bytes);
             count = capacity;
             return;
         }
@@ -553,44 +552,35 @@ private:
         if (discard > 0)
         {
             const int keep = count - discard;
-            for (int sample = 0; sample < keep; ++sample)
-            {
-                accumulatorLeft[static_cast<std::size_t> (sample)]
-                    = accumulatorLeft[static_cast<std::size_t> (discard + sample)];
-                accumulatorRight[static_cast<std::size_t> (sample)]
-                    = accumulatorRight[static_cast<std::size_t> (discard + sample)];
-            }
+            const auto bytes = static_cast<std::size_t> (keep) * sizeof (float);
+            std::memmove (accumulatorLeft.data(), accumulatorLeft.data() + discard, bytes);
+            std::memmove (accumulatorRight.data(), accumulatorRight.data() + discard, bytes);
             count = keep;
         }
 
-        for (int sample = 0; sample < incoming; ++sample)
-        {
-            accumulatorLeft[static_cast<std::size_t> (count + sample)]
-                = stagingLeft[static_cast<std::size_t> (sample)];
-            accumulatorRight[static_cast<std::size_t> (count + sample)]
-                = stagingRight[static_cast<std::size_t> (sample)];
-        }
+        const auto bytes = static_cast<std::size_t> (incoming) * sizeof (float);
+        std::memcpy (accumulatorLeft.data() + count, stagingLeft.data(), bytes);
+        std::memcpy (accumulatorRight.data() + count, stagingRight.data(), bytes);
         count += incoming;
     }
 
     template <std::size_t Size>
     static void consumeWindow (std::array<float, Size>& accumulatorLeft,
                                std::array<float, Size>& accumulatorRight,
-                               int& count, bool wanted) noexcept
+                               int& count, bool wanted, int hop) noexcept
     {
         if (! wanted)
         {
             count = 0;
             return;
         }
-        const int keep = std::max (0, count - kFftSize);
-        for (int sample = 0; sample < keep; ++sample)
-        {
-            accumulatorLeft[static_cast<std::size_t> (sample)]
-                = accumulatorLeft[static_cast<std::size_t> (kFftSize + sample)];
-            accumulatorRight[static_cast<std::size_t> (sample)]
-                = accumulatorRight[static_cast<std::size_t> (kFftSize + sample)];
-        }
+        // Keep the newest overlap for responsive Prism updates; the
+        // default non-overlapping analyzer retains its legacy remainder.
+        const int keep = hop < kFftSize ? kFftSize - hop : std::max (0, count - kFftSize);
+        const int start = count - keep;
+        const auto bytes = static_cast<std::size_t> (keep) * sizeof (float);
+        std::memmove (accumulatorLeft.data(), accumulatorLeft.data() + start, bytes);
+        std::memmove (accumulatorRight.data(), accumulatorRight.data() + start, bytes);
         count = keep;
     }
 
@@ -601,24 +591,68 @@ private:
                           bool& smoothingInitialised) noexcept
     {
         const int start = count - kFftSize;
-        computePower (inputLeft + start, fftPowerLeft_);
-        computePower (inputRight + start, fftPowerRight_);
+        // Prism's overlapping FFT mode packs the two real channels into
+        // one complex transform. Other (legacy non-overlapping) consumers
+        // retain their existing independent-channel implementation.
+        const bool packedStereo = windowHop_ < kFftSize;
+        if (packedStereo)
+            computePackedStereoPower (inputLeft + start, inputRight + start, fftPowerLeft_);
+        else
+        {
+            computePower (inputLeft + start, fftPowerLeft_);
+            computePower (inputRight + start, fftPowerRight_);
+        }
 
         const auto normalisationDb = static_cast<float> (
             20.0 * std::log10 (static_cast<double> (kFftSize) * 0.25));
         for (int bin = 0; bin < kSpectrumBins; ++bin)
         {
-            const auto power = 0.5 * (
-                fftPowerLeft_[static_cast<std::size_t> (bin)]
-              + fftPowerRight_[static_cast<std::size_t> (bin)]);
+            const auto power = packedStereo ? fftPowerLeft_[static_cast<std::size_t> (bin)]
+                : 0.5 * (fftPowerLeft_[static_cast<std::size_t> (bin)]
+                        + fftPowerRight_[static_cast<std::size_t> (bin)]);
             auto db = static_cast<float> (10.0 * std::log10 (
                 std::max (1.0e-18, power))) - normalisationDb;
             db = std::clamp (db, -140.0f, 40.0f);
             auto& history = smoothed[static_cast<std::size_t> (bin)];
-            history = smoothingInitialised ? history * 0.55f + db * 0.45f : db;
+            // Fast mode rises quickly and decays more gently; this is a
+            // display-only envelope, not audio processing or FFT resolution.
+            const float blend = windowHop_ < kFftSize ? (db > history ? 0.70f : 0.28f) : 0.45f;
+            history = smoothingInitialised ? history * (1.0f - blend) + db * blend : db;
             outputDb[bin] = history;
         }
         smoothingInitialised = true;
+    }
+
+    template <std::size_t PowerSize>
+    void computePackedStereoPower (const float* left, const float* right,
+                                   std::array<double, PowerSize>& power) noexcept
+    {
+        // Z = FFT(L + iR). For real L and R, their spectra are conjugate
+        // symmetric. (|Z[k]|^2 + |Z[-k]|^2)/4 equals
+        // (|L[k]|^2 + |R[k]|^2)/2: identical equal-power stereo energy,
+        // including DC and Nyquist (where the mirrored index is itself).
+        // Gather the window in bit-reversed order directly. The immutable
+        // table replaces a separate branchy in-place permutation per FFT.
+        for (int sample = 0; sample < kFftSize; ++sample)
+        {
+            const auto i = static_cast<std::size_t> (sample);
+            const auto source = packedBitReverse_[i];
+            const float window = packedHann_[i];
+            fftReal_[i] = left[source] * window;
+            fftImaginary_[i] = right[source] * window;
+        }
+        fftButterflies (fftReal_.data(), fftImaginary_.data());
+        const auto magnitudeSquared = [this] (std::size_t i) noexcept
+        {
+            const double r = fftReal_[i], im = fftImaginary_[i];
+            return r * r + im * im;
+        };
+        for (int bin = 0; bin < kSpectrumBins; ++bin)
+        {
+            const auto k = static_cast<std::size_t> (bin);
+            const auto mirror = static_cast<std::size_t> ((kFftSize - bin) & (kFftSize - 1));
+            power[k] = 0.25 * (magnitudeSquared (k) + magnitudeSquared (mirror));
+        }
     }
 
     template <std::size_t PowerSize>
@@ -658,6 +692,19 @@ private:
             hann_[static_cast<std::size_t> (sample)] = static_cast<float> (
                 0.5 - 0.5 * std::cos (2.0 * juce::MathConstants<double>::pi
                                       * sample / (kFftSize - 1)));
+        if (windowHop_ < kFftSize)
+        {
+            for (int index = 0, reversed = 0; index < kFftSize; ++index)
+            {
+                const auto i = static_cast<std::size_t> (index);
+                packedBitReverse_[i] = static_cast<std::uint16_t> (reversed);
+                packedHann_[i] = hann_[static_cast<std::size_t> (reversed)];
+                if (index + 1 == kFftSize) break;
+                int bit = kFftSize >> 1;
+                for (; reversed & bit; bit >>= 1) reversed ^= bit;
+                reversed ^= bit;
+            }
+        }
     }
 
     void fft (float* real, float* imaginary) const noexcept
@@ -674,7 +721,11 @@ private:
                 std::swap (imaginary[index], imaginary[reversed]);
             }
         }
+        fftButterflies (real, imaginary);
+    }
 
+    void fftButterflies (float* real, float* imaginary) const noexcept
+    {
         for (int length = 2; length <= kFftSize; length <<= 1)
         {
             const int half = length >> 1;
@@ -746,6 +797,7 @@ private:
     SpectrumFifo preFifo_;
     SpectrumFifo postFifo_;
     Worker worker_;
+    const int windowHop_;
 
     std::atomic<int> mode_ { static_cast<int> (SpectrumTapMode::Closed) };
     std::atomic<float> rate_ { 48000.0f };
@@ -785,6 +837,9 @@ private:
     std::array<float, kFftSize / 2> twiddleCos_ {};
     std::array<float, kFftSize / 2> twiddleSin_ {};
     std::array<float, kFftSize> hann_ {};
+    // Constructed once before the worker starts; never allocated in a tick.
+    std::array<std::uint16_t, kFftSize> packedBitReverse_ {};
+    std::array<float, kFftSize> packedHann_ {};
 };
 
 } // namespace APEX::Analysis

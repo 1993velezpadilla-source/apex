@@ -66,9 +66,186 @@ public:
         testObservationalAndRealtimeSafe();
         testPublicationAndModeEpochs();
         testSnapshotPinningAndFreshRecovery();
+        testOverlappingWindowCadence();
+        testPackedStereoMatchesIndependentTransforms();
+        testPackedVariableWindowContinuity();
     }
 
 private:
+    void testPackedVariableWindowContinuity()
+    {
+        beginTest ("packed FFT retains the newest complete PCM window across variable bursts");
+        constexpr int n = SpectrumAnalyzerCore::kFftSize;
+        constexpr double rate = 48000.0;
+        auto packed = std::make_unique<SpectrumAnalyzerCore> ("Packed overlap", 768);
+        auto reference = std::make_unique<SpectrumAnalyzerCore> ("Independent window", n);
+        packed->prepare (rate);
+        packed->setTapMode (SpectrumTapMode::Pre);
+        juce::AudioBuffer<float> history (2, n);
+        std::array<float, SpectrumAnalyzerCore::kSpectrumBins> previous {};
+        int position = 0, index = -1;
+        const auto sampleAt = [n] (int p, int channel)
+        {
+            const double phase = 2.0 * juce::MathConstants<double>::pi * p / n;
+            const double envelope = 0.15 + 0.10 * std::sin (phase * 0.13);
+            return static_cast<float> (envelope * std::sin (phase * (channel == 0 ? 85.0 : 311.0))
+                + 0.07 * std::cos (phase * (channel == 0 ? 71.3 : 199.7)));
+        };
+        // Includes exact hops, larger bursts, partial accumulator eviction,
+        // and an entire replacement of the worker's bounded accumulator.
+        for (const int count : { n, 768, 1024, 1536, 6144, 8192, 768, 2048 })
+        {
+            juce::AudioBuffer<float> burst (2, count);
+            for (int channel = 0; channel < 2; ++channel)
+                for (int i = 0; i < count; ++i)
+                    burst.setSample (channel, i, sampleAt (position + i, channel));
+            position += count;
+            packed->pushPre (burst, 2, count);
+            const int next = packed->waitForSnapshot (index, 3000);
+            expect (next >= 0 && next > index);
+            if (next < 0) break;
+
+            reference->setTapMode (SpectrumTapMode::Closed);
+            reference->prepare (rate);
+            reference->setTapMode (SpectrumTapMode::Pre);
+            for (int channel = 0; channel < 2; ++channel)
+                for (int i = 0; i < n; ++i)
+                    history.setSample (channel, i, sampleAt (position - n + i, channel));
+            reference->pushPre (history, 2, n);
+            expect (reference->waitForSnapshot (-1, 3000) >= 0);
+            {
+                const auto a = reference->acquireSnapshot();
+                const auto b = packed->acquireSnapshot();
+                expect (a.isValid() && b.isValid());
+                if (! a.isValid() || ! b.isValid()) break;
+                for (int bin : { 0, 71, 72, 84, 85, 86, 199, 200, 310, 311, 312, 2048 })
+                {
+                    const auto k = static_cast<std::size_t> (bin);
+                    const float raw = a.preDb()[bin];
+                    const float blend = raw > previous[k] ? 0.70f : 0.28f;
+                    const float expected = index < 0 ? raw : previous[k] * (1.0f - blend) + raw * blend;
+                    const float measured = b.preDb()[bin];
+                    // Independent transforms differ by float round-off at
+                    // the noise floor. Compare audible bins directly.
+                    if (expected > -95.0f)
+                        expectWithinAbsoluteError (measured, expected, 0.15f);
+                    else
+                        expect (measured <= -94.85f);
+                    // Anchor the next step to actual prior display history.
+                    previous[k] = measured;
+                }
+            }
+            index = next;
+        }
+        reference->setTapMode (SpectrumTapMode::Closed);
+        packed->setTapMode (SpectrumTapMode::Closed);
+    }
+
+    void testPackedStereoMatchesIndependentTransforms()
+    {
+        beginTest ("packed stereo FFT matches independent transforms across all measured bins");
+        constexpr int n = SpectrumAnalyzerCore::kFftSize;
+        // One exact window per case prevents different hop/envelope histories
+        // from obscuring a direct comparison of the underlying transforms.
+        auto reference = std::make_unique<SpectrumAnalyzerCore> ("Independent FFT reference", n);
+        auto packed = std::make_unique<SpectrumAnalyzerCore> ("Packed stereo FFT", 768);
+        juce::AudioBuffer<float> pcm (2, n);
+        for (const auto rate : kRates)
+        {
+            for (int scenario = 0; scenario < 5; ++scenario)
+            {
+                reference->setTapMode (SpectrumTapMode::Closed);
+                packed->setTapMode (SpectrumTapMode::Closed);
+                reference->prepare (rate);
+                packed->prepare (rate);
+                reference->setTapMode (SpectrumTapMode::Both);
+                packed->setTapMode (SpectrumTapMode::Both);
+                std::uint32_t seed = 0x12345678u;
+                const auto noise = [&seed]()
+                {
+                    seed = seed * 1664525u + 1013904223u;
+                    return static_cast<double> (seed >> 8) / 8388608.0 - 1.0;
+                };
+                for (int i = 0; i < n; ++i)
+                {
+                    const auto phase = 2.0 * juce::MathConstants<double>::pi * 85.0 * i / n;
+                    const auto tone = 0.3 * std::sin (phase);
+                    const auto other = 0.17 * std::cos (2.0 * juce::MathConstants<double>::pi * 997.0 * i / n);
+                    double left = tone, right = tone;
+                    if (scenario == 1) right = -tone;
+                    if (scenario == 2) right = 0.0;
+                    if (scenario == 3) { left += 0.05 * noise(); right = other + 0.05 * noise(); }
+                    if (scenario == 4) { left = 0.1 + 0.2 * (i % 2 ? -1.0 : 1.0); right = 0.1 * std::cos (phase); }
+                    pcm.setSample (0, i, static_cast<float> (left));
+                    pcm.setSample (1, i, static_cast<float> (right));
+                }
+                reference->pushPre (pcm, 2, n);
+                reference->pushPost (pcm, 2, n);
+                packed->pushPre (pcm, 2, n);
+                packed->pushPost (pcm, 2, n);
+                expect (reference->waitForSnapshot (-1, 3000) >= 0);
+                expect (packed->waitForSnapshot (-1, 3000) >= 0);
+                {
+                    const auto a = reference->acquireSnapshot();
+                    const auto b = packed->acquireSnapshot();
+                    expect (a.isValid() && b.isValid());
+                    if (! a.isValid() || ! b.isValid()) continue;
+                    expect (a.preActive() && a.postActive() && b.preActive() && b.postActive());
+                    for (int bin = 0; bin < SpectrumAnalyzerCore::kSpectrumBins; ++bin)
+                    {
+                        for (bool post : { false, true })
+                        {
+                            const float expected = post ? a.postDb()[bin] : a.preDb()[bin];
+                            const float actual = post ? b.postDb()[bin] : b.preDb()[bin];
+                            expect (std::isfinite (actual));
+                            // Float FFT round-off is most visible near the
+                            // numerical floor; preserve all meaningful bins.
+                            if (expected > -95.0f)
+                                expectWithinAbsoluteError (actual, expected, 0.12f);
+                            else
+                                expect (actual <= -94.88f);
+                        }
+                    }
+                }
+            }
+        }
+        reference->setTapMode (SpectrumTapMode::Closed);
+        packed->setTapMode (SpectrumTapMode::Closed);
+    }
+
+    void testOverlappingWindowCadence()
+    {
+        beginTest ("Prism publishes new measured FFT frames after 768 fresh samples, not 4096");
+        for (double rate : { 44100.0, 48000.0 })
+        {
+            auto processor = std::make_unique<Processor>();
+            processor->prepareToPlay (rate, 256);
+            processor->setAnalyzerMode (SpectrumTapMode::Both);
+            juce::AudioBuffer<float> block (2, 256);
+            juce::MidiBuffer midi;
+            int position = 0;
+            feedTone (*processor, block, midi, position, rate, 85, 1.0f, 1.0f, 16);
+            auto index = processor->getAnalyzer().waitForSnapshot (-1, 3000);
+            expect (index >= 0);
+            if (index < 0) continue;
+            for (int i = 0; i < 4; ++i)
+            {
+                feedTone (*processor, block, midi, position, rate, 85, 1.0f, 1.0f, 3);
+                const int next = processor->getAnalyzer().waitForSnapshot (index, 1000);
+                expect (next > index, "fresh overlapped measurement must publish");
+                if (next < 0) break;
+                index = next;
+                auto frame = processor->getAnalyzer().acquireSnapshot();
+                expect (frame.isValid() && frame.preActive() && frame.postActive());
+                if (frame.isValid())
+                    expectWithinAbsoluteError (frame.preDb()[85], -6.0206f, 0.35f);
+            }
+            expectEquals (processor->getAnalyzer().waitForSnapshot (index, 100), -1,
+                          "no new measurement without fresh PCM");
+            processor->setAnalyzerMode (SpectrumTapMode::Closed);
+        }
+    }
+
     void testClosedIsDormant()
     {
         beginTest ("closed default is dormant and performs no callback capture");
