@@ -312,6 +312,100 @@ public:
 };
 static PlaylistDirectBufferViewTests playlistDirectBufferViewTests;
 
+class PlaylistDirectDestinationTests final : public juce::UnitTest
+{
+public:
+    PlaylistDirectDestinationTests()
+        : juce::UnitTest("playlist.routing.destination.direct", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Prepared destination slots match exact legacy buffer identity");
+        SoundEngine::ApexRoutingBufferCore buffers;
+        buffers.prepare(128, 8);
+        RoutingSnapshot snap;
+        snap.nodes.push_back({"a", "a", RoutingNodeType::Track, true});
+        snap.nodes.push_back({"b", "b", RoutingNodeType::Bus, true});
+        snap.nodes.push_back({"master", "", RoutingNodeType::Master, true});
+        for (const auto& id : {"a", "b", "master", "absent"})
+        {
+            RoutingSnapshot::EdgeSnapshot e;
+            e.destNodeId = id;
+            snap.edges.push_back(e);
+        }
+        snap.buildDestinationIndices();
+        for (size_t i = 0; i < 3; ++i)
+            expect(snap.edges[i].preparedDestinationIndex == i);
+        expect(snap.edges[3].preparedDestinationIndex == RoutingSnapshot::missingProcessingNode);
+        buffers.syncFromSnapshot(snap, 128);
+        const auto verify = [&](const RoutingSnapshot::EdgeSnapshot& e)
+        {
+            const auto actual = buffers.findDestinationBuffers(e);
+            expect(actual.audio == buffers.findNodeBuffer(e.destNodeId));
+            expect(actual.sidechain == buffers.findSidechainBuffer(e.destNodeId));
+        };
+        for (const auto& e : snap.edges) verify(e);
+        auto a = buffers.findBufferPair("a");
+        auto b = buffers.findBufferPair("b");
+        expect(a.audio && a.sidechain && b.audio && b.sidechain);
+        if (!a.audio || !a.sidechain || !b.audio || !b.sidechain) return;
+        a.audio->setSample(0, 0, 0.25f);
+        a.sidechain->setSample(0, 0, -0.25f);
+        b.audio->setSample(0, 0, 0.75f);
+        b.sidechain->setSample(0, 0, -0.75f);
+        auto wrong = snap.edges[0];
+        wrong.preparedDestinationIndex = 1;
+        verify(wrong);
+        wrong.preparedDestinationIndex = 9999;
+        verify(wrong);
+        wrong.preparedDestinationIndex = RoutingSnapshot::missingProcessingNode;
+        verify(wrong);
+
+        beginTest("Reordered and retained destinations preserve legacy identity");
+        RoutingSnapshot reordered = snap;
+        std::swap(reordered.nodes[0], reordered.nodes[1]);
+        reordered.nodes.pop_back();
+        reordered.buildDestinationIndices();
+        buffers.syncFromSnapshot(reordered, 128);
+        for (const auto& e : snap.edges) verify(e); // previous generation
+        for (const auto& e : reordered.edges) verify(e);
+        expectEquals(buffers.findDestinationBuffers(snap.edges[0]).audio->getSample(0, 0), 0.25f);
+        expectEquals(buffers.findDestinationBuffers(snap.edges[1]).sidechain->getSample(0, 0), -0.75f);
+        const auto before = buffers.getSyncActivityForTests();
+        for (int i = 0; i < 256; ++i)
+            for (const auto& e : reordered.edges) verify(e);
+        const auto after = buffers.getSyncActivityForTests();
+        expect(before.mapInsertions == after.mapInsertions);
+        expect(before.destinationReserveRequests == after.destinationReserveRequests);
+        expect(before.resizeRequests == after.resizeRequests);
+        buffers.releaseResources();
+        for (const auto& e : snap.edges) verify(e);
+        expect(buffers.findDestinationBuffers(snap.edges[0]).audio == nullptr);
+        buffers.syncFromSnapshot(reordered, 128);
+        for (const auto& e : snap.edges) verify(e);
+
+        beginTest("Published and retiring direct edges carry final destination slots");
+        RoutingGraph graph;
+        auto* source = graph.addNode("Source", RoutingNodeType::Track, "src");
+        expect(source != nullptr);
+        if (!source) return;
+        const auto sourceId = source->id;
+        auto previous = graph.getSnapshotPublisher().get();
+        expect(graph.disconnect(sourceId, "master", ConnectionType::Direct));
+        auto retired = graph.getSnapshotPublisher().get();
+        bool sawRetirement = false;
+        for (const auto* generation : {previous.get(), retired.get()})
+            for (const auto& edge : generation->edges)
+            {
+                if (edge.retiring) sawRetirement = true;
+                expect(edge.preparedDestinationIndex < generation->nodes.size());
+                if (edge.preparedDestinationIndex < generation->nodes.size())
+                    expect(generation->nodes[edge.preparedDestinationIndex].id == edge.destNodeId);
+            }
+        expect(sawRetirement);
+    }
+};
+static PlaylistDirectDestinationTests playlistDirectDestinationTests;
+
 class PlaylistSidechainCapacityTests final : public juce::UnitTest
 {
 public:
