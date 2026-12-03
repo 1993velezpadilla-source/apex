@@ -160,26 +160,95 @@ public:
         buffers.syncFromSnapshot(graph, 512);
         const auto cold = buffers.getSyncActivityForTests();
         expect(cold.calls == 1 && cold.insertions == 4 && cold.resizeRequests == 4);
+        expect(cold.mapInsertions == 2);
         for (int i = 0; i < 256; ++i)
             buffers.syncFromSnapshot(graph, 64 + (i % 8) * 64);
         const auto warm = buffers.getSyncActivityForTests();
         expect(warm.calls == cold.calls + 256);
         expect(warm.reserveRequests == cold.reserveRequests);
         expect(warm.insertions == cold.insertions);
+        expect(warm.mapInsertions == cold.mapInsertions);
         expect(warm.resizeRequests == cold.resizeRequests);
         graph.nodes.push_back({"new", "t2", RoutingNodeType::Track, true});
         buffers.syncFromSnapshot(graph, 512);
         const auto grown = buffers.getSyncActivityForTests();
         expect(grown.insertions == warm.insertions + 2);
+        expect(grown.mapInsertions == warm.mapInsertions + 1);
         expect(grown.resizeRequests == warm.resizeRequests + 2);
         buffers.syncFromSnapshot(graph, 8193);
         const auto enlarged = buffers.getSyncActivityForTests();
         expect(enlarged.insertions == grown.insertions);
+        expect(enlarged.mapInsertions == grown.mapInsertions);
         expect(enlarged.resizeRequests == grown.resizeRequests + 6);
         expect(buffers.inspectPreparedCapacity(graph, 8193).ready());
     }
 };
 static PlaylistRoutingAllocationAuditTests playlistRoutingAllocationAuditTests;
+
+class PlaylistPairedRoutingBufferTests final : public juce::UnitTest
+{
+public:
+    PlaylistPairedRoutingBufferTests()
+        : juce::UnitTest("playlist.routing.buffer.pair", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Paired entries preserve independent stereo storage, ranges and retained nodes");
+        SoundEngine::ApexRoutingBufferCore buffers;
+        buffers.prepare(128, 1);
+        RoutingSnapshot graph;
+        graph.nodes.push_back({"first", "t1", RoutingNodeType::Track, true});
+        graph.nodes.push_back({"retained", "t2", RoutingNodeType::Track, false});
+        graph.processingOrder = {"first", "retained"};
+        buffers.syncFromSnapshot(graph, 128);
+        auto* audio = buffers.findNodeBuffer("first");
+        auto* sc = buffers.findSidechainBuffer("first");
+        auto* retainedAudio = buffers.findNodeBuffer("retained");
+        auto* retainedSc = buffers.findSidechainBuffer("retained");
+        expect(audio && sc && retainedAudio && retainedSc && audio != sc);
+        if (!audio || !sc || !retainedAudio || !retainedSc) return;
+        for (int i = 0; i < 128; ++i)
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                audio->setSample(ch, i, 0.25f);
+                sc->setSample(ch, i, -0.5f);
+                retainedAudio->setSample(ch, i, 0.75f);
+                retainedSc->setSample(ch, i, -0.125f);
+            }
+        RoutingSnapshot expanded;
+        expanded.nodes.push_back(graph.nodes[0]);
+        expanded.processingOrder = {"first", "unknown", "first"};
+        for (int i = 0; i < 256; ++i)
+            expanded.nodes.push_back({"new_" + juce::String(i), "", RoutingNodeType::Track, true});
+        buffers.syncFromSnapshot(expanded, 128);
+        expect(buffers.findNodeBuffer("first") == audio);
+        expect(buffers.findSidechainBuffer("first") == sc);
+        expect(buffers.findNodeBuffer("retained") == retainedAudio);
+        expect(buffers.findSidechainBuffer("retained") == retainedSc);
+        expect(buffers.inspectPreparedCapacity(expanded, 128).ready());
+        buffers.clearSnapshotAudio(expanded, 64);
+        for (int i = 0; i < 128; ++i)
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                expectEquals(audio->getSample(ch, i), i < 64 ? 0.0f : 0.25f);
+                expectEquals(sc->getSample(ch, i), i < 64 ? 0.0f : -0.5f);
+                expectEquals(retainedAudio->getSample(ch, i), 0.75f);
+                expectEquals(retainedSc->getSample(ch, i), -0.125f);
+            }
+        expect(buffers.findNodeBuffer("unknown") == nullptr);
+        expect(buffers.findSidechainBuffer("unknown") == nullptr);
+        const auto counts = buffers.getSyncActivityForTests();
+        expect(counts.mapInsertions == 258 && counts.insertions == 516);
+        buffers.clearAllAudio();
+        for (auto* buffer : {audio, sc, retainedAudio, retainedSc})
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 128; ++i)
+                    expectEquals(buffer->getSample(ch, i), 0.0f);
+        buffers.releaseResources();
+        expect(buffers.findNodeBuffer("first") == nullptr);
+        expect(buffers.findSidechainBuffer("retained") == nullptr);
+    }
+};
+static PlaylistPairedRoutingBufferTests playlistPairedRoutingBufferTests;
 
 class PlaylistSidechainCapacityTests final : public juce::UnitTest
 {
