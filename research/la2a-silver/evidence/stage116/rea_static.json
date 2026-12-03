@@ -1,0 +1,46 @@
+{
+  "schema": "apex.stage116.rea-static/1",
+  "generated_utc": "2026-12-03T16:11:15.198Z",
+  "target": {
+    "path": "C:\\Program Files\\Common Files\\VST3\\uaudio_teletronix_la-2a_silver.vst3\\Contents\\x86_64-win\\uaudio_teletronix_la-2a_silver.vst3",
+    "sha256": "34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783",
+    "bytes": 11493672,
+    "format": "pe",
+    "architecture": "x86_64"
+  },
+  "exports": [
+    {
+      "name": "ExitDll",
+      "ordinal": 1,
+      "address": "0x180040880",
+      "forwarder": null
+    },
+    {
+      "name": "GetPluginFactory",
+      "ordinal": 2,
+      "address": "0x180041324",
+      "forwarder": null
+    },
+    {
+      "name": "InitDll",
+      "ordinal": 3,
+      "address": "0x180040880",
+      "forwarder": null
+    }
+  ],
+  "analysis": {
+    "evidence_id": "ev_e98b8a228197a2f878a85cf31cdd6fd2bc4699a0ddd34d2b3035eb93eb6f665b",
+    "provider": {
+      "id": "ghidra",
+      "name": "Ghidra",
+      "version": "12.2"
+    },
+    "image_base": "0x180000000",
+    "procedure_count": 25981,
+    "string_count": 15817,
+    "segment_count": 9
+  },
+  "analysis_evidence_id": "ev_e98b8a228197a2f878a85cf31cdd6fd2bc4699a0ddd34d2b3035eb93eb6f665b",
+  "exports_evidence_id": "ev_c1327bf73b20ac040ead71d6ef66284d384412d651b7b7faf10ecbaa08413a53",
+  "note": "Static counts and export identities only. No proprietary disassembly or strings are published."
+}

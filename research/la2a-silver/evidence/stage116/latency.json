@@ -1,0 +1,46 @@
+{
+  "schema": "apex.stage116.latency/1",
+  "target_sha256": "34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783",
+  "runs": [
+    {
+      "run": "latency_44100_512",
+      "sample_rate": 44100,
+      "latency_samples": 87,
+      "latency_ms": 1.972789,
+      "peak_delta_samples": 87,
+      "xcorr": 0.93505
+    },
+    {
+      "run": "latency_48000_2048",
+      "sample_rate": 48000,
+      "latency_samples": 87,
+      "latency_ms": 1.8125,
+      "peak_delta_samples": 87,
+      "xcorr": 0.920807
+    },
+    {
+      "run": "latency_48000_64",
+      "sample_rate": 48000,
+      "latency_samples": 87,
+      "latency_ms": 1.8125,
+      "peak_delta_samples": 87,
+      "xcorr": 0.920807
+    },
+    {
+      "run": "latency_48k",
+      "sample_rate": 48000,
+      "latency_samples": 87,
+      "latency_ms": 1.8125,
+      "peak_delta_samples": 87,
+      "xcorr": 0.920807
+    },
+    {
+      "run": "latency_96000_512",
+      "sample_rate": 96000,
+      "latency_samples": 119,
+      "latency_ms": 1.239583,
+      "peak_delta_samples": 119,
+      "xcorr": 0.672336
+    }
+  ]
+}

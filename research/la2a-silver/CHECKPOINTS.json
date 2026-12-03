@@ -1,7 +1,6 @@
 {
   "generated": "2026-12-03",
-  "branch": "research/stage115-la2a-silver-native-capture",
-  "base_commit": "1667dac",
+  "base_commit": "6dbeec7",
   "checkpoints": [
     { "stage": 99, "title": "Algorithmic DLL checkpoint", "status": "not_recovered", "note": "Archive not found locally; may be in ChatGPT Library." },
     { "stage": 102, "title": "GUI parameter analysis", "status": "not_recovered" },
@@ -16,6 +15,9 @@
     { "stage": 111, "title": "Installation/dependency check", "status": "not_recovered" },
     { "stage": 112, "title": "Installation/dependency check (cont.)", "status": "not_recovered" },
     { "stage": 114, "title": "Native VST3 host in C++", "status": "recovered_from_git", "evidence": "branch tools/windows-audio-host-preflight, commit 571b1286387b93cf2a96fe7eaa9607d1f4fca239; workflow run 47044559118" },
-    { "stage": 115, "title": "Real native LA-2A Silver capture on Legion Go", "status": "COMPLETE", "evidence": "research/la2a-silver/DSP_EVIDENCE.json; tools/apex-vst3-lab" }
+    { "stage": 115, "title": "Real native LA-2A Silver capture on Legion Go", "status": "COMPLETE", "evidence": "research/la2a-silver/DSP_EVIDENCE.json; tools/apex-vst3-lab" },
+    { "stage": 116, "title": "REA recovery, static target analysis, latency + transfer + frequency/emphasis + attack/release", "status": "COMPLETE", "evidence": "research/la2a-silver/evidence/stage116; tools/apex-analysis; tools/apex-rea-bridge" },
+    { "stage": 116, "title": "REA GetPluginFactory + parameter registration pass", "status": "COMPLETE", "evidence": "research/la2a-silver/DSP_EVIDENCE.json stage116.rea.factory/parameter_registration" },
+    { "stage": 116, "title": "REA DSP constants + 44-experiment matrix + DSP fit", "status": "PENDING", "evidence": "research/la2a-silver/NEXT_TASK.md" }
   ]
 }

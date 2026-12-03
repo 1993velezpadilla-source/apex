@@ -1,8 +1,66 @@
 {
   "generated": "2026-12-03",
-  "stage": 115,
+  "stage": 116,
   "machine": "Lenovo Legion Go (Windows 11 Home x64)",
-  "benchmarks": [
+  "stage116": [
+    {
+      "task": "VST3 discovery (Silver)",
+      "scan_ms": 524.201,
+      "note": "Cold discovery via JUCE VST3PluginFormat.findAllTypesForFile."
+    },
+    {
+      "task": "Offline render, Stage 116 latency/sweep runs",
+      "render_ms_range": [48.26, 67.63],
+      "note": "1.5 s rows at 48 kHz; 2.5 s latency runs at 44.1/48/96 kHz."
+    },
+    {
+      "task": "REA PE export inspection",
+      "result": "PASS",
+      "exports": 3,
+      "sha256": "34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783"
+    },
+    {
+      "task": "REA deep analysis (Ghidra 12.2)",
+      "result": "PASS",
+      "procedures": 25981,
+      "strings": 15817,
+      "segments": 9,
+      "image_base": "0x180000000"
+    },
+    {
+      "task": "REA GetPluginFactory + parameter registration",
+      "result": "PASS",
+      "factory_address": "0x180041324",
+      "parameter_routine": "FUN_180004240",
+      "manifest_address": "0x1807d6c70",
+      "parameter_order": ["peak_reduct", "gain", "comp_limit", "emphasis", "mix"],
+      "bypass_parameter": "power",
+      "note": "Factory is a lazy singleton; parameter names/IDs, Comp/Limit enum labels, automatable order, and bypass mapping recovered. Raw pseudocode local only."
+    },
+    {
+      "task": "Latency, 48 kHz, blocks 64/512/2048",
+      "samples": 87,
+      "ms": 1.8125,
+      "note": "Block-independent."
+    },
+    {
+      "task": "Latency, 44.1 kHz / 512",
+      "samples": 87,
+      "ms": 1.972789
+    },
+    {
+      "task": "Latency, 96 kHz / 512",
+      "samples": 119,
+      "ms": 1.239583
+    },
+    {
+      "task": "Attack/release recgate, 6.5 s @ 48 kHz, block 512",
+      "render_ms_range": [168.166, 173.97],
+      "runs": 6,
+      "note": "1 s high tone + -40 dB probe; 1 ms RMS window, 0.25 ms hop, 87-sample latency correction."
+    }
+  ],
+  "stage115": [
     {
       "task": "VST3 discovery (Silver)",
       "scan_ms": 556.824,
@@ -29,6 +87,9 @@
   "reproduction": {
     "host_source": "tools/apex-vst3-lab",
     "build": "cmake -S tools/apex-vst3-lab -B build -G \"Visual Studio 18 2026\" -A x64 && cmake --build build --config Release",
-    "run_bench": "ApexVst3Lab --capture \"<silver.vst3>\" <outdir> --rate 48000 --block 512 --seconds 2 --signal sine --freq 1000 --amp 0.1 --set \"Peak Reduct=0\" --set \"Gain=0.5\""
+    "run_bench": "ApexVst3Lab --capture \"<silver.vst3>\" <outdir> --rate 48000 --block 512 --seconds 2 --signal sine --freq 1000 --amp 0.1 --set \"Peak Reduct=0\" --set \"Gain=0.5\"",
+    "run_attack_release": "ApexVst3Lab --capture \"<silver.vst3>\" <outdir> --rate 48000 --block 512 --seconds 6.5 --signal recgate --freq 1000 --amp 0.25 --tone 1 --set \"Peak Reduct=0.5\" --set \"Gain=0.5\" --set \"Comp/Limit=0\" --set \"Emphasis=1\" --set \"Mix=1\" --set \"Power=1\"",
+    "envelope": "node tools/apex-analysis/envelope.mjs <outdir> --latency 87 --gate-on 0.5 --gate-off 1.5 --seconds 6.5 --window-ms 1 --hop-ms 0.25",
+    "rea_bridge": "node tools/apex-rea-bridge/build-manifests.mjs --plugin \"<target.dll>\" --evidence C:\\APEX_WORK\\evidence\\stage116 --out C:\\APEX_WORK\\apex-rea-bridge"
   }
 }

@@ -1,0 +1,44 @@
+{
+  "rules": [
+    {
+      "peak_reduction": 0,
+      "low_input_dBFS": -16,
+      "low_applied_gain_dB": 14.5,
+      "high_input_dBFS": -6,
+      "high_applied_gain_dB": 11.39,
+      "gain_reduction_change_dB": -3.11
+    },
+    {
+      "peak_reduction": 0.25,
+      "low_input_dBFS": -40,
+      "low_applied_gain_dB": 14.5,
+      "high_input_dBFS": -6,
+      "high_applied_gain_dB": 9.92,
+      "gain_reduction_change_dB": -4.58
+    },
+    {
+      "peak_reduction": 0.5,
+      "low_input_dBFS": -40,
+      "low_applied_gain_dB": 14.5,
+      "high_input_dBFS": -6,
+      "high_applied_gain_dB": -0.5,
+      "gain_reduction_change_dB": -15.01
+    },
+    {
+      "peak_reduction": 0.75,
+      "low_input_dBFS": -40,
+      "low_applied_gain_dB": 13.1,
+      "high_input_dBFS": -6,
+      "high_applied_gain_dB": -13.23,
+      "gain_reduction_change_dB": -26.33
+    },
+    {
+      "peak_reduction": 1,
+      "low_input_dBFS": -40,
+      "low_applied_gain_dB": 7.73,
+      "high_input_dBFS": -6,
+      "high_applied_gain_dB": -18.6,
+      "gain_reduction_change_dB": -26.33
+    }
+  ]
+}

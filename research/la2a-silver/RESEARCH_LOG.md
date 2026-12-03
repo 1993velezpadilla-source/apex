@@ -26,3 +26,47 @@
 - Gain-release with low-level probe: fast early release, mild program dependence between 1 s
   and 10 s tones; within ~1 dB of final by 1–2 s.
 - `Gain=0` mutes; `Peak Reduct=0`/`Gain` low display as `Min`.
+
+## 2026-12-03 — Stage 116 (OpenCode, Lenovo Legion Go)
+
+- Recovered certified REA Portable artifact from Drag-mini run `46671451407` (artifact
+  `15502410618`), SHA-256 `1ab7e3ec...`; verified inner tarball `SHA256SUMS`.
+- Built Windows-native REA stack: Node `24.22.3`, Temurin JDK `25.0.5.1+2`, Ghidra `12.2`.
+  `rea --version` = `6.10.1`; `rea doctor --provider ghidra` healthy.
+- Target DLL SHA-256 `34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783`
+  (`11493672` bytes). PE exports: `ExitDll`, `GetPluginFactory`, `InitDll`.
+- REA deep analysis: image base `0x180000000`, `25981` procedures, `15817` strings, 9 segments.
+- Latency measured: 87 samples at 44.1/48 kHz; 119 samples at 96 kHz; block-independent.
+  This resolves the Stage 115 bypass correlation anomaly.
+- 39-row Peak Reduction × input sweep, 14-row frequency response, 6-row Emphasis sweep, plus
+  Comp/Limit and Gain probes. Numeric data published under `evidence/stage116/`.
+- Created `tools/apex-analysis` (WAV latency/collect) and `tools/apex-rea-bridge`
+  (plugin/evidence manifests and local exchange surface).
+- Key results: PR `0.25–0.5` ≈ `+14.5 dB` at low input; PR `0.5` `-20 dBFS` Comp `+10.78 dB`
+  vs Limit `+10.48 dB`; PR `1` `-12 dBFS` Comp `-14.49 dB` vs Limit `-21.33 dB`.
+  Frequency response flat within `±0.25 dB`; Emphasis `0`/`0.5` identical at 1 kHz.
+- No REA Audio add-on; no historical Stage 99–114 archives; WSL2 absent.
+- Stage 116 changes are local and uncommitted.
+- Added `recgate` to `ApexVst3Lab`: `-40 dB` probe, 1 s high tone, probe to 6.5 s. Fixed
+  `parameters.txt` to record values after `--set` rather than pre-set defaults.
+- Attack/release captures (48 kHz, 512, Gain 0.5, Emphasis text 0, Mix 1, Power On):
+  PR 0.5/0.75/1.0 x Comp/Limit. Numeric rows in `evidence/stage116/ar.json`.
+- Results: attack `t63` `1.5-3.5 ms`, `t90` `13-40 ms`; release `t63` `115-175 ms`,
+  `t90` `404-1030 ms`. Release is multi-stage/program-dependent; PR 0.5 is slowest,
+  PR 1 Limit has the largest initial reduction.
+- Emphasis mapping corrected: normalized `0` displays text `100`, `0.5` → `50`, `1` → `0`.
+  Prior emphasis rows now carry both normalized value and displayed text.
+- REA factory pass: `GetPluginFactory` at `0x180041324` is a lazy singleton factory
+  (0x1f0-byte object, thread-safe init). Parameter registration routine `FUN_180004240`
+  contains display names/IDs for `Peak Reduct`, `Gain`, `Comp/Limit`, `Emphasis`, `Meter`,
+  and `Power`, plus `Comp`/`Limit` enum labels and default text `25`/`30`/`GR`.
+  The embedded static manifest at `0x1807d6c70` confirms automatable order
+  `peak_reduct`, `gain`, `comp_limit`, `emphasis`, `mix`, and `power` as bypass.
+  No DSP constants identified yet; raw pseudocode kept local.
+- APEX source inspection (HEAD, no checkout): `ApexOptoLevelerCore.h` is a clean-room
+  zero-latency model. It uses threshold `-0.4 * peakReduction` dB, a variable ratio
+  `2.4 + 1.4*tanh(...)` (Limit fixed 30:1), and 4/10/20 ms attack voicings. This does
+  not yet match the measured Silver static curve or 87/119-sample latency.
+- Stage 116 measurement is now complete for latency, transfer, frequency/emphasis,
+  Comp/Limit, attack/release, and factory/parameter registration. Remaining:
+  44-experiment matrix + DSP fit/calibration + publish.

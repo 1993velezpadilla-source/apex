@@ -25,12 +25,15 @@ ApexVst3Lab --capture <plugin.vst3> <outdir> [options]
 ApexVst3Lab --fixture <plugin.vst3>
 ```
 
-Options: `--rate`, `--block`, `--seconds`, `--signal sine|impulse|step|burst|recprobe`,
+Options: `--rate`, `--block`, `--seconds`, `--signal sine|impulse|step|burst|recprobe|recgate`,
 `--freq`, `--amp`, `--tone`, `--set "Name=normalizedValue"` (repeatable).
 
-`--capture` writes 24-bit WAVs (dry/wet), `parameters.txt`, and a `summary_*.txt`
-with RMS, wet/dry ratio, correlation, harmonic amplitudes h1..h10, THD (dB), and —
-for `burst`/`recprobe` — a recovery envelope relative to a low-level probe.
+`recgate` is the attack/release signal: `-40 dB` probe for `0.5 s`, high-level tone for
+`--tone` seconds, then `-40 dB` probe for the remaining `--seconds`.
+
+`--capture` writes 24-bit WAVs (dry/wet), `parameters.txt` (after `--set` is applied), and a
+`summary_*.txt` with RMS, wet/dry ratio, correlation, harmonic amplitudes h1..h10, THD (dB),
+and — for `burst`/`recprobe` — a recovery envelope relative to a low-level probe.
 
 ## Safety / scope
 

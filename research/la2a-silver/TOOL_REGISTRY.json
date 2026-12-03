@@ -1,10 +1,11 @@
 {
   "generated": "2026-12-03",
-  "stage": 115,
+  "stage": 116,
   "machine": {
     "name": "Lenovo Legion Go",
     "os": "Windows 11 Home x64 10.0.26200",
     "vm": false,
+    "wsl2": "ABSENT",
     "toolchain": {
       "visual_studio": "18 2026 (MSVC 19.51.36248)",
       "cmake": "4.3.1",
@@ -14,9 +15,47 @@
   "tools": [
     {
       "name": "REA Portable",
-      "version_id": "6.10.1 or latest",
+      "version": "6.10.1",
+      "status": "PRESENT_VERIFIED",
+      "path": "C:\\APEX_WORK\\rea-portable\\root\\kindria-rea-portable",
+      "agents": "C:\\APEX_WORK\\rea-portable\\root\\kindria-rea-portable\\runtime\\npm\\node_modules\\rea-agents",
+      "doctor": {
+        "healthy": true,
+        "environment_healthy": false,
+        "note": "Ghidra provider fully usable; false is due optional Hopper/IDA/JadX registrations only."
+      }
+    },
+    {
+      "name": "REA Audio add-on",
       "status": "ABSENT",
-      "note": "Not found on C:\\, E:\\, user profile, or OneDrive Desktop. Must be supplied."
+      "note": "No official audio-domain add-on found in the certified package or locally. Private Drive folder inaccessible without user access."
+    },
+    {
+      "name": "Ghidra",
+      "version": "12.2",
+      "status": "PRESENT",
+      "path": "C:\\APEX_WORK\\rea-portable\\root\\kindria-rea-portable\\runtime\\ghidra\\ghidra_12.2_PUBLIC",
+      "note": "Windows x86_64 decompiler present; analyzed the target DLL successfully."
+    },
+    {
+      "name": "Node.js portable",
+      "version": "24.22.3",
+      "status": "PRESENT_VERIFIED",
+      "path": "C:\\APEX_WORK\\rea-tools\\node-v24.22.3-win-x64\\node.exe",
+      "sha256": "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f",
+      "note": "System Node 24.18.0 is too old for REA."
+    },
+    {
+      "name": "Temurin JDK",
+      "version": "25.0.5.1+2",
+      "status": "PRESENT",
+      "path": "C:\\APEX_WORK\\rea-tools\\jdk-25.0.5.1+2",
+      "note": "64-bit LTS build; used by Ghidra/REA."
+    },
+    {
+      "name": "WSL2",
+      "status": "ABSENT",
+      "note": "Microsoft-Windows-Subsystem-Linux InstallState 2; VirtualMachinePlatform InstallState 1; wsl.exe --install needs admin/reboot. Not needed for the working Windows path."
     },
     {
       "name": "Craft Anything Portable",
@@ -24,16 +63,10 @@
       "note": "Not found locally."
     },
     {
-      "name": "Ghidra",
-      "version": "12.2 (reference only)",
-      "status": "ABSENT",
-      "note": "No install found locally."
-    },
-    {
       "name": "REAPER",
       "status": "PRESENT",
       "path": "C:\\Program Files\\REAPER (x64)",
-      "note": "DAW reference host; portable copy also present under Downloads."
+      "note": "User instructed not to install REAPER; reference host only."
     },
     {
       "name": "iLok License Manager",
@@ -43,9 +76,47 @@
     },
     {
       "name": "ApexVst3Lab",
-      "status": "PRESENT (built this session)",
-      "path": "tools/apex-vst3-lab (source); build artifact local only",
-      "capabilities": ["vst3_discovery", "instantiation", "offline_audio_render", "parameter_set", "goertzel_thd", "recovery_envelope"]
+      "status": "PRESENT",
+      "path": "tools/apex-vst3-lab (source); C:\\APEX_WORK\\vst3-lab\\build\\ApexVst3Lab_artefacts\\Release\\ApexVst3Lab.exe",
+      "capabilities": [
+        "vst3_discovery",
+        "instantiation",
+        "offline_audio_render",
+        "parameter_set",
+        "goertzel_thd",
+        "recovery_envelope"
+      ]
+    },
+    {
+      "name": "apex-analysis",
+      "status": "PRESENT",
+      "path": "tools/apex-analysis",
+      "commands": ["latency <dry.wav> <wet.wav>", "collect <evidenceDir> <out.json>"]
+    },
+    {
+      "name": "apex-rea-bridge",
+      "status": "PRESENT",
+      "path": "tools/apex-rea-bridge",
+      "local_bridge": "C:\\APEX_WORK\\apex-rea-bridge",
+      "commands": ["build-manifests.mjs"]
+    }
+  ],
+  "rea_targets": [
+    {
+      "name": "UADx LA-2A Silver Compressor",
+      "path": "C:\\Program Files\\Common Files\\VST3\\uaudio_teletronix_la-2a_silver.vst3\\Contents\\x86_64-win\\uaudio_teletronix_la-2a_silver.vst3",
+      "sha256": "34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783",
+      "bytes": 11493672,
+      "format": "pe",
+      "architecture": "x86_64",
+      "image_base": "0x180000000",
+      "exports": ["ExitDll", "GetPluginFactory", "InitDll"],
+      "analysis": {
+        "procedures": 25981,
+        "strings": 15817,
+        "segments": 9,
+        "provider": "ghidra 12.2"
+      }
     }
   ],
   "licensed_plugins": [

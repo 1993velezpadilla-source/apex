@@ -30,7 +30,7 @@ static void usage()
         "Usage:\n"
         "  ApexVst3Lab --probe <plugin.vst3>\n"
         "  ApexVst3Lab --capture <plugin.vst3> <outdir> [--rate N] [--block N] [--seconds N]\n"
-        "              [--signal sine|impulse|step|burst] [--freq N] [--amp N] [--set name=value ...]\n"
+        "              [--signal sine|impulse|step|burst|recprobe|recgate] [--freq N] [--amp N] [--set name=value ...]\n"
         "  ApexVst3Lab --fixture <plugin.vst3>\n";
 }
 
@@ -135,15 +135,6 @@ int main(int argc, char** argv)
     out.createDirectory();
     juce::File wavDir = out.getChildFile("wav"); wavDir.createDirectory();
 
-    juce::String paramsTxt;
-    paramsTxt << "plugin=" << pluginFile.getFullPathName() << "\n";
-    paramsTxt << "class=" << types[0]->name << " | version=" << types[0]->version << "\n";
-    paramsTxt << "inputs=" << instance->getTotalNumInputChannels() << " outputs=" << instance->getTotalNumOutputChannels() << "\n";
-    for (auto* p : instance->getParameters())
-        paramsTxt << "param name=\"" << p->getName(128) << "\" label=\"" << p->getLabel()
-                  << "\" text=\"" << p->getCurrentValueAsText() << "\" value=" << p->getValue() << "\n";
-    writeSummary(out.getChildFile("parameters.txt"), paramsTxt);
-
     for (auto& kv : opt.setParams)
     {
         bool found = false;
@@ -161,6 +152,15 @@ int main(int argc, char** argv)
         }
         if (!found) std::cout << "SET_PARAM_NOT_FOUND \"" << kv.first << "\"" << std::endl;
     }
+
+    juce::String paramsTxt;
+    paramsTxt << "plugin=" << pluginFile.getFullPathName() << "\n";
+    paramsTxt << "class=" << types[0]->name << " | version=" << types[0]->version << "\n";
+    paramsTxt << "inputs=" << instance->getTotalNumInputChannels() << " outputs=" << instance->getTotalNumOutputChannels() << "\n";
+    for (auto* p : instance->getParameters())
+        paramsTxt << "param name=\"" << p->getName(128) << "\" label=\"" << p->getLabel()
+                  << "\" text=\"" << p->getCurrentValueAsText() << "\" value=" << p->getValue() << "\n";
+    writeSummary(out.getChildFile("parameters.txt"), paramsTxt);
 
     auto layout = instance->getBusesLayout();
     if (layout.inputBuses.size() > 0) layout.inputBuses.set(0, juce::AudioChannelSet::stereo());
@@ -182,6 +182,13 @@ int main(int argc, char** argv)
         else if (opt.signal == "step") s = (n >= (int)std::lround(0.5 * opt.sampleRate) && t < opt.seconds) ? opt.amplitude : 0.0;
         else if (opt.signal == "burst") s = (t < juce::jmin(opt.toneSeconds, opt.seconds)) ? opt.amplitude * std::sin(2.0 * juce::MathConstants<double>::pi * opt.freq * t) : 0.0;
         else if (opt.signal == "recprobe") s = (t < juce::jmin(opt.toneSeconds, opt.seconds)) ? opt.amplitude * std::sin(2.0 * juce::MathConstants<double>::pi * opt.freq * t) : (opt.amplitude * 0.01) * std::sin(2.0 * juce::MathConstants<double>::pi * opt.freq * t);
+        else if (opt.signal == "recgate")
+        {
+            const double gateOn = 0.5;
+            const double gateOff = gateOn + juce::jmin(opt.toneSeconds, juce::jmax(0.0, opt.seconds - gateOn));
+            const double level = (t >= gateOn && t < gateOff) ? opt.amplitude : opt.amplitude * 0.01;
+            s = level * std::sin(2.0 * juce::MathConstants<double>::pi * opt.freq * t);
+        }
         else s = opt.amplitude * std::sin(2.0 * juce::MathConstants<double>::pi * opt.freq * t);
         dry.setSample(0, n, (float)s);
         dry.setSample(1, n, (float)s);
