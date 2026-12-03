@@ -3,6 +3,7 @@
 #include "../RoutingCore/RoutingSnapshot.h"
 #include <unordered_map>
 #include <cstddef>
+#include <cstdint>
 
 namespace DAW::SoundEngine {
 
@@ -21,6 +22,17 @@ void reserveRoutingMapAtLeast(Map& map, std::size_t requested)
 class ApexRoutingBufferCore final
 {
 public:
+    // Counts allocation-capable operations, not allocator calls or bytes.
+    // Access only from the owner thread or after its writer has drained.
+    struct SyncActivity
+    {
+        std::uint64_t calls = 0;
+        std::uint64_t reserveRequests = 0;
+        std::uint64_t insertions = 0;
+        std::uint64_t resizeRequests = 0;
+    };
+    SyncActivity getSyncActivityForTests() const noexcept { return syncActivity_; }
+
 	void prepare(int blockSize, int expectedNodeCount)
 	{
 		blockSize_ = juce::jmax(1, blockSize);
@@ -38,21 +50,37 @@ public:
 	void syncFromSnapshot(const RoutingSnapshot& snapshot, int numSamples)
 	{
 		const int capacity = juce::jmax(juce::jmax(1, numSamples), blockSize_);
-		// Reserve extra capacity to prevent rehash. Should not allocate after initial prepare().
-		const size_t nodeCount = (size_t) snapshot.nodes.size() + 4;
-		reserveRoutingMapAtLeast(nodeBuffers_, nodeCount * 2);
-		reserveRoutingMapAtLeast(sidechainBuffers_, nodeCount * 2);
+        ++syncActivity_.calls;
+        // Count explicit reserve calls; insertion can still allocate or rehash.
+        const size_t nodeCount = (size_t) snapshot.nodes.size() + 4;
+        const auto reserveTracked = [&](auto& map)
+        {
+            const auto buckets = map.bucket_count();
+            const auto capacity = static_cast<long double>(buckets)
+                                * static_cast<long double>(map.max_load_factor());
+            if (static_cast<long double>(nodeCount * 2) > capacity)
+                ++syncActivity_.reserveRequests;
+            reserveRoutingMapAtLeast(map, nodeCount * 2);
+        };
+        reserveTracked(nodeBuffers_);
+        reserveTracked(sidechainBuffers_);
 
 		for (const auto& node : snapshot.nodes)
 		{
 			if (node.id.isEmpty())
 				continue;
 
-			auto& nodeBuffer = nodeBuffers_[node.id];
-			ensureStereoCapacity(nodeBuffer, capacity);
-
-			auto& sidechainBuffer = sidechainBuffers_[node.id];
-			ensureStereoCapacity(sidechainBuffer, capacity);
+            const auto syncBuffer = [&](auto& map)
+            {
+                auto result = map.try_emplace(node.id);
+                if (result.second) ++syncActivity_.insertions;
+                auto& buffer = result.first->second;
+                if (buffer.getNumChannels() < 2 || buffer.getNumSamples() < capacity)
+                    ++syncActivity_.resizeRequests;
+                ensureStereoCapacity(buffer, capacity);
+            };
+            syncBuffer(nodeBuffers_);
+            syncBuffer(sidechainBuffers_);
 		}
 	}
 
@@ -141,6 +169,7 @@ private:
 		reserveRoutingMapAtLeast(sidechainBuffers_, capacity);
 	}
 
+    SyncActivity syncActivity_;
 	int blockSize_ = 512;
 	std::unordered_map<juce::String, juce::AudioBuffer<float>, JuceStringHash> nodeBuffers_;
 	std::unordered_map<juce::String, juce::AudioBuffer<float>, JuceStringHash> sidechainBuffers_;
