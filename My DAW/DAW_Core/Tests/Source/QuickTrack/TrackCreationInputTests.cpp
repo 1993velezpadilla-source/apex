@@ -2984,6 +2984,45 @@ public:
             expect(Policy::classifyCandidate({})==Admission::OuterSilence);
         }
 
+        beginTest("Shadow admission distinguishes blocked, unknown and proven facts");
+        {
+            using Policy=PlaylistCallbackSafetyCore;
+            using Result=Policy::ShadowResult;
+            int outer=0,legacy=0,incomplete=0,candidate=0;
+            // Every ternary assignment: unknown, observed false, observed true.
+            for(unsigned code=0;code<177147u;++code)
+            {
+                unsigned remaining=code;
+                Policy::ShadowObservation observation;
+                bool outerFailed=false,otherFailed=false,unknown=false;
+                for(unsigned i=0;i<11;++i)
+                {
+                    const auto state=remaining%3u; remaining/=3u;
+                    if(state==0){unknown=true;continue;}
+                    observation.observe(static_cast<Policy::ShadowFact>(1u<<i),state==2);
+                    if(state==1){if(i<3)outerFailed=true;else otherFailed=true;}
+                }
+                const auto expected=outerFailed?Result::OuterBlocked:
+                    otherFailed?Result::KnownLegacy:unknown?Result::Incomplete:Result::Candidate;
+                const auto actual=observation.result();
+                expect(actual==expected);
+                if(actual==Result::OuterBlocked)++outer;
+                else if(actual==Result::KnownLegacy)++legacy;
+                else if(actual==Result::Incomplete)++incomplete;
+                else ++candidate;
+            }
+            expectEquals(outer,124659);
+            expectEquals(legacy,50440);
+            expectEquals(incomplete,2047);
+            expectEquals(candidate,1);
+            Policy::ShadowObservation changed;
+            changed.observe(Policy::Realtime,false);
+            expect(changed.result()==Result::OuterBlocked);
+            changed.observe(Policy::Realtime,true);
+            expect(changed.result()==Result::Incomplete);
+            expect(!Policy::productionEnabled);
+        }
+
         beginTest("Production gate stays disabled and dispatch outcomes prohibit double DSP");
         using Safety=PlaylistCallbackSafetyCore;
         expect(!Safety::productionEnabled);
