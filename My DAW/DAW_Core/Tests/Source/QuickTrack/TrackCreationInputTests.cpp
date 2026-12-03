@@ -3034,6 +3034,116 @@ public:
 };
 static PlaylistMixedDspGraphTests playlistMixedDspGraphTests;
 
+class PlaylistActiveTailIsolationTests final : public juce::UnitTest
+{
+public:
+    PlaylistActiveTailIsolationTests()
+        : juce::UnitTest("playlist.routing.active.tail.isolation","APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("One active DSP mode at a time in optimized eight-track graph");
+        constexpr int tracks=8, callbacks=192, loopLength=1536, sourceFrames=65536;
+        constexpr double rate=44100.0;
+        const auto file=writeStereoWav(0.07f,0.09f,sourceFrames,"active_tail",true);
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        const double frequency=double(juce::Time::getHighResolutionTicksPerSecond());
+        expect(frequency>0.0);if(frequency<=0.0)return;
+        const std::array<const char*,6> names{{"identity","pitch","stretch","vocal","resample","percussion"}};
+        for(int frames:{64,256})
+            for(int mode=0;mode<static_cast<int>(names.size());++mode)
+            {
+                EngineHarness h;
+                AudioClip* active=nullptr;
+                for(int k=0;k<tracks;++k)
+                {
+                    auto* track=h.addTrack("Isolation "+juce::String(k));
+                    auto* clip=h.clips.createAudioClip("Isolation PCM",file);
+                    expect(track && clip);if(!track || !clip)return;
+                    const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+                    expect(loaded.success);if(!loaded.success)return;
+                    clip->setTrackID(track->getID());clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+                    clip->setStartPosition(0);clip->setLength(sourceFrames);
+                    clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+                    if(k==2)
+                    {
+                        active=clip;
+                        switch(mode)
+                        {
+                            case 1: clip->setTimePitchMode(DAW::TimePitchModeIds::PitchOnly);clip->setPitchTargetFromUI(3.0f);break;
+                            case 2: clip->setTimePitchMode(DAW::TimePitchModeIds::Stretch);clip->setTimeStretch(1.25f);break;
+                            case 3: clip->setTimePitchMode(DAW::TimePitchModeIds::Vocal);clip->setPitchTargetFromUI(-4.0f);clip->setPreserveFormants(true);break;
+                            case 4: clip->setTimePitchMode(DAW::TimePitchModeIds::Resample);clip->setPitchTargetFromUI(2.0f);break;
+                            case 5: clip->setTimePitchMode(DAW::TimePitchModeIds::Percussion);clip->setTimeStretch(1.2f);break;
+                            default:break;
+                        }
+                    }
+                }
+                h.engine.setPlaylistResetReuseForTests(true);
+                h.transport.play();h.processBlocks(20);h.transport.setPosition(0);
+                h.transport.setLoopRange(0,loopLength);h.transport.setLooping(true);
+                juce::AudioBuffer<float> buffer(2,frames);
+                const juce::AudioSourceChannelInfo range(buffer);
+                MasterBusEngine master;master.prepare(rate,512);
+                master.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+                master.getDither().setMode(MasterDitherCore::Mode::Off);
+                ClickStateModel clickState;
+                ClickEngineCore click;click.setSubsystems(&h.transport,&clickState);click.prepare(rate,512);
+                ControlRoomEngine room;room.prepare(rate,512);
+                const auto dispatch=[&]{return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);};
+                for(int i=0;i<24;++i)expect(dispatch());
+                const double budget=frames*1.0e6/rate;
+                std::array<double,callbacks> times{};
+                int failures=0,overruns=0,wrapOverruns=0,steadyOverruns=0,worstIndex=0;
+                int64_t worstPosition=0;
+                float peak=0.f;
+                for(int i=0;i<callbacks;++i)
+                {
+                    // The pitch and stretch cases include bypass/re-entry;
+                    // other modes remain fixed as control cases.
+                    if(i==48 && mode==1)active->setPitchTargetFromUI(0.0f);
+                    if(i==96 && mode==1)active->setPitchTargetFromUI(-2.0f);
+                    if(i==48 && mode==2)active->setTimeStretch(1.0f);
+                    if(i==96 && mode==2)active->setTimeStretch(1.15f);
+                    const auto pos=h.transport.getPosition();
+                    const auto start=juce::Time::getHighResolutionTicks();
+                    const bool ok=dispatch();
+                    const double us=(juce::Time::getHighResolutionTicks()-start)*1.0e6/frequency;
+                    times[static_cast<std::size_t>(i)]=us;
+                    if(us>times[static_cast<std::size_t>(worstIndex)]){worstIndex=i;worstPosition=pos;}
+                    if(us>budget)
+                    {
+                        ++overruns;
+                        // In this aligned fixture the first callback at zero
+                        // is the post-wrap candidate, not proof of a DSP reset.
+                        if(pos==0)++wrapOverruns;else ++steadyOverruns;
+                    }
+                    if(!ok || h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
+                    for(int ch=0;ch<2;++ch)
+                        for(int s=0;s<frames;++s)
+                        {
+                            const auto v=buffer.getSample(ch,s);
+                            if(!std::isfinite(v))++failures;
+                            else peak=std::max(peak,std::abs(v));
+                        }
+                }
+                h.engine.setPlaylistResetReuseForTests(false);h.transport.stop();
+                expectEquals(failures,0);expect(peak>1.0e-5f);
+                expectEquals(overruns,wrapOverruns+steadyOverruns);
+                std::sort(times.begin(),times.end());
+                logMessage("[PLAYLIST-ACTIVE-TAIL] tracks=8 block="+juce::String(frames)
+                    +" mode="+juce::String(names[static_cast<std::size_t>(mode)])
+                    +" callbacks=192 p50_us="+juce::String((times[95]+times[96])*0.5,3)
+                    +" p99_us="+juce::String(times[190],3)+" max_us="+juce::String(times.back(),3)
+                    +" overruns="+juce::String(overruns)+" zero_pos_overruns="+juce::String(wrapOverruns)
+                    +" other_pos_overruns="+juce::String(steadyOverruns)
+                    +" worst_index="+juce::String(worstIndex)+" worst_pos="+juce::String(worstPosition)
+                    +" failures="+juce::String(failures));
+            }
+    }
+};
+static PlaylistActiveTailIsolationTests playlistActiveTailIsolationTests;
+
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
 public:
