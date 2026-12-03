@@ -8,6 +8,12 @@
 
 namespace ArrangementEditor {
 
+struct ClipStartupSeekProfileForTests {
+    int calls=0;
+    int64_t ticks=0;
+    int64_t samples=0;
+};
+
 struct ClipPitchProcessParams {
     double pitchSemitones = 0.0;
     double fineTuneCents = 0.0;
@@ -27,6 +33,8 @@ struct ClipPitchProcessParams {
     // input/output buffer sizes.
     double stretchRatio = 1.0;
     int startupPreRollSamples = 0;
+    bool reuseConstantPitchFactorForTests = false;
+    ClipStartupSeekProfileForTests* startupSeekProfileForTests = nullptr;
 
     double totalSemitones() const { return pitchSemitones + fineTuneCents / 100.0; }
     double pitchRatio() const { return std::pow(2.0, totalSemitones() / 12.0); }
@@ -141,7 +149,15 @@ public:
                     ? (double) params.pitchRampData[0] + params.fineTuneCents / 100.0
                     : params.totalSemitones();
                 stereoStretcher_.setTransposeSemitones(static_cast<float>(initialSemitones));
+                auto* seekProfile=params.startupSeekProfileForTests;
+                const auto seekStart=seekProfile?juce::Time::getHighResolutionTicks():0;
                 stereoStretcher_.outputSeek(input, preRollSamples);
+                if(seekProfile)
+                {
+                    ++seekProfile->calls;
+                    seekProfile->samples+=preRollSamples;
+                    seekProfile->ticks+=juce::Time::getHighResolutionTicks()-seekStart;
+                }
                 for (int ch = 0; ch < chans; ++ch)
                     processInput[ch] += preRollSamples;
                 activeInputLeadSamples_ = preRollSamples;
@@ -162,13 +178,15 @@ public:
         const bool pitchInTransition = std::abs(targetFactor_ - smoothedFactor_) > 1.0e-3;
         if (!pitchInTransition)
         {
+            const bool reuseFactor=params.reuseConstantPitchFactorForTests && !useRamp;
+            const double fixedFactor=reuseFactor?std::pow(2.0,params.totalSemitones()/12.0):0.0;
             for (int s = 0; s < numSamples; ++s)
             {
                 const double targetSt = useRamp
                     ? (double)params.pitchRampData[s] + params.fineTuneCents / 100.0
                     : params.totalSemitones();
                 const double coeff = useRamp ? 1.0 : smoothingCoeff_;
-                const double targetFac = std::pow(2.0, targetSt / 12.0);
+                const double targetFac = reuseFactor?fixedFactor:std::pow(2.0, targetSt / 12.0);
                 smoothedFactor_ += (targetFac - smoothedFactor_) * coeff;
             }
             currentSemitones_ = 12.0 * std::log2(juce::jmax(1e-6, smoothedFactor_));
@@ -258,6 +276,8 @@ public:
     {
         constexpr int kPitchSubBlock = 32;
         const double stretchRatio = juce::jmax(0.01, params.stretchRatio);
+        const bool reuseFactor=params.reuseConstantPitchFactorForTests && !useRamp;
+        const double fixedFactor=reuseFactor?std::pow(2.0,params.totalSemitones()/12.0):0.0;
         int produced = 0;
         while (produced < numSamples)
         {
@@ -269,7 +289,7 @@ public:
                     ? (double)params.pitchRampData[rampIndex] + params.fineTuneCents / 100.0
                     : params.totalSemitones();
                 const double coeff = useRamp ? 1.0 : smoothingCoeff_;
-                const double targetFac = std::pow(2.0, targetSt / 12.0);
+                const double targetFac = reuseFactor?fixedFactor:std::pow(2.0, targetSt / 12.0);
                 smoothedFactor_ += (targetFac - smoothedFactor_) * coeff;
             }
             currentSemitones_ = 12.0 * std::log2(juce::jmax(1e-6, smoothedFactor_));
