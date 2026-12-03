@@ -37,6 +37,7 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedHandoffProof.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedWorkerProof.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedScheduleProof.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedShadowAdmissionProof.h"
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -4155,6 +4156,177 @@ public:
     }
 };
 static PlaylistAdaptiveScheduleTests playlistAdaptiveScheduleTests;
+
+class PlaylistLiveShadowAdmissionTests final : public juce::UnitTest
+{
+public:
+    PlaylistLiveShadowAdmissionTests()
+        : juce::UnitTest("playlist.pitch.startup.live.shadow.admission","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using Shadow=ClipPreparedShadowAdmissionProof<64,8>;
+        beginTest("Resource and budget limits are distinct in the shadow planner");
+        ClipPreparedCostProof<8> costs(700);
+        for(int scenario=0;scenario<3;++scenario)
+        {
+            Shadow::Schedule schedule;
+            for(unsigned track=0;track<4;++track)
+                expect(schedule.submit({{{1,1,1,0},3000,700,track%2},track,track})
+                    ==Shadow::Schedule::Submit::Inserted);
+            const auto report=Shadow::inspect(schedule,costs,0,200,
+                scenario==1?1000u:2800u,scenario==0?0u:scenario==1?4u:2u);
+            expectEquals(static_cast<int>(report.admitted),scenario==0?0:scenario==1?1:2);
+            expectEquals(static_cast<int>(report.resourceBlocked),scenario==0?4:scenario==1?0:2);
+            expectEquals(static_cast<int>(report.deferred),scenario==1?3:0);
+            expect(report.estimatedWork==report.admitted*700u);
+        }
+        beginTest("Read-only shadow reservations around real graph loop boundaries");
+        constexpr int callbacks=48,loopLength=1536,sourceFrames=65536;
+        constexpr double rate=44100.0;
+        const auto file=writeStereoWav(0.07f,0.09f,sourceFrames,"live_shadow",true);
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        const double frequency=double(juce::Time::getHighResolutionTicksPerSecond());
+        expect(frequency>0.0);if(frequency<=0.0)return;
+        for(int tracks:{8,32,64})
+            for(int frames:{64,256})
+            {
+                std::vector<float> reference(static_cast<std::size_t>(callbacks*frames*2));
+                for(bool shadow:{false,true})
+                {
+                    EngineHarness h;
+                    for(int k=0;k<tracks;++k)
+                    {
+                        auto* track=h.addTrack("Shadow "+juce::String(k));
+                        auto* clip=h.clips.createAudioClip("Shadow PCM",file);
+                        expect(track&&clip);if(!track||!clip)return;
+                        const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+                        expect(loaded.success);if(!loaded.success)return;
+                        clip->setTrackID(track->getID());clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+                        clip->setStartPosition(0);clip->setLength(sourceFrames);
+                        clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+                        if(k==0){clip->setTimePitchMode(DAW::TimePitchModeIds::PitchOnly);clip->setPitchTargetFromUI(3.0f);}
+                        if(k==1){clip->setTimePitchMode(DAW::TimePitchModeIds::Stretch);clip->setTimeStretch(1.25f);}
+                        if(k==2){clip->setTimePitchMode(DAW::TimePitchModeIds::Vocal);clip->setPitchTargetFromUI(-4.0f);clip->setPreserveFormants(true);}
+                        if(k==3){clip->setTimePitchMode(DAW::TimePitchModeIds::Percussion);clip->setTimeStretch(1.2f);}
+                    }
+                    h.engine.setPlaylistResetReuseForTests(true);
+                    h.transport.play();h.processBlocks(20);h.transport.setPosition(0);
+                    h.transport.setLoopRange(0,loopLength);h.transport.setLooping(true);
+                    juce::AudioBuffer<float> buffer(2,frames);
+                    const juce::AudioSourceChannelInfo range(buffer);
+                    MasterBusEngine master;master.prepare(rate,512);
+                    master.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+                    master.getDither().setMode(MasterDitherCore::Mode::Off);
+                    ClickStateModel clickState;
+                    ClickEngineCore click;click.setSubsystems(&h.transport,&clickState);click.prepare(rate,512);
+                    ControlRoomEngine room;room.prepare(rate,512);
+                    const auto dispatch=[&]{return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);};
+                    // Complete loop warmup for both routes.
+                    for(int i=0;i<loopLength/frames;++i)expect(dispatch());
+                    int predictions=0,admitted=0,resourceBlocked=0,wraps=0,valid=0,stale=0,unplanned=0;
+                    int compared=0,failures=0,startups=0,wrapStartups=0;
+                    bool pending=false;
+                    std::uint64_t predictionVersion=0;
+                    std::uint32_t predictionEpoch=0;
+                    double maxDelta=0.0,shadowMaxUs=0.0;
+                    float peak=0.f;
+                    for(int i=0;i<callbacks;++i)
+                    {
+                        const auto pos=h.transport.getPosition();
+                        // Explicit graph publication between first prediction and wrap,
+                        // in both reference and shadow runs.
+                        if(i==loopLength/frames-1)h.graph.publishSnapshotOnly();
+                        const auto graph=h.graph.getSnapshotPublisher().get();
+                        const auto epoch=h.transport.playlistTransportEpoch();
+                        if(!graph){++failures;break;}
+                        if(shadow && pos==0)
+                        {
+                            ++wraps;
+                            if(!pending)++unplanned;
+                            else if(predictionVersion!=graph->version||predictionEpoch!=epoch)++stale;
+                            else ++valid;
+                            pending=false;
+                        }
+                        if(shadow && pos==loopLength-2*frames)
+                        {
+                            const auto start=juce::Time::getHighResolutionTicks();
+                            const auto preflight=h.engine.inspectPlaylistPreflight(range,8);
+                            if(!preflight.planKnown||!preflight.planSupported||!preflight.scratchKnown||!preflight.scratchReady)++failures;
+                            Shadow::Schedule schedule;
+                            // Candidate list comes from the known fixture, not a
+                            // production clip discovery or snapshot lifetime contract.
+                            const auto slack=static_cast<std::uint64_t>(2*frames*1.0e6/rate);
+                            for(unsigned k=0;k<4;++k)
+                            {
+                                ClipPreparedScheduleJob j;
+                                j.track=k;j.costClass=k;
+                                j.work={{epoch,graph->version,1,0},slack,700,k%2};
+                                if(schedule.submit(j)!=Shadow::Schedule::Submit::Inserted)++failures;
+                            }
+                            // Simulated cost/slot budget. No actual DSP reservation.
+                            const auto report=Shadow::inspect(schedule,costs,0,200,1600,2);
+                            if(report.admitted!=2||report.resourceBlocked!=2||report.estimatedWork!=1400)++failures;
+                            ++predictions;admitted+=static_cast<int>(report.admitted);
+                            resourceBlocked+=static_cast<int>(report.resourceBlocked);
+                            predictionVersion=graph->version;predictionEpoch=epoch;pending=true;
+                            if(h.transport.getPosition()!=pos||h.transport.playlistTransportEpoch()!=epoch
+                               ||h.graph.getSnapshotPublisher().get()!=graph)++failures;
+                            shadowMaxUs=std::max(shadowMaxUs,(juce::Time::getHighResolutionTicks()-start)*1.0e6/frequency);
+                        }
+                        AudioEngine::PlaylistGraphProfileForTests profile;
+                        if(shadow)h.engine.setPlaylistGraphProfileForTests(&profile);
+                        const bool ok=dispatch();
+                        if(shadow)
+                        {
+                            h.engine.setPlaylistGraphProfileForTests(nullptr);
+                            startups+=profile.startupCalls;
+                            if(pos==0)wrapStartups+=profile.startupCalls;
+                        }
+                        if(!ok||h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                const auto v=buffer.getSample(ch,j);
+                                const auto idx=static_cast<std::size_t>((i*2+ch)*frames+j);
+                                if(!std::isfinite(v)){++failures;continue;}
+                                peak=std::max(peak,std::abs(v));
+                                if(shadow)
+                                {
+                                    ++compared;
+                                    const double delta=std::abs(double(v)-double(reference[idx]));
+                                    maxDelta=std::max(maxDelta,delta);
+                                    if(delta>1.0e-5)++failures;
+                                }
+                                else reference[idx]=v;
+                            }
+                    }
+                    h.engine.setPlaylistResetReuseForTests(false);h.transport.stop();
+                    expectEquals(failures,0);expect(peak>1.0e-5f);
+                    if(shadow)
+                    {
+                        expectEquals(compared,callbacks*frames*2);
+                        expectEquals(wraps,callbacks*frames/loopLength);
+                        expectEquals(predictions,wraps);
+                        expectEquals(admitted,2*predictions);expectEquals(resourceBlocked,2*predictions);
+                        expectEquals(unplanned,1);expect(stale>=1);
+                        expectEquals(valid+stale+unplanned,wraps);
+                        expect(wrapStartups<=startups);
+                        logMessage("[PLAYLIST-LIVE-SHADOW] tracks="+juce::String(tracks)
+                            +" block="+juce::String(frames)+" callbacks=48 compared="+juce::String(compared)
+                            +" predictions="+juce::String(predictions)+" admitted="+juce::String(admitted)
+                            +" resource_blocked="+juce::String(resourceBlocked)+" wraps="+juce::String(wraps)
+                            +" valid="+juce::String(valid)+" stale="+juce::String(stale)
+                            +" unplanned="+juce::String(unplanned)+" startups="+juce::String(startups)
+                            +" wrap_startups="+juce::String(wrapStartups)+" shadow_max_us="+juce::String(shadowMaxUs,3)
+                            +" max_delta="+juce::String(maxDelta,9)+" failures="+juce::String(failures));
+                    }
+                }
+            }
+    }
+};
+static PlaylistLiveShadowAdmissionTests playlistLiveShadowAdmissionTests;
 
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
