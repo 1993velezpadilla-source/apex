@@ -1026,6 +1026,7 @@ public:
             clip->setStartPosition(0);clip->setLength(4096);
             clip->setSourceStartSample(0);clip->setSourceEndSample(4096);
             clip->setTimePitchMode(DAW::TimePitchModeIds::Resample);
+            h.engine.prewarmClipDSP(clip->getID());
             h.transport.play();
             juce::AudioBuffer<float> buffer(2,512);
             h.transport.setPosition(0);
@@ -1053,6 +1054,8 @@ public:
             const auto survivorId=clip->getID();
             clip->setPlaylistAudible(false);
             constexpr int churn=16;
+            std::array<std::weak_ptr<const AudioFileManager::CachedAudio>, churn> retiredHandles;
+            AudioFileManager::CachedAudioHandle externalOwner;
             for(int i=0;i<churn;++i)
             {
                 auto* transient=h.clips.createAudioClip("Transient PCM",file);
@@ -1066,17 +1069,42 @@ public:
                 transient->setStartPosition(0);transient->setLength(4096);
                 transient->setSourceStartSample(0);transient->setSourceEndSample(4096);
                 transient->setTimePitchMode(DAW::TimePitchModeIds::Resample);
+                h.engine.prewarmClipDSP(id);
+                retiredHandles[static_cast<size_t>(i)]=h.audioFiles.getCachedAudioSnapshot(id);
+                if(i==0)externalOwner=h.audioFiles.getCachedAudioSnapshot(id);
                 h.transport.setPosition(0);
                 h.processInto(buffer);
                 expect(h.engine.getResampleReadStateCountsForTesting().first==static_cast<size_t>(i+2));
                 expect(h.engine.getClipRenderHistoryCountsForTesting().first==static_cast<size_t>(i+2));
                 expect(h.clips.deleteClip(id));
+                h.audioFiles.unloadClip(id);
+                expect(!retiredHandles[static_cast<size_t>(i)].expired());
+            }
+            const auto retained=h.engine.getClipResourceCountsForTesting();
+            for(size_t i=0;i<retained.size();++i)
+            {
+                // Pan/gain are lazy and mode-dependent; all other maps were
+                // explicitly prewarmed or populated by the render path.
+                if(i!=8 && i!=9)expect(retained[i]==static_cast<size_t>(churn+1));
             }
             // No device/offline renderer is admitted in this synchronous fixture.
             h.transport.stop();
             h.engine.prepare(44100.0,512);
             expect(h.engine.getResampleReadStateCountsForTesting().first==1);
             expect(h.engine.getClipRenderHistoryCountsForTesting().first==1);
+            const auto reclaimed=h.engine.getClipResourceCountsForTesting();
+            for(size_t i=0;i<reclaimed.size();++i)
+            {
+                expect(reclaimed[i]<=1);
+                if(i!=8 && i!=9)expect(reclaimed[i]==1);
+            }
+            // The engine released deleted cache wrappers, not other owners.
+            for(int i=1;i<churn;++i)
+                expect(retiredHandles[static_cast<size_t>(i)].expired());
+            expect(!retiredHandles[0].expired());
+            expect(externalOwner && externalOwner->getBufferRef().getNumSamples()==4096);
+            externalOwner.reset();
+            expect(retiredHandles[0].expired());
             auto* survivor=dynamic_cast<AudioClip*>(h.clips.getClip(survivorId));
             expect(survivor!=nullptr);if(!survivor)return;
             survivor->setPlaylistAudible(true);

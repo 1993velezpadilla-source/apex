@@ -674,6 +674,16 @@ public:
     };
 
     // Owner-thread/drained fixture inspection only; never concurrent with DSP.
+    // Explicitly report every engine-owned per-clip resource independently.
+    std::array<size_t, 11> getClipResourceCountsForTesting() const
+    {
+        return {clipRenderHistory_.size(), resampleReadStateMap_.size(),
+            clipDspMap_.size(), clipPitchCoreMap_.size(), clipPitchSmootherMap_.size(),
+            clipTapeStopProcessorMap_.size(), clipTapeStopParameterIdMap_.size(),
+            clipTapeStopStateMap_.size(), clipPanRampMap_.size(),
+            lastClipGain_.size(), clipAudioCacheMap_.size()};
+    }
+
     std::pair<size_t, size_t> getResampleReadStateCountsForTesting() const
     {
         size_t valid=0;
@@ -896,7 +906,7 @@ public:
         // snapshot here so replacing it in processWithSnapshot() can never
         // become the last-owner release of an old project on the audio thread.
         pluginChainsBlockSnap_.reset();
-        pruneRetiredClipHistoryAfterDrain();
+        pruneRetiredClipResourcesAfterDrain();
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
         // New device timeline: stale delayed samples must not survive a
         // restart, including a restart at the SAME sample rate.
@@ -2341,9 +2351,10 @@ private:
     // Only called from prepare(), whose caller owns the drained device/project
     // callback gate. Transport stop alone does not authorize erasing nodes.
     // Keep current clip IDs (including muted/inactive playlists) and reclaim
-    // deleted history records on the control thread. Do not touch DSP cores,
-    // audio cache handles or shared resources with separate ownership rules.
-    void pruneRetiredClipHistoryAfterDrain()
+    // engine-owned resources of deleted clips on the control thread. The
+    // AudioFileManager, undo snapshots and external readers retain their own
+    // shared owners; never unload their data here.
+    void pruneRetiredClipResourcesAfterDrain()
     {
         if (!clips_) return;
         const juce::ScopedLock lock(clips_->getLock());
@@ -2359,6 +2370,15 @@ private:
         };
         prune(clipRenderHistory_);
         prune(resampleReadStateMap_);
+        prune(clipDspMap_);
+        prune(clipPitchCoreMap_);
+        prune(clipPitchSmootherMap_);
+        prune(clipTapeStopProcessorMap_);
+        prune(clipTapeStopParameterIdMap_);
+        prune(clipTapeStopStateMap_);
+        prune(clipPanRampMap_);
+        prune(lastClipGain_);
+        prune(clipAudioCacheMap_);
     }
 
     void resetAllClipDSPState()
