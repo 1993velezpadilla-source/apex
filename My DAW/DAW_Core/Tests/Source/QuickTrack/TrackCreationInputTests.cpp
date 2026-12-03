@@ -437,6 +437,109 @@ public:
 };
 static PlaylistIndexedFanoutTests playlistIndexedFanoutTests;
 
+class PlaylistIncomingSidechainIndexTests final : public juce::UnitTest
+{
+public:
+    PlaylistIncomingSidechainIndexTests()
+        : juce::UnitTest("playlist.routing.incoming.sidechain.index", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        // Verify candidate identity, order, and the original eligibility
+        // predicate, including an independently varying stem permission.
+        const auto verify = [this](const RoutingSnapshot& snap, const juce::String& dest)
+        {
+            for (int mask = 0; mask < 4; ++mask)
+            {
+                const auto eligible = [&](const RoutingSnapshot::EdgeSnapshot& e)
+                {
+                    const bool stemAllowed = (mask & (e.sourceNodeId == "excluded" ? 2 : 1)) != 0;
+                    return e.destNodeId == dest && e.type == ConnectionType::Sidechain
+                        && e.active && !e.bypassed && stemAllowed;
+                };
+                std::vector<const RoutingSnapshot::EdgeSnapshot*> expected, actual;
+                for (const auto& e : snap.edges)
+                    if (eligible(e)) expected.push_back(&e);
+                for (const auto& e : snap.incomingSidechainEdges(dest))
+                    if (eligible(e)) actual.push_back(&e);
+                expect(actual == expected, "Exact eligible sidechain identity and order");
+            }
+        };
+
+        beginTest("Incoming index excludes unrelated edges but retains eligibility flags");
+        RoutingSnapshot snap;
+        for (int i = 0; i < 512; ++i)
+        {
+            RoutingSnapshot::EdgeSnapshot e;
+            e.sourceNodeId = i % 3 == 0 ? "excluded" : "included";
+            e.destNodeId = "destination_" + juce::String(i % 16);
+            e.type = (i / 16) % 4 == 0 ? ConnectionType::Sidechain : ConnectionType::Direct;
+            e.active = i % 5 != 0;
+            e.bypassed = i % 7 == 0;
+            snap.edges.push_back(e);
+        }
+        for (int i = 0; i < 16; ++i)
+            verify(snap, "destination_" + juce::String(i)); // legacy fallback
+        snap.buildIncomingSidechainIndex();
+        for (int i = 0; i < 16; ++i)
+        {
+            const auto dest = "destination_" + juce::String(i);
+            verify(snap, dest);
+            int visited = 0;
+            for (const auto& e : snap.incomingSidechainEdges(dest))
+            {
+                expect(e.destNodeId == dest && e.type == ConnectionType::Sidechain);
+                ++visited;
+            }
+            expectEquals(visited, 8);
+        }
+        expectEquals((int)snap.incomingSidechainEdges("absent").count, 0);
+        const auto copied = snap;
+        verify(copied, "destination_3");
+
+        beginTest("Real track and bus publications preserve old incoming generations");
+        RoutingGraph graph;
+        auto* source = graph.addNode("Source", RoutingNodeType::Track, "source");
+        auto* track = graph.addNode("Track", RoutingNodeType::Track, "track");
+        auto* bus = graph.addNode("Bus", RoutingNodeType::Bus, "bus");
+        expect(source && track && bus);
+        if (!source || !track || !bus) return;
+        const auto src = source->id, dst = track->id, busId = bus->id;
+        auto* trackEdge = graph.connect(src, dst, ConnectionType::Sidechain);
+        auto* busEdge = graph.connect(src, busId, ConnectionType::Sidechain);
+        expect(trackEdge && busEdge);
+        if (!trackEdge || !busEdge) return;
+        const auto initial = graph.getSnapshotPublisher().get();
+        expect(initial->incomingSidechainIndexReady);
+        expectEquals((int)initial->incomingSidechainEdges(dst).count, 1);
+        expectEquals((int)initial->incomingSidechainEdges(busId).count, 1);
+        verify(*initial, dst);
+        verify(*initial, busId);
+
+        trackEdge->active.store(false);
+        busEdge->bypassed.store(true);
+        graph.notifyGraphChanged();
+        const auto changed = graph.getSnapshotPublisher().get();
+        expectEquals((int)changed->incomingSidechainEdges(dst).count, 1);
+        expectEquals((int)changed->incomingSidechainEdges(busId).count, 1);
+        for (const auto& e : changed->incomingSidechainEdges(dst)) expect(!e.active);
+        for (const auto& e : changed->incomingSidechainEdges(busId)) expect(e.bypassed);
+        for (const auto& e : initial->incomingSidechainEdges(dst)) expect(e.active);
+        for (const auto& e : initial->incomingSidechainEdges(busId)) expect(!e.bypassed);
+        verify(*changed, dst);
+        verify(*changed, busId);
+
+        const auto routeId = trackEdge->id;
+        expect(graph.disconnect(routeId));
+        const auto removed = graph.getSnapshotPublisher().get();
+        expectEquals((int)removed->incomingSidechainEdges(dst).count, 0);
+        expectEquals((int)removed->incomingSidechainEdges(busId).count, 1);
+        expectEquals((int)initial->incomingSidechainEdges(dst).count, 1);
+        verify(*removed, dst);
+        verify(*removed, busId);
+    }
+};
+static PlaylistIncomingSidechainIndexTests playlistIncomingSidechainIndexTests;
+
 // Paired microbenchmark of the exact snapshot traversal used by track fanout.
 // No engine-level CPU claim: graph creation, plugin DSP and audio mixing are
 // deliberately excluded. Both paths visit the SAME immutable edge storage.
