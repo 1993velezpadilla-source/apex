@@ -119,6 +119,8 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='CONTROLLED-PUBLICATION'; Max=1; Pattern='^\[PLAYLIST-CONTROLLED-PUBLICATION\] rounds=32 forced=[0-9]+ writes=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ publication_failures=[0-9]+ pcm_failures=[0-9]+\z' }
+            @{ Name='DENSE-STRESS'; Max=6; Pattern='^\[PLAYLIST-DENSE-STRESS\] tracks=(16|32) block=(64|256|512) callbacks=128 segments=[0-9]+ p50_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ max_us=[0-9]+[.,][0-9]+ budget_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ failures=[0-9]+ nonfinite=[0-9]+ peak=[0-9]+[.,][0-9]+\z' }
             @{ Name='FANOUT-PAIRED'; Max=3; Pattern='^\[PLAYLIST-FANOUT-PAIRED\] sources=(8|32|128) edges=(32|128|512) trials=8 repeats=64 legacy_visits=[0-9]+ indexed_visits=[0-9]+ legacy_median_us=[0-9]+[.,][0-9]+ indexed_median_us=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='CACHE-ORACLE'; Max=1; Pattern='^\[PLAYLIST-CACHE-ORACLE\] warmup=256 stable_blocks=8 baseline_max_delta=[0-9]+[.,][0-9]+ finite=[01]\z' }
             @{ Name='CACHE-PCM'; Max=1; Pattern='^\[PLAYLIST-CACHE-PCM\] settled_samples=16384 max_delta=[0-9]+[.,][0-9]+ sign_failures=[0-9]+\z' }

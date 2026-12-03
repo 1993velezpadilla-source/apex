@@ -38,6 +38,7 @@
 #include <thread>
 #include <mutex>
 #include <condition_variable>
+#include <chrono>
 #include <vector>
 
 // Vocal Tune is linked from the production implementation in APEXTests.jucer.
@@ -2123,6 +2124,7 @@ public:
             cursor_=(cursor_+1)%latency;
             ++processed;
         }
+        if (insideCallbackForTests) insideCallbackForTests();
         if(auto* transport=restartTransportOnNextBlock)
         {
             restartTransportOnNextBlock=nullptr;
@@ -2150,10 +2152,258 @@ public:
     }
     int64_t processed=0; // single-thread fixture
     TransportController* restartTransportOnNextBlock=nullptr;
+    std::function<void()> insideCallbackForTests; // QA only
 private:
     std::array<std::array<float,latency>,2> ring_{};
     int cursor_=0;
 };
+
+// Timing intentionally excluded: the hosted fixture blocks inside the real
+// callback to force publication before callback exit, independent of OS
+// scheduling. This does not prove that an individual cache read overlaps a
+// write; the natural stress test remains separate.
+class PlaylistControlledPublicationTests final : public juce::UnitTest
+{
+public:
+    PlaylistControlledPublicationTests()
+        : juce::UnitTest("playlist.cache.controlled.publication", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Publication completes inside an actual hosted audio callback");
+        constexpr int rounds=32, frames=256, warmup=80, sourceFrames=65536;
+        static_assert((warmup+8+3*rounds)*frames<sourceFrames,"Constant source coverage");
+        const auto a=writeStereoWav(0.20f,0.35f,sourceFrames,"controlled_pub_a");
+        const auto b=writeStereoWav(-0.20f,-0.35f,sourceFrames,"controlled_pub_b");
+        struct Cleanup { juce::File a,b; ~Cleanup(){a.getParentDirectory().deleteRecursively();b.getParentDirectory().deleteRecursively();} } cleanup{a,b};
+        expect(a.existsAsFile() && b.existsAsFile());
+        if(!a.existsAsFile() || !b.existsAsFile())return;
+        EngineHarness h;
+        auto* track=h.addTrack("Controlled publication");
+        auto* clip=h.clips.createAudioClip("Controlled PCM",a);
+        expect(track && clip);
+        if(!track || !clip)return;
+        const auto id=clip->getID();
+        const auto positive=h.audioFiles.prepareAudioFile(a,true);
+        const auto negative=h.audioFiles.prepareAudioFile(b,true);
+        expect(positive.result.success && negative.result.success);
+        if(!positive.result.success || !negative.result.success)return;
+        const auto initialPublish=h.audioFiles.publishPreparedForClip(id,positive);
+        expect(initialPublish.success);if(!initialPublish.success)return;
+        clip->setTrackID(track->getID());clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+        clip->setStartPosition(0);clip->setLength(sourceFrames);
+        clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+        auto chain=std::make_shared<PluginChainCore>();
+        chain->prepare(44100.0,512);
+        auto plugin=std::make_unique<PlaylistHostedDelayProcessor>();
+        auto* probe=plugin.get();
+        const auto slot=chain->appendPluginInstanceForTesting(std::move(plugin));
+        expectEquals(slot,0);if(slot!=0)return;
+        auto chains=std::make_shared<AudioEngine::PluginChainSnapshotMap>();
+        (*chains)[track->getID()]=chain;
+        auto latencies=std::make_shared<AudioEngine::ChainLatencyMap>();
+        (*latencies)[track->getID()]=chain->totalLatencySamples();
+        h.engine.publishPluginChainsSnapshot(chains);
+        h.engine.publishChainLatencies(latencies);
+        h.engine.markMasterPdcDirty();
+        h.transport.play();
+        juce::AudioBuffer<float> buffer(2,frames);
+        for(int i=0;i<warmup;++i)h.processInto(buffer);
+        std::array<float,2> reference{{buffer.getSample(0,frames/2),buffer.getSample(1,frames/2)}};
+        bool stable=reference[0]>0.01f && reference[1]>0.01f;
+        for(int i=0;i<8;++i)
+        {
+            h.processInto(buffer);
+            for(int ch=0;ch<2;++ch)
+                for(int j=0;j<frames;++j)
+                    stable=stable && std::isfinite(buffer.getSample(ch,j)) &&
+                        std::abs(buffer.getSample(ch,j)-reference[(size_t)ch])<=1.0e-5f;
+        }
+        expect(stable,"Warm PCM reference");if(!stable){h.transport.stop();return;}
+        const auto initial=h.transport.getPosition();
+        std::mutex mutex;
+        std::condition_variable cv;
+        int requested=0,completed=0,publisherFailures=0,published=0;
+        bool stop=false;
+        std::thread publisher([&]()
+        {
+            for(int i=0;i<rounds;++i)
+            {
+                {
+                    std::unique_lock<std::mutex> lock(mutex);
+                    cv.wait(lock,[&]{return stop || requested>i;});
+                    if(stop)return;
+                }
+                for(int j=0;j<4;++j)
+                {
+                    const auto& next=((i+j)&1)?negative:positive;
+                    if(!h.audioFiles.publishPreparedForClip(id,next).success)++publisherFailures;
+                    ++published;
+                }
+                {std::lock_guard<std::mutex> lock(mutex);completed=i+1;}
+                cv.notify_all();
+            }
+        });
+        bool armed=false,hookEntered=false,hookCompleted=false;
+        int forced=0,pcmFailures=0,compared=0,roundsDone=0;
+        double maxDelta=0.0;
+        probe->insideCallbackForTests=[&]()
+        {
+            if(!armed)return;
+            armed=false;hookEntered=true;
+            std::unique_lock<std::mutex> lock(mutex);
+            const auto target=++requested;
+            cv.notify_all();
+            hookCompleted=cv.wait_for(lock,std::chrono::seconds(5),[&]{return completed>=target;});
+        };
+        for(int i=0;i<rounds;++i)
+        {
+            armed=true;hookEntered=false;hookCompleted=false;
+            h.processInto(buffer);
+            if(!hookEntered || !hookCompleted)break;
+            ++forced;
+            for(int ch=0;ch<2;++ch)
+                for(int j=0;j<frames;++j)
+                    if(!std::isfinite(buffer.getSample(ch,j)))++pcmFailures;
+            // Drain hosted latency and any programme PDC before the oracle.
+            h.processInto(buffer);
+            h.processInto(buffer);
+            for(int ch=0;ch<2;++ch)
+                for(int j=0;j<frames;++j)
+                {
+                    const auto actual=buffer.getSample(ch,j);
+                    const auto expected=reference[(size_t)ch]*((i&1)?1.f:-1.f);
+                    ++compared;
+                    if(!std::isfinite(actual) || std::abs(actual-expected)>1.0e-5f)++pcmFailures;
+                    if(std::isfinite(actual))maxDelta=std::max(maxDelta,std::abs(double(actual)-expected));
+                }
+            ++roundsDone;
+        }
+        probe->insideCallbackForTests={};
+        {std::lock_guard<std::mutex> lock(mutex);stop=true;}
+        cv.notify_all();publisher.join();
+        const auto finalPosition=h.transport.getPosition();h.transport.stop();
+        h.audioFiles.collectRetiredAudioOnControlThread();
+        expectEquals(forced,rounds);
+        expectEquals(roundsDone,rounds);
+        expectEquals(published,rounds*4);
+        expectEquals(publisherFailures,0);
+        expectEquals(compared,rounds*frames*2);
+        expectEquals(pcmFailures,0);
+        expect(finalPosition==initial+3*rounds*frames);
+        logMessage("[PLAYLIST-CONTROLLED-PUBLICATION] rounds=32 forced="+juce::String(forced)
+            +" writes="+juce::String(published)+" compared="+juce::String(compared)
+            +" max_delta="+juce::String(maxDelta,9)+" publication_failures="+juce::String(publisherFailures)
+            +" pcm_failures="+juce::String(pcmFailures));
+    }
+};
+static PlaylistControlledPublicationTests playlistControlledPublicationTests;
+
+class PlaylistDenseGraphStressTests final : public juce::UnitTest
+{
+public:
+    PlaylistDenseGraphStressTests()
+        : juce::UnitTest("playlist.routing.dense.stress", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Dense real graph segmented playback, transport and finite PCM");
+        constexpr int measured=128, warmup=24, loopLength=192, sourceFrames=65536;
+        constexpr double rate=44100.0;
+        const auto file=writeStereoWav(0.005f,0.008f,sourceFrames,"dense_graph");
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        const auto frequency=double(juce::Time::getHighResolutionTicksPerSecond());
+        expect(frequency>0.0);if(frequency<=0.0)return;
+        for(int tracks:{16,32})
+            for(int frames:{64,256,512})
+            {
+                EngineHarness h;
+                auto chains=std::make_shared<AudioEngine::PluginChainSnapshotMap>();
+                auto latencies=std::make_shared<AudioEngine::ChainLatencyMap>();
+                PlaylistHostedDelayProcessor* probe=nullptr;
+                for(int k=0;k<tracks;++k)
+                {
+                    auto* track=h.addTrack("Dense "+juce::String(k));
+                    auto* clip=h.clips.createAudioClip("Dense PCM",file);
+                    expect(track && clip);if(!track || !clip)return;
+                    const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+                    expect(loaded.success);if(!loaded.success)return;
+                    clip->setTrackID(track->getID());clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+                    clip->setStartPosition(0);clip->setLength(sourceFrames);
+                    clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+                    if(k==0)
+                    {
+                        auto chain=std::make_shared<PluginChainCore>();
+                        chain->prepare(rate,512);
+                        auto plugin=std::make_unique<PlaylistHostedDelayProcessor>();
+                        probe=plugin.get();
+                        const auto slot=chain->appendPluginInstanceForTesting(std::move(plugin));
+                        expectEquals(slot,0);if(slot!=0)return;
+                        (*chains)[track->getID()]=chain;
+                        (*latencies)[track->getID()]=chain->totalLatencySamples();
+                    }
+                }
+                h.engine.publishPluginChainsSnapshot(chains);
+                h.engine.publishChainLatencies(latencies);
+                h.engine.markMasterPdcDirty();
+                h.transport.play();h.processBlocks(20);
+                h.transport.setPosition(0);
+                h.transport.setLoopRange(0,loopLength);h.transport.setLooping(true);
+                juce::AudioBuffer<float> buffer(2,frames);
+                const juce::AudioSourceChannelInfo range(buffer);
+                MasterBusEngine master;master.prepare(rate,512);
+                master.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+                master.getDither().setMode(MasterDitherCore::Mode::Off);
+                ClickStateModel clickState;
+                ClickEngineCore click;click.setSubsystems(&h.transport,&clickState);click.prepare(rate,512);
+                ControlRoomEngine room;room.prepare(rate,512);
+                const auto dispatch=[&]{
+                    return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);
+                };
+                for(int i=0;i<warmup;++i)expect(dispatch());
+                const auto initial=h.transport.getPosition();
+                const auto processedBefore=probe->processed;
+                const double budget=frames*1.0e6/rate;
+                std::array<double,measured> times{};
+                int failures=0,nonfinite=0,overruns=0,segments=0;
+                float peak=0.0f;
+                for(int i=0;i<measured;++i)
+                {
+                    const auto pos=h.transport.getPosition();
+                    if(pos<0 || pos>=loopLength)++failures;
+                    segments+=int(1+(pos+frames-1)/loopLength);
+                    const auto start=juce::Time::getHighResolutionTicks();
+                    const bool ok=dispatch();
+                    const auto end=juce::Time::getHighResolutionTicks();
+                    const auto us=(end-start)*1.0e6/frequency;
+                    times[(size_t)i]=us;
+                    if(us>budget)++overruns;
+                    if(!ok || h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
+                    for(int ch=0;ch<2;++ch)
+                        for(int j=0;j<frames;++j)
+                        {
+                            const auto v=buffer.getSample(ch,j);
+                            if(!std::isfinite(v))++nonfinite;
+                            else peak=std::max(peak,std::abs(v));
+                        }
+                }
+                expectEquals(failures,0);expectEquals(nonfinite,0);
+                expect(peak>1.0e-5f);
+                expect(probe->processed==processedBefore+int64_t(measured)*frames);
+                expect(h.transport.getPosition()==(initial+int64_t(measured)*frames)%loopLength);
+                std::sort(times.begin(),times.end());
+                logMessage("[PLAYLIST-DENSE-STRESS] tracks="+juce::String(tracks)+" block="+juce::String(frames)
+                    +" callbacks=128 segments="+juce::String(segments)
+                    +" p50_us="+juce::String((times[63]+times[64])*0.5,3)
+                    +" p99_us="+juce::String(times[126],3)
+                    +" max_us="+juce::String(times.back(),3)
+                    +" budget_us="+juce::String(budget,3)
+                    +" overruns="+juce::String(overruns)+" failures="+juce::String(failures)
+                    +" nonfinite="+juce::String(nonfinite)+" peak="+juce::String(peak,9));
+                h.transport.stop();
+            }
+    }
+};
+static PlaylistDenseGraphStressTests playlistDenseGraphStressTests;
 
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
