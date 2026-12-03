@@ -95,3 +95,43 @@ jobs:
           compression-level: 0
           retention-days: 90
           if-no-files-found: error
+      - name: Split verified archive for persistent backup
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p parts
+          split -b 300M -d -a 2 dist/craft-anything-portable-0.6.1-linux-x64.tar.gz parts/craft-anything.tar.gz.part-
+          (cd parts && sha256sum craft-anything.tar.gz.part-* > PARTS-SHA256SUMS.txt)
+          expected="$(cut -d ' ' -f1 dist/SHA256SUMS.txt)"
+          actual="$(cat parts/craft-anything.tar.gz.part-* | sha256sum | cut -d ' ' -f1)"
+          test "$expected" = "$actual"
+          cp dist/SHA256SUMS.txt parts/
+          printf '%s\n' 'Run sha256sum -c PARTS-SHA256SUMS.txt, then cat craft-anything.tar.gz.part-* > craft-anything-portable-0.6.1-linux-x64.tar.gz, then sha256sum -c SHA256SUMS.txt.' > parts/RESTORE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: craft-anything-portable-backup-part-00
+          path: parts/craft-anything.tar.gz.part-00
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: craft-anything-portable-backup-part-01
+          path: parts/craft-anything.tar.gz.part-01
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: craft-anything-portable-backup-part-02
+          path: parts/craft-anything.tar.gz.part-02
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: craft-anything-portable-backup-manifest
+          path: |
+            parts/*.txt
+          if-no-files-found: error
+          retention-days: 90
