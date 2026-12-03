@@ -57,6 +57,7 @@ struct RoutingSnapshot
         bool           retiring            = false;
         juce::String   destinationPluginId;
         int            destinationBusIndex = 1;
+        size_t         preparedDestinationIndex = static_cast<size_t>(-1);
     };
 
     std::vector<juce::String>  processingOrder;   // topo-sorted, producer-first
@@ -109,6 +110,17 @@ struct RoutingSnapshot
 
     // Keep inactive and bypassed routes in the index; the renderer still
     // evaluates every existing eligibility predicate on the adopted generation.
+    // Resolve the exact destination ID after all retirement edges are appended.
+    void buildDestinationIndices()
+    {
+        for (auto& edge : edges)
+        {
+            const auto i = resolveProcessingNodeIndex(edge.destNodeId);
+            edge.preparedDestinationIndex = i < nodes.size() && nodes[i].id == edge.destNodeId
+                ? i : missingProcessingNode;
+        }
+    }
+
     void buildIncomingSidechainIndex()
     {
         incomingSidechainIndexReady = false;
