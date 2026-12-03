@@ -274,6 +274,44 @@ public:
 };
 static PlaylistDrainedPreparationTests playlistDrainedPreparationTests;
 
+class PlaylistRoutingRetirementTests final : public juce::UnitTest
+{
+public:
+    PlaylistRoutingRetirementTests()
+        : juce::UnitTest("playlist.routing.snapshot.retirement", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Multiple publications retain all reader-owned generations");
+        RoutingGraph graph;
+        graph.publishSnapshotOnly();
+        auto first = graph.getSnapshotPublisher().get();
+        std::weak_ptr<const RoutingSnapshot> firstWeak = first;
+        const auto firstVersion = first->version;
+        graph.publishSnapshotOnly();
+        auto second = graph.getSnapshotPublisher().get();
+        std::weak_ptr<const RoutingSnapshot> secondWeak = second;
+        const auto secondVersion = second->version;
+        expect(secondVersion > firstVersion);
+        for (int i = 0; i < 128; ++i) graph.publishSnapshotOnly();
+        expect(first->version == firstVersion);
+        expect(second->version == secondVersion);
+        // Simulate the audio thread dropping its last reader references.
+        std::thread release([a = std::move(first), b = std::move(second)]() mutable
+        {
+            a.reset();
+            b.reset();
+        });
+        release.join();
+        expect(!firstWeak.expired());
+        expect(!secondWeak.expired());
+        graph.publishSnapshotOnly();
+        expect(firstWeak.expired());
+        expect(secondWeak.expired());
+        expect(graph.getSnapshotPublisher().get()->version > secondVersion);
+    }
+};
+static PlaylistRoutingRetirementTests playlistRoutingRetirementTests;
+
 juce::File writeStereoWav(float leftLevel, float rightLevel, int numSamples, const juce::String& tag)
 {
     const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
