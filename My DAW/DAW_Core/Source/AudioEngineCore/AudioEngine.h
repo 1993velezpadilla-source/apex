@@ -819,7 +819,7 @@ public:
         trackBuffer_.setSize(2, worstCaseBlock);
         preFxBuffer_.setSize(2, worstCaseBlock);
         routingBuffers_.prepare(worstCaseBlock, routing_ != nullptr ? routing_->getNodeCount() + 4 : 128);
-        pdcLines_.reserve(64);
+        SoundEngine::reserveRoutingMapAtLeast(pdcLines_, 64);
         scratchBuf_.assign(worstCaseBlock * 8, 0.f); // 8x for stretch overrun
         pitchRamp_.assign(worstCaseBlock * 2, 0.f);
         resampleRateRamp_.assign(worstCaseBlock * 2, 0.0);  // per-sample Resample-mode read-rate trajectory
@@ -888,7 +888,7 @@ public:
         stepSequencerPlayback_.prepareToPlay(sampleRate, blockSize);
         if (routing_)
         {
-            pdcLines_.reserve((size_t) juce::jmax(8, routing_->getConnectionCount() + 4));
+            SoundEngine::reserveRoutingMapAtLeast(pdcLines_, (size_t) juce::jmax(8, routing_->getConnectionCount() + 4));
         }
         // Re-prepare any engine-owned connection gain ramps at the new sample rate.
         // Capacity uses the worst-case block so a mid-session driver reconfigure
@@ -2229,7 +2229,7 @@ private:
         if (!routing_) return;
 
         routingBuffers_.syncFromSnapshot(snapshot, numSamples);
-        pdcLines_.reserve(snapshot.edges.size() + 4);
+        SoundEngine::reserveRoutingMapAtLeast(pdcLines_, snapshot.edges.size() + 4);
 
         auto latencies = playlistGraphPin_ ? playlistGraphPin_->latencies : getChainLatenciesRT();
         rebuildPdcLines(snapshot, latencies.get(), numSamples);

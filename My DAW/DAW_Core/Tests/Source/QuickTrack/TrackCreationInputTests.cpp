@@ -22,6 +22,7 @@
 #include "../../../Source/DiagnosticsCore/CallbackAuditCore.h"
 #include <algorithm>
 #include <array>
+#include <unordered_map>
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/TransportCore/TransportController.h"
 #include "../../../Source/StateCore/ApplicationState.h"
@@ -43,6 +44,48 @@ namespace
 {
 
 using namespace DAW;
+
+class PlaylistRoutingCapacityTests final : public juce::UnitTest
+{
+public:
+    PlaylistRoutingCapacityTests()
+        : juce::UnitTest("playlist.routing.capacity.monotonic", "APEX.Arrangement") {}
+
+    void runTest() override
+    {
+        beginTest("Prepared hash capacity never shrinks for smaller routing graphs");
+        for (float load : {0.5f, 1.0f, 2.0f})
+        {
+            std::unordered_map<int, int> map;
+            map.max_load_factor(load);
+            SoundEngine::reserveRoutingMapAtLeast(map, 128);
+            const auto buckets = map.bucket_count();
+            for (int i = 0; i < 32; ++i) map.emplace(i, i * 3);
+            for (std::size_t requested : {0u, 4u, 32u, 64u, 128u})
+            {
+                SoundEngine::reserveRoutingMapAtLeast(map, requested);
+                expect(map.bucket_count() == buckets);
+                expect(map.size() == 32);
+                for (int i = 0; i < 32; ++i)
+                {
+                    const auto it = map.find(i);
+                    expect(it != map.end() && it->second == i * 3);
+                }
+            }
+            const auto growth = static_cast<std::size_t>(buckets * load) + 256;
+            SoundEngine::reserveRoutingMapAtLeast(map, growth);
+            expect(map.bucket_count() > buckets);
+            expect(static_cast<long double>(map.bucket_count()) * load >= growth);
+            expect(map.size() == 32);
+            for (int i = 0; i < 32; ++i)
+            {
+                const auto it = map.find(i);
+                expect(it != map.end() && it->second == i * 3);
+            }
+        }
+    }
+};
+static PlaylistRoutingCapacityTests playlistRoutingCapacityTests;
 
 // ── Engine harness (real AudioEngine + TransportController, no hardware) ────
 struct EngineHarness
