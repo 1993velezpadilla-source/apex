@@ -139,6 +139,22 @@ public:
         }
 	}
 
+    // Borrowed owner-thread view. No allocation, no additional ownership,
+    // and no cache across callbacks. The buffer objects remain distinct.
+    // Valid while the bank is retained; releaseResources invalidates views.
+    struct BufferView
+    {
+        juce::AudioBuffer<float>* audio = nullptr;
+        juce::AudioBuffer<float>* sidechain = nullptr;
+    };
+
+    BufferView findBufferPair(const juce::String& nodeId) noexcept
+    {
+        const auto it = buffers_.find(nodeId);
+        if (it == buffers_.end()) return {};
+        return {&it->second.audio, &it->second.sidechain};
+    }
+
 	juce::AudioBuffer<float>* findNodeBuffer(const juce::String& nodeId) noexcept
 	{
         const auto it = buffers_.find(nodeId);

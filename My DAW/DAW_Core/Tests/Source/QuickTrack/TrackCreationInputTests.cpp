@@ -250,6 +250,68 @@ public:
 };
 static PlaylistPairedRoutingBufferTests playlistPairedRoutingBufferTests;
 
+class PlaylistDirectBufferViewTests final : public juce::UnitTest
+{
+public:
+    PlaylistDirectBufferViewTests()
+        : juce::UnitTest("playlist.routing.buffer.direct.view", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Borrowed pair resolves both independent banks without inserting");
+        SoundEngine::ApexRoutingBufferCore buffers;
+        buffers.prepare(128, 1);
+        const auto missing = buffers.findBufferPair("node");
+        expect(missing.audio == nullptr && missing.sidechain == nullptr);
+        expect(buffers.getSyncActivityForTests().mapInsertions == 0);
+        RoutingSnapshot snapshot;
+        snapshot.nodes.push_back({"node", "track", RoutingNodeType::Track, true});
+        snapshot.processingOrder = {"node"};
+        buffers.syncFromSnapshot(snapshot, 128);
+        const auto view = buffers.findBufferPair("node");
+        expect(view.audio != nullptr && view.sidechain != nullptr && view.audio != view.sidechain);
+        if (!view.audio || !view.sidechain) return;
+        expect(view.audio == buffers.findNodeBuffer("node"));
+        expect(view.sidechain == buffers.findSidechainBuffer("node"));
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < 128; ++i)
+            {
+                view.audio->setSample(ch, i, 0.25f);
+                view.sidechain->setSample(ch, i, -0.5f);
+            }
+        for (int i = 0; i < 256; ++i)
+            snapshot.nodes.push_back({"extra_" + juce::String(i), "", RoutingNodeType::Track, true});
+        buffers.syncFromSnapshot(snapshot, 128);
+        const auto afterGrowth = buffers.findBufferPair("node");
+        expect(afterGrowth.audio == view.audio && afterGrowth.sidechain == view.sidechain);
+        const auto activity = buffers.getSyncActivityForTests();
+        for (int i = 0; i < 256; ++i)
+        {
+            const auto a = buffers.findBufferPair("node");
+            const auto b = buffers.findBufferPair("missing");
+            expect(a.audio == afterGrowth.audio && a.sidechain == afterGrowth.sidechain);
+            expect(b.audio == nullptr && b.sidechain == nullptr);
+        }
+        expect(buffers.getSyncActivityForTests().mapInsertions == activity.mapInsertions);
+        expect(buffers.getSyncActivityForTests().resizeRequests == activity.resizeRequests);
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < 128; ++i)
+            {
+                expectEquals(afterGrowth.audio->getSample(ch, i), 0.25f);
+                expectEquals(afterGrowth.sidechain->getSample(ch, i), -0.5f);
+            }
+        buffers.releaseResources();
+        const auto afterRelease = buffers.findBufferPair("node");
+        expect(afterRelease.audio == nullptr && afterRelease.sidechain == nullptr);
+        // Never dereference the old borrowed view after release.
+        buffers.syncFromSnapshot(snapshot, 128);
+        const auto fresh = buffers.findBufferPair("node");
+        expect(fresh.audio != nullptr && fresh.sidechain != nullptr);
+        expect(fresh.audio == buffers.findNodeBuffer("node"));
+        expect(fresh.sidechain == buffers.findSidechainBuffer("node"));
+    }
+};
+static PlaylistDirectBufferViewTests playlistDirectBufferViewTests;
+
 class PlaylistSidechainCapacityTests final : public juce::UnitTest
 {
 public:
