@@ -2457,6 +2457,49 @@ public:
                     +" budget_us="+juce::String(budget,3)
                     +" overruns="+juce::String(overruns)+" failures="+juce::String(failures)
                     +" nonfinite="+juce::String(nonfinite)+" peak="+juce::String(peak,9));
+
+                // Separate instrumented pass: the preceding timing sample
+                // remains unmodified. Attribute graph+guards together rather
+                // than claiming to isolate DSP from publication checks.
+                constexpr int profiled=64;
+                PlaylistSegmentedMonitorProof::StageProfile totals;
+                int64_t wholeTicks=0;
+                int profileFailures=0, expectedSegments=0;
+                const auto beforeProfile=probe->processed;
+                const auto profilePosition=h.transport.getPosition();
+                for(int i=0;i<profiled;++i)
+                {
+                    const auto pos=h.transport.getPosition();
+                    expectedSegments+=int(1+(pos+frames-1)/loopLength);
+                    PlaylistSegmentedMonitorProof::StageProfile profile;
+                    const auto start=juce::Time::getHighResolutionTicks();
+                    const auto outcome=PlaylistSegmentedMonitorProof::processWithOutcome(
+                        h.engine,master,click,room,range,8,&profile);
+                    wholeTicks+=juce::Time::getHighResolutionTicks()-start;
+                    if(outcome!=PlaylistSegmentedMonitorProof::Outcome::Completed ||
+                       h.transport.getPosition()!=(pos+frames)%loopLength)++profileFailures;
+                    totals.segments+=profile.segments;
+                    totals.clickTicks+=profile.clickTicks;
+                    totals.graphAndGuardsTicks+=profile.graphAndGuardsTicks;
+                    totals.masterAndSumTicks+=profile.masterAndSumTicks;
+                    totals.monitorTicks+=profile.monitorTicks;
+                }
+                expectEquals(profileFailures,0);
+                expectEquals(totals.segments,expectedSegments);
+                expect(probe->processed==beforeProfile+int64_t(profiled)*frames);
+                expect(h.transport.getPosition()==(profilePosition+int64_t(profiled)*frames)%loopLength);
+                const auto mean=[&](int64_t ticks){return ticks*1.0e6/frequency/profiled;};
+                const auto residual=wholeTicks-totals.clickTicks-totals.graphAndGuardsTicks
+                    -totals.masterAndSumTicks-totals.monitorTicks;
+                logMessage("[PLAYLIST-DENSE-STAGES] tracks="+juce::String(tracks)+" block="+juce::String(frames)
+                    +" callbacks=64 segments="+juce::String(totals.segments)
+                    +" click_mean_us="+juce::String(mean(totals.clickTicks),3)
+                    +" graph_guards_mean_us="+juce::String(mean(totals.graphAndGuardsTicks),3)
+                    +" master_sum_mean_us="+juce::String(mean(totals.masterAndSumTicks),3)
+                    +" monitor_mean_us="+juce::String(mean(totals.monitorTicks),3)
+                    +" residual_mean_us="+juce::String(mean(residual),3)
+                    +" total_mean_us="+juce::String(mean(wholeTicks),3)
+                    +" failures="+juce::String(profileFailures));
                 h.transport.stop();
             }
     }
@@ -3526,10 +3569,11 @@ public:
         constexpr int matchedCallbacks=64;
         // Each order uses fresh fixtures, not two simultaneously live engines:
         // automation singletons and engine ownership must not overlap.
-        for(int tracks:{1,8})
+        for(int tracks:{1,8,32})
             for(int n:{64,128,256,512})
                 for(int trial=0;trial<2;++trial)
                 {
+                    if(tracks==32 && n!=64 && n!=256)continue;
                     std::vector<float> reference(static_cast<std::size_t>(2*n*matchedCallbacks));
                     bool haveReference=false;
                     for(bool segmented:{trial==1,trial!=1})
