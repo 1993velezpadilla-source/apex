@@ -2,8 +2,21 @@
 #include <JuceHeader.h>
 #include "../RoutingCore/RoutingSnapshot.h"
 #include <unordered_map>
+#include <cstddef>
 
 namespace DAW::SoundEngine {
+
+// reserve() may shrink/rebuild a hash table even when capacity is adequate.
+// Keep prepared buckets until actual growth is needed. This is not an
+// allocation-free insertion guarantee: new map entries still allocate.
+template <typename Map>
+void reserveRoutingMapAtLeast(Map& map, std::size_t requested)
+{
+    const auto capacity = static_cast<long double>(map.bucket_count())
+                        * static_cast<long double>(map.max_load_factor());
+    if (static_cast<long double>(requested) > capacity)
+        map.reserve(requested);
+}
 
 class ApexRoutingBufferCore final
 {
@@ -27,8 +40,8 @@ public:
 		const int capacity = juce::jmax(juce::jmax(1, numSamples), blockSize_);
 		// Reserve extra capacity to prevent rehash. Should not allocate after initial prepare().
 		const size_t nodeCount = (size_t) snapshot.nodes.size() + 4;
-		nodeBuffers_.reserve(nodeCount * 2);
-		sidechainBuffers_.reserve(nodeCount * 2);
+		reserveRoutingMapAtLeast(nodeBuffers_, nodeCount * 2);
+		reserveRoutingMapAtLeast(sidechainBuffers_, nodeCount * 2);
 
 		for (const auto& node : snapshot.nodes)
 		{
@@ -91,8 +104,8 @@ private:
 	void reserve(int expectedNodeCount)
 	{
 		const auto capacity = (size_t) juce::jmax(8, expectedNodeCount);
-		nodeBuffers_.reserve(capacity);
-		sidechainBuffers_.reserve(capacity);
+		reserveRoutingMapAtLeast(nodeBuffers_, capacity);
+		reserveRoutingMapAtLeast(sidechainBuffers_, capacity);
 	}
 
 	int blockSize_ = 512;
