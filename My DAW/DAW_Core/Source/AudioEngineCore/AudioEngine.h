@@ -3298,7 +3298,7 @@ private:
                 auto& chain = *it->second;
                 const bool hasMidiInput = (track->getRole() == TrackRole::MIDI || track->getRole() == TrackRole::Instrument) && !trackMidi.isEmpty();
                 bool hasSidechainInput = false;
-                for (const auto& e : snap->edges)
+                for (const auto& e : snap->incomingSidechainEdges(nodeMeta->id))
                 {
                     if (e.destNodeId == nodeMeta->id
                         && e.type == ConnectionType::Sidechain
@@ -3632,7 +3632,7 @@ private:
                 // previously fell through to processBlock and never saw the
                 // sidechain signal.
                 bool hasSidechainInput = false;
-                for (const auto& e : snap->edges)
+                for (const auto& e : snap->incomingSidechainEdges(nodeMeta->id))
                 {
                     if (e.destNodeId == nodeMeta->id
                         && e.type == ConnectionType::Sidechain
