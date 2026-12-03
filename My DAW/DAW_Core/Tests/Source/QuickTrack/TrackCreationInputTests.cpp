@@ -353,6 +353,90 @@ public:
 };
 static PlaylistRoutingRetirementTests playlistRoutingRetirementTests;
 
+class PlaylistIndexedFanoutTests final : public juce::UnitTest
+{
+public:
+    PlaylistIndexedFanoutTests()
+        : juce::UnitTest("playlist.routing.indexed.fanout", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        const auto verify = [this](const RoutingSnapshot& snap, const juce::String& source)
+        {
+            std::vector<const RoutingSnapshot::EdgeSnapshot*> expected, actual;
+            for (const auto& edge : snap.edges)
+                if (edge.sourceNodeId == source) expected.push_back(&edge);
+            for (const auto& edge : snap.outgoingEdges(source))
+                if (edge.sourceNodeId == source) actual.push_back(&edge);
+            expect(actual == expected, "Exact edge identity and original ordering");
+        };
+
+        beginTest("Indexed fanout preserves ordering, disabled routes and retirement tombstones");
+        RoutingSnapshot synthetic;
+        for (int i = 0; i < 512; ++i)
+        {
+            RoutingSnapshot::EdgeSnapshot edge;
+            edge.id = "edge_" + juce::String(i);
+            edge.sourceNodeId = "source_" + juce::String(i % 16);
+            edge.destNodeId = "master";
+            edge.type = i % 3 == 0 ? ConnectionType::Sidechain
+                      : i % 3 == 1 ? ConnectionType::PreSend : ConnectionType::Direct;
+            edge.active = i % 5 != 0;
+            edge.bypassed = i % 7 == 0;
+            edge.retiring = i % 11 == 0;
+            synthetic.edges.push_back(edge);
+        }
+        for (int i = 0; i < 16; ++i)
+            verify(synthetic, "source_" + juce::String(i)); // unindexed fallback
+        synthetic.buildOutgoingEdgeIndex();
+        for (int i = 0; i < 16; ++i)
+        {
+            const auto source = "source_" + juce::String(i);
+            verify(synthetic, source);
+            int visited = 0;
+            for (const auto& edge : synthetic.outgoingEdges(source))
+            {
+                expect(edge.sourceNodeId == source);
+                ++visited;
+            }
+            expectEquals(visited, 32);
+        }
+        expectEquals((int)synthetic.outgoingEdges("absent").count, 0);
+        const auto copied = synthetic;
+        verify(copied, "source_3");
+
+        beginTest("Actual publications build ranges and retain old generations");
+        RoutingGraph graph;
+        auto* first = graph.addNode("First", RoutingNodeType::Track, "track_first");
+        auto* second = graph.addNode("Second", RoutingNodeType::Track, "track_second");
+        expect(first != nullptr && second != nullptr);
+        if (!first || !second) return;
+        const auto firstId = first->id;
+        const auto secondId = second->id;
+        graph.publishSnapshotOnly();
+        const auto old = graph.getSnapshotPublisher().get();
+        expect(old->outgoingEdgeIndexReady);
+        verify(*old, firstId);
+        verify(*old, secondId);
+        expect(old->outgoingEdges(firstId).count > 0);
+        expect(graph.disconnect(firstId, "master", ConnectionType::Direct));
+        const auto current = graph.getSnapshotPublisher().get();
+        expect(current->outgoingEdgeIndexReady);
+        verify(*current, firstId);
+        verify(*current, secondId);
+        verify(*old, firstId);
+        expect(old->outgoingEdges(firstId).count > 0);
+        bool tombstone = false;
+        for (const auto& edge : current->outgoingEdges(firstId))
+            tombstone = tombstone || edge.retiring;
+        expect(tombstone, "Retirement edge must be included in published index");
+        graph.publishSnapshotOnly();
+        const auto next = graph.getSnapshotPublisher().get();
+        verify(*next, firstId);
+        expectEquals((int)next->outgoingEdges(firstId).count, 0);
+    }
+};
+static PlaylistIndexedFanoutTests playlistIndexedFanoutTests;
+
 juce::File writeStereoWav(float leftLevel, float rightLevel, int numSamples, const juce::String& tag)
 {
     const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
