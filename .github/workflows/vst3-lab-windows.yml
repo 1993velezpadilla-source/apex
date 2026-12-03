@@ -1,0 +1,23 @@
+name: Native VST3 lab Windows
+on:
+  push:
+    branches: [tools/windows-audio-host-preflight]
+    paths: ['tools/vst3-lab/**', '.github/workflows/vst3-lab-windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-vst3-fixture:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/vst3-lab
+      - name: Configure independent JUCE lab
+        run: cmake -S tools/vst3-lab -B build-vst3-lab -G "Visual Studio 17 2022" -A x64
+      - name: Build host and original test plugin
+        run: cmake --build build-vst3-lab --config Release --parallel 2
+      - name: Verify VST3 discovery, initialization and output
+        run: ctest --test-dir build-vst3-lab -C Release --output-on-failure -V
