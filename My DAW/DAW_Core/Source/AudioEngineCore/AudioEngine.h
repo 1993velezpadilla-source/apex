@@ -3167,9 +3167,7 @@ private:
 #endif
 
         {
-            auto* incomingBufPtr = findNodeBuffer(nodeMeta->id);
-            if (incomingBufPtr == nullptr) return;
-            auto& incomingBuf = *incomingBufPtr;
+            auto& incomingBuf = *nodeBufPtr;
             auto* srcL = incomingBuf.getReadPointer(0);
             auto* srcR = incomingBuf.getReadPointer(juce::jmin(1, incomingBuf.getNumChannels() - 1));
             auto* dstL = trackBuf.getWritePointer(0);
@@ -3437,8 +3435,9 @@ private:
         const float* muteRamp = muteFade.generate(!audible, numSamples);
         if (!audible && muteFade.isFullyMuted()) return;
 
-        // ── Pre-fader sends (scan snapshot edges) ───────────────────────
-        for (const auto& edge : snap->edges)
+        const auto outgoing = snap->outgoingEdges(nodeMeta->id);
+        // ── Pre-fader sends (indexed snapshot edges) ───────────────────────
+        for (const auto& edge : outgoing)
         {
             if (edge.sourceNodeId != nodeMeta->id) continue;
             logExportRouteIfNeeded(logRoutesThisBlock, edge);
@@ -3475,7 +3474,7 @@ private:
                                 numSamples, true);
 
         // ── Route to outputs (Direct + Post-fader sends) ────────────────
-        for (const auto& edge : snap->edges)
+        for (const auto& edge : outgoing)
         {
             if (edge.sourceNodeId != nodeMeta->id) continue;
             logExportRouteIfNeeded(logRoutesThisBlock, edge);
@@ -3539,7 +3538,7 @@ private:
         }
 
         // ── Sidechain sends ──────────────────────────────────────────────
-        for (const auto& edge : snap->edges)
+        for (const auto& edge : outgoing)
         {
             if (edge.sourceNodeId != nodeMeta->id) continue;
             logExportRouteIfNeeded(logRoutesThisBlock, edge);
@@ -3711,8 +3710,9 @@ private:
                 SoundEngine::ApexMixFanoutCore::applyStereoMuteRamp(bufL, bufR, busMuteRamp, numSamples);
         }
 
+        const auto outgoing = snap->outgoingEdges(nodeMeta->id);
         // Route bus output to connected destinations (typically master)
-        for (const auto& edge : snap->edges)
+        for (const auto& edge : outgoing)
         {
             if (edge.sourceNodeId != nodeMeta->id) continue;
             logExportRouteIfNeeded(logRoutesThisBlock, edge);
@@ -3767,7 +3767,7 @@ private:
         // separate pre-FX capture in this path, so the post-fader bus signal
         // (bufL/bufR) feeds every tap point — the detector still receives the
         // bus's programme material.
-        for (const auto& edge : snap->edges)
+        for (const auto& edge : outgoing)
         {
             if (edge.sourceNodeId != nodeMeta->id) continue;
             logExportRouteIfNeeded(logRoutesThisBlock, edge);
