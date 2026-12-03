@@ -1,0 +1,97 @@
+name: Craft Anything Portable
+on:
+  push:
+    branches: [tools/craft-anything-portable]
+    paths: [.github/workflows/craft-anything-portable.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Fetch pinned upstream binaries and verify SHA256
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p downloads craft-anything-portable/bin craft-anything-portable/data/engines/{ghidra,jdk}
+          fetch() {
+            curl --fail --location --retry 3 --output "downloads/$1" "$2"
+            printf '%s  %s\n' "$3" "downloads/$1" | sha256sum -c -
+          }
+          fetch craft.tar.gz https://github.com/storytold/craft-anything/releases/download/v0.6.1/craft-anything-0.6.1-linux-x86_64.tar.gz 83ec0730c9117f399122b315c63ed4c3a8d31ac55bddd74cb8b33cd2f76ef704
+          fetch ghidra.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip ddac49f903da9d5bac833e5cc79395098b9c33cfd3279be5f31bd00387d2d4db
+          fetch java.tar.gz https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12.1%2B1/OpenJDK21U-jdk_x64_linux_hotspot_21.0.12.1_1.tar.gz ce79869e1307ed8ee1e2baa86a412b1eb5b75d10a01006d788a6f968bcfaee94
+          mkdir craft-anything-portable/app
+          tar -xzf downloads/craft.tar.gz --strip-components=1 -C craft-anything-portable/app
+          unzip -q downloads/ghidra.zip -d craft-anything-portable/data/engines/ghidra
+          tar -xzf downloads/java.tar.gz -C craft-anything-portable/data/engines/jdk
+          touch craft-anything-portable/app/bin/portable.txt
+          cat > craft-anything-portable/bin/craft-anything-cli <<'LAUNCH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          root="$(cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)"
+          export CRAFT_ANYTHING_CONFIG_DIR="$root/data"
+          export CRAFT_ANYTHING_NO_DESKTOP_INTEGRATION=1
+          export JAVA_HOME="$root/data/engines/jdk/jdk-21.0.12.1+1"
+          export PATH="$root/bin:$JAVA_HOME/bin:$PATH"
+          exec "$root/app/bin/craft-anything-cli" "$@"
+          LAUNCH
+          cp craft-anything-portable/bin/craft-anything-cli craft-anything-portable/bin/craft-anything
+          sed -i 's@exec "$root/app/bin/craft-anything-cli"@exec "$root/app/bin/craft-anything"@' craft-anything-portable/bin/craft-anything
+          chmod +x craft-anything-portable/bin/*
+          cat > craft-anything-portable/README.txt <<'DOC'
+          Craft Anything Portable v0.6.1 / Linux x86_64 (Ubuntu 24.04 baseline)
+          Extract anywhere; run bin/craft-anything-cli --version, commands, doctor, or mcp.
+          GUI: bin/craft-anything (requires a compatible desktop and OS libraries).
+          Bundled: official unmodified Craft Anything binaries and docs, Ghidra 12.1.4,
+          Temurin JDK 21.0.12.1+1. Settings and engine store live in data/.
+          Choose an explicit project folder for outputs. External coding agents, login,
+          browsers and optional engines are not bundled. No API keys included.
+          Use only authorized targets. Preserve upstream licenses in app/share/doc and
+          the runtime distributions. Do not publish data/ after adding credentials.
+          DOC
+          sha256sum downloads/* > craft-anything-portable/upstream-sha256.txt
+      - name: Relocation and CLI smoke tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/relocated path"
+          mv craft-anything-portable "$RUNNER_TEMP/relocated path/"
+          root="$RUNNER_TEMP/relocated path/craft-anything-portable"
+          "$root/bin/craft-anything-cli" --version | tee "$root/version-test.txt"
+          grep -F '0.6.1' "$root/version-test.txt"
+          "$root/bin/craft-anything-cli" commands > "$root/commands-test.txt"
+          test -s "$root/commands-test.txt"
+          "$root/data/engines/jdk/jdk-21.0.12.1+1/bin/java" -version 2>&1 | tee "$root/java-test.txt"
+          export JAVA_HOME="$root/data/engines/jdk/jdk-21.0.12.1+1"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          printf 'int main(void){return 0;}\n' > "$RUNNER_TEMP/fixture.c"
+          cc "$RUNNER_TEMP/fixture.c" -o "$RUNNER_TEMP/fixture"
+          mkdir -p "$RUNNER_TEMP/ghidra-project"
+          "$root/data/engines/ghidra/ghidra_12.1.4_PUBLIC/support/analyzeHeadless" "$RUNNER_TEMP/ghidra-project" portable-smoke -import "$RUNNER_TEMP/fixture" -deleteProject 2>&1 | tee "$root/ghidra-test.txt"
+          grep -i 'import succeeded' "$root/ghidra-test.txt"
+          # Doctor can report optional missing agents/engines; preserve the report separately.
+          "$root/bin/craft-anything-cli" doctor > "$root/doctor-test.txt" 2>&1 || echo 'Doctor reported missing or unhealthy components; inspect report.'
+          cat "$root/doctor-test.txt"
+          mv "$root" "$GITHUB_WORKSPACE/"
+          # Do not ship user settings produced during smoke tests.
+          find craft-anything-portable/data -mindepth 1 -maxdepth 1 ! -name engines -exec rm -rf {} +
+      - name: Archive and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          tar -czf dist/craft-anything-portable-0.6.1-linux-x64.tar.gz craft-anything-portable
+          tar -tzf dist/craft-anything-portable-0.6.1-linux-x64.tar.gz > /dev/null
+          cd dist
+          sha256sum *.tar.gz > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: craft-anything-portable-linux-x64
+          path: dist/
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error
