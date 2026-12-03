@@ -2523,6 +2523,55 @@ public:
                     +" graph_p95_us="+juce::String(ticksToUs(graphTicks[60]),3)
                     +" graph_at_total_max_us="+juce::String(ticksToUs(worstGraph),3)
                     +" overruns="+juce::String(profileOverruns));
+                // Independent substage pass: no change to the original timing
+                // samples. Clip render is nested inside route time.
+                if(tracks==32 && frames==64)
+                {
+                    constexpr int count=96;
+                    int resetCallbacks=0, steadyCallbacks=0, subFailures=0;
+                    int64_t resetTotal=0, steadyTotal=0, resetTicks=0;
+                    int64_t routeTicks=0, clipTicks=0;
+                    int resets=0, routes=0, renders=0;
+                    const auto before=probe->processed;
+                    const auto initialPosition=h.transport.getPosition();
+                    for(int i=0;i<count;++i)
+                    {
+                        AudioEngine::PlaylistGraphProfileForTests sub;
+                        const auto pos=h.transport.getPosition();
+                        h.engine.setPlaylistGraphProfileForTests(&sub);
+                        const auto start=juce::Time::getHighResolutionTicks();
+                        const bool ok=dispatch();
+                        const auto elapsed=juce::Time::getHighResolutionTicks()-start;
+                        h.engine.setPlaylistGraphProfileForTests(nullptr);
+                        if(!ok || h.transport.getPosition()!=(pos+frames)%loopLength)++subFailures;
+                        if(sub.resets>0){++resetCallbacks;resetTotal+=elapsed;}
+                        else {++steadyCallbacks;steadyTotal+=elapsed;}
+                        resets+=sub.resets;routes+=sub.routes;renders+=sub.clipRenders;
+                        resetTicks+=sub.resetTicks;routeTicks+=sub.routeTicks;clipTicks+=sub.clipTicks;
+                        for(int ch=0;ch<2;++ch)
+                            for(int s=0;s<frames;++s)
+                                if(!std::isfinite(buffer.getSample(ch,s)))++subFailures;
+                    }
+                    expectEquals(subFailures,0);
+                    expectEquals(resetCallbacks+steadyCallbacks,count);
+                    expect(resetCallbacks>0 && steadyCallbacks>0);
+                    expectEquals(routes,count);
+                    expectEquals(renders,count*tracks);
+                    expect(probe->processed==before+int64_t(count)*frames);
+                    expect(h.transport.getPosition()==(initialPosition+int64_t(count)*frames)%loopLength);
+                    const auto avg=[&](int64_t ticks,int n){return n>0?ticksToUs(ticks)/n:0.0;};
+                    logMessage("[PLAYLIST-GRAPH-SUBSTAGES] tracks=32 block=64 callbacks=96"
+                        +juce::String(" resets=")+juce::String(resets)
+                        +" reset_callbacks="+juce::String(resetCallbacks)
+                        +" steady_callbacks="+juce::String(steadyCallbacks)
+                        +" reset_callback_mean_us="+juce::String(avg(resetTotal,resetCallbacks),3)
+                        +" steady_callback_mean_us="+juce::String(avg(steadyTotal,steadyCallbacks),3)
+                        +" reset_mean_per_callback_us="+juce::String(avg(resetTicks,count),3)
+                        +" route_mean_us="+juce::String(avg(routeTicks,count),3)
+                        +" clip_mean_us="+juce::String(avg(clipTicks,count),3)
+                        +" routes="+juce::String(routes)+" renders="+juce::String(renders)
+                        +" failures="+juce::String(subFailures));
+                }
                 // Separate lookup-only experiment using the real ClipManager.
                 // Warm the scratch first; keep locks and allocations outside
                 // the measured interval. This is not a replacement for the
