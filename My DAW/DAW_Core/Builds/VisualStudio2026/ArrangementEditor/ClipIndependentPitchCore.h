@@ -134,39 +134,9 @@ public:
 
         if (!processingActive_)
         {
-            processingActive_ = true;
+            startProcessing(input, chans, params);
             for (int ch = 0; ch < chans; ++ch)
-            {
-                std::fill(scratchIn_[ch].begin(), scratchIn_[ch].end(), 0.0f);
-                std::fill(scratchOut_[ch].begin(), scratchOut_[ch].end(), 0.0f);
-            }
-            const int preRollSamples = juce::jlimit(0, maxInputPreRollSamples_,
-                                                     params.startupPreRollSamples);
-            if (preRollSamples > 0)
-            {
-                const double initialSemitones = params.pitchRampData != nullptr
-                    && params.pitchRampLength > 0
-                    ? (double) params.pitchRampData[0] + params.fineTuneCents / 100.0
-                    : params.totalSemitones();
-                stereoStretcher_.setTransposeSemitones(static_cast<float>(initialSemitones));
-                auto* seekProfile=params.startupSeekProfileForTests;
-                const auto seekStart=seekProfile?juce::Time::getHighResolutionTicks():0;
-                stereoStretcher_.outputSeek(input, preRollSamples);
-                if(seekProfile)
-                {
-                    ++seekProfile->calls;
-                    seekProfile->samples+=preRollSamples;
-                    seekProfile->ticks+=juce::Time::getHighResolutionTicks()-seekStart;
-                }
-                for (int ch = 0; ch < chans; ++ch)
-                    processInput[ch] += preRollSamples;
-                activeInputLeadSamples_ = preRollSamples;
-            }
-            else
-            {
-                stereoStretcher_.reset();
-                activeInputLeadSamples_ = 0;
-            }
+                processInput[ch] += activeInputLeadSamples_;
         }
 
         // ── Smoother chain (Bug 40 fix preserved) ────────────────────────────
@@ -246,6 +216,21 @@ public:
         }
     }
 
+    // QA-only: run the exact startup operation before the measured callback.
+    // Caller owns this core exclusively, must supply identical parameters and
+    // advance the next input by the returned lead. No live graph integration.
+    int prepareStartupSeekForTests(const float* const* input, int numChannels,
+                                   const ClipPitchProcessParams& params)
+    {
+        if (processingActive_ || numChannels <= 0 || numChannels != lastChans_
+            || numChannels > maxChannels_ || !params.needsProcessing()
+            || params.startupPreRollSamples <= 0
+            || params.startupPreRollSamples > maxInputPreRollSamples_)
+            return 0;
+        startProcessing(input, numChannels, params);
+        return activeInputLeadSamples_;
+    }
+
     int latencySamples() const noexcept
     {
         return stereoStretcher_.inputLatency() + stereoStretcher_.outputLatency();
@@ -317,6 +302,42 @@ public:
     double getCurrentPitchSemitones() const noexcept { return currentSemitones_; }
 
 private:
+    void startProcessing(const float* const* input, int chans,
+                         const ClipPitchProcessParams& params)
+    {
+        processingActive_ = true;
+        for (int ch = 0; ch < chans; ++ch)
+        {
+            std::fill(scratchIn_[ch].begin(), scratchIn_[ch].end(), 0.0f);
+            std::fill(scratchOut_[ch].begin(), scratchOut_[ch].end(), 0.0f);
+        }
+        const int preRollSamples = juce::jlimit(0, maxInputPreRollSamples_,
+                                                 params.startupPreRollSamples);
+        if (preRollSamples > 0)
+        {
+            const double initialSemitones = params.pitchRampData != nullptr
+                && params.pitchRampLength > 0
+                ? (double) params.pitchRampData[0] + params.fineTuneCents / 100.0
+                : params.totalSemitones();
+            stereoStretcher_.setTransposeSemitones(static_cast<float>(initialSemitones));
+            auto* seekProfile=params.startupSeekProfileForTests;
+            const auto seekStart=seekProfile?juce::Time::getHighResolutionTicks():0;
+            stereoStretcher_.outputSeek(input, preRollSamples);
+            if(seekProfile)
+            {
+                ++seekProfile->calls;
+                seekProfile->samples+=preRollSamples;
+                seekProfile->ticks+=juce::Time::getHighResolutionTicks()-seekStart;
+            }
+            activeInputLeadSamples_ = preRollSamples;
+        }
+        else
+        {
+            stereoStretcher_.reset();
+            activeInputLeadSamples_ = 0;
+        }
+    }
+
     static constexpr int kMaxChannels = 8;
 
     bool isNearUnity(double factor) const noexcept
