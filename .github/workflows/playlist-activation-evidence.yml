@@ -1,0 +1,19 @@
+name: Playlist activation evidence contract
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Scripts/playlist_activation_evidence.py'
+      - 'My DAW/DAW_Core/Scripts/test_playlist_activation_evidence.py'
+      - '.github/workflows/playlist-activation-evidence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evidence-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate diagnostic gate
+        working-directory: 'My DAW/DAW_Core/Scripts'
+        run: python3 -m unittest -v test_playlist_activation_evidence
