@@ -3209,6 +3209,97 @@ public:
 };
 static PlaylistActiveTailIsolationTests playlistActiveTailIsolationTests;
 
+class PlaylistStartupSeekProofTests final : public juce::UnitTest
+{
+public:
+    PlaylistStartupSeekProofTests()
+        : juce::UnitTest("playlist.pitch.startup.seek.proof","APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Constant pitch factor reuse preserves independent DSP and measures outputSeek");
+        using namespace ArrangementEditor;
+        constexpr int callbacks=48;
+        const auto frequency=double(juce::Time::getHighResolutionTicksPerSecond());
+        expect(frequency>0.0);if(frequency<=0.0)return;
+        for(double rate:{44100.0,48000.0})
+            for(int frames:{64,256})
+                for(int mode=0;mode<4;++mode)
+                {
+                    ClipIndependentPitchCore legacy,reuse;
+                    legacy.prepare(rate,512,2);reuse.prepare(rate,512,2);
+                    const int length=legacy.maxInputPreRollSamples()+5120;
+                    std::vector<float> left(static_cast<std::size_t>(length)),right(left.size());
+                    std::array<float,256> l0{},l1{},r0{},r1{},ramp{};
+                    const float* input[]{left.data(),right.data()};
+                    float* outLegacy[]{l0.data(),l1.data()};
+                    float* outReuse[]{r0.data(),r1.data()};
+                    ClipStartupSeekProfileForTests oldSeek,newSeek;
+                    int64_t oldTicks=0,newTicks=0;
+                    int failures=0,compared=0;
+                    double maxDelta=0.0;
+                    for(int i=0;i<callbacks;++i)
+                    {
+                        if(i%8==0){legacy.reset();reuse.reset();}
+                        for(int j=0;j<length;++j)
+                        {
+                            left[static_cast<std::size_t>(j)]=float(0.21*std::sin((j+i*frames)*0.037));
+                            right[static_cast<std::size_t>(j)]=float(0.17*std::cos((j+i*frames)*0.061));
+                        }
+                        ClipPitchProcessParams p;
+                        p.sampleRate=static_cast<int>(rate);p.channels=2;
+                        p.pitchSemitones=mode==1?0.0:(i<24?3.0:-2.0);
+                        p.stretchRatio=(mode==1||mode==2)?1.25:1.0;
+                        if(mode==3)
+                        {
+                            for(int j=0;j<frames;++j)ramp[static_cast<std::size_t>(j)]=float(p.pitchSemitones)+0.01f*j;
+                            p.pitchRampData=ramp.data();p.pitchRampLength=frames;
+                        }
+                        p.startupPreRollSamples=legacy.requiredStartupPreRollSamples(p.stretchRatio);
+                        if(p.startupPreRollSamples!=reuse.requiredStartupPreRollSamples(p.stretchRatio))++failures;
+                        auto q=p;q.reuseConstantPitchFactorForTests=true;
+                        p.startupSeekProfileForTests=&oldSeek;q.startupSeekProfileForTests=&newSeek;
+                        auto run=[&](bool optimized)
+                        {
+                            const auto start=juce::Time::getHighResolutionTicks();
+                            if(optimized)reuse.processBlock(input,outReuse,2,frames,q);
+                            else legacy.processBlock(input,outLegacy,2,frames,p);
+                            const auto elapsed=juce::Time::getHighResolutionTicks()-start;
+                            if(optimized)newTicks+=elapsed;else oldTicks+=elapsed;
+                        };
+                        // Alternate execution order to reduce systematic bias.
+                        run(i%2!=0);run(i%2==0);
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                const auto x=outLegacy[ch][j],y=outReuse[ch][j];
+                                ++compared;
+                                if(!std::isfinite(x)||!std::isfinite(y)){++failures;continue;}
+                                const double delta=std::abs(double(x)-double(y));
+                                maxDelta=std::max(maxDelta,delta);
+                                if(delta>1.0e-5)++failures;
+                            }
+                        if(legacy.latencySamples()!=reuse.latencySamples() ||
+                           legacy.activeInputLeadSamples()!=reuse.activeInputLeadSamples() ||
+                           legacy.getCurrentPitchFactor()!=reuse.getCurrentPitchFactor())++failures;
+                    }
+                    expectEquals(compared,callbacks*frames*2);
+                    expectEquals(failures,0);
+                    expectEquals(oldSeek.calls,6);expectEquals(newSeek.calls,6);
+                    expect(oldSeek.samples==newSeek.samples);
+                    expect(oldSeek.ticks<=oldTicks && newSeek.ticks<=newTicks);
+                    const auto us=[&](int64_t ticks){return juce::String(ticks*1.0e6/frequency,3);};
+                    logMessage("[PLAYLIST-SEEK-PROOF] rate="+juce::String(static_cast<int>(rate))
+                        +" block="+juce::String(frames)+" mode="+juce::String(mode)
+                        +" callbacks=48 compared="+juce::String(compared)
+                        +" seeks="+juce::String(newSeek.calls)+" samples="+juce::String(newSeek.samples)
+                        +" legacy_total_us="+us(oldTicks)+" reuse_total_us="+us(newTicks)
+                        +" legacy_seek_us="+us(oldSeek.ticks)+" reuse_seek_us="+us(newSeek.ticks)
+                        +" max_delta="+juce::String(maxDelta,9)+" failures="+juce::String(failures));
+                }
+    }
+};
+static PlaylistStartupSeekProofTests playlistStartupSeekProofTests;
+
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
 public:
