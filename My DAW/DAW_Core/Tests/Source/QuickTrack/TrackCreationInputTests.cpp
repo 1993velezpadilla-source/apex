@@ -2572,6 +2572,70 @@ public:
                         +" routes="+juce::String(routes)+" renders="+juce::String(renders)
                         +" failures="+juce::String(subFailures));
                 }
+                // Paired identity-mode reset reuse proof. Fresh warm-up
+                // at the same loop phase for each pass. Keep all original
+                // uninstrumented samples and diagnostics above untouched.
+                if(tracks==32 && frames==64)
+                {
+                    constexpr int count=96;
+                    std::vector<float> reference(static_cast<std::size_t>(count*frames*2));
+                    for(int order=0;order<2;++order)
+                    {
+                        bool haveReference=false;
+                        for(bool reuse:{order==1,order!=1})
+                        {
+                            h.engine.setPlaylistResetReuseForTests(reuse);
+                            for(int i=0;i<24;++i)expect(dispatch());
+                            const auto startPosition=h.transport.getPosition();
+                            const auto before=probe->processed;
+                            AudioEngine::PlaylistGraphProfileForTests counters;
+                            int failures=0,overruns=0;
+                            float maxDelta=0.f;
+                            std::array<double,count> times{};
+                            for(int i=0;i<count;++i)
+                            {
+                                const auto pos=h.transport.getPosition();
+                                h.engine.setPlaylistGraphProfileForTests(&counters);
+                                const auto start=juce::Time::getHighResolutionTicks();
+                                const bool ok=dispatch();
+                                const auto duration=juce::Time::getHighResolutionTicks()-start;
+                                h.engine.setPlaylistGraphProfileForTests(nullptr);
+                                times[static_cast<std::size_t>(i)]=ticksToUs(duration);
+                                if(times[static_cast<std::size_t>(i)]>budget)++overruns;
+                                if(!ok || h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
+                                for(int ch=0;ch<2;++ch)
+                                    for(int s=0;s<frames;++s)
+                                    {
+                                        const auto sample=buffer.getSample(ch,s);
+                                        const auto idx=static_cast<std::size_t>((i*2+ch)*frames+s);
+                                        if(!std::isfinite(sample))++failures;
+                                        else if(haveReference)
+                                            maxDelta=std::max(maxDelta,std::abs(sample-reference[idx]));
+                                        else reference[idx]=sample;
+                                    }
+                            }
+                            h.engine.setPlaylistResetReuseForTests(false);
+                            expectEquals(failures,0);
+                            expect(probe->processed==before+int64_t(count)*frames);
+                            expect(h.transport.getPosition()==startPosition);
+                            expect(counters.timePitchResetRequests>0);
+                            expect(reuse ? counters.timePitchResetsSkipped>0 : counters.timePitchResetsSkipped==0);
+                            expect(counters.timePitchResetsSkipped<=counters.timePitchResetRequests);
+                            if(haveReference)expect(maxDelta<=1.0e-5f);
+                            std::sort(times.begin(),times.end());
+                            logMessage("[PLAYLIST-RESET-REUSE] tracks=32 block=64 callbacks=96 mode="
+                                +juce::String(reuse?"reuse":"legacy")+" order="+juce::String(order==0?"AB":"BA")
+                                +" requests="+juce::String(counters.timePitchResetRequests)
+                                +" skipped="+juce::String(counters.timePitchResetsSkipped)
+                                +" p50_us="+juce::String((times[47]+times[48])*0.5,3)
+                                +" p99_us="+juce::String(times[95],3)
+                                +" overruns="+juce::String(overruns)
+                                +" pcm_compared="+juce::String(haveReference?1:0)
+                                +" max_delta="+juce::String(maxDelta,9)+" failures="+juce::String(failures));
+                            haveReference=true;
+                        }
+                    }
+                }
                 // Separate lookup-only experiment using the real ClipManager.
                 // Warm the scratch first; keep locks and allocations outside
                 // the measured interval. This is not a replacement for the
@@ -2607,6 +2671,47 @@ public:
     }
 };
 static PlaylistDenseGraphStressTests playlistDenseGraphStressTests;
+
+class PlaylistTimePitchResetReuseTests final : public juce::UnitTest
+{
+public:
+    PlaylistTimePitchResetReuseTests()
+        : juce::UnitTest("playlist.timepitch.reset.reuse","APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Reset reuse is invalidated by prepare, state changes and render");
+        ArrangementEditor::TimePitchDSPCore core;
+        core.prepare(44100.0,512);
+        expect(core.resetIfRequiredForTests());
+        expect(!core.resetIfRequiredForTests());
+        auto state=core.getState();
+        core.setState(state);
+        expect(!core.resetIfRequiredForTests());
+        state.pitchSemitones=3.0;
+        core.setState(state);
+        expect(core.resetIfRequiredForTests());
+        expect(!core.resetIfRequiredForTests());
+        state.pitchSemitones=0.0;
+        core.setState(state);
+        expect(core.resetIfRequiredForTests());
+        std::array<float,64> src{}, dst{};
+        src.fill(0.125f);
+        ArrangementEditor::TimePitchRenderRequest req;
+        req.sourceData=src.data();
+        req.sourceTotalSamples=64;
+        req.sourceEndSample=64;
+        req.outputData=dst.data();
+        req.numOutputSamples=64;
+        req.state=state;
+        core.renderClipSegment(req);
+        expect(core.resetIfRequiredForTests());
+        expect(!core.resetIfRequiredForTests());
+        core.prepare(48000.0,512);
+        expect(core.resetIfRequiredForTests());
+        expect(!core.resetIfRequiredForTests());
+    }
+};
+static PlaylistTimePitchResetReuseTests playlistTimePitchResetReuseTests;
 
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
