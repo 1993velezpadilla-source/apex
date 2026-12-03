@@ -670,14 +670,14 @@ public:
     void unloadClip(const ClipID& clipId)
     {
         {
-        const juce::ScopedWriteLock sl(cacheLock_);
-        const auto it=cache_.find(clipId);
-        if (it!=cache_.end())
-        {
-            retainReplacedAudioLocked(it->second);
-            cache_.erase(it);
-        }
-        bumpCacheGeneration();
+            const juce::ScopedWriteLock sl(cacheLock_);
+            const auto it=cache_.find(clipId);
+            if (it!=cache_.end())
+            {
+                retainReplacedAudioLocked(it->second);
+                cache_.erase(it);
+            }
+            bumpCacheGeneration();
         }
         collectRetiredAudioOnControlThread();
     }
@@ -686,15 +686,16 @@ public:
     void clearAll()
     {
         {
-        const juce::ScopedWriteLock sl(cacheLock_);
-        // Erase individually so each retained wrapper has exactly one
-        // retirement owner even if a later allocation fails.
-        for (auto it=cache_.begin(); it!=cache_.end();)
-        {
-            retainReplacedAudioLocked(it->second);
-            it=cache_.erase(it);
-        }
-        bumpCacheGeneration();
+            const juce::ScopedWriteLock sl(cacheLock_);
+            // Stage owners before changing the map. Allocation failure leaves
+            // publication intact and cannot create duplicate retirement nodes.
+            std::list<CachedAudioHandle> staged;
+            for (const auto& item : cache_)
+                if (item.second && item.second.use_count()>1)
+                    staged.push_back(item.second);
+            retiredCacheEntries_.splice(retiredCacheEntries_.end(),staged);
+            cache_.clear();
+            bumpCacheGeneration();
         }
         collectRetiredAudioOnControlThread();
     }
@@ -744,6 +745,7 @@ public:
             replaceCachedAudioLocked(newId, std::move(newEntry));
             bumpCacheGeneration();
         }
+    collectRetiredAudioOnControlThread();
     }
 
     juce::AudioFormatManager& getFormatManager() { return formatManager_; }
