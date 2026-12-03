@@ -4328,6 +4328,183 @@ public:
 };
 static PlaylistLiveShadowAdmissionTests playlistLiveShadowAdmissionTests;
 
+class PlaylistNativeDiscoveryPoolTests final : public juce::UnitTest
+{
+public:
+    PlaylistNativeDiscoveryPoolTests()
+        : juce::UnitTest("playlist.pitch.startup.native.discovery.pool","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        beginTest("Bounded discovery record never writes beyond capacity");
+        AudioEngine::PlaylistNativeDspDiscoveryForTests bounded;
+        for(int i=0;i<80;++i)bounded.record(nullptr,i,64);
+        expectEquals(static_cast<int>(bounded.count),64);
+        expectEquals(static_cast<int>(bounded.overflow),16);
+        expectEquals(bounded.entries.back().preRoll,63);
+
+        beginTest("Actual independent clip route discovery over stable graph playback");
+        constexpr int callbacks=48,frames=64,loopLength=1536,sourceFrames=65536;
+        constexpr double rate=44100.0;
+        const auto file=writeStereoWav(0.07f,0.09f,sourceFrames,"native_discovery",true);
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        for(int tracks:{8,32,64})
+        {
+            EngineHarness h;
+            std::array<const Clip*,4> expected{};
+            for(int k=0;k<tracks;++k)
+            {
+                auto* track=h.addTrack("Native DSP "+juce::String(k));
+                auto* clip=h.clips.createAudioClip("Native PCM",file);
+                expect(track&&clip);if(!track||!clip)return;
+                const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+                expect(loaded.success);if(!loaded.success)return;
+                clip->setTrackID(track->getID());clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+                clip->setStartPosition(k==6?loopLength*4:0);clip->setLength(sourceFrames);
+                clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+                if(k<4)expected[static_cast<std::size_t>(k)]=clip;
+                if(k==0||k==5||k==6){clip->setTimePitchMode(DAW::TimePitchModeIds::PitchOnly);clip->setPitchTargetFromUI(3.0f);}
+                if(k==1){clip->setTimePitchMode(DAW::TimePitchModeIds::Stretch);clip->setTimeStretch(1.25f);}
+                if(k==2){clip->setTimePitchMode(DAW::TimePitchModeIds::Vocal);clip->setPitchTargetFromUI(-4.0f);clip->setPreserveFormants(true);}
+                if(k==3){clip->setTimePitchMode(DAW::TimePitchModeIds::Percussion);clip->setTimeStretch(1.2f);}
+                if(k==4){clip->setTimePitchMode(DAW::TimePitchModeIds::Resample);clip->setPitchTargetFromUI(2.0f);}
+                if(k==5)clip->setPlaylistAudible(false);
+            }
+            h.engine.setPlaylistResetReuseForTests(true);
+            h.transport.play();h.processBlocks(20);h.transport.setPosition(0);
+            h.transport.setLoopRange(0,loopLength);h.transport.setLooping(true);
+            juce::AudioBuffer<float> buffer(2,frames);
+            const juce::AudioSourceChannelInfo range(buffer);
+            MasterBusEngine master;master.prepare(rate,512);
+            master.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+            master.getDither().setMode(MasterDitherCore::Mode::Off);
+            ClickStateModel clickState;
+            ClickEngineCore click;click.setSubsystems(&h.transport,&clickState);click.prepare(rate,512);
+            ControlRoomEngine room;room.prepare(rate,512);
+            const auto dispatch=[&]{return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);};
+            for(int i=0;i<loopLength/frames;++i)expect(dispatch());
+            int calls=0,startups=0,overflow=0,failures=0,matched=0;
+            std::array<int,4> seen{};
+            for(int i=0;i<callbacks;++i)
+            {
+                const auto pos=h.transport.getPosition();
+                AudioEngine::PlaylistNativeDspDiscoveryForTests discovery;
+                AudioEngine::PlaylistGraphProfileForTests profile;
+                profile.nativeDiscovery=&discovery;
+                h.engine.setPlaylistGraphProfileForTests(&profile);
+                const bool ok=dispatch();
+                h.engine.setPlaylistGraphProfileForTests(nullptr);
+                if(!ok||h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
+                calls+=profile.independentCalls;startups+=profile.startupCalls;
+                overflow+=static_cast<int>(discovery.overflow);
+                if(discovery.count!=static_cast<unsigned>(profile.independentCalls))++failures;
+                int localStarts=0;
+                for(unsigned j=0;j<discovery.count;++j)
+                {
+                    const auto& entry=discovery.entries[j];
+                    const auto it=std::find(expected.begin(),expected.end(),entry.clip);
+                    if(it==expected.end()||entry.frames!=frames||entry.preRoll<0)++failures;
+                    else {++matched;++seen[static_cast<std::size_t>(it-expected.begin())];}
+                    if(entry.preRoll>0)++localStarts;
+                }
+                if(localStarts!=profile.startupCalls)++failures;
+                for(int ch=0;ch<2;++ch)
+                    for(int j=0;j<frames;++j)
+                        if(!std::isfinite(buffer.getSample(ch,j)))++failures;
+            }
+            h.engine.setPlaylistResetReuseForTests(false);h.transport.stop();
+            expectEquals(overflow,0);expectEquals(failures,0);
+            expectEquals(matched,calls);expect(startups>0);
+            for(const int n:seen)expect(n>0);
+            logMessage("[PLAYLIST-NATIVE-DISCOVERY] tracks="+juce::String(tracks)
+                +" callbacks=48 calls="+juce::String(calls)+" matched="+juce::String(matched)
+                +" startups="+juce::String(startups)+" overflow="+juce::String(overflow)
+                +" failures="+juce::String(failures));
+        }
+
+        beginTest("Two real preallocated cores: saturation, release and reuse with PCM parity");
+        using Core=ClipIndependentPitchCore;
+        using Pool=ClipPreparedHandoffProof<Core>;
+        const double hz=double(juce::Time::getHighResolutionTicksPerSecond());
+        expect(hz>0.0);if(hz<=0.0)return;
+        for(double sr:{44100.0,48000.0})
+        {
+            Pool pool;
+            Core baseline;baseline.prepare(sr,512,2);
+            const auto setupStart=juce::Time::getHighResolutionTicks();
+            for(unsigned i=0;i<2;++i)pool.setupPayload(i).prepare(sr,512,2);
+            const auto setupTicks=juce::Time::getHighResolutionTicks()-setupStart;
+            const auto length=static_cast<std::size_t>(baseline.maxInputPreRollSamples()+5120);
+            std::vector<float> left(length),right(length);
+            for(std::size_t i=0;i<length;++i)
+            {
+                left[i]=float(0.21*std::sin(double(i)*0.037));
+                right[i]=float(0.17*std::cos(double(i)*0.061));
+            }
+            const float* input[]{left.data(),right.data()};
+            std::array<float,64> l0{},l1{},r0{},r1{};
+            float* oldOut[]{l0.data(),l1.data()};float* newOut[]{r0.data(),r1.data()};
+            int prepared=0,blocked=0,compared=0,failures=0;
+            double maxDelta=0.0;
+            for(unsigned round=0;round<8;++round)
+            {
+                for(unsigned slot=0;slot<2;++slot)
+                {
+                    auto* core=pool.tryBegin(slot);
+                    expect(core!=nullptr);if(!core)return;
+                    core->reset();
+                    ClipPitchProcessParams p;
+                    p.sampleRate=static_cast<int>(sr);p.channels=2;
+                    p.pitchSemitones=slot==0?3.0:0.0;p.stretchRatio=slot==0?1.0:1.25;
+                    p.startupPreRollSamples=core->requiredStartupPreRollSamples(p.stretchRatio);
+                    if(core->prepareStartupSeekForTests(input,2,p)!=p.startupPreRollSamples||p.startupPreRollSamples<=0)++failures;
+                    pool.publish(slot,{round,1,1,0});++prepared;
+                }
+                for(unsigned slot=0;slot<2;++slot)
+                    if(pool.tryBegin(slot)==nullptr)++blocked;else{++failures;pool.cancel(slot);return;}
+                for(unsigned slot=0;slot<2;++slot)
+                {
+                    Core* core=nullptr;
+                    if(pool.tryAcquire(slot,{round,1,1,0},core)!=Pool::Result::Acquired||!core){++failures;continue;}
+                    if(pool.tryBegin(slot)==nullptr)++blocked;else{++failures;return;}
+                    baseline.reset();
+                    ClipPitchProcessParams p;
+                    p.sampleRate=static_cast<int>(sr);p.channels=2;
+                    p.pitchSemitones=slot==0?3.0:0.0;p.stretchRatio=slot==0?1.0:1.25;
+                    p.startupPreRollSamples=baseline.requiredStartupPreRollSamples(p.stretchRatio);
+                    const auto lead=core->activeInputLeadSamples();
+                    const float* advanced[]{input[0]+lead,input[1]+lead};
+                    baseline.processBlock(input,oldOut,2,64,p);
+                    auto q=p;q.startupPreRollSamples=0;
+                    core->processBlock(advanced,newOut,2,64,q);
+                    for(int ch=0;ch<2;++ch)
+                        for(int j=0;j<64;++j)
+                        {
+                            ++compared;
+                            const float x=oldOut[ch][j],y=newOut[ch][j];
+                            if(!std::isfinite(x)||!std::isfinite(y)){++failures;continue;}
+                            const auto delta=std::abs(double(x)-double(y));
+                            maxDelta=std::max(maxDelta,delta);
+                            if(delta>1.0e-5)++failures;
+                        }
+                    if(baseline.latencySamples()!=core->latencySamples()||
+                       baseline.activeInputLeadSamples()!=core->activeInputLeadSamples()||
+                       baseline.getCurrentPitchFactor()!=core->getCurrentPitchFactor())++failures;
+                    pool.release(slot);
+                }
+            }
+            expectEquals(prepared,16);expectEquals(blocked,32);expectEquals(compared,2048);expectEquals(failures,0);
+            logMessage("[PLAYLIST-NATIVE-POOL] rate="+juce::String(static_cast<int>(sr))
+                +" slots=2 prepared="+juce::String(prepared)+" blocked="+juce::String(blocked)
+                +" compared="+juce::String(compared)+" inline_bytes="+juce::String(static_cast<juce::int64>(sizeof(Pool)))
+                +" setup_us="+juce::String(setupTicks*1.0e6/hz,3)
+                +" max_delta="+juce::String(maxDelta,9)+" failures="+juce::String(failures));
+        }
+    }
+};
+static PlaylistNativeDiscoveryPoolTests playlistNativeDiscoveryPoolTests;
+
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
 public:
