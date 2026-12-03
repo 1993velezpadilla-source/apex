@@ -1,0 +1,44 @@
+name: Silver installed host check
+on:
+  push:
+    branches: [tools/windows-audio-host-preflight]
+    paths: ['.github/workflows/silver-installed-host-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  installed-host:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - name: Check official installation prerequisites
+        id: prerequisites
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vst = Join-Path $env:CommonProgramFiles 'VST3\uaudio_teletronix_la-2a_silver.vst3'
+          $component = Join-Path $env:CommonProgramFiles 'Universal Audio\Plug-Ins\uaudio_teletronix_la-2a_silver.lunacomponent'
+          $v = Test-Path -LiteralPath $vst
+          $c = Test-Path -LiteralPath $component
+          Write-Output "VST3_PRESENT=$v"
+          Write-Output "COMPONENT_PRESENT=$c"
+          if (-not ($v -and $c)) {
+            Write-Output '::error::BLOCKED: official Silver installation missing. No plugin loaded and no authorization attempted.'
+            exit 1
+          }
+          "SILVER_VST3=$vst" >> $env:GITHUB_ENV
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install tested host version
+        run: python -m pip install --disable-pip-version-check pedalboard==0.9.26
+      - name: Attempt normal VST3 load
+        shell: pwsh
+        run: |
+          @'
+          import os
+          import pedalboard as pb
+          plugin = pb.load_plugin(os.environ["SILVER_VST3"])
+          print("PLUGIN_OBJECT_CREATED")
+          print("No authorization or sonic-equivalence claim; an instantiated object is not proof of a licensed render.")
+          '@ | python -
