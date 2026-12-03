@@ -50,6 +50,36 @@ public:
 		return true;
 	}
 
+	// Owner-only, drained histories. Caller must prove that all samples outside
+	// the circular dirty span already match source. Copies full scalar state.
+	// A reset, unknown mutation or lost baseline requires a full history copy.
+	bool copyPreparedHistoryRegionFrom(const ApexPdcDelayLineCore& source,
+		int start, int count) noexcept
+	{
+		const int capacity = getCapacity();
+		if (capacity <= 0 || capacity != source.getCapacity()
+			|| buffer_.getNumChannels() != 2 || source.buffer_.getNumChannels() != 2
+			|| start < 0 || start >= capacity || count < 0 || count > capacity)
+			return false;
+		if (this == &source) return true;
+		const int first = juce::jmin(count, capacity - start);
+		for (int channel = 0; channel < 2; ++channel)
+		{
+			auto* dst = buffer_.getWritePointer(channel);
+			const auto* src = source.buffer_.getReadPointer(channel);
+			if (first > 0) juce::FloatVectorOperations::copy(dst + start, src + start, first);
+			if (count > first) juce::FloatVectorOperations::copy(dst, src, count - first);
+		}
+		writePos_ = source.writePos_;
+		delaySamples_ = source.delaySamples_;
+		primed_ = source.primed_;
+		currentReadDelay_ = source.currentReadDelay_;
+		previousReadDelay_ = source.previousReadDelay_;
+		fadeRemaining_ = source.fadeRemaining_;
+		fadeSamples_ = source.fadeSamples_;
+		return true;
+	}
+
 	// Same history reset as prepare(), without setSize or capacity change.
 	bool resetPreparedHistory() noexcept
 	{
