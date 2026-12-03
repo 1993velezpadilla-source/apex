@@ -586,6 +586,73 @@ public:
             exists ? it->second.getDelaySamples() : 0);
     }
 
+    // QA/control-only prerequisite. The caller must own an exclusive,
+    // stopped, drained engine interval (including any offline renderer)
+    // and serialize graph/latency publishers. Transport stop is NOT a gate.
+    // Do not call from the device callback or a live graph listener.
+    bool prepareDrainedPlaylistRoutingForTests(int requestedFrames)
+    {
+        using Contract = SoundEngine::ApexPluginPdcContractCore;
+        if (!routing_ || !transport_ || transport_->isPlaying() ||
+            transport_->isRecording() || playlistGraphPin_ != nullptr ||
+            liveInputBuffer_ != nullptr || postFaderRecordCaptureEnabled_ ||
+            !std::isfinite(sampleRate_) || sampleRate_ <= 0.0 ||
+            blockSize_ <= 0 || requestedFrames <= 0) return false;
+        const int capacity = juce::jmax(blockSize_, 8192);
+        if (requestedFrames > capacity || capacity > trackBuffer_.getNumSamples())
+            return false;
+        const auto graph = routing_->getSnapshotPublisher().get();
+        const auto revision = playlistLatencyPublication_.load(std::memory_order_acquire);
+        const auto latencies = getChainLatenciesRT();
+        if (!graph || (revision & 1u) ||
+            !SoundEngine::ApexSoundEngineCore::isSnapshotUsable(graph.get()))
+            return false;
+        const auto latencyOf = [&](const juce::String& nodeId)
+        {
+            const auto node = graph->nodeIndexById.find(nodeId);
+            if (!latencies || node == graph->nodeIndexById.end() ||
+                node->second >= graph->nodes.size()) return 0;
+            const auto it = latencies->find(graph->nodes[node->second].trackId);
+            return it == latencies->end() ? 0 : juce::jmax(0, it->second);
+        };
+        for (const auto& node : graph->nodes)
+            if (node.id.isEmpty()) return false;
+        for (const auto& edge : graph->edges)
+        {
+            if (edge.type != ConnectionType::Sidechain) continue;
+            if (edge.id.isEmpty()) return false;
+            const int delay = Contract::computeSidechainDelaySamples(
+                latencyOf(edge.sourceNodeId), latencyOf(edge.destNodeId));
+            int required = 0;
+            if (!Contract::tryPreparedDelayLineCapacity(delay, capacity, required))
+                return false;
+        }
+        const auto stable = [&]()
+        {
+            return routing_->getSnapshotPublisher().get() == graph &&
+                playlistLatencyPublication_.load(std::memory_order_acquire) == revision &&
+                getChainLatenciesRT() == latencies;
+        };
+        if (!stable()) return false;
+        // Existing engine-owned banks; prepare only in the exclusive interval.
+        // Do not acknowledge graph adoption or suppress later PDC resync.
+        markMasterPdcDirty();
+        routingBuffers_.syncFromSnapshot(*graph, capacity);
+        SoundEngine::reserveRoutingMapAtLeast(pdcLines_, graph->edges.size() + 4);
+        rebuildPdcLines(*graph, latencies.get(), capacity);
+        if (!routingBuffers_.inspectPreparedCapacity(*graph, capacity).ready())
+            return false;
+        for (const auto& edge : graph->edges)
+        {
+            if (edge.type != ConnectionType::Sidechain) continue;
+            const int delay = Contract::computeSidechainDelaySamples(
+                latencyOf(edge.sourceNodeId), latencyOf(edge.destNodeId));
+            if (inspectPreparedSidechainLineForTests(edge.id, delay, capacity) !=
+                Contract::PreparedLineStatus::Ready) return false;
+        }
+        return stable();
+    }
+
 #if APEX_ENABLE_TEST_HOOKS
     struct DeviceLifecycleSnapshotForTesting
     {
