@@ -2979,6 +2979,132 @@ public:
     }
 };
 static ParallelShadowObservationTests parallelShadowObservationTests;
+ 
+// Compare the cost of the observer, not a parallel DSP engine. Fresh fixture
+// per pass, AB/BA order, no timing assertions dependent on CI scheduling.
+class ParallelShadowBenchmarkTests final : public juce::UnitTest
+{
+public:
+    ParallelShadowBenchmarkTests():juce::UnitTest("parallel.shadow.benchmark.v1","APEX.Arrangement"){}
+    void runTest() override
+    {
+        beginTest("Real serial engine with observer OFF/ON: paired cost and PCM");
+        constexpr int measured=128,warmup=24,sourceFrames=65536;
+        constexpr double rate=44100.0;
+        const auto file=writeStereoWav(0.005f,0.008f,sourceFrames,"parallel_shadow_benchmark");
+        struct Cleanup { juce::File file; ~Cleanup(){file.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        const auto frequency=double(juce::Time::getHighResolutionTicksPerSecond());
+        expect(frequency>0.0);if(frequency<=0.0)return;
+        for(int tracks:{8,32})for(int frames:{64,256})
+        {
+            const auto count=static_cast<std::size_t>(measured*frames*2);
+            const auto budget=frames*1.0e6/rate;
+            std::vector<float> baseline(count),observed(count);
+            const auto run=[&](bool enable,const char* order,std::vector<float>& pcm)
+            {
+                EngineHarness h;
+                auto chains=std::make_shared<AudioEngine::PluginChainSnapshotMap>();
+                auto latencies=std::make_shared<AudioEngine::ChainLatencyMap>();
+                PlaylistHostedDelayProcessor* probe=nullptr;
+                for(int k=0;k<tracks;++k)
+                {
+                    auto* track=h.addTrack("Shadow bench "+juce::String(k));
+                    auto* clip=h.clips.createAudioClip("Shadow bench PCM",file);
+                    expect(track&&clip);if(!track||!clip)return false;
+                    const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+                    expect(loaded.success);if(!loaded.success)return false;
+                    clip->setTrackID(track->getID());
+                    clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+                    clip->setStartPosition(0);clip->setLength(sourceFrames);
+                    clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+                    clip->setTimePitchMode(DAW::TimePitchModeIds::Resample);
+                    h.engine.prewarmClipDSP(clip->getID());
+                    if(k==0)
+                    {
+                        auto chain=std::make_shared<PluginChainCore>();
+                        chain->prepare(rate,512);
+                        auto plugin=std::make_unique<PlaylistHostedDelayProcessor>();
+                        probe=plugin.get();
+                        const int slot=chain->appendPluginInstanceForTesting(std::move(plugin));
+                        expectEquals(slot,0);if(slot!=0)return false;
+                        (*chains)[track->getID()]=chain;
+                        (*latencies)[track->getID()]=chain->totalLatencySamples();
+                    }
+                }
+                h.graph.publishSnapshotOnly();
+                h.engine.publishPluginChainsSnapshot(chains);
+                h.engine.publishChainLatencies(latencies);
+                h.engine.markMasterPdcDirty();
+                AudioEngine::ParallelShadowObservationForTests sink;
+                if(enable)h.engine.setParallelShadowObservationForTests(&sink);
+                h.transport.setPosition(0);h.transport.play();
+                juce::AudioBuffer<float> buffer(2,frames);
+                for(int i=0;i<warmup;++i)h.processInto(buffer);
+                const auto startPosition=h.transport.getPosition();
+                const auto startHosted=probe->processed;
+                std::array<double,measured> times{};
+                int failures=0,overruns=0;
+                float peak=0.f;
+                for(int i=0;i<measured;++i)
+                {
+                    const auto pos=h.transport.getPosition();
+                    const auto start=juce::Time::getHighResolutionTicks();
+                    h.processInto(buffer);
+                    const auto elapsed=(juce::Time::getHighResolutionTicks()-start)*1.0e6/frequency;
+                    times[static_cast<std::size_t>(i)]=elapsed;
+                    if(elapsed>budget)++overruns;
+                    if(!std::isfinite(elapsed)||elapsed<0.0||h.transport.getPosition()!=pos+frames)++failures;
+                    if(enable&&(!sink.valid||sink.protectedBlock||sink.frames!=frames||
+                        sink.activeTracks!=static_cast<unsigned>(tracks)||sink.hostedTracks!=1||
+                        sink.structuralRoots!=static_cast<unsigned>(tracks-1)))++failures;
+                    for(int ch=0;ch<2;++ch)for(int j=0;j<frames;++j)
+                    {
+                        const float v=buffer.getSample(ch,j);
+                        pcm[static_cast<std::size_t>(i*frames*2+ch*frames+j)]=v;
+                        if(!std::isfinite(v))++failures;
+                        else peak=std::max(peak,std::abs(v));
+                    }
+                }
+                h.engine.setParallelShadowObservationForTests(nullptr);
+                expectEquals(failures,0);
+                expect(peak>1.0e-5f);
+                expect(probe->processed==startHosted+int64_t(measured)*frames);
+                expect(h.transport.getPosition()==startPosition+int64_t(measured)*frames);
+                std::sort(times.begin(),times.end());
+                logMessage("[PARALLEL-SHADOW-BENCH] tracks="+juce::String(tracks)
+                    +" block="+juce::String(frames)+" order="+juce::String(order)
+                    +" mode="+juce::String(enable?"on":"off")+" callbacks=128"
+                    +" p50_us="+juce::String((times[63]+times[64])*0.5,3)
+                    +" p99_us="+juce::String(times[126],3)
+                    +" max_us="+juce::String(times.back(),3)
+                    +" budget_us="+juce::String(budget,3)
+                    +" overruns="+juce::String(overruns)+" failures="+juce::String(failures));
+                h.transport.stop();
+                return failures==0;
+            };
+            for(bool reverse:{false,true})
+            {
+                const char* order=reverse?"BA":"AB";
+                if(reverse){if(!run(true,order,observed)||!run(false,order,baseline))return;}
+                else {if(!run(false,order,baseline)||!run(true,order,observed))return;}
+                float maxDelta=0.f;int mismatches=0;
+                for(std::size_t i=0;i<count;++i)
+                {
+                    const auto delta=std::abs(observed[i]-baseline[i]);
+                    if(!std::isfinite(delta)||delta>1.0e-6f)++mismatches;
+                    else maxDelta=std::max(maxDelta,delta);
+                }
+                expectEquals(mismatches,0);
+                logMessage("[PARALLEL-SHADOW-PCM] tracks="+juce::String(tracks)
+                    +" block="+juce::String(frames)+" order="+juce::String(order)
+                    +" samples="+juce::String(static_cast<int>(count))
+                    +" max_delta="+juce::String(maxDelta,9)+" mismatches="+juce::String(mismatches));
+            }
+        }
+    }
+};
+static ParallelShadowBenchmarkTests parallelShadowBenchmarkTests;
 #endif
 
 class PlaylistHostedLatencyTests final : public juce::UnitTest
