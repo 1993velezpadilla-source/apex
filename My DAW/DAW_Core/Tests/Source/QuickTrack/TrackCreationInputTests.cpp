@@ -2636,6 +2636,64 @@ public:
                         }
                     }
                 }
+                // Separate paired timing with no graph profiling sink.
+                // Identity fixture only: active DSP equivalence is tested
+                // independently. Repeated AB/BA order limits order bias.
+                if(tracks==32 && frames==64)
+                {
+                    constexpr int count=192;
+                    for(int order=0;order<2;++order)
+                    {
+                        std::vector<float> reference(static_cast<std::size_t>(count*frames*2));
+                        bool haveReference=false;
+                        for(bool reuse:{order==1,order!=1})
+                        {
+                            h.engine.setPlaylistResetReuseForTests(reuse);
+                            for(int i=0;i<24;++i)expect(dispatch());
+                            const auto before=probe->processed;
+                            const auto initialPosition=h.transport.getPosition();
+                            std::array<double,count> times{};
+                            int failures=0,overruns=0;
+                            float maxDelta=0.f;
+                            for(int i=0;i<count;++i)
+                            {
+                                const auto pos=h.transport.getPosition();
+                                const auto start=juce::Time::getHighResolutionTicks();
+                                const bool ok=dispatch();
+                                const auto elapsed=juce::Time::getHighResolutionTicks()-start;
+                                const auto us=ticksToUs(elapsed);
+                                times[static_cast<std::size_t>(i)]=us;
+                                if(us>budget)++overruns;
+                                if(!ok || h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
+                                for(int ch=0;ch<2;++ch)
+                                    for(int s=0;s<frames;++s)
+                                    {
+                                        const auto sample=buffer.getSample(ch,s);
+                                        const auto idx=static_cast<std::size_t>((i*2+ch)*frames+s);
+                                        if(!std::isfinite(sample))++failures;
+                                        else if(haveReference)
+                                            maxDelta=std::max(maxDelta,std::abs(sample-reference[idx]));
+                                        else reference[idx]=sample;
+                                    }
+                            }
+                            h.engine.setPlaylistResetReuseForTests(false);
+                            expectEquals(failures,0);
+                            expect(probe->processed==before+int64_t(count)*frames);
+                            expect(h.transport.getPosition()==initialPosition);
+                            if(haveReference)expect(maxDelta<=1.0e-5f);
+                            std::sort(times.begin(),times.end());
+                            logMessage("[PLAYLIST-RESET-QUALIFY] tracks=32 block=64 callbacks=192 mode="
+                                +juce::String(reuse?"reuse":"legacy")+" order="+juce::String(order==0?"AB":"BA")
+                                +" p50_us="+juce::String((times[95]+times[96])*0.5,3)
+                                +" p99_us="+juce::String(times[190],3)
+                                +" max_us="+juce::String(times.back(),3)
+                                +" overruns="+juce::String(overruns)
+                                +" pcm_compared="+juce::String(haveReference?1:0)
+                                +" max_delta="+juce::String(maxDelta,9)+" failures="+juce::String(failures));
+                            haveReference=true;
+                        }
+                    }
+                }
                 // Separate lookup-only experiment using the real ClipManager.
                 // Warm the scratch first; keep locks and allocations outside
                 // the measured interval. This is not a replacement for the
@@ -2712,6 +2770,120 @@ public:
     }
 };
 static PlaylistTimePitchResetReuseTests playlistTimePitchResetReuseTests;
+
+class PlaylistActiveResetEquivalenceTests final : public juce::UnitTest
+{
+public:
+    PlaylistActiveResetEquivalenceTests()
+        : juce::UnitTest("playlist.timepitch.reset.active.equivalence","APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Repeated clean resets preserve active time-pitch transitions and PCM");
+        using namespace ArrangementEditor;
+        constexpr int blocks=24, sourceCount=32768;
+        std::array<float,sourceCount> source{};
+        for(int i=0;i<sourceCount;++i)
+            source[static_cast<std::size_t>(i)]=static_cast<float>(
+                0.19*std::sin(i*0.071)+0.11*std::cos(i*0.193)
+                +0.03*std::sin(i*i*0.000013));
+        struct Phase { TimePitchMode mode; double pitch, stretch, formant; bool preserve; };
+        const std::array<Phase,8> phases{{
+            {TimePitchMode::Resample,0.0,1.0,0.0,false},
+            {TimePitchMode::PitchOnly,4.0,1.0,0.0,false},
+            {TimePitchMode::Stretch,0.0,1.35,0.0,false},
+            {TimePitchMode::Vocal,-5.0,1.0,2.0,true},
+            {TimePitchMode::PitchOnly,3.0,0.85,0.0,false},
+            {TimePitchMode::Percussion,0.0,1.2,0.0,false},
+            {TimePitchMode::Texture,0.0,1.5,0.0,false},
+            {TimePitchMode::Resample,0.0,1.0,0.0,false}
+        }};
+        int cells=0, phaseCount=0, compared=0, requests=0, skipped=0, failures=0;
+        double maxDelta=0.0;
+        for(double rate:{44100.0,48000.0})
+            for(int n:{64,256})
+            {
+                TimePitchDSPCore legacy, reuse;
+                legacy.prepare(rate,512);
+                reuse.prepare(rate,512);
+                ++cells;
+                std::array<float,256> l{},r{};
+                for(std::size_t phase=0;phase<phases.size();++phase)
+                {
+                    const auto& p=phases[phase];
+                    TimePitchState state;
+                    state.mode=p.mode;state.pitchSemitones=p.pitch;
+                    state.stretchRatio=p.stretch;state.formantSemitones=p.formant;
+                    state.preserveFormants=p.preserve;
+                    state.sourceSampleRate=static_cast<int>(rate);
+                    if(phase==2 || phase==5)
+                    {
+                        const auto quality=phase==2?TimePitchQuality::High:TimePitchQuality::Balanced;
+                        legacy.setQuality(quality);reuse.setQuality(quality);
+                    }
+                    legacy.setState(state);reuse.setState(state);
+                    ++phaseCount;
+                    for(int block=0;block<blocks;++block)
+                    {
+                        if(block==0 || block==8 || block==16)
+                        {
+                            // Simulate a seek or wrap, then duplicate requests
+                            // with no render/state mutation between them.
+                            for(int rep=0;rep<3;++rep)
+                            {
+                                legacy.reset();
+                                const bool ran=reuse.resetIfRequiredForTests();
+                                ++requests;
+                                if(!ran)++skipped;
+                                if(ran!=(rep==0))++failures;
+                            }
+                        }
+                        TimePitchRenderRequest req;
+                        req.sourceData=source.data();req.sourceTotalSamples=sourceCount;
+                        req.sourceStartSample=(block%8)*n;
+                        req.sourceEndSample=sourceCount;
+                        req.numOutputSamples=n;req.state=state;req.outputSampleRate=rate;
+                        for(int ch=0;ch<2;++ch)
+                        {
+                            req.channel=ch;
+                            l.fill(123.0f);r.fill(-123.0f);
+                            req.outputData=l.data();legacy.renderClipSegment(req);
+                            req.outputData=r.data();reuse.renderClipSegment(req);
+                            for(int s=0;s<n;++s)
+                            {
+                                const float x=l[static_cast<std::size_t>(s)];
+                                const float y=r[static_cast<std::size_t>(s)];
+                                ++compared;
+                                if(!std::isfinite(x) || !std::isfinite(y))++failures;
+                                else
+                                {
+                                    const auto delta=std::abs(double(x)-double(y));
+                                    maxDelta=std::max(maxDelta,delta);
+                                    if(delta>1.0e-5)++failures;
+                                }
+                            }
+                            // The request must write only the active output range.
+                            for(int s=n;s<static_cast<int>(l.size());++s)
+                                if(l[static_cast<std::size_t>(s)]!=123.0f ||
+                                   r[static_cast<std::size_t>(s)]!=-123.0f)++failures;
+                            if(legacy.latencySamples()!=reuse.latencySamples() ||
+                               legacy.getReportedLatencySamples()!=reuse.getReportedLatencySamples())++failures;
+                        }
+                    }
+                }
+            }
+        expectEquals(cells,4);
+        expectEquals(phaseCount,32);
+        expectEquals(requests,288);
+        expectEquals(skipped,192);
+        expectEquals(compared,245760);
+        expectEquals(failures,0);
+        logMessage("[PLAYLIST-ACTIVE-RESET] cells="+juce::String(cells)
+            +" phases="+juce::String(phaseCount)+" compared="+juce::String(compared)
+            +" requests="+juce::String(requests)+" skipped="+juce::String(skipped)
+            +" max_delta="+juce::String(maxDelta,9)+" failures="+juce::String(failures));
+    }
+};
+static PlaylistActiveResetEquivalenceTests playlistActiveResetEquivalenceTests;
 
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
