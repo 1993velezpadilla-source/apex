@@ -282,5 +282,32 @@
                          "bench_mean_ns_per_sample":  52.97,
                          "deadline_overruns":  0
                      }
+                 ],
+    "stage122":  [
+                     {
+                         "task":  "Stage 122 REA string/xref pass",
+                         "result":  "PASS",
+                         "note":  "UASrv = network server; UAD2Lib optional; no DSP constants."
+                     },
+                     {
+                         "task":  "Stage 122 zero-latency causal experiment",
+                         "result":  "REJECTED",
+                         "note":  "instantaneous fast target worsened; Stage 121 retained."
+                     },
+                     {
+                         "task":  "Stage 122 hosted core CI",
+                         "result":  "PASS",
+                         "runs":  [
+                                      "47217630564",
+                                      "47217653954"
+                                  ]
+                     },
+                     {
+                         "task":  "Stage 122 performance evidence",
+                         "result":  "PARTIAL",
+                         "silver_realtime":  "29.7-32.0x",
+                         "apex_core_realtime":  "~393x",
+                         "note":  "core-only vs host render."
+                     }
                  ]
 }

@@ -32,6 +32,9 @@
     { "stage": 120, "title": "PR 1.0 Limit recgate -20 dB target", "status": "NOT_MET", "evidence": "improved -11.23 -> -18.19 dB" },
     { "stage": 121, "title": "PR-dependent detector lookahead + flat default Emphasis", "status": "COMPLETE", "evidence": "ApexOptoLevelerCore.h; evidence/stage121" },
     { "stage": 121, "title": "PR 1.0 Limit -20 dB target", "status": "MET", "evidence": "-20.13 dB Color off" },
-    { "stage": 121, "title": "Standalone MSVC DSP regression", "status": "PASS", "evidence": "ApexOptoLevelerCoreTests 11/11 suites" }
+    { "stage": 121, "title": "Standalone MSVC DSP regression", "status": "PASS", "evidence": "ApexOptoLevelerCoreTests 11/11 suites" },
+    { "stage": 122, "title": "Active REA research (UASrv/UAPW/UAD2Lib/UADx)", "status": "COMPLETE", "evidence": "evidence/stage122/rea_summary.json" },
+    { "stage": 122, "title": "Zero-latency causal detector experiment", "status": "REJECTED", "evidence": "evidence/stage122/zero_latency_experiment.json" },
+    { "stage": 122, "title": "Hosted core CI green", "status": "PASS", "evidence": "workflow runs 47217630564 and 47217653954" }
   ]
 }

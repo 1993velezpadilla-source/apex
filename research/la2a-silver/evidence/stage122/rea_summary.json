@@ -1,0 +1,20 @@
+{
+  "schema": "apex.stage122.rea-summary/1",
+  "tool": { "rea": "6.10.1", "ghidra": "12.2" },
+  "target_sha256": "34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783",
+  "commands": [
+    { "op": "search", "pattern": "la2a_plus", "results": 0, "evidence_id": "ev_ab00df7f3374f45d5af7c911c74d085bef5fdab801494a9a491f29d3554e5d27" },
+    { "op": "search", "pattern": "UASrv", "results": 97, "evidence_id": "ev_8907c0ee3afcb41f4efc6b2e63b98010772bba7cc2cf6195aa9598b175679367" },
+    { "op": "search", "pattern": "UAPW", "results": 523, "evidence_id": "ev_e487d917dd07f0c5067831d7199609e441df5aa59f550898ee8155aa45770f2f" },
+    { "op": "search", "pattern": "uad2lib", "results": 3, "evidence_id": "ev_c1c93f29df0a3b43562d4a3b1a474ebe304b7ebea64d8c51c325c85837626310" },
+    { "op": "search", "pattern": "UADx", "results": 11, "evidence_id": "ev_aa58041514630f5d63af05fb40a508ba88668d5105d3a46027f8f77c593da0f3" },
+    { "op": "xrefs", "address": "0x18078ba50", "results": ["0x18002edce"], "evidence_id": "ev_bc1d4d4682b5598b3273376bf452811b2e63d78ebf5aff830a5a0d0be55248f2" },
+    { "op": "decompile", "address": "0x18002edce", "result": "FUN_18002edc4 copies \"UADx_Plugins\" into a global and registers an atexit handler." }
+  ],
+  "findings": [
+    "The VST3 is a JUCE/UAPW wrapper plus a UASrv property/network server (UASrv_Server, UASrv_Object, UASrv_Root); UASrv strings are networking/property code, not audio DSP.",
+    "The wrapper optionally loads a separate UAD2Lib DLL (uapw_load_uad2lib) for UAD2 hardware mode; the native UADx algorithm is inside the wrapper binary but not exposed via plain strings.",
+    "No actionable DSP constants were recovered from this string-level pass; behavioral measurements remain the primary calibration source."
+  ],
+  "note": "Raw disassembly remains local."
+}

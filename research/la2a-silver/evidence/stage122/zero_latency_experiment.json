@@ -1,0 +1,11 @@
+{
+  "schema": "apex.stage122.zero-latency/1",
+  "baseline_zero_null_db": { "pr100_limit_color_off": -11.31, "pr100_limit_color_on": -13.19, "pr050_comp_color_off": -26.26 },
+  "baseline_zero_segments_pr100_limit": { "attack": -4.7, "high": -20.4, "release": -27.6, "probe": -32.2 },
+  "rejected_experiment": {
+    "name": "instantaneous static-table fast target in zero-latency mode",
+    "result": { "pr100_limit_color_off": -11.46, "pr100_limit_color_on": -10.62, "pr050_comp_color_off": -21.12 },
+    "reason": "audio-rate gain modulation worsened both cases; rejected and reverted"
+  },
+  "conclusion": "Causal-only transient control is limited by the reference's anticipatory gain. The -15 dB zero-latency target remains unmet."
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "apex.stage122.performance/1",
+  "silver_host_render": {
+    "source": "ApexVst3Lab offline render, 22 Stage 117 harmonic runs, 1.5 s at 48 kHz, block 512",
+    "render_ms_range": [46.95, 50.52],
+    "realtime_factor_range": [29.7, 32.0],
+    "note": "Includes the full UADx JUCE wrapper and host instantiation; not an isolated DSP measurement."
+  },
+  "apex_core": {
+    "harness_ns_per_sample": 53.03,
+    "bench_mean_ns_per_sample": 52.97,
+    "realtime_factor_approx": 393,
+    "note": "Core-only, Color off, no JUCE wrapper or host I/O. Not directly comparable to the Silver host render."
+  },
+  "conclusion": "APEX core is approximately 12x faster per-sample than the Silver host render path, but direct like-for-like plugin CPU comparison remains unmeasured."
+}
