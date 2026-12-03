@@ -2713,6 +2713,120 @@ public:
 };
 static PlaylistTimePitchResetReuseTests playlistTimePitchResetReuseTests;
 
+class PlaylistActiveResetEquivalenceTests final : public juce::UnitTest
+{
+public:
+    PlaylistActiveResetEquivalenceTests()
+        : juce::UnitTest("playlist.timepitch.reset.active.equivalence","APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Repeated clean resets preserve active time-pitch transitions and PCM");
+        using namespace ArrangementEditor;
+        constexpr int blocks=24, sourceCount=32768;
+        std::array<float,sourceCount> source{};
+        for(int i=0;i<sourceCount;++i)
+            source[static_cast<std::size_t>(i)]=static_cast<float>(
+                0.19*std::sin(i*0.071)+0.11*std::cos(i*0.193)
+                +0.03*std::sin(i*i*0.000013));
+        struct Phase { TimePitchMode mode; double pitch, stretch, formant; bool preserve; };
+        const std::array<Phase,8> phases{{
+            {TimePitchMode::Resample,0.0,1.0,0.0,false},
+            {TimePitchMode::PitchOnly,4.0,1.0,0.0,false},
+            {TimePitchMode::Stretch,0.0,1.35,0.0,false},
+            {TimePitchMode::Vocal,-5.0,1.0,2.0,true},
+            {TimePitchMode::PitchOnly,3.0,0.85,0.0,false},
+            {TimePitchMode::Percussion,0.0,1.2,0.0,false},
+            {TimePitchMode::Texture,0.0,1.5,0.0,false},
+            {TimePitchMode::Resample,0.0,1.0,0.0,false}
+        }};
+        int cells=0, phaseCount=0, compared=0, requests=0, skipped=0, failures=0;
+        double maxDelta=0.0;
+        for(double rate:{44100.0,48000.0})
+            for(int n:{64,256})
+            {
+                TimePitchDSPCore legacy, reuse;
+                legacy.prepare(rate,512);
+                reuse.prepare(rate,512);
+                ++cells;
+                std::array<float,256> l{},r{};
+                for(std::size_t phase=0;phase<phases.size();++phase)
+                {
+                    const auto& p=phases[phase];
+                    TimePitchState state;
+                    state.mode=p.mode;state.pitchSemitones=p.pitch;
+                    state.stretchRatio=p.stretch;state.formantSemitones=p.formant;
+                    state.preserveFormants=p.preserve;
+                    state.sourceSampleRate=static_cast<int>(rate);
+                    if(phase==2 || phase==5)
+                    {
+                        const auto quality=phase==2?TimePitchQuality::High:TimePitchQuality::Balanced;
+                        legacy.setQuality(quality);reuse.setQuality(quality);
+                    }
+                    legacy.setState(state);reuse.setState(state);
+                    ++phaseCount;
+                    for(int block=0;block<blocks;++block)
+                    {
+                        if(block==0 || block==8 || block==16)
+                        {
+                            // Simulate a seek or wrap, then duplicate requests
+                            // with no render/state mutation between them.
+                            for(int rep=0;rep<3;++rep)
+                            {
+                                legacy.reset();
+                                const bool ran=reuse.resetIfRequiredForTests();
+                                ++requests;
+                                if(!ran)++skipped;
+                                if(ran!=(rep==0))++failures;
+                            }
+                        }
+                        TimePitchRenderRequest req;
+                        req.sourceData=source.data();req.sourceTotalSamples=sourceCount;
+                        req.sourceStartSample=(block%8)*n;
+                        req.sourceEndSample=sourceCount;
+                        req.numOutputSamples=n;req.state=state;req.outputSampleRate=rate;
+                        for(int ch=0;ch<2;++ch)
+                        {
+                            req.channel=ch;
+                            l.fill(123.0f);r.fill(-123.0f);
+                            req.outputData=l.data();legacy.renderClipSegment(req);
+                            req.outputData=r.data();reuse.renderClipSegment(req);
+                            for(int s=0;s<n;++s)
+                            {
+                                const float x=l[static_cast<std::size_t>(s)];
+                                const float y=r[static_cast<std::size_t>(s)];
+                                ++compared;
+                                if(!std::isfinite(x) || !std::isfinite(y))++failures;
+                                else
+                                {
+                                    const auto delta=std::abs(double(x)-double(y));
+                                    maxDelta=std::max(maxDelta,delta);
+                                    if(delta>1.0e-5)++failures;
+                                }
+                            }
+                            // The request must write only the active output range.
+                            for(int s=n;s<static_cast<int>(l.size());++s)
+                                if(l[static_cast<std::size_t>(s)]!=123.0f ||
+                                   r[static_cast<std::size_t>(s)]!=-123.0f)++failures;
+                            if(legacy.latencySamples()!=reuse.latencySamples() ||
+                               legacy.getReportedLatencySamples()!=reuse.getReportedLatencySamples())++failures;
+                        }
+                    }
+                }
+            }
+        expectEquals(cells,4);
+        expectEquals(phaseCount,32);
+        expectEquals(requests,288);
+        expectEquals(skipped,192);
+        expectEquals(compared,245760);
+        expectEquals(failures,0);
+        logMessage("[PLAYLIST-ACTIVE-RESET] cells="+juce::String(cells)
+            +" phases="+juce::String(phaseCount)+" compared="+juce::String(compared)
+            +" requests="+juce::String(requests)+" skipped="+juce::String(skipped)
+            +" max_delta="+juce::String(maxDelta,9)+" failures="+juce::String(failures));
+    }
+};
+static PlaylistActiveResetEquivalenceTests playlistActiveResetEquivalenceTests;
+
 class PlaylistHostedLatencyTests final : public juce::UnitTest
 {
 public:
