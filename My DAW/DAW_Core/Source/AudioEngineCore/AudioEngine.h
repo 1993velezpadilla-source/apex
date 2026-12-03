@@ -1167,7 +1167,7 @@ public:
                      const ArrangementEditor::ClipPitchProcessParams& p,
                      std::uint64_t revision,std::uint32_t transportEpoch) const noexcept
         {
-            if(!standby||captures!=1||channels!=2||frames!=count||preRoll<=0||preRoll>safe
+            if(!standby||captures<=0||channels!=2||frames!=count||preRoll<=0||preRoll>safe
                 ||p.startupPreRollSamples!=preRoll||sourceRevision!=revision||epoch!=transportEpoch
                 ||standby->activeInputLeadSamples()!=preRoll
                 ||standby->requiredStartupPreRollSamples(p.stretchRatio)!=0
