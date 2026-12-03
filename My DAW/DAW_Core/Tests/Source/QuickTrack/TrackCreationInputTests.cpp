@@ -3327,6 +3327,7 @@ public:
                     ClipStartupSeekProfileForTests oldSeek,newSeek;
                     int64_t oldTicks=0,newTicks=0,preparedTicks=0;
                     int preparedCalls=0;
+                    int64_t legacyStartupMax=0,preparedCallbackMax=0,preparedWorkMax=0;
                     int failures=0,compared=0;
                     double maxDelta=0.0;
                     for(int i=0;i<callbacks;++i)
@@ -3357,7 +3358,9 @@ public:
                             {
                                 const auto before=juce::Time::getHighResolutionTicks();
                                 const auto lead=reuse.prepareStartupSeekForTests(input,2,q);
-                                preparedTicks+=juce::Time::getHighResolutionTicks()-before;
+                                const auto prepElapsed=juce::Time::getHighResolutionTicks()-before;
+                                preparedTicks+=prepElapsed;
+                                preparedWorkMax=std::max(preparedWorkMax,prepElapsed);
                                 if(lead!=q.startupPreRollSamples)++failures;
                                 if(lead>0)
                                 {
@@ -3372,6 +3375,11 @@ public:
                             else legacy.processBlock(input,outLegacy,2,frames,p);
                             const auto elapsed=juce::Time::getHighResolutionTicks()-start;
                             if(optimized)newTicks+=elapsed;else oldTicks+=elapsed;
+                            if(p.startupPreRollSamples>0)
+                            {
+                                if(optimized)preparedCallbackMax=std::max(preparedCallbackMax,elapsed);
+                                else legacyStartupMax=std::max(legacyStartupMax,elapsed);
+                            }
                         };
                         // Alternate execution order to reduce systematic bias.
                         run(i%2!=0);run(i%2==0);
@@ -3403,6 +3411,8 @@ public:
                         +" legacy_total_us="+us(oldTicks)+" reuse_total_us="+us(newTicks)
                         +" legacy_seek_us="+us(oldSeek.ticks)+" reuse_seek_us="+us(newSeek.ticks)
                         +" prepared_us="+us(preparedTicks)+" prepared_calls="+juce::String(preparedCalls)
+                        +" legacy_start_max_us="+us(legacyStartupMax)+" prepared_start_max_us="+us(preparedCallbackMax)
+                        +" prepared_work_max_us="+us(preparedWorkMax)
                         +" max_delta="+juce::String(maxDelta,9)+" failures="+juce::String(failures));
                 }
     }
