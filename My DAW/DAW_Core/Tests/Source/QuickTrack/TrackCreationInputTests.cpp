@@ -1308,6 +1308,149 @@ public:
 };
 static PlaylistConcurrentCacheTests playlistConcurrentCacheTests;
 
+class PlaylistConcurrentPlaybackTests final : public juce::UnitTest
+{
+public:
+    PlaylistConcurrentPlaybackTests()
+        : juce::UnitTest("playlist.cache.concurrent.playback","APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Actual engine playback with concurrent cache publisher and settled PCM oracle");
+        constexpr int rounds=128, writes=4, frames=64, sourceFrames=65536;
+        constexpr double rate=44100.0, budget=frames*1.0e6/rate;
+        const auto a=writeStereoWav(0.20f,0.35f,sourceFrames,"concurrent_play_a");
+        const auto b=writeStereoWav(-0.20f,-0.35f,sourceFrames,"concurrent_play_b");
+        struct Cleanup
+        {
+            juce::File a,b;
+            ~Cleanup(){a.getParentDirectory().deleteRecursively();b.getParentDirectory().deleteRecursively();}
+        } cleanup{a,b};
+        expect(a.existsAsFile() && b.existsAsFile());
+        if(!a.existsAsFile() || !b.existsAsFile())return;
+        EngineHarness h;
+        auto* track=h.addTrack("Concurrent playback");
+        auto* clip=h.clips.createAudioClip("Cache stress PCM",a);
+        expect(track!=nullptr && clip!=nullptr);if(!track || !clip)return;
+        const auto id=clip->getID();
+        const auto positive=h.audioFiles.prepareAudioFile(a,true);
+        const auto negative=h.audioFiles.prepareAudioFile(b,true);
+        expect(positive.result.success && negative.result.success);
+        if(!positive.result.success || !negative.result.success)return;
+        expect(h.audioFiles.publishPreparedForClip(id,positive).success);
+        clip->setTrackID(track->getID());
+        clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+        clip->setStartPosition(0);clip->setLength(sourceFrames);
+        clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+        h.transport.play();
+        juce::AudioBuffer<float> buffer(2,frames);
+        for(int i=0;i<24;++i)h.processInto(buffer);
+        const auto initial=h.transport.getPosition();
+        std::array<float,2> reference{};
+        for(int ch=0;ch<2;++ch)
+        {
+            reference[static_cast<size_t>(ch)]=buffer.getSample(ch,frames/2);
+            expect(reference[static_cast<size_t>(ch)]>0.01f);
+        }
+        const auto ticksPerSecond=static_cast<double>(juce::Time::getHighResolutionTicksPerSecond());
+        expect(ticksPerSecond>0.0);if(ticksPerSecond<=0.0)return;
+        std::mutex mutex;
+        std::condition_variable cv;
+        int requested=0,started=0,completed=0;
+        int publisherFailures=0;
+        std::array<int64_t,rounds> publicationStart{},publicationEnd{};
+        std::thread publisher([&]()
+        {
+            for(int i=0;i<rounds;++i)
+            {
+                {
+                    std::unique_lock<std::mutex> lock(mutex);
+                    cv.wait(lock,[&](){return requested>i;});
+                    publicationStart[static_cast<size_t>(i)]=juce::Time::getHighResolutionTicks();
+                    started=i+1;
+                }
+                cv.notify_one();
+                for(int j=0;j<writes;++j)
+                {
+                    // Finish even rounds negative and odd rounds positive.
+                    const auto& next=((i+j)&1)?negative:positive;
+                    if(!h.audioFiles.publishPreparedForClip(id,next).success)
+                        ++publisherFailures;
+                }
+                publicationEnd[static_cast<size_t>(i)]=juce::Time::getHighResolutionTicks();
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    completed=i+1;
+                }
+                cv.notify_one();
+            }
+        });
+        std::array<double,rounds> contended{},settled{};
+        int overlap=0,contendedOverruns=0,settledOverruns=0,pcmFailures=0;
+        for(int i=0;i<rounds;++i)
+        {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                requested=i+1;
+            }
+            cv.notify_one();
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                cv.wait(lock,[&](){return started>i;});
+            }
+            const auto t0=juce::Time::getHighResolutionTicks();
+            h.processInto(buffer);
+            const auto t1=juce::Time::getHighResolutionTicks();
+            contended[static_cast<size_t>(i)]=(t1-t0)*1.0e6/ticksPerSecond;
+            if(contended[static_cast<size_t>(i)]>budget)++contendedOverruns;
+            for(int ch=0;ch<2;++ch)
+                for(int sample=0;sample<frames;++sample)
+                    if(!std::isfinite(buffer.getSample(ch,sample)))++pcmFailures;
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                cv.wait(lock,[&](){return completed>i;});
+            }
+            if(t0<publicationEnd[static_cast<size_t>(i)] &&
+               publicationStart[static_cast<size_t>(i)]<t1)++overlap;
+            const auto t2=juce::Time::getHighResolutionTicks();
+            h.processInto(buffer);
+            const auto t3=juce::Time::getHighResolutionTicks();
+            settled[static_cast<size_t>(i)]=(t3-t2)*1.0e6/ticksPerSecond;
+            if(settled[static_cast<size_t>(i)]>budget)++settledOverruns;
+            // No publication is active here. Require the entire block to
+            // match the warmed constant PCM (the two files differ in sign).
+            for(int ch=0;ch<2;++ch)
+                for(int sample=0;sample<frames;++sample)
+                {
+                    const float expected=reference[static_cast<size_t>(ch)]*((i&1)?1.f:-1.f);
+                    const auto actual=buffer.getSample(ch,sample);
+                    if(!std::isfinite(actual) || std::abs(actual-expected)>1.0e-5f)
+                        ++pcmFailures;
+                }
+        }
+        publisher.join();
+        const auto finalPosition=h.transport.getPosition();
+        h.transport.stop();
+        h.audioFiles.collectRetiredAudioOnControlThread();
+        expectEquals(publisherFailures,0);
+        expectEquals(pcmFailures,0);
+        expect(finalPosition==initial+2*rounds*frames);
+        std::sort(contended.begin(),contended.end());
+        std::sort(settled.begin(),settled.end());
+        const auto p99=[](const auto& values){return values[126];};
+        logMessage("[PLAYLIST-CACHE-STRESS] rounds=128 writes=512 callbacks=256 overlap="+juce::String(overlap)
+            +" contended_p99_us="+juce::String(p99(contended),3)
+            +" contended_max_us="+juce::String(contended.back(),3)
+            +" settled_p99_us="+juce::String(p99(settled),3)
+            +" settled_max_us="+juce::String(settled.back(),3)
+            +" budget_us="+juce::String(budget,3)
+            +" contended_overruns="+juce::String(contendedOverruns)
+            +" settled_overruns="+juce::String(settledOverruns)
+            +" publication_failures="+juce::String(publisherFailures)
+            +" pcm_failures="+juce::String(pcmFailures));
+    }
+};
+static PlaylistConcurrentPlaybackTests playlistConcurrentPlaybackTests;
+
 // A real JUCE hosted processor, with a physical fixed-delay ring and
 // matching reported latency. No external binary, no mocked audio output.
 class PlaylistHostedDelayProcessor final : public juce::AudioPluginInstance
