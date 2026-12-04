@@ -317,6 +317,16 @@ try {
             if ($ultra.invalid -or -not $ultra.complete) { throw 'Ultra qualification rejected missing or inconsistent evidence.' }
             Write-Host "[PLAYLIST-V18-QUALIFICATION] status=$($ultra.status) configuration=$Configuration cells=$($ultra.observedCells)/48 matched_timing=$($ultra.routes[3].timingPassingCells)/12 matched_ready_timing=$($ultra.routes[3].timingAndReadinessPassingCells)/12 production_authorized=$($ultra.productionAuthorized)"
         }
+        $fallbackSelected = if ($Name) { $Name -eq 'playlist.pitch.startup.graph.multiclip.cached.absolute.fallback' } else { (-not $Category) -or $Category -eq 'APEX.Arrangement' }
+        if ($fallbackSelected) {
+            if (-not $ultraSelected) { Test-ApexUltraQualification }
+            $fallbackRows = @([IO.File]::ReadLines($stdoutPath) | Where-Object { $_.StartsWith('[PLAYLIST-ABSOLUTE-FALLBACK]',[StringComparison]::Ordinal) })
+            $fallback = Get-ApexUltraQualification -Lines $fallbackRows -Configuration $Configuration -ForcedFallback
+            $fallbackPath = Join-Path $runDir 'playlist-fallback-qualification.json'
+            [IO.File]::WriteAllText($fallbackPath,($fallback | ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false)))
+            if ($fallback.invalid -or -not $fallback.complete) { throw 'Absolute fallback qualification rejected missing or inconsistent evidence.' }
+            Write-Host "[PLAYLIST-V19-FALLBACK-QUALIFICATION] status=$($fallback.status) configuration=$Configuration cells=$($fallback.observedCells)/48 natural_timing=$($fallback.routes[1].timingPassingCells)/12 partial_timing=$($fallback.routes[2].timingPassingCells)/12 all_fallback_timing=$($fallback.routes[3].timingPassingCells)/12 production_authorized=$($fallback.productionAuthorized)"
+        }
         $stressRows = @($graphEvidence.legacy)
         if ($stressRows.Count -gt 0) {
             Test-ApexPlaylistReadinessClassifier
@@ -361,7 +371,7 @@ $seedInt = [long]0
 if ($Seed) { $seedInt = if ($Seed -match '^0[xX]') { [Convert]::ToInt64($Seed.Substring(2),16) } else { [long]$Seed } }
 [IO.File]::WriteAllText((Join-Path $runDir 'run-status.json'),([ordered]@{status=$resultStatus;error=$resultsError} | ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
 $artifacts = @()
-foreach ($leaf in @('stdout.txt','stderr.txt','results.json','run-status.json','native-crash.dmp','playlist-readiness.json','playlist-release-qualification.json','playlist-ultra-qualification.json')) {
+foreach ($leaf in @('stdout.txt','stderr.txt','results.json','run-status.json','native-crash.dmp','playlist-readiness.json','playlist-release-qualification.json','playlist-ultra-qualification.json','playlist-fallback-qualification.json')) {
     $path = Join-Path $runDir $leaf
     if (Test-Path -LiteralPath $path -PathType Leaf) {
         $artifacts += [ordered]@{path=$leaf;bytes=[long](Get-Item -LiteralPath $path).Length;sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash}
@@ -400,6 +410,7 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='ABSOLUTE-FALLBACK'; Max=48; Pattern='^\[PLAYLIST-ABSOLUTE-FALLBACK\] rate=(44100|48000) block=(64|128|256) mode=[01] route=[0123] workers=(0|2) active=(4|8) adaptive=[01] observed=[0-9]+ deferred=[0-9]+ expired=[0-9]+ estimate_max_us=[0-9]+[.,][0-9]+ callbacks=(576|288|144) loops=24 captures=[0-9]+ submitted=[0-9]+ jobs=[0-9]+ ready=[0-9]+ missed=[0-9]+ hits=[0-9]+ rejected=[0-9]+ startups=[0-9]+ prepare_failures=[0-9]+ budget_us=[0-9]+[.,][0-9]+ boundary_overruns=[0-9]+ overruns=[0-9]+ callback_max_us=[0-9]+[.,][0-9]+ boundary_max_us=[0-9]+[.,][0-9]+ worker_total_us=[0-9]+[.,][0-9]+ schedule_lag_max_us=[0-9]+[.,][0-9]+ owner_max_us=[0-9]+[.,][0-9]+ owner_p99_us=[0-9]+[.,][0-9]+ scheduler_max_us=[0-9]+[.,][0-9]+ owner_overruns=[0-9]+ absolute_misses=[0-9]+ boundary_misses=[0-9]+ steady_misses=[0-9]+ max_consecutive_misses=[0-9]+ elapsed_paced_us=[0-9]+[.,][0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+ forced_blocks=[0-9]+ forced=[0-9]+ forced_ready=[0-9]+ natural_misses=[0-9]+ forced_owner_overruns=[0-9]+ forced_absolute_misses=[0-9]+ forced_owner_max_us=[0-9]+[.,][0-9]+\z' }
             @{ Name='PRODUCTION-SHADOW'; Max=3; Pattern='^\[PLAYLIST-PRODUCTION-SHADOW\] tracks=(8|32|64) callbacks=48 calls=[0-9]+ startups=[0-9]+ startup_samples=[0-9]+ disabled_callbacks=1 scope_failures=[0-9]+\z' }
             @{ Name='DYNAMIC-DIRECT'; Max=36; Pattern='^\[PLAYLIST-DYNAMIC-DIRECT\] rate=(44100|48000) block=(64|128|256) mode=[01] route=[012] callbacks=(192|96|48) edits=3 submitted=[0-9]+ worker_jobs=[0-9]+ hits=[0-9]+ rejected=[0-9]+ missed=[0-9]+ late=[0-9]+ direct_hits=[0-9]+ direct_rejects=[0-9]+ parameter_rejects=[0-9]+ epoch_rejects=[0-9]+ compared=[0-9]+ worker_max_us=[0-9]+[.,][0-9]+ boundary_max_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ budget_us=[0-9]+[.,][0-9]+ gate_max_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='CONTINUOUS-DIRECT-ALLOC'; Max=48; Pattern='^\[PLAYLIST-CONTINUOUS-DIRECT-ALLOC\] rate=(44100|48000) block=(64|128|256) mode=[01] route=[0123] callbacks=(144|72|36) loops=6 captures=[0-9]+ submitted=[0-9]+ jobs=[0-9]+ recycled=[0-9]+ late=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ direct_hits=[0-9]+ direct_rejects=[0-9]+ missed=[0-9]+ active=[0-9]+ control_clean=[0-9]+ control_positive=[0-9]+ capture_blocks=[0-9]+ boundary_blocks=[0-9]+ fallback_blocks=[0-9]+ startup_blocks=[0-9]+ steady_blocks=[0-9]+ dirty_capture=[0-9]+ dirty_boundary=[0-9]+ dirty_fallback=[0-9]+ dirty_startup=[0-9]+ dirty_steady=[0-9]+ dirty_dispatch=[0-9]+ dirty_scheduler=[0-9]+ dirty_overlap=[0-9]+ dirty=[0-9]+ clean=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
