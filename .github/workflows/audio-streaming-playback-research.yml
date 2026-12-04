@@ -1,0 +1,57 @@
+name: Audio streaming playback research
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioStreamingPrefetchCore.h'
+      - 'My DAW/DAW_Core/Tests/Research/AudioStreamingPlaybackStress.cpp'
+      - '.github/workflows/audio-streaming-playback-research.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [release, asan-ubsan, tsan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build C++17 stress harness
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          case "$MODE" in
+            release) flags=(-O3 -DNDEBUG);;
+            asan-ubsan) flags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer);;
+            tsan) flags=(-O1 -g -fsanitize=thread -fno-omit-frame-pointer);;
+          esac
+          g++ -std=c++17 -pthread -Wall -Wextra -Wpedantic "${flags[@]}" 'My DAW/DAW_Core/Tests/Research/AudioStreamingPlaybackStress.cpp' -o "$RUNNER_TEMP/stream-playback"
+      - name: Run paced concurrent playback
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: |
+          set -euo pipefail
+          timeout 120 "$RUNNER_TEMP/stream-playback" | tee stream-playback.log
+          test "$(grep -c '^STREAM_PLAYBACK .*failures=0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stream-playback-${{ matrix.mode }}
+          path: stream-playback.log
+ stream-playback.log)" -eq 12
+          for n in 32 64 128 256; do
+            for delay in 0 1000 10000; do
+              test "$(grep -c "^STREAM_PLAYBACK frames=$n delay_us=$delay callbacks=512 .*failures=0$" stream-playback.log)" -eq 1
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stream-playback-${{ matrix.mode }}
+          path: stream-playback.log
