@@ -8,8 +8,8 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
 - **Date:** 2026-12-03
 - **Host:** Lenovo Legion Go, Windows 11 Home x64 (build 10.0.26200), no VM.
 - **Repository:** https://github.com/1993velezpadilla-source/apex
-- **Base commit:** `eea1402` (Stage 126 publish).
-- **Working tree:** Stage 126 published. Broad Windows regression `47278421228` queued. One unrelated newline-only diff remains in `VST3EnumerationDiagnosticCore.h`.
+- **Base commit:** `9a0d609` (Stage 126 Color bias publish).
+- **Working tree:** Stage 126 published. Core CI `47279565868` and Windows integration `47279569552` queued on the final Color-bias commit. One unrelated newline-only diff remains in `VST3EnumerationDiagnosticCore.h`.
 - **Publish target:** `research/stage116-la2a-silver-rea-bridge` (verified branch).
 
 ### Verified facts
