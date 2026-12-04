@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "../../../Source/PluginHostCore/ApexNativePluginFormat.h"
 #include "../../../Source/CompressorCore/ApexOptoLevelerProcessor.h"
+#include "../../../Source/CompressorCore/ApexOptoVuScale.h"
 #include "../../../Source/PluginHostCore/PluginChainCore.h"
 #include "../../../Source/PluginHostCore/HostPlayheadCore.h"
 #include <cmath>
@@ -883,6 +884,34 @@ public:
             expectWithinAbsoluteError((double)stereo.getSample(1,sample),-0.24,1.e-5);
         }
         base->releaseResources();
+
+        beginTest("Classic VU scale shares nonlinear voltage mapping across GR and output");
+        {
+            using VU=APEX::Compressor::OptoVuScale;
+            expectWithinAbsoluteError(VU::deflection(0.0f),0.7079458f,1.e-6f);
+            expectWithinAbsoluteError(VU::deflection(3.0f),1.0f,1.e-6f);
+            expectWithinAbsoluteError(VU::gainReduction(3.0f),0.5011872f,1.e-6f);
+            expectWithinAbsoluteError(VU::gainReduction(6.0f),0.3548134f,1.e-6f);
+            expectWithinAbsoluteError(VU::gainReduction(9.0f),0.2511886f,1.e-6f);
+            expectWithinAbsoluteError(VU::output(-12.0f,1),VU::deflection(0.0f),1.e-6f);
+            expectWithinAbsoluteError(VU::output(-6.0f,2),VU::deflection(0.0f),1.e-6f);
+            expectWithinAbsoluteError(VU::output(-9.0f,1),1.0f,1.e-6f);
+            expectWithinAbsoluteError(VU::deflection(99.0f),1.0f,1.e-6f);
+            expect(VU::deflection(-120.0f)<1.e-5f);
+            expectEquals(static_cast<int>(VU::labels.size()),11);
+            float previous=0.0f;
+            for(const int db:VU::labels)
+            {
+                const auto position=VU::deflection(static_cast<float>(db));
+                expect(position>previous,"Meter labels must increase strictly");
+                if(db<=0)
+                    expectWithinAbsoluteError(VU::gainReduction(static_cast<float>(-db)),position,1.e-6f);
+                previous=position;
+            }
+            expect(VU::angle(VU::deflection(0.0f))>0.0f);
+            expect(VU::deflection(0.0f)-VU::deflection(-1.0f)
+                   >VU::deflection(-19.0f)-VU::deflection(-20.0f));
+        }
 
         beginTest("Rack GUI constructs, scales and renders nonempty hardware face");
         {
