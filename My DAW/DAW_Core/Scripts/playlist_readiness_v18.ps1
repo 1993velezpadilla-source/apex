@@ -1,8 +1,9 @@
 # V12.18.6: diagnostic qualification only; never a runtime activation token.
 function Get-ApexUltraQualification {
-    param([string[]]$Lines=@(),[string]$Configuration)
+    param([string[]]$Lines=@(),[string]$Configuration,[switch]$ForcedFallback)
     $fields=('rate block mode route workers active adaptive observed deferred expired estimate_max_us callbacks loops captures submitted jobs ready missed hits rejected startups prepare_failures budget_us boundary_overruns overruns callback_max_us boundary_max_us worker_total_us schedule_lag_max_us owner_max_us owner_p99_us scheduler_max_us owner_overruns absolute_misses boundary_misses steady_misses max_consecutive_misses elapsed_paced_us compared max_delta failures').Split(' ')
     $prefix='[PLAYLIST-ULTRA-CACHED]'
+    if($ForcedFallback){$prefix='[PLAYLIST-ABSOLUTE-FALLBACK]';$fields+=('forced_blocks forced forced_ready natural_misses forced_owner_overruns forced_absolute_misses forced_owner_max_us').Split(' ')}
     $seen=@{};$cells=@();$invalid=$false
     foreach($line in $Lines) {
         if(-not $line.StartsWith($prefix,[StringComparison]::Ordinal)){continue}
@@ -23,17 +24,23 @@ function Get-ApexUltraQualification {
         $id="$($r.rate)/$($r.block)/$($r.mode)/$($r.route)"
         if($seen.ContainsKey($id) -or $r.rate -notin @(44100,48000) -or $r.block -notin @(64,128,256) -or $r.mode -notin @(0,1) -or $r.route -notin @(0,1,2,3)){$invalid=$true;break}
         $active=if($r.mode -eq 0){4}else{8}
-        $workers=if($r.route -eq 0){0}elseif($r.route -eq 3){$active}else{2}
+        $workers=if($r.route -eq 0){0}elseif($r.route -eq 3 -and -not $ForcedFallback){$active}else{2}
+        $adaptive=if($ForcedFallback){[int]($r.route -ne 0)}else{[int]($r.route -ge 2)}
         $cb=36864/$r.block
         $budget=$r.block*1000000.0/$r.rate
         $opportunities=if($r.route -eq 0){0}else{23*$active}
         $pcm=if($r.route -eq 0){0}else{73728}
         $captures=if($r.route -eq 0){0}else{$active}
-        $ok=$r.active -eq $active -and $r.workers -eq $workers -and $r.adaptive -eq [int]($r.route -ge 2) -and $r.loops -eq 24 -and $r.callbacks -eq $cb -and $r.captures -eq $captures -and $r.compared -eq $pcm -and $r.max_delta -eq 0 -and $r.failures -eq 0 -and $r.prepare_failures -eq 0
+        $ok=$r.active -eq $active -and $r.workers -eq $workers -and $r.adaptive -eq $adaptive -and $r.loops -eq 24 -and $r.callbacks -eq $cb -and $r.captures -eq $captures -and $r.compared -eq $pcm -and $r.max_delta -eq 0 -and $r.failures -eq 0 -and $r.prepare_failures -eq 0
         $ok=$ok -and $r.jobs -eq $r.submitted -and $r.submitted -le $opportunities -and $r.observed -le $r.jobs -and $r.expired -le $opportunities -and ($r.ready+$r.missed) -eq $opportunities -and ($r.hits+$r.rejected) -eq $r.ready -and $r.ready -le $r.jobs -and $r.startups -eq (24*$active-$r.hits)
         $ok=$ok -and [math]::Abs($r.budget_us-$budget) -le 0.002 -and $r.owner_overruns -ge $r.overruns -and $r.absolute_misses -ge $r.owner_overruns -and $r.absolute_misses -le $cb -and $r.boundary_overruns -le 23 -and $r.boundary_overruns -le $r.overruns -and $r.boundary_misses -le 23 -and $r.steady_misses -le ($cb-23) -and ($r.boundary_misses+$r.steady_misses) -eq $r.absolute_misses -and $r.max_consecutive_misses -le $r.absolute_misses
         $ok=$ok -and $r.owner_max_us -ge $r.callback_max_us -and $r.owner_max_us -ge $r.scheduler_max_us -and $r.owner_p99_us -le $r.owner_max_us -and $r.boundary_max_us -le $r.callback_max_us -and $r.callback_max_us -gt 0 -and $r.elapsed_paced_us -ge ($cb*$budget-2)
-        if($r.route -lt 2){$ok=$ok -and $r.deferred -eq 0 -and $r.expired -eq 0}
+        if(-not $adaptive){$ok=$ok -and $r.deferred -eq 0 -and $r.expired -eq 0}
+        if($ForcedFallback){
+            $f=if($r.route -eq 2){11}elseif($r.route -eq 3){11*$active}else{0}
+            $fb=if($r.route -ge 2){11}else{0}
+            $ok=$ok -and $r.forced -eq $f -and $r.forced_blocks -eq $fb -and $r.forced_ready -le $f -and ($r.forced+$r.natural_misses) -eq $r.missed -and $r.forced_owner_overruns -le $r.forced_absolute_misses -and $r.forced_absolute_misses -le $fb -and $r.forced_absolute_misses -le $r.boundary_misses -and $r.forced_owner_overruns -le $r.owner_overruns -and $r.forced_owner_max_us -le $r.owner_max_us
+        }
         if($r.route -eq 0){$ok=$ok -and $r.worker_total_us -eq 0}
         if(-not $ok){$invalid=$true;break}
         $seen[$id]=$true
@@ -49,9 +56,12 @@ function Get-ApexUltraQualification {
     }
     $blockers=@('no_production_callback_integration','no_real_device_asio_deadline_evidence','no_continuous_direct_pcm_allocator_qualification','no_forced_fallback_absolute_deadline_matrix','no_dynamic_edit_direct_pcm_qualification')
     if(-not $complete){$blockers+='missing_or_invalid_ultra_stress'}
-    if(-not $routes[3].allTimingAndReadinessPass){$blockers+='matched_worker_deadline_or_readiness_not_met'}
+    if($ForcedFallback){
+        if(-not $routes[1].allTimingAndReadinessPass){$blockers+='natural_dual_deadline_or_readiness_not_met'}
+        if(-not $routes[2].allTimingPass -or -not $routes[3].allTimingPass){$blockers+='forced_fallback_deadline_not_met'}
+    }elseif(-not $routes[3].allTimingAndReadinessPass){$blockers+='matched_worker_deadline_or_readiness_not_met'}
     if($Configuration -cne 'Release'){$blockers+='not_release_build'}
-    [pscustomobject][ordered]@{schemaVersion=1;policy='playlist-v12.18.6-diagnostic';configuration=$Configuration;status='BLOCKED';productionAuthorized=$false;complete=$complete;invalid=$invalid;observedCells=$seen.Count;routes=$routes;blockers=$blockers;cells=$cells}
+    [pscustomobject][ordered]@{schemaVersion=1;policy=$(if($ForcedFallback){'playlist-v12.19.5-fallback-diagnostic'}else{'playlist-v12.18.6-diagnostic'});configuration=$Configuration;status='BLOCKED';productionAuthorized=$false;complete=$complete;invalid=$invalid;observedCells=$seen.Count;routes=$routes;blockers=$blockers;cells=$cells}
 }
 
 function Test-ApexUltraQualification {
@@ -80,4 +90,21 @@ function Test-ApexUltraQualification {
     $q=Get-ApexUltraQualification -Lines $rows -Configuration Debug
     if('not_release_build' -notin $q.blockers -or $q.productionAuthorized){throw 'V18 debug control'}
     Write-Host '[PLAYLIST-V18-QUALIFICATION-SELFTEST] controls=7/7'
+    $fallback=@()
+    foreach($line in $rows){
+        $frow=$line.Replace('[PLAYLIST-ULTRA-CACHED]','[PLAYLIST-ABSOLUTE-FALLBACK]')
+        $route=[int]([regex]::Match($line,' route=([0-3]) ').Groups[1].Value)
+        $a=[int]([regex]::Match($line,' active=([48]) ').Groups[1].Value)
+        $f=if($route -eq 2){11}elseif($route -eq 3){11*$a}else{0}
+        $fb=if($route -ge 2){11}else{0}
+        if($route -eq 1){$frow=$frow.Replace('adaptive=0','adaptive=1')}
+        if($route -eq 3){$frow=$frow.Replace("workers=$a ",'workers=2 ')}
+        if($f){$j=23*$a;$hit=$j-$f;$frow=$frow.Replace("ready=$j missed=0 hits=$j","ready=$hit missed=$f hits=$hit").Replace("startups=$a ","startups=$($a+$f) ")}
+        $fallback+= "$frow forced_blocks=$fb forced=$f forced_ready=$f natural_misses=0 forced_owner_overruns=0 forced_absolute_misses=0 forced_owner_max_us=0.000"
+    }
+    $q=Get-ApexUltraQualification -Lines $fallback -Configuration Release -ForcedFallback
+    if(-not $q.complete -or -not $q.routes[2].allTimingPass -or -not $q.routes[3].allTimingPass -or $q.productionAuthorized){throw 'V19.5 clean fallback control'}
+    $bad=$fallback.Clone();$bad[2]=$bad[2].Replace('forced=11 ','forced=10 ')
+    if(-not (Get-ApexUltraQualification -Lines $bad -Configuration Release -ForcedFallback).invalid){throw 'V19.5 missing forced refusal control'}
+    Write-Host '[PLAYLIST-V19-FALLBACK-SELFTEST] controls=2/2'
 }
