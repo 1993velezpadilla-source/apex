@@ -5,6 +5,7 @@
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/AudioEngineCore/AudioWindowReaderCore.h"
 #include "../../../Source/AudioEngineCore/AudioStreamingWorkerCore.h"
+#include "../../../Source/AudioEngineCore/AudioStreamingPooledSession.h"
 #include "../../../Source/AudioEngineCore/AudioStreamingSchedulerCore.h"
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/RecordingCore/RecordingDiskWriterCore.h"
@@ -43,6 +44,8 @@ public:
         testNativeStreamingShadow();
         testNativeMultiSourceStreamingShadow();
         testContinuousNativeDiskStreaming();
+        testPooledNativeDiskStreaming(44100);
+        testPooledNativeDiskStreaming(48000);
         testNormalRoundtrip();
         testPostFaderFloatWavRetainsHeadroom();
         testPostFaderTakeWritesProcessedAudioAndPreservesClock();
@@ -1757,6 +1760,203 @@ private:
             +" max_sum_render_us="+juce::String(durations.back(),3));
         for(int k=0;k<sources;++k)
             juce::Logger::writeToLog("[STREAM_REAL_WAV_SOURCE] source="+juce::String(k)
+                +" services="+juce::String(static_cast<juce::int64>(services[k]))
+                +" max_service_us="+juce::String(maxReadUs[k],3));
+    }
+
+    void testPooledNativeDiskStreaming(int rate)
+    {
+        beginTest("recording.streaming.pooled-real-wav.v1."+juce::String(rate));
+        using Session=DAW::AudioStreamingPooledSession;
+        using Manager=Session::Manager;
+        using P=DAW::AudioStreamingPrefetchCore;
+        using Clock=std::chrono::steady_clock;
+        static constexpr int sources=8,n=256,length=262144+37,blocks=320;
+        const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("apex_pooled_disk_"+juce::Uuid().toString());
+        struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+        expect(dir.createDirectory().wasOk());
+        const auto sample=[](int k,int ch,std::int64_t frame) noexcept
+        {return float((frame*7+ch*31+k*53)%251+1)/256.f;};
+        std::array<juce::File,sources> paths;
+        Manager pool(sources*Manager::Admission::streamPcmBytes+4096,4096,0);
+        std::array<std::unique_ptr<Session>,sources> sessions;
+        const auto channels=[](int k){return unsigned(k%2+1);};
+        for(int k=0;k<sources;++k)
+        {
+            paths[k]=dir.getChildFile("continuous_"+juce::String(k)+".wav");
+            std::unique_ptr<juce::OutputStream> stream=paths[k].createOutputStream();
+            expect(stream!=nullptr);if(!stream)return;
+            juce::WavAudioFormat wav;
+            const auto options=juce::AudioFormatWriterOptions{}.withSampleRate(double(rate))
+                .withNumChannels(channels(k)).withBitsPerSample(32)
+                .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+            auto writer=wav.createWriterFor(stream,options);
+            expect(writer!=nullptr);if(!writer)return;
+            juce::AudioBuffer<float> chunk(int(channels(k)),4096);
+            for(int pos=0;pos<length;)
+            {
+                const int count=std::min(4096,length-pos);
+                for(int ch=0;ch<int(channels(k));++ch)
+                    for(int i=0;i<count;++i)chunk.setSample(ch,i,sample(k,ch,pos+i));
+                if(!writer->writeFromAudioSampleBuffer(chunk,0,count)){expect(false);return;}
+                pos+=count;
+            }
+            writer.reset();
+            sessions[k]=Session::create(pool,k+1,{length,channels(k),true,true,false,true});
+            expect(sessions[k]!=nullptr);if(!sessions[k])return;
+        }
+        expect(pool.stats().bytes==sources*Manager::Admission::streamPcmBytes);
+        expect(pool.stats().streams==sources);
+        std::atomic<bool> ready{false},opened{false},stop{false};
+        std::array<std::uint64_t,sources> services{};
+        std::array<double,sources> maxReadUs{};
+        std::thread worker([&]{
+            std::array<DAW::AudioStreamingWorkerCore,sources> decoders;
+            bool ok=true;
+            for(int k=0;k<sources;++k)
+            {
+                auto& session=*sessions[k];
+                // Reject a mismatched source revision before accepting the file.
+                ok=!decoders[k].openWavPooled(paths[k],session.decodeLeft(),session.decodeRight(),
+                    P::Cache::maxFrames,length+1,channels(k))&&ok;
+                ok=decoders[k].openWavPooled(paths[k],session.decodeLeft(),session.decodeRight(),
+                    P::Cache::maxFrames,length,channels(k))&&ok;
+            }
+            opened.store(ok,std::memory_order_relaxed);
+            ready.store(true,std::memory_order_release);
+            if(!ok)return;
+            DAW::AudioStreamingSchedulerCore scheduler;
+            while(!stop.load(std::memory_order_acquire))
+            {
+                const auto result=scheduler.step(sources,[&](unsigned k)
+                {
+                    const auto t=Clock::now();
+                    if(!decoders[k].serviceOne(sessions[k]->controller().cache()))return false;
+                    ++services[k];
+                    maxReadUs[k]=std::max(maxReadUs[k],
+                        std::chrono::duration<double,std::micro>(Clock::now()-t).count());
+                    return true;
+                });
+                if(!result.serviced)
+                    std::this_thread::sleep_for(std::chrono::microseconds(result.idleUs));
+            }
+        });
+        struct Join{std::atomic<bool>& stop;std::thread& worker;
+            ~Join(){stop.store(true,std::memory_order_release);if(worker.joinable())worker.join();}
+        } join{stop,worker};
+        const auto until=[&](auto predicate)
+        {
+            const auto deadline=Clock::now()+std::chrono::seconds(5);
+            while(!predicate())
+            {
+                if(Clock::now()>=deadline)return false;
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
+            return true;
+        };
+        if(!until([&]{return ready.load(std::memory_order_acquire);})||
+           !opened.load(std::memory_order_relaxed)){expect(false,"worker opens all sources");return;}
+        const auto prime=[&](std::int64_t pos)
+        {
+            for(auto& p:sessions)if(!p->controller().prepareSeek(pos))return false;
+            return until([&]{
+                bool all=true;
+                for(auto& p:sessions)all=p->controller().seekReady(pos,n)&&all;
+                return all;
+            });
+        };
+        if(!prime(0)){expect(false,"initial prime");return;}
+        std::array<double,blocks> durations{};
+        std::uint64_t compared=0,missing=0,wrong=0,padded=0,failed=0,over=0;
+        std::int64_t pos=0;
+        auto next=Clock::now();
+        const auto period=std::chrono::nanoseconds(1000000000ll*n/rate);
+        for(int b=0;b<blocks;++b)
+        {
+            if(b==160)
+            {
+                pos=65536+7;
+                if(!prime(pos)){expect(false,"cold seek prime");return;}
+                next=Clock::now();
+            }
+            const auto start=Clock::now();
+            double renderUs=0;
+            for(int k=0;k<sources;++k)
+            {
+                const auto t=Clock::now();
+                auto* l=sessions[k]->outputLeft();auto* r=sessions[k]->outputRight();
+                const auto d=sessions[k]->controller().render(pos,n,l,r,n);
+                renderUs+=std::chrono::duration<double,std::micro>(Clock::now()-t).count();
+                expect(d.valid);
+                missing+=d.missing;failed+=d.failed;padded+=d.padded;
+                int observedMissing=0;
+                for(int i=0;i<n;++i)
+                {
+                    if(l[i]==0.f&&r[i]==0.f)++observedMissing;
+                    else
+                    {
+                        wrong+=l[i]!=sample(k,0,pos+i);
+                        wrong+=r[i]!=sample(k,int(channels(k))-1,pos+i);
+                        compared+=2;
+                    }
+                }
+                expectEquals(observedMissing,d.missing);
+                if(b==0||b==160)expectEquals(d.missing,0);
+            }
+            durations[b]=renderUs;
+            over+=renderUs>double(n)*1e6/rate;
+            pos+=n;next+=period;
+            (void)start;
+            std::this_thread::sleep_until(next);
+        }
+        // Independently require complete exact PCM at unaligned seeks and EOF
+        // after an explicit readiness handshake; no such wait in paced render.
+        std::uint64_t exact=0;
+        for(const std::int64_t landing:{std::int64_t(4093),std::int64_t(90001),
+                                       std::int64_t(length-17)})
+        {
+            if(!prime(landing)){expect(false,"pooled explicit seek prime");return;}
+            for(int k=0;k<sources;++k)
+            {
+                auto& session=*sessions[k];
+                auto* l=session.outputLeft();auto* r=session.outputRight();
+                const auto d=session.controller().render(landing,n,l,r,n);
+                const int valid=int(std::min<std::int64_t>(n,length-landing));
+                expect(d.valid&&d.missing==0&&d.failed==0&&d.padded==n-valid);
+                for(int i=0;i<n;++i)
+                {
+                    expect(l[i]==(i<valid?sample(k,0,landing+i):0.f));
+                    expect(r[i]==(i<valid?sample(k,int(channels(k))-1,landing+i):0.f));
+                    exact+=2;
+                }
+            }
+        }
+        stop.store(true,std::memory_order_release);worker.join();
+        for(auto& session:sessions)
+        {
+            expect(session->decodeLeft()!=nullptr);
+            session.reset();
+        }
+        expect(pool.stats().idle==sources);
+        pool.collectIdle();
+        expect(pool.stats().bytes==0&&pool.stats().streams==0);
+        expect(exact==std::uint64_t(3)*sources*n*2);
+        expect(wrong==0&&failed==0&&padded==0);
+        expect(compared+2*missing==std::uint64_t(blocks)*sources*n*2);
+        for(auto v:services)expect(v>4,"continuous worker must refill beyond initial prime");
+        std::sort(durations.begin(),durations.end());
+        juce::Logger::writeToLog("[STREAM_POOLED_WAV] rate="+juce::String(rate)+" sources="+juce::String(sources)
+            +" exact_seek_pcm="+juce::String(static_cast<juce::int64>(exact))
+            +" callbacks="+juce::String(blocks)
+            +" compared="+juce::String(static_cast<juce::int64>(compared))
+            +" missing="+juce::String(static_cast<juce::int64>(missing))
+            +" wrong="+juce::String(static_cast<juce::int64>(wrong))
+            +" over="+juce::String(static_cast<juce::int64>(over))
+            +" p99_sum_render_us="+juce::String(durations[316],3)
+            +" max_sum_render_us="+juce::String(durations.back(),3));
+        for(int k=0;k<sources;++k)
+            juce::Logger::writeToLog("[STREAM_POOLED_WAV_SOURCE] source="+juce::String(k)
                 +" services="+juce::String(static_cast<juce::int64>(services[k]))
                 +" max_service_us="+juce::String(maxReadUs[k],3));
     }
