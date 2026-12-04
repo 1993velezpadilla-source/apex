@@ -97,7 +97,7 @@ public:
     Lease acquire(std::uint64_t key,const Input& input) noexcept
     {return acquireImpl(key,input,false);}
     // Mutable per-playhead cache memory must never be shared.
-    Lease acquireExclusive(std::uint64_t key,const Input& input) noexcept
+    Lease acquireStreamExclusive(std::uint64_t key,const Input& input) noexcept
     {return acquireImpl(key,input,true);}
 private:
     Lease acquireImpl(std::uint64_t key,const Input& input,bool exclusive) noexcept
@@ -119,13 +119,14 @@ private:
         auto d=Admission::decide(input,s.budget);
         if(d.choice==Choice::invalid)return {};
         auto i=s.freeSlot();
-        if(d.choice==Choice::defer||i==capacity)
+        if(d.choice==Choice::defer||i==capacity||(exclusive&&d.choice!=Choice::streamCandidate))
         {
             s.collectIdle();
             d=Admission::decide(input,s.budget);
             i=s.freeSlot();
         }
-        if(i==capacity||(d.choice!=Choice::resident&&d.choice!=Choice::streamCandidate))return {};
+        if(i==capacity||(d.choice!=Choice::resident&&d.choice!=Choice::streamCandidate)||
+            (exclusive&&d.choice!=Choice::streamCandidate))return {};
         const Bytes bytes=d.choice==Choice::resident?d.residentBytes:d.streamBytes;
         if(bytes==0||bytes%sizeof(float)!=0||
             bytes>Bytes(std::numeric_limits<std::ptrdiff_t>::max())||
