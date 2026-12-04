@@ -8331,6 +8331,241 @@ class PlaylistAllocationProbeRunner final : public juce::UnitTestRunner
 };
 #endif
 
+class PlaylistCachedAllocationAuditTests final : public juce::UnitTest
+{
+public:
+    PlaylistCachedAllocationAuditTests()
+        : juce::UnitTest("playlist.pitch.startup.graph.multiclip.cached.allocation","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        beginTest("Allocation interception controls");
+#if !JUCE_ENABLE_ALLOCATION_HOOKS
+        expect(false,"Cached allocation evidence unavailable: JUCE_ENABLE_ALLOCATION_HOOKS");
+        return;
+#else
+        const auto countDirty=[&](int count,const std::function<bool()>& callback)
+        {
+            PlaylistAllocationProbe test(count,callback);
+            PlaylistAllocationProbeRunner runner;
+            runner.setAssertOnFailure(false);
+            juce::Array<juce::UnitTest*> tests;
+            tests.add(&test);
+            runner.runTests(tests,12345);
+            if(runner.getNumResults()!=count||test.dispatchFailures!=0)return -1;
+            int dirty=0;
+            for(int j=0;j<count;++j)
+            {
+                const auto* result=runner.getResult(j);
+                if(!result||result->passes+result->failures!=1)return -1;
+                if(result->failures!=0)++dirty;
+            }
+            return dirty;
+        };
+        const int cleanControl=countDirty(2,[](){return true;});
+        const int positiveControl=countDirty(2,[](){
+            void* (*volatile allocate)(std::size_t)=&::operator new;
+            void (*volatile release)(void*)=&::operator delete;
+            auto* ptr=allocate(32);release(ptr);return true;
+        });
+        expectEquals(cleanControl,0);expectEquals(positiveControl,2);
+        if(cleanControl!=0||positiveControl!=2)return;
+        beginTest("Callback allocation incidence: native, cached commit and corrupted fallback");
+        constexpr int tracks=8,activeCount=5,callbacks=48,loopLength=1536,sourceFrames=65536;
+        constexpr double rate=44100.0;
+        using Pool=AudioEngine::PlaylistPreparedGraphPoolForTests;
+        const auto file=writeStereoWav(0.04f,0.05f,sourceFrames,"multiclip_cached_allocation",true);
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        for(int frames:{64,256})
+            for(int mode=0;mode<2;++mode)
+            {
+                std::vector<float> reference(static_cast<std::size_t>(callbacks*frames*2));
+                for(int route=0;route<3;++route)
+                {
+                    EngineHarness h;
+                    std::array<AudioClip*,activeCount> active{};
+                    for(int k=0;k<tracks;++k)
+                    {
+                        auto* track=h.addTrack("Multi-clip "+juce::String(k));
+                        auto* clip=h.clips.createAudioClip("Multi-clip PCM",file);
+                        expect(track&&clip);if(!track||!clip)return;
+                        const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+                        expect(loaded.success);if(!loaded.success)return;
+                        clip->setTrackID(track->getID());clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+                        clip->setStartPosition(0);clip->setLength(sourceFrames);
+                        clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+                        if(k<activeCount)
+                        {
+                            active[static_cast<std::size_t>(k)]=clip;
+                            if((mode+k)%2==0)
+                            {
+                                clip->setTimePitchMode(DAW::TimePitchModeIds::PitchOnly);
+                                clip->setPitchTargetFromUI(2.0f+float(k));
+                            }
+                            else
+                            {
+                                clip->setTimePitchMode(DAW::TimePitchModeIds::Stretch);
+                                clip->setTimeStretch(1.15f+0.05f*float(k));
+                            }
+                        }
+                    }
+                    h.engine.setPlaylistResetReuseForTests(true);
+                    h.transport.play();h.processBlocks(20);h.transport.setPosition(0);
+                    h.transport.setLoopRange(0,loopLength);h.transport.setLooping(true);
+                    juce::AudioBuffer<float> buffer(2,frames);
+                    const juce::AudioSourceChannelInfo range(buffer);
+                    MasterBusEngine master;master.prepare(rate,512);
+                    master.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+                    master.getDither().setMode(MasterDitherCore::Mode::Off);
+                    ClickStateModel clickState;
+                    ClickEngineCore click;click.setSubsystems(&h.transport,&clickState);click.prepare(rate,512);
+                    ControlRoomEngine room;room.prepare(rate,512);
+                    const auto dispatch=[&]{return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);};
+                    for(int i=0;i<loopLength/frames;++i)expect(dispatch());
+                    Pool pool;
+                    AudioEngine::PlaylistAtomicGraphGroupForTests group;
+                    group.useCachedBoundary=true;
+                    std::array<ClipIndependentPitchCore*,Pool::capacity> candidates{};
+                    int duplicates=0,overflow=0;
+                    if(route)
+                    {
+                        expect(pool.bind(nullptr,0)==nullptr);
+                        for(std::size_t k=0;k<Pool::capacity;++k)
+                        {
+                            auto* t=pool.bind(active[k],0);
+                            expect(t!=nullptr);if(!t)return;
+                            expect(pool.find(active[k])==t);
+                            if(pool.bind(active[k],0)==nullptr)++duplicates;
+                            t->standby=std::make_unique<ClipIndependentPitchCore>();
+                            t->standby->prepare(rate,512,2);
+                            candidates[k]=t->standby.get();
+                            t->input.setSize(2,t->standby->maxInputPreRollSamples()+5120);
+                            t->cacheBoundary=true;
+                            t->captureRequested=true;
+                        }
+                        if(pool.bind(active.back(),0)==nullptr)++overflow;
+                        expect(pool.find(active.back())==nullptr);
+                    }
+                    int compared=0,failures=0,startups=0,prepared=0;
+                    double maxDelta=0.0;
+                    int captureBlocks=0,boundaryBlocks=0,startupBlocks=0,steadyBlocks=0;
+                    int dirtyCapture=0,dirtyBoundary=0,dirtyStartup=0,dirtySteady=0,dirty=0;
+                    float peak=0.f;
+                    for(int i=0;i<callbacks;++i)
+                    {
+                        const auto pos=h.transport.getPosition();
+                        AudioEngine::PlaylistGraphProfileForTests profile;
+                        if(route){profile.preparedPool=&pool;profile.atomicGroup=&group;}
+                        if(route&&i==loopLength/frames)group.requested=true;
+                        h.engine.setPlaylistGraphProfileForTests(&profile);
+                        // Only dispatch is inside the allocation checker. The
+                        // nested runner, fixture preparation and PCM inspection
+                        // are deliberately outside that scope.
+                        const int observed=countDirty(1,dispatch);
+                        h.engine.setPlaylistGraphProfileForTests(nullptr);
+                        if(observed<0||h.transport.getPosition()!=(pos+frames)%loopLength)
+                        {expect(false,"Invalid allocation probe or dispatch");return;}
+                        dirty+=observed;
+                        if(i==0){++captureBlocks;dirtyCapture+=observed;}
+                        else if(i==loopLength/frames){++boundaryBlocks;dirtyBoundary+=observed;}
+                        else if(profile.startupCalls>0){++startupBlocks;dirtyStartup+=observed;}
+                        else {++steadyBlocks;dirtySteady+=observed;}
+                        startups+=profile.startupCalls;
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                const auto v=buffer.getSample(ch,j);
+                                const auto idx=static_cast<std::size_t>((i*2+ch)*frames+j);
+                                if(!std::isfinite(v)){++failures;continue;}
+                                peak=std::max(peak,std::abs(v));
+                                if(route)
+                                {
+                                    ++compared;
+                                    const auto delta=std::abs(double(v)-double(reference[idx]));
+                                    maxDelta=std::max(maxDelta,delta);
+                                    if(delta>1.0e-5)++failures;
+                                }
+                                else reference[idx]=v;
+                            }
+                        if(route&&i==0)
+                        {
+                            // Positive and negative controls are prepared off the graph path.
+                            for(std::size_t k=0;k<pool.used;++k)
+                            {
+                                auto& t=pool.tickets[k];
+                                if(t.captures!=1){++failures;continue;}
+                                const bool preparedOK=t.prepareCachedBoundaryForTests();
+                                if(!preparedOK){++failures;continue;}
+                                // Tamper with the last candidate AFTER preparation.
+                                // Changed post-preroll input must fail before comparison;
+                                // changed output must fail the exact native PCM oracle.
+                                if(route==2&&k==Pool::capacity-1)
+                                {
+                                    if(mode==0)t.input.setSample(0,t.preRoll,t.input.getSample(0,t.preRoll)+1.0f);
+                                    else t.cachedLeft[0]+=1.0f;
+                                }
+                                t.armed=true;++prepared;
+                            }
+                        }
+                    }
+                    h.engine.setPlaylistResetReuseForTests(false);h.transport.stop();
+                    int captures=0,hits=0,rejected=0;
+                    for(std::size_t k=0;k<pool.used;++k)
+                    {
+                        auto& t=pool.tickets[k];
+                        captures+=t.captures;hits+=t.hits;rejected+=t.rejected;
+                        expectEquals(t.captures,1);
+                        expectEquals(t.hits,route==1?1:0);
+                        expectEquals(t.rejected,route==2?1:0);
+                        expect((t.standby.get()!=candidates[k])==(route==1));
+                        expect(!t.armed&&!t.captureRequested);
+                    }
+                    expectEquals(failures,0);expect(peak>1.0e-5f);
+                    expectEquals(int(pool.used),route?4:0);
+                    expectEquals(duplicates,route?4:0);expectEquals(overflow,route?1:0);
+                    expectEquals(captures,route?4:0);expectEquals(prepared,route?4:0);
+                    expectEquals(hits,route==1?4:0);
+                    expectEquals(rejected,route==2?4:0);
+                    expectEquals(group.attempts,route?1:0);
+                    expectEquals(group.commits,route==1?1:0);
+                    expectEquals(group.aborts,route==2?1:0);
+                    expectEquals(group.shadowRenders,0);
+                    expectEquals(group.cachedChecks,route==1?4:route==2?(mode==0?3:4):0);
+                    expectEquals(group.validated,route==1?4:route==2?3:0);
+                    expectEquals(captureBlocks,1);expectEquals(boundaryBlocks,1);
+                    expectEquals(startupBlocks,callbacks*frames/loopLength-2);
+                    expectEquals(steadyBlocks,callbacks-captureBlocks-boundaryBlocks-startupBlocks);
+                    expectEquals(dirty,dirtyCapture+dirtyBoundary+dirtyStartup+dirtySteady);
+                    expect(dirty>=0&&dirty<=callbacks);
+                    expect(!group.requested);
+                    expectEquals(compared,route?callbacks*frames*2:0);
+                    // All boundary PCM is native, even on accepted transactions.
+                    expectEquals(startups,activeCount*callbacks*frames/loopLength);
+                    logMessage("[PLAYLIST-CACHED-ALLOC] block="+juce::String(frames)
+                        +" mode="+juce::String(mode)+" route="+juce::String(route)
+                        +" callbacks=48 captures="+juce::String(captures)
+                        +" prepared="+juce::String(prepared)+" hits="+juce::String(hits)
+                        +" rejected="+juce::String(rejected)+" duplicates="+juce::String(duplicates)
+                        +" overflow="+juce::String(overflow)+" startups="+juce::String(startups)
+                        +" attempts="+juce::String(group.attempts)+" commits="+juce::String(group.commits)
+                        +" aborts="+juce::String(group.aborts)+" shadow="+juce::String(group.shadowRenders)
+                        +" validated="+juce::String(group.validated)+" cached="+juce::String(group.cachedChecks)
+                        +" control_clean="+juce::String(cleanControl)+" control_positive="+juce::String(positiveControl)
+                        +" capture_blocks="+juce::String(captureBlocks)+" boundary_blocks="+juce::String(boundaryBlocks)
+                        +" startup_blocks="+juce::String(startupBlocks)+" steady_blocks="+juce::String(steadyBlocks)
+                        +" dirty_capture="+juce::String(dirtyCapture)+" dirty_boundary="+juce::String(dirtyBoundary)
+                        +" dirty_startup="+juce::String(dirtyStartup)+" dirty_steady="+juce::String(dirtySteady)
+                        +" dirty="+juce::String(dirty)+" clean="+juce::String(callbacks-dirty)
+                        +" compared="+juce::String(compared)+" max_delta="+juce::String(maxDelta,9)
+                        +" failures="+juce::String(failures));
+                }
+            }
+#endif
+    }
+};
+static PlaylistCachedAllocationAuditTests playlistCachedAllocationAuditTests;
+
 class PlaylistCallbackPerformanceTests final : public juce::UnitTest
 {
 public:
