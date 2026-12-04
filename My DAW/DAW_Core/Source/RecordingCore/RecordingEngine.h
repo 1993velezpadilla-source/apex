@@ -723,12 +723,12 @@ private:
         {
             if (!rec) continue;
 
-            const int counterFrames = rec->writer.getSamplesWritten();
+            const auto counterFrames = rec->writer.getAcceptedFrames64();
             rec->writer.stop();
             const int samplesWritten = RecordingClipFinalizerCore::verifiedFrameCount(
                 rec->outputFile,sampleRate_);
             if(samplesWritten!=counterFrames)
-                juce::Logger::writeToLog("[REC] Reconciled writer counter="+juce::String(counterFrames)
+                juce::Logger::writeToLog("[REC] Reconciled writer counter="+juce::String(static_cast<juce::int64>(counterFrames))
                     +" with finalized WAV frames="+juce::String(samplesWritten));
 
             juce::Logger::writeToLog("[REC] take stopped track=" + rec->trackID
