@@ -8,8 +8,8 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
 - **Date:** 2026-12-03
 - **Host:** Lenovo Legion Go, Windows 11 Home x64 (build 10.0.26200), no VM.
 - **Repository:** https://github.com/1993velezpadilla-source/apex
-- **Base commit:** `6dfe275` (Stage 122 checkpoint).
-- **Working tree:** Stage 123 changes are local. One unrelated newline-only diff remains in `VST3EnumerationDiagnosticCore.h`.
+- **Base commit:** `93ee470` (Stage 123 publish).
+- **Working tree:** Stage 123 changes published. Core CI run `47241027558` is in progress; Windows integration run `47241024482` is pending. One unrelated newline-only diff remains in `VST3EnumerationDiagnosticCore.h`.
 - **Publish target:** `research/stage116-la2a-silver-rea-bridge` (verified branch).
 
 ### Verified facts

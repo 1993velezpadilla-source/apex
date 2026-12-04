@@ -1,11 +1,15 @@
 {
-  "schema": "apex.stage123.integration-test/1",
-  "failure": "APEX Compressor Windows integration, run 47217630531: direct dry/Mix=0 block test expected pre-latency samples.",
-  "root_cause": "Reference mode reports 87 samples of algorithmic latency; a single 128-sample processBlock cannot contain the delayed dry signal.",
-  "fix": "OptoNativeHostTests now primes the delay line and validates the second constant block.",
-  "standalone": "ApexOptoLevelerCoreTests 11/11 PASS under MSVC.",
-  "ci": {
-    "core_workflow": ["47217630564", "47217653954"],
-    "integration_workflow": "triggered after the test fix; see GitHub runs"
-  }
+    "schema":  "apex.stage123.integration-test/1",
+    "failure":  "APEX Compressor Windows integration, run 47217630531: direct dry/Mix=0 block test expected pre-latency samples.",
+    "root_cause":  "Reference mode reports 87 samples of algorithmic latency; a single 128-sample processBlock cannot contain the delayed dry signal.",
+    "fix":  "OptoNativeHostTests now primes the delay line and validates the second constant block.",
+    "standalone":  "ApexOptoLevelerCoreTests 11/11 PASS under MSVC.",
+    "ci":  {
+               "core_workflow":  [
+                                     "47217630564",
+                                     "47217653954",
+                                     "47241027558 (in progress at publish)"
+                                 ],
+               "integration_workflow":  "47241024482 (pending at publish)"
+           }
 }
