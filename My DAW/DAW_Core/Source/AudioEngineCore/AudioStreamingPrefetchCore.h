@@ -13,6 +13,13 @@ public:
     using Ticket=Cache::Ticket;
     using Position=std::int64_t;
     struct RenderResult {bool valid=false;int missing=0,failed=0,padded=0;};
+    static constexpr std::size_t pagePcmFloats=pageCount*pageFrames*2u;
+    static constexpr std::size_t pcmFloats=Cache::pcmFloats+pagePcmFloats;
+    AudioStreamingPrefetchCore():owned_(new float[pagePcmFloats]{})
+    {bindPages(owned_.get());}
+    AudioStreamingPrefetchCore(float* pcm,std::size_t count)
+        :cache_(checked(pcm,count),Cache::pcmFloats)
+    {bindPages(pcm+Cache::pcmFloats);}
     Cache& cache() noexcept{return cache_;}
 
     // Old in-flight tickets remain owned until the worker finishes them.
@@ -91,8 +98,8 @@ public:
             else
             {
                 const int available=std::max(0,std::min(n,page->decoded-offset));
-                std::copy_n(page->left.data()+offset,available,left+done);
-                std::copy_n(page->right.data()+offset,available,right+done);
+                std::copy_n(page->left+offset,available,left+done);
+                std::copy_n(page->right+offset,available,right+done);
                 result.padded+=n-available;
             }
             done+=n;
@@ -109,7 +116,7 @@ private:
         Position start=0;
         int decoded=0;
         bool failed=false;
-        std::array<float,pageFrames> left{},right{};
+        float* left=nullptr;float* right=nullptr;
     };
     static Position pageStart(Position p)noexcept{return p-p%pageFrames;}
     static int pageLength(Position p)noexcept
@@ -136,7 +143,7 @@ private:
         {
             const auto p=pending_[head_];
             auto& dest=pages_[index(p.start)];
-            const auto result=cache_.consume(p.ticket,epoch_,dest.left.data(),dest.right.data(),pageFrames);
+            const auto result=cache_.consume(p.ticket,epoch_,dest.left,dest.right,pageFrames);
             using S=Cache::Status;
             if(result.status==S::pending||result.status==S::invalid)break;
             if(result.status!=S::stale)
@@ -147,7 +154,21 @@ private:
             head_=(head_+1)%pageCount;--pendingCount_;
         }
     }
+    static float* checked(float* pcm,std::size_t count)
+    {
+        if(!pcm||count<pcmFloats)throw std::invalid_argument("stream prefetch PCM");
+        return pcm;
+    }
+    void bindPages(float* pcm) noexcept
+    {
+        for(std::size_t i=0;i<pageCount;++i)
+        {
+            pages_[i].left=pcm+i*2u*pageFrames;
+            pages_[i].right=pages_[i].left+pageFrames;
+        }
+    }
     Cache cache_;
+    std::unique_ptr<float[]> owned_;
     std::array<Pending,pageCount> pending_{};
     std::array<Page,pageCount> pages_{};
     unsigned head_=0,pendingCount_=0;
