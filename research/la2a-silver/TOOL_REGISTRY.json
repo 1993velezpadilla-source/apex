@@ -93,7 +93,7 @@
       "name": "apex-analysis",
       "status": "PRESENT",
       "path": "tools/apex-analysis",
-      "commands": ["latency <dry.wav> <wet.wav>", "collect <evidenceDir> <out.json>", "opto-core-test.exe", "compare-core.mjs", "opto-bench.exe", "opto-harmonics.exe", "opto-wav-compare.exe (color/out/lookahead args)", "parse-harmonics.mjs", "collect-dynamics.mjs", "fingerprint.mjs", "float32_wav_analysis", "peak_rms_dc", "clipping_detection", "latency_alignment"]
+      "commands": ["latency <dry.wav> <wet.wav>", "collect <evidenceDir> <out.json>", "opto-core-test.exe", "compare-core.mjs", "opto-bench.exe", "opto-harmonics.exe", "opto-wav-compare.exe (color/out/lookahead args)", "parse-harmonics.mjs", "collect-dynamics.mjs", "fingerprint.mjs", "abx-lab.mjs", "float32_wav_analysis", "peak_rms_dc", "clipping_detection", "latency_alignment", "level_matched_abx_lab"]
     },
     {
       "name": "apex-rea-bridge",

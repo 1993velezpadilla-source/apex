@@ -65,8 +65,7 @@ is `0.52 dB` from the target.
 - PR1 Limit target H4-H7 are 23-48 dB above APEX.
 - Color-on PR1 Limit recgate trails Color-off by about 4.9 dB. Residual attribution
   points to compression envelope/timing, not H2 amplitude.
-- No authorized dry vocal corpus is available; ABX/listening is pending, not
-  fabricated.
+- No authorized dry vocal corpus is available. A randomized, level-matched,\n  latency-corrected ABX/preference lab is prepared in\n  `tools/apex-analysis/abx-lab.mjs`; listening is pending and not fabricated.
 - Android ARM64 is not qualified; direct complete-plugin CPU comparison is pending.
 
 ## REA exit assessment

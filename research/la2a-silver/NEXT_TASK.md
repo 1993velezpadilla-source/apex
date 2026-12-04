@@ -25,7 +25,7 @@ baseline and Color-off default are preserved.
 ## Pending, in priority order
 
 1. Push Stage 126.1 and record hosted core/integration/broad Windows CI results.
-2. Human authorized-vocal ABX/preference test. Do not fabricate results.
+2. Human authorized-vocal ABX/preference test. The randomized, level-matched,\n   latency-corrected lab is prepared in `tools/apex-analysis/abx-lab.mjs`; no result\n   exists yet. Do not fabricate results.
 3. Android ARM64 device qualification, if hardware becomes available.
 4. Like-for-like complete APEX vs UADx CPU comparison under the same host.
 5. Optional targeted follow-up only if justified:
