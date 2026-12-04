@@ -1,0 +1,46 @@
+name: Audio streaming scheduler research
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioStreamingSchedulerCore.h'
+      - 'My DAW/DAW_Core/Tests/Research/AudioStreamingSchedulerTests.cpp'
+      - '.github/workflows/audio-streaming-scheduler-research.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [release, asan-ubsan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build C++17 stress harness
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          case "$MODE" in
+            release) flags=(-O3 -DNDEBUG);;
+            asan-ubsan) flags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer);;
+            tsan) flags=(-O1 -g -fsanitize=thread -fno-omit-frame-pointer);;
+          esac
+          g++ -std=c++17 -pthread -Wall -Wextra -Wpedantic "${flags[@]}" 'My DAW/DAW_Core/Tests/Research/AudioStreamingSchedulerTests.cpp' -o "$RUNNER_TEMP/stream-scheduler"
+      - name: Run scheduler fairness oracle
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: |
+          set -euo pipefail
+          timeout 120 "$RUNNER_TEMP/stream-scheduler" | tee stream-scheduler.log
+          grep -E '^STREAM_SCHEDULER sources=8 services=100352 .*failures=0$' stream-scheduler.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stream-scheduler-${{ matrix.mode }}
+          path: stream-scheduler.log
