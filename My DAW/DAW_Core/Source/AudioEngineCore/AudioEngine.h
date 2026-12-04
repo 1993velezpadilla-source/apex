@@ -1304,6 +1304,30 @@ public:
         std::array<Core*,Pool::maxCapacity> original{};
         std::array<float,512> left{},right{};
     };
+    // Production-path observation only. No clip pointers, tickets, worker
+    // scheduling or PCM mutation. Owned by the processing thread.
+    struct PlaylistNativeShadowCounters
+    {
+        uint32_t independentCalls=0, startupCalls=0, startupSamples=0;
+        void record(int preRoll) noexcept
+        {
+            ++independentCalls;
+            if(preRoll>0){++startupCalls;startupSamples+=static_cast<uint32_t>(preRoll);}
+        }
+    };
+    class ScopedPlaylistNativeShadow final
+    {
+    public:
+        ScopedPlaylistNativeShadow(AudioEngine& engine,PlaylistNativeShadowCounters* sink) noexcept
+            : engine_(engine), previous_(engine.playlistNativeShadow_)
+        { engine_.playlistNativeShadow_=sink; }
+        ~ScopedPlaylistNativeShadow() noexcept {engine_.playlistNativeShadow_=previous_;}
+        ScopedPlaylistNativeShadow(const ScopedPlaylistNativeShadow&)=delete;
+        ScopedPlaylistNativeShadow& operator=(const ScopedPlaylistNativeShadow&)=delete;
+    private:
+        AudioEngine& engine_;
+        PlaylistNativeShadowCounters* previous_;
+    };
     struct PlaylistGraphProfileForTests
     {
         int resets=0, routes=0, clipRenders=0;
@@ -2141,6 +2165,7 @@ private:
     };
     const PlaylistGraphPin* playlistGraphPin_=nullptr; // QA audio thread only
     PlaylistGraphProfileForTests* playlistGraphProfileForTests_=nullptr;
+    PlaylistNativeShadowCounters* playlistNativeShadow_=nullptr;
     bool playlistResetReuseForTests_=false;
 
     // C6: monitoring-PDC mode (default Bypass per product decision) and the
@@ -5137,7 +5162,12 @@ private:
                                     }
                                 }
                             }
-                            if(!usedCachedPCM)renderCore->processBlock(inPtrs, outPtrs, maxChans, count, pitchParams);
+                            if(!usedCachedPCM)
+                            {
+                                if(auto* shadow=playlistNativeShadow_)
+                                    shadow->record(pitchParams.startupPreRollSamples);
+                                renderCore->processBlock(inPtrs, outPtrs, maxChans, count, pitchParams);
+                            }
                             if(shadowSlot>=0)
                             {
                                 const auto k=static_cast<std::size_t>(shadowSlot);
