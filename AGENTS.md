@@ -13,6 +13,15 @@ environment. See `docs/SOURCE_MIGRATION.md` for the migration acceptance gate.
 - `.opencode/agents/daw-brain.md` defines the conversational DAW Brain agent.
 - The actual repository and measured runtime determine what APEX currently implements.
 
+## Pitch correction continuation
+
+For the manual Vocal Tune editor, Tune Live DSP and external VST3 work started
+2026-11-30, read `docs/pitch-quality/README.md` and `VALIDATION.md` in that same
+directory, then inspect current PR #185 / its branch and CI. That checkpoint is
+on `feature/pitch-quality-continuity-20261130`, based on PR #184, not main. Do not
+rebuild from chat memory, overwrite other active branches or infer parity from
+the project goal. Source, tests, evidence and outstanding quality gates live in Git.
+
 ## Required workflow
 
 For repository questions:

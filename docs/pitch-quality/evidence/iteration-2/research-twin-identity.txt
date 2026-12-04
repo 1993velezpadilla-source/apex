@@ -1,0 +1,9 @@
+RESEARCH_TWIN_IDENTITY rate=44100 channels=1 mobile=0 resume=1 exact=1
+RESEARCH_TWIN_IDENTITY rate=44100 channels=1 mobile=1 resume=1 exact=1
+RESEARCH_TWIN_IDENTITY rate=44100 channels=2 mobile=0 resume=1 exact=1
+RESEARCH_TWIN_IDENTITY rate=44100 channels=2 mobile=1 resume=1 exact=1
+RESEARCH_TWIN_IDENTITY rate=48000 channels=1 mobile=0 resume=1 exact=1
+RESEARCH_TWIN_IDENTITY rate=48000 channels=1 mobile=1 resume=1 exact=1
+RESEARCH_TWIN_IDENTITY rate=48000 channels=2 mobile=0 resume=1 exact=1
+RESEARCH_TWIN_IDENTITY rate=48000 channels=2 mobile=1 resume=1 exact=1
+cases=8 failures=0

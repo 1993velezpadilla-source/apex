@@ -1,0 +1,97 @@
+TRACKING_MOBILE_PARTITION rate=44100 peak_diff=0
+TRACKING_MOBILE_PARTITION rate=48000 peak_diff=0
+TRACKING_MOBILE_PARTITION rate=96000 peak_diff=0
+VOICED_REPLACEMENT rate=44100 legacy_source_f0=0.000136414 replacement_source_f0=1.23903e-05 corrected_f0=0.247442 peak=0.391457
+VOICED_REPLACEMENT rate=48000 legacy_source_f0=0.000120633 replacement_source_f0=5.61725e-05 corrected_f0=0.247466 peak=0.391452
+VOICED_REPLACEMENT rate=96000 legacy_source_f0=0.00012212 replacement_source_f0=5.40416e-05 corrected_f0=0.247466 peak=0.391455
+rate=44100 target_hz=65.4064 output_cents=-0.00612256 changed_pcm_ms=31.8594
+rate=44100 target_hz=110 output_cents=0.0211386 changed_pcm_ms=21.2698
+rate=44100 target_hz=195.998 output_cents=-0.115501 changed_pcm_ms=13.5374
+rate=44100 target_hz=440 output_cents=-0.703939 changed_pcm_ms=8.75283
+rate=44100 target_hz=830.609 output_cents=-0.44746 changed_pcm_ms=6.93878
+rate=48000 target_hz=65.4064 output_cents=-0.00179984 changed_pcm_ms=32.2917
+rate=48000 target_hz=110 output_cents=-0.0179192 changed_pcm_ms=21.2708
+rate=48000 target_hz=195.998 output_cents=0.0713644 changed_pcm_ms=12.4375
+rate=48000 target_hz=440 output_cents=0.53099 changed_pcm_ms=8.33333
+rate=48000 target_hz=830.609 output_cents=2.33857 changed_pcm_ms=7.22917
+rate=96000 target_hz=65.4064 output_cents=-0.00179998 changed_pcm_ms=32.3021
+rate=96000 target_hz=110 output_cents=-0.0179864 changed_pcm_ms=21.2604
+rate=96000 target_hz=195.998 output_cents=0.0715252 changed_pcm_ms=12.4583
+rate=96000 target_hz=440 output_cents=0.529231 changed_pcm_ms=8.33333
+rate=96000 target_hz=830.609 output_cents=2.36184 changed_pcm_ms=7.21875
+rate=192000 target_hz=65.4064 output_cents=-0.00180537 changed_pcm_ms=32.3073
+rate=192000 target_hz=110 output_cents=-0.0179684 changed_pcm_ms=21.2656
+rate=192000 target_hz=195.998 output_cents=0.0715577 changed_pcm_ms=12.4583
+rate=192000 target_hz=440 output_cents=0.528767 changed_pcm_ms=8.33333
+rate=192000 target_hz=830.609 output_cents=2.35674 changed_pcm_ms=7.21875
+fastest_retune_cases=50 post_detection_target_shift_ms=0.994792 post_detection_first_pcm_delta_ms=0.375
+bypass_on_bank_release_cases=1 worst_first_sample_step=0
+vibrato_dry_cents=18.3755 hard_cents=2.59508 preserved_cents=18.983 preserved_center_cents=0.933523
+note_transition_cases=96 max_peak_ratio=1.44179 max_correction_sample_step=0.161671
+note_bank_handoffs=144 max_first_sample_handoff_step=3.72529e-09
+research_phase=0 eight_stereo_inserts_48k128_p95_ms=0.532743 callback_cpp_allocations=0
+Tracking release sample=62103 active_hz=0 count=1
+Tracking airy-voice short_drop_bank_releases=0 sustained_silence_releases=1 max_correction_step=0.18
+stereo_detector_voiced_frames=1499 incorrect_f0=0
+phase_scale=1 input_midi=64 target_midi=64 output_cents=0.176379
+phase_scale=2 input_midi=63 target_midi=63 output_cents=-0.321459
+phase_scale=1 input_midi=69 target_midi=69 output_cents=0.412548
+phase_scale=2 input_midi=68 target_midi=68 output_cents=0.106809
+phase_scale=1 input_midi=61 target_midi=62 output_cents=-0.174044
+phase_scale=2 input_midi=61 target_midi=62 output_cents=-0.174044
+PHASE_MODE_EXTENDED_REGRESSION_BEGIN\nrate=44100 target_hz=65.4064 output_cents=-0.00612256 changed_pcm_ms=31.8594
+rate=44100 target_hz=110 output_cents=0.0211386 changed_pcm_ms=21.2698
+rate=44100 target_hz=195.998 output_cents=-0.115501 changed_pcm_ms=13.5374
+rate=44100 target_hz=440 output_cents=-0.636226 changed_pcm_ms=8.75283
+rate=44100 target_hz=830.609 output_cents=-1.82821 changed_pcm_ms=6.93878
+rate=48000 target_hz=65.4064 output_cents=-0.00179984 changed_pcm_ms=32.2917
+rate=48000 target_hz=110 output_cents=-0.0179192 changed_pcm_ms=21.2708
+rate=48000 target_hz=195.998 output_cents=0.0713644 changed_pcm_ms=12.4375
+rate=48000 target_hz=440 output_cents=0.561471 changed_pcm_ms=8.33333
+rate=48000 target_hz=830.609 output_cents=0.892383 changed_pcm_ms=7.22917
+rate=96000 target_hz=65.4064 output_cents=-0.00179998 changed_pcm_ms=32.3021
+rate=96000 target_hz=110 output_cents=-0.0179864 changed_pcm_ms=21.2604
+rate=96000 target_hz=195.998 output_cents=0.0715252 changed_pcm_ms=12.4583
+rate=96000 target_hz=440 output_cents=0.529231 changed_pcm_ms=8.33333
+rate=96000 target_hz=830.609 output_cents=2.36184 changed_pcm_ms=7.21875
+rate=192000 target_hz=65.4064 output_cents=-0.00180537 changed_pcm_ms=32.3073
+rate=192000 target_hz=110 output_cents=-0.0179684 changed_pcm_ms=21.2656
+rate=192000 target_hz=195.998 output_cents=0.0715577 changed_pcm_ms=12.4583
+rate=192000 target_hz=440 output_cents=0.528767 changed_pcm_ms=8.33333
+rate=192000 target_hz=830.609 output_cents=2.35674 changed_pcm_ms=7.21875
+fastest_retune_cases=50 post_detection_target_shift_ms=0.994792 post_detection_first_pcm_delta_ms=0.25
+research_phase=1 eight_stereo_inserts_48k128_p95_ms=0.519681 callback_cpp_allocations=0
+vibrato_dry_cents=18.3755 hard_cents=2.59508 preserved_cents=18.983 preserved_center_cents=0.933523
+note_transition_cases=96 max_peak_ratio=1.45669 max_correction_sample_step=0.0650558
+note_bank_handoffs=144 max_first_sample_handoff_step=3.72529e-09
+Tracking release sample=62103 active_hz=0 count=1
+Tracking airy-voice short_drop_bank_releases=0 sustained_silence_releases=1 max_correction_step=0.0728516
+PHASE_MODE_EXTENDED_REGRESSION_PASS\nSHIPPING_REPLACEMENT_EXTENDED_BEGIN
+rate=44100 target_hz=65.4064 output_cents=-0.0061666 changed_pcm_ms=31.8594
+rate=44100 target_hz=110 output_cents=0.0211242 changed_pcm_ms=21.2698
+rate=44100 target_hz=195.998 output_cents=-0.115915 changed_pcm_ms=13.5374
+rate=44100 target_hz=440 output_cents=-0.628304 changed_pcm_ms=8.75283
+rate=44100 target_hz=830.609 output_cents=-1.84597 changed_pcm_ms=6.93878
+rate=48000 target_hz=65.4064 output_cents=-0.0018114 changed_pcm_ms=32.2917
+rate=48000 target_hz=110 output_cents=-0.0179325 changed_pcm_ms=21.2708
+rate=48000 target_hz=195.998 output_cents=0.0717617 changed_pcm_ms=12.4375
+rate=48000 target_hz=440 output_cents=0.558743 changed_pcm_ms=8.33333
+rate=48000 target_hz=830.609 output_cents=0.977887 changed_pcm_ms=7.22917
+rate=96000 target_hz=65.4064 output_cents=-0.00181132 changed_pcm_ms=32.3021
+rate=96000 target_hz=110 output_cents=-0.018001 changed_pcm_ms=21.2604
+rate=96000 target_hz=195.998 output_cents=0.0718892 changed_pcm_ms=12.4583
+rate=96000 target_hz=440 output_cents=0.529583 changed_pcm_ms=8.33333
+rate=96000 target_hz=830.609 output_cents=2.3667 changed_pcm_ms=7.21875
+rate=192000 target_hz=65.4064 output_cents=-0.00181704 changed_pcm_ms=32.3073
+rate=192000 target_hz=110 output_cents=-0.0179848 changed_pcm_ms=21.2604
+rate=192000 target_hz=195.998 output_cents=0.0719066 changed_pcm_ms=12.4583
+rate=192000 target_hz=440 output_cents=0.529152 changed_pcm_ms=8.33333
+rate=192000 target_hz=830.609 output_cents=2.3622 changed_pcm_ms=7.21875
+fastest_retune_cases=50 post_detection_target_shift_ms=0.994792 post_detection_first_pcm_delta_ms=0.25
+research_phase=0 eight_stereo_inserts_48k128_p95_ms=0.4929 callback_cpp_allocations=0
+vibrato_dry_cents=18.3755 hard_cents=2.58532 preserved_cents=18.9839 preserved_center_cents=0.928767
+note_transition_cases=96 max_peak_ratio=1.20544 max_correction_sample_step=0.0650841
+note_bank_handoffs=144 max_first_sample_handoff_step=1.49012e-08
+Tracking release sample=62103 active_hz=0 count=1
+Tracking airy-voice short_drop_bank_releases=0 sustained_silence_releases=1 max_correction_step=0.0732215
+SHIPPING_REPLACEMENT_EXTENDED_PASS

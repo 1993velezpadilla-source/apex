@@ -1,0 +1,61 @@
+name: APEX manual timing real singing audition
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/VocalTuneCore/**'
+      - 'My DAW/DAW_Core/Tests/VocalTune/**'
+      - '.github/workflows/apex-manual-timing-voice.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: manual-timing-voice-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  manual-voice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Fetch pinned JUCE
+        run: git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git juce-pitch-sdk
+      - name: Cache checksum-pinned CC BY 4.0 Vocadito archive
+        id: voice-cache
+        uses: actions/cache@v4
+        with:
+          path: vocadito.zip
+          key: vocadito-5578807-dea40fd18f14d899643c4ba221b33a46
+      - name: Download licensed singing archive when uncached
+        if: steps.voice-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for url in \
+            'https://zenodo.org/records/5578807/files/vocadito.zip?download=1' \
+            'https://zenodo.org/api/records/5578807/files/vocadito.zip/content'; do
+            rm -f vocadito.zip.part
+            if curl --fail --location --silent --show-error --retry 2 --retry-all-errors \
+              --retry-delay 8 --connect-timeout 40 --max-time 300 "$url" -o vocadito.zip.part && \
+              echo 'dea40fd18f14d899643c4ba221b33a46  vocadito.zip.part' | md5sum --check -; then
+              mv vocadito.zip.part vocadito.zip
+              break
+            fi
+          done
+          test -s vocadito.zip
+      - name: Install measured NumPy version
+        run: python3 -m pip install numpy==2.3.5
+      - name: Build actual offline manual renderer and analysis
+        run: |
+          cmake -S 'My DAW/DAW_Core/Tests/VocalTune' -B build-manual-voice -D JUCE_SOURCE_DIR="${{ github.workspace }}/juce-pitch-sdk" -D CMAKE_BUILD_TYPE=Release
+          cmake --build build-manual-voice --target VocalTuneVoiceProbe --parallel 2
+      - name: Render source, 80-ms timing edit, and combined pitch/time edit
+        run: |
+          python3 'My DAW/DAW_Core/Tests/VocalTune/create_timing_voice_audition.py' --archive vocadito.zip --renderer ./build-manual-voice/VocalTuneVoiceProbe --output manual-timing-audition
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APEX-manual-timing-Vocadito24-audition
+          path: manual-timing-audition/
+          if-no-files-found: error
+          retention-days: 30

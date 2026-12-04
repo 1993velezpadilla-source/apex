@@ -1,0 +1,37 @@
+{
+  "date": "2026-11-30",
+  "code_commit": "054b4db074b718af042fb47a33b1b298bbef99c1",
+  "run_url": "https://github.com/1993velezpadilla-source/apex/actions/runs/46510055296",
+  "jobs": [
+    {
+      "name": "live-dsp",
+      "conclusion": "success"
+    },
+    {
+      "name": "offline-render (windows-2022)",
+      "conclusion": "success"
+    },
+    {
+      "name": "offline-render (ubuntu-24.04)",
+      "conclusion": "success"
+    },
+    {
+      "name": "windows-vst3",
+      "conclusion": "success"
+    }
+  ],
+  "preview": {
+    "artifact_id": 15421978472,
+    "bytes": 2854982,
+    "sha256": "a7a80c20892c6aea7bd4a67dfc6eb12d61ceb49a3b2dce7ef60f57254b1d3178",
+    "expires": "2026-12-30",
+    "url": "https://github.com/1993velezpadilla-source/apex/actions/runs/46510055296/artifacts/15421978472"
+  },
+  "host": {
+    "input_hz": 447.69106452518196,
+    "target_hz": 440,
+    "coarse_crossing_output_hz": 444,
+    "pdc_samples_at_48000": 1920
+  },
+  "quality_status": "Focused engineering checks passed. No 1:1 or artifact-free/hardware/perceptual certification. External manual-note plugin not implemented."
+}

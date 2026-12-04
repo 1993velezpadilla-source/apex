@@ -82,6 +82,7 @@ public:
         pitchActiveSlew_=needsPitchWork_=0.0f;
         controlLeft_=0;
         envelopeL_=envelopeR_=0.0f;
+        detectorChannel_=0;
     }
     void reset() {
         tracker_.reset();
@@ -97,6 +98,7 @@ public:
         pitchActiveSlew_=needsPitchWork_=0.0f;
         controlLeft_=0;
         envelopeL_=envelopeR_=0.0f;
+        detectorChannel_=0;
     }
     int latencySamples() const noexcept {return latency_;}
     ShifterProfile profile() const noexcept {return profile_;}
@@ -226,8 +228,16 @@ public:
                 const float right=channels==2 ? source[1][i] : 0.0f;
                 envelopeL_+=(std::abs(left)-envelopeL_)*envelopeAlpha_;
                 envelopeR_+=(std::abs(right)-envelopeR_)*envelopeAlpha_;
-                const float detectorInput=(channels==2 && envelopeR_>1.2f*envelopeL_)
-                                         ? right : left;
+                // Retain the chosen microphone until its peer is clearly
+                // stronger. A stateless threshold flips polarity repeatedly
+                // when stereo levels hover around 1.2:1, corrupting YIN's
+                // history and making sustained correction drop in and out.
+                if(channels==2) {
+                    const float current=detectorChannel_==0 ? envelopeL_ : envelopeR_;
+                    const float other=detectorChannel_==0 ? envelopeR_ : envelopeL_;
+                    if(other>1.2f*current)detectorChannel_=1u-detectorChannel_;
+                }
+                const float detectorInput=detectorChannel_==1 ? right : left;
                 if(tracker_.push(detectorInput)) {
                     const auto tracked=tracker_.latest();
                     const auto decision=policy_.update(tracked,vs);
@@ -290,6 +300,7 @@ private:
     double rate_=48000.0;
     float target_=0, smooth_=0, frequency_=0, wetSlew_=0,voicedSlew_=0,voicedTarget_=0;
     float envelopeL_=0,envelopeR_=0,pitchActiveSlew_=0,needsPitchWork_=0;
+    unsigned detectorChannel_=0;
     float envelopeAlpha_=0.0f,wetStep_=0.0f,neutralStep_=0.0f;
     int block_=0,channels_=2,latency_=0,delayPosition_=0,delayLength_=1,controlLeft_=0;
     ShifterProfile profile_=ShifterProfile::HighQuality40ms;

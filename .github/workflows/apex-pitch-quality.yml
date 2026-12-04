@@ -1,0 +1,112 @@
+name: APEX pitch render and external VST3
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/VocalTuneCore/**'
+      - 'My DAW/DAW_Core/Source/VocalTuneUI/**'
+      - 'My DAW/DAW_Core/Source/TuneLiveCore/**'
+      - 'My DAW/DAW_Core/Tests/TuneLive/**'
+      - 'My DAW/DAW_Core/Plugins/TuneLive/**'
+      - 'My DAW/DAW_Core/Tests/VocalTune/**'
+      - '.github/workflows/apex-pitch-quality.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pitch-quality-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  live-dsp:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Existing production DSP parameter, bypass and allocation regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test in test_live_control_switch test_no_alloc test_stereo_detector_handoff test_realtime_tracking; do
+            g++ -std=c++17 -O2 -DNDEBUG \
+              -isystem 'My DAW/DAW_Core/Source/ThirdParty' \
+              -isystem 'My DAW/DAW_Core/Source/ThirdParty/signalsmith-stretch' \
+              "My DAW/DAW_Core/Tests/TuneLive/${test}.cpp" -o "${test}"
+            "./${test}" | tee "${test}.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pitch-live-dsp-regressions
+          path: test_*.txt
+          if-no-files-found: warn
+          retention-days: 30
+  offline-render:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Fetch JUCE 8.0.12
+        run: git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git juce-pitch-sdk
+      - name: Configure actual offline worker regression
+        run: cmake -S "My DAW/DAW_Core/Tests/VocalTune" -B build-vocal -D JUCE_SOURCE_DIR="${{ github.workspace }}/juce-pitch-sdk" -D CMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build-vocal --config Release --parallel 2
+      - name: Run render regression
+        run: ctest --test-dir build-vocal -C Release --output-on-failure
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vocal-render-results-${{ matrix.os }}
+          path: build-vocal/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+          retention-days: 30
+  windows-vst3:
+    needs: [offline-render, live-dsp]
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Fetch JUCE 8.0.12
+        run: git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git juce-pitch-sdk
+      - name: Configure VST3 and actual host
+        run: cmake -S "My DAW/DAW_Core/Plugins/TuneLive" -B build-pitch-plugin -G "Visual Studio 17 2022" -A x64 -D JUCE_SOURCE_DIR="${{ github.workspace }}/juce-pitch-sdk" -D CMAKE_POLICY_VERSION_MINIMUM=3.5
+      - name: Build VST3 and actual host
+        run: cmake --build build-pitch-plugin --config Release --target ApexTuneLive_VST3 ApexTuneTracking_VST3 PitchPluginHost VocalTuneGestureRegression --parallel 2
+      - name: Exercise native manual timing pointer/key gestures
+        shell: pwsh
+        run: |
+          & './build-pitch-plugin/VocalTuneGestureRegression_artefacts/Release/VocalTuneGestureRegression.exe'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise compiled external VST3
+        shell: pwsh
+        run: |
+          $bundle=(Resolve-Path 'build-pitch-plugin/ApexTuneLive_artefacts/Release/VST3/APEX Tune Live.vst3').Path
+          $hostExe=(Resolve-Path 'build-pitch-plugin/PitchPluginHost_artefacts/Release/PitchPluginHost.exe').Path
+          & $hostExe $bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tracking=(Resolve-Path 'build-pitch-plugin/ApexTuneTracking_artefacts/Release/VST3/APEX Tune Live Tracking.vst3').Path
+          & $hostExe $tracking 0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Assemble Studio and Tracking preview bundles
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pitch-vst3-preview/licenses/stretch,pitch-vst3-preview/licenses/linear | Out-Null
+          Copy-Item -Recurse 'build-pitch-plugin/ApexTuneLive_artefacts/Release/VST3/APEX Tune Live.vst3' pitch-vst3-preview/
+          Copy-Item -Recurse 'build-pitch-plugin/ApexTuneTracking_artefacts/Release/VST3/APEX Tune Live Tracking.vst3' pitch-vst3-preview/
+          Copy-Item 'My DAW/DAW_Core/Plugins/TuneLive/README.md' pitch-vst3-preview/
+          Copy-Item 'My DAW/DAW_Core/Source/ThirdParty/signalsmith-stretch/LICENSE.txt' pitch-vst3-preview/licenses/stretch/
+          Copy-Item 'My DAW/DAW_Core/Source/ThirdParty/signalsmith-linear/LICENSE.txt' pitch-vst3-preview/licenses/linear/
+      - name: Package preview only after hosted regression passes
+        uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Tune-Live-VST3-Windows-x64-PREVIEW
+          path: pitch-vst3-preview/
+          if-no-files-found: error
+          retention-days: 30

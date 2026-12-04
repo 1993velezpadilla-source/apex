@@ -25,7 +25,7 @@
 
 namespace apex { namespace vocaltune {
 
-class ApexTunePitchTraceComponent : public juce::Component
+class ApexTunePitchTraceComponent : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     ApexTunePitchTraceComponent();
@@ -97,14 +97,14 @@ private:
     juce::Point<float> marqueeStart_;
     juce::Point<float> marqueeCurrent_;
 
-    enum class DragMode { None, NotePitch, NoteTime, TrimLeft, TrimRight, Marquee, Scrollbar };
+    enum class DragMode { None, NotePitch, NoteTime, TrimLeft, TrimRight, SeparationLeft, SeparationRight, Marquee, Scrollbar };
     DragMode  dragMode_      = DragMode::None;
     int       trimNoteIndex_ = -1;
-    int64_t   trimOrigStart_ = 0;
-    int64_t   trimOrigEnd_   = 0;
+    int64_t trimOrigStart_ = 0, trimOrigEnd_ = 0;
     float     trimStartX_    = 0.0f;
-    std::vector<int64_t> dragStartNoteStarts_;
-    std::vector<int64_t> dragStartNoteEnds_;
+    std::vector<ApexTuneTimeAnchor> dragStartTimeMap_;
+    std::vector<int64_t> dragTimeBoundaries_;
+    bool timeMapUsable_ = false;
     float     timeDragStartX_ = 0.0f;
 
     int findEdgeAt (juce::Point<float> p, bool& isLeft) const;
@@ -122,6 +122,9 @@ private:
     float yToMidi    (float y)    const noexcept;
     float sampleToX  (int64_t s)  const noexcept;
     int64_t xToSample(float x)    const noexcept;
+    float outputSampleToX(double s) const noexcept;
+    int64_t xToOutputSample(float x) const noexcept;
+    void dragTimeTo(float x, float startX);
     juce::Rectangle<float> getScrollbarThumbBounds() const noexcept;
 
     // Returns index of note under (x,y), or -1.

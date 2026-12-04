@@ -1,0 +1,121 @@
+PASS move builds a valid bounded monotone map
+PASS note moves while retaining duration
+PASS outer neighbors stay fixed
+PASS forward/inverse map includes exact endpoints
+PASS shared edge stretches adjacent notes without moving the far edge
+PASS group clamp preserves relative positions
+PASS fixed source endpoints cannot be displaced
+PASS second gesture uses previously edited map
+PASS zero delta preserves snapshot exactly
+PASS whole-note movement preserves timing anchors inside previously merged notes
+PASS note split retains source-to-output timing
+PASS schema2 XML roundtrip retains timing and source decisions
+PASS schema1 projects migrate to identity
+PASS state snapshot restores original timing
+PASS timing without pitch analysis retains exact frame count
+timing rate=44100 block=32 source=22050 expected=30870 actual=30862 peak=0.535465
+timing rate=44100 block=32 source=66150 expected=74970 actual=74970 peak=-0.520335
+timing rate=44100 block=32 source=88163 expected=88178 actual=88178 peak=0.29291
+PASS moved transients and drained tail follow map within 2ms
+PASS time-stretched PCM is finite
+PASS timing without pitch analysis retains exact frame count
+timing rate=44100 block=257 source=22050 expected=30870 actual=30861 peak=0.612044
+timing rate=44100 block=257 source=66150 expected=74970 actual=74970 peak=-0.503343
+timing rate=44100 block=257 source=88163 expected=88178 actual=88179 peak=0.294407
+PASS moved transients and drained tail follow map within 2ms
+PASS time-stretched PCM is finite
+PASS timing without pitch analysis retains exact frame count
+timing rate=44100 block=512 source=22050 expected=30870 actual=30862 peak=0.515266
+timing rate=44100 block=512 source=66150 expected=74970 actual=74970 peak=-0.457863
+timing rate=44100 block=512 source=88163 expected=88178 actual=88178 peak=0.212331
+PASS moved transients and drained tail follow map within 2ms
+PASS time-stretched PCM is finite
+PASS explicit identity timing preserves exact PCM
+PASS time map composes with note pitch/formant render
+pitch rate=44100 correction=0 hz=219.999 cents=-0.00432144
+PASS independent F0 remains within 20 cents in stretched/compressed spans
+pitch rate=44100 correction=0 hz=220 cents=-0.00305445
+PASS independent F0 remains within 20 cents in stretched/compressed spans
+PASS time map composes with note pitch/formant render
+pitch rate=44100 correction=1 hz=247.895 cents=6.67271
+PASS independent F0 remains within 20 cents in stretched/compressed spans
+pitch rate=44100 correction=1 hz=247.895 cents=6.67148
+PASS independent F0 remains within 20 cents in stretched/compressed spans
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS timing without pitch analysis retains exact frame count
+timing rate=48000 block=32 source=24000 expected=33600 actual=33597 peak=0.529182
+timing rate=48000 block=32 source=72000 expected=81600 actual=81600 peak=-0.520973
+timing rate=48000 block=32 source=95963 expected=95978 actual=95978 peak=0.249673
+PASS moved transients and drained tail follow map within 2ms
+PASS time-stretched PCM is finite
+PASS timing without pitch analysis retains exact frame count
+timing rate=48000 block=257 source=24000 expected=33600 actual=33603 peak=-0.573679
+timing rate=48000 block=257 source=72000 expected=81600 actual=81600 peak=-0.508013
+timing rate=48000 block=257 source=95963 expected=95978 actual=95978 peak=0.3381
+PASS moved transients and drained tail follow map within 2ms
+PASS time-stretched PCM is finite
+PASS timing without pitch analysis retains exact frame count
+timing rate=48000 block=512 source=24000 expected=33600 actual=33603 peak=-0.448039
+timing rate=48000 block=512 source=72000 expected=81600 actual=81600 peak=-0.49866
+timing rate=48000 block=512 source=95963 expected=95978 actual=95978 peak=0.225023
+PASS moved transients and drained tail follow map within 2ms
+PASS time-stretched PCM is finite
+PASS explicit identity timing preserves exact PCM
+PASS time map composes with note pitch/formant render
+pitch rate=48000 correction=0 hz=220 cents=-0.00310777
+PASS independent F0 remains within 20 cents in stretched/compressed spans
+pitch rate=48000 correction=0 hz=220 cents=-0.00199517
+PASS independent F0 remains within 20 cents in stretched/compressed spans
+PASS time map composes with note pitch/formant render
+pitch rate=48000 correction=1 hz=247.72 cents=5.44587
+PASS independent F0 remains within 20 cents in stretched/compressed spans
+pitch rate=48000 correction=1 hz=247.719 cents=5.43894
+PASS independent F0 remains within 20 cents in stretched/compressed spans
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS timing without pitch analysis retains exact frame count
+timing rate=96000 block=32 source=48000 expected=67200 actual=67200 peak=0.530637
+timing rate=96000 block=32 source=144000 expected=163200 actual=163200 peak=-0.520973
+timing rate=96000 block=32 source=191963 expected=191978 actual=191978 peak=0.247246
+PASS moved transients and drained tail follow map within 2ms
+PASS time-stretched PCM is finite
+PASS timing without pitch analysis retains exact frame count
+timing rate=96000 block=257 source=48000 expected=67200 actual=67197 peak=-0.530509
+timing rate=96000 block=257 source=144000 expected=163200 actual=163200 peak=-0.513763
+timing rate=96000 block=257 source=191963 expected=191978 actual=191978 peak=0.318818
+PASS moved transients and drained tail follow map within 2ms
+PASS time-stretched PCM is finite
+PASS timing without pitch analysis retains exact frame count
+timing rate=96000 block=512 source=48000 expected=67200 actual=67200 peak=0.480505
+timing rate=96000 block=512 source=144000 expected=163200 actual=163200 peak=-0.506623
+timing rate=96000 block=512 source=191963 expected=191978 actual=191978 peak=0.282785
+PASS moved transients and drained tail follow map within 2ms
+PASS time-stretched PCM is finite
+PASS explicit identity timing preserves exact PCM
+PASS time map composes with note pitch/formant render
+pitch rate=96000 correction=0 hz=220 cents=-0.00308133
+PASS independent F0 remains within 20 cents in stretched/compressed spans
+pitch rate=96000 correction=0 hz=220 cents=-0.0023002
+PASS independent F0 remains within 20 cents in stretched/compressed spans
+PASS time map composes with note pitch/formant render
+pitch rate=96000 correction=1 hz=247.72 cents=5.44596
+PASS independent F0 remains within 20 cents in stretched/compressed spans
+pitch rate=96000 correction=1 hz=247.719 cents=5.43849
+PASS independent F0 remains within 20 cents in stretched/compressed spans
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS invalid reversed/duplicate/out-of-range/extreme map cannot publish PCM
+PASS sub-window timed clips retain nonzero finite output and exact length
+PASS sub-window timed clips retain nonzero finite output and exact length
+PASS sub-window timed clips retain nonzero finite output and exact length
+PASS sub-window timed clips retain nonzero finite output and exact length
+TIME_MAP_CHECKS 81 failures=0

@@ -1,0 +1,8 @@
+2026-11-30T21:27:34.6733201Z hosted_output_hz=444 energy=879.939
+2026-11-30T21:27:34.6733969Z hosted_fine_hz=443.785 residual_cents=14.8301 pdc_samples=1920
+2026-11-30T21:27:34.6734536Z PASS real VST3 scan/load/PDC/controls/state/wet/editor
+2026-11-30T21:27:34.8649077Z hosted_output_hz=440 energy=960.071
+2026-11-30T21:27:34.8649749Z hosted_fine_hz=440.035 residual_cents=0.1385 pdc_samples=0
+2026-11-30T21:27:34.8650333Z tracking_same_sample_impulse_gain=1
+2026-11-30T21:27:34.8650861Z PASS real VST3 scan/load/PDC/controls/state/wet/editor
+2026-11-30T21:27:37.1199130Z Artifact download URL: https://github.com/1993velezpadilla-source/apex/actions/runs/46515307556/artifacts/15426051989

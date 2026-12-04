@@ -1,0 +1,53 @@
+{
+  "reviewed_date": "2026-11-30",
+  "implementation": [
+    {
+      "name": "APEX VocalTune and TuneLive",
+      "origin": "Existing source in this repository; original APEX changes in PR #185",
+      "role": "Manual note editor, offline renderer, automatic pitch correction and plugin wrapper"
+    },
+    {
+      "name": "Signalsmith Stretch",
+      "url": "https://github.com/Signalsmith-Audio/signalsmith-stretch",
+      "commit": "57b93f4e9206a089a45387eaa39bdc9f310d3308",
+      "license": "MIT",
+      "role": "Existing spectral pitch/formant processing dependency"
+    },
+    {
+      "name": "Signalsmith Linear",
+      "url": "https://github.com/Signalsmith-Audio/linear",
+      "commit": "88c701ce8d581946de5ee587848cde4a572ed6b5",
+      "license": "MIT",
+      "role": "Existing FFT/STFT dependency"
+    },
+    {
+      "name": "JUCE",
+      "url": "https://github.com/juce-framework/JUCE",
+      "tag": "8.0.12",
+      "commit": "29396c22c93392d6738e021b83196283d6e4d850",
+      "license": "JUCE 8 license terms; see upstream LICENSE.md",
+      "role": "Actual core/audio libraries for tests and GUI/VST3 framework for plugin"
+    }
+  ],
+  "authorized_company_source_for_future_integration": [
+    {
+      "name": "Celemony ARA SDK / API / Library / Examples",
+      "url": "https://github.com/Celemony/ARA_SDK",
+      "api": "https://github.com/Celemony/ARA_API",
+      "library": "https://github.com/Celemony/ARA_Library",
+      "license": "Apache-2.0 for ARA API/Library/Examples; companion API licenses apply separately",
+      "role": "Official source for host/plugin random-access audio integration",
+      "status": "Reference only; not vendored, linked or implemented by this checkpoint",
+      "limitation": "ARA does not supply Melodyne's proprietary pitch detection, editing/resynthesis engine or polyphonic separation. Use a tagged public SDK release when implementing."
+    }
+  ],
+  "behavior_references": [
+    "https://helpcenter.celemony.com/M5/doc/melodyneStudio5/en/M5tour_ToolPitch_2",
+    "https://helpcenter.celemony.com/M5/doc/melodyneStudio5/en/M5tour_ToolModulationDrift_2",
+    "https://helpcenter.celemony.com/M5/doc/melodyneStudio5/en/M5tour_ToolFormants",
+    "https://help.antarestech.com/hc/en-us/articles/53453475818004-AutoTune-Advanced-FAQ",
+    "https://www.antarestech.com/documentation/autotune-2026"
+  ],
+  "requested_discovery_page": "https://github.com/topics/reverse-engineer-anything",
+  "company_dsp_source_status": "No Antares or Celemony proprietary DSP source was supplied or obtained. No leaked code, copied brand assets or license bypass was used."
+}

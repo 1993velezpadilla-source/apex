@@ -1,0 +1,28 @@
+{
+  "run": 46517113105,
+  "qa_commit": "609d55bc9576f0c5f23de47bb4a593dbd7c080ba",
+  "runtime_commit": "8c5fdf03e1420bd2e3b0bb721aafdf5c724a45a7",
+  "status": "success",
+  "job_id": 142195587428,
+  "artifacts": [
+    {
+      "id": 15425444078,
+      "name": "mobile-spectral-real-singers-aligned-ab",
+      "digest": "sha256:63f679847fc215bc698f73bf3de3e5c0fb90ff9015dd1fb0b3018b83cf7f3a4e",
+      "expires": "2026-12-14T21:32:03Z"
+    },
+    {
+      "id": 15424244233,
+      "name": "apex-tune-real-vocadito-human-vocal-ab",
+      "digest": "sha256:80175873aad39080889b9e66771d5968f30238d0c8721f4b343dacabdaf4356b",
+      "expires": "2026-12-07T21:32:50Z"
+    },
+    {
+      "id": 15424064255,
+      "name": "tracking-taper-real-voice-ab",
+      "digest": "sha256:986d73f88704b470860f2aa839ef06484e4664bbea7cf920f08ef5567b8ba587",
+      "expires": "2026-12-14T21:32:15Z"
+    }
+  ],
+  "limits": "Not a commercial-reference, human-listening or physical-device equivalence certificate."
+}
