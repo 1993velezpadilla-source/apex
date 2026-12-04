@@ -145,18 +145,18 @@ struct Pilot {
         c.drained=true;
         check(!bank.commit(c,key,scratch)); // old block/revision: never publish
         check(c.spent);
-        check(bank.repair(c,0,0,true));
-        ticket=0;++stats.stale;++stats.repairs;
+        // Drained but stale: repair only if a new candidate is admitted.
+        ticket=0;++stats.stale;
     }
     void resetHistory(){
         bank.reset();pos=0;++stats.reset;
         if(!ticket){
             c.synchronized=false;c.drained=true;
-            check(bank.repair(c,0,0,true));++stats.repairs;
         }
     }
     void submit(Key key,const Input& in){
         check(!ticket);
+        if(!c.synchronized){check(bank.repair(c,0,0,true));++stats.repairs;}
         check(bank.stage(c,key,in));
         check(pool.submit(ticket));++stats.submitted;
     }
@@ -187,8 +187,7 @@ struct Pilot {
             if(ticket&&!same(c.key,key))++stats.busy;
             bank.fallback(in,out);++stats.fallback;
             if(!ticket){
-                c.synchronized=false;c.drained=true;
-                check(bank.repair(c,pos,in.count,false));++stats.repairs;
+                c.synchronized=false;c.drained=true; // leave dirty until next admission
             }
         }
         pos=(pos+in.count)%capacity;
@@ -275,13 +274,13 @@ void run(unsigned count,bool adaptive){
     check(p.stats.reset==blocks/16&&p.stats.stale==late);
     check(allocations.load()==0&&frees.load()==0);
     check(pcm==U(blocks)*routes*2*count&&probe==pcm);
-    if(adaptive&&count<128)check(attempts==0&&denied==blocks&&p.stats.fallback==blocks);
+    if(adaptive&&count<128)check(attempts==0&&denied==blocks&&p.stats.fallback==blocks&&p.stats.repairs==0);
     if(!adaptive)check(forcedAttempts==blocks/16&&denied==0&&attempts==blocks-2*(blocks/16));
     if(adaptive&&count>=128)check(attempts>0&&denied>=8&&attempts<blocks-2*(blocks/16));
     std::sort(times.begin(),times.end());
-    std::printf("PDC_ADMISSION policy=%s frames=%u blocks=%u checks=%llu pcm=%llu probe=%llu attempts=%u late=%u accepted=%u denied=%u fallback=%u stale=%u resets=%u cpu_us_block=%.3f p99_us=%.3f max_us=%.3f over=%u allocations=%llu frees=%llu failures=0\n",
+    std::printf("PDC_ADMISSION policy=%s frames=%u blocks=%u checks=%llu pcm=%llu probe=%llu attempts=%u late=%u accepted=%u denied=%u fallback=%u stale=%u resets=%u repairs=%u cpu_us_block=%.3f p99_us=%.3f max_us=%.3f over=%u allocations=%llu frees=%llu failures=0\n",
         adaptive?"adaptive":"always",count,blocks,(unsigned long long)checks,(unsigned long long)pcm,(unsigned long long)probe,
-        attempts,late,p.stats.accepted,denied,p.stats.fallback,p.stats.stale,p.stats.reset,cpuUs,times[253],times.back(),over,
+        attempts,late,p.stats.accepted,denied,p.stats.fallback,p.stats.stale,p.stats.reset,p.stats.repairs,cpuUs,times[253],times.back(),over,
         (unsigned long long)allocations.load(),(unsigned long long)frees.load());
     checks=pcm=probe=0;
 }
