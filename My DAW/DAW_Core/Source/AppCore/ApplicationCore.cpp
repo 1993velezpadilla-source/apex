@@ -1828,7 +1828,21 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
     markStage (CallbackStageMonitorTrim);
 
     audioEngine_.setPostFaderRecordCaptureEnabled(recordingCallbackScope.shouldCapture());
-    audioEngine_.process(bufferToFill);
+    {
+        AudioEngine::PlaylistNativeShadowCounters nativeShadow;
+        // Existing diagnostic opt-in; scope only the single native dispatch.
+        // No QA profile, ticket, worker or production admission override.
+        const AudioEngine::ScopedPlaylistNativeShadow observe(
+            audioEngine_,stageAudit?&nativeShadow:nullptr);
+        audioEngine_.process(bufferToFill);
+        if(stageAudit)
+        {
+            nativeShadowCallbacks_.fetch_add(1,std::memory_order_relaxed);
+            nativeShadowIndependent_.fetch_add(nativeShadow.independentCalls,std::memory_order_relaxed);
+            nativeShadowStartups_.fetch_add(nativeShadow.startupCalls,std::memory_order_relaxed);
+            nativeShadowSamples_.fetch_add(nativeShadow.startupSamples,std::memory_order_relaxed);
+        }
+    }
     audioEngine_.setPostFaderRecordCaptureEnabled(false);
     markStage (CallbackStageEngine);
 

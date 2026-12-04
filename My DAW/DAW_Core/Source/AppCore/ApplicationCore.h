@@ -686,6 +686,20 @@ public:
                 shadowCandidate_.load(std::memory_order_relaxed)};
     }
 
+    // Diagnostic totals for native graph dispatches only. Independent
+    // relaxed reads can straddle a callback; counters wrap modulo 2^32.
+    struct PlaylistNativeShadowTotals
+    {
+        uint32_t callbacks, independentCalls, startupCalls, startupSamples;
+    };
+    PlaylistNativeShadowTotals getPlaylistNativeShadowTotals() const noexcept
+    {
+        return {nativeShadowCallbacks_.load(std::memory_order_relaxed),
+                nativeShadowIndependent_.load(std::memory_order_relaxed),
+                nativeShadowStartups_.load(std::memory_order_relaxed),
+                nativeShadowSamples_.load(std::memory_order_relaxed)};
+    }
+
     void setCallbackStageTimingArmed (bool armed) noexcept
     {
         callbackStageTimingArmed_.store (armed, std::memory_order_release);
@@ -703,6 +717,8 @@ private:
                   "Shadow callback counters must be lock free");
     std::atomic<uint32_t> shadowOuterBlocked_{0}, shadowKnownLegacy_{0},
                           shadowIncomplete_{0}, shadowCandidate_{0};
+    std::atomic<uint32_t> nativeShadowCallbacks_{0}, nativeShadowIndependent_{0},
+                          nativeShadowStartups_{0}, nativeShadowSamples_{0};
 
 public:
 
