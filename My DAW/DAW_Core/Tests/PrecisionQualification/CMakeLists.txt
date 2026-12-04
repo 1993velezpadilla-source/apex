@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(PrecisionQualification LANGUAGES CXX)
+project(PrecisionQualification VERSION 3.0.1 LANGUAGES CXX)
 if(NOT EXISTS "${JUCE_ROOT}/CMakeLists.txt")
   message(FATAL_ERROR "Provide the pinned, materialized JUCE_ROOT")
 endif()
