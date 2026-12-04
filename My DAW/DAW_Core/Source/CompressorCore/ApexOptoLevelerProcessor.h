@@ -144,6 +144,7 @@ public:
         dsp_.prepare(sampleRate);
         vu_.prepare(sampleRate);
         monitoringActive_ = params_[Monitoring]->getUnits() > 0.5f;
+        monitoringPendingStop_.store(false, std::memory_order_release);
         dsp_.setZeroLatencyMode(monitoringActive_);
         dsp_.setParameters(readParameters());
         meterReductionDb_.store(0.0f,std::memory_order_relaxed);
@@ -182,12 +183,10 @@ public:
                 monitoringPendingStop_.store(true, std::memory_order_release);
             }
         }
-        else if (monitoringPendingStop_.load(std::memory_order_acquire)
-                 && knownTransport && !playing)
+        else
         {
-            monitoringActive_ = requestedMonitoring;
-            dsp_.setZeroLatencyMode(monitoringActive_);
-            setLatencySamples(dsp_.latencySamples());
+            // Returning to the active mode cancels the deferred request.
+            // Do not reset the delay line for a no-op, even after STOP.
             monitoringPendingStop_.store(false, std::memory_order_release);
         }
         dsp_.setParameters(readParameters());

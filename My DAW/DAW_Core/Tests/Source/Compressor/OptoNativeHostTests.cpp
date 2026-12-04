@@ -842,7 +842,7 @@ public:
         {
             auto* named=dynamic_cast<juce::AudioProcessorParameterWithID*>(
                 base->getParameters()[i]);
-            expect(named != nullptr, "all nine params support stable host IDs");
+            expect(named != nullptr, "all ten params support stable host IDs");
         }
         beginTest("A single optical plugin exposes three host-automatable voicings");
         auto& voice=processor->getParameterAt(APEX::Compressor::Voicing);
@@ -1059,6 +1059,89 @@ public:
         expectEquals(static_cast<int>(restored.getParameterAt(
             APEX::Compressor::Voicing).getUnits()),2,
             "FAST/CLASSIC/SLOW must survive session save-close-reopen");
+
+        beginTest("Opto monitoring deferral, cancellation, continuity and reprepare");
+        {
+            DAW::HostPlayheadCore playhead;
+            DAW::PluginTransportSnapshot transport;
+            transport.sampleRate=48000.0;
+            transport.isPlaying=true;
+            playhead.updateSnapshot(transport);
+            OptoProcessor live;
+            live.setPlayHead(&playhead);
+            auto& monitoring=live.getParameterAt(APEX::Compressor::Monitoring);
+            monitoring.setValue(0.f);
+            live.getParameterAt(APEX::Compressor::Mix).setValue(0.f);
+            live.prepareToPlay(48000.0,128);
+            juce::AudioBuffer<float> audio(2,128);
+            juce::MidiBuffer events;
+            const auto processConstant=[&]()
+            {
+                for(int n=0;n<audio.getNumSamples();++n)
+                {
+                    audio.setSample(0,n,0.45f);
+                    audio.setSample(1,n,-0.25f);
+                }
+                live.processBlock(audio,events);
+            };
+            expectEquals(live.getLatencySamples(),87);
+            processConstant(); // prime the reference delay
+            monitoring.setValue(1.f);
+            processConstant();
+            expect(live.isMonitoringModePendingStop());
+            expectEquals(live.getLatencySamples(),87);
+            monitoring.setValue(0.f);
+            processConstant();
+            expect(!live.isMonitoringModePendingStop(),
+                   "Returning to the active mode must cancel immediately");
+            transport.isPlaying=false;
+            playhead.updateSnapshot(transport);
+            processConstant();
+            expectEquals(live.getLatencySamples(),87);
+            for(int n=0;n<audio.getNumSamples();++n)
+            {
+                expectWithinAbsoluteError(audio.getSample(0,n),0.45f,1.e-6f);
+                expectWithinAbsoluteError(audio.getSample(1,n),-0.25f,1.e-6f);
+            }
+            transport.isRecording=true;
+            playhead.updateSnapshot(transport);
+            monitoring.setValue(1.f);
+            processConstant();
+            expect(live.isMonitoringModePendingStop());
+            expectEquals(live.getLatencySamples(),87,
+                         "Recording must defer a latency change even without PLAY");
+            transport.isRecording=false;
+            playhead.updateSnapshot(transport);
+            processConstant();
+            expect(!live.isMonitoringModePendingStop());
+            expectEquals(live.getLatencySamples(),0);
+            expectWithinAbsoluteError(audio.getSample(0,0),0.45f,1.e-6f);
+            juce::MemoryBlock monitorState;
+            live.getStateInformation(monitorState);
+            OptoProcessor restoredMonitor;
+            restoredMonitor.setStateInformation(monitorState.getData(),
+                                               static_cast<int>(monitorState.getSize()));
+            restoredMonitor.prepareToPlay(48000.0,128);
+            expectEquals(restoredMonitor.getLatencySamples(),0);
+            expect(!restoredMonitor.isMonitoringModePendingStop());
+            restoredMonitor.releaseResources();
+
+            transport.isPlaying=true;
+            playhead.updateSnapshot(transport);
+            monitoring.setValue(0.f);
+            processConstant();
+            expect(live.isMonitoringModePendingStop());
+            expectEquals(live.getLatencySamples(),0);
+            live.releaseResources();
+            transport.isPlaying=false;
+            playhead.updateSnapshot(transport);
+            live.prepareToPlay(48000.0,128);
+            expectEquals(live.getLatencySamples(),87);
+            expect(!live.isMonitoringModePendingStop(),
+                   "A new preparation consumes the requested mode and clears stale state");
+            live.releaseResources();
+            live.setPlayHead(nullptr);
+        }
 
         beginTest("Actual APEX PluginChain insert/process/save/reopen with native Opto 2A");
         {
