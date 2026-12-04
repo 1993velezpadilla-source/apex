@@ -114,10 +114,10 @@ double correlation (const std::vector<float>& a, const std::vector<float>& b, si
     return ab / std::sqrt (std::max (1.0e-30, aa * bb));
 }
 
-bool writeWav24 (const char* path, int channels, int sampleRate,
-                 const std::vector<float>& left, const std::vector<float>& right)
+bool writeWavFloat (const char* path, int channels, int sampleRate,
+                    const std::vector<float>& left, const std::vector<float>& right)
 {
-    const int bytes = 3;
+    const int bytes = 4;
     const unsigned dataSize = (unsigned) (left.size() * (size_t) channels * (size_t) bytes);
     std::vector<unsigned char> h (44, 0);
     auto put16 = [&] (size_t p, unsigned v) { h[p] = (unsigned char) (v & 0xff); h[p + 1] = (unsigned char) ((v >> 8) & 0xff); };
@@ -126,12 +126,12 @@ bool writeWav24 (const char* path, int channels, int sampleRate,
     put32 (4, 36 + dataSize);
     std::memcpy (h.data() + 8, "WAVEfmt ", 8);
     put32 (16, 16);
-    put16 (20, 1);
+    put16 (20, 3);
     put16 (22, (unsigned) channels);
     put32 (24, (unsigned) sampleRate);
     put32 (28, (unsigned) sampleRate * (unsigned) channels * (unsigned) bytes);
     put16 (32, (unsigned) channels * (unsigned) bytes);
-    put16 (34, 24);
+    put16 (34, 32);
     std::memcpy (h.data() + 36, "data", 4);
     put32 (40, dataSize);
     FILE* f = std::fopen (path, "wb");
@@ -141,10 +141,8 @@ bool writeWav24 (const char* path, int channels, int sampleRate,
     {
         for (int c = 0; c < channels; ++c)
         {
-            const double v = std::clamp ((double) (c == 0 ? left[i] : right[i]), -1.0, 1.0);
-            const int32_t s = (int32_t) std::lround (v * 8388607.0);
-            unsigned char b[3] = { (unsigned char) (s & 0xff), (unsigned char) ((s >> 8) & 0xff), (unsigned char) ((s >> 16) & 0xff) };
-            std::fwrite (b, 1, 3, f);
+            const float v = (c == 0 ? left[i] : right[i]);
+            std::fwrite (&v, 1, 4, f);
         }
     }
     std::fclose (f);
@@ -216,7 +214,7 @@ int main (int argc, char** argv)
     }
     const double errRms = std::sqrt (errSum / (double) std::max<size_t> (1, count));
     const double corr = ab / std::sqrt (std::max (1.0e-30, aa * bb));
-    if (outWav != nullptr) writeWav24 (outWav, 2, dry.sampleRate, outL, outR);
+    if (outWav != nullptr) writeWavFloat (outWav, 2, dry.sampleRate, outL, outR);
     std::printf ("{\n  \"sample_rate\": %d,\n"
                  "  \"latency_samples\": %d,\n  \"dry_rms\": %.9g,\n  \"reference_rms\": %.9g,\n"
                  "  \"core_rms\": %.9g,\n  \"core_vs_reference_rms_db\": %.3f,\n"

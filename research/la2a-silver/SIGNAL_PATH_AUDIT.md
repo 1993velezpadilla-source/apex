@@ -15,6 +15,7 @@ Source: `My DAW/DAW_Core/Source/CompressorCore`.
 -> gain cell (`dbToGain(-gainReductionDb_)`)
 -> optional Color (`color`, PR-dependent drive and makeup)
 -> Gain parameter
+-> optional Color-only post-gain soft clip + smoothed makeup
 -> Mix / active bypass crossfade
 -> output.
 
@@ -31,7 +32,7 @@ and now has an editor control; enabling it calls
 - Full APEX Windows Debug + Release integration passed in GitHub Actions run
   `47242349675` (both jobs success).
 - Standalone MSVC DSP tests 11/11 PASS.
-- Core CI passes `47217630564`, `47217653954`, `47241027558`.
+- Core CI passes `47217630564`, `47217653954`, `47241027558`, `47273440348`. Stage 126.1 core CI is recorded after push.
 
 ## Remaining
 

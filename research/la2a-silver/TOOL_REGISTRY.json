@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-03",
+  "generated": "2026-12-04",
   "stage": 116,
   "machine": {
     "name": "Lenovo Legion Go",
@@ -84,14 +84,16 @@
         "offline_audio_render",
         "parameter_set",
         "goertzel_thd",
-        "recovery_envelope"
+        "recovery_envelope",
+        "float32_wav_export",
+        "no_export_clipping"
       ]
     },
     {
       "name": "apex-analysis",
       "status": "PRESENT",
       "path": "tools/apex-analysis",
-      "commands": ["latency <dry.wav> <wet.wav>", "collect <evidenceDir> <out.json>", "opto-core-test.exe", "compare-core.mjs", "opto-bench.exe", "opto-harmonics.exe", "opto-wav-compare.exe (color/out/lookahead args)", "parse-harmonics.mjs", "collect-dynamics.mjs", "fingerprint.mjs"]
+      "commands": ["latency <dry.wav> <wet.wav>", "collect <evidenceDir> <out.json>", "opto-core-test.exe", "compare-core.mjs", "opto-bench.exe", "opto-harmonics.exe", "opto-wav-compare.exe (color/out/lookahead args)", "parse-harmonics.mjs", "collect-dynamics.mjs", "fingerprint.mjs", "float32_wav_analysis", "peak_rms_dc", "clipping_detection", "latency_alignment"]
     },
     {
       "name": "apex-rea-bridge",

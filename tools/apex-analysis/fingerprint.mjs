@@ -11,6 +11,8 @@ const dryPath = opt("--dry", "");
 const wetPath = opt("--wet", "");
 const freq = Number(opt("--freq", "1000"));
 const outPath = opt("--out", "");
+const channel = Number(opt("--channel", "0"));
+const latency = Number(opt("--latency", "0"));
 
 function readWav (p) {
   const b = fs.readFileSync(p);
@@ -29,39 +31,55 @@ function readWav (p) {
   }
   const bytes = bits / 8;
   const n = Math.floor(data / (bytes * ch));
-  const a = new Float64Array(n);
+  const all = [];
+  for (let c = 0; c < ch; ++c) all.push(new Float64Array(n));
+  let clipped = 0;
   for (let i = 0; i < n; ++i) {
-    const p = off + i * bytes * ch;
-    let v = 0;
-    if (fmt === 3 && bits === 32) {
-      v = b.readFloatLE(p);
-    } else if (bits === 24) {
-      v = (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16));
-      if (v & 0x800000) v |= ~0xffffff;
-      v = v / 8388608;
-    } else if (bits === 16) {
-      v = b.readInt16LE(p) / 32768;
-    } else if (bits === 32) {
-      v = b.readInt32LE(p) / 2147483648;
+    for (let c = 0; c < ch; ++c) {
+      const p = off + (i * ch + c) * bytes;
+      let v = 0;
+      if (fmt === 3 && bits === 32) {
+        v = b.readFloatLE(p);
+      } else if (fmt === 3 && bits === 64) {
+        v = b.readDoubleLE(p);
+      } else if (bits === 24) {
+        v = (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16));
+        if (v & 0x800000) v |= ~0xffffff;
+        v = v / 8388608;
+      } else if (bits === 16) {
+        v = b.readInt16LE(p) / 32768;
+      } else if (bits === 32) {
+        v = b.readInt32LE(p) / 2147483648;
+      }
+      if (fmt !== 3 && Math.abs(v) >= 0.99999) ++clipped;
+      all[c][i] = v;
     }
-    a[i] = v;
   }
-  return { a, sr };
+  const ci = Math.max(0, Math.min(ch - 1, channel));
+  return { a: all[ci], channels: all, ch, sr, bits, fmt, clipped };
+}
+function stats (a) {
+  let peak = 0, sum = 0, dc = 0;
+  for (const v of a) { const x = Math.abs(v); if (x > peak) peak = x; sum += v * v; dc += v; }
+  return { peak, peak_dbfs: 20 * Math.log10(Math.max(peak, 1e-30)),
+           rms_dbfs: 10 * Math.log10(Math.max(sum / Math.max(1, a.length), 1e-30)),
+           dc_offset: dc / Math.max(1, a.length) };
 }
 
 const dry = readWav(dryPath);
 const wet = readWav(wetPath);
 const sr = wet.sr;
 const start = Math.floor(sr * 0.5);
-const n = Math.min(dry.a.length, wet.a.length) - start;
+const shift = Math.max(0, Math.round(latency));
+const n = Math.min(dry.a.length, wet.a.length - shift) - start;
 if (n < sr * 0.5) throw new Error("short signal");
 
 const win = (i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1));
-const proj = (sig, h) => {
+const proj = (sig, h, off = 0) => {
   let re = 0, im = 0;
   for (let i = 0; i < n; ++i) {
     const w = win(i);
-    const v = sig[start + i] * w;
+    const v = sig[start + i + off] * w;
     re += v * Math.cos((2 * Math.PI * h * freq * i) / sr);
     im += v * Math.sin((2 * Math.PI * h * freq * i) / sr);
   }
@@ -70,11 +88,11 @@ const proj = (sig, h) => {
 
 const rows = [];
 const d1 = proj(dry.a, 1);
-const w1 = proj(wet.a, 1);
+const w1 = proj(wet.a, 1, shift);
 for (let h = 1; h <= 15; ++h) {
   if (h * freq >= sr / 2) break;
   const d = proj(dry.a, h);
-  const w = proj(wet.a, h);
+  const w = proj(wet.a, h, shift);
   const referenceAmp = h === 1 ? d1.amp : w1.amp;
   rows.push({
     h,
@@ -86,8 +104,10 @@ for (let h = 1; h <= 15; ++h) {
   });
 }
 
+const wetStats = stats(wet.a);
+const dryStats = stats(dry.a);
 let dc = 0;
-for (let i = 0; i < n; ++i) dc += wet.a[start + i];
+for (let i = 0; i < n; ++i) dc += wet.a[start + i + shift];
 dc /= n;
 
 const h1 = rows[0].wet_amp;
@@ -99,6 +119,15 @@ const report = {
   sample_rate: sr,
   window_samples: n,
   fundamental_gain_db: rows[0].amp_db,
+  channels: wet.ch,
+  format: wet.fmt === 3 ? "float" : "pcm",
+  bits: wet.bits,
+  latency_samples: shift,
+  peak_dbfs: Number(wetStats.peak_dbfs.toFixed(3)),
+  rms_dbfs: Number(wetStats.rms_dbfs.toFixed(3)),
+  dry_peak_dbfs: Number(dryStats.peak_dbfs.toFixed(3)),
+  dry_rms_dbfs: Number(dryStats.rms_dbfs.toFixed(3)),
+  full_scale_integer_samples: wet.clipped,
   dc_offset: dc,
   thd_db: 10 * Math.log10(thd2 / Math.max(1e-30, h1 * h1)),
   harmonics: rows.map((r) => ({

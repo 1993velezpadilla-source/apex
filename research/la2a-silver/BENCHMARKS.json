@@ -1,4 +1,4 @@
-{
+﻿{
     "generated":  "2026-12-03",
     "stage":  116,
     "machine":  "Lenovo Legion Go (Windows 11 Home x64)",
@@ -378,5 +378,48 @@
                          "pr100_color_on":  -13.73,
                          "note":  "No Color-off regression."
                      }
-                 ]
+                 ],
+    "stage126_1":  [
+                       {
+                           "task":  "Stage 126.1 float32 capture lab",
+                           "result":  "PASS",
+                           "note":  "synthetic peak 3.505 dBFS; H2 -40.00 dB; H3 -46.02 dB; no integer clipping"
+                       },
+                       {
+                           "task":  "Stage 126.1 standalone MSVC DSP tests",
+                           "result":  "PASS",
+                           "tests":  "11/11"
+                       },
+                       {
+                           "task":  "Stage 126.1 core Color off",
+                           "result":  "PASS",
+                           "avg_ns_per_sample":  53.498,
+                           "max_ns":  58.269,
+                           "overruns":  0
+                       },
+                       {
+                           "task":  "Stage 126.1 core Color on",
+                           "result":  "PASS",
+                           "avg_ns_per_sample":  94.604,
+                           "max_ns":  114.53,
+                           "overruns":  0
+                       },
+                       {
+                           "task":  "Stage 126.1 Color-on 1 kHz null",
+                           "result":  "IMPROVED",
+                           "pr0_m12":  -32.47,
+                           "pr0_m6":  -21.05,
+                           "pr050":  -28.6,
+                           "pr1_comp":  -24.33,
+                           "pr1_limit":  -21.29,
+                           "pr1_limit_recgate":  -13.74
+                       },
+                       {
+                           "task":  "Stage 126.1 Color-off default preservation",
+                           "result":  "PASS",
+                           "pr1_limit_recgate":  -20.13,
+                           "static_mean":  0.112,
+                           "static_max":  0.492
+                       }
+                   ]
 }

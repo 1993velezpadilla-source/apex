@@ -1,0 +1,249 @@
+{
+    "schema":  "apex.stage126_1/1",
+    "date":  "2026-12-04",
+    "base_commit":  "b5aee2d",
+    "float_lab":  {
+                      "host_wav_format":  "IEEE float32 PCM (fmt 3), 32-bit, stereo",
+                      "compare_wav_format":  "IEEE float32 PCM (fmt 3), 32-bit, stereo",
+                      "synthetic_validation":  {
+                                                   "input_peak_dbfs":  3.505,
+                                                   "recovered_h2_db":  -40,
+                                                   "recovered_h3_db":  -46.021,
+                                                   "expected_h2_db":  -40,
+                                                   "expected_h3_db":  -46.02,
+                                                   "full_scale_integer_samples":  0,
+                                                   "status":  "PASS"
+                                               },
+                      "host_validation":  {
+                                              "case":  "Silver PR0 1 kHz -6 dBFS",
+                                              "wet_peak":  1.685988,
+                                              "captured_format":  "float32",
+                                              "h2_match":  "summary -28.72 vs WAV -28.719",
+                                              "status":  "PASS"
+                                          },
+                      "integer_full_scale_detection":  "implemented",
+                      "nyquist_handling":  "harmonics at or above fs/2 excluded",
+                      "latency_alignment":  "--latency option; phase-aware"
+                  },
+    "invalidated_stage126_measurements":  [
+                                              {
+                                                  "condition":  "PR0 1 kHz -6 dBFS",
+                                                  "old_silver_h2_db":  -35.1,
+                                                  "corrected_silver_h2_db":  -28.72,
+                                                  "reason":  "24-bit WAV export clipped; old value invalid"
+                                              },
+                                              {
+                                                  "condition":  "PR0 1 kHz -12 dBFS",
+                                                  "old_silver_h2_db":  -77.91,
+                                                  "corrected_silver_h2_db":  -57.95,
+                                                  "reason":  "24-bit WAV export clipped; old value invalid"
+                                              },
+                                              {
+                                                  "condition":  "PR0 1 kHz -12 dBFS",
+                                                  "old_silver_h3_db":  -19.4,
+                                                  "corrected_silver_h3_db":  -38.72,
+                                                  "reason":  "24-bit WAV export clipped; old value invalid"
+                                              }
+                                          ],
+    "model_changes":  {
+                          "output_stage":  "post-gain soft clip, knee 1.30, softness 0.03, bias 0.08, envelope makeup up to +0.30 when envelope > 1.0",
+                          "color_bias":  "0.005 + 0.085*pr^3 + 0.030*exp(-((pr-0.5)/0.18)^2) + 0.030*pr^8",
+                          "color_makeup":  "unchanged 0.5 dB max at PR1"
+                      },
+    "harmonic_grid_pr":  [
+                             {
+                                 "pr":  0,
+                                 "mode":  "Comp",
+                                 "silver_h2":  -57.95,
+                                 "apex_h2":  -58.01,
+                                 "silver_h3":  -38.72,
+                                 "apex_h3":  -38.2
+                             },
+                             {
+                                 "pr":  0.25,
+                                 "mode":  "Comp",
+                                 "silver_h2":  -57.27,
+                                 "apex_h2":  -54.58,
+                                 "silver_h3":  -39.4,
+                                 "apex_h3":  -39.2
+                             },
+                             {
+                                 "pr":  0.5,
+                                 "mode":  "Comp",
+                                 "silver_h2":  -50.47,
+                                 "apex_h2":  -50.96,
+                                 "silver_h3":  -57.21,
+                                 "apex_h3":  -58.02
+                             },
+                             {
+                                 "pr":  0.75,
+                                 "mode":  "Comp",
+                                 "silver_h2":  -49.78,
+                                 "apex_h2":  -50.06,
+                                 "silver_h3":  -55.52,
+                                 "apex_h3":  -56.91
+                             },
+                             {
+                                 "pr":  1,
+                                 "mode":  "Comp",
+                                 "silver_h2":  -30.04,
+                                 "apex_h2":  -30.84,
+                                 "silver_h3":  -43.8,
+                                 "apex_h3":  -33.28
+                             },
+                             {
+                                 "pr":  1,
+                                 "mode":  "Limit",
+                                 "silver_h2":  -36.66,
+                                 "apex_h2":  -36.66,
+                                 "silver_h3":  -49.66,
+                                 "apex_h3":  -46.01
+                             }
+                         ],
+    "key_levels":  [
+                       {
+                           "db":  -3,
+                           "silver_h2":  -26.27,
+                           "apex_h2":  -30.13,
+                           "silver_h3":  -12.76,
+                           "apex_h3":  -15.11
+                       },
+                       {
+                           "db":  -6,
+                           "silver_h2":  -28.72,
+                           "apex_h2":  -29.67,
+                           "silver_h3":  -15.32,
+                           "apex_h3":  -18.26
+                       },
+                       {
+                           "db":  -9,
+                           "silver_h2":  -39.45,
+                           "apex_h2":  -30.58,
+                           "silver_h3":  -21.81,
+                           "apex_h3":  -24.53
+                       },
+                       {
+                           "db":  -12,
+                           "silver_h2":  -57.95,
+                           "apex_h2":  -58.01,
+                           "silver_h3":  -38.72,
+                           "apex_h3":  -38.2
+                       },
+                       {
+                           "db":  -20,
+                           "silver_h2":  -52.69,
+                           "apex_h2":  -68.23,
+                           "silver_h3":  -80.88,
+                           "apex_h3":  -53.88
+                       }
+                   ],
+    "color_on_null":  [
+                          {
+                              "case":  "PR0 1 kHz -12 dBFS",
+                              "null_db":  -32.47,
+                              "correlation":  0.999768
+                          },
+                          {
+                              "case":  "PR0 1 kHz -6 dBFS",
+                              "null_db":  -21.05,
+                              "correlation":  0.996939
+                          },
+                          {
+                              "case":  "PR0.25 1 kHz -12 dBFS",
+                              "null_db":  -32.83
+                          },
+                          {
+                              "case":  "PR0.5 1 kHz -12 dBFS",
+                              "null_db":  -28.6
+                          },
+                          {
+                              "case":  "PR0.75 1 kHz -12 dBFS",
+                              "null_db":  -30.1
+                          },
+                          {
+                              "case":  "PR1 Comp 1 kHz -12 dBFS",
+                              "null_db":  -24.33
+                          },
+                          {
+                              "case":  "PR1 Limit 1 kHz -12 dBFS",
+                              "null_db":  -21.29
+                          },
+                          {
+                              "case":  "PR1 Limit recgate (unchanged)",
+                              "null_db":  -13.739,
+                              "correlation":  0.978758
+                          }
+                      ],
+    "frequency_cases":  [
+                            {
+                                "freq":  100,
+                                "condition":  "PR0 -12",
+                                "silver_h2":  -58,
+                                "apex_h2":  -58.63,
+                                "silver_h3":  -38.73,
+                                "apex_h3":  -38.23
+                            },
+                            {
+                                "freq":  100,
+                                "condition":  "PR0 -6",
+                                "silver_h2":  -28.72,
+                                "apex_h2":  -29.68,
+                                "silver_h3":  -15.33,
+                                "apex_h3":  -18.98
+                            },
+                            {
+                                "freq":  100,
+                                "condition":  "PR0.5 -12",
+                                "silver_h1":  2.82,
+                                "apex_h1":  4.07,
+                                "silver_h2":  -52.18,
+                                "apex_h2":  -51.66,
+                                "silver_h3":  -37.19,
+                                "apex_h3":  -51.58
+                            },
+                            {
+                                "freq":  5000,
+                                "condition":  "PR0 -12",
+                                "silver_h2":  -56.84,
+                                "apex_h2":  -56.41,
+                                "silver_h3":  -38.44,
+                                "apex_h3":  -37.94
+                            },
+                            {
+                                "freq":  5000,
+                                "condition":  "PR0.5 -12",
+                                "silver_h3":  -67.69,
+                                "apex_h3":  -56.14
+                            },
+                            {
+                                "freq":  10000,
+                                "condition":  "PR0 -12",
+                                "silver_h2":  -53.99,
+                                "apex_h2":  -53.66,
+                                "h3":  "above Nyquist"
+                            }
+                        ],
+    "performance":  {
+                        "color_off_avg_ns_per_sample":  53.498,
+                        "color_off_max_ns":  58.269,
+                        "color_on_avg_ns_per_sample":  94.604,
+                        "color_on_max_ns":  114.53,
+                        "deadline_overruns":  0,
+                        "zero_latency_qualitative":  "PASS"
+                    },
+    "remaining_gaps":  [
+                           "Color-on PR1 Limit recgate remains -13.74 dB; residual dominated by compression envelope/timing, not H2 amplitude",
+                           "PR0 level sweep shows H2 cancellation at -9 dBFS not reproduced by single asymmetric stage",
+                           "Silver H3 at 100 Hz PR0.5 is 14 dB above APEX; 5 kHz is 11 dB below APEX",
+                           "H4-H7 at PR1 Limit are below APEX by 23-48 dB",
+                           "No authorized vocal corpus; ABX pending",
+                           "Android ARM64 not qualified",
+                           "Like-for-like complete-plugin CPU not measured"
+                       ],
+    "rea_assessment":  {
+                           "stage":  "Stage 126.1 targeted analog search",
+                           "result":  "NO_NEW_ACTIONABLE_CONSTANT",
+                           "note":  "Behavioral float measurements remain primary; no wrapper/string work repeated",
+                           "raw_disassembly_published":  false
+                       }
+}

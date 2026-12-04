@@ -70,9 +70,11 @@ Comparison inventory for the LA-2A Silver research. Status classification:
   -13 dB at -6 dBFS).
 - Implemented: PR-dependent drive after-gain saturation plus a PR-dependent makeup
   (0 dB at PR 0.5, +0.5 dB at PR 1.0).
-- Validation: Color off `-20.13 dB`; Color on `-13.73 dB` at PR 1.0 Limit and
-  `-26.99 dB` at PR 0.5. Level-dependent bias now matches PR-minimum H2 at -12 dBFS
-  within 1.2 dB; Color-on still trails Color off at extreme Limit.
+- Validation (Stage 126.1 float lab): PR0 -6 dBFS H2 `-28.72` target vs
+  `-29.67` APEX; PR0 -12 H2 `-57.95` vs `-58.01`; PR0.5 H2 `-50.47` vs `-50.96`;
+  PR1 Limit H2 `-36.66` vs `-36.66`. PR1 Limit recgate remains `-13.74 dB` Color on
+  versus `-20.13 dB` Color off; residual attribution is envelope/timing, not H2.
+  Integer-clipped Stage 126 H2 values are invalid.
 - Status: **Partial** (Color off is the production-calibrated default).
 
 ## REA static architecture
@@ -87,13 +89,14 @@ Comparison inventory for the LA-2A Silver research. Status classification:
 ## Performance
 
 - Silver host render (offline, 1.5 s at 48 kHz): `29.7-32.0x` realtime.
-- APEX core: `52.97 ns/sample` (`~393x` realtime), zero benchmark overruns.
+- APEX core Stage 126.1: Color off `53.5 ns/sample`, Color on `94.6 ns/sample`,
+  zero benchmark overruns. Stage 126 value was `52.97 ns/sample` Color off.
 - Caveat: core-only vs full wrapper; not directly comparable.
 - Status: **Partial** (like-for-like plugin CPU comparison outstanding).
 
 ## Build and regression
 
-- Standalone MSVC `ApexOptoLevelerCoreTests`: 11/11 suites PASS.
+- Standalone MSVC `ApexOptoLevelerCoreTests`: 11/11 suites PASS (Stage 126.1).
 - Windows integration test updated to prime the 87-sample reference delay before dry
   pass-through validation; integration workflow re-triggered.
 - GitHub-hosted `apex-compressor-core` workflow: PASS (push `47217630564`,

@@ -1,81 +1,84 @@
 # APEX Opto 2A Silver - Final Sonic Qualification
 
-This document closes the LA-2A Silver research campaign. It distinguishes measured
-results, inferred behavior, and open subjective validation.
+Updated 2026-12-04, Stage 126.1. This report distinguishes measured results,
+inferred behavior, rejected hypotheses and pending subjective validation.
 
-## Verified REA discoveries
+## Measurement-lab correction
 
-- Target VST3 is a JUCE/UAPW wrapper with a UASrv property/network server.
-- The wrapper optionally loads a separate UAD2Lib DLL for UAD2 hardware mode.
-- No actionable DSP constants were recovered from string-level analysis; behavioral
-  measurements are the calibration source. Raw disassembly remains local.
+Stage 126 used 24-bit PCM WAV captures. Signals above 0 dBFS were clipped by the file
+writer, not by the compressor. All Stage 126 harmonic values affected by integer
+clipping are explicitly invalidated here.
 
-## Behavioral discoveries and implementation
+Stage 126.1 replaces both exporters with IEEE float32 WAV and validates the chain:
 
-- Static transfer table calibrated from 39 A- sweep rows: mean `0.112 dB`, max `0.492 dB`.
-- Reference latency `87/87/119` samples implemented; zero-latency monitoring `0`.
-- PR-dependent detector lookahead `round(86 - 36 * peak_reduction)` samples at 48 kHz.
-- Adaptive attack/release, optical memory, limit long tail, voicing scaling.
-- Host-automatable `opto.monitor` parameter with editor toggle and deferred
-  transition while the host reports playback/recording.
+- A synthetic 1 kHz float signal at peak `3.505 dBFS`, with known H2/H3, is recovered
+  as H2 `-40.00 dB` and H3 `-46.02 dB`; zero integer full-scale samples.
+- A fresh Silver capture with wet peak `1.686` preserves the summary H2 `-28.72 dB`.
+- The fingerprint tool reports format, peak/RMS, DC, full-scale integer samples,
+  Nyquist-limited harmonics and relative phase.
 
-## Harmonic DNA (Stage 126)
+## Corrected harmonic DNA
 
-Fresh authorized Silver sine captures at PR minimum and PR 1.0 Limit, measured with a
-new phase-aware H2-H15 fingerprint tool (`tools/apex-analysis/fingerprint.mjs`).
+| Case | Silver H2 | APEX H2 | Silver H3 | APEX H3 |
+|---|---:|---:|---:|---:|
+| PR0, 1 kHz, -12 dBFS | `-57.95` | `-58.01` | `-38.72` | `-38.20` |
+| PR0, 1 kHz, -6 dBFS | `-28.72` | `-29.67` | `-15.32` | `-18.26` |
+| PR0.5 Comp, 1 kHz, -12 dBFS | `-50.47` | `-50.96` | `-57.21` | `-58.02` |
+| PR0.75 Comp, 1 kHz, -12 dBFS | `-49.78` | `-50.06` | `-55.52` | `-56.91` |
+| PR1 Comp, 1 kHz, -12 dBFS | `-30.04` | `-30.84` | `-43.80` | `-33.28` |
+| PR1 Limit, 1 kHz, -12 dBFS | `-36.66` | `-36.66` | `-49.66` | `-46.01` |
 
-| Case | Silver H2 dB | APEX H2 dB | Silver H3 dB | APEX H3 dB | H3 phase deg (Sil/APEX) |
-|---|---|---|---|---|---|
-| PR0, 1 kHz, -12 dBFS | -77.9 | -76.7 | -19.4 | -20.4 | 341.1 / 337.5 |
-| PR0, 1 kHz, -6 dBFS | -35.1 | -48.3 | -11.3 | -13.5 | 161.0 / 157.5 |
-| PR1 Limit, 1 kHz, -12 dBFS | -36.7 | -39.1 | -49.7 | -45.9 | 359.6 / 337.8 |
-| PR1 Limit, 1 kHz, -20 dBFS | -31.8 | -38.2 | -37.8 | -43.9 | 347.6 / 337.7 |
+Stage 126's claimed PR0 -6 discrepancy of `38 dB` was a clipping artifact. The real
+gap at PR0 -6 is H2 `0.95 dB` and H3 `2.94 dB`. At PR0 -12, H2 is `0.06 dB` and H3
+is `0.52 dB` from the target.
 
-Interpretation:
-- H3 is matched within 1-4 dB at high levels; phase within about 22 degrees.
-- H2 at PR minimum is now matched within 1.2 dB at -12 dBFS after the accepted
-  level-dependent bias model. The overloaded -6 dBFS WAV comparison is
-  lower-confidence because the 24-bit capture clips above 1.0.
-- Color remains optional. Color off is the production default and is the calibrated
-  path (`-20.13 dB` dynamic residual).
+## Accepted implementation
 
-## Dynamic and latency comparison
+- Optical detector, gain cell, lookahead, latency and monitoring behavior are
+  unchanged from the accepted Stage 126 baseline.
+- Color bias:
+  `0.005 + 0.085*pr^3 + 0.030*exp(-((pr-0.5)/0.18)^2) + 0.030*pr^8`.
+- Color output stage: envelope-smoothed post-gain soft clip, knee `1.30`,
+  softness `0.03`, bias `0.08`, makeup up to `0.30` when the output envelope
+  exceeds `1.0`. Color-off never enters this path.
+- PR1 Limit Color-on at 1 kHz improved from the accepted dynamic test's sine-domain
+  behavior; the recgate residual remains `-13.74 dB`. Color-off recgate remains
+  `-20.13 dB`, so the production default is unchanged.
 
-- Reference dynamic residual PR 1.0 Limit recgate: `-20.13 dB` (Color off),
-  correlation `0.9952`.
-- Zero-latency PR 1.0 Limit: `-11.31/-13.19 dB` (causal limit acknowledged).
-- Attack segment `-13.5 dB`; sustained `-29.8 dB`; release `-26.3 dB`; probe `-31.5 dB`.
+## Independent validation
 
-## Performance
+- Static mean `0.112 dB`, max `0.492 dB` preserved.
+- Reference latency `87/87/119`; zero-latency monitoring `0` samples.
+- Color-on 1 kHz full-file null: PR0 -12 `-32.47 dB`, PR0 -6 `-21.05 dB`,
+  PR0.25 `-32.83`, PR0.5 `-28.60`, PR0.75 `-30.10`, PR1 Comp `-24.33`,
+  PR1 Limit `-21.29`.
+- Color-off PR1 Limit recgate remains the reference-calibrated `-20.13 dB`.
+- Performance: Color off about `53.5 ns/sample`; Color on about `94.6 ns/sample`;
+  zero deadline overruns.
 
-- Silver offline host render: `29.7-32.0x` realtime (full wrapper).
-- APEX core: `52.97 ns/sample` (`~393x` realtime core-only), zero overruns.
-- Like-for-like complete-plugin CPU comparison remains unmeasured.
+## Remaining measurable gaps
 
-## Windows certification
+- At PR0 -9 dBFS the target H2 falls to `-39.45 dB` (cancellation), while the
+  single-stage APEX model gives `-30.58 dB`.
+- At 100 Hz / PR0.5, target H3 is about 14 dB above APEX; at 5 kHz it is about
+  11 dB below APEX. This is frequency-dependent optical/color interaction.
+- PR1 Limit target H4-H7 are 23-48 dB above APEX.
+- Color-on PR1 Limit recgate trails Color-off by about 6.4 dB. Residual attribution
+  points to compression envelope/timing, not H2 amplitude.
+- No authorized dry vocal corpus is available; ABX/listening is pending, not
+  fabricated.
+- Android ARM64 is not qualified; direct complete-plugin CPU comparison is pending.
 
-- Standalone MSVC DSP tests 11/11 PASS.
-- Core CI PASS: `47217630564`, `47217653954`, `47241027558`, `47273440348`.
-- Full APEX Windows Debug + Release integration PASS: `47242349675` and
-  `47273456478` (Monitoring parameter validated).
-- Broad Windows regression `47273632683` in progress at publication.
+## REA exit assessment
 
-## Android ARM64
+Stage 126.1 found no new actionable DSP constant in the targeted analog search.
+Wrapper/string work was not repeated. Behavioral float measurement is the primary
+calibration source. Further proprietary reverse engineering is not justified for
+the remaining gaps unless a specific multi-stage/frequency-dependent hypothesis is
+tested behaviorally first.
 
-Not qualified; no physical ARM64 hardware available. The DSP is portable C++17 and
-should be qualified on-device before any Android claim.
+## Certification status
 
-## Vocal listening
-
-No authorized dry vocal corpus is available. The comparison pipeline is prepared but
-human ABX/preference validation is pending and is not fabricated.
-
-## Exit assessment
-
-- Static and dynamic optical response: within accepted tolerances.
-- Harmonic behavior: H3 close; H2 level dependence is the remaining measurable gap
-  and is confined to the optional Color path.
-- Color off remains the reference-calibrated default; Color on is a creative option,
-  not a claimed Silver clone.
-- Further reverse engineering is judged to have diminishing practical returns unless
-  a new behavioral hypothesis about H2 generation is tested.
+Standalone MSVC tests: 11/11 PASS. Hosted CI for the Stage 126.1 commit must be
+recorded after push. Do not declare FULL GREEN until core, integration, broad
+Windows/DAW, and the pending external gates actually pass.

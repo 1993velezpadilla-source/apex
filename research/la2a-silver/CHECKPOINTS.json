@@ -1,49 +1,302 @@
-{
-  "generated": "2026-12-03",
-  "base_commit": "9a0d609",
-  "checkpoints": [
-    { "stage": 99, "title": "Algorithmic DLL checkpoint", "status": "not_recovered", "note": "Archive not found locally; may be in ChatGPT Library." },
-    { "stage": 102, "title": "GUI parameter analysis", "status": "not_recovered" },
-    { "stage": 103, "title": "Parameter transport", "status": "not_recovered" },
-    { "stage": 104, "title": "Function inventory (11010 entries, unverified)", "status": "not_recovered", "note": "Prior static inventory; not re-validated; invalid instructions noted." },
-    { "stage": 105, "title": "Disassembly issue detection", "status": "not_recovered" },
-    { "stage": 106, "title": "Reproducibility", "status": "not_recovered" },
-    { "stage": 107, "title": "44-capture experimental matrix", "status": "not_recovered" },
-    { "stage": 108, "title": "Silver Capture Kit", "status": "not_recovered" },
-    { "stage": 109, "title": "Windows audio host validation", "status": "not_recovered" },
-    { "stage": 110, "title": "Windows audio host validation (cont.)", "status": "not_recovered" },
-    { "stage": 111, "title": "Installation/dependency check", "status": "not_recovered" },
-    { "stage": 112, "title": "Installation/dependency check (cont.)", "status": "not_recovered" },
-    { "stage": 114, "title": "Native VST3 host in C++", "status": "recovered_from_git", "evidence": "branch tools/windows-audio-host-preflight, commit 571b1286387b93cf2a96fe7eaa9607d1f4fca239; workflow run 47044559118" },
-    { "stage": 115, "title": "Real native LA-2A Silver capture on Legion Go", "status": "COMPLETE", "evidence": "research/la2a-silver/DSP_EVIDENCE.json; tools/apex-vst3-lab" },
-    { "stage": 116, "title": "REA recovery, static target analysis, latency + transfer + frequency/emphasis + attack/release", "status": "COMPLETE", "evidence": "research/la2a-silver/evidence/stage116; tools/apex-analysis; tools/apex-rea-bridge" },
-    { "stage": 116, "title": "REA GetPluginFactory + parameter registration pass", "status": "COMPLETE", "evidence": "research/la2a-silver/DSP_EVIDENCE.json stage116.rea.factory/parameter_registration" },
-    { "stage": 116, "title": "APEX core latency/static/ballistics/emphasis/color calibration", "status": "COMPLETE", "evidence": "research/la2a-silver/evidence/stage116/opto_core_*.json; tools/apex-analysis/opto-core-test.cpp" },
-    { "stage": 116, "title": "Full APEX JUCE/VST3 build + DAW regression", "status": "PENDING", "evidence": "My DAW/DAW_Core/Scripts/build_apex.ps1" },
-    { "stage": 116, "title": "REA DSP constants + 44-experiment matrix + residual DSP fit", "status": "PENDING", "evidence": "research/la2a-silver/NEXT_TASK.md" },
-    { "stage": 117, "title": "Silver H2-H10, duration dynamics, level dynamics, zero-latency, performance, synthetic nulls", "status": "COMPLETE", "evidence": "research/la2a-silver/evidence/stage117; tools/apex-analysis" },
-    { "stage": 117, "title": "Full APEX build + DAW regression", "status": "BLOCKED", "evidence": "endpoint protection blocked Scripts/verify_dependencies.ps1" },
-    { "stage": 118, "title": "Adaptive attack/release + level interpolation", "status": "COMPLETE", "evidence": "research/la2a-silver/evidence/stage118; ApexOptoLevelerCore.h" },
-    { "stage": 118, "title": "PR 1.0 Limit dynamic null target -25 dB", "status": "NOT_MET", "evidence": "best -13.10 dB with Color on; attack-segment residual" },
-    { "stage": 118, "title": "Full build + regression + musical corpus", "status": "BLOCKED", "evidence": "endpoint protection; no authorized corpus" },
-    { "stage": 119, "title": "High-resolution attack capture + residual attribution", "status": "COMPLETE", "evidence": "research/la2a-silver/evidence/stage119/attack_hr.json, attack_1k.json, attack_residual.json" },
-    { "stage": 119, "title": "Candidate attack models", "status": "REJECTED", "evidence": "default Color-off path regressed; Stage 118 baseline retained" },
-    { "stage": 120, "title": "Detector lookahead + gain-cell reconstruction", "status": "COMPLETE", "evidence": "ApexOptoLevelerCore.h; research/la2a-silver/evidence/stage120" },
-    { "stage": 120, "title": "PR 1.0 Limit recgate -20 dB target", "status": "NOT_MET", "evidence": "improved -11.23 -> -18.19 dB" },
-    { "stage": 121, "title": "PR-dependent detector lookahead + flat default Emphasis", "status": "COMPLETE", "evidence": "ApexOptoLevelerCore.h; evidence/stage121" },
-    { "stage": 121, "title": "PR 1.0 Limit -20 dB target", "status": "MET", "evidence": "-20.13 dB Color off" },
-    { "stage": 121, "title": "Standalone MSVC DSP regression", "status": "PASS", "evidence": "ApexOptoLevelerCoreTests 11/11 suites" },
-    { "stage": 122, "title": "Active REA research (UASrv/UAPW/UAD2Lib/UADx)", "status": "COMPLETE", "evidence": "evidence/stage122/rea_summary.json" },
-    { "stage": 122, "title": "Zero-latency causal detector experiment", "status": "REJECTED", "evidence": "evidence/stage122/zero_latency_experiment.json" },
-    { "stage": 122, "title": "Hosted core CI green", "status": "PASS", "evidence": "workflow runs 47217630564 and 47217653954" },
-    { "stage": 123, "title": "PR-dependent Color makeup", "status": "COMPLETE", "evidence": "evidence/stage123/color_trim.json; Color-on -13.73 dB" },
-    { "stage": 123, "title": "Zero-latency candidates", "status": "REJECTED", "evidence": "evidence/stage123/zero_candidates.json" },
-    { "stage": 123, "title": "Windows integration dry/latency test fix", "status": "FIXED", "evidence": "evidence/stage123/integration_test.json" },
-    { "stage": 123, "title": "Full APEX Windows Debug+Release integration", "status": "PASS", "evidence": "workflow run 47242349675" },
-    { "stage": 124, "title": "Production signal-path audit + mode parameter/editor toggle", "status": "COMPLETE", "evidence": "SIGNAL_PATH_AUDIT.md; ApexOptoLevelerProcessor.h; ApexOptoLevelerEditor.h" },
-    { "stage": 124, "title": "Broad DAW regression + Android ARM64 + real-vocal ABX", "status": "PENDING", "evidence": "NEXT_TASK.md" },
-    { "stage": 125, "title": "Deferred Reference/Monitoring transition safety", "status": "COMPLETE", "evidence": "ApexOptoLevelerProcessor.h; evidence/stage125" },
-    { "stage": 126, "title": "Harmonic DNA fingerprint + Color gap quantification", "status": "COMPLETE", "evidence": "evidence/stage126; FINAL_SONIC_QUALIFICATION.md" },
-    { "stage": 126, "title": "Monitoring integration certification", "status": "PASS", "evidence": "workflow run 47273456478" }
-  ]
+﻿{
+    "generated":  "2026-12-04",
+    "base_commit":  "9a0d609",
+    "checkpoints":  [
+                        {
+                            "stage":  99,
+                            "title":  "Algorithmic DLL checkpoint",
+                            "status":  "not_recovered",
+                            "note":  "Archive not found locally; may be in ChatGPT Library."
+                        },
+                        {
+                            "stage":  102,
+                            "title":  "GUI parameter analysis",
+                            "status":  "not_recovered"
+                        },
+                        {
+                            "stage":  103,
+                            "title":  "Parameter transport",
+                            "status":  "not_recovered"
+                        },
+                        {
+                            "stage":  104,
+                            "title":  "Function inventory (11010 entries, unverified)",
+                            "status":  "not_recovered",
+                            "note":  "Prior static inventory; not re-validated; invalid instructions noted."
+                        },
+                        {
+                            "stage":  105,
+                            "title":  "Disassembly issue detection",
+                            "status":  "not_recovered"
+                        },
+                        {
+                            "stage":  106,
+                            "title":  "Reproducibility",
+                            "status":  "not_recovered"
+                        },
+                        {
+                            "stage":  107,
+                            "title":  "44-capture experimental matrix",
+                            "status":  "not_recovered"
+                        },
+                        {
+                            "stage":  108,
+                            "title":  "Silver Capture Kit",
+                            "status":  "not_recovered"
+                        },
+                        {
+                            "stage":  109,
+                            "title":  "Windows audio host validation",
+                            "status":  "not_recovered"
+                        },
+                        {
+                            "stage":  110,
+                            "title":  "Windows audio host validation (cont.)",
+                            "status":  "not_recovered"
+                        },
+                        {
+                            "stage":  111,
+                            "title":  "Installation/dependency check",
+                            "status":  "not_recovered"
+                        },
+                        {
+                            "stage":  112,
+                            "title":  "Installation/dependency check (cont.)",
+                            "status":  "not_recovered"
+                        },
+                        {
+                            "stage":  114,
+                            "title":  "Native VST3 host in C++",
+                            "status":  "recovered_from_git",
+                            "evidence":  "branch tools/windows-audio-host-preflight, commit 571b1286387b93cf2a96fe7eaa9607d1f4fca239; workflow run 47044559118"
+                        },
+                        {
+                            "stage":  115,
+                            "title":  "Real native LA-2A Silver capture on Legion Go",
+                            "status":  "COMPLETE",
+                            "evidence":  "research/la2a-silver/DSP_EVIDENCE.json; tools/apex-vst3-lab"
+                        },
+                        {
+                            "stage":  116,
+                            "title":  "REA recovery, static target analysis, latency + transfer + frequency/emphasis + attack/release",
+                            "status":  "COMPLETE",
+                            "evidence":  "research/la2a-silver/evidence/stage116; tools/apex-analysis; tools/apex-rea-bridge"
+                        },
+                        {
+                            "stage":  116,
+                            "title":  "REA GetPluginFactory + parameter registration pass",
+                            "status":  "COMPLETE",
+                            "evidence":  "research/la2a-silver/DSP_EVIDENCE.json stage116.rea.factory/parameter_registration"
+                        },
+                        {
+                            "stage":  116,
+                            "title":  "APEX core latency/static/ballistics/emphasis/color calibration",
+                            "status":  "COMPLETE",
+                            "evidence":  "research/la2a-silver/evidence/stage116/opto_core_*.json; tools/apex-analysis/opto-core-test.cpp"
+                        },
+                        {
+                            "stage":  116,
+                            "title":  "Full APEX JUCE/VST3 build + DAW regression",
+                            "status":  "PENDING",
+                            "evidence":  "My DAW/DAW_Core/Scripts/build_apex.ps1"
+                        },
+                        {
+                            "stage":  116,
+                            "title":  "REA DSP constants + 44-experiment matrix + residual DSP fit",
+                            "status":  "PENDING",
+                            "evidence":  "research/la2a-silver/NEXT_TASK.md"
+                        },
+                        {
+                            "stage":  117,
+                            "title":  "Silver H2-H10, duration dynamics, level dynamics, zero-latency, performance, synthetic nulls",
+                            "status":  "COMPLETE",
+                            "evidence":  "research/la2a-silver/evidence/stage117; tools/apex-analysis"
+                        },
+                        {
+                            "stage":  117,
+                            "title":  "Full APEX build + DAW regression",
+                            "status":  "BLOCKED",
+                            "evidence":  "endpoint protection blocked Scripts/verify_dependencies.ps1"
+                        },
+                        {
+                            "stage":  118,
+                            "title":  "Adaptive attack/release + level interpolation",
+                            "status":  "COMPLETE",
+                            "evidence":  "research/la2a-silver/evidence/stage118; ApexOptoLevelerCore.h"
+                        },
+                        {
+                            "stage":  118,
+                            "title":  "PR 1.0 Limit dynamic null target -25 dB",
+                            "status":  "NOT_MET",
+                            "evidence":  "best -13.10 dB with Color on; attack-segment residual"
+                        },
+                        {
+                            "stage":  118,
+                            "title":  "Full build + regression + musical corpus",
+                            "status":  "BLOCKED",
+                            "evidence":  "endpoint protection; no authorized corpus"
+                        },
+                        {
+                            "stage":  119,
+                            "title":  "High-resolution attack capture + residual attribution",
+                            "status":  "COMPLETE",
+                            "evidence":  "research/la2a-silver/evidence/stage119/attack_hr.json, attack_1k.json, attack_residual.json"
+                        },
+                        {
+                            "stage":  119,
+                            "title":  "Candidate attack models",
+                            "status":  "REJECTED",
+                            "evidence":  "default Color-off path regressed; Stage 118 baseline retained"
+                        },
+                        {
+                            "stage":  120,
+                            "title":  "Detector lookahead + gain-cell reconstruction",
+                            "status":  "COMPLETE",
+                            "evidence":  "ApexOptoLevelerCore.h; research/la2a-silver/evidence/stage120"
+                        },
+                        {
+                            "stage":  120,
+                            "title":  "PR 1.0 Limit recgate -20 dB target",
+                            "status":  "NOT_MET",
+                            "evidence":  "improved -11.23 -\u003e -18.19 dB"
+                        },
+                        {
+                            "stage":  121,
+                            "title":  "PR-dependent detector lookahead + flat default Emphasis",
+                            "status":  "COMPLETE",
+                            "evidence":  "ApexOptoLevelerCore.h; evidence/stage121"
+                        },
+                        {
+                            "stage":  121,
+                            "title":  "PR 1.0 Limit -20 dB target",
+                            "status":  "MET",
+                            "evidence":  "-20.13 dB Color off"
+                        },
+                        {
+                            "stage":  121,
+                            "title":  "Standalone MSVC DSP regression",
+                            "status":  "PASS",
+                            "evidence":  "ApexOptoLevelerCoreTests 11/11 suites"
+                        },
+                        {
+                            "stage":  122,
+                            "title":  "Active REA research (UASrv/UAPW/UAD2Lib/UADx)",
+                            "status":  "COMPLETE",
+                            "evidence":  "evidence/stage122/rea_summary.json"
+                        },
+                        {
+                            "stage":  122,
+                            "title":  "Zero-latency causal detector experiment",
+                            "status":  "REJECTED",
+                            "evidence":  "evidence/stage122/zero_latency_experiment.json"
+                        },
+                        {
+                            "stage":  122,
+                            "title":  "Hosted core CI green",
+                            "status":  "PASS",
+                            "evidence":  "workflow runs 47217630564 and 47217653954"
+                        },
+                        {
+                            "stage":  123,
+                            "title":  "PR-dependent Color makeup",
+                            "status":  "COMPLETE",
+                            "evidence":  "evidence/stage123/color_trim.json; Color-on -13.73 dB"
+                        },
+                        {
+                            "stage":  123,
+                            "title":  "Zero-latency candidates",
+                            "status":  "REJECTED",
+                            "evidence":  "evidence/stage123/zero_candidates.json"
+                        },
+                        {
+                            "stage":  123,
+                            "title":  "Windows integration dry/latency test fix",
+                            "status":  "FIXED",
+                            "evidence":  "evidence/stage123/integration_test.json"
+                        },
+                        {
+                            "stage":  123,
+                            "title":  "Full APEX Windows Debug+Release integration",
+                            "status":  "PASS",
+                            "evidence":  "workflow run 47242349675"
+                        },
+                        {
+                            "stage":  124,
+                            "title":  "Production signal-path audit + mode parameter/editor toggle",
+                            "status":  "COMPLETE",
+                            "evidence":  "SIGNAL_PATH_AUDIT.md; ApexOptoLevelerProcessor.h; ApexOptoLevelerEditor.h"
+                        },
+                        {
+                            "stage":  124,
+                            "title":  "Broad DAW regression + Android ARM64 + real-vocal ABX",
+                            "status":  "PENDING",
+                            "evidence":  "NEXT_TASK.md"
+                        },
+                        {
+                            "stage":  125,
+                            "title":  "Deferred Reference/Monitoring transition safety",
+                            "status":  "COMPLETE",
+                            "evidence":  "ApexOptoLevelerProcessor.h; evidence/stage125"
+                        },
+                        {
+                            "stage":  126,
+                            "title":  "Harmonic DNA fingerprint + Color gap quantification",
+                            "status":  "COMPLETE",
+                            "evidence":  "evidence/stage126; FINAL_SONIC_QUALIFICATION.md"
+                        },
+                        {
+                            "stage":  126,
+                            "title":  "Monitoring integration certification",
+                            "status":  "PASS",
+                            "evidence":  "workflow run 47273456478"
+                        },
+                        {
+                            "stage":  126.1,
+                            "title":  "Float32 WAV capture lab + fingerprint stats",
+                            "status":  "COMPLETE",
+                            "evidence":  "tools/apex-vst3-lab/main.cpp; tools/apex-analysis/opto-wav-compare.cpp; fingerprint.mjs; evidence/stage126_1/synthetic_float_validation.json"
+                        },
+                        {
+                            "stage":  126.1,
+                            "title":  "Invalidate clipped Stage 126 harmonic values",
+                            "status":  "COMPLETE",
+                            "evidence":  "FINAL_SONIC_QUALIFICATION.md; evidence/stage126_1/summary.json"
+                        },
+                        {
+                            "stage":  126.1,
+                            "title":  "Fresh float Silver PR/level/frequency fingerprint",
+                            "status":  "COMPLETE",
+                            "evidence":  "evidence/stage126_1/level_compare_selected.json; pr_grid_compare.json; freq_compare_selected.json"
+                        },
+                        {
+                            "stage":  126.1,
+                            "title":  "Post-gain Color saturation + bias refinement",
+                            "status":  "COMPLETE",
+                            "evidence":  "ApexOptoLevelerCore.h; Stage 126.1 1 kHz null -32.47/-21.05/-28.60/-21.29 dB"
+                        },
+                        {
+                            "stage":  126.1,
+                            "title":  "Standalone MSVC regression",
+                            "status":  "PASS",
+                            "evidence":  "ApexOptoLevelerCoreTests 11/11"
+                        },
+                        {
+                            "stage":  126.1,
+                            "title":  "Hosted CI on Stage 126.1 commit",
+                            "status":  "PENDING",
+                            "evidence":  "record run IDs after push"
+                        },
+                        {
+                            "stage":  126.1,
+                            "title":  "Color-on extreme-Limit recgate",
+                            "status":  "PARTIAL",
+                            "evidence":  "-13.74 dB; envelope/timing residual; Color-off -20.13 preserved"
+                        },
+                        {
+                            "stage":  126.1,
+                            "title":  "Real-vocal ABX + Android ARM64 + complete-plugin CPU",
+                            "status":  "PENDING",
+                            "evidence":  "no authorized corpus/hardware; do not fabricate"
+                        }
+                    ]
 }

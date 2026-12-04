@@ -77,6 +77,9 @@ public:
         currentGain_ = dbToGain(parameters_.gainDb);
         currentColorDrive_ = parameters_.colorDrive;
         currentColorBlend_ = parameters_.colorEnabled ? 1.0 : 0.0;
+        outputEnv_ = 0.0;
+        outputEnvAttackCoeff_ = timeCoefficient(0.010);
+        outputEnvReleaseCoeff_ = timeCoefficient(0.080);
         activeMix_ = parameters_.bypass ? 0.0 : 1.0;
         hasProcessed_ = false;
         gainReductionDb_ = 0.0;
@@ -237,6 +240,18 @@ public:
             }
             wetL *= currentGain_;
             wetR *= currentGain_;
+            if (currentColorBlend_ > 1.0e-12)
+            {
+                const double peak = std::max (std::abs (wetL), std::abs (wetR));
+                const double coeff = peak > outputEnv_ ? outputEnvAttackCoeff_
+                                                       : outputEnvReleaseCoeff_;
+                outputEnv_ = coeff * outputEnv_ + (1.0 - coeff) * peak;
+                const double makeup = 1.0 + 0.30 * std::clamp (outputEnv_ - 1.0, 0.0, 1.0);
+                const double shapedL = outputColorStage (wetL) * makeup;
+                const double shapedR = stereo ? outputColorStage (wetR) * makeup : shapedL;
+                wetL += (shapedL - wetL) * currentColorBlend_;
+                wetR += (shapedR - wetR) * currentColorBlend_;
+            }
             const double effectiveMix = currentMix_ * activeMix_;
             left[n] = static_cast<float>(dryL * (1.0 - effectiveMix) + wetL * effectiveMix);
             if (stereo)
@@ -314,7 +329,9 @@ private:
                                               : lerp (attackSlowWeightComp);
         colorDriveScale_ = std::clamp (0.375 * std::exp (9.9 * (pr - 0.5)), 0.1, 40.0);
         colorMakeupDb_ = 0.5 * std::clamp ((prRaw - 0.5) / 0.5, 0.0, 1.0);
-        colorBiasBase_ = 0.005 + 0.085 * prRaw * prRaw * prRaw;
+        colorBiasBase_ = 0.005 + 0.085 * prRaw * prRaw * prRaw
+            + 0.030 * std::exp (-std::pow ((prRaw - 0.5) / 0.18, 2.0))
+            + 0.030 * std::pow (prRaw, 8.0);
         const double lookaheadSamples = (86.0 - 36.0 * prRaw) * sampleRate_ / 48000.0;
         detectorLookahead_ = std::clamp ((int) std::lround (lookaheadSamples), 0,
                                          std::max (0, latencySamples_ - 1));
@@ -467,6 +484,21 @@ private:
         return (std::tanh(slope * input + bias) - std::tanh(bias)) / slopeAtZero;
     }
 
+    static double outputColorStage (double input) noexcept
+    {
+        // Post-gain soft clip for the measured high-level transformer/tube
+        // signature. It is intentionally inactive below the measured knee.
+        constexpr double knee = 1.30;
+        constexpr double soft = 0.03;
+        constexpr double bias = 0.08;
+        const auto shape = [=] (double z)
+        {
+            const double a = std::abs (z);
+            if (a <= knee) return z;
+            return std::copysign (knee + soft * std::tanh ((a - knee) / soft), z);
+        };
+        return shape (input + bias) - shape (bias);
+    }
     OptoParameters parameters_ {};
     double sampleRate_ = 48000.0;
     double attackFastBaseCoeff_ = 0.0, attackSlowBaseCoeff_ = 0.0;
@@ -490,6 +522,7 @@ private:
     double gainReductionDb_ = 0.0;
     double activeMix_ = 1.0;
     double currentColorBlend_ = 0.0, currentColorDrive_ = 1.0;
+    double outputEnv_ = 0.0, outputEnvAttackCoeff_ = 0.0, outputEnvReleaseCoeff_ = 0.0;
     bool hasProcessed_ = false;
     int latencySamples_ = 87;
     bool zeroLatencyMode_ = false;

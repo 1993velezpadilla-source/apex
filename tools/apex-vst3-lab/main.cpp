@@ -219,11 +219,25 @@ int main(int argc, char** argv)
     auto writeWav = [&](const juce::File& file, juce::AudioBuffer<float>& buf)
     {
         file.deleteFile();
-        auto os = std::make_unique<juce::FileOutputStream>(file);
-        if (!os->openedOk()) { std::cerr << "WAV_OPEN_FAILED " << file.getFullPathName() << "\n"; return; }
-        juce::WavAudioFormat wav;
-        std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(os.release(), opt.sampleRate, 2, 24, {}, 0));
-        if (w != nullptr) w->writeFromAudioSampleBuffer(buf, 0, buf.getNumSamples());
+        juce::FileOutputStream os(file);
+        if (!os.openedOk()) { std::cerr << "WAV_OPEN_FAILED " << file.getFullPathName() << "\n"; return; }
+        const juce::uint32 frames = (juce::uint32) buf.getNumSamples();
+        const juce::uint32 dataBytes = frames * 2u * 4u;
+        auto put16 = [&](juce::uint16 v) { const char b[2] { (char)(v & 0xff), (char)((v >> 8) & 0xff) }; os.write(b,2); };
+        auto put32 = [&](juce::uint32 v) { const char b[4] { (char)(v & 0xff), (char)((v >> 8) & 0xff), (char)((v >> 16) & 0xff), (char)((v >> 24) & 0xff) }; os.write(b,4); };
+        auto tag = [&](const char* s) { os.write(s,4); };
+        tag("RIFF"); put32(36u + dataBytes); tag("WAVE"); tag("fmt "); put32(16u);
+        put16(3u); put16(2u); put32((juce::uint32) opt.sampleRate);
+        put32((juce::uint32) opt.sampleRate * 8u); put16(8u); put16(32u);
+        tag("data"); put32(dataBytes);
+        for (juce::uint32 i = 0; i < frames; ++i)
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const float v = buf.getSample(ch, (int) i);
+                const char b[4] { (char)(((const unsigned char*)&v)[0]), (char)(((const unsigned char*)&v)[1]),
+                                  (char)(((const unsigned char*)&v)[2]), (char)(((const unsigned char*)&v)[3]) };
+                os.write(b,4);
+            }
     };
     juce::String stem = juce::String((int)std::lround(opt.sampleRate)) + "Hz_" + juce::String(opt.signal) + "_" + juce::String(opt.blockSize) + "blk";
     juce::File dryFile = wavDir.getChildFile("dry_" + stem + ".wav");

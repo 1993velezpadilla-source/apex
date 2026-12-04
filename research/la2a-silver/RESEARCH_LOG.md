@@ -166,3 +166,24 @@
   Comp/Limit, attack/release, factory/parameter registration, and core calibration.
   Remaining: full plugin regression, residual attack/release/THD tuning, 44-experiment
   matrix, and publish.
+
+## 2026-12-04 - Stage 126.1 float precision
+
+- Root-caused Stage 126 harmonic uncertainty: 24-bit WAV export clipped output above
+  1.0. Replaced ApexVst3Lab and opto-wav-compare writers with IEEE float32 WAV.
+- Extended fingerprint.mjs with format/bits, stereo channel selection, peak/RMS,
+  DC, integer full-scale count, Nyquist exclusion, latency alignment and H2-H15.
+- Synthetic float validation: peak 3.505 dBFS, H2 -40.00 dB, H3 -46.02 dB, no
+  clamping. Host float capture preserves Silver H2 -28.72 dB at PR0 -6 dBFS.
+- Invalidated Stage 126 PR0 H2/H3 values from clipped captures. Corrected Silver:
+  -12 dBFS H2 -57.95, H3 -38.72; -6 dBFS H2 -28.72, H3 -15.32.
+- Added Color-only post-gain soft clip and PR0.5 bias bump. APEX 1 kHz results:
+  PR0 -12 H2 -58.01/H3 -38.20; PR0 -6 H2 -29.67/H3 -18.26; PR0.5 H2 -50.96;
+  PR1 Limit H2 -36.66/H3 -46.01.
+- Color-on full-file 1 kHz null: PR0 -12 -32.47, PR0 -6 -21.05, PR0.5 -28.60,
+  PR1 Comp -24.33, PR1 Limit -21.29. PR1 Limit recgate remains -13.74; Color-off
+  -20.13 preserved.
+- Standalone 11/11 PASS. Bench Color off 53.5 ns/sample, Color on 94.6, zero
+  overruns.
+- Remaining: H2 cancellation near -9 dBFS, frequency-dependent H3 at 100 Hz/5 kHz,
+  H4-H7 at extreme Limit, Color-on recgate timing, vocal ABX, Android, complete CPU.
