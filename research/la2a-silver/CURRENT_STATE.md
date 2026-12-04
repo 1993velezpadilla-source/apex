@@ -60,7 +60,8 @@ not `-35.10 dB`. APEX is within `0.95 dB` for H2 and `2.94 dB` for H3.
   knee `1.30`, softness `0.03`, bias `0.08`, smoothed makeup up to `0.30` when
   `output envelope > 1.0`. This is Color-on only and inactive below the knee.
 - Bias model:
-  `0.005 + 0.085*pr^3 + 0.030*exp(-((pr-0.5)/0.18)^2) + 0.060*pr^8`.
+  `0.005 + 0.085*pr^3 + 0.030*exp(-((pr-0.5)/0.18)^2) + 0.060*pr^8`;
+  PR-dependent drive cap `28` (Stage 126 used `40`).
 - Color-on full-file 1 kHz null after gain-free comparison:
   PR0 -12 `-32.47 dB`, PR0 -6 `-21.05 dB` (was about `-16.1 dB`),
   PR0.25 `-32.83`, PR0.5 `-28.60`, PR0.75 `-30.10`,
