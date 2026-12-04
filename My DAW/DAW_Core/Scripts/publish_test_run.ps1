@@ -8,6 +8,7 @@
 function Assert-ApexPredictiveGraphEvidence {
     param([string]$StdoutPath,[string]$Category,[string]$Name)
     $definitions = @(
+        @{ Tag='REUSABLE-GROUP'; Test='playlist.pitch.startup.native.reusable.group'; Fields='block mode route callbacks accepted stale missing cancelled blocked old replay swaps compared max_delta failures' }
         @{ Tag='ATOMIC-GROUP'; Test='playlist.pitch.startup.native.atomic.group'; Fields='block mode route callbacks prepared published swaps accepted stale missing replay compared max_delta failures' }
         @{ Tag='MULTICLIP-CONCURRENT'; Test='playlist.pitch.startup.graph.multiclip.concurrent'; Fields='block mode route callbacks captures submitted completed ready missed late overlap hits rejected duplicates overflow startups compared worker_max_us boundary_us p99_us budget_us gate_us overruns max_delta failures' }
         @{ Tag='MULTICLIP-POOL'; Test='playlist.pitch.startup.graph.multiclip.pool'; Fields='block mode route callbacks captures prepared hits rejected duplicates overflow startups compared max_delta failures' }
@@ -58,18 +59,25 @@ function Assert-ApexPredictiveGraphEvidence {
             }
             $seen[$id]=$true
             $cb = switch ($tag) {
+                'REUSABLE-GROUP' { 12 }
                 'ATOMIC-GROUP' { 4 }
                 'CONTINUOUS-REFILL' { 9216 / $r.block }
                 'DYNAMIC-INVALIDATION' { 12288 / $r.block }
                 default { 48 }
             }
-            $pcm = if ($tag -eq 'ATOMIC-GROUP') { 32*$r.block } elseif ($r.route -eq 0) { 0 } else { $cb * $r.block * 2 }
+            $pcm = if ($tag -eq 'REUSABLE-GROUP') { 96*$r.block } elseif ($tag -eq 'ATOMIC-GROUP') { 32*$r.block } elseif ($r.route -eq 0) { 0 } else { $cb * $r.block * 2 }
             $ok = $r.callbacks -eq $cb -and $r.compared -eq $pcm -and $r.failures -eq 0 -and $r.max_delta -le 0.00001
             if ($r.ContainsKey('overruns')) {
                 $ok = $ok -and $r.overruns -le $cb -and [math]::Abs($r.budget_us - ($r.block*1000000.0/44100.0)) -le 0.002
             }
             $active = if ($r.route -eq 0) { 0 } else { 1 }
             switch ($tag) {
+                'REUSABLE-GROUP' {
+                    $accepted = if ($r.route -eq 0) { 3 } else { 2 }
+                    $stale = if ($r.route -eq 1) { 1 } else { 0 }
+                    $missing = if ($r.route -eq 2) { 1 } else { 0 }
+                    $ok = $ok -and $r.accepted -eq $accepted -and $r.stale -eq $stale -and $r.missing -eq $missing -and $r.cancelled -eq 1 -and $r.blocked -eq $missing -and $r.old -eq 2 -and $r.replay -eq 3 -and $r.swaps -eq (4*$accepted)
+                }
                 'ATOMIC-GROUP' {
                     $accepted = if ($r.route -eq 0) { 1 } else { 0 }
                     $stale = if ($r.route -eq 1) { 1 } else { 0 }
@@ -250,6 +258,7 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='REUSABLE-GROUP'; Max=12; Pattern='^\[PLAYLIST-REUSABLE-GROUP\] block=(64|256) mode=[01] route=[012] callbacks=12 accepted=[0-9]+ stale=[0-9]+ missing=[0-9]+ cancelled=[0-9]+ blocked=[0-9]+ old=[0-9]+ replay=[0-9]+ swaps=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='ATOMIC-GROUP'; Max=12; Pattern='^\[PLAYLIST-ATOMIC-GROUP\] block=(64|256) mode=[01] route=[012] callbacks=4 prepared=[0-9]+ published=[0-9]+ swaps=[0-9]+ accepted=[0-9]+ stale=[0-9]+ missing=[0-9]+ replay=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='MULTICLIP-CONCURRENT'; Max=12; Pattern='^\[PLAYLIST-MULTICLIP-CONCURRENT\] block=(64|256) mode=[01] route=[012] callbacks=48 captures=[0-9]+ submitted=[0-9]+ completed=[0-9]+ ready=[0-9]+ missed=[0-9]+ late=[0-9]+ overlap=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ compared=[0-9]+ worker_max_us=[0-9]+[.,][0-9]+ boundary_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ budget_us=[0-9]+[.,][0-9]+ gate_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='MULTICLIP-POOL'; Max=12; Pattern='^\[PLAYLIST-MULTICLIP-POOL\] block=(64|256) mode=[01] route=[012] callbacks=48 captures=[0-9]+ prepared=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }

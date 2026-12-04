@@ -40,6 +40,7 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedShadowAdmissionProof.h"
 #include "../../../Source/AudioEngineCore/PlaylistImmutablePreRollProof.h"
 #include "../../../Source/AudioEngineCore/PlaylistAtomicGroupHandoffProof.h"
+#include "../../../Source/AudioEngineCore/PlaylistReusableGroupProof.h"
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -4977,6 +4978,183 @@ public:
     }
 };
 static PlaylistAtomicGroupHandoffTests playlistAtomicGroupHandoffTests;
+
+class PlaylistReusableGroupTests final : public juce::UnitTest
+{
+public:
+    PlaylistReusableGroupTests()
+        : juce::UnitTest("playlist.pitch.startup.native.reusable.group","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using Core=ClipIndependentPitchCore;
+        using Group=PlaylistReusableGroupProof<Core,4>;
+        beginTest("Recycled DSP candidates, cancelled running and queued work, fresh recovery");
+        const auto file=writeStereoWav(0.07f,0.09f,65536,"reusable_group",true);
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        AudioFileManager manager;
+        std::array<ClipID,4> ids{};
+        for(std::size_t k=0;k<ids.size();++k)
+        {
+            ids[k]="reuse_group_"+juce::String(int(k));
+            const auto loaded=manager.loadForClip(ids[k],file,true);
+            expect(loaded.success);if(!loaded.success)return;
+        }
+        for(int frames:{64,256})
+            for(int mode=0;mode<2;++mode)
+                for(int route=0;route<3;++route)
+                {
+                    Group group;
+                    Group::Bank live{},oracle{};
+                    std::array<ClipPitchProcessParams,4> parameters{};
+                    std::array<juce::AudioBuffer<float>,4> input{};
+                    std::array<int,4> leads{};
+                    for(std::size_t k=0;k<4;++k)
+                    {
+                        live[k]=std::make_unique<Core>();oracle[k]=std::make_unique<Core>();
+                        auto& standby=group.setupCandidate(k);standby=std::make_unique<Core>();
+                        for(auto* core:{live[k].get(),oracle[k].get(),standby.get()})core->prepare(44100.0,512,2);
+                        input[k].setSize(2,standby->maxInputPreRollSamples()+5120);
+                    }
+                    int failures=0,accepted=0,stale=0,missing=0,cancelled=0,blocked=0,old=0,replays=0,swaps=0,compared=0;
+                    double maxDelta=0.0;
+                    const auto check=[&](bool ok){if(!ok)++failures;};
+                    for(std::uint64_t gen=1;gen<=3;++gen)
+                    {
+                        Group::Keys keys{};
+                        std::array<Core*,4> previous{};
+                        for(std::size_t k=0;k<4;++k)
+                        {
+                            previous[k]=live[k].get();
+                            live[k]->reset();oracle[k]->reset();
+                            auto& p=parameters[k];p.sampleRate=44100;p.channels=2;
+                            p.pitchSemitones=(mode+int(k))%2==0?2.0+double(k)+double(gen):0.0;
+                            p.stretchRatio=(mode+int(k))%2==0?1.0:1.15+0.05*double(k)+0.01*double(gen);
+                            keys[k]={gen,k+1,manager.getChangeGeneration(),gen,gen,0};
+                        }
+                        if(!group.begin(gen)){expect(false);return;}
+                        if(gen>1)
+                        {
+                            if(!group.tryBegin(0,gen-1))++old;else {expect(false);return;}
+                        }
+                        const auto prepare=[&](std::size_t k,Core& core) {
+                            core.reset();
+                            PlaylistImmutablePreRollProof snap;
+                            if(!snap.capture(manager,ids[k],97,12000,0,false,frames,parameters[k]))return false;
+                            auto p=snap.params();p.startupPreRollSamples=core.requiredStartupPreRollSamples(p.stretchRatio);
+                            leads[k]=p.startupPreRollSamples;
+                            SoundEngine::PitchTimeInputPlan plan;
+                            return leads[k]>0&&snap.read(leads[k],0,input[k],plan)&&
+                                core.prepareStartupSeekForTests(input[k].getArrayOfReadPointers(),2,p)==leads[k];
+                        };
+                        const bool forceMissing=gen==2&&route==2;
+                        for(std::size_t k=0;k<(forceMissing?2u:4u);++k)
+                        {
+                            auto* core=group.tryBegin(k,gen);
+                            if(!core){expect(false);return;}
+                            const bool ok=prepare(k,*core);check(ok);
+                            auto key=keys[k];if(gen==2&&route==1&&k==3)++key.parameterRevision;
+                            group.finish(k,gen,key,ok);
+                        }
+                        const auto validate=[&](std::size_t k,const Core& core) noexcept {
+                            return core.activeInputLeadSamples()==leads[k]&&
+                                core.requiredStartupPreRollSamples(parameters[k].stretchRatio)==0;
+                        };
+                        Group::Result result=Group::Result::Spent;
+                        if(forceMissing)
+                        {
+                            // Real worker owns slot 2; slot 3 remains queued.
+                            // The fixture waits only before the simulated boundary.
+                            std::atomic<bool> claimed{false},release{false};
+                            bool workerOk=false;
+                            std::thread worker([&]{
+                                auto* core=group.tryBegin(2,gen);
+                                claimed.store(true,std::memory_order_release);
+                                if(!core)return;
+                                while(!release.load(std::memory_order_acquire))std::this_thread::yield();
+                                workerOk=prepare(2,*core);
+                                group.finish(2,gen,keys[2],workerOk);
+                            });
+                            const auto limit=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+                            while(!claimed.load(std::memory_order_acquire)&&std::chrono::steady_clock::now()<limit)
+                                std::this_thread::yield();
+                            const bool sawClaim=claimed.load(std::memory_order_acquire);
+                            result=group.tryCommit(live,keys,validate);
+                            const bool blockedReuse=!group.begin(gen+1);
+                            const bool rejectedQueued=group.tryBegin(3,gen)==nullptr;
+                            release.store(true,std::memory_order_release);worker.join();
+                            check(sawClaim&&workerOk&&rejectedQueued);
+                            if(blockedReuse)++blocked;else ++failures;
+                            check(group.drained());
+                        }
+                        else result=group.tryCommit(live,keys,validate);
+                        const auto expected=forceMissing?Group::Result::Missing:
+                            gen==2&&route==1?Group::Result::Invalid:Group::Result::Accepted;
+                        check(result==expected);
+                        if(result==Group::Result::Accepted)++accepted;
+                        if(result==Group::Result::Invalid)++stale;
+                        if(result==Group::Result::Missing)++missing;
+                        for(std::size_t k=0;k<4;++k)
+                        {
+                            const bool moved=live[k].get()!=previous[k];
+                            if(moved)++swaps;
+                            check(moved==(expected==Group::Result::Accepted));
+                        }
+                        if(group.tryCommit(live,keys,validate)==Group::Result::Spent)++replays;else ++failures;
+                        check(group.drained());
+                        for(std::size_t k=0;k<4;++k)
+                        {
+                            juce::AudioBuffer<float> a(2,input[k].getNumSamples()),b(2,input[k].getNumSamples());
+                            std::array<float,256> al{},ar{},bl{},br{};
+                            float* ao[]{al.data(),ar.data()};float* bo[]{bl.data(),br.data()};
+                            for(int block=0;block<4;++block)
+                            {
+                                PlaylistImmutablePreRollProof current;
+                                if(!current.capture(manager,ids[k],97,12000,block*frames,false,frames,parameters[k]))
+                                {expect(false);return;}
+                                auto p=current.params(),q=current.params();
+                                p.startupPreRollSamples=live[k]->requiredStartupPreRollSamples(p.stretchRatio);
+                                q.startupPreRollSamples=oracle[k]->requiredStartupPreRollSamples(q.stretchRatio);
+                                SoundEngine::PitchTimeInputPlan ap,bp;
+                                if(!current.read(p.startupPreRollSamples,live[k]->activeInputLeadSamples(),a,ap)
+                                    ||!current.read(q.startupPreRollSamples,oracle[k]->activeInputLeadSamples(),b,bp))
+                                {expect(false);return;}
+                                live[k]->processBlock(a.getArrayOfReadPointers(),ao,2,frames,p);
+                                oracle[k]->processBlock(b.getArrayOfReadPointers(),bo,2,frames,q);
+                                for(int ch=0;ch<2;++ch)for(int j=0;j<frames;++j)
+                                {
+                                    ++compared;
+                                    const auto x=ao[ch][j],y=bo[ch][j];
+                                    if(!std::isfinite(x)||!std::isfinite(y)){++failures;continue;}
+                                    const auto delta=std::abs(double(x)-double(y));
+                                    maxDelta=std::max(maxDelta,delta);check(delta<=1.0e-5);
+                                }
+                                check(live[k]->activeInputLeadSamples()==oracle[k]->activeInputLeadSamples());
+                                check(live[k]->latencySamples()==oracle[k]->latencySamples());
+                                check(live[k]->getCurrentPitchFactor()==oracle[k]->getCurrentPitchFactor());
+                            }
+                        }
+                    }
+                    if(group.begin(4)&&group.cancel())++cancelled;else ++failures;
+                    check(group.drained());check(!group.cancel());check(!group.begin(4));
+                    for(std::size_t k=0;k<4;++k)check(group.tryBegin(k,4)==nullptr);
+                    expectEquals(accepted,route==0?3:2);expectEquals(stale,route==1?1:0);
+                    expectEquals(missing,route==2?1:0);expectEquals(blocked,route==2?1:0);
+                    expectEquals(cancelled,1);expectEquals(old,2);expectEquals(replays,3);
+                    expectEquals(swaps,4*accepted);expectEquals(compared,96*frames);expectEquals(failures,0);
+                    logMessage("[PLAYLIST-REUSABLE-GROUP] block="+juce::String(frames)
+                        +" mode="+juce::String(mode)+" route="+juce::String(route)
+                        +" callbacks=12 accepted="+juce::String(accepted)+" stale="+juce::String(stale)
+                        +" missing="+juce::String(missing)+" cancelled="+juce::String(cancelled)
+                        +" blocked="+juce::String(blocked)+" old="+juce::String(old)
+                        +" replay="+juce::String(replays)+" swaps="+juce::String(swaps)
+                        +" compared="+juce::String(compared)+" max_delta="+juce::String(maxDelta,9)
+                        +" failures="+juce::String(failures));
+                }
+    }
+};
+static PlaylistReusableGroupTests playlistReusableGroupTests;
 
 class PlaylistPreparedGraphDispatchTests final : public juce::UnitTest
 {
