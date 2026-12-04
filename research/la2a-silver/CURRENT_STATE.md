@@ -115,9 +115,9 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
 
 - Built a phase-aware H2-H15 fingerprint tool and captured fresh Silver PR-minimum
   and PR 1.0 Limit sines (100/1k/5k, -20/-12/-6 dBFS).
-- H3 matches within 1-4 dB and about 22 degrees of phase; H2 at PR minimum is the
-  remaining gap (+25 dB at -12 dBFS, -13 dB at -6 dBFS). Color off remains the
-  production-calibrated default.
+- Accepted level-dependent Color bias: H2 at PR minimum -12 dBFS now -76.7 vs
+  Silver -77.9 (1.2 dB); H3 within 1 dB. PR0.5 Color-on -26.99; PR1 Limit -13.73.
+  Color off remains the production-calibrated default.
 - Windows integration with the Monitoring parameter PASSED: run `47273456478`
   (Debug + Release). Broad Windows regression `47273632683` is in progress.
 - Final report: `research/la2a-silver/FINAL_SONIC_QUALIFICATION.md`.

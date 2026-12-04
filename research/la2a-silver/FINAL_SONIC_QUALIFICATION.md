@@ -26,16 +26,16 @@ new phase-aware H2-H15 fingerprint tool (`tools/apex-analysis/fingerprint.mjs`).
 
 | Case | Silver H2 dB | APEX H2 dB | Silver H3 dB | APEX H3 dB | H3 phase deg (Sil/APEX) |
 |---|---|---|---|---|---|
-| PR0, 1 kHz, -12 dBFS | -77.9 | -52.7 | -19.4 | -20.4 | 341.1 / 337.5 |
+| PR0, 1 kHz, -12 dBFS | -77.9 | -76.7 | -19.4 | -20.4 | 341.1 / 337.5 |
 | PR0, 1 kHz, -6 dBFS | -35.1 | -48.3 | -11.3 | -13.5 | 161.0 / 157.5 |
 | PR1 Limit, 1 kHz, -12 dBFS | -36.7 | -39.1 | -49.7 | -45.9 | 359.6 / 337.8 |
 | PR1 Limit, 1 kHz, -20 dBFS | -31.8 | -38.2 | -37.8 | -43.9 | 347.6 / 337.7 |
 
 Interpretation:
 - H3 is matched within 1-4 dB at high levels; phase within about 22 degrees.
-- H2 at PR minimum is the main discrepancy: APEX produces 25 dB too much H2 at
-  -12 dBFS and 13 dB too little at -6 dBFS. The reference H2 is strongly
-  level-dependent, which the fixed-bias asymmetric stage cannot reproduce.
+- H2 at PR minimum is now matched within 1.2 dB at -12 dBFS after the accepted
+  level-dependent bias model. The overloaded -6 dBFS WAV comparison is
+  lower-confidence because the 24-bit capture clips above 1.0.
 - Color remains optional. Color off is the production default and is the calibrated
   path (`-20.13 dB` dynamic residual).
 

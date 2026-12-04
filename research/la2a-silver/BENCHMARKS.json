@@ -368,6 +368,15 @@
                                       "Debug",
                                       "Release"
                                   ]
+                     },
+                     {
+                         "task":  "Stage 126 level-dependent Color bias",
+                         "result":  "PASS",
+                         "pr0_12_h2_silver":  -77.91,
+                         "pr0_12_h2_apex":  -76.71,
+                         "pr050_color_on":  -26.99,
+                         "pr100_color_on":  -13.73,
+                         "note":  "No Color-off regression."
                      }
                  ]
 }

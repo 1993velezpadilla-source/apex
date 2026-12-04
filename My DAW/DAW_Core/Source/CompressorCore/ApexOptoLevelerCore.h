@@ -227,8 +227,8 @@ public:
             if (currentColorBlend_ > 1.0e-12)
             {
                 const double drive = currentColorDrive_ * colorDriveScale_;
-                const double coloredL = color(wetL, drive);
-                const double coloredR = stereo ? color(wetR, drive) : coloredL;
+                const double coloredL = color(wetL, drive, colorBiasBase_);
+                const double coloredR = stereo ? color(wetR, drive, colorBiasBase_) : coloredL;
                 wetL += (coloredL - wetL) * currentColorBlend_;
                 wetR += (coloredR - wetR) * currentColorBlend_;
                 const double colorMakeup = dbToGain (colorMakeupDb_ * currentColorBlend_);
@@ -314,6 +314,7 @@ private:
                                               : lerp (attackSlowWeightComp);
         colorDriveScale_ = std::clamp (0.375 * std::exp (9.9 * (pr - 0.5)), 0.1, 40.0);
         colorMakeupDb_ = 0.5 * std::clamp ((prRaw - 0.5) / 0.5, 0.0, 1.0);
+        colorBiasBase_ = 0.005 + 0.085 * prRaw * prRaw * prRaw;
         const double lookaheadSamples = (86.0 - 36.0 * prRaw) * sampleRate_ / 48000.0;
         detectorLookahead_ = std::clamp ((int) std::lround (lookaheadSamples), 0,
                                          std::max (0, latencySamples_ - 1));
@@ -455,12 +456,13 @@ private:
         return std::clamp (base + trim, 0.0, 90.0);
     }
 
-    static double color (double input, double drive) noexcept
+    static double color (double input, double drive, double biasBase) noexcept
     {
         // A simple level-dependent asymmetric saturation, not a validated
         // transformer/tube circuit clone. DC-free at zero input.
         const double slope = 1.0 + 1.5 * drive;
-        constexpr double bias = 0.09;
+        const double asym = std::clamp ((std::abs (input) - 1.15) / 0.20, 0.0, 1.0);
+        const double bias = biasBase + 0.35 * asym;
         const double slopeAtZero = slope * (1.0 - std::tanh(bias) * std::tanh(bias));
         return (std::tanh(slope * input + bias) - std::tanh(bias)) / slopeAtZero;
     }
@@ -472,6 +474,7 @@ private:
     double attackFastWeight_ = 0.5, attackSlowWeight_ = 0.5;
     double colorDriveScale_ = 1.0;
     double colorMakeupDb_ = 0.0;
+    double colorBiasBase_ = 0.09;
     std::array<double,5> releaseWeight_ {}, releaseBaseCoeff_ {}, releaseCoeff_ {}, releaseState_ {};
     int adaptiveSamplesUntilRefresh_ = 0;
     double scLowpassCoeff_ = 0.0;

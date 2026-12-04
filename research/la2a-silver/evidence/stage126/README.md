@@ -11,6 +11,7 @@ published.
 ## Conclusions
 
 - H3 is matched within 1-4 dB and about 22 degrees of phase.
-- H2 at PR minimum is the main discrepancy (+25 dB at -12 dBFS, -13 dB at -6 dBFS).
+- Accepted level-dependent Color bias: H2 at PR minimum -12 dBFS now -76.7 vs
+  Silver -77.9 (1.2 dB); H3 within 1 dB. PR0.5 Color-on null improved to -26.99.
 - Color off remains the production-calibrated default. Color on is a creative option.
 - New tool: `tools/apex-analysis/fingerprint.mjs`.

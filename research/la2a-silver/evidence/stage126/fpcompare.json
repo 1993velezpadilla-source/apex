@@ -4,11 +4,11 @@
                  {
                      "case":  "pr0_k1000_m12_comp",
                      "silver_h2_db":  -77.91,
-                     "apex_h2_db":  -52.73,
+                     "apex_h2_db":  -76.71,
                      "silver_h3_db":  -19.39,
-                     "apex_h3_db":  -20.42,
-                     "h2_error_db":  25.18,
-                     "h3_error_db":  -1.03,
+                     "apex_h3_db":  -20.40,
+                     "h2_error_db":  1.20,
+                     "h3_error_db":  -1.01,
                      "silver_h3_phase":  341.1,
                      "apex_h3_phase":  337.5,
                      "h3_phase_error_deg":  -3.6
@@ -16,10 +16,10 @@
                  {
                      "case":  "pr0_k1000_m6_comp",
                      "silver_h2_db":  -35.10,
-                     "apex_h2_db":  -48.26,
+                     "apex_h2_db":  -73.34,
                      "silver_h3_db":  -11.31,
                      "apex_h3_db":  -13.51,
-                     "h2_error_db":  -13.16,
+                     "h2_error_db":  -38.24,
                      "h3_error_db":  -2.20,
                      "silver_h3_phase":  161.0,
                      "apex_h3_phase":  157.5,
@@ -49,5 +49,6 @@
                      "apex_h3_phase":  337.7,
                      "h3_phase_error_deg":  -9.9
                  }
-             ]
+             ],
+    "note":  "WAV captures clip above 1.0, so overloaded PR0 -6 harmonic comparison is lower-confidence."
 }

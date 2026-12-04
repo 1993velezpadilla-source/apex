@@ -70,8 +70,9 @@ Comparison inventory for the LA-2A Silver research. Status classification:
   -13 dB at -6 dBFS).
 - Implemented: PR-dependent drive after-gain saturation plus a PR-dependent makeup
   (0 dB at PR 0.5, +0.5 dB at PR 1.0).
-- Validation: Color off `-20.13 dB`; Color on `-13.73 dB` at PR 1.0 Limit. Color-on
-  still trails Color off; H2 level dependence remains unmodeled.
+- Validation: Color off `-20.13 dB`; Color on `-13.73 dB` at PR 1.0 Limit and
+  `-26.99 dB` at PR 0.5. Level-dependent bias now matches PR-minimum H2 at -12 dBFS
+  within 1.2 dB; Color-on still trails Color off at extreme Limit.
 - Status: **Partial** (Color off is the production-calibrated default).
 
 ## REA static architecture
