@@ -1,0 +1,234 @@
+#include <JuceHeader.h>
+#include "../../Source/CompressorCore/ApexPrecisionCompressorProcessor.h"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <random>
+#include <stdexcept>
+#include <vector>
+
+namespace fs = std::filesystem;
+using APEX::PrecisionC3::Processor;
+using namespace APEX::PrecisionC3;
+using Clock = std::chrono::steady_clock;
+constexpr double pi = 3.14159265358979323846;
+using Audio = std::array<std::vector<float>, 2>;
+
+static void require(bool ok, const char* message)
+{
+    if (!ok) throw std::runtime_error(message);
+}
+static double db(double rms) { return 20.0 * std::log10(std::max(1e-12, rms)); }
+static double rms(const std::vector<float>& x, size_t begin, size_t end)
+{
+    require(end <= x.size() && end > begin, "Invalid RMS window");
+    double sum = 0;
+    for (size_t i = begin; i < end; ++i) sum += double(x[i]) * x[i];
+    return std::sqrt(sum / double(end - begin));
+}
+static Audio stimulus(int rate, int kind)
+{
+    Audio a;
+    const size_t count = size_t(rate) * 3;
+    for (auto& ch : a) ch.resize(count);
+    std::mt19937 rng(0xC32026);
+    std::uniform_real_distribution<double> random(-1.0, 1.0);
+    double pink = 0.0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const double t = double(i) / rate;
+        const double sine = std::sin(2*pi*1000*t);
+        const double step = t < 1 ? 0.025 : (t < 2 ? 0.75 : 0.025);
+        double v = step*sine;
+        if (kind == 1) v = i == size_t(rate) ? 0.9 : 0.0;
+        if (kind == 2) v = (t >= 1 && t < 1.075 ? 0.75 : 0.025)*sine;
+        if (kind == 3) v = 0.24*(std::sin(2*pi*97*t)+sine+std::sin(2*pi*7993*t));
+        if (kind == 4) v = 0.55*random(rng);
+        if (kind == 5) {
+            pink = 0.98*pink + 0.02*random(rng);
+            v = std::clamp(2.0*pink, -0.95, 0.95); // low-pass noise, NOT certified pink
+        }
+        if (kind == 6) {
+            const double k = std::log(18000.0/20.0)/3.0;
+            v = 0.55*std::sin(2*pi*20.0*std::expm1(k*t)/k);
+        }
+        a[0][i] = float(v); a[1][i] = float(v*0.6);
+    }
+    return a;
+}
+static void wav(const fs::path& path, const Audio& a, int rate)
+{
+    // IEEE float WAV; Windows x64 little-endian. No clipping or quantization.
+    std::ofstream f(path, std::ios::binary);
+    require(bool(f), "WAV open failed");
+    auto tag=[&](const char* s){f.write(s,4);};
+    auto u16=[&](uint16_t v){f.write(reinterpret_cast<const char*>(&v),2);};
+    auto u32=[&](uint32_t v){f.write(reinterpret_cast<const char*>(&v),4);};
+    const uint32_t bytes=uint32_t(a[0].size()*8);
+    tag("RIFF"); u32(48+bytes); tag("WAVE"); tag("fmt "); u32(16);
+    u16(3); u16(2); u32(uint32_t(rate)); u32(uint32_t(rate*8)); u16(8); u16(32);
+    tag("fact"); u32(4); u32(uint32_t(a[0].size()));
+    tag("data"); u32(bytes);
+    for(size_t i=0;i<a[0].size();++i)
+        for(const auto& ch:a) f.write(reinterpret_cast<const char*>(&ch[i]),4);
+    require(bool(f), "WAV write failed");
+}
+struct Capture { Audio audio; int latency=0; double p99us=0, maxus=0; };
+static Capture render(juce::AudioProcessor& p, const Audio& dry, int rate, int block)
+{
+    p.setPlayConfigDetails(2,2,rate,block);
+    require(p.getTotalNumInputChannels()==2 && p.getTotalNumOutputChannels()==2,
+            "Unsupported bus layout in stereo qualification");
+    p.setNonRealtime(true);
+    p.prepareToPlay(rate,block);
+    Capture result;
+    result.latency=p.getLatencySamples();
+    require(result.latency>=0 && result.latency<rate, "Invalid reported latency");
+    result.audio=dry;
+    for(auto& ch:result.audio) ch.resize(ch.size()+size_t(result.latency),0);
+    std::vector<double> times;
+    times.reserve(result.audio[0].size()/size_t(block)+1);
+    juce::MidiBuffer midi;
+    for(size_t pos=0;pos<result.audio[0].size();pos+=size_t(block))
+    {
+        const int n=int(std::min(size_t(block),result.audio[0].size()-pos));
+        float* pointers[]={result.audio[0].data()+pos,result.audio[1].data()+pos};
+        juce::AudioBuffer<float> b(pointers,2,n);
+        midi.clear();
+        const auto start=Clock::now();
+        p.processBlock(b,midi);
+        const auto end=Clock::now();
+        times.push_back(std::chrono::duration<double,std::micro>(end-start).count());
+        require(p.getLatencySamples()==result.latency,"Latency changed during fixed configuration");
+        for(auto& ch:result.audio)
+            for(int i=0;i<n;++i) require(std::isfinite(ch[pos+size_t(i)]),"Non-finite sample");
+    }
+    p.releaseResources();
+    std::sort(times.begin(),times.end());
+    result.p99us=times[size_t(0.99*double(times.size()-1))];
+    result.maxus=times.back();
+    return result;
+}
+static void nativeSet(Processor& p, int index, const juce::String& value)
+{
+    auto* param=p.getParameters()[index];
+    param->setValueNotifyingHost(param->getValueForText(value));
+}
+static void nativeConfig(Processor& p, int style, bool unity=false)
+{
+    nativeSet(p,Style,kStyleNames[size_t(style)]);
+    nativeSet(p,Threshold,"-24"); nativeSet(p,Ratio,unity?"1":"4");
+    nativeSet(p,Knee,"0"); nativeSet(p,Range,"60");
+    nativeSet(p,Attack,"10"); nativeSet(p,Release,"120"); nativeSet(p,Hold,"0");
+}
+static double windowDelta(const Audio& dry, const Capture& wet, int rate, double begin, double end)
+{
+    const auto lo=size_t(begin*rate), hi=size_t(end*rate), delay=size_t(wet.latency);
+    return db(rms(wet.audio[0],lo+delay,hi+delay))-db(rms(dry[0],lo,hi));
+}
+static void manifest(juce::AudioProcessor& p,const fs::path& file)
+{
+    std::ofstream out(file);
+    require(bool(out),"Cannot write parameter manifest");
+    for(auto* q:p.getParameters())
+        out<<q->getName(128).toStdString()<<'\t'<<q->getValue()<<'\t'
+           <<q->getText(q->getValue(),128).toStdString()<<'\n';
+}
+static void referenceSet(juce::AudioProcessor& p,const juce::String& name,
+                         const juce::String& value, bool numeric)
+{
+    juce::AudioProcessorParameter* match=nullptr;
+    for(auto* q:p.getParameters()) if(q->getName(128).trim().equalsIgnoreCase(name))
+    { require(match==nullptr,"Ambiguous reference parameter"); match=q; }
+    if(!match) throw std::runtime_error("Missing reference parameter: "+name.toStdString());
+    const float v=match->getValueForText(value);
+    require(std::isfinite(v) && v>=0 && v<=1,"Invalid normalized reference parameter");
+    match->setValueNotifyingHost(v);
+    const auto shown=match->getText(match->getValue(),128).trim();
+    const bool ok=numeric ? (shown.containsAnyOf("0123456789") &&
+          std::abs(shown.getDoubleValue()-value.getDoubleValue())<=0.06)
+        : shown.equalsIgnoreCase(value);
+    if(!ok) throw std::runtime_error("Reference readback mismatch: "+name.toStdString()+" -> "+shown.toStdString());
+}
+int main(int argc,char** argv)
+{
+    try {
+        juce::ScopedJuceInitialiser_GUI init;
+        require(argc==2 || argc==4,"Usage: PrecisionQualification output [--authorized-reference VST3-path]");
+        const fs::path dir=fs::u8path(argv[1]); fs::create_directories(dir);
+        std::ofstream csv(dir/"native.csv");
+        require(bool(csv),"Cannot open native.csv");
+        csv<<std::setprecision(10)<<"rate,block,style,signal,latency_samples,quiet_delta_db,loud_delta_db,recovery_delta_db,p99_callback_us,max_callback_us\n";
+        const std::array<int,5> rates{44100,48000,88200,96000,192000};
+        const std::array<int,3> blocks{64,256,1024};
+        const std::array<const char*,7> kinds{"sine_step","impulse","sine_burst","multitone","white_noise","lowpass_noise","log_sweep"};
+        // Positive control: active compression, and independent unity-ratio control.
+        const auto probe=stimulus(48000,0);
+        Processor clean,unity;
+        nativeConfig(clean,0); nativeConfig(unity,0,true);
+        const auto c=render(clean,probe,48000,256), u=render(unity,probe,48000,256);
+        require(windowDelta(probe,c,48000,1.7,1.9)<-3.0,"Native compression canary failed");
+        require(std::abs(windowDelta(probe,u,48000,1.7,1.9))<0.01,"Native unity canary failed");
+        manifest(clean,dir/"native-clean-parameters.tsv");
+        for(int rate:rates) for(int block:blocks) for(int style=0;style<14;++style)
+            for(int kind=0;kind<int(kinds.size());++kind)
+            {
+                const auto dry=stimulus(rate,kind);
+                Processor proc; nativeConfig(proc,style);
+                const auto cap=render(proc,dry,rate,block);
+                csv<<rate<<','<<block<<','<<kStyleNames[size_t(style)]<<','<<kinds[size_t(kind)]<<','
+                   <<cap.latency<<','<<windowDelta(dry,cap,rate,.7,.9)<<','
+                   <<windowDelta(dry,cap,rate,1.7,1.9)<<','<<windowDelta(dry,cap,rate,2.7,2.9)<<','
+                   <<cap.p99us<<','<<cap.maxus<<'\n';
+                if(rate==48000 && block==256 && kind==0)
+                {
+                    if(style==0) wav(dir/"dry-sine-step.wav",dry,rate);
+                    wav(dir/("native-"+std::to_string(style)+"-sine-step.wav"),cap.audio,rate);
+                }
+            }
+        csv.flush(); require(bool(csv),"Native CSV write failed");
+        std::cout<<"NATIVE_MATRIX_COMPLETE cases=1470 (5 rates x 3 blocks x 14 styles x 7 stimuli)\n";
+        if(argc==4)
+        {
+            require(std::string(argv[2])=="--authorized-reference","Explicit authorization flag required");
+            juce::VST3PluginFormat format;
+            juce::OwnedArray<juce::PluginDescription> types;
+            format.findAllTypesForFile(types,juce::String::fromUTF8(argv[3]));
+            juce::PluginDescription* desc=nullptr;
+            for(auto* d:types) if(d->name.containsIgnoreCase("Pro-C 2")) {desc=d; break;}
+            require(desc!=nullptr,"Pro-C 2 VST3 not found");
+            juce::String error;
+            auto ref=format.createInstanceFromDescription(*desc,48000,256,error);
+            if(!ref) throw std::runtime_error("Reference instantiation: "+error.toStdString());
+            manifest(*ref,dir/"reference-initial-parameters.tsv");
+            // Do not guess undocumented normalized mappings; fail on missing or mismatched readback.
+            referenceSet(*ref,"Style","Clean",false);
+            referenceSet(*ref,"Threshold","-24",true);
+            referenceSet(*ref,"Ratio","4",true);
+            referenceSet(*ref,"Knee","0",true);
+            referenceSet(*ref,"Attack","10",true);
+            referenceSet(*ref,"Release","120",true);
+            referenceSet(*ref,"Auto Release","Off",false);
+            referenceSet(*ref,"Auto Gain","Off",false);
+            manifest(*ref,dir/"reference-matched-subset-parameters.tsv");
+            const auto wet=render(*ref,probe,48000,256);
+            const double gr=windowDelta(probe,wet,48000,1.7,1.9);
+            require(gr<-3.0 && gr>-65.0,"Reference active compression canary failed (check authorization / settings)");
+            wav(dir/"reference-sine-step.wav",wet.audio,48000);
+            std::ofstream report(dir/"reference-provisional.csv");
+            report<<"processor,latency_samples,steady_output_minus_input_db,p99_callback_us\n"
+                  <<"native,"<<c.latency<<','<<windowDelta(probe,c,48000,1.7,1.9)<<','<<c.p99us<<"\n"
+                  <<"reference,"<<wet.latency<<','<<gr<<','<<wet.p99us<<"\n";
+            require(bool(report),"Reference evidence write failed");
+            std::cout<<"REFERENCE_ACTIVE_CANARY_COMPLETE; matched subset only, full parameter equivalence not certified\n";
+        }
+        else std::cout<<"REFERENCE_NOT_RUN: no authorized VST3 path supplied\n";
+        return 0;
+    } catch(const std::exception& e) { std::cerr<<"QUALIFICATION_FAILED: "<<e.what()<<'\n'; return 1; }
+}
