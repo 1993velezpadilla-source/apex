@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../UtilityCore/Types.h"
+#include "RecordingFrameCountCore.h"
 
 namespace DAW {
 
@@ -66,7 +67,6 @@ public:
         const auto flushSamples = (int) juce::jlimit(1.0, 2147483647.0, sampleRate);
         threadedWriter_->setFlushInterval(flushSamples);
 
-        samplesWritten_.store(0, std::memory_order_relaxed);
         overrun_.store(false, std::memory_order_relaxed);
         pushAttempts_.store(0, std::memory_order_relaxed);
         pushAccepted_.store(0, std::memory_order_relaxed);
@@ -101,7 +101,6 @@ public:
         {
             pushAccepted_.fetch_add(1, std::memory_order_relaxed);
             pushSamplesAccepted_.fetch_add(numSamples, std::memory_order_relaxed);
-            samplesWritten_.fetch_add(numSamples, std::memory_order_relaxed);
         }
         else
         {
@@ -120,7 +119,11 @@ public:
     bool isActive()     const noexcept { return active_.load(std::memory_order_acquire); }
     bool hasOverrun()   const noexcept { return overrun_.load(std::memory_order_relaxed); }
     void clearOverrun() noexcept       { overrun_.store(false, std::memory_order_relaxed); }
-    int  getSamplesWritten() const noexcept { return samplesWritten_.load(std::memory_order_relaxed); }
+    // Accepted by the FIFO, not necessarily persisted to disk.
+    std::int64_t getAcceptedFrames64() const noexcept
+    { return pushSamplesAccepted_.load(std::memory_order_relaxed); }
+    int getSamplesWritten() const noexcept
+    { return RecordingFrameCountCore::legacyCount(getAcceptedFrames64()); }
     const juce::File& getOutputFile() const noexcept { return outputFile_; }
     DiagnosticsSnapshot getDiagnosticsSnapshot() const noexcept
     {
@@ -139,7 +142,6 @@ private:
     std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> threadedWriter_;
     std::atomic<bool>                                        active_         { false };
     std::atomic<bool>                                        overrun_        { false };
-    std::atomic<int>                                         samplesWritten_ { 0 };
     std::atomic<int64_t>                                     pushAttempts_ { 0 };
     std::atomic<int64_t>                                     pushAccepted_ { 0 };
     std::atomic<int64_t>                                     pushRejected_ { 0 };
