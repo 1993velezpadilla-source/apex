@@ -1,5 +1,112 @@
 # Called by run_apex_tests.ps1 after the runner and fixtures have been built.
 . (Join-Path $PSScriptRoot 'test_result_tools.ps1')
+
+# V12.16: fail closed on missing, malformed or inconsistent predictive
+# graph evidence. Scope is the full suite, APEX.Arrangement, or an exact
+# name of one of these four fixtures. Read authoritative stdout, not the
+# bounded diagnostic summary. Timing observations are not correctness gates.
+function Assert-ApexPredictiveGraphEvidence {
+    param([string]$StdoutPath,[string]$Category,[string]$Name)
+    $definitions = @(
+        @{ Tag='PREPARED-GRAPH'; Test='playlist.pitch.startup.graph.prepared.dispatch'; Fields='block mode route callbacks captures hits rejected followups startups compared prepare_us attempt_us max_delta failures' }
+        @{ Tag='ASYNC-GRAPH'; Test='playlist.pitch.startup.graph.async.worker'; Fields='block mode route callbacks captures ready missed hits rejected overlap startups compared prepare_us boundary_us p99_us budget_us overruns max_delta failures' }
+        @{ Tag='CONTINUOUS-REFILL'; Test='playlist.pitch.startup.graph.continuous.refill'; Fields='block mode route callbacks loops submitted worker_jobs recycled hits missed late overlap startups compared worker_max_us boundary_max_us p99_us max_us budget_us overruns max_delta failures' }
+        @{ Tag='DYNAMIC-INVALIDATION'; Test='playlist.pitch.startup.graph.dynamic.invalidation'; Fields='block mode route callbacks edits submitted worker_jobs hits rejected missed late compared worker_max_us boundary_max_us p99_us budget_us gate_max_us overruns max_delta failures' }
+    )
+    $selected = @($definitions | Where-Object {
+        if ($Name) { $_.Test -eq $Name }
+        else { (-not $Category) -or $Category -eq 'APEX.Arrangement' }
+    })
+    if ($selected.Count -eq 0) { return }
+    if (-not (Test-Path -LiteralPath $StdoutPath -PathType Leaf)) {
+        throw 'Predictive graph evidence: stdout is missing.'
+    }
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    foreach ($def in $selected) {
+        $tag = $def.Tag
+        $prefix = "[PLAYLIST-$tag]"
+        $fields = $def.Fields.Split(' ')
+        $seen = @{}
+        foreach ($line in [IO.File]::ReadLines($StdoutPath)) {
+            if (-not $line.StartsWith($prefix,[StringComparison]::Ordinal)) { continue }
+            $parts = $line.Split(' ')
+            if ($parts.Count -ne ($fields.Count + 1) -or $parts[0] -cne $prefix) {
+                throw "Predictive graph evidence $tag : malformed row."
+            }
+            $r = @{}
+            for ($i=0; $i -lt $fields.Count; ++$i) {
+                $key = $fields[$i]
+                $numeric = if ($key.EndsWith('_us') -or $key -eq 'max_delta') { '[0-9]+[.,][0-9]+' } else { '[0-9]+' }
+                $pattern = '\A' + [regex]::Escape($key) + '=(' + $numeric + ')\z'
+                $match = [regex]::Match($parts[$i+1],$pattern)
+                if (-not $match.Success) { throw "Predictive graph evidence $tag : invalid field $key." }
+                $value = [double]::Parse($match.Groups[1].Value.Replace(',','.'),[Globalization.NumberStyles]::AllowDecimalPoint,$culture)
+                if ([double]::IsNaN($value) -or [double]::IsInfinity($value)) {
+                    throw "Predictive graph evidence $tag : non-finite field $key."
+                }
+                if ($key -notlike '*_us' -and $key -ne 'max_delta' -and $value -gt [int]::MaxValue) {
+                    throw "Predictive graph evidence $tag : integer overflow in $key."
+                }
+                $r[$key]=$value
+            }
+            $id = "$($r.block)/$($r.mode)/$($r.route)"
+            if ($r.block -notin @(64,256) -or $r.mode -notin @(0,1) -or $r.route -notin @(0,1,2) -or $seen.ContainsKey($id)) {
+                throw "Predictive graph evidence $tag : unexpected or duplicate cell $id."
+            }
+            $seen[$id]=$true
+            $cb = switch ($tag) {
+                'CONTINUOUS-REFILL' { 9216 / $r.block }
+                'DYNAMIC-INVALIDATION' { 12288 / $r.block }
+                default { 48 }
+            }
+            $pcm = if ($r.route -eq 0) { 0 } else { $cb * $r.block * 2 }
+            $ok = $r.callbacks -eq $cb -and $r.compared -eq $pcm -and $r.failures -eq 0 -and $r.max_delta -le 0.00001
+            if ($r.ContainsKey('overruns')) {
+                $ok = $ok -and $r.overruns -le $cb -and [math]::Abs($r.budget_us - ($r.block*1000000.0/44100.0)) -le 0.002
+            }
+            $active = if ($r.route -eq 0) { 0 } else { 1 }
+            switch ($tag) {
+                'PREPARED-GRAPH' {
+                    $hit = if ($r.route -eq 1) { 1 } else { 0 }
+                    $reject = if ($r.route -eq 2) { 1 } else { 0 }
+                    $follow = if ($hit -eq 1) { if ($r.block -eq 64) { 23 } else { 41 } } else { 0 }
+                    $ok = $ok -and $r.captures -eq $active -and $r.hits -eq $hit -and $r.rejected -eq $reject -and $r.followups -eq $follow
+                    $ok = $ok -and $r.startups -eq (48 * $r.block / 1536 - $hit)
+                }
+                'ASYNC-GRAPH' {
+                    $ok = $ok -and $r.captures -eq $active -and ($r.ready+$r.missed) -eq $active -and $r.hits -eq $r.ready -and $r.rejected -eq 0 -and $r.overlap -le $cb
+                    $ok = $ok -and $r.startups -eq (48 * $r.block / 1536 - $r.hits)
+                    if ($r.route -eq 2) { $ok = $ok -and $r.missed -eq 1 -and $r.overlap -gt 0 }
+                    if ($r.route -eq 0) { $ok = $ok -and $r.overlap -eq 0 }
+                }
+                'CONTINUOUS-REFILL' {
+                    $ok = $ok -and $r.loops -eq 6 -and ($r.hits+$r.missed) -eq (5*$active) -and $r.worker_jobs -le $r.submitted -and $r.hits -le $r.worker_jobs -and $r.late -le $r.missed -and $r.overlap -le $cb
+                    $ok = $ok -and $r.startups -eq (6-$r.hits)
+                    if ($active) { $ok = $ok -and $r.submitted -ge 1 -and $r.submitted -le 5 -and $r.recycled -eq ($r.submitted-1) }
+                    else { $ok = $ok -and $r.submitted -eq 0 -and $r.recycled -eq 0 -and $r.overlap -eq 0 }
+                    if ($r.route -eq 2) { $ok = $ok -and $r.missed -ge 1 -and $r.overlap -gt 0 }
+                }
+                'DYNAMIC-INVALIDATION' {
+                    $ok = $ok -and $r.edits -eq 3 -and ($r.hits+$r.rejected+$r.missed) -eq (4*$active) -and $r.hits -le 1 -and $r.rejected -le 3 -and $r.submitted -le 4 -and $r.worker_jobs -le $r.submitted -and ($r.hits+$r.rejected) -le $r.worker_jobs -and $r.late -le $r.missed
+                    if ($r.route -eq 0) { $ok = $ok -and $r.submitted -eq 0 }
+                    if ($r.route -eq 2) { $ok = $ok -and $r.submitted -eq 4 -and $r.worker_jobs -eq 4 -and $r.hits -eq 1 -and $r.rejected -eq 3 -and $r.missed -eq 0 -and $r.late -eq 0 }
+                }
+            }
+            if (-not $ok) { throw "Predictive graph evidence $tag : invariant violation in cell $id." }
+        }
+        foreach ($block in @(64,256)) {
+            foreach ($mode in @(0,1)) {
+                foreach ($route in @(0,1,2)) {
+                    if (-not $seen.ContainsKey("$block/$mode/$route")) {
+                        throw "Predictive graph evidence $tag : missing cell $block/$mode/$route."
+                    }
+                }
+            }
+        }
+        Write-Host "[PLAYLIST-STRICT-GATE] suite=$tag cells=12/12"
+    }
+}
+
 $suiteId = if ($Category) { $Category } elseif ($Name) { $Name } else { 'full-suite' }
 $suiteId = $suiteId -replace '[^A-Za-z0-9_.-]', '_'
 $runId = [guid]::NewGuid().ToString('N').Substring(0,12)
@@ -56,6 +163,9 @@ try {
     if ($null -eq $process.ExitCode) { throw 'Test process did not expose an exit code.' }
     $testExitCode = [int]$process.ExitCode
     $counts = Read-ApexTestResults -Path $resultsPath -Configuration $Configuration
+    if ($testExitCode -eq 0 -and $counts.assertionsFailed -eq 0) {
+        Assert-ApexPredictiveGraphEvidence -StdoutPath $stdoutPath -Category $Category -Name $Name
+    }
     $resultStatus = if ($testExitCode -eq 0 -and $counts.assertionsFailed -eq 0) { 'PASS' } else { 'FAILED' }
 }
 catch { $resultsError = [string]$_; Write-Warning $resultsError }
