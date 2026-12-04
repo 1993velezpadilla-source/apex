@@ -18,11 +18,13 @@ Comparison inventory for the LA-2A Silver research. Status classification:
 - Validation: mean absolute error `0.112 dB`, max `0.492 dB` (Stage 121).
 - Status: **Implemented**.
 
-## Reference latency
+## Reference latency and mode selection
 
 - Discovered: 87 samples at 44.1/48 kHz, 119 at 96 kHz.
-- Implemented: reference-mode delay line and host `setLatencySamples`.
-- Validation: exact match; zero-latency mode reports 0.
+- Implemented: reference-mode delay line, host `setLatencySamples`, and a
+  host-automatable `opto.monitor` parameter with an editor toggle that switches to
+  zero-latency monitoring.
+- Validation: exact reference match; monitoring mode reports `0`.
 - Status: **Implemented**.
 
 ## Detector lookahead (transient anticipation)
@@ -90,9 +92,9 @@ Comparison inventory for the LA-2A Silver research. Status classification:
 - GitHub-hosted `apex-compressor-core` workflow: PASS (push `47217630564`,
   dispatch `47217653954`).
 - Full APEX Windows Debug + Release integration (JUCE build + Opto 2A Native host)
-  PASSED in GitHub Actions run `47242349675`.
-- Full DAW broad regression certification is still not claimed locally; endpoint
-  protection blocks the local `Scripts/verify_dependencies.ps1`.
+  PASSED in GitHub Actions run `47242349675`; both Debug and Release jobs succeeded.
+- Full DAW broad regression certification, Android ARM64 qualification, and local
+  endpoint-protection remediation remain separate gates.
 - Status: **Partial** (Windows integration green; broad DAW certification pending).
 
 ## Vocal validation

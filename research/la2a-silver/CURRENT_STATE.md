@@ -4,12 +4,12 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
 
 ## CURRENT_STATE
 
-- **Stage:** 123 - REA string/xref research, zero-latency experiment, CI green, feature inventory.
+- **Stage:** 124 - REA string/xref research, zero-latency experiment, CI green, feature inventory.
 - **Date:** 2026-12-03
 - **Host:** Lenovo Legion Go, Windows 11 Home x64 (build 10.0.26200), no VM.
 - **Repository:** https://github.com/1993velezpadilla-source/apex
-- **Base commit:** `93ee470` (Stage 123 publish).
-- **Working tree:** Stage 123 changes published. Core CI run `47241027558` PASSED. Full APEX Windows Debug + Release integration PASSED: run `47242349675`. One unrelated newline-only diff remains in `VST3EnumerationDiagnosticCore.h`.
+- **Base commit:** `e1cf53d` (Stage 123 CI update).
+- **Working tree:** Stage 124 Mode parameter/editor changes are local. One unrelated newline-only diff remains in `VST3EnumerationDiagnosticCore.h`.
 - **Publish target:** `research/stage116-la2a-silver-rea-bridge` (verified branch).
 
 ### Verified facts
@@ -87,7 +87,19 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
   integration re-triggered.
 - Evidence: `research/la2a-silver/evidence/stage123/`.
 
+### Stage 124 production integration
+
+- Full APEX Windows Debug + Release integration PASSED (run `47242349675`, both jobs).
+- Audited the actual production signal path; see `SIGNAL_PATH_AUDIT.md`.
+- Added host-automatable `opto.monitor` (Zero-Latency Monitoring) plus an editor
+  toggle. Reference mode keeps `87/87/119`; monitoring reports `0`.
+- Accepted DSP unchanged: static `0.112/0.492`; reference null `-20.13`; Color-on
+  `-13.73`; PR 0.5 Color-on `-26.86`; zero-latency PR1 Limit `-11.31/-13.19`.
+- Full broad DAW regression, Android ARM64, real-vocal ABX, and like-for-like UAD
+  plugin CPU benchmarking remain open.
+
 ### Blockers / gaps
+
 
 
 - No official REA Audio add-on found; audio-specific add-on remains absent.

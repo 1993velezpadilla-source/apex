@@ -329,5 +329,22 @@
                          "result":  "PASS",
                          "note":  "Dry test primes 87-sample delay."
                      }
+                 ],
+    "stage124":  [
+                     {
+                         "task":  "Stage 124 full APEX Windows integration",
+                         "result":  "PASS",
+                         "run":  47242349675,
+                         "jobs":  [
+                                      "Debug",
+                                      "Release"
+                                  ],
+                         "note":  "JUCE build + native Opto host."
+                     },
+                     {
+                         "task":  "Stage 124 production signal-path audit",
+                         "result":  "PASS",
+                         "note":  "Audio, detector, optical, gain, color, mix, monitoring mode mapped."
+                     }
                  ]
 }

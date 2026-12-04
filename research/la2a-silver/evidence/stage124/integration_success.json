@@ -1,0 +1,12 @@
+{
+  "schema": "apex.stage124.integration/1",
+  "workflow": "APEX Compressor Windows integration",
+  "run_id": 47242349675,
+  "result": "SUCCESS",
+  "jobs": [
+    { "name": "Full APEX Windows Debug + Opto 2A Native", "conclusion": "success" },
+    { "name": "Full APEX Windows Release + Opto 2A Native", "conclusion": "success" }
+  ],
+  "commit": "47242349675",
+  "note": "Full Windows Debug/Release build and native Opto integration passed after the 87-sample latency dry-test fix."
+}

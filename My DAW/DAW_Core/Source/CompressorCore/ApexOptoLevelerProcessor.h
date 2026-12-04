@@ -16,7 +16,7 @@ namespace APEX::Compressor
 enum ParameterIndex : int
 {
     PeakReduction = 0, Gain, Mix, Emphasis, ColorDrive,
-    Limit, ColorEnabled, Bypass, Voicing, ParameterCount
+    Limit, ColorEnabled, Bypass, Voicing, Monitoring, ParameterCount
 };
 
 class OptoHostedParameter final : public juce::AudioProcessorParameterWithID
@@ -118,6 +118,7 @@ public:
         add(ColorEnabled, "opto.color", "Color (Experimental)", 0, 1, 0, true);
         add(Bypass, "opto.bypass", "Bypass", 0, 1, 0, true);
         add(Voicing, "opto.voice", "Optical Voice", 0, 2, 1, false, 3);
+        add(Monitoring, "opto.monitor", "Zero-Latency Monitoring", 0, 1, 0, true);
     }
 
     const juce::String getName() const override { return kPluginName; }
@@ -142,6 +143,8 @@ public:
         setRateAndBufferSizeDetails(sampleRate,blockSize);
         dsp_.prepare(sampleRate);
         vu_.prepare(sampleRate);
+        monitoringActive_ = params_[Monitoring]->getUnits() > 0.5f;
+        dsp_.setZeroLatencyMode(monitoringActive_);
         dsp_.setParameters(readParameters());
         meterReductionDb_.store(0.0f,std::memory_order_relaxed);
         outputRmsDbfs_.store(-120.0f,std::memory_order_relaxed);
@@ -154,6 +157,13 @@ public:
     {
         const int channels=buffer.getNumChannels();
         if (channels<1 || buffer.getNumSamples()<1) return;
+        const bool monitoring = params_[Monitoring]->getUnits() > 0.5f;
+        if (monitoring != monitoringActive_)
+        {
+            monitoringActive_ = monitoring;
+            dsp_.setZeroLatencyMode(monitoring);
+            setLatencySamples(dsp_.latencySamples());
+        }
         dsp_.setParameters(readParameters());
         dsp_.process(buffer.getWritePointer(0),
                      channels >= 2 ? buffer.getWritePointer(1) : nullptr,
@@ -235,7 +245,7 @@ private:
         static constexpr const char* ids[ParameterCount]={
             "opto.peak","opto.gain","opto.mix","opto.emphasis",
             "opto.drive","opto.limit","opto.color","opto.bypass",
-            "opto.voice"
+            "opto.voice","opto.monitor"
         };
         return ids[index];
     }
@@ -264,6 +274,7 @@ private:
 
     std::array<OptoHostedParameter*,ParameterCount> params_ {};
     ApexOptoLevelerCore dsp_;
+    bool monitoringActive_ = false;
     OptoVuBallisticsCore vu_;
     std::atomic<float> meterReductionDb_{0.0f};
     std::atomic<float> outputRmsDbfs_{-120.0f};
