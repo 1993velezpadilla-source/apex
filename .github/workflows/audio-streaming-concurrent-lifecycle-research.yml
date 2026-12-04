@@ -1,0 +1,47 @@
+name: Audio streaming concurrent lifecycle research
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioStreaming*.h'
+      - 'My DAW/DAW_Core/Tests/Research/AudioStreamingConcurrentLifecycleTests.cpp'
+      - '.github/workflows/audio-streaming-concurrent-lifecycle-research.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [release, asan-ubsan, tsan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile native C++17 concurrent lifecycle harness
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            release) flags=(-O3 -DNDEBUG);;
+            asan-ubsan) flags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer);;
+            tsan) flags=(-O1 -g -fsanitize=thread -fno-omit-frame-pointer);;
+          esac
+          g++ -std=c++17 -pthread -Wall -Wextra -Wpedantic "${flags[@]}" 'My DAW/DAW_Core/Tests/Research/AudioStreamingConcurrentLifecycleTests.cpp' -o "$RUNNER_TEMP/stream-lifecycle"
+      - name: Run concurrent PCM oracle and reclamation stress
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: |
+          set -euo pipefail
+          timeout 300 "$RUNNER_TEMP/stream-lifecycle" 2>&1 | tee stream-lifecycle.log
+          grep -E '^STREAM_LIFECYCLE rounds=16 sessions=128 blocks=32768 seeks=5120 pcm=[0-9]+ services=[0-9]+ missing=0 checks=[0-9]+ failures=0$' stream-lifecycle.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stream-lifecycle-${{ matrix.mode }}
+          path: stream-lifecycle.log
