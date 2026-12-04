@@ -1,0 +1,135 @@
+#pragma once
+#include "AudioStreamingCacheCore.h"
+
+namespace DAW {
+// Single audio owner. Worker independently services cache(). No I/O,
+// allocation, mutex or waiting in prefetch/render/seek. Use a fresh
+// controller for each immutable source; join worker before destroying it.
+class AudioStreamingPrefetchCore final
+{
+public:
+    static constexpr int pageFrames=4096, pageCount=4, maxCallback=256;
+    using Cache=AudioStreamingCacheCore;
+    using Ticket=Cache::Ticket;
+    using Position=std::int64_t;
+    struct RenderResult {bool valid=false;int missing=0,failed=0,padded=0;};
+    Cache& cache() noexcept{return cache_;}
+
+    // Old in-flight tickets remain owned until the worker finishes them.
+    // Never wrap epoch: fail closed at the theoretical exhaustion boundary.
+    bool seek() noexcept
+    {
+        if(epoch_==std::numeric_limits<std::uint64_t>::max()){exhausted_=true;return false;}
+        ++epoch_;expected_=-1;
+        return true;
+    }
+    bool prefetch(Position position) noexcept
+    {
+        if(exhausted_||position<0||position==maxPosition)return false;
+        harvest();
+        Position start=pageStart(position);
+        for(int i=0;i<pageCount;++i)
+        {
+            const int count=pageLength(start);
+            if(count<=0)break;
+            if(!resident(start)&&!requested(start))
+            {
+                if(pendingCount_==pageCount)break;
+                const auto ticket=cache_.submit({epoch_,start,count});
+                if(!ticket)break;
+                pending_[(head_+pendingCount_)%pageCount]={ticket,epoch_,start,count};
+                ++pendingCount_;
+            }
+            if(maxPosition-start<=pageFrames)break;
+            start+=pageFrames;
+        }
+        return true;
+    }
+
+    // A discontinuity invalidates old pages automatically. For a seek whose
+    // next position equals expected_, call seek() explicitly before priming.
+    RenderResult render(Position start,int count,float* left,float* right,int capacity) noexcept
+    {
+        if(!left||!right||left==right||start<0||count<=0||count>maxCallback||
+           count>capacity||maxPosition-start<count)return {};
+        std::fill_n(left,count,0.f);std::fill_n(right,count,0.f);
+        if(expected_>=0&&expected_!=start)seek();
+        if(!prefetch(start))return {true,count,0,0};
+        RenderResult result{true,0,0,0};
+        int done=0;
+        while(done<count)
+        {
+            const Position pos=start+done,base=pageStart(pos);
+            const int offset=int(pos-base);
+            const int n=std::min(count-done,pageFrames-offset);
+            const auto* page=resident(base);
+            if(!page)result.missing+=n;
+            else if(page->failed)result.failed+=n;
+            else
+            {
+                const int available=std::max(0,std::min(n,page->decoded-offset));
+                std::copy_n(page->left.data()+offset,available,left+done);
+                std::copy_n(page->right.data()+offset,available,right+done);
+                result.padded+=n-available;
+            }
+            done+=n;
+        }
+        expected_=start+count;
+        return result;
+    }
+private:
+    static constexpr Position maxPosition=std::numeric_limits<Position>::max();
+    struct Pending {Ticket ticket=0;std::uint64_t epoch=0;Position start=0;int count=0;};
+    struct Page
+    {
+        std::uint64_t epoch=0;
+        Position start=0;
+        int decoded=0;
+        bool failed=false;
+        std::array<float,pageFrames> left{},right{};
+    };
+    static Position pageStart(Position p)noexcept{return p-p%pageFrames;}
+    static int pageLength(Position p)noexcept
+    {return int(std::min<Position>(maxPosition-p,pageFrames));}
+    static unsigned index(Position start)noexcept
+    {return unsigned((start/pageFrames)%pageCount);}
+    const Page* resident(Position start)const noexcept
+    {
+        const auto& p=pages_[index(start)];
+        return p.epoch==epoch_&&p.start==start?&p:nullptr;
+    }
+    bool requested(Position start)const noexcept
+    {
+        for(unsigned i=0;i<pendingCount_;++i)
+        {
+            const auto& p=pending_[(head_+i)%pageCount];
+            if(p.epoch==epoch_&&p.start==start)return true;
+        }
+        return false;
+    }
+    void harvest()noexcept
+    {
+        for(int i=0;i<pageCount&&pendingCount_;++i)
+        {
+            const auto p=pending_[head_];
+            auto& dest=pages_[index(p.start)];
+            const auto result=cache_.consume(p.ticket,epoch_,dest.left.data(),dest.right.data(),pageFrames);
+            using S=Cache::Status;
+            if(result.status==S::pending||result.status==S::invalid)break;
+            if(result.status!=S::stale)
+            {
+                dest.epoch=p.epoch;dest.start=p.start;
+                dest.decoded=result.decodedFrames;dest.failed=result.status==S::failed;
+            }
+            head_=(head_+1)%pageCount;--pendingCount_;
+        }
+    }
+    Cache cache_;
+    std::array<Pending,pageCount> pending_{};
+    std::array<Page,pageCount> pages_{};
+    unsigned head_=0,pendingCount_=0;
+    std::uint64_t epoch_=1;
+    Position expected_=-1;
+    bool exhausted_=false;
+};
+}
