@@ -1206,6 +1206,19 @@ public:
             return &ticket;
         }
     };
+    // QA-only shadow transaction: native audio is authoritative for the
+    // boundary block. Validate and advance every standby before a group swap.
+    // Fixture must own a stable graph and completed worker payloads.
+    struct PlaylistAtomicGraphGroupForTests
+    {
+        using Pool=PlaylistPreparedGraphPoolForTests;
+        using Core=ArrangementEditor::ClipIndependentPitchCore;
+        bool requested=false,invalid=false;
+        int attempts=0,commits=0,aborts=0,shadowRenders=0,validated=0;
+        std::array<bool,Pool::capacity> seen{},matched{};
+        std::array<Core*,Pool::capacity> original{};
+        std::array<float,512> left{},right{};
+    };
     struct PlaylistGraphProfileForTests
     {
         int resets=0, routes=0, clipRenders=0;
@@ -1217,7 +1230,51 @@ public:
         PlaylistNativeDspDiscoveryForTests* nativeDiscovery=nullptr;
         PlaylistPreparedGraphDispatchForTests* preparedDispatch=nullptr;
         PlaylistPreparedGraphPoolForTests* preparedPool=nullptr;
+        PlaylistAtomicGraphGroupForTests* atomicGroup=nullptr;
     };
+    void finishPlaylistAtomicGraphGroupForTests(PlaylistGraphProfileForTests& profile,
+                                                int64_t position) noexcept
+    {
+        auto* group=profile.atomicGroup;
+        if(!group||!group->requested)return;
+        group->requested=false;++group->attempts;
+        auto* pool=profile.preparedPool;
+        bool valid=pool&&pool->used==PlaylistPreparedGraphPoolForTests::capacity
+            &&!group->invalid&&audioFiles_&&transport_;
+        using Core=ArrangementEditor::ClipIndependentPitchCore;
+        std::array<std::unique_ptr<Core>*,PlaylistPreparedGraphPoolForTests::capacity> live{};
+        if(valid)
+            for(std::size_t k=0;k<pool->used;++k)
+            {
+                auto& t=pool->tickets[k];
+                if(!group->matched[k]||!group->seen[k]||!t.target||!t.standby
+                    ||t.position!=position||t.sourceRevision!=audioFiles_->getChangeGeneration()
+                    ||t.epoch!=transport_->playlistTransportEpoch())
+                {valid=false;break;}
+                auto it=clipPitchCoreMap_.find(t.target->getID());
+                if(it==clipPitchCoreMap_.end()||it->second.get()!=group->original[k])
+                {valid=false;break;}
+                live[k]=&it->second;
+                for(std::size_t j=0;j<k;++j)
+                    if(live[j]==live[k]){valid=false;break;}
+                if(!valid)break;
+            }
+        if(valid)
+        {
+            for(std::size_t k=0;k<pool->used;++k)
+            {
+                live[k]->swap(pool->tickets[k].standby);
+                ++pool->tickets[k].hits;
+            }
+            ++group->commits;
+        }
+        else
+        {
+            if(pool)for(std::size_t k=0;k<pool->used;++k)++pool->tickets[k].rejected;
+            ++group->aborts;
+        }
+        if(pool)for(std::size_t k=0;k<pool->used;++k)pool->tickets[k].armed=false;
+    }
     void setPlaylistGraphProfileForTests(PlaylistGraphProfileForTests* sink) noexcept
     {
         playlistGraphProfileForTests_=sink;
@@ -1567,6 +1624,8 @@ public:
                 auto* profile=playlistGraphProfileForTests_;
                 const auto routeStart=profile ? juce::Time::getHighResolutionTicks() : 0;
                 processWithSnapshot(snap, output, numSamples, effectivePlaying, effectivePosition, anySolo, fbSnap.get(), automationSnap.get());
+                if(profile&&profile->atomicGroup)
+                    finishPlaylistAtomicGraphGroupForTests(*profile,effectivePosition);
                 if(profile)
                 {
                     ++profile->routes;
@@ -4894,6 +4953,8 @@ private:
 #endif
                             const auto pitchStart=activeProfile?juce::Time::getHighResolutionTicks():0;
                             auto* renderCore=&pitchCore;
+                            auto* atomicGroup=activeProfile?activeProfile->atomicGroup:nullptr;
+                            int shadowSlot=-1;
                             auto* preparedTicket=activeProfile
                                 ? (activeProfile->preparedPool?activeProfile->preparedPool->find(clip)
                                     :activeProfile->preparedDispatch):nullptr;
@@ -4904,7 +4965,27 @@ private:
                                 {
                                     const auto revision=audioFiles_->getChangeGeneration();
                                     const auto epoch=transport_->playlistTransportEpoch();
-                                    if(ticket.captureRequested)
+                                    if(atomicGroup&&atomicGroup->requested&&activeProfile->preparedPool)
+                                    {
+                                        const auto k=static_cast<std::size_t>(&ticket-activeProfile->preparedPool->tickets.data());
+                                        if(atomicGroup->seen[k])atomicGroup->invalid=true;
+                                        else
+                                        {
+                                            atomicGroup->seen[k]=true;
+                                            if(ticket.armed&&count>0&&count<=512&&
+                                               ticket.matches(inPtrs,maxChans,count,inputPlan.safeInputSamples,pitchParams,revision,epoch))
+                                            {
+                                                atomicGroup->original[k]=&pitchCore;
+                                                auto q=pitchParams;q.startupPreRollSamples=0;q.startupSeekProfileForTests=nullptr;
+                                                const float* advanced[]{inPtrs[0]+ticket.preRoll,inPtrs[1]+ticket.preRoll};
+                                                float* shadow[]{atomicGroup->left.data(),atomicGroup->right.data()};
+                                                ticket.standby->processBlock(advanced,shadow,2,count,q);
+                                                ++atomicGroup->shadowRenders;shadowSlot=static_cast<int>(k);
+                                            }
+                                            else atomicGroup->invalid=true;
+                                        }
+                                    }
+                                    else if(ticket.captureRequested)
                                         ticket.capture(inPtrs,maxChans,count,inputPlan.safeInputSamples,pitchParams,revision,epoch);
                                     else if(ticket.armed)
                                     {
@@ -4926,6 +5007,20 @@ private:
                                 }
                             }
                             renderCore->processBlock(inPtrs, outPtrs, maxChans, count, pitchParams);
+                            if(shadowSlot>=0)
+                            {
+                                const auto k=static_cast<std::size_t>(shadowSlot);
+                                const auto& candidate=*preparedTicket->standby;
+                                bool equal=candidate.activeInputLeadSamples()==pitchCore.activeInputLeadSamples()
+                                    &&candidate.latencySamples()==pitchCore.latencySamples()
+                                    &&candidate.getCurrentPitchFactor()==pitchCore.getCurrentPitchFactor();
+                                for(int j=0;j<count&&equal;++j)
+                                    equal=std::isfinite(outPtrs[0][j])&&std::isfinite(outPtrs[1][j])
+                                        &&atomicGroup->left[static_cast<std::size_t>(j)]==outPtrs[0][j]
+                                        &&atomicGroup->right[static_cast<std::size_t>(j)]==outPtrs[1][j];
+                                atomicGroup->matched[k]=equal;
+                                if(equal)++atomicGroup->validated;else atomicGroup->invalid=true;
+                            }
                             if(activeProfile)
                             {
                                 const auto elapsed=juce::Time::getHighResolutionTicks()-pitchStart;

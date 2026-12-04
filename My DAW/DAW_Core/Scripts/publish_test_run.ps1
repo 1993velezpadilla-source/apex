@@ -9,6 +9,7 @@
 function Assert-ApexPredictiveGraphEvidence {
     param([string]$StdoutPath,[string]$Category,[string]$Name)
     $definitions = @(
+        @{ Tag='ATOMIC-GRAPH'; Test='playlist.pitch.startup.graph.multiclip.atomic'; Fields='block mode route callbacks captures prepared hits rejected duplicates overflow startups attempts commits aborts shadow validated compared max_delta failures' }
         @{ Tag='STRESS64'; Test='playlist.pitch.startup.graph.multiclip.stress64'; Fields='block mode route callbacks tracks active captures submitted completed ready missed late overlap hits rejected duplicates overflow startups compared worker_max_us boundary_us startup_other_max_us steady_max_us p50_us p95_us p99_us startup_blocks startup_over steady_over budget_us gate_us overruns max_delta failures' }
         @{ Tag='REUSABLE-GROUP'; Test='playlist.pitch.startup.native.reusable.group'; Fields='block mode route callbacks accepted stale missing cancelled blocked old replay swaps compared max_delta failures' }
         @{ Tag='ATOMIC-GROUP'; Test='playlist.pitch.startup.native.atomic.group'; Fields='block mode route callbacks prepared published swaps accepted stale missing replay compared max_delta failures' }
@@ -76,6 +77,11 @@ function Assert-ApexPredictiveGraphEvidence {
             }
             $active = if ($r.route -eq 0) { 0 } else { 1 }
             switch ($tag) {
+                'ATOMIC-GRAPH' {
+                    $commit = if ($r.route -eq 1) { 1 } else { 0 }
+                    $abort = if ($r.route -eq 2) { 1 } else { 0 }
+                    $ok = $ok -and $r.captures -eq (4*$active) -and $r.prepared -eq (4*$active) -and $r.duplicates -eq (4*$active) -and $r.overflow -eq $active -and $r.hits -eq (4*$commit) -and $r.rejected -eq (4*$abort) -and $r.startups -eq (5*48*$r.block/1536) -and $r.attempts -eq $active -and $r.commits -eq $commit -and $r.aborts -eq $abort -and $r.shadow -eq (4*$commit+3*$abort) -and $r.validated -eq $r.shadow
+                }
                 'STRESS64' {
                     $activeCount = if ($r.mode -eq 0) { 4 } else { 8 }
                     $fullyCovered = if ($r.hits -eq $activeCount) { 1 } else { 0 }
@@ -281,6 +287,7 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='ATOMIC-GRAPH'; Max=12; Pattern='^\[PLAYLIST-ATOMIC-GRAPH\] block=(64|256) mode=[01] route=[012] callbacks=48 captures=[0-9]+ prepared=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ attempts=[0-9]+ commits=[0-9]+ aborts=[0-9]+ shadow=[0-9]+ validated=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='STRESS64'; Max=12; Pattern='^\[PLAYLIST-STRESS64\] block=(64|256) mode=[01] route=[012] callbacks=96 tracks=64 active=(4|8) captures=[0-9]+ submitted=[0-9]+ completed=[0-9]+ ready=[0-9]+ missed=[0-9]+ late=[0-9]+ overlap=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ compared=[0-9]+ worker_max_us=[0-9]+[.,][0-9]+ boundary_us=[0-9]+[.,][0-9]+ startup_other_max_us=[0-9]+[.,][0-9]+ steady_max_us=[0-9]+[.,][0-9]+ p50_us=[0-9]+[.,][0-9]+ p95_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ startup_blocks=[0-9]+ startup_over=[0-9]+ steady_over=[0-9]+ budget_us=[0-9]+[.,][0-9]+ gate_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='REUSABLE-GROUP'; Max=12; Pattern='^\[PLAYLIST-REUSABLE-GROUP\] block=(64|256) mode=[01] route=[012] callbacks=12 accepted=[0-9]+ stale=[0-9]+ missing=[0-9]+ cancelled=[0-9]+ blocked=[0-9]+ old=[0-9]+ replay=[0-9]+ swaps=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='ATOMIC-GROUP'; Max=12; Pattern='^\[PLAYLIST-ATOMIC-GROUP\] block=(64|256) mode=[01] route=[012] callbacks=4 prepared=[0-9]+ published=[0-9]+ swaps=[0-9]+ accepted=[0-9]+ stale=[0-9]+ missing=[0-9]+ replay=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
