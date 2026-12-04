@@ -1126,8 +1126,10 @@ private:
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 }
                 expectEquals(offset,totalFrames);
-                transport.stopRecording();
+                // Headless fixture has no clip/file manager: stop clears active
+                // recordings without persisting the normal finalizer snapshot.
                 const auto diag=recorder.getDiagnosticsSnapshot();
+                transport.stopRecording();
                 expectEquals(diag.tracks.size(),trackCount);
                 for(const auto& t:diag.tracks)
                 {
