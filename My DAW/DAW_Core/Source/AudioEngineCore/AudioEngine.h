@@ -1183,6 +1183,29 @@ public:
             return true;
         }
     };
+    // V12.16.1 owner-only, bounded QA resource pool. All standby cores and
+    // input buffers are prepared outside dispatch. Binding is immutable during
+    // graph processing; workers must be drained before destruction or reuse.
+    struct PlaylistPreparedGraphPoolForTests
+    {
+        static constexpr std::size_t capacity=4;
+        std::array<PlaylistPreparedGraphDispatchForTests,capacity> tickets{};
+        std::size_t used=0;
+        PlaylistPreparedGraphDispatchForTests* find(const Clip* clip) noexcept
+        {
+            if(!clip)return nullptr;
+            for(std::size_t i=0;i<used;++i)
+                if(tickets[i].target==clip)return &tickets[i];
+            return nullptr;
+        }
+        PlaylistPreparedGraphDispatchForTests* bind(const Clip* clip,int64_t position) noexcept
+        {
+            if(!clip||used>=capacity||find(clip))return nullptr;
+            auto& ticket=tickets[used++];
+            ticket.target=clip;ticket.position=position;
+            return &ticket;
+        }
+    };
     struct PlaylistGraphProfileForTests
     {
         int resets=0, routes=0, clipRenders=0;
@@ -1193,6 +1216,7 @@ public:
         int64_t startupTicks=0, startupSamples=0, independentMaxTicks=0, fallbackMaxTicks=0;
         PlaylistNativeDspDiscoveryForTests* nativeDiscovery=nullptr;
         PlaylistPreparedGraphDispatchForTests* preparedDispatch=nullptr;
+        PlaylistPreparedGraphPoolForTests* preparedPool=nullptr;
     };
     void setPlaylistGraphProfileForTests(PlaylistGraphProfileForTests* sink) noexcept
     {
@@ -4870,9 +4894,12 @@ private:
 #endif
                             const auto pitchStart=activeProfile?juce::Time::getHighResolutionTicks():0;
                             auto* renderCore=&pitchCore;
-                            if(activeProfile && activeProfile->preparedDispatch)
+                            auto* preparedTicket=activeProfile
+                                ? (activeProfile->preparedPool?activeProfile->preparedPool->find(clip)
+                                    :activeProfile->preparedDispatch):nullptr;
+                            if(preparedTicket)
                             {
-                                auto& ticket=*activeProfile->preparedDispatch;
+                                auto& ticket=*preparedTicket;
                                 if(ticket.target==clip&&ticket.position==playPos&&audioFiles_&&transport_)
                                 {
                                     const auto revision=audioFiles_->getChangeGeneration();

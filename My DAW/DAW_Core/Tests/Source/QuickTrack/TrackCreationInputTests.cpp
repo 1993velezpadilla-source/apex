@@ -4984,6 +4984,164 @@ public:
 };
 static PlaylistPreparedGraphDispatchTests playlistPreparedGraphDispatchTests;
 
+class PlaylistMultiClipPoolTests final : public juce::UnitTest
+{
+public:
+    PlaylistMultiClipPoolTests()
+        : juce::UnitTest("playlist.pitch.startup.graph.multiclip.pool","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        beginTest("Four independent prepared cores, duplicate and capacity rejection, mixed stale fallback");
+        constexpr int tracks=8,activeCount=5,callbacks=48,loopLength=1536,sourceFrames=65536;
+        constexpr double rate=44100.0;
+        using Pool=AudioEngine::PlaylistPreparedGraphPoolForTests;
+        const auto file=writeStereoWav(0.04f,0.05f,sourceFrames,"multiclip_pool",true);
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        for(int frames:{64,256})
+            for(int mode=0;mode<2;++mode)
+            {
+                std::vector<float> reference(static_cast<std::size_t>(callbacks*frames*2));
+                for(int route=0;route<3;++route)
+                {
+                    EngineHarness h;
+                    std::array<AudioClip*,activeCount> active{};
+                    for(int k=0;k<tracks;++k)
+                    {
+                        auto* track=h.addTrack("Multi-clip "+juce::String(k));
+                        auto* clip=h.clips.createAudioClip("Multi-clip PCM",file);
+                        expect(track&&clip);if(!track||!clip)return;
+                        const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+                        expect(loaded.success);if(!loaded.success)return;
+                        clip->setTrackID(track->getID());clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+                        clip->setStartPosition(0);clip->setLength(sourceFrames);
+                        clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+                        if(k<activeCount)
+                        {
+                            active[static_cast<std::size_t>(k)]=clip;
+                            if((mode+k)%2==0)
+                            {
+                                clip->setTimePitchMode(DAW::TimePitchModeIds::PitchOnly);
+                                clip->setPitchTargetFromUI(2.0f+float(k));
+                            }
+                            else
+                            {
+                                clip->setTimePitchMode(DAW::TimePitchModeIds::Stretch);
+                                clip->setTimeStretch(1.15f+0.05f*float(k));
+                            }
+                        }
+                    }
+                    h.engine.setPlaylistResetReuseForTests(true);
+                    h.transport.play();h.processBlocks(20);h.transport.setPosition(0);
+                    h.transport.setLoopRange(0,loopLength);h.transport.setLooping(true);
+                    juce::AudioBuffer<float> buffer(2,frames);
+                    const juce::AudioSourceChannelInfo range(buffer);
+                    MasterBusEngine master;master.prepare(rate,512);
+                    master.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+                    master.getDither().setMode(MasterDitherCore::Mode::Off);
+                    ClickStateModel clickState;
+                    ClickEngineCore click;click.setSubsystems(&h.transport,&clickState);click.prepare(rate,512);
+                    ControlRoomEngine room;room.prepare(rate,512);
+                    const auto dispatch=[&]{return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);};
+                    for(int i=0;i<loopLength/frames;++i)expect(dispatch());
+                    Pool pool;
+                    int duplicates=0,overflow=0;
+                    if(route)
+                    {
+                        expect(pool.bind(nullptr,0)==nullptr);
+                        for(std::size_t k=0;k<Pool::capacity;++k)
+                        {
+                            auto* t=pool.bind(active[k],0);
+                            expect(t!=nullptr);if(!t)return;
+                            expect(pool.find(active[k])==t);
+                            if(pool.bind(active[k],0)==nullptr)++duplicates;
+                            t->standby=std::make_unique<ClipIndependentPitchCore>();
+                            t->standby->prepare(rate,512,2);
+                            t->input.setSize(2,t->standby->maxInputPreRollSamples());
+                            t->captureRequested=true;
+                        }
+                        if(pool.bind(active.back(),0)==nullptr)++overflow;
+                        expect(pool.find(active.back())==nullptr);
+                    }
+                    int compared=0,failures=0,startups=0,prepared=0;
+                    double maxDelta=0.0;
+                    float peak=0.f;
+                    for(int i=0;i<callbacks;++i)
+                    {
+                        const auto pos=h.transport.getPosition();
+                        AudioEngine::PlaylistGraphProfileForTests profile;
+                        if(route)profile.preparedPool=&pool;
+                        h.engine.setPlaylistGraphProfileForTests(&profile);
+                        const bool ok=dispatch();
+                        h.engine.setPlaylistGraphProfileForTests(nullptr);
+                        if(!ok||h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
+                        startups+=profile.startupCalls;
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                const auto v=buffer.getSample(ch,j);
+                                const auto idx=static_cast<std::size_t>((i*2+ch)*frames+j);
+                                if(!std::isfinite(v)){++failures;continue;}
+                                peak=std::max(peak,std::abs(v));
+                                if(route)
+                                {
+                                    ++compared;
+                                    const auto delta=std::abs(double(v)-double(reference[idx]));
+                                    maxDelta=std::max(maxDelta,delta);
+                                    if(delta>1.0e-5)++failures;
+                                }
+                                else reference[idx]=v;
+                            }
+                        if(route&&i==0)
+                        {
+                            // Deterministic preparation outside graph dispatch.
+                            // Concurrent scheduling belongs to V12.16.2.
+                            for(std::size_t k=0;k<pool.used;++k)
+                            {
+                                auto& t=pool.tickets[k];
+                                if(t.captures!=1){++failures;continue;}
+                                auto p=t.capturedParams();
+                                const auto lead=t.standby->prepareStartupSeekForTests(t.input.getArrayOfReadPointers(),2,p);
+                                if(lead!=t.preRoll||lead<=0){++failures;continue;}
+                                if(route==2&&k==1)++t.sourceRevision;
+                                t.armed=true;++prepared;
+                            }
+                        }
+                    }
+                    h.engine.setPlaylistResetReuseForTests(false);h.transport.stop();
+                    int captures=0,hits=0,rejected=0;
+                    for(std::size_t k=0;k<pool.used;++k)
+                    {
+                        auto& t=pool.tickets[k];
+                        captures+=t.captures;hits+=t.hits;rejected+=t.rejected;
+                        expectEquals(t.captures,1);
+                        expectEquals(t.hits,route==2&&k==1?0:1);
+                        expectEquals(t.rejected,route==2&&k==1?1:0);
+                        expect(!t.armed&&!t.captureRequested);
+                    }
+                    expectEquals(failures,0);expect(peak>1.0e-5f);
+                    expectEquals(int(pool.used),route?4:0);
+                    expectEquals(duplicates,route?4:0);expectEquals(overflow,route?1:0);
+                    expectEquals(captures,route?4:0);expectEquals(prepared,route?4:0);
+                    expectEquals(hits,route==1?4:route==2?3:0);
+                    expectEquals(rejected,route==2?1:0);
+                    expectEquals(compared,route?callbacks*frames*2:0);
+                    expectEquals(startups,activeCount*callbacks*frames/loopLength-hits);
+                    logMessage("[PLAYLIST-MULTICLIP-POOL] block="+juce::String(frames)
+                        +" mode="+juce::String(mode)+" route="+juce::String(route)
+                        +" callbacks=48 captures="+juce::String(captures)
+                        +" prepared="+juce::String(prepared)+" hits="+juce::String(hits)
+                        +" rejected="+juce::String(rejected)+" duplicates="+juce::String(duplicates)
+                        +" overflow="+juce::String(overflow)+" startups="+juce::String(startups)
+                        +" compared="+juce::String(compared)+" max_delta="+juce::String(maxDelta,9)
+                        +" failures="+juce::String(failures));
+                }
+            }
+    }
+};
+static PlaylistMultiClipPoolTests playlistMultiClipPoolTests;
+
 class PlaylistAsyncGraphWorkerTests final : public juce::UnitTest
 {
 public:
