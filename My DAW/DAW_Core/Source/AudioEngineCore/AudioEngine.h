@@ -5112,6 +5112,9 @@ private:
                                         }
                                         else
                                         {
+                                            // A rejected completed payload cannot be replayed.
+                                            // The owner must prepare a new generation before arming.
+                                            ticket.cachedReady=false;
                                             ++ticket.rejected;++activeProfile->directCachedRejects;
                                         }
                                     }
