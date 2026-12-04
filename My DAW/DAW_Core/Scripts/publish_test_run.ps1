@@ -8,6 +8,7 @@
 function Assert-ApexPredictiveGraphEvidence {
     param([string]$StdoutPath,[string]$Category,[string]$Name)
     $definitions = @(
+        @{ Tag='STRESS64'; Test='playlist.pitch.startup.graph.multiclip.stress64'; Fields='block mode route callbacks tracks active captures submitted completed ready missed late overlap hits rejected duplicates overflow startups compared worker_max_us boundary_us startup_other_max_us steady_max_us p50_us p95_us p99_us startup_blocks startup_over steady_over budget_us gate_us overruns max_delta failures' }
         @{ Tag='REUSABLE-GROUP'; Test='playlist.pitch.startup.native.reusable.group'; Fields='block mode route callbacks accepted stale missing cancelled blocked old replay swaps compared max_delta failures' }
         @{ Tag='ATOMIC-GROUP'; Test='playlist.pitch.startup.native.atomic.group'; Fields='block mode route callbacks prepared published swaps accepted stale missing replay compared max_delta failures' }
         @{ Tag='MULTICLIP-CONCURRENT'; Test='playlist.pitch.startup.graph.multiclip.concurrent'; Fields='block mode route callbacks captures submitted completed ready missed late overlap hits rejected duplicates overflow startups compared worker_max_us boundary_us p99_us budget_us gate_us overruns max_delta failures' }
@@ -59,6 +60,7 @@ function Assert-ApexPredictiveGraphEvidence {
             }
             $seen[$id]=$true
             $cb = switch ($tag) {
+                'STRESS64' { 96 }
                 'REUSABLE-GROUP' { 12 }
                 'ATOMIC-GROUP' { 4 }
                 'CONTINUOUS-REFILL' { 9216 / $r.block }
@@ -72,6 +74,15 @@ function Assert-ApexPredictiveGraphEvidence {
             }
             $active = if ($r.route -eq 0) { 0 } else { 1 }
             switch ($tag) {
+                'STRESS64' {
+                    $activeCount = if ($r.mode -eq 0) { 4 } else { 8 }
+                    $fullyCovered = if ($r.hits -eq $activeCount) { 1 } else { 0 }
+                    $ok = $ok -and $r.tracks -eq 64 -and $r.active -eq $activeCount -and $r.captures -eq (4*$active) -and $r.submitted -eq $r.captures -and $r.completed -eq $r.submitted -and ($r.ready+$r.missed) -eq $r.submitted -and $r.late -eq $r.missed -and $r.hits -eq $r.ready -and $r.rejected -eq 0 -and $r.duplicates -eq (4*$active) -and $r.overflow -eq (($activeCount-4)*$active) -and $r.startups -eq ($activeCount*96*$r.block/1536-$r.hits) -and $r.overlap -le 95
+                    $ok = $ok -and $r.startup_blocks -eq (96*$r.block/1536-$fullyCovered) -and ($r.startup_over+$r.steady_over) -eq $r.overruns -and $r.startup_over -le $r.startup_blocks -and $r.steady_over -le (96-$r.startup_blocks) -and $r.p50_us -le $r.p95_us -and $r.p95_us -le $r.p99_us -and $r.steady_max_us -gt 0 -and $r.steady_max_us -le $r.p99_us -and $r.startup_other_max_us -le $r.p99_us -and $r.boundary_us -le $r.p99_us
+                    if ($r.route -eq 0) { $ok = $ok -and $r.overlap -eq 0 -and $r.worker_max_us -eq 0 }
+                    if ($r.route -eq 2) { $ok = $ok -and $r.ready -eq 2 -and $r.missed -eq 2 -and $r.overlap -gt 0 }
+                    else { $ok = $ok -and $r.gate_us -eq 0 }
+                }
                 'REUSABLE-GROUP' {
                     $accepted = if ($r.route -eq 0) { 3 } else { 2 }
                     $stale = if ($r.route -eq 1) { 1 } else { 0 }
@@ -258,6 +269,7 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='STRESS64'; Max=12; Pattern='^\[PLAYLIST-STRESS64\] block=(64|256) mode=[01] route=[012] callbacks=96 tracks=64 active=(4|8) captures=[0-9]+ submitted=[0-9]+ completed=[0-9]+ ready=[0-9]+ missed=[0-9]+ late=[0-9]+ overlap=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ compared=[0-9]+ worker_max_us=[0-9]+[.,][0-9]+ boundary_us=[0-9]+[.,][0-9]+ startup_other_max_us=[0-9]+[.,][0-9]+ steady_max_us=[0-9]+[.,][0-9]+ p50_us=[0-9]+[.,][0-9]+ p95_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ startup_blocks=[0-9]+ startup_over=[0-9]+ steady_over=[0-9]+ budget_us=[0-9]+[.,][0-9]+ gate_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='REUSABLE-GROUP'; Max=12; Pattern='^\[PLAYLIST-REUSABLE-GROUP\] block=(64|256) mode=[01] route=[012] callbacks=12 accepted=[0-9]+ stale=[0-9]+ missing=[0-9]+ cancelled=[0-9]+ blocked=[0-9]+ old=[0-9]+ replay=[0-9]+ swaps=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='ATOMIC-GROUP'; Max=12; Pattern='^\[PLAYLIST-ATOMIC-GROUP\] block=(64|256) mode=[01] route=[012] callbacks=4 prepared=[0-9]+ published=[0-9]+ swaps=[0-9]+ accepted=[0-9]+ stale=[0-9]+ missing=[0-9]+ replay=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='MULTICLIP-CONCURRENT'; Max=12; Pattern='^\[PLAYLIST-MULTICLIP-CONCURRENT\] block=(64|256) mode=[01] route=[012] callbacks=48 captures=[0-9]+ submitted=[0-9]+ completed=[0-9]+ ready=[0-9]+ missed=[0-9]+ late=[0-9]+ overlap=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ compared=[0-9]+ worker_max_us=[0-9]+[.,][0-9]+ boundary_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ budget_us=[0-9]+[.,][0-9]+ gate_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
