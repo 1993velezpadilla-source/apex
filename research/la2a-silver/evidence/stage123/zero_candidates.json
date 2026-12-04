@@ -1,0 +1,10 @@
+{
+  "schema": "apex.stage123.zero-candidates/1",
+  "baseline": { "pr100_limit_color_off": -11.31, "pr100_limit_color_on": -13.19, "pr050_comp_color_off": -26.26 },
+  "candidates": [
+    { "name": "instantaneous static-table fast target", "stage": 122, "result": [-11.46, -10.62, -21.12], "status": "rejected" },
+    { "name": "slower 1.5 ms zero-latency fast stage", "stage": 123, "result": [-6.68, -13.90, -22.84], "status": "rejected" }
+  ],
+  "decision": "Retain Stage 121 zero-latency fast fallback (0.3 ms). The causal target below -15 dB remains unmet.",
+  "note": "Results are PR 1.0 Limit Color off / Color on, then PR 0.5 Comp Color off."
+}

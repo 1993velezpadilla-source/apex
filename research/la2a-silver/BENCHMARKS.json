@@ -309,5 +309,25 @@
                          "apex_core_realtime":  "~393x",
                          "note":  "core-only vs host render."
                      }
+                 ],
+    "stage123":  [
+                     {
+                         "task":  "Stage 123 Color trim sweep",
+                         "result":  "PASS",
+                         "pr100_color_on_before":  -13.59,
+                         "pr100_color_on_after":  -13.73,
+                         "pr050_color_on":  -26.86,
+                         "note":  "PR-dependent makeup."
+                     },
+                     {
+                         "task":  "Stage 123 zero-latency candidates",
+                         "result":  "REJECTED",
+                         "note":  "Instantaneous target and 1.5 ms fast stage rejected."
+                     },
+                     {
+                         "task":  "Stage 123 integration test latency fix",
+                         "result":  "PASS",
+                         "note":  "Dry test primes 87-sample delay."
+                     }
                  ]
 }

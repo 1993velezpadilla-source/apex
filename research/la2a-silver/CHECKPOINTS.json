@@ -35,6 +35,9 @@
     { "stage": 121, "title": "Standalone MSVC DSP regression", "status": "PASS", "evidence": "ApexOptoLevelerCoreTests 11/11 suites" },
     { "stage": 122, "title": "Active REA research (UASrv/UAPW/UAD2Lib/UADx)", "status": "COMPLETE", "evidence": "evidence/stage122/rea_summary.json" },
     { "stage": 122, "title": "Zero-latency causal detector experiment", "status": "REJECTED", "evidence": "evidence/stage122/zero_latency_experiment.json" },
-    { "stage": 122, "title": "Hosted core CI green", "status": "PASS", "evidence": "workflow runs 47217630564 and 47217653954" }
+    { "stage": 122, "title": "Hosted core CI green", "status": "PASS", "evidence": "workflow runs 47217630564 and 47217653954" },
+    { "stage": 123, "title": "PR-dependent Color makeup", "status": "COMPLETE", "evidence": "evidence/stage123/color_trim.json; Color-on -13.73 dB" },
+    { "stage": 123, "title": "Zero-latency candidates", "status": "REJECTED", "evidence": "evidence/stage123/zero_candidates.json" },
+    { "stage": 123, "title": "Windows integration dry/latency test fix", "status": "FIXED", "evidence": "evidence/stage123/integration_test.json" }
   ]
 }

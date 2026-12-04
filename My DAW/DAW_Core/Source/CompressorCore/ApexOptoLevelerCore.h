@@ -231,6 +231,9 @@ public:
                 const double coloredR = stereo ? color(wetR, drive) : coloredL;
                 wetL += (coloredL - wetL) * currentColorBlend_;
                 wetR += (coloredR - wetR) * currentColorBlend_;
+                const double colorMakeup = dbToGain (colorMakeupDb_ * currentColorBlend_);
+                wetL *= colorMakeup;
+                wetR *= colorMakeup;
             }
             wetL *= currentGain_;
             wetR *= currentGain_;
@@ -310,6 +313,7 @@ private:
         attackSlowWeight_ = parameters_.limit ? lerp (attackSlowWeightLimit)
                                               : lerp (attackSlowWeightComp);
         colorDriveScale_ = std::clamp (0.375 * std::exp (9.9 * (pr - 0.5)), 0.1, 40.0);
+        colorMakeupDb_ = 0.5 * std::clamp ((prRaw - 0.5) / 0.5, 0.0, 1.0);
         const double lookaheadSamples = (86.0 - 36.0 * prRaw) * sampleRate_ / 48000.0;
         detectorLookahead_ = std::clamp ((int) std::lround (lookaheadSamples), 0,
                                          std::max (0, latencySamples_ - 1));
@@ -467,6 +471,7 @@ private:
     double attackFastCoeff_ = 0.0, attackSlowCoeff_ = 0.0;
     double attackFastWeight_ = 0.5, attackSlowWeight_ = 0.5;
     double colorDriveScale_ = 1.0;
+    double colorMakeupDb_ = 0.0;
     std::array<double,5> releaseWeight_ {}, releaseBaseCoeff_ {}, releaseCoeff_ {}, releaseState_ {};
     int adaptiveSamplesUntilRefresh_ = 0;
     double scLowpassCoeff_ = 0.0;

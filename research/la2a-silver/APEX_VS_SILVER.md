@@ -46,7 +46,8 @@ Comparison inventory for the LA-2A Silver research. Status classification:
 
 - Implemented: separate fast 0.3 ms fallback attack; no lookahead.
 - Validation: PR 1.0 Limit `-11.31 dB`; PR 0.5 Comp `-26.26 dB`.
-- Rejected: instantaneous static-table fast target (Stage 122).
+- Rejected: instantaneous static-table fast target (Stage 122); slower 1.5 ms fast
+  stage (Stage 123).
 - Status: **Partial** (below `-15 dB` target not met).
 
 ## Emphasis / sidechain filtering
@@ -59,10 +60,11 @@ Comparison inventory for the LA-2A Silver research. Status classification:
 ## Harmonic engine (Color)
 
 - Discovered: H2-H10 grids; low-frequency H3 dominance, high-frequency H2 dominance.
-- Implemented: PR-dependent drive after-gain saturation.
-- Validation: Color off is the calibrated default; Color on regresses PR 1.0 Limit
-  (`-13.59 dB` vs `-20.13 dB`).
-- Status: **Partial** (Color-on path not recalibrated for the lookahead topology).
+- Implemented: PR-dependent drive after-gain saturation plus a PR-dependent makeup
+  (0 dB at PR 0.5, +0.5 dB at PR 1.0).
+- Validation: Color off `-20.13 dB`; Color on `-13.73 dB` at PR 1.0 Limit. Color-on
+  still trails Color off; harmonic phase/level mismatch remains.
+- Status: **Partial**.
 
 ## REA static architecture
 
@@ -83,6 +85,8 @@ Comparison inventory for the LA-2A Silver research. Status classification:
 ## Build and regression
 
 - Standalone MSVC `ApexOptoLevelerCoreTests`: 11/11 suites PASS.
+- Windows integration test updated to prime the 87-sample reference delay before dry
+  pass-through validation; integration workflow re-triggered.
 - GitHub-hosted `apex-compressor-core` workflow: PASS (push `47217630564`,
   dispatch `47217653954`).
 - Full JUCE/VST3 build and DAW regression: blocked (endpoint protection on local

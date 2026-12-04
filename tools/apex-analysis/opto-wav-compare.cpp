@@ -175,6 +175,7 @@ int main (int argc, char** argv)
     const int refShift = argc > 8 ? std::atoi (argv[8]) : 0;
     const char* outWav = argc > 10 ? argv[10] : nullptr;
     const int detectorLookahead = argc > 11 ? std::atoi (argv[11]) : 0;
+    const double outputGainDb = argc > 12 ? std::atof (argv[12]) : 0.0;
 
     ApexOptoLevelerCore core;
     core.prepare (dry.sampleRate);
@@ -190,6 +191,12 @@ int main (int argc, char** argv)
         core.process (outL.data() + pos, outR.data() + pos, (int) n);
     }
 
+    if (outputGainDb != 0.0)
+    {
+        const double g = std::pow (10.0, outputGainDb / 20.0);
+        for (float& v : outL) v = (float) (v * g);
+        for (float& v : outR) v = (float) (v * g);
+    }
     const size_t start = (size_t) std::max (0, core.latencySamples() + 200);
     const double dryRms = rms (dry.left, start);
     const size_t refStart = start + (size_t) std::max (0, refShift);

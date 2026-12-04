@@ -4,12 +4,12 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
 
 ## CURRENT_STATE
 
-- **Stage:** 122 - REA string/xref research, zero-latency experiment, CI green, feature inventory.
+- **Stage:** 123 - REA string/xref research, zero-latency experiment, CI green, feature inventory.
 - **Date:** 2026-12-03
 - **Host:** Lenovo Legion Go, Windows 11 Home x64 (build 10.0.26200), no VM.
 - **Repository:** https://github.com/1993velezpadilla-source/apex
-- **Base commit:** `44b833e` (Stage 122 publish).
-- **Working tree:** Stage 122 research published. One unrelated newline-only diff remains in `VST3EnumerationDiagnosticCore.h`.
+- **Base commit:** `6dfe275` (Stage 122 checkpoint).
+- **Working tree:** Stage 123 changes are local. One unrelated newline-only diff remains in `VST3EnumerationDiagnosticCore.h`.
 - **Publish target:** `research/stage116-la2a-silver-rea-bridge` (verified branch).
 
 ### Verified facts
@@ -75,7 +75,20 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
 - Harness `53.03 ns/sample`; benchmark mean `52.97 ns/sample`, zero overruns.
 - Standalone MSVC `ApexOptoLevelerCoreTests`: 11/11 suites PASS.
 
+### Stage 123 analog character and integration
+
+- Color gain-trim sweep: universal trim rejected; accepted PR-dependent makeup
+  (0 dB at PR 0.5, +0.5 dB at PR 1.0). Color-on PR 1.0 Limit `-13.59` -> `-13.73 dB`;
+  Color off unchanged `-20.13`; PR 0.5 Color on unchanged `-26.86`.
+- Zero-latency candidates rejected: instantaneous table target and slower 1.5 ms
+  fast stage. Stage 121 zero-latency fallback retained (`-11.31/-13.19`).
+- Integration dry/latency test fixed to prime the 87-sample delay; standalone MSVC
+  tests 11/11 PASS. Core CI runs `47217630564`/`47217653954` PASS; Windows
+  integration re-triggered.
+- Evidence: `research/la2a-silver/evidence/stage123/`.
+
 ### Blockers / gaps
+
 
 - No official REA Audio add-on found; audio-specific add-on remains absent.
 - Historical archives `APEX-Opto2A-Silver-REA-Stage*.zip` and `APEX-Silver-Stage108-CaptureKit.zip` still not found locally.

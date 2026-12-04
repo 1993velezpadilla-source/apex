@@ -868,6 +868,14 @@ public:
             stereo.setSample(1,sample,-0.24f);
         }
         juce::MidiBuffer midi;
+        // Reference mode reports algorithmic latency; prime the delay line and
+        // verify the second block, which is fully populated by the first constant block.
+        base->processBlock(stereo,midi);
+        for (int sample=0;sample<128;++sample)
+        {
+            stereo.setSample(0,sample,0.67f);
+            stereo.setSample(1,sample,-0.24f);
+        }
         base->processBlock(stereo,midi);
         for (int sample=0;sample<128;++sample)
         {
