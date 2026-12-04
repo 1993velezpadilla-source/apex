@@ -1,4 +1,4 @@
-﻿{
+{
     "schema":  "apex.stage126_1/1",
     "date":  "2026-12-04",
     "base_commit":  "b5aee2d",
@@ -170,7 +170,7 @@
                               "null_db":  -21.45
                           },
                           {
-                              "case":  "PR1 Limit recgate (unchanged)",
+                              "case":  "PR1 Limit recgate (improved)",
                               "null_db":  -15.252,
                               "correlation":  0.985159
                           }
