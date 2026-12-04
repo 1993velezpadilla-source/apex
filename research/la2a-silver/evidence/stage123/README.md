@@ -20,3 +20,6 @@ Sanitized analog-character and production-integration evidence.
   pass-through. Standalone MSVC tests 11/11 PASS.
 - Core CI runs `47217630564` and `47217653954` PASS. Windows integration is
   re-triggered after the test fix.
+- REA Stage 123 search for `Saturat` returned one unrelated plugin identifier
+  (`uad_bx_saturator_v2`); no saturation DSP constants found. Evidence in
+  `rea_search_saturat.json` (id `ev_3d7b74e7...`).
