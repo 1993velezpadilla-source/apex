@@ -1,6 +1,7 @@
 # Called by run_apex_tests.ps1 after the runner and fixtures have been built.
 . (Join-Path $PSScriptRoot 'test_result_tools.ps1')
 . (Join-Path $PSScriptRoot 'playlist_readiness.ps1')
+. (Join-Path $PSScriptRoot 'playlist_readiness_v17.ps1')
 
 # V12.16: fail closed on missing, malformed or inconsistent predictive
 # graph evidence. Scope is the full suite, APEX.Arrangement, or an exact
@@ -29,11 +30,13 @@ function Assert-ApexPredictiveGraphEvidence {
         if ($Name) { $_.Test -eq $Name }
         else { (-not $Category) -or $Category -eq 'APEX.Arrangement' }
     })
-    if ($selected.Count -eq 0) { return }
+    if ($selected.Count -eq 0) { return @{ legacy=@();extended=@();allocation=@() } }
     if (-not (Test-Path -LiteralPath $StdoutPath -PathType Leaf)) {
         throw 'Predictive graph evidence: stdout is missing.'
     }
     $stressRows = @()
+    $extendedRows = @()
+    $allocationRows = @()
     $culture = [Globalization.CultureInfo]::InvariantCulture
     foreach ($def in $selected) {
         $tag = $def.Tag
@@ -188,6 +191,8 @@ function Assert-ApexPredictiveGraphEvidence {
             }
             if (-not $ok) { throw "Predictive graph evidence $tag : invariant violation in cell $id." }
             if ($tag -eq 'STRESS64') { $stressRows += $r }
+            if ($tag -eq 'EXTENDED-STRESS') { $extendedRows += $r }
+            if ($tag -eq 'CACHED-ALLOC') { $allocationRows += $r }
         }
         if ($tag -eq 'EXTENDED-STRESS') {
             foreach ($rate in @(44100,48000)) {
@@ -215,7 +220,7 @@ function Assert-ApexPredictiveGraphEvidence {
             Write-Host "[PLAYLIST-STRICT-GATE] suite=$tag cells=12/12"
         }
     }
-    return $stressRows
+    return @{ legacy=$stressRows;extended=$extendedRows;allocation=$allocationRows }
 }
 
 $suiteId = if ($Category) { $Category } elseif ($Name) { $Name } else { 'full-suite' }
@@ -275,7 +280,8 @@ try {
     $testExitCode = [int]$process.ExitCode
     $counts = Read-ApexTestResults -Path $resultsPath -Configuration $Configuration
     if ($testExitCode -eq 0 -and $counts.assertionsFailed -eq 0) {
-        $stressRows = @(Assert-ApexPredictiveGraphEvidence -StdoutPath $stdoutPath -Category $Category -Name $Name)
+        $graphEvidence = Assert-ApexPredictiveGraphEvidence -StdoutPath $stdoutPath -Category $Category -Name $Name
+        $stressRows = @($graphEvidence.legacy)
         if ($stressRows.Count -gt 0) {
             Test-ApexPlaylistReadinessClassifier
             $readiness = Get-ApexPlaylistReadiness -Rows $stressRows -Configuration $Configuration
@@ -283,6 +289,16 @@ try {
             $readinessPath = Join-Path $runDir 'playlist-readiness.json'
             [IO.File]::WriteAllText($readinessPath,($readiness | ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false)))
             Write-Host "[PLAYLIST-READINESS] status=$($readiness.status) configuration=$Configuration cells=$($readiness.observedCells) natural_timing=$($readiness.naturalTimingPass) fallback_timing=$($readiness.fallbackTimingPass) production_authorized=$($readiness.productionAuthorized)"
+        }
+        if ($graphEvidence.extended.Count -gt 0 -or $graphEvidence.allocation.Count -gt 0) {
+            Test-ApexPlaylistReleaseQualification
+            $qualification = Get-ApexPlaylistReleaseQualification -ExtendedRows $graphEvidence.extended -AllocationRows $graphEvidence.allocation -Configuration $Configuration
+            if ($qualification.extendedEvidenceInvalid -or $qualification.allocationEvidenceInvalid -or ($graphEvidence.extended.Count -gt 0 -and -not $qualification.extendedEvidenceComplete) -or ($graphEvidence.allocation.Count -gt 0 -and -not $qualification.allocationEvidenceComplete)) {
+                throw "Release qualification rejected strict-validated evidence."
+            }
+            $qualificationPath = Join-Path $runDir "playlist-release-qualification.json"
+            [IO.File]::WriteAllText($qualificationPath,($qualification | ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false)))
+            Write-Host "[PLAYLIST-V17-QUALIFICATION] status=$($qualification.status) configuration=$Configuration extended_cells=$($qualification.extendedCells) natural_pass=$($qualification.naturalPassingCells)/12 boundary_pass=$($qualification.naturalBoundaryPassingCells)/12 fallback_pass=$($qualification.fallbackPassingCells)/12 allocation_cells=$($qualification.allocationCells) dirty_callbacks=$($qualification.dirtyCallbacks) audited_callbacks=$($qualification.auditedCallbacks) production_authorized=$($qualification.productionAuthorized)"
         }
     }
     $resultStatus = if ($testExitCode -eq 0 -and $counts.assertionsFailed -eq 0) { 'PASS' } else { 'FAILED' }
@@ -309,7 +325,7 @@ $seedInt = [long]0
 if ($Seed) { $seedInt = if ($Seed -match '^0[xX]') { [Convert]::ToInt64($Seed.Substring(2),16) } else { [long]$Seed } }
 [IO.File]::WriteAllText((Join-Path $runDir 'run-status.json'),([ordered]@{status=$resultStatus;error=$resultsError} | ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
 $artifacts = @()
-foreach ($leaf in @('stdout.txt','stderr.txt','results.json','run-status.json','native-crash.dmp','playlist-readiness.json')) {
+foreach ($leaf in @('stdout.txt','stderr.txt','results.json','run-status.json','native-crash.dmp','playlist-readiness.json','playlist-release-qualification.json')) {
     $path = Join-Path $runDir $leaf
     if (Test-Path -LiteralPath $path -PathType Leaf) {
         $artifacts += [ordered]@{path=$leaf;bytes=[long](Get-Item -LiteralPath $path).Length;sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash}
