@@ -1,5 +1,5 @@
 #pragma once
-// APEX Opto 2A — tactile rack editor, drawn entirely in JUCE (no embedded
+// APEX Opto 2A â€” tactile rack editor, drawn entirely in JUCE (no embedded
 // Teletronix/UA artwork). Inspired by classic LA-2A hardware control layout.
 // User supplied a photograph as the visual reference. Brand and graphics are
 // original APEX. UI provides real hosted automation, meter source and state.
@@ -80,7 +80,7 @@ public:
         : juce::AudioProcessorEditor(&processor), processor_(processor)
     {
         setLookAndFeel(&lookAndFeel_);
-        configureRotary(gain_,Gain,"GAIN",0.0,40.0);
+        configureRotary(gain_,Gain,"GAIN",0.0,29.0);
         configureRotary(peak_,PeakReduction,"PEAK REDUCTION",0.0,100.0);
         configureRotary(mix_,Mix,"PARALLEL MIX",0.0,100.0);
         configureRotary(emphasis_,Emphasis,"EMPHASIS / KEY",0.0,100.0);
@@ -88,6 +88,7 @@ public:
         configureSwitch(limit_,Limit,false,"COMPRESS / LIMIT");
         configureSwitch(power_,Bypass,true,"POWER");
         configureSwitch(color_,ColorEnabled,false,"TUBE COLOR EXPERIMENTAL");
+        configureSwitch(monitor_,Monitoring,false,"ZERO-LATENCY MONITORING");
         meterMode_.setName("METER MODE");
         meterMode_.setTooltip("Meter mode: Gain Reduction, Output +4, Output +10");
         meterMode_.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
@@ -189,6 +190,7 @@ public:
         power_.setBounds(faceRect(876,164,71,69));
         meterMode_.setBounds(faceRect(883,65,75,75));
         voice_.setBounds(faceRect(322,303,144,31));
+        monitor_.setBounds(faceRect(104,340,190,31));
 
         mix_.setBounds(faceRect(499,310,66,55));
         emphasis_.setBounds(faceRect(663,310,66,55));
@@ -283,7 +285,7 @@ private:
             screw(g,x,254);
         }
 
-        // Custom APEX wordmark — do not copy Teletronix / UAD trademarks.
+        // Custom APEX wordmark â€” do not copy Teletronix / UAD trademarks.
         label(g,"APEX",120,48,156,33,28,juce::Colour(0xffa12069),true,
               juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffa12069));
@@ -506,6 +508,7 @@ private:
         limit_.setToggleState(value(Limit),juce::dontSendNotification);
         power_.setToggleState(!value(Bypass),juce::dontSendNotification);
         color_.setToggleState(value(ColorEnabled),juce::dontSendNotification);
+        monitor_.setToggleState(value(Monitoring),juce::dontSendNotification);
         if(!meterMode_.isMouseButtonDown())
             meterMode_.setValue(processor_.getMeterMode(),juce::dontSendNotification);
         if(!voice_.isMouseButtonDown())
@@ -541,7 +544,7 @@ private:
     juce::Slider* activeValueControl_ = nullptr; // GUI/message thread only
     double valueReadoutHideAtMs_ = 0.0;
     juce::ComboBox voice_;
-    juce::ToggleButton limit_,power_,color_;
+    juce::ToggleButton limit_,power_,color_,monitor_;
     float needle_=1.0f;
 };
 

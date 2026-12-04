@@ -1,6 +1,6 @@
 #pragma once
 
-// APEX Opto 2A — experimental native insert wrapper.
+// APEX Opto 2A â€” experimental native insert wrapper.
 // The DSP is an original optical-inspired prototype, NOT yet a measured
 // 1:1 hardware match. Do not ship this as a production emulation.
 #include <JuceHeader.h>
@@ -16,7 +16,7 @@ namespace APEX::Compressor
 enum ParameterIndex : int
 {
     PeakReduction = 0, Gain, Mix, Emphasis, ColorDrive,
-    Limit, ColorEnabled, Bypass, Voicing, ParameterCount
+    Limit, ColorEnabled, Bypass, Voicing, Monitoring, ParameterCount
 };
 
 class OptoHostedParameter final : public juce::AudioProcessorParameterWithID
@@ -110,14 +110,15 @@ public:
             .withOutput("Output", juce::AudioChannelSet::stereo(), true))
     {
         add(PeakReduction, "opto.peak", "Peak Reduction", 0, 100, 0);
-        add(Gain, "opto.gain", "Gain (dB)", 0, 40, 0);
+        add(Gain, "opto.gain", "Gain (dB)", 0, 29, 0);
         add(Mix, "opto.mix", "Parallel Mix", 0, 100, 100);
-        add(Emphasis, "opto.emphasis", "Sidechain Emphasis", 0, 100, 0);
+        add(Emphasis, "opto.emphasis", "Sidechain Emphasis", 0, 100, 100);
         add(ColorDrive, "opto.drive", "Color Drive", 0.25f, 4.0f, 1.0f);
         add(Limit, "opto.limit", "Limit", 0, 1, 0, true);
         add(ColorEnabled, "opto.color", "Color (Experimental)", 0, 1, 0, true);
         add(Bypass, "opto.bypass", "Bypass", 0, 1, 0, true);
         add(Voicing, "opto.voice", "Optical Voice", 0, 2, 1, false, 3);
+        add(Monitoring, "opto.monitor", "Zero-Latency Monitoring", 0, 1, 0, true);
     }
 
     const juce::String getName() const override { return kPluginName; }
@@ -142,10 +143,13 @@ public:
         setRateAndBufferSizeDetails(sampleRate,blockSize);
         dsp_.prepare(sampleRate);
         vu_.prepare(sampleRate);
+        monitoringActive_ = params_[Monitoring]->getUnits() > 0.5f;
+        monitoringPendingStop_.store(false, std::memory_order_release);
+        dsp_.setZeroLatencyMode(monitoringActive_);
         dsp_.setParameters(readParameters());
         meterReductionDb_.store(0.0f,std::memory_order_relaxed);
         outputRmsDbfs_.store(-120.0f,std::memory_order_relaxed);
-        setLatencySamples(0);
+        setLatencySamples(dsp_.latencySamples());
     }
     void releaseResources() override {}
     void reset() override { dsp_.reset(); vu_.reset(); }
@@ -154,6 +158,37 @@ public:
     {
         const int channels=buffer.getNumChannels();
         if (channels<1 || buffer.getNumSamples()<1) return;
+        const bool requestedMonitoring = params_[Monitoring]->getUnits() > 0.5f;
+        bool knownTransport = false;
+        bool playing = false;
+        if (auto* playHead = getPlayHead())
+        {
+            if (const auto position = playHead->getPosition())
+            {
+                knownTransport = true;
+                playing = position->getIsPlaying() || position->getIsRecording();
+            }
+        }
+        if (requestedMonitoring != monitoringActive_)
+        {
+            if (!knownTransport || !playing)
+            {
+                monitoringActive_ = requestedMonitoring;
+                dsp_.setZeroLatencyMode(monitoringActive_);
+                setLatencySamples(dsp_.latencySamples());
+                monitoringPendingStop_.store(false, std::memory_order_release);
+            }
+            else
+            {
+                monitoringPendingStop_.store(true, std::memory_order_release);
+            }
+        }
+        else
+        {
+            // Returning to the active mode cancels the deferred request.
+            // Do not reset the delay line for a no-op, even after STOP.
+            monitoringPendingStop_.store(false, std::memory_order_release);
+        }
         dsp_.setParameters(readParameters());
         dsp_.process(buffer.getWritePointer(0),
                      channels >= 2 ? buffer.getWritePointer(1) : nullptr,
@@ -192,6 +227,10 @@ public:
     float getOutputRmsDbfs() const noexcept
     {
         return outputRmsDbfs_.load(std::memory_order_relaxed);
+    }
+    bool isMonitoringModePendingStop() const noexcept
+    {
+        return monitoringPendingStop_.load(std::memory_order_acquire);
     }
     int getMeterMode() const noexcept
     {
@@ -235,7 +274,7 @@ private:
         static constexpr const char* ids[ParameterCount]={
             "opto.peak","opto.gain","opto.mix","opto.emphasis",
             "opto.drive","opto.limit","opto.color","opto.bypass",
-            "opto.voice"
+            "opto.voice","opto.monitor"
         };
         return ids[index];
     }
@@ -264,6 +303,8 @@ private:
 
     std::array<OptoHostedParameter*,ParameterCount> params_ {};
     ApexOptoLevelerCore dsp_;
+    bool monitoringActive_ = false;
+    std::atomic<bool> monitoringPendingStop_{false};
     OptoVuBallisticsCore vu_;
     std::atomic<float> meterReductionDb_{0.0f};
     std::atomic<float> outputRmsDbfs_{-120.0f};
