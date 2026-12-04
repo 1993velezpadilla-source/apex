@@ -3,6 +3,7 @@
 #include "Fakes/ScriptedSeekableOutputStream.h"
 #include "../../../Source/AudioEngineCore/AudioEngine.h"
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
+#include "../../../Source/AudioEngineCore/AudioWindowReaderCore.h"
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/RecordingCore/RecordingDiskWriterCore.h"
 #include "../../../Source/RecordingCore/RecordingEngine.h"
@@ -36,6 +37,7 @@ public:
         testValidPrefix();
         testCounterWidth();
         testRecordingFrameCountBoundary();
+        testBoundedWavWindowReader();
         testNormalRoundtrip();
         testPostFaderFloatWavRetainsHeadroom();
         testPostFaderTakeWritesProcessedAudioAndPreservesClock();
@@ -1302,6 +1304,97 @@ private:
         expect(Count::conservativeRiffFrames(2,20,reserve)==0);
         expect(Count::conservativeRiffFrames(2,32,0)==0);
         expect(Count::conservativeRiffFrames(2,32,ceiling)==0);
+    }
+
+    void testBoundedWavWindowReader()
+    {
+        beginTest("recording.large-audio.bounded-window-reader.v1");
+        using Plan=DAW::AudioReadWindowCore;
+        using Reader=DAW::AudioWindowReaderCore;
+        constexpr auto huge=std::numeric_limits<std::int64_t>::max();
+        constexpr std::int64_t beyond32=std::int64_t(1)<<33;
+        expect(Plan::plan(huge,beyond32,256,256).valid);
+        expectEquals(Plan::plan(huge,beyond32,256,256).readable,256);
+        expectEquals(Plan::plan(huge,huge-3,256,256).readable,3);
+        expectEquals(Plan::plan(huge,huge,256,256).readable,0);
+        expect(!Plan::plan(huge,-1,256,256).valid);
+        expect(!Plan::plan(huge,0,257,256).valid);
+        expect(!Plan::plan(huge,0,0,256).valid);
+        expect(!Plan::plan(0,0,1,256).valid);
+
+        const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("apex_window_reader_"+juce::Uuid().toString());
+        struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+        expect(dir.createDirectory().wasOk());
+        constexpr int length=4099,capacity=520;
+        const auto sample=[](int ch,int frame)
+        {
+            return float((frame*7+ch*31)%769-384)/256.f;
+        };
+        juce::TimeSliceThread disk("WindowReaderFixture");
+        disk.startThread();
+        Reader reader;
+        for(int channels:{1,2})
+        {
+            const auto file=dir.getChildFile("window_"+juce::String(channels)+".wav");
+            {
+                DAW::RecordingDiskWriterCore writer;
+                if(!writer.start(file,48000.,channels,24,disk,true))
+                {expect(false,"fixture writer starts");continue;}
+                juce::AudioBuffer<float> input(channels,length);
+                for(int ch=0;ch<channels;++ch)
+                    for(int i=0;i<length;++i)input.setSample(ch,i,sample(ch,i));
+                const float* data[]{input.getReadPointer(0),
+                    input.getReadPointer(channels-1)};
+                expect(writer.pushSamples(data,length));
+                writer.stop();
+            }
+            if(!reader.openWav(file)){expect(false,"window reader opens");continue;}
+            expectEquals(reader.length(),std::int64_t(length));
+            expectEquals(int(reader.channels()),channels);
+            expectEquals(reader.sampleRate(),48000.);
+            juce::AudioBuffer<float> dest(channels,capacity);
+            const auto fill=[&]()
+            {
+                for(int ch=0;ch<channels;++ch)
+                    for(int i=0;i<capacity;++i)dest.setSample(ch,i,9.f);
+            };
+            struct Case{std::int64_t start;int count,offset;};
+            const std::array<Case,8> cases{{{0,32,3},{1023,256,7},
+                {4096,32,5},{4099,64,1},{beyond32,128,0},
+                {huge,256,4},{17,512,8},{0,32,3}}};
+            for(const auto& c:cases)
+            {
+                fill();
+                const auto result=reader.read(c.start,c.count,dest,c.offset);
+                const int readable=c.start>=length?0:
+                    int(std::min<std::int64_t>(length-c.start,c.count));
+                expect(result.status==(readable==c.count?Reader::Status::complete:Reader::Status::padded));
+                expectEquals(result.decodedFrames,readable);
+                for(int ch=0;ch<channels;++ch)
+                    for(int i=0;i<capacity;++i)
+                    {
+                        const int local=i-c.offset;
+                        const float expected=local<0||local>=c.count?9.f:
+                            local<readable?sample(ch,int(c.start)+local):0.f;
+                        expectEquals(dest.getSample(ch,i),expected);
+                    }
+            }
+            fill();
+            expect(reader.read(-1,32,dest).status==Reader::Status::invalid);
+            expect(reader.read(0,32,dest,capacity-31).status==Reader::Status::invalid);
+            expect(reader.read(0,32,dest,-1).status==Reader::Status::invalid);
+            expect(reader.read(0,capacity+1,dest).status==Reader::Status::invalid);
+            juce::AudioBuffer<float> wrongChannels(channels==1?2:1,capacity);
+            expect(reader.read(0,32,wrongChannels).status==Reader::Status::invalid);
+            for(int ch=0;ch<channels;++ch)
+                for(int i=0;i<capacity;++i)expectEquals(dest.getSample(ch,i),9.f);
+            expect(!reader.openWav(dir.getChildFile("missing.wav")));
+            expectEquals(reader.length(),std::int64_t(0));
+            expect(reader.read(0,32,dest).status==Reader::Status::invalid);
+        }
+        reader.close();
+        disk.stopThread(2000);
     }
 
     void testPunchCaptureWindow()
