@@ -39,6 +39,7 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedScheduleProof.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedShadowAdmissionProof.h"
 #include "../../../Source/AudioEngineCore/PlaylistImmutablePreRollProof.h"
+#include "../../../Source/AudioEngineCore/PlaylistAtomicGroupHandoffProof.h"
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -4844,6 +4845,138 @@ public:
     }
 };
 static PlaylistNativePipelineTests playlistNativePipelineTests;
+
+class PlaylistAtomicGroupHandoffTests final : public juce::UnitTest
+{
+public:
+    PlaylistAtomicGroupHandoffTests()
+        : juce::UnitTest("playlist.pitch.startup.native.atomic.group","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using Core=ClipIndependentPitchCore;
+        using Group=PlaylistAtomicGroupHandoffProof<Core,4>;
+        beginTest("Owner-only group swap with real DSP and native immutable source");
+        const auto file=writeStereoWav(0.07f,0.09f,65536,"atomic_group",true);
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        constexpr double rate=44100.0;
+        constexpr int blocks=4;
+        AudioFileManager manager;
+        std::array<ClipID,4> ids{};
+        for(std::size_t k=0;k<ids.size();++k)
+        {
+            ids[k]="atomic_group_"+juce::String(int(k));
+            const auto loaded=manager.loadForClip(ids[k],file,true);
+            expect(loaded.success);if(!loaded.success)return;
+        }
+        for(int frames:{64,256})
+            for(int mode=0;mode<2;++mode)
+                for(int route=0;route<3;++route)
+                {
+                    Group group;
+                    Group::Bank live{},oracle{};
+                    Group::Keys keys{};
+                    std::array<Core*,4> previous{},candidate{};
+                    std::array<int,4> lead{};
+                    std::array<ClipPitchProcessParams,4> parameters{};
+                    int failures=0,prepared=0,published=0,swaps=0,compared=0;
+                    double maxDelta=0.0;
+                    for(std::size_t k=0;k<live.size();++k)
+                    {
+                        live[k]=std::make_unique<Core>();oracle[k]=std::make_unique<Core>();
+                        group.setupCandidate(k)=std::make_unique<Core>();
+                        auto& standby=group.workerCandidate(k);
+                        for(auto* core:{live[k].get(),oracle[k].get(),&standby})core->prepare(rate,512,2);
+                        previous[k]=live[k].get();candidate[k]=&standby;
+                        auto& p=parameters[k];p.sampleRate=int(rate);p.channels=2;
+                        p.pitchSemitones=(mode+int(k))%2==0?2.0+double(k):0.0;
+                        p.stretchRatio=(mode+int(k))%2==0?1.0:1.15+0.05*double(k);
+                        PlaylistImmutablePreRollProof snapshot;
+                        if(!snapshot.capture(manager,ids[k],97,12000,0,false,frames,p))
+                        {expect(false);return;}
+                        keys[k]={1,k+1,snapshot.sourceRevision,1,1,0};
+                        auto q=snapshot.params();q.startupPreRollSamples=standby.requiredStartupPreRollSamples(q.stretchRatio);
+                        lead[k]=q.startupPreRollSamples;
+                        juce::AudioBuffer<float> input(2,standby.maxInputPreRollSamples()+5120);
+                        SoundEngine::PitchTimeInputPlan plan;
+                        if(lead[k]<=0||!snapshot.read(lead[k],0,input,plan)||
+                           standby.prepareStartupSeekForTests(input.getArrayOfReadPointers(),2,q)!=lead[k])
+                        {expect(false);return;}
+                        ++prepared;
+                        // Last slot is deliberately stale or unpublished.
+                        if(route==2&&k==3)continue;
+                        auto key=keys[k];if(route==1&&k==3)++key.parameterRevision;
+                        group.publish(k,key);++published;
+                    }
+                    const auto validate=[&](std::size_t k,const Core& core) noexcept {
+                        return core.activeInputLeadSamples()==lead[k]&&
+                            core.requiredStartupPreRollSamples(parameters[k].stretchRatio)==0;
+                    };
+                    const auto status=group.tryCommit(live,keys,validate);
+                    const auto expected=route==0?Group::Result::Accepted:route==1?Group::Result::Invalid:Group::Result::Missing;
+                    if(status!=expected)++failures;
+                    for(std::size_t k=0;k<live.size();++k)
+                    {
+                        if(live[k].get()==candidate[k])++swaps;
+                        if(live[k].get()!=(route==0?candidate[k]:previous[k]))++failures;
+                    }
+                    if(route==2){group.publish(3,keys[3]);++published;}
+                    const auto replay=group.tryCommit(live,keys,validate);
+                    if(replay!=Group::Result::Spent)++failures;
+                    for(std::size_t k=0;k<live.size();++k)
+                    {
+                        if(live[k].get()!=(route==0?candidate[k]:previous[k]))++failures;
+                        juce::AudioBuffer<float> a(2,live[k]->maxInputPreRollSamples()+5120);
+                        juce::AudioBuffer<float> b(2,oracle[k]->maxInputPreRollSamples()+5120);
+                        std::array<float,256> al{},ar{},bl{},br{};
+                        float* ao[]{al.data(),ar.data()};float* bo[]{bl.data(),br.data()};
+                        for(int block=0;block<blocks;++block)
+                        {
+                            PlaylistImmutablePreRollProof current;
+                            if(!current.capture(manager,ids[k],97,12000,block*frames,false,frames,parameters[k]))
+                            {expect(false);return;}
+                            auto p=current.params(),q=current.params();
+                            p.startupPreRollSamples=live[k]->requiredStartupPreRollSamples(p.stretchRatio);
+                            q.startupPreRollSamples=oracle[k]->requiredStartupPreRollSamples(q.stretchRatio);
+                            SoundEngine::PitchTimeInputPlan ap,bp;
+                            if(!current.read(p.startupPreRollSamples,live[k]->activeInputLeadSamples(),a,ap)
+                               ||!current.read(q.startupPreRollSamples,oracle[k]->activeInputLeadSamples(),b,bp))
+                            {expect(false);return;}
+                            live[k]->processBlock(a.getArrayOfReadPointers(),ao,2,frames,p);
+                            oracle[k]->processBlock(b.getArrayOfReadPointers(),bo,2,frames,q);
+                            for(int ch=0;ch<2;++ch)
+                                for(int j=0;j<frames;++j)
+                                {
+                                    ++compared;
+                                    const auto x=ao[ch][j],y=bo[ch][j];
+                                    if(!std::isfinite(x)||!std::isfinite(y)){++failures;continue;}
+                                    const auto delta=std::abs(double(x)-double(y));
+                                    maxDelta=std::max(maxDelta,delta);
+                                    if(delta>1.0e-5)++failures;
+                                }
+                            if(live[k]->activeInputLeadSamples()!=oracle[k]->activeInputLeadSamples()
+                               ||live[k]->latencySamples()!=oracle[k]->latencySamples()
+                               ||live[k]->getCurrentPitchFactor()!=oracle[k]->getCurrentPitchFactor())++failures;
+                        }
+                    }
+                    expectEquals(prepared,4);expectEquals(published,4);
+                    expectEquals(swaps,route==0?4:0);expectEquals(compared,32*frames);
+                    expectEquals(failures,0);
+                    logMessage("[PLAYLIST-ATOMIC-GROUP] block="+juce::String(frames)
+                        +" mode="+juce::String(mode)+" route="+juce::String(route)
+                        +" callbacks=4 prepared="+juce::String(prepared)+" published="+juce::String(published)
+                        +" swaps="+juce::String(swaps)
+                        +" accepted="+juce::String(int(status==Group::Result::Accepted))
+                        +" stale="+juce::String(int(status==Group::Result::Invalid))
+                        +" missing="+juce::String(int(status==Group::Result::Missing))
+                        +" replay="+juce::String(int(replay==Group::Result::Spent))
+                        +" compared="+juce::String(compared)+" max_delta="+juce::String(maxDelta,9)
+                        +" failures="+juce::String(failures));
+                }
+    }
+};
+static PlaylistAtomicGroupHandoffTests playlistAtomicGroupHandoffTests;
 
 class PlaylistPreparedGraphDispatchTests final : public juce::UnitTest
 {
