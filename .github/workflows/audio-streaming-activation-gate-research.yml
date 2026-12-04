@@ -1,0 +1,40 @@
+name: Audio streaming activation gate research
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioStreaming*.h'
+      - 'My DAW/DAW_Core/Tests/Research/AudioStreamingActivationGateTests.cpp'
+      - '.github/workflows/audio-streaming-activation-gate-research.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [release, asan-ubsan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run activation fault oracle
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            release) flags=(-O3 -DNDEBUG);;
+            asan-ubsan) flags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer);;
+          esac
+          g++ -std=c++17 -Wall -Wextra -Wpedantic "${flags[@]}" 'My DAW/DAW_Core/Tests/Research/AudioStreamingActivationGateTests.cpp' -o "$RUNNER_TEMP/stream-activation"
+          timeout 120 "$RUNNER_TEMP/stream-activation" | tee stream-activation.log
+          grep -E '^STREAM_ACTIVATION trials=1000000 accepted=[0-9]+ rejected=[0-9]+ checks=[0-9]+ failures=0$' stream-activation.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stream-activation-${{ matrix.mode }}
+          path: stream-activation.log
