@@ -5,6 +5,7 @@
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/AudioEngineCore/AudioWindowReaderCore.h"
 #include "../../../Source/AudioEngineCore/AudioStreamingWorkerCore.h"
+#include "../../../Source/AudioEngineCore/AudioStreamingSchedulerCore.h"
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/RecordingCore/RecordingDiskWriterCore.h"
 #include "../../../Source/RecordingCore/RecordingEngine.h"
@@ -1657,20 +1658,20 @@ private:
             opened.store(ok,std::memory_order_relaxed);
             ready.store(true,std::memory_order_release);
             if(!ok)return;
+            DAW::AudioStreamingSchedulerCore scheduler;
             while(!stop.load(std::memory_order_acquire))
             {
-                bool didWork=false;
-                for(int k=0;k<sources;++k)
+                const auto result=scheduler.step(sources,[&](unsigned k)
                 {
                     const auto t=Clock::now();
-                    if(decoders[k].serviceOne(controllers[k]->cache()))
-                    {
-                        ++services[k];didWork=true;
-                        maxReadUs[k]=std::max(maxReadUs[k],
-                            std::chrono::duration<double,std::micro>(Clock::now()-t).count());
-                    }
-                }
-                if(!didWork)std::this_thread::sleep_for(std::chrono::microseconds(100));
+                    if(!decoders[k].serviceOne(controllers[k]->cache()))return false;
+                    ++services[k];
+                    maxReadUs[k]=std::max(maxReadUs[k],
+                        std::chrono::duration<double,std::micro>(Clock::now()-t).count());
+                    return true;
+                });
+                if(!result.serviced)
+                    std::this_thread::sleep_for(std::chrono::microseconds(result.idleUs));
             }
         });
         struct Join{std::atomic<bool>& stop;std::thread& worker;
