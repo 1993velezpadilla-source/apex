@@ -12,6 +12,7 @@
 #include "../../../Source/TrackCore/Track.h"
 #include "../../../Source/TransportCore/TransportController.h"
 #include "../../../Source/RecordingCore/RecordingCallbackPolicyCore.h"
+#include "../../../Source/RecordingCore/RecordingWriterStateCore.h"
 #include "../../../Source/SoundEngineCore/ApexPdcDelayLineCore.h"
 #include <cmath>
 #include <array>
@@ -39,6 +40,7 @@ public:
         testPostFaderTakeWritesProcessedAudioAndPreservesClock();
         testDryCallbackOwnership();
         testDryCaptureWhilePdcWorkersHeld();
+        testNativeWriterOverloadPrefix();
         testPunchCaptureWindow();
         testTrackRecordModePersistence();
         testSeekableStreamFailure();
@@ -787,6 +789,95 @@ private:
         }
         expect(!DAW::RecordingCallbackPolicyCore::shouldFeedRecorder(true,true,true));
         expect(!DAW::RecordingCallbackPolicyCore::shouldFeedRecorder(false,false,true));
+    }
+
+    // Native FIFO pressure: withhold the disk consumer until the queue rejects
+    // a complete block. Exercise the existing writer-failure publication, then
+    // drain and verify the accepted prefix. This is not a device xrun test.
+    void testNativeWriterOverloadPrefix()
+    {
+        beginTest("recording.native-writer.overload-prefix.v1");
+        constexpr int fifoFrames=32768;
+        const auto sample=[](int ch,int frame)
+        {
+            return float((frame*7+ch*31)%251-125)/256.0f;
+        };
+        for(int n:{32,64,128,256})
+        {
+            const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getChildFile("apex_writer_pressure_"+juce::Uuid().toString());
+            struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+            expect(dir.createDirectory().wasOk());
+            const auto file=dir.getChildFile("prefix.wav");
+            // Register the client with a TimeSliceThread that is not yet
+            // running: no consumer can make room during the pressure phase.
+            juce::TimeSliceThread disk("PDCOverloadDisk");
+            DAW::RecordingDiskWriterCore writer;
+            if(!writer.start(file,kSampleRate,2,24,disk,true))
+            {
+                expect(false,"native writer start failed");continue;
+            }
+            DAW::LiveRecordWaveformCore waveform;
+            waveform.reset(n);
+            waveform.setTakeActive(true);
+            waveform.setInputAvailable(true);
+            std::atomic<bool> failed{false},stopRequested{false};
+            juce::AudioBuffer<float> input(2,n);
+            int accepted=0,rejected=0;
+            for(int b=0;b<fifoFrames/n+2;++b)
+            {
+                // Mirrors RecordingEngine's failed-track gate; do not enqueue
+                // subsequent blocks or silence after the first rejection.
+                if(failed.load(std::memory_order_acquire))break;
+                for(int ch=0;ch<2;++ch)
+                    for(int i=0;i<n;++i)
+                        input.setSample(ch,i,sample(ch,b*n+i));
+                const float* channels[]{input.getReadPointer(0),input.getReadPointer(1)};
+                const bool ok=writer.pushSamples(channels,n);
+                DAW::RecordingWriterStateCore::publishWriteResult(ok,waveform,failed,stopRequested);
+                if(ok)
+                {
+                    ++accepted;
+                    waveform.pushPeak(-0.5f,0.5f,n);
+                    expect(!failed.load(std::memory_order_acquire));
+                    expect(!stopRequested.load(std::memory_order_acquire));
+                }
+                else ++rejected;
+            }
+            expectEquals(rejected,1);
+            const int prefix=accepted*n;
+            expect(prefix>=fifoFrames-n&&prefix<=fifoFrames,"FIFO-sized contiguous prefix");
+            expect(writer.hasOverrun());
+            expect(failed.load(std::memory_order_acquire));
+            expect(!waveform.isTakeActive());
+            expect(!waveform.isInputAvailable());
+            expectEquals(waveform.getRecordedSpan().length,std::int64_t(prefix));
+            expect(DAW::RecordingWriterStateCore::consumeStopRequest(stopRequested));
+            expect(!DAW::RecordingWriterStateCore::consumeStopRequest(stopRequested));
+            const auto diag=writer.getDiagnosticsSnapshot();
+            expect(diag.pushAttempts==accepted+rejected);
+            expect(diag.pushAccepted==accepted&&diag.pushRejected==1);
+            expect(diag.pushSamplesAttempted==prefix+n);
+            expect(diag.pushSamplesAccepted==prefix&&diag.pushSamplesRejected==n);
+            expectEquals(writer.getSamplesWritten(),prefix); // FIFO accepted, not durable
+            // Enable the disk consumer only after the rejection and diagnostics.
+            disk.startThread();
+            writer.stop();
+            disk.stopThread(2000);
+            expect(!writer.isActive());
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatReader> reader(
+                wav.createReaderFor(file.createInputStream().release(),true));
+            expect(reader!=nullptr);if(!reader)continue;
+            expect(reader->usesFloatingPointData);
+            expectEquals(reader->lengthInSamples,static_cast<juce::int64>(prefix));
+            juce::AudioBuffer<float> decoded(2,prefix);
+            decoded.clear();
+            expect(reader->read(&decoded,0,prefix,0,true,true));
+            for(int ch=0;ch<2;++ch)
+                for(int i=0;i<prefix;++i)
+                    expectEquals(decoded.getSample(ch,i),sample(ch,i));
+        }
     }
 
     void testPunchCaptureWindow()
