@@ -4,6 +4,7 @@
 #include "../../../Source/AudioEngineCore/AudioEngine.h"
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/AudioEngineCore/AudioWindowReaderCore.h"
+#include "../../../Source/AudioEngineCore/AudioStreamingWorkerCore.h"
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/RecordingCore/RecordingDiskWriterCore.h"
 #include "../../../Source/RecordingCore/RecordingEngine.h"
@@ -1389,6 +1390,40 @@ private:
             expect(reader.read(0,32,wrongChannels).status==Reader::Status::invalid);
             for(int ch=0;ch<channels;++ch)
                 for(int i=0;i<capacity;++i)expectEquals(dest.getSample(ch,i),9.f);
+            // Same native file, separate worker-owned decoder, SPSC handoff.
+            using Cache=DAW::AudioStreamingCacheCore;
+            auto cache=std::make_unique<Cache>();
+            const auto first=cache->submit({1,17,32});
+            const auto tail=cache->submit({1,length-3,32});
+            const auto obsolete=cache->submit({1,0,32});
+            expect(first!=0&&tail!=0&&obsolete!=0);
+            bool opened=false;
+            std::thread worker([&]
+            {
+                DAW::AudioStreamingWorkerCore decoder;
+                opened=decoder.openWav(file);
+                for(int i=0;i<3;++i)decoder.serviceOne(*cache);
+            });
+            worker.join(); // harness only, never a playback callback
+            expect(opened);
+            std::array<float,32> l{},r{};
+            const auto a=cache->consume(first,1,l.data(),r.data(),32);
+            expect(a.status==Cache::Status::complete&&a.decodedFrames==32);
+            for(int i=0;i<32;++i)
+            {
+                expectEquals(l[i],sample(0,17+i));
+                expectEquals(r[i],sample(channels-1,17+i));
+            }
+            const auto b=cache->consume(tail,1,l.data(),r.data(),32);
+            expect(b.status==Cache::Status::padded&&b.decodedFrames==3);
+            for(int i=0;i<32;++i)
+            {
+                expectEquals(l[i],i<3?sample(0,length-3+i):0.f);
+                expectEquals(r[i],i<3?sample(channels-1,length-3+i):0.f);
+            }
+            l.fill(9.f);r.fill(9.f);
+            expect(cache->consume(obsolete,2,l.data(),r.data(),32).status==Cache::Status::stale);
+            for(int i=0;i<32;++i){expectEquals(l[i],9.f);expectEquals(r[i],9.f);}
             expect(!reader.openWav(dir.getChildFile("missing.wav")));
             expectEquals(reader.length(),std::int64_t(0));
             expect(reader.read(0,32,dest).status==Reader::Status::invalid);
