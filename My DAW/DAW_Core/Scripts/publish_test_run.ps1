@@ -9,6 +9,7 @@
 function Assert-ApexPredictiveGraphEvidence {
     param([string]$StdoutPath,[string]$Category,[string]$Name)
     $definitions = @(
+        @{ Tag='CACHED-BOUNDARY'; Test='playlist.pitch.startup.graph.multiclip.cached.boundary'; Fields='block mode route callbacks captures prepared hits rejected duplicates overflow startups attempts commits aborts shadow validated cached boundary_us prepare_max_us compared max_delta failures' }
         @{ Tag='ADAPTIVE-GROUP'; Test='playlist.pitch.startup.graph.multiclip.adaptive'; Fields='block mode route callbacks admitted captures prepared hits rejected duplicates overflow startups attempts commits aborts shadow validated compared max_delta failures' }
         @{ Tag='ATOMIC-RECYCLE'; Test='playlist.pitch.startup.graph.multiclip.atomic.recycle'; Fields='block mode route callbacks loops captures submitted jobs recycled late hits rejected duplicates overflow startups attempts commits aborts shadow validated boundary_max_us gate_max_us compared max_delta failures' }
         @{ Tag='ATOMIC-GRAPH'; Test='playlist.pitch.startup.graph.multiclip.atomic'; Fields='block mode route callbacks captures prepared hits rejected duplicates overflow startups attempts commits aborts shadow validated compared max_delta failures' }
@@ -80,6 +81,14 @@ function Assert-ApexPredictiveGraphEvidence {
             }
             $active = if ($r.route -eq 0) { 0 } else { 1 }
             switch ($tag) {
+                'CACHED-BOUNDARY' {
+                    $commit = if ($r.route -eq 1) { 1 } else { 0 }
+                    $abort = if ($r.route -eq 2) { 1 } else { 0 }
+                    $cached = if ($r.route -eq 1) { 4 } elseif ($r.route -eq 2) { 3+$r.mode } else { 0 }
+                    $ok = $ok -and $r.captures -eq (4*$active) -and $r.prepared -eq (4*$active) -and $r.duplicates -eq (4*$active) -and $r.overflow -eq $active -and $r.hits -eq (4*$commit) -and $r.rejected -eq (4*$abort) -and $r.startups -eq (5*48*$r.block/1536) -and $r.attempts -eq $active -and $r.commits -eq $commit -and $r.aborts -eq $abort -and $r.shadow -eq 0 -and $r.cached -eq $cached -and $r.validated -eq (4*$commit+3*$abort) -and $r.boundary_us -gt 0
+                    if (-not $active) { $ok = $ok -and $r.prepare_max_us -eq 0 }
+                    else { $ok = $ok -and $r.prepare_max_us -gt 0 }
+                }
                 'ADAPTIVE-GROUP' {
                     $admitted = if ($r.route -eq 0) { 0 } elseif ($r.mode -eq 1) { 8 } elseif ($r.route -eq 1) { 2 } else { 4 }
                     $commit = if ($r.route -eq 1) { 1 } else { 0 }
@@ -302,6 +311,7 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='CACHED-BOUNDARY'; Max=12; Pattern='^\[PLAYLIST-CACHED-BOUNDARY\] block=(64|256) mode=[01] route=[012] callbacks=48 captures=[0-9]+ prepared=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ attempts=[0-9]+ commits=[0-9]+ aborts=[0-9]+ shadow=[0-9]+ validated=[0-9]+ cached=[0-9]+ boundary_us=[0-9]+[.,][0-9]+ prepare_max_us=[0-9]+[.,][0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='ADAPTIVE-GROUP'; Max=12; Pattern='^\[PLAYLIST-ADAPTIVE-GROUP\] block=(64|256) mode=[01] route=[012] callbacks=48 admitted=(0|2|4|8) captures=[0-9]+ prepared=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ attempts=[0-9]+ commits=[0-9]+ aborts=[0-9]+ shadow=[0-9]+ validated=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='ATOMIC-RECYCLE'; Max=12; Pattern='^\[PLAYLIST-ATOMIC-RECYCLE\] block=(64|256) mode=[01] route=[012] callbacks=(144|36) loops=6 captures=[0-9]+ submitted=[0-9]+ jobs=[0-9]+ recycled=[0-9]+ late=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ attempts=[0-9]+ commits=[0-9]+ aborts=[0-9]+ shadow=[0-9]+ validated=[0-9]+ boundary_max_us=[0-9]+[.,][0-9]+ gate_max_us=[0-9]+[.,][0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='ATOMIC-GRAPH'; Max=12; Pattern='^\[PLAYLIST-ATOMIC-GRAPH\] block=(64|256) mode=[01] route=[012] callbacks=48 captures=[0-9]+ prepared=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ attempts=[0-9]+ commits=[0-9]+ aborts=[0-9]+ shadow=[0-9]+ validated=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
