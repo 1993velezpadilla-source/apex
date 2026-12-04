@@ -17,11 +17,11 @@ Updated 2026-12-04, Stage 126.1.
 - Silver PR0 1 kHz -6 dBFS H2 is `-28.72 dB`, not `-35.10`; H3 `-15.32`.
 - Silver PR0 1 kHz -12 dBFS H2 is `-57.95 dB`, not `-77.91`; H3 `-38.72`.
 - APEX Stage 126.1: PR0 -6 H2 `-29.67`, H3 `-18.26`; PR0 -12 H2 `-58.01`,
-  H3 `-38.20`; PR0.5 H2 `-50.96`; PR1 Limit H2 `-36.66`; H3 `-46.01`.
+  H3 `-38.20`; PR0.5 H2 `-50.96`; PR1 Limit H2 `-37.67`; H3 `-52.24`.
 - Static/dynamic optical baseline preserved: `0.112/0.492 dB`, recgate
   Color-off `-20.13 dB`, latency `87/87/119`, zero monitoring latency `0`.
 - Color-on 1 kHz null: PR0 -12 `-32.47`, PR0 -6 `-21.05`, PR0.5 `-28.60`,
-  PR1 Limit `-21.29`. PR1 Limit recgate remains `-13.74`; do not trade the
+  PR1 Limit `-21.45`. PR1 Limit recgate improved to `-15.25`; do not trade the
   Color-off baseline for it.
 - Performance: Color off `53.5 ns/sample`, Color on `94.6 ns/sample`, zero
   overruns.

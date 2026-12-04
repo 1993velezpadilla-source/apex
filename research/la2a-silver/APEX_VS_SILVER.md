@@ -72,7 +72,7 @@ Comparison inventory for the LA-2A Silver research. Status classification:
   (0 dB at PR 0.5, +0.5 dB at PR 1.0).
 - Validation (Stage 126.1 float lab): PR0 -6 dBFS H2 `-28.72` target vs
   `-29.67` APEX; PR0 -12 H2 `-57.95` vs `-58.01`; PR0.5 H2 `-50.47` vs `-50.96`;
-  PR1 Limit H2 `-36.66` vs `-36.66`. PR1 Limit recgate remains `-13.74 dB` Color on
+  PR1 Limit H2 `-36.66` vs `-37.67`. PR1 Limit recgate improved to `-15.25 dB` Color on
   versus `-20.13 dB` Color off; residual attribution is envelope/timing, not H2.
   Integer-clipped Stage 126 H2 values are invalid.
 - Status: **Partial** (Color off is the production-calibrated default).

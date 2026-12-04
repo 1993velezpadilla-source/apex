@@ -25,8 +25,8 @@ Stage 126.1 replaces both exporters with IEEE float32 WAV and validates the chai
 | PR0, 1 kHz, -6 dBFS | `-28.72` | `-29.67` | `-15.32` | `-18.26` |
 | PR0.5 Comp, 1 kHz, -12 dBFS | `-50.47` | `-50.96` | `-57.21` | `-58.02` |
 | PR0.75 Comp, 1 kHz, -12 dBFS | `-49.78` | `-50.06` | `-55.52` | `-56.91` |
-| PR1 Comp, 1 kHz, -12 dBFS | `-30.04` | `-30.84` | `-43.80` | `-33.28` |
-| PR1 Limit, 1 kHz, -12 dBFS | `-36.66` | `-36.66` | `-49.66` | `-46.01` |
+| PR1 Comp, 1 kHz, -12 dBFS | `-30.04` | `-31.48` | `-43.80` | `-39.28` |
+| PR1 Limit, 1 kHz, -12 dBFS | `-36.66` | `-37.67` | `-49.66` | `-52.24` |
 
 Stage 126's claimed PR0 -6 discrepancy of `38 dB` was a clipping artifact. The real
 gap at PR0 -6 is H2 `0.95 dB` and H3 `2.94 dB`. At PR0 -12, H2 is `0.06 dB` and H3
@@ -37,21 +37,21 @@ is `0.52 dB` from the target.
 - Optical detector, gain cell, lookahead, latency and monitoring behavior are
   unchanged from the accepted Stage 126 baseline.
 - Color bias:
-  `0.005 + 0.085*pr^3 + 0.030*exp(-((pr-0.5)/0.18)^2) + 0.030*pr^8`.
+  `0.005 + 0.085*pr^3 + 0.030*exp(-((pr-0.5)/0.18)^2) + 0.060*pr^8`.
 - Color output stage: envelope-smoothed post-gain soft clip, knee `1.30`,
   softness `0.03`, bias `0.08`, makeup up to `0.30` when the output envelope
   exceeds `1.0`. Color-off never enters this path.
-- PR1 Limit Color-on at 1 kHz improved from the accepted dynamic test's sine-domain
-  behavior; the recgate residual remains `-13.74 dB`. Color-off recgate remains
-  `-20.13 dB`, so the production default is unchanged.
+- PR1 Limit Color-on recgate improved from `-13.74` to `-15.25 dB` with the
+  balanced drive cap; Color-off recgate remains `-20.13 dB`, so the production
+  default is unchanged.
 
 ## Independent validation
 
 - Static mean `0.112 dB`, max `0.492 dB` preserved.
 - Reference latency `87/87/119`; zero-latency monitoring `0` samples.
 - Color-on 1 kHz full-file null: PR0 -12 `-32.47 dB`, PR0 -6 `-21.05 dB`,
-  PR0.25 `-32.83`, PR0.5 `-28.60`, PR0.75 `-30.10`, PR1 Comp `-24.33`,
-  PR1 Limit `-21.29`.
+  PR0.25 `-32.83`, PR0.5 `-28.60`, PR0.75 `-30.10`, PR1 Comp `-25.80`,
+  PR1 Limit `-21.45`.
 - Color-off PR1 Limit recgate remains the reference-calibrated `-20.13 dB`.
 - Performance: Color off about `53.5 ns/sample`; Color on about `94.6 ns/sample`;
   zero deadline overruns.
@@ -63,7 +63,7 @@ is `0.52 dB` from the target.
 - At 100 Hz / PR0.5, target H3 is about 14 dB above APEX; at 5 kHz it is about
   11 dB below APEX. This is frequency-dependent optical/color interaction.
 - PR1 Limit target H4-H7 are 23-48 dB above APEX.
-- Color-on PR1 Limit recgate trails Color-off by about 6.4 dB. Residual attribution
+- Color-on PR1 Limit recgate trails Color-off by about 4.9 dB. Residual attribution
   points to compression envelope/timing, not H2 amplitude.
 - No authorized dry vocal corpus is available; ABX/listening is pending, not
   fabricated.

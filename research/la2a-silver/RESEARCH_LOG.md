@@ -187,3 +187,7 @@
   overruns.
 - Remaining: H2 cancellation near -9 dBFS, frequency-dependent H3 at 100 Hz/5 kHz,
   H4-H7 at extreme Limit, Color-on recgate timing, vocal ABX, Android, complete CPU.
+- Stage 126.1 final Color balance: reduced PR1 drive cap 40 -> 28 and raised PR1 bias
+  term to 0.060*pr^8. Final PR1 Comp H2 -31.48 / H3 -39.28; PR1 Limit H2 -37.67 /
+  H3 -52.24; Color-on PR1 Limit recgate -15.25 dB (from -13.74), correlation 0.9852.
+  Color-off recgate unchanged -20.13 dB. PR1 sine null -25.80 Comp / -21.45 Limit.

@@ -1,4 +1,4 @@
-{
+﻿{
     "schema":  "apex.stage126_1/1",
     "date":  "2026-12-04",
     "base_commit":  "b5aee2d",
@@ -46,9 +46,10 @@
                                               }
                                           ],
     "model_changes":  {
-                          "output_stage":  "post-gain soft clip, knee 1.30, softness 0.03, bias 0.08, envelope makeup up to +0.30 when envelope > 1.0",
-                          "color_bias":  "0.005 + 0.085*pr^3 + 0.030*exp(-((pr-0.5)/0.18)^2) + 0.030*pr^8",
-                          "color_makeup":  "unchanged 0.5 dB max at PR1"
+                          "output_stage":  "post-gain soft clip, knee 1.30, softness 0.03, bias 0.08, envelope makeup up to +0.30 when envelope \u003e 1.0",
+                          "color_bias":  "0.005 + 0.085*pr^3 + 0.030*exp(-((pr-0.5)/0.18)^2) + 0.060*pr^8",
+                          "color_makeup":  "unchanged 0.5 dB max at PR1",
+                          "color_drive_max":  28
                       },
     "harmonic_grid_pr":  [
                              {
@@ -87,17 +88,17 @@
                                  "pr":  1,
                                  "mode":  "Comp",
                                  "silver_h2":  -30.04,
-                                 "apex_h2":  -30.84,
+                                 "apex_h2":  -31.48,
                                  "silver_h3":  -43.8,
-                                 "apex_h3":  -33.28
+                                 "apex_h3":  -39.28
                              },
                              {
                                  "pr":  1,
                                  "mode":  "Limit",
                                  "silver_h2":  -36.66,
-                                 "apex_h2":  -36.66,
+                                 "apex_h2":  -37.67,
                                  "silver_h3":  -49.66,
-                                 "apex_h3":  -46.01
+                                 "apex_h3":  -52.24
                              }
                          ],
     "key_levels":  [
@@ -162,16 +163,16 @@
                           },
                           {
                               "case":  "PR1 Comp 1 kHz -12 dBFS",
-                              "null_db":  -24.33
+                              "null_db":  -25.8
                           },
                           {
                               "case":  "PR1 Limit 1 kHz -12 dBFS",
-                              "null_db":  -21.29
+                              "null_db":  -21.45
                           },
                           {
                               "case":  "PR1 Limit recgate (unchanged)",
-                              "null_db":  -13.739,
-                              "correlation":  0.978758
+                              "null_db":  -15.252,
+                              "correlation":  0.985159
                           }
                       ],
     "frequency_cases":  [
@@ -232,7 +233,7 @@
                         "zero_latency_qualitative":  "PASS"
                     },
     "remaining_gaps":  [
-                           "Color-on PR1 Limit recgate remains -13.74 dB; residual dominated by compression envelope/timing, not H2 amplitude",
+                           "Color-on PR1 Limit recgate improved to -15.25 dB; residual dominated by compression envelope/timing, not H2 amplitude",
                            "PR0 level sweep shows H2 cancellation at -9 dBFS not reproduced by single asymmetric stage",
                            "Silver H3 at 100 Hz PR0.5 is 14 dB above APEX; 5 kHz is 11 dB below APEX",
                            "H4-H7 at PR1 Limit are below APEX by 23-48 dB",

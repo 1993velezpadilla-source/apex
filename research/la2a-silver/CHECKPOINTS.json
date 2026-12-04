@@ -1,6 +1,6 @@
 ﻿{
     "generated":  "2026-12-04",
-    "base_commit":  "dd3fa66",
+    "base_commit":  "28c8efd",
     "checkpoints":  [
                         {
                             "stage":  99,
@@ -284,13 +284,13 @@
                             "stage":  126.1,
                             "title":  "Hosted CI on Stage 126.1 commit",
                             "status":  "PENDING",
-                            "evidence":  "queued: core 47283374395; integration 47283374441; broad Windows 47283374419; repository 47283374526"
+                            "evidence":  "queued after push of 28c8efd"
                         },
                         {
                             "stage":  126.1,
                             "title":  "Color-on extreme-Limit recgate",
                             "status":  "PARTIAL",
-                            "evidence":  "-13.74 dB; envelope/timing residual; Color-off -20.13 preserved"
+                            "evidence":  "-15.25 dB after balanced drive cap; Color-off -20.13 preserved"
                         },
                         {
                             "stage":  126.1,

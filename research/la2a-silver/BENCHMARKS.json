@@ -410,9 +410,9 @@
                            "pr0_m12":  -32.47,
                            "pr0_m6":  -21.05,
                            "pr050":  -28.6,
-                           "pr1_comp":  -24.33,
-                           "pr1_limit":  -21.29,
-                           "pr1_limit_recgate":  -13.74
+                           "pr1_comp":  -25.8,
+                           "pr1_limit":  -21.45,
+                           "pr1_limit_recgate":  -15.252
                        },
                        {
                            "task":  "Stage 126.1 Color-off default preservation",

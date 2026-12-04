@@ -1024,17 +1024,21 @@
                                                    "pr0_m6_silver_h3":  -15.32,
                                                    "pr0_m6_apex_h3":  -18.26,
                                                    "pr1_limit_silver_h2":  -36.66,
-                                                   "pr1_limit_apex_h2":  -36.66,
+                                                   "pr1_limit_apex_h2":  -37.67,
                                                    "pr1_limit_silver_h3":  -49.66,
-                                                   "pr1_limit_apex_h3":  -46.01
+                                                   "pr1_limit_apex_h3":  -52.24,
+                                                   "pr1_comp_apex_h2":  "-31.48",
+                                                   "pr1_comp_silver_h3":  "-43.80",
+                                                   "pr1_comp_apex_h3":  "-39.28",
+                                                   "pr1_comp_silver_h2":  "-30.04"
                                                },
                        "color_on_null_1k":  {
                                                 "pr0_m12":  -32.47,
                                                 "pr0_m6":  -21.05,
                                                 "pr050":  -28.6,
-                                                "pr1_comp":  -24.33,
-                                                "pr1_limit":  -21.29,
-                                                "pr1_limit_recgate":  -13.74
+                                                "pr1_comp":  -25.8,
+                                                "pr1_limit":  -21.45,
+                                                "pr1_limit_recgate":  -15.252
                                             },
                        "color_off_default":  {
                                                  "pr1_limit_recgate":  -20.13,
@@ -1048,6 +1052,7 @@
                                            "color_on_avg_ns":  94.6
                                        },
                        "remaining":  "frequency-dependent H3; H2 cancellation at -9 dBFS; PR1 recgate; ABX/Android/CPU",
-                       "rea":  "no new actionable constant"
+                       "rea":  "no new actionable constant",
+                       "color_drive_max":  28
                    }
 }

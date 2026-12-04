@@ -327,11 +327,11 @@ private:
                                               : lerp (attackFastWeightComp);
         attackSlowWeight_ = parameters_.limit ? lerp (attackSlowWeightLimit)
                                               : lerp (attackSlowWeightComp);
-        colorDriveScale_ = std::clamp (0.375 * std::exp (9.9 * (pr - 0.5)), 0.1, 40.0);
+        colorDriveScale_ = std::clamp (0.375 * std::exp (9.9 * (pr - 0.5)), 0.1, 28.0);
         colorMakeupDb_ = 0.5 * std::clamp ((prRaw - 0.5) / 0.5, 0.0, 1.0);
         colorBiasBase_ = 0.005 + 0.085 * prRaw * prRaw * prRaw
             + 0.030 * std::exp (-std::pow ((prRaw - 0.5) / 0.18, 2.0))
-            + 0.030 * std::pow (prRaw, 8.0);
+            + 0.060 * std::pow (prRaw, 8.0);
         const double lookaheadSamples = (86.0 - 36.0 * prRaw) * sampleRate_ / 48000.0;
         detectorLookahead_ = std::clamp ((int) std::lround (lookaheadSamples), 0,
                                          std::max (0, latencySamples_ - 1));
