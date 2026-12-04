@@ -1,0 +1,79 @@
+name: PDC predictive worker research
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Tests/Research/PdcPredictiveWorker.cpp'
+      - '.github/workflows/pdc-predictive-worker-research.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [release, asan-ubsan, tsan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build isolated PDC pilot (functional JUCE shim)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/pdc-shim"
+          cat > "$RUNNER_TEMP/pdc-shim/JuceHeader.h" <<'EOF'
+          #pragma once
+          #include <algorithm>
+          #include <vector>
+          namespace juce {
+          template<class T> T jmin(T a,T b){return std::min(a,b);}
+          template<class T> T jmax(T a,T b){return std::max(a,b);}
+          template<class T> T jlimit(T a,T b,T x){return std::min(b,std::max(a,x));}
+          template<class T> class AudioBuffer {
+              std::vector<std::vector<T>> data;
+              int n=0;
+          public:
+              void setSize(int c,int s){data.assign(c,std::vector<T>(s));n=s;}
+              void clear(){for(auto& ch:data)std::fill(ch.begin(),ch.end(),T{});}
+              int getNumChannels() const{return int(data.size());}
+              int getNumSamples() const{return n;}
+              T* getWritePointer(int c){return data[c].data();}
+              const T* getReadPointer(int c) const{return data[c].data();}
+          };
+          struct FloatVectorOperations {
+              static void copy(float* d,const float* s,int n){std::copy_n(s,n,d);}
+          };
+          }
+          EOF
+          case "$MODE" in
+            release) flags=(-O3 -DNDEBUG);;
+            asan-ubsan) flags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer);;
+            tsan) flags=(-O1 -g -fsanitize=thread -fno-omit-frame-pointer);;
+          esac
+          g++ -std=c++17 -pthread -Wall -Wextra -Wpedantic -Wno-mismatched-new-delete "${flags[@]}" -I"$RUNNER_TEMP/pdc-shim" 'My DAW/DAW_Core/Tests/Research/PdcPredictiveWorker.cpp' -o "$RUNNER_TEMP/pdc-pilot"
+        env:
+          MODE: ${{ matrix.mode }}
+      - name: Run four frame sizes separately
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: |
+          set -euo pipefail
+          mkdir -p pdc-evidence
+          for n in 32 64 128 256; do
+            timeout 120 "$RUNNER_TEMP/pdc-pilot" "$n" | tee "pdc-evidence/$n.log"
+            test "$(grep -c "^PDC_PREDICT frames=$n .*failures=0" "pdc-evidence/$n.log")" -eq 8
+            for policy in "0 0" "50 0" "50 100" "50 200"; do
+              read -r sleep lead <<< "$policy"
+              for pass in 0 1; do
+                test "$(grep -c "^PDC_PREDICT frames=$n sleep_us=$sleep lead_us=$lead pass=$pass .*failures=0" "pdc-evidence/$n.log")" -eq 1
+              done
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pdc-predictive-worker-${{ matrix.mode }}
+          path: pdc-evidence/
