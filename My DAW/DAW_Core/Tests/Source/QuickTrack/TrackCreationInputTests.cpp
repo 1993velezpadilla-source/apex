@@ -5848,6 +5848,7 @@ public:
                             {
                                 // All workers have published completion, and the
                                 // owner has finished its group transaction.
+                                for(std::size_t k=0;k<pool.used;++k)candidates[k]=pool.tickets[k].standby.get();
                                 ++recycled;++submitted;
                                 workers.request.store(gen+1,std::memory_order_release);
                             }
