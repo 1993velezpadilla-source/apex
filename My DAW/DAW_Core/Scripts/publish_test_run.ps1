@@ -8,6 +8,7 @@
 function Assert-ApexPredictiveGraphEvidence {
     param([string]$StdoutPath,[string]$Category,[string]$Name)
     $definitions = @(
+        @{ Tag='MULTICLIP-CONCURRENT'; Test='playlist.pitch.startup.graph.multiclip.concurrent'; Fields='block mode route callbacks captures submitted completed ready missed late overlap hits rejected duplicates overflow startups compared worker_max_us boundary_us p99_us budget_us gate_us overruns max_delta failures' }
         @{ Tag='MULTICLIP-POOL'; Test='playlist.pitch.startup.graph.multiclip.pool'; Fields='block mode route callbacks captures prepared hits rejected duplicates overflow startups compared max_delta failures' }
         @{ Tag='PREPARED-GRAPH'; Test='playlist.pitch.startup.graph.prepared.dispatch'; Fields='block mode route callbacks captures hits rejected followups startups compared prepare_us attempt_us max_delta failures' }
         @{ Tag='ASYNC-GRAPH'; Test='playlist.pitch.startup.graph.async.worker'; Fields='block mode route callbacks captures ready missed hits rejected overlap startups compared prepare_us boundary_us p99_us budget_us overruns max_delta failures' }
@@ -67,6 +68,12 @@ function Assert-ApexPredictiveGraphEvidence {
             }
             $active = if ($r.route -eq 0) { 0 } else { 1 }
             switch ($tag) {
+                'MULTICLIP-CONCURRENT' {
+                    $ok = $ok -and $r.captures -eq (4*$active) -and $r.submitted -eq $r.captures -and $r.completed -eq $r.submitted -and ($r.ready+$r.missed) -eq $r.submitted -and $r.late -eq $r.missed -and $r.hits -eq $r.ready -and $r.rejected -eq 0 -and $r.duplicates -eq (4*$active) -and $r.overflow -eq $active -and $r.startups -eq (5*48*$r.block/1536-$r.hits) -and $r.overlap -le 47
+                    if ($r.route -eq 0) { $ok = $ok -and $r.overlap -eq 0 -and $r.worker_max_us -eq 0 }
+                    if ($r.route -eq 2) { $ok = $ok -and $r.ready -eq 2 -and $r.missed -eq 2 -and $r.overlap -gt 0 }
+                    else { $ok = $ok -and $r.gate_us -eq 0 }
+                }
                 'MULTICLIP-POOL' {
                     $hit = if ($r.route -eq 1) { 4 } elseif ($r.route -eq 2) { 3 } else { 0 }
                     $reject = if ($r.route -eq 2) { 1 } else { 0 }
@@ -235,6 +242,7 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='MULTICLIP-CONCURRENT'; Max=12; Pattern='^\[PLAYLIST-MULTICLIP-CONCURRENT\] block=(64|256) mode=[01] route=[012] callbacks=48 captures=[0-9]+ submitted=[0-9]+ completed=[0-9]+ ready=[0-9]+ missed=[0-9]+ late=[0-9]+ overlap=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ compared=[0-9]+ worker_max_us=[0-9]+[.,][0-9]+ boundary_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ budget_us=[0-9]+[.,][0-9]+ gate_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='MULTICLIP-POOL'; Max=12; Pattern='^\[PLAYLIST-MULTICLIP-POOL\] block=(64|256) mode=[01] route=[012] callbacks=48 captures=[0-9]+ prepared=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='DYNAMIC-INVALIDATION'; Max=12; Pattern='^\[PLAYLIST-DYNAMIC-INVALIDATION\] block=(64|256) mode=[01] route=[012] callbacks=(192|48) edits=3 submitted=[0-9]+ worker_jobs=[0-9]+ hits=[0-9]+ rejected=[0-9]+ missed=[0-9]+ late=[0-9]+ compared=[0-9]+ worker_max_us=[0-9]+[.,][0-9]+ boundary_max_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ budget_us=[0-9]+[.,][0-9]+ gate_max_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='CONTINUOUS-REFILL'; Max=12; Pattern='^\[PLAYLIST-CONTINUOUS-REFILL\] block=(64|256) mode=[01] route=[012] callbacks=(144|36) loops=6 submitted=[0-9]+ worker_jobs=[0-9]+ recycled=[0-9]+ hits=[0-9]+ missed=[0-9]+ late=[0-9]+ overlap=[0-9]+ startups=[0-9]+ compared=[0-9]+ worker_max_us=[0-9]+[.,][0-9]+ boundary_max_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ max_us=[0-9]+[.,][0-9]+ budget_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
