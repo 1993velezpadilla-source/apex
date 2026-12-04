@@ -42,6 +42,7 @@ public:
         testDryCaptureWhilePdcWorkersHeld();
         testNativeWriterOverloadPrefix();
         testNativeMonitorDryIsolation();
+        testMultiTrackVariableRecordingStress();
         testPunchCaptureWindow();
         testTrackRecordModePersistence();
         testSeekableStreamFailure();
@@ -1013,6 +1014,160 @@ private:
                 const bool valid=i<blocksPerMode*n||i>=2*blocksPerMode*n;
                 expectWithinAbsoluteError(decoded.getSample(0,i),valid?dryL:0.f,1.0e-4f);
                 expectWithinAbsoluteError(decoded.getSample(1,i),valid?dryR:0.f,1.0e-4f);
+            }
+        }
+    }
+
+    // Native multi-track dry takes: variable callback sizes, partial hardware
+    // availability, duplicate delivery and an independent active PDC worker.
+    // Pacing is harness-only; it is not an ASIO callback or a real-time claim.
+    void testMultiTrackVariableRecordingStress()
+    {
+        beginTest("recording.native.multitrack-variable-stress.v1");
+        constexpr int blocks=512,maxFrames=256,trackCount=3;
+        constexpr std::array<int,4> sizes{{32,64,128,256}};
+        constexpr std::array<int,3> first{{0,2,2}};
+        constexpr std::array<bool,3> mono{{false,false,true}};
+        constexpr int totalFrames=(32+64+128+256)*(blocks/4);
+        const auto sample=[](int channel,int frame)
+        {
+            return float((frame*7+channel*31)%251-125)/256.0f;
+        };
+        const auto validFor=[](int b)
+        {
+            constexpr std::array<int,8> pattern{{4,4,2,3,0,1,4,4}};
+            return pattern[static_cast<size_t>(b%8)];
+        };
+        struct ActiveWorker
+        {
+            DAW::SoundEngine::ApexPdcDelayLineCore line;
+            std::atomic<bool> stop{false};
+            std::atomic<unsigned> completed{0};
+            std::thread thread;
+            void start()
+            {
+                line.prepare(2048);line.setCrossfadeSamples(221);
+                thread=std::thread([this]
+                {
+                    std::array<float,256> l{},r{},outL{},outR{};
+                    l.fill(0.75f);r.fill(-0.75f);
+                    unsigned b=0;
+                    while(!stop.load(std::memory_order_acquire))
+                    {
+                        line.push(l.data(),r.data(),256);
+                        line.read(outL.data(),outR.data(),256,int((b++*13u)%1024u));
+                        completed.fetch_add(1,std::memory_order_release);
+                        std::this_thread::sleep_for(std::chrono::microseconds(50));
+                    }
+                });
+            }
+            void drain()noexcept
+            {
+                stop.store(true,std::memory_order_release);
+                if(thread.joinable())thread.join();
+            }
+            ~ActiveWorker(){drain();}
+        };
+        for(double rate:{44100.0,48000.0})
+        {
+            const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getChildFile("apex_variable_record_"+juce::Uuid().toString());
+            struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+            expect(dir.createDirectory().wasOk());
+            juce::Array<juce::File> files;
+            std::array<DAW::TrackID,trackCount> ids{};
+            {
+                DAW::ApplicationState state;
+                DAW::TransportController transport(state);
+                DAW::TrackManager tracks;
+                DAW::RecordingEngine recorder;
+                tracks.createMasterTrack();
+                recorder.setSubsystems(&tracks,nullptr,&transport,nullptr);
+                recorder.setProjectDirectory(dir);
+                recorder.prepare(rate,maxFrames);
+                bool ready=true;
+                for(int t=0;t<trackCount;++t)
+                {
+                    auto* track=tracks.createTrack("Variable stress "+juce::String(t));
+                    expect(track!=nullptr);
+                    if(!track){ready=false;break;}
+                    ids[t]=track->getID();
+                    track->setArmed(true);
+                    track->setRecordMode(DAW::TrackRecordMode::Dry);
+                    track->getMonitoringState().setMode(DAW::InputMonitorMode::Off);
+                    track->setInputSource(first[t],mono[t]);
+                }
+                if(!ready)continue;
+                ActiveWorker worker;worker.start();
+                transport.recordWithoutSafetyCheck();
+                expect(recorder.isActivelyRecording());
+                juce::AudioBuffer<float> input(4,maxFrames);
+                int offset=0;
+                for(int b=0;b<blocks;++b)
+                {
+                    const int n=sizes[b%4],valid=validFor(b);
+                    for(int ch=0;ch<4;++ch)
+                        for(int i=0;i<n;++i)
+                            input.setSample(ch,i,sample(ch,offset+i));
+                    {
+                        DAW::RecordingEngine::AudioCallbackScope scope(recorder,n);
+                        expect(scope.shouldCapture());
+                        recorder.processBlock(input,n,valid,scope.shouldCapture());
+                        if(b%7==0)
+                            recorder.processBlock(input,n,valid,scope.shouldCapture());
+                    }
+                    offset+=n;
+                    // Give native disk consumer opportunity to drain; outside callback.
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                expectEquals(offset,totalFrames);
+                transport.stopRecording();
+                const auto diag=recorder.getDiagnosticsSnapshot();
+                expectEquals(diag.tracks.size(),trackCount);
+                for(const auto& t:diag.tracks)
+                {
+                    expect(t.writer.pushAttempts==blocks);
+                    expect(t.writer.pushAccepted==blocks);
+                    expect(t.writer.pushRejected==0);
+                    expect(t.writer.pushSamplesAttempted==totalFrames);
+                    expect(t.writer.pushSamplesAccepted==totalFrames);
+                    expect(t.writer.pushSamplesRejected==0);
+                }
+                worker.drain();
+                expect(worker.completed.load(std::memory_order_acquire)>0);
+                dir.getChildFile("Recordings").findChildFiles(files,juce::File::findFiles,false,"*.wav");
+                expectEquals(files.size(),trackCount);
+            }
+            for(int t=0;t<trackCount;++t)
+            {
+                juce::File file;int matches=0;
+                for(const auto& f:files)
+                    if(f.getFileName().startsWith("rec_"+ids[t]+"_")){file=f;++matches;}
+                expectEquals(matches,1);if(matches!=1)continue;
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::AudioFormatReader> reader(
+                    wav.createReaderFor(file.createInputStream().release(),true));
+                expect(reader!=nullptr);if(!reader)continue;
+                expectEquals(reader->lengthInSamples,static_cast<juce::int64>(totalFrames));
+                expectEquals(reader->sampleRate,rate);
+                juce::AudioBuffer<float> decoded(2,totalFrames);
+                decoded.clear();
+                expect(reader->read(&decoded,0,totalFrames,0,true,true));
+                int offset=0;
+                for(int b=0;b<blocks;++b)
+                {
+                    const int n=sizes[b%4],valid=validFor(b);
+                    const bool available=first[t]<valid&&(mono[t]||first[t]+1<valid);
+                    for(int i=0;i<n;++i)
+                    {
+                        const float l=available?sample(first[t],offset+i):0.f;
+                        const float r=available?sample(first[t]+(mono[t]?0:1),offset+i):0.f;
+                        expectWithinAbsoluteError(decoded.getSample(0,offset+i),l,1.0e-4f);
+                        expectWithinAbsoluteError(decoded.getSample(1,offset+i),r,1.0e-4f);
+                    }
+                    offset+=n;
+                }
+                expectEquals(offset,totalFrames);
             }
         }
     }
