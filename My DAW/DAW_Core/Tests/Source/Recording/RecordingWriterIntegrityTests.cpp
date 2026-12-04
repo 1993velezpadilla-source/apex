@@ -23,6 +23,7 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <vector>
 
 class RecordingWriterIntegrityTests final : public juce::UnitTest
 {
@@ -44,8 +45,9 @@ public:
         testNativeStreamingShadow();
         testNativeMultiSourceStreamingShadow();
         testContinuousNativeDiskStreaming();
-        testPooledNativeDiskStreaming(44100);
-        testPooledNativeDiskStreaming(48000);
+        for(int rate:{44100,48000})
+            for(int buffer:{32,64,128,256})
+                testPooledNativeDiskStreaming(rate,buffer);
         testNormalRoundtrip();
         testPostFaderFloatWavRetainsHeadroom();
         testPostFaderTakeWritesProcessedAudioAndPreservesClock();
@@ -1764,14 +1766,16 @@ private:
                 +" max_service_us="+juce::String(maxReadUs[k],3));
     }
 
-    void testPooledNativeDiskStreaming(int rate)
+    void testPooledNativeDiskStreaming(int rate,int n)
     {
-        beginTest("recording.streaming.pooled-real-wav.v1."+juce::String(rate));
+        beginTest("recording.streaming.pooled-real-wav.v2."+juce::String(rate)+"."+juce::String(n));
         using Session=DAW::AudioStreamingPooledSession;
         using Manager=Session::Manager;
         using P=DAW::AudioStreamingPrefetchCore;
         using Clock=std::chrono::steady_clock;
-        static constexpr int sources=8,n=256,length=262144+37,blocks=320;
+        static constexpr int sources=8,length=262144+37,framesPerCase=81920;
+        const int blocks=framesPerCase/n,seekBlock=blocks/2;
+        const double budgetUs=double(n)*1e6/rate;
         const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
             .getChildFile("apex_pooled_disk_"+juce::Uuid().toString());
         struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
@@ -1867,28 +1871,43 @@ private:
                 return all;
             });
         };
+        const auto initialPrimeStart=Clock::now();
         if(!prime(0)){expect(false,"initial prime");return;}
-        std::array<double,blocks> durations{};
+        const double initialPrimeUs=std::chrono::duration<double,std::micro>(Clock::now()-initialPrimeStart).count();
+        double coldSeekUs=0.0;
+        std::vector<double> durations(blocks),wakeLate(blocks),completionLate(blocks);
+        std::uint64_t lateStarts=0,lateCompletions=0,missingCallbacks=0;
+        std::uint64_t missedFrames=0;
         std::uint64_t compared=0,missing=0,wrong=0,padded=0,failed=0,over=0;
         std::int64_t pos=0;
         auto next=Clock::now();
         const auto period=std::chrono::nanoseconds(1000000000ll*n/rate);
         for(int b=0;b<blocks;++b)
         {
-            if(b==160)
+            if(b==seekBlock)
             {
                 pos=65536+7;
+                const auto seekStart=Clock::now();
                 if(!prime(pos)){expect(false,"cold seek prime");return;}
                 next=Clock::now();
+                coldSeekUs=std::chrono::duration<double,std::micro>(next-seekStart).count();
             }
             const auto start=Clock::now();
-            double renderUs=0;
+            const double wakeUs=std::max(0.0,std::chrono::duration<double,std::micro>(start-next).count());
+            std::array<P::RenderResult,sources> results{};
             for(int k=0;k<sources;++k)
             {
-                const auto t=Clock::now();
                 auto* l=sessions[k]->outputLeft();auto* r=sessions[k]->outputRight();
-                const auto d=sessions[k]->controller().render(pos,n,l,r,n);
-                renderUs+=std::chrono::duration<double,std::micro>(Clock::now()-t).count();
+                results[k]=sessions[k]->controller().render(pos,n,l,r,n);
+            }
+            const auto finish=Clock::now();
+            const double renderUs=std::chrono::duration<double,std::micro>(finish-start).count();
+            const double completionUs=std::max(0.0,std::chrono::duration<double,std::micro>(finish-(next+period)).count());
+            const auto callbackMissingBefore=missing;
+            for(int k=0;k<sources;++k)
+            {
+                const auto d=results[k];
+                const auto* l=sessions[k]->outputLeft();const auto* r=sessions[k]->outputRight();
                 expect(d.valid);
                 missing+=d.missing;failed+=d.failed;padded+=d.padded;
                 int observedMissing=0;
@@ -1903,12 +1922,17 @@ private:
                     }
                 }
                 expectEquals(observedMissing,d.missing);
-                if(b==0||b==160)expectEquals(d.missing,0);
+                if(b==0||b==seekBlock)expectEquals(d.missing,0);
             }
             durations[b]=renderUs;
-            over+=renderUs>double(n)*1e6/rate;
+            wakeLate[b]=wakeUs;completionLate[b]=completionUs;
+            over+=renderUs>budgetUs;
+            lateStarts+=wakeUs>=budgetUs;
+            lateCompletions+=completionUs>0.0;
+            const auto callbackMissing=missing-callbackMissingBefore;
+            missingCallbacks+=callbackMissing>0;
+            missedFrames=std::max(missedFrames,callbackMissing);
             pos+=n;next+=period;
-            (void)start;
             std::this_thread::sleep_until(next);
         }
         // Independently require complete exact PCM at unaligned seeks and EOF
@@ -1942,18 +1966,46 @@ private:
         expect(wrong==0&&failed==0&&padded==0);
         expect(compared+2*missing==std::uint64_t(blocks)*sources*n*2);
         for(auto v:services)expect(v>4,"continuous worker must refill beyond initial prime");
+        const auto percentile=[](const std::vector<double>& values,unsigned p)
+        {
+            const auto rank=(values.size()*p+99)/100;
+            return values[std::max<std::size_t>(1,rank)-1];
+        };
         std::sort(durations.begin(),durations.end());
-        juce::Logger::writeToLog("[STREAM_POOLED_WAV] rate="+juce::String(rate)+" sources="+juce::String(sources)
+        std::sort(wakeLate.begin(),wakeLate.end());
+        std::sort(completionLate.begin(),completionLate.end());
+        expect(lateStarts<=std::uint64_t(blocks)&&lateCompletions<=std::uint64_t(blocks));
+        expect(over<=std::uint64_t(blocks)&&missingCallbacks<=std::uint64_t(blocks));
+        expect(missedFrames<=std::uint64_t(sources*n));
+        juce::Logger::writeToLog("[STREAM_RT_MATRIX] rate="+juce::String(rate)+" sources="+juce::String(sources)
             +" exact_seek_pcm="+juce::String(static_cast<juce::int64>(exact))
+            +" buffer="+juce::String(n)
             +" callbacks="+juce::String(blocks)
             +" compared="+juce::String(static_cast<juce::int64>(compared))
             +" missing="+juce::String(static_cast<juce::int64>(missing))
             +" wrong="+juce::String(static_cast<juce::int64>(wrong))
             +" over="+juce::String(static_cast<juce::int64>(over))
-            +" p99_sum_render_us="+juce::String(durations[316],3)
-            +" max_sum_render_us="+juce::String(durations.back(),3));
+            +" budget_us="+juce::String(budgetUs,3)
+            +" p50_render_us="+juce::String(percentile(durations,50),3)
+            +" p95_render_us="+juce::String(percentile(durations,95),3)
+            +" p99_render_us="+juce::String(percentile(durations,99),3)
+            +" max_render_us="+juce::String(durations.back(),3)
+            +" p50_wake_late_us="+juce::String(percentile(wakeLate,50),3)
+            +" p95_wake_late_us="+juce::String(percentile(wakeLate,95),3)
+            +" p99_wake_late_us="+juce::String(percentile(wakeLate,99),3)
+            +" max_wake_late_us="+juce::String(wakeLate.back(),3)
+            +" p50_completion_late_us="+juce::String(percentile(completionLate,50),3)
+            +" p95_completion_late_us="+juce::String(percentile(completionLate,95),3)
+            +" p99_completion_late_us="+juce::String(percentile(completionLate,99),3)
+            +" max_completion_late_us="+juce::String(completionLate.back(),3)
+            +" initial_prime_us="+juce::String(initialPrimeUs,3)
+            +" cold_seek_us="+juce::String(coldSeekUs,3)
+            +" late_starts="+juce::String(static_cast<juce::int64>(lateStarts))
+            +" late_completions="+juce::String(static_cast<juce::int64>(lateCompletions))
+            +" missing_callbacks="+juce::String(static_cast<juce::int64>(missingCallbacks))
+            +" max_missing_source_frames="+juce::String(static_cast<juce::int64>(missedFrames)));
         for(int k=0;k<sources;++k)
-            juce::Logger::writeToLog("[STREAM_POOLED_WAV_SOURCE] source="+juce::String(k)
+            juce::Logger::writeToLog("[STREAM_RT_SOURCE] rate="+juce::String(rate)+" buffer="+juce::String(n)+" source="+juce::String(k)
                 +" services="+juce::String(static_cast<juce::int64>(services[k]))
                 +" max_service_us="+juce::String(maxReadUs[k],3));
     }
