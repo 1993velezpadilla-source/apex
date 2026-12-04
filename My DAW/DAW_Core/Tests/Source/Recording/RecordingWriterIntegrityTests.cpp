@@ -39,6 +39,7 @@ public:
         testCounterWidth();
         testRecordingFrameCountBoundary();
         testBoundedWavWindowReader();
+        testNativeStreamingShadow();
         testNormalRoundtrip();
         testPostFaderFloatWavRetainsHeadroom();
         testPostFaderTakeWritesProcessedAudioAndPreservesClock();
@@ -1432,6 +1433,76 @@ private:
         }
         reader.close();
         disk.stopThread(2000);
+    }
+
+    void testNativeStreamingShadow()
+    {
+        beginTest("recording.native-streaming.resample-shadow.v1");
+        constexpr int n=64,length=8192;
+        const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("apex_native_shadow_"+juce::Uuid().toString());
+        struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+        expect(dir.createDirectory().wasOk());
+        const auto file=dir.getChildFile("source.wav");
+        juce::TimeSliceThread disk("ShadowFixtureWriter");disk.startThread();
+        {
+            DAW::RecordingDiskWriterCore writer;
+            if(!writer.start(file,48000.,2,24,disk,true)){expect(false);return;}
+            juce::AudioBuffer<float> source(2,length);
+            for(int ch=0;ch<2;++ch)
+                for(int i=0;i<length;++i)
+                    source.setSample(ch,i,float((i*7+ch*31)%251-125)/256.f);
+            const float* ptr[]{source.getReadPointer(0),source.getReadPointer(1)};
+            expect(writer.pushSamples(ptr,length));writer.stop();
+        }
+        disk.stopThread(2000);
+        DAW::ApplicationState state;
+        DAW::TransportController transport(state);
+        DAW::TrackManager tracks;
+        DAW::ClipManager clips;
+        DAW::RoutingGraph routing;
+        DAW::AudioFileManager files;
+        DAW::AudioEngine engine;
+        tracks.createMasterTrack();
+        engine.setSubsystems(&tracks,&clips,&transport,&routing,&files);
+        engine.prepare(48000.,n);
+        auto* track=tracks.createTrack("Native streaming shadow");
+        auto* clip=clips.createAudioClip("Shadow source",file);
+        expect(track!=nullptr&&clip!=nullptr);if(!track||!clip)return;
+        clip->setTrackID(track->getID());
+        clip->setPlaylistId(track->getMainPlaylistId());
+        clip->setStartPosition(0);clip->setLength(length);
+        clip->setSourceOffset(0);clip->setSourceStartSample(0);clip->setSourceEndSample(length);
+        clip->setTimePitchMode(DAW::TimePitchModeIds::Resample);
+        clip->setTimeStretch(1.f);clip->setReversed(false);
+        routing.addNode(track->getName(),DAW::RoutingNodeType::Track,track->getID());
+        expect(files.loadForClip(clip->getID(),file,false).success);
+        const auto reference=files.getCachedAudioSnapshot(clip->getID());
+        expect(reference!=nullptr);if(!reference)return;
+        auto prefetch=std::make_unique<DAW::AudioStreamingPrefetchCore>();
+        expect(prefetch->prefetch(0));
+        bool opened=false;
+        std::thread worker([&]{
+            DAW::AudioStreamingWorkerCore decoder;
+            opened=decoder.openWav(file);
+            for(int i=0;i<4;++i)decoder.serviceOne(prefetch->cache());
+        });
+        worker.join(); // fixture primes before audible callback, never inside it
+        expect(opened);expect(prefetch->seekReady(0,n));
+        DAW::AudioStreamingShadowCore shadow(clip->getID(),reference->getBufferRef(),*prefetch);
+        engine.setStreamingShadowQuiescent(&shadow);
+        transport.play();
+        juce::AudioBuffer<float> output(2,n);
+        for(int b=0;b<16;++b)
+        {
+            transport.setPositionFromAudioThread(b*n);
+            juce::AudioSourceChannelInfo info(output);engine.process(info);
+        }
+        engine.setStreamingShadowQuiescent(nullptr);
+        const auto d=shadow.countersQuiescent();
+        expect(d.observed>0,"native renderer reaches raw source shadow");
+        expect(d.observed==d.matched,"all observed source frames match stereo PCM bitwise");
+        expect(d.mismatches==0&&d.missing==0&&d.failed==0&&d.padded==0);
     }
 
     void testPunchCaptureWindow()

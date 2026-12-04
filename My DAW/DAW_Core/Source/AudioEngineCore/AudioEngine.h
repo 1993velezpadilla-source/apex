@@ -17,6 +17,7 @@
 #include "MuteFadeCore.h"
 #include "../MasterCore/MasterPdcCore.h"
 #include "../PDCCore/LiveMonitoringBypassCore.h"
+#include "AudioStreamingShadowCore.h"
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
 #include "../PDCCore/ProgrammeRoutePdcSnapshotHandoffResearchCore.h"
 #endif
@@ -505,6 +506,10 @@ public:
         liveInputNumSamples_ = 0;
         liveInputValidChannels_ = 0;
     }
+
+    // Research-only. Install/remove while all render owners are quiescent.
+    void setStreamingShadowQuiescent(AudioStreamingShadowCore* shadow) noexcept
+    { streamingShadow_=shadow; }
 
     void setPostFaderRecordTap(void* context, PostFaderRecordTap tap) noexcept
     {
@@ -1685,6 +1690,7 @@ private:
     int liveInputOffset_ = 0;
     int liveInputValidChannels_ = 0;
     void* postFaderRecordContext_ = nullptr;
+    AudioStreamingShadowCore* streamingShadow_=nullptr;
     PostFaderRecordTap postFaderRecordTap_ = nullptr;
     bool postFaderRecordCaptureEnabled_ = false; // set on the device callback thread
 
@@ -4495,6 +4501,20 @@ private:
                         readState.delta = (double) engineClipOffset * resampleRateRamp_[0];
 
                     const double blockStartDelta = readState.delta;
+
+                    // Compare only exact forward 1:1 raw source reads. The
+                    // legacy interpolation/mix path always supplies the audio.
+                    if(streamingShadow_ && !useTunedAudio && !clipReversed &&
+                       count>0 && count<=AudioStreamingPrefetchCore::maxCallback &&
+                       std::isfinite(blockStartDelta) && blockStartDelta>=0.0 &&
+                       blockStartDelta<=double(srcTotal) && std::floor(blockStartDelta)==blockStartDelta &&
+                       std::all_of(resampleRateRamp_.begin(),resampleRateRamp_.begin()+count,
+                           [](double rate){return rate==1.0;}))
+                    {
+                        const auto start=sourceStartBound+static_cast<std::int64_t>(blockStartDelta);
+                        if(start>=sourceStartBound && start<sourceEndBound && count<=sourceEndBound-start)
+                            streamingShadow_->observe(clip->getID(),srcBuf,start,count);
+                    }
 
 #if APEX_AUDIO_DEBUG_LOGS
                     {
