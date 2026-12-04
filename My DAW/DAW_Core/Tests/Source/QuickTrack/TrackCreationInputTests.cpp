@@ -6990,8 +6990,19 @@ public:
                         }
                     int compared=0,failures=0,startups=0,submitted=0,ready=0,missed=0,overlap=0,overruns=0;
                     const double budget=frames*1.0e6/rate;
-                    const auto period=std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(frames/rate));
-                    auto next=Clock::now();
+                    // Both operands are integral in the dual-rate matrix.
+                    const auto period=std::chrono::duration_cast<Clock::duration>(
+                        std::chrono::duration<double>(static_cast<double>(frames)/rate));
+                    const double periodUs=std::chrono::duration<double,std::micro>(period).count();
+                    expect(period>Clock::duration::zero());
+                    expect(std::abs(periodUs-budget)<1.0);
+                    const auto paceStart=Clock::now();
+                    auto next=paceStart;
+                    double maxScheduleLagUs=0.0, boundaryGraphUs=0.0;
+                    double startupGraphMaxUs=0.0, steadyGraphMaxUs=0.0;
+                    double boundaryClickUs=0.0,boundaryMasterUs=0.0,boundaryMonitorUs=0.0;
+                    const auto tickFrequency=juce::Time::getHighResolutionTicksPerSecond();
+                    const auto ticksToUs=[&](int64_t ticks){return ticks*1.0e6/tickFrequency;};
                     std::array<double,callbacks> times{};
                     double gateUs=0.0,boundaryUs=0.0,otherStartupMaxUs=0.0,steadyMaxUs=0.0;
                     int startupBlocks=0,startupOver=0,steadyOver=0;
@@ -7001,6 +7012,8 @@ public:
                     for(int i=0;i<callbacks;++i)
                     {
                         const auto pos=h.transport.getPosition();
+                        maxScheduleLagUs=std::max(maxScheduleLagUs,
+                            std::chrono::duration<double,std::micro>(Clock::now()-next).count());
                         const bool boundary=i==loopLength/frames;
                         if(route&&boundary)
                         {
@@ -7048,10 +7061,24 @@ public:
                         AudioEngine::PlaylistGraphProfileForTests profile;
                         if(route)profile.preparedPool=&pool;
                         h.engine.setPlaylistGraphProfileForTests(&profile);
-                        const bool ok=dispatch();
+                        PlaylistSegmentedMonitorProof::StageProfile stages;
+                        const bool ok=PlaylistSegmentedMonitorProof::processWithOutcome(
+                            h.engine,master,click,room,range,8,&stages)
+                            ==PlaylistSegmentedMonitorProof::Outcome::Completed;
                         h.engine.setPlaylistGraphProfileForTests(nullptr);
                         const auto us=std::chrono::duration<double,std::micro>(Clock::now()-start).count();
                         times[static_cast<std::size_t>(i)]=us;
+                        const double graphUs=ticksToUs(stages.graphAndGuardsTicks);
+                        if(profile.startupCalls>0)startupGraphMaxUs=std::max(startupGraphMaxUs,graphUs);
+                        else steadyGraphMaxUs=std::max(steadyGraphMaxUs,graphUs);
+                        if(boundary)
+                        {
+                            boundaryGraphUs=graphUs;
+                            boundaryClickUs=ticksToUs(stages.clickTicks);
+                            boundaryMasterUs=ticksToUs(stages.masterAndSumTicks);
+                            boundaryMonitorUs=ticksToUs(stages.monitorTicks);
+                        }
+                        if(stages.segments!=1||graphUs<0.0)++failures;
                         if(us>budget)++overruns;
                         if(profile.startupCalls>0)
                         {
@@ -7101,6 +7128,8 @@ public:
                         next+=period;
                         std::this_thread::sleep_until(next);
                     }
+                    const auto pacedElapsedUs=std::chrono::duration<double,std::micro>(Clock::now()-paceStart).count();
+                    expect(pacedElapsedUs+1.0>=periodUs*callbacks);
                     workers.drain();
                     int completed=0,late=0;
                     double workerMaxUs=0.0;
@@ -7139,6 +7168,19 @@ public:
                     expectEquals(startupOver+steadyOver,overruns);
                     expect(peak<1.0f); // keep the parity comparison out of hard clipping
                     expect(steadyMaxUs>0.0);
+                    // Separate marker preserves the existing strict evidence parser.
+                    logMessage("[PLAYLIST-STARTUP-ATTRIBUTION] rate="+juce::String(rate)
+                        +" block="+juce::String(frames)+" mode="+juce::String(mode)
+                        +" route="+juce::String(route)+" callbacks="+juce::String(callbacks)
+                        +" period_us="+juce::String(periodUs,3)
+                        +" elapsed_us="+juce::String(pacedElapsedUs,3)
+                        +" schedule_lag_max_us="+juce::String(maxScheduleLagUs,3)
+                        +" boundary_graph_us="+juce::String(boundaryGraphUs,3)
+                        +" boundary_click_us="+juce::String(boundaryClickUs,3)
+                        +" boundary_master_us="+juce::String(boundaryMasterUs,3)
+                        +" boundary_monitor_us="+juce::String(boundaryMonitorUs,3)
+                        +" startup_graph_max_us="+juce::String(startupGraphMaxUs,3)
+                        +" steady_graph_max_us="+juce::String(steadyGraphMaxUs,3));
                     logMessage("[PLAYLIST-EXTENDED-STRESS] rate="+juce::String(rate)+" block="+juce::String(frames)
                         +" mode="+juce::String(mode)+" route="+juce::String(route)
                         +" callbacks=96 tracks=64 active="+juce::String(activeCount)+" captures="+juce::String(captures)
