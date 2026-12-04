@@ -35,6 +35,7 @@ public:
         testStopDrainsBeforeDestroy();
         testValidPrefix();
         testCounterWidth();
+        testRecordingFrameCountBoundary();
         testNormalRoundtrip();
         testPostFaderFloatWavRetainsHeadroom();
         testPostFaderTakeWritesProcessedAudioAndPreservesClock();
@@ -1207,6 +1208,7 @@ private:
             expect(initial.pushAttempts==0&&initial.pushAccepted==0&&initial.pushRejected==0);
             expect(initial.pushSamplesAttempted==0&&initial.pushSamplesAccepted==0&&initial.pushSamplesRejected==0);
             expectEquals(writer.getSamplesWritten(),0);
+            expect(writer.getAcceptedFrames64()==0);
             expect(!writer.hasOverrun());
             int offset=0,blocks=0;
             while(offset<total)
@@ -1226,6 +1228,7 @@ private:
                     expect(d.pushAttempts==blocks&&d.pushAccepted==blocks&&d.pushRejected==0);
                     expect(d.pushSamplesAttempted==offset&&d.pushSamplesAccepted==offset&&d.pushSamplesRejected==0);
                     expectEquals(writer.getSamplesWritten(),offset);
+                    expect(writer.getAcceptedFrames64()==offset);
                     expect(!writer.hasOverrun());
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -1268,6 +1271,37 @@ private:
             expectEquals(mismatches,std::int64_t(0));
         }
         disk.stopThread(2000);
+    }
+
+    void testRecordingFrameCountBoundary()
+    {
+        beginTest("recording.frame-count.legacy-boundary.v1");
+        using Count=DAW::RecordingFrameCountCore;
+        constexpr auto max=std::int64_t(std::numeric_limits<int>::max());
+        expectEquals(Count::legacyCount(-1),0);
+        expectEquals(Count::legacyCount(0),0);
+        expectEquals(Count::legacyCount(max-1),int(max-1));
+        expectEquals(Count::legacyCount(max),int(max));
+        expectEquals(Count::legacyCount(max+1),int(max));
+        expectEquals(Count::legacyCount(std::numeric_limits<std::int64_t>::max()),int(max));
+        expect(!Count::fitsLegacyClip(0));
+        expect(Count::fitsLegacyClip(max));
+        expect(!Count::fitsLegacyClip(max+1));
+        constexpr std::uint64_t reserve=1024*1024;
+        constexpr std::uint64_t ceiling=std::numeric_limits<std::uint32_t>::max();
+        for(unsigned bits:{16u,24u,32u})
+        {
+            const auto frames=Count::conservativeRiffFrames(2,bits,reserve);
+            const auto bytes=std::uint64_t(2)*(bits/8);
+            expect(frames>0);
+            expect(frames*bytes+reserve<=ceiling);
+            expect((frames+1)*bytes+reserve>ceiling);
+            expect(Count::fitsLegacyClip(std::int64_t(frames)));
+        }
+        expect(Count::conservativeRiffFrames(0,32,reserve)==0);
+        expect(Count::conservativeRiffFrames(2,20,reserve)==0);
+        expect(Count::conservativeRiffFrames(2,32,0)==0);
+        expect(Count::conservativeRiffFrames(2,32,ceiling)==0);
     }
 
     void testPunchCaptureWindow()
