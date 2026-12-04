@@ -6,8 +6,7 @@ Updated 2026-12-04 for Stage 126.1.
 
 - Repository: https://github.com/1993velezpadilla-source/apex
 - Branch: `research/stage116-la2a-silver-rea-bridge`
-- Last Stage 126 base: `b5aee2d` (final checkpoint); Stage 126.1 changes are
-  committed on this branch.
+- Stage 126.1 commit: `dd3fa66`; prior Stage 126 base `b5aee2d`.
 - Accepted optical baseline is preserved: static mean `0.112 dB`, static max
   `0.492 dB`, PR 1.0 Limit Color-off recgate `-20.13 dB` (`r=0.9952`),
   latency `87/87/119`, zero-latency monitoring `0`, core about `53 ns/sample`.
@@ -94,5 +93,6 @@ not `-35.10 dB`. APEX is within `0.95 dB` for H2 and `2.94 dB` for H3.
   `pr_grid_compare.json`, `level_compare_selected.json`,
   `freq_compare_selected.json`, `bench_s1261.json`,
   `bench_color_s1261.json`.
-- Hosted CI for the Stage 126.1 push must be recorded after the push. Do not
-  declare FULL GREEN until those runs and broad Windows/DAW gates pass.
+- Hosted CI on `dd3fa66`: core `47283374395`, integration `47283374441`,
+  broad Windows `47283374419`, repository checks `47283374526`; all queued at
+  publication. Do not declare FULL GREEN until they and the broad DAW gates pass.

@@ -1,6 +1,6 @@
 ﻿{
     "generated":  "2026-12-04",
-    "base_commit":  "9a0d609",
+    "base_commit":  "dd3fa66",
     "checkpoints":  [
                         {
                             "stage":  99,
@@ -284,7 +284,7 @@
                             "stage":  126.1,
                             "title":  "Hosted CI on Stage 126.1 commit",
                             "status":  "PENDING",
-                            "evidence":  "record run IDs after push"
+                            "evidence":  "queued: core 47283374395; integration 47283374441; broad Windows 47283374419; repository 47283374526"
                         },
                         {
                             "stage":  126.1,
