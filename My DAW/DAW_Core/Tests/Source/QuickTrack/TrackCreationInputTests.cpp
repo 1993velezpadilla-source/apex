@@ -7740,6 +7740,395 @@ public:
 };
 static PlaylistUltraCachedStressTests playlistUltraCachedStressTests;
 
+class PlaylistAbsoluteFallbackDeadlineTests final : public juce::UnitTest
+{
+public:
+    PlaylistAbsoluteFallbackDeadlineTests()
+        : juce::UnitTest("playlist.pitch.startup.graph.multiclip.cached.absolute.fallback","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        beginTest("Absolute deadlines with deliberately withheld direct PCM: native, natural, one-lane and all-lane fallback");
+        constexpr int tracks=64,maxActive=8,loops=24,loopLength=1536,sourceFrames=65536;
+        // Conservative admission, in microseconds. No subtraction of unsigned
+        // quantities or reliance on a worker finishing an in-flight job.
+        const auto fits=[](double window,double reserve,double committed,double cost) noexcept
+        {
+            return std::isfinite(window)&&std::isfinite(reserve)&&std::isfinite(committed)&&std::isfinite(cost)
+                &&reserve>=0.0&&committed>=0.0&&cost>0.0&&window>reserve
+                &&committed<=window-reserve&&cost<=window-reserve-committed;
+        };
+        expect(fits(10000,1000,3000,6000));
+        expect(!fits(10000,1000,3000,6001));
+        expect(!fits(1000,1000,0,1));
+        expect(!fits(-1,1000,0,1));
+        expect(!fits(10000,1000,0,0));
+        expect(!fits(10000,1000,-1,1));
+        for(int rate:{44100,48000})
+        {
+        using Pool=AudioEngine::PlaylistPreparedGraphPoolForTests;
+        const auto file=writeStereoWav(0.004f,0.005f,sourceFrames,"multiclip_cached_absolute_fallback",true,rate);
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        for(int frames:{64,128,256})
+            for(int mode=0;mode<2;++mode)
+            {
+                const int blocksPerLoop=loopLength/frames,callbacks=loops*blocksPerLoop;
+                const int activeCount=mode==0?4:8;
+                std::vector<float> reference(static_cast<std::size_t>(callbacks*frames*2));
+                for(int route=0;route<4;++route)
+                {
+                    EngineHarness h(rate);
+                    std::array<AudioClip*,maxActive> active{};
+                    for(int k=0;k<tracks;++k)
+                    {
+                        auto* track=h.addTrack("Multi-clip "+juce::String(k));
+                        auto* clip=h.clips.createAudioClip("Multi-clip PCM",file);
+                        expect(track&&clip);if(!track||!clip)return;
+                        const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+                        expect(loaded.success);if(!loaded.success)return;
+                        clip->setTrackID(track->getID());clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+                        clip->setStartPosition(0);clip->setLength(sourceFrames);
+                        clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+                        if(k<activeCount)
+                        {
+                            active[static_cast<std::size_t>(k)]=clip;
+                            if((mode+k)%2==0)
+                            {
+                                clip->setTimePitchMode(DAW::TimePitchModeIds::PitchOnly);
+                                clip->setPitchTargetFromUI(2.0f+float(k));
+                            }
+                            else
+                            {
+                                clip->setTimePitchMode(DAW::TimePitchModeIds::Stretch);
+                                clip->setTimeStretch(1.15f+0.05f*float(k));
+                            }
+                        }
+                    }
+                    h.engine.setPlaylistResetReuseForTests(true);
+                    h.transport.play();h.processBlocks(20);h.transport.setPosition(0);
+                    h.transport.setLoopRange(0,loopLength);h.transport.setLooping(true);
+                    juce::AudioBuffer<float> buffer(2,frames);
+                    const juce::AudioSourceChannelInfo range(buffer);
+                    MasterBusEngine master;master.prepare(rate,512);
+                    master.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+                    master.getDither().setMode(MasterDitherCore::Mode::Off);
+                    ClickStateModel clickState;
+                    ClickEngineCore click;click.setSubsystems(&h.transport,&clickState);click.prepare(rate,512);
+                    ControlRoomEngine room;room.prepare(rate,512);
+                    const auto dispatch=[&]{return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);};
+                    for(int i=0;i<loopLength/frames;++i)expect(dispatch());
+                    Pool pool;
+                    const int workerCount=route==0?0:2;
+                    const bool adaptive=route!=0;
+                    int duplicates=0,overflow=0;
+                    if(route)
+                    {
+                        expect(pool.bind(nullptr,0)==nullptr);
+                        expect(pool.configureBudget(activeCount,activeCount,1000,100,100));
+                        expectEquals(int(pool.limit()),activeCount);
+                        for(std::size_t k=0;k<pool.limit();++k)
+                        {
+                            auto* t=pool.bind(active[k],0);
+                            expect(t!=nullptr);if(!t)return;
+                            expect(pool.find(active[k])==t);
+                            if(pool.bind(active[k],0)==nullptr)++duplicates;
+                            t->standby=std::make_unique<ClipIndependentPitchCore>();
+                            t->standby->prepare(rate,512,2);
+                            t->input.setSize(2,t->standby->maxInputPreRollSamples()+5120);
+                            t->cacheBoundary=true;
+                            t->captureRequested=true;
+                        }
+                        expect(pool.bind(active.back(),0)==nullptr);
+                    }
+                    using Clock=std::chrono::steady_clock;
+                    struct Lane
+                    {
+                        std::atomic<int> request{0},complete{0};
+                        bool prepared=false;
+                        int jobs=0,prepareFailures=0;
+                        double workUs=0.0,lastUs=0.0;
+                    };
+                    struct Workers
+                    {
+                        std::array<Lane,Pool::maxCapacity> lanes{};
+                        std::array<std::thread,Pool::maxCapacity> threads{};
+                        std::atomic<bool> stop{false};
+                        void drain() noexcept
+                        {
+                            stop.store(true,std::memory_order_release);
+                            for(auto& t:threads)if(t.joinable())t.join();
+                        }
+                        ~Workers(){drain();}
+                    } workers;
+                    for(int w=0;w<workerCount;++w)
+                    {
+                        workers.threads[static_cast<std::size_t>(w)]=std::thread([&,w]{
+                            while(!workers.stop.load(std::memory_order_acquire))
+                            {
+                                bool worked=false;
+                                // Disjoint static partitions: no shared queue, no
+                                // worker touches another lane or the live graph.
+                                for(std::size_t k=static_cast<std::size_t>(w);k<pool.used;k+=static_cast<std::size_t>(workerCount))
+                                {
+                                    auto& lane=workers.lanes[k];
+                                    const int gen=lane.request.load(std::memory_order_acquire);
+                                    if(gen==lane.complete.load(std::memory_order_relaxed))continue;
+                                    auto& t=pool.tickets[k];
+                                    const auto start=Clock::now();
+                                    t.standby->reset();
+                                    lane.prepared=t.prepareCachedBoundaryForTests();
+                                    if(!lane.prepared)++lane.prepareFailures;
+                                    ++lane.jobs;
+                                    lane.lastUs=std::chrono::duration<double,std::micro>(Clock::now()-start).count();
+                                    lane.workUs+=lane.lastUs;
+                                    lane.complete.store(gen,std::memory_order_release);
+                                    worked=true;
+                                }
+                                if(!worked)std::this_thread::sleep_for(std::chrono::microseconds(100));
+                            }
+                        });
+                    }
+                    int compared=0,failures=0,startups=0,submitted=0;
+                    int directHits=0,directRejects=0,missed=0,readyCount=0,boundaryOverruns=0,overruns=0;
+                    int budgetDeferred=0,expired=0,observed=0;
+                    int forced=0,forcedReady=0,naturalMisses=0,forcedBlocks=0;
+                    int forcedOwnerOverruns=0,forcedAbsoluteMisses=0;
+                    double forcedOwnerMaxUs=0.0;
+                    std::array<int,Pool::maxCapacity> observedGeneration{},expiredGeneration{};
+                    std::array<double,Pool::maxCapacity> estimate{};
+                    estimate.fill(3000.0); // conservative initial guess, not measured
+                    double maxEstimate=3000.0;
+                    double scheduleLagMaxUs=0.0,callbackMaxUs=0.0,ownerMaxUs=0.0,schedulerMaxUs=0.0;
+                    int ownerOverruns=0,absoluteMisses=0,boundaryAbsoluteMisses=0,steadyAbsoluteMisses=0;
+                    int consecutiveMisses=0,maxConsecutiveMisses=0;
+                    std::vector<double> ownerTimes(static_cast<std::size_t>(callbacks),0.0);
+                    const double budgetUs=frames*1.0e6/rate;
+                    const auto period=std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(double(frames)/rate));
+                    const auto paceStart=Clock::now();
+                    auto next=paceStart;
+                    double boundaryMaxUs=0.0;
+                    double maxDelta=0.0;
+                    float peak=0.f;
+                    for(int i=0;i<callbacks;++i)
+                    {
+                        const int gen=i/blocksPerLoop;
+                        const bool boundary=i%blocksPerLoop==0&&gen>0;
+                        const bool forcedBoundary=boundary&&route>=2&&gen%2==0;
+                        if(forcedBoundary)++forcedBlocks;
+                        const auto started=Clock::now();
+                        scheduleLagMaxUs=std::max(scheduleLagMaxUs,
+                            std::chrono::duration<double,std::micro>(started-next).count());
+                        if(route&&boundary)
+                        {
+                            for(std::size_t k=0;k<pool.used;++k)
+                            {
+                                auto& lane=workers.lanes[k];
+                                auto& t=pool.tickets[k];
+                                // Nonblocking admission. A missed generation is
+                                // never armed later, even if its PCM arrives.
+                                const bool ready=lane.request.load(std::memory_order_relaxed)==gen&&
+                                   lane.complete.load(std::memory_order_acquire)==gen&&lane.prepared;
+                                // Inject a refusal at the owner admission boundary.
+                                // Never mutate a worker-owned payload or wait for it.
+                                const bool withhold=forcedBoundary&&(route==3||k==pool.used-1);
+                                if(withhold){++forced;++missed;if(ready)++forcedReady;}
+                                else if(ready){t.armed=true;++readyCount;}
+                                else {++missed;++naturalMisses;}
+                            }
+                        }
+                        const auto pos=h.transport.getPosition();
+                        AudioEngine::PlaylistGraphProfileForTests profile;
+                        if(route){profile.preparedPool=&pool;profile.directCachedPCM=true;}
+                        h.engine.setPlaylistGraphProfileForTests(&profile);
+                        const bool ok=dispatch();
+                        const auto elapsed=std::chrono::duration<double,std::micro>(Clock::now()-started).count();
+                        h.engine.setPlaylistGraphProfileForTests(nullptr);
+                        callbackMaxUs=std::max(callbackMaxUs,elapsed);
+                        if(elapsed>budgetUs)++overruns;
+                        if(boundary){boundaryMaxUs=std::max(boundaryMaxUs,elapsed);if(elapsed>budgetUs)++boundaryOverruns;}
+                        directHits+=profile.directCachedHits;directRejects+=profile.directCachedRejects;
+                        if(!ok||h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
+                        startups+=profile.startupCalls;
+                        const auto schedulerStart=Clock::now();
+                        // Learn only after acquire of the completed generation;
+                        // owner-side estimates are never read or written by workers.
+                        if(route)
+                        {
+                            std::array<double,Pool::maxCapacity> committed{};
+                            for(std::size_t k=0;k<pool.used;++k)
+                            {
+                                auto& lane=workers.lanes[k];
+                                const int old=lane.request.load(std::memory_order_relaxed);
+                                const int done=lane.complete.load(std::memory_order_acquire);
+                                if(done==old&&done>observedGeneration[k])
+                                {
+                                    observedGeneration[k]=done;++observed;
+                                    // Retain a high-water estimate with a 50% guard.
+                                    estimate[k]=std::max(estimate[k],lane.lastUs*1.5);
+                                    maxEstimate=std::max(maxEstimate,estimate[k]);
+                                }
+                                if(done!=old)committed[k%static_cast<std::size_t>(workerCount)]+=estimate[k];
+                            }
+                            if(gen+1<loops)
+                            {
+                                const auto due=next+period*(blocksPerLoop-i%blocksPerLoop);
+                                const double window=std::chrono::duration<double,std::micro>(due-Clock::now()).count();
+                                const double reserve=budgetUs+250.0;
+                                for(std::size_t k=0;k<pool.used;++k)
+                                {
+                                    auto& lane=workers.lanes[k];
+                                    auto& t=pool.tickets[k];
+                                    const int old=lane.request.load(std::memory_order_relaxed);
+                                    if(old>=gen+1||lane.complete.load(std::memory_order_acquire)!=old)continue;
+                                    if(t.captures!=1||t.armed||t.captureRequested){++failures;continue;}
+                                    const auto partition=k%static_cast<std::size_t>(workerCount);
+                                    if(adaptive&&window<=reserve)
+                                    {
+                                        if(expiredGeneration[k]!=gen+1){expiredGeneration[k]=gen+1;++expired;}
+                                        continue;
+                                    }
+                                    if(adaptive&&!fits(window,reserve,committed[partition],estimate[k]))
+                                    {++budgetDeferred;continue;}
+                                    committed[partition]+=estimate[k];
+                                    lane.request.store(gen+1,std::memory_order_release);
+                                    ++submitted;
+                                }
+                            }
+                        }
+                        const auto finished=Clock::now();
+                        const double ownerUs=std::chrono::duration<double,std::micro>(finished-started).count();
+                        const double schedulerUs=std::chrono::duration<double,std::micro>(finished-schedulerStart).count();
+                        ownerTimes[static_cast<std::size_t>(i)]=ownerUs;
+                        ownerMaxUs=std::max(ownerMaxUs,ownerUs);
+                        schedulerMaxUs=std::max(schedulerMaxUs,schedulerUs);
+                        if(ownerUs>budgetUs)++ownerOverruns;
+                        if(forcedBoundary)
+                        {
+                            forcedOwnerMaxUs=std::max(forcedOwnerMaxUs,ownerUs);
+                            forcedOwnerOverruns+=int(ownerUs>budgetUs);
+                            forcedAbsoluteMisses+=int(finished>next+period);
+                        }
+                        if(finished>next+period)
+                        {
+                            ++absoluteMisses;++consecutiveMisses;
+                            maxConsecutiveMisses=std::max(maxConsecutiveMisses,consecutiveMisses);
+                            if(boundary)++boundaryAbsoluteMisses;else ++steadyAbsoluteMisses;
+                        }
+                        else consecutiveMisses=0;
+                        // Oracle reads are deliberately excluded from owner service,
+                        // but their elapsed time can affect the next paced arrival.
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                const auto v=buffer.getSample(ch,j);
+                                const auto idx=static_cast<std::size_t>((i*2+ch)*frames+j);
+                                if(!std::isfinite(v)){++failures;continue;}
+                                peak=std::max(peak,std::abs(v));
+                                if(route)
+                                {
+                                    ++compared;
+                                    const auto delta=std::abs(double(v)-double(reference[idx]));
+                                    maxDelta=std::max(maxDelta,delta);
+                                    if(delta>1.0e-5)++failures;
+                                }
+                                else reference[idx]=v;
+                            }
+                        next+=period;
+                        std::this_thread::sleep_until(next);
+                    }
+                    const double elapsedPacedUs=std::chrono::duration<double,std::micro>(Clock::now()-paceStart).count();
+                    const double periodUs=std::chrono::duration<double,std::micro>(period).count();
+                    expect(period>Clock::duration::zero());
+                    expect(elapsedPacedUs+1.0>=periodUs*callbacks);
+                    std::sort(ownerTimes.begin(),ownerTimes.end());
+                    const double ownerP99=ownerTimes[static_cast<std::size_t>((99*callbacks+99)/100-1)];
+                    // Drain only after the last measured callback. This is
+                    // not a readiness gate on the playback path.
+                    const auto drainLimit=Clock::now()+std::chrono::seconds(15);
+                    bool drained=false;
+                    do
+                    {
+                        drained=true;
+                        for(std::size_t k=0;k<pool.used;++k)
+                            if(workers.lanes[k].complete.load(std::memory_order_acquire)!=
+                               workers.lanes[k].request.load(std::memory_order_relaxed))drained=false;
+                        if(!drained)std::this_thread::sleep_for(std::chrono::microseconds(100));
+                    }while(!drained&&Clock::now()<drainLimit);
+                    workers.drain();
+                    expect(drained);
+                    int jobs=0,prepareFailures=0;double workUs=0.0;
+                    for(const auto& w:workers.lanes){jobs+=w.jobs;prepareFailures+=w.prepareFailures;workUs+=w.workUs;}
+                    h.engine.setPlaylistResetReuseForTests(false);h.transport.stop();
+                    int captures=0,hits=0,rejected=0;
+                    for(std::size_t k=0;k<pool.used;++k)
+                    {
+                        auto& t=pool.tickets[k];
+                        captures+=t.captures;hits+=t.hits;rejected+=t.rejected;
+                        expectEquals(t.captures,1);
+                        expect(t.hits>=0&&t.hits<=loops-1);
+                        expect(!t.armed&&!t.captureRequested);
+                    }
+                    expectEquals(failures,0);expect(peak>1.0e-5f&&peak<1.0f);
+                    expectEquals(boundaryAbsoluteMisses+steadyAbsoluteMisses,absoluteMisses);
+                    expect(ownerOverruns>=overruns&&absoluteMisses>=ownerOverruns);
+                    expect(ownerP99<=ownerMaxUs&&maxConsecutiveMisses<=absoluteMisses);
+                    expectEquals(int(pool.used),route?activeCount:0);
+                    expectEquals(duplicates,route?activeCount:0);expectEquals(overflow,0);
+                    expectEquals(captures,route?activeCount:0);
+                    expectEquals(jobs,submitted);
+                    expect(submitted<=int(pool.used)*(loops-1));
+                    expectEquals(prepareFailures,0);
+                    expect(observed<=jobs);expect(expired<=int(pool.used)*(loops-1));
+                    if(!adaptive){expectEquals(budgetDeferred,0);expectEquals(expired,0);}
+                    expectEquals(hits,directHits);expectEquals(rejected,directRejects);
+                    expectEquals(readyCount,hits+rejected);
+                    expectEquals(readyCount+missed,route?activeCount*(loops-1):0);
+                    expectEquals(forcedBlocks,route>=2?11:0);
+                    expectEquals(forced,route==2?11:route==3?11*activeCount:0);
+                    expectEquals(missed,forced+naturalMisses);
+                    expect(forcedReady<=forced);
+                    expect(forcedOwnerOverruns<=forcedBlocks&&forcedAbsoluteMisses<=forcedBlocks);
+                    expect(forcedOwnerOverruns<=forcedAbsoluteMisses);
+                    expect(forcedOwnerMaxUs<=ownerMaxUs);
+                    expectEquals(compared,route?callbacks*frames*2:0);
+                    expectEquals(startups,activeCount*loops-hits);
+                    expect(maxDelta==0.0);
+                    logMessage("[PLAYLIST-ABSOLUTE-FALLBACK] rate="+juce::String(rate)+" block="+juce::String(frames)
+                        +" mode="+juce::String(mode)+" route="+juce::String(route)
+                        +" workers="+juce::String(workerCount)+" active="+juce::String(activeCount)
+                        +" adaptive="+juce::String(int(adaptive))+" observed="+juce::String(observed)
+                        +" deferred="+juce::String(budgetDeferred)+" expired="+juce::String(expired)
+                        +" estimate_max_us="+juce::String(maxEstimate,3)
+                        +" callbacks="+juce::String(callbacks)+" loops=24 captures="+juce::String(captures)
+                        +" submitted="+juce::String(submitted)+" jobs="+juce::String(jobs)
+                        +" ready="+juce::String(readyCount)+" missed="+juce::String(missed)
+                        +" hits="+juce::String(hits)+" rejected="+juce::String(rejected)
+                        +" startups="+juce::String(startups)+" prepare_failures="+juce::String(prepareFailures)
+                        +" budget_us="+juce::String(budgetUs,3)+" boundary_overruns="+juce::String(boundaryOverruns)
+                        +" overruns="+juce::String(overruns)+" callback_max_us="+juce::String(callbackMaxUs,3)
+                        +" boundary_max_us="+juce::String(boundaryMaxUs,3)+" worker_total_us="+juce::String(workUs,3)
+                        +" schedule_lag_max_us="+juce::String(scheduleLagMaxUs,3)
+                        +" owner_max_us="+juce::String(ownerMaxUs,3)+" owner_p99_us="+juce::String(ownerP99,3)
+                        +" scheduler_max_us="+juce::String(schedulerMaxUs,3)
+                        +" owner_overruns="+juce::String(ownerOverruns)+" absolute_misses="+juce::String(absoluteMisses)
+                        +" boundary_misses="+juce::String(boundaryAbsoluteMisses)+" steady_misses="+juce::String(steadyAbsoluteMisses)
+                        +" max_consecutive_misses="+juce::String(maxConsecutiveMisses)
+                        +" elapsed_paced_us="+juce::String(elapsedPacedUs,3)
+                        +" compared="+juce::String(compared)+" max_delta="+juce::String(maxDelta,9)
+                        +" failures="+juce::String(failures)
+                        +" forced_blocks="+juce::String(forcedBlocks)+" forced="+juce::String(forced)
+                        +" forced_ready="+juce::String(forcedReady)+" natural_misses="+juce::String(naturalMisses)
+                        +" forced_owner_overruns="+juce::String(forcedOwnerOverruns)
+                        +" forced_absolute_misses="+juce::String(forcedAbsoluteMisses)
+                        +" forced_owner_max_us="+juce::String(forcedOwnerMaxUs,3));
+                }
+            }
+        }
+    }
+};
+static PlaylistAbsoluteFallbackDeadlineTests playlistAbsoluteFallbackDeadlineTests;
+
 class PlaylistPrimedBoundaryStressTests final : public juce::UnitTest
 {
 public:
