@@ -384,6 +384,11 @@ public:
             int newW = juce::roundToInt(nativeEditorW_ * scale);
             int newH = juce::roundToInt(nativeEditorH_ * scale) + (host_ != nullptr ? kHostHeaderH : 0);
             clampSizeToScreen(newW, newH);
+            if(host_ != nullptr && getName().startsWith("APEX Opto 2A") && newW<720)
+            {
+                newH+=kHostHeaderH;
+                clampSizeToScreen(newW,newH);
+            }
             setSize(newW, newH);
             currentScale_ = scale;
             clampToScreen();
@@ -773,10 +778,16 @@ public:
                 gearButton_.setScaleLabel(juce::String((int)(scale * 100)) + "%");
             }
 
+            bool compactOptoHeader() const
+            {
+                return owner_.getName().startsWith("APEX Opto 2A") && getWidth()<720;
+            }
+
             void paint(juce::Graphics& g) override
             {
                 auto full = getLocalBounds().toFloat();
-                auto header = full.removeFromTop((float)kHostHeaderH);
+                auto header = full.removeFromTop(static_cast<float>(
+                    compactOptoHeader()?2*kHostHeaderH:kHostHeaderH));
 
                 // ── Glass background gradient ──
                 juce::ColourGradient glass(
@@ -798,8 +809,10 @@ public:
                 g.fillRect(header.getX(), header.getBottom() - 1.0f, header.getWidth(), 1.0f);
 
                 // ── Plugin name — left side, light weight ──
-                auto textArea = header.reduced(14.0f, 0);
-                textArea.removeFromRight(194.0f); // reserve gear + minimize + fullscreen + close area
+                auto textArea = header.withHeight(static_cast<float>(kHostHeaderH)).reduced(8.0f,0);
+                const float reserve=compactOptoHeader()?156.0f:
+                    (owner_.getName().startsWith("APEX Opto 2A")?582.0f:194.0f);
+                textArea.removeFromRight(juce::jmin(reserve,textArea.getWidth()));
                 g.setFont(juce::Font(10.5f, juce::Font::plain));
 
                 // Shadow pass
@@ -830,6 +843,9 @@ public:
             {
                 auto area = getLocalBounds();
                 auto header = area.removeFromTop(kHostHeaderH);
+                const bool compact=compactOptoHeader();
+                juce::Rectangle<int> secondRow;
+                if(compact) secondRow=area.removeFromTop(kHostHeaderH);
 
                 auto editorArea = area;
                 if (editor_->isOnDesktop())
@@ -854,17 +870,33 @@ public:
                 minButton_.setBounds(minArea);
 
                 // Gear button — left of minimize
-                auto gearArea = header.removeFromRight(90).reduced(6, 5);
+                auto gearArea = header.removeFromRight(compact?60:90).reduced(4,5);
                 gearButton_.setBounds(gearArea);
 
-                auto automationArea = header.removeFromRight(396).reduced(4, 5);
-                mixControl_.setBounds(automationArea.removeFromLeft(66));
-                bypassButton_.setBounds(automationArea.removeFromLeft(58).reduced(3, 0));
-                readButton_.setBounds(automationArea.removeFromLeft(42).reduced(2, 0));
-                writeButton_.setBounds(automationArea.removeFromLeft(48).reduced(2, 0));
-                touchButton_.setBounds(automationArea.removeFromLeft(50).reduced(2, 0));
-                latchButton_.setBounds(automationArea.removeFromLeft(50).reduced(2, 0));
-                lastTouchedLabel_.setBounds(automationArea.reduced(4, 0));
+                lastTouchedLabel_.setVisible(!compact);
+                if(compact)
+                {
+                    auto row=secondRow.reduced(3,4);
+                    const int unit=row.getWidth()/7;
+                    mixControl_.setBounds(row.removeFromLeft(2*unit).reduced(1,0));
+                    bypassButton_.setBounds(row.removeFromLeft(unit).reduced(1,0));
+                    readButton_.setBounds(row.removeFromLeft(unit).reduced(1,0));
+                    writeButton_.setBounds(row.removeFromLeft(unit).reduced(1,0));
+                    touchButton_.setBounds(row.removeFromLeft(unit).reduced(1,0));
+                    latchButton_.setBounds(row.reduced(1,0));
+                    lastTouchedLabel_.setBounds(juce::Rectangle<int>());
+                }
+                else
+                {
+                    auto automationArea=header.removeFromRight(396).reduced(4,5);
+                    mixControl_.setBounds(automationArea.removeFromLeft(66));
+                    bypassButton_.setBounds(automationArea.removeFromLeft(58).reduced(3,0));
+                    readButton_.setBounds(automationArea.removeFromLeft(42).reduced(2,0));
+                    writeButton_.setBounds(automationArea.removeFromLeft(48).reduced(2,0));
+                    touchButton_.setBounds(automationArea.removeFromLeft(50).reduced(2,0));
+                    latchButton_.setBounds(automationArea.removeFromLeft(50).reduced(2,0));
+                    lastTouchedLabel_.setBounds(automationArea.reduced(4,0));
+                }
 
                 if (editorResizable_)
                 {
