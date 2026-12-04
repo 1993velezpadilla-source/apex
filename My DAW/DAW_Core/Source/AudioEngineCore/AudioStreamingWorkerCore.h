@@ -12,8 +12,30 @@ public:
     bool openWav(const juce::File& file)
     {
         if(!reader_.openWav(file))return false;
-        scratch_.setSize(int(reader_.channels()),AudioStreamingCacheCore::maxFrames);
+        scratch_=juce::AudioBuffer<float>(int(reader_.channels()),AudioStreamingCacheCore::maxFrames);
         return true;
+    }
+    // External PCM must belong exclusively to this session and outlive the
+    // reader. Attach on the worker/control thread before any service calls.
+    bool openWavPooled(const juce::File& file,float* left,float* right,int capacity,
+                       std::int64_t expectedFrames,unsigned expectedChannels)
+    {
+        reader_.close();
+        if(!left||!right||left==right||capacity<AudioStreamingCacheCore::maxFrames||
+           expectedFrames<=0||(expectedChannels!=1&&expectedChannels!=2))return false;
+        if(!reader_.openWav(file))return false;
+        if(reader_.length()!=expectedFrames||reader_.channels()!=expectedChannels)
+        {reader_.close();return false;}
+        float* planes[]{left,right};
+        scratch_.setDataToReferTo(planes,int(expectedChannels),AudioStreamingCacheCore::maxFrames);
+        return true;
+    }
+    // Worker-owned diagnostic, only inspect while quiescent on that owner.
+    bool usesScratch(const float* left,const float* right)const noexcept
+    {
+        return reader_.channels()!=0&&scratch_.getNumChannels()==int(reader_.channels())&&
+            scratch_.getReadPointer(0)==left&&
+            (reader_.channels()==1||scratch_.getReadPointer(1)==right);
     }
     bool serviceOne(AudioStreamingCacheCore& cache)noexcept
     {
