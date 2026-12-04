@@ -1188,9 +1188,29 @@ public:
     // graph processing; workers must be drained before destruction or reuse.
     struct PlaylistPreparedGraphPoolForTests
     {
-        static constexpr std::size_t capacity=4;
-        std::array<PlaylistPreparedGraphDispatchForTests,capacity> tickets{};
+        static constexpr std::size_t capacity=4; // legacy fixture default
+        static constexpr std::size_t maxCapacity=8;
+        std::array<PlaylistPreparedGraphDispatchForTests,maxCapacity> tickets{};
         std::size_t used=0;
+    private:
+        std::size_t limit_=capacity;
+    public:
+        std::size_t limit() const noexcept {return limit_;}
+        // Control/fixture owner only, before binding or starting workers.
+        // Use conservative aggregate work estimate, not a device RT promise.
+        // Division avoids multiplication overflow. No heap growth here.
+        bool configureBudget(std::size_t requested,std::size_t available,
+                             std::uint64_t window,std::uint64_t reserve,
+                             std::uint64_t perCandidate) noexcept
+        {
+            if(used!=0)return false;
+            limit_=0;
+            if(!perCandidate||window<=reserve)return true;
+            const auto affordable=(window-reserve)/perCandidate;
+            limit_=std::min(std::min(requested,available),maxCapacity);
+            if(affordable<limit_)limit_=static_cast<std::size_t>(affordable);
+            return true;
+        }
         PlaylistPreparedGraphDispatchForTests* find(const Clip* clip) noexcept
         {
             if(!clip)return nullptr;
@@ -1200,7 +1220,7 @@ public:
         }
         PlaylistPreparedGraphDispatchForTests* bind(const Clip* clip,int64_t position) noexcept
         {
-            if(!clip||used>=capacity||find(clip))return nullptr;
+            if(!clip||used>=limit_||find(clip))return nullptr;
             auto& ticket=tickets[used++];
             ticket.target=clip;ticket.position=position;
             return &ticket;
@@ -1215,8 +1235,8 @@ public:
         using Core=ArrangementEditor::ClipIndependentPitchCore;
         bool requested=false,invalid=false;
         int attempts=0,commits=0,aborts=0,shadowRenders=0,validated=0;
-        std::array<bool,Pool::capacity> seen{},matched{};
-        std::array<Core*,Pool::capacity> original{};
+        std::array<bool,Pool::maxCapacity> seen{},matched{};
+        std::array<Core*,Pool::maxCapacity> original{};
         std::array<float,512> left{},right{};
     };
     struct PlaylistGraphProfileForTests
@@ -1239,10 +1259,10 @@ public:
         if(!group||!group->requested)return;
         group->requested=false;++group->attempts;
         auto* pool=profile.preparedPool;
-        bool valid=pool&&pool->used==PlaylistPreparedGraphPoolForTests::capacity
+        bool valid=pool&&pool->limit()>0&&pool->used==pool->limit()
             &&!group->invalid&&audioFiles_&&transport_;
         using Core=ArrangementEditor::ClipIndependentPitchCore;
-        std::array<std::unique_ptr<Core>*,PlaylistPreparedGraphPoolForTests::capacity> live{};
+        std::array<std::unique_ptr<Core>*,PlaylistPreparedGraphPoolForTests::maxCapacity> live{};
         if(valid)
             for(std::size_t k=0;k<pool->used;++k)
             {
