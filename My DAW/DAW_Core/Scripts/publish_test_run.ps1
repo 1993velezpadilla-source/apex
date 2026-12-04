@@ -9,6 +9,7 @@
 function Assert-ApexPredictiveGraphEvidence {
     param([string]$StdoutPath,[string]$Category,[string]$Name)
     $definitions = @(
+        @{ Tag='EXTENDED-STRESS'; Test='playlist.pitch.startup.graph.multiclip.extended.stress'; Fields='rate block mode route callbacks tracks active captures submitted completed ready missed late overlap hits rejected duplicates overflow startups compared worker_max_us boundary_us startup_other_max_us steady_max_us p50_us p95_us p99_us startup_blocks startup_over steady_over budget_us gate_us overruns max_delta failures' }
         @{ Tag='CACHED-ALLOC'; Test='playlist.pitch.startup.graph.multiclip.cached.allocation'; Fields='block mode route callbacks captures prepared hits rejected duplicates overflow startups attempts commits aborts shadow validated cached control_clean control_positive capture_blocks boundary_blocks startup_blocks steady_blocks dirty_capture dirty_boundary dirty_startup dirty_steady dirty clean compared max_delta failures' }
         @{ Tag='CACHED-BOUNDARY'; Test='playlist.pitch.startup.graph.multiclip.cached.boundary'; Fields='block mode route callbacks captures prepared hits rejected duplicates overflow startups attempts commits aborts shadow validated cached boundary_us prepare_max_us compared max_delta failures' }
         @{ Tag='ADAPTIVE-GROUP'; Test='playlist.pitch.startup.graph.multiclip.adaptive'; Fields='block mode route callbacks admitted captures prepared hits rejected duplicates overflow startups attempts commits aborts shadow validated compared max_delta failures' }
@@ -61,12 +62,15 @@ function Assert-ApexPredictiveGraphEvidence {
                 }
                 $r[$key]=$value
             }
-            $id = "$($r.block)/$($r.mode)/$($r.route)"
-            if ($r.block -notin @(64,256) -or $r.mode -notin @(0,1) -or $r.route -notin @(0,1,2) -or $seen.ContainsKey($id)) {
+            $extended = $tag -eq 'EXTENDED-STRESS'
+            $id = if ($extended) { "$($r.rate)/$($r.block)/$($r.mode)/$($r.route)" } else { "$($r.block)/$($r.mode)/$($r.route)" }
+            $validBlock = if ($extended) { $r.block -in @(64,128,256) -and $r.rate -in @(44100,48000) } else { $r.block -in @(64,256) }
+            if (-not $validBlock -or $r.mode -notin @(0,1) -or $r.route -notin @(0,1,2) -or $seen.ContainsKey($id)) {
                 throw "Predictive graph evidence $tag : unexpected or duplicate cell $id."
             }
             $seen[$id]=$true
             $cb = switch ($tag) {
+                'EXTENDED-STRESS' { 96 }
                 'ATOMIC-RECYCLE' { 9216 / $r.block }
                 'STRESS64' { 96 }
                 'REUSABLE-GROUP' { 12 }
@@ -78,10 +82,20 @@ function Assert-ApexPredictiveGraphEvidence {
             $pcm = if ($tag -eq 'REUSABLE-GROUP') { 96*$r.block } elseif ($tag -eq 'ATOMIC-GROUP') { 32*$r.block } elseif ($r.route -eq 0) { 0 } else { $cb * $r.block * 2 }
             $ok = $r.callbacks -eq $cb -and $r.compared -eq $pcm -and $r.failures -eq 0 -and $r.max_delta -le 0.00001
             if ($r.ContainsKey('overruns')) {
-                $ok = $ok -and $r.overruns -le $cb -and [math]::Abs($r.budget_us - ($r.block*1000000.0/44100.0)) -le 0.002
+                $rate = if ($extended) { $r.rate } else { 44100.0 }
+                $ok = $ok -and $r.overruns -le $cb -and [math]::Abs($r.budget_us - ($r.block*1000000.0/$rate)) -le 0.002
             }
             $active = if ($r.route -eq 0) { 0 } else { 1 }
             switch ($tag) {
+                'EXTENDED-STRESS' {
+                    $activeCount = if ($r.mode -eq 0) { 4 } else { 8 }
+                    $fullyCovered = if ($r.hits -eq $activeCount) { 1 } else { 0 }
+                    $ok = $ok -and $r.tracks -eq 64 -and $r.active -eq $activeCount -and $r.captures -eq ($activeCount*$active) -and $r.submitted -eq $r.captures -and $r.completed -eq $r.submitted -and ($r.ready+$r.missed) -eq $r.submitted -and $r.late -eq $r.missed -and $r.hits -eq $r.ready -and $r.rejected -eq 0 -and $r.duplicates -eq ($activeCount*$active) -and $r.overflow -eq 0 -and $r.startups -eq ($activeCount*96*$r.block/1536-$r.hits) -and $r.overlap -le 95
+                    $ok = $ok -and $r.startup_blocks -eq (96*$r.block/1536-$fullyCovered) -and ($r.startup_over+$r.steady_over) -eq $r.overruns -and $r.startup_over -le $r.startup_blocks -and $r.steady_over -le (96-$r.startup_blocks) -and $r.p50_us -le $r.p95_us -and $r.p95_us -le $r.p99_us -and $r.steady_max_us -gt 0 -and $r.steady_max_us -le $r.p99_us -and $r.startup_other_max_us -le $r.p99_us -and $r.boundary_us -le $r.p99_us
+                    if ($r.route -eq 0) { $ok = $ok -and $r.overlap -eq 0 -and $r.worker_max_us -eq 0 }
+                    if ($r.route -eq 2) { $ok = $ok -and $r.ready -eq ($activeCount/2) -and $r.missed -eq ($activeCount/2) -and $r.overlap -gt 0 }
+                    else { $ok = $ok -and $r.gate_us -eq 0 }
+                }
                 'CACHED-ALLOC' {
                     $commit = if ($r.route -eq 1) { 1 } else { 0 }
                     $abort = if ($r.route -eq 2) { 1 } else { 0 }
@@ -175,16 +189,31 @@ function Assert-ApexPredictiveGraphEvidence {
             if (-not $ok) { throw "Predictive graph evidence $tag : invariant violation in cell $id." }
             if ($tag -eq 'STRESS64') { $stressRows += $r }
         }
-        foreach ($block in @(64,256)) {
-            foreach ($mode in @(0,1)) {
-                foreach ($route in @(0,1,2)) {
-                    if (-not $seen.ContainsKey("$block/$mode/$route")) {
-                        throw "Predictive graph evidence $tag : missing cell $block/$mode/$route."
+        if ($tag -eq 'EXTENDED-STRESS') {
+            foreach ($rate in @(44100,48000)) {
+                foreach ($block in @(64,128,256)) {
+                    foreach ($mode in @(0,1)) {
+                        foreach ($route in @(0,1,2)) {
+                            if (-not $seen.ContainsKey("$rate/$block/$mode/$route")) {
+                                throw "Predictive graph evidence $tag : missing cell $rate/$block/$mode/$route."
+                            }
+                        }
                     }
                 }
             }
+            Write-Host "[PLAYLIST-STRICT-GATE] suite=$tag cells=36/36"
+        } else {
+            foreach ($block in @(64,256)) {
+                foreach ($mode in @(0,1)) {
+                    foreach ($route in @(0,1,2)) {
+                        if (-not $seen.ContainsKey("$block/$mode/$route")) {
+                            throw "Predictive graph evidence $tag : missing cell $block/$mode/$route."
+                        }
+                    }
+                }
+            }
+            Write-Host "[PLAYLIST-STRICT-GATE] suite=$tag cells=12/12"
         }
-        Write-Host "[PLAYLIST-STRICT-GATE] suite=$tag cells=12/12"
     }
     return $stressRows
 }
@@ -324,6 +353,7 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
             @{ Name='ADAPTIVE-GROUP'; Max=12; Pattern='^\[PLAYLIST-ADAPTIVE-GROUP\] block=(64|256) mode=[01] route=[012] callbacks=48 admitted=(0|2|4|8) captures=[0-9]+ prepared=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ attempts=[0-9]+ commits=[0-9]+ aborts=[0-9]+ shadow=[0-9]+ validated=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='ATOMIC-RECYCLE'; Max=12; Pattern='^\[PLAYLIST-ATOMIC-RECYCLE\] block=(64|256) mode=[01] route=[012] callbacks=(144|36) loops=6 captures=[0-9]+ submitted=[0-9]+ jobs=[0-9]+ recycled=[0-9]+ late=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ attempts=[0-9]+ commits=[0-9]+ aborts=[0-9]+ shadow=[0-9]+ validated=[0-9]+ boundary_max_us=[0-9]+[.,][0-9]+ gate_max_us=[0-9]+[.,][0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='ATOMIC-GRAPH'; Max=12; Pattern='^\[PLAYLIST-ATOMIC-GRAPH\] block=(64|256) mode=[01] route=[012] callbacks=48 captures=[0-9]+ prepared=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ attempts=[0-9]+ commits=[0-9]+ aborts=[0-9]+ shadow=[0-9]+ validated=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
+            @{ Name='EXTENDED-STRESS'; Max=36; Pattern='^\[PLAYLIST-EXTENDED-STRESS\] rate=(44100|48000) block=(64|128|256) mode=[01] route=[012] callbacks=96 tracks=64 active=(4|8) captures=[0-9]+ submitted=[0-9]+ completed=[0-9]+ ready=[0-9]+ missed=[0-9]+ late=[0-9]+ overlap=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ compared=[0-9]+ worker_max_us=[0-9]+[.,][0-9]+ boundary_us=[0-9]+[.,][0-9]+ startup_other_max_us=[0-9]+[.,][0-9]+ steady_max_us=[0-9]+[.,][0-9]+ p50_us=[0-9]+[.,][0-9]+ p95_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ startup_blocks=[0-9]+ startup_over=[0-9]+ steady_over=[0-9]+ budget_us=[0-9]+[.,][0-9]+ gate_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='STRESS64'; Max=12; Pattern='^\[PLAYLIST-STRESS64\] block=(64|256) mode=[01] route=[012] callbacks=96 tracks=64 active=(4|8) captures=[0-9]+ submitted=[0-9]+ completed=[0-9]+ ready=[0-9]+ missed=[0-9]+ late=[0-9]+ overlap=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ compared=[0-9]+ worker_max_us=[0-9]+[.,][0-9]+ boundary_us=[0-9]+[.,][0-9]+ startup_other_max_us=[0-9]+[.,][0-9]+ steady_max_us=[0-9]+[.,][0-9]+ p50_us=[0-9]+[.,][0-9]+ p95_us=[0-9]+[.,][0-9]+ p99_us=[0-9]+[.,][0-9]+ startup_blocks=[0-9]+ startup_over=[0-9]+ steady_over=[0-9]+ budget_us=[0-9]+[.,][0-9]+ gate_us=[0-9]+[.,][0-9]+ overruns=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='REUSABLE-GROUP'; Max=12; Pattern='^\[PLAYLIST-REUSABLE-GROUP\] block=(64|256) mode=[01] route=[012] callbacks=12 accepted=[0-9]+ stale=[0-9]+ missing=[0-9]+ cancelled=[0-9]+ blocked=[0-9]+ old=[0-9]+ replay=[0-9]+ swaps=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='ATOMIC-GROUP'; Max=12; Pattern='^\[PLAYLIST-ATOMIC-GROUP\] block=(64|256) mode=[01] route=[012] callbacks=4 prepared=[0-9]+ published=[0-9]+ swaps=[0-9]+ accepted=[0-9]+ stale=[0-9]+ missing=[0-9]+ replay=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
