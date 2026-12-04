@@ -5625,6 +5625,286 @@ public:
 };
 static PlaylistAtomicGraphGroupTests playlistAtomicGraphGroupTests;
 
+class PlaylistContinuousAtomicGraphTests final : public juce::UnitTest
+{
+public:
+    PlaylistContinuousAtomicGraphTests()
+        : juce::UnitTest("playlist.pitch.startup.graph.multiclip.atomic.recycle","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        beginTest("Persistent workers recycle graph candidates across five group boundaries");
+        constexpr int tracks=8,activeCount=5,loops=6,loopLength=1536,sourceFrames=65536;
+        constexpr double rate=44100.0;
+        using Pool=AudioEngine::PlaylistPreparedGraphPoolForTests;
+        const auto file=writeStereoWav(0.04f,0.05f,sourceFrames,"multiclip_atomic_recycle",true);
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        for(int frames:{64,256})
+            for(int mode=0;mode<2;++mode)
+            {
+                const int blocksPerLoop=loopLength/frames,callbacks=loops*blocksPerLoop;
+                std::vector<float> reference(static_cast<std::size_t>(callbacks*frames*2));
+                for(int route=0;route<3;++route)
+                {
+                    EngineHarness h;
+                    std::array<AudioClip*,activeCount> active{};
+                    for(int k=0;k<tracks;++k)
+                    {
+                        auto* track=h.addTrack("Multi-clip "+juce::String(k));
+                        auto* clip=h.clips.createAudioClip("Multi-clip PCM",file);
+                        expect(track&&clip);if(!track||!clip)return;
+                        const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+                        expect(loaded.success);if(!loaded.success)return;
+                        clip->setTrackID(track->getID());clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+                        clip->setStartPosition(0);clip->setLength(sourceFrames);
+                        clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+                        if(k<activeCount)
+                        {
+                            active[static_cast<std::size_t>(k)]=clip;
+                            if((mode+k)%2==0)
+                            {
+                                clip->setTimePitchMode(DAW::TimePitchModeIds::PitchOnly);
+                                clip->setPitchTargetFromUI(2.0f+float(k));
+                            }
+                            else
+                            {
+                                clip->setTimePitchMode(DAW::TimePitchModeIds::Stretch);
+                                clip->setTimeStretch(1.15f+0.05f*float(k));
+                            }
+                        }
+                    }
+                    h.engine.setPlaylistResetReuseForTests(true);
+                    h.transport.play();h.processBlocks(20);h.transport.setPosition(0);
+                    h.transport.setLoopRange(0,loopLength);h.transport.setLooping(true);
+                    juce::AudioBuffer<float> buffer(2,frames);
+                    const juce::AudioSourceChannelInfo range(buffer);
+                    MasterBusEngine master;master.prepare(rate,512);
+                    master.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+                    master.getDither().setMode(MasterDitherCore::Mode::Off);
+                    ClickStateModel clickState;
+                    ClickEngineCore click;click.setSubsystems(&h.transport,&clickState);click.prepare(rate,512);
+                    ControlRoomEngine room;room.prepare(rate,512);
+                    const auto dispatch=[&]{return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);};
+                    for(int i=0;i<loopLength/frames;++i)expect(dispatch());
+                    Pool pool;
+                    AudioEngine::PlaylistAtomicGraphGroupForTests group;
+                    std::array<ClipIndependentPitchCore*,Pool::capacity> candidates{};
+                    int duplicates=0,overflow=0;
+                    if(route)
+                    {
+                        expect(pool.bind(nullptr,0)==nullptr);
+                        for(std::size_t k=0;k<Pool::capacity;++k)
+                        {
+                            auto* t=pool.bind(active[k],0);
+                            expect(t!=nullptr);if(!t)return;
+                            expect(pool.find(active[k])==t);
+                            if(pool.bind(active[k],0)==nullptr)++duplicates;
+                            t->standby=std::make_unique<ClipIndependentPitchCore>();
+                            t->standby->prepare(rate,512,2);
+                            candidates[k]=t->standby.get();
+                            t->input.setSize(2,t->standby->maxInputPreRollSamples());
+                            t->captureRequested=true;
+                        }
+                        if(pool.bind(active.back(),0)==nullptr)++overflow;
+                        expect(pool.find(active.back())==nullptr);
+                    }
+                    using Clock=std::chrono::steady_clock;
+                    struct Lane
+                    {
+                        std::atomic<int> complete{0};
+                        int lead=0,jobs=0;
+                        std::thread thread;
+                    };
+                    struct Workers
+                    {
+                        std::array<Lane,Pool::capacity> lanes{};
+                        std::atomic<int> request{0},permitDelayed{0};
+                        std::atomic<bool> stop{false};
+                        void drain() noexcept
+                        {
+                            stop.store(true,std::memory_order_release);
+                            for(auto& w:lanes)if(w.thread.joinable())w.thread.join();
+                        }
+                        ~Workers(){drain();}
+                    } workers;
+                    if(route)for(std::size_t k=0;k<pool.used;++k)
+                    {
+                        workers.lanes[k].thread=std::thread([&,k]{
+                            auto& w=workers.lanes[k];
+                            int handled=0;
+                            while(!workers.stop.load(std::memory_order_acquire))
+                            {
+                                const int gen=workers.request.load(std::memory_order_acquire);
+                                if(gen==handled||(route==2&&gen%2==0&&k==Pool::capacity-1&&
+                                    workers.permitDelayed.load(std::memory_order_acquire)<gen))
+                                {
+                                    std::this_thread::sleep_for(std::chrono::microseconds(100));continue;
+                                }
+                                auto& t=pool.tickets[k];
+                                t.standby->reset();
+                                auto p=t.capturedParams();
+                                w.lead=t.standby->prepareStartupSeekForTests(t.input.getArrayOfReadPointers(),2,p);
+                                ++w.jobs;handled=gen;
+                                w.complete.store(gen,std::memory_order_release);
+                            }
+                        });
+                    }
+                    const auto awaitGeneration=[&](int gen,std::size_t count){
+                        const auto limit=Clock::now()+std::chrono::seconds(15);
+                        for(;;)
+                        {
+                            bool complete=true;
+                            for(std::size_t k=0;k<count;++k)
+                                if(workers.lanes[k].complete.load(std::memory_order_acquire)!=gen)complete=false;
+                            if(complete)return true;
+                            if(Clock::now()>=limit)return false;
+                            std::this_thread::sleep_for(std::chrono::microseconds(100));
+                        }
+                    };
+                    int compared=0,failures=0,startups=0,submitted=0,recycled=0,late=0;
+                    int attempts=0,commits=0,aborts=0,shadow=0,validated=0;
+                    double boundaryMaxUs=0.0,gateMaxUs=0.0;
+                    double maxDelta=0.0;
+                    float peak=0.f;
+                    for(int i=0;i<callbacks;++i)
+                    {
+                        const int gen=i/blocksPerLoop;
+                        const bool boundary=i%blocksPerLoop==0&&gen>0;
+                        const bool delayed=route==2&&gen%2==0;
+                        if(route&&boundary)
+                        {
+                            // Deterministic controls: gate only OUTSIDE dispatch.
+                            // A delayed slot remains worker-owned at the boundary.
+                            const auto gate=Clock::now();
+                            if(!awaitGeneration(gen,delayed?Pool::capacity-1:Pool::capacity))
+                            {expect(false);return;}
+                            gateMaxUs=std::max(gateMaxUs,std::chrono::duration<double,std::micro>(Clock::now()-gate).count());
+                            group=AudioEngine::PlaylistAtomicGraphGroupForTests{};
+                            group.requested=true;
+                            for(std::size_t k=0;k<pool.used;++k)
+                            {
+                                auto& t=pool.tickets[k];
+                                auto& w=workers.lanes[k];
+                                const bool ready=w.complete.load(std::memory_order_acquire)==gen;
+                                if(ready)
+                                {
+                                    if(w.lead!=t.preRoll||w.lead<=0)++failures;
+                                    else t.armed=true;
+                                    candidates[k]=t.standby.get();
+                                }
+                                else if(!delayed||k!=Pool::capacity-1)++failures;
+                            }
+                        }
+                        const auto pos=h.transport.getPosition();
+                        AudioEngine::PlaylistGraphProfileForTests profile;
+                        if(route){profile.preparedPool=&pool;profile.atomicGroup=&group;}
+                        h.engine.setPlaylistGraphProfileForTests(&profile);
+                        const auto started=Clock::now();
+                        const bool ok=dispatch();
+                        const auto elapsed=std::chrono::duration<double,std::micro>(Clock::now()-started).count();
+                        h.engine.setPlaylistGraphProfileForTests(nullptr);
+                        if(boundary)boundaryMaxUs=std::max(boundaryMaxUs,elapsed);
+                        if(!ok||h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
+                        startups+=profile.startupCalls;
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                const auto v=buffer.getSample(ch,j);
+                                const auto idx=static_cast<std::size_t>((i*2+ch)*frames+j);
+                                if(!std::isfinite(v)){++failures;continue;}
+                                peak=std::max(peak,std::abs(v));
+                                if(route)
+                                {
+                                    ++compared;
+                                    const auto delta=std::abs(double(v)-double(reference[idx]));
+                                    maxDelta=std::max(maxDelta,delta);
+                                    if(delta>1.0e-5)++failures;
+                                }
+                                else reference[idx]=v;
+                            }
+                        if(route&&boundary)
+                        {
+                            attempts+=group.attempts;commits+=group.commits;aborts+=group.aborts;
+                            shadow+=group.shadowRenders;validated+=group.validated;
+                            if(group.requested||group.attempts!=1||group.commits!=int(!delayed)||
+                                group.aborts!=int(delayed)||group.shadowRenders!=(delayed?3:4)||
+                                group.validated!=group.shadowRenders)++failures;
+                            if(delayed)
+                            {
+                                workers.permitDelayed.store(gen,std::memory_order_release);
+                                const auto gate=Clock::now();
+                                if(!awaitGeneration(gen,Pool::capacity)){expect(false);return;}
+                                gateMaxUs=std::max(gateMaxUs,std::chrono::duration<double,std::micro>(Clock::now()-gate).count());
+                                ++late;
+                            }
+                            for(std::size_t k=0;k<pool.used;++k)
+                            {
+                                auto& t=pool.tickets[k];
+                                if(t.armed||t.captureRequested)++failures;
+                                if((t.standby.get()!=candidates[k])!=!delayed)++failures;
+                            }
+                            if(gen+1<loops)
+                            {
+                                // All workers have published completion, and the
+                                // owner has finished its group transaction.
+                                ++recycled;++submitted;
+                                workers.request.store(gen+1,std::memory_order_release);
+                            }
+                        }
+                        if(route&&i==0)
+                        {
+                            for(std::size_t k=0;k<pool.used;++k)
+                                if(pool.tickets[k].captures!=1){expect(false);return;}
+                            ++submitted;workers.request.store(1,std::memory_order_release);
+                        }
+                    }
+                    workers.drain();
+                    int jobs=0;for(const auto& w:workers.lanes)jobs+=w.jobs;
+                    h.engine.setPlaylistResetReuseForTests(false);h.transport.stop();
+                    int captures=0,hits=0,rejected=0;
+                    for(std::size_t k=0;k<pool.used;++k)
+                    {
+                        auto& t=pool.tickets[k];
+                        captures+=t.captures;hits+=t.hits;rejected+=t.rejected;
+                        expectEquals(t.captures,1);
+                        expectEquals(t.hits,route==1?5:route==2?3:0);
+                        expectEquals(t.rejected,route==2?2:0);
+                        expect(!t.armed&&!t.captureRequested);
+                    }
+                    expectEquals(failures,0);expect(peak>1.0e-5f);
+                    expectEquals(int(pool.used),route?4:0);
+                    expectEquals(duplicates,route?4:0);expectEquals(overflow,route?1:0);
+                    expectEquals(captures,route?4:0);
+                    expectEquals(submitted,route?5:0);expectEquals(recycled,route?4:0);
+                    expectEquals(jobs,route?20:0);
+                    expectEquals(hits,route==1?20:route==2?12:0);
+                    expectEquals(rejected,route==2?8:0);
+                    expectEquals(attempts,route?5:0);expectEquals(commits,route==1?5:route==2?3:0);
+                    expectEquals(aborts,route==2?2:0);expectEquals(late,aborts);
+                    expectEquals(shadow,route==1?20:route==2?18:0);expectEquals(validated,shadow);
+                    expectEquals(compared,route?callbacks*frames*2:0);
+                    // All boundary PCM is native, even on accepted transactions.
+                    expectEquals(startups,activeCount*callbacks*frames/loopLength);
+                    logMessage("[PLAYLIST-ATOMIC-RECYCLE] block="+juce::String(frames)
+                        +" mode="+juce::String(mode)+" route="+juce::String(route)
+                        +" callbacks="+juce::String(callbacks)+" loops=6 captures="+juce::String(captures)
+                        +" submitted="+juce::String(submitted)+" jobs="+juce::String(jobs)
+                        +" recycled="+juce::String(recycled)+" late="+juce::String(late)+" hits="+juce::String(hits)
+                        +" rejected="+juce::String(rejected)+" duplicates="+juce::String(duplicates)
+                        +" overflow="+juce::String(overflow)+" startups="+juce::String(startups)
+                        +" attempts="+juce::String(attempts)+" commits="+juce::String(commits)
+                        +" aborts="+juce::String(aborts)+" shadow="+juce::String(shadow)
+                        +" validated="+juce::String(validated)
+                        +" boundary_max_us="+juce::String(boundaryMaxUs,3)+" gate_max_us="+juce::String(gateMaxUs,3)
+                        +" compared="+juce::String(compared)+" max_delta="+juce::String(maxDelta,9)
+                        +" failures="+juce::String(failures));
+                }
+            }
+    }
+};
+static PlaylistContinuousAtomicGraphTests playlistContinuousAtomicGraphTests;
+
 class PlaylistMultiClipConcurrentTests final : public juce::UnitTest
 {
 public:
