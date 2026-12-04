@@ -1506,6 +1506,49 @@ private:
             transport.setPositionFromAudioThread(b*n);
             juce::AudioSourceChannelInfo info(output);engine.process(info);
         }
+        using Gate=DAW::AudioStreamingActivationGate;
+        expect(shadow.countersQuiescent().switched==0,"default remains resident");
+        // Synthetic evidence is ONLY a fixture for exercising the opt-in route,
+        // not a certificate for this project/device or a production permission.
+        Gate::Conditions conditions;
+        conditions.identity={1,1,1,48000,n,1};
+        conditions.explicitlyEnabled=conditions.platformQualified=conditions.immutableWav=
+            conditions.identityPath=conditions.sourceRateMatches=conditions.exclusivePoolReady=
+            conditions.workerReady=conditions.seekPrimed=conditions.residentFallbackReady=true;
+        conditions.needsWholeBuffer=false;
+        Gate::Evidence evidence;
+        evidence.identity=conditions.identity;
+        evidence.shadowObserved=evidence.shadowMatched=Gate::minShadowFrames;
+        evidence.callbacks=Gate::minCallbacks;
+        evidence.p99RenderNs=1;evidence.maxRenderNs=1;
+        evidence.lifecycleCertified=evidence.diskCertified=evidence.performanceCertified=true;
+        expect(shadow.armOutputQuiescent(conditions,evidence).route==Gate::Route::stream);
+        for(int b=16;b<32;++b)
+        {
+            transport.setPositionFromAudioThread(b*n);
+            juce::AudioSourceChannelInfo info(output);engine.process(info);
+        }
+        const auto nativeSwitched=shadow.countersQuiescent().switched;
+        expect(nativeSwitched>0,"native Resample path selected exact streamed PCM");
+        std::array<float,n> left{},right{};
+        const auto* ref=&reference->getBufferRef();
+        expect(shadow.select(clip->getID(),ref,2048,n,48000.,left.data(),right.data()));
+        for(int i=0;i<n;++i)
+        {
+            expect(std::memcmp(left.data()+i,ref->getReadPointer(0,2048)+i,sizeof(float))==0);
+            expect(std::memcmp(right.data()+i,ref->getReadPointer(1,2048)+i,sizeof(float))==0);
+        }
+        const auto beforeFault=shadow.countersQuiescent().switched;
+        left.fill(123.f);right.fill(-123.f);
+        expect(!shadow.select(clip->getID(),ref,2048,n,44100.,left.data(),right.data()));
+        expect(!shadow.select(clip->getID(),ref,2048,n,48000.,left.data(),right.data()),
+            "runtime fault latches resident until explicit rearm");
+        for(int i=0;i<n;++i)expect(left[i]==123.f&&right[i]==-123.f);
+        transport.setPositionFromAudioThread(2048);
+        juce::AudioSourceChannelInfo fallbackInfo(output);engine.process(fallbackInfo);
+        expect(shadow.countersQuiescent().switched==beforeFault);
+        juce::Logger::writeToLog("[STREAM_NATIVE_SWITCH] selected_frames="+
+            juce::String(static_cast<juce::int64>(nativeSwitched))+" fallback_latched=1");
         engine.setStreamingShadowQuiescent(nullptr);
         const auto d=shadow.countersQuiescent();
         expect(d.observed>0,"native renderer reaches raw source shadow");

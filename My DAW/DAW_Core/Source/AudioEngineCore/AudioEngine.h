@@ -4505,8 +4505,10 @@ private:
 
                     const double blockStartDelta = readState.delta;
 
-                    // Compare only exact forward 1:1 raw source reads. The
-                    // legacy interpolation/mix path always supplies the audio.
+                    // Compare only exact forward 1:1 raw source reads.
+                    // An explicitly armed experimental shadow may supply y1.
+                    std::array<float,AudioStreamingPrefetchCore::maxCallback> selectedL,selectedR;
+                    bool useSelectedPcm=false;
                     if((streamingShadow_||streamingShadowRegistry_) && !useTunedAudio && !clipReversed &&
                        count>0 && count<=AudioStreamingPrefetchCore::maxCallback &&
                        std::isfinite(blockStartDelta) && blockStartDelta>=0.0 &&
@@ -4517,8 +4519,9 @@ private:
                         const auto start=sourceStartBound+static_cast<std::int64_t>(blockStartDelta);
                         if(start>=sourceStartBound && start<sourceEndBound && count<=sourceEndBound-start)
                         {
-                            if(streamingShadowRegistry_)streamingShadowRegistry_->observe(clip->getID(),srcBuf,start,count);
-                            else streamingShadow_->observe(clip->getID(),srcBuf,start,count);
+                            useSelectedPcm=streamingShadowRegistry_
+                                ?streamingShadowRegistry_->select(clip->getID(),srcBuf,start,count,sampleRate_,selectedL.data(),selectedR.data())
+                                :streamingShadow_->select(clip->getID(),srcBuf,start,count,sampleRate_,selectedL.data(),selectedR.data());
                         }
                     }
 
@@ -4570,7 +4573,7 @@ private:
                                     return (idx >= (int)sourceStartBound && idx < (int)sourceEndBound) ? src[idx] : 0.f;
                                 };
                                 const float y0 = safe(i1 - 1);
-                                const float y1 = safe(i1);
+                                const float y1 = useSelectedPcm ? (sch==0?selectedL[s]:selectedR[s]) : safe(i1);
                                 const float y2 = safe(i1 + 1);
                                 const float y3 = safe(i1 + 2);
                                 const float c0 = y1;
