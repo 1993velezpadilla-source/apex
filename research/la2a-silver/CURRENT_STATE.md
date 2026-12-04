@@ -95,5 +95,11 @@ not `-35.10 dB`. APEX is within `0.95 dB` for H2 and `2.94 dB` for H3.
   `pr_grid_compare.json`, `level_compare_selected.json`,
   `freq_compare_selected.json`, `bench_s1261.json`,
   `bench_color_s1261.json`.
-- Hosted CI on `9d9af65` is queued after push. Do not declare FULL GREEN until
-  core, integration, broad Windows/DAW and external gates pass.
+- Core CI on `9d9af65`: PASS (`47283828184`, MSVC + ASAN/UBSAN).
+- Windows Debug+Release integration on `9d9af65`: PASS (`47283828137`, both
+  live APEX Native host jobs and project state).
+- Broad Windows Release on docs head `06b88e7`: first attempt failed only in
+  unrelated `plugin.sandbox.real-vst3-module-isolation.v1` milestone ordering;
+  rerun attempt 2 is in progress (`47284425846`).
+- Repository checks PASS (`47284425749`, `47284137418`, `47283846085`).
+- Do not declare FULL GREEN until the broad rerun and external gates pass.

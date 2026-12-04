@@ -283,8 +283,8 @@
                         {
                             "stage":  126.1,
                             "title":  "Hosted CI on Stage 126.1 commit",
-                            "status":  "PENDING",
-                            "evidence":  "queued after push of 28c8efd"
+                            "status":  "PASS_CORE_INTEGRATION",
+                            "evidence":  "core 47283828184 PASS; integration 47283828137 Debug+Release PASS; broad 47284425846 rerun attempt 2 in progress; repo checks PASS"
                         },
                         {
                             "stage":  126.1,

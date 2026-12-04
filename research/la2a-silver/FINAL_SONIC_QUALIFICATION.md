@@ -78,6 +78,8 @@ tested behaviorally first.
 
 ## Certification status
 
-Standalone MSVC tests: 11/11 PASS. Hosted CI for the Stage 126.1 commit must be
-recorded after push. Do not declare FULL GREEN until core, integration, broad
-Windows/DAW, and the pending external gates actually pass.
+Standalone MSVC tests: 11/11 PASS. Hosted core CI `47283828184` PASS (MSVC +
+ASAN/UBSAN). Hosted Windows Debug+Release integration `47283828137` PASS (live APEX
+Native host and project state). Broad Windows attempt 1 failed only in the unrelated
+plugin-sandbox milestone-ordering test; rerun `47284425846` attempt 2 is in progress.
+Do not declare FULL GREEN until that rerun and the pending external gates pass.

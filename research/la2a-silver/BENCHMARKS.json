@@ -420,6 +420,30 @@
                            "pr1_limit_recgate":  -20.13,
                            "static_mean":  0.112,
                            "static_max":  0.492
+                       },
+                       {
+                           "task":  "Stage 126.1 hosted core CI",
+                           "result":  "PASS",
+                           "run":  47283828184,
+                           "jobs":  [
+                                        "Windows native C++17 opto core",
+                                        "Portable C++17 opto DSP / sanitizers"
+                                    ]
+                       },
+                       {
+                           "task":  "Stage 126.1 hosted Windows integration",
+                           "result":  "PASS",
+                           "run":  47283828137,
+                           "jobs":  [
+                                        "Full APEX Windows Debug + Opto 2A Native",
+                                        "Full APEX Windows Release + Opto 2A Native"
+                                    ]
+                       },
+                       {
+                           "task":  "Stage 126.1 broad Windows regression",
+                           "result":  "RETRY",
+                           "run":  47284425846,
+                           "note":  "attempt 1 failed in unrelated plugin sandbox milestone ordering; attempt 2 in progress"
                        }
                    ]
 }
