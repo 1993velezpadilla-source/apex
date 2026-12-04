@@ -1822,6 +1822,7 @@ private:
                     P::Cache::maxFrames,length+1,channels(k))&&ok;
                 ok=decoders[k].openWavPooled(paths[k],session.decodeLeft(),session.decodeRight(),
                     P::Cache::maxFrames,length,channels(k))&&ok;
+                ok=decoders[k].usesScratch(session.decodeLeft(),session.decodeRight())&&ok;
             }
             opened.store(ok,std::memory_order_relaxed);
             ready.store(true,std::memory_order_release);
@@ -1933,11 +1934,7 @@ private:
             }
         }
         stop.store(true,std::memory_order_release);worker.join();
-        for(auto& session:sessions)
-        {
-            expect(session->decodeLeft()!=nullptr);
-            session.reset();
-        }
+        for(auto& session:sessions)session.reset();
         expect(pool.stats().idle==sources);
         pool.collectIdle();
         expect(pool.stats().bytes==0&&pool.stats().streams==0);
