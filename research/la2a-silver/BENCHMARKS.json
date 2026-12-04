@@ -346,5 +346,12 @@
                          "result":  "PASS",
                          "note":  "Audio, detector, optical, gain, color, mix, monitoring mode mapped."
                      }
+                 ],
+    "stage125":  [
+                     {
+                         "task":  "Stage 125 deferred monitoring transition",
+                         "result":  "PASS",
+                         "note":  "queued while transport playing/recording; pending state exposed."
+                     }
                  ]
 }

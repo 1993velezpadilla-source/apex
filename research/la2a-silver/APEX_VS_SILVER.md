@@ -24,7 +24,8 @@ Comparison inventory for the LA-2A Silver research. Status classification:
 - Implemented: reference-mode delay line, host `setLatencySamples`, and a
   host-automatable `opto.monitor` parameter with an editor toggle that switches to
   zero-latency monitoring.
-- Validation: exact reference match; monitoring mode reports `0`.
+- Validation: exact reference match; monitoring mode reports `0`; mode changes are
+  deferred while the host reports playback/recording.
 - Status: **Implemented**.
 
 ## Detector lookahead (transient anticipation)

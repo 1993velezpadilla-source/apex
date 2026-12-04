@@ -157,12 +157,38 @@ public:
     {
         const int channels=buffer.getNumChannels();
         if (channels<1 || buffer.getNumSamples()<1) return;
-        const bool monitoring = params_[Monitoring]->getUnits() > 0.5f;
-        if (monitoring != monitoringActive_)
+        const bool requestedMonitoring = params_[Monitoring]->getUnits() > 0.5f;
+        bool knownTransport = false;
+        bool playing = false;
+        if (auto* playHead = getPlayHead())
         {
-            monitoringActive_ = monitoring;
-            dsp_.setZeroLatencyMode(monitoring);
+            if (const auto position = playHead->getPosition())
+            {
+                knownTransport = true;
+                playing = position->getIsPlaying() || position->getIsRecording();
+            }
+        }
+        if (requestedMonitoring != monitoringActive_)
+        {
+            if (!knownTransport || !playing)
+            {
+                monitoringActive_ = requestedMonitoring;
+                dsp_.setZeroLatencyMode(monitoringActive_);
+                setLatencySamples(dsp_.latencySamples());
+                monitoringPendingStop_.store(false, std::memory_order_release);
+            }
+            else
+            {
+                monitoringPendingStop_.store(true, std::memory_order_release);
+            }
+        }
+        else if (monitoringPendingStop_.load(std::memory_order_acquire)
+                 && knownTransport && !playing)
+        {
+            monitoringActive_ = requestedMonitoring;
+            dsp_.setZeroLatencyMode(monitoringActive_);
             setLatencySamples(dsp_.latencySamples());
+            monitoringPendingStop_.store(false, std::memory_order_release);
         }
         dsp_.setParameters(readParameters());
         dsp_.process(buffer.getWritePointer(0),
@@ -202,6 +228,10 @@ public:
     float getOutputRmsDbfs() const noexcept
     {
         return outputRmsDbfs_.load(std::memory_order_relaxed);
+    }
+    bool isMonitoringModePendingStop() const noexcept
+    {
+        return monitoringPendingStop_.load(std::memory_order_acquire);
     }
     int getMeterMode() const noexcept
     {
@@ -275,6 +305,7 @@ private:
     std::array<OptoHostedParameter*,ParameterCount> params_ {};
     ApexOptoLevelerCore dsp_;
     bool monitoringActive_ = false;
+    std::atomic<bool> monitoringPendingStop_{false};
     OptoVuBallisticsCore vu_;
     std::atomic<float> meterReductionDb_{0.0f};
     std::atomic<float> outputRmsDbfs_{-120.0f};

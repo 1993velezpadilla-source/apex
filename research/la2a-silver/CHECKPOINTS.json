@@ -41,6 +41,7 @@
     { "stage": 123, "title": "Windows integration dry/latency test fix", "status": "FIXED", "evidence": "evidence/stage123/integration_test.json" },
     { "stage": 123, "title": "Full APEX Windows Debug+Release integration", "status": "PASS", "evidence": "workflow run 47242349675" },
     { "stage": 124, "title": "Production signal-path audit + mode parameter/editor toggle", "status": "COMPLETE", "evidence": "SIGNAL_PATH_AUDIT.md; ApexOptoLevelerProcessor.h; ApexOptoLevelerEditor.h" },
-    { "stage": 124, "title": "Broad DAW regression + Android ARM64 + real-vocal ABX", "status": "PENDING", "evidence": "NEXT_TASK.md" }
+    { "stage": 124, "title": "Broad DAW regression + Android ARM64 + real-vocal ABX", "status": "PENDING", "evidence": "NEXT_TASK.md" },
+    { "stage": 125, "title": "Deferred Reference/Monitoring transition safety", "status": "COMPLETE", "evidence": "ApexOptoLevelerProcessor.h; evidence/stage125" }
   ]
 }
