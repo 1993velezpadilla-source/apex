@@ -21,6 +21,11 @@ public:
     {
         if(epoch_==std::numeric_limits<std::uint64_t>::max()){exhausted_=true;return false;}
         ++epoch_;expected_=-1;
+        // Resident PCM belongs to the immutable source, not the transport
+        // epoch. Keep successful pages; failed pages must be retried.
+        for(auto& p:pages_)
+            if(p.epoch!=0&&!p.failed)p.epoch=epoch_;
+            else p.epoch=0;
         return true;
     }
     bool prefetch(Position position) noexcept
@@ -46,8 +51,26 @@ public:
         return true;
     }
 
-    // A discontinuity invalidates old pages automatically. For a seek whose
-    // next position equals expected_, call seek() explicitly before priming.
+    // Explicit cold-seek handshake: call prepareSeek once, poll seekReady
+    // outside the audible transport decision, then render the landing block.
+    // No waiting here. Not a promise of instant unannounced disk seeks.
+    bool prepareSeek(Position position) noexcept
+    {
+        if(exhausted_||position<0||position==maxPosition)return false;
+        return seek()&&prefetch(position);
+    }
+    bool seekReady(Position start,int count) noexcept
+    {
+        if(start<0||count<=0||count>maxCallback||maxPosition-start<count)return false;
+        if(!prefetch(start))return false;
+        const auto* first=resident(pageStart(start));
+        const auto* last=resident(pageStart(start+count-1));
+        return first&&last&&!first->failed&&!last->failed;
+    }
+
+    // A discontinuity invalidates old in-flight requests automatically,
+    // preserving only verified immutable resident PCM. For an explicit seek
+    // whose next position equals expected_, call seek() before priming.
     RenderResult render(Position start,int count,float* left,float* right,int capacity) noexcept
     {
         if(!left||!right||left==right||start<0||count<=0||count>maxCallback||
