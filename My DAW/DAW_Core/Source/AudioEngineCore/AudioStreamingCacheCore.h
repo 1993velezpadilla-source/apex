@@ -4,6 +4,8 @@
 #include <atomic>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <stdexcept>
 
 namespace DAW {
 // Bounded SPSC PCM handoff. One audio owner submits AND consumes; one
@@ -17,7 +19,14 @@ public:
     struct Key { std::uint64_t epoch=0; std::int64_t start=0; int count=0; };
     enum class Status { invalid, pending, complete, padded, failed, stale };
     struct Result { Status status=Status::invalid; int decodedFrames=0; };
-    AudioStreamingCacheCore()=default;
+    static constexpr std::size_t pcmFloats=slotCount*maxFrames*2u;
+    AudioStreamingCacheCore():owned_(new float[pcmFloats]{}),pcm_(owned_.get()){bind();}
+    // Storage lifetime and exclusivity guaranteed by the quiescent owner.
+    AudioStreamingCacheCore(float* pcm,std::size_t count):pcm_(pcm)
+    {
+        if(!pcm||count<pcmFloats)throw std::invalid_argument("stream cache PCM");
+        bind();
+    }
     AudioStreamingCacheCore(const AudioStreamingCacheCore&)=delete;
     AudioStreamingCacheCore& operator=(const AudioStreamingCacheCore&)=delete;
 
@@ -42,12 +51,12 @@ public:
         auto& slot=slots_[work_];
         if(slot.state.load(std::memory_order_acquire)!=queued)return false;
         int n=-1;
-        try { n=decode(slot.key,slot.left.data(),slot.right.data()); }
+        try { n=decode(slot.key,slot.left,slot.right); }
         catch(...) { n=-1; }
         if(n<0||n>slot.key.count)n=-1;
         const int begin=n<0?0:n;
-        std::fill_n(slot.left.data()+begin,slot.key.count-begin,0.f);
-        std::fill_n(slot.right.data()+begin,slot.key.count-begin,0.f);
+        std::fill_n(slot.left+begin,slot.key.count-begin,0.f);
+        std::fill_n(slot.right+begin,slot.key.count-begin,0.f);
         slot.decoded=n;
         slot.state.store(ready,std::memory_order_release);
         work_=next(work_);
@@ -71,8 +80,8 @@ public:
             return {Status::stale,0};
         }
         if(!left||!right||left==right||capacity<slot.key.count)return {};
-        std::copy_n(slot.left.data(),slot.key.count,left);
-        std::copy_n(slot.right.data(),slot.key.count,right);
+        std::copy_n(slot.left,slot.key.count,left);
+        std::copy_n(slot.right,slot.key.count,right);
         const int n=slot.decoded;
         const auto status=n<0?Status::failed:n==slot.key.count?Status::complete:Status::padded;
         release(slot);
@@ -88,7 +97,7 @@ private:
         Key key{};
         Ticket ticket=0;
         int decoded=0;
-        std::array<float,maxFrames> left{},right{};
+        float* left=nullptr;float* right=nullptr;
     };
     static constexpr unsigned next(unsigned i)noexcept{return (i+1u)%slotCount;}
     void release(Slot& slot)noexcept
@@ -96,6 +105,16 @@ private:
         slot.state.store(free,std::memory_order_release);
         read_=next(read_);
     }
+    void bind() noexcept
+    {
+        for(std::size_t i=0;i<slotCount;++i)
+        {
+            slots_[i].left=pcm_+i*2u*maxFrames;
+            slots_[i].right=slots_[i].left+maxFrames;
+        }
+    }
+    std::unique_ptr<float[]> owned_;
+    float* pcm_;
     std::array<Slot,slotCount> slots_{};
     alignas(64) unsigned write_=0,read_=0;
     Ticket issued_=0;
