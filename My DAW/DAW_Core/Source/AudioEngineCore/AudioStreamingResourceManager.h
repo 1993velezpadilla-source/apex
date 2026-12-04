@@ -28,6 +28,7 @@ private:
         Choice choice=Choice::invalid;
         Bytes bytes=0;
         unsigned owners=0;
+        bool exclusive=false;
         std::unique_ptr<float[]> pcm;
     };
     struct State
@@ -94,6 +95,12 @@ public:
     AudioStreamingResourceManager& operator=(const AudioStreamingResourceManager&)=delete;
     // Active leases keep storage alive even if the manager itself is destroyed.
     Lease acquire(std::uint64_t key,const Input& input) noexcept
+    {return acquireImpl(key,input,false);}
+    // Mutable per-playhead cache memory must never be shared.
+    Lease acquireExclusive(std::uint64_t key,const Input& input) noexcept
+    {return acquireImpl(key,input,true);}
+private:
+    Lease acquireImpl(std::uint64_t key,const Input& input,bool exclusive) noexcept
     {
         if(key==0)return {};
         auto& s=*state;
@@ -102,7 +109,9 @@ public:
             auto& e=s.entries[i];
             if(e.pcm&&e.key==key)
             {
-                if(!same(e.input,input)||e.owners==std::numeric_limits<unsigned>::max())return {};
+                if(!same(e.input,input)||e.exclusive!=exclusive||
+                   (exclusive&&e.owners)||e.owners==std::numeric_limits<unsigned>::max())return {};
+                if(exclusive)std::fill_n(e.pcm.get(),std::size_t(e.bytes/sizeof(float)),0.f);
                 ++e.owners;
                 return Lease(state,i);
             }
@@ -126,12 +135,13 @@ public:
         catch(const std::bad_alloc&){return {};}
         if(!pcm)return {};
         auto& e=s.entries[i];
-        e.key=key;e.input=input;e.choice=d.choice;e.bytes=bytes;e.owners=1;
+        e.key=key;e.input=input;e.choice=d.choice;e.bytes=bytes;e.owners=1;e.exclusive=exclusive;
         e.pcm=std::move(pcm);
         s.budget.used+=bytes;
         if(d.choice==Choice::streamCandidate)++s.budget.streams;
         return Lease(state,i);
     }
+public:
     void collectIdle() noexcept{state->collectIdle();}
     Stats stats() const noexcept
     {
