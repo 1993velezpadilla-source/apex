@@ -148,11 +148,38 @@ public:
 
         setOpaque(true);
         setResizable(true,true);
-        // The approved rack presentation is 4:3. Keep the analogue controls
-        // in their native proportions instead of stretching the faceplate.
-        getConstrainer()->setFixedAspectRatio(4.0 / 3.0);
-        setResizeLimits(700,525,1560,1170);
-        setSize(1040,780);
+        advanced_.setName("ADVANCED CONTROLS");
+        advanced_.setClickingTogglesState(true);
+        advanced_.setToggleState(true,juce::dontSendNotification);
+        advanced_.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff202534));
+        advanced_.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff38243d));
+        advanced_.onClick=[this] {
+            advancedOpen_=advanced_.getToggleState();
+            if(!advancedOpen_)
+                valueReadout_.setVisible(false);
+            resized();
+            repaint();
+        };
+        addAndMakeVisible(advanced_);
+        setResizeLimits(200,260,2080,1560);
+        getConstrainer()->setFixedAspectRatio(0.0);
+       #if JUCE_ANDROID
+        if(auto* display=juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        {
+            const auto area=display->userArea;
+            if(area.getHeight()>area.getWidth())
+            {
+                advancedOpen_=false;
+                advanced_.setToggleState(false,juce::dontSendNotification);
+                setSize(juce::jlimit(200,340,juce::roundToInt(area.getWidth()*0.72f)),
+                        juce::jlimit(280,590,area.getHeight()-100));
+            }
+            else setSize(1040,410);
+        }
+        else setSize(320,550);
+       #else
+        setSize(1040,410);
+       #endif
         startTimerHz(30);
     }
 
@@ -168,56 +195,95 @@ public:
         g.saveState();
         const auto scale=faceScale();
         g.addTransform(juce::AffineTransform::scale(scale).translated(
-            (getWidth()-kFaceWidth*scale)*0.5f,
-            (getHeight()-kFaceHeight*scale)*0.5f));
-        drawChassis(g);
-        drawMeter(g);
-        drawBubblegumStrip(g);
-        // Canonical open boot-eye: a SMALL, STATIC branding stamp directly
-        // right of the APEX wordmark in the bottom-left strip. It never
-        // intersects the GR/+4/+10 VU selector or any analogue controls.
-        APEX::Branding::EvoEyeStamp::paint(g, {143.0f, 292.0f, 128.0f, 38.0f});
+            (getWidth()-faceWidth()*scale)*0.5f,
+            (getHeight()-faceHeight()*scale)*0.5f));
+        if(isPortrait())
+        {
+            drawPortraitChassis(g);
+            drawMeter(g,22,58,276,145);
+            if(advancedOpen_) drawPortraitAdvanced(g);
+        }
+        else
+        {
+            drawChassis(g);
+            drawMeter(g,405,45,231,153);
+            if(advancedOpen_)
+            {
+                g.saveState();
+                g.addTransform(juce::AffineTransform::translation(0.0f,30.0f));
+                drawBubblegumStrip(g);
+                APEX::Branding::EvoEyeStamp::paint(g,{143.0f,292.0f,128.0f,38.0f});
+                g.restoreState();
+            }
+        }
         g.restoreState();
     }
 
     void resized() override
     {
-        // Match every JUCE hit target to the same uniform transform used by
-        // paint(); visual positions, gestures and labels remain aligned.
-        gain_.setBounds(faceRect(243,101,119,119));
-        peak_.setBounds(faceRect(684,101,119,119));
-        limit_.setBounds(faceRect(106,158,71,69));
-        power_.setBounds(faceRect(876,164,71,69));
-        meterMode_.setBounds(faceRect(883,65,75,75));
-        voice_.setBounds(faceRect(322,303,144,31));
-        monitor_.setBounds(faceRect(104,340,190,31));
-
-        mix_.setBounds(faceRect(499,310,66,55));
-        emphasis_.setBounds(faceRect(663,310,66,55));
-        drive_.setBounds(faceRect(822,310,66,55));
-        color_.setBounds(faceRect(907,300,77,68));
+        advanced_.setButtonText(advancedOpen_ ? "ADVANCED CONTROLS  -" : "ADVANCED CONTROLS  +");
+        voice_.setVisible(advancedOpen_);
+        monitor_.setVisible(advancedOpen_);
+        mix_.setVisible(advancedOpen_);
+        emphasis_.setVisible(advancedOpen_);
+        drive_.setVisible(advancedOpen_);
+        color_.setVisible(advancedOpen_);
+        if(isPortrait())
+        {
+            gain_.setBounds(faceRect(105,279,110,110));
+            peak_.setBounds(faceRect(105,416,110,110));
+            limit_.setBounds(faceRect(23,227,74,48));
+            meterMode_.setBounds(faceRect(124,225,72,48));
+            power_.setBounds(faceRect(225,227,70,48));
+            advanced_.setBounds(faceRect(5,552,310,32));
+            voice_.setBounds(faceRect(12,606,136,32));
+            monitor_.setBounds(faceRect(184,606,116,32));
+            mix_.setBounds(faceRect(12,660,67,58));
+            emphasis_.setBounds(faceRect(86,660,67,58));
+            drive_.setBounds(faceRect(160,660,67,58));
+            color_.setBounds(faceRect(234,660,67,58));
+        }
+        else
+        {
+            gain_.setBounds(faceRect(243,101,119,119));
+            peak_.setBounds(faceRect(684,101,119,119));
+            limit_.setBounds(faceRect(106,158,71,69));
+            power_.setBounds(faceRect(876,164,71,69));
+            meterMode_.setBounds(faceRect(883,65,75,75));
+            advanced_.setBounds(faceRect(5,283,1030,28));
+            voice_.setBounds(faceRect(322,333,144,31));
+            monitor_.setBounds(faceRect(416,367,48,32));
+            mix_.setBounds(faceRect(499,340,66,55));
+            emphasis_.setBounds(faceRect(663,340,66,55));
+            drive_.setBounds(faceRect(822,340,66,55));
+            color_.setBounds(faceRect(907,330,77,68));
+        }
         if(valueReadout_.isVisible() && activeValueControl_!=nullptr)
             positionValueReadout(*activeValueControl_);
     }
 
 private:
-    static constexpr float kFaceWidth=1040.0f;
-    static constexpr float kFaceHeight=380.0f;
-
+    bool isPortrait() const noexcept { return getHeight()>getWidth()*1.10f; }
+    float faceWidth() const noexcept { return isPortrait()?320.0f:1040.0f; }
+    float faceHeight() const noexcept
+    {
+        return isPortrait()?(advancedOpen_?738.0f:590.0f)
+                           :(advancedOpen_?410.0f:315.0f);
+    }
     float faceScale() const noexcept
     {
-        return juce::jmin(getWidth()/kFaceWidth,getHeight()/kFaceHeight);
+        return juce::jmin(getWidth()/faceWidth(),getHeight()/faceHeight());
     }
 
     juce::Rectangle<int> faceRect(float x,float y,float width,float height) const
     {
         const auto scale=faceScale();
-        const auto offsetX=(getWidth()-kFaceWidth*scale)*0.5f;
-        const auto offsetY=(getHeight()-kFaceHeight*scale)*0.5f;
+        const auto offsetX=(getWidth()-faceWidth()*scale)*0.5f;
+        const auto offsetY=(getHeight()-faceHeight()*scale)*0.5f;
         return {juce::roundToInt(offsetX+x*scale),
                 juce::roundToInt(offsetY+y*scale),
-                juce::jmax(10,juce::roundToInt(width*scale)),
-                juce::jmax(10,juce::roundToInt(height*scale))};
+                juce::jmax(1,juce::roundToInt(width*scale)),
+                juce::jmax(1,juce::roundToInt(height*scale))};
     }
 
     static void label(juce::Graphics& g,const juce::String& t,float x,float y,float w,
@@ -313,51 +379,95 @@ private:
         g.fillEllipse(962,205,11,11);
     }
 
-    void drawMeter(juce::Graphics& g)
+    void drawPortraitChassis(juce::Graphics& g)
     {
-        constexpr float x=405, y=45,w=231,h=153;
-        // Rectangular VU housing, amber glass and dark edge.
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff0f1ed),5,5,
+                                               juce::Colour(0xffb9c0c3),315,548,false));
+        g.fillRoundedRectangle(5,5,310,543,8);
+        g.setColour(juce::Colour(0xff828c91));
+        g.drawRoundedRectangle(5,5,310,543,8,1);
+        for(float x : {17.0f,303.0f})
+            for(float y : {17.0f,536.0f}) screw(g,x,y);
+        label(g,"APEX",40,14,105,30,26,juce::Colour(0xffa12069),true);
+        label(g,"OPTO 2A",146,12,135,19,15,juce::Colour(0xff343b41),true);
+        label(g,"OPTICAL LEVELER",146,30,135,15,9,juce::Colour(0xff626c72));
+        const auto ink=juce::Colour(0xff343b41);
+        label(g,"COMP / LIMIT",8,214,103,16,11,ink,true);
+        label(g,"GR / +4 / +10",110,214,100,16,11,ink,true);
+        label(g,"POWER",224,214,77,16,11,ink,true);
+        const bool active=processor_.getParameterAt(Bypass).getUnits()<0.5f;
+        g.setColour(active?juce::Colour(0xffe94d54):juce::Colour(0xff67666a));
+        g.fillEllipse(295,246,8,8);
+        dialTicks(g,160,334,55);
+        label(g,"GAIN",75,390,170,21,15,ink,true);
+        dialTicks(g,160,471,55);
+        label(g,"PEAK REDUCTION",55,525,210,19,13,ink,true);
+    }
+
+    void drawPortraitAdvanced(juce::Graphics& g)
+    {
+        g.setColour(juce::Colour(0xff101723));
+        g.fillRoundedRectangle(5,588,310,145,8);
+        g.setColour(juce::Colour(0xff9c368b));
+        g.drawRoundedRectangle(5,588,310,145,8,1);
+        const auto ink=juce::Colour(0xffd3dae5);
+        label(g,"VOICE",12,590,136,16,11,ink,true);
+        label(g,"ZERO LATENCY",184,590,116,16,11,ink,true);
+        label(g,processor_.isMonitoringModePendingStop()?"PENDING STOP":"MONITORING",
+              184,637,116,14,9,ink);
+        label(g,"MIX",12,646,67,16,11,ink,true);
+        label(g,"KEY",86,646,67,16,11,ink,true);
+        label(g,"DRIVE",160,646,67,16,11,ink,true);
+        label(g,"COLOR",234,646,67,16,11,ink,true);
+    }
+
+    void drawMeter(juce::Graphics& g,float x,float y,float w,float h)
+    {
         g.setColour(juce::Colour(0xff343e43));
-        g.fillRoundedRectangle(x-6,y-6,w+12,h+12,6.0f);
+        g.fillRoundedRectangle(x-5,y-5,w+10,h+10,6.0f);
         g.setColour(juce::Colour(0xff718087));
-        g.drawRoundedRectangle(x-6,y-6,w+12,h+12,6.0f,2.0f);
+        g.drawRoundedRectangle(x-5,y-5,w+10,h+10,6.0f,2.0f);
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xfffce9b5),x,y,
                                                juce::Colour(0xffbba276),x+w,y+h,false));
         g.fillRect(x,y,w,h);
         g.setColour(juce::Colour(0x66a18055));
-        g.fillRoundedRectangle(x+9,y+8,w-18,h-35,8);
-
-        // Keep the engraved scale and moving needle unobscured by branding.
-        label(g,"APEX",x+79,y+112,w-158,14,11,juce::Colour(0xff7a553a),true);
-        const float pivotX=x+w/2,pivotY=y+132;
-        const float radius=105.0f;
-        for(int i=0;i<=10;++i)
+        g.fillRoundedRectangle(x+8,y+7,w-16,h-25,8);
+        const float pivotX=x+w*0.5f,pivotY=y+h*0.88f;
+        const float radius=juce::jmin(w*0.43f,h*0.69f);
+        const int mode=processor_.getMeterMode();
+        const int maxDb=mode==0?0:3;
+        // One dB per minor tick; every third dB is bold and labelled.
+        // Needle and scale use exactly the same endpoints in each mode.
+        for(int db=-30;db<=maxDb;++db)
         {
-            const float a=(-0.94f+1.88f*i/10.0f);
-            const float x0=pivotX+std::sin(a)*radius;
-            const float y0=pivotY-std::cos(a)*radius;
-            const float x1=pivotX+std::sin(a)*(radius-12.0f);
-            const float y1=pivotY-std::cos(a)*(radius-12.0f);
-            g.setColour(i>7?juce::Colour(0xffb43835):juce::Colour(0xff433d36));
-            g.drawLine(x0,y0,x1,y1,i%2==0?1.6f:0.9f);
-            if(i%2==0)
+            const float a=-1.04f+2.08f*static_cast<float>(db+30)/static_cast<float>(maxDb+30);
+            const bool major=db%3==0;
+            const float inner=radius-(major?12.0f:5.0f);
+            const float x0=pivotX+std::sin(a)*radius,y0=pivotY-std::cos(a)*radius;
+            const float x1=pivotX+std::sin(a)*inner,y1=pivotY-std::cos(a)*inner;
+            const auto ink=juce::Colour(db>=0?0xffb43835:0xff433d36);
+            g.setColour(ink);
+            g.drawLine(x0,y0,x1,y1,major?1.8f:0.7f);
+            if(major)
             {
-                const auto num=juce::String(-20+i*2);
-                label(g,num,x0-15,y0-18,30,14,10,juce::Colour(0xff4b423a));
+                const auto num=(db>0?juce::String("+"):juce::String())+juce::String(db);
+                const float tx=pivotX+std::sin(a)*(radius+11.0f);
+                const float ty=pivotY-std::cos(a)*(radius+11.0f);
+                label(g,num,tx-12,ty-6,24,12,isPortrait()?10.0f:8.5f,ink,true);
             }
         }
-
-        // Anti-phase needle shadows then needle, fully live, no fake motion.
-        const float angle=-0.94f+1.88f*needle_;
-        const float ex=pivotX+std::sin(angle)*101.0f;
-        const float ey=pivotY-std::cos(angle)*101.0f;
+        label(g,"APEX",x+15,y+h*0.60f,w-30,14,12,juce::Colour(0xff7a553a),true);
+        label(g,meterLabel()+" (dB)",x+8,y+h*0.70f,w-16,13,10,
+              juce::Colour(0xff57452f),true);
+        const float angle=-1.04f+2.08f*needle_;
+        const float ex=pivotX+std::sin(angle)*(radius-2.0f);
+        const float ey=pivotY-std::cos(angle)*(radius-2.0f);
         g.setColour(juce::Colour(0x55000000));
         g.drawLine(pivotX+1,pivotY+2,ex+1,ey+2,3.2f);
         g.setColour(juce::Colour(0xff3c3530));
         g.drawLine(pivotX,pivotY,ex,ey,1.8f);
         g.setColour(juce::Colour(0xff4e5351));
         g.fillEllipse(pivotX-6,pivotY-6,12,12);
-        label(g,meterLabel(),x+24,y+169,w-48,20,11,juce::Colour(0xff38454c),true);
     }
 
     void drawBubblegumStrip(juce::Graphics& g)
@@ -379,7 +489,7 @@ private:
         label(g,"COLOR DRIVE",797,289,117,15,10,juce::Colour(0xffd3dae5),true);
         label(g,"COLOR",906,351,101,15,10,juce::Colour(0xffd3dae5),true);
         label(g,"VOICE",318,289,150,14,10,juce::Colour(0xffd3dae5),true);
-        label(g,"ZERO LATENCY / APEX NATIVE",314,334,158,30,9,
+        label(g,processor_.isMonitoringModePendingStop()?"PENDING STOP":"ZERO LATENCY",318,342,98,14,9,
               juce::Colour(0xffb2a4ba));
     }
 
@@ -521,7 +631,7 @@ private:
         if(mode==0)
         {
             const auto reduction=processor_.getGainReductionMeterDb();
-            target=1.0f-juce::jlimit(0.0f,1.0f,reduction/20.0f);
+            target=1.0f-juce::jlimit(0.0f,1.0f,reduction/30.0f);
         }
         else
         {
@@ -530,11 +640,21 @@ private:
             // ballistics/circuit model. Exact analog VU match remains a gate.
             const float zero=mode==1 ? -12.0f : -6.0f;
             const float vu=processor_.getOutputRmsDbfs()-zero;
-            target=juce::jlimit(0.0f,1.0f,(vu+20.0f)/23.0f);
+            target=juce::jlimit(0.0f,1.0f,(vu+30.0f)/33.0f);
         }
         needle_+=(target-needle_)*0.18f;
-        repaint(faceRect(392,31,258,189));
-        repaint(faceRect(948,192,34,40));
+        if(isPortrait())
+        {
+            repaint(faceRect(15,51,290,159));
+            repaint(faceRect(285,235,25,30));
+            if(advancedOpen_) repaint(faceRect(184,637,116,14));
+        }
+        else
+        {
+            repaint(faceRect(392,31,258,181));
+            repaint(faceRect(948,192,34,40));
+            if(advancedOpen_) repaint(faceRect(318,372,98,14));
+        }
     }
 
     OptoProcessor& processor_;
@@ -545,6 +665,8 @@ private:
     double valueReadoutHideAtMs_ = 0.0;
     juce::ComboBox voice_;
     juce::ToggleButton limit_,power_,color_,monitor_;
+    juce::TextButton advanced_;
+    bool advancedOpen_=true;
     float needle_=1.0f;
 };
 

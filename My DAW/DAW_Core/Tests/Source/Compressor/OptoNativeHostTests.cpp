@@ -891,16 +891,16 @@ public:
             if(editor)
             {
                 expectEquals(editor->getWidth(),1040);
-                expectEquals(editor->getHeight(),780);
-                expectEquals(editor->getWidth()*3,editor->getHeight()*4,
-                             "Opto 2A initial editor is 4:3");
+                expectEquals(editor->getHeight(),410);
+                expect(editor->getWidth()>editor->getHeight(),
+                       "Desktop Opto opens as a compact horizontal rack");
                 expect(editor->getNumChildComponents()>=10,
                        "Gain/Peak/VU selector/Limit/Power/parallel/key/color controls");
                 // JUCE 8 defaults to GPU-backed Direct2D native images on Windows.
                 // Headless GitHub runner has no render peer; queued GPU draw
                 // commands produced a fully transparent 1040x780 PNG.
                 // Force CPU-backed image for deterministic screenshot tests.
-                juce::Image screenshot(juce::Image::ARGB,1040,780,true,
+                juce::Image screenshot(juce::Image::ARGB,1040,410,true,
                                         juce::SoftwareImageType{});
                 juce::Graphics graphics(screenshot);
                 // This editor is deliberately NOT attached to a desktop
@@ -923,11 +923,10 @@ public:
                         static_cast<float>(area.getX()), static_cast<float>(area.getY())));
                     child->paint(graphics);
                 }
-                // The original 1040x380 analogue face is centred (200 px
-                // top offset), never nonuniformly stretched to fill 4:3.
-                const auto metal=screenshot.getPixelAt(195,348);
-                const auto lcd=screenshot.getPixelAt(512,310);
-                const auto strip=screenshot.getPixelAt(25,544);
+                // Compact landscape face uses its complete native canvas.
+                const auto metal=screenshot.getPixelAt(195,148);
+                const auto lcd=screenshot.getPixelAt(512,110);
+                const auto strip=screenshot.getPixelAt(25,344);
                 expect(metal.getBrightness()>0.32f,"rack must have silver metal chassis");
                 expect(lcd.getRed()>lcd.getBlue(),"VU meter must have amber glass");
                 expect(strip.getBrightness()<0.30f,"APEX extra controls remain separate");
@@ -945,15 +944,15 @@ public:
                         }
                     return pixels;
                 };
-                expect(countEyePink({143,492,128,38})>15,
+                expect(countEyePink({143,322,128,38})>15,
                        "canonical magenta eye visible beside bottom APEX wordmark");
-                expectEquals(countEyePink({852,248,130,45}),0,
+                expectEquals(countEyePink({852,48,130,45}),0,
                              "VU selector's former eye-overlay area stays clean");
                 const auto screenshots=juce::File::getCurrentWorkingDirectory()
                     .getChildFile("evidence").getChildFile("opto2a_gui");
                 if(screenshots.createDirectory().wasOk())
                 {
-                    const auto name=screenshots.getChildFile("apex_opto2a_reference_face_1040x780_eye_footer.png");
+                    const auto name=screenshots.getChildFile("apex_opto2a_landscape_1040x410.png");
                     auto stream=name.createOutputStream();
                     if(stream!=nullptr)
                     {
@@ -962,6 +961,82 @@ public:
                                "Render rack screenshot artifact");
                         stream->flush();
                     }
+                }
+                beginTest("Opto responsive portrait and collapsible Advanced drawer");
+                const auto control=[&](const char* name)->juce::Component*
+                {
+                    for(int i=0;i<editor->getNumChildComponents();++i)
+                        if(auto* c=editor->getChildComponent(i))
+                            if(c->getName()==name) return c;
+                    return nullptr;
+                };
+                auto* drawer=dynamic_cast<juce::TextButton*>(control("ADVANCED CONTROLS"));
+                auto* gainKnob=control("GAIN");
+                auto* peakKnob=control("PEAK REDUCTION");
+                auto* parallel=control("PARALLEL MIX");
+                expect(drawer!=nullptr && gainKnob!=nullptr && peakKnob!=nullptr && parallel!=nullptr);
+                if(drawer && gainKnob && peakKnob && parallel)
+                {
+                    expect(gainKnob->getX()<peakKnob->getX());
+                    expect(parallel->isVisible());
+                    const auto setDrawer=[&](bool open)
+                    {
+                        drawer->setToggleState(open,juce::dontSendNotification);
+                        if(drawer->onClick) drawer->onClick();
+                    };
+                    setDrawer(false);
+                    expect(!parallel->isVisible(),"Landscape drawer hides real extra controls");
+                    setDrawer(true);
+                    expect(parallel->isVisible());
+
+                    editor->setSize(300,650);
+                    expect(gainKnob->getBounds().getCentreX()==peakKnob->getBounds().getCentreX());
+                    expect(gainKnob->getBottom()<=peakKnob->getY(),"Portrait knobs stack vertically");
+                    const auto checkVisibleBounds=[&]()
+                    {
+                        for(int i=0;i<editor->getNumChildComponents();++i)
+                        {
+                            auto* c=editor->getChildComponent(i);
+                            if(c && c->isVisible())
+                                expect(editor->getLocalBounds().contains(c->getBounds()),
+                                       c->getName()+" remains within editor");
+                        }
+                    };
+                    checkVisibleBounds();
+                    setDrawer(false);
+                    expect(!parallel->isVisible());
+                    checkVisibleBounds();
+                    const auto savePortrait=[&](const char* fileName)
+                    {
+                        juce::Image image(juce::Image::ARGB,300,650,true,juce::SoftwareImageType{});
+                        juce::Graphics gr(image);
+                        editor->paint(gr);
+                        for(int i=0;i<editor->getNumChildComponents();++i)
+                        {
+                            auto* child=editor->getChildComponent(i);
+                            if(!child || !child->isVisible()) continue;
+                            const auto area=child->getBounds();
+                            juce::Graphics::ScopedSaveState guard(gr);
+                            gr.reduceClipRegion(area);
+                            gr.addTransform(juce::AffineTransform::translation(
+                                static_cast<float>(area.getX()),static_cast<float>(area.getY())));
+                            child->paint(gr);
+                        }
+                        if(screenshots.createDirectory().wasOk())
+                        {
+                            auto stream=screenshots.getChildFile(fileName).createOutputStream();
+                            if(stream)
+                            {
+                                juce::PNGImageFormat format;
+                                expect(format.writeImageToStream(image,*stream));
+                            }
+                        }
+                    };
+                    savePortrait("apex_opto2a_portrait_closed_300x650.png");
+                    setDrawer(true);
+                    expect(parallel->isVisible());
+                    checkVisibleBounds();
+                    savePortrait("apex_opto2a_portrait_open_300x650.png");
                 }
                 editor->setSize(780,585);
                 expectEquals(editor->getWidth(),780);
