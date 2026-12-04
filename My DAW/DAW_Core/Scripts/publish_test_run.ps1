@@ -2,6 +2,7 @@
 . (Join-Path $PSScriptRoot 'test_result_tools.ps1')
 . (Join-Path $PSScriptRoot 'playlist_readiness.ps1')
 . (Join-Path $PSScriptRoot 'playlist_readiness_v17.ps1')
+. (Join-Path $PSScriptRoot 'playlist_readiness_v18.ps1')
 
 # V12.16: fail closed on missing, malformed or inconsistent predictive
 # graph evidence. Scope is the full suite, APEX.Arrangement, or an exact
@@ -281,6 +282,16 @@ try {
     $counts = Read-ApexTestResults -Path $resultsPath -Configuration $Configuration
     if ($testExitCode -eq 0 -and $counts.assertionsFailed -eq 0) {
         $graphEvidence = Assert-ApexPredictiveGraphEvidence -StdoutPath $stdoutPath -Category $Category -Name $Name
+        $ultraSelected = if ($Name) { $Name -eq 'playlist.pitch.startup.graph.multiclip.cached.ultra.stress' } else { (-not $Category) -or $Category -eq 'APEX.Arrangement' }
+        if ($ultraSelected) {
+            Test-ApexUltraQualification
+            $ultraRows = @([IO.File]::ReadLines($stdoutPath) | Where-Object { $_.StartsWith('[PLAYLIST-ULTRA-CACHED]',[StringComparison]::Ordinal) })
+            $ultra = Get-ApexUltraQualification -Lines $ultraRows -Configuration $Configuration
+            $ultraPath = Join-Path $runDir 'playlist-ultra-qualification.json'
+            [IO.File]::WriteAllText($ultraPath,($ultra | ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false)))
+            if ($ultra.invalid -or -not $ultra.complete) { throw 'Ultra qualification rejected missing or inconsistent evidence.' }
+            Write-Host "[PLAYLIST-V18-QUALIFICATION] status=$($ultra.status) configuration=$Configuration cells=$($ultra.observedCells)/48 matched_timing=$($ultra.routes[3].timingPassingCells)/12 matched_ready_timing=$($ultra.routes[3].timingAndReadinessPassingCells)/12 production_authorized=$($ultra.productionAuthorized)"
+        }
         $stressRows = @($graphEvidence.legacy)
         if ($stressRows.Count -gt 0) {
             Test-ApexPlaylistReadinessClassifier
@@ -325,7 +336,7 @@ $seedInt = [long]0
 if ($Seed) { $seedInt = if ($Seed -match '^0[xX]') { [Convert]::ToInt64($Seed.Substring(2),16) } else { [long]$Seed } }
 [IO.File]::WriteAllText((Join-Path $runDir 'run-status.json'),([ordered]@{status=$resultStatus;error=$resultsError} | ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
 $artifacts = @()
-foreach ($leaf in @('stdout.txt','stderr.txt','results.json','run-status.json','native-crash.dmp','playlist-readiness.json','playlist-release-qualification.json')) {
+foreach ($leaf in @('stdout.txt','stderr.txt','results.json','run-status.json','native-crash.dmp','playlist-readiness.json','playlist-release-qualification.json','playlist-ultra-qualification.json')) {
     $path = Join-Path $runDir $leaf
     if (Test-Path -LiteralPath $path -PathType Leaf) {
         $artifacts += [ordered]@{path=$leaf;bytes=[long](Get-Item -LiteralPath $path).Length;sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash}
