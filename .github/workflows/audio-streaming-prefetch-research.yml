@@ -1,0 +1,46 @@
+name: Audio streaming prefetch research
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioStreamingPrefetchCore.h'
+      - 'My DAW/DAW_Core/Tests/Research/AudioStreamingPrefetchStress.cpp'
+      - '.github/workflows/audio-streaming-prefetch-research.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [release, asan-ubsan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build C++17 stress harness
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          case "$MODE" in
+            release) flags=(-O3 -DNDEBUG);;
+            asan-ubsan) flags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer);;
+            tsan) flags=(-O1 -g -fsanitize=thread -fno-omit-frame-pointer);;
+          esac
+          g++ -std=c++17 -pthread -Wall -Wextra -Wpedantic "${flags[@]}" 'My DAW/DAW_Core/Tests/Research/AudioStreamingPrefetchStress.cpp' -o "$RUNNER_TEMP/stream-prefetch"
+      - name: Run deterministic prefetch oracle
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: |
+          set -euo pipefail
+          timeout 120 "$RUNNER_TEMP/stream-prefetch" | tee stream-prefetch.log
+          grep -E '^STREAM_PREFETCH callbacks=2073 .*failures=0$' stream-prefetch.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stream-prefetch-${{ matrix.mode }}
+          path: stream-prefetch.log
