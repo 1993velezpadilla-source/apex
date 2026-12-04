@@ -12,7 +12,7 @@ public:
     bool openWav(const juce::File& file)
     {
         if(!reader_.openWav(file))return false;
-        scratch_.setSize(int(reader_.channels()),AudioStreamingCacheCore::maxFrames);
+        scratch_=juce::AudioBuffer<float>(int(reader_.channels()),AudioStreamingCacheCore::maxFrames);
         return true;
     }
     // External PCM must belong exclusively to this session and outlive the
