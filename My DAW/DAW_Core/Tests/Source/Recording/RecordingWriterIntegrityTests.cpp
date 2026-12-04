@@ -1871,7 +1871,10 @@ private:
                 return all;
             });
         };
+        const auto initialPrimeStart=Clock::now();
         if(!prime(0)){expect(false,"initial prime");return;}
+        const double initialPrimeUs=std::chrono::duration<double,std::micro>(Clock::now()-initialPrimeStart).count();
+        double coldSeekUs=0.0;
         std::vector<double> durations(blocks),wakeLate(blocks),completionLate(blocks);
         std::uint64_t lateStarts=0,lateCompletions=0,missingCallbacks=0;
         std::uint64_t missedFrames=0;
@@ -1884,8 +1887,10 @@ private:
             if(b==seekBlock)
             {
                 pos=65536+7;
+                const auto seekStart=Clock::now();
                 if(!prime(pos)){expect(false,"cold seek prime");return;}
                 next=Clock::now();
+                coldSeekUs=std::chrono::duration<double,std::micro>(next-seekStart).count();
             }
             const auto start=Clock::now();
             const double wakeUs=std::max(0.0,std::chrono::duration<double,std::micro>(start-next).count());
@@ -1989,8 +1994,12 @@ private:
             +" p95_wake_late_us="+juce::String(percentile(wakeLate,95),3)
             +" p99_wake_late_us="+juce::String(percentile(wakeLate,99),3)
             +" max_wake_late_us="+juce::String(wakeLate.back(),3)
+            +" p50_completion_late_us="+juce::String(percentile(completionLate,50),3)
+            +" p95_completion_late_us="+juce::String(percentile(completionLate,95),3)
             +" p99_completion_late_us="+juce::String(percentile(completionLate,99),3)
             +" max_completion_late_us="+juce::String(completionLate.back(),3)
+            +" initial_prime_us="+juce::String(initialPrimeUs,3)
+            +" cold_seek_us="+juce::String(coldSeekUs,3)
             +" late_starts="+juce::String(static_cast<juce::int64>(lateStarts))
             +" late_completions="+juce::String(static_cast<juce::int64>(lateCompletions))
             +" missing_callbacks="+juce::String(static_cast<juce::int64>(missingCallbacks))
