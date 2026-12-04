@@ -41,6 +41,7 @@ public:
         testDryCallbackOwnership();
         testDryCaptureWhilePdcWorkersHeld();
         testNativeWriterOverloadPrefix();
+        testNativeMonitorDryIsolation();
         testPunchCaptureWindow();
         testTrackRecordModePersistence();
         testSeekableStreamFailure();
@@ -684,41 +685,41 @@ private:
     // Actual recorder and WAV readback, with independently stalled private
     // PDC work. This exercises recorder isolation, not the device callback
     // or a production parallel scheduler.
+    struct HeldWorkers
+    {
+        std::array<DAW::SoundEngine::ApexPdcDelayLineCore,4> lines;
+        std::array<std::thread,4> threads;
+        std::atomic<unsigned> entered{0}, finished{0};
+        std::atomic<bool> release{false};
+        void start(int n)
+        {
+            for(auto& line:lines){line.prepare(2048);line.setCrossfadeSamples(221);}
+            for(unsigned lane=0;lane<threads.size();++lane)
+                threads[lane]=std::thread([this,lane,n]
+                {
+                    std::array<float,256> l{},r{},outL{},outR{};
+                    l.fill(0.75f);r.fill(-0.75f);
+                    entered.fetch_add(1,std::memory_order_release);
+                    while(!release.load(std::memory_order_acquire))
+                        std::this_thread::sleep_for(std::chrono::microseconds(50));
+                    lines[lane].push(l.data(),r.data(),n);
+                    lines[lane].read(outL.data(),outR.data(),n,0);
+                    finished.fetch_add(1,std::memory_order_release);
+                });
+        }
+        void drain() noexcept
+        {
+            release.store(true,std::memory_order_release);
+            for(auto& t:threads)if(t.joinable())t.join();
+        }
+        ~HeldWorkers(){drain();}
+    };
+
     void testDryCaptureWhilePdcWorkersHeld()
     {
         beginTest("recording.dry-capture.pdc-worker-stall.wav.v1");
         using Clock=std::chrono::steady_clock;
-        using Line=DAW::SoundEngine::ApexPdcDelayLineCore;
         constexpr int blocks=16;
-        struct HeldWorkers
-        {
-            std::array<Line,4> lines;
-            std::array<std::thread,4> threads;
-            std::atomic<unsigned> entered{0}, finished{0};
-            std::atomic<bool> release{false};
-            void start(int n)
-            {
-                for(auto& line:lines){line.prepare(2048);line.setCrossfadeSamples(221);}
-                for(unsigned lane=0;lane<threads.size();++lane)
-                    threads[lane]=std::thread([this,lane,n]
-                    {
-                        std::array<float,256> l{},r{},outL{},outR{};
-                        l.fill(0.75f);r.fill(-0.75f);
-                        entered.fetch_add(1,std::memory_order_release);
-                        while(!release.load(std::memory_order_acquire))
-                            std::this_thread::sleep_for(std::chrono::microseconds(50));
-                        lines[lane].push(l.data(),r.data(),n);
-                        lines[lane].read(outL.data(),outR.data(),n,0);
-                        finished.fetch_add(1,std::memory_order_release);
-                    });
-            }
-            void drain() noexcept
-            {
-                release.store(true,std::memory_order_release);
-                for(auto& t:threads)if(t.joinable())t.join();
-            }
-            ~HeldWorkers(){drain();}
-        };
         const auto sample=[](int channel,int frame)
         {
             return float((frame*7+channel*13)%251-125)/256.0f;
@@ -877,6 +878,142 @@ private:
             for(int ch=0;ch<2;++ch)
                 for(int i=0;i<prefix;++i)
                     expectEquals(decoded.getSample(ch,i),sample(ch,i));
+        }
+    }
+
+    // Read the native post-fader monitor tap while the dry recorder owns
+    // hardware input. The stalled PDC workers are independent test workers.
+    void testNativeMonitorDryIsolation()
+    {
+        beginTest("recording.native-monitor.dry-isolation.pdc-stall.v1");
+        constexpr int blocksPerMode=8;
+        constexpr float dryL=0.25f,dryR=-0.5f;
+        using Clock=std::chrono::steady_clock;
+        struct Tap
+        {
+            int calls=0,count=0;
+            std::array<float,256> left{},right{};
+            static void observe(void* context,const DAW::TrackID&,
+                                const juce::AudioBuffer<float>& processed,
+                                int samples,bool capture)noexcept
+            {
+                auto& self=*static_cast<Tap*>(context);
+                ++self.calls;
+                self.count=samples;
+                if(!capture||samples<0||samples>256||processed.getNumChannels()<2||
+                   processed.getNumSamples()<samples){self.count=-1;return;}
+                for(int i=0;i<samples;++i)
+                {
+                    self.left[static_cast<size_t>(i)]=processed.getSample(0,i);
+                    self.right[static_cast<size_t>(i)]=processed.getSample(1,i);
+                }
+            }
+        };
+        for(int n:{32,64,128,256})
+        {
+            const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getChildFile("apex_monitor_isolation_"+juce::Uuid().toString());
+            struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+            expect(dir.createDirectory().wasOk());
+            juce::Array<juce::File> files;
+            {
+                DAW::ApplicationState state;
+                DAW::TransportController transport(state);
+                DAW::TrackManager tracks;
+                DAW::ClipManager clips;
+                DAW::RoutingGraph routing;
+                DAW::AudioFileManager audioFiles;
+                Tap tap;
+                DAW::AudioEngine engine;
+                DAW::RecordingEngine recorder;
+                tracks.createMasterTrack();
+                engine.setSubsystems(&tracks,&clips,&transport,&routing,&audioFiles);
+                engine.prepare(kSampleRate,n);
+                recorder.setSubsystems(&tracks,nullptr,&transport,nullptr);
+                recorder.setProjectDirectory(dir);
+                recorder.prepare(kSampleRate,n);
+                auto* track=tracks.createTrack("Monitor dry isolation");
+                expect(track!=nullptr);if(!track)continue;
+                track->setArmed(true);
+                track->setRecordMode(DAW::TrackRecordMode::Dry);
+                track->setInputSource(0,false);
+                track->setVolume(0.5f);
+                track->getMonitoringState().setMode(DAW::InputMonitorMode::On);
+                routing.addNode(track->getName(),DAW::RoutingNodeType::Track,track->getID());
+                juce::AudioBuffer<float> input(2,n),output(2,n);
+                for(int i=0;i<n;++i){input.setSample(0,i,dryL);input.setSample(1,i,dryR);}
+                const auto render=[&](int valid)
+                {
+                    engine.setLiveInputBuffer(&input,n,valid);
+                    juce::AudioSourceChannelInfo info(output);
+                    engine.process(info);
+                };
+                // Allow monitor and fader ramps to settle before the take.
+                for(int i=0;i<4096/n;++i)render(2);
+                engine.setPostFaderRecordTap(&tap,&Tap::observe);
+                HeldWorkers workers;
+                workers.start(n);
+                const auto limit=Clock::now()+std::chrono::seconds(5);
+                while(workers.entered.load(std::memory_order_acquire)!=4&&Clock::now()<limit)
+                    std::this_thread::yield();
+                expectEquals(int(workers.entered.load(std::memory_order_acquire)),4);
+                transport.recordWithoutSafetyCheck();
+                expect(recorder.isActivelyRecording());
+                const float gain=0.5f*std::cos(juce::MathConstants<float>::pi*0.25f);
+                for(int b=0;b<blocksPerMode*3;++b)
+                {
+                    // On with valid stereo; On with no valid hardware; On
+                    // with stereo restored. Invalid input must not reuse PCM.
+                    const bool valid=b<blocksPerMode||b>=2*blocksPerMode;
+                    DAW::RecordingEngine::AudioCallbackScope scope(recorder,n);
+                    expect(scope.shouldCapture());
+                    recorder.processBlock(input,n,valid?2:0,scope.shouldCapture());
+                    tap.calls=0;tap.count=0;
+                    engine.setPostFaderRecordCaptureEnabled(scope.shouldCapture());
+                    render(valid?2:0);
+                    engine.setPostFaderRecordCaptureEnabled(false);
+                    expectEquals(tap.calls,valid?1:0);
+                    if(valid&&tap.count==n)
+                    {
+                        for(int i=0;i<n;++i)
+                        {
+                            expectWithinAbsoluteError(tap.left[static_cast<size_t>(i)],dryL*gain,0.002f);
+                            expectWithinAbsoluteError(tap.right[static_cast<size_t>(i)],dryR*gain,0.002f);
+                        }
+                    }
+                    else if(valid)expect(false,"monitor tap has incorrect frame count");
+                    for(int i=0;i<n;++i)
+                    {
+                        expectEquals(input.getSample(0,i),dryL);
+                        expectEquals(input.getSample(1,i),dryR);
+                    }
+                    expectEquals(int(workers.finished.load(std::memory_order_acquire)),0);
+                }
+                transport.stopRecording();
+                expectEquals(int(workers.finished.load(std::memory_order_acquire)),0);
+                engine.setPostFaderRecordTap(nullptr,nullptr);
+                engine.setLiveInputBuffer(nullptr,0,0);
+                dir.getChildFile("Recordings").findChildFiles(files,juce::File::findFiles,false,"*.wav");
+                expectEquals(files.size(),1);
+                workers.drain();
+                expectEquals(int(workers.finished.load(std::memory_order_acquire)),4);
+            }
+            if(files.size()!=1)continue;
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatReader> reader(
+                wav.createReaderFor(files.getReference(0).createInputStream().release(),true));
+            expect(reader!=nullptr);if(!reader)continue;
+            constexpr int totalBlocks=blocksPerMode*3;
+            expectEquals(reader->lengthInSamples,static_cast<juce::int64>(totalBlocks*n));
+            juce::AudioBuffer<float> decoded(2,totalBlocks*n);
+            decoded.clear();
+            expect(reader->read(&decoded,0,totalBlocks*n,0,true,true));
+            for(int i=0;i<totalBlocks*n;++i)
+            {
+                const bool valid=i<blocksPerMode*n||i>=2*blocksPerMode*n;
+                expectWithinAbsoluteError(decoded.getSample(0,i),valid?dryL:0.f,1.0e-4f);
+                expectWithinAbsoluteError(decoded.getSample(1,i),valid?dryR:0.f,1.0e-4f);
+            }
         }
     }
 
