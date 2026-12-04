@@ -1140,6 +1140,11 @@ public:
         bool captureRequested=false,armed=false;
         int captures=0,hits=0,rejected=0;
         juce::AudioBuffer<float> input;
+        // Opt-in diagnostic boundary render: entire safe input is captured
+        // and the standby's first block is advanced outside dispatch.
+        bool cacheBoundary=false,cachedReady=false;
+        int capturedSafe=0;
+        std::array<float,512> cachedLeft{},cachedRight{};
         std::array<float,512> ramp{};
         ArrangementEditor::ClipPitchProcessParams params{};
         std::unique_ptr<ArrangementEditor::ClipIndependentPitchCore> standby;
@@ -1157,11 +1162,51 @@ public:
                 ||input.getNumChannels()<2||input.getNumSamples()<p.startupPreRollSamples
                 ||p.pitchRampLength<0||p.pitchRampLength>count||p.pitchRampLength>512
                 ||(p.pitchRampLength>0&&!p.pitchRampData))return false;
+            if(cacheBoundary&&(count<=0||count>512||safe<=p.startupPreRollSamples
+                ||input.getNumSamples()<safe))return false;
+            cachedReady=false;
+            capturedSafe=cacheBoundary?safe:p.startupPreRollSamples;
             params=p;params.pitchRampData=nullptr;params.startupSeekProfileForTests=nullptr;
             if(p.pitchRampLength>0)std::copy_n(p.pitchRampData,p.pitchRampLength,ramp.data());
-            for(int ch=0;ch<2;++ch)std::copy_n(in[ch],p.startupPreRollSamples,input.getWritePointer(ch));
+            for(int ch=0;ch<2;++ch)std::copy_n(in[ch],capturedSafe,input.getWritePointer(ch));
             frames=count;preRoll=p.startupPreRollSamples;sourceRevision=revision;epoch=transportEpoch;
             ++captures;captureRequested=false;return true;
+        }
+        // Called only by the exclusive standby owner, outside dispatch.
+        // The same captured input and ramp are used for startup and first block.
+        bool prepareCachedBoundaryForTests()
+        {
+            cachedReady=false;
+            if(!cacheBoundary||!standby||captures<=0||frames<=0||frames>512
+                ||preRoll<=0||capturedSafe<=preRoll||capturedSafe>input.getNumSamples()
+                ||input.getNumChannels()<2)return false;
+            auto p=capturedParams();
+            if(!std::isfinite(p.stretchRatio)||p.stretchRatio<0.1||p.stretchRatio>10.0)return false;
+            // Bound the actual core read, including its rounded sub-blocks.
+            const int tail=capturedSafe-preRoll;
+            const double ratio=std::max(0.01,p.stretchRatio);
+            const int need=std::max(1,static_cast<int>(std::llround(double(frames)/ratio)));
+            if(tail<need)return false;
+            for(int offset=0;offset<frames;offset+=32)
+                if(tail<std::max(1,static_cast<int>(std::llround(double(std::min(32,frames-offset))/ratio))))return false;
+            if(standby->prepareStartupSeekForTests(input.getArrayOfReadPointers(),2,p)!=preRoll)return false;
+            p.startupPreRollSamples=0;
+            const float* advanced[]{input.getReadPointer(0)+preRoll,input.getReadPointer(1)+preRoll};
+            float* output[]{cachedLeft.data(),cachedRight.data()};
+            standby->processBlock(advanced,output,2,frames,p);
+            for(int j=0;j<frames;++j)
+                if(!std::isfinite(cachedLeft[static_cast<std::size_t>(j)])||
+                    !std::isfinite(cachedRight[static_cast<std::size_t>(j)]))return false;
+            cachedReady=true;return true;
+        }
+        bool matchesCachedInput(const float* const* in,int safe) const noexcept
+        {
+            if(!cacheBoundary||!cachedReady||safe!=capturedSafe||capturedSafe<=preRoll||
+                capturedSafe>input.getNumSamples())return false;
+            for(int ch=0;ch<2;++ch)
+                if(!std::equal(input.getReadPointer(ch)+preRoll,
+                    input.getReadPointer(ch)+capturedSafe,in[ch]+preRoll))return false;
+            return true;
         }
         bool matches(const float* const* in,int channels,int count,int safe,
                      const ArrangementEditor::ClipPitchProcessParams& p,
@@ -1234,7 +1279,8 @@ public:
         using Pool=PlaylistPreparedGraphPoolForTests;
         using Core=ArrangementEditor::ClipIndependentPitchCore;
         bool requested=false,invalid=false;
-        int attempts=0,commits=0,aborts=0,shadowRenders=0,validated=0;
+        bool useCachedBoundary=false;
+        int attempts=0,commits=0,aborts=0,shadowRenders=0,validated=0,cachedChecks=0;
         std::array<bool,Pool::maxCapacity> seen{},matched{};
         std::array<Core*,Pool::maxCapacity> original{};
         std::array<float,512> left{},right{};
@@ -4996,18 +5042,31 @@ private:
                                                ticket.matches(inPtrs,maxChans,count,inputPlan.safeInputSamples,pitchParams,revision,epoch))
                                             {
                                                 atomicGroup->original[k]=&pitchCore;
-                                                auto q=pitchParams;q.startupPreRollSamples=0;q.startupSeekProfileForTests=nullptr;
-                                                const float* advanced[]{inPtrs[0]+ticket.preRoll,inPtrs[1]+ticket.preRoll};
-                                                float* shadow[]{atomicGroup->left.data(),atomicGroup->right.data()};
-                                                ticket.standby->processBlock(advanced,shadow,2,count,q);
-                                                ++atomicGroup->shadowRenders;shadowSlot=static_cast<int>(k);
+                                                if(atomicGroup->useCachedBoundary)
+                                                {
+                                                    if(ticket.matchesCachedInput(inPtrs,inputPlan.safeInputSamples))
+                                                    {
+                                                        ++atomicGroup->cachedChecks;
+                                                        shadowSlot=static_cast<int>(k);
+                                                    }
+                                                    else atomicGroup->invalid=true;
+                                                }
+                                                else if(!ticket.cacheBoundary)
+                                                {
+                                                    auto q=pitchParams;q.startupPreRollSamples=0;q.startupSeekProfileForTests=nullptr;
+                                                    const float* advanced[]{inPtrs[0]+ticket.preRoll,inPtrs[1]+ticket.preRoll};
+                                                    float* shadow[]{atomicGroup->left.data(),atomicGroup->right.data()};
+                                                    ticket.standby->processBlock(advanced,shadow,2,count,q);
+                                                    ++atomicGroup->shadowRenders;shadowSlot=static_cast<int>(k);
+                                                }
+                                                else atomicGroup->invalid=true;
                                             }
                                             else atomicGroup->invalid=true;
                                         }
                                     }
                                     else if(ticket.captureRequested)
                                         ticket.capture(inPtrs,maxChans,count,inputPlan.safeInputSamples,pitchParams,revision,epoch);
-                                    else if(ticket.armed)
+                                    else if(ticket.armed&&!ticket.cacheBoundary)
                                     {
                                         ticket.armed=false;
                                         auto it=clipPitchCoreMap_.find(clip->getID());
@@ -5034,10 +5093,12 @@ private:
                                 bool equal=candidate.activeInputLeadSamples()==pitchCore.activeInputLeadSamples()
                                     &&candidate.latencySamples()==pitchCore.latencySamples()
                                     &&candidate.getCurrentPitchFactor()==pitchCore.getCurrentPitchFactor();
+                                const auto& expectedL=atomicGroup->useCachedBoundary?preparedTicket->cachedLeft:atomicGroup->left;
+                                const auto& expectedR=atomicGroup->useCachedBoundary?preparedTicket->cachedRight:atomicGroup->right;
                                 for(int j=0;j<count&&equal;++j)
                                     equal=std::isfinite(outPtrs[0][j])&&std::isfinite(outPtrs[1][j])
-                                        &&atomicGroup->left[static_cast<std::size_t>(j)]==outPtrs[0][j]
-                                        &&atomicGroup->right[static_cast<std::size_t>(j)]==outPtrs[1][j];
+                                        &&expectedL[static_cast<std::size_t>(j)]==outPtrs[0][j]
+                                        &&expectedR[static_cast<std::size_t>(j)]==outPtrs[1][j];
                                 atomicGroup->matched[k]=equal;
                                 if(equal)++atomicGroup->validated;else atomicGroup->invalid=true;
                             }
