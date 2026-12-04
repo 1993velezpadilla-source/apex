@@ -8,8 +8,8 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
 - **Date:** 2026-12-03
 - **Host:** Lenovo Legion Go, Windows 11 Home x64 (build 10.0.26200), no VM.
 - **Repository:** https://github.com/1993velezpadilla-source/apex
-- **Base commit:** `3c5d378` (Stage 125 checkpoint).
-- **Working tree:** Stage 126 fingerprint campaign is local. One unrelated newline-only diff remains in `VST3EnumerationDiagnosticCore.h`.
+- **Base commit:** `eea1402` (Stage 126 publish).
+- **Working tree:** Stage 126 published. Broad Windows regression `47278421228` queued. One unrelated newline-only diff remains in `VST3EnumerationDiagnosticCore.h`.
 - **Publish target:** `research/stage116-la2a-silver-rea-bridge` (verified branch).
 
 ### Verified facts
