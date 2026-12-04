@@ -1144,7 +1144,26 @@ public:
         // and the standby's first block is advanced outside dispatch.
         bool cacheBoundary=false,cachedReady=false;
         int capturedSafe=0;
+        std::uint64_t cachedSeal=0;
         std::array<float,512> cachedLeft{},cachedRight{};
+        // Owner-only diagnostic integrity seal, not a production trust boundary.
+        std::uint64_t computeCachedSeal() const noexcept
+        {
+            std::uint64_t hash=14695981039346656037ull;
+            for(int j=0;j<frames;++j)
+            {
+                std::uint32_t l=0,r=0;
+                std::memcpy(&l,&cachedLeft[static_cast<std::size_t>(j)],sizeof(l));
+                std::memcpy(&r,&cachedRight[static_cast<std::size_t>(j)],sizeof(r));
+                hash=(hash^l)*1099511628211ull;
+                hash=(hash^r)*1099511628211ull;
+            }
+            return hash;
+        }
+        bool hasIntactCachedPCM() const noexcept
+        {
+            return cachedReady&&frames>0&&frames<=512&&cachedSeal==computeCachedSeal();
+        }
         std::array<float,512> ramp{};
         ArrangementEditor::ClipPitchProcessParams params{};
         std::unique_ptr<ArrangementEditor::ClipIndependentPitchCore> standby;
@@ -1197,7 +1216,7 @@ public:
             for(int j=0;j<frames;++j)
                 if(!std::isfinite(cachedLeft[static_cast<std::size_t>(j)])||
                     !std::isfinite(cachedRight[static_cast<std::size_t>(j)]))return false;
-            cachedReady=true;return true;
+            cachedSeal=computeCachedSeal();cachedReady=true;return true;
         }
         bool matchesCachedInput(const float* const* in,int safe) const noexcept
         {
@@ -1293,6 +1312,9 @@ public:
         int independentResets=0, independentCalls=0, fallbackCalls=0, startupCalls=0;
         int64_t independentResetTicks=0, inputReadTicks=0, independentTicks=0, fallbackTicks=0;
         int64_t startupTicks=0, startupSamples=0, independentMaxTicks=0, fallbackMaxTicks=0;
+        // Explicit QA-only opt-in; never used by the device callback.
+        bool directCachedPCM=false;
+        int directCachedHits=0,directCachedRejects=0;
         PlaylistNativeDspDiscoveryForTests* nativeDiscovery=nullptr;
         PlaylistPreparedGraphDispatchForTests* preparedDispatch=nullptr;
         PlaylistPreparedGraphPoolForTests* preparedPool=nullptr;
@@ -5019,6 +5041,7 @@ private:
 #endif
                             const auto pitchStart=activeProfile?juce::Time::getHighResolutionTicks():0;
                             auto* renderCore=&pitchCore;
+                            bool usedCachedPCM=false;
                             auto* atomicGroup=activeProfile?activeProfile->atomicGroup:nullptr;
                             int shadowSlot=-1;
                             auto* preparedTicket=activeProfile
@@ -5066,6 +5089,32 @@ private:
                                     }
                                     else if(ticket.captureRequested)
                                         ticket.capture(inPtrs,maxChans,count,inputPlan.safeInputSamples,pitchParams,revision,epoch);
+                                    else if(ticket.armed&&ticket.cacheBoundary&&activeProfile->directCachedPCM)
+                                    {
+                                        // Per-clip, not a group transaction. The fixture owns
+                                        // immutable completed payloads and has drained the worker.
+                                        ticket.armed=false;
+                                        auto it=clipPitchCoreMap_.find(clip->getID());
+                                        if(it!=clipPitchCoreMap_.end()&&it->second.get()==&pitchCore
+                                            &&count>0&&count<=512
+                                            &&ticket.matches(inPtrs,maxChans,count,inputPlan.safeInputSamples,pitchParams,revision,epoch)
+                                            &&ticket.matchesCachedInput(inPtrs,inputPlan.safeInputSamples)
+                                            &&ticket.hasIntactCachedPCM())
+                                        {
+                                            std::copy_n(ticket.cachedLeft.data(),count,outPtrs[0]);
+                                            std::copy_n(ticket.cachedRight.data(),count,outPtrs[1]);
+                                            it->second.swap(ticket.standby);
+                                            renderCore=it->second.get();
+                                            ticket.cachedReady=false;
+                                            pitchParams.startupPreRollSamples=0;
+                                            usedCachedPCM=true;
+                                            ++ticket.hits;++activeProfile->directCachedHits;
+                                        }
+                                        else
+                                        {
+                                            ++ticket.rejected;++activeProfile->directCachedRejects;
+                                        }
+                                    }
                                     else if(ticket.armed&&!ticket.cacheBoundary)
                                     {
                                         ticket.armed=false;
@@ -5085,7 +5134,7 @@ private:
                                     }
                                 }
                             }
-                            renderCore->processBlock(inPtrs, outPtrs, maxChans, count, pitchParams);
+                            if(!usedCachedPCM)renderCore->processBlock(inPtrs, outPtrs, maxChans, count, pitchParams);
                             if(shadowSlot>=0)
                             {
                                 const auto k=static_cast<std::size_t>(shadowSlot);
