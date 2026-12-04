@@ -38,13 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           timeout 120 "$RUNNER_TEMP/stream-playback" | tee stream-playback.log
-          test "$(grep -c '^STREAM_PLAYBACK .*failures=0
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: stream-playback-${{ matrix.mode }}
-          path: stream-playback.log
- stream-playback.log)" -eq 12
+          test "$(grep -c '^STREAM_PLAYBACK .*failures=0$' stream-playback.log)" -eq 12
           for n in 32 64 128 256; do
             for delay in 0 1000 10000; do
               test "$(grep -c "^STREAM_PLAYBACK frames=$n delay_us=$delay callbacks=512 .*failures=0$" stream-playback.log)" -eq 1
