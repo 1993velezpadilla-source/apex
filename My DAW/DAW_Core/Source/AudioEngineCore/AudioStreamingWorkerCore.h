@@ -30,6 +30,13 @@ public:
         scratch_.setDataToReferTo(planes,int(expectedChannels),AudioStreamingCacheCore::maxFrames);
         return true;
     }
+    // Worker-owned diagnostic, only inspect while quiescent on that owner.
+    bool usesScratch(const float* left,const float* right)const noexcept
+    {
+        return reader_.channels()!=0&&scratch_.getNumChannels()==int(reader_.channels())&&
+            scratch_.getReadPointer(0)==left&&
+            (reader_.channels()==1||scratch_.getReadPointer(1)==right);
+    }
     bool serviceOne(AudioStreamingCacheCore& cache)noexcept
     {
         return cache.serviceOne([this](const AudioStreamingCacheCore::Key& key,float* l,float* r)
