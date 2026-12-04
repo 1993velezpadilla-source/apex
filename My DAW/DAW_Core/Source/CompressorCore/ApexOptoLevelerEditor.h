@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include "ApexOptoLevelerProcessor.h"
+#include "ApexOptoVuScale.h"
 #include "../PluginHostCore/ApexEvoEyeStamp.h"
 
 namespace APEX::Compressor
@@ -434,18 +435,15 @@ private:
         g.fillRoundedRectangle(x+8,y+7,w-16,h-25,8);
         const float pivotX=x+w*0.5f,pivotY=y+h*0.88f;
         const float radius=juce::jmin(w*0.43f,h*0.69f);
-        const int mode=processor_.getMeterMode();
-        const int maxDb=mode==0?0:3;
-        // One dB per minor tick; every third dB is bold and labelled.
-        // Needle and scale use exactly the same endpoints in each mode.
-        for(int db=-30;db<=maxDb;++db)
+        // Classic VU scale: spacing follows voltage, not linear dB.
+        // The same conversion drives every tick and the live needle.
+        const auto tick=[&](int db,bool major)
         {
-            const float a=-1.04f+2.08f*static_cast<float>(db+30)/static_cast<float>(maxDb+30);
-            const bool major=db%3==0;
+            const float a=OptoVuScale::angle(OptoVuScale::deflection(static_cast<float>(db)));
             const float inner=radius-(major?12.0f:5.0f);
             const float x0=pivotX+std::sin(a)*radius,y0=pivotY-std::cos(a)*radius;
             const float x1=pivotX+std::sin(a)*inner,y1=pivotY-std::cos(a)*inner;
-            const auto ink=juce::Colour(db>=0?0xffb43835:0xff433d36);
+            const auto ink=juce::Colour(db>0?0xffb43835:0xff433d36);
             g.setColour(ink);
             g.drawLine(x0,y0,x1,y1,major?1.8f:0.7f);
             if(major)
@@ -455,11 +453,13 @@ private:
                 const float ty=pivotY-std::cos(a)*(radius+11.0f);
                 label(g,num,tx-12,ty-6,24,12,isPortrait()?10.0f:8.5f,ink,true);
             }
-        }
+        };
+        for(const int db:OptoVuScale::minorTicks) tick(db,false);
+        for(const int db:OptoVuScale::labels) tick(db,true);
         label(g,"APEX",x+15,y+h*0.60f,w-30,14,12,juce::Colour(0xff7a553a),true);
         label(g,meterLabel()+" (dB)",x+8,y+h*0.70f,w-16,13,10,
               juce::Colour(0xff57452f),true);
-        const float angle=-1.04f+2.08f*needle_;
+        const float angle=OptoVuScale::angle(needle_);
         const float ex=pivotX+std::sin(angle)*(radius-2.0f);
         const float ey=pivotY-std::cos(angle)*(radius-2.0f);
         g.setColour(juce::Colour(0x55000000));
@@ -627,22 +627,15 @@ private:
                 juce::dontSendNotification);
 
         const int mode=processor_.getMeterMode();
-        float target=1.0f;
-        if(mode==0)
-        {
-            const auto reduction=processor_.getGainReductionMeterDb();
-            target=1.0f-juce::jlimit(0.0f,1.0f,reduction/30.0f);
-        }
-        else
-        {
-            // UAD-style nominal calibration +4 dBu=-12 dBFS; +10 is 6 dB
-            // higher. This is a level display, NOT a calibrated true VU
-            // ballistics/circuit model. Exact analog VU match remains a gate.
-            const float zero=mode==1 ? -12.0f : -6.0f;
-            const float vu=processor_.getOutputRmsDbfs()-zero;
-            target=juce::jlimit(0.0f,1.0f,(vu+30.0f)/33.0f);
-        }
-        needle_+=(target-needle_)*0.18f;
+        const float target=mode==0
+            ? OptoVuScale::gainReduction(processor_.getGainReductionMeterDb())
+            : OptoVuScale::output(processor_.getOutputRmsDbfs(),mode);
+        // Output indication already has sample-rate 300 ms ballistics.
+        // Avoid a second GUI filter. Keep GR visual damping and reset when
+        // switching modes so the needle never interpolates between sources.
+        if(mode!=lastMeterMode_ || mode!=0) needle_=target;
+        else needle_+=(target-needle_)*0.18f;
+        lastMeterMode_=mode;
         if(isPortrait())
         {
             repaint(faceRect(15,51,290,159));
@@ -667,7 +660,8 @@ private:
     juce::ToggleButton limit_,power_,color_,monitor_;
     juce::TextButton advanced_;
     bool advancedOpen_=true;
-    float needle_=1.0f;
+    int lastMeterMode_=-1;
+    float needle_=OptoVuScale::deflection(0.0f);
 };
 
 inline juce::AudioProcessorEditor* OptoProcessor::createEditor()
