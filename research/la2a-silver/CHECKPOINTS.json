@@ -38,6 +38,7 @@
     { "stage": 122, "title": "Hosted core CI green", "status": "PASS", "evidence": "workflow runs 47217630564 and 47217653954" },
     { "stage": 123, "title": "PR-dependent Color makeup", "status": "COMPLETE", "evidence": "evidence/stage123/color_trim.json; Color-on -13.73 dB" },
     { "stage": 123, "title": "Zero-latency candidates", "status": "REJECTED", "evidence": "evidence/stage123/zero_candidates.json" },
-    { "stage": 123, "title": "Windows integration dry/latency test fix", "status": "FIXED", "evidence": "evidence/stage123/integration_test.json" }
+    { "stage": 123, "title": "Windows integration dry/latency test fix", "status": "FIXED", "evidence": "evidence/stage123/integration_test.json" },
+    { "stage": 123, "title": "Full APEX Windows Debug+Release integration", "status": "PASS", "evidence": "workflow run 47242349675" }
   ]
 }

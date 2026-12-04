@@ -89,9 +89,11 @@ Comparison inventory for the LA-2A Silver research. Status classification:
   pass-through validation; integration workflow re-triggered.
 - GitHub-hosted `apex-compressor-core` workflow: PASS (push `47217630564`,
   dispatch `47217653954`).
-- Full JUCE/VST3 build and DAW regression: blocked (endpoint protection on local
-  `Scripts/verify_dependencies.ps1`; JUCE not materialized locally).
-- Status: **Partial**.
+- Full APEX Windows Debug + Release integration (JUCE build + Opto 2A Native host)
+  PASSED in GitHub Actions run `47242349675`.
+- Full DAW broad regression certification is still not claimed locally; endpoint
+  protection blocks the local `Scripts/verify_dependencies.ps1`.
+- Status: **Partial** (Windows integration green; broad DAW certification pending).
 
 ## Vocal validation
 
