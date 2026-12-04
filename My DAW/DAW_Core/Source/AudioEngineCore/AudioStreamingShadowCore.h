@@ -19,6 +19,10 @@ public:
     AudioStreamingShadowCore(const ClipID& clip,const juce::AudioBuffer<float>& reference,
                              AudioStreamingPrefetchCore& prefetch)
         : clip_(clip),reference_(&reference),prefetch_(prefetch) {}
+    bool accepts(const ClipID& clip,const juce::AudioBuffer<float>* reference) const noexcept
+    {return reference==reference_&&clip==clip_;}
+    const ClipID& clipId() const noexcept{return clip_;}
+    const AudioStreamingPrefetchCore* controllerIdentity() const noexcept{return &prefetch_;}
     void observe(const ClipID& clip,const juce::AudioBuffer<float>* reference,
                  std::int64_t start,int count) noexcept
     {
@@ -56,5 +60,43 @@ private:
     std::atomic_flag busy_=ATOMIC_FLAG_INIT;
     std::array<float,AudioStreamingPrefetchCore::maxCallback> l_{},r_{};
     Counters counters_{};
+};
+
+// Quiescent-only registry. Each admitted clip owns a distinct controller;
+// sharing a source buffer is allowed, sharing its mutable playhead is not.
+// Caller owns worker/controller/reference lifetimes through detachment.
+class AudioStreamingShadowRegistryCore final
+{
+public:
+    static constexpr unsigned maxSources=8;
+    static constexpr std::size_t pcmBytesPerSource=
+        (AudioStreamingCacheCore::slotCount*AudioStreamingCacheCore::maxFrames+
+         AudioStreamingPrefetchCore::pageCount*AudioStreamingPrefetchCore::pageFrames+
+         AudioStreamingCacheCore::maxFrames+
+         AudioStreamingPrefetchCore::maxCallback)*2*sizeof(float);
+    explicit AudioStreamingShadowRegistryCore(std::size_t pcmBudgetBytes=
+        maxSources*pcmBytesPerSource) noexcept:budget_(pcmBudgetBytes){}
+    bool admitQuiescent(AudioStreamingShadowCore& shadow) noexcept
+    {
+        if(size_>=maxSources||size_>=budget_/pcmBytesPerSource)return false;
+        for(unsigned i=0;i<size_;++i)
+            if(entries_[i]==&shadow||entries_[i]->clipId()==shadow.clipId()||
+               entries_[i]->controllerIdentity()==shadow.controllerIdentity())return false;
+        entries_[size_++]=&shadow;return true;
+    }
+    void clearQuiescent() noexcept{entries_.fill(nullptr);size_=0;}
+    unsigned sizeQuiescent()const noexcept{return size_;}
+    std::size_t reservedPcmBytesQuiescent()const noexcept{return size_*pcmBytesPerSource;}
+    void observe(const ClipID& clip,const juce::AudioBuffer<float>* reference,
+                 std::int64_t start,int count) noexcept
+    {
+        for(unsigned i=0;i<size_;++i)
+            if(entries_[i]->accepts(clip,reference))
+            {entries_[i]->observe(clip,reference,start,count);return;}
+    }
+private:
+    std::array<AudioStreamingShadowCore*,maxSources> entries_{};
+    std::size_t budget_;
+    unsigned size_=0;
 };
 }

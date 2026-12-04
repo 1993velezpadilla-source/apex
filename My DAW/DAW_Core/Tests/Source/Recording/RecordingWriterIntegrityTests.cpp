@@ -40,6 +40,7 @@ public:
         testRecordingFrameCountBoundary();
         testBoundedWavWindowReader();
         testNativeStreamingShadow();
+        testNativeMultiSourceStreamingShadow();
         testNormalRoundtrip();
         testPostFaderFloatWavRetainsHeadroom();
         testPostFaderTakeWritesProcessedAudioAndPreservesClock();
@@ -1503,6 +1504,109 @@ private:
         expect(d.observed>0,"native renderer reaches raw source shadow");
         expect(d.observed==d.matched,"all observed source frames match stereo PCM bitwise");
         expect(d.mismatches==0&&d.missing==0&&d.failed==0&&d.padded==0);
+    }
+
+    void testNativeMultiSourceStreamingShadow()
+    {
+        beginTest("recording.native-streaming.multi-source-shadow.v1");
+        using Registry=DAW::AudioStreamingShadowRegistryCore;
+        using Shadow=DAW::AudioStreamingShadowCore;
+        using Prefetch=DAW::AudioStreamingPrefetchCore;
+        static constexpr int sources=4,n=64,length=8192,callbacks=32;
+        const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("apex_multi_shadow_"+juce::Uuid().toString());
+        struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+        expect(dir.createDirectory().wasOk());
+        juce::TimeSliceThread disk("MultiShadowWriter");disk.startThread();
+        std::array<juce::File,sources> paths;
+        for(int k=0;k<sources;++k)
+        {
+            paths[k]=dir.getChildFile("source_"+juce::String(k)+".wav");
+            DAW::RecordingDiskWriterCore writer;
+            if(!writer.start(paths[k],48000.,2,24,disk,true)){expect(false);return;}
+            juce::AudioBuffer<float> input(2,length);
+            for(int ch=0;ch<2;++ch)
+                for(int i=0;i<length;++i)
+                    input.setSample(ch,i,float((i*7+ch*31+k*53)%251-125)/256.f);
+            const float* ptr[]{input.getReadPointer(0),input.getReadPointer(1)};
+            expect(writer.pushSamples(ptr,length));writer.stop();
+        }
+        disk.stopThread(2000);
+        DAW::ApplicationState state;
+        DAW::TransportController transport(state);
+        DAW::TrackManager tracks;
+        DAW::ClipManager clips;
+        DAW::RoutingGraph routing;
+        DAW::AudioFileManager files;
+        DAW::AudioEngine engine;
+        tracks.createMasterTrack();
+        engine.setSubsystems(&tracks,&clips,&transport,&routing,&files);
+        engine.prepare(48000.,n);
+        std::array<DAW::AudioFileManager::CachedAudioHandle,sources> refs;
+        std::array<std::unique_ptr<Prefetch>,sources> controllers;
+        std::array<std::unique_ptr<Shadow>,sources> shadows;
+        Registry registry(sources*Registry::pcmBytesPerSource);
+        Registry noBudget(Registry::pcmBytesPerSource-1);
+        Registry oneBudget(Registry::pcmBytesPerSource);
+        for(int k=0;k<sources;++k)
+        {
+            auto* track=tracks.createTrack("Streaming "+juce::String(k));
+            auto* clip=clips.createAudioClip("Source "+juce::String(k),paths[k]);
+            expect(track!=nullptr&&clip!=nullptr);if(!track||!clip)return;
+            clip->setTrackID(track->getID());clip->setPlaylistId(track->getMainPlaylistId());
+            clip->setStartPosition(0);clip->setLength(length);
+            clip->setSourceOffset(0);clip->setSourceStartSample(0);clip->setSourceEndSample(length);
+            clip->setTimePitchMode(DAW::TimePitchModeIds::Resample);
+            clip->setTimeStretch(1.f);clip->setReversed(false);
+            routing.addNode(track->getName(),DAW::RoutingNodeType::Track,track->getID());
+            expect(files.loadForClip(clip->getID(),paths[k],false).success);
+            refs[k]=files.getCachedAudioSnapshot(clip->getID());
+            expect(refs[k]!=nullptr);if(!refs[k])return;
+            controllers[k]=std::make_unique<Prefetch>();
+            expect(controllers[k]->prefetch(0));
+            shadows[k]=std::make_unique<Shadow>(clip->getID(),refs[k]->getBufferRef(),*controllers[k]);
+            expect(registry.admitQuiescent(*shadows[k]));
+            expect(!registry.admitQuiescent(*shadows[k]));
+            expect(!noBudget.admitQuiescent(*shadows[k]));
+            expect(oneBudget.admitQuiescent(*shadows[k])==(k==0));
+        }
+        expectEquals(int(registry.sizeQuiescent()),sources);
+        expect(registry.reservedPcmBytesQuiescent()==sources*Registry::pcmBytesPerSource);
+        // A single worker primes all sources in round-robin order.
+        bool opened=true;
+        std::thread worker([&]{
+            std::array<DAW::AudioStreamingWorkerCore,sources> decoders;
+            for(int k=0;k<sources;++k)opened=decoders[k].openWav(paths[k])&&opened;
+            for(int i=0;i<4;++i)
+                for(int k=0;k<sources;++k)decoders[k].serviceOne(controllers[k]->cache());
+        });
+        worker.join();expect(opened);
+        for(auto& p:controllers)expect(p->seekReady(0,n));
+        // Wrong source identity and reused controller must not cross routes.
+        Shadow duplicateController("wrong-clip",refs[1]->getBufferRef(),*controllers[0]);
+        Registry identityRegistry;
+        expect(identityRegistry.admitQuiescent(*shadows[0]));
+        expect(!identityRegistry.admitQuiescent(duplicateController));
+        registry.observe(shadows[0]->clipId(),&refs[1]->getBufferRef(),0,n);
+        expect(shadows[0]->countersQuiescent().observed==0);
+        engine.setStreamingShadowRegistryQuiescent(&registry);
+        transport.play();
+        juce::AudioBuffer<float> output(2,n);
+        for(int b=0;b<callbacks;++b)
+        {
+            transport.setPositionFromAudioThread(b*n);
+            juce::AudioSourceChannelInfo info(output);engine.process(info);
+        }
+        engine.setStreamingShadowRegistryQuiescent(nullptr);
+        for(const auto& shadow:shadows)
+        {
+            const auto d=shadow->countersQuiescent();
+            expect(d.observed>0,"each clip reaches native shadow");
+            expect(d.observed==d.matched);
+            expect(d.mismatches==0&&d.missing==0&&d.failed==0&&d.padded==0);
+        }
+        registry.clearQuiescent();
+        expect(registry.reservedPcmBytesQuiescent()==0);
     }
 
     void testPunchCaptureWindow()

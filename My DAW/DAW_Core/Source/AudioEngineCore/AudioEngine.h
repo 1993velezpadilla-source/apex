@@ -509,7 +509,9 @@ public:
 
     // Research-only. Install/remove while all render owners are quiescent.
     void setStreamingShadowQuiescent(AudioStreamingShadowCore* shadow) noexcept
-    { streamingShadow_=shadow; }
+    { streamingShadow_=shadow; streamingShadowRegistry_=nullptr; }
+    void setStreamingShadowRegistryQuiescent(AudioStreamingShadowRegistryCore* registry) noexcept
+    { streamingShadowRegistry_=registry; streamingShadow_=nullptr; }
 
     void setPostFaderRecordTap(void* context, PostFaderRecordTap tap) noexcept
     {
@@ -1691,6 +1693,7 @@ private:
     int liveInputValidChannels_ = 0;
     void* postFaderRecordContext_ = nullptr;
     AudioStreamingShadowCore* streamingShadow_=nullptr;
+    AudioStreamingShadowRegistryCore* streamingShadowRegistry_=nullptr;
     PostFaderRecordTap postFaderRecordTap_ = nullptr;
     bool postFaderRecordCaptureEnabled_ = false; // set on the device callback thread
 
@@ -4504,7 +4507,7 @@ private:
 
                     // Compare only exact forward 1:1 raw source reads. The
                     // legacy interpolation/mix path always supplies the audio.
-                    if(streamingShadow_ && !useTunedAudio && !clipReversed &&
+                    if((streamingShadow_||streamingShadowRegistry_) && !useTunedAudio && !clipReversed &&
                        count>0 && count<=AudioStreamingPrefetchCore::maxCallback &&
                        std::isfinite(blockStartDelta) && blockStartDelta>=0.0 &&
                        blockStartDelta<=double(srcTotal) && std::floor(blockStartDelta)==blockStartDelta &&
@@ -4513,7 +4516,10 @@ private:
                     {
                         const auto start=sourceStartBound+static_cast<std::int64_t>(blockStartDelta);
                         if(start>=sourceStartBound && start<sourceEndBound && count<=sourceEndBound-start)
-                            streamingShadow_->observe(clip->getID(),srcBuf,start,count);
+                        {
+                            if(streamingShadowRegistry_)streamingShadowRegistry_->observe(clip->getID(),srcBuf,start,count);
+                            else streamingShadow_->observe(clip->getID(),srcBuf,start,count);
+                        }
                     }
 
 #if APEX_AUDIO_DEBUG_LOGS
