@@ -353,5 +353,21 @@
                          "result":  "PASS",
                          "note":  "queued while transport playing/recording; pending state exposed."
                      }
+                 ],
+    "stage126":  [
+                     {
+                         "task":  "Stage 126 harmonic DNA fingerprint",
+                         "result":  "PASS",
+                         "note":  "H2-H15 with phases; H3 within 1-4 dB, H2 +25/-13 dB gap at PR minimum."
+                     },
+                     {
+                         "task":  "Stage 126 Monitoring integration CI",
+                         "result":  "PASS",
+                         "run":  47273456478,
+                         "jobs":  [
+                                      "Debug",
+                                      "Release"
+                                  ]
+                     }
                  ]
 }

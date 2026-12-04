@@ -1,0 +1,53 @@
+﻿{
+    "schema":  "apex.stage126.fpcompare/1",
+    "rows":  [
+                 {
+                     "case":  "pr0_k1000_m12_comp",
+                     "silver_h2_db":  -77.91,
+                     "apex_h2_db":  -52.73,
+                     "silver_h3_db":  -19.39,
+                     "apex_h3_db":  -20.42,
+                     "h2_error_db":  25.18,
+                     "h3_error_db":  -1.03,
+                     "silver_h3_phase":  341.1,
+                     "apex_h3_phase":  337.5,
+                     "h3_phase_error_deg":  -3.6
+                 },
+                 {
+                     "case":  "pr0_k1000_m6_comp",
+                     "silver_h2_db":  -35.10,
+                     "apex_h2_db":  -48.26,
+                     "silver_h3_db":  -11.31,
+                     "apex_h3_db":  -13.51,
+                     "h2_error_db":  -13.16,
+                     "h3_error_db":  -2.20,
+                     "silver_h3_phase":  161.0,
+                     "apex_h3_phase":  157.5,
+                     "h3_phase_error_deg":  -3.5
+                 },
+                 {
+                     "case":  "pr10_k1000_m12_limit",
+                     "silver_h2_db":  -36.66,
+                     "apex_h2_db":  -39.14,
+                     "silver_h3_db":  -49.66,
+                     "apex_h3_db":  -45.85,
+                     "h2_error_db":  -2.48,
+                     "h3_error_db":  3.81,
+                     "silver_h3_phase":  359.6,
+                     "apex_h3_phase":  337.8,
+                     "h3_phase_error_deg":  -21.8
+                 },
+                 {
+                     "case":  "pr10_k1000_m20_limit",
+                     "silver_h2_db":  -31.79,
+                     "apex_h2_db":  -38.20,
+                     "silver_h3_db":  -37.76,
+                     "apex_h3_db":  -43.88,
+                     "h2_error_db":  -6.41,
+                     "h3_error_db":  -6.12,
+                     "silver_h3_phase":  347.6,
+                     "apex_h3_phase":  337.7,
+                     "h3_phase_error_deg":  -9.9
+                 }
+             ]
+}

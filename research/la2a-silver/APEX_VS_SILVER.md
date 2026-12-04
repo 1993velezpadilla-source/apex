@@ -1,5 +1,7 @@
 # APEX Opto 2A Silver vs UADx LA-2A Silver
 
+Final qualification: `research/la2a-silver/FINAL_SONIC_QUALIFICATION.md`.
+
 Comparison inventory for the LA-2A Silver research. Status classification:
 
 - **Implemented** - verified and accepted into APEX source.
@@ -63,11 +65,14 @@ Comparison inventory for the LA-2A Silver research. Status classification:
 ## Harmonic engine (Color)
 
 - Discovered: H2-H10 grids; low-frequency H3 dominance, high-frequency H2 dominance.
+  Stage 126 fingerprint (H2-H15 with phases): H3 is matched within 1-4 dB and about
+  22 degrees of phase; H2 at PR minimum is the main gap (+25 dB at -12 dBFS,
+  -13 dB at -6 dBFS).
 - Implemented: PR-dependent drive after-gain saturation plus a PR-dependent makeup
   (0 dB at PR 0.5, +0.5 dB at PR 1.0).
 - Validation: Color off `-20.13 dB`; Color on `-13.73 dB` at PR 1.0 Limit. Color-on
-  still trails Color off; harmonic phase/level mismatch remains.
-- Status: **Partial**.
+  still trails Color off; H2 level dependence remains unmodeled.
+- Status: **Partial** (Color off is the production-calibrated default).
 
 ## REA static architecture
 

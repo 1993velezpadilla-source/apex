@@ -42,6 +42,8 @@
     { "stage": 123, "title": "Full APEX Windows Debug+Release integration", "status": "PASS", "evidence": "workflow run 47242349675" },
     { "stage": 124, "title": "Production signal-path audit + mode parameter/editor toggle", "status": "COMPLETE", "evidence": "SIGNAL_PATH_AUDIT.md; ApexOptoLevelerProcessor.h; ApexOptoLevelerEditor.h" },
     { "stage": 124, "title": "Broad DAW regression + Android ARM64 + real-vocal ABX", "status": "PENDING", "evidence": "NEXT_TASK.md" },
-    { "stage": 125, "title": "Deferred Reference/Monitoring transition safety", "status": "COMPLETE", "evidence": "ApexOptoLevelerProcessor.h; evidence/stage125" }
+    { "stage": 125, "title": "Deferred Reference/Monitoring transition safety", "status": "COMPLETE", "evidence": "ApexOptoLevelerProcessor.h; evidence/stage125" },
+    { "stage": 126, "title": "Harmonic DNA fingerprint + Color gap quantification", "status": "COMPLETE", "evidence": "evidence/stage126; FINAL_SONIC_QUALIFICATION.md" },
+    { "stage": 126, "title": "Monitoring integration certification", "status": "PASS", "evidence": "workflow run 47273456478" }
   ]
 }

@@ -4,12 +4,12 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
 
 ## CURRENT_STATE
 
-- **Stage:** 125 - REA string/xref research, zero-latency experiment, CI green, feature inventory.
+- **Stage:** 126 - REA string/xref research, zero-latency experiment, CI green, feature inventory.
 - **Date:** 2026-12-03
 - **Host:** Lenovo Legion Go, Windows 11 Home x64 (build 10.0.26200), no VM.
 - **Repository:** https://github.com/1993velezpadilla-source/apex
-- **Base commit:** `8b9b75d` (Stage 125 publish).
-- **Working tree:** Stage 125 published. Core CI `47273440348` and Windows integration `47273440659`/`47273456478` are running. One unrelated newline-only diff remains in `VST3EnumerationDiagnosticCore.h`.
+- **Base commit:** `3c5d378` (Stage 125 checkpoint).
+- **Working tree:** Stage 126 fingerprint campaign is local. One unrelated newline-only diff remains in `VST3EnumerationDiagnosticCore.h`.
 - **Publish target:** `research/stage116-la2a-silver-rea-bridge` (verified branch).
 
 ### Verified facts
@@ -111,7 +111,20 @@ Continuity folder shared between OpenCode (local Windows) and ChatGPT.
 - Full broad DAW regression, Android ARM64, real-vocal ABX, and like-for-like UAD CPU
   benchmarking remain open.
 
+### Stage 126 final analog campaign
+
+- Built a phase-aware H2-H15 fingerprint tool and captured fresh Silver PR-minimum
+  and PR 1.0 Limit sines (100/1k/5k, -20/-12/-6 dBFS).
+- H3 matches within 1-4 dB and about 22 degrees of phase; H2 at PR minimum is the
+  remaining gap (+25 dB at -12 dBFS, -13 dB at -6 dBFS). Color off remains the
+  production-calibrated default.
+- Windows integration with the Monitoring parameter PASSED: run `47273456478`
+  (Debug + Release). Broad Windows regression `47273632683` is in progress.
+- Final report: `research/la2a-silver/FINAL_SONIC_QUALIFICATION.md`.
+- Evidence: `research/la2a-silver/evidence/stage126/`.
+
 ### Blockers / gaps
+
 
 
 
