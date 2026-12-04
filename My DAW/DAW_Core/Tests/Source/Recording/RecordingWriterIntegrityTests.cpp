@@ -43,6 +43,7 @@ public:
         testNativeWriterOverloadPrefix();
         testNativeMonitorDryIsolation();
         testMultiTrackVariableRecordingStress();
+        testNativeWriterEnduranceAndReuse();
         testPunchCaptureWindow();
         testTrackRecordModePersistence();
         testSeekableStreamFailure();
@@ -1170,6 +1171,103 @@ private:
                 expectEquals(offset,totalFrames);
             }
         }
+    }
+
+    // Accelerated 30-second audio takes at each rate, reusing the same writer.
+    // The harness paces the producer outside pushSamples and verifies the
+    // finalized file in bounded chunks, never loading the whole take into RAM.
+    void testNativeWriterEnduranceAndReuse()
+    {
+        beginTest("recording.native-writer.endurance-reuse.v1");
+        constexpr int block=1024,seconds=30;
+        const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("apex_record_endurance_"+juce::Uuid().toString());
+        struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+        expect(dir.createDirectory().wasOk());
+        const auto sample=[](int ch,int frame,int take)
+        {
+            // Exact binary fractions; includes float WAV headroom > 0 dBFS.
+            return float((frame*7+ch*31+take*47)%769-384)/256.0f;
+        };
+        juce::TimeSliceThread disk("RecordingEnduranceDisk");
+        disk.startThread();
+        DAW::RecordingDiskWriterCore writer;
+        juce::AudioBuffer<float> input(2,block),decoded(2,block);
+        int take=0;
+        for(int rate:{44100,48000})
+        {
+            ++take;
+            const int total=rate*seconds;
+            const auto file=dir.getChildFile("take_"+juce::String(take)+".wav");
+            if(!writer.start(file,double(rate),2,24,disk,true))
+            {
+                expect(false,"endurance writer starts");continue;
+            }
+            const auto initial=writer.getDiagnosticsSnapshot();
+            expect(initial.pushAttempts==0&&initial.pushAccepted==0&&initial.pushRejected==0);
+            expect(initial.pushSamplesAttempted==0&&initial.pushSamplesAccepted==0&&initial.pushSamplesRejected==0);
+            expectEquals(writer.getSamplesWritten(),0);
+            expect(!writer.hasOverrun());
+            int offset=0,blocks=0;
+            while(offset<total)
+            {
+                const int n=juce::jmin(block,total-offset);
+                for(int ch=0;ch<2;++ch)
+                    for(int i=0;i<n;++i)
+                        input.setSample(ch,i,sample(ch,offset+i,take));
+                const float* channels[]{input.getReadPointer(0),input.getReadPointer(1)};
+                const bool ok=writer.pushSamples(channels,n);
+                expect(ok,"endurance block accepted");
+                if(!ok)break; // Preserve prefix, never retry or skip lost frames.
+                offset+=n;++blocks;
+                if(blocks%64==0||offset==total)
+                {
+                    const auto d=writer.getDiagnosticsSnapshot();
+                    expect(d.pushAttempts==blocks&&d.pushAccepted==blocks&&d.pushRejected==0);
+                    expect(d.pushSamplesAttempted==offset&&d.pushSamplesAccepted==offset&&d.pushSamplesRejected==0);
+                    expectEquals(writer.getSamplesWritten(),offset);
+                    expect(!writer.hasOverrun());
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            expectEquals(offset,total);
+            writer.stop();
+            expect(!writer.isActive());
+            const auto final=writer.getDiagnosticsSnapshot();
+            expect(final.pushSamplesAccepted==total&&final.pushSamplesRejected==0);
+            expect(final.pushAccepted==blocks&&final.pushRejected==0);
+            // A post-stop push must not mutate counters or extend the file.
+            const float* channels[]{input.getReadPointer(0),input.getReadPointer(1)};
+            expect(!writer.pushSamples(channels,1));
+            expect(writer.getDiagnosticsSnapshot().pushAttempts==final.pushAttempts);
+            writer.stop(); // idempotence
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatReader> reader(
+                wav.createReaderFor(file.createInputStream().release(),true));
+            expect(reader!=nullptr);if(!reader)continue;
+            expect(reader->usesFloatingPointData);
+            expectEquals(reader->sampleRate,double(rate));
+            expectEquals(reader->lengthInSamples,static_cast<juce::int64>(total));
+            std::int64_t compared=0,mismatches=0;
+            for(int pos=0;pos<total;pos+=block)
+            {
+                const int n=juce::jmin(block,total-pos);
+                decoded.clear();
+                if(!reader->read(&decoded,0,n,pos,true,true))
+                {
+                    expect(false,"endurance readback succeeds");break;
+                }
+                for(int ch=0;ch<2;++ch)
+                    for(int i=0;i<n;++i)
+                    {
+                        ++compared;
+                        if(decoded.getSample(ch,i)!=sample(ch,pos+i,take))++mismatches;
+                    }
+            }
+            expectEquals(compared,std::int64_t(total)*2);
+            expectEquals(mismatches,std::int64_t(0));
+        }
+        disk.stopThread(2000);
     }
 
     void testPunchCaptureWindow()
