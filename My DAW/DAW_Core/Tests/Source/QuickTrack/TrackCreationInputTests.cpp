@@ -10786,6 +10786,341 @@ public:
 };
 static PlaylistCachedAllocationAuditTests playlistCachedAllocationAuditTests;
 
+class PlaylistContinuousDirectAllocationTests final : public juce::UnitTest
+{
+public:
+    PlaylistContinuousDirectAllocationTests()
+        : juce::UnitTest("playlist.pitch.startup.graph.multiclip.cached.continuous.allocation","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        beginTest("Current-thread allocation interception controls");
+#if !JUCE_ENABLE_ALLOCATION_HOOKS
+        expect(false,"Continuous direct allocation evidence unavailable: JUCE_ENABLE_ALLOCATION_HOOKS");
+        return;
+#else
+        const auto countDirty=[&](int count,const std::function<bool()>& callback)
+        {
+            PlaylistAllocationProbe test(count,callback);
+            PlaylistAllocationProbeRunner runner;
+            runner.setAssertOnFailure(false);
+            juce::Array<juce::UnitTest*> tests;
+            tests.add(&test);
+            runner.runTests(tests,12345);
+            if(runner.getNumResults()!=count||test.dispatchFailures!=0)return -1;
+            int dirty=0;
+            for(int j=0;j<count;++j)
+            {
+                const auto* result=runner.getResult(j);
+                if(!result||result->passes+result->failures!=1)return -1;
+                if(result->failures!=0)++dirty;
+            }
+            return dirty;
+        };
+        const int cleanControl=countDirty(2,[](){return true;});
+        const int positiveControl=countDirty(2,[](){
+            void* (*volatile allocate)(std::size_t)=&::operator new;
+            void (*volatile release)(void*)=&::operator delete;
+            auto* ptr=allocate(32);release(ptr);return true;
+        });
+        expectEquals(cleanControl,0);expectEquals(positiveControl,2);
+        if(cleanControl!=0||positiveControl!=2)return;
+        beginTest("Continuous direct PCM allocation incidence, corrupted and delayed fallback");
+        constexpr int tracks=64,maxActive=8,loops=6,loopLength=1536,sourceFrames=65536;
+        for(int rate:{44100,48000})
+        {
+        using Pool=AudioEngine::PlaylistPreparedGraphPoolForTests;
+        const auto file=writeStereoWav(0.04f,0.05f,sourceFrames,"multiclip_continuous_allocation",true,rate);
+        struct Cleanup { juce::File f; ~Cleanup(){f.getParentDirectory().deleteRecursively();} } cleanup{file};
+        expect(file.existsAsFile());if(!file.existsAsFile())return;
+        for(int frames:{64,128,256})
+            for(int mode=0;mode<2;++mode)
+            {
+                const int blocksPerLoop=loopLength/frames,callbacks=loops*blocksPerLoop;
+                const int activeCount=mode==0?4:8;
+                std::vector<float> reference(static_cast<std::size_t>(callbacks*frames*2));
+                for(int route=0;route<4;++route)
+                {
+                    EngineHarness h(rate);
+                    std::array<AudioClip*,maxActive> active{};
+                    for(int k=0;k<tracks;++k)
+                    {
+                        auto* track=h.addTrack("Multi-clip "+juce::String(k));
+                        auto* clip=h.clips.createAudioClip("Multi-clip PCM",file);
+                        expect(track&&clip);if(!track||!clip)return;
+                        const auto loaded=h.audioFiles.loadForClip(clip->getID(),file,true);
+                        expect(loaded.success);if(!loaded.success)return;
+                        clip->setTrackID(track->getID());clip->setPlaylistId("main");clip->setPlaylistAudible(true);
+                        clip->setStartPosition(0);clip->setLength(sourceFrames);
+                        clip->setSourceStartSample(0);clip->setSourceEndSample(sourceFrames);
+                        if(k<activeCount)
+                        {
+                            active[static_cast<std::size_t>(k)]=clip;
+                            if((mode+k)%2==0)
+                            {
+                                clip->setTimePitchMode(DAW::TimePitchModeIds::PitchOnly);
+                                clip->setPitchTargetFromUI(2.0f+float(k));
+                            }
+                            else
+                            {
+                                clip->setTimePitchMode(DAW::TimePitchModeIds::Stretch);
+                                clip->setTimeStretch(1.15f+0.05f*float(k));
+                            }
+                        }
+                    }
+                    h.engine.setPlaylistResetReuseForTests(true);
+                    h.transport.play();h.processBlocks(20);h.transport.setPosition(0);
+                    h.transport.setLoopRange(0,loopLength);h.transport.setLooping(true);
+                    juce::AudioBuffer<float> buffer(2,frames);
+                    const juce::AudioSourceChannelInfo range(buffer);
+                    MasterBusEngine master;master.prepare(rate,512);
+                    master.getCeiling().setMode(MasterCeilingCore::Mode::Off);
+                    master.getDither().setMode(MasterDitherCore::Mode::Off);
+                    ClickStateModel clickState;
+                    ClickEngineCore click;click.setSubsystems(&h.transport,&clickState);click.prepare(rate,512);
+                    ControlRoomEngine room;room.prepare(rate,512);
+                    const auto dispatch=[&]{return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);};
+                    for(int i=0;i<loopLength/frames;++i)expect(dispatch());
+                    Pool pool;
+                    std::array<ClipIndependentPitchCore*,Pool::maxCapacity> candidates{};
+                    int duplicates=0,overflow=0;
+                    if(route)
+                    {
+                        expect(pool.bind(nullptr,0)==nullptr);
+                        expect(pool.configureBudget(activeCount,activeCount,1000,100,100));
+                        expectEquals(int(pool.limit()),activeCount);
+                        for(std::size_t k=0;k<pool.limit();++k)
+                        {
+                            auto* t=pool.bind(active[k],0);
+                            expect(t!=nullptr);if(!t)return;
+                            expect(pool.find(active[k])==t);
+                            if(pool.bind(active[k],0)==nullptr)++duplicates;
+                            t->standby=std::make_unique<ClipIndependentPitchCore>();
+                            t->standby->prepare(rate,512,2);
+                            candidates[k]=t->standby.get();
+                            t->input.setSize(2,t->standby->maxInputPreRollSamples()+5120);
+                            t->cacheBoundary=true;
+                            t->captureRequested=true;
+                        }
+                        expect(pool.bind(active.back(),0)==nullptr);
+                    }
+                    using Clock=std::chrono::steady_clock;
+                    struct Lane
+                    {
+                        std::atomic<int> complete{0};
+                        bool prepared=false;
+                        int jobs=0;
+                        std::thread thread;
+                    };
+                    struct Workers
+                    {
+                        std::array<Lane,Pool::maxCapacity> lanes{};
+                        std::atomic<int> request{0},permitDelayed{0};
+                        std::atomic<bool> stop{false};
+                        void drain() noexcept
+                        {
+                            stop.store(true,std::memory_order_release);
+                            for(auto& w:lanes)if(w.thread.joinable())w.thread.join();
+                        }
+                        ~Workers(){drain();}
+                    } workers;
+                    if(route)for(std::size_t k=0;k<pool.used;++k)
+                    {
+                        workers.lanes[k].thread=std::thread([&,k]{
+                            auto& w=workers.lanes[k];
+                            int handled=0;
+                            while(!workers.stop.load(std::memory_order_acquire))
+                            {
+                                const int gen=workers.request.load(std::memory_order_acquire);
+                                if(gen==handled||(route==3&&gen%2==0&&k==pool.used-1&&
+                                    workers.permitDelayed.load(std::memory_order_acquire)<gen))
+                                {
+                                    std::this_thread::sleep_for(std::chrono::microseconds(100));continue;
+                                }
+                                auto& t=pool.tickets[k];
+                                t.standby->reset();
+                                w.prepared=t.prepareCachedBoundaryForTests();
+                                ++w.jobs;handled=gen;
+                                w.complete.store(gen,std::memory_order_release);
+                            }
+                        });
+                    }
+                    const auto awaitGeneration=[&](int gen,std::size_t count){
+                        const auto limit=Clock::now()+std::chrono::seconds(15);
+                        for(;;)
+                        {
+                            bool complete=true;
+                            for(std::size_t k=0;k<count;++k)
+                                if(workers.lanes[k].complete.load(std::memory_order_acquire)!=gen)complete=false;
+                            if(complete)return true;
+                            if(Clock::now()>=limit)return false;
+                            std::this_thread::sleep_for(std::chrono::microseconds(100));
+                        }
+                    };
+                    int compared=0,failures=0,startups=0,submitted=0,recycled=0,late=0;
+                    int directHits=0,directRejects=0,missed=0;
+                    int dirty=0,dirtyDispatch=0,dirtyScheduler=0,dirtyOverlap=0;
+                    std::array<int,5> classBlocks{},classDirty{};
+                    double maxDelta=0.0;
+                    float peak=0.f;
+                    for(int i=0;i<callbacks;++i)
+                    {
+                        const int gen=i/blocksPerLoop;
+                        const bool boundary=i%blocksPerLoop==0&&gen>0;
+                        const bool delayed=route==3&&gen%2==0;
+                        const bool corrupt=route==2&&gen%2==0;
+                        // Deterministic readiness gate is outside the allocation
+                        // scope. No timing or natural-readiness claim is made.
+                        if(route&&boundary&&!awaitGeneration(gen,delayed?pool.used-1:pool.used))
+                        {expect(false);return;}
+                        if(corrupt&&boundary)pool.tickets[pool.used-1].cachedLeft[0]+=1.0f;
+                        const auto pos=h.transport.getPosition();
+                        AudioEngine::PlaylistGraphProfileForTests profile;
+                        const int dispatchDirty=countDirty(1,[&]{
+                            if(route&&boundary)
+                                for(std::size_t k=0;k<pool.used;++k)
+                                {
+                                    auto& t=pool.tickets[k];
+                                    auto& w=workers.lanes[k];
+                                    if(w.complete.load(std::memory_order_acquire)==gen)
+                                    {
+                                        if(!w.prepared)++failures;
+                                        else t.armed=true;
+                                        candidates[k]=t.standby.get();
+                                    }
+                                    else {++missed;if(!delayed||k!=pool.used-1)++failures;}
+                                }
+                            if(route){profile.preparedPool=&pool;profile.directCachedPCM=true;}
+                            h.engine.setPlaylistGraphProfileForTests(&profile);
+                            const bool ok=dispatch();
+                            h.engine.setPlaylistGraphProfileForTests(nullptr);
+                            return ok;
+                        });
+                        if(dispatchDirty<0){expect(false,"Invalid dispatch allocation probe");return;}
+                        directHits+=profile.directCachedHits;directRejects+=profile.directCachedRejects;
+                        if(h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
+                        startups+=profile.startupCalls;
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                const auto v=buffer.getSample(ch,j);
+                                const auto idx=static_cast<std::size_t>((i*2+ch)*frames+j);
+                                if(!std::isfinite(v)){++failures;continue;}
+                                peak=std::max(peak,std::abs(v));
+                                if(route)
+                                {
+                                    ++compared;
+                                    const auto delta=std::abs(double(v)-double(reference[idx]));
+                                    maxDelta=std::max(maxDelta,delta);
+                                    if(delta>1.0e-5)++failures;
+                                }
+                                else reference[idx]=v;
+                            }
+                        if(route&&boundary)
+                        {
+                            if(profile.directCachedHits!=activeCount-int(delayed||corrupt)||profile.directCachedRejects!=int(corrupt))++failures;
+                            if(delayed)
+                            {
+                                workers.permitDelayed.store(gen,std::memory_order_release);
+                                if(!awaitGeneration(gen,pool.used)){expect(false);return;}
+                                ++late;
+                            }
+                            for(std::size_t k=0;k<pool.used;++k)
+                            {
+                                auto& t=pool.tickets[k];
+                                if(t.armed||t.captureRequested)++failures;
+                                const bool expectedSwap=!((delayed||corrupt)&&k==pool.used-1);
+                                if((t.standby.get()!=candidates[k])!=expectedSwap)++failures;
+                            }
+                        }
+                        // Probe owner-side recycling and publication independently;
+                        // the intentional late-worker drain and PCM oracle are not
+                        // part of the callback allocation scope.
+                        const int schedulerDirty=countDirty(1,[&]{
+                            if(route&&boundary&&gen+1<loops)
+                            {
+                                for(std::size_t k=0;k<pool.used;++k)candidates[k]=pool.tickets[k].standby.get();
+                                ++recycled;++submitted;
+                                workers.request.store(gen+1,std::memory_order_release);
+                            }
+                            if(route&&i==0)
+                            {
+                                for(std::size_t k=0;k<pool.used;++k)
+                                    if(pool.tickets[k].captures!=1)return false;
+                                ++submitted;workers.request.store(1,std::memory_order_release);
+                            }
+                            return true;
+                        });
+                        if(schedulerDirty<0){expect(false,"Invalid scheduler allocation probe");return;}
+                        const int anyDirty=int(dispatchDirty!=0||schedulerDirty!=0);
+                        dirty+=anyDirty;dirtyDispatch+=dispatchDirty;dirtyScheduler+=schedulerDirty;
+                        dirtyOverlap+=int(dispatchDirty!=0&&schedulerDirty!=0);
+                        const auto kind=static_cast<std::size_t>(i==0?0:boundary?(route&&(delayed||corrupt)?2:1):profile.startupCalls>0?3:4);
+                        ++classBlocks[kind];classDirty[kind]+=anyDirty;
+                    }
+                    workers.drain();
+                    int jobs=0;for(const auto& w:workers.lanes)jobs+=w.jobs;
+                    h.engine.setPlaylistResetReuseForTests(false);h.transport.stop();
+                    int captures=0,hits=0,rejected=0;
+                    for(std::size_t k=0;k<pool.used;++k)
+                    {
+                        auto& t=pool.tickets[k];
+                        captures+=t.captures;hits+=t.hits;rejected+=t.rejected;
+                        expectEquals(t.captures,1);
+                        expectEquals(t.hits,loops-1-((route>=2&&k==pool.used-1)?2:0));
+                        expectEquals(t.rejected,(route==2&&k==pool.used-1)?2:0);
+                        expect(!t.armed&&!t.captureRequested);
+                    }
+                    expectEquals(failures,0);expect(peak>1.0e-5f);
+                    expectEquals(int(pool.used),route?activeCount:0);
+                    expectEquals(duplicates,route?activeCount:0);expectEquals(overflow,0);
+                    expectEquals(captures,route?activeCount:0);
+                    expectEquals(submitted,route?loops-1:0);expectEquals(recycled,route?loops-2:0);
+                    expectEquals(jobs,route?activeCount*(loops-1):0);
+                    const int expectedHits=route?activeCount*(loops-1)-(route>=2?2:0):0;
+                    expectEquals(hits,expectedHits);expectEquals(directHits,expectedHits);
+                    expectEquals(rejected,route==2?2:0);expectEquals(directRejects,rejected);
+                    expectEquals(late,route==3?2:0);expectEquals(missed,late);
+                    int classified=0,classifiedDirty=0;
+                    for(std::size_t k=0;k<classBlocks.size();++k)
+                    {
+                        classified+=classBlocks[k];classifiedDirty+=classDirty[k];
+                        expect(classDirty[k]>=0&&classDirty[k]<=classBlocks[k]);
+                    }
+                    expectEquals(classified,callbacks);expectEquals(classifiedDirty,dirty);
+                    expectEquals(dirty,dirtyDispatch+dirtyScheduler-dirtyOverlap);
+                    expectEquals(classBlocks[0],1);expectEquals(classBlocks[2],route>=2?2:0);
+                    expectEquals(classBlocks[1]+classBlocks[2],loops-1);
+                    expectEquals(compared,route?callbacks*frames*2:0);
+                    expectEquals(startups,activeCount*loops-expectedHits);
+                    expect(maxDelta==0.0);
+                    logMessage("[PLAYLIST-CONTINUOUS-DIRECT-ALLOC] rate="+juce::String(rate)+" block="+juce::String(frames)
+                        +" mode="+juce::String(mode)+" route="+juce::String(route)
+                        +" callbacks="+juce::String(callbacks)+" loops=6 captures="+juce::String(captures)
+                        +" submitted="+juce::String(submitted)+" jobs="+juce::String(jobs)
+                        +" recycled="+juce::String(recycled)+" late="+juce::String(late)+" hits="+juce::String(hits)
+                        +" rejected="+juce::String(rejected)+" duplicates="+juce::String(duplicates)
+                        +" overflow="+juce::String(overflow)+" startups="+juce::String(startups)
+                        +" direct_hits="+juce::String(directHits)+" direct_rejects="+juce::String(directRejects)
+                        +" missed="+juce::String(missed)+" active="+juce::String(activeCount)
+                        +" control_clean="+juce::String(cleanControl)+" control_positive="+juce::String(positiveControl)
+                        +" capture_blocks="+juce::String(classBlocks[0])+" boundary_blocks="+juce::String(classBlocks[1])
+                        +" fallback_blocks="+juce::String(classBlocks[2])+" startup_blocks="+juce::String(classBlocks[3])
+                        +" steady_blocks="+juce::String(classBlocks[4])+" dirty_capture="+juce::String(classDirty[0])
+                        +" dirty_boundary="+juce::String(classDirty[1])+" dirty_fallback="+juce::String(classDirty[2])
+                        +" dirty_startup="+juce::String(classDirty[3])+" dirty_steady="+juce::String(classDirty[4])
+                        +" dirty_dispatch="+juce::String(dirtyDispatch)+" dirty_scheduler="+juce::String(dirtyScheduler)
+                        +" dirty_overlap="+juce::String(dirtyOverlap)+" dirty="+juce::String(dirty)+" clean="+juce::String(callbacks-dirty)
+                        +" compared="+juce::String(compared)+" max_delta="+juce::String(maxDelta,9)
+                        +" failures="+juce::String(failures));
+                }
+            }
+        }
+#endif
+    }
+};
+static PlaylistContinuousDirectAllocationTests playlistContinuousDirectAllocationTests;
+
 class PlaylistCallbackPerformanceTests final : public juce::UnitTest
 {
 public:
