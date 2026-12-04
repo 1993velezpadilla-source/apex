@@ -4,6 +4,8 @@ on:
     paths:
       - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioStreamingPrefetchCore.h'
       - 'My DAW/DAW_Core/Tests/Research/AudioStreamingPlaybackStress.cpp'
+      - 'My DAW/DAW_Core/Tests/Research/qualify_streaming_playback.py'
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioStreamingCacheCore.h'
       - '.github/workflows/audio-streaming-playback-research.yml'
   workflow_dispatch:
 permissions:
@@ -44,8 +46,16 @@ jobs:
               test "$(grep -c "^STREAM_PLAYBACK frames=$n delay_us=$delay callbacks=512 .*failures=0$" stream-playback.log)" -eq 1
             done
           done
+      - name: Fail-closed qualification evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 'My DAW/DAW_Core/Tests/Research/qualify_streaming_playback.py' --selftest
+          python3 'My DAW/DAW_Core/Tests/Research/qualify_streaming_playback.py' stream-playback.log | tee stream-qualification.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: stream-playback-${{ matrix.mode }}
-          path: stream-playback.log
+          path: |
+            stream-playback.log
+            stream-qualification.json
