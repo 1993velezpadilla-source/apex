@@ -1512,7 +1512,7 @@ private:
         using Registry=DAW::AudioStreamingShadowRegistryCore;
         using Shadow=DAW::AudioStreamingShadowCore;
         using Prefetch=DAW::AudioStreamingPrefetchCore;
-        constexpr int sources=4,n=64,length=8192,callbacks=32;
+        static constexpr int sources=4,n=64,length=8192,callbacks=32;
         const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
             .getChildFile("apex_multi_shadow_"+juce::Uuid().toString());
         struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
