@@ -4387,6 +4387,8 @@ public:
             const auto dispatch=[&]{return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);};
             for(int i=0;i<loopLength/frames;++i)expect(dispatch());
             int calls=0,startups=0,overflow=0,failures=0,matched=0;
+            int observedCalls=0,observedStarts=0,observedSamples=0;
+            int scopeFailures=0,disabledCallbacks=0;
             std::array<int,4> seen{};
             for(int i=0;i<callbacks;++i)
             {
@@ -4395,8 +4397,23 @@ public:
                 AudioEngine::PlaylistGraphProfileForTests profile;
                 profile.nativeDiscovery=&discovery;
                 h.engine.setPlaylistGraphProfileForTests(&profile);
-                const bool ok=dispatch();
+                AudioEngine::PlaylistNativeShadowCounters native;
+                AudioEngine::PlaylistNativeShadowCounters untouched;
+                bool ok=false;
+                {
+                    const AudioEngine::ScopedPlaylistNativeShadow outer(h.engine,&untouched);
+                    {
+                        const AudioEngine::ScopedPlaylistNativeShadow inner(h.engine,&native);
+                        ok=dispatch();
+                    }
+                }
                 h.engine.setPlaylistGraphProfileForTests(nullptr);
+                if(untouched.independentCalls||untouched.startupCalls||untouched.startupSamples)++scopeFailures;
+                if(native.independentCalls!=static_cast<uint32_t>(profile.independentCalls)
+                    ||native.startupCalls!=static_cast<uint32_t>(profile.startupCalls)
+                    ||native.startupSamples!=static_cast<uint32_t>(profile.startupSamples))++scopeFailures;
+                observedCalls+=int(native.independentCalls);observedStarts+=int(native.startupCalls);
+                observedSamples+=int(native.startupSamples);
                 if(!ok||h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
                 calls+=profile.independentCalls;startups+=profile.startupCalls;
                 overflow+=static_cast<int>(discovery.overflow);
@@ -4415,7 +4432,24 @@ public:
                     for(int j=0;j<frames;++j)
                         if(!std::isfinite(buffer.getSample(ch,j)))++failures;
             }
+            // Scope exit must restore the null observer; a disabled callback
+            // still executes native audio once and leaves prior sinks untouched.
+            AudioEngine::PlaylistNativeShadowCounters disabled;
+            {
+                const AudioEngine::ScopedPlaylistNativeShadow outer(h.engine,&disabled);
+                const AudioEngine::ScopedPlaylistNativeShadow inner(h.engine,nullptr);
+                if(!dispatch())++scopeFailures;
+                ++disabledCallbacks;
+            }
+            if(disabled.independentCalls||disabled.startupCalls||disabled.startupSamples)++scopeFailures;
             h.engine.setPlaylistResetReuseForTests(false);h.transport.stop();
+            expectEquals(scopeFailures,0);expectEquals(observedCalls,calls);
+            expectEquals(observedStarts,startups);expect(observedSamples>0);
+            expectEquals(disabledCallbacks,1);
+            logMessage("[PLAYLIST-PRODUCTION-SHADOW] tracks="+juce::String(tracks)
+                +" callbacks=48 calls="+juce::String(observedCalls)+" startups="+juce::String(observedStarts)
+                +" startup_samples="+juce::String(observedSamples)+" disabled_callbacks="+juce::String(disabledCallbacks)
+                +" scope_failures="+juce::String(scopeFailures));
             expectEquals(overflow,0);expectEquals(failures,0);
             expectEquals(matched,calls);expect(startups>0);
             for(const int n:seen)expect(n>0);
