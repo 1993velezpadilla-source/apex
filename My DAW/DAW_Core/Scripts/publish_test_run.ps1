@@ -11,6 +11,7 @@
 function Assert-ApexPredictiveGraphEvidence {
     param([string]$StdoutPath,[string]$Category,[string]$Name)
     $definitions = @(
+        @{ Tag='CONTINUOUS-DIRECT-ALLOC'; Test='playlist.pitch.startup.graph.multiclip.cached.continuous.allocation'; Fields='rate block mode route callbacks loops captures submitted jobs recycled late hits rejected duplicates overflow startups direct_hits direct_rejects missed active control_clean control_positive capture_blocks boundary_blocks fallback_blocks startup_blocks steady_blocks dirty_capture dirty_boundary dirty_fallback dirty_startup dirty_steady dirty_dispatch dirty_scheduler dirty_overlap dirty clean compared max_delta failures' }
         @{ Tag='EXTENDED-STRESS'; Test='playlist.pitch.startup.graph.multiclip.extended.stress'; Fields='rate block mode route callbacks tracks active captures submitted completed ready missed late overlap hits rejected duplicates overflow startups compared worker_max_us boundary_us startup_other_max_us steady_max_us p50_us p95_us p99_us startup_blocks startup_over steady_over budget_us gate_us overruns max_delta failures' }
         @{ Tag='CACHED-ALLOC'; Test='playlist.pitch.startup.graph.multiclip.cached.allocation'; Fields='block mode route callbacks captures prepared hits rejected duplicates overflow startups attempts commits aborts shadow validated cached control_clean control_positive capture_blocks boundary_blocks startup_blocks steady_blocks dirty_capture dirty_boundary dirty_startup dirty_steady dirty clean compared max_delta failures' }
         @{ Tag='CACHED-BOUNDARY'; Test='playlist.pitch.startup.graph.multiclip.cached.boundary'; Fields='block mode route callbacks captures prepared hits rejected duplicates overflow startups attempts commits aborts shadow validated cached boundary_us prepare_max_us compared max_delta failures' }
@@ -66,14 +67,17 @@ function Assert-ApexPredictiveGraphEvidence {
                 }
                 $r[$key]=$value
             }
-            $extended = $tag -eq 'EXTENDED-STRESS'
+            $continuousAlloc = $tag -eq 'CONTINUOUS-DIRECT-ALLOC'
+            $extended = $tag -eq 'EXTENDED-STRESS' -or $continuousAlloc
             $id = if ($extended) { "$($r.rate)/$($r.block)/$($r.mode)/$($r.route)" } else { "$($r.block)/$($r.mode)/$($r.route)" }
             $validBlock = if ($extended) { $r.block -in @(64,128,256) -and $r.rate -in @(44100,48000) } else { $r.block -in @(64,256) }
-            if (-not $validBlock -or $r.mode -notin @(0,1) -or $r.route -notin @(0,1,2) -or $seen.ContainsKey($id)) {
+            $validRoutes = if ($continuousAlloc) { @(0,1,2,3) } else { @(0,1,2) }
+            if (-not $validBlock -or $r.mode -notin @(0,1) -or $r.route -notin $validRoutes -or $seen.ContainsKey($id)) {
                 throw "Predictive graph evidence $tag : unexpected or duplicate cell $id."
             }
             $seen[$id]=$true
             $cb = switch ($tag) {
+                'CONTINUOUS-DIRECT-ALLOC' { 9216 / $r.block }
                 'EXTENDED-STRESS' { 96 }
                 'ATOMIC-RECYCLE' { 9216 / $r.block }
                 'STRESS64' { 96 }
@@ -91,6 +95,19 @@ function Assert-ApexPredictiveGraphEvidence {
             }
             $active = if ($r.route -eq 0) { 0 } else { 1 }
             switch ($tag) {
+                'CONTINUOUS-DIRECT-ALLOC' {
+                    $a = if ($r.mode -eq 0) {4} else {8}
+                    $fallback = if ($r.route -ge 2) {2} else {0}
+                    $reject = if ($r.route -eq 2) {2} else {0}
+                    $late = if ($r.route -eq 3) {2} else {0}
+                    $hit = 5*$a*$active-$fallback
+                    $ok = $ok -and $r.max_delta -eq 0 -and $r.loops -eq 6 -and $r.active -eq $a -and $r.captures -eq ($a*$active) -and $r.duplicates -eq ($a*$active) -and $r.overflow -eq 0 -and $r.submitted -eq (5*$active) -and $r.jobs -eq (5*$a*$active) -and $r.recycled -eq (4*$active) -and $r.late -eq $late -and $r.missed -eq $late -and $r.hits -eq $hit -and $r.direct_hits -eq $hit -and $r.rejected -eq $reject -and $r.direct_rejects -eq $reject -and $r.startups -eq (6*$a-$hit)
+                    $ok = $ok -and $r.control_clean -eq 0 -and $r.control_positive -eq 2 -and $r.capture_blocks -eq 1 -and $r.fallback_blocks -eq $fallback -and ($r.boundary_blocks+$r.fallback_blocks) -eq 5 -and ($r.capture_blocks+$r.boundary_blocks+$r.fallback_blocks+$r.startup_blocks+$r.steady_blocks) -eq $cb
+                    foreach($kind in @('capture','boundary','fallback','startup','steady')){
+                        $ok = $ok -and $r["dirty_$kind"] -le $r["${kind}_blocks"]
+                    }
+                    $ok = $ok -and ($r.dirty_capture+$r.dirty_boundary+$r.dirty_fallback+$r.dirty_startup+$r.dirty_steady) -eq $r.dirty -and ($r.dirty_dispatch+$r.dirty_scheduler-$r.dirty_overlap) -eq $r.dirty -and $r.dirty_overlap -le $r.dirty_dispatch -and $r.dirty_overlap -le $r.dirty_scheduler -and ($r.dirty+$r.clean) -eq $cb
+                }
                 'EXTENDED-STRESS' {
                     $activeCount = if ($r.mode -eq 0) { 4 } else { 8 }
                     $fullyCovered = if ($r.hits -eq $activeCount) { 1 } else { 0 }
@@ -195,11 +212,12 @@ function Assert-ApexPredictiveGraphEvidence {
             if ($tag -eq 'EXTENDED-STRESS') { $extendedRows += $r }
             if ($tag -eq 'CACHED-ALLOC') { $allocationRows += $r }
         }
-        if ($tag -eq 'EXTENDED-STRESS') {
+        if ($tag -eq 'EXTENDED-STRESS' -or $tag -eq 'CONTINUOUS-DIRECT-ALLOC') {
+            $expectedRoutes = if ($tag -eq 'CONTINUOUS-DIRECT-ALLOC') { @(0,1,2,3) } else { @(0,1,2) }
             foreach ($rate in @(44100,48000)) {
                 foreach ($block in @(64,128,256)) {
                     foreach ($mode in @(0,1)) {
-                        foreach ($route in @(0,1,2)) {
+                        foreach ($route in $expectedRoutes) {
                             if (-not $seen.ContainsKey("$rate/$block/$mode/$route")) {
                                 throw "Predictive graph evidence $tag : missing cell $rate/$block/$mode/$route."
                             }
@@ -207,7 +225,8 @@ function Assert-ApexPredictiveGraphEvidence {
                     }
                 }
             }
-            Write-Host "[PLAYLIST-STRICT-GATE] suite=$tag cells=36/36"
+            $expectedCount = 12*$expectedRoutes.Count
+            Write-Host "[PLAYLIST-STRICT-GATE] suite=$tag cells=$expectedCount/$expectedCount"
         } else {
             foreach ($block in @(64,256)) {
                 foreach ($mode in @(0,1)) {
@@ -375,6 +394,7 @@ if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
     # Bounded, allowlisted diagnostic records; never print arbitrary stdout.
     try {
         $diagnosticPatterns = @(
+            @{ Name='CONTINUOUS-DIRECT-ALLOC'; Max=48; Pattern='^\[PLAYLIST-CONTINUOUS-DIRECT-ALLOC\] rate=(44100|48000) block=(64|128|256) mode=[01] route=[0123] callbacks=(144|72|36) loops=6 captures=[0-9]+ submitted=[0-9]+ jobs=[0-9]+ recycled=[0-9]+ late=[0-9]+ hits=[0-9]+ rejected=[0-9]+ duplicates=[0-9]+ overflow=[0-9]+ startups=[0-9]+ direct_hits=[0-9]+ direct_rejects=[0-9]+ missed=[0-9]+ active=[0-9]+ control_clean=[0-9]+ control_positive=[0-9]+ capture_blocks=[0-9]+ boundary_blocks=[0-9]+ fallback_blocks=[0-9]+ startup_blocks=[0-9]+ steady_blocks=[0-9]+ dirty_capture=[0-9]+ dirty_boundary=[0-9]+ dirty_fallback=[0-9]+ dirty_startup=[0-9]+ dirty_steady=[0-9]+ dirty_dispatch=[0-9]+ dirty_scheduler=[0-9]+ dirty_overlap=[0-9]+ dirty=[0-9]+ clean=[0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
             @{ Name='PRIMED-CACHED'; Max=36; Pattern='^\[PLAYLIST-PRIMED-CACHED\] rate=(44100|48000) block=(64|128|256) mode=[01] route=[012] workers=(0|2) active=(4|8) adaptive=[01] observed=[0-9]+ deferred=[0-9]+ expired=[0-9]+ estimate_max_us=[0-9]+[.,][0-9]+ callbacks=(144|72|36) loops=6 captures=[0-9]+ submitted=[0-9]+ jobs=[0-9]+ ready=[0-9]+ missed=[0-9]+ hits=[0-9]+ rejected=[0-9]+ startups=[0-9]+ prepare_failures=[0-9]+ budget_us=[0-9]+[.,][0-9]+ boundary_overruns=[0-9]+ overruns=[0-9]+ callback_max_us=[0-9]+[.,][0-9]+ boundary_max_us=[0-9]+[.,][0-9]+ worker_total_us=[0-9]+[.,][0-9]+ schedule_lag_max_us=[0-9]+[.,][0-9]+ owner_max_us=[0-9]+[.,][0-9]+ owner_p99_us=[0-9]+[.,][0-9]+ scheduler_max_us=[0-9]+[.,][0-9]+ owner_overruns=[0-9]+ absolute_misses=[0-9]+ boundary_misses=[0-9]+ steady_misses=[0-9]+ max_consecutive_misses=[0-9]+ elapsed_paced_us=[0-9]+[.,][0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+ primed=[0-9]+ initial_hits=[0-9]+ initial_rejects=[0-9]+ initial_prepare_us=[0-9]+[.,][0-9]+ preflight_us=[0-9]+[.,][0-9]+\z' }
             @{ Name='RESIDUAL-STAGES'; Max=144; Pattern='^\[PLAYLIST-RESIDUAL-STAGES\] rate=(44100|48000) block=(64|128|256) mode=[01] route=[012] kind=[0-3] blocks=[0-9]+ overruns=[0-9]+ absolute_misses=[0-9]+ startups=[0-9]+ worst_index_plus_one=[0-9]+ owner_us=[0-9]+[.,][0-9]+ graph_us=[0-9]+[.,][0-9]+ read_us=[0-9]+[.,][0-9]+ reset_us=[0-9]+[.,][0-9]+ startup_us=[0-9]+[.,][0-9]+ independent_us=[0-9]+[.,][0-9]+ fallback_us=[0-9]+[.,][0-9]+ click_us=[0-9]+[.,][0-9]+ master_us=[0-9]+[.,][0-9]+ monitor_us=[0-9]+[.,][0-9]+\z' }
             @{ Name='ULTRA-CACHED'; Max=48; Pattern='^\[PLAYLIST-ULTRA-CACHED\] rate=(44100|48000) block=(64|128|256) mode=[01] route=[0123] workers=(0|2|4|8) active=(4|8) adaptive=[01] observed=[0-9]+ deferred=[0-9]+ expired=[0-9]+ estimate_max_us=[0-9]+[.,][0-9]+ callbacks=(576|288|144) loops=24 captures=[0-9]+ submitted=[0-9]+ jobs=[0-9]+ ready=[0-9]+ missed=[0-9]+ hits=[0-9]+ rejected=[0-9]+ startups=[0-9]+ prepare_failures=[0-9]+ budget_us=[0-9]+[.,][0-9]+ boundary_overruns=[0-9]+ overruns=[0-9]+ callback_max_us=[0-9]+[.,][0-9]+ boundary_max_us=[0-9]+[.,][0-9]+ worker_total_us=[0-9]+[.,][0-9]+ schedule_lag_max_us=[0-9]+[.,][0-9]+ owner_max_us=[0-9]+[.,][0-9]+ owner_p99_us=[0-9]+[.,][0-9]+ scheduler_max_us=[0-9]+[.,][0-9]+ owner_overruns=[0-9]+ absolute_misses=[0-9]+ boundary_misses=[0-9]+ steady_misses=[0-9]+ max_consecutive_misses=[0-9]+ elapsed_paced_us=[0-9]+[.,][0-9]+ compared=[0-9]+ max_delta=[0-9]+[.,][0-9]+ failures=[0-9]+\z' }
