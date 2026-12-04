@@ -98,8 +98,9 @@ not `-35.10 dB`. APEX is within `0.95 dB` for H2 and `2.94 dB` for H3.
 - Core CI on `9d9af65`: PASS (`47283828184`, MSVC + ASAN/UBSAN).
 - Windows Debug+Release integration on `9d9af65`: PASS (`47283828137`, both
   live APEX Native host jobs and project state).
-- Broad Windows Release on docs head `06b88e7`: first attempt failed only in
-  unrelated `plugin.sandbox.real-vst3-module-isolation.v1` milestone ordering;
-  rerun attempt 2 is in progress (`47284425846`).
-- Repository checks PASS (`47284425749`, `47284137418`, `47283846085`).
-- Do not declare FULL GREEN until the broad rerun and external gates pass.
+- Broad Windows Release: PASS after retry (`47321206035`, 53m, complete suite).
+  The earlier attempt failed only in the unrelated plugin-sandbox milestone test.
+- Repository checks PASS (`47321206115`).
+- Windows CI gates are green on `44cf001`; overall not FULL GREEN: core, Debug+Release integration, broad
+  Release suite, repository checks. External gates (authorized-vocal ABX, Android
+  ARM64, complete-plugin CPU comparison) remain pending.

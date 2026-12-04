@@ -283,8 +283,8 @@
                         {
                             "stage":  126.1,
                             "title":  "Hosted CI on Stage 126.1 commit",
-                            "status":  "PASS_CORE_INTEGRATION",
-                            "evidence":  "core 47283828184 PASS; integration 47283828137 Debug+Release PASS; broad 47284425846 rerun attempt 2 in progress; repo checks PASS"
+                            "status":  "PASS",
+                            "evidence":  "core 47283828184 PASS; integration 47283828137 Debug+Release PASS; broad Windows 47321206035 PASS after retry; repository checks 47321206115 PASS"
                         },
                         {
                             "stage":  126.1,

@@ -80,6 +80,8 @@ tested behaviorally first.
 
 Standalone MSVC tests: 11/11 PASS. Hosted core CI `47283828184` PASS (MSVC +
 ASAN/UBSAN). Hosted Windows Debug+Release integration `47283828137` PASS (live APEX
-Native host and project state). Broad Windows attempt 1 failed only in the unrelated
-plugin-sandbox milestone-ordering test; rerun `47284425846` attempt 2 is in progress.
-Do not declare FULL GREEN until that rerun and the pending external gates pass.
+Native host and project state). Broad Windows Release `47321206035` PASS after a
+retry; the first attempt failed only in the unrelated plugin-sandbox milestone test.
+Repository checks `47321206115` PASS. Windows CI gates are green on `44cf001`;\noverall certification is not FULL GREEN until the external gates pass.
+Authorized-vocal ABX, Android ARM64 and complete-plugin CPU comparison remain
+external pending gates.

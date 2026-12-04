@@ -441,9 +441,9 @@
                        },
                        {
                            "task":  "Stage 126.1 broad Windows regression",
-                           "result":  "RETRY",
-                           "run":  47284425846,
-                           "note":  "attempt 1 failed in unrelated plugin sandbox milestone ordering; attempt 2 in progress"
+                           "result":  "PASS",
+                           "run":  47321206035,
+                           "note":  "attempt 1 flaked in unrelated plugin sandbox milestone ordering; retry passed complete suite (53m)"
                        }
                    ]
 }
