@@ -15,6 +15,21 @@ public:
         scratch_.setSize(int(reader_.channels()),AudioStreamingCacheCore::maxFrames);
         return true;
     }
+    // External PCM must belong exclusively to this session and outlive the
+    // reader. Attach on the worker/control thread before any service calls.
+    bool openWavPooled(const juce::File& file,float* left,float* right,int capacity,
+                       std::int64_t expectedFrames,unsigned expectedChannels)
+    {
+        reader_.close();
+        if(!left||!right||left==right||capacity<AudioStreamingCacheCore::maxFrames||
+           expectedFrames<=0||(expectedChannels!=1&&expectedChannels!=2))return false;
+        if(!reader_.openWav(file))return false;
+        if(reader_.length()!=expectedFrames||reader_.channels()!=expectedChannels)
+        {reader_.close();return false;}
+        float* planes[]{left,right};
+        scratch_.setDataToReferTo(planes,int(expectedChannels),AudioStreamingCacheCore::maxFrames);
+        return true;
+    }
     bool serviceOne(AudioStreamingCacheCore& cache)noexcept
     {
         return cache.serviceOne([this](const AudioStreamingCacheCore::Key& key,float* l,float* r)
