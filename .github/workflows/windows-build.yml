@@ -50,6 +50,19 @@ jobs:
           } else {
             .\Scripts\prepare_ci.ps1
           }
+      - name: Verify independent fixture header generation
+        if: startsWith(github.head_ref, 'research/rea-v1-45-27-canonical') || startsWith(github.ref_name, 'research/rea-v1-45-27-canonical')
+        run: |
+          $contract = Get-Content -LiteralPath 'Dependencies/apex-windows-dependencies.json' -Raw | ConvertFrom-Json
+          $juce = Join-Path (Get-Location).Path $contract.juce.rootRelativeToRepository
+          .\Scripts\verify_isolated_fixture_generation.ps1 -Projucer (Join-Path $juce 'Projucer.exe') -OutputRoot (Join-Path $env:RUNNER_TEMP 'apex-isolated-fixtures')
+      - name: Preserve isolated fixture identity evidence
+        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-27-canonical') || startsWith(github.ref_name, 'research/rea-v1-45-27-canonical'))
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-isolated-fixture-identities
+          path: ${{ runner.temp }}/apex-isolated-fixtures/**/isolated-fixture-evidence.json
+          if-no-files-found: warn
       - name: Source audit - dependencies
         if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')
         run: .\Scripts\audit_ci_source.ps1 -Stage dependencies
@@ -164,7 +177,7 @@ jobs:
       - name: Run complete test suite
         id: native_tests
         run: |
-          if (([string]$env:GITHUB_HEAD_REF).StartsWith('research/rea-v1-45-27-clean-source-v1-45-29') -or ([string]$env:GITHUB_REF_NAME).StartsWith('research/rea-v1-45-27-clean-source-v1-45-29')) {
+          if (([string]$env:GITHUB_HEAD_REF).StartsWith('research/rea-v1-45-27') -or ([string]$env:GITHUB_REF_NAME).StartsWith('research/rea-v1-45-27')) {
             $env:APEX_TEST_VISUAL_ROOT = Join-Path $env:RUNNER_TEMP 'apex-native-visual'
             $env:C4_PREVIEW_DIR = Join-Path $env:APEX_TEST_VISUAL_ROOT 'evidence/renderpacks/C4_PHASE7_PREVIEW'
             $env:APEX_LIMITER_PREVIEW_DIR = Join-Path $env:APEX_TEST_VISUAL_ROOT 'evidence/renderpacks/APEX_LIMITER_NATIVE'
@@ -225,7 +238,7 @@ jobs:
             ${{ runner.temp }}/apex-generated-input-audit/*.patch
           if-no-files-found: warn
       - name: Preserve isolated native visual outputs
-        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-27-clean-source-v1-45-29') || startsWith(github.ref_name, 'research/rea-v1-45-27-clean-source-v1-45-29'))
+        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27'))
         uses: actions/upload-artifact@v4
         with:
           name: apex-native-visual-${{ github.sha }}
