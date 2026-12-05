@@ -63,6 +63,17 @@ foreach ($record in $records) {
         (Get-FileHash -LiteralPath $record.Defines -Algorithm SHA256).Hash -cne $record.DefinesHash) {
         throw "Isolated generated header changed: $($record.Name)"
     }
+    $build = Join-Path (Split-Path -Parent $record.Project) 'Builds/VisualStudio2026'
+    foreach ($target in @('SharedCode','VST3')) {
+        $projectFile = Join-Path $build ($record.Name + '_' + $target + '.vcxproj')
+        [xml]$vcx = Get-Content -LiteralPath $projectFile -Raw
+        $defs = @($vcx.SelectNodes("//*[local-name()='ClCompile' or local-name()='ResourceCompile']/*[local-name()='PreprocessorDefinitions']") | ForEach-Object { $_.InnerText } | Where-Object { $_ -match 'JucePlugin_PluginCode=' })
+        if ($defs.Count -eq 0) { throw "Missing isolated compiler identity: $projectFile" }
+        foreach ($line in $defs) {
+            $codes = [regex]::Matches($line, '(?:^|;)JucePlugin_PluginCode=([^;]+)')
+            if ($codes.Count -ne 1 -or $codes[0].Groups[1].Value -ine $record.Code) { throw "Isolated compiler identity mismatch: $projectFile" }
+        }
+    }
     Write-Host "[ISOLATED-FIXTURE] $($record.Name) code=$($record.Code) hash_match=True"
 }
 if (@($records.DefinesHash | Sort-Object -Unique).Count -ne $records.Count) { throw 'Duplicate generated fixture identity headers.' }
