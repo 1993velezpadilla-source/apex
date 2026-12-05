@@ -47,9 +47,7 @@ foreach ($project in $projects) {
     if ([regex]::Matches($contents, '\bnamespace\s+ProjectInfo\b').Count -ne 1) {
         throw "Generated JUCE header must contain exactly one ProjectInfo declaration: $header"
     }
-    if ([regex]::Matches($contents, '(?m)^\s*#pragma\s+once\s*
-Write-Host '[PASS] CI dependencies match the desktop dependency contract.'
-).Count -ne 1) {
+    if ([regex]::Matches($contents, '(?m)^[ \t]*#pragma[ \t]+once[ \t]*\r?(?:\n|\z)').Count -ne 1) {
         throw "Generated JUCE header has invalid header guard count: $header"
     }
     Write-Host "[PROJUCER-RESAVE] validated $($project.Name)"
