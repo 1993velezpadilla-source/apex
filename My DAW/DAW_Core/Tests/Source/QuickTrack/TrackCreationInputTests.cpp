@@ -4782,14 +4782,14 @@ public:
     {
         using namespace ArrangementEditor;
         using namespace playlist_recovery_prototype;
-        beginTest("Transfer worker-rendered native core and compare boundary plus continuation");
+        beginTest("Refuse busy worker, render fallback, then admit native core and compare continuation");
         int compared=0, failures=0;
         for(double rate:{44100.0,48000.0})
             for(int frames:{64,128,256})
                 for(double pitch:{-3.0,3.0})
                 {
                     Admission gate;
-                    const Identity id{1,0,1,1,1,1};
+                    const Identity id{1,static_cast<std::uint64_t>(frames),1,1,1,1};
                     auto live=std::make_unique<ClipIndependentPitchCore>();
                     auto standby=std::make_unique<ClipIndependentPitchCore>();
                     ClipIndependentPitchCore reference;
@@ -4810,15 +4810,43 @@ public:
                     float* refOut[]{refL.data(),refR.data()};
                     float* workerOut[]{workerL.data(),workerR.data()};
                     reference.processBlock(input.getArrayOfReadPointers(),refOut,2,frames,p);
-                    bool published=false;
+                    std::atomic<bool> started{false}, allow{false};
                     std::thread worker([&] {
                         if(!gate.begin())return;
+                        started.store(true,std::memory_order_release);
+                        while(!allow.load(std::memory_order_acquire))std::this_thread::yield();
                         standby->processBlock(input.getArrayOfReadPointers(),workerOut,2,frames,p);
-                        gate.publish(id);published=true;
+                        gate.publish(id);
                     });
-                    worker.join(); // Fixture coordination only, not an audio callback.
-                    expect(published);if(!published)return;
-                    const bool admitted=gate.acquire(id);
+                    struct JoinOnExit {
+                        std::thread& thread; std::atomic<bool>& allow;
+                        ~JoinOnExit(){allow.store(true,std::memory_order_release);if(thread.joinable())thread.join();}
+                    } joinOnExit{worker,allow};
+                    // Fixture-only coordination. The admission attempt itself is one CAS.
+                    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+                    while(!started.load(std::memory_order_acquire)&&std::chrono::steady_clock::now()<deadline)
+                        std::this_thread::yield();
+                    expect(started.load(std::memory_order_acquire));
+                    if(!started.load(std::memory_order_acquire))return;
+                    expect(!gate.acquire(id));
+                    std::array<float,512> fallbackL{},fallbackR{};
+                    float* fallbackOut[]{fallbackL.data(),fallbackR.data()};
+                    live->processBlock(input.getArrayOfReadPointers(),fallbackOut,2,frames,p);
+                    for(int ch=0;ch<2;++ch)
+                        for(int j=0;j<frames;++j)
+                        {
+                            ++compared;
+                            const float x=refOut[ch][j],y=fallbackOut[ch][j];
+                            if(!std::isfinite(x)||!std::isfinite(y)||x!=y)++failures;
+                        }
+                    allow.store(true,std::memory_order_release);
+                    // Simulate later boundary arrival; polling is in the test harness only.
+                    deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+                    bool admitted=false;
+                    do {
+                        admitted=gate.acquire(id);
+                        if(!admitted)std::this_thread::yield();
+                    } while(!admitted&&std::chrono::steady_clock::now()<deadline);
                     expect(admitted);if(!admitted)return;
                     auto* prepared=standby.get();
                     auto* retired=live.get();
@@ -4849,7 +4877,7 @@ public:
                     gate.release();
                     expect(!gate.acquire(id));
                 }
-        expectEquals(compared,32256);
+        expectEquals(compared,35840);
         expectEquals(failures,0);
         logMessage("[PLAYLIST-RECOVERY-NATIVE] compared="+juce::String(compared)
                    +" failures="+juce::String(failures));
