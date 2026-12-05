@@ -8258,7 +8258,9 @@ public:
                 const int blocksPerLoop=loopLength/frames,callbacks=loops*blocksPerLoop;
                 const int activeCount=mode==0?4:8;
                 std::vector<float> reference(static_cast<std::size_t>(callbacks*frames*2));
-                for(int route=0;route<3;++route)
+                // Preserve routes 0-2 for existing evidence; routes 3-4 are
+                // paired contention diagnostics with the same primed PCM oracle.
+                for(int route=0;route<5;++route)
                 {
                     EngineHarness h(rate);
                     std::array<AudioClip*,maxActive> active{};
@@ -8301,9 +8303,10 @@ public:
                     const auto dispatch=[&]{return PlaylistSegmentedMonitorProof::process(h.engine,master,click,room,range,8);};
                     for(int i=0;i<loopLength/frames;++i)expect(dispatch());
                     Pool pool;
-                    const int workerCount=route==0?0:2;
+                    const int workerCount=route==0?0:route==3?1:2;
+                    const bool backoff=route==4;
                     const bool adaptive=route!=0;
-                    const bool primed=route==2;
+                    const bool primed=route>=2;
                     int duplicates=0,overflow=0;
                     if(route)
                     {
@@ -8364,6 +8367,9 @@ public:
                         std::array<Lane,Pool::maxCapacity> lanes{};
                         std::array<std::thread,Pool::maxCapacity> threads{};
                         std::atomic<bool> stop{false};
+                        // One writer per worker, read only after join.
+                        struct alignas(64) PollMetrics { uint64_t scans=0,idle=0,sleepRequestedUs=0; };
+                        std::array<PollMetrics,Pool::maxCapacity> polls{};
                         void drain() noexcept
                         {
                             stop.store(true,std::memory_order_release);
@@ -8374,8 +8380,11 @@ public:
                     for(int w=0;w<workerCount;++w)
                     {
                         workers.threads[static_cast<std::size_t>(w)]=std::thread([&,w]{
+                            auto& polls=workers.polls[static_cast<std::size_t>(w)];
+                            int idleDelayUs=100;
                             while(!workers.stop.load(std::memory_order_acquire))
                             {
+                                ++polls.scans;
                                 bool worked=false;
                                 // Disjoint static partitions: no shared queue, no
                                 // worker touches another lane or the live graph.
@@ -8395,7 +8404,14 @@ public:
                                     lane.complete.store(gen,std::memory_order_release);
                                     worked=true;
                                 }
-                                if(!worked)std::this_thread::sleep_for(std::chrono::microseconds(100));
+                                if(!worked)
+                                {
+                                    ++polls.idle;
+                                    polls.sleepRequestedUs+=static_cast<uint64_t>(idleDelayUs);
+                                    std::this_thread::sleep_for(std::chrono::microseconds(idleDelayUs));
+                                    if(backoff)idleDelayUs=std::min(400,idleDelayUs*2);
+                                }
+                                else idleDelayUs=100;
                             }
                         });
                     }
@@ -8622,7 +8638,7 @@ public:
                     expectEquals(compared,route?callbacks*frames*2:0);
                     expectEquals(startups,activeCount*loops-hits);
                     expect(maxDelta==0.0);
-                    logMessage("[PLAYLIST-PRIMED-CACHED] rate="+juce::String(rate)+" block="+juce::String(frames)
+                    if(route<3)logMessage("[PLAYLIST-PRIMED-CACHED] rate="+juce::String(rate)+" block="+juce::String(frames)
                         +" mode="+juce::String(mode)+" route="+juce::String(route)
                         +" workers="+juce::String(workerCount)+" active="+juce::String(activeCount)
                         +" adaptive="+juce::String(int(adaptive))+" observed="+juce::String(observed)
@@ -8648,7 +8664,29 @@ public:
                         +" primed="+juce::String(primedCandidates)+" initial_hits="+juce::String(initialHits)
                         +" initial_rejects="+juce::String(initialRejects)
                         +" initial_prepare_us="+juce::String(initialPrepareUs,3)+" preflight_us="+juce::String(preflightUs,3));
-                    for(std::size_t k=0;k<attribution.size();++k)
+                    if(primed)
+                    {
+                        uint64_t scans=0,idle=0,requestedSleep=0;
+                        for(const auto& p:workers.polls)
+                        { scans+=p.scans;idle+=p.idle;requestedSleep+=p.sleepRequestedUs; }
+                        expect(idle<=scans);
+                        logMessage("[PLAYLIST-WORKER-CONTENTION] rate="+juce::String(rate)
+                            +" block="+juce::String(frames)+" active="+juce::String(activeCount)
+                            +" route="+juce::String(route)+" workers="+juce::String(workerCount)
+                            +" backoff="+juce::String(int(backoff))+" scans="+juce::String(static_cast<juce::int64>(scans))
+                            +" idle="+juce::String(static_cast<juce::int64>(idle))
+                            +" requested_sleep_us="+juce::String(static_cast<juce::int64>(requestedSleep))
+                            +" callbacks="+juce::String(callbacks)+" submitted="+juce::String(submitted)
+                            +" jobs="+juce::String(jobs)+" ready="+juce::String(readyCount)+" missed="+juce::String(missed)
+                            +" owner_max_us="+juce::String(ownerMaxUs,3)+" owner_p99_us="+juce::String(ownerP99,3)
+                            +" scheduler_max_us="+juce::String(schedulerMaxUs,3)
+                            +" owner_overruns="+juce::String(ownerOverruns)+" absolute_misses="+juce::String(absoluteMisses)
+                            +" steady_overruns="+juce::String(attribution[3].over)
+                            +" boundary_misses="+juce::String(boundaryAbsoluteMisses)
+                            +" compared="+juce::String(compared)+" max_delta="+juce::String(maxDelta,9)
+                            +" failures="+juce::String(failures));
+                    }
+                    if(route<3)for(std::size_t k=0;k<attribution.size();++k)
                     {
                         const auto& row=attribution[k];
                         logMessage("[PLAYLIST-RESIDUAL-STAGES] rate="+juce::String(rate)+" block="+juce::String(frames)
