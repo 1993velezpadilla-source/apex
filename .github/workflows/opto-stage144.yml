@@ -1,0 +1,38 @@
+name: Opto Stage 144 offline vocal audition lab
+on:
+  push:
+    branches: [research/stage116-la2a-silver-rea-bridge]
+    paths:
+      - 'tools/apex-analysis/opto-stage144-*'
+      - '.github/workflows/opto-stage144.yml'
+  workflow_dispatch:
+jobs:
+  audition:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate frozen core
+        shell: bash
+        run: python tools/apex-analysis/opto-stage143-generate.py generated/stage143-generated.h
+      - name: Build offline audition utility
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p package
+          cp tools/apex-analysis/opto-stage144-README.txt package/README.txt
+          flags=(-O2 -std=c++17 -Wall -Wextra -Werror)
+          exe=package/opto-audition
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            flags+=(-static -static-libgcc -static-libstdc++)
+            exe=package/opto-audition.exe
+          fi
+          g++ "${flags[@]}" -Igenerated -Itools/apex-analysis -I"My DAW/DAW_Core/Source/CompressorCore" tools/apex-analysis/opto-stage144-audition.cpp -o "$exe"
+          "$exe" --demo package/demo | tee package/qualification.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opto-audition-${{ matrix.os }}
+          path: package
