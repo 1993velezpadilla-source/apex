@@ -9,7 +9,7 @@ void check(bool b){if(!b){std::fputs("STREAM_LIVE failure\n",stderr);std::abort(
 int main()
 {
     T t;
-    constexpr unsigned writers=8,events=70000;
+    constexpr unsigned writers=8,events=80000;
     std::atomic<unsigned> finished{0};
     std::vector<std::thread> workers;
     for(unsigned w=0;w<writers;++w)

@@ -9104,7 +9104,7 @@ void MainComponent::inputWatchdogTick()
                 streaming->setProperty("scope", "experimental-hermite-bridge-engine-lifetime");
                 streaming->setProperty("snapshotCoherent", false);
                 streaming->setProperty("runtimeAuthorized", false);
-                static const char* outcomes[] = {"notTarget","disabled","busy","rejected","unavailable","mismatch","selected"};
+                static const char* outcomes[] = {"notTarget","disabled","busy","rejected","unavailable","mismatch","selected","protectedFallback"};
                 static_assert(sizeof(outcomes)/sizeof(outcomes[0]) == ST::outcomes, "telemetry schema");
                 for(std::size_t i=0;i<ST::outcomes;++i)
                     streaming->setProperty(outcomes[i],static_cast<juce::int64>(stream.calls[i]));

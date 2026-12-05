@@ -13,7 +13,7 @@ class AudioStreamingLiveTelemetryCore final
 public:
     using U=std::uint64_t;
     static_assert(std::atomic<U>::is_always_lock_free,"stream telemetry requires lock-free words");
-    enum class Outcome : unsigned {notTarget,disabled,busy,rejected,unavailable,mismatch,selected,count};
+    enum class Outcome : unsigned {notTarget,disabled,busy,rejected,unavailable,mismatch,selected,protectedFallback,count};
     static constexpr std::size_t outcomes=static_cast<std::size_t>(Outcome::count);
     struct Event
     {

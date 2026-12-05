@@ -34,7 +34,7 @@ jobs:
           esac
           g++ -std=c++17 -pthread -Wall -Wextra -Wpedantic "${flags[@]}" 'My DAW/DAW_Core/Tests/Research/AudioStreamingLiveTelemetryTests.cpp' -o "$RUNNER_TEMP/stream-live"
           timeout 120 "$RUNNER_TEMP/stream-live" | tee stream-live.log
-          grep -E '^STREAM_LIVE events=560000 writers=8 snapshots=[0-9]+ selected=20480000 failures=0$' stream-live.log
+          grep -E '^STREAM_LIVE events=640000 writers=8 snapshots=[0-9]+ selected=20480000 failures=0$' stream-live.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
