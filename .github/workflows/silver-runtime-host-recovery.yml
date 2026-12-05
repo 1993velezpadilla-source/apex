@@ -1,0 +1,32 @@
+name: Silver runtime host recovery
+on:
+  push:
+    branches: [research/silver-runtime-host-recovery]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-host:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build original JUCE lab and APEX gain fixture
+        shell: pwsh
+        run: |
+          cmake -S tools/apex-vst3-lab -B build-silver-host -G "Visual Studio 17 2022" -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-silver-host --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run native external VST3 fixture
+        shell: pwsh
+        run: |
+          ctest --test-dir build-silver-host -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check for normally installed Silver
+        shell: pwsh
+        run: |
+          $p = Join-Path $env:CommonProgramFiles 'VST3\uaudio_teletronix_la-2a_silver.vst3'
+          if (Test-Path $p) { Write-Host 'SILVER_PRESENT_AUTHORIZATION_NOT_VERIFIED' }
+          else { Write-Host 'SILVER_NOT_INSTALLED' }
+          Write-Host 'Fixture success is not Silver DSP qualification.'
