@@ -10,6 +10,10 @@ import io
 import json
 import math
 import urllib.request
+import urllib.error
+import time
+from email.utils import parsedate_to_datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import numpy as np
 import soundfile as sf
@@ -29,15 +33,50 @@ SOURCES=[
 ]
 def pcm_hash(x):
     return hashlib.sha256(np.ascontiguousarray(x,dtype="<f4").tobytes()).hexdigest()
+def fetch_source(out,name,url,sha1,size):
+    # Cache original CC0 source bytes, never a commercial plugin. Every cache hit
+    # must match the original published length and SHA-1.
+    cache=out.parent/"precision-source-cache"
+    cache.mkdir(parents=True,exist_ok=True)
+    path=cache/(sha1+".wav")
+    def valid(data):
+        return len(data)==size and hashlib.sha1(data).hexdigest()==sha1
+    if path.exists():
+        data=path.read_bytes()
+        if valid(data): return data
+        path.unlink()
+    req=urllib.request.Request(url,headers={"User-Agent":"APEX-PrecisionC-Research/1.0 (https://github.com/1993velezpadilla-source/apex)"})
+    for attempt in range(3):
+        try:
+            print("FETCH_CC0",name,"attempt",attempt+1,flush=True)
+            with urllib.request.urlopen(req,timeout=60) as response:
+                data=response.read(size+1)
+            if not valid(data): raise ValueError("Source integrity failed: "+name)
+            path.write_bytes(data)
+            return data
+        except urllib.error.HTTPError as e:
+            if e.code not in (429,502,503,504) or attempt==2: raise
+            delay=30*(attempt+1)
+            header=e.headers.get("Retry-After")
+            if header:
+                try: retry=float(header)
+                except ValueError:
+                    retry=(parsedate_to_datetime(header)-datetime.now(timezone.utc)).total_seconds()
+                delay=max(delay,retry)
+            # Do not ignore long rate-limit intervals or change hosts to evade them.
+            if delay>120: raise
+            print("SOURCE_RETRY",name,e.code,"seconds",delay,flush=True)
+            time.sleep(delay)
+        except urllib.error.URLError:
+            if attempt==2: raise
+            time.sleep(30*(attempt+1))
+    raise RuntimeError("Source fetch exhausted: "+name)
+
 def prepare(out):
     out.mkdir(parents=True,exist_ok=True)
     manifest=[]
     for name,url,sha1,size,author,page,max_seconds in SOURCES:
-        req=urllib.request.Request(url,headers={"User-Agent":"APEX-PrecisionC-Research/1.0 (reproducible public audio fixtures; github.com/1993velezpadilla-source/apex)"})
-        with urllib.request.urlopen(req,timeout=60) as response:
-            data=response.read(size+1)
-        if len(data)!=size or hashlib.sha1(data).hexdigest()!=sha1:
-            raise ValueError("Source integrity failed: "+name)
+        data=fetch_source(out,name,url,sha1,size)
         x,rate=sf.read(io.BytesIO(data),dtype="float64",always_2d=True)
         original_frames,channels=x.shape
         if channels not in (1,2) or not np.isfinite(x).all():
