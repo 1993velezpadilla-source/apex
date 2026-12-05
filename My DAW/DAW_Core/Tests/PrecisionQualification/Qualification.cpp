@@ -893,6 +893,90 @@ int main(int argc,char** argv)
         ui.flush();
         require(bool(ui)&&uiCases==10,"Editor qualification incomplete");
         std::cout<<"NATIVE_CLEAN_TIMING_EDITOR_COMPLETE cases="<<uiCases<<"\n";
+        std::ofstream vocalUi(dir/"native-vocal-curve-editor.csv");
+        require(bool(vocalUi),"Cannot open editor evidence");
+        vocalUi<<"case,pass\n";
+        int vocalUiCases=0;
+        {
+            auto processor=std::make_unique<Processor>();
+            nativeConfig(*processor,10);
+            std::unique_ptr<juce::AudioProcessorEditor> editor(processor->createEditor());
+            require(bool(editor),"Editor unavailable");
+            auto child=[&](const juce::String& name)->juce::Component*
+            {
+                for(int i=0;i<editor->getNumChildComponents();++i)
+                    if(auto* item=editor->getChildComponent(i); item && item->getName()==name)
+                        return item;
+                throw std::runtime_error("Missing editor control "+name.toStdString());
+            };
+            auto* timing=dynamic_cast<juce::ComboBox*>(child("VOCAL CURVE"));
+            auto* preset=dynamic_cast<juce::ComboBox*>(child("C3 PRESET"));
+            auto* ab=dynamic_cast<juce::TextButton*>(child("C3 A/B"));
+            auto* copy=dynamic_cast<juce::TextButton*>(child("C3 COPY"));
+            auto* undo=dynamic_cast<juce::TextButton*>(child("C3 UNDO"));
+            auto* redo=dynamic_cast<juce::TextButton*>(child("C3 REDO"));
+            require(timing&&preset&&ab&&copy&&undo&&redo,"Unexpected editor control type");
+            auto expect=[&](const char* label,bool refined)
+            {
+                require(processor->getC3Parameter(VocalCurveRefined).getValue()==(refined?1.f:0.f),"Editor timing parameter mismatch");
+                require(timing->getSelectedId()==(refined?2:1),"Editor timing display mismatch");
+                vocalUi<<label<<",1\n";
+                ++vocalUiCases;
+            };
+            expect("default_legacy",false);
+            timing->setSelectedId(2,juce::sendNotificationSync);
+            expect("select_refined",true);
+            require(bool(undo->onClick)&&bool(redo->onClick)&&bool(ab->onClick)&&bool(copy->onClick),"Editor callback absent");
+            undo->onClick(); expect("undo",false);
+            redo->onClick(); expect("redo",true);
+            ab->onClick(); expect("swap_to_legacy",false);
+            ab->onClick(); expect("swap_back_refined",true);
+            copy->onClick();
+            ab->onClick(); expect("copy_refined",true);
+            preset->setSelectedId(2,juce::sendNotificationSync);
+            expect("preset_preserves_choice",true);
+            preset->setSelectedId(1,juce::sendNotificationSync);
+            expect("default_preset_preserves_choice",true);
+            editor.reset();
+            editor.reset(processor->createEditor());
+            timing=dynamic_cast<juce::ComboBox*>(child("VOCAL CURVE"));
+            require(timing!=nullptr,"Reopened timing control missing");
+            expect("editor_reopen",true);
+        }
+        vocalUi.flush();
+        require(bool(vocalUi)&&vocalUiCases==10,"Editor qualification incomplete");
+        std::cout<<"NATIVE_VOCAL_CURVE_EDITOR_COMPLETE cases="<<vocalUiCases<<"\n";
+
+        int vocalGuardCases=0;
+        for(int style=0;style<14;++style)
+        {
+            if(style==10) continue;
+            auto a=std::make_unique<Processor>(),b=std::make_unique<Processor>();
+            nativeConfig(*a,style); nativeConfig(*b,style);
+            nativeSet(*b,VocalCurveRefined,"On");
+            const auto dry=stimulus(48000,0);
+            const auto ca=render(*a,dry,48000,256),cb=render(*b,dry,48000,256);
+            require(ca.audio==cb.audio && ca.latency==cb.latency,"Vocal opt-in leaked into another style");
+            ++vocalGuardCases;
+        }
+        {
+            auto a=std::make_unique<Processor>(),b=std::make_unique<Processor>();
+            nativeConfig(*a,10); nativeConfig(*b,10);
+            nativeSet(*b,VocalCurveRefined,"On");
+            juce::MemoryBlock state;
+            a->getStateInformation(state);
+            auto legacy=juce::ValueTree::readFromData(state.getData(),state.getSize());
+            legacy.removeProperty("c3.vocal.curve",nullptr);
+            juce::MemoryBlock oldState;
+            juce::MemoryOutputStream stream(oldState,false);
+            legacy.writeToStream(stream); stream.flush();
+            b->setStateInformation(oldState.getData(),int(oldState.getSize()));
+            require(b->getC3Parameter(VocalCurveRefined).getValue()==0.f,"Vocal legacy recall did not reset opt-in");
+            const auto dry=stimulus(48000,0);
+            require(render(*a,dry,48000,256).audio==render(*b,dry,48000,256).audio,"Vocal legacy recall PCM mismatch");
+            ++vocalGuardCases;
+        }
+        std::cout<<"NATIVE_VOCAL_GUARDS_COMPLETE cases="<<vocalGuardCases<<std::endl;
         if(argc==4)
         {
             require(std::string(argv[2])=="--authorized-reference","Explicit authorization flag required");

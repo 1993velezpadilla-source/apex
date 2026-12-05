@@ -125,7 +125,7 @@ public:
             setupSlider(utilities_[static_cast<std::size_t>(i)],
                         kUtilityParams[static_cast<std::size_t>(i)],false,true);
 
-        for(auto* combo : {&style_,&character_,&preset_,&triggerSource_,&lookahead_,&oversampling_,&cleanTiming_})
+        for(auto* combo : {&style_,&character_,&preset_,&triggerSource_,&lookahead_,&oversampling_,&cleanTiming_,&vocalCurve_})
         {
             combo->setColour(juce::ComboBox::textColourId,juce::Colour(0xffebdfc3));
             combo->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff302c30));
@@ -182,6 +182,14 @@ public:
             setDiscrete(CleanTimingRefined,cleanTiming_.getSelectedId()-1);
         };
         addAndMakeVisible(cleanTiming_);
+        vocalCurve_.setName("VOCAL CURVE");
+        vocalCurve_.addItem("Legacy",1);
+        vocalCurve_.addItem("Refined",2);
+        vocalCurve_.setTooltip("Opt-in progressive Vocal curve. Active only for manual Vocal with Character Off.");
+        vocalCurve_.onChange=[this] {
+            setDiscrete(VocalCurveRefined,vocalCurve_.getSelectedId()-1);
+        };
+        addAndMakeVisible(vocalCurve_);
 
         charPrePost_.setName("C3 CHARACTER ROUTING");
         charPrePost_.setTooltip("Route original character saturation before or after compression");
@@ -369,6 +377,7 @@ public:
         lookahead_.setBounds(rect(541,707,111,27));
         oversampling_.setBounds(rect(344,707,96,27));
         cleanTiming_.setBounds(rect(114,707,110,27));
+        vocalCurve_.setBounds(rect(114,707,110,27));
     }
 
     void mouseDown(const juce::MouseEvent& event) override
@@ -975,7 +984,7 @@ private:
         g.setColour(juce::Colour(0xff3b353b));g.drawHorizontalLine(703,0,1080);
         g.setFont(juce::Font(juce::FontOptions(12.0f)));
         g.setColour(juce::Colour(0xffa59aa0));
-        g.drawText("CLEAN TIMING",16,710,98,21,juce::Justification::left);
+        g.drawText(processor_.getC3Parameter(Style).getUnits()==10.f?"VOCAL CURVE":"CLEAN TIMING",16,710,98,21,juce::Justification::left);
         g.drawText("OVERSAMPLING",232,710,111,21,juce::Justification::left);
         g.drawText("LOOKAHEAD",453,710,87,21,juce::Justification::left);
         g.drawText(processor_.isLatencyModePendingStop()
@@ -1089,6 +1098,12 @@ private:
         cleanTiming_.setSelectedId(1+(int)std::lround(
             processor_.getC3Parameter(CleanTimingRefined).getUnits()),
             juce::dontSendNotification);
+        vocalCurve_.setSelectedId(1+(int)std::lround(
+            processor_.getC3Parameter(VocalCurveRefined).getUnits()),
+            juce::dontSendNotification);
+        const bool vocalStyle=processor_.getC3Parameter(Style).getUnits()==10.f;
+        cleanTiming_.setVisible(!vocalStyle);
+        vocalCurve_.setVisible(vocalStyle);
         refreshToggleColours();
         updateCharacterRouting();
     }
@@ -1125,6 +1140,12 @@ private:
         cleanTiming_.setSelectedId(1+(int)std::lround(
             processor_.getC3Parameter(CleanTimingRefined).getUnits()),
             juce::dontSendNotification);
+        vocalCurve_.setSelectedId(1+(int)std::lround(
+            processor_.getC3Parameter(VocalCurveRefined).getUnits()),
+            juce::dontSendNotification);
+        const bool vocalStyle=processor_.getC3Parameter(Style).getUnits()==10.f;
+        cleanTiming_.setVisible(!vocalStyle);
+        vocalCurve_.setVisible(vocalStyle);
         refreshToggleColours();
         updateCharacterRouting();
         repaint();
@@ -1137,7 +1158,7 @@ private:
     std::array<juce::Slider,5> utilities_{};
     std::array<juce::TextButton,4> toggles_{};
     juce::TextButton scToggle_,aB_,copy_,undo_,redo_,charPrePost_;
-    juce::ComboBox style_,character_,preset_,triggerSource_,lookahead_,oversampling_,cleanTiming_;
+    juce::ComboBox style_,character_,preset_,triggerSource_,lookahead_,oversampling_,cleanTiming_,vocalCurve_;
     std::array<Snapshot,2> snapshots_{};
     Snapshot undoState_{},redoState_{};
     bool hasUndo_=false,hasRedo_=false;
