@@ -194,6 +194,40 @@ int main(int argc,char** argv)
             }
         csv.flush(); require(bool(csv),"Native CSV write failed");
         std::cout<<"NATIVE_MATRIX_COMPLETE cases=1470 (5 rates x 3 blocks x 14 styles x 7 stimuli)\n";
+        // Matched Clean envelope isolation, same stimulus and windows as private reference.
+        std::ofstream sweep(dir/"native-envelope-sweep.csv");
+        require(bool(sweep),"Cannot open native envelope sweep");
+        sweep<<std::setprecision(10)<<"right_factor,attack_ms,release_ms,channel,window_start_s,window_end_s,gain_db\n";
+        const std::array<std::array<double,2>,12> windows{{{{.7,.9}},{{1,1.005}},{{1.005,1.01}},{{1.01,1.02}},{{1.02,1.05}},{{1.05,1.1}},{{1.7,1.9}},{{2,2.01}},{{2.01,2.05}},{{2.05,2.1}},{{2.1,2.2}},{{2.7,2.9}}}};
+        int sweepCases=0;
+        for(double factor: {1.0,0.6,-0.6})
+        {
+            auto dry=stimulus(48000,0);
+            // Generate the right channel in double precision, then round once to float.
+            for(size_t i=0;i<dry[1].size();++i)
+            {
+                const double t=double(i)/48000;
+                const double amp=t<1?.025:(t<2?.75:.025);
+                dry[1][i]=float(factor*amp*std::sin(2*pi*1000*t));
+            }
+            for(int attack: {1,10,50}) for(int release: {40,120,400})
+            {
+                Processor proc; nativeConfig(proc,0);
+                nativeSet(proc,Attack,juce::String(attack));
+                nativeSet(proc,Release,juce::String(release));
+                const auto cap=render(proc,dry,48000,256);
+                require(cap.latency==0,"Unexpected Clean sweep latency");
+                for(int ch=0;ch<2;++ch) for(const auto& w:windows)
+                {
+                    const auto lo=size_t(std::llround(w[0]*48000)),hi=size_t(std::llround(w[1]*48000));
+                    const auto gain=db(rms(cap.audio[size_t(ch)],lo,hi))-db(rms(dry[size_t(ch)],lo,hi));
+                    sweep<<factor<<','<<attack<<','<<release<<','<<ch<<','<<w[0]<<','<<w[1]<<','<<gain<<'\n';
+                }
+                ++sweepCases;
+            }
+        }
+        sweep.flush(); require(bool(sweep) && sweepCases==27,"Native envelope sweep incomplete");
+        std::cout<<"NATIVE_ENVELOPE_SWEEP_COMPLETE cases="<<sweepCases<<" windows="<<sweepCases*24<<"\n";
         if(argc==4)
         {
             require(std::string(argv[2])=="--authorized-reference","Explicit authorization flag required");
