@@ -513,6 +513,8 @@ public:
     { streamingShadow_=shadow; streamingShadowRegistry_=nullptr; streamingHermiteBridge_=nullptr; }
     void setStreamingShadowRegistryQuiescent(AudioStreamingShadowRegistryCore* registry) noexcept
     { streamingShadowRegistry_=registry; streamingShadow_=nullptr; streamingHermiteBridge_=nullptr; }
+    AudioStreamingLiveTelemetryCore::Snapshot getStreamingLiveTelemetry() const noexcept
+    {return streamingLiveTelemetry_.snapshot();}
     void setStreamingHermiteBridgeQuiescent(AudioStreamingHermiteMixerBridge* bridge) noexcept
     { streamingHermiteBridge_=bridge; streamingShadow_=nullptr; streamingShadowRegistry_=nullptr; }
 
@@ -1698,6 +1700,7 @@ private:
     AudioStreamingShadowCore* streamingShadow_=nullptr;
     AudioStreamingShadowRegistryCore* streamingShadowRegistry_=nullptr;
     AudioStreamingHermiteMixerBridge* streamingHermiteBridge_=nullptr;
+    AudioStreamingLiveTelemetryCore streamingLiveTelemetry_;
     PostFaderRecordTap postFaderRecordTap_ = nullptr;
     bool postFaderRecordCaptureEnabled_ = false; // set on the device callback thread
 
@@ -4513,10 +4516,18 @@ private:
                     // An explicitly armed experimental shadow may supply y1.
                     std::array<float,AudioStreamingPrefetchCore::maxCallback> selectedL,selectedR;
                     bool useSelectedPcm=false;
-                    const bool useWindowedHermite=streamingHermiteBridge_&&!useTunedAudio&&
-                        streamingHermiteBridge_->select(clip->getID(),srcBuf,sourceStartBound,sourceEndBound,
+                    bool useWindowedHermite=false;
+                    if(streamingHermiteBridge_&&!useTunedAudio)
+                    {
+                        AudioStreamingLiveTelemetryCore::Event event;
+                        const auto beginTicks=juce::Time::getHighResolutionTicks();
+                        useWindowedHermite=streamingHermiteBridge_->select(clip->getID(),srcBuf,sourceStartBound,sourceEndBound,
                             clipReversed,blockStartDelta,resampleRateRamp_.data(),count,sampleRate_,
-                            selectedL.data(),selectedR.data());
+                            selectedL.data(),selectedR.data(),&event);
+                        const auto elapsed=juce::Time::getHighResolutionTicks()-beginTicks;
+                        event.ticks=elapsed>0?static_cast<std::uint64_t>(elapsed):0;
+                        streamingLiveTelemetry_.add(event);
+                    }
                     if((streamingShadow_||streamingShadowRegistry_) && !useTunedAudio && !clipReversed &&
                        count>0 && count<=AudioStreamingPrefetchCore::maxCallback &&
                        std::isfinite(blockStartDelta) && blockStartDelta>=0.0 &&
