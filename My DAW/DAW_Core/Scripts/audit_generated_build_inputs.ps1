@@ -33,6 +33,18 @@ $report = [ordered]@{
 }
 $dir = Join-Path $env:RUNNER_TEMP 'apex-generated-input-audit'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
+
+# Preserve exact generated deltas for review; never restore or ignore source changes.
+$generatedChanges = @($changed | Where-Object { $_ -cin $paths })
+$patchPath = Join-Path $dir "$Stage.generated.patch"
+if ($generatedChanges.Count -gt 0) {
+    & git -C $root diff --no-ext-diff --no-textconv --binary --full-index "--output=$patchPath" HEAD -- @generatedChanges
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot preserve generated input diff' }
+} else {
+    [IO.File]::WriteAllText($patchPath, '')
+}
+$report['generatedPatchSha256'] = (Get-FileHash -LiteralPath $patchPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$report['generatedChangedPaths'] = $generatedChanges
 $report | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $dir "$Stage.json")
 Write-Host "[GENERATED-INPUTS] stage=$Stage count=$($files.Count) changed=$($changed.Count) outside=$($outside.Count) untracked=$($untracked.Count)"
 if ($Stage -ne 'after-tests' -and ($outside.Count -or $untracked.Count)) {
