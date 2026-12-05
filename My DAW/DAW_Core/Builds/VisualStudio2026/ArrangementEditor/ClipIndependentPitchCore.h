@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <vector>
+#include <cstdint>
 
 namespace ArrangementEditor {
 
@@ -12,6 +13,10 @@ struct ClipStartupSeekProfileForTests {
     int calls=0;
     int64_t ticks=0;
     int64_t samples=0;
+};
+
+struct ClipDirectBufferProfileForTests {
+    int directCalls=0, bufferedCalls=0;
 };
 
 struct ClipPitchProcessParams {
@@ -37,6 +42,8 @@ struct ClipPitchProcessParams {
     ClipStartupSeekProfileForTests* startupSeekProfileForTests = nullptr;
     // QA-only: reuse an exact consecutive ramp exponent; no quantization.
     bool reuseRepeatedRampFactorForTests = false;
+    bool directBuffersForTests = false;
+    ClipDirectBufferProfileForTests* directBufferProfileForTests = nullptr;
 
     double totalSemitones() const { return pitchSemitones + fineTuneCents / 100.0; }
     double pitchRatio() const { return std::pow(2.0, totalSemitones() / 12.0); }
@@ -184,18 +191,7 @@ public:
         else
         {
             stereoStretcher_.setTransposeSemitones(static_cast<float>(currentSemitones_));
-            const float* inArrays[kMaxChannels] = {};
-            float* outArrays[kMaxChannels] = {};
-            for (int ch = 0; ch < chans; ++ch)
-            {
-                std::copy(processInput[ch], processInput[ch] + safeInputSamples, scratchIn_[ch].begin());
-                inArrays[ch] = scratchIn_[ch].data();
-                outArrays[ch] = scratchOut_[ch].data();
-            }
-
-            stereoStretcher_.process(inArrays, safeInputSamples, outArrays, numSamples);
-            for (int ch = 0; ch < chans; ++ch)
-                std::copy(scratchOut_[ch].begin(), scratchOut_[ch].begin() + numSamples, output[ch]);
+            processBuffered(processInput, output, chans, 0, safeInputSamples, 0, numSamples, params);
         }
 
         // ── Deactivation when pitch returns to zero ───────────────────────────
@@ -289,17 +285,7 @@ public:
             const int subInputSamples = juce::jmax(1, (int)std::llround((double)chunk / stretchRatio));
             const int inputOffset = juce::jlimit(0, juce::jmax(0, safeInputSamples - subInputSamples),
                                                 (int)std::llround((double)produced / stretchRatio));
-            const float* inArrays[kMaxChannels] = {};
-            float* outArrays[kMaxChannels] = {};
-            for (int ch = 0; ch < chans; ++ch)
-            {
-                std::copy(input[ch] + inputOffset, input[ch] + inputOffset + subInputSamples, scratchIn_[ch].begin());
-                inArrays[ch] = scratchIn_[ch].data();
-                outArrays[ch] = scratchOut_[ch].data();
-            }
-            stereoStretcher_.process(inArrays, subInputSamples, outArrays, chunk);
-            for (int ch = 0; ch < chans; ++ch)
-                std::copy(scratchOut_[ch].begin(), scratchOut_[ch].begin() + chunk, output[ch] + produced);
+            processBuffered(input, output, chans, inputOffset, subInputSamples, produced, chunk, params);
             produced += chunk;
         }
     }
@@ -308,6 +294,64 @@ public:
     double getCurrentPitchSemitones() const noexcept { return currentSemitones_; }
 
 private:
+    // Compare address ranges without relational comparison of unrelated
+    // pointers or addition that could overflow the address representation.
+    static bool disjoint(const float* a, int na, const float* b, int nb) noexcept
+    {
+        if (!a || !b || na <= 0 || nb <= 0) return false;
+        const auto x=reinterpret_cast<std::uintptr_t>(a);
+        const auto y=reinterpret_cast<std::uintptr_t>(b);
+        const auto ax=static_cast<std::uint64_t>(na)*sizeof(float);
+        const auto by=static_cast<std::uint64_t>(nb)*sizeof(float);
+        return x<y ? static_cast<std::uint64_t>(y-x)>=ax
+                   : static_cast<std::uint64_t>(x-y)>=by;
+    }
+
+    void processBuffered(const float* const* input, float* const* output,
+                         int chans, int inputOffset, int inputCount,
+                         int outputOffset, int outputCount,
+                         const ClipPitchProcessParams& params)
+    {
+        const float* inArrays[kMaxChannels] = {};
+        float* outArrays[kMaxChannels] = {};
+        bool direct=params.directBuffersForTests && chans>0
+                    && inputCount>0 && outputCount>0;
+        if(direct)
+        {
+            for(int c=0;c<chans;++c)
+            {
+                inArrays[c]=input[c]+inputOffset;
+                outArrays[c]=output[c]+outputOffset;
+            }
+            // SignalSmith may read input while writing output. Reject any
+            // cross-channel input/output or output/output overlap.
+            for(int c=0;c<chans&&direct;++c)
+            {
+                for(int j=0;j<chans&&direct;++j)
+                    direct=disjoint(inArrays[j],inputCount,outArrays[c],outputCount);
+                for(int j=0;j<c&&direct;++j)
+                    direct=disjoint(outArrays[j],outputCount,outArrays[c],outputCount);
+            }
+        }
+        auto* profile=params.directBufferProfileForTests;
+        if(direct)
+        {
+            if(profile)++profile->directCalls;
+            stereoStretcher_.process(inArrays,inputCount,outArrays,outputCount);
+            return;
+        }
+        if(profile)++profile->bufferedCalls;
+        for(int ch=0;ch<chans;++ch)
+        {
+            std::copy(input[ch]+inputOffset,input[ch]+inputOffset+inputCount,scratchIn_[ch].begin());
+            inArrays[ch]=scratchIn_[ch].data();
+            outArrays[ch]=scratchOut_[ch].data();
+        }
+        stereoStretcher_.process(inArrays,inputCount,outArrays,outputCount);
+        for(int ch=0;ch<chans;++ch)
+            std::copy(scratchOut_[ch].begin(),scratchOut_[ch].begin()+outputCount,output[ch]+outputOffset);
+    }
+
     // Block-local memoization only. Keep the smoother and 32-sample DSP
     // cadence unchanged. Non-finite inputs always take the original pow path.
     struct RampFactorCache
