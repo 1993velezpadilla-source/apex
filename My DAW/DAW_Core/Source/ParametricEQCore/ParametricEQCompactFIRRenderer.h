@@ -88,6 +88,25 @@ public:
         }
         return true;
     }
+    // Audio only: discard the in-progress fade, adopt the newest available
+    // matrix and clear its history. Keep ownership until the final read.
+    void reset() noexcept
+    {
+        if (next_)
+        {
+            mailbox_.release(current_);
+            current_=next_; next_={}; active_=1-active_;
+        }
+        for (int i=0;i<3;++i)
+        {
+            auto ready=mailbox_.acquire();
+            if (!ready) break;
+            mailbox_.release(current_);
+            current_=ready;
+        }
+        fadePosition_=0;
+        if (current_) banks_[active_].bind(*current_.matrix);
+    }
     // Audio-thread diagnostics; read only from that thread or at quiescence.
     std::uint64_t generation() const noexcept { return current_.generation; }
     bool transitioning() const noexcept { return bool(next_); }
