@@ -3229,7 +3229,7 @@ public:
         expect(frequency>0.0);if(frequency<=0.0)return;
         for(double rate:{44100.0,48000.0})
             for(int frames:{64,256})
-                for(int mode=0;mode<4;++mode)
+                for(int mode=0;mode<6;++mode)
                 {
                     ClipIndependentPitchCore legacy,reuse;
                     legacy.prepare(rate,512,2);reuse.prepare(rate,512,2);
@@ -3240,7 +3240,7 @@ public:
                     float* outLegacy[]{l0.data(),l1.data()};
                     float* outReuse[]{r0.data(),r1.data()};
                     ClipStartupSeekProfileForTests oldSeek,newSeek;
-                    int64_t oldTicks=0,newTicks=0;
+                    int64_t oldTicks=0,newTicks=0,oldSteady=0,newSteady=0;
                     int failures=0,compared=0;
                     double maxDelta=0.0;
                     for(int i=0;i<callbacks;++i)
@@ -3255,14 +3255,17 @@ public:
                         p.sampleRate=static_cast<int>(rate);p.channels=2;
                         p.pitchSemitones=mode==1?0.0:(i<24?3.0:-2.0);
                         p.stretchRatio=(mode==1||mode==2)?1.25:1.0;
-                        if(mode==3)
+                        if(mode>=3)
                         {
-                            for(int j=0;j<frames;++j)ramp[static_cast<std::size_t>(j)]=float(p.pitchSemitones)+0.01f*j;
+                            for(int j=0;j<frames;++j)
+                                ramp[static_cast<std::size_t>(j)]=float(p.pitchSemitones)
+                                    +(mode==3?0.01f*j:mode==4?0.0f:0.125f*(j/16));
                             p.pitchRampData=ramp.data();p.pitchRampLength=frames;
                         }
                         p.startupPreRollSamples=legacy.requiredStartupPreRollSamples(p.stretchRatio);
                         if(p.startupPreRollSamples!=reuse.requiredStartupPreRollSamples(p.stretchRatio))++failures;
                         auto q=p;q.reuseConstantPitchFactorForTests=true;
+                        q.reuseRepeatedRampFactorForTests=true;
                         p.startupSeekProfileForTests=&oldSeek;q.startupSeekProfileForTests=&newSeek;
                         auto run=[&](bool optimized)
                         {
@@ -3270,7 +3273,8 @@ public:
                             if(optimized)reuse.processBlock(input,outReuse,2,frames,q);
                             else legacy.processBlock(input,outLegacy,2,frames,p);
                             const auto elapsed=juce::Time::getHighResolutionTicks()-start;
-                            if(optimized)newTicks+=elapsed;else oldTicks+=elapsed;
+                            if(optimized){newTicks+=elapsed;if(i%8!=0)newSteady+=elapsed;}
+                            else {oldTicks+=elapsed;if(i%8!=0)oldSteady+=elapsed;}
                         };
                         // Alternate execution order to reduce systematic bias.
                         run(i%2!=0);run(i%2==0);
@@ -3282,7 +3286,7 @@ public:
                                 if(!std::isfinite(x)||!std::isfinite(y)){++failures;continue;}
                                 const double delta=std::abs(double(x)-double(y));
                                 maxDelta=std::max(maxDelta,delta);
-                                if(delta>1.0e-5)++failures;
+                                if(mode>=3 ? delta!=0.0 : delta>1.0e-5)++failures;
                             }
                         if(legacy.latencySamples()!=reuse.latencySamples() ||
                            legacy.activeInputLeadSamples()!=reuse.activeInputLeadSamples() ||
@@ -3300,6 +3304,7 @@ public:
                         +" seeks="+juce::String(newSeek.calls)+" samples="+juce::String(newSeek.samples)
                         +" legacy_total_us="+us(oldTicks)+" reuse_total_us="+us(newTicks)
                         +" legacy_seek_us="+us(oldSeek.ticks)+" reuse_seek_us="+us(newSeek.ticks)
+                        +" legacy_steady_us="+us(oldSteady)+" reuse_steady_us="+us(newSteady)
                         +" max_delta="+juce::String(maxDelta,9)+" failures="+juce::String(failures));
                 }
     }
