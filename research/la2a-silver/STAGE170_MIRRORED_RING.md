@@ -1,0 +1,1 @@
+Stage169 optimized and sanitizer pass 1,975,296 checks each; oracle max error 8.88e-16; optimized stereo 1298.995 ns/frame. Stage170 mirrors rings and packs interpolation coefficients to eliminate inner-loop modulo/branches while preserving operation order. Exact comparisons and five-repeat median stereo timing at three amplitudes. Standalone research only.
