@@ -11,13 +11,19 @@ $status = @(git -C $root -c core.quotepath=true status --porcelain=v1 --untracke
 if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect checkout status' }
 $tracked = @(git -C $root diff --name-status HEAD --)
 if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect tracked changes' }
+# Separate substantive tracked modifications from end-of-line-only changes.
+# This is diagnostic; the dirty flag is never cleared by this classification.
+$substantive = @(git -C $root diff --ignore-space-at-eol --name-status HEAD --)
+if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect whitespace-normalized tracked changes' }
+$eol = @(git -C $root ls-files --eol -- 'My DAW/DAW_Core/Source/AudioEngineCore/AudioEngine.h' 'My DAW/DAW_Core/Source/PluginScanCore/VST3EnumerationDiagnosticCore.h')
+if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect header line endings' }
 $record = [ordered]@{
     stage=$Stage; commit=$commit; dirty=($status.Count -ne 0)
-    status=$status; trackedChanges=$tracked
+    status=$status; trackedChanges=$tracked; substantiveChanges=$substantive; headerLineEndings=$eol
 }
 $dest = Join-Path $env:RUNNER_TEMP 'apex-source-audit'
 if (!$env:RUNNER_TEMP) { throw 'Source audit is CI-only' }
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 $record | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $dest "$Stage.json")
-Write-Host "[SOURCE-AUDIT] stage=$Stage commit=$commit dirty=$($record.dirty) entries=$($status.Count) tracked=$($tracked.Count)"
+Write-Host "[SOURCE-AUDIT] stage=$Stage commit=$commit dirty=$($record.dirty) entries=$($status.Count) tracked=$($tracked.Count) substantive=$($substantive.Count)"
 $status | Select-Object -First 100 | ForEach-Object { Write-Host "[SOURCE-STATUS] $_" }
