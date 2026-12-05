@@ -99,10 +99,16 @@ void audition(const Audio& a,const fs::path& out,double pr,double gain){
     double target=std::min(rms(old),rms(now));
     double common=std::min({1.,.95/std::max(peak(old)*target/std::max(rms(old),1e-15),1e-15),.95/std::max(peak(now)*target/std::max(rms(now),1e-15),1e-15)});
     auto matched=[&](Audio x){double scale=common*target/std::max(rms(x),1e-15);for(auto& v:x.pcm)v=float(v*scale);return x;};
-    writeWav(out/"05-baseline-level-matched.wav",matched(old));writeWav(out/"06-stage143-level-matched.wav",matched(now));
+    const Audio matchOld=matched(old),matchNew=matched(now);
+    require(peak(matchOld)<=.950001&&peak(matchNew)<=.950001,"matched peak bound");
+    if(target>1e-12)require(std::abs(db(rms(matchOld)/rms(matchNew)))<.00001,"matched RMS equality");
+    writeWav(out/"05-baseline-level-matched.wav",matchOld);writeWav(out/"06-stage143-level-matched.wav",matchNew);
     std::ofstream report(out/"report.txt");report<<std::setprecision(10)<<"PR="<<pr<<" GainDb="<<gain<<" SampleRate="<<a.rate<<" Channels="<<a.channels<<"\n";
     report<<"Raw renders, aligned by reported core latency. No clipping or limiter. Float32 may exceed 0 dBFS. Use level-matched files for safe comparison.\n";
-    for(auto p:{std::make_pair("Dry",&a),std::make_pair("Baseline",static_cast<const Audio*>(&old)),std::make_pair("Stage139",static_cast<const Audio*>(&stage139)),std::make_pair("Stage143",static_cast<const Audio*>(&now))})report<<p.first<<" RMS dBFS="<<db(rms(*p.second))<<" Peak dBFS="<<db(peak(*p.second))<<"\n";
+    const auto describe=[&](const char* name,const Audio& audio){
+        report<<name<<" RMS dBFS="<<db(rms(audio))<<" Peak dBFS="<<db(peak(audio))<<"\n";
+    };
+    describe("Dry",a);describe("Baseline",old);describe("Stage139",stage139);describe("Stage143",now);
     report<<"No Silver render included; this is an APEX-to-APEX listening experiment, not proof of matching Silver.\n";
     require(bool(report),"report write failed");
 }
