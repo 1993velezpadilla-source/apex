@@ -26,6 +26,7 @@ enum ParameterIndex : int
     LookaheadMode, // append-only index; public Precision C, legacy c3 IDs
     Oversampling2x, // disabled by default, adds exactly 48 samples of PDC
     StereoMode,     // append-only L/R or true M/S domain compression
+    CleanTimingRefined, // append-only, opt-in; defaults to legacy timing
     ParameterCount
 };
 
@@ -175,6 +176,7 @@ public:
         add(LookaheadMode,"c3.lookahead","Lookahead",0,5,0,6," ms");
         add(Oversampling2x,"c3.oversampling","Oversampling 2x",0,1,0,2);
         add(StereoMode,"c3.stereo.mode","Stereo Processing (L/R or M/S)",0,1,0,2);
+        add(CleanTimingRefined,"c3.clean.timing","Clean Refined Timing",0,1,0,2);
         // JUCE setLatencySamples() can notify the host and is not RT safe.
         // Poll only the atomic requested value from the message thread.
         // The audio callback never posts messages, locks or allocates.
@@ -211,6 +213,34 @@ public:
         }
         return true;
     }
+#if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+    // Lab builds only. Set while stopped, before prepareToPlay; not a hosted
+    // parameter, not persisted, and never enabled by default.
+    void setResearchCleanCalibration(bool enabled, bool calibrateThreshold = true) noexcept
+    {
+        researchCleanCalibration_ = enabled;
+        researchThresholdOffset_ = enabled && calibrateThreshold;
+        researchAdaptiveTiming_ = false;
+    }
+    // Lab-only candidate: log-log interpolation of effective attack time.
+    // Anchors (1,1), (10,5), (50,37.5) ms. Monotone effective time,
+    // continuous endpoints; no extrapolation of fitted slope outside anchors.
+    static double researchAdaptiveAttackMs(double nominal) noexcept
+    {
+        if(nominal<=1.0) return nominal;
+        if(nominal>=50.0) return nominal*0.75;
+        if(nominal==10.0) return 5.0;
+        if(nominal<10.0)
+            return std::exp(std::log(nominal)*std::log(5.0)/std::log(10.0));
+        return 5.0*std::exp(std::log(nominal/10.0)*std::log(7.5)/std::log(5.0));
+    }
+    void setResearchAdaptiveTiming(bool enabled) noexcept
+    {
+        researchAdaptiveTiming_=enabled;
+        researchCleanCalibration_=enabled;
+        researchThresholdOffset_=false;
+    }
+#endif
     void prepareToPlay(double sampleRate, int blockSize) override
     {
         setRateAndBufferSizeDetails(sampleRate, blockSize);
@@ -429,9 +459,9 @@ public:
             const auto id=juce::Identifier(parameterIds_[static_cast<std::size_t>(i)]);
             if (!state.hasProperty(id))
             {
-                if (i == StereoMode) // loading legacy LR session into reused instance
-                    precisionParameters_[StereoMode]->setValue(
-                        precisionParameters_[StereoMode]->getDefaultValue());
+                if (i == StereoMode || i == CleanTimingRefined) // legacy session into reused instance
+                    precisionParameters_[static_cast<std::size_t>(i)]->setValue(
+                        precisionParameters_[static_cast<std::size_t>(i)]->getDefaultValue());
                 continue;
             }
             const auto normalised=static_cast<float>(state.getProperty(id));
@@ -512,6 +542,31 @@ private:
         p.autoRelease=value(AutoRelease)>=0.5;
         p.autoGain=value(AutoGain)>=0.5;
         p.bypass=value(Bypass)>=0.5;
+        // Opt-in, certified timing-only profile. Preserve nominal threshold,
+        // control quantization, all non-Clean styles and legacy sessions.
+        bool refined=value(CleanTimingRefined)>=0.5;
+#if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+        refined=refined || researchCleanCalibration_;
+#endif
+        if(refined && p.style==0 && !p.autoThreshold
+            && !p.autoRelease && !p.autoGain && p.character==0)
+        {
+            const auto map=[this](int i,double units) noexcept
+            {
+                auto* param=precisionParameters_[static_cast<std::size_t>(i)];
+                return double(param->fromNormalised(param->toNormalised(float(units))));
+            };
+            double mappedAttack=p.attackMs*0.5;
+#if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+            if(researchAdaptiveTiming_) mappedAttack=researchAdaptiveAttackMs(p.attackMs);
+#endif
+            p.attackMs=map(Attack,mappedAttack);
+            p.releaseMs=map(Release,p.releaseMs*0.5);
+#if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+            if(researchCleanCalibration_ && researchThresholdOffset_)
+                p.thresholdDb=map(Threshold,p.thresholdDb+0.75);
+#endif
+        }
         return p;
     }
     static constexpr std::array<const char*,ParameterCount> parameterIds_ {{
@@ -525,10 +580,15 @@ private:
         "c3.sc3.freq","c3.sc3.gain","c3.sc3.q",
         "c3.sc4.freq","c3.sc4.gain","c3.sc4.q",
         "c3.drygain","c3.lookahead","c3.oversampling",
-        "c3.stereo.mode"
+        "c3.stereo.mode","c3.clean.timing"
     }};
     std::array<PrecisionC3HostedParameter*,ParameterCount> precisionParameters_ {};
     Core engine_;
+#if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+    bool researchCleanCalibration_ = false;
+    bool researchThresholdOffset_ = false;
+    bool researchAdaptiveTiming_ = false;
+#endif
     // A fixed-size external M/S detector key is prepared as a processor
     // member. No vector growth, malloc, lock or coefficients on audio thread.
     static constexpr int kStereoKeyChunk = 1024;
