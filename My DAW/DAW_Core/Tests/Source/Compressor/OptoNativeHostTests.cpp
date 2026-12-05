@@ -253,7 +253,8 @@ public:
                             expect(c3Editor->getNumChildComponents() >= 25,
                                    "one production GUI must expose actual host-bound controls");
 
-                            const auto outDir = juce::File::getCurrentWorkingDirectory()
+                            const auto visualRoot = juce::SystemStats::getEnvironmentVariable("APEX_TEST_VISUAL_ROOT", {});
+                            const auto outDir = (visualRoot.isNotEmpty() ? juce::File(visualRoot) : juce::File::getCurrentWorkingDirectory())
                                 .getChildFile("evidence")
                                 .getChildFile("precision_c3_gui");
                             expect(outDir.createDirectory().wasOk(), "create C3 screenshot directory");
@@ -941,7 +942,8 @@ public:
                        "canonical magenta eye visible beside bottom APEX wordmark");
                 expectEquals(countEyePink({852,248,130,45}),0,
                              "VU selector's former eye-overlay area stays clean");
-                const auto screenshots=juce::File::getCurrentWorkingDirectory()
+                const auto visualRoot = juce::SystemStats::getEnvironmentVariable("APEX_TEST_VISUAL_ROOT", {});
+                const auto screenshots=(visualRoot.isNotEmpty() ? juce::File(visualRoot) : juce::File::getCurrentWorkingDirectory())
                     .getChildFile("evidence").getChildFile("opto2a_gui");
                 if(screenshots.createDirectory().wasOk())
                 {
