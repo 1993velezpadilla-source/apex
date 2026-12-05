@@ -6,6 +6,7 @@
 #include "ParametricEQBiquad.h"
 #include "ParametricEQCharacterCore.h"
 #include "ParametricEQLinearPhase.h"
+#include "ParametricEQCompactFIRRenderer.h"
 #include "ParametricEQResponseCore.h"
 #include "ParametricEQSpectralBlend.h"
 #include "../AnalysisCore/ApexSpectrumAnalyzerCore.h"
@@ -296,6 +297,13 @@ public:
             kSpectralArmParameter)]->getBool() != spectralPreparedEnabled_.load (std::memory_order_acquire);
     }
 
+    // Experimental backend opt-in; call only before prepareToPlay or after releaseResources.
+    void setCompactFirForTesting (bool enabled) noexcept
+    {
+        if (! prepared_) compactFirRequested_ = enabled;
+    }
+    bool isCompactFirActiveForTesting() const noexcept { return compactFir_ != nullptr; }
+
     bool isLinearPhaseModeSettledForTesting() const noexcept
     {
         return linearPhaseMode_ && modeMix_ >= 1.0;
@@ -416,6 +424,8 @@ private:
     // generations and performs bounded direct convolution.
     class KernelWorker;
     std::unique_ptr<KernelWorker> kernelWorker_;
+    bool compactFirRequested_ = false;
+    std::unique_ptr<CompactFirRenderer<64>> compactFir_;
     std::array<LinearPhaseKernels, 2> linearKernels_ {};
     std::atomic<std::uint32_t> linearKernelActiveIndex_ { 0 };
     std::atomic<std::uint32_t> linearKernelGeneration_ { 0 };
