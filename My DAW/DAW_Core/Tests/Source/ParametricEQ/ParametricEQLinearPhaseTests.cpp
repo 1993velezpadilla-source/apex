@@ -101,6 +101,7 @@ public:
         testRealtimeAllocation();
         testCpuCharacterizationEvidenceOnly();
         testWholeProcessorPairedTiming();
+        testCompactAutomationLifecycleStress();
     }
 
 private:
@@ -717,6 +718,61 @@ private:
             }
         }
         expect (ParametricEQTest::allFinite (buffer));
+    }
+
+    void testCompactAutomationLifecycleStress()
+    {
+        beginTest ("Audit 149 compact automation and reused processor lifecycle");
+        auto p = std::make_unique<Processor>();
+        p->setCompactFirForTesting (true);
+        int callbacks = 0;
+        for (const auto rate : {44100.0, 96000.0, 48000.0, 192000.0, 44100.0})
+        {
+            constexpr int size = 128;
+            enableBell (*p, 0, 1000.0f, 3.0f, 1.0f);
+            p->prepareToPlay (rate, size);
+            expect (ParametricEQTest::requestLinearPhaseAndSettle (*p));
+            expect (p->isCompactFirActiveForTesting());
+            juce::AudioBuffer<float> buffer (2, size);
+            juce::MidiBuffer midi;
+            for (int i = 0; i < 256; ++i)
+            {
+                if (i % 4 == 0)
+                {
+                    setUnits (*p, parameterIndex (0, BandParameterOffset::Frequency),
+                              200.0f + static_cast<float> ((i * 137) % 7000));
+                    setUnits (*p, parameterIndex (0, BandParameterOffset::Gain),
+                              static_cast<float> ((i % 17) - 8));
+                    setUnits (*p, parameterIndex (0, BandParameterOffset::Q),
+                              0.7f + static_cast<float> (i % 7) * 0.3f);
+                    setUnits (*p, placementParameterIndex (0),
+                              static_cast<float> (i % 8 == 0 ? ChannelPlacement::Mid : ChannelPlacement::Side));
+                }
+                ParametricEQTest::fillDeterministic (buffer, 0xC0FFEEu + static_cast<unsigned> (i));
+                p->processBlock (buffer, midi);
+                ++callbacks;
+                expect (ParametricEQTest::allFinite (buffer));
+                expectEquals (p->getLatencySamples(), kLinearPhaseLatencySamples);
+                if (i == 127)
+                    p->reset();
+            }
+            // Require a final edited kernel to be published, rather than
+            // treating finite audio during coalescing as proof of adoption.
+            const auto generation = p->linearKernelGenerationForTesting();
+            setUnits (*p, parameterIndex (0, BandParameterOffset::Gain), 11.0f);
+            buffer.clear();
+            p->processBlock (buffer, midi);
+            const auto start = juce::Time::getMillisecondCounter();
+            while (p->linearKernelGenerationForTesting() == generation
+                   && juce::Time::getMillisecondCounter() - start < 10000u)
+                juce::Thread::sleep (1);
+            expect (p->linearKernelGenerationForTesting() != generation);
+            processSilence (*p, 64, size);
+            expectEquals (p->getLatencySamples(), kLinearPhaseLatencySamples);
+            p->releaseResources();
+            expect (! p->isCompactFirActiveForTesting());
+        }
+        logMessage ("AUDIT149 stress callbacks=" + juce::String (callbacks));
     }
 
     void testWholeProcessorPairedTiming()
