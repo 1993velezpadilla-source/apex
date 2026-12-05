@@ -138,6 +138,23 @@ jobs:
           retention-days: 14
       - name: Run complete test suite
         run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
+      - name: Validate streaming evidence on research branch
+        if: startsWith(github.head_ref, 'research/rea-v1-45-14') || startsWith(github.ref_name, 'research/rea-v1-45-14')
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python .\Scripts\test_validate_streaming_evidence.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $commit = (git rev-parse HEAD).Trim()
+          $manifests = @(Get-ChildItem -Path evidence/runs -Recurse -Filter manifest.json)
+          $matched = @($manifests | Where-Object {
+            $stdout = Join-Path $_.Directory.FullName 'stdout.txt'
+            (Test-Path -LiteralPath $stdout) -and (Select-String -LiteralPath $stdout -SimpleMatch '[STREAM_RT_MATRIX]' -Quiet)
+          })
+          if ($matched.Count -ne 1) { throw "Expected exactly one streaming matrix evidence manifest" }
+          $report = python .\Scripts\validate_streaming_evidence.py $matched[0].Directory.FullName --commit $commit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report | Write-Host
+          $report | Set-Content -Encoding UTF8 (Join-Path $matched[0].Directory.FullName 'streaming-qualification.json')
       - name: Smoke real APEX GUI and project automation persistence
         run: .\Scripts\smoke_apex_app_launch.ps1 -Configuration ${{ matrix.configuration }}
       - name: Preserve test results
