@@ -91,12 +91,26 @@ int main()
         run(begin,end,reversed,delta,frames);
     }
     rates.fill(1.0);
-    // First chunk ready, second chunk crosses into absent page. The output
-    // must remain untouched even if raw staging has already been modified.
-    const int boundary=900000/4096*4096;
-    check(source.prepareSeek(boundary-4096));
-    for(int i=0;i<32&&!source.ready(boundary-4096,1);++i)
-        while(cache.serviceOne(decoder)){}
+    // Fresh cache: service only the first page. The first raw chunk
+    // is complete, but a later chunk crosses into the absent page.
+    {
+        M otherPool(M::Admission::streamPcmBytes,0,0);
+        auto other=S::create(otherPool,1,{length,2,true,true,false,true});
+        check(bool(other));W partial(*other,length);
+        rates.fill(2.0);
+        const double delta=4096-300.0;
+        const auto p=H::plan(length,0,length,false,delta,rates.data(),256);
+        check(p.valid&&p.count>256);
+        check(H::prepare(partial,p));
+        check(other->controller().cache().serviceOne(decoder));
+        check(partial.ready(p.start,256));
+        check(!H::ready(partial,p));
+        l.fill(123.f);r.fill(-123.f);
+        const auto d=hermite.render(partial,length,0,length,false,delta,rates.data(),256,l.data(),r.data(),256);
+        check(d.status==H::Status::unavailable&&d.nextDelta==delta);
+        for(int i=0;i<256;++i)check(l[i]==123.f&&r[i]==-123.f);
+    }
+    rates.fill(1.0);
     // Invalid inputs are rejected without touching output.
     l.fill(123.f);r.fill(-123.f);
     auto invalid=[&](double delta,int frames)
