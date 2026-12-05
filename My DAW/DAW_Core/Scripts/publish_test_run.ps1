@@ -3,6 +3,7 @@
 . (Join-Path $PSScriptRoot 'playlist_readiness.ps1')
 . (Join-Path $PSScriptRoot 'playlist_readiness_v17.ps1')
 . (Join-Path $PSScriptRoot 'playlist_readiness_v18.ps1')
+. (Join-Path $PSScriptRoot 'playlist_activation_gate_v19.ps1')
 
 # V12.16: fail closed on missing, malformed or inconsistent predictive
 # graph evidence. Scope is the full suite, APEX.Arrangement, or an exact
@@ -33,13 +34,15 @@ function Assert-ApexPredictiveGraphEvidence {
         if ($Name) { $_.Test -eq $Name }
         else { (-not $Category) -or $Category -eq 'APEX.Arrangement' }
     })
-    if ($selected.Count -eq 0) { return @{ legacy=@();extended=@();allocation=@() } }
+    if ($selected.Count -eq 0) { return @{ legacy=@();extended=@();allocation=@();continuousAllocation=@();dynamic=@() } }
     if (-not (Test-Path -LiteralPath $StdoutPath -PathType Leaf)) {
         throw 'Predictive graph evidence: stdout is missing.'
     }
     $stressRows = @()
     $extendedRows = @()
     $allocationRows = @()
+    $continuousAllocationRows = @()
+    $dynamicRows = @()
     $culture = [Globalization.CultureInfo]::InvariantCulture
     foreach ($def in $selected) {
         $tag = $def.Tag
@@ -217,6 +220,8 @@ function Assert-ApexPredictiveGraphEvidence {
             if ($tag -eq 'STRESS64') { $stressRows += $r }
             if ($tag -eq 'EXTENDED-STRESS') { $extendedRows += $r }
             if ($tag -eq 'CACHED-ALLOC') { $allocationRows += $r }
+            if ($tag -eq 'CONTINUOUS-DIRECT-ALLOC') { $continuousAllocationRows += $r }
+            if ($tag -eq 'DYNAMIC-DIRECT') { $dynamicRows += $r }
         }
         if ($tag -eq 'EXTENDED-STRESS' -or $tag -eq 'CONTINUOUS-DIRECT-ALLOC' -or $tag -eq 'DYNAMIC-DIRECT') {
             $expectedRoutes = if ($tag -eq 'CONTINUOUS-DIRECT-ALLOC') { @(0,1,2,3) } else { @(0,1,2) }
@@ -246,7 +251,7 @@ function Assert-ApexPredictiveGraphEvidence {
             Write-Host "[PLAYLIST-STRICT-GATE] suite=$tag cells=12/12"
         }
     }
-    return @{ legacy=$stressRows;extended=$extendedRows;allocation=$allocationRows }
+    return @{ legacy=$stressRows;extended=$extendedRows;allocation=$allocationRows;continuousAllocation=$continuousAllocationRows;dynamic=$dynamicRows }
 }
 
 $suiteId = if ($Category) { $Category } elseif ($Name) { $Name } else { 'full-suite' }
@@ -305,6 +310,7 @@ try {
     if ($null -eq $process.ExitCode) { throw 'Test process did not expose an exit code.' }
     $testExitCode = [int]$process.ExitCode
     $counts = Read-ApexTestResults -Path $resultsPath -Configuration $Configuration
+    $ultra=$null; $fallback=$null
     if ($testExitCode -eq 0 -and $counts.assertionsFailed -eq 0) {
         $graphEvidence = Assert-ApexPredictiveGraphEvidence -StdoutPath $stdoutPath -Category $Category -Name $Name
         $ultraSelected = if ($Name) { $Name -eq 'playlist.pitch.startup.graph.multiclip.cached.ultra.stress' } else { (-not $Category) -or $Category -eq 'APEX.Arrangement' }
@@ -347,6 +353,16 @@ try {
             Write-Host "[PLAYLIST-V17-QUALIFICATION] status=$($qualification.status) configuration=$Configuration extended_cells=$($qualification.extendedCells) natural_pass=$($qualification.naturalPassingCells)/12 boundary_pass=$($qualification.naturalBoundaryPassingCells)/12 fallback_pass=$($qualification.fallbackPassingCells)/12 allocation_cells=$($qualification.allocationCells) dirty_callbacks=$($qualification.dirtyCallbacks) audited_callbacks=$($qualification.auditedCallbacks) production_authorized=$($qualification.productionAuthorized)"
         }
     }
+    if (-not $Name -and -not $Category) {
+        Test-ApexPlaylistActivationGate
+        $suitePassed = $testExitCode -eq 0 -and $counts.assertionsFailed -eq 0
+        $a = @(); $d = @()
+        if ($suitePassed) { $a=@($graphEvidence.continuousAllocation); $d=@($graphEvidence.dynamic) }
+        $gate = Get-ApexPlaylistActivationGate -Configuration $Configuration -FullSuite $true -TestsPassed $suitePassed -Ultra $ultra -Fallback $fallback -Allocation $a -Dynamic $d
+        $gatePath = Join-Path $runDir 'playlist-activation-gate-v19.json'
+        [IO.File]::WriteAllText($gatePath,($gate | ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false)))
+        Write-Host "[PLAYLIST-V19-ACTIVATION-GATE] status=$($gate.status) configuration=$Configuration blockers=$($gate.blockers.Count) allocation_cells=$($gate.allocationCells) dirty=$($gate.dirtyCallbacks) dynamic_cells=$($gate.dynamicCells) production_authorized=$($gate.productionAuthorized)"
+    }
     $resultStatus = if ($testExitCode -eq 0 -and $counts.assertionsFailed -eq 0) { 'PASS' } else { 'FAILED' }
 }
 catch { $resultsError = [string]$_; Write-Warning $resultsError }
@@ -371,7 +387,7 @@ $seedInt = [long]0
 if ($Seed) { $seedInt = if ($Seed -match '^0[xX]') { [Convert]::ToInt64($Seed.Substring(2),16) } else { [long]$Seed } }
 [IO.File]::WriteAllText((Join-Path $runDir 'run-status.json'),([ordered]@{status=$resultStatus;error=$resultsError} | ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
 $artifacts = @()
-foreach ($leaf in @('stdout.txt','stderr.txt','results.json','run-status.json','native-crash.dmp','playlist-readiness.json','playlist-release-qualification.json','playlist-ultra-qualification.json','playlist-fallback-qualification.json')) {
+foreach ($leaf in @('stdout.txt','stderr.txt','results.json','run-status.json','native-crash.dmp','playlist-readiness.json','playlist-release-qualification.json','playlist-ultra-qualification.json','playlist-fallback-qualification.json','playlist-activation-gate-v19.json')) {
     $path = Join-Path $runDir $leaf
     if (Test-Path -LiteralPath $path -PathType Leaf) {
         $artifacts += [ordered]@{path=$leaf;bytes=[long](Get-Item -LiteralPath $path).Length;sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash}
