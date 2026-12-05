@@ -1,0 +1,18 @@
+name: Opto Stage 145 factory color characterization
+on:
+  push:
+    branches: [research/stage116-la2a-silver-rea-bridge]
+    paths: ['tools/apex-analysis/opto-stage145-*', '.github/workflows/opto-stage145.yml']
+  workflow_dispatch:
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/apex-analysis/opto-stage143-generate.py /tmp/stage143-generated.h
+      - run: g++ -O2 -std=c++17 -I/tmp -Itools/apex-analysis -I"My DAW/DAW_Core/Source/CompressorCore" tools/apex-analysis/opto-stage145-factory.cpp -o /tmp/factory
+      - run: /tmp/factory | tee factory.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: factory-characterization
+          path: factory.txt
