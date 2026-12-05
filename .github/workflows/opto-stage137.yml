@@ -1,0 +1,34 @@
+name: Opto Stage 137 combined Color state qualification
+on:
+  push:
+    branches: [research/stage116-la2a-silver-rea-bridge]
+    paths:
+      - 'tools/apex-analysis/opto-stage137-*'
+      - '.github/workflows/opto-stage137.yml'
+  workflow_dispatch:
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [optimized, sanitizer]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate experimental core
+        run: python3 tools/apex-analysis/opto-stage137-generate.py /tmp/stage137-generated.h
+      - name: Build and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=(-O2 -Wall -Wextra -Werror)
+          if [[ "${{ matrix.mode }}" == sanitizer ]]; then
+            flags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+          fi
+          g++ -std=c++17 "${flags[@]}" -I/tmp -Itools/apex-analysis -I"My DAW/DAW_Core/Source/CompressorCore" tools/apex-analysis/opto-stage137-test.cpp -o /tmp/audit
+          /tmp/audit | tee stage137.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage137-${{ matrix.mode }}
+          path: stage137.txt
