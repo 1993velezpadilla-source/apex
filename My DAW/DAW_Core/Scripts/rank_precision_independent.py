@@ -58,6 +58,7 @@ def screen(b,c):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for arg in ("native","reference","output"): p.add_argument(arg)
+    p.add_argument("--timing-only", action="store_true", help="Score the threshold-preserving candidate CSV")
     args=p.parse_args()
     n,r=read(args.native,True),read(args.reference,False)["reference"]
     b,c=measure(n["baseline"],r,sorted(EXPECTED)),measure(n["candidate"],r,sorted(EXPECTED))
@@ -71,7 +72,7 @@ def main():
             strata.append({"dimension":name,"value":value,"baseline":sb,"candidate":sc,"guard_pass":ok})
     checks["strata_guard"]=all(s["guard_pass"] for s in strata)
     report={"scope":"independent synthetic Clean matrix only; not production authorization",
-            "frozen_profile":{"attack_scale":.5,"release_scale":.5,"threshold_offset_db":.75},
+            "frozen_profile":{"attack_scale":.5,"release_scale":.5,"threshold_offset_db":0.0 if args.timing_only else .75},
             "baseline":b,"candidate":c,"checks":checks,"strata":strata,
             "independent_screen_pass":all(checks.values()),
             "further_validation_required":["static threshold semantics and ratio unity","automation and latency","real vocal and percussion listening","all other styles regression"]}
