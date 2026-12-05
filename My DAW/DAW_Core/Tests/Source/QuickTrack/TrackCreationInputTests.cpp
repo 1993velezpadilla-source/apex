@@ -7869,7 +7869,8 @@ public:
                 const int blocksPerLoop=loopLength/frames,callbacks=loops*blocksPerLoop;
                 const int activeCount=mode==0?4:8;
                 std::vector<float> reference(static_cast<std::size_t>(callbacks*frames*2));
-                for(int route=0;route<4;++route)
+                // Routes 4/5 repeat forced single/all-lane refusal with native DSP candidates.
+                for(int route=0;route<6;++route)
                 {
                     EngineHarness h(rate);
                     std::array<AudioClip*,maxActive> active{};
@@ -7914,6 +7915,7 @@ public:
                     Pool pool;
                     const int workerCount=route==0?0:2;
                     const bool adaptive=route!=0;
+                    const bool optimizeNative=route>=4;
                     int duplicates=0,overflow=0;
                     if(route)
                     {
@@ -7987,6 +7989,8 @@ public:
                     int budgetDeferred=0,expired=0,observed=0;
                     int forced=0,forcedReady=0,naturalMisses=0,forcedBlocks=0;
                     int forcedOwnerOverruns=0,forcedAbsoluteMisses=0;
+                    int nativeDirect=0,nativeBuffered=0,forcedNativeDirect=0,forcedStartups=0;
+                    int64_t forcedStartupTicks=0;
                     double forcedOwnerMaxUs=0.0;
                     std::array<int,Pool::maxCapacity> observedGeneration{},expiredGeneration{};
                     std::array<double,Pool::maxCapacity> estimate{};
@@ -8024,7 +8028,7 @@ public:
                                    lane.complete.load(std::memory_order_acquire)==gen&&lane.prepared;
                                 // Inject a refusal at the owner admission boundary.
                                 // Never mutate a worker-owned payload or wait for it.
-                                const bool withhold=forcedBoundary&&(route==3||k==pool.used-1);
+                                const bool withhold=forcedBoundary&&(route==3||route==5||k==pool.used-1);
                                 if(withhold){++forced;++missed;if(ready)++forcedReady;}
                                 else if(ready){t.armed=true;++readyCount;}
                                 else {++missed;++naturalMisses;}
@@ -8033,6 +8037,7 @@ public:
                         const auto pos=h.transport.getPosition();
                         AudioEngine::PlaylistGraphProfileForTests profile;
                         if(route){profile.preparedPool=&pool;profile.directCachedPCM=true;}
+                        profile.optimizeNativeRenderForTests=optimizeNative;
                         h.engine.setPlaylistGraphProfileForTests(&profile);
                         const bool ok=dispatch();
                         const auto elapsed=std::chrono::duration<double,std::micro>(Clock::now()-started).count();
@@ -8043,6 +8048,14 @@ public:
                         directHits+=profile.directCachedHits;directRejects+=profile.directCachedRejects;
                         if(!ok||h.transport.getPosition()!=(pos+frames)%loopLength)++failures;
                         startups+=profile.startupCalls;
+                        nativeDirect+=profile.nativeBufferProfile.directCalls;
+                        nativeBuffered+=profile.nativeBufferProfile.bufferedCalls;
+                        if(forcedBoundary)
+                        {
+                            forcedNativeDirect+=profile.nativeBufferProfile.directCalls;
+                            forcedStartups+=profile.startupCalls;
+                            forcedStartupTicks+=profile.startupTicks;
+                        }
                         const auto schedulerStart=Clock::now();
                         // Learn only after acquire of the completed generation;
                         // owner-side estimates are never read or written by workers.
@@ -8178,7 +8191,10 @@ public:
                     expectEquals(readyCount,hits+rejected);
                     expectEquals(readyCount+missed,route?activeCount*(loops-1):0);
                     expectEquals(forcedBlocks,route>=2?11:0);
-                    expectEquals(forced,route==2?11:route==3?11*activeCount:0);
+                    expectEquals(forced,(route==2||route==4)?11:(route==3||route==5)?11*activeCount:0);
+                    expect(forcedStartups>=forced);
+                    if(optimizeNative){expect(nativeDirect>0);expect(forcedNativeDirect>0);}
+                    else {expectEquals(nativeDirect,0);expectEquals(nativeBuffered,0);}
                     expectEquals(missed,forced+naturalMisses);
                     expect(forcedReady<=forced);
                     expect(forcedOwnerOverruns<=forcedBlocks&&forcedAbsoluteMisses<=forcedBlocks);
@@ -8187,7 +8203,7 @@ public:
                     expectEquals(compared,route?callbacks*frames*2:0);
                     expectEquals(startups,activeCount*loops-hits);
                     expect(maxDelta==0.0);
-                    logMessage("[PLAYLIST-ABSOLUTE-FALLBACK] rate="+juce::String(rate)+" block="+juce::String(frames)
+                    if(route<4)logMessage("[PLAYLIST-ABSOLUTE-FALLBACK] rate="+juce::String(rate)+" block="+juce::String(frames)
                         +" mode="+juce::String(mode)+" route="+juce::String(route)
                         +" workers="+juce::String(workerCount)+" active="+juce::String(activeCount)
                         +" adaptive="+juce::String(int(adaptive))+" observed="+juce::String(observed)
@@ -8215,6 +8231,21 @@ public:
                         +" forced_owner_overruns="+juce::String(forcedOwnerOverruns)
                         +" forced_absolute_misses="+juce::String(forcedAbsoluteMisses)
                         +" forced_owner_max_us="+juce::String(forcedOwnerMaxUs,3));
+                    if(route>=2)logMessage("[PLAYLIST-NATIVE-FALLBACK-OPT] rate="+juce::String(rate)
+                        +" block="+juce::String(frames)+" active="+juce::String(activeCount)
+                        +" route="+juce::String(route)+" optimized="+juce::String(int(optimizeNative))
+                        +" callbacks="+juce::String(callbacks)+" forced_blocks="+juce::String(forcedBlocks)
+                        +" forced="+juce::String(forced)+" forced_ready="+juce::String(forcedReady)
+                        +" forced_startups="+juce::String(forcedStartups)
+                        +" forced_startup_us="+juce::String(juce::Time::highResolutionTicksToSeconds(forcedStartupTicks)*1.0e6,3)
+                        +" native_direct="+juce::String(nativeDirect)+" native_buffered="+juce::String(nativeBuffered)
+                        +" forced_native_direct="+juce::String(forcedNativeDirect)
+                        +" forced_owner_overruns="+juce::String(forcedOwnerOverruns)
+                        +" forced_absolute_misses="+juce::String(forcedAbsoluteMisses)
+                        +" forced_owner_max_us="+juce::String(forcedOwnerMaxUs,3)
+                        +" owner_p99_us="+juce::String(ownerP99,3)+" absolute_misses="+juce::String(absoluteMisses)
+                        +" compared="+juce::String(compared)+" max_delta="+juce::String(maxDelta,9)
+                        +" failures="+juce::String(failures));
                 }
             }
         }

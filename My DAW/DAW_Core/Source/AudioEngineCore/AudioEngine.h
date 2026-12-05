@@ -1338,6 +1338,9 @@ public:
         int64_t startupTicks=0, startupSamples=0, independentMaxTicks=0, fallbackMaxTicks=0;
         // Explicit QA-only opt-in; never used by the device callback.
         bool directCachedPCM=false;
+        // QA-only: applies solely to native renders after cached ticket admission.
+        bool optimizeNativeRenderForTests=false;
+        ArrangementEditor::ClipDirectBufferProfileForTests nativeBufferProfile{};
         int directCachedHits=0,directCachedRejects=0;
         PlaylistNativeDspDiscoveryForTests* nativeDiscovery=nullptr;
         PlaylistPreparedGraphDispatchForTests* preparedDispatch=nullptr;
@@ -5166,6 +5169,15 @@ private:
                             {
                                 if(auto* shadow=playlistNativeShadow_)
                                     shadow->record(pitchParams.startupPreRollSamples);
+                                if(activeProfile && activeProfile->optimizeNativeRenderForTests)
+                                {
+                                    // Never pass a callback-owned profiling pointer into a
+                                    // captured worker ticket. Admission/capture is finished.
+                                    pitchParams.reuseConstantPitchFactorForTests=true;
+                                    pitchParams.reuseRepeatedRampFactorForTests=true;
+                                    pitchParams.directBuffersForTests=true;
+                                    pitchParams.directBufferProfileForTests=&activeProfile->nativeBufferProfile;
+                                }
                                 renderCore->processBlock(inPtrs, outPtrs, maxChans, count, pitchParams);
                             }
                             if(shadowSlot>=0)
