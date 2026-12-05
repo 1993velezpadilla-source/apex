@@ -18,13 +18,14 @@ public:
     // External PCM must belong exclusively to this session and outlive the
     // reader. Attach on the worker/control thread before any service calls.
     bool openWavPooled(const juce::File& file,float* left,float* right,int capacity,
-                       std::int64_t expectedFrames,unsigned expectedChannels)
+                       std::int64_t expectedFrames,unsigned expectedChannels,double expectedRate=0.0)
     {
         reader_.close();
         if(!left||!right||left==right||capacity<AudioStreamingCacheCore::maxFrames||
            expectedFrames<=0||(expectedChannels!=1&&expectedChannels!=2))return false;
         if(!reader_.openWav(file))return false;
-        if(reader_.length()!=expectedFrames||reader_.channels()!=expectedChannels)
+        if(reader_.length()!=expectedFrames||reader_.channels()!=expectedChannels||
+           (expectedRate!=0.0&&reader_.sampleRate()!=expectedRate))
         {reader_.close();return false;}
         float* planes[]{left,right};
         scratch_.setDataToReferTo(planes,int(expectedChannels),AudioStreamingCacheCore::maxFrames);
