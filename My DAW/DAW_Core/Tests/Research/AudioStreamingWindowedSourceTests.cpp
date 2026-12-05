@@ -85,7 +85,7 @@ int main()
     for(int i=0;i<256;++i)check(l[i]==123.f&&r[i]==-123.f);
     // Evict cached pages with a disjoint region and then inject a complete
     // corrupt decode for the independently staged recovery window.
-    prime(1200000,256);
+    prime(backup+40*P::pageFrames,256); // same direct-map slot, distinct page
     check(source.prepareSeek(backup));
     for(int i=0;i<16;++i)
     {
