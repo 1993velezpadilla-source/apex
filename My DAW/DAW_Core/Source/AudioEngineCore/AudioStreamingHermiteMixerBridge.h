@@ -43,6 +43,8 @@ public:
             delta,rates,n,candidateL_.data(),candidateR_.data(),H::maxFrames);
         event.missing=d.missing;event.failed=d.failed;event.padded=d.padded;
         event.recoveryChunks=d.recoveryChunks;event.integrityFault=source_.integrityFault();
+        if(d.status==H::Status::invalid)
+        {++counters_.rejected;event.outcome=T::Outcome::rejected;return fault();}
         if(d.status!=H::Status::complete||event.integrityFault)
         {++counters_.unavailable;event.outcome=T::Outcome::unavailable;return fault();}
         // Preserve precisely the native resident polynomial including rounding.
