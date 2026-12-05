@@ -114,7 +114,7 @@ private:
             for (auto* p : { direct.get(), compact.get() })
             {
                 enableBell (*p, 0, 1000.0f, 6.0f, 2.0f);
-                setUnits (*p, parameterIndex (0, BandParameterOffset::Placement),
+                setUnits (*p, placementParameterIndex (0),
                           static_cast<float> (ChannelPlacement::Side));
                 p->prepareToPlay (rate, 128);
                 expect (ParametricEQTest::requestLinearPhaseAndSettle (*p));
