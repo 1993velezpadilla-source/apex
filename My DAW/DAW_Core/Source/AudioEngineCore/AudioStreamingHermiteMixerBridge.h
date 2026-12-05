@@ -4,6 +4,7 @@
 #include "AudioStreamingWindowedHermiteCore.h"
 #include "AudioStreamingActivationGate.h"
 #include "AudioStreamingLiveTelemetryCore.h"
+#include "AudioStreamingRuntimeProtectionCore.h"
 #include <atomic>
 
 namespace DAW {
@@ -15,13 +16,20 @@ class AudioStreamingHermiteMixerBridge final
 public:
     using H=AudioStreamingWindowedHermiteCore;
     using Gate=AudioStreamingActivationGate;
-    struct Counters {std::uint64_t selected=0,unavailable=0,mismatch=0,rejected=0;};
+    struct Counters {std::uint64_t selected=0,unavailable=0,mismatch=0,rejected=0,protectedFallback=0;};
     AudioStreamingHermiteMixerBridge(const ClipID& clip,const juce::AudioBuffer<float>& reference,
                                     H::Source& source)
         :clip_(clip),reference_(&reference),source_(source){}
     Gate::Decision armQuiescent(const Gate::Conditions& c,const Gate::Evidence& e)noexcept
-    {identity_=c.identity;return gate_.armQuiescent(c,e);}
-    void disarmQuiescent()noexcept{gate_.disarmQuiescent();}
+    {
+        identity_=c.identity;
+        const auto d=gate_.armQuiescent(c,e);
+        ticksPerSecond_=juce::Time::getHighResolutionTicksPerSecond();
+        if(d.route==Gate::Route::stream)protection_.armQuiescent();
+        else protection_.disarmQuiescent();
+        return d;
+    }
+    void disarmQuiescent()noexcept{gate_.disarmQuiescent();protection_.disarmQuiescent();}
     Counters countersQuiescent()const noexcept{return counters_;}
     bool select(const ClipID& clip,const juce::AudioBuffer<float>* reference,
                 H::Position begin,H::Position end,bool reversed,double delta,
@@ -39,6 +47,7 @@ public:
            unsigned(n)>identity_.buffer||engineRate!=double(identity_.rate)||
            (reference_->getNumChannels()!=1&&reference_->getNumChannels()!=2))
         {++counters_.rejected;event.outcome=T::Outcome::rejected;return fault();}
+        const auto started=juce::Time::getHighResolutionTicks();
         const auto d=hermite_.render(source_,reference_->getNumSamples(),begin,end,reversed,
             delta,rates,n,candidateL_.data(),candidateR_.data(),H::maxFrames);
         event.missing=d.missing;event.failed=d.failed;event.padded=d.padded;
@@ -69,6 +78,23 @@ public:
                 offset+=rates[s];
             }
         }
+        // Measure candidate rendering AND resident verification before
+        // publication. Use actual clip block length, not prepared capacity.
+        // The conservative budget leaves room for the rest of the mixer.
+        const auto finished=juce::Time::getHighResolutionTicks();
+        const auto budget=ticksPerSecond_>0&&identity_.rate>0
+            ? static_cast<std::uint64_t>(double(n)*double(ticksPerSecond_)/double(identity_.rate)):0;
+        using P=AudioStreamingRuntimeProtectionCore;
+        const auto decision=protection_.observe(
+            finished>=started?static_cast<std::uint64_t>(finished-started):0,
+            finished>=started?budget:0,
+            d.recoveryChunks>0||d.missing>0||d.failed>0||d.padded>0);
+        if(decision!=P::Decision::allow)
+        {
+            ++counters_.protectedFallback;
+            event.outcome=T::Outcome::protectedFallback;
+            return fault();
+        }
         Gate::Block b;b.identity=identity_;b.residentBlockReady=true;
         b.streamBlockComplete=true;b.streamEligible=true;b.workerHealthy=true;
         b.frames=unsigned(n);
@@ -83,6 +109,8 @@ private:
     H::Source& source_;
     H hermite_;
     Gate gate_;
+    AudioStreamingRuntimeProtectionCore protection_;
+    juce::int64 ticksPerSecond_=0;
     Gate::Identity identity_{};
     std::atomic_flag busy_=ATOMIC_FLAG_INIT;
     std::array<float,H::maxFrames> candidateL_{},candidateR_{};
