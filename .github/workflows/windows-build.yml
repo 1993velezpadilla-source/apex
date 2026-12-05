@@ -14,6 +14,8 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-2025
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -211,7 +213,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: apex-generated-input-audit-${{ github.sha }}
-          path: ${{ runner.temp }}/apex-generated-input-audit/*.json
+          path: |
+            ${{ runner.temp }}/apex-generated-input-audit/*.json
+            ${{ runner.temp }}/apex-generated-input-audit/*.patch
           if-no-files-found: warn
       - name: Preserve test results
         if: always()
