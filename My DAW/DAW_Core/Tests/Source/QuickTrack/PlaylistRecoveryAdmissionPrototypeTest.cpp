@@ -3,6 +3,10 @@
 #include <array>
 #include <cstdint>
 #include <thread>
+#include <chrono>
+#include <algorithm>
+#include <cstdio>
+#include <vector>
 using namespace playlist_recovery_prototype;
 static void require(bool ok) { if(!ok) std::abort(); }
 int main()
@@ -50,4 +54,37 @@ int main()
         a.release();
     }
     producer.join();
+    using Clock=std::chrono::steady_clock;
+    constexpr unsigned samples=100000;
+    std::vector<double> hit(samples),busy(samples),swapCost(samples);
+    std::array<unsigned,2> slots{};
+    unsigned* live=&slots[0]; unsigned* standby=&slots[1];
+    for(unsigned i=0;i<samples;++i)
+    {
+        require(a.begin());
+        auto t=Clock::now();
+        const bool rejected=!a.acquire(id);
+        auto e=Clock::now();
+        require(rejected);
+        busy[i]=std::chrono::duration<double,std::nano>(e-t).count();
+        a.publish(id);
+        t=Clock::now();
+        const bool admitted=a.acquire(id);
+        e=Clock::now();
+        require(admitted);
+        hit[i]=std::chrono::duration<double,std::nano>(e-t).count();
+        t=Clock::now();
+        std::swap(live,standby);
+        e=Clock::now();
+        swapCost[i]=std::chrono::duration<double,std::nano>(e-t).count();
+        require(live==&slots[(i+1)%2]);
+        a.release();
+    }
+    auto report=[](const char* name,std::vector<double>& values) {
+        std::sort(values.begin(),values.end());
+        std::printf("[RECOVERY-MICROBENCH] %s n=%zu p50_ns=%.1f p95_ns=%.1f p99_ns=%.1f max_ns=%.1f\n",
+            name,values.size(),values[values.size()/2],values[values.size()*95/100],
+            values[values.size()*99/100],values.back());
+    };
+    report("admission",hit);report("busy_rejection",busy);report("pointer_swap",swapCost);
 }
