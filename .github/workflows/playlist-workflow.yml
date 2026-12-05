@@ -45,7 +45,7 @@ concurrency:
 jobs:
   playlist:
     runs-on: windows-2025
-    timeout-minutes: 80
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -59,8 +59,12 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Verify clean checkout
+        run: python Scripts/playlist_ci_source.py checkout --commit "${{ github.sha }}" --out (Join-Path $env:RUNNER_TEMP 'playlist-checkout.json')
       - name: Prepare pinned JUCE and test projects
         run: .\Scripts\prepare_ci.ps1
+      - name: Audit prepared source before expensive tests
+        run: python Scripts/playlist_ci_source.py prepared --commit "${{ github.sha }}" --baseline (Join-Path $env:RUNNER_TEMP 'playlist-checkout.json') --out (Join-Path $env:RUNNER_TEMP 'playlist-prepared.json')
       - name: Run arrangement and real playlist UI regressions
         run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Category APEX.Arrangement -Seed 0xA9E12026
       - name: Validate V12.20 experimental qualification evidence
@@ -68,7 +72,7 @@ jobs:
           $manifests = @(Get-ChildItem -LiteralPath 'evidence/runs/APEX.Arrangement' -Filter manifest.json -Recurse -File)
           if ($manifests.Count -ne 1) { throw 'Expected one fresh arrangement manifest' }
           $dir = $manifests[0].Directory.FullName
-          python Scripts/playlist_v20_qualification.py $dir --commit "${{ github.sha }}" --configuration "${{ matrix.configuration }}" --out (Join-Path $dir 'playlist-v20-qualification.json')
+          python Scripts/playlist_v20_qualification.py $dir --commit "${{ github.sha }}" --configuration "${{ matrix.configuration }}" --out (Join-Path $dir 'playlist-v20-qualification.json') --prepared-source (Join-Path $env:RUNNER_TEMP 'playlist-prepared.json')
           if ($LASTEXITCODE -ne 0) { throw 'V12.20 functional evidence failed' }
       - name: Preserve runtime evidence
         if: always()

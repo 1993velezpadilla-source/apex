@@ -6,6 +6,7 @@ import itertools
 import json
 from pathlib import Path
 from playlist_activation_evidence import records, integer, number
+from playlist_ci_source import verify_prepared
 
 RATES = (44100, 48000)
 BLOCKS = (64, 128, 256)
@@ -89,13 +90,16 @@ def assess(text):
             "productionAuthorized": False, "status": "BLOCKED"}
 
 
-def verified_stdout(folder, commit, configuration):
+def verified_stdout(folder, commit, configuration, audit=None):
     manifest = json.loads((folder/"manifest.json").read_text(encoding="utf-8-sig"))
     source, build = manifest["source"], manifest["build"]
     if source["outerCommit"].lower() != commit.lower() or build["configuration"] != configuration:
         raise ValueError("commit/configuration mismatch")
-    if source["outerDirty"] is not False or source["applicationDirty"] is not False:
-        raise ValueError("dirty source")
+    if source["applicationCommit"].lower() != commit.lower():
+        raise ValueError("application commit mismatch")
+    expected_dirty = False if audit is None else audit["dirty"]
+    if source["outerDirty"] is not expected_dirty or source["applicationDirty"] is not expected_dirty:
+        raise ValueError("dirty source without matching preparation audit")
     def read_artifact(name):
         matches = [a for a in manifest["artifacts"] if a["path"] == name]
         if len(matches) != 1:
@@ -116,9 +120,13 @@ def main():
     p.add_argument("--commit", required=True)
     p.add_argument("--configuration", choices=("Release","Debug"), required=True)
     p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--prepared-source", type=Path)
     a = p.parse_args()
     try:
-        report = assess(verified_stdout(a.folder,a.commit,a.configuration))
+        audit = verify_prepared(a.prepared_source,a.commit) if a.prepared_source else None
+        report = assess(verified_stdout(a.folder,a.commit,a.configuration,audit))
+        if audit is not None:
+            report["sourceAudit"] = audit
     except (OSError,ValueError,KeyError,TypeError) as exc:
         report = {"functional":"FAIL","timing":"HOLD","status":"BLOCKED","productionAuthorized":False,"errors":[str(exc)]}
     report.update(commit=a.commit,configuration=a.configuration)
