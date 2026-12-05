@@ -18,6 +18,7 @@
 #include "../MasterCore/MasterPdcCore.h"
 #include "../PDCCore/LiveMonitoringBypassCore.h"
 #include "AudioStreamingShadowCore.h"
+#include "AudioStreamingHermiteMixerBridge.h"
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
 #include "../PDCCore/ProgrammeRoutePdcSnapshotHandoffResearchCore.h"
 #endif
@@ -509,9 +510,11 @@ public:
 
     // Research-only. Install/remove while all render owners are quiescent.
     void setStreamingShadowQuiescent(AudioStreamingShadowCore* shadow) noexcept
-    { streamingShadow_=shadow; streamingShadowRegistry_=nullptr; }
+    { streamingShadow_=shadow; streamingShadowRegistry_=nullptr; streamingHermiteBridge_=nullptr; }
     void setStreamingShadowRegistryQuiescent(AudioStreamingShadowRegistryCore* registry) noexcept
-    { streamingShadowRegistry_=registry; streamingShadow_=nullptr; }
+    { streamingShadowRegistry_=registry; streamingShadow_=nullptr; streamingHermiteBridge_=nullptr; }
+    void setStreamingHermiteBridgeQuiescent(AudioStreamingHermiteMixerBridge* bridge) noexcept
+    { streamingHermiteBridge_=bridge; streamingShadow_=nullptr; streamingShadowRegistry_=nullptr; }
 
     void setPostFaderRecordTap(void* context, PostFaderRecordTap tap) noexcept
     {
@@ -1694,6 +1697,7 @@ private:
     void* postFaderRecordContext_ = nullptr;
     AudioStreamingShadowCore* streamingShadow_=nullptr;
     AudioStreamingShadowRegistryCore* streamingShadowRegistry_=nullptr;
+    AudioStreamingHermiteMixerBridge* streamingHermiteBridge_=nullptr;
     PostFaderRecordTap postFaderRecordTap_ = nullptr;
     bool postFaderRecordCaptureEnabled_ = false; // set on the device callback thread
 
@@ -4509,6 +4513,10 @@ private:
                     // An explicitly armed experimental shadow may supply y1.
                     std::array<float,AudioStreamingPrefetchCore::maxCallback> selectedL,selectedR;
                     bool useSelectedPcm=false;
+                    const bool useWindowedHermite=streamingHermiteBridge_&&!useTunedAudio&&
+                        streamingHermiteBridge_->select(clip->getID(),srcBuf,sourceStartBound,sourceEndBound,
+                            clipReversed,blockStartDelta,resampleRateRamp_.data(),count,sampleRate_,
+                            selectedL.data(),selectedR.data());
                     if((streamingShadow_||streamingShadowRegistry_) && !useTunedAudio && !clipReversed &&
                        count>0 && count<=AudioStreamingPrefetchCore::maxCallback &&
                        std::isfinite(blockStartDelta) && blockStartDelta>=0.0 &&
@@ -4572,18 +4580,25 @@ private:
                                 {
                                     return (idx >= (int)sourceStartBound && idx < (int)sourceEndBound) ? src[idx] : 0.f;
                                 };
-                                const float y0 = safe(i1 - 1);
-                                const float y1 = useSelectedPcm ? (sch==0?selectedL[s]:selectedR[s]) : safe(i1);
-                                const float y2 = safe(i1 + 1);
-                                const float y3 = safe(i1 + 2);
-                                const float c0 = y1;
-                                const float c1 = 0.5f * (y2 - y0);
-                                const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
-                                const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+                                float interpolated;
+                                if(useWindowedHermite)
+                                    interpolated=sch==0?selectedL[s]:selectedR[s];
+                                else
+                                {
+                                    const float y0 = safe(i1 - 1);
+                                    const float y1 = useSelectedPcm ? (sch==0?selectedL[s]:selectedR[s]) : safe(i1);
+                                    const float y2 = safe(i1 + 1);
+                                    const float y3 = safe(i1 + 2);
+                                    const float c0 = y1;
+                                    const float c1 = 0.5f * (y2 - y0);
+                                    const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+                                    const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+                                    interpolated=((c3 * frac + c2) * frac + c1) * frac + c0;
+                                }
                                 float panGain = 1.0f;
                                 if (renderChannels > 1)
                                     panGain = ch == 0 ? clipPanGains.first[s] : clipPanGains.second[s];
-                                const float sample = (((c3 * frac + c2) * frac + c1) * frac + c0) * clipGainRamp_[(size_t)s] * panGain;
+                                const float sample = interpolated * clipGainRamp_[(size_t)s] * panGain;
 
                                 const int   posInClip = (int)(engineClipOffset + s);
                                 const float fadeGain  = computeFadeGain(posInClip, (int)clipTimelineLength,
