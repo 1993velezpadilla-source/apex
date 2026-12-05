@@ -1,0 +1,1 @@
+Stage167 run47568955899: 336 tone and 8 music comparisons passed. Stage168 tests Kaiser beta 5 and 7.5 against beta10 controls at 8x, trading stopband attenuation for narrower transition at short spans. 16 and 20 samples meet <0.5ms at 48k; 24 equals 0.5ms. Compare against unchanged 16x span64 beta10 reference. Offline only; no activation or production change.
