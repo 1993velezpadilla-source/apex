@@ -1,0 +1,27 @@
+name: Audio streaming adaptive admission research
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioStreamingAdaptiveAdmissionCore.h'
+      - 'My DAW/DAW_Core/Tests/Research/AudioStreamingAdaptiveAdmissionTests.cpp'
+      - '.github/workflows/audio-streaming-adaptive-admission.yml'
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror "My DAW/DAW_Core/Tests/Research/AudioStreamingAdaptiveAdmissionTests.cpp" -o /tmp/admission
+          /tmp/admission
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer "My DAW/DAW_Core/Tests/Research/AudioStreamingAdaptiveAdmissionTests.cpp" -o /tmp/admission-san
+          /tmp/admission-san
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          clang++ -std=c++17 -O2 -Wall -Wextra -Werror "My DAW/DAW_Core/Tests/Research/AudioStreamingAdaptiveAdmissionTests.cpp" -o admission.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\admission.exe
+          exit $LASTEXITCODE
