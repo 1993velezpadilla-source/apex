@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "reviewedHead": "78fb2fa8edcebd06d65cfa4e160fbcaca9de4637",
+  "observedDateAST": "2026-12-04",
+  "decision": "HOLD",
+  "productionAuthorized": false,
+  "experimentalRoadmapPublished": true,
+  "ciSnapshot": {
+    "scope": "seven preceding pull_request heads",
+    "total": 30,
+    "success": 3,
+    "inProgress": 6,
+    "queued": 21,
+    "newFailuresObserved": 0
+  },
+  "planned": {
+    "cellsPerConfiguration": 180,
+    "pcmComparisonsPerConfiguration": 4958208
+  },
+  "blockers": [
+    "fresh_release_debug",
+    "experimental_pcm",
+    "absolute_deadlines_and_readiness",
+    "allocation_dynamic_edit_review",
+    "production_callback_integration",
+    "physical_predictive_asio",
+    "independent_activation_review"
+  ],
+  "reaPortableExecuted": false,
+  "physicalAsioObserved": false
+}
