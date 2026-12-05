@@ -31,6 +31,17 @@ class Tests(unittest.TestCase):
         self.assertTrue(all(evaluate(d)["performance_candidate"] for d in parsed.values()))
         self.assertFalse(any(evaluate(d)["runtime_authorized"] for d in parsed.values()))
 
+    def test_pacing_tags(self):
+        standard=matrix()
+        highres=matrix().replace("[STREAM_RT_MATRIX]", "[STREAM_RT_HIGHRES]")
+        both=standard+"\n"+highres
+        self.assertEqual(len(rows(both)),8)
+        self.assertEqual(len(rows(both,"[STREAM_RT_HIGHRES]")),8)
+        with self.assertRaises(ValueError):
+            rows(standard,"[STREAM_RT_HIGHRES]")
+        with self.assertRaises(ValueError):
+            rows(both+"\n"+highres,"[STREAM_RT_HIGHRES]")
+
     def test_quality_failures(self):
         for changes in (
             {"wrong":1}, {"over":1}, {"late_starts":1,"late_completions":1},
@@ -71,6 +82,17 @@ class Tests(unittest.TestCase):
             save()
             self.assertEqual(len(validate(p,COMMIT)["cells"]),8)
             self.assertFalse(validate(p,COMMIT)["runtime_authorized"])
+            with self.assertRaises(ValueError): validate(p,COMMIT,True)
+            path=p/"stdout.txt"
+            path.write_text(matrix()+"\n"+matrix().replace("[STREAM_RT_MATRIX]","[STREAM_RT_HIGHRES]"),encoding="utf-8")
+            for artifact in manifest["artifacts"]:
+                if artifact["path"]=="stdout.txt":
+                    artifact["bytes"]=path.stat().st_size
+                    artifact["sha256"]=hashlib.sha256(path.read_bytes()).hexdigest()
+            save()
+            result=validate(p,COMMIT,True)
+            self.assertEqual(len(result["pacing_comparison"]),8)
+            self.assertFalse(any(c["runtime_authorized"] for c in result["pacing_comparison"]))
             with self.assertRaises(ValueError): validate(p,"c"*40)
             manifest["source"]["outerDirty"]=True;save()
             with self.assertRaises(ValueError): validate(p,COMMIT)
