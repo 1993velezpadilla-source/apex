@@ -68,7 +68,7 @@
       <Optimization>Disabled</Optimization>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <AdditionalIncludeDirectories>..\..\JuceLibraryCode;..\..\..\..\Sdk setups\juce-8.0.12-windows\JUCE\modules;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CONSOLE;WIN32;_WINDOWS;DEBUG;_DEBUG;JUCE_PROJUCER_VERSION=0x8000c;JUCE_MODULE_AVAILABLE_juce_audio_basics=1;JUCE_MODULE_AVAILABLE_juce_audio_devices=1;JUCE_MODULE_AVAILABLE_juce_audio_formats=1;JUCE_MODULE_AVAILABLE_juce_audio_processors=1;JUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1;JUCE_MODULE_AVAILABLE_juce_core=1;JUCE_MODULE_AVAILABLE_juce_data_structures=1;JUCE_MODULE_AVAILABLE_juce_events=1;JUCE_MODULE_AVAILABLE_juce_graphics=1;JUCE_MODULE_AVAILABLE_juce_gui_basics=1;JUCE_MODULE_AVAILABLE_juce_gui_extra=1;JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1;JUCE_STRICT_REFCOUNTEDPOINTER=1;JUCE_STANDALONE_APPLICATION=1;JUCE_ENABLE_ALLOCATION_HOOKS=1;APEX_ENABLE_TEST_HOOKS=1;JUCE_MODAL_LOOPS_PERMITTED=1;JUCE_PLUGINHOST_VST3=1;APEX_TEST_CONFIGURATION=Debug;JUCER_VS2026_78A5042=1;JUCE_APP_VERSION=1.0.0;JUCE_APP_VERSION_HEX=0x10000;JucePlugin_Build_VST=0;JucePlugin_Build_VST3=0;JucePlugin_Build_AU=0;JucePlugin_Build_AUv3=0;JucePlugin_Build_AAX=0;JucePlugin_Build_Standalone=0;JucePlugin_Build_Unity=0;JucePlugin_Build_LV2=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CONSOLE;WIN32;_WINDOWS;DEBUG;_DEBUG;JUCE_PROJUCER_VERSION=0x8000c;JUCE_MODULE_AVAILABLE_juce_audio_basics=1;JUCE_MODULE_AVAILABLE_juce_audio_devices=1;JUCE_MODULE_AVAILABLE_juce_audio_formats=1;JUCE_MODULE_AVAILABLE_juce_audio_processors=1;JUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1;JUCE_MODULE_AVAILABLE_juce_core=1;JUCE_MODULE_AVAILABLE_juce_data_structures=1;JUCE_MODULE_AVAILABLE_juce_events=1;JUCE_MODULE_AVAILABLE_juce_graphics=1;JUCE_MODULE_AVAILABLE_juce_gui_basics=1;JUCE_MODULE_AVAILABLE_juce_gui_extra=1;JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1;JUCE_STRICT_REFCOUNTEDPOINTER=1;JUCE_STANDALONE_APPLICATION=1;JUCE_ENABLE_ALLOCATION_HOOKS=1;APEX_ENABLE_TEST_HOOKS=1;APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1;APEX_PDC_V2_PRODUCTION_CANDIDATE=1;APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC=1;JUCE_MODAL_LOOPS_PERMITTED=1;JUCE_PLUGINHOST_VST3=1;APEX_TEST_CONFIGURATION=Debug;JUCER_VS2026_78A5042=1;JUCE_APP_VERSION=1.0.0;JUCE_APP_VERSION_HEX=0x10000;JucePlugin_Build_VST=0;JucePlugin_Build_VST3=0;JucePlugin_Build_AU=0;JucePlugin_Build_AUv3=0;JucePlugin_Build_AAX=0;JucePlugin_Build_Standalone=0;JucePlugin_Build_Unity=0;JucePlugin_Build_LV2=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
       <RuntimeTypeInfo>true</RuntimeTypeInfo>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -83,7 +83,7 @@
     </ClCompile>
     <ResourceCompile>
       <AdditionalIncludeDirectories>..\..\JuceLibraryCode;..\..\..\..\Sdk setups\juce-8.0.12-windows\JUCE\modules;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CONSOLE;WIN32;_WINDOWS;DEBUG;_DEBUG;JUCE_PROJUCER_VERSION=0x8000c;JUCE_MODULE_AVAILABLE_juce_audio_basics=1;JUCE_MODULE_AVAILABLE_juce_audio_devices=1;JUCE_MODULE_AVAILABLE_juce_audio_formats=1;JUCE_MODULE_AVAILABLE_juce_audio_processors=1;JUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1;JUCE_MODULE_AVAILABLE_juce_core=1;JUCE_MODULE_AVAILABLE_juce_data_structures=1;JUCE_MODULE_AVAILABLE_juce_events=1;JUCE_MODULE_AVAILABLE_juce_graphics=1;JUCE_MODULE_AVAILABLE_juce_gui_basics=1;JUCE_MODULE_AVAILABLE_juce_gui_extra=1;JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1;JUCE_STRICT_REFCOUNTEDPOINTER=1;JUCE_STANDALONE_APPLICATION=1;JUCE_ENABLE_ALLOCATION_HOOKS=1;APEX_ENABLE_TEST_HOOKS=1;JUCE_MODAL_LOOPS_PERMITTED=1;JUCE_PLUGINHOST_VST3=1;APEX_TEST_CONFIGURATION=Debug;JUCER_VS2026_78A5042=1;JUCE_APP_VERSION=1.0.0;JUCE_APP_VERSION_HEX=0x10000;JucePlugin_Build_VST=0;JucePlugin_Build_VST3=0;JucePlugin_Build_AU=0;JucePlugin_Build_AUv3=0;JucePlugin_Build_AAX=0;JucePlugin_Build_Standalone=0;JucePlugin_Build_Unity=0;JucePlugin_Build_LV2=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CONSOLE;WIN32;_WINDOWS;DEBUG;_DEBUG;JUCE_PROJUCER_VERSION=0x8000c;JUCE_MODULE_AVAILABLE_juce_audio_basics=1;JUCE_MODULE_AVAILABLE_juce_audio_devices=1;JUCE_MODULE_AVAILABLE_juce_audio_formats=1;JUCE_MODULE_AVAILABLE_juce_audio_processors=1;JUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1;JUCE_MODULE_AVAILABLE_juce_core=1;JUCE_MODULE_AVAILABLE_juce_data_structures=1;JUCE_MODULE_AVAILABLE_juce_events=1;JUCE_MODULE_AVAILABLE_juce_graphics=1;JUCE_MODULE_AVAILABLE_juce_gui_basics=1;JUCE_MODULE_AVAILABLE_juce_gui_extra=1;JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1;JUCE_STRICT_REFCOUNTEDPOINTER=1;JUCE_STANDALONE_APPLICATION=1;JUCE_ENABLE_ALLOCATION_HOOKS=1;APEX_ENABLE_TEST_HOOKS=1;APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1;APEX_PDC_V2_PRODUCTION_CANDIDATE=1;APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC=1;JUCE_MODAL_LOOPS_PERMITTED=1;JUCE_PLUGINHOST_VST3=1;APEX_TEST_CONFIGURATION=Debug;JUCER_VS2026_78A5042=1;JUCE_APP_VERSION=1.0.0;JUCE_APP_VERSION_HEX=0x10000;JucePlugin_Build_VST=0;JucePlugin_Build_VST3=0;JucePlugin_Build_AU=0;JucePlugin_Build_AUv3=0;JucePlugin_Build_AAX=0;JucePlugin_Build_Standalone=0;JucePlugin_Build_Unity=0;JucePlugin_Build_LV2=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ResourceCompile>
     <Link>
       <OutputFile>$(OutDir)\APEXTests.exe</OutputFile>
@@ -112,7 +112,7 @@
       <Optimization>Full</Optimization>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <AdditionalIncludeDirectories>..\..\JuceLibraryCode;..\..\..\..\Sdk setups\juce-8.0.12-windows\JUCE\modules;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CONSOLE;WIN32;_WINDOWS;NDEBUG;JUCE_PROJUCER_VERSION=0x8000c;JUCE_MODULE_AVAILABLE_juce_audio_basics=1;JUCE_MODULE_AVAILABLE_juce_audio_devices=1;JUCE_MODULE_AVAILABLE_juce_audio_formats=1;JUCE_MODULE_AVAILABLE_juce_audio_processors=1;JUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1;JUCE_MODULE_AVAILABLE_juce_core=1;JUCE_MODULE_AVAILABLE_juce_data_structures=1;JUCE_MODULE_AVAILABLE_juce_events=1;JUCE_MODULE_AVAILABLE_juce_graphics=1;JUCE_MODULE_AVAILABLE_juce_gui_basics=1;JUCE_MODULE_AVAILABLE_juce_gui_extra=1;JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1;JUCE_STRICT_REFCOUNTEDPOINTER=1;JUCE_STANDALONE_APPLICATION=1;JUCE_ENABLE_ALLOCATION_HOOKS=1;APEX_ENABLE_TEST_HOOKS=1;JUCE_MODAL_LOOPS_PERMITTED=1;JUCE_PLUGINHOST_VST3=1;APEX_TEST_CONFIGURATION=Release;JUCER_VS2026_78A5042=1;JUCE_APP_VERSION=1.0.0;JUCE_APP_VERSION_HEX=0x10000;JucePlugin_Build_VST=0;JucePlugin_Build_VST3=0;JucePlugin_Build_AU=0;JucePlugin_Build_AUv3=0;JucePlugin_Build_AAX=0;JucePlugin_Build_Standalone=0;JucePlugin_Build_Unity=0;JucePlugin_Build_LV2=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CONSOLE;WIN32;_WINDOWS;NDEBUG;JUCE_PROJUCER_VERSION=0x8000c;JUCE_MODULE_AVAILABLE_juce_audio_basics=1;JUCE_MODULE_AVAILABLE_juce_audio_devices=1;JUCE_MODULE_AVAILABLE_juce_audio_formats=1;JUCE_MODULE_AVAILABLE_juce_audio_processors=1;JUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1;JUCE_MODULE_AVAILABLE_juce_core=1;JUCE_MODULE_AVAILABLE_juce_data_structures=1;JUCE_MODULE_AVAILABLE_juce_events=1;JUCE_MODULE_AVAILABLE_juce_graphics=1;JUCE_MODULE_AVAILABLE_juce_gui_basics=1;JUCE_MODULE_AVAILABLE_juce_gui_extra=1;JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1;JUCE_STRICT_REFCOUNTEDPOINTER=1;JUCE_STANDALONE_APPLICATION=1;JUCE_ENABLE_ALLOCATION_HOOKS=1;APEX_ENABLE_TEST_HOOKS=1;APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1;APEX_PDC_V2_PRODUCTION_CANDIDATE=1;APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC=1;JUCE_MODAL_LOOPS_PERMITTED=1;JUCE_PLUGINHOST_VST3=1;APEX_TEST_CONFIGURATION=Release;JUCER_VS2026_78A5042=1;JUCE_APP_VERSION=1.0.0;JUCE_APP_VERSION_HEX=0x10000;JucePlugin_Build_VST=0;JucePlugin_Build_VST3=0;JucePlugin_Build_AU=0;JucePlugin_Build_AUv3=0;JucePlugin_Build_AAX=0;JucePlugin_Build_Standalone=0;JucePlugin_Build_Unity=0;JucePlugin_Build_LV2=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <RuntimeTypeInfo>true</RuntimeTypeInfo>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -127,7 +127,7 @@
     </ClCompile>
     <ResourceCompile>
       <AdditionalIncludeDirectories>..\..\JuceLibraryCode;..\..\..\..\Sdk setups\juce-8.0.12-windows\JUCE\modules;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CONSOLE;WIN32;_WINDOWS;NDEBUG;JUCE_PROJUCER_VERSION=0x8000c;JUCE_MODULE_AVAILABLE_juce_audio_basics=1;JUCE_MODULE_AVAILABLE_juce_audio_devices=1;JUCE_MODULE_AVAILABLE_juce_audio_formats=1;JUCE_MODULE_AVAILABLE_juce_audio_processors=1;JUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1;JUCE_MODULE_AVAILABLE_juce_core=1;JUCE_MODULE_AVAILABLE_juce_data_structures=1;JUCE_MODULE_AVAILABLE_juce_events=1;JUCE_MODULE_AVAILABLE_juce_graphics=1;JUCE_MODULE_AVAILABLE_juce_gui_basics=1;JUCE_MODULE_AVAILABLE_juce_gui_extra=1;JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1;JUCE_STRICT_REFCOUNTEDPOINTER=1;JUCE_STANDALONE_APPLICATION=1;JUCE_ENABLE_ALLOCATION_HOOKS=1;APEX_ENABLE_TEST_HOOKS=1;JUCE_MODAL_LOOPS_PERMITTED=1;JUCE_PLUGINHOST_VST3=1;APEX_TEST_CONFIGURATION=Release;JUCER_VS2026_78A5042=1;JUCE_APP_VERSION=1.0.0;JUCE_APP_VERSION_HEX=0x10000;JucePlugin_Build_VST=0;JucePlugin_Build_VST3=0;JucePlugin_Build_AU=0;JucePlugin_Build_AUv3=0;JucePlugin_Build_AAX=0;JucePlugin_Build_Standalone=0;JucePlugin_Build_Unity=0;JucePlugin_Build_LV2=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CONSOLE;WIN32;_WINDOWS;NDEBUG;JUCE_PROJUCER_VERSION=0x8000c;JUCE_MODULE_AVAILABLE_juce_audio_basics=1;JUCE_MODULE_AVAILABLE_juce_audio_devices=1;JUCE_MODULE_AVAILABLE_juce_audio_formats=1;JUCE_MODULE_AVAILABLE_juce_audio_processors=1;JUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1;JUCE_MODULE_AVAILABLE_juce_core=1;JUCE_MODULE_AVAILABLE_juce_data_structures=1;JUCE_MODULE_AVAILABLE_juce_events=1;JUCE_MODULE_AVAILABLE_juce_graphics=1;JUCE_MODULE_AVAILABLE_juce_gui_basics=1;JUCE_MODULE_AVAILABLE_juce_gui_extra=1;JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1;JUCE_STRICT_REFCOUNTEDPOINTER=1;JUCE_STANDALONE_APPLICATION=1;JUCE_ENABLE_ALLOCATION_HOOKS=1;APEX_ENABLE_TEST_HOOKS=1;APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1;APEX_PDC_V2_PRODUCTION_CANDIDATE=1;APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC=1;JUCE_MODAL_LOOPS_PERMITTED=1;JUCE_PLUGINHOST_VST3=1;APEX_TEST_CONFIGURATION=Release;JUCER_VS2026_78A5042=1;JUCE_APP_VERSION=1.0.0;JUCE_APP_VERSION_HEX=0x10000;JucePlugin_Build_VST=0;JucePlugin_Build_VST3=0;JucePlugin_Build_AU=0;JucePlugin_Build_AUv3=0;JucePlugin_Build_AAX=0;JucePlugin_Build_Standalone=0;JucePlugin_Build_Unity=0;JucePlugin_Build_LV2=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ResourceCompile>
     <Link>
       <OutputFile>$(OutDir)\APEXTests.exe</OutputFile>
@@ -148,11 +148,13 @@
     <Lib/>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="..\..\Source\PDC\PdcV2MainlineJuceTests.cpp"/>
     <ClCompile Include="..\..\Source\Smoke\RunnerSmokeTests.cpp"/>
     <ClCompile Include="..\..\Source\Arrangement\ClipSplitCoreTests.cpp"/>
     <ClCompile Include="..\..\Source\Arrangement\ClipCrossfadeCoreTests.cpp"/>
     <ClCompile Include="..\..\Source\Arrangement\BladeSplitPlanCoreTests.cpp"/>
     <ClCompile Include="..\..\Source\Arrangement\BladeUndoPersistenceTests.cpp"/>
+    <ClCompile Include="..\..\Source\Arrangement\PlaylistWorkflowTests.cpp"/>
     <ClCompile Include="..\..\Source\Arrangement\AudioFileManagerShareTests.cpp"/>
     <ClCompile Include="..\..\Source\Arrangement\BladeSourceRenderContractTests.cpp"/>
     <ClCompile Include="..\..\Source\Arrangement\PlayheadDirtyRectTests.cpp"/>
@@ -204,8 +206,6 @@
     <ClCompile Include="..\..\Source\Theme\ApexPaletteTests.cpp"/>
     <ClCompile Include="..\..\Source\Theme\ApexPrimitivesTests.cpp"/>
     <ClCompile Include="..\..\Source\Theme\ApexLivingSealTests.cpp"/>
-    <ClCompile Include="..\..\..\Builds\VisualStudio2026\ArrangementEditor\ArrangementClipStateCore.cpp"/>
-    <ClCompile Include="..\..\..\Source\ClipCore\Clip.cpp"/>
     <ClCompile Include="..\..\..\Source\VocalTuneCore\ApexTuneIntegrationCore.cpp"/>
     <ClCompile Include="..\..\..\Source\VocalTuneCore\ApexTuneProjectStateCore.cpp"/>
     <ClCompile Include="..\..\..\Source\VocalTuneCore\ApexTuneRenderCore.cpp"/>
@@ -221,6 +221,8 @@
     <ClCompile Include="..\..\..\Source\VocalTuneUI\ApexTunePianoGridComponent.cpp"/>
     <ClCompile Include="..\..\..\Source\VocalTuneUI\ApexTunePitchTraceComponent.cpp"/>
     <ClCompile Include="..\..\..\Source\VocalTuneUI\ApexTuneToolBarComponent.cpp"/>
+    <ClCompile Include="..\..\..\Builds\VisualStudio2026\ArrangementEditor\ArrangementClipStateCore.cpp"/>
+    <ClCompile Include="..\..\..\Source\ClipCore\Clip.cpp"/>
     <ClCompile Include="..\..\..\Source\MidiCore\MidiClip.cpp"/>
     <ClCompile Include="..\..\..\Source\UtilityCore\Types.cpp"/>
     <ClCompile Include="..\..\..\Source\MidiCore\PianoRollClipModel.cpp"/>
@@ -254,8 +256,6 @@
     <ClCompile Include="..\..\Source\G10\G10EngineTests.cpp"/>
     <ClCompile Include="..\..\Source\G10\G10ProcessorTests.cpp"/>
     <ClCompile Include="..\..\Source\G10\G10FormatHostTests.cpp"/>
-    <ClCompile Include="..\..\Source\Compressor\OptoNativeHostTests.cpp"/>
-    <ClCompile Include="..\..\Source\Reverie\ReverieNativeHostTests.cpp"/>
     <ClCompile Include="..\..\Source\G10\G10RtAllocationTests.cpp"/>
     <ClCompile Include="..\..\Source\G10\G10CpuGateTests.cpp"/>
     <ClCompile Include="..\..\Source\G10\G10AnalogTests.cpp"/>
@@ -268,6 +268,9 @@
     <ClCompile Include="..\..\..\Source\G10UI\G10RotaryKnobComponent.cpp"/>
     <ClCompile Include="..\..\..\Source\G10UI\G10Editor.cpp"/>
     <ClCompile Include="..\..\Source\Dynamics\ApexDynamicsCoreTests.cpp"/>
+    <ClCompile Include="..\..\Source\Compressor\OptoNativeHostTests.cpp"/>
+    <ClCompile Include="..\..\Source\Reverie\ReverieNativeHostTests.cpp"/>
+    <ClCompile Include="..\..\Source\Delay\DelayNativeHostTests.cpp"/>
     <ClCompile Include="..\..\Source\C4\C4EngineTests.cpp"/>
     <ClCompile Include="..\..\Source\C4\C4FilterTests.cpp"/>
     <ClCompile Include="..\..\Source\C4\C4NeutralPathTests.cpp"/>
@@ -3020,6 +3023,21 @@
     <ClCompile Include="..\..\JuceLibraryCode\include_juce_gui_extra.cpp"/>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexTuneIntegrationCore.h"/>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexTuneProjectStateCore.h"/>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexTuneRenderCore.h"/>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexTuneSessionCore.h"/>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexSibilantDetectorCore.h"/>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexPitchDetectionCore.h"/>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexFormantCore.h"/>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexNoteSegmentationCore.h"/>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexPitchCurveCore.h"/>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexScaleSnapCore.h"/>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexTuneCacheCore.h"/>
+    <ClInclude Include="..\..\..\Source\VocalTuneUI\ApexTuneEditorComponent.h"/>
+    <ClInclude Include="..\..\..\Source\VocalTuneUI\ApexTunePianoGridComponent.h"/>
+    <ClInclude Include="..\..\..\Source\VocalTuneUI\ApexTunePitchTraceComponent.h"/>
+    <ClInclude Include="..\..\..\Source\VocalTuneUI\ApexTuneToolBarComponent.h"/>
     <ClInclude Include="..\..\Source\G10\G10TestUtils.h"/>
     <ClInclude Include="..\..\..\Source\G10UI\G10AnalyzerFifo.h"/>
     <ClInclude Include="..\..\..\Source\G10UI\G10LookAndFeel.h"/>
@@ -3029,6 +3047,16 @@
     <ClInclude Include="..\..\..\Source\G10UI\G10RotaryKnobComponent.h"/>
     <ClInclude Include="..\..\..\Source\G10UI\G10Editor.h"/>
     <ClInclude Include="..\..\..\Source\DynamicsCore\ApexDynamicsCore.h"/>
+    <ClInclude Include="..\..\..\Source\CompressorCore\ApexOptoLevelerCore.h"/>
+    <ClInclude Include="..\..\..\Source\CompressorCore\ApexOptoLevelerProcessor.h"/>
+    <ClInclude Include="..\..\..\Source\CompressorCore\ApexOptoLevelerEditor.h"/>
+    <ClInclude Include="..\..\..\Source\CompressorCore\ApexOptoVuBallisticsCore.h"/>
+    <ClInclude Include="..\..\..\Source\ReverieCore\ApexReverieEngine.h"/>
+    <ClInclude Include="..\..\..\Source\ReverieCore\ApexReverieProcessor.h"/>
+    <ClInclude Include="..\..\..\Source\ReverieCore\ApexReverieEditor.h"/>
+    <ClInclude Include="..\..\..\Source\DelayCore\ApexBubblegumDelayEngine.h"/>
+    <ClInclude Include="..\..\..\Source\DelayCore\ApexBubblegumDelayProcessor.h"/>
+    <ClInclude Include="..\..\..\Source\DelayCore\ApexBubblegumDelayEditor.h"/>
     <ClInclude Include="..\..\Source\C4\C4TestUtils.h"/>
     <ClInclude Include="..\..\..\Source\C4UI\C4Editor.h"/>
     <ClInclude Include="..\..\..\Source\PluginHostCore\ApexNativePluginFormat.h"/>
@@ -3493,7 +3521,6 @@
     <ClInclude Include="..\..\..\..\Sdk setups\juce-8.0.12-windows\JUCE\modules\juce_audio_processors_headless\format_types\juce_LV2PluginFormatImpl.h"/>
     <ClInclude Include="..\..\..\..\Sdk setups\juce-8.0.12-windows\JUCE\modules\juce_audio_processors_headless\format_types\juce_LV2Resources.h"/>
     <ClInclude Include="..\..\..\..\Sdk setups\juce-8.0.12-windows\JUCE\modules\juce_audio_processors_headless\format_types\juce_VST3Common.h"/>
-    <ClInclude Include="..\..\..\..\Sdk setups\juce-8.0.12-windows\JUCE\modules\juce_audio_processors_headless\format_types\juce_VST3EnumerationDiagnostic.h"/>
     <ClInclude Include="..\..\..\..\Sdk setups\juce-8.0.12-windows\JUCE\modules\juce_audio_processors_headless\format_types\juce_VST3Headers.h"/>
     <ClInclude Include="..\..\..\..\Sdk setups\juce-8.0.12-windows\JUCE\modules\juce_audio_processors_headless\format_types\juce_VST3PluginFormatHeadless.h"/>
     <ClInclude Include="..\..\..\..\Sdk setups\juce-8.0.12-windows\JUCE\modules\juce_audio_processors_headless\format_types\juce_VST3PluginFormatImpl.h"/>
