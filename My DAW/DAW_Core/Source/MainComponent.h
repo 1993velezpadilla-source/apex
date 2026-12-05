@@ -546,6 +546,7 @@ private:
     uint32_t callbackAuditStreamGeneration_ = 0;
     int64_t callbackAuditPeriodTicks_ = 0;
     int64_t callbackAuditPrevStartTicks_ = 0;
+    int64_t callbackAuditPrevPeriodTicks_ = 0;
     uint64_t callbackAuditSequence_ = 0;
     CallbackAuditRing<1024> callbackAuditRing_;
     CallbackAuditAccumulator callbackAuditAccumulator_;

@@ -1,6 +1,9 @@
 #pragma once
 
-#include <JuceHeader.h>
+#include <cstddef>
+#include <cstring>
+#include <type_traits>
+#include <limits>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -24,8 +27,8 @@
       - context fields (transport flags, track count, graph version) for
         spike forensics.
 
-    Threading: add() runs on the audio thread; snapshot()/reset() run on
-    the message thread. All shared state is atomic (relaxed) — the previous
+    Threading: add() runs on the audio thread; snapshot() runs on
+    the message thread; reset() requires a quiescent producer. All shared state is atomic (relaxed) — the previous
     plain-member version was a cross-thread data race. Statistics may tear
     slightly across fields (each individual field is consistent); that is
     accepted and documented for telemetry.
@@ -95,6 +98,7 @@ struct CallbackAuditRecord
     int64_t durationTicks = 0;
     int64_t periodTicks = 0;                 // nominal deadline in ticks
     int64_t intervalTicks = 0;               // measured start-to-start interval
+    int64_t intervalPeriodTicks = 0;         // previous delivered quantum; 0 for legacy records
     int32_t numSamples = 0;
     uint32_t streamGeneration = 0;
     uint8_t deadlineMiss = 0;
@@ -108,9 +112,49 @@ struct CallbackAuditRecord
 static_assert (std::is_trivially_copyable<CallbackAuditRecord>::value,
                "audit record must stay POD for the SPSC ring");
 
+// Atomic-word publication avoids the old unsynchronized POD read/write.
+// Single writer (reset only while the producer is quiescent). Bounded reader
+// retries; an unavailable detail record never invalidates cumulative counters.
+class CallbackAuditMaxRecord final
+{
+public:
+    static constexpr size_t words=(sizeof(CallbackAuditRecord)+sizeof(uint64_t)-1)/sizeof(uint64_t);
+    static_assert(std::atomic<uint64_t>::is_always_lock_free,"callback audit requires lock-free words");
+    CallbackAuditMaxRecord() noexcept
+    {for(auto& word:data_)word.store(0,std::memory_order_relaxed);}
+    void publish(const CallbackAuditRecord& record) noexcept
+    {
+        std::array<uint64_t,words> raw{};
+        std::memcpy(raw.data(),&record,sizeof(record));
+        sequence_.fetch_add(1,std::memory_order_seq_cst);
+        for(size_t i=0;i<words;++i) data_[i].store(raw[i],std::memory_order_seq_cst);
+        sequence_.fetch_add(1,std::memory_order_seq_cst);
+    }
+    bool read(CallbackAuditRecord& record)const noexcept
+    {
+        for(int attempt=0;attempt<3;++attempt)
+        {
+            const auto before=sequence_.load(std::memory_order_seq_cst);
+            if(before&1u)continue;
+            std::array<uint64_t,words> raw{};
+            for(size_t i=0;i<words;++i)raw[i]=data_[i].load(std::memory_order_seq_cst);
+            if(sequence_.load(std::memory_order_seq_cst)!=before)continue;
+            std::memcpy(&record,raw.data(),sizeof(record));
+            return true;
+        }
+        record={};return false;
+    }
+private:
+    std::atomic<uint64_t> sequence_{0};
+    std::array<std::atomic<uint64_t>,words> data_{};
+};
+
 struct CallbackAuditSnapshot
 {
     uint64_t callbacks = 0;
+    uint64_t deliveredFrames = 0;
+    uint64_t observedIntervals = 0;
+    bool maxRecordAvailable = false;
     uint64_t deadlineMisses = 0;
     uint64_t maximumConsecutiveMisses = 0;
     uint64_t ringOverflows = 0;
@@ -196,13 +240,16 @@ public:
         if (ratio > maximum_.load (std::memory_order_relaxed))
         {
             maximum_.store (ratio, std::memory_order_relaxed);
-            maxRecord_ = record;             // POD copy — captures stage/context of the slowest block
+            maxRecord_.publish(record);
         }
 
-        if (record.periodTicks > 0 && record.intervalTicks > record.periodTicks)
+        const auto intervalPeriod=record.intervalPeriodTicks>0?record.intervalPeriodTicks:record.periodTicks;
+        if(record.intervalTicks>0&&intervalPeriod>0)
+            observedIntervals_.fetch_add(1,std::memory_order_relaxed);
+        if (intervalPeriod > 0 && record.intervalTicks > intervalPeriod)
         {
             const double intervalRatio = static_cast<double> (record.intervalTicks)
-                                       / static_cast<double> (record.periodTicks);
+                                       / static_cast<double> (intervalPeriod);
             if (intervalRatio > intervalMaximum_.load (std::memory_order_relaxed))
                 intervalMaximum_.store (intervalRatio, std::memory_order_relaxed);
 
@@ -215,6 +262,7 @@ public:
         if (record.periodTicks > 0 && record.durationTicks > record.periodTicks)
             engineOverruns_.fetch_add (1, std::memory_order_relaxed);
 
+        if(record.numSamples>0) deliveredFrames_.fetch_add(uint64_t(record.numSamples),std::memory_order_relaxed);
         callbacks_.fetch_add (1, std::memory_order_relaxed);
 
         if (record.deadlineMiss != 0)
@@ -242,7 +290,9 @@ public:
         snap.lateDeliveries = lateDeliveries_.load (std::memory_order_relaxed);
         snap.maximum = maximum_.load (std::memory_order_relaxed);
         snap.intervalMaximum = intervalMaximum_.load (std::memory_order_relaxed);
-        snap.maxRecord = maxRecord_;
+        snap.deliveredFrames=deliveredFrames_.load(std::memory_order_relaxed);
+        snap.observedIntervals=observedIntervals_.load(std::memory_order_relaxed);
+        snap.maxRecordAvailable=maxRecord_.read(snap.maxRecord)&&snap.maxRecord.durationTicks>0;
 
         if (snap.callbacks > 0)
         {
@@ -268,7 +318,9 @@ public:
         lateDeliveries_.store (0, std::memory_order_relaxed);
         maximum_.store (0.0, std::memory_order_relaxed);
         intervalMaximum_.store (0.0, std::memory_order_relaxed);
-        maxRecord_ = CallbackAuditRecord{};
+        deliveredFrames_.store(0,std::memory_order_relaxed);
+        observedIntervals_.store(0,std::memory_order_relaxed);
+        maxRecord_.publish(CallbackAuditRecord{});
     }
 
 private:
@@ -296,5 +348,6 @@ private:
     std::atomic<uint64_t> lateDeliveries_ { 0 };
     std::atomic<double> maximum_ { 0.0 };
     std::atomic<double> intervalMaximum_ { 0.0 };
-    CallbackAuditRecord maxRecord_;          // written by the sole add() caller; read by snapshot()
+    std::atomic<uint64_t> deliveredFrames_{0},observedIntervals_{0};
+    CallbackAuditMaxRecord maxRecord_;
 };
