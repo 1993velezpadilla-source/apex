@@ -6,6 +6,7 @@
 #include "../../../Source/AudioEngineCore/AudioWindowReaderCore.h"
 #include "../../../Source/AudioEngineCore/AudioStreamingWorkerCore.h"
 #include "../../../Source/AudioEngineCore/AudioStreamingPooledSession.h"
+#include "../../../Source/AudioEngineCore/AudioStreamingNativeRecoveryCore.h"
 #include "../../../Source/AudioEngineCore/AudioStreamingSchedulerCore.h"
 #include "../../../Source/ClipCore/Clip.h"
 #include "../../../Source/RecordingCore/RecordingDiskWriterCore.h"
@@ -43,6 +44,9 @@ public:
         testRecordingFrameCountBoundary();
         testBoundedWavWindowReader();
         testNativeStreamingShadow();
+        for(int rate:{44100,48000})
+            for(unsigned channels:{1u,2u})
+                testNativeStreamingMemoryRecovery(rate,channels);
         for(int rate:{44100,48000})
             for(int buffer:{64,256})
                 for(unsigned channels:{1u,2u})
@@ -1558,6 +1562,132 @@ private:
         expect(d.observed>0,"native renderer reaches raw source shadow");
         expect(d.observed==d.matched,"all observed source frames match stereo PCM bitwise");
         expect(d.mismatches==0&&d.missing==0&&d.failed==0&&d.padded==0);
+    }
+
+    void testNativeStreamingMemoryRecovery(int rate,unsigned channels)
+    {
+        beginTest("recording.streaming.native-memory-recovery.v1."+juce::String(rate)+"."+juce::String(channels));
+        using Recovery=DAW::AudioStreamingNativeRecoveryCore;
+        using Source=Recovery::Source;
+        using Manager=Recovery::Manager;
+        using Cache=Recovery::Session::Controller::Cache;
+        constexpr int length=1048576+37,n=256;
+        constexpr auto streamBytes=Manager::Admission::streamPcmBytes;
+        const auto residentBytes=std::uint64_t(length)*channels*sizeof(float);
+        const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("apex_native_recovery_"+juce::Uuid().toString());
+        struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+        if(!dir.createDirectory().wasOk()){expect(false);return;}
+        const auto file=dir.getChildFile("immutable.wav");
+        const auto sample=[](std::int64_t pos,unsigned ch)
+        {return float((pos*7+ch*31)%251-125)/256.f;};
+        {
+            auto stream=file.createOutputStream();
+            if(!stream){expect(false);return;}
+            std::unique_ptr<juce::OutputStream> output(std::move(stream));
+            juce::WavAudioFormat wav;
+            auto writer=wav.createWriterFor(output,juce::AudioFormatWriterOptions{}
+                .withSampleRate(double(rate)).withNumChannels(channels).withBitsPerSample(32)
+                .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+            if(!writer){expect(false);return;}
+            juce::AudioBuffer<float> chunk(int(channels),4096);
+            for(int pos=0;pos<length;pos+=4096)
+            {
+                const int count=std::min(4096,length-pos);
+                for(unsigned ch=0;ch<channels;++ch)
+                    for(int i=0;i<count;++i)chunk.setSample(int(ch),i,sample(pos+i,ch));
+                if(!writer->writeFromAudioSampleBuffer(chunk,0,count)){expect(false);return;}
+            }
+        }
+        Manager pool(residentBytes+streamBytes,0,0);
+        auto resident=pool.acquire(1,{length,channels,true,true,false,false});
+        if(!resident){expect(false);return;}
+        {
+            juce::WavAudioFormat wav;
+            auto input=file.createInputStream();
+            if(!input){expect(false);return;}
+            std::unique_ptr<juce::AudioFormatReader> reader(wav.createReaderFor(input.release(),true));
+            if(!reader){expect(false);return;}
+            float* planes[]{resident.data(),channels==2?resident.data()+length:nullptr};
+            juce::AudioBuffer<float> full(planes,int(channels),length);
+            if(!reader->read(&full,0,length,0,true,channels==2)){expect(false);return;}
+        }
+        const Recovery::Identity id{1,length,channels,double(rate)};
+        auto recovery=Recovery::createQuiescent(pool,2,id,file);
+        if(!recovery){expect(false);return;}
+        constexpr std::int64_t backup=500003;
+        const auto* right=resident.data()+(channels==2?length:0);
+        expect(recovery->source().stageRecoveryQuiescent(backup,n,resident.data()+backup,right+backup));
+        std::array<float,n> l{},r{};
+        auto prime=[&](std::int64_t pos,int count)
+        {
+            auto& source=recovery->source();
+            if(!source.prepareSeek(pos))return false;
+            for(int i=0;i<32;++i)
+            {
+                while(recovery->serviceOne()){}
+                if(source.ready(pos,count))return true;
+            }
+            return false;
+        };
+        std::uint64_t pcm=0,differences=0;
+        auto verify=[&](std::int64_t pos,int count)
+        {
+            for(int i=0;i<count;++i)
+            {
+                differences+=l[i]!=sample(pos+i,0);
+                differences+=r[i]!=sample(pos+i,channels-1);
+                pcm+=2;
+            }
+        };
+        if(!prime(0,n)){expect(false);return;}
+        expect(recovery->source().read(0,n,l.data(),r.data(),n).route==Source::Route::stream);
+        for(int i=0;i<n;++i)expect(l[i]==resident.data()[i]&&r[i]==right[i]);
+        resident.reset();pool.collectIdle();
+        expect(pool.stats().bytes==streamBytes&&pool.stats().active==1);
+        expect(recovery->source().read(backup,n,l.data(),r.data(),n).route==Source::Route::recovery);
+        verify(backup,n);
+        // The pending request has not been serviced. Inject a complete bad
+        // page instead of performing real I/O; the exact recovery must win.
+        while(recovery->cacheQuiescent().serviceOne([](Cache::Key k,float* a,float* b)
+        {std::fill_n(a,k.count,0.f);std::fill_n(b,k.count,0.f);return k.count;})){}
+        for(int i=0;i<16&&!recovery->source().ready(backup,n);++i)
+            while(recovery->cacheQuiescent().serviceOne([](Cache::Key k,float* a,float* b)
+            {std::fill_n(a,k.count,0.f);std::fill_n(b,k.count,0.f);return k.count;})){}
+        const auto fault=recovery->source().read(backup,n,l.data(),r.data(),n);
+        expect(fault.route==Source::Route::recovery&&fault.integrityFault);
+        verify(backup,n);
+        l.fill(123.f);r.fill(-123.f);
+        expect(recovery->source().read(backup+n,n,l.data(),r.data(),n).route==Source::Route::unavailable);
+        for(int i=0;i<n;++i)expect(l[i]==123.f&&r[i]==-123.f);
+        // All owners quiescent; destroy decoder and controller before lease
+        // reuse, then validate metadata and reopen with a fresh controller.
+        recovery.reset();
+        auto wrong=id;wrong.rate=rate==44100?48000.:44100.;
+        expect(!Recovery::createQuiescent(pool,2,wrong,file));
+        recovery=Recovery::createQuiescent(pool,2,id,file);
+        if(!recovery){expect(false);return;}
+        expect(!recovery->source().integrityFault());
+        expect(pool.stats().bytes==streamBytes&&pool.stats().active==1);
+        for(int i=0;i<256;++i)
+        {
+            const auto pos=std::int64_t((i*65537ull+backup)%(length-n));
+            if(!prime(pos,n)){expect(false);return;}
+            expect(recovery->source().read(pos,n,l.data(),r.data(),n).route==Source::Route::stream);
+            verify(pos,n);
+        }
+        if(!prime(length-17,17)){expect(false);return;}
+        expect(recovery->source().read(length-17,17,l.data(),r.data(),n).route==Source::Route::stream);
+        verify(length-17,17);
+        expect(differences==0);
+        recovery.reset();pool.collectIdle();
+        expect(pool.stats().bytes==0&&pool.stats().active==0);
+        juce::Logger::writeToLog("[STREAM_NATIVE_RECOVERY] rate="+juce::String(rate)+
+            " channels="+juce::String(channels)+" pcm="+juce::String(static_cast<juce::int64>(pcm))+
+            " differences="+juce::String(static_cast<juce::int64>(differences))+
+            " released="+juce::String(static_cast<juce::int64>(residentBytes))+
+            " retained="+juce::String(static_cast<juce::int64>(streamBytes+Source::recoveryPcmBytes))+
+            " reconstructed=1");
     }
 
     void testNativeStreamingMixedFallback(int rate,int n,unsigned channels)
