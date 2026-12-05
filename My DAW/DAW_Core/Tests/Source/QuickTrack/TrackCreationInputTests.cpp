@@ -8522,7 +8522,9 @@ public:
                     expectEquals(classified,callbacks);expectEquals(classifiedOver,ownerOverruns);
                     expectEquals(classifiedAbsolute,absoluteMisses);expectEquals(classifiedStartups,startups);
                     expectEquals(attribution[0].blocks,1);expectEquals(attribution[1].blocks,loops-1);
-                    expectEquals(readyCount,hits+rejected);
+                    // readyCount excludes the synchronously primed first boundary.
+                    expectEquals(readyCount,directHits+directRejects);
+                    expectEquals(readyCount+primedCandidates,hits+rejected);
                     expectEquals(readyCount+missed,route?activeCount*(loops-1):0);
                     expectEquals(compared,route?callbacks*frames*2:0);
                     expectEquals(startups,activeCount*loops-hits);

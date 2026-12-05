@@ -9120,6 +9120,20 @@ void MainComponent::inputWatchdogTick()
                 root->setProperty ("sampleRate", sampleRate);
                 root->setProperty ("blockSize", blockSize);
                 root->setProperty ("streamGeneration", static_cast<juce::int64> (callbackAuditStreamGeneration_));
+                // Message-thread hardware evidence: observed device identity
+                // and diagnostic totals, not a production activation token.
+                root->setProperty ("deviceType", getOwnedDeviceManager().getCurrentAudioDeviceType());
+                root->setProperty ("deviceName", dev != nullptr ? dev->getName() : juce::String());
+                root->setProperty ("deviceOpen", dev != nullptr && dev->isOpen());
+                root->setProperty ("devicePlaying", dev != nullptr && dev->isPlaying());
+                root->setProperty ("transportPlaying", appCore_.getTransport().isPlaying());
+                root->setProperty ("transportRecording", appCore_.getTransport().isRecording());
+                const auto nativeShadow = appCore_.getPlaylistNativeShadowTotals();
+                root->setProperty ("nativeShadowCallbacks", static_cast<juce::int64>(nativeShadow.callbacks));
+                root->setProperty ("nativeShadowIndependent", static_cast<juce::int64>(nativeShadow.independentCalls));
+                root->setProperty ("nativeShadowStartups", static_cast<juce::int64>(nativeShadow.startupCalls));
+                root->setProperty ("nativeShadowSamples", static_cast<juce::int64>(nativeShadow.startupSamples));
+                root->setProperty ("productionEnabled", false);
 
                 const auto jsonString = juce::JSON::toString (juce::var (root.get()), true);
                 const auto file = juce::File (callbackAuditOutputPath_);
