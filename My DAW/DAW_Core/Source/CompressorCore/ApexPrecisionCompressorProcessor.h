@@ -26,6 +26,7 @@ enum ParameterIndex : int
     LookaheadMode, // append-only index; public Precision C, legacy c3 IDs
     Oversampling2x, // disabled by default, adds exactly 48 samples of PDC
     StereoMode,     // append-only L/R or true M/S domain compression
+    CleanTimingRefined, // append-only, opt-in; defaults to legacy timing
     ParameterCount
 };
 
@@ -175,6 +176,7 @@ public:
         add(LookaheadMode,"c3.lookahead","Lookahead",0,5,0,6," ms");
         add(Oversampling2x,"c3.oversampling","Oversampling 2x",0,1,0,2);
         add(StereoMode,"c3.stereo.mode","Stereo Processing (L/R or M/S)",0,1,0,2);
+        add(CleanTimingRefined,"c3.clean.timing","Clean Refined Timing",0,1,0,2);
         // JUCE setLatencySamples() can notify the host and is not RT safe.
         // Poll only the atomic requested value from the message thread.
         // The audio callback never posts messages, locks or allocates.
@@ -438,9 +440,9 @@ public:
             const auto id=juce::Identifier(parameterIds_[static_cast<std::size_t>(i)]);
             if (!state.hasProperty(id))
             {
-                if (i == StereoMode) // loading legacy LR session into reused instance
-                    precisionParameters_[StereoMode]->setValue(
-                        precisionParameters_[StereoMode]->getDefaultValue());
+                if (i == StereoMode || i == CleanTimingRefined) // legacy session into reused instance
+                    precisionParameters_[static_cast<std::size_t>(i)]->setValue(
+                        precisionParameters_[static_cast<std::size_t>(i)]->getDefaultValue());
                 continue;
             }
             const auto normalised=static_cast<float>(state.getProperty(id));
@@ -521,11 +523,13 @@ private:
         p.autoRelease=value(AutoRelease)>=0.5;
         p.autoGain=value(AutoGain)>=0.5;
         p.bypass=value(Bypass)>=0.5;
+        // Opt-in, certified timing-only profile. Preserve nominal threshold,
+        // control quantization, all non-Clean styles and legacy sessions.
+        bool refined=value(CleanTimingRefined)>=0.5;
 #if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
-        // Restrict the frozen candidate to the manual, neutral Clean path.
-        // UI and saved controls remain nominal. Match the existing hosted
-        // parameter ranges/quantization used during experimental calibration.
-        if(researchCleanCalibration_ && p.style==0 && !p.autoThreshold
+        refined=refined || researchCleanCalibration_;
+#endif
+        if(refined && p.style==0 && !p.autoThreshold
             && !p.autoRelease && !p.autoGain && p.character==0)
         {
             const auto map=[this](int i,double units) noexcept
@@ -535,9 +539,11 @@ private:
             };
             p.attackMs=map(Attack,p.attackMs*0.5);
             p.releaseMs=map(Release,p.releaseMs*0.5);
-            if(researchThresholdOffset_) p.thresholdDb=map(Threshold,p.thresholdDb+0.75);
-        }
+#if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+            if(researchCleanCalibration_ && researchThresholdOffset_)
+                p.thresholdDb=map(Threshold,p.thresholdDb+0.75);
 #endif
+        }
         return p;
     }
     static constexpr std::array<const char*,ParameterCount> parameterIds_ {{
@@ -551,7 +557,7 @@ private:
         "c3.sc3.freq","c3.sc3.gain","c3.sc3.q",
         "c3.sc4.freq","c3.sc4.gain","c3.sc4.q",
         "c3.drygain","c3.lookahead","c3.oversampling",
-        "c3.stereo.mode"
+        "c3.stereo.mode","c3.clean.timing"
     }};
     std::array<PrecisionC3HostedParameter*,ParameterCount> precisionParameters_ {};
     Core engine_;

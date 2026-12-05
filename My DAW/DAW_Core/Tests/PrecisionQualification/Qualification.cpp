@@ -576,6 +576,65 @@ int main(int argc,char** argv)
         timingIntegration.flush();
         require(bool(timingIntegration)&&timingIntegrated==25,"Timing-only integration incomplete");
         std::cout<<"NATIVE_TIMING_INTEGRATION_COMPLETE cases="<<timingIntegrated<<"\n";
+        // Production-visible opt-in: exact equivalence to frozen timing lab,
+        // state recall, legacy missing property reset, and other styles.
+        std::ofstream optIn(dir/"native-clean-timing-optin.csv");
+        require(bool(optIn),"Cannot open opt-in evidence");
+        optIn<<"case,max_pcm_delta,latency_samples\n";
+        int optInCases=0;
+        for(int rate: {44100,48000,96000}) for(int block: {64,256,1024})
+        {
+            auto a=std::make_unique<Processor>(), b=std::make_unique<Processor>();
+            nativeConfig(*a,0); nativeConfig(*b,0);
+            a->setResearchCleanCalibration(true,false);
+            nativeSet(*b,CleanTimingRefined,"On");
+            const auto dry=stimulus(rate,0);
+            const auto ca=render(*a,dry,rate,block),cb=render(*b,dry,rate,block);
+            require(pcmDelta(ca,cb)==0.0 && cb.latency==0,"Opt-in not exact");
+            optIn<<"equivalence_"<<rate<<'_'<<block<<','<<pcmDelta(ca,cb)<<','<<cb.latency<<'\n';
+            ++optInCases;
+        }
+        for(int style=0;style<14;++style)
+        {
+            auto a=std::make_unique<Processor>(), b=std::make_unique<Processor>();
+            nativeConfig(*a,style); nativeConfig(*b,style);
+            require(b->getC3Parameter(CleanTimingRefined).getValue()==0.f,"Default must be legacy");
+            if(style==0) nativeSet(*b,AutoRelease,"On"),nativeSet(*a,AutoRelease,"On");
+            nativeSet(*b,CleanTimingRefined,"On");
+            const auto dry=stimulus(48000,0);
+            const auto ca=render(*a,dry,48000,256),cb=render(*b,dry,48000,256);
+            require(pcmDelta(ca,cb)==0.0 && cb.latency==ca.latency,"Inactive opt-in altered other path");
+            optIn<<"guard_"<<style<<','<<pcmDelta(ca,cb)<<','<<cb.latency<<'\n';
+            ++optInCases;
+        }
+        {
+            auto a=std::make_unique<Processor>(), b=std::make_unique<Processor>();
+            nativeConfig(*a,0); nativeSet(*a,CleanTimingRefined,"On");
+            juce::MemoryBlock state;
+            a->getStateInformation(state);
+            b->setStateInformation(state.getData(),int(state.getSize()));
+            require(b->getC3Parameter(CleanTimingRefined).getValue()==1.f,"Refined recall failed");
+            const auto dry=stimulus(48000,0);
+            const auto ca=render(*a,dry,48000,256),cb=render(*b,dry,48000,256);
+            require(pcmDelta(ca,cb)==0.0,"Refined recall PCM mismatch");
+            optIn<<"state_recall,0,"<<cb.latency<<'\n';
+            ++optInCases;
+            auto legacy=juce::ValueTree::readFromData(state.getData(),state.getSize());
+            legacy.removeProperty("c3.clean.timing",nullptr);
+            juce::MemoryBlock oldState;
+            juce::MemoryOutputStream stream(oldState,false);
+            legacy.writeToStream(stream); stream.flush();
+            b->setStateInformation(oldState.getData(),int(oldState.getSize()));
+            require(b->getC3Parameter(CleanTimingRefined).getValue()==0.f,"Legacy recall failed to reset opt-in");
+            nativeSet(*a,CleanTimingRefined,"Off");
+            const auto la=render(*a,dry,48000,256),lb=render(*b,dry,48000,256);
+            require(pcmDelta(la,lb)==0.0,"Legacy recall PCM mismatch");
+            optIn<<"legacy_recall,0,"<<lb.latency<<'\n';
+            ++optInCases;
+        }
+        optIn.flush();
+        require(bool(optIn)&&optInCases==25,"Opt-in qualification incomplete");
+        std::cout<<"NATIVE_CLEAN_TIMING_OPTIN_COMPLETE cases="<<optInCases<<"\n";
         if(argc==4)
         {
             require(std::string(argv[2])=="--authorized-reference","Explicit authorization flag required");
