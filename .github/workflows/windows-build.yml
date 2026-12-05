@@ -139,7 +139,7 @@ jobs:
       - name: Run complete test suite
         run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
       - name: Validate streaming evidence on research branch
-        if: startsWith(github.head_ref, 'research/rea-v1-45-14') || startsWith(github.ref_name, 'research/rea-v1-45-14')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-14') || startsWith(github.ref_name, 'research/rea-v1-45-14') || startsWith(github.head_ref, 'research/rea-v1-45-20') || startsWith(github.ref_name, 'research/rea-v1-45-20')
         run: |
           $ErrorActionPreference = 'Stop'
           python .\Scripts\test_validate_streaming_evidence.py
@@ -151,6 +151,10 @@ jobs:
             (Test-Path -LiteralPath $stdout) -and (Select-String -LiteralPath $stdout -SimpleMatch '[STREAM_RT_MATRIX]' -Quiet)
           })
           if ($matched.Count -ne 1) { throw "Expected exactly one streaming matrix evidence manifest" }
+          $manifest = Get-Content -Raw -LiteralPath $matched[0].FullName | ConvertFrom-Json
+          Write-Host "[STREAM-EVIDENCE-SOURCE] expected=$commit outer=$($manifest.source.outerCommit) application=$($manifest.source.applicationCommit) outerDirty=$($manifest.source.outerDirty) applicationDirty=$($manifest.source.applicationDirty)"
+          Write-Host "[STREAM-EVIDENCE-WORKTREE] current checkout status:"
+          git status --porcelain
           $report = python .\Scripts\validate_streaming_evidence.py $matched[0].Directory.FullName --commit $commit
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $report | Write-Host
