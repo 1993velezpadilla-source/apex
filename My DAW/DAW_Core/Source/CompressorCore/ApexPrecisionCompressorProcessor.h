@@ -214,9 +214,10 @@ public:
 #if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
     // Lab builds only. Set while stopped, before prepareToPlay; not a hosted
     // parameter, not persisted, and never enabled by default.
-    void setResearchCleanCalibration(bool enabled) noexcept
+    void setResearchCleanCalibration(bool enabled, bool calibrateThreshold = true) noexcept
     {
         researchCleanCalibration_ = enabled;
+        researchThresholdOffset_ = enabled && calibrateThreshold;
     }
 #endif
     void prepareToPlay(double sampleRate, int blockSize) override
@@ -534,7 +535,7 @@ private:
             };
             p.attackMs=map(Attack,p.attackMs*0.5);
             p.releaseMs=map(Release,p.releaseMs*0.5);
-            p.thresholdDb=map(Threshold,p.thresholdDb+0.75);
+            if(researchThresholdOffset_) p.thresholdDb=map(Threshold,p.thresholdDb+0.75);
         }
 #endif
         return p;
@@ -556,6 +557,7 @@ private:
     Core engine_;
 #if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
     bool researchCleanCalibration_ = false;
+    bool researchThresholdOffset_ = false;
 #endif
     // A fixed-size external M/S detector key is prepared as a processor
     // member. No vector growth, malloc, lock or coefficients on audio thread.

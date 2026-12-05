@@ -430,6 +430,84 @@ int main(int argc,char** argv)
         integration.flush(); transfer.flush();
         require(bool(integration)&&bool(transfer)&&integratedCases==26,"Integration matrix incomplete");
         std::cout<<"NATIVE_RESEARCH_INTEGRATION_COMPLETE cases="<<integratedCases<<" static_levels=7\n";
+        // Timing-only variant: retain nominal static threshold and compare
+        // automated hosted parameters to explicit remapping at each block.
+        std::ofstream timingIntegration(dir/"native-timing-integration.csv");
+        require(bool(timingIntegration),"Cannot open timing integration evidence");
+        timingIntegration<<std::setprecision(10)<<"case,max_pcm_delta,latency_samples\n";
+        int timingIntegrated=0;
+        for(int rate: {44100,48000,96000}) for(int block: {64,256,1024})
+        {
+            const auto dry=stimulus(rate,0);
+            Processor mapped,integrated;
+            nativeConfig(mapped,0); nativeConfig(integrated,0);
+            nativeSet(mapped,Attack,"5"); nativeSet(mapped,Release,"60");
+            integrated.setResearchCleanCalibration(true,false);
+            const auto a=render(mapped,dry,rate,block),b=render(integrated,dry,rate,block);
+            const auto delta=pcmDelta(a,b);
+            require(delta<=2e-5,"Timing-only integration mismatch");
+            timingIntegration<<"fixed_"<<rate<<'_'<<block<<','<<delta<<','<<b.latency<<'\n';
+            ++timingIntegrated;
+        }
+        const auto automatedRender=[&](bool integrated,int rate,int block)
+        {
+            Processor proc; nativeConfig(proc,0);
+            if(integrated) proc.setResearchCleanCalibration(true,false);
+            auto settings=[&](int segment)
+            {
+                const double thresholds[]={-24.,-15.,-30.,-18.};
+                const double attacks[]={10.,3.,70.,1.};
+                const double releases[]={120.,40.,500.,200.};
+                const auto scale=integrated?1.:.5;
+                nativeSet(proc,Threshold,juce::String(thresholds[segment],6));
+                nativeSet(proc,Attack,juce::String(attacks[segment]*scale,6));
+                nativeSet(proc,Release,juce::String(releases[segment]*scale,6));
+            };
+            settings(0);
+            proc.setPlayConfigDetails(2,2,rate,block);
+            proc.setNonRealtime(true); proc.prepareToPlay(rate,block);
+            Capture cap; cap.audio=stimulus(rate,0); cap.latency=proc.getLatencySamples();
+            require(cap.latency==0,"Unexpected automation latency");
+            juce::MidiBuffer midi;
+            int previous=0;
+            for(size_t pos=0;pos<cap.audio[0].size();pos+=size_t(block))
+            {
+                const int segment=std::min(3,int(pos*4/cap.audio[0].size()));
+                if(segment!=previous) { settings(segment); previous=segment; }
+                const int n=int(std::min(size_t(block),cap.audio[0].size()-pos));
+                float* pointers[]={cap.audio[0].data()+pos,cap.audio[1].data()+pos};
+                juce::AudioBuffer<float> b(pointers,2,n);
+                proc.processBlock(b,midi); midi.clear();
+                require(proc.getLatencySamples()==0,"Automation changed latency");
+                for(const auto& ch:cap.audio)
+                    for(int i=0;i<n;++i) require(std::isfinite(ch[pos+size_t(i)]),"Nonfinite automation output");
+            }
+            proc.releaseResources();
+            return cap;
+        };
+        for(int rate: {44100,48000,96000}) for(int block: {64,256,1024})
+        {
+            const auto a=automatedRender(false,rate,block),b=automatedRender(true,rate,block);
+            const auto delta=pcmDelta(a,b);
+            require(delta<=2e-5,"Timing-only automation mismatch");
+            timingIntegration<<"automation_"<<rate<<'_'<<block<<','<<delta<<','<<b.latency<<'\n';
+            ++timingIntegrated;
+        }
+        for(double level: {-25.,-24.,-23.75,-23.25,-23.,-18.,-6.})
+        {
+            Audio dry;
+            for(auto& ch:dry) ch.resize(48000*3,float(std::pow(10.,level/20.)));
+            Processor a,b; nativeConfig(a,0); nativeConfig(b,0);
+            b.setResearchCleanCalibration(true,false);
+            const auto ca=render(a,dry,48000,256),cb=render(b,dry,48000,256);
+            const auto ga=windowDelta(dry,ca,48000,2.7,2.9),gb=windowDelta(dry,cb,48000,2.7,2.9);
+            require(std::abs(ga-gb)<.01,"Timing-only static threshold changed");
+            timingIntegration<<"static_"<<level<<','<<pcmDelta(ca,cb)<<','<<cb.latency<<'\n';
+            ++timingIntegrated;
+        }
+        timingIntegration.flush();
+        require(bool(timingIntegration)&&timingIntegrated==25,"Timing-only integration incomplete");
+        std::cout<<"NATIVE_TIMING_INTEGRATION_COMPLETE cases="<<timingIntegrated<<"\n";
         if(argc==4)
         {
             require(std::string(argv[2])=="--authorized-reference","Explicit authorization flag required");
