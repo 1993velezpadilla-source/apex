@@ -1880,6 +1880,17 @@ private:
             {
                 const auto d=counters();
                 capture.switched=d.switched;capture.missing=d.missing;capture.mismatch=d.mismatch;
+                if(windowed)
+                {
+                    using T=DAW::AudioStreamingLiveTelemetryCore;
+                    const auto live=engine.getStreamingLiveTelemetry();
+                    expect(live.selectedFrames==capture.switched);
+                    expect(live.calls[std::size_t(T::Outcome::unavailable)]==capture.missing);
+                    expect(live.calls[std::size_t(T::Outcome::mismatch)]==capture.mismatch);
+                    expect(live.calls[std::size_t(T::Outcome::selected)]>0);
+                    expect(live.calls[std::size_t(T::Outcome::disabled)]>0);
+                    expect(live.missing>0);
+                }
             }
             capture.complete=true;return capture;
         };
