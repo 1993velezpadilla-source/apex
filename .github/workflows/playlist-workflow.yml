@@ -18,6 +18,10 @@ on:
       - 'My DAW/DAW_Core/Source/RecordingCore/RecordingEngine.h'
       - 'My DAW/DAW_Core/Tests/Source/QuickTrack/TrackCreationInputTests.cpp'
       - 'My DAW/DAW_Core/Tests/APEXTests.jucer'
+      - 'My DAW/DAW_Core/Scripts/run_apex_tests.ps1'
+      - 'My DAW/DAW_Core/Scripts/publish_test_run.ps1'
+      - 'My DAW/DAW_Core/Scripts/playlist_ci_source.py'
+      - 'My DAW/DAW_Core/Scripts/playlist_v20_qualification.py'
   pull_request:
     paths:
       - '.github/workflows/playlist-workflow.yml'
@@ -36,6 +40,10 @@ on:
       - 'My DAW/DAW_Core/Source/RecordingCore/RecordingEngine.h'
       - 'My DAW/DAW_Core/Tests/Source/QuickTrack/TrackCreationInputTests.cpp'
       - 'My DAW/DAW_Core/Tests/APEXTests.jucer'
+      - 'My DAW/DAW_Core/Scripts/run_apex_tests.ps1'
+      - 'My DAW/DAW_Core/Scripts/publish_test_run.ps1'
+      - 'My DAW/DAW_Core/Scripts/playlist_ci_source.py'
+      - 'My DAW/DAW_Core/Scripts/playlist_v20_qualification.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,11 +53,17 @@ concurrency:
 jobs:
   playlist:
     runs-on: windows-2025
-    timeout-minutes: 150
+    timeout-minutes: ${{ matrix.job_timeout }}
     strategy:
       fail-fast: false
       matrix:
-        configuration: [Debug, Release]
+        include:
+          - configuration: Debug
+            runner_timeout: 210
+            job_timeout: 270
+          - configuration: Release
+            runner_timeout: 120
+            job_timeout: 180
     defaults:
       run:
         shell: powershell
@@ -66,7 +80,7 @@ jobs:
       - name: Audit prepared source before expensive tests
         run: python Scripts/playlist_ci_source.py prepared --commit "${{ github.sha }}" --baseline (Join-Path $env:RUNNER_TEMP 'playlist-checkout.json') --out (Join-Path $env:RUNNER_TEMP 'playlist-prepared.json')
       - name: Run arrangement and real playlist UI regressions
-        run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Category APEX.Arrangement -Seed 0xA9E12026
+        run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Category APEX.Arrangement -Seed 0xA9E12026 -RunnerTimeoutMinutes ${{ matrix.runner_timeout }}
       - name: Validate V12.20 experimental qualification evidence
         run: |
           $manifests = @(Get-ChildItem -LiteralPath 'evidence/runs/APEX.Arrangement' -Filter manifest.json -Recurse -File)

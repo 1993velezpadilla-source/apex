@@ -285,6 +285,7 @@ $previousEnvironment = @{}
 $testExitCode = 2
 $resultStatus = 'INCOMPLETE'
 $resultsError = $null
+$runnerTimedOut = $false
 $counts = $null
 $stopwatch = [Diagnostics.Stopwatch]::StartNew()
 try {
@@ -293,7 +294,7 @@ try {
         [Environment]::SetEnvironmentVariable($key,$fixtureEnvironment[$key],'Process')
     }
     $quotedArguments = ($testArguments | ForEach-Object { '"' + $_.Replace('"','\"') + '"' }) -join ' '
-    Write-Host "[test] Running APEXTests $Configuration; logs: $runDir"
+    Write-Host "[test] Running APEXTests $Configuration; timeout: $RunnerTimeoutMinutes minutes; logs: $runDir"
     # Source-contract tests resolve Source/ relative to the application root.
     # Executable and plugin fixture paths are already absolute; using the EXE
     # directory here falsely reports missing source in a complete checkout.
@@ -301,10 +302,15 @@ try {
     # Keep the native handle open until the exit code has been read, including
     # for a runner that exits before Start-Process returns.
     $null = $process.Handle
-    if (-not $process.WaitForExit(90*60*1000)) {
-        $process.Kill()
+    if (-not $process.WaitForExit([int]($RunnerTimeoutMinutes * 60 * 1000))) {
+        $runnerTimedOut = $true
+        # The process can exit between WaitForExit and Kill. Preserve evidence either way.
+        if (-not $process.HasExited) {
+            try { $process.Kill() }
+            catch { if (-not $process.HasExited) { throw } }
+        }
         $process.WaitForExit()
-        throw 'Test runner exceeded its 90-minute limit; results remain incomplete.'
+        throw "Test runner exceeded its $RunnerTimeoutMinutes-minute limit; results remain incomplete."
     }
     $process.WaitForExit()
     if ($null -eq $process.ExitCode) { throw 'Test process did not expose an exit code.' }
@@ -385,7 +391,7 @@ $outerIdentity = Get-ApexSourceIdentity $outerRoot
 $coreIdentity = Get-ApexSourceIdentity $repositoryRoot
 $seedInt = [long]0
 if ($Seed) { $seedInt = if ($Seed -match '^0[xX]') { [Convert]::ToInt64($Seed.Substring(2),16) } else { [long]$Seed } }
-[IO.File]::WriteAllText((Join-Path $runDir 'run-status.json'),([ordered]@{status=$resultStatus;error=$resultsError} | ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
+[IO.File]::WriteAllText((Join-Path $runDir 'run-status.json'),([ordered]@{status=$resultStatus;error=$resultsError;runnerTimedOut=$runnerTimedOut;runnerTimeoutMinutes=$RunnerTimeoutMinutes} | ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
 $artifacts = @()
 foreach ($leaf in @('stdout.txt','stderr.txt','results.json','run-status.json','native-crash.dmp','playlist-readiness.json','playlist-release-qualification.json','playlist-ultra-qualification.json','playlist-fallback-qualification.json','playlist-activation-gate-v19.json')) {
     $path = Join-Path $runDir $leaf
