@@ -220,6 +220,25 @@ public:
     {
         researchCleanCalibration_ = enabled;
         researchThresholdOffset_ = enabled && calibrateThreshold;
+        researchAdaptiveTiming_ = false;
+    }
+    // Lab-only candidate: log-log interpolation of effective attack time.
+    // Anchors (1,1), (10,5), (50,37.5) ms. Monotone effective time,
+    // continuous endpoints; no extrapolation of fitted slope outside anchors.
+    static double researchAdaptiveAttackMs(double nominal) noexcept
+    {
+        if(nominal<=1.0) return nominal;
+        if(nominal>=50.0) return nominal*0.75;
+        if(nominal==10.0) return 5.0;
+        if(nominal<10.0)
+            return std::exp(std::log(nominal)*std::log(5.0)/std::log(10.0));
+        return 5.0*std::exp(std::log(nominal/10.0)*std::log(7.5)/std::log(5.0));
+    }
+    void setResearchAdaptiveTiming(bool enabled) noexcept
+    {
+        researchAdaptiveTiming_=enabled;
+        researchCleanCalibration_=enabled;
+        researchThresholdOffset_=false;
     }
 #endif
     void prepareToPlay(double sampleRate, int blockSize) override
@@ -537,7 +556,11 @@ private:
                 auto* param=precisionParameters_[static_cast<std::size_t>(i)];
                 return double(param->fromNormalised(param->toNormalised(float(units))));
             };
-            p.attackMs=map(Attack,p.attackMs*0.5);
+            double mappedAttack=p.attackMs*0.5;
+#if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+            if(researchAdaptiveTiming_) mappedAttack=researchAdaptiveAttackMs(p.attackMs);
+#endif
+            p.attackMs=map(Attack,mappedAttack);
             p.releaseMs=map(Release,p.releaseMs*0.5);
 #if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
             if(researchCleanCalibration_ && researchThresholdOffset_)
@@ -564,6 +587,7 @@ private:
 #if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
     bool researchCleanCalibration_ = false;
     bool researchThresholdOffset_ = false;
+    bool researchAdaptiveTiming_ = false;
 #endif
     // A fixed-size external M/S detector key is prepared as a processor
     // member. No vector growth, malloc, lock or coefficients on audio thread.

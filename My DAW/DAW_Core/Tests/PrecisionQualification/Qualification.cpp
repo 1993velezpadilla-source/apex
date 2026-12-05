@@ -391,6 +391,57 @@ int main(int argc,char** argv)
         std::cout<<"NATIVE_TIMING_ONLY_COMPLETE cases="<<timingCases<<" windows="<<timingCases*16<<"\n";
         independent.flush(); require(bool(independent)&&independentCases==32,"Independent calibration incomplete");
         std::cout<<"NATIVE_INDEPENDENT_CALIBRATION_COMPLETE cases="<<independentCases<<" windows="<<independentCases*16<<"\n";
+        // Freeze the adaptive candidate before new reference measurements.
+        require(Processor::researchAdaptiveAttackMs(1)==1 &&
+                Processor::researchAdaptiveAttackMs(10)==5 &&
+                Processor::researchAdaptiveAttackMs(50)==37.5,"Adaptive anchors");
+        double previous=0;
+        for(int i=0;i<=4096;++i)
+        {
+            const double nominal=.005*std::pow(250./.005,i/4096.);
+            const double effective=Processor::researchAdaptiveAttackMs(nominal);
+            require(std::isfinite(effective)&&effective>previous&&effective<=nominal+1e-9&&
+                    effective>=nominal*.5-1e-9,"Adaptive monotonicity/bounds");
+            previous=effective;
+        }
+        std::ofstream adaptive(dir/"native-adaptive-timing.csv");
+        require(bool(adaptive),"Cannot open adaptive evidence");
+        adaptive<<std::setprecision(10)<<"profile,rate,frequency_hz,attack_ms,channel,window_start_s,window_end_s,gain_db\n";
+        int adaptiveCases=0;
+        for(int hz: {523,1801}) for(double attack: {.1,3.,7.,20.,100.})
+        {
+            constexpr int rate=48000;
+            Audio dry;
+            for(auto& ch:dry) ch.resize(size_t(rate)*4);
+            for(size_t i=0;i<dry[0].size();++i)
+            {
+                const double time=double(i)/rate, amp=time<1?.035:(time<3?.65:.035);
+                const double v=amp*std::sin(2*pi*hz*time+.37);
+                dry[0][i]=float(v); dry[1][i]=float(v*.8);
+            }
+            for(int profile: {0,1,2})
+            {
+                auto proc=std::make_unique<Processor>();
+                nativeConfig(*proc,0);
+                nativeSet(*proc,Threshold,"-18");
+                nativeSet(*proc,Attack,juce::String(attack,6));
+                nativeSet(*proc,Release,"200");
+                if(profile==1) nativeSet(*proc,CleanTimingRefined,"On");
+                if(profile==2) proc->setResearchAdaptiveTiming(true);
+                const auto cap=render(*proc,dry,rate,256);
+                require(cap.latency==0,"Unexpected adaptive latency");
+                for(int ch=0;ch<2;++ch) for(const auto& w:independentWindows)
+                {
+                    const auto lo=size_t(std::llround(w[0]*rate)),hi=size_t(std::llround(w[1]*rate));
+                    const auto gain=db(rms(cap.audio[size_t(ch)],lo,hi))-db(rms(dry[size_t(ch)],lo,hi));
+                    adaptive<<(profile==0?"legacy":profile==1?"refined":"adaptive")<<','<<rate<<','<<hz<<','<<attack<<','<<ch<<','<<w[0]<<','<<w[1]<<','<<gain<<'\n';
+                }
+                ++adaptiveCases;
+            }
+        }
+        adaptive.flush();
+        require(bool(adaptive)&&adaptiveCases==30,"Adaptive matrix incomplete");
+        std::cout<<"NATIVE_ADAPTIVE_TIMING_COMPLETE cases="<<adaptiveCases<<" windows="<<adaptiveCases*16<<" mapping_checks=4097\n";
         // Exercise the actual lab-only processor integration, not another
         // manual remapping. Compare against the previous research path.
         std::ofstream integration(dir/"native-integrated-calibration.csv");
