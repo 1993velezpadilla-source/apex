@@ -17,7 +17,7 @@ public:
     static constexpr int maxWindow=maxFrames*4+3;
     static constexpr std::size_t scratchPcmBytes=2u*maxWindow*sizeof(float);
     enum class Status {invalid,unavailable,complete};
-    struct Result {Status status=Status::invalid;double nextDelta=0;int recoveryChunks=0;};
+    struct Result {Status status=Status::invalid;double nextDelta=0;int recoveryChunks=0;int missing=0,failed=0,padded=0;};
     struct Plan
     {
         bool valid=false;
@@ -67,13 +67,14 @@ public:
     {
         const auto p=plan(sourceLength,begin,end,reversed,delta,rates,frames);
         if(!p.valid||!l||!r||l==r||capacity<frames)return {Status::invalid,delta,0};
-        int recovery=0;
+        int recovery=0,missing=0,failed=0,padded=0;
         for(int i=0;i<p.count;i+=maxFrames)
         {
             const int n=std::min(maxFrames,p.count-i);
             const auto d=source.read(p.start+i,n,windowL_.data()+i,windowR_.data()+i,n);
+            missing+=d.missing;failed+=d.failed;padded+=d.padded;
             if((d.route!=Source::Route::stream&&d.route!=Source::Route::recovery)||d.frames!=n)
-                return {Status::unavailable,delta,recovery};
+                return {Status::unavailable,delta,recovery,missing,failed,padded};
             recovery+=d.route==Source::Route::recovery;
         }
         // All raw samples acquired before publishing any output.
@@ -94,7 +95,7 @@ public:
                 out[s]=((c3*frac+c2)*frac+c1)*frac+c0;
             }
         }
-        return {Status::complete,p.nextDelta,recovery};
+        return {Status::complete,p.nextDelta,recovery,missing,failed,padded};
     }
 private:
     std::array<float,maxWindow> windowL_{},windowR_{};
