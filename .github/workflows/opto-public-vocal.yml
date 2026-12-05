@@ -1,0 +1,27 @@
+name: Opto public vocal reference download
+on:
+  push:
+    branches: [research/stage116-la2a-silver-rea-bridge]
+    paths: ['.github/workflows/opto-public-vocal.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  download:
+    runs-on: windows-2025
+    steps:
+      - name: Fetch publisher archive and inspect
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'reference.zip'
+          try {
+            Invoke-WebRequest -Uri 'https://medias.audiofanzine.com/files/flac-article-470885.zip' -OutFile $zip -TimeoutSec 120
+            Get-FileHash $zip -Algorithm SHA256
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+            try {
+              $archive.Entries | Select-Object FullName,Length | Format-Table -AutoSize
+              if ($archive.Entries.Count -eq 0) { throw 'Empty archive' }
+            } finally { $archive.Dispose() }
+          } finally { Remove-Item $zip -ErrorAction SilentlyContinue }
