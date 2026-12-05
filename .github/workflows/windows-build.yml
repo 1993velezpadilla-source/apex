@@ -28,6 +28,9 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Source audit - checkout
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21')
+        run: .\Scripts\audit_ci_source.ps1 -Stage checkout
       - name: Repository and evidence contracts
         run: |
           .\Scripts\test_repository_policy.ps1
@@ -35,10 +38,19 @@ jobs:
           .\Scripts\test_validate_test_evidence.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\Scripts\test_test_result_tools.ps1
+      - name: Source audit - contracts
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21')
+        run: .\Scripts\audit_ci_source.ps1 -Stage contracts
       - name: Download and verify pinned dependencies
         run: .\Scripts\prepare_ci.ps1
+      - name: Source audit - dependencies
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21')
+        run: .\Scripts\audit_ci_source.ps1 -Stage dependencies
       - name: Build application without signing
         run: .\Scripts\build_apex.ps1 -Configuration ${{ matrix.configuration }} -Rebuild -Unsigned
+      - name: Source audit - app-build
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21')
+        run: .\Scripts\audit_ci_source.ps1 -Stage app-build
       - name: Verify procedural Evo Eye boot GUI and absence of raster assets
         run: .\Scripts\test_evo_eye_procedural.ps1 -Configuration ${{ matrix.configuration }}
       - name: Capture real vector-animated Evo Eye open and closed frames
@@ -46,7 +58,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $exe = ".\\Builds\\VisualStudio2026\\x64\\${{ matrix.configuration }}\\App\\DAW_Core.exe"
           $source = Join-Path $env:TEMP 'apex-evo-eye-procedural'
-          $dest = Join-Path $PWD 'evidence\\boot'
+          $dest = Join-Path $env:RUNNER_TEMP 'apex-evo-eye-evidence'
           # Never allow stale output from an earlier run to count as success.
           if (Test-Path -LiteralPath $source) {
             Remove-Item -LiteralPath $source -Recurse -Force
@@ -86,7 +98,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Apex-EvoEye-Frames-${{ matrix.configuration }}-${{ github.sha }}
-          path: My DAW/DAW_Core/evidence/boot/*.png
+          path: ${{ runner.temp }}/apex-evo-eye-evidence/*.png
           if-no-files-found: error
       - name: Exercise arranger scrolling and both zoom axes in the Windows EXE
         if: github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache'
@@ -136,10 +148,16 @@ jobs:
           path: My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/DAW_Core.exe
           if-no-files-found: error
           retention-days: 14
+      - name: Source audit - before-tests
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21')
+        run: .\Scripts\audit_ci_source.ps1 -Stage before-tests
       - name: Run complete test suite
         run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
+      - name: Source audit - after-tests
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21')
+        run: .\Scripts\audit_ci_source.ps1 -Stage after-tests
       - name: Validate streaming evidence on research branch
-        if: startsWith(github.head_ref, 'research/rea-v1-45-14') || startsWith(github.ref_name, 'research/rea-v1-45-14') || startsWith(github.head_ref, 'research/rea-v1-45-20') || startsWith(github.ref_name, 'research/rea-v1-45-20')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-14') || startsWith(github.ref_name, 'research/rea-v1-45-14') || startsWith(github.head_ref, 'research/rea-v1-45-20') || startsWith(github.ref_name, 'research/rea-v1-45-20') || startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21')
         run: |
           $ErrorActionPreference = 'Stop'
           python .\Scripts\test_validate_streaming_evidence.py
@@ -161,6 +179,13 @@ jobs:
           $report | Set-Content -Encoding UTF8 (Join-Path $matched[0].Directory.FullName 'streaming-qualification.json')
       - name: Smoke real APEX GUI and project automation persistence
         run: .\Scripts\smoke_apex_app_launch.ps1 -Configuration ${{ matrix.configuration }}
+      - name: Preserve CI source audit
+        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21'))
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-source-audit-${{ github.sha }}
+          path: ${{ runner.temp }}/apex-source-audit/*.json
+          if-no-files-found: warn
       - name: Preserve test results
         if: always()
         uses: actions/upload-artifact@v4
