@@ -1,5 +1,8 @@
 """Source audit controls use disposable real Git repositories."""
 import json
+import os
+import shutil
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -75,6 +78,22 @@ class SourceAuditTests(unittest.TestCase):
         self.write(self.header,"regenerated")
         self.git("add",self.header)
         with self.assertRaises(ValueError): snapshot(self.root,self.commit)
+
+    def test_validator_import_preserves_clean_source(self):
+        scripts = self.root / "Scripts"
+        scripts.mkdir()
+        for name in ("playlist_v20_qualification.py", "playlist_activation_evidence.py", "playlist_ci_source.py"):
+            shutil.copyfile(Path(__file__).resolve().parent / name, scripts / name)
+        self.git("add","Scripts")
+        self.git("commit","-qm","validator fixture")
+        commit = self.git("rev-parse","HEAD").strip()
+        env = dict(os.environ)
+        env.pop("PYTHONDONTWRITEBYTECODE", None)
+        env.pop("PYTHONPYCACHEPREFIX", None)
+        subprocess.run([sys.executable, str(scripts / "playlist_v20_qualification.py"), "--help"],
+                       cwd=self.root, env=env, check=True, capture_output=True)
+        self.assertFalse((scripts / "__pycache__").exists())
+        self.assertEqual(snapshot(self.root,commit,clean=True)["entries"],[])
 
     def test_scope(self):
         self.assertFalse(generated_path(TESTS+"Builds/VisualStudio2026/evidence/other.cpp"))

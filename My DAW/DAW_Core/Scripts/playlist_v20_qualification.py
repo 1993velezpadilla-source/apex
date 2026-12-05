@@ -5,6 +5,9 @@ import hashlib
 import itertools
 import json
 from pathlib import Path
+import sys
+# The validator itself must not create untracked bytecode before its audit.
+sys.dont_write_bytecode = True
 from playlist_activation_evidence import records, integer, number
 from playlist_ci_source import verify_prepared
 
