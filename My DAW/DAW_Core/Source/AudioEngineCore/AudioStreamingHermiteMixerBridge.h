@@ -3,6 +3,7 @@
 #include "../UtilityCore/Types.h"
 #include "AudioStreamingWindowedHermiteCore.h"
 #include "AudioStreamingActivationGate.h"
+#include "AudioStreamingLiveTelemetryCore.h"
 #include <atomic>
 
 namespace DAW {
@@ -24,20 +25,26 @@ public:
     Counters countersQuiescent()const noexcept{return counters_;}
     bool select(const ClipID& clip,const juce::AudioBuffer<float>* reference,
                 H::Position begin,H::Position end,bool reversed,double delta,
-                const double* rates,int n,double engineRate,float* l,float* r)noexcept
+                const double* rates,int n,double engineRate,float* l,float* r,AudioStreamingLiveTelemetryCore::Event* observation=nullptr)noexcept
     {
+        using T=AudioStreamingLiveTelemetryCore;
+        T::Event local;
+        auto& event=observation?*observation:local;
+        event={};
         if(clip!=clip_||reference!=reference_)return false;
-        if(busy_.test_and_set(std::memory_order_acquire))return false;
+        if(busy_.test_and_set(std::memory_order_acquire)){event.outcome=T::Outcome::busy;return false;}
         struct Guard{std::atomic_flag& flag;~Guard(){flag.clear(std::memory_order_release);}} guard{busy_};
-        if(!gate_.active())return false;
+        if(!gate_.active()){event.outcome=T::Outcome::disabled;return false;}
         if(!l||!r||l==r||!rates||n<=0||n>H::maxFrames||
            unsigned(n)>identity_.buffer||engineRate!=double(identity_.rate)||
            (reference_->getNumChannels()!=1&&reference_->getNumChannels()!=2))
-        {++counters_.rejected;return fault();}
+        {++counters_.rejected;event.outcome=T::Outcome::rejected;return fault();}
         const auto d=hermite_.render(source_,reference_->getNumSamples(),begin,end,reversed,
             delta,rates,n,candidateL_.data(),candidateR_.data(),H::maxFrames);
-        if(d.status!=H::Status::complete||source_.integrityFault())
-        {++counters_.unavailable;return fault();}
+        event.missing=d.missing;event.failed=d.failed;event.padded=d.padded;
+        event.recoveryChunks=d.recoveryChunks;event.integrityFault=source_.integrityFault();
+        if(d.status!=H::Status::complete||event.integrityFault)
+        {++counters_.unavailable;event.outcome=T::Outcome::unavailable;return fault();}
         // Preserve precisely the native resident polynomial including rounding.
         for(int ch=0;ch<2;++ch)
         {
@@ -56,16 +63,16 @@ public:
                 const float c3=0.5f*(y3-y0)+1.5f*(y1-y2);
                 const float expected=((c3*frac+c2)*frac+c1)*frac+c0;
                 if(std::memcmp(&expected,&candidate[s],sizeof(float))!=0)
-                {++counters_.mismatch;return fault();}
+                {++counters_.mismatch;event.outcome=T::Outcome::mismatch;return fault();}
                 offset+=rates[s];
             }
         }
         Gate::Block b;b.identity=identity_;b.residentBlockReady=true;
         b.streamBlockComplete=true;b.streamEligible=true;b.workerHealthy=true;
         b.frames=unsigned(n);
-        if(gate_.selectBlock(b).route!=Gate::Route::stream)return false;
+        if(gate_.selectBlock(b).route!=Gate::Route::stream){event.outcome=T::Outcome::rejected;return false;}
         std::copy_n(candidateL_.data(),n,l);std::copy_n(candidateR_.data(),n,r);
-        counters_.selected+=n;return true;
+        counters_.selected+=n;event.outcome=T::Outcome::selected;event.frames=unsigned(n);return true;
     }
 private:
     bool fault()noexcept{(void)gate_.selectBlock({});return false;}
