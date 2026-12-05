@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "Fakes/ScriptedAudioFormatWriter.h"
 #include "Fakes/ScriptedSeekableOutputStream.h"
+#include "Fakes/AudioStreamingTestPacer.h"
 #include "../../../Source/AudioEngineCore/AudioEngine.h"
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/AudioEngineCore/AudioWindowReaderCore.h"
@@ -59,6 +60,12 @@ public:
         for(int rate:{44100,48000})
             for(int buffer:{32,64,128,256})
                 testPooledNativeDiskStreaming(rate,buffer);
+#if defined(_WIN32)
+        // Matched comparison on the same host; preserve the baseline evidence.
+        for(int rate:{44100,48000})
+            for(int buffer:{32,64,128,256})
+                testPooledNativeDiskStreaming(rate,buffer,true);
+#endif
         testNormalRoundtrip();
         testPostFaderFloatWavRetainsHeadroom();
         testPostFaderTakeWritesProcessedAudioAndPreservesClock();
@@ -2153,9 +2160,11 @@ private:
                 +" max_service_us="+juce::String(maxReadUs[k],3));
     }
 
-    void testPooledNativeDiskStreaming(int rate,int n)
+    void testPooledNativeDiskStreaming(int rate,int n,bool highResolution=false)
     {
-        beginTest("recording.streaming.pooled-real-wav.v2."+juce::String(rate)+"."+juce::String(n));
+        beginTest("recording.streaming.pooled-real-wav.v3."+juce::String(rate)+"."+juce::String(n)+(highResolution?".highres":".standard"));
+        AudioStreamingTestPacer pacer(highResolution?AudioStreamingTestPacer::Mode::highResolution:AudioStreamingTestPacer::Mode::standard);
+        if(!pacer.available()){expect(false,"requested software clock unavailable");return;}
         using Session=DAW::AudioStreamingPooledSession;
         using Manager=Session::Manager;
         using P=DAW::AudioStreamingPrefetchCore;
@@ -2320,7 +2329,7 @@ private:
             missingCallbacks+=callbackMissing>0;
             missedFrames=std::max(missedFrames,callbackMissing);
             pos+=n;next+=period;
-            std::this_thread::sleep_until(next);
+            if(!pacer.waitUntil(next)){expect(false,"software clock wait failed");return;}
         }
         // Independently require complete exact PCM at unaligned seeks and EOF
         // after an explicit readiness handshake; no such wait in paced render.
@@ -2364,7 +2373,7 @@ private:
         expect(lateStarts<=std::uint64_t(blocks)&&lateCompletions<=std::uint64_t(blocks));
         expect(over<=std::uint64_t(blocks)&&missingCallbacks<=std::uint64_t(blocks));
         expect(missedFrames<=std::uint64_t(sources*n));
-        juce::Logger::writeToLog("[STREAM_RT_MATRIX] rate="+juce::String(rate)+" sources="+juce::String(sources)
+        juce::Logger::writeToLog(juce::String(highResolution?"[STREAM_RT_HIGHRES] rate=":"[STREAM_RT_MATRIX] rate=")+juce::String(rate)+" sources="+juce::String(sources)
             +" exact_seek_pcm="+juce::String(static_cast<juce::int64>(exact))
             +" buffer="+juce::String(n)
             +" callbacks="+juce::String(blocks)
@@ -2392,7 +2401,7 @@ private:
             +" missing_callbacks="+juce::String(static_cast<juce::int64>(missingCallbacks))
             +" max_missing_source_frames="+juce::String(static_cast<juce::int64>(missedFrames)));
         for(int k=0;k<sources;++k)
-            juce::Logger::writeToLog("[STREAM_RT_SOURCE] rate="+juce::String(rate)+" buffer="+juce::String(n)+" source="+juce::String(k)
+            juce::Logger::writeToLog(juce::String(highResolution?"[STREAM_RT_HIGHRES_SOURCE] rate=":"[STREAM_RT_SOURCE] rate=")+juce::String(rate)+" buffer="+juce::String(n)+" source="+juce::String(k)
                 +" services="+juce::String(static_cast<juce::int64>(services[k]))
                 +" max_service_us="+juce::String(maxReadUs[k],3));
     }

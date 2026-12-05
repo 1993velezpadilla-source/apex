@@ -29,7 +29,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - name: Source audit - checkout
-        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22')
         run: .\Scripts\audit_ci_source.ps1 -Stage checkout
       - name: Repository and evidence contracts
         run: |
@@ -39,17 +39,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\Scripts\test_test_result_tools.ps1
       - name: Source audit - contracts
-        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22')
         run: .\Scripts\audit_ci_source.ps1 -Stage contracts
       - name: Download and verify pinned dependencies
         run: .\Scripts\prepare_ci.ps1
       - name: Source audit - dependencies
-        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22')
         run: .\Scripts\audit_ci_source.ps1 -Stage dependencies
       - name: Build application without signing
         run: .\Scripts\build_apex.ps1 -Configuration ${{ matrix.configuration }} -Rebuild -Unsigned
       - name: Source audit - app-build
-        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22')
         run: .\Scripts\audit_ci_source.ps1 -Stage app-build
       - name: Verify procedural Evo Eye boot GUI and absence of raster assets
         run: .\Scripts\test_evo_eye_procedural.ps1 -Configuration ${{ matrix.configuration }}
@@ -149,15 +149,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Source audit - before-tests
-        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22')
         run: .\Scripts\audit_ci_source.ps1 -Stage before-tests
       - name: Run complete test suite
         run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
       - name: Source audit - after-tests
-        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22')
         run: .\Scripts\audit_ci_source.ps1 -Stage after-tests
       - name: Validate streaming evidence on research branch
-        if: startsWith(github.head_ref, 'research/rea-v1-45-14') || startsWith(github.ref_name, 'research/rea-v1-45-14') || startsWith(github.head_ref, 'research/rea-v1-45-20') || startsWith(github.ref_name, 'research/rea-v1-45-20') || startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-14') || startsWith(github.ref_name, 'research/rea-v1-45-14') || startsWith(github.head_ref, 'research/rea-v1-45-20') || startsWith(github.ref_name, 'research/rea-v1-45-20') || startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22')
         run: |
           $ErrorActionPreference = 'Stop'
           python .\Scripts\test_validate_streaming_evidence.py
@@ -173,14 +173,16 @@ jobs:
           Write-Host "[STREAM-EVIDENCE-SOURCE] expected=$commit outer=$($manifest.source.outerCommit) application=$($manifest.source.applicationCommit) outerDirty=$($manifest.source.outerDirty) applicationDirty=$($manifest.source.applicationDirty)"
           Write-Host "[STREAM-EVIDENCE-WORKTREE] current checkout status:"
           git status --porcelain
-          $report = python .\Scripts\validate_streaming_evidence.py $matched[0].Directory.FullName --commit $commit
+          $extra = @()
+          if ("${{ github.head_ref || github.ref_name }}".StartsWith('research/rea-v1-45-22')) { $extra += '--require-highres' }
+          $report = python .\Scripts\validate_streaming_evidence.py $matched[0].Directory.FullName --commit $commit @extra
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $report | Write-Host
           $report | Set-Content -Encoding UTF8 (Join-Path $matched[0].Directory.FullName 'streaming-qualification.json')
       - name: Smoke real APEX GUI and project automation persistence
         run: .\Scripts\smoke_apex_app_launch.ps1 -Configuration ${{ matrix.configuration }}
       - name: Preserve CI source audit
-        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21'))
+        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22'))
         uses: actions/upload-artifact@v4
         with:
           name: apex-source-audit-${{ github.sha }}

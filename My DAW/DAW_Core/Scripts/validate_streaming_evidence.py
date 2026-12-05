@@ -31,10 +31,10 @@ def unique_object(pairs):
         obj[k] = v
     return obj
 
-def rows(text):
+def rows(text, tag='[STREAM_RT_MATRIX]'):
     out = {}
     for line in text.splitlines():
-        if not line.startswith("[STREAM_RT_MATRIX]"):
+        if not line.startswith(tag + " "):
             continue
         d = {}
         for item in line.split()[1:]:
@@ -87,7 +87,7 @@ def evaluate(d):
             "performance_candidate":not reasons,"reasons":reasons,
             "runtime_authorized":False}
 
-def validate(directory, expected_commit):
+def validate(directory, expected_commit, require_highres=False):
     require(re.fullmatch(r"[0-9a-f]{40}", expected_commit), "invalid expected commit")
     root = Path(directory)
     manifest = json.loads((root/"manifest.json").read_text(encoding="utf-8-sig"),
@@ -114,17 +114,35 @@ def validate(directory, expected_commit):
             "missing required evidence or crash")
     status = json.loads(artifacts["run-status.json"].read_text(encoding="utf-8-sig"),object_pairs_hook=unique_object)
     require(status["status"] == "PASS", "run not PASS")
-    matrix = rows(artifacts["stdout.txt"].read_text(encoding="utf-8-sig"))
+    stdout = artifacts["stdout.txt"].read_text(encoding="utf-8-sig")
+    matrix = rows(stdout)
+    comparison = None
+    has_highres = any(line.startswith("[STREAM_RT_HIGHRES]") for line in stdout.splitlines())
+    require(not require_highres or has_highres, "missing high-resolution matrix")
+    if has_highres:
+        highres = rows(stdout, "[STREAM_RT_HIGHRES]")
+        comparison = []
+        for k in sorted(CELLS):
+            baseline = evaluate(matrix[k])
+            improved = evaluate(highres[k])
+            comparison.append({"rate":k[0],"buffer":k[1],
+                "standard":baseline,"high_resolution":improved,
+                "standard_wake_p99_us":str(matrix[k]["p99_wake_late_us"]),
+                "high_resolution_wake_p99_us":str(highres[k]["p99_wake_late_us"]),
+                "standard_late_completions":matrix[k]["late_completions"],
+                "high_resolution_late_completions":highres[k]["late_completions"],
+                "runtime_authorized":False})
     return {"schema":1,"commit":expected_commit,"binary_sha256":manifest["build"]["binarySha256"],
             "run_id":manifest["runId"],"environment":manifest["environment"],
-            "cells":[evaluate(matrix[k]) for k in sorted(CELLS)],"runtime_authorized":False}
+            "cells":[evaluate(matrix[k]) for k in sorted(CELLS)],"pacing_comparison":comparison,"runtime_authorized":False}
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("directory")
     parser.add_argument("--commit", required=True)
+    parser.add_argument("--require-highres", action="store_true")
     args = parser.parse_args()
     try:
-        print(json.dumps(validate(args.directory,args.commit),indent=2))
+        print(json.dumps(validate(args.directory,args.commit,args.require_highres),indent=2))
     except (ValueError, KeyError, TypeError, OSError, InvalidOperation) as exc:
         parser.exit(2, f"STREAM_EVIDENCE rejected: {exc}\n")
