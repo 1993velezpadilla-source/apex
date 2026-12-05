@@ -242,13 +242,27 @@ int main(int argc,char** argv)
                 {
                     auto p=std::make_unique<Processor>();
                     nativeConfig(*p,10);
-                    p->setResearchVocalProfile(candidate);
+                    if(candidate==1) nativeSet(*p,VocalCurveRefined,"On");
                     nativeSet(*p,Threshold,profile==0?"-21":profile==1?"-15":"-27");
                     nativeSet(*p,Ratio,profile==0?"2":profile==1?"8":"4");
                     nativeSet(*p,Attack,profile==0?"5":profile==1?"25":"1");
                     nativeSet(*p,Release,profile==0?"160":profile==1?"350":"80");
                     const auto cap=render(*p,dry,48000,256);
                     require(cap.latency==0,"Unexpected vocal latency");
+                    if(candidate==1)
+                    {
+                        juce::MemoryBlock state;
+                        p->getStateInformation(state);
+                        auto recalled=std::make_unique<Processor>();
+                        recalled->setStateInformation(state.getData(),int(state.getSize()));
+                        require(recalled->getC3Parameter(VocalCurveRefined).getValue()==1.f,"Vocal recall missing Refined");
+                        const auto again=render(*recalled,dry,48000,256);
+                        require(again.latency==0 && again.audio==cap.audio,"Vocal recall PCM mismatch");
+                        nativeSet(*recalled,VocalCurveRefined,"Off");
+                        recalled->setResearchVocalProfile(1);
+                        const auto lab=render(*recalled,dry,48000,256);
+                        require(lab.latency==0 && lab.audio==cap.audio,"Vocal production/lab PCM mismatch");
+                    }
                     for(const auto& ch:cap.audio) for(float v:ch) require(std::isfinite(v),"Nonfinite vocal output");
                     wav(dir/(name+"-p"+std::to_string(profile)+(candidate==0?"-native.wav":"-candidate"+std::to_string(candidate)+".wav")),cap.audio,48000);
                     ++count;
