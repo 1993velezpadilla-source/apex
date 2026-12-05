@@ -71,6 +71,8 @@
                resource="0" file="Source/Diagnostics/TrackReprepareHarnessTests.cpp"/>
           <FILE id="DI_CPP16" name="ProjectPersistenceTransactionTests.cpp" compile="1"
                 resource="0" file="Source/Diagnostics/ProjectPersistenceTransactionTests.cpp"/>
+          <FILE id="PSRR01" name="ProjectSampleRateReconcileTests.cpp" compile="1"
+                resource="0" file="Source/Project/ProjectSampleRateReconcileTests.cpp"/>
            <FILE id="DI_CPP17" name="AutosaveManagerCore.cpp" compile="1"
                  resource="0" file="../Source/ProjectCore/AutosaveManagerCore.cpp"/>
            <FILE id="DI_CPP18" name="MixerResponsiveTests.cpp" compile="1"
