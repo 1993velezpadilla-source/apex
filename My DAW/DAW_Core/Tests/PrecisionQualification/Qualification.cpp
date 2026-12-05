@@ -977,6 +977,22 @@ int main(int argc,char** argv)
             ++vocalGuardCases;
         }
         std::cout<<"NATIVE_VOCAL_GUARDS_COMPLETE cases="<<vocalGuardCases<<std::endl;
+        int vocalUnsupportedCases=0;
+        for(int parameter:{AutoThreshold,AutoRelease,AutoGain,Character})
+        {
+            auto a=std::make_unique<Processor>(),b=std::make_unique<Processor>();
+            nativeConfig(*a,10); nativeConfig(*b,10);
+            const auto setting=parameter==Character?"Tube":"On";
+            nativeSet(*a,parameter,setting); nativeSet(*b,parameter,setting);
+            nativeSet(*b,VocalCurveRefined,"On");
+            const auto dry=stimulus(48000,0);
+            const auto ca=render(*a,dry,48000,256),cb=render(*b,dry,48000,256);
+            require(ca.audio==cb.audio && ca.latency==cb.latency,"Vocal unsupported mode isolation failed");
+            ++vocalUnsupportedCases;
+        }
+        require(vocalUnsupportedCases==4,"Vocal unsupported matrix incomplete");
+        std::cout<<"NATIVE_VOCAL_UNSUPPORTED_COMPLETE cases="<<vocalUnsupportedCases<<std::endl;
+
         std::ofstream runtime(dir/"native-vocal-runtime.csv");
         require(bool(runtime),"Cannot open Vocal runtime evidence");
         runtime<<"rate,block,legacy_p99_us,refined_p99_us,legacy_max_us,refined_max_us,deadline_us,automation_pcm_delta,peak_step\n";
