@@ -43,6 +43,10 @@ public:
         testRecordingFrameCountBoundary();
         testBoundedWavWindowReader();
         testNativeStreamingShadow();
+        for(int rate:{44100,48000})
+            for(int buffer:{64,256})
+                for(unsigned channels:{1u,2u})
+                    testNativeStreamingMixedFallback(rate,buffer,channels);
         testNativeMultiSourceStreamingShadow();
         testContinuousNativeDiskStreaming();
         for(int rate:{44100,48000})
@@ -1554,6 +1558,188 @@ private:
         expect(d.observed>0,"native renderer reaches raw source shadow");
         expect(d.observed==d.matched,"all observed source frames match stereo PCM bitwise");
         expect(d.mismatches==0&&d.missing==0&&d.failed==0&&d.padded==0);
+    }
+
+    void testNativeStreamingMixedFallback(int rate,int n,unsigned channels)
+    {
+        beginTest("recording.streaming.mixed-fallback.v1."+juce::String(rate)+"."+
+            juce::String(n)+"."+juce::String(channels));
+        using Session=DAW::AudioStreamingPooledSession;
+        using Gate=DAW::AudioStreamingActivationGate;
+        using P=Session::Controller;
+        constexpr int length=65536,blocks=80;
+        const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("apex_mixed_fallback_"+juce::Uuid().toString());
+        struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+        if(!dir.createDirectory().wasOk()){expect(false);return;}
+        const auto file=dir.getChildFile("source.wav");
+        {
+            std::unique_ptr<juce::OutputStream> stream=file.createOutputStream();
+            if(!stream){expect(false);return;}
+            juce::WavAudioFormat wav;
+            auto writer=wav.createWriterFor(stream,juce::AudioFormatWriterOptions{}
+                .withSampleRate(double(rate)).withNumChannels(channels).withBitsPerSample(32)
+                .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+            if(!writer){expect(false);return;}
+            juce::AudioBuffer<float> chunk(int(channels),4096);
+            for(int pos=0;pos<length;pos+=4096)
+            {
+                for(unsigned ch=0;ch<channels;++ch)
+                    for(int i=0;i<4096;++i)
+                        chunk.setSample(int(ch),i,float(((pos+i)*7+int(ch)*31)%251-125)/256.f);
+                if(!writer->writeFromAudioSampleBuffer(chunk,0,4096)){expect(false);return;}
+            }
+        }
+        struct Capture
+        {
+            std::vector<float> pcm;
+            std::uint64_t switched=0,missing=0,mismatch=0;
+            bool complete=false;
+        };
+        const auto execute=[&](bool candidate)
+        {
+            Capture capture;capture.pcm.reserve(std::size_t(blocks)*n*2);
+            DAW::ApplicationState state;
+            DAW::TransportController transport(state);
+            DAW::TrackManager tracks;
+            DAW::ClipManager clips;
+            DAW::RoutingGraph routing;
+            DAW::AudioFileManager files;
+            DAW::AudioEngine engine;
+            tracks.createMasterTrack();
+            engine.setSubsystems(&tracks,&clips,&transport,&routing,&files);
+            engine.prepare(double(rate),n);
+            auto* track=tracks.createTrack("Fallback test");
+            auto* clip=clips.createAudioClip("Fallback source",file);
+            if(!track||!clip){expect(false);return capture;}
+            clip->setTrackID(track->getID());clip->setPlaylistId(track->getMainPlaylistId());
+            clip->setStartPosition(0);clip->setLength(length);
+            clip->setSourceOffset(0);clip->setSourceStartSample(0);clip->setSourceEndSample(length);
+            clip->setTimePitchMode(DAW::TimePitchModeIds::Resample);
+            clip->setTimeStretch(1.f);clip->setReversed(false);
+            clip->setGain(0.65f);clip->setClipPan(-0.3f);
+            clip->setFadeInLength(2048);clip->setFadeOutLength(2048);
+            track->setVolume(0.8f);track->setPan(0.2f);
+            routing.addNode(track->getName(),DAW::RoutingNodeType::Track,track->getID());
+            if(!files.loadForClip(clip->getID(),file,false).success){expect(false);return capture;}
+            const auto reference=files.getCachedAudioSnapshot(clip->getID());
+            if(!reference){expect(false);return capture;}
+            Session::Manager pool(Gate::U(2)*Session::Manager::Admission::streamPcmBytes,0,0);
+            std::unique_ptr<Session> session;
+            std::unique_ptr<DAW::AudioStreamingShadowCore> shadow;
+            DAW::AudioStreamingWorkerCore decoder;
+            Gate::Conditions c;Gate::Evidence e;
+            const auto prime=[&](std::int64_t pos,bool corrupt)
+            {
+                auto& p=session->controller();
+                if(!p.prepareSeek(pos))return false;
+                for(int i=0;i<16;++i)
+                {
+                    if(corrupt)
+                    {
+                        while(p.cache().serviceOne([](P::Cache::Key k,float* l,float* r)
+                        {
+                            std::fill_n(l,k.count,0.f);std::fill_n(r,k.count,0.f);
+                            return k.count;
+                        })){}
+                    }
+                    else while(decoder.serviceOne(p.cache())){}
+                    if(p.seekReady(pos,n))return true;
+                }
+                return false;
+            };
+            const auto arm=[&](){return shadow->armOutputQuiescent(c,e).route==Gate::Route::stream;};
+            if(candidate)
+            {
+                session=Session::create(pool,1,{length,channels,true,true,false,true});
+                if(!session||!decoder.openWavPooled(file,session->decodeLeft(),session->decodeRight(),
+                    P::Cache::maxFrames,length,channels)||!prime(0,false)){expect(false);return capture;}
+                shadow=std::make_unique<DAW::AudioStreamingShadowCore>(clip->getID(),
+                    reference->getBufferRef(),session->controller());
+                c.identity={1,1,1,unsigned(rate),unsigned(n),1};
+                c.explicitlyEnabled=c.platformQualified=c.immutableWav=c.identityPath=
+                    c.sourceRateMatches=c.exclusivePoolReady=c.workerReady=c.seekPrimed=
+                    c.residentFallbackReady=true;c.needsWholeBuffer=false;
+                // Test-only permission, never production evidence.
+                e.identity=c.identity;e.shadowObserved=e.shadowMatched=Gate::minShadowFrames;
+                e.callbacks=Gate::minCallbacks;e.p99RenderNs=e.maxRenderNs=1;
+                e.lifecycleCertified=e.diskCertified=e.performanceCertified=true;
+                engine.setStreamingShadowQuiescent(shadow.get());
+            }
+            transport.play();
+            juce::AudioBuffer<float> output(2,n);
+            std::int64_t pos=0;
+            std::uint64_t previousSwitched=0;
+            for(int b=0;b<blocks;++b)
+            {
+                if(b==8&&candidate)expect(arm());
+                if(b==16)pos=4096+3; // warm unaligned seek
+                if(b==24)pos=24576+7; // deliberately unprepared cold seek
+                if(b==32&&candidate){expect(prime(pos,false));expect(arm());}
+                if(b==40)
+                {
+                    pos=49152+11;
+                    if(candidate)expect(prime(pos,true)); // deliberately wrong complete PCM
+                }
+                if(b==48)
+                {
+                    pos=61440+5;
+                    if(candidate)expect(prime(pos,false)); // gate must remain latched
+                }
+                if(b==56)
+                {
+                    pos=length-24*n;
+                    if(candidate){expect(prime(pos,false));expect(arm());}
+                }
+                // All preparation above is outside the native callback.
+                output.clear();
+                transport.setPositionFromAudioThread(pos);
+                juce::AudioSourceChannelInfo info(output);engine.process(info);
+                for(int ch=0;ch<2;++ch)
+                    for(int i=0;i<n;++i)capture.pcm.push_back(output.getSample(ch,i));
+                if(candidate)
+                {
+                    const auto d=shadow->countersQuiescent();
+                    if(b<8||(b>=24&&b<32)||(b>=40&&b<56))
+                        expect(d.switched==previousSwitched,"resident fallback must not select stream");
+                    if(b==8||b==16||b==32||b==56)
+                        expect(d.switched>previousSwitched,"prepared native block must select stream");
+                    previousSwitched=d.switched;
+                    if(b==24)expect(d.missing>0,"cold page must exercise underrun");
+                    if(b==40)expect(d.mismatches>0,"corrupt decoded page must exercise mismatch");
+                }
+                pos+=n;
+            }
+            engine.setStreamingShadowQuiescent(nullptr);
+            if(candidate)
+            {
+                const auto d=shadow->countersQuiescent();
+                capture.switched=d.switched;capture.missing=d.missing;capture.mismatch=d.mismatches;
+            }
+            capture.complete=true;return capture;
+        };
+        const auto baseline=execute(false),candidate=execute(true);
+        expect(baseline.complete&&candidate.complete);
+        if(!baseline.complete||!candidate.complete)return;
+        expect(baseline.pcm.size()==std::size_t(blocks)*n*2&&candidate.pcm.size()==baseline.pcm.size());
+        if(baseline.pcm.size()!=candidate.pcm.size())return;
+        std::uint64_t differences=0,nonzero=0;
+        for(std::size_t i=0;i<baseline.pcm.size();++i)
+        {
+            differences+=std::memcmp(&baseline.pcm[i],&candidate.pcm[i],sizeof(float))!=0;
+            nonzero+=baseline.pcm[i]!=0.f;
+        }
+        expect(nonzero>0,"reject silent comparison");
+        expect(differences==0,"complete mixed output must match resident baseline bitwise");
+        expect(candidate.switched>0&&candidate.missing>0&&candidate.mismatch>0);
+        juce::Logger::writeToLog("[STREAM_MIXED_FALLBACK] rate="+juce::String(rate)+
+            " buffer="+juce::String(n)+" channels="+juce::String(channels)+
+            " pcm="+juce::String(static_cast<juce::int64>(baseline.pcm.size()))+
+            " differences="+juce::String(static_cast<juce::int64>(differences))+
+            " nonzero="+juce::String(static_cast<juce::int64>(nonzero))+
+            " switched="+juce::String(static_cast<juce::int64>(candidate.switched))+
+            " missing="+juce::String(static_cast<juce::int64>(candidate.missing))+
+            " mismatch="+juce::String(static_cast<juce::int64>(candidate.mismatch)));
     }
 
     void testNativeMultiSourceStreamingShadow()
