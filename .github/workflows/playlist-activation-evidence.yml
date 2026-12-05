@@ -8,6 +8,8 @@ on:
       - 'My DAW/DAW_Core/Scripts/test_playlist_v20_qualification.py'
       - 'My DAW/DAW_Core/Scripts/playlist_ci_source.py'
       - 'My DAW/DAW_Core/Scripts/test_playlist_ci_source.py'
+      - 'My DAW/DAW_Core/Scripts/playlist_fallback_attribution.py'
+      - 'My DAW/DAW_Core/Scripts/test_playlist_fallback_attribution.py'
       - '.github/workflows/playlist-activation-evidence.yml'
   workflow_dispatch:
 permissions:
@@ -20,4 +22,4 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate diagnostic gate
         working-directory: 'My DAW/DAW_Core/Scripts'
-        run: python3 -m unittest -v test_playlist_activation_evidence test_playlist_v20_qualification test_playlist_ci_source
+        run: python3 -m unittest -v test_playlist_activation_evidence test_playlist_v20_qualification test_playlist_ci_source test_playlist_fallback_attribution
