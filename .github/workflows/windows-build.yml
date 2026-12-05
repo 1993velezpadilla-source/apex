@@ -14,6 +14,8 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-2025
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -29,7 +31,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - name: Source audit - checkout
-        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')
         run: .\Scripts\audit_ci_source.ps1 -Stage checkout
       - name: Repository and evidence contracts
         run: |
@@ -39,17 +41,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\Scripts\test_test_result_tools.ps1
       - name: Source audit - contracts
-        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')
         run: .\Scripts\audit_ci_source.ps1 -Stage contracts
       - name: Download and verify pinned dependencies
-        run: .\Scripts\prepare_ci.ps1
+        run: |
+          if ("${{ github.head_ref || github.ref_name }}".StartsWith('research/rea-v1-45-27')) {
+            .\Scripts\prepare_ci.ps1 -VerifyGeneratedReproducibility
+          } else {
+            .\Scripts\prepare_ci.ps1
+          }
       - name: Source audit - dependencies
-        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')
         run: .\Scripts\audit_ci_source.ps1 -Stage dependencies
       - name: Build application without signing
         run: .\Scripts\build_apex.ps1 -Configuration ${{ matrix.configuration }} -Rebuild -Unsigned
       - name: Source audit - app-build
-        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')
         run: .\Scripts\audit_ci_source.ps1 -Stage app-build
       - name: Verify procedural Evo Eye boot GUI and absence of raster assets
         run: .\Scripts\test_evo_eye_procedural.ps1 -Configuration ${{ matrix.configuration }}
@@ -149,15 +156,22 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Source audit - before-tests
-        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')
         run: .\Scripts\audit_ci_source.ps1 -Stage before-tests
+      - name: Verify generated build inputs before native tests
+        if: startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')
+        run: .\Scripts\audit_generated_build_inputs.ps1 -Stage before-tests
       - name: Run complete test suite
+        id: native_tests
         run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
       - name: Source audit - after-tests
-        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')
         run: .\Scripts\audit_ci_source.ps1 -Stage after-tests
+      - name: Verify generated build inputs after native tests
+        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')) && steps.native_tests.outcome != 'skipped'
+        run: .\Scripts\audit_generated_build_inputs.ps1 -Stage after-tests
       - name: Validate streaming evidence on research branch
-        if: startsWith(github.head_ref, 'research/rea-v1-45-14') || startsWith(github.ref_name, 'research/rea-v1-45-14') || startsWith(github.head_ref, 'research/rea-v1-45-20') || startsWith(github.ref_name, 'research/rea-v1-45-20') || startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-14') || startsWith(github.ref_name, 'research/rea-v1-45-14') || startsWith(github.head_ref, 'research/rea-v1-45-20') || startsWith(github.ref_name, 'research/rea-v1-45-20') || startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')
         run: |
           $ErrorActionPreference = 'Stop'
           python .\Scripts\test_validate_streaming_evidence.py
@@ -175,7 +189,7 @@ jobs:
           git status --porcelain
           $extra = @()
           $branch = "${{ github.head_ref || github.ref_name }}"
-          if ($branch.StartsWith('research/rea-v1-45-22') -or $branch.StartsWith('research/rea-v1-45-26')) { $extra += '--require-highres' }
+          if ($branch.StartsWith('research/rea-v1-45-22') -or $branch.StartsWith('research/rea-v1-45-26') -or $branch.StartsWith('research/rea-v1-45-27')) { $extra += '--require-highres' }
           # Preserve a diagnostic report independently of the strict gate.
           # Neither a dirty nor a clean diagnostic grants runtime authority.
           $diagnostic = python .\Scripts\validate_streaming_evidence.py $matched[0].Directory.FullName --commit $commit @extra --diagnostic-only
@@ -188,11 +202,20 @@ jobs:
       - name: Smoke real APEX GUI and project automation persistence
         run: .\Scripts\smoke_apex_app_launch.ps1 -Configuration ${{ matrix.configuration }}
       - name: Preserve CI source audit
-        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26'))
+        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27'))
         uses: actions/upload-artifact@v4
         with:
           name: apex-source-audit-${{ github.sha }}
           path: ${{ runner.temp }}/apex-source-audit/*.json
+          if-no-files-found: warn
+      - name: Preserve generated input hashes
+        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27'))
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-generated-input-audit-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/apex-generated-input-audit/*.json
+            ${{ runner.temp }}/apex-generated-input-audit/*.patch
           if-no-files-found: warn
       - name: Preserve test results
         if: always()

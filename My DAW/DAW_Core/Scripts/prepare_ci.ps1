@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([switch]$VerifyGeneratedReproducibility)
 $ErrorActionPreference = 'Stop'
 $core = Split-Path -Parent $PSScriptRoot
 $contract = Get-Content -LiteralPath (Join-Path $core 'Dependencies/apex-windows-dependencies.json') -Raw | ConvertFrom-Json
@@ -34,8 +34,19 @@ $juceRoot = [IO.Path]::GetFullPath((Join-Path $core $contract.juce.rootRelativeT
 $projucer = Join-Path $juceRoot 'Projucer.exe'
 # Regenerate test projects using their explicit pinned module paths, not a
 # developer's global Projucer settings or stale machine-relative paths.
-foreach ($project in Get-ChildItem -LiteralPath (Join-Path $core 'Tests') -Recurse -Filter '*.jucer' -File) {
-    & $projucer --resave $project.FullName
-    if ($LASTEXITCODE -ne 0) { throw "Projucer failed for $($project.FullName)." }
+$projects = @(Get-ChildItem -LiteralPath (Join-Path $core 'Tests') -Recurse -Filter '*.jucer' -File | Sort-Object FullName -CaseSensitive)
+function Invoke-ResaveProjects {
+    foreach ($project in $projects) {
+        $proc = Start-Process -FilePath $projucer -ArgumentList @('--resave', ('"' + $project.FullName + '"')) -PassThru -Wait
+        try {
+            if ($proc.ExitCode -ne 0) { throw "Projucer failed for $($project.FullName): $($proc.ExitCode)." }
+        } finally { $proc.Dispose() }
+    }
+}
+Invoke-ResaveProjects
+if ($VerifyGeneratedReproducibility) {
+    & (Join-Path $PSScriptRoot 'audit_generated_build_inputs.ps1') -Stage generated-first
+    Invoke-ResaveProjects
+    & (Join-Path $PSScriptRoot 'audit_generated_build_inputs.ps1') -Stage generated-second
 }
 Write-Host '[PASS] CI dependencies match the desktop dependency contract.'

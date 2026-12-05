@@ -40,15 +40,23 @@ public:
     bool ready(Position start,int count) noexcept
     {return !integrityFault_&&valid(start,count)&&session_.controller().seekReady(start,count);}
 
+    bool prepareRange(Position start,int count)noexcept
+    {return !integrityFault_&&validRange(start,count)&&session_.controller().prepareRange(start,count);}
+    bool requestRange(Position start,int count)noexcept
+    {return !integrityFault_&&validRange(start,count)&&session_.controller().requestRange(start,count);}
+    bool readyRange(Position start,int count)noexcept
+    {return !integrityFault_&&validRange(start,count)&&session_.controller().readyRange(start,count);}
+
     // Destination planes must be disjoint, caller-owned and at least count
     // floats; must not alias any internal session/recovery buffers.
     // All-or-nothing publication: invalid/unavailable leave output untouched.
-    Result read(Position start,int count,float* l,float* r,int capacity) noexcept
+    Result read(Position start,int count,float* l,float* r,int capacity,bool prepared=false) noexcept
     {
         if(!valid(start,count)||!l||!r||l==r||capacity<count)return {};
         auto* sl=session_.outputLeft();auto* sr=session_.outputRight();
         const auto d=integrityFault_?Session::Controller::RenderResult{}:
-            session_.controller().render(start,count,sl,sr,maxFrames);
+            (prepared?session_.controller().readPrepared(start,count,sl,sr,maxFrames):
+                      session_.controller().render(start,count,sl,sr,maxFrames));
         if(d.valid&&!d.missing&&!d.failed&&!d.padded)
         {
             // If independent reference is still available for this exact
@@ -72,6 +80,8 @@ public:
         return {Route::unavailable,0,d.missing,d.failed,d.padded,integrityFault_};
     }
 private:
+    bool validRange(Position start,int count)const noexcept
+    {return start>=0&&count>0&&count<=Session::Controller::pageFrames&&start<length_&&count<=length_-start;}
     bool valid(Position start,int count)const noexcept
     {return start>=0&&count>0&&count<=maxFrames&&start<length_&&count<=length_-start;}
     bool covers(Position start,int count)const noexcept
