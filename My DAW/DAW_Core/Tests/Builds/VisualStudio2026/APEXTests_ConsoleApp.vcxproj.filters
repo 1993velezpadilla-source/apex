@@ -2,6 +2,9 @@
 
 <Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="APEXTests\Source\PDC V2">
+      <UniqueIdentifier>{AD813E35-6013-4794-2C5C-139BD8D40E5A}</UniqueIdentifier>
+    </Filter>
     <Filter Include="APEXTests\Source\Smoke">
       <UniqueIdentifier>{ACA8C011-7E04-A299-1D3B-1ED20127234B}</UniqueIdentifier>
     </Filter>
@@ -12,7 +15,7 @@
       <UniqueIdentifier>{C19E375D-70B5-031D-BB32-E4AFE9C37D21}</UniqueIdentifier>
     </Filter>
     <Filter Include="APEXTests\Source\Device">
-      <UniqueIdentifier>{31DD2A1B-667A-4FA2-905E-4D8FF72DB9DE}</UniqueIdentifier>
+      <UniqueIdentifier>{FA86DE58-2D10-045D-F86B-3871AA412B3A}</UniqueIdentifier>
     </Filter>
     <Filter Include="APEXTests\Source\PluginHost">
       <UniqueIdentifier>{9B18DD47-7A99-3940-7B54-86ABC8A65C94}</UniqueIdentifier>
@@ -26,14 +29,14 @@
     <Filter Include="APEXTests\Source\Theme">
       <UniqueIdentifier>{6451BEAF-0191-C21F-EB66-031BCACCFE64}</UniqueIdentifier>
     </Filter>
+    <Filter Include="APEXTests\Source\VocalTuneCore">
+      <UniqueIdentifier>{2D17D167-8C58-06BF-5E0F-FD174D208142}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="APEXTests\Source\VocalTuneUI">
+      <UniqueIdentifier>{1FDF46FC-631A-DFDD-530C-62F17A927B70}</UniqueIdentifier>
+    </Filter>
     <Filter Include="APEXTests\Source\EngineDeps">
       <UniqueIdentifier>{B2118293-6358-AF0A-A5C0-776B4CC7139F}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="APEXTests\Source\Compressor">
-      <UniqueIdentifier>{A3DCD57D-9EC7-4931-8344-0E5B77F7CE0D}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="APEXTests\Source\Reverie">
-      <UniqueIdentifier>{012D29BE-B133-466C-A64A-73DF9B519C2E}</UniqueIdentifier>
     </Filter>
     <Filter Include="APEXTests\Source\G10">
       <UniqueIdentifier>{17DC99E0-46FC-2B85-E428-DD1E12861C7C}</UniqueIdentifier>
@@ -43,6 +46,15 @@
     </Filter>
     <Filter Include="APEXTests\Source\Dynamics">
       <UniqueIdentifier>{4C8E37EE-4DB7-D1B8-9287-83DD0A1C2968}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="APEXTests\Source\Compressor">
+      <UniqueIdentifier>{D0521FCF-A9E9-DDE6-1F62-42430F8E8FDC}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="APEXTests\Source\Reverie">
+      <UniqueIdentifier>{95038497-5E84-F9D8-8ED1-52FCAA9CD940}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="APEXTests\Source\Bubblegum Delay">
+      <UniqueIdentifier>{7FA8F42D-C946-A1E2-E9A1-D23AB189A9B6}</UniqueIdentifier>
     </Filter>
     <Filter Include="APEXTests\Source\C4">
       <UniqueIdentifier>{77C75459-9C55-C821-0396-DA5E490D3157}</UniqueIdentifier>
@@ -709,6 +721,9 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\..\Source\PDC\PdcV2MainlineJuceTests.cpp">
+      <Filter>APEXTests\Source\PDC V2</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\Source\Smoke\RunnerSmokeTests.cpp">
       <Filter>APEXTests\Source\Smoke</Filter>
     </ClCompile>
@@ -722,6 +737,9 @@
       <Filter>APEXTests\Source\Arrangement</Filter>
     </ClCompile>
     <ClCompile Include="..\..\Source\Arrangement\BladeUndoPersistenceTests.cpp">
+      <Filter>APEXTests\Source\Arrangement</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\Source\Arrangement\PlaylistWorkflowTests.cpp">
       <Filter>APEXTests\Source\Arrangement</Filter>
     </ClCompile>
     <ClCompile Include="..\..\Source\Arrangement\AudioFileManagerShareTests.cpp">
@@ -794,7 +812,7 @@
       <Filter>APEXTests\Source\Diagnostics</Filter>
     </ClCompile>
     <ClCompile Include="..\..\Source\Project\ProjectSampleRateReconcileTests.cpp">
-      <Filter>APEXTests\Source</Filter>
+      <Filter>APEXTests\Source\Diagnostics</Filter>
     </ClCompile>
     <ClCompile Include="..\..\..\Source\ProjectCore\AutosaveManagerCore.cpp">
       <Filter>APEXTests\Source\Diagnostics</Filter>
@@ -876,6 +894,51 @@
     </ClCompile>
     <ClCompile Include="..\..\Source\Theme\ApexLivingSealTests.cpp">
       <Filter>APEXTests\Source\Theme</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneCore\ApexTuneIntegrationCore.cpp">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneCore\ApexTuneProjectStateCore.cpp">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneCore\ApexTuneRenderCore.cpp">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneCore\ApexTuneSessionCore.cpp">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneCore\ApexSibilantDetectorCore.cpp">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneCore\ApexPitchDetectionCore.cpp">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneCore\ApexFormantCore.cpp">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneCore\ApexNoteSegmentationCore.cpp">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneCore\ApexPitchCurveCore.cpp">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneCore\ApexScaleSnapCore.cpp">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneCore\ApexTuneCacheCore.cpp">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneUI\ApexTuneEditorComponent.cpp">
+      <Filter>APEXTests\Source\VocalTuneUI</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneUI\ApexTunePianoGridComponent.cpp">
+      <Filter>APEXTests\Source\VocalTuneUI</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneUI\ApexTunePitchTraceComponent.cpp">
+      <Filter>APEXTests\Source\VocalTuneUI</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\Source\VocalTuneUI\ApexTuneToolBarComponent.cpp">
+      <Filter>APEXTests\Source\VocalTuneUI</Filter>
     </ClCompile>
     <ClCompile Include="..\..\..\Builds\VisualStudio2026\ArrangementEditor\ArrangementClipStateCore.cpp">
       <Filter>APEXTests\Source\EngineDeps</Filter>
@@ -982,12 +1045,6 @@
     <ClCompile Include="..\..\Source\G10\G10FormatHostTests.cpp">
       <Filter>APEXTests\Source\G10</Filter>
     </ClCompile>
-    <ClCompile Include="..\..\Source\Compressor\OptoNativeHostTests.cpp">
-      <Filter>APEXTests\Source\Compressor</Filter>
-    </ClCompile>
-    <ClCompile Include="..\..\Source\Reverie\ReverieNativeHostTests.cpp">
-      <Filter>APEXTests\Source\Reverie</Filter>
-    </ClCompile>
     <ClCompile Include="..\..\Source\G10\G10RtAllocationTests.cpp">
       <Filter>APEXTests\Source\G10</Filter>
     </ClCompile>
@@ -1023,6 +1080,15 @@
     </ClCompile>
     <ClCompile Include="..\..\Source\Dynamics\ApexDynamicsCoreTests.cpp">
       <Filter>APEXTests\Source\Dynamics</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\Source\Compressor\OptoNativeHostTests.cpp">
+      <Filter>APEXTests\Source\Compressor</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\Source\Reverie\ReverieNativeHostTests.cpp">
+      <Filter>APEXTests\Source\Reverie</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\Source\Delay\DelayNativeHostTests.cpp">
+      <Filter>APEXTests\Source\Bubblegum Delay</Filter>
     </ClCompile>
     <ClCompile Include="..\..\Source\C4\C4EngineTests.cpp">
       <Filter>APEXTests\Source\C4</Filter>
@@ -4065,6 +4131,51 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexTuneIntegrationCore.h">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexTuneProjectStateCore.h">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexTuneRenderCore.h">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexTuneSessionCore.h">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexSibilantDetectorCore.h">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexPitchDetectionCore.h">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexFormantCore.h">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexNoteSegmentationCore.h">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexPitchCurveCore.h">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexScaleSnapCore.h">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\VocalTuneCore\ApexTuneCacheCore.h">
+      <Filter>APEXTests\Source\VocalTuneCore</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\VocalTuneUI\ApexTuneEditorComponent.h">
+      <Filter>APEXTests\Source\VocalTuneUI</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\VocalTuneUI\ApexTunePianoGridComponent.h">
+      <Filter>APEXTests\Source\VocalTuneUI</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\VocalTuneUI\ApexTunePitchTraceComponent.h">
+      <Filter>APEXTests\Source\VocalTuneUI</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\VocalTuneUI\ApexTuneToolBarComponent.h">
+      <Filter>APEXTests\Source\VocalTuneUI</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\Source\G10\G10TestUtils.h">
       <Filter>APEXTests\Source\G10</Filter>
     </ClInclude>
@@ -4091,6 +4202,36 @@
     </ClInclude>
     <ClInclude Include="..\..\..\Source\DynamicsCore\ApexDynamicsCore.h">
       <Filter>APEXTests\Source\Dynamics</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\CompressorCore\ApexOptoLevelerCore.h">
+      <Filter>APEXTests\Source\Compressor</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\CompressorCore\ApexOptoLevelerProcessor.h">
+      <Filter>APEXTests\Source\Compressor</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\CompressorCore\ApexOptoLevelerEditor.h">
+      <Filter>APEXTests\Source\Compressor</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\CompressorCore\ApexOptoVuBallisticsCore.h">
+      <Filter>APEXTests\Source\Compressor</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\ReverieCore\ApexReverieEngine.h">
+      <Filter>APEXTests\Source\Reverie</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\ReverieCore\ApexReverieProcessor.h">
+      <Filter>APEXTests\Source\Reverie</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\ReverieCore\ApexReverieEditor.h">
+      <Filter>APEXTests\Source\Reverie</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\DelayCore\ApexBubblegumDelayEngine.h">
+      <Filter>APEXTests\Source\Bubblegum Delay</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\DelayCore\ApexBubblegumDelayProcessor.h">
+      <Filter>APEXTests\Source\Bubblegum Delay</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\Source\DelayCore\ApexBubblegumDelayEditor.h">
+      <Filter>APEXTests\Source\Bubblegum Delay</Filter>
     </ClInclude>
     <ClInclude Include="..\..\Source\C4\C4TestUtils.h">
       <Filter>APEXTests\Source\C4</Filter>
@@ -5482,9 +5623,6 @@
       <Filter>JUCE Modules\juce_audio_processors_headless\format_types</Filter>
     </ClInclude>
     <ClInclude Include="..\..\..\..\Sdk setups\juce-8.0.12-windows\JUCE\modules\juce_audio_processors_headless\format_types\juce_VST3Common.h">
-      <Filter>JUCE Modules\juce_audio_processors_headless\format_types</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\..\..\Sdk setups\juce-8.0.12-windows\JUCE\modules\juce_audio_processors_headless\format_types\juce_VST3EnumerationDiagnostic.h">
       <Filter>JUCE Modules\juce_audio_processors_headless\format_types</Filter>
     </ClInclude>
     <ClInclude Include="..\..\..\..\Sdk setups\juce-8.0.12-windows\JUCE\modules\juce_audio_processors_headless\format_types\juce_VST3Headers.h">
