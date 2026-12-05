@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$VerifyGeneratedReproducibility)
+param([switch]$VerifyGeneratedReproducibility, [switch]$IsolateSharedFixtures)
 $ErrorActionPreference = 'Stop'
 $core = Split-Path -Parent $PSScriptRoot
 $contract = Get-Content -LiteralPath (Join-Path $core 'Dependencies/apex-windows-dependencies.json') -Raw | ConvertFrom-Json
@@ -35,6 +35,13 @@ $projucer = Join-Path $juceRoot 'Projucer.exe'
 # Regenerate test projects using their explicit pinned module paths, not a
 # developer's global Projucer settings or stale machine-relative paths.
 $projects = @(Get-ChildItem -LiteralPath (Join-Path $core 'Tests') -Recurse -Filter '*.jucer' -File | Sort-Object FullName -CaseSensitive)
+if ($IsolateSharedFixtures) {
+    $sharedRoot = [IO.Path]::GetFullPath((Join-Path $core 'Tests/Fixtures/VST3'))
+    $sharedProjects = @($projects | Where-Object { $_.DirectoryName -ieq $sharedRoot })
+    if ($sharedProjects.Count -ne 5) { throw 'Unexpected shared fixture inventory.' }
+    $projects = @($projects | Where-Object { $_.DirectoryName -ine $sharedRoot })
+    Write-Host '[FIXTURE-ISOLATION] Shared fixture generation delegated to independent trees.'
+}
 function Invoke-ResaveProjects {
     foreach ($project in $projects) {
         $proc = Start-Process -FilePath $projucer -ArgumentList @('--resave', ('"' + $project.FullName + '"')) -PassThru -Wait
