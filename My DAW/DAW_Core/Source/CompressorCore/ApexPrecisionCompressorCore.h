@@ -26,6 +26,9 @@ struct SidechainBellBand
 };
 struct Parameters
 {
+#if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+    int researchVocalProfile = 0;
+#endif
     double thresholdDb = -18.0;
     double ratio = 4.0;
     double kneeDb = 12.0;
@@ -116,6 +119,18 @@ inline double precisionStaticReductionDb(double levelDb, double threshold,
 {
     if (!std::isfinite(levelDb) || !std::isfinite(threshold)) return 0.0;
     const int style=std::clamp(parameters.style,0,13);
+#if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+    if(style==10 && parameters.researchVocalProfile>0)
+    {
+        // Descriptive steady sine fit, not an asserted internal detector law.
+        // Test two detector-domain offsets to account for peak vs RMS behavior.
+        const double offset=parameters.researchVocalProfile==1?0.0:3.0;
+        const double z=(levelDb-threshold-3.808817957+offset)/8.748065282;
+        const double softplus=std::max(0.0,z)+std::log1p(std::exp(-std::abs(z)));
+        return std::min(std::clamp(parameters.rangeDb,0.0,60.0),
+                        1.129563351*8.748065282*softplus);
+    }
+#endif
     double ratio=std::clamp(parameters.ratio,1.0,40.0);
     if(style==10) ratio=std::max(ratio,3.0); // Vocal assist
     if(style==7) ratio=1.0+(ratio-1.0)

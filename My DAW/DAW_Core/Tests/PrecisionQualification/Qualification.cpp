@@ -168,21 +168,21 @@ int main(int argc,char** argv)
         if(argc==4 && std::string(argv[2])=="--vocal-curve")
         {
             std::ofstream csv(dir/"native-vocal-curve.csv");
-            csv<<std::setprecision(10)<<"ratio,level_db,frequency_hz,window_start_s,window_end_s,gain_db\n";
+            csv<<std::setprecision(10)<<"candidate,ratio,level_db,frequency_hz,window_start_s,window_end_s,gain_db\n";
             int count=0;
-            for(int ratio:{3,4,6}) for(int db:{-36,-30,-24,-21,-18,-15,-12,-6,-3}) for(int hz:{100,1000,4000})
+            for(int candidate:{0,1,2}) for(int ratio:{3,4,6}) for(int db:{-36,-30,-24,-21,-18,-15,-12,-6,-3}) for(int hz:{100,1000,4000})
             {
                 Audio dry;
                 for(auto& ch:dry) { ch.resize(48000*5); for(size_t i=0;i<ch.size();++i) ch[i]=float(std::pow(10.,(i<48000||i>=192000?-42:db)/20.)*std::sin(2.*3.141592653589793*hz*i/48000.)); }
-                auto p=std::make_unique<Processor>(); nativeConfig(*p,10);
+                auto p=std::make_unique<Processor>(); nativeConfig(*p,10); p->setResearchVocalProfile(candidate);
                 nativeSet(*p,Threshold,"-18"); nativeSet(*p,Ratio,juce::String(ratio)); nativeSet(*p,Attack,"7"); nativeSet(*p,Release,"200");
                 const auto cap=render(*p,dry,48000,256);
                 require(cap.latency==0,"Vocal curve latency");
                 for(auto w:std::array<std::array<double,2>,6>{{{{.7,.9}},{{1.,1.02}},{{1.02,1.1}},{{3.5,3.9}},{{4.05,4.15}},{{4.7,4.9}}}})
-                    csv<<ratio<<','<<db<<','<<hz<<','<<w[0]<<','<<w[1]<<','<<windowDelta(dry,cap,48000,w[0],w[1])<<'\n';
+                    csv<<candidate<<','<<ratio<<','<<db<<','<<hz<<','<<w[0]<<','<<w[1]<<','<<windowDelta(dry,cap,48000,w[0],w[1])<<'\n';
                 ++count;
             }
-            require(bool(csv)&&count==81,"Vocal curve incomplete");
+            require(bool(csv)&&count==243,"Vocal curve incomplete");
             std::cout<<"NATIVE_VOCAL_CURVE_COMPLETE cases="<<count<<std::endl;
             return 0;
         }
@@ -202,10 +202,11 @@ int main(int argc,char** argv)
                 Audio dry;
                 for(int ch=0;ch<2;++ch) dry[ch].assign(buffer.getReadPointer(ch),buffer.getReadPointer(ch)+buffer.getNumSamples());
                 wav(dir/(name+"-dry.wav"),dry,48000);
-                for(int profile=0;profile<3;++profile)
+                for(int candidate:{0,1,2}) for(int profile=0;profile<3;++profile)
                 {
                     auto p=std::make_unique<Processor>();
                     nativeConfig(*p,10);
+                    p->setResearchVocalProfile(candidate);
                     nativeSet(*p,Threshold,profile==0?"-18":profile==1?"-24":"-12");
                     nativeSet(*p,Ratio,profile==0?"4":profile==1?"3":"6");
                     nativeSet(*p,Attack,profile==0?"7":profile==1?"15":"2");
@@ -213,11 +214,11 @@ int main(int argc,char** argv)
                     const auto cap=render(*p,dry,48000,256);
                     require(cap.latency==0,"Unexpected vocal latency");
                     for(const auto& ch:cap.audio) for(float v:ch) require(std::isfinite(v),"Nonfinite vocal output");
-                    wav(dir/(name+"-p"+std::to_string(profile)+"-native.wav"),cap.audio,48000);
+                    wav(dir/(name+"-p"+std::to_string(profile)+(candidate==0?"-native.wav":"-candidate"+std::to_string(candidate)+".wav")),cap.audio,48000);
                     ++count;
                 }
             }
-            require(count==24,"Vocal matrix incomplete");
+            require(count==72,"Vocal matrix incomplete");
             std::cout<<"NATIVE_VOCAL_COMPLETE cases="<<count<<"\\n";
             return 0;
         }

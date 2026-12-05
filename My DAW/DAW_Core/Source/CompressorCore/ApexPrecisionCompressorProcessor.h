@@ -216,6 +216,10 @@ public:
 #if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
     // Lab builds only. Set while stopped, before prepareToPlay; not a hosted
     // parameter, not persisted, and never enabled by default.
+    void setResearchVocalProfile(int profile) noexcept
+    {
+        researchVocalProfile_=std::clamp(profile,0,2);
+    }
     void setResearchCleanCalibration(bool enabled, bool calibrateThreshold = true) noexcept
     {
         researchCleanCalibration_ = enabled;
@@ -567,6 +571,10 @@ private:
                 p.thresholdDb=map(Threshold,p.thresholdDb+0.75);
 #endif
         }
+#if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+        if(p.style==10 && !p.autoThreshold && !p.autoRelease && !p.autoGain && p.character==0)
+            p.researchVocalProfile=researchVocalProfile_;
+#endif
         return p;
     }
     static constexpr std::array<const char*,ParameterCount> parameterIds_ {{
@@ -585,6 +593,7 @@ private:
     std::array<PrecisionC3HostedParameter*,ParameterCount> precisionParameters_ {};
     Core engine_;
 #if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+    int researchVocalProfile_ = 0;
     bool researchCleanCalibration_ = false;
     bool researchThresholdOffset_ = false;
     bool researchAdaptiveTiming_ = false;
