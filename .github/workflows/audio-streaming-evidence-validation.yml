@@ -1,0 +1,17 @@
+name: Audio streaming evidence validation research
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Scripts/*streaming_evidence.py'
+      - '.github/workflows/audio-streaming-evidence-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test strict evidence validator
+        run: python3 'My DAW/DAW_Core/Scripts/test_validate_streaming_evidence.py' -v
