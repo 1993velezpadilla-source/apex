@@ -78,6 +78,26 @@ int main()
     run(12,4097,false,0.25,256);run(12,4097,true,0.25,256);
     rates.fill(4.0);
     run(0,length,false,4093.75,256);run(0,length,true,4093.75,256);
+    // Legacy forward prefetch can leave requests for the direct-map slot
+    // of a subsequently required reverse/boundary page. Exact-window
+    // readiness must settle those requests and freeze the complete range.
+    for(int i=0;i<64;++i)
+    {
+        const int boundary=(10+i)*P::pageFrames;
+        check(session->controller().prepareSeek(boundary));
+        while(cache.serviceOne(decoder)){}
+        rates.fill(2.0);
+        const double delta=boundary-300.25;
+        const auto p=H::plan(length,0,length,false,delta,rates.data(),256);
+        check(p.valid&&p.start<boundary&&p.start+p.count>boundary);
+        for(int retry=0;retry<32&&!H::ready(source,p);++retry)
+            while(cache.serviceOne(decoder)){}
+        check(H::ready(source,p));
+        const auto d=hermite.render(source,length,0,length,false,delta,rates.data(),256,l.data(),r.data(),256);
+        check(d.status==H::Status::complete&&d.missing==0&&d.failed==0&&d.padded==0);
+        // Retest through the existing independent sample oracle.
+        run(0,length,false,delta,256);
+    }
     std::mt19937_64 rng(14518);
     constexpr unsigned trials=8192;
     for(unsigned t=0;t<trials;++t)
@@ -103,7 +123,7 @@ int main()
         check(p.valid&&p.count>256);
         check(H::prepare(partial,p));
         check(other->controller().cache().serviceOne(decoder));
-        check(partial.ready(p.start,256));
+        check(partial.readyRange(p.start,256));
         check(!H::ready(partial,p));
         l.fill(123.f);r.fill(-123.f);
         const auto d=hermite.render(partial,length,0,length,false,delta,rates.data(),256,l.data(),r.data(),256);
