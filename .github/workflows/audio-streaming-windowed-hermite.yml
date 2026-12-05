@@ -1,0 +1,40 @@
+name: Audio streaming windowed Hermite research
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioStreaming*.h'
+      - 'My DAW/DAW_Core/Tests/Research/AudioStreamingWindowedHermiteTests.cpp'
+      - '.github/workflows/audio-streaming-windowed-hermite.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [release, asan-ubsan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test bounded Hermite renderer
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            release) flags=(-O3 -DNDEBUG);;
+            asan-ubsan) flags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer);;
+          esac
+          g++ -std=c++17 -Wall -Wextra -Wpedantic "${flags[@]}" 'My DAW/DAW_Core/Tests/Research/AudioStreamingWindowedHermiteTests.cpp' -o "$RUNNER_TEMP/stream-hermite"
+          timeout 180 "$RUNNER_TEMP/stream-hermite" | tee stream-hermite.log
+          grep -E '^STREAM_HERMITE trials=8192 pcm=[0-9]+ forward=[0-9]+ reverse=[0-9]+ scratch_pcm=8216 checks=[0-9]+ failures=0$' stream-hermite.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stream-hermite-${{ matrix.mode }}
+          path: stream-hermite.log
