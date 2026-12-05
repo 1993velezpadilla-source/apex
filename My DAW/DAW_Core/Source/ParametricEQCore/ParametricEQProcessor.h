@@ -424,7 +424,7 @@ private:
     // generations and performs bounded direct convolution.
     class KernelWorker;
     std::unique_ptr<KernelWorker> kernelWorker_;
-    bool compactFirRequested_ = true;
+    bool compactFirRequested_ = false;
     std::unique_ptr<CompactFirRenderer<64>> compactFir_;
     std::array<LinearPhaseKernels, 2> linearKernels_ {};
     std::atomic<std::uint32_t> linearKernelActiveIndex_ { 0 };
