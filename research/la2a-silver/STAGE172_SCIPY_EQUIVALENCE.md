@@ -1,0 +1,1 @@
+Stage171 run47575483400 passed 147474 transfer checks across two jobs. Stage172 compares corrected native FIR24 against independent scipy resample_poly with the original signed residual. Align 24 samples and exclude boundaries. 18 tone cases at 48k; no musical or CPU recertification yet. No production changes.
