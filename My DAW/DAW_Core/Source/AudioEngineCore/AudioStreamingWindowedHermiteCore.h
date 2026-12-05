@@ -53,13 +53,11 @@ public:
     }
     // Readiness belongs to the owner; do not wait or prime in audible render.
     static bool prepare(Source& source,const Plan& p)noexcept
-    {return p.valid&&source.prepareSeek(p.start);}
+    {return p.valid&&source.prepareRange(p.start,p.count);}
     static bool ready(Source& source,const Plan& p)noexcept
     {
         if(!p.valid||p.count<=0||p.count>maxWindow)return false;
-        for(int i=0;i<p.count;i+=maxFrames)
-            if(!source.ready(p.start+i,std::min(maxFrames,p.count-i)))return false;
-        return true;
+        return source.readyRange(p.start,p.count);
     }
     Result render(Source& source,Position sourceLength,Position begin,Position end,
                   bool reversed,double delta,const double* rates,int frames,
@@ -67,11 +65,13 @@ public:
     {
         const auto p=plan(sourceLength,begin,end,reversed,delta,rates,frames);
         if(!p.valid||!l||!r||l==r||capacity<frames)return {Status::invalid,delta,0};
+        // Harvest once, then freeze the resident page view across all chunks.
+        (void)source.requestRange(p.start,p.count);
         int recovery=0,missing=0,failed=0,padded=0;
         for(int i=0;i<p.count;i+=maxFrames)
         {
             const int n=std::min(maxFrames,p.count-i);
-            const auto d=source.read(p.start+i,n,windowL_.data()+i,windowR_.data()+i,n);
+            const auto d=source.read(p.start+i,n,windowL_.data()+i,windowR_.data()+i,n,true);
             missing+=d.missing;failed+=d.failed;padded+=d.padded;
             if((d.route!=Source::Route::stream&&d.route!=Source::Route::recovery)||d.frames!=n)
                 return {Status::unavailable,delta,recovery,missing,failed,padded};
