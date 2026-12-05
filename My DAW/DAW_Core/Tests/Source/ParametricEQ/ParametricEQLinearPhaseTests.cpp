@@ -84,6 +84,7 @@ public:
 
     void runTest() override
     {
+        testCompactDuplicatePublication();
         testCompactProcessorBackend();
         testKernelSymmetryAndCentre();
         testNeutralKernelIsPureDelay();
@@ -101,6 +102,36 @@ public:
     }
 
 private:
+    void testCompactDuplicatePublication()
+    {
+        beginTest ("compact FIR duplicate publication preserves exact history");
+        auto a = std::make_unique<CompactFirRenderer<64>> (480);
+        auto b = std::make_unique<CompactFirRenderer<64>> (480);
+        auto k = std::make_unique<LinearPhaseKernels>();
+        k->ll[kLinearPhaseLatencySamples] = 1.0;
+        k->rr[kLinearPhaseLatencySamples] = 1.0;
+        expect (a->publish (*k, 1));
+        expect (b->publish (*k, 1));
+        for (int block=0; block<80; ++block)
+        {
+            if (block == 8 || block == 16 || block == 24)
+                expect (b->publish (*k, static_cast<std::uint64_t> (block)));
+            std::array<float,128> x {}, y {};
+            for (int i=0; i<128; ++i)
+                x[i] = y[i] = static_cast<float> (0.3 * std::sin (0.071 * (block*128+i)));
+            expect (a->process (x.data(), nullptr, 128));
+            expect (b->process (y.data(), nullptr, 128));
+            for (int i=0; i<128; ++i)
+                expectEquals (x[i], y[i], "duplicate must preserve PCM exactly");
+        }
+        expectEquals (static_cast<int> (b->transitions()), 0);
+        k->ll[kLinearPhaseLatencySamples] = 0.5;
+        expect (b->publish (*k, 100));
+        std::array<float,512> silence {};
+        expect (b->process (silence.data(), nullptr, 512));
+        expectEquals (static_cast<int> (b->transitions()), 1);
+    }
+
     void testCompactProcessorBackend()
     {
         beginTest ("opt-in compact FIR processor: PCM, PDC, reset and reprepare");
