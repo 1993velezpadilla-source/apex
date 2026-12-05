@@ -136,7 +136,18 @@ public:
         if(expected_>=0&&expected_!=start)seek();
         if(!prefetch(start))return {true,count,0,0};
         const auto result=copyResident(start,count,left,right);
+        expected_=start+count;
         return result;
+    }
+private:
+    bool rangeResident(Position start,int count)const noexcept
+    {
+        const auto* first=resident(pageStart(start));
+        const auto* last=resident(pageStart(start+count-1));
+        if(!first||!last||first->failed||last->failed)return false;
+        const auto end=start+count;
+        return first->decoded>=std::min<Position>(end-first->start,pageFrames)&&
+            last->decoded>=end-last->start;
     }
     RenderResult copyResident(Position start,int count,float* left,float* right)const noexcept
     {
@@ -159,10 +170,8 @@ public:
             }
             done+=n;
         }
-        expected_=start+count;
         return result;
     }
-private:
     static constexpr Position maxPosition=std::numeric_limits<Position>::max();
     struct Pending {Ticket ticket=0;std::uint64_t epoch=0;Position start=0;int count=0;};
     struct Page
