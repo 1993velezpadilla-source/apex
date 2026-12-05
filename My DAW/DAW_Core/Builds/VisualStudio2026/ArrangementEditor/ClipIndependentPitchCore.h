@@ -35,6 +35,8 @@ struct ClipPitchProcessParams {
     int startupPreRollSamples = 0;
     bool reuseConstantPitchFactorForTests = false;
     ClipStartupSeekProfileForTests* startupSeekProfileForTests = nullptr;
+    // QA-only: reuse an exact consecutive ramp exponent; no quantization.
+    bool reuseRepeatedRampFactorForTests = false;
 
     double totalSemitones() const { return pitchSemitones + fineTuneCents / 100.0; }
     double pitchRatio() const { return std::pow(2.0, totalSemitones() / 12.0); }
@@ -145,6 +147,7 @@ public:
         const bool useRamp = (params.pitchRampData != nullptr
                               && params.pitchRampLength >= numSamples);
 
+        RampFactorCache rampCache;
         const bool pitchInTransition = std::abs(targetFactor_ - smoothedFactor_) > 1.0e-3;
         if (!pitchInTransition)
         {
@@ -156,7 +159,8 @@ public:
                     ? (double)params.pitchRampData[s] + params.fineTuneCents / 100.0
                     : params.totalSemitones();
                 const double coeff = useRamp ? 1.0 : smoothingCoeff_;
-                const double targetFac = reuseFactor?fixedFactor:std::pow(2.0, targetSt / 12.0);
+                const double targetFac = reuseFactor ? fixedFactor : rampCache.factor(
+                    targetSt, useRamp && params.reuseRepeatedRampFactorForTests);
                 smoothedFactor_ += (targetFac - smoothedFactor_) * coeff;
             }
             currentSemitones_ = 12.0 * std::log2(juce::jmax(1e-6, smoothedFactor_));
@@ -263,6 +267,7 @@ public:
         const double stretchRatio = juce::jmax(0.01, params.stretchRatio);
         const bool reuseFactor=params.reuseConstantPitchFactorForTests && !useRamp;
         const double fixedFactor=reuseFactor?std::pow(2.0,params.totalSemitones()/12.0):0.0;
+        RampFactorCache rampCache;
         int produced = 0;
         while (produced < numSamples)
         {
@@ -274,7 +279,8 @@ public:
                     ? (double)params.pitchRampData[rampIndex] + params.fineTuneCents / 100.0
                     : params.totalSemitones();
                 const double coeff = useRamp ? 1.0 : smoothingCoeff_;
-                const double targetFac = reuseFactor?fixedFactor:std::pow(2.0, targetSt / 12.0);
+                const double targetFac = reuseFactor ? fixedFactor : rampCache.factor(
+                    targetSt, useRamp && params.reuseRepeatedRampFactorForTests);
                 smoothedFactor_ += (targetFac - smoothedFactor_) * coeff;
             }
             currentSemitones_ = 12.0 * std::log2(juce::jmax(1e-6, smoothedFactor_));
@@ -302,6 +308,23 @@ public:
     double getCurrentPitchSemitones() const noexcept { return currentSemitones_; }
 
 private:
+    // Block-local memoization only. Keep the smoother and 32-sample DSP
+    // cadence unchanged. Non-finite inputs always take the original pow path.
+    struct RampFactorCache
+    {
+        double previous = 0.0, value = 1.0;
+        bool valid = false;
+        double factor(double semitones, bool enabled) noexcept
+        {
+            if (!enabled) return std::pow(2.0, semitones / 12.0);
+            if (valid && semitones == previous) return value;
+            value = std::pow(2.0, semitones / 12.0);
+            previous = semitones;
+            valid = std::isfinite(semitones);
+            return value;
+        }
+    };
+
     void startProcessing(const float* const* input, int chans,
                          const ClipPitchProcessParams& params)
     {
