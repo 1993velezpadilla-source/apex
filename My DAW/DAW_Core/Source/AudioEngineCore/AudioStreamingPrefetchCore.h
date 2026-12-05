@@ -83,7 +83,11 @@ public:
     bool requestRange(Position start,int count) noexcept
     {
         if(exhausted_||start<0||count<=0||count>pageFrames||maxPosition-start<count)return false;
+        // A ready range must not be invalidated by harvesting older
+        // speculative requests between the readiness check and render.
+        if(rangeResident(start,count))return true;
         harvest();
+        if(rangeResident(start,count))return true;
         const auto last=pageStart(start+count-1);
         for(auto base=pageStart(start);;)
         {
@@ -109,12 +113,7 @@ public:
     bool readyRange(Position start,int count)noexcept
     {
         if(!requestRange(start,count))return false;
-        const auto* first=resident(pageStart(start));
-        const auto* last=resident(pageStart(start+count-1));
-        if(!first||!last||first->failed||last->failed)return false;
-        const auto end=start+count;
-        return first->decoded>=std::min<Position>(end-first->start,pageFrames)&&
-            last->decoded>=end-last->start;
+        return rangeResident(start,count);
     }
     RenderResult readPrepared(Position start,int count,float* left,float* right,int capacity)noexcept
     {
