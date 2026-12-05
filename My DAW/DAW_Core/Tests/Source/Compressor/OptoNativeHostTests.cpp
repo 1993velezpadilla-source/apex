@@ -967,7 +967,7 @@ public:
                 expectEquals(editor->getHeight(),280);
                 expect(editor->getWidth()>editor->getHeight(),
                        "Desktop Opto opens as a compact horizontal rack");
-                expectEquals(editor->getNumChildComponents(),6);
+                expect(editor->getNumChildComponents()>=6,"five main controls and readout; framework resize handle allowed");
                 // JUCE 8 defaults to GPU-backed Direct2D native images on Windows.
                 // Headless GitHub runner has no render peer; queued GPU draw
                 // commands produced a fully transparent 1040x780 PNG.
@@ -1089,7 +1089,7 @@ public:
                 editor->setSize(780,585);
                 expectEquals(editor->getWidth(),780);
                 expectEquals(editor->getHeight(),585);
-                expectEquals(editor->getNumChildComponents(),6);
+                expect(editor->getNumChildComponents()>=6,"five main controls and readout; framework resize handle allowed");
 
                 beginTest("Three touch-friendly rotary knobs expose live values while dragging");
                 juce::Label* readout=nullptr;
