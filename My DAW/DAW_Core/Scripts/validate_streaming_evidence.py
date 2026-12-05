@@ -31,10 +31,10 @@ def unique_object(pairs):
         obj[k] = v
     return obj
 
-def rows(text):
+def rows(text, tag='[STREAM_RT_MATRIX]'):
     out = {}
     for line in text.splitlines():
-        if not line.startswith("[STREAM_RT_MATRIX]"):
+        if not line.startswith(tag + " "):
             continue
         d = {}
         for item in line.split()[1:]:
@@ -114,10 +114,25 @@ def validate(directory, expected_commit):
             "missing required evidence or crash")
     status = json.loads(artifacts["run-status.json"].read_text(encoding="utf-8-sig"),object_pairs_hook=unique_object)
     require(status["status"] == "PASS", "run not PASS")
-    matrix = rows(artifacts["stdout.txt"].read_text(encoding="utf-8-sig"))
+    stdout = artifacts["stdout.txt"].read_text(encoding="utf-8-sig")
+    matrix = rows(stdout)
+    comparison = None
+    if any(line.startswith("[STREAM_RT_HIGHRES]") for line in stdout.splitlines()):
+        highres = rows(stdout, "[STREAM_RT_HIGHRES]")
+        comparison = []
+        for k in sorted(CELLS):
+            baseline = evaluate(matrix[k])
+            improved = evaluate(highres[k])
+            comparison.append({"rate":k[0],"buffer":k[1],
+                "standard":baseline,"high_resolution":improved,
+                "standard_wake_p99_us":str(matrix[k]["p99_wake_late_us"]),
+                "high_resolution_wake_p99_us":str(highres[k]["p99_wake_late_us"]),
+                "standard_late_completions":matrix[k]["late_completions"],
+                "high_resolution_late_completions":highres[k]["late_completions"],
+                "runtime_authorized":False})
     return {"schema":1,"commit":expected_commit,"binary_sha256":manifest["build"]["binarySha256"],
             "run_id":manifest["runId"],"environment":manifest["environment"],
-            "cells":[evaluate(matrix[k]) for k in sorted(CELLS)],"runtime_authorized":False}
+            "cells":[evaluate(matrix[k]) for k in sorted(CELLS)],"pacing_comparison":comparison,"runtime_authorized":False}
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
