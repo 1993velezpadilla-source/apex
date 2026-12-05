@@ -1,0 +1,47 @@
+name: Audio streaming long session research
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioStreaming*.h'
+      - 'My DAW/DAW_Core/Tests/Research/AudioStreamingLongSessionTests.cpp'
+      - '.github/workflows/audio-streaming-long-session.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [release, asan-ubsan, tsan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile concurrent endurance harness
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            release) flags=(-O3 -DNDEBUG);;
+            asan-ubsan) flags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer);;
+            tsan) flags=(-O1 -g -fsanitize=thread -fno-omit-frame-pointer);;
+          esac
+          g++ -std=c++17 -pthread -Wall -Wextra -Wpedantic "${flags[@]}" 'My DAW/DAW_Core/Tests/Research/AudioStreamingLongSessionTests.cpp' -o "$RUNNER_TEMP/stream-endurance"
+      - name: Run endurance and exact PCM oracle
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: |
+          set -euo pipefail
+          timeout 600 "$RUNNER_TEMP/stream-endurance" | tee stream-endurance.log
+          grep -E '^STREAM_ENDURANCE rounds=4 blocks=131072 pcm=31457280 seeks=2048 cold=32 services=[0-9]+ retries=[0-9]+ checks=[0-9]+ failures=0$' stream-endurance.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stream-endurance-${{ matrix.mode }}
+          path: stream-endurance.log
