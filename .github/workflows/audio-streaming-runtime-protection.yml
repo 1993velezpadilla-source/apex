@@ -1,0 +1,40 @@
+name: Audio streaming runtime protection research
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioStreamingRuntimeProtectionCore.h'
+      - 'My DAW/DAW_Core/Tests/Research/AudioStreamingRuntimeProtectionTests.cpp'
+      - '.github/workflows/audio-streaming-runtime-protection.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [release, asan-ubsan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test runtime protection policy
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            release) flags=(-O3 -DNDEBUG);;
+            asan-ubsan) flags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer);;
+          esac
+          g++ -std=c++17 -Wall -Wextra -Wpedantic "${flags[@]}" 'My DAW/DAW_Core/Tests/Research/AudioStreamingRuntimeProtectionTests.cpp' -o "$RUNNER_TEMP/stream-protection"
+          timeout 120 "$RUNNER_TEMP/stream-protection" | tee stream-protection.log
+          grep -E '^STREAM_RUNTIME_PROTECTION trials=1000000 checks=[0-9]+ hard=[0-9]+ rolling=[0-9]+ recovery=[0-9]+ failures=0$' stream-protection.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stream-runtime-protection-${{ matrix.mode }}
+          path: stream-protection.log
