@@ -30,6 +30,8 @@ public:
                 continue;
             }
             owner_.buildLinearKernel (request);
+            if (owner_.linearKernelRequest_.load (std::memory_order_acquire) == request)
+                juce::Thread::sleep (5); // worker only: mailbox full, retry later
         }
     }
 
@@ -39,6 +41,24 @@ private:
 
 void Processor::buildLinearKernel (std::uint32_t generation) noexcept
 {
+    if (compactFir_)
+    {
+        try
+        {
+            auto kernels = std::make_unique<LinearPhaseKernels>();
+            LinearPhaseKernelBuilder{}.build (pendingKernelSettings_, pendingKernelMode_,
+                                             pendingKernelRate_, *kernels);
+            if (! compactFir_->publish (*kernels, generation))
+                return; // current/next/ready slots retained by their owners
+            linearKernelGeneration_.store (generation, std::memory_order_release);
+        }
+        catch (...)
+        {
+            // Keep the last valid matrix on preparation failure.
+        }
+        linearKernelRequest_.store (0, std::memory_order_release);
+        return;
+    }
     const auto active = linearKernelActiveIndex_.load (std::memory_order_acquire);
     const auto targetIndex = 1u - active;
     LinearPhaseKernelBuilder builder;
@@ -83,6 +103,7 @@ void Processor::adoptPhaseMode() noexcept
     {
         // Entering linear phase: clean convolvers, a fresh kernel request,
         // and the minimum-phase engine keeps running while modeMix_ ramps.
+        if (compactFir_) compactFir_->reset();
         convolverNextL_.reset();
         convolverNextR_.reset();
         requestLinearKernelRebuild();
@@ -121,6 +142,16 @@ void Processor::processLinearPhase (juce::AudioBuffer<float>& buffer,
         return;
     jassert (numberOfSamples <= kernelNextScratch_.getNumSamples());
     jassert (numberOfSamples <= kernelCrossfeedScratch_.getNumSamples());
+
+    if (compactFir_)
+    {
+        if (kernelRebuildPending_ && linearKernelRequest_.load (std::memory_order_acquire) == 0)
+            requestLinearKernelRebuild();
+        compactFir_->process (buffer.getWritePointer (0),
+                              channels >= 2 ? buffer.getWritePointer (1) : nullptr,
+                              numberOfSamples);
+        return;
+    }
 
     // Adopt the worker-published kernel only at the next audio callback.
     const auto generation = linearKernelGeneration_.load (
@@ -689,6 +720,14 @@ void Processor::fillInPluginDescription (
 
 void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    if (compactFirRequested_ || compactFir_)
+    {
+        if (kernelWorker_ != nullptr) kernelWorker_->stopThread (-1);
+        linearKernelRequest_.store (0, std::memory_order_release);
+        linearKernelGeneration_.store (0, std::memory_order_release);
+        kernelRebuildPending_ = false;
+        compactFir_.reset();
+    }
     const auto rate = std::isfinite (sampleRate) && sampleRate > 1.0
                     ? sampleRate : 44100.0;
     const auto block = std::max (1, samplesPerBlock);
@@ -724,6 +763,23 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
     kernelTransitionActive_ = false;
     kernelMix_ = 1.0;
 
+    if (compactFirRequested_)
+    {
+        // Host preparation is quiescent. Seed an actual settings matrix
+        // before the worker starts, so there is no unprepared FIR callback.
+        auto candidate = std::make_unique<CompactFirRenderer<64>> (
+            std::max (1, static_cast<int> (std::ceil (rate * 0.010))));
+        std::array<BandSettings, kMaxBands> initial {};
+        for (int i = 0; i < kMaxBands; ++i)
+            initial[static_cast<std::size_t> (i)] = readBandParameters (i);
+        auto kernels = std::make_unique<LinearPhaseKernels>();
+        LinearPhaseKernelBuilder{}.build (initial, readDesignModeParameter(), rate, *kernels);
+        if (candidate->publish (*kernels, 1))
+        {
+            compactFir_ = std::move (candidate);
+            linearKernelGeneration_.store (1, std::memory_order_release);
+        }
+    }
     if (kernelWorker_ == nullptr)
         kernelWorker_ = std::make_unique<KernelWorker> (*this);
     if (! kernelWorker_->isThreadRunning())
@@ -733,7 +789,7 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
     linearPhaseMode_ = linearRequested;
     linearPhaseTarget_ = linearRequested;
     modeMix_ = linearRequested ? 1.0 : 0.0;
-    if (linearRequested)
+    if (linearRequested && ! compactFir_)
         requestLinearKernelRebuild();
     setLatencySamples ((linearRequested ? kLinearPhaseLatencySamples : 0)
         + (spectralPreparedEnabled_
@@ -777,8 +833,14 @@ void Processor::releaseResources()
 {
     invalidateAudition (true);
     if (kernelWorker_ != nullptr)
-        kernelWorker_->stopThread (500);
+        kernelWorker_->stopThread (compactFir_ ? -1 : 500);
     linearKernelRequest_.store (0, std::memory_order_release);
+    if (compactFir_)
+    {
+        compactFir_.reset();
+        linearKernelGeneration_.store (0, std::memory_order_release);
+        kernelRebuildPending_ = false;
+    }
     currentEngine_.reset();
     targetEngine_.reset();
     for (auto& detector : dynamicDetectors_)
@@ -802,6 +864,7 @@ void Processor::releaseResources()
 
 void Processor::reset()
 {
+    if (compactFir_) compactFir_->reset();
     if (prepared_)
         snapToPublishedParameters (true);
     else
@@ -832,6 +895,7 @@ void Processor::reset()
     currentKernelIndex_ = linearKernelActiveIndex_.load (std::memory_order_acquire);
     linearKernelAdoptedGeneration_ = linearKernelGeneration_.load (
         std::memory_order_acquire);
+    if (compactFir_ && linearPhaseTarget_) requestLinearKernelRebuild();
     invalidateAudition (true);
     analyzer_.signalDiscontinuity();
 }
@@ -1018,7 +1082,7 @@ ParametricEQParameter* Processor::getParametricEQParameter (int index) noexcept
 Processor::~Processor()
 {
     if (kernelWorker_ != nullptr)
-        kernelWorker_->stopThread (500);
+        kernelWorker_->stopThread (compactFir_ ? -1 : 500);
 }
 
 juce::AudioProcessorEditor* Processor::createEditor()
