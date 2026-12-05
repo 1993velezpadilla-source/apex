@@ -8482,8 +8482,10 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
         // deadline" from "the driver/OS delivered this callback late".
         rec.intervalTicks = callbackAuditPrevStartTicks_ != 0
             ? auditStartTicks - callbackAuditPrevStartTicks_
-            : callbackAuditPeriodTicks_;
+            : 0;
+        rec.intervalPeriodTicks = callbackAuditPrevPeriodTicks_;
         callbackAuditPrevStartTicks_ = auditStartTicks;
+        callbackAuditPrevPeriodTicks_ = rec.periodTicks;
         rec.numSamples = numSamples;
         rec.streamGeneration = callbackAuditStreamGeneration_;
         rec.deadlineMiss = (rec.periodTicks > 0 && rec.durationTicks > rec.periodTicks) ? 1 : 0;
@@ -8568,6 +8570,7 @@ void MainComponent::applyAudioDevicePreparation(
             static_cast<double> (currentBlockSize) / currentSampleRate,
             decltype (callbackAuditRing_)::kCapacity);
         callbackAuditPrevStartTicks_ = 0;
+        callbackAuditPrevPeriodTicks_ = 0;
         callbackAuditAccumulator_.reset();
 
         // Frequent cheap drain (records are discarded — the accumulator is
@@ -9085,6 +9088,14 @@ void MainComponent::inputWatchdogTick()
             {
                 juce::DynamicObject::Ptr root = new juce::DynamicObject();
                 root->setProperty ("callbacks", static_cast<juce::int64> (snap.callbacks));
+                root->setProperty ("scope", "native-admitted-device-callback");
+                root->setProperty ("backend", deviceManager.getCurrentAudioDeviceType());
+                root->setProperty ("deviceName", dev != nullptr ? dev->getName() : juce::String());
+                root->setProperty ("ticksPerSecond", ticksPerSecond);
+                root->setProperty ("deliveredFrames", static_cast<juce::int64>(snap.deliveredFrames));
+                root->setProperty ("observedIntervals", static_cast<juce::int64>(snap.observedIntervals));
+                root->setProperty ("maxRecordAvailable", snap.maxRecordAvailable);
+                root->setProperty ("runtimeAuthorized", false);
                 root->setProperty ("deadlineMisses", static_cast<juce::int64> (snap.deadlineMisses));
                 root->setProperty ("maximumConsecutiveMisses", static_cast<juce::int64> (snap.maximumConsecutiveMisses));
                 root->setProperty ("ringOverflows", static_cast<juce::int64> (snap.ringOverflows));
@@ -9103,6 +9114,8 @@ void MainComponent::inputWatchdogTick()
                     maxObj->setProperty ("sequence", static_cast<juce::int64> (snap.maxRecord.sequence));
                     maxObj->setProperty ("durationTicks", static_cast<juce::int64> (snap.maxRecord.durationTicks));
                     maxObj->setProperty ("intervalTicks", static_cast<juce::int64> (snap.maxRecord.intervalTicks));
+                    maxObj->setProperty ("intervalPeriodTicks", static_cast<juce::int64> (snap.maxRecord.intervalPeriodTicks));
+                    maxObj->setProperty ("periodTicks", static_cast<juce::int64> (snap.maxRecord.periodTicks));
                     maxObj->setProperty ("numSamples", static_cast<juce::int64> (snap.maxRecord.numSamples));
                     maxObj->setProperty ("flags", static_cast<juce::int64> (snap.maxRecord.flags));
                     maxObj->setProperty ("trackCount", static_cast<juce::int64> (snap.maxRecord.contextTrackCount));
