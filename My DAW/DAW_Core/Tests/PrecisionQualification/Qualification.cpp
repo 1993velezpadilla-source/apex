@@ -977,6 +977,68 @@ int main(int argc,char** argv)
             ++vocalGuardCases;
         }
         std::cout<<"NATIVE_VOCAL_GUARDS_COMPLETE cases="<<vocalGuardCases<<std::endl;
+        std::ofstream runtime(dir/"native-vocal-runtime.csv");
+        require(bool(runtime),"Cannot open Vocal runtime evidence");
+        runtime<<"rate,block,legacy_p99_us,refined_p99_us,legacy_max_us,refined_max_us,deadline_us,automation_pcm_delta,peak_step\n";
+        int vocalRuntimeCases=0;
+        for(int rate:{44100,48000,96000,192000}) for(int block:{64,256,1024})
+        {
+            const auto dry=stimulus(rate,0);
+            auto a=std::make_unique<Processor>(),b=std::make_unique<Processor>();
+            nativeConfig(*a,10); nativeConfig(*b,10);
+            nativeSet(*b,VocalCurveRefined,"On");
+            const auto ca=render(*a,dry,rate,block),cb=render(*b,dry,rate,block);
+            require(ca.latency==0 && cb.latency==0,"Vocal runtime latency");
+            auto automate=[&](bool lab)
+            {
+                auto p=std::make_unique<Processor>();
+                nativeConfig(*p,10);
+                if(lab) p->setResearchVocalProfile(1);
+                else nativeSet(*p,VocalCurveRefined,"On");
+                p->setPlayConfigDetails(2,2,rate,block);
+                p->setNonRealtime(false);
+                p->prepareToPlay(rate,block);
+                Audio result=dry;
+                juce::MidiBuffer midi;
+                int last=-1;
+                for(size_t pos=0;pos<result[0].size();pos+=size_t(block))
+                {
+                    const int segment=int((pos/size_t(block))/17)%4;
+                    if(segment!=last)
+                    {
+                        const char* thresholds[]={"-24","-15","-30","-18"};
+                        const char* attacks[]={"10","3","70","1"};
+                        const char* releases[]={"120","40","500","200"};
+                        const char* ratios[]={"2","8","4","6"};
+                        nativeSet(*p,Threshold,thresholds[segment]);
+                        nativeSet(*p,Attack,attacks[segment]);
+                        nativeSet(*p,Release,releases[segment]);
+                        nativeSet(*p,Ratio,ratios[segment]);
+                        last=segment;
+                    }
+                    const int n=int(std::min(size_t(block),result[0].size()-pos));
+                    float* ptr[]={result[0].data()+pos,result[1].data()+pos};
+                    juce::AudioBuffer<float> buf(ptr,2,n);
+                    midi.clear(); p->processBlock(buf,midi);
+                    require(p->getLatencySamples()==0,"Vocal automation latency");
+                    for(int ch=0;ch<2;++ch) for(int j=0;j<n;++j)
+                        require(std::isfinite(result[ch][pos+size_t(j)]),"Vocal automation nonfinite");
+                }
+                p->releaseResources();
+                return result;
+            };
+            const auto integrated=automate(false),lab=automate(true);
+            require(integrated==lab,"Vocal automation production/lab mismatch");
+            double step=0;
+            for(const auto& ch:integrated) for(size_t j=1;j<ch.size();++j)
+                step=std::max(step,std::abs(double(ch[j])-double(ch[j-1])));
+            runtime<<rate<<','<<block<<','<<ca.p99us<<','<<cb.p99us<<','<<ca.maxus<<','<<cb.maxus<<','<<1e6*block/rate<<",0,"<<step<<'\n';
+            ++vocalRuntimeCases;
+        }
+        runtime.flush();
+        require(bool(runtime)&&vocalRuntimeCases==12,"Vocal runtime matrix incomplete");
+        std::cout<<"NATIVE_VOCAL_RUNTIME_COMPLETE cases="<<vocalRuntimeCases<<std::endl;
+
         if(argc==4)
         {
             require(std::string(argv[2])=="--authorized-reference","Explicit authorization flag required");
