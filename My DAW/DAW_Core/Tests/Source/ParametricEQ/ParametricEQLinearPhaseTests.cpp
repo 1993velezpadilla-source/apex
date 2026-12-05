@@ -103,8 +103,9 @@ public:
 private:
     void testCompactProcessorBackend()
     {
-        beginTest ("default compact FIR processor: PCM, PDC, reset and reprepare");
+        beginTest ("opt-in compact FIR processor: PCM, PDC, reset and reprepare");
         auto compact = std::make_unique<Processor>();
+        compact->setCompactFirForTesting (true);
         for (const auto rate : { 44100.0, 48000.0 })
         {
             // Fresh reference per rate; do not rely on legacy worker generation
