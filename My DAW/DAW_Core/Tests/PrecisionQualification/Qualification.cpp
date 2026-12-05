@@ -169,7 +169,10 @@ int main(int argc,char** argv)
         {
             const auto inputs=fs::u8path(argv[3]);
             juce::WavAudioFormat format;
-            int count=0;
+            int count=0, optInComparisons=0;
+            std::ofstream optInReal(dir/"native-real-optin-equivalence.csv");
+            require(bool(optInReal),"Cannot open real opt-in report");
+            optInReal<<std::setprecision(10)<<"source,comparison,frames,compared_samples,max_pcm_delta,latency_samples\n";
             for(const char* name: {"vocal","djembe","bongo"})
             {
                 const auto file=juce::File(juce::String::fromUTF8((inputs/(std::string(name)+".wav")).u8string().c_str()));
@@ -188,16 +191,57 @@ int main(int argc,char** argv)
                     auto procOwner=std::make_unique<Processor>();
                     auto& proc=*procOwner; nativeConfig(proc,0);
                     nativeSet(proc,Threshold,"-18"); nativeSet(proc,Attack,"7"); nativeSet(proc,Release,"200");
-                    if(profile) proc.setResearchCleanCalibration(true,profile==2);
+                    if(profile==1) nativeSet(proc,CleanTimingRefined,"On");
+                    if(profile==2) proc.setResearchCleanCalibration(true,true);
                     const auto cap=render(proc,dry,48000,256);
+                    if(profile==1)
+                    {
+                        // Measure the actual shipped control, not a lab-only substitute.
+                        auto research=std::make_unique<Processor>();
+                        nativeConfig(*research,0);
+                        nativeSet(*research,Threshold,"-18");
+                        nativeSet(*research,Attack,"7");
+                        nativeSet(*research,Release,"200");
+                        research->setResearchCleanCalibration(true,false);
+                        const auto expected=render(*research,dry,48000,256);
+                        juce::MemoryBlock state;
+                        proc.getStateInformation(state);
+                        auto recalled=std::make_unique<Processor>();
+                        recalled->setStateInformation(state.getData(),int(state.getSize()));
+                        require(recalled->getC3Parameter(CleanTimingRefined).getValue()==1.f,"Real audio recall missing Refined");
+                        const auto restored=render(*recalled,dry,48000,256);
+                        auto compare=[&](const Capture& other,const char* label)
+                        {
+                            require(other.latency==cap.latency && cap.latency==0,"Real opt-in latency mismatch");
+                            double maxDelta=0;
+                            size_t samples=0;
+                            for(int ch=0;ch<2;++ch)
+                            {
+                                require(other.audio[ch].size()==cap.audio[ch].size(),"Real opt-in length mismatch");
+                                for(size_t i=0;i<cap.audio[ch].size();++i)
+                                {
+                                    require(std::isfinite(other.audio[ch][i])&&std::isfinite(cap.audio[ch][i]),"Real opt-in nonfinite");
+                                    maxDelta=std::max(maxDelta,std::abs(double(other.audio[ch][i])-cap.audio[ch][i]));
+                                    ++samples;
+                                }
+                            }
+                            optInReal<<name<<','<<label<<','<<dry[0].size()<<','<<samples<<','<<maxDelta<<','<<other.latency<<'\n';
+                            optInReal.flush();
+                            require(bool(optInReal)&&maxDelta==0.0,"Real audio opt-in PCM mismatch");
+                            ++optInComparisons;
+                        };
+                        compare(expected,"research_equivalence");
+                        compare(restored,"saved_state_recall");
+                    }
                     require(cap.latency==0,"Unexpected real audio latency");
                     const char* label=profile==0?"baseline":profile==1?"timing":"offset";
                     wav(dir/(std::string(name)+"-"+label+".wav"),cap.audio,48000);
                     ++count;
                 }
             }
-            require(count==9,"Real audio matrix incomplete");
+            require(count==9 && optInComparisons==6,"Real audio matrix incomplete");
             std::cout<<"NATIVE_REAL_AUDIO_COMPLETE cases="<<count<<"\n";
+            std::cout<<"NATIVE_REAL_OPTIN_COMPLETE comparisons="<<optInComparisons<<"\n";
             return 0;
         }
         std::ofstream csv(dir/"native.csv");
