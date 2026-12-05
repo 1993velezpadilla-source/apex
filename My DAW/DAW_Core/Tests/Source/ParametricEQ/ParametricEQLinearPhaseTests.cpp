@@ -84,6 +84,7 @@ public:
 
     void runTest() override
     {
+        testCompactProcessorBackend();
         testKernelSymmetryAndCentre();
         testNeutralKernelIsPureDelay();
         testMagnitudeMatchesCanonicalResponse();
@@ -100,6 +101,57 @@ public:
     }
 
 private:
+    void testCompactProcessorBackend()
+    {
+        beginTest ("opt-in compact FIR processor: PCM, PDC, reset and reprepare");
+        auto direct = std::make_unique<Processor>();
+        auto compact = std::make_unique<Processor>();
+        compact->setCompactFirForTesting (true);
+        for (const auto rate : { 44100.0, 48000.0 })
+        {
+            for (auto* p : { direct.get(), compact.get() })
+            {
+                enableBell (*p, 0, 1000.0f, 6.0f, 2.0f);
+                setUnits (*p, parameterIndex (0, BandParameterOffset::Placement),
+                          static_cast<float> (ChannelPlacement::Side));
+                p->prepareToPlay (rate, 128);
+                expect (ParametricEQTest::requestLinearPhaseAndSettle (*p));
+                expectEquals (p->getLatencySamples(), kLinearPhaseLatencySamples);
+                processSilence (*p, 40, 128);
+            }
+            expect (compact->isCompactFirActiveForTesting());
+            expect (! direct->isCompactFirActiveForTesting());
+            juce::AudioBuffer<float> a (2,128), b (2,128);
+            juce::MidiBuffer midi;
+            double worst = 0.0;
+            for (int block=0; block<80; ++block)
+            {
+                for (int i=0;i<128;++i)
+                {
+                    const auto l = static_cast<float> (0.2 * std::sin (0.071 * (block*128+i)));
+                    const auto r = static_cast<float> (0.1 * std::cos (0.113 * (block*128+i)));
+                    a.setSample (0,i,l); a.setSample (1,i,r);
+                }
+                b.makeCopyOf (a, true);
+                direct->processBlock (a,midi);
+                compact->processBlock (b,midi);
+                for (int ch=0;ch<2;++ch)
+                    for (int i=0;i<128;++i)
+                    {
+                        expect (std::isfinite (b.getSample (ch,i)));
+                        worst = std::max (worst, std::abs (double(a.getSample(ch,i))-b.getSample(ch,i)));
+                    }
+            }
+            expect (worst <= 2e-5, "settled backend PCM delta: " + juce::String(worst,9));
+            compact->reset();
+            processSilence (*compact,40,128);
+            expectEquals (compact->getLatencySamples(), kLinearPhaseLatencySamples);
+            direct->releaseResources();
+            compact->releaseResources();
+            expect (! compact->isCompactFirActiveForTesting());
+        }
+    }
+
     void testKernelSymmetryAndCentre()
     {
         beginTest ("the FIR is exactly symmetric around the expected centre");
