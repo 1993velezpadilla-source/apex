@@ -104,11 +104,13 @@ private:
     void testCompactProcessorBackend()
     {
         beginTest ("opt-in compact FIR processor: PCM, PDC, reset and reprepare");
-        auto direct = std::make_unique<Processor>();
         auto compact = std::make_unique<Processor>();
         compact->setCompactFirForTesting (true);
         for (const auto rate : { 44100.0, 48000.0 })
         {
+            // Fresh reference per rate; do not rely on legacy worker generation
+            // surviving reprepare. The experimental processor is reused.
+            auto direct = std::make_unique<Processor>();
             for (auto* p : { direct.get(), compact.get() })
             {
                 enableBell (*p, 0, 1000.0f, 6.0f, 2.0f);
