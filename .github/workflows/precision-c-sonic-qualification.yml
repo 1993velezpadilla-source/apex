@@ -88,6 +88,13 @@ jobs:
           Copy-Item "$env:RUNNER_TEMP/precision-vocal-input/manifest.json" "$out/manifest.json"
           & $exe $out --vocal-curve unused
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python Scripts/prepare_precision_vocal_heldout.py "$env:RUNNER_TEMP/precision-vocal-heldout"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $held = "$env:RUNNER_TEMP/precision-evidence/vocal-heldout"
+          New-Item -ItemType Directory -Force $held | Out-Null
+          & $exe $held --vocal-heldout "$env:RUNNER_TEMP/precision-vocal-heldout"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item "$env:RUNNER_TEMP/precision-vocal-heldout/manifest.json" "$held/manifest.json"
       - name: Preserve native evidence
         if: always()
         uses: actions/upload-artifact@v4

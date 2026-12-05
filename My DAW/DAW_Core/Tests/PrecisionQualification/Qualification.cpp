@@ -222,6 +222,42 @@ int main(int argc,char** argv)
             std::cout<<"NATIVE_VOCAL_COMPLETE cases="<<count<<"\\n";
             return 0;
         }
+        if(argc==4 && std::string(argv[2])=="--vocal-heldout")
+        {
+            const auto inputs=fs::u8path(argv[3]);
+            juce::WavAudioFormat format;
+            int count=0;
+            for(int i=1;i<=8;++i)
+            {
+                const auto name=std::string("voice0")+std::to_string(i);
+                const auto file=juce::File(juce::String::fromUTF8((inputs/(name+".wav")).u8string().c_str()));
+                std::unique_ptr<juce::AudioFormatReader> reader(format.createReaderFor(new juce::FileInputStream(file),true));
+                require(reader && reader->numChannels==2 && reader->sampleRate==48000 && reader->lengthInSamples>96000 && reader->lengthInSamples<=672000,"Invalid vocal fixture");
+                juce::AudioBuffer<float> buffer(2,int(reader->lengthInSamples));
+                require(reader->read(&buffer,0,buffer.getNumSamples(),0,true,true),"Vocal read failed");
+                Audio dry;
+                for(int ch=0;ch<2;++ch) dry[ch].assign(buffer.getReadPointer(ch),buffer.getReadPointer(ch)+buffer.getNumSamples());
+                wav(dir/(name+"-dry.wav"),dry,48000);
+                for(int candidate:{0,1}) for(int profile=0;profile<3;++profile)
+                {
+                    auto p=std::make_unique<Processor>();
+                    nativeConfig(*p,10);
+                    p->setResearchVocalProfile(candidate);
+                    nativeSet(*p,Threshold,profile==0?"-21":profile==1?"-15":"-27");
+                    nativeSet(*p,Ratio,profile==0?"2":profile==1?"8":"4");
+                    nativeSet(*p,Attack,profile==0?"5":profile==1?"25":"1");
+                    nativeSet(*p,Release,profile==0?"160":profile==1?"350":"80");
+                    const auto cap=render(*p,dry,48000,256);
+                    require(cap.latency==0,"Unexpected vocal latency");
+                    for(const auto& ch:cap.audio) for(float v:ch) require(std::isfinite(v),"Nonfinite vocal output");
+                    wav(dir/(name+"-p"+std::to_string(profile)+(candidate==0?"-native.wav":"-candidate"+std::to_string(candidate)+".wav")),cap.audio,48000);
+                    ++count;
+                }
+            }
+            require(count==48,"Vocal matrix incomplete");
+            std::cout<<"NATIVE_VOCAL_HELDOUT_COMPLETE cases="<<count<<std::endl;
+            return 0;
+        }
         if(argc==4 && std::string(argv[2])=="--real-audio")
         {
             const auto inputs=fs::u8path(argv[3]);
