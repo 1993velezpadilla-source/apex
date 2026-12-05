@@ -333,6 +333,91 @@ int main(int argc,char** argv)
         }
         independent.flush(); require(bool(independent)&&independentCases==32,"Independent calibration incomplete");
         std::cout<<"NATIVE_INDEPENDENT_CALIBRATION_COMPLETE cases="<<independentCases<<" windows="<<independentCases*16<<"\n";
+        // Exercise the actual lab-only processor integration, not another
+        // manual remapping. Compare against the previous research path.
+        std::ofstream integration(dir/"native-integrated-calibration.csv");
+        require(bool(integration),"Cannot open integration report");
+        integration<<std::setprecision(10)<<"case,max_pcm_delta,latency_samples\n";
+        const auto pcmDelta=[](const Capture& a,const Capture& b)
+        {
+            require(a.latency==b.latency,"Integration latency mismatch");
+            double worst=0;
+            for(int ch=0;ch<2;++ch)
+            {
+                require(a.audio[ch].size()==b.audio[ch].size(),"Integration length mismatch");
+                for(size_t i=0;i<a.audio[ch].size();++i)
+                    worst=std::max(worst,std::abs(double(a.audio[ch][i])-b.audio[ch][i]));
+            }
+            return worst;
+        };
+        int integratedCases=0;
+        for(int rate: {44100,48000,96000}) for(int block: {64,256,1024})
+        {
+            const auto dry=stimulus(rate,0);
+            Processor mapped,integrated;
+            nativeConfig(mapped,0); nativeConfig(integrated,0);
+            nativeSet(mapped,Attack,"5"); nativeSet(mapped,Release,"60");
+            nativeSet(mapped,Threshold,"-23.25");
+            juce::MemoryBlock before,after;
+            integrated.getStateInformation(before);
+            integrated.setResearchCleanCalibration(true);
+            const auto a=render(mapped,dry,rate,block),b=render(integrated,dry,rate,block);
+            integrated.getStateInformation(after);
+            require(before==after,"Research mode changed serialized state");
+            const auto delta=pcmDelta(a,b);
+            require(delta<=2e-5,"Integrated candidate differs from manual calibration");
+            integration<<"candidate_"<<rate<<'_'<<block<<','<<delta<<','<<b.latency<<'\n';
+            Processor restored;
+            restored.setStateInformation(before.getData(),int(before.getSize()));
+            Processor legacy; nativeConfig(legacy,0);
+            require(pcmDelta(render(restored,dry,rate,block),render(legacy,dry,rate,block))==0,
+                    "Legacy state recall changed");
+            Processor unity; nativeConfig(unity,0,true); unity.setResearchCleanCalibration(true);
+            const auto u=render(unity,dry,rate,block);
+            require(std::abs(windowDelta(dry,u,rate,1.7,1.9))<0.01,"Integrated unity canary failed");
+            ++integratedCases;
+        }
+        for(int style=1;style<14;++style)
+        {
+            Processor a,b; nativeConfig(a,style); nativeConfig(b,style);
+            b.setResearchCleanCalibration(true);
+            const auto ca=render(a,probe,48000,256),cb=render(b,probe,48000,256);
+            const auto delta=pcmDelta(ca,cb);
+            require(delta==0,"Research Clean profile affected another style");
+            integration<<"legacy_style_"<<style<<','<<delta<<','<<cb.latency<<'\n';
+            ++integratedCases;
+        }
+        for(int parameter: {AutoThreshold,AutoRelease,AutoGain,Character})
+        {
+            Processor a,b; nativeConfig(a,0); nativeConfig(b,0);
+            const auto setting=parameter==Character?"Tube":"On";
+            nativeSet(a,parameter,setting); nativeSet(b,parameter,setting);
+            b.setResearchCleanCalibration(true);
+            const auto ca=render(a,probe,48000,256),cb=render(b,probe,48000,256);
+            const auto delta=pcmDelta(ca,cb);
+            require(delta==0,"Research profile affected unsupported Clean mode");
+            integration<<"guard_"<<parameter<<','<<delta<<','<<cb.latency<<'\n';
+            ++integratedCases;
+        }
+        // Measure absolute threshold semantics explicitly. A positive shift is
+        // expected from this candidate; it is not a production acceptance.
+        std::ofstream transfer(dir/"native-integrated-static-transfer.csv");
+        require(bool(transfer),"Cannot open static transfer report");
+        transfer<<std::setprecision(10)<<"level_db,legacy_gain_db,candidate_gain_db,nominal_theory_db\n";
+        for(double level: {-25.,-24.,-23.75,-23.25,-23.,-18.,-6.})
+        {
+            Audio dry;
+            for(auto& ch:dry) ch.resize(48000*3,float(std::pow(10.,level/20.)));
+            Processor a,b; nativeConfig(a,0); nativeConfig(b,0); b.setResearchCleanCalibration(true);
+            const auto ca=render(a,dry,48000,256),cb=render(b,dry,48000,256);
+            const auto ga=windowDelta(dry,ca,48000,2.7,2.9),gb=windowDelta(dry,cb,48000,2.7,2.9);
+            const auto theory=-.75*std::max(0.,level+24.);
+            require(std::abs(ga-theory)<.01,"Legacy absolute threshold transfer changed");
+            transfer<<level<<','<<ga<<','<<gb<<','<<theory<<'\n';
+        }
+        integration.flush(); transfer.flush();
+        require(bool(integration)&&bool(transfer)&&integratedCases==26,"Integration matrix incomplete");
+        std::cout<<"NATIVE_RESEARCH_INTEGRATION_COMPLETE cases="<<integratedCases<<" static_levels=7\n";
         if(argc==4)
         {
             require(std::string(argv[2])=="--authorized-reference","Explicit authorization flag required");

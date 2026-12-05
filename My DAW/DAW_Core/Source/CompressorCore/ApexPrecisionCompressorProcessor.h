@@ -211,6 +211,14 @@ public:
         }
         return true;
     }
+#if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+    // Lab builds only. Set while stopped, before prepareToPlay; not a hosted
+    // parameter, not persisted, and never enabled by default.
+    void setResearchCleanCalibration(bool enabled) noexcept
+    {
+        researchCleanCalibration_ = enabled;
+    }
+#endif
     void prepareToPlay(double sampleRate, int blockSize) override
     {
         setRateAndBufferSizeDetails(sampleRate, blockSize);
@@ -512,6 +520,23 @@ private:
         p.autoRelease=value(AutoRelease)>=0.5;
         p.autoGain=value(AutoGain)>=0.5;
         p.bypass=value(Bypass)>=0.5;
+#if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+        // Restrict the frozen candidate to the manual, neutral Clean path.
+        // UI and saved controls remain nominal. Match the existing hosted
+        // parameter ranges/quantization used during experimental calibration.
+        if(researchCleanCalibration_ && p.style==0 && !p.autoThreshold
+            && !p.autoRelease && !p.autoGain && p.character==0)
+        {
+            const auto map=[this](int i,double units) noexcept
+            {
+                auto* param=precisionParameters_[static_cast<std::size_t>(i)];
+                return double(param->fromNormalised(param->toNormalised(float(units))));
+            };
+            p.attackMs=map(Attack,p.attackMs*0.5);
+            p.releaseMs=map(Release,p.releaseMs*0.5);
+            p.thresholdDb=map(Threshold,p.thresholdDb+0.75);
+        }
+#endif
         return p;
     }
     static constexpr std::array<const char*,ParameterCount> parameterIds_ {{
@@ -529,6 +554,9 @@ private:
     }};
     std::array<PrecisionC3HostedParameter*,ParameterCount> precisionParameters_ {};
     Core engine_;
+#if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+    bool researchCleanCalibration_ = false;
+#endif
     // A fixed-size external M/S detector key is prepared as a processor
     // member. No vector growth, malloc, lock or coefficients on audio thread.
     static constexpr int kStereoKeyChunk = 1024;
