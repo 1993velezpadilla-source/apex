@@ -63,6 +63,13 @@ jobs:
         run: .\Scripts\prepare_ci.ps1
       - name: Run arrangement and real playlist UI regressions
         run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Category APEX.Arrangement -Seed 0xA9E12026
+      - name: Validate V12.20 experimental qualification evidence
+        run: |
+          $manifests = @(Get-ChildItem -LiteralPath 'evidence/runs/APEX.Arrangement' -Filter manifest.json -Recurse -File)
+          if ($manifests.Count -ne 1) { throw 'Expected one fresh arrangement manifest' }
+          $dir = $manifests[0].Directory.FullName
+          python Scripts/playlist_v20_qualification.py $dir --commit "${{ github.sha }}" --configuration "${{ matrix.configuration }}" --out (Join-Path $dir 'playlist-v20-qualification.json')
+          if ($LASTEXITCODE -ne 0) { throw 'V12.20 functional evidence failed' }
       - name: Preserve runtime evidence
         if: always()
         uses: actions/upload-artifact@v4
