@@ -24,6 +24,7 @@ jobs:
       - name: Prepare pinned JUCE
         run: .\Scripts\prepare_ci.ps1
       - name: Build JUCE host x64
+        id: build-native
         run: |
           $juce = (Resolve-Path '../Sdk setups/juce-8.0.12-windows/JUCE').Path
           cmake -S Tests/PrecisionQualification -B "$env:RUNNER_TEMP/precision-lab" -A x64 "-DJUCE_ROOT=$juce"
@@ -43,20 +44,26 @@ jobs:
           "exit_code=$($p.ExitCode)" | Tee-Object -FilePath "$out/native-exit.txt"
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
       - uses: actions/setup-python@v5
+        if: ${{ !cancelled() && steps.build-native.outcome == 'success' }}
+        id: setup-real-python
         with:
           python-version: '3.12'
           architecture: x64
       - uses: actions/cache@v4
+        if: ${{ !cancelled() && steps.setup-real-python.outcome == 'success' }}
         with:
           path: ${{ runner.temp }}/precision-source-cache
           key: precision-cc0-originals-v1
       - name: Prepare verified CC0 real audio fixtures
+        if: ${{ !cancelled() && steps.setup-real-python.outcome == 'success' }}
+        id: prepare-real
         run: |
           python -m pip install numpy==2.3.5 scipy==1.16.3 soundfile==0.13.1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python Scripts/prepare_precision_real_audio.py "$env:RUNNER_TEMP/precision-real-input"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Render real audio native baseline and both candidates
+        if: ${{ !cancelled() && steps.prepare-real.outcome == 'success' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $exe = Join-Path $env:RUNNER_TEMP 'precision-lab/PrecisionQualification_artefacts/Release/PrecisionQualification.exe'

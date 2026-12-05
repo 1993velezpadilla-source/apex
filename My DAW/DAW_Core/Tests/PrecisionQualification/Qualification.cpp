@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <random>
 #include <stdexcept>
 #include <vector>
@@ -159,9 +160,11 @@ static void referenceSet(juce::AudioProcessor& p,const juce::String& name,
 int main(int argc,char** argv)
 {
     try {
+        std::cerr<<"QUALIFICATION_START processor_bytes="<<sizeof(Processor)<<" core_bytes="<<sizeof(Core)<<std::endl;
         juce::ScopedJuceInitialiser_GUI init;
         require(argc==2 || argc==4,"Usage: PrecisionQualification output [--authorized-reference VST3-path]");
         const fs::path dir=fs::u8path(argv[1]); fs::create_directories(dir);
+        std::cerr<<"QUALIFICATION_HOST_READY"<<std::endl;
         if(argc==4 && std::string(argv[2])=="--real-audio")
         {
             const auto inputs=fs::u8path(argv[3]);
@@ -182,7 +185,8 @@ int main(int argc,char** argv)
                 wav(dir/(std::string(name)+"-dry.wav"),dry,48000);
                 for(int profile: {0,1,2})
                 {
-                    Processor proc; nativeConfig(proc,0);
+                    auto procOwner=std::make_unique<Processor>();
+                    auto& proc=*procOwner; nativeConfig(proc,0);
                     nativeSet(proc,Threshold,"-18"); nativeSet(proc,Attack,"7"); nativeSet(proc,Release,"200");
                     if(profile) proc.setResearchCleanCalibration(true,profile==2);
                     const auto cap=render(proc,dry,48000,256);
@@ -204,7 +208,10 @@ int main(int argc,char** argv)
         const std::array<const char*,7> kinds{"sine_step","impulse","sine_burst","multitone","white_noise","lowpass_noise","log_sweep"};
         // Positive control: active compression, and independent unity-ratio control.
         const auto probe=stimulus(48000,0);
-        Processor clean,unity;
+        auto cleanOwner=std::make_unique<Processor>();
+        auto& clean=*cleanOwner;
+        auto unityOwner=std::make_unique<Processor>();
+        auto& unity=*unityOwner;
         nativeConfig(clean,0); nativeConfig(unity,0,true);
         const auto c=render(clean,probe,48000,256), u=render(unity,probe,48000,256);
         require(windowDelta(probe,c,48000,1.7,1.9)<-3.0,"Native compression canary failed");
@@ -214,7 +221,8 @@ int main(int argc,char** argv)
             for(int kind=0;kind<int(kinds.size());++kind)
             {
                 const auto dry=stimulus(rate,kind);
-                Processor proc; nativeConfig(proc,style);
+                auto procOwner=std::make_unique<Processor>();
+                auto& proc=*procOwner; nativeConfig(proc,style);
                 const auto cap=render(proc,dry,rate,block);
                 csv<<rate<<','<<block<<','<<kStyleNames[size_t(style)]<<','<<kinds[size_t(kind)]<<','
                    <<cap.latency<<','<<windowDelta(dry,cap,rate,.7,.9)<<','
@@ -246,7 +254,8 @@ int main(int argc,char** argv)
             }
             for(int attack: {1,10,50}) for(int release: {40,120,400})
             {
-                Processor proc; nativeConfig(proc,0);
+                auto procOwner=std::make_unique<Processor>();
+                auto& proc=*procOwner; nativeConfig(proc,0);
                 nativeSet(proc,Attack,juce::String(attack));
                 nativeSet(proc,Release,juce::String(release));
                 const auto cap=render(proc,dry,48000,256);
@@ -280,7 +289,8 @@ int main(int argc,char** argv)
             }
             for(int attack: {1,10,50})
             {
-                Processor proc; nativeConfig(proc,0);
+                auto procOwner=std::make_unique<Processor>();
+                auto& proc=*procOwner; nativeConfig(proc,0);
                 nativeSet(proc,Attack,juce::String(attack));
                 nativeSet(proc,Release,"120");
                 const auto cap=render(proc,dry,48000,256);
@@ -314,7 +324,8 @@ int main(int argc,char** argv)
             }
             for(int attack: {1,10,50})
             {
-                Processor proc; nativeConfig(proc,0);
+                auto procOwner=std::make_unique<Processor>();
+                auto& proc=*procOwner; nativeConfig(proc,0);
                 nativeSet(proc,Attack,juce::String(attack*attackScale,6));
                 nativeSet(proc,Release,juce::String(120.0*releaseScale,6));
                 nativeSet(proc,Threshold,juce::String(-24.0+offset,6));
@@ -353,7 +364,8 @@ int main(int argc,char** argv)
             }
             for(int profile: {0,1,2})
             {
-                Processor proc; nativeConfig(proc,0);
+                auto procOwner=std::make_unique<Processor>();
+                auto& proc=*procOwner; nativeConfig(proc,0);
                 nativeSet(proc,Ratio,juce::String(ratio));
                 nativeSet(proc,Threshold,profile==1?"-17.25":"-18");
                 nativeSet(proc,Attack,profile?"3.5":"7");
@@ -400,7 +412,10 @@ int main(int argc,char** argv)
         for(int rate: {44100,48000,96000}) for(int block: {64,256,1024})
         {
             const auto dry=stimulus(rate,0);
-            Processor mapped,integrated;
+            auto mappedOwner=std::make_unique<Processor>();
+            auto& mapped=*mappedOwner;
+            auto integratedOwner=std::make_unique<Processor>();
+            auto& integrated=*integratedOwner;
             nativeConfig(mapped,0); nativeConfig(integrated,0);
             nativeSet(mapped,Attack,"5"); nativeSet(mapped,Release,"60");
             nativeSet(mapped,Threshold,"-23.25");
@@ -413,19 +428,25 @@ int main(int argc,char** argv)
             const auto delta=pcmDelta(a,b);
             require(delta<=2e-5,"Integrated candidate differs from manual calibration");
             integration<<"candidate_"<<rate<<'_'<<block<<','<<delta<<','<<b.latency<<'\n';
-            Processor restored;
+            auto restoredOwner=std::make_unique<Processor>();
+            auto& restored=*restoredOwner;
             restored.setStateInformation(before.getData(),int(before.getSize()));
-            Processor legacy; nativeConfig(legacy,0);
+            auto legacyOwner=std::make_unique<Processor>();
+            auto& legacy=*legacyOwner; nativeConfig(legacy,0);
             require(pcmDelta(render(restored,dry,rate,block),render(legacy,dry,rate,block))==0,
                     "Legacy state recall changed");
-            Processor unity; nativeConfig(unity,0,true); unity.setResearchCleanCalibration(true);
+            auto unityOwner=std::make_unique<Processor>();
+            auto& unity=*unityOwner; nativeConfig(unity,0,true); unity.setResearchCleanCalibration(true);
             const auto u=render(unity,dry,rate,block);
             require(std::abs(windowDelta(dry,u,rate,1.7,1.9))<0.01,"Integrated unity canary failed");
             ++integratedCases;
         }
         for(int style=1;style<14;++style)
         {
-            Processor a,b; nativeConfig(a,style); nativeConfig(b,style);
+            auto aOwner=std::make_unique<Processor>();
+            auto& a=*aOwner;
+            auto bOwner=std::make_unique<Processor>();
+            auto& b=*bOwner; nativeConfig(a,style); nativeConfig(b,style);
             b.setResearchCleanCalibration(true);
             const auto ca=render(a,probe,48000,256),cb=render(b,probe,48000,256);
             const auto delta=pcmDelta(ca,cb);
@@ -435,7 +456,10 @@ int main(int argc,char** argv)
         }
         for(int parameter: {AutoThreshold,AutoRelease,AutoGain,Character})
         {
-            Processor a,b; nativeConfig(a,0); nativeConfig(b,0);
+            auto aOwner=std::make_unique<Processor>();
+            auto& a=*aOwner;
+            auto bOwner=std::make_unique<Processor>();
+            auto& b=*bOwner; nativeConfig(a,0); nativeConfig(b,0);
             const auto setting=parameter==Character?"Tube":"On";
             nativeSet(a,parameter,setting); nativeSet(b,parameter,setting);
             b.setResearchCleanCalibration(true);
@@ -454,7 +478,10 @@ int main(int argc,char** argv)
         {
             Audio dry;
             for(auto& ch:dry) ch.resize(48000*3,float(std::pow(10.,level/20.)));
-            Processor a,b; nativeConfig(a,0); nativeConfig(b,0); b.setResearchCleanCalibration(true);
+            auto aOwner=std::make_unique<Processor>();
+            auto& a=*aOwner;
+            auto bOwner=std::make_unique<Processor>();
+            auto& b=*bOwner; nativeConfig(a,0); nativeConfig(b,0); b.setResearchCleanCalibration(true);
             const auto ca=render(a,dry,48000,256),cb=render(b,dry,48000,256);
             const auto ga=windowDelta(dry,ca,48000,2.7,2.9),gb=windowDelta(dry,cb,48000,2.7,2.9);
             const auto theory=-.75*std::max(0.,level+24.);
@@ -473,7 +500,10 @@ int main(int argc,char** argv)
         for(int rate: {44100,48000,96000}) for(int block: {64,256,1024})
         {
             const auto dry=stimulus(rate,0);
-            Processor mapped,integrated;
+            auto mappedOwner=std::make_unique<Processor>();
+            auto& mapped=*mappedOwner;
+            auto integratedOwner=std::make_unique<Processor>();
+            auto& integrated=*integratedOwner;
             nativeConfig(mapped,0); nativeConfig(integrated,0);
             nativeSet(mapped,Attack,"5"); nativeSet(mapped,Release,"60");
             integrated.setResearchCleanCalibration(true,false);
@@ -485,7 +515,8 @@ int main(int argc,char** argv)
         }
         const auto automatedRender=[&](bool integrated,int rate,int block)
         {
-            Processor proc; nativeConfig(proc,0);
+            auto procOwner=std::make_unique<Processor>();
+            auto& proc=*procOwner; nativeConfig(proc,0);
             if(integrated) proc.setResearchCleanCalibration(true,false);
             auto settings=[&](int segment)
             {
@@ -531,7 +562,10 @@ int main(int argc,char** argv)
         {
             Audio dry;
             for(auto& ch:dry) ch.resize(48000*3,float(std::pow(10.,level/20.)));
-            Processor a,b; nativeConfig(a,0); nativeConfig(b,0);
+            auto aOwner=std::make_unique<Processor>();
+            auto& a=*aOwner;
+            auto bOwner=std::make_unique<Processor>();
+            auto& b=*bOwner; nativeConfig(a,0); nativeConfig(b,0);
             b.setResearchCleanCalibration(true,false);
             const auto ca=render(a,dry,48000,256),cb=render(b,dry,48000,256);
             const auto ga=windowDelta(dry,ca,48000,2.7,2.9),gb=windowDelta(dry,cb,48000,2.7,2.9);
