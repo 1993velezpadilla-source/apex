@@ -1,0 +1,71 @@
+﻿{
+    "schema":  "apex.silver.audio-compare/1",
+    "generated_utc":  "2026-12-03T19:45:59.7971317Z",
+    "note":  "Core harness vs Silver wet WAV; zero-latency rows align the reference by 87 samples.",
+    "rows":  [
+                 {
+                     "name":  "sine_pr050_comp",
+                     "zero_latency":  false,
+                     "latency_samples":  87,
+                     "core_vs_reference_rms_db":  0.496,
+                     "null_residual_db":  -23.823,
+                     "correlation":  0.999671
+                 },
+                 {
+                     "name":  "sine_pr050_comp",
+                     "zero_latency":  true,
+                     "latency_samples":  0,
+                     "core_vs_reference_rms_db":  0.496,
+                     "null_residual_db":  -23.823,
+                     "correlation":  0.999671
+                 },
+                 {
+                     "name":  "sine_pr100_limit",
+                     "zero_latency":  false,
+                     "latency_samples":  87,
+                     "core_vs_reference_rms_db":  0.105,
+                     "null_residual_db":  -27.218,
+                     "correlation":  0.999135
+                 },
+                 {
+                     "name":  "sine_pr100_limit",
+                     "zero_latency":  true,
+                     "latency_samples":  0,
+                     "core_vs_reference_rms_db":  0.105,
+                     "null_residual_db":  -27.218,
+                     "correlation":  0.999135
+                 },
+                 {
+                     "name":  "recgate_pr050_comp",
+                     "zero_latency":  false,
+                     "latency_samples":  87,
+                     "core_vs_reference_rms_db":  0.112,
+                     "null_residual_db":  -27.655,
+                     "correlation":  0.999236
+                 },
+                 {
+                     "name":  "recgate_pr050_comp",
+                     "zero_latency":  true,
+                     "latency_samples":  0,
+                     "core_vs_reference_rms_db":  0.110,
+                     "null_residual_db":  -27.655,
+                     "correlation":  0.999236
+                 },
+                 {
+                     "name":  "recgate_pr100_limit",
+                     "zero_latency":  false,
+                     "latency_samples":  87,
+                     "core_vs_reference_rms_db":  0.581,
+                     "null_residual_db":  -10.889,
+                     "correlation":  0.964133
+                 },
+                 {
+                     "name":  "recgate_pr100_limit",
+                     "zero_latency":  true,
+                     "latency_samples":  0,
+                     "core_vs_reference_rms_db":  0.581,
+                     "null_residual_db":  -10.889,
+                     "correlation":  0.964133
+                 }
+             ]
+}

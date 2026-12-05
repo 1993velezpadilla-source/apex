@@ -1,0 +1,18 @@
+{
+  "schema": "apex.stage123.color-trim/1",
+  "pr100_limit_recgate": {
+    "target": "Color-on null",
+    "trim_db": [-1.0, -0.5, 0.0, 0.5, 1.0],
+    "null_db": [-12.05, -12.94, -13.59, -13.73, -13.22],
+    "best_trim_db": 0.5,
+    "color_off_null_db": -20.13
+  },
+  "pr050_comp_recgate": {
+    "trim_db": [0.0, 0.25, 0.5, 0.75, 1.0],
+    "null_db": [-26.86, -24.33, -21.43, -18.95, -16.89],
+    "best_trim_db": 0.0
+  },
+  "accepted": "PR-dependent color makeup: 0 dB below PR 0.5, rising to +0.5 dB at PR 1.0.",
+  "rejected": "Universal color makeup; it harms PR 0.5 and fundamental accuracy.",
+  "result": "Color-on PR 1.0 Limit improved to -13.73 dB; PR 0.5 remains -26.86 dB; Color off unchanged."
+}

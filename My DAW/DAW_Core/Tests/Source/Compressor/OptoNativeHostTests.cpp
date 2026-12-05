@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "../../../Source/PluginHostCore/ApexNativePluginFormat.h"
 #include "../../../Source/CompressorCore/ApexOptoLevelerProcessor.h"
+#include "../../../Source/CompressorCore/ApexOptoVuScale.h"
 #include "../../../Source/PluginHostCore/PluginChainCore.h"
 #include "../../../Source/PluginHostCore/HostPlayheadCore.h"
 #include <cmath>
@@ -837,12 +838,56 @@ public:
         expect(processor->isBusesLayoutSupported(stereoLayout));
         expectEquals(base->getParameters().size(),(int)ParameterCount);
 
+        beginTest("Silver-style fresh instance uses integrated Color and nominal makeup");
+        {
+            OptoProcessor fresh;
+            using namespace APEX::Compressor;
+            expectWithinAbsoluteError(fresh.getParameterAt(PeakReduction).getUnits(),25.f,.001f);
+            expectWithinAbsoluteError(fresh.getParameterAt(Gain).getUnits(),14.5f,.001f);
+            expectWithinAbsoluteError(fresh.getParameterAt(Mix).getUnits(),100.f,.001f);
+            expectWithinAbsoluteError(fresh.getParameterAt(ColorEnabled).getUnits(),1.f,.001f);
+            expectWithinAbsoluteError(fresh.getParameterAt(Bypass).getUnits(),0.f,.001f);
+            fresh.prepareToPlay(48000,128);
+            juce::AudioBuffer<float> input(2,128);
+            juce::MidiBuffer events;
+            double inEnergy=0.0,outEnergy=0.0;
+            for(int block=0;block<300;++block)
+            {
+                for(int n=0;n<128;++n)
+                {
+                    const auto x=.01f*std::sin(float((block*128+n)*6.283185307179586*1000.0/48000.0));
+                    input.setSample(0,n,x); input.setSample(1,n,x);
+                    if(block>=250) inEnergy+=double(x)*x;
+                }
+                fresh.processBlock(input,events);
+                if(block>=250) for(int n=0;n<128;++n)
+                {
+                    const double y=input.getSample(0,n);
+                    outEnergy+=y*y;
+                }
+            }
+            expectWithinAbsoluteError(10.0*std::log10(outEnergy/inEnergy),14.5,0.5,
+                                      "Factory gain matches quiet measured reference");
+            fresh.releaseResources();
+            // Old projects explicitly saved with clean/low-gain settings must recall unchanged.
+            fresh.getParameterAt(ColorEnabled).setValue(0.f);
+            fresh.getParameterAt(Gain).setValue(0.f);
+            fresh.getParameterAt(PeakReduction).setValue(0.f);
+            juce::MemoryBlock legacy;
+            fresh.getStateInformation(legacy);
+            OptoProcessor reopened;
+            reopened.setStateInformation(legacy.getData(),int(legacy.getSize()));
+            expectWithinAbsoluteError(reopened.getParameterAt(ColorEnabled).getUnits(),0.f,.001f);
+            expectWithinAbsoluteError(reopened.getParameterAt(Gain).getUnits(),0.f,.001f);
+            expectWithinAbsoluteError(reopened.getParameterAt(PeakReduction).getUnits(),0.f,.001f);
+        }
+
         beginTest("Stable parameter IDs for APEX automation and dry/wet contract");
         for (int i=0;i<ParameterCount;++i)
         {
             auto* named=dynamic_cast<juce::AudioProcessorParameterWithID*>(
                 base->getParameters()[i]);
-            expect(named != nullptr, "all nine params support stable host IDs");
+            expect(named != nullptr, "all ten params support stable host IDs");
         }
         beginTest("A single optical plugin exposes three host-automatable voicings");
         auto& voice=processor->getParameterAt(APEX::Compressor::Voicing);
@@ -868,6 +913,14 @@ public:
             stereo.setSample(1,sample,-0.24f);
         }
         juce::MidiBuffer midi;
+        // Reference mode reports algorithmic latency; prime the delay line and
+        // verify the second block, which is fully populated by the first constant block.
+        base->processBlock(stereo,midi);
+        for (int sample=0;sample<128;++sample)
+        {
+            stereo.setSample(0,sample,0.67f);
+            stereo.setSample(1,sample,-0.24f);
+        }
         base->processBlock(stereo,midi);
         for (int sample=0;sample<128;++sample)
         {
@@ -876,6 +929,34 @@ public:
         }
         base->releaseResources();
 
+        beginTest("Classic VU scale shares nonlinear voltage mapping across GR and output");
+        {
+            using VU=APEX::Compressor::OptoVuScale;
+            expectWithinAbsoluteError(VU::deflection(0.0f),0.7079458f,1.e-6f);
+            expectWithinAbsoluteError(VU::deflection(3.0f),1.0f,1.e-6f);
+            expectWithinAbsoluteError(VU::gainReduction(3.0f),0.5011872f,1.e-6f);
+            expectWithinAbsoluteError(VU::gainReduction(6.0f),0.3548134f,1.e-6f);
+            expectWithinAbsoluteError(VU::gainReduction(9.0f),0.2511886f,1.e-6f);
+            expectWithinAbsoluteError(VU::output(-12.0f,1),VU::deflection(0.0f),1.e-6f);
+            expectWithinAbsoluteError(VU::output(-6.0f,2),VU::deflection(0.0f),1.e-6f);
+            expectWithinAbsoluteError(VU::output(-9.0f,1),1.0f,1.e-6f);
+            expectWithinAbsoluteError(VU::deflection(99.0f),1.0f,1.e-6f);
+            expect(VU::deflection(-120.0f)<1.e-5f);
+            expectEquals(static_cast<int>(VU::labels.size()),11);
+            float previous=0.0f;
+            for(const int db:VU::labels)
+            {
+                const auto position=VU::deflection(static_cast<float>(db));
+                expect(position>previous,"Meter labels must increase strictly");
+                if(db<=0)
+                    expectWithinAbsoluteError(VU::gainReduction(static_cast<float>(-db)),position,1.e-6f);
+                previous=position;
+            }
+            expect(VU::angle(VU::deflection(0.0f))>0.0f);
+            expect(VU::deflection(0.0f)-VU::deflection(-1.0f)
+                   >VU::deflection(-19.0f)-VU::deflection(-20.0f));
+        }
+
         beginTest("Rack GUI constructs, scales and renders nonempty hardware face");
         {
             auto editor=std::unique_ptr<juce::AudioProcessorEditor>(processor->createEditor());
@@ -883,16 +964,15 @@ public:
             if(editor)
             {
                 expectEquals(editor->getWidth(),1040);
-                expectEquals(editor->getHeight(),780);
-                expectEquals(editor->getWidth()*3,editor->getHeight()*4,
-                             "Opto 2A initial editor is 4:3");
-                expect(editor->getNumChildComponents()>=10,
-                       "Gain/Peak/VU selector/Limit/Power/parallel/key/color controls");
+                expectEquals(editor->getHeight(),280);
+                expect(editor->getWidth()>editor->getHeight(),
+                       "Desktop Opto opens as a compact horizontal rack");
+                expect(editor->getNumChildComponents()>=6,"five main controls and readout; framework resize handle allowed");
                 // JUCE 8 defaults to GPU-backed Direct2D native images on Windows.
                 // Headless GitHub runner has no render peer; queued GPU draw
                 // commands produced a fully transparent 1040x780 PNG.
                 // Force CPU-backed image for deterministic screenshot tests.
-                juce::Image screenshot(juce::Image::ARGB,1040,780,true,
+                juce::Image screenshot(juce::Image::ARGB,1040,280,true,
                                         juce::SoftwareImageType{});
                 juce::Graphics graphics(screenshot);
                 // This editor is deliberately NOT attached to a desktop
@@ -915,14 +995,11 @@ public:
                         static_cast<float>(area.getX()), static_cast<float>(area.getY())));
                     child->paint(graphics);
                 }
-                // The original 1040x380 analogue face is centred (200 px
-                // top offset), never nonuniformly stretched to fill 4:3.
-                const auto metal=screenshot.getPixelAt(195,348);
-                const auto lcd=screenshot.getPixelAt(512,310);
-                const auto strip=screenshot.getPixelAt(25,544);
+                // Compact landscape face uses its complete native canvas.
+                const auto metal=screenshot.getPixelAt(195,148);
+                const auto lcd=screenshot.getPixelAt(512,110);
                 expect(metal.getBrightness()>0.32f,"rack must have silver metal chassis");
                 expect(lcd.getRed()>lcd.getBlue(),"VU meter must have amber glass");
-                expect(strip.getBrightness()<0.30f,"APEX extra controls remain separate");
                 const auto countEyePink=[&screenshot](juce::Rectangle<int> bounds)
                 {
                     int pixels=0;
@@ -937,15 +1014,15 @@ public:
                         }
                     return pixels;
                 };
-                expect(countEyePink({143,492,128,38})>15,
-                       "canonical magenta eye visible beside bottom APEX wordmark");
-                expectEquals(countEyePink({852,248,130,45}),0,
+                expect(countEyePink({53,96,58,30})>15,
+                       "canonical magenta eye remains on the main face");
+                expectEquals(countEyePink({852,48,130,45}),0,
                              "VU selector's former eye-overlay area stays clean");
                 const auto screenshots=juce::File::getCurrentWorkingDirectory()
                     .getChildFile("evidence").getChildFile("opto2a_gui");
                 if(screenshots.createDirectory().wasOk())
                 {
-                    const auto name=screenshots.getChildFile("apex_opto2a_reference_face_1040x780_eye_footer.png");
+                    const auto name=screenshots.getChildFile("apex_opto2a_landscape_1040x280.png");
                     auto stream=name.createOutputStream();
                     if(stream!=nullptr)
                     {
@@ -955,12 +1032,66 @@ public:
                         stream->flush();
                     }
                 }
+                beginTest("Opto single face in landscape and portrait with no Advanced drawer");
+                const auto control=[&](const char* name)->juce::Component*
+                {
+                    for(int i=0;i<editor->getNumChildComponents();++i)
+                        if(auto* c=editor->getChildComponent(i))
+                            if(c->getName()==name) return c;
+                    return nullptr;
+                };
+                for(const auto* name: {"ADVANCED CONTROLS","PARALLEL MIX","EMPHASIS / KEY",
+                    "COLOR DRIVE","TUBE COLOR EXPERIMENTAL","OPTICAL VOICE","ZERO-LATENCY MONITORING"})
+                    expect(control(name)==nullptr,juce::String(name)+" must not be a GUI child");
+                auto* gainKnob=control("GAIN");
+                auto* peakKnob=control("PEAK REDUCTION");
+                expect(gainKnob!=nullptr && peakKnob!=nullptr);
+                if(gainKnob && peakKnob)
+                {
+                    expect(gainKnob->getX()<peakKnob->getX());
+                    editor->setSize(300,550);
+                    expect(gainKnob->getBounds().getCentreX()==peakKnob->getBounds().getCentreX());
+                    expect(gainKnob->getBottom()<=peakKnob->getY(),"Portrait knobs stack vertically");
+                    for(int i=0;i<editor->getNumChildComponents();++i)
+                    {
+                        auto* c=editor->getChildComponent(i);
+                        if(c && c->isVisible())
+                            expect(editor->getLocalBounds().contains(c->getBounds()));
+                    }
+                    const auto savePortrait=[&](const char* fileName)
+                    {
+                        juce::Image image(juce::Image::ARGB,300,550,true,juce::SoftwareImageType{});
+                        juce::Graphics gr(image);
+                        editor->paint(gr);
+                        for(int i=0;i<editor->getNumChildComponents();++i)
+                        {
+                            auto* child=editor->getChildComponent(i);
+                            if(!child || !child->isVisible()) continue;
+                            const auto area=child->getBounds();
+                            juce::Graphics::ScopedSaveState guard(gr);
+                            gr.reduceClipRegion(area);
+                            gr.addTransform(juce::AffineTransform::translation(
+                                static_cast<float>(area.getX()),static_cast<float>(area.getY())));
+                            child->paint(gr);
+                        }
+                        if(screenshots.createDirectory().wasOk())
+                        {
+                            auto stream=screenshots.getChildFile(fileName).createOutputStream();
+                            if(stream)
+                            {
+                                juce::PNGImageFormat format;
+                                expect(format.writeImageToStream(image,*stream));
+                            }
+                        }
+                    };
+                    savePortrait("apex_opto2a_portrait_300x550.png");
+                }
                 editor->setSize(780,585);
                 expectEquals(editor->getWidth(),780);
                 expectEquals(editor->getHeight(),585);
-                expect(editor->getNumChildComponents()>=10,"responsive resize keeps real controls");
+                expect(editor->getNumChildComponents()>=6,"five main controls and readout; framework resize handle allowed");
 
-                beginTest("Six touch-friendly rotary knobs expose live values while dragging");
+                beginTest("Three touch-friendly rotary knobs expose live values while dragging");
                 juce::Label* readout=nullptr;
                 for(int n=0;n<editor->getNumChildComponents();++n)
                 {
@@ -976,9 +1107,6 @@ public:
                     const Probe probes[]={
                         {"GAIN",12.5,"GAIN  12.5 dB"},
                         {"PEAK REDUCTION",42.0,"PEAK  42.0"},
-                        {"PARALLEL MIX",67.5,"MIX  67.5 %"},
-                        {"EMPHASIS / KEY",80.0,"KEY  80.0 %"},
-                        {"COLOR DRIVE",2.25,"DRIVE  2.25 x"},
                         {"METER MODE",2.0,"VU  OUTPUT +10"}
                     };
                     for(const auto& probe:probes)
@@ -1051,6 +1179,89 @@ public:
         expectEquals(static_cast<int>(restored.getParameterAt(
             APEX::Compressor::Voicing).getUnits()),2,
             "FAST/CLASSIC/SLOW must survive session save-close-reopen");
+
+        beginTest("Opto monitoring deferral, cancellation, continuity and reprepare");
+        {
+            DAW::HostPlayheadCore playhead;
+            DAW::PluginTransportSnapshot transport;
+            transport.sampleRate=48000.0;
+            transport.isPlaying=true;
+            playhead.updateSnapshot(transport);
+            OptoProcessor live;
+            live.setPlayHead(&playhead);
+            auto& monitoring=live.getParameterAt(APEX::Compressor::Monitoring);
+            monitoring.setValue(0.f);
+            live.getParameterAt(APEX::Compressor::Mix).setValue(0.f);
+            live.prepareToPlay(48000.0,128);
+            juce::AudioBuffer<float> audio(2,128);
+            juce::MidiBuffer events;
+            const auto processConstant=[&]()
+            {
+                for(int n=0;n<audio.getNumSamples();++n)
+                {
+                    audio.setSample(0,n,0.45f);
+                    audio.setSample(1,n,-0.25f);
+                }
+                live.processBlock(audio,events);
+            };
+            expectEquals(live.getLatencySamples(),87);
+            processConstant(); // prime the reference delay
+            monitoring.setValue(1.f);
+            processConstant();
+            expect(live.isMonitoringModePendingStop());
+            expectEquals(live.getLatencySamples(),87);
+            monitoring.setValue(0.f);
+            processConstant();
+            expect(!live.isMonitoringModePendingStop(),
+                   "Returning to the active mode must cancel immediately");
+            transport.isPlaying=false;
+            playhead.updateSnapshot(transport);
+            processConstant();
+            expectEquals(live.getLatencySamples(),87);
+            for(int n=0;n<audio.getNumSamples();++n)
+            {
+                expectWithinAbsoluteError(audio.getSample(0,n),0.45f,1.e-6f);
+                expectWithinAbsoluteError(audio.getSample(1,n),-0.25f,1.e-6f);
+            }
+            transport.isRecording=true;
+            playhead.updateSnapshot(transport);
+            monitoring.setValue(1.f);
+            processConstant();
+            expect(live.isMonitoringModePendingStop());
+            expectEquals(live.getLatencySamples(),87,
+                         "Recording must defer a latency change even without PLAY");
+            transport.isRecording=false;
+            playhead.updateSnapshot(transport);
+            processConstant();
+            expect(!live.isMonitoringModePendingStop());
+            expectEquals(live.getLatencySamples(),0);
+            expectWithinAbsoluteError(audio.getSample(0,0),0.45f,1.e-6f);
+            juce::MemoryBlock monitorState;
+            live.getStateInformation(monitorState);
+            OptoProcessor restoredMonitor;
+            restoredMonitor.setStateInformation(monitorState.getData(),
+                                               static_cast<int>(monitorState.getSize()));
+            restoredMonitor.prepareToPlay(48000.0,128);
+            expectEquals(restoredMonitor.getLatencySamples(),0);
+            expect(!restoredMonitor.isMonitoringModePendingStop());
+            restoredMonitor.releaseResources();
+
+            transport.isPlaying=true;
+            playhead.updateSnapshot(transport);
+            monitoring.setValue(0.f);
+            processConstant();
+            expect(live.isMonitoringModePendingStop());
+            expectEquals(live.getLatencySamples(),0);
+            live.releaseResources();
+            transport.isPlaying=false;
+            playhead.updateSnapshot(transport);
+            live.prepareToPlay(48000.0,128);
+            expectEquals(live.getLatencySamples(),87);
+            expect(!live.isMonitoringModePendingStop(),
+                   "A new preparation consumes the requested mode and clears stale state");
+            live.releaseResources();
+            live.setPlayHead(nullptr);
+        }
 
         beginTest("Actual APEX PluginChain insert/process/save/reopen with native Opto 2A");
         {
