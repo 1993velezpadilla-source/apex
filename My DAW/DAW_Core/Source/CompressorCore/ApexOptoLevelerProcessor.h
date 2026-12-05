@@ -109,13 +109,16 @@ public:
             .withInput("Input", juce::AudioChannelSet::stereo(), true)
             .withOutput("Output", juce::AudioChannelSet::stereo(), true))
     {
-        add(PeakReduction, "opto.peak", "Peak Reduction", 0, 100, 0);
-        add(Gain, "opto.gain", "Gain (dB)", 0, 29, 0);
+        // Factory candidate based on Stage 116 nominal control positions and
+        // measured +14.5 dB makeup. Vocal ABX qualification is still pending.
+        // Keep the existing host parameter IDs and normalized ranges intact.
+        add(PeakReduction, "opto.peak", "Peak Reduction", 0, 100, 25);
+        add(Gain, "opto.gain", "Gain (dB)", 0, 29, 14.5f);
         add(Mix, "opto.mix", "Parallel Mix", 0, 100, 100);
         add(Emphasis, "opto.emphasis", "Sidechain Emphasis", 0, 100, 100);
         add(ColorDrive, "opto.drive", "Color Drive", 0.25f, 4.0f, 1.0f);
         add(Limit, "opto.limit", "Limit", 0, 1, 0, true);
-        add(ColorEnabled, "opto.color", "Color (Experimental)", 0, 1, 0, true);
+        add(ColorEnabled, "opto.color", "Color", 0, 1, 1, true);
         add(Bypass, "opto.bypass", "Bypass", 0, 1, 0, true);
         add(Voicing, "opto.voice", "Optical Voice", 0, 2, 1, false, 3);
         add(Monitoring, "opto.monitor", "Zero-Latency Monitoring", 0, 1, 0, true);

@@ -83,13 +83,8 @@ public:
         setLookAndFeel(&lookAndFeel_);
         configureRotary(gain_,Gain,"GAIN",0.0,29.0);
         configureRotary(peak_,PeakReduction,"PEAK REDUCTION",0.0,100.0);
-        configureRotary(mix_,Mix,"PARALLEL MIX",0.0,100.0);
-        configureRotary(emphasis_,Emphasis,"EMPHASIS / KEY",0.0,100.0);
-        configureRotary(drive_,ColorDrive,"COLOR DRIVE",0.25,4.0);
         configureSwitch(limit_,Limit,false,"COMPRESS / LIMIT");
         configureSwitch(power_,Bypass,true,"POWER");
-        configureSwitch(color_,ColorEnabled,false,"TUBE COLOR EXPERIMENTAL");
-        configureSwitch(monitor_,Monitoring,false,"ZERO-LATENCY MONITORING");
         meterMode_.setName("METER MODE");
         meterMode_.setTooltip("Meter mode: Gain Reduction, Output +4, Output +10");
         meterMode_.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
@@ -111,26 +106,7 @@ public:
         };
         addAndMakeVisible(meterMode_);
 
-        // Three APEX-original optical responses inside ONE processor. Host
-        // automation and saved sessions own this choice, not a GUI-only flag.
-        voice_.setName("OPTICAL VOICE");
-        voice_.setTooltip("Optical response: FAST / CLASSIC / SLOW");
-        voice_.addItem("FAST",1);
-        voice_.addItem("CLASSIC",2);
-        voice_.addItem("SLOW",3);
-        voice_.setSelectedId(static_cast<int>(
-            processor_.getParameterAt(Voicing).getUnits())+1,
-            juce::dontSendNotification);
-        voice_.onChange=[this] {
-            auto& parameter=processor_.getParameterAt(Voicing);
-            parameter.beginChangeGesture();
-            parameter.setValueNotifyingHost(parameter.toNormalised(
-                static_cast<float>(juce::jlimit(1,3,voice_.getSelectedId())-1)));
-            parameter.endChangeGesture();
-        };
-        addAndMakeVisible(voice_);
-
-        // One real, touch-safe value readout shared by all six rotary knobs.
+        // One real, touch-safe value readout shared by the three rotary knobs.
         // It is a non-intercepting child (not a desktop tooltip), so the
         // performer can read the value on touchscreens as well as with a mouse
         // without losing slider drag capture or automation gestures.
@@ -149,19 +125,6 @@ public:
 
         setOpaque(true);
         setResizable(true,true);
-        advanced_.setName("ADVANCED CONTROLS");
-        advanced_.setClickingTogglesState(true);
-        advanced_.setToggleState(true,juce::dontSendNotification);
-        advanced_.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff202534));
-        advanced_.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff38243d));
-        advanced_.onClick=[this] {
-            advancedOpen_=advanced_.getToggleState();
-            if(!advancedOpen_)
-                valueReadout_.setVisible(false);
-            resized();
-            repaint();
-        };
-        addAndMakeVisible(advanced_);
         setResizeLimits(200,260,2080,1560);
         getConstrainer()->setFixedAspectRatio(0.0);
        #if JUCE_ANDROID
@@ -170,16 +133,14 @@ public:
             const auto area=display->userArea;
             if(area.getHeight()>area.getWidth())
             {
-                advancedOpen_=false;
-                advanced_.setToggleState(false,juce::dontSendNotification);
                 setSize(juce::jlimit(200,340,juce::roundToInt(area.getWidth()*0.72f)),
-                        juce::jlimit(280,590,area.getHeight()-100));
+                        juce::jlimit(280,550,area.getHeight()-100));
             }
-            else setSize(1040,410);
+            else setSize(1040,280);
         }
         else setSize(320,550);
        #else
-        setSize(1040,410);
+        setSize(1040,280);
        #endif
         startTimerHz(30);
     }
@@ -202,33 +163,17 @@ public:
         {
             drawPortraitChassis(g);
             drawMeter(g,22,58,276,145);
-            if(advancedOpen_) drawPortraitAdvanced(g);
         }
         else
         {
             drawChassis(g);
             drawMeter(g,405,45,231,153);
-            if(advancedOpen_)
-            {
-                g.saveState();
-                g.addTransform(juce::AffineTransform::translation(0.0f,30.0f));
-                drawBubblegumStrip(g);
-                APEX::Branding::EvoEyeStamp::paint(g,{143.0f,292.0f,128.0f,38.0f});
-                g.restoreState();
-            }
         }
         g.restoreState();
     }
 
     void resized() override
     {
-        advanced_.setButtonText(advancedOpen_ ? "ADVANCED CONTROLS  -" : "ADVANCED CONTROLS  +");
-        voice_.setVisible(advancedOpen_);
-        monitor_.setVisible(advancedOpen_);
-        mix_.setVisible(advancedOpen_);
-        emphasis_.setVisible(advancedOpen_);
-        drive_.setVisible(advancedOpen_);
-        color_.setVisible(advancedOpen_);
         if(isPortrait())
         {
             gain_.setBounds(faceRect(105,279,110,110));
@@ -236,13 +181,6 @@ public:
             limit_.setBounds(faceRect(23,227,74,48));
             meterMode_.setBounds(faceRect(124,225,72,48));
             power_.setBounds(faceRect(225,227,70,48));
-            advanced_.setBounds(faceRect(5,552,310,32));
-            voice_.setBounds(faceRect(12,606,136,32));
-            monitor_.setBounds(faceRect(184,606,116,32));
-            mix_.setBounds(faceRect(12,660,67,58));
-            emphasis_.setBounds(faceRect(86,660,67,58));
-            drive_.setBounds(faceRect(160,660,67,58));
-            color_.setBounds(faceRect(234,660,67,58));
         }
         else
         {
@@ -251,13 +189,6 @@ public:
             limit_.setBounds(faceRect(106,158,71,69));
             power_.setBounds(faceRect(876,164,71,69));
             meterMode_.setBounds(faceRect(883,65,75,75));
-            advanced_.setBounds(faceRect(5,283,1030,28));
-            voice_.setBounds(faceRect(322,333,144,31));
-            monitor_.setBounds(faceRect(416,367,48,32));
-            mix_.setBounds(faceRect(499,340,66,55));
-            emphasis_.setBounds(faceRect(663,340,66,55));
-            drive_.setBounds(faceRect(822,340,66,55));
-            color_.setBounds(faceRect(907,330,77,68));
         }
         if(valueReadout_.isVisible() && activeValueControl_!=nullptr)
             positionValueReadout(*activeValueControl_);
@@ -268,8 +199,7 @@ private:
     float faceWidth() const noexcept { return isPortrait()?320.0f:1040.0f; }
     float faceHeight() const noexcept
     {
-        return isPortrait()?(advancedOpen_?738.0f:590.0f)
-                           :(advancedOpen_?410.0f:315.0f);
+        return isPortrait()?550.0f:280.0f;
     }
     float faceScale() const noexcept
     {
@@ -374,6 +304,8 @@ private:
         label(g,"POWER",869,219,81,19,11,juce::Colour(0xff343a40),true);
         label(g,"ON",887,161,43,15,10,juce::Colour(0xff40474e),true);
 
+        APEX::Branding::EvoEyeStamp::paint(g,{53.0f,96.0f,58.0f,30.0f});
+
         // Tiny jewel lamp responds to actual host bypass.
         const bool active=processor_.getParameterAt(Bypass).getUnits()<0.5f;
         g.setColour(active ? juce::Colour(0xfff6928c) : juce::Colour(0xff67666a));
@@ -403,23 +335,6 @@ private:
         label(g,"GAIN",75,390,170,21,15,ink,true);
         dialTicks(g,160,471,55);
         label(g,"PEAK REDUCTION",55,525,210,19,13,ink,true);
-    }
-
-    void drawPortraitAdvanced(juce::Graphics& g)
-    {
-        g.setColour(juce::Colour(0xff101723));
-        g.fillRoundedRectangle(5,588,310,145,8);
-        g.setColour(juce::Colour(0xff9c368b));
-        g.drawRoundedRectangle(5,588,310,145,8,1);
-        const auto ink=juce::Colour(0xffd3dae5);
-        label(g,"VOICE",12,590,136,16,11,ink,true);
-        label(g,"ZERO LATENCY",184,590,116,16,11,ink,true);
-        label(g,processor_.isMonitoringModePendingStop()?"PENDING STOP":"MONITORING",
-              184,637,116,14,9,ink);
-        label(g,"MIX",12,646,67,16,11,ink,true);
-        label(g,"KEY",86,646,67,16,11,ink,true);
-        label(g,"DRIVE",160,646,67,16,11,ink,true);
-        label(g,"COLOR",234,646,67,16,11,ink,true);
     }
 
     void drawMeter(juce::Graphics& g,float x,float y,float w,float h)
@@ -468,29 +383,6 @@ private:
         g.drawLine(pivotX,pivotY,ex,ey,1.8f);
         g.setColour(juce::Colour(0xff4e5351));
         g.fillEllipse(pivotX-6,pivotY-6,12,12);
-    }
-
-    void drawBubblegumStrip(juce::Graphics& g)
-    {
-        g.setColour(juce::Colour(0xff101723));
-        g.fillRoundedRectangle(5,283,1030,92,8);
-        g.setColour(juce::Colour(0xffde348f));
-        g.fillRoundedRectangle(12,288,7,81,2);
-        label(g,"APEX",34,295,100,35,29,juce::Colour(0xfffa4baf),true,
-              juce::Justification::centredLeft);
-        label(g,"ADVANCED CONTROLS",34,333,239,17,11,juce::Colour(0xffc7ced9),true,
-              juce::Justification::centredLeft);
-        label(g,"Vintage face / Modern workflow",34,350,244,14,10,
-              juce::Colour(0xff8997ac),false,juce::Justification::centredLeft);
-        g.setColour(juce::Colour(0xff363d4d));
-        g.drawVerticalLine(310,301,361);
-        label(g,"PARALLEL MIX",478,289,110,15,10,juce::Colour(0xffd3dae5),true);
-        label(g,"KEY EMPHASIS",636,289,120,15,10,juce::Colour(0xffd3dae5),true);
-        label(g,"COLOR DRIVE",797,289,117,15,10,juce::Colour(0xffd3dae5),true);
-        label(g,"COLOR",906,351,101,15,10,juce::Colour(0xffd3dae5),true);
-        label(g,"VOICE",318,289,150,14,10,juce::Colour(0xffd3dae5),true);
-        label(g,processor_.isMonitoringModePendingStop()?"PENDING STOP":"ZERO LATENCY",318,342,98,14,9,
-              juce::Colour(0xffb2a4ba));
     }
 
     juce::String meterLabel() const
@@ -604,9 +496,8 @@ private:
             valueReadout_.setVisible(false);
             valueReadoutHideAtMs_=0.0;
         }
-        const std::array<std::pair<juce::Slider*,int>,5> pairs {{
-            {&gain_,Gain},{&peak_,PeakReduction},{&mix_,Mix},
-            {&emphasis_,Emphasis},{&drive_,ColorDrive}
+        const std::array<std::pair<juce::Slider*,int>,2> pairs {{
+            {&gain_,Gain},{&peak_,PeakReduction}
         }};
         for (const auto& p:pairs)
             if(!p.first->isMouseButtonDown())
@@ -617,15 +508,8 @@ private:
         };
         limit_.setToggleState(value(Limit),juce::dontSendNotification);
         power_.setToggleState(!value(Bypass),juce::dontSendNotification);
-        color_.setToggleState(value(ColorEnabled),juce::dontSendNotification);
-        monitor_.setToggleState(value(Monitoring),juce::dontSendNotification);
         if(!meterMode_.isMouseButtonDown())
             meterMode_.setValue(processor_.getMeterMode(),juce::dontSendNotification);
-        if(!voice_.isMouseButtonDown())
-            voice_.setSelectedId(static_cast<int>(
-                processor_.getParameterAt(Voicing).getUnits())+1,
-                juce::dontSendNotification);
-
         const int mode=processor_.getMeterMode();
         const float target=mode==0
             ? OptoVuScale::gainReduction(processor_.getGainReductionMeterDb())
@@ -640,26 +524,21 @@ private:
         {
             repaint(faceRect(15,51,290,159));
             repaint(faceRect(285,235,25,30));
-            if(advancedOpen_) repaint(faceRect(184,637,116,14));
         }
         else
         {
             repaint(faceRect(392,31,258,181));
             repaint(faceRect(948,192,34,40));
-            if(advancedOpen_) repaint(faceRect(318,372,98,14));
         }
     }
 
     OptoProcessor& processor_;
     OptoRackLookAndFeel lookAndFeel_;
-    juce::Slider gain_,peak_,mix_,emphasis_,drive_,meterMode_;
+    juce::Slider gain_,peak_,meterMode_;
     juce::Label valueReadout_;
     juce::Slider* activeValueControl_ = nullptr; // GUI/message thread only
     double valueReadoutHideAtMs_ = 0.0;
-    juce::ComboBox voice_;
-    juce::ToggleButton limit_,power_,color_,monitor_;
-    juce::TextButton advanced_;
-    bool advancedOpen_=true;
+    juce::ToggleButton limit_,power_;
     int lastMeterMode_=-1;
     float needle_=OptoVuScale::deflection(0.0f);
 };
