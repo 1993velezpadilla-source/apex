@@ -45,19 +45,27 @@ jobs:
         run: .\Scripts\audit_ci_source.ps1 -Stage contracts
       - name: Download and verify pinned dependencies
         run: |
-          if ("${{ github.head_ref || github.ref_name }}".StartsWith('research/rea-v1-45-27')) {
+          if ("${{ github.head_ref || github.ref_name }}".StartsWith('research/rea-v1-45-27-native-fixtures')) {
+            .\Scripts\prepare_ci.ps1 -VerifyGeneratedReproducibility -IsolateSharedFixtures
+          } elseif ("${{ github.head_ref || github.ref_name }}".StartsWith('research/rea-v1-45-27')) {
             .\Scripts\prepare_ci.ps1 -VerifyGeneratedReproducibility
           } else {
             .\Scripts\prepare_ci.ps1
           }
       - name: Verify independent fixture header generation
-        if: startsWith(github.head_ref, 'research/rea-v1-45-27-canonical') || startsWith(github.ref_name, 'research/rea-v1-45-27-canonical')
+        if: startsWith(github.head_ref, 'research/rea-v1-45-27-canonical') || startsWith(github.ref_name, 'research/rea-v1-45-27-canonical') || startsWith(github.head_ref, 'research/rea-v1-45-27-native-fixtures') || startsWith(github.ref_name, 'research/rea-v1-45-27-native-fixtures')
         run: |
           $contract = Get-Content -LiteralPath 'Dependencies/apex-windows-dependencies.json' -Raw | ConvertFrom-Json
           $juce = Join-Path (Get-Location).Path $contract.juce.rootRelativeToRepository
           .\Scripts\verify_isolated_fixture_generation.ps1 -Projucer (Join-Path $juce 'Projucer.exe') -OutputRoot (Join-Path $env:RUNNER_TEMP 'apex-isolated-fixtures')
+      - name: Select verified isolated fixture manifest for native tests
+        if: startsWith(github.head_ref, 'research/rea-v1-45-27-native-fixtures') || startsWith(github.ref_name, 'research/rea-v1-45-27-native-fixtures')
+        run: |
+          $manifests = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'apex-isolated-fixtures') -Recurse -File -Filter 'isolated-fixture-evidence.json')
+          if ($manifests.Count -ne 1) { throw 'Expected one current isolated fixture manifest.' }
+          "APEX_ISOLATED_FIXTURE_MANIFEST=$($manifests[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Preserve isolated fixture identity evidence
-        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-27-canonical') || startsWith(github.ref_name, 'research/rea-v1-45-27-canonical'))
+        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-27-canonical') || startsWith(github.ref_name, 'research/rea-v1-45-27-canonical') || startsWith(github.head_ref, 'research/rea-v1-45-27-native-fixtures') || startsWith(github.ref_name, 'research/rea-v1-45-27-native-fixtures'))
         uses: actions/upload-artifact@v4
         with:
           name: apex-isolated-fixture-identities
