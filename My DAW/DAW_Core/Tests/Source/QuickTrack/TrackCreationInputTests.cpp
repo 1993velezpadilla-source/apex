@@ -3311,6 +3311,94 @@ public:
 };
 static PlaylistStartupSeekProofTests playlistStartupSeekProofTests;
 
+class PlaylistDirectBufferProofTests final : public juce::UnitTest
+{
+public:
+    PlaylistDirectBufferProofTests()
+        : juce::UnitTest("playlist.pitch.steady.direct.buffers","APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Guarded direct buffers preserve PCM, state and overlapping-buffer fallback");
+        using namespace ArrangementEditor;
+        constexpr int callbacks=24;
+        for(double rate:{44100.0,48000.0})
+            for(int frames:{64,128,256})
+                for(int chans:{1,2})
+                    for(int mode=0;mode<3;++mode)
+                        for(bool alias:{false,true})
+                        {
+                            ClipIndependentPitchCore baseline,candidate;
+                            baseline.prepare(rate,512,chans);candidate.prepare(rate,512,chans);
+                            const int length=baseline.maxInputPreRollSamples()+5120;
+                            std::vector<float> a[2],b[2];
+                            for(int ch=0;ch<2;++ch){a[ch].resize(length);b[ch].resize(length);}
+                            std::array<float,256> x[2]{},y[2]{},ramp{};
+                            const float* inA[]{a[0].data(),a[1].data()};
+                            const float* inB[]{b[0].data(),b[1].data()};
+                            float* outA[]{alias?a[0].data():x[0].data(),alias?a[1].data():x[1].data()};
+                            float* outB[]{alias?b[0].data():y[0].data(),alias?b[1].data():y[1].data()};
+                            ClipDirectBufferProfileForTests profile;
+                            int failures=0,compared=0;
+                            int64_t baselineTicks=0,candidateTicks=0;
+                            for(int i=0;i<callbacks;++i)
+                            {
+                                if(i%12==0){baseline.reset();candidate.reset();}
+                                for(int ch=0;ch<chans;++ch)
+                                    for(int j=0;j<length;++j)
+                                        a[ch][j]=b[ch][j]=float(0.17*std::sin((j+i*frames)*(ch?0.061:0.037)));
+                                ClipPitchProcessParams p;
+                                p.sampleRate=int(rate);p.channels=chans;
+                                p.pitchSemitones=mode==0?0.0:(i<12?3.0:-2.0);
+                                p.stretchRatio=mode==0?1.25:1.0;
+                                if(mode==2)
+                                {
+                                    for(int j=0;j<frames;++j)ramp[j]=float(p.pitchSemitones)+0.01f*j;
+                                    p.pitchRampData=ramp.data();p.pitchRampLength=frames;
+                                }
+                                p.startupPreRollSamples=baseline.requiredStartupPreRollSamples(p.stretchRatio);
+                                if(p.startupPreRollSamples!=candidate.requiredStartupPreRollSamples(p.stretchRatio))++failures;
+                                auto q=p;q.directBuffersForTests=true;q.directBufferProfileForTests=&profile;
+                                auto run=[&](bool fast)
+                                {
+                                    const auto start=juce::Time::getHighResolutionTicks();
+                                    if(fast)candidate.processBlock(inB,outB,chans,frames,q);
+                                    else baseline.processBlock(inA,outA,chans,frames,p);
+                                    if(i%12!=0)
+                                    {
+                                        const auto ticks=juce::Time::getHighResolutionTicks()-start;
+                                        if(fast)candidateTicks+=ticks;else baselineTicks+=ticks;
+                                    }
+                                };
+                                run(i%2!=0);run(i%2==0);
+                                for(int ch=0;ch<chans;++ch)
+                                    for(int j=0;j<frames;++j)
+                                    {
+                                        ++compared;
+                                        if(!std::isfinite(outA[ch][j])||!std::isfinite(outB[ch][j])
+                                            ||outA[ch][j]!=outB[ch][j])++failures;
+                                    }
+                                if(baseline.getCurrentPitchFactor()!=candidate.getCurrentPitchFactor()
+                                    ||baseline.activeInputLeadSamples()!=candidate.activeInputLeadSamples()
+                                    ||baseline.latencySamples()!=candidate.latencySamples())++failures;
+                            }
+                            expectEquals(compared,callbacks*frames*chans);
+                            expectEquals(failures,0);
+                            if(alias)expect(profile.bufferedCalls>0);
+                            else {expect(profile.directCalls>0);expectEquals(profile.bufferedCalls,0);}
+                            auto us=[](int64_t ticks){return juce::Time::highResolutionTicksToSeconds(ticks)*1.0e6;};
+                            logMessage("[PLAYLIST-DIRECT-BUFFERS] rate="+juce::String(int(rate))
+                                +" block="+juce::String(frames)+" channels="+juce::String(chans)
+                                +" mode="+juce::String(mode)+" alias="+juce::String(int(alias))
+                                +" callbacks="+juce::String(callbacks)+" compared="+juce::String(compared)
+                                +" direct="+juce::String(profile.directCalls)+" buffered="+juce::String(profile.bufferedCalls)
+                                +" baseline_steady_us="+juce::String(us(baselineTicks),3)
+                                +" candidate_steady_us="+juce::String(us(candidateTicks),3)
+                                +" failures="+juce::String(failures));
+                        }
+    }
+};
+static PlaylistDirectBufferProofTests playlistDirectBufferProofTests;
+
 class PlaylistPreparedStartupProofTests final : public juce::UnitTest
 {
 public:
