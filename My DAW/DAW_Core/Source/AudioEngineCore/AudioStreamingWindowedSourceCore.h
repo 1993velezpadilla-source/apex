@@ -1,5 +1,6 @@
 #pragma once
 #include "AudioStreamingPooledSession.h"
+#include <cstring>
 
 namespace DAW {
 // Experimental bounded raw identity source, NOT the production mixer.
@@ -77,7 +78,8 @@ private:
     {
         const auto offset=int(start-backupStart_);
         for(int i=0;i<count;++i)
-            if(l[i]!=backupL_[offset+i]||r[i]!=backupR_[offset+i])return false;
+            if(std::memcmp(l+i,backupL_.data()+offset+i,sizeof(float))!=0||
+               std::memcmp(r+i,backupR_.data()+offset+i,sizeof(float))!=0)return false;
         return true;
     }
     Session& session_;
