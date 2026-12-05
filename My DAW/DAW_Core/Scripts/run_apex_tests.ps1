@@ -22,8 +22,36 @@ $jucerFile = Join-Path $testProjectDir 'APEXTests.jucer'
 $solutionDir = Join-Path $testProjectDir 'Builds\VisualStudio2026'
 $slnFile = Join-Path $solutionDir 'APEXTests.sln'
 $fixtureProjectDir = Join-Path $testProjectDir 'Fixtures\VST3'
-$fixtureJucerFile = Join-Path $fixtureProjectDir 'APEXTestVST3.jucer'
-$fixtureSolution = Join-Path $fixtureProjectDir 'Builds\VisualStudio2026\APEXTestVST3.sln'
+# Explicit opt-in: build the five previously shared fixtures from the
+# independently regenerated and hash-verified trees, never from a fallback.
+$isolatedRecords = @()
+if ($env:APEX_ISOLATED_FIXTURE_MANIFEST) {
+    $manifestPath = (Resolve-Path -LiteralPath $env:APEX_ISOLATED_FIXTURE_MANIFEST).Path
+    $decodedManifest = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $manifestPath -Raw)
+    $isolatedRecords = @($decodedManifest)
+    Write-Host "[FIXTURE-MANIFEST] records=$($isolatedRecords.Count)"
+    if ($isolatedRecords.Count -ne 5) { throw 'Incomplete isolated fixture manifest.' }
+    $manifestRoot = Split-Path -Parent $manifestPath
+    foreach ($record in $isolatedRecords) {
+        $expected = Join-Path (Join-Path $manifestRoot $record.Name) ($record.Name + '.jucer')
+        if ($record.Project -ine $expected) { throw "Unexpected isolated project path: $($record.Name)" }
+        foreach ($kind in @('Header','Defines')) {
+            $expectedHeader = Join-Path (Split-Path -Parent $expected) ('JuceLibraryCode/' + $(if ($kind -eq 'Header') { 'JuceHeader.h' } else { 'JucePluginDefines.h' }))
+            if ([IO.Path]::GetFullPath([string]$record.$kind) -ine [IO.Path]::GetFullPath($expectedHeader) -or (Get-FileHash -LiteralPath $expectedHeader -Algorithm SHA256).Hash -cne $record.($kind + 'Hash')) {
+                throw "Isolated fixture hash mismatch: $($record.Name) $kind"
+            }
+        }
+    }
+}
+function Resolve-FixturePath([string]$Name, [string]$LegacyPath, [string]$IsolatedPath) {
+    if (-not $env:APEX_ISOLATED_FIXTURE_MANIFEST) { return (Join-Path $fixtureProjectDir $LegacyPath) }
+    $matches = @($isolatedRecords | Where-Object { $_.Name -ceq $Name })
+    if ($matches.Count -ne 1) { throw "Missing or duplicate isolated fixture: $Name" }
+    return (Join-Path (Split-Path -Parent $matches[0].Project) $IsolatedPath)
+}
+
+$fixtureJucerFile = Resolve-FixturePath 'APEXTestVST3' 'APEXTestVST3.jucer' 'APEXTestVST3.jucer'
+$fixtureSolution = Resolve-FixturePath 'APEXTestVST3' 'Builds\VisualStudio2026\APEXTestVST3.sln' 'Builds\VisualStudio2026\APEXTestVST3.sln'
 $needsDenseE2BFixture = ((-not $Category -and -not $Name) -or $Category -eq 'PluginSandboxPhaseE2B')
 if ($Name -and $Name.StartsWith('plugin.sandbox.phase-e2b.')) {
     $needsDenseE2BFixture = $true
@@ -119,7 +147,7 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-$fixtureBundle = Join-Path $fixtureProjectDir "Builds\VisualStudio2026\x64\$Configuration\VST3\APEXTestVST3.vst3"
+$fixtureBundle = Resolve-FixturePath 'APEXTestVST3' "Builds\VisualStudio2026\x64\$Configuration\VST3\APEXTestVST3.vst3" "Builds\VisualStudio2026\x64\$Configuration\VST3\APEXTestVST3.vst3"
 $fixtureModule = Join-Path $fixtureBundle 'Contents\x86_64-win\APEXTestVST3.vst3'
 if (-not (Test-Path -LiteralPath $fixtureBundle -PathType Container)) {
     Write-Error "VST3 fixture bundle is missing: $fixtureBundle"
@@ -131,8 +159,8 @@ if (-not (Test-Path -LiteralPath $fixtureModule -PathType Leaf)) {
 }
 
 # Deterministic mono fixture (distinct component identity from the stereo fixture).
-$monoFixtureJucerFile = Join-Path $fixtureProjectDir 'APEXTestVST3Mono.jucer'
-$monoFixtureSolution = Join-Path $fixtureProjectDir 'Builds\VisualStudio2026Mono\APEXTestVST3Mono.sln'
+$monoFixtureJucerFile = Resolve-FixturePath 'APEXTestVST3Mono' 'APEXTestVST3Mono.jucer' 'APEXTestVST3Mono.jucer'
+$monoFixtureSolution = Resolve-FixturePath 'APEXTestVST3Mono' 'Builds\VisualStudio2026Mono\APEXTestVST3Mono.sln' 'Builds\VisualStudio2026\APEXTestVST3Mono.sln'
 if (-not (Test-Path -LiteralPath $monoFixtureJucerFile -PathType Leaf)) {
     Write-Error "Mono VST3 fixture project is missing: $monoFixtureJucerFile"
     exit 2
@@ -157,15 +185,15 @@ if ($LASTEXITCODE -ne 0) {
     Write-Error "Mono VST3 fixture MSBuild failed with exit code $LASTEXITCODE."
     exit 1
 }
-$monoFixtureBundle = Join-Path $fixtureProjectDir "Builds\VisualStudio2026Mono\x64\$Configuration\VST3\APEXTestVST3Mono.vst3"
+$monoFixtureBundle = Resolve-FixturePath 'APEXTestVST3Mono' "Builds\VisualStudio2026Mono\x64\$Configuration\VST3\APEXTestVST3Mono.vst3" "Builds\VisualStudio2026\x64\$Configuration\VST3\APEXTestVST3Mono.vst3"
 if (-not (Test-Path -LiteralPath $monoFixtureBundle -PathType Container)) {
     Write-Error "Mono VST3 fixture bundle is missing: $monoFixtureBundle"
     exit 1
 }
 
 # Phase D fault fixture (crash/hang sentinels; fully isolated build tree).
-$faultFixtureJucerFile = Join-Path $fixtureProjectDir 'APEXTestVST3Fault.jucer'
-$faultFixtureSolution = Join-Path $fixtureProjectDir 'Builds\VisualStudio2026Fault\APEXTestVST3Fault.sln'
+$faultFixtureJucerFile = Resolve-FixturePath 'APEXTestVST3Fault' 'APEXTestVST3Fault.jucer' 'APEXTestVST3Fault.jucer'
+$faultFixtureSolution = Resolve-FixturePath 'APEXTestVST3Fault' 'Builds\VisualStudio2026Fault\APEXTestVST3Fault.sln' 'Builds\VisualStudio2026\APEXTestVST3Fault.sln'
 if (-not (Test-Path -LiteralPath $faultFixtureJucerFile -PathType Leaf)) {
     Write-Error "Fault VST3 fixture project is missing: $faultFixtureJucerFile"
     exit 2
@@ -190,15 +218,15 @@ if ($LASTEXITCODE -ne 0) {
     Write-Error "Fault VST3 fixture MSBuild failed with exit code $LASTEXITCODE."
     exit 1
 }
-$faultFixtureBundle = Join-Path $fixtureProjectDir "Builds\VisualStudio2026Fault\x64\$Configuration\VST3\APEXTestVST3Fault.vst3"
+$faultFixtureBundle = Resolve-FixturePath 'APEXTestVST3Fault' "Builds\VisualStudio2026Fault\x64\$Configuration\VST3\APEXTestVST3Fault.vst3" "Builds\VisualStudio2026\x64\$Configuration\VST3\APEXTestVST3Fault.vst3"
 if (-not (Test-Path -LiteralPath $faultFixtureBundle -PathType Container)) {
     Write-Error "Fault VST3 fixture bundle is missing: $faultFixtureBundle"
     exit 1
 }
 
 # Phase E1 state fixture (parameter/state control; fully isolated build tree).
-$stateFixtureJucerFile = Join-Path $fixtureProjectDir 'APEXTestVST3State.jucer'
-$stateFixtureSolution = Join-Path $fixtureProjectDir 'Builds\VisualStudio2026State\APEXTestVST3State.sln'
+$stateFixtureJucerFile = Resolve-FixturePath 'APEXTestVST3State' 'APEXTestVST3State.jucer' 'APEXTestVST3State.jucer'
+$stateFixtureSolution = Resolve-FixturePath 'APEXTestVST3State' 'Builds\VisualStudio2026State\APEXTestVST3State.sln' 'Builds\VisualStudio2026\APEXTestVST3State.sln'
 if (-not (Test-Path -LiteralPath $stateFixtureJucerFile -PathType Leaf)) {
     Write-Error "State VST3 fixture project is missing: $stateFixtureJucerFile"
     exit 2
@@ -223,15 +251,15 @@ if ($LASTEXITCODE -ne 0) {
     Write-Error "State VST3 fixture MSBuild failed with exit code $LASTEXITCODE."
     exit 1
 }
-$stateFixtureBundle = Join-Path $fixtureProjectDir "Builds\VisualStudio2026State\x64\$Configuration\VST3\APEXTestVST3State.vst3"
+$stateFixtureBundle = Resolve-FixturePath 'APEXTestVST3State' "Builds\VisualStudio2026State\x64\$Configuration\VST3\APEXTestVST3State.vst3" "Builds\VisualStudio2026\x64\$Configuration\VST3\APEXTestVST3State.vst3"
 if (-not (Test-Path -LiteralPath $stateFixtureBundle -PathType Container)) {
     Write-Error "State VST3 fixture bundle is missing: $stateFixtureBundle"
     exit 1
 }
 
 # Phase E2A automation fixture (zero-latency sample-accuracy; isolated tree).
-$automationFixtureJucerFile = Join-Path $fixtureProjectDir 'APEXTestVST3Automation.jucer'
-$automationFixtureSolution = Join-Path $fixtureProjectDir 'Builds\VisualStudio2026Automation\APEXTestVST3Automation.sln'
+$automationFixtureJucerFile = Resolve-FixturePath 'APEXTestVST3Automation' 'APEXTestVST3Automation.jucer' 'APEXTestVST3Automation.jucer'
+$automationFixtureSolution = Resolve-FixturePath 'APEXTestVST3Automation' 'Builds\VisualStudio2026Automation\APEXTestVST3Automation.sln' 'Builds\VisualStudio2026\APEXTestVST3Automation.sln'
 if (-not (Test-Path -LiteralPath $automationFixtureJucerFile -PathType Leaf)) {
     Write-Error "Automation VST3 fixture project is missing: $automationFixtureJucerFile"
     exit 2
@@ -256,7 +284,7 @@ if ($LASTEXITCODE -ne 0) {
     Write-Error "Automation VST3 fixture MSBuild failed with exit code $LASTEXITCODE."
     exit 1
 }
-$automationFixtureBundle = Join-Path $fixtureProjectDir "Builds\VisualStudio2026Automation\x64\$Configuration\VST3\APEXTestVST3Automation.vst3"
+$automationFixtureBundle = Resolve-FixturePath 'APEXTestVST3Automation' "Builds\VisualStudio2026Automation\x64\$Configuration\VST3\APEXTestVST3Automation.vst3" "Builds\VisualStudio2026\x64\$Configuration\VST3\APEXTestVST3Automation.vst3"
 if (-not (Test-Path -LiteralPath $automationFixtureBundle -PathType Container)) {
     Write-Error "Automation VST3 fixture bundle is missing: $automationFixtureBundle"
     exit 1

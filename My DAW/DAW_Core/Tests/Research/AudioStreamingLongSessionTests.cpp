@@ -16,7 +16,18 @@ constexpr unsigned streams=8,rounds=4,blocks=4096;
 constexpr std::int64_t length=48000ll*60*60;
 constexpr auto bytes=M::Admission::streamPcmBytes;
 std::uint64_t checks=0;
-void check(bool ok){++checks;if(!ok){std::fprintf(stderr,"ENDURANCE failure at %llu\n",(unsigned long long)checks);std::abort();}}
+unsigned contextRound=0,contextBlock=0,contextSource=0;
+void verify(bool ok,const char* expr,int line)
+{
+    ++checks;
+    if(!ok)
+    {
+        std::fprintf(stderr,"ENDURANCE failure at %llu line=%d round=%u block=%u source=%u expression=%s\n",
+            (unsigned long long)checks,line,contextRound,contextBlock,contextSource,expr);
+        std::abort();
+    }
+}
+#define check(expr) verify((expr),#expr,__LINE__)
 float sample(std::int64_t p,unsigned source,unsigned generation,int ch)
 {
     return float((p*7+ch*31+source*19+generation*37)%4093-2046)/4096.f;
@@ -37,6 +48,7 @@ int main()
     std::uint64_t pcm=0,rendered=0,seeks=0,unavailable=0,services=0,readyRetries=0;
     for(unsigned round=0;round<rounds;++round)
     {
+        contextRound=round;contextBlock=0;
         std::array<Owner,streams> owners;
         for(unsigned i=0;i<streams;++i)
         {
@@ -80,10 +92,12 @@ int main()
         std::mt19937_64 rng(14520+round);
         for(unsigned block=0;block<blocks;++block)
         {
+            contextBlock=block;
             const int n=32<<(block%4);
             std::array<H::Plan,streams> plans;
             for(unsigned i=0;i<streams;++i)
             {
+                contextSource=i;
                 auto& o=owners[i];
                 if(block%64==0)
                 {
@@ -108,6 +122,7 @@ int main()
             }
             for(unsigned i=0;i<streams;++i)
             {
+                contextSource=i;
                 auto& o=owners[i];
                 const auto d=o.hermite.render(*o.source,length,0,length,o.reverse,o.delta,
                     o.rate.data(),n,o.l.data(),o.r.data(),256);

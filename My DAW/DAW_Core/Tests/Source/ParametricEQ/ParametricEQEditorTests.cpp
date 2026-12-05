@@ -1120,7 +1120,7 @@ private:
         expectEquals (editor->selectedBandForTesting(), -1);
         expectEquals (editor->activeBandsForTesting(), 0);
         const auto workspace = juce::SystemStats::getEnvironmentVariable (
-            "GITHUB_WORKSPACE", {});
+            "APEX_TEST_VISUAL_ROOT", juce::SystemStats::getEnvironmentVariable("GITHUB_WORKSPACE", {}));
 
         // ADVERTISEMENT-FREE EVIDENCE: write a real RIFF/WAVE file,
         // reopen it with JUCE's WAV decoder, and stream its PCM audio into
@@ -2024,7 +2024,7 @@ private:
     {
         beginTest ("APEX Prism native vector GUI renders at phone, tablet and desktop sizes");
         const auto workspace = juce::SystemStats::getEnvironmentVariable (
-            "GITHUB_WORKSPACE", {});
+            "APEX_TEST_VISUAL_ROOT", juce::SystemStats::getEnvironmentVariable("GITHUB_WORKSPACE", {}));
         for (const auto& sizeCase : kSizes)
         {
             auto holder = std::make_unique<Processor>();

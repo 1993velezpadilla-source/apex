@@ -75,6 +75,56 @@ public:
         return first&&last&&!first->failed&&!last->failed;
     }
 
+    // Exact-window mode for multi-chunk interpolation. Only request pages
+    // belonging to this window; speculative forward lookahead can alias
+    // the first required page in the direct-mapped four-page cache.
+    // One owner calls requestRange/readyRange then readPrepared chunks
+    // without interleaving other controller calls.
+    bool requestRange(Position start,int count) noexcept
+    {
+        if(exhausted_||start<0||count<=0||count>pageFrames||maxPosition-start<count)return false;
+        // A ready range must not be invalidated by harvesting older
+        // speculative requests between the readiness check and render.
+        if(rangeResident(start,count))return true;
+        harvest();
+        if(rangeResident(start,count))return true;
+        const auto last=pageStart(start+count-1);
+        for(auto base=pageStart(start);;)
+        {
+            if(!resident(base)&&!requested(base))
+            {
+                if(pendingCount_==pageCount)break;
+                const auto n=pageLength(base);
+                const auto ticket=cache_.submit({epoch_,base,n});
+                if(!ticket)break;
+                pending_[(head_+pendingCount_)%pageCount]={ticket,epoch_,base,n};
+                ++pendingCount_;
+            }
+            if(base==last)break;
+            base+=pageFrames;
+        }
+        return true;
+    }
+    bool prepareRange(Position start,int count)noexcept
+    {
+        if(start<0||count<=0||count>pageFrames||maxPosition-start<count)return false;
+        return seek()&&requestRange(start,count);
+    }
+    bool readyRange(Position start,int count)noexcept
+    {
+        if(!requestRange(start,count))return false;
+        return rangeResident(start,count);
+    }
+    RenderResult readPrepared(Position start,int count,float* left,float* right,int capacity)noexcept
+    {
+        if(!left||!right||left==right||start<0||count<=0||count>maxCallback||
+            count>capacity||maxPosition-start<count)return {};
+        std::fill_n(left,count,0.f);std::fill_n(right,count,0.f);
+        // No harvest, seek, or lookahead: required resident pages stay
+        // immutable across all chunks of a single Hermite plan.
+        return copyResident(start,count,left,right);
+    }
+
     // A discontinuity invalidates old in-flight requests automatically,
     // preserving only verified immutable resident PCM. For an explicit seek
     // whose next position equals expected_, call seek() before priming.
@@ -85,6 +135,22 @@ public:
         std::fill_n(left,count,0.f);std::fill_n(right,count,0.f);
         if(expected_>=0&&expected_!=start)seek();
         if(!prefetch(start))return {true,count,0,0};
+        const auto result=copyResident(start,count,left,right);
+        expected_=start+count;
+        return result;
+    }
+private:
+    bool rangeResident(Position start,int count)const noexcept
+    {
+        const auto* first=resident(pageStart(start));
+        const auto* last=resident(pageStart(start+count-1));
+        if(!first||!last||first->failed||last->failed)return false;
+        const auto end=start+count;
+        return first->decoded>=std::min<Position>(end-first->start,pageFrames)&&
+            last->decoded>=end-last->start;
+    }
+    RenderResult copyResident(Position start,int count,float* left,float* right)const noexcept
+    {
         RenderResult result{true,0,0,0};
         int done=0;
         while(done<count)
@@ -104,10 +170,8 @@ public:
             }
             done+=n;
         }
-        expected_=start+count;
         return result;
     }
-private:
     static constexpr Position maxPosition=std::numeric_limits<Position>::max();
     struct Pending {Ticket ticket=0;std::uint64_t epoch=0;Position start=0;int count=0;};
     struct Page
