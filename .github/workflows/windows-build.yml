@@ -163,7 +163,14 @@ jobs:
         run: .\Scripts\audit_generated_build_inputs.ps1 -Stage before-tests
       - name: Run complete test suite
         id: native_tests
-        run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
+        run: |
+          if (([string]$env:GITHUB_HEAD_REF).StartsWith('research/rea-v1-45-27-clean-source-v1-45-29') -or ([string]$env:GITHUB_REF_NAME).StartsWith('research/rea-v1-45-27-clean-source-v1-45-29')) {
+            $env:APEX_TEST_VISUAL_ROOT = Join-Path $env:RUNNER_TEMP 'apex-native-visual'
+            $env:C4_PREVIEW_DIR = Join-Path $env:APEX_TEST_VISUAL_ROOT 'evidence/renderpacks/C4_PHASE7_PREVIEW'
+            $env:APEX_LIMITER_PREVIEW_DIR = Join-Path $env:APEX_TEST_VISUAL_ROOT 'evidence/renderpacks/APEX_LIMITER_NATIVE'
+            New-Item -ItemType Directory -Force -Path $env:APEX_TEST_VISUAL_ROOT | Out-Null
+          }
+          .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
       - name: Source audit - after-tests
         if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')
         run: .\Scripts\audit_ci_source.ps1 -Stage after-tests
@@ -216,6 +223,13 @@ jobs:
           path: |
             ${{ runner.temp }}/apex-generated-input-audit/*.json
             ${{ runner.temp }}/apex-generated-input-audit/*.patch
+          if-no-files-found: warn
+      - name: Preserve isolated native visual outputs
+        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-27-clean-source-v1-45-29') || startsWith(github.ref_name, 'research/rea-v1-45-27-clean-source-v1-45-29'))
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-native-visual-${{ github.sha }}
+          path: ${{ runner.temp }}/apex-native-visual/
           if-no-files-found: warn
       - name: Preserve test results
         if: always()
