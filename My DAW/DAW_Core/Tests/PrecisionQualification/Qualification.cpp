@@ -261,6 +261,41 @@ int main(int argc,char** argv)
         }
         longSweep.flush(); require(bool(longSweep)&&longCases==9,"Incomplete long hold sweep");
         std::cout<<"NATIVE_LONG_HOLD_COMPLETE cases="<<longCases<<" windows="<<longCases*16<<"\n";
+        // Research-only parameter remapping: production core and saved presets unchanged.
+        // Compare candidate RMS windows externally; no fitted reference data is embedded.
+        std::ofstream candidates(dir/"native-calibration-candidates.csv");
+        require(bool(candidates),"Cannot open candidate sweep");
+        candidates<<std::setprecision(10)<<"attack_scale,release_scale,threshold_offset_db,frequency_hz,attack_ms,release_ms,channel,window_start_s,window_end_s,gain_db\n";
+        int candidateCases=0;
+        for(double attackScale: {0.5,0.75,1.0}) for(double releaseScale: {0.5,0.75})
+        for(double offset: {0.0,0.75}) for(int hz: {100,1000,8000})
+        {
+            Audio dry;
+            for(auto& ch:dry) ch.resize(48000*12);
+            for(size_t i=0;i<dry[0].size();++i)
+            {
+                const double t=double(i)/48000, amp=t<1?.025:(t<10?.75:.025);
+                const double value=amp*std::sin(2*pi*hz*t);
+                dry[0][i]=float(value); dry[1][i]=float(value*.6);
+            }
+            for(int attack: {1,10,50})
+            {
+                Processor proc; nativeConfig(proc,0);
+                nativeSet(proc,Attack,juce::String(attack*attackScale,6));
+                nativeSet(proc,Release,juce::String(120.0*releaseScale,6));
+                nativeSet(proc,Threshold,juce::String(-24.0+offset,6));
+                const auto cap=render(proc,dry,48000,256);
+                require(cap.latency==0,"Unexpected candidate latency");
+                for(int ch=0;ch<2;++ch) for(const auto& w:longWindows)
+                {
+                    const auto lo=size_t(std::llround(w[0]*48000)),hi=size_t(std::llround(w[1]*48000));
+                    candidates<<attackScale<<','<<releaseScale<<','<<offset<<','<<hz<<','<<attack<<",120,"<<ch<<','<<w[0]<<','<<w[1]<<','<<db(rms(cap.audio[size_t(ch)],lo,hi))-db(rms(dry[size_t(ch)],lo,hi))<<'\n';
+                }
+                ++candidateCases;
+            }
+        }
+        candidates.flush(); require(bool(candidates)&&candidateCases==108,"Incomplete calibration candidate sweep");
+        std::cout<<"NATIVE_CALIBRATION_CANDIDATES_COMPLETE cases="<<candidateCases<<" windows="<<candidateCases*16<<"\n";
         if(argc==4)
         {
             require(std::string(argv[2])=="--authorized-reference","Explicit authorization flag required");
