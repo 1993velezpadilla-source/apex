@@ -9096,6 +9096,26 @@ void MainComponent::inputWatchdogTick()
                 root->setProperty ("observedIntervals", static_cast<juce::int64>(snap.observedIntervals));
                 root->setProperty ("maxRecordAvailable", snap.maxRecordAvailable);
                 root->setProperty ("runtimeAuthorized", false);
+                // Engine-lifetime cumulative counters. Not a per-generation
+                // delta or a direct causal attribution of hardware overruns.
+                const auto stream = appCore_.getAudioEngine().getStreamingLiveTelemetry();
+                using ST = DAW::AudioStreamingLiveTelemetryCore;
+                juce::DynamicObject::Ptr streaming = new juce::DynamicObject();
+                streaming->setProperty("scope", "experimental-hermite-bridge-engine-lifetime");
+                streaming->setProperty("snapshotCoherent", false);
+                streaming->setProperty("runtimeAuthorized", false);
+                static const char* outcomes[] = {"notTarget","disabled","busy","rejected","unavailable","mismatch","selected"};
+                static_assert(sizeof(outcomes)/sizeof(outcomes[0]) == ST::outcomes, "telemetry schema");
+                for(std::size_t i=0;i<ST::outcomes;++i)
+                    streaming->setProperty(outcomes[i],static_cast<juce::int64>(stream.calls[i]));
+                streaming->setProperty("selectedFrames",static_cast<juce::int64>(stream.selectedFrames));
+                streaming->setProperty("missingSourceFrames",static_cast<juce::int64>(stream.missing));
+                streaming->setProperty("failedSourceFrames",static_cast<juce::int64>(stream.failed));
+                streaming->setProperty("paddedSourceFrames",static_cast<juce::int64>(stream.padded));
+                streaming->setProperty("recoveryChunks",static_cast<juce::int64>(stream.recoveryChunks));
+                streaming->setProperty("integrityFaultEvents",static_cast<juce::int64>(stream.integrityFaults));
+                streaming->setProperty("totalBridgeTicks",static_cast<juce::int64>(stream.totalTicks));
+                root->setProperty("streaming",juce::var(streaming.get()));
                 root->setProperty ("deadlineMisses", static_cast<juce::int64> (snap.deadlineMisses));
                 root->setProperty ("maximumConsecutiveMisses", static_cast<juce::int64> (snap.maximumConsecutiveMisses));
                 root->setProperty ("ringOverflows", static_cast<juce::int64> (snap.ringOverflows));
