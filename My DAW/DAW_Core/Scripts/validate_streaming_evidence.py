@@ -87,7 +87,7 @@ def evaluate(d):
             "performance_candidate":not reasons,"reasons":reasons,
             "runtime_authorized":False}
 
-def validate(directory, expected_commit):
+def validate(directory, expected_commit, require_highres=False):
     require(re.fullmatch(r"[0-9a-f]{40}", expected_commit), "invalid expected commit")
     root = Path(directory)
     manifest = json.loads((root/"manifest.json").read_text(encoding="utf-8-sig"),
@@ -117,7 +117,9 @@ def validate(directory, expected_commit):
     stdout = artifacts["stdout.txt"].read_text(encoding="utf-8-sig")
     matrix = rows(stdout)
     comparison = None
-    if any(line.startswith("[STREAM_RT_HIGHRES]") for line in stdout.splitlines()):
+    has_highres = any(line.startswith("[STREAM_RT_HIGHRES]") for line in stdout.splitlines())
+    require(not require_highres or has_highres, "missing high-resolution matrix")
+    if has_highres:
         highres = rows(stdout, "[STREAM_RT_HIGHRES]")
         comparison = []
         for k in sorted(CELLS):
@@ -138,8 +140,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("directory")
     parser.add_argument("--commit", required=True)
+    parser.add_argument("--require-highres", action="store_true")
     args = parser.parse_args()
     try:
-        print(json.dumps(validate(args.directory,args.commit),indent=2))
+        print(json.dumps(validate(args.directory,args.commit,args.require_highres),indent=2))
     except (ValueError, KeyError, TypeError, OSError, InvalidOperation) as exc:
         parser.exit(2, f"STREAM_EVIDENCE rejected: {exc}\n")
