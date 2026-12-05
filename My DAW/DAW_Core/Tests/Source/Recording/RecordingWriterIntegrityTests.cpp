@@ -50,7 +50,10 @@ public:
         for(int rate:{44100,48000})
             for(int buffer:{64,256})
                 for(unsigned channels:{1u,2u})
+                {
                     testNativeStreamingMixedFallback(rate,buffer,channels);
+                    testNativeStreamingMixedFallback(rate,buffer,channels,true);
+                }
         testNativeMultiSourceStreamingShadow();
         testContinuousNativeDiskStreaming();
         for(int rate:{44100,48000})
@@ -1690,14 +1693,15 @@ private:
             " reconstructed=1");
     }
 
-    void testNativeStreamingMixedFallback(int rate,int n,unsigned channels)
+    void testNativeStreamingMixedFallback(int rate,int n,unsigned channels,bool windowed=false)
     {
         beginTest("recording.streaming.mixed-fallback.v1."+juce::String(rate)+"."+
-            juce::String(n)+"."+juce::String(channels));
+            juce::String(n)+"."+juce::String(channels)+(windowed?".windowed":".raw"));
         using Session=DAW::AudioStreamingPooledSession;
         using Gate=DAW::AudioStreamingActivationGate;
         using P=Session::Controller;
-        constexpr int length=65536,blocks=80;
+        // A stream candidate must exceed the bounded PCM cost even in mono.
+        constexpr int length=262144,blocks=80;
         const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
             .getChildFile("apex_mixed_fallback_"+juce::Uuid().toString());
         struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
@@ -1757,12 +1761,15 @@ private:
             Session::Manager pool(Gate::U(2)*Session::Manager::Admission::streamPcmBytes,0,0);
             std::unique_ptr<Session> session;
             std::unique_ptr<DAW::AudioStreamingShadowCore> shadow;
+            std::unique_ptr<DAW::AudioStreamingWindowedSourceCore> source;
+            std::unique_ptr<DAW::AudioStreamingHermiteMixerBridge> bridge;
             DAW::AudioStreamingWorkerCore decoder;
             Gate::Conditions c;Gate::Evidence e;
             const auto prime=[&](std::int64_t pos,bool corrupt)
             {
                 auto& p=session->controller();
-                if(!p.prepareSeek(pos))return false;
+                const auto start=windowed?std::max<std::int64_t>(0,pos-1):pos;
+                if(!p.prepareSeek(start))return false;
                 for(int i=0;i<16;++i)
                 {
                     if(corrupt)
@@ -1782,17 +1789,22 @@ private:
                         })){}
                     }
                     else while(decoder.serviceOne(p.cache())){}
-                    if(p.seekReady(pos,n))return true;
+                    if(p.seekReady(start,n)&&p.seekReady(pos,n))return true;
                 }
                 return false;
             };
-            const auto arm=[&](){return shadow->armOutputQuiescent(c,e).route==Gate::Route::stream;};
+            const auto arm=[&](){return (windowed?bridge->armQuiescent(c,e):shadow->armOutputQuiescent(c,e)).route==Gate::Route::stream;};
             if(candidate)
             {
                 session=Session::create(pool,1,{length,channels,true,true,false,true});
                 if(!session||!decoder.openWavPooled(file,session->decodeLeft(),session->decodeRight(),
                     P::Cache::maxFrames,length,channels)||!prime(0,false)){expect(false);return capture;}
-                shadow=std::make_unique<DAW::AudioStreamingShadowCore>(clip->getID(),
+                if(windowed)
+                {
+                    source=std::make_unique<DAW::AudioStreamingWindowedSourceCore>(*session,length);
+                    bridge=std::make_unique<DAW::AudioStreamingHermiteMixerBridge>(clip->getID(),reference->getBufferRef(),*source);
+                }
+                else shadow=std::make_unique<DAW::AudioStreamingShadowCore>(clip->getID(),
                     reference->getBufferRef(),session->controller());
                 c.identity={1,1,1,unsigned(rate),unsigned(n),1};
                 c.explicitlyEnabled=c.platformQualified=c.immutableWav=c.identityPath=
@@ -1802,8 +1814,16 @@ private:
                 e.identity=c.identity;e.shadowObserved=e.shadowMatched=Gate::minShadowFrames;
                 e.callbacks=Gate::minCallbacks;e.p99RenderNs=e.maxRenderNs=1;
                 e.lifecycleCertified=e.diskCertified=e.performanceCertified=true;
-                engine.setStreamingShadowQuiescent(shadow.get());
+                if(windowed)engine.setStreamingHermiteBridgeQuiescent(bridge.get());
+                else engine.setStreamingShadowQuiescent(shadow.get());
             }
+            const auto counters=[&]()
+            {
+                Capture out;
+                if(windowed){const auto d=bridge->countersQuiescent();out.switched=d.selected;out.missing=d.unavailable;out.mismatch=d.mismatch;}
+                else {const auto d=shadow->countersQuiescent();out.switched=d.switched;out.missing=d.missing;out.mismatch=d.mismatches;}
+                return out;
+            };
             transport.play();
             juce::AudioBuffer<float> output(2,n);
             std::int64_t pos=0;
@@ -1837,22 +1857,22 @@ private:
                     for(int i=0;i<n;++i)capture.pcm.push_back(output.getSample(ch,i));
                 if(candidate)
                 {
-                    const auto d=shadow->countersQuiescent();
+                    const auto d=counters();
                     if(b<8||(b>=24&&b<32)||(b>=40&&b<56))
                         expect(d.switched==previousSwitched,"resident fallback must not select stream");
                     if(b==8||b==16||b==32||b==56)
                         expect(d.switched>previousSwitched,"prepared native block must select stream");
                     previousSwitched=d.switched;
                     if(b==24)expect(d.missing>0,"cold page must exercise underrun");
-                    if(b==40)expect(d.mismatches>0,"corrupt decoded page must exercise mismatch");
+                    if(b==40)expect(d.mismatch>0,"corrupt decoded page must exercise mismatch");
                 }
                 pos+=n;
             }
             engine.setStreamingShadowQuiescent(nullptr);
             if(candidate)
             {
-                const auto d=shadow->countersQuiescent();
-                capture.switched=d.switched;capture.missing=d.missing;capture.mismatch=d.mismatches;
+                const auto d=counters();
+                capture.switched=d.switched;capture.missing=d.missing;capture.mismatch=d.mismatch;
             }
             capture.complete=true;return capture;
         };
@@ -1870,7 +1890,7 @@ private:
         expect(nonzero>0,"reject silent comparison");
         expect(differences==0,"complete mixed output must match resident baseline bitwise");
         expect(candidate.switched>0&&candidate.missing>0&&candidate.mismatch>0);
-        juce::Logger::writeToLog("[STREAM_MIXED_FALLBACK] rate="+juce::String(rate)+
+        juce::Logger::writeToLog(juce::String(windowed?"[STREAM_HERMITE_MIXER] rate=":"[STREAM_MIXED_FALLBACK] rate=")+juce::String(rate)+
             " buffer="+juce::String(n)+" channels="+juce::String(channels)+
             " pcm="+juce::String(static_cast<juce::int64>(baseline.pcm.size()))+
             " differences="+juce::String(static_cast<juce::int64>(differences))+
