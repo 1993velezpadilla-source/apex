@@ -1,0 +1,37 @@
+name: Prism EQ compact FIR processor qualification
+on:
+  push:
+    branches: [lab/prism-fir-145-native]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: prism-compact-processor-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  prism:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release]
+    defaults:
+      run:
+        shell: powershell
+        working-directory: My DAW/DAW_Core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Prepare pinned APEX dependencies
+        run: .\Scripts\prepare_ci.ps1
+      - name: Execute actual JUCE Prism EQ tests
+        run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Category APEX.ParametricEQ -Seed 0xA9E12026
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prism-compact-processor-${{ matrix.configuration }}-${{ github.sha }}
+          path: My DAW/DAW_Core/evidence/runs/
+          if-no-files-found: warn

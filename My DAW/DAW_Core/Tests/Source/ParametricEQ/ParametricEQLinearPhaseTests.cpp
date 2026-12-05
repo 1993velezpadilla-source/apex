@@ -2,6 +2,7 @@
 #include "../../../Source/ParametricEQCore/ParametricEQProcessor.h"
 #include "../../../Source/ParametricEQCore/ParametricEQLinearPhase.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <vector>
@@ -84,6 +85,8 @@ public:
 
     void runTest() override
     {
+        testCompactDuplicatePublication();
+        testCompactProcessorBackend();
         testKernelSymmetryAndCentre();
         testNeutralKernelIsPureDelay();
         testMagnitudeMatchesCanonicalResponse();
@@ -97,9 +100,96 @@ public:
         testLifecycleAndSampleRates();
         testRealtimeAllocation();
         testCpuCharacterizationEvidenceOnly();
+        testWholeProcessorPairedTiming();
+        testCompactAutomationLifecycleStress();
+        testCompactAudibleAutomationAdoption();
     }
 
 private:
+    void testCompactDuplicatePublication()
+    {
+        beginTest ("compact FIR duplicate publication preserves exact history");
+        auto a = std::make_unique<CompactFirRenderer<64>> (480);
+        auto b = std::make_unique<CompactFirRenderer<64>> (480);
+        auto k = std::make_unique<LinearPhaseKernels>();
+        k->ll[kLinearPhaseLatencySamples] = 1.0;
+        k->rr[kLinearPhaseLatencySamples] = 1.0;
+        expect (a->publish (*k, 1));
+        expect (b->publish (*k, 1));
+        for (int block=0; block<80; ++block)
+        {
+            if (block == 8 || block == 16 || block == 24)
+                expect (b->publish (*k, static_cast<std::uint64_t> (block)));
+            std::array<float,128> x {}, y {};
+            for (int i=0; i<128; ++i)
+                x[i] = y[i] = static_cast<float> (0.3 * std::sin (0.071 * (block*128+i)));
+            expect (a->process (x.data(), nullptr, 128));
+            expect (b->process (y.data(), nullptr, 128));
+            for (int i=0; i<128; ++i)
+                expectEquals (x[i], y[i], "duplicate must preserve PCM exactly");
+        }
+        expectEquals (static_cast<int> (b->transitions()), 0);
+        k->ll[kLinearPhaseLatencySamples] = 0.5;
+        expect (b->publish (*k, 100));
+        std::array<float,512> silence {};
+        expect (b->process (silence.data(), nullptr, 512));
+        expectEquals (static_cast<int> (b->transitions()), 1);
+    }
+
+    void testCompactProcessorBackend()
+    {
+        beginTest ("opt-in compact FIR processor: PCM, PDC, reset and reprepare");
+        auto compact = std::make_unique<Processor>();
+        compact->setCompactFirForTesting (true);
+        for (const auto rate : { 44100.0, 48000.0 })
+        {
+            // Fresh reference per rate; do not rely on legacy worker generation
+            // surviving reprepare. The experimental processor is reused.
+            auto direct = std::make_unique<Processor>();
+            direct->setCompactFirForTesting (false);
+            for (auto* p : { direct.get(), compact.get() })
+            {
+                enableBell (*p, 0, 1000.0f, 6.0f, 2.0f);
+                setUnits (*p, placementParameterIndex (0),
+                          static_cast<float> (ChannelPlacement::Side));
+                p->prepareToPlay (rate, 128);
+                expect (ParametricEQTest::requestLinearPhaseAndSettle (*p));
+                expectEquals (p->getLatencySamples(), kLinearPhaseLatencySamples);
+                processSilence (*p, 40, 128);
+            }
+            expect (compact->isCompactFirActiveForTesting());
+            expect (! direct->isCompactFirActiveForTesting());
+            juce::AudioBuffer<float> a (2,128), b (2,128);
+            juce::MidiBuffer midi;
+            double worst = 0.0;
+            for (int block=0; block<80; ++block)
+            {
+                for (int i=0;i<128;++i)
+                {
+                    const auto l = static_cast<float> (0.2 * std::sin (0.071 * (block*128+i)));
+                    const auto r = static_cast<float> (0.1 * std::cos (0.113 * (block*128+i)));
+                    a.setSample (0,i,l); a.setSample (1,i,r);
+                }
+                b.makeCopyOf (a, true);
+                direct->processBlock (a,midi);
+                compact->processBlock (b,midi);
+                for (int ch=0;ch<2;++ch)
+                    for (int i=0;i<128;++i)
+                    {
+                        expect (std::isfinite (b.getSample (ch,i)));
+                        worst = std::max (worst, std::abs (double(a.getSample(ch,i))-b.getSample(ch,i)));
+                    }
+            }
+            expect (worst <= 2e-5, "settled backend PCM delta: " + juce::String(worst,9));
+            compact->reset();
+            processSilence (*compact,40,128);
+            expectEquals (compact->getLatencySamples(), kLinearPhaseLatencySamples);
+            direct->releaseResources();
+            compact->releaseResources();
+            expect (! compact->isCompactFirActiveForTesting());
+        }
+    }
+
     void testKernelSymmetryAndCentre()
     {
         beginTest ("the FIR is exactly symmetric around the expected centre");
@@ -478,14 +568,19 @@ private:
 
     void testModeSwitchingIsBlockInvariantAndClickBounded()
     {
-        beginTest ("mode switching is click-bounded and deterministic");
+        for (const bool compact : { false, true })
+        {
+        beginTest (compact ? "compact mode switching is click-bounded and deterministic"
+                           : "mode switching is click-bounded and deterministic");
         constexpr int total = 16384;
         auto render = [&] (int blockSize)
         {
             auto processorStorage = std::make_unique<Processor>();
             auto& processor = *processorStorage;
+            processor.setCompactFirForTesting (compact);
             enableBell (processor, 0, 1000.0f, 6.0f, 2.0f);
             processor.prepareToPlay (48000.0, blockSize);
+            expect (processor.isCompactFirActiveForTesting() == compact);
             // Prime both renders identically: the kernel must be published
             // and the LP path fully settled BEFORE the measurement interval,
             // so the mid-stream toggle measures processor behavior, not
@@ -540,6 +635,7 @@ private:
         expect (maximumJump < 0.3,
                 "mode switch stays click-bounded; max "
                     + juce::String (maximumJump, 6));
+        }
     }
 
     void testDynamicEqAndAuditionLimitations()
@@ -623,6 +719,166 @@ private:
             }
         }
         expect (ParametricEQTest::allFinite (buffer));
+    }
+
+    void testCompactAudibleAutomationAdoption()
+    {
+        beginTest ("Audit 150 audible adoption of live FIR gain edits");
+        for (const auto rate : {44100.0, 48000.0, 96000.0, 192000.0})
+        {
+            auto p = std::make_unique<Processor>();
+            p->setCompactFirForTesting (true);
+            const auto frequency = rate * 10.0 / 512.0;
+            enableBell (*p, 0, static_cast<float> (frequency), 0.0f, 2.0f);
+            p->prepareToPlay (rate, 512);
+            expect (ParametricEQTest::requestLinearPhaseAndSettle (*p));
+            expect (p->isCompactFirActiveForTesting());
+            for (const float gain : {0.0f, 6.0f, -6.0f, 3.0f})
+            {
+                if (gain != 0.0f)
+                {
+                    const auto generation = p->linearKernelGenerationForTesting();
+                    setUnits (*p, parameterIndex (0, BandParameterOffset::Gain), gain);
+                    processSilence (*p, 1);
+                    const auto start = juce::Time::getMillisecondCounter();
+                    while (p->linearKernelGenerationForTesting() == generation
+                           && juce::Time::getMillisecondCounter() - start < 10000u)
+                        juce::Thread::sleep (1);
+                    expect (p->linearKernelGenerationForTesting() != generation);
+                }
+                processSilence (*p, 64);
+                const auto measured = measuredLevelDb (*p, rate, frequency, 0.1, 32);
+                expect (std::isfinite (measured));
+                expectWithinAbsoluteError (measured, static_cast<double> (gain), 0.5,
+                                           "audible edited gain at " + juce::String (rate, 0));
+                expectEquals (p->getLatencySamples(), kLinearPhaseLatencySamples);
+                logMessage ("AUDIT150 rate=" + juce::String (rate, 0)
+                            + " requested_db=" + juce::String (gain, 2)
+                            + " measured_db=" + juce::String (measured, 6));
+            }
+            p->releaseResources();
+        }
+    }
+
+    void testCompactAutomationLifecycleStress()
+    {
+        beginTest ("Audit 149 compact automation and reused processor lifecycle");
+        auto p = std::make_unique<Processor>();
+        p->setCompactFirForTesting (true);
+        int callbacks = 0;
+        for (const auto rate : {44100.0, 96000.0, 48000.0, 192000.0, 44100.0})
+        {
+            constexpr int size = 128;
+            enableBell (*p, 0, 1000.0f, 3.0f, 1.0f);
+            p->prepareToPlay (rate, size);
+            expect (ParametricEQTest::requestLinearPhaseAndSettle (*p));
+            expect (p->isCompactFirActiveForTesting());
+            juce::AudioBuffer<float> buffer (2, size);
+            juce::MidiBuffer midi;
+            for (int i = 0; i < 256; ++i)
+            {
+                if (i % 4 == 0)
+                {
+                    setUnits (*p, parameterIndex (0, BandParameterOffset::Frequency),
+                              200.0f + static_cast<float> ((i * 137) % 7000));
+                    setUnits (*p, parameterIndex (0, BandParameterOffset::Gain),
+                              static_cast<float> ((i % 17) - 8));
+                    setUnits (*p, parameterIndex (0, BandParameterOffset::Q),
+                              0.7f + static_cast<float> (i % 7) * 0.3f);
+                    setUnits (*p, placementParameterIndex (0),
+                              static_cast<float> (i % 8 == 0 ? ChannelPlacement::Mid : ChannelPlacement::Side));
+                }
+                ParametricEQTest::fillDeterministic (buffer, 0xC0FFEEu + static_cast<unsigned> (i));
+                p->processBlock (buffer, midi);
+                ++callbacks;
+                expect (ParametricEQTest::allFinite (buffer));
+                expectEquals (p->getLatencySamples(), kLinearPhaseLatencySamples);
+                if (i == 127)
+                    p->reset();
+            }
+            // Require a final edited kernel to be published, rather than
+            // treating finite audio during coalescing as proof of adoption.
+            const auto generation = p->linearKernelGenerationForTesting();
+            setUnits (*p, parameterIndex (0, BandParameterOffset::Gain), 11.0f);
+            buffer.clear();
+            p->processBlock (buffer, midi);
+            const auto start = juce::Time::getMillisecondCounter();
+            while (p->linearKernelGenerationForTesting() == generation
+                   && juce::Time::getMillisecondCounter() - start < 10000u)
+                juce::Thread::sleep (1);
+            expect (p->linearKernelGenerationForTesting() != generation);
+            processSilence (*p, 64, size);
+            expectEquals (p->getLatencySamples(), kLinearPhaseLatencySamples);
+            p->releaseResources();
+            expect (! p->isCompactFirActiveForTesting());
+        }
+        logMessage ("AUDIT149 stress callbacks=" + juce::String (callbacks));
+    }
+
+    void testWholeProcessorPairedTiming()
+    {
+        beginTest ("Audit 148 paired whole processor timing (evidence only)");
+        for (const auto rate : {44100.0, 48000.0, 96000.0})
+        for (const int size : {64, 128, 512})
+        for (const int bands : {6, kMaxBands})
+        {
+            auto direct = std::make_unique<Processor>();
+            auto compact = std::make_unique<Processor>();
+            direct->setCompactFirForTesting (false);
+            compact->setCompactFirForTesting (true);
+            for (auto* p : {direct.get(), compact.get()})
+            {
+                for (int b = 0; b < bands; ++b)
+                    enableBell (*p, b, static_cast<float> (100.0 * std::pow (2.0, b / 3.0)),
+                                b % 2 == 0 ? 6.0f : -4.0f, 1.0f);
+                p->prepareToPlay (rate, size);
+                expect (ParametricEQTest::requestLinearPhaseAndSettle (*p));
+                processSilence (*p, 64, size);
+                expectEquals (p->getLatencySamples(), kLinearPhaseLatencySamples);
+            }
+            expect (! direct->isCompactFirActiveForTesting());
+            expect (compact->isCompactFirActiveForTesting());
+            juce::AudioBuffer<float> input (2, size), a (2, size), b (2, size);
+            ParametricEQTest::fillDeterministic (input, 0xC0FFEEu);
+            juce::MidiBuffer midi;
+            constexpr int count = 256;
+            std::array<double, count> dt {}, ct {};
+            auto run = [&] (Processor& p, juce::AudioBuffer<float>& out)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    out.copyFrom (ch, 0, input, ch, 0, size);
+                const auto start = juce::Time::getHighResolutionTicks();
+                p.processBlock (out, midi);
+                return (juce::Time::getHighResolutionTicks() - start) * 1.0e6
+                       / juce::Time::getHighResolutionTicksPerSecond();
+            };
+            double peakError = 0.0;
+            for (int i = -32; i < count; ++i)
+            {
+                double d, c;
+                if (i % 2 == 0) { d = run (*direct, a); c = run (*compact, b); }
+                else { c = run (*compact, b); d = run (*direct, a); }
+                expect (ParametricEQTest::allFinite (a));
+                expect (ParametricEQTest::allFinite (b));
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int j = 0; j < size; ++j)
+                        peakError = std::max (peakError, std::abs (static_cast<double> (a.getSample (ch,j)) - b.getSample (ch,j)));
+                if (i >= 0) { dt[static_cast<std::size_t> (i)] = d; ct[static_cast<std::size_t> (i)] = c; }
+            }
+            std::sort (dt.begin(), dt.end());
+            std::sort (ct.begin(), ct.end());
+            const double budget = size * 1.0e6 / rate;
+            logMessage ("AUDIT148 rate=" + juce::String (rate, 0)
+                        + " buffer=" + juce::String (size) + " bands=" + juce::String (bands)
+                        + " direct_p50_us=" + juce::String (dt[128], 3)
+                        + " compact_p50_us=" + juce::String (ct[128], 3)
+                        + " direct_p99_us=" + juce::String (dt[253], 3)
+                        + " compact_p99_us=" + juce::String (ct[253], 3)
+                        + " direct_max_us=" + juce::String (dt.back(), 3)
+                        + " compact_max_us=" + juce::String (ct.back(), 3)
+                        + " budget_us=" + juce::String (budget, 3)
+                        + " peak_pcm_error=" + juce::String (peakError, 9));
+        }
     }
 
     void testCpuCharacterizationEvidenceOnly()
