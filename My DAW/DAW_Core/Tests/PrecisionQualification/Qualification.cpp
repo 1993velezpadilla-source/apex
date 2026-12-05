@@ -302,7 +302,10 @@ int main(int argc,char** argv)
         require(bool(independent),"Cannot open independent validation");
         independent<<std::setprecision(10)<<"profile,rate,frequency_hz,ratio,peak,channel,window_start_s,window_end_s,gain_db\n";
         const std::array<std::array<double,2>,8> independentWindows{{{{.7,.9}},{{1,1.01}},{{1.01,1.03}},{{1.03,1.08}},{{1.7,1.9}},{{2.7,2.9}},{{3.05,3.15}},{{3.7,3.9}}}};
-        int independentCases=0;
+        std::ofstream timingOnly(dir/"native-timing-only-independent.csv");
+        require(bool(timingOnly),"Cannot open timing-only validation");
+        timingOnly<<std::setprecision(10)<<"profile,rate,frequency_hz,ratio,peak,channel,window_start_s,window_end_s,gain_db\n";
+        int independentCases=0,timingCases=0;
         for(int rate: {44100,48000}) for(int hz: {317,2701})
         for(int ratio: {2,8}) for(double peak: {.45,.85})
         {
@@ -314,11 +317,11 @@ int main(int argc,char** argv)
                 const double v=amp*std::sin(2*pi*hz*t+0.37);
                 dry[0][i]=float(v); dry[1][i]=float(v*.8);
             }
-            for(int profile: {0,1})
+            for(int profile: {0,1,2})
             {
                 Processor proc; nativeConfig(proc,0);
                 nativeSet(proc,Ratio,juce::String(ratio));
-                nativeSet(proc,Threshold,profile?"-17.25":"-18");
+                nativeSet(proc,Threshold,profile==1?"-17.25":"-18");
                 nativeSet(proc,Attack,profile?"3.5":"7");
                 nativeSet(proc,Release,profile?"100":"200");
                 const auto cap=render(proc,dry,rate,256);
@@ -326,11 +329,20 @@ int main(int argc,char** argv)
                 for(int ch=0;ch<2;++ch) for(const auto& w:independentWindows)
                 {
                     const auto lo=size_t(std::llround(w[0]*rate)),hi=size_t(std::llround(w[1]*rate));
-                    independent<<(profile?"candidate":"baseline")<<','<<rate<<','<<hz<<','<<ratio<<','<<peak<<','<<ch<<','<<w[0]<<','<<w[1]<<','<<db(rms(cap.audio[size_t(ch)],lo,hi))-db(rms(dry[size_t(ch)],lo,hi))<<'\n';
+                    const auto gain=db(rms(cap.audio[size_t(ch)],lo,hi))-db(rms(dry[size_t(ch)],lo,hi));
+                    auto row=[&](std::ostream& out)
+                    {
+                        out<<(profile?"candidate":"baseline")<<','<<rate<<','<<hz<<','<<ratio<<','<<peak<<','<<ch<<','<<w[0]<<','<<w[1]<<','<<gain<<'\n';
+                    };
+                    if(profile!=2) row(independent);
+                    if(profile!=1) row(timingOnly);
                 }
-                ++independentCases;
+                if(profile!=2) ++independentCases;
+                if(profile!=1) ++timingCases;
             }
         }
+        timingOnly.flush(); require(bool(timingOnly)&&timingCases==32,"Timing-only validation incomplete");
+        std::cout<<"NATIVE_TIMING_ONLY_COMPLETE cases="<<timingCases<<" windows="<<timingCases*16<<"\n";
         independent.flush(); require(bool(independent)&&independentCases==32,"Independent calibration incomplete");
         std::cout<<"NATIVE_INDEPENDENT_CALIBRATION_COMPLETE cases="<<independentCases<<" windows="<<independentCases*16<<"\n";
         // Exercise the actual lab-only processor integration, not another
