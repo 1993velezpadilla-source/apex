@@ -49,4 +49,33 @@ if ($VerifyGeneratedReproducibility) {
     Invoke-ResaveProjects
     & (Join-Path $PSScriptRoot 'audit_generated_build_inputs.ps1') -Stage generated-second
 }
+# Verify the compiler-level identity of each fixture independently of the
+# shared Projucer header. Do not accept a matching fallback header as proof.
+$fixtureRoot = Join-Path $core 'Tests/Fixtures/VST3'
+$seenCodes = @{}
+foreach ($project in ($projects | Where-Object { $_.FullName.StartsWith($fixtureRoot, [StringComparison]::OrdinalIgnoreCase) })) {
+    [xml]$definition = Get-Content -LiteralPath $project.FullName -Raw
+    $spec = $definition.JUCERPROJECT
+    $code = [string]$spec.pluginCode
+    if ($code -cnotmatch '^[A-Za-z0-9]{4}
+) { throw "Invalid fixture code: $($project.Name)" }
+    if ($seenCodes.ContainsKey($code)) { throw "Duplicate fixture code: $code" }
+    $seenCodes[$code] = $project.Name
+    $hex = '0x' + (($code.ToCharArray() | ForEach-Object { ([int]$_).ToString('x2') }) -join '')
+    $export = $spec.EXPORTFORMATS.VS2026
+    $folder = Join-Path $project.DirectoryName ([string]$export.targetFolder)
+    $files = @(Get-ChildItem -LiteralPath $folder -Filter '*.vcxproj' -File | Where-Object { $_.BaseName -match '_(SharedCode|VST3)
+ })
+    if ($files.Count -ne 2) { throw "Expected two identity-bearing targets: $($project.Name)" }
+    foreach ($file in $files) {
+        [xml]$vcx = Get-Content -LiteralPath $file.FullName -Raw
+        $defs = @($vcx.SelectNodes("//*[local-name()='ClCompile' or local-name()='ResourceCompile']/*[local-name()='PreprocessorDefinitions']") | ForEach-Object { $_.InnerText } | Where-Object { $_ -match 'JucePlugin_PluginCode=' })
+        if ($defs.Count -eq 0) { throw "Missing compiler identity: $($file.Name)" }
+        foreach ($line in $defs) {
+            $matchesCode = [regex]::Matches($line, '(?:^|;)JucePlugin_PluginCode=([^;]+)')
+            if ($matchesCode.Count -ne 1 -or $matchesCode[0].Groups[1].Value -ine $hex) { throw "Compiler fixture identity mismatch: $($file.Name) expected $hex" }
+        }
+        Write-Host "[FIXTURE-IDENTITY] project=$($project.Name) target=$($file.Name) code=$hex definitions=$($defs.Count)"
+    }
+}
 Write-Host '[PASS] CI dependencies match the desktop dependency contract.'
