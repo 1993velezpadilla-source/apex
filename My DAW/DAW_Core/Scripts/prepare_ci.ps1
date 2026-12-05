@@ -57,15 +57,13 @@ foreach ($project in ($projects | Where-Object { $_.FullName.StartsWith($fixture
     [xml]$definition = Get-Content -LiteralPath $project.FullName -Raw
     $spec = $definition.JUCERPROJECT
     $code = [string]$spec.pluginCode
-    if ($code -cnotmatch '^[A-Za-z0-9]{4}
-) { throw "Invalid fixture code: $($project.Name)" }
+    if ($code -cnotmatch ('^[A-Za-z0-9]{4}' + [char]36)) { throw "Invalid fixture code: $($project.Name)" }
     if ($seenCodes.ContainsKey($code)) { throw "Duplicate fixture code: $code" }
     $seenCodes[$code] = $project.Name
     $hex = '0x' + (($code.ToCharArray() | ForEach-Object { ([int]$_).ToString('x2') }) -join '')
     $export = $spec.EXPORTFORMATS.VS2026
     $folder = Join-Path $project.DirectoryName ([string]$export.targetFolder)
-    $files = @(Get-ChildItem -LiteralPath $folder -Filter '*.vcxproj' -File | Where-Object { $_.BaseName -match '_(SharedCode|VST3)
- })
+    $files = @(Get-ChildItem -LiteralPath $folder -Filter '*.vcxproj' -File | Where-Object { $_.BaseName -match ('_(SharedCode|VST3)' + [char]36) })
     if ($files.Count -ne 2) { throw "Expected two identity-bearing targets: $($project.Name)" }
     foreach ($file in $files) {
         [xml]$vcx = Get-Content -LiteralPath $file.FullName -Raw
