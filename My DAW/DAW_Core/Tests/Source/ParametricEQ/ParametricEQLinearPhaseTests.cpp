@@ -2,6 +2,7 @@
 #include "../../../Source/ParametricEQCore/ParametricEQProcessor.h"
 #include "../../../Source/ParametricEQCore/ParametricEQLinearPhase.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <vector>
@@ -99,6 +100,7 @@ public:
         testLifecycleAndSampleRates();
         testRealtimeAllocation();
         testCpuCharacterizationEvidenceOnly();
+        testWholeProcessorPairedTiming();
     }
 
 private:
@@ -715,6 +717,72 @@ private:
             }
         }
         expect (ParametricEQTest::allFinite (buffer));
+    }
+
+    void testWholeProcessorPairedTiming()
+    {
+        beginTest ("Audit 148 paired whole processor timing (evidence only)");
+        for (const auto rate : {44100.0, 48000.0, 96000.0})
+        for (const int size : {64, 128, 512})
+        for (const int bands : {6, kMaxBands})
+        {
+            auto direct = std::make_unique<Processor>();
+            auto compact = std::make_unique<Processor>();
+            direct->setCompactFirForTesting (false);
+            compact->setCompactFirForTesting (true);
+            for (auto* p : {direct.get(), compact.get()})
+            {
+                for (int b = 0; b < bands; ++b)
+                    enableBell (*p, b, static_cast<float> (100.0 * std::pow (2.0, b / 3.0)),
+                                b % 2 == 0 ? 6.0f : -4.0f, 1.0f);
+                p->prepareToPlay (rate, size);
+                expect (ParametricEQTest::requestLinearPhaseAndSettle (*p));
+                processSilence (*p, 64, size);
+                expectEquals (p->getLatencySamples(), kLinearPhaseLatencySamples);
+            }
+            expect (! direct->isCompactFirActiveForTesting());
+            expect (compact->isCompactFirActiveForTesting());
+            juce::AudioBuffer<float> input (2, size), a (2, size), b (2, size);
+            ParametricEQTest::fillDeterministic (input, 0xC0FFEEu);
+            juce::MidiBuffer midi;
+            constexpr int count = 256;
+            std::array<double, count> dt {}, ct {};
+            auto run = [&] (Processor& p, juce::AudioBuffer<float>& out)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    out.copyFrom (ch, 0, input, ch, 0, size);
+                const auto start = juce::Time::getHighResolutionTicks();
+                p.processBlock (out, midi);
+                return (juce::Time::getHighResolutionTicks() - start) * 1.0e6
+                       / juce::Time::getHighResolutionTicksPerSecond();
+            };
+            double peakError = 0.0;
+            for (int i = -32; i < count; ++i)
+            {
+                double d, c;
+                if (i % 2 == 0) { d = run (*direct, a); c = run (*compact, b); }
+                else { c = run (*compact, b); d = run (*direct, a); }
+                expect (ParametricEQTest::allFinite (a));
+                expect (ParametricEQTest::allFinite (b));
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int j = 0; j < size; ++j)
+                        peakError = std::max (peakError, std::abs (static_cast<double> (a.getSample (ch,j)) - b.getSample (ch,j)));
+                if (i >= 0) { dt[static_cast<std::size_t> (i)] = d; ct[static_cast<std::size_t> (i)] = c; }
+            }
+            std::sort (dt.begin(), dt.end());
+            std::sort (ct.begin(), ct.end());
+            const double budget = size * 1.0e6 / rate;
+            logMessage ("AUDIT148 rate=" + juce::String (rate, 0)
+                        + " buffer=" + juce::String (size) + " bands=" + juce::String (bands)
+                        + " direct_p50_us=" + juce::String (dt[128], 3)
+                        + " compact_p50_us=" + juce::String (ct[128], 3)
+                        + " direct_p99_us=" + juce::String (dt[253], 3)
+                        + " compact_p99_us=" + juce::String (ct[253], 3)
+                        + " direct_max_us=" + juce::String (dt.back(), 3)
+                        + " compact_max_us=" + juce::String (ct.back(), 3)
+                        + " budget_us=" + juce::String (budget, 3)
+                        + " peak_pcm_error=" + juce::String (peakError, 9));
+        }
     }
 
     void testCpuCharacterizationEvidenceOnly()
