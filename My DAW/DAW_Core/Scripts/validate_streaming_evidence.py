@@ -87,15 +87,28 @@ def evaluate(d):
             "performance_candidate":not reasons,"reasons":reasons,
             "runtime_authorized":False}
 
-def validate(directory, expected_commit, require_highres=False):
+def validate(directory, expected_commit, require_highres=False, diagnostic_only=False):
     require(re.fullmatch(r"[0-9a-f]{40}", expected_commit), "invalid expected commit")
     root = Path(directory)
     manifest = json.loads((root/"manifest.json").read_text(encoding="utf-8-sig"),
                           object_pairs_hook=unique_object)
     require(manifest["schemaVersion"] == 1, "manifest schema")
     source = manifest["source"]
-    require(source["outerCommit"] == expected_commit and source["applicationCommit"] == expected_commit
-            and source["outerDirty"] is False and source["applicationDirty"] is False, "source mismatch or dirty")
+    require(source["outerCommit"] == expected_commit and source["applicationCommit"] == expected_commit, "source mismatch")
+    require(type(source["outerDirty"]) is bool and type(source["applicationDirty"]) is bool, "invalid dirty flags")
+    clean = not source["outerDirty"] and not source["applicationDirty"]
+    require(clean or diagnostic_only, "source dirty")
+    # Diagnostic mode never promotes a cell to a qualified candidate,
+    # even if its numerical performance checks pass.
+    def classify(d):
+        result = evaluate(d)
+        if diagnostic_only:
+            result["numerical_limits_met"] = result["performance_candidate"]
+            result["performance_candidate"] = False
+            result["reasons"].append("diagnostic_only")
+            if not clean:
+                result["reasons"].append("source_dirty")
+        return result
     require(manifest["build"]["configuration"] == "Release" and manifest["build"]["platform"] == "x64"
             and HEX.fullmatch(manifest["build"]["binarySha256"]), "build mismatch")
     require(type(manifest["execution"]["exitCode"]) is int and manifest["execution"]["exitCode"] == 0, "failed execution")
@@ -123,8 +136,8 @@ def validate(directory, expected_commit, require_highres=False):
         highres = rows(stdout, "[STREAM_RT_HIGHRES]")
         comparison = []
         for k in sorted(CELLS):
-            baseline = evaluate(matrix[k])
-            improved = evaluate(highres[k])
+            baseline = classify(matrix[k])
+            improved = classify(highres[k])
             comparison.append({"rate":k[0],"buffer":k[1],
                 "standard":baseline,"high_resolution":improved,
                 "standard_wake_p99_us":str(matrix[k]["p99_wake_late_us"]),
@@ -134,15 +147,17 @@ def validate(directory, expected_commit, require_highres=False):
                 "runtime_authorized":False})
     return {"schema":1,"commit":expected_commit,"binary_sha256":manifest["build"]["binarySha256"],
             "run_id":manifest["runId"],"environment":manifest["environment"],
-            "cells":[evaluate(matrix[k]) for k in sorted(CELLS)],"pacing_comparison":comparison,"runtime_authorized":False}
+            "source_clean":clean,"diagnostic_only":diagnostic_only,
+            "cells":[classify(matrix[k]) for k in sorted(CELLS)],"pacing_comparison":comparison,"runtime_authorized":False}
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("directory")
     parser.add_argument("--commit", required=True)
     parser.add_argument("--require-highres", action="store_true")
+    parser.add_argument("--diagnostic-only", action="store_true")
     args = parser.parse_args()
     try:
-        print(json.dumps(validate(args.directory,args.commit,args.require_highres),indent=2))
+        print(json.dumps(validate(args.directory,args.commit,args.require_highres,args.diagnostic_only),indent=2))
     except (ValueError, KeyError, TypeError, OSError, InvalidOperation) as exc:
         parser.exit(2, f"STREAM_EVIDENCE rejected: {exc}\n")
