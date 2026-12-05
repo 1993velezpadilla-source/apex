@@ -1,0 +1,29 @@
+name: Opto Stage 151 public vocal analysis
+on:
+  push:
+    branches: [research/stage116-la2a-silver-rea-bridge]
+    paths: ['.github/workflows/opto-stage151.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  analysis:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.3.5 scipy==1.16.3 soundfile==0.13.1
+      - shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'reference.zip'
+          try {
+            Invoke-WebRequest -Uri 'https://medias.audiofanzine.com/files/flac-article-470885.zip' -OutFile $zip -TimeoutSec 180
+            python tools/apex-analysis/opto-stage151-public.py $zip
+            if ($LASTEXITCODE -ne 0) { throw 'Analysis failed' }
+          } finally { Remove-Item $zip -ErrorAction SilentlyContinue }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-vocal-metrics-only
+          path: public-vocal-metrics.json
