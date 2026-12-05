@@ -1,7 +1,13 @@
 name: Prism EQ compact FIR processor qualification
 on:
   push:
-    branches: [lab/prism-fir-145-native]
+    branches: [main, lab/prism-fir-145-native, lab/prism-post-merge-ci]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'My DAW/DAW_Core/Source/ParametricEQCore/**'
+      - 'My DAW/DAW_Core/Tests/Source/ParametricEQ/**'
+      - '.github/workflows/prism-compact-processor-145-3.yml'
   workflow_dispatch:
 permissions:
   contents: read
