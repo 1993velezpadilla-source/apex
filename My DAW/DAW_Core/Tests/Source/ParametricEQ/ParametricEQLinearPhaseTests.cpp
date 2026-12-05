@@ -564,14 +564,19 @@ private:
 
     void testModeSwitchingIsBlockInvariantAndClickBounded()
     {
-        beginTest ("mode switching is click-bounded and deterministic");
+        for (const bool compact : { false, true })
+        {
+        beginTest (compact ? "compact mode switching is click-bounded and deterministic"
+                           : "mode switching is click-bounded and deterministic");
         constexpr int total = 16384;
         auto render = [&] (int blockSize)
         {
             auto processorStorage = std::make_unique<Processor>();
             auto& processor = *processorStorage;
+            processor.setCompactFirForTesting (compact);
             enableBell (processor, 0, 1000.0f, 6.0f, 2.0f);
             processor.prepareToPlay (48000.0, blockSize);
+            expect (processor.isCompactFirActiveForTesting() == compact);
             // Prime both renders identically: the kernel must be published
             // and the LP path fully settled BEFORE the measurement interval,
             // so the mid-stream toggle measures processor behavior, not
@@ -626,6 +631,7 @@ private:
         expect (maximumJump < 0.3,
                 "mode switch stays click-bounded; max "
                     + juce::String (maximumJump, 6));
+        }
     }
 
     void testDynamicEqAndAuditionLimitations()
