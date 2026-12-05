@@ -13,6 +13,7 @@
 // Deterministic buffers only — no real audio hardware.
 // ===========================================================================
 #include <JuceHeader.h>
+#include "PlaylistRecoveryAdmissionPrototype.h"
 #include "../../../Source/TrackCore/Track.h"
 #include "../../../Source/RoutingCore/RoutingGraph.h"
 #include "../../../Source/AudioEngineCore/AudioEngine.h"
@@ -4770,6 +4771,92 @@ public:
     }
 };
 static PlaylistImmutablePreRollTests playlistImmutablePreRollTests;
+ 
+// Isolated native-core transfer proof: no production callback changes.
+class PlaylistRecoveryNativeStateTests final : public juce::UnitTest
+{
+public:
+    PlaylistRecoveryNativeStateTests()
+        : juce::UnitTest("playlist.recovery.native.state","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using namespace playlist_recovery_prototype;
+        beginTest("Transfer worker-rendered native core and compare boundary plus continuation");
+        int compared=0, failures=0;
+        for(double rate:{44100.0,48000.0})
+            for(int frames:{64,128,256})
+                for(double pitch:{-3.0,3.0})
+                {
+                    Admission gate;
+                    const Identity id{1,0,1,1,1,1};
+                    auto live=std::make_unique<ClipIndependentPitchCore>();
+                    auto standby=std::make_unique<ClipIndependentPitchCore>();
+                    ClipIndependentPitchCore reference;
+                    live->prepare(rate,512,2);
+                    standby->prepare(rate,512,2);
+                    reference.prepare(rate,512,2);
+                    ClipPitchProcessParams p;
+                    p.sampleRate=static_cast<int>(rate);p.channels=2;
+                    p.pitchSemitones=pitch;p.stretchRatio=1.0;
+                    const int pre=reference.requiredStartupPreRollSamples(p.stretchRatio);
+                    expect(pre>0);if(pre<=0)return;
+                    p.startupPreRollSamples=pre;
+                    juce::AudioBuffer<float> input(2,pre+4096);
+                    for(int ch=0;ch<2;++ch)
+                        for(int i=0;i<input.getNumSamples();++i)
+                            input.setSample(ch,i,static_cast<float>(0.2*std::sin(i*(ch?0.071:0.043))));
+                    std::array<float,512> refL{},refR{},workerL{},workerR{};
+                    float* refOut[]{refL.data(),refR.data()};
+                    float* workerOut[]{workerL.data(),workerR.data()};
+                    reference.processBlock(input.getArrayOfReadPointers(),refOut,2,frames,p);
+                    bool published=false;
+                    std::thread worker([&] {
+                        if(!gate.begin())return;
+                        standby->processBlock(input.getArrayOfReadPointers(),workerOut,2,frames,p);
+                        gate.publish(id);published=true;
+                    });
+                    worker.join(); // Fixture coordination only, not an audio callback.
+                    expect(published);if(!published)return;
+                    const bool admitted=gate.acquire(id);
+                    expect(admitted);if(!admitted)return;
+                    auto* prepared=standby.get();
+                    auto* retired=live.get();
+                    live.swap(standby); // Preserve old core; no destruction at handoff.
+                    expect(live.get()==prepared && standby.get()==retired);
+                    expect(!gate.acquire(id));expect(!gate.begin());
+                    auto compare=[&] {
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                const float x=refOut[ch][j], y=workerOut[ch][j];
+                                ++compared;
+                                if(!std::isfinite(x)||!std::isfinite(y)||x!=y)++failures;
+                            }
+                    };
+                    compare();
+                    p.startupPreRollSamples=0;
+                    for(int block=1;block<=8;++block)
+                    {
+                        const float* next[]{input.getReadPointer(0)+pre+block*frames,
+                                            input.getReadPointer(1)+pre+block*frames};
+                        reference.processBlock(next,refOut,2,frames,p);
+                        live->processBlock(next,workerOut,2,frames,p);
+                        compare();
+                    }
+                    expectEquals(live->activeInputLeadSamples(),reference.activeInputLeadSamples());
+                    expectEquals(live->latencySamples(),reference.latencySamples());
+                    gate.release();
+                    expect(!gate.acquire(id));
+                }
+        expectEquals(compared,32256);
+        expectEquals(failures,0);
+        logMessage("[PLAYLIST-RECOVERY-NATIVE] compared="+juce::String(compared)
+                   +" failures="+juce::String(failures));
+    }
+};
+static PlaylistRecoveryNativeStateTests playlistRecoveryNativeStateTests;
+
 
 // End-to-end isolated pipeline using the native cache/input plan, worker
 // admission and fixed ownership pool. The test thread coordinates edits;
