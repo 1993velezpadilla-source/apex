@@ -1,0 +1,47 @@
+name: Audio device callback audit research
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/DiagnosticsCore/CallbackAuditCore.h'
+      - 'My DAW/DAW_Core/Tests/Research/AudioDeviceCallbackAuditTests.cpp'
+      - '.github/workflows/audio-device-callback-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [release, asan-ubsan, tsan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile device audit harness
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            release) flags=(-O3 -DNDEBUG);;
+            asan-ubsan) flags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer);;
+            tsan) flags=(-O1 -g -fsanitize=thread -fno-omit-frame-pointer);;
+          esac
+          g++ -std=c++17 -pthread -Wall -Wextra -Wpedantic "${flags[@]}" 'My DAW/DAW_Core/Tests/Research/AudioDeviceCallbackAuditTests.cpp' -o "$RUNNER_TEMP/device-audit"
+      - name: Concurrent telemetry oracle
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: |
+          set -euo pipefail
+          timeout 120 "$RUNNER_TEMP/device-audit" | tee device-audit.log
+          grep -E '^DEVICE_AUDIT records=250000 snapshots=[0-9]+ coherent=[0-9]+ checks=[0-9]+ failures=0$' device-audit.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: device-audit-${{ matrix.mode }}
+          path: device-audit.log
