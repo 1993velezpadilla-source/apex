@@ -165,6 +165,27 @@ int main(int argc,char** argv)
         require(argc==2 || argc==4,"Usage: PrecisionQualification output [--authorized-reference VST3-path]");
         const fs::path dir=fs::u8path(argv[1]); fs::create_directories(dir);
         std::cerr<<"QUALIFICATION_HOST_READY"<<std::endl;
+        if(argc==4 && std::string(argv[2])=="--vocal-curve")
+        {
+            std::ofstream csv(dir/"native-vocal-curve.csv");
+            csv<<std::setprecision(10)<<"ratio,level_db,frequency_hz,window_start_s,window_end_s,gain_db\n";
+            int count=0;
+            for(int ratio:{3,4,6}) for(int db:{-36,-30,-24,-21,-18,-15,-12,-6,-3}) for(int hz:{100,1000,4000})
+            {
+                Audio dry;
+                for(auto& ch:dry) { ch.resize(48000*5); for(size_t i=0;i<ch.size();++i) ch[i]=float(std::pow(10.,(i<48000||i>=192000?-42:db)/20.)*std::sin(2.*3.141592653589793*hz*i/48000.)); }
+                auto p=std::make_unique<Processor>(); nativeConfig(*p,10);
+                nativeSet(*p,Threshold,"-18"); nativeSet(*p,Ratio,juce::String(ratio)); nativeSet(*p,Attack,"7"); nativeSet(*p,Release,"200");
+                const auto cap=render(*p,dry,48000,256);
+                require(cap.latency==0,"Vocal curve latency");
+                for(auto w:std::array<std::array<double,2>,6>{{{{.7,.9}},{{1.,1.02}},{{1.02,1.1}},{{3.5,3.9}},{{4.05,4.15}},{{4.7,4.9}}}})
+                    csv<<ratio<<','<<db<<','<<hz<<','<<w[0]<<','<<w[1]<<','<<windowDelta(dry,cap,48000,w[0],w[1])<<'\n';
+                ++count;
+            }
+            require(bool(csv)&&count==81,"Vocal curve incomplete");
+            std::cout<<"NATIVE_VOCAL_CURVE_COMPLETE cases="<<count<<std::endl;
+            return 0;
+        }
         if(argc==4 && std::string(argv[2])=="--vocal-audio")
         {
             const auto inputs=fs::u8path(argv[3]);
