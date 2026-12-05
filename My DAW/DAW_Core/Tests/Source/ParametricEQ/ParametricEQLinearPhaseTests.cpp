@@ -102,6 +102,7 @@ public:
         testCpuCharacterizationEvidenceOnly();
         testWholeProcessorPairedTiming();
         testCompactAutomationLifecycleStress();
+        testCompactAudibleAutomationAdoption();
     }
 
 private:
@@ -718,6 +719,45 @@ private:
             }
         }
         expect (ParametricEQTest::allFinite (buffer));
+    }
+
+    void testCompactAudibleAutomationAdoption()
+    {
+        beginTest ("Audit 150 audible adoption of live FIR gain edits");
+        for (const auto rate : {44100.0, 48000.0, 96000.0, 192000.0})
+        {
+            auto p = std::make_unique<Processor>();
+            p->setCompactFirForTesting (true);
+            const auto frequency = rate * 10.0 / 512.0;
+            enableBell (*p, 0, static_cast<float> (frequency), 0.0f, 2.0f);
+            p->prepareToPlay (rate, 512);
+            expect (ParametricEQTest::requestLinearPhaseAndSettle (*p));
+            expect (p->isCompactFirActiveForTesting());
+            for (const float gain : {0.0f, 6.0f, -6.0f, 3.0f})
+            {
+                if (gain != 0.0f)
+                {
+                    const auto generation = p->linearKernelGenerationForTesting();
+                    setUnits (*p, parameterIndex (0, BandParameterOffset::Gain), gain);
+                    processSilence (*p, 1);
+                    const auto start = juce::Time::getMillisecondCounter();
+                    while (p->linearKernelGenerationForTesting() == generation
+                           && juce::Time::getMillisecondCounter() - start < 10000u)
+                        juce::Thread::sleep (1);
+                    expect (p->linearKernelGenerationForTesting() != generation);
+                }
+                processSilence (*p, 64);
+                const auto measured = measuredLevelDb (*p, rate, frequency, 0.1, 32);
+                expect (std::isfinite (measured));
+                expectWithinAbsoluteError (measured, static_cast<double> (gain), 0.5,
+                                           "audible edited gain at " + juce::String (rate, 0));
+                expectEquals (p->getLatencySamples(), kLinearPhaseLatencySamples);
+                logMessage ("AUDIT150 rate=" + juce::String (rate, 0)
+                            + " requested_db=" + juce::String (gain, 2)
+                            + " measured_db=" + juce::String (measured, 6));
+            }
+            p->releaseResources();
+        }
     }
 
     void testCompactAutomationLifecycleStress()
