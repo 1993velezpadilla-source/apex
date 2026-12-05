@@ -5,6 +5,9 @@
 // 1:1 hardware match. Do not ship this as a production emulation.
 #include <JuceHeader.h>
 #include "ApexOptoLevelerCore.h"
+#if defined(APEX_OPTO_STAGE143_PREVIEW) && APEX_OPTO_STAGE143_PREVIEW
+#include "stage143-generated.h"
+#endif
 #include "ApexOptoVuBallisticsCore.h"
 #include <array>
 #include <atomic>
@@ -305,7 +308,11 @@ private:
     }
 
     std::array<OptoHostedParameter*,ParameterCount> params_ {};
+#if defined(APEX_OPTO_STAGE143_PREVIEW) && APEX_OPTO_STAGE143_PREVIEW
+    Stage143OptoCandidate dsp_;
+#else
     ApexOptoLevelerCore dsp_;
+#endif
     bool monitoringActive_ = false;
     std::atomic<bool> monitoringPendingStop_{false};
     OptoVuBallisticsCore vu_;
