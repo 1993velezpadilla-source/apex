@@ -17,9 +17,12 @@ public:
     using H=AudioStreamingWindowedHermiteCore;
     using Gate=AudioStreamingActivationGate;
     struct Counters {std::uint64_t selected=0,unavailable=0,mismatch=0,rejected=0,protectedFallback=0;};
+    // Explicit synthetic clock hook for deterministic research fixtures.
+    // Null reader uses the actual high-resolution device-host clock.
+    using TickReader=juce::int64(*)(void*) noexcept;
     AudioStreamingHermiteMixerBridge(const ClipID& clip,const juce::AudioBuffer<float>& reference,
-                                    H::Source& source)
-        :clip_(clip),reference_(&reference),source_(source){}
+                                    H::Source& source,TickReader clock=nullptr,void* context=nullptr)
+        :clip_(clip),reference_(&reference),source_(source),clock_(clock),clockContext_(context){}
     Gate::Decision armQuiescent(const Gate::Conditions& c,const Gate::Evidence& e)noexcept
     {
         identity_=c.identity;
@@ -47,7 +50,7 @@ public:
            unsigned(n)>identity_.buffer||engineRate!=double(identity_.rate)||
            (reference_->getNumChannels()!=1&&reference_->getNumChannels()!=2))
         {++counters_.rejected;event.outcome=T::Outcome::rejected;return fault();}
-        const auto started=juce::Time::getHighResolutionTicks();
+        const auto started=readTicks();
         const auto d=hermite_.render(source_,reference_->getNumSamples(),begin,end,reversed,
             delta,rates,n,candidateL_.data(),candidateR_.data(),H::maxFrames);
         event.missing=d.missing;event.failed=d.failed;event.padded=d.padded;
@@ -81,7 +84,7 @@ public:
         // Measure candidate rendering AND resident verification before
         // publication. Use actual clip block length, not prepared capacity.
         // The conservative budget leaves room for the rest of the mixer.
-        const auto finished=juce::Time::getHighResolutionTicks();
+        const auto finished=readTicks();
         const auto budget=ticksPerSecond_>0&&identity_.rate>0
             ? static_cast<std::uint64_t>(double(n)*double(ticksPerSecond_)/double(identity_.rate)):0;
         using P=AudioStreamingRuntimeProtectionCore;
@@ -103,10 +106,13 @@ public:
         counters_.selected+=n;event.outcome=T::Outcome::selected;event.frames=unsigned(n);return true;
     }
 private:
+    juce::int64 readTicks()const noexcept{return clock_?clock_(clockContext_):juce::Time::getHighResolutionTicks();}
     bool fault()noexcept{(void)gate_.selectBlock({});return false;}
     ClipID clip_;
     const juce::AudioBuffer<float>* reference_;
     H::Source& source_;
+    const TickReader clock_;
+    void* const clockContext_;
     H hermite_;
     Gate gate_;
     AudioStreamingRuntimeProtectionCore protection_;
