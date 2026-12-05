@@ -167,6 +167,7 @@ jobs:
           if (([string]$env:GITHUB_HEAD_REF).StartsWith('research/rea-v1-45-27-clean-source-v1-45-29') -or ([string]$env:GITHUB_REF_NAME).StartsWith('research/rea-v1-45-27-clean-source-v1-45-29')) {
             $env:APEX_TEST_VISUAL_ROOT = Join-Path $env:RUNNER_TEMP 'apex-native-visual'
             $env:C4_PREVIEW_DIR = Join-Path $env:APEX_TEST_VISUAL_ROOT 'evidence/renderpacks/C4_PHASE7_PREVIEW'
+            $env:APEX_LIMITER_PREVIEW_DIR = Join-Path $env:APEX_TEST_VISUAL_ROOT 'evidence/renderpacks/APEX_LIMITER_NATIVE'
             New-Item -ItemType Directory -Force -Path $env:APEX_TEST_VISUAL_ROOT | Out-Null
           }
           .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
