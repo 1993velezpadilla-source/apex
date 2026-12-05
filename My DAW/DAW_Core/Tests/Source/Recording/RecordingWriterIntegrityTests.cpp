@@ -1769,6 +1769,7 @@ private:
             std::unique_ptr<Session> session;
             std::unique_ptr<DAW::AudioStreamingShadowCore> shadow;
             std::unique_ptr<DAW::AudioStreamingWindowedSourceCore> source;
+            struct TestClock {juce::int64 tick=0,step=1;} testClock;
             std::unique_ptr<DAW::AudioStreamingHermiteMixerBridge> bridge;
             DAW::AudioStreamingWorkerCore decoder;
             Gate::Conditions c;Gate::Evidence e;
@@ -1809,7 +1810,9 @@ private:
                 if(windowed)
                 {
                     source=std::make_unique<DAW::AudioStreamingWindowedSourceCore>(*session,length);
-                    bridge=std::make_unique<DAW::AudioStreamingHermiteMixerBridge>(clip->getID(),reference->getBufferRef(),*source);
+                    bridge=std::make_unique<DAW::AudioStreamingHermiteMixerBridge>(clip->getID(),reference->getBufferRef(),*source,
+                        [](void* p)noexcept -> juce::int64 {auto& clock=*static_cast<TestClock*>(p);return clock.tick+=clock.step;},
+                        &testClock);
                 }
                 else shadow=std::make_unique<DAW::AudioStreamingShadowCore>(clip->getID(),
                     reference->getBufferRef(),session->controller());
@@ -1856,6 +1859,12 @@ private:
                     pos=length-24*n;
                     if(candidate){expect(prime(pos,false));expect(arm());}
                 }
+                if(b==64&&candidate&&windowed)
+                {
+                    expect(prime(pos,false));
+                    expect(arm());
+                    testClock.step=juce::Time::getHighResolutionTicksPerSecond();
+                }
                 // All preparation above is outside the native callback.
                 output.clear();
                 transport.setPositionFromAudioThread(pos);
@@ -1865,7 +1874,7 @@ private:
                 if(candidate)
                 {
                     const auto d=counters();
-                    if(b<8||(b>=24&&b<32)||(b>=40&&b<56))
+                    if(b<8||(b>=24&&b<32)||(b>=40&&b<56)||(windowed&&b>=64))
                         expect(d.switched==previousSwitched,"resident fallback must not select stream");
                     if(b==8||b==16||b==32||b==56)
                         expect(d.switched>previousSwitched,"prepared native block must select stream");
@@ -1890,6 +1899,8 @@ private:
                     expect(live.calls[std::size_t(T::Outcome::selected)]>0);
                     expect(live.calls[std::size_t(T::Outcome::disabled)]>0);
                     expect(live.missing>0);
+                    expect(live.calls[std::size_t(T::Outcome::protectedFallback)]==1);
+                    expect(bridge->countersQuiescent().protectedFallback==1);
                 }
             }
             capture.complete=true;return capture;
