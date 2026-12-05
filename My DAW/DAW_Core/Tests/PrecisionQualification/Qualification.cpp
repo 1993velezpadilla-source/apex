@@ -228,6 +228,39 @@ int main(int argc,char** argv)
         }
         sweep.flush(); require(bool(sweep) && sweepCases==27,"Native envelope sweep incomplete");
         std::cout<<"NATIVE_ENVELOPE_SWEEP_COMPLETE cases="<<sweepCases<<" windows="<<sweepCases*24<<"\n";
+        // Longer fixed-amplitude tones isolate carrier dependence and slow convergence.
+        std::ofstream longSweep(dir/"native-long-hold.csv");
+        require(bool(longSweep),"Cannot open long hold sweep");
+        longSweep<<std::setprecision(10)<<"frequency_hz,attack_ms,release_ms,channel,window_start_s,window_end_s,gain_db\n";
+        const std::array<std::array<double,2>,8> longWindows{{{{.7,.9}},{{1,1.02}},{{1.7,1.9}},{{2.7,2.9}},{{5.7,5.9}},{{9.7,9.9}},{{10.05,10.1}},{{11.7,11.9}}}};
+        int longCases=0;
+        for(int hz: {100,1000,8000})
+        {
+            Audio dry;
+            for(auto& ch:dry) ch.resize(48000*12);
+            for(size_t i=0;i<dry[0].size();++i)
+            {
+                const double t=double(i)/48000, amp=t<1?.025:(t<10?.75:.025);
+                const double value=amp*std::sin(2*pi*hz*t);
+                dry[0][i]=float(value); dry[1][i]=float(value*.6);
+            }
+            for(int attack: {1,10,50})
+            {
+                Processor proc; nativeConfig(proc,0);
+                nativeSet(proc,Attack,juce::String(attack));
+                nativeSet(proc,Release,"120");
+                const auto cap=render(proc,dry,48000,256);
+                require(cap.latency==0,"Unexpected long hold latency");
+                for(int ch=0;ch<2;++ch) for(const auto& w:longWindows)
+                {
+                    const auto lo=size_t(std::llround(w[0]*48000)), hi=size_t(std::llround(w[1]*48000));
+                    longSweep<<hz<<','<<attack<<",120,"<<ch<<','<<w[0]<<','<<w[1]<<','<<db(rms(cap.audio[size_t(ch)],lo,hi))-db(rms(dry[size_t(ch)],lo,hi))<<'\n';
+                }
+                ++longCases;
+            }
+        }
+        longSweep.flush(); require(bool(longSweep)&&longCases==9,"Incomplete long hold sweep");
+        std::cout<<"NATIVE_LONG_HOLD_COMPLETE cases="<<longCases<<" windows="<<longCases*16<<"\n";
         if(argc==4)
         {
             require(std::string(argv[2])=="--authorized-reference","Explicit authorization flag required");
