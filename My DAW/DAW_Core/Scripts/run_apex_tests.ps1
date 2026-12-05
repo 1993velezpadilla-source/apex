@@ -27,7 +27,9 @@ $fixtureProjectDir = Join-Path $testProjectDir 'Fixtures\VST3'
 $isolatedRecords = @()
 if ($env:APEX_ISOLATED_FIXTURE_MANIFEST) {
     $manifestPath = (Resolve-Path -LiteralPath $env:APEX_ISOLATED_FIXTURE_MANIFEST).Path
-    $isolatedRecords = @(Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json)
+    $decodedManifest = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $manifestPath -Raw)
+    $isolatedRecords = @($decodedManifest)
+    Write-Host "[FIXTURE-MANIFEST] records=$($isolatedRecords.Count)"
     if ($isolatedRecords.Count -ne 5) { throw 'Incomplete isolated fixture manifest.' }
     $manifestRoot = Split-Path -Parent $manifestPath
     foreach ($record in $isolatedRecords) {
@@ -35,7 +37,7 @@ if ($env:APEX_ISOLATED_FIXTURE_MANIFEST) {
         if ($record.Project -ine $expected) { throw "Unexpected isolated project path: $($record.Name)" }
         foreach ($kind in @('Header','Defines')) {
             $expectedHeader = Join-Path (Split-Path -Parent $expected) ('JuceLibraryCode/' + $(if ($kind -eq 'Header') { 'JuceHeader.h' } else { 'JucePluginDefines.h' }))
-            if ($record.$kind -ine $expectedHeader -or (Get-FileHash -LiteralPath $expectedHeader -Algorithm SHA256).Hash -cne $record.($kind + 'Hash')) {
+            if ([IO.Path]::GetFullPath([string]$record.$kind) -ine [IO.Path]::GetFullPath($expectedHeader) -or (Get-FileHash -LiteralPath $expectedHeader -Algorithm SHA256).Hash -cne $record.($kind + 'Hash')) {
                 throw "Isolated fixture hash mismatch: $($record.Name) $kind"
             }
         }
