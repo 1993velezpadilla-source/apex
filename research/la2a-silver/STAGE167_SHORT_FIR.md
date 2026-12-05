@@ -1,0 +1,2 @@
+# Stage167 short FIR feasibility
+Compare shorter symmetric interpolation/decimation filters against Stage166 16x reference. Two FIRs of length span*ratio+1 imply total causal group delay span base-rate samples. Offline resample_poly compensates this delay; no realtime implementation or CPU certification. Existing 87/119 sample latency cannot be assumed available for this post-output operation. Zero latency mode must retain baseline. No production changes.
