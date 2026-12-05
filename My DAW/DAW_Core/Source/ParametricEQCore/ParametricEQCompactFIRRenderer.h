@@ -40,7 +40,16 @@ public:
         : fadeSamples_(std::max(1,fadeSamples)) {}
     bool publish(const LinearPhaseKernels& k, std::uint64_t generation)
     {
-        return mailbox_.publish(k,generation);
+        // Producer-only exact comparison. Never inspect a consumer-owned slot.
+        // Retain the last successfully published matrix, including queued plans.
+        if (lastPublished_ && lastPublished_->hasCrossfeed == k.hasCrossfeed
+            && lastPublished_->ll == k.ll && lastPublished_->lr == k.lr
+            && lastPublished_->rl == k.rl && lastPublished_->rr == k.rr)
+            return true;
+        auto snapshot = std::make_unique<LinearPhaseKernels>(k);
+        if (!mailbox_.publish(k,generation)) return false;
+        lastPublished_ = std::move(snapshot);
+        return true;
     }
     // A false return means no initial plan was ready; input is unchanged.
     // Channel layout must remain fixed for the lifetime of this renderer.
@@ -116,6 +125,7 @@ public:
     CompactFirRenderer& operator=(const CompactFirRenderer&)=delete;
 private:
     Mailbox mailbox_;
+    std::unique_ptr<LinearPhaseKernels> lastPublished_; // producer only
     std::array<Bank,2> banks_{};
     Lease current_{},next_{};
     int active_=0,fadePosition_=0;
