@@ -730,6 +730,62 @@ int main(int argc,char** argv)
         optIn.flush();
         require(bool(optIn)&&optInCases==25,"Opt-in qualification incomplete");
         std::cout<<"NATIVE_CLEAN_TIMING_OPTIN_COMPLETE cases="<<optInCases<<"\n";
+        // Exercise actual JUCE editor callbacks, not a duplicated UI model.
+        // No native window or manual click is required; this verifies state
+        // wiring only, not physical display, touch hit-testing or painting.
+        std::ofstream ui(dir/"native-clean-timing-editor.csv");
+        require(bool(ui),"Cannot open editor evidence");
+        ui<<"case,pass\n";
+        int uiCases=0;
+        {
+            auto processor=std::make_unique<Processor>();
+            nativeConfig(*processor,0);
+            std::unique_ptr<juce::AudioProcessorEditor> editor(processor->createEditor());
+            require(bool(editor),"Editor unavailable");
+            auto child=[&](const juce::String& name)->juce::Component*
+            {
+                for(int i=0;i<editor->getNumChildComponents();++i)
+                    if(auto* item=editor->getChildComponent(i); item && item->getName()==name)
+                        return item;
+                throw std::runtime_error("Missing editor control "+name.toStdString());
+            };
+            auto* timing=dynamic_cast<juce::ComboBox*>(child("CLEAN TIMING"));
+            auto* preset=dynamic_cast<juce::ComboBox*>(child("C3 PRESET"));
+            auto* ab=dynamic_cast<juce::TextButton*>(child("C3 A/B"));
+            auto* copy=dynamic_cast<juce::TextButton*>(child("C3 COPY"));
+            auto* undo=dynamic_cast<juce::TextButton*>(child("C3 UNDO"));
+            auto* redo=dynamic_cast<juce::TextButton*>(child("C3 REDO"));
+            require(timing&&preset&&ab&&copy&&undo&&redo,"Unexpected editor control type");
+            auto expect=[&](const char* label,bool refined)
+            {
+                require(processor->getC3Parameter(CleanTimingRefined).getValue()==(refined?1.f:0.f),"Editor timing parameter mismatch");
+                require(timing->getSelectedId()==(refined?2:1),"Editor timing display mismatch");
+                ui<<label<<",1\n";
+                ++uiCases;
+            };
+            expect("default_legacy",false);
+            timing->setSelectedId(2,juce::sendNotificationSync);
+            expect("select_refined",true);
+            require(bool(undo->onClick)&&bool(redo->onClick)&&bool(ab->onClick)&&bool(copy->onClick),"Editor callback absent");
+            undo->onClick(); expect("undo",false);
+            redo->onClick(); expect("redo",true);
+            ab->onClick(); expect("swap_to_legacy",false);
+            ab->onClick(); expect("swap_back_refined",true);
+            copy->onClick();
+            ab->onClick(); expect("copy_refined",true);
+            preset->setSelectedId(2,juce::sendNotificationSync);
+            expect("preset_preserves_choice",true);
+            preset->setSelectedId(1,juce::sendNotificationSync);
+            expect("default_preset_preserves_choice",true);
+            editor.reset();
+            editor.reset(processor->createEditor());
+            timing=dynamic_cast<juce::ComboBox*>(child("CLEAN TIMING"));
+            require(timing!=nullptr,"Reopened timing control missing");
+            expect("editor_reopen",true);
+        }
+        ui.flush();
+        require(bool(ui)&&uiCases==10,"Editor qualification incomplete");
+        std::cout<<"NATIVE_CLEAN_TIMING_EDITOR_COMPLETE cases="<<uiCases<<"\n";
         if(argc==4)
         {
             require(std::string(argv[2])=="--authorized-reference","Explicit authorization flag required");
