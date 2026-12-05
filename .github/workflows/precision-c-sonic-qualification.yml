@@ -36,6 +36,24 @@ jobs:
           if (!$exe) { throw 'Qualification executable not found' }
           & $exe.FullName "$env:RUNNER_TEMP/precision-evidence"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Prepare verified CC0 real audio fixtures
+        run: |
+          python -m pip install numpy==2.3.5 scipy==1.16.3 soundfile==0.13.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python Scripts/prepare_precision_real_audio.py "$env:RUNNER_TEMP/precision-real-input"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Render real audio native baseline and both candidates
+        run: |
+          $exe = Get-ChildItem "$env:RUNNER_TEMP/precision-lab" -Recurse -Filter PrecisionQualification.exe | Select-Object -First 1
+          if (!$exe) { throw 'Qualification executable not found' }
+          $out = "$env:RUNNER_TEMP/precision-evidence/real-audio"
+          & $exe.FullName $out --real-audio "$env:RUNNER_TEMP/precision-real-input"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item "$env:RUNNER_TEMP/precision-real-input/manifest.json" "$out/manifest.json"
       - name: Preserve native evidence
         if: always()
         uses: actions/upload-artifact@v4

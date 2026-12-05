@@ -162,6 +162,40 @@ int main(int argc,char** argv)
         juce::ScopedJuceInitialiser_GUI init;
         require(argc==2 || argc==4,"Usage: PrecisionQualification output [--authorized-reference VST3-path]");
         const fs::path dir=fs::u8path(argv[1]); fs::create_directories(dir);
+        if(argc==4 && std::string(argv[2])=="--real-audio")
+        {
+            const auto inputs=fs::u8path(argv[3]);
+            juce::WavAudioFormat format;
+            int count=0;
+            for(const char* name: {"vocal","djembe","bongo"})
+            {
+                const auto file=juce::File(juce::String::fromUTF8((inputs/(std::string(name)+".wav")).u8string().c_str()));
+                std::unique_ptr<juce::AudioFormatReader> reader(format.createReaderFor(new juce::FileInputStream(file),true));
+                require(reader && reader->numChannels==2 && reader->sampleRate==48000
+                        && reader->lengthInSamples>96000 && reader->lengthInSamples<=672000,
+                        "Invalid real audio fixture");
+                juce::AudioBuffer<float> buffer(2,int(reader->lengthInSamples));
+                require(reader->read(&buffer,0,buffer.getNumSamples(),0,true,true),"Fixture read failed");
+                Audio dry;
+                for(int ch=0;ch<2;++ch)
+                    dry[ch].assign(buffer.getReadPointer(ch),buffer.getReadPointer(ch)+buffer.getNumSamples());
+                wav(dir/(std::string(name)+"-dry.wav"),dry,48000);
+                for(int profile: {0,1,2})
+                {
+                    Processor proc; nativeConfig(proc,0);
+                    nativeSet(proc,Threshold,"-18"); nativeSet(proc,Attack,"7"); nativeSet(proc,Release,"200");
+                    if(profile) proc.setResearchCleanCalibration(true,profile==2);
+                    const auto cap=render(proc,dry,48000,256);
+                    require(cap.latency==0,"Unexpected real audio latency");
+                    const char* label=profile==0?"baseline":profile==1?"timing":"offset";
+                    wav(dir/(std::string(name)+"-"+label+".wav"),cap.audio,48000);
+                    ++count;
+                }
+            }
+            require(count==9,"Real audio matrix incomplete");
+            std::cout<<"NATIVE_REAL_AUDIO_COMPLETE cases="<<count<<"\n";
+            return 0;
+        }
         std::ofstream csv(dir/"native.csv");
         require(bool(csv),"Cannot open native.csv");
         csv<<std::setprecision(10)<<"rate,block,style,signal,latency_samples,quiet_delta_db,loud_delta_db,recovery_delta_db,p99_callback_us,max_callback_us\n";
