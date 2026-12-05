@@ -97,4 +97,5 @@ int main(){
     for(double pr:{0.,25.,75.,100.})measure(48000,1000,-12,pr,true,c);
     measure(48000,1000,-12,50,false,c);
     std::cout<<"PASS "<<checks<<" checks\n";
+    return 0;
 }
