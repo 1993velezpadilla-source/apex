@@ -66,19 +66,6 @@ int main()
     for(int i=0;i<256;++i)check(l[i]==123.f&&r[i]==-123.f);
     prime(800003,256);
     check(source.read(800003,256,l.data(),r.data(),256).route==R::stream);verify(800003,256);
-    // Inject a complete incorrect page for the independently verified window.
-    check(source.prepareSeek(backup));
-    for(int i=0;i<16;++i)
-    {
-        while(cache.serviceOne([](P::Cache::Key k,float* a,float* b)
-        {std::fill_n(a,k.count,0.f);std::fill_n(b,k.count,0.f);return k.count;})){}
-        if(source.ready(backup,256))break;
-    }
-    check(source.ready(backup,256));
-    check(source.read(backup,256,l.data(),r.data(),256).route==R::recovery);verify(backup,256);
-    // Replace all four direct-mapped pages before testing other positions.
-    prime(1200000,256);
-    source.clearRecoveryQuiescent();
     std::mt19937_64 rng(14516);
     constexpr unsigned trials=4096;
     for(unsigned i=0;i<trials;++i)
@@ -95,6 +82,25 @@ int main()
     check(source.read(length-17,18,l.data(),r.data(),256).route==R::invalid);
     check(source.read(-1,1,l.data(),r.data(),256).route==R::invalid);
     check(source.read(0,257,l.data(),r.data(),256).route==R::invalid);
+    for(int i=0;i<256;++i)check(l[i]==123.f&&r[i]==-123.f);
+    // Evict cached pages with a disjoint region and then inject a complete
+    // corrupt decode for the independently staged recovery window.
+    prime(1200000,256);
+    check(source.prepareSeek(backup));
+    for(int i=0;i<16;++i)
+    {
+        while(cache.serviceOne([](P::Cache::Key k,float* a,float* b)
+        {std::fill_n(a,k.count,0.f);std::fill_n(b,k.count,0.f);return k.count;})){}
+        if(source.ready(backup,256))break;
+    }
+    check(source.ready(backup,256));
+    const auto fault=source.read(backup,256,l.data(),r.data(),256);
+    check(fault.route==R::recovery&&fault.integrityFault&&source.integrityFault());
+    verify(backup,256);
+    source.clearRecoveryQuiescent();
+    check(!source.prepareSeek(0)&&!source.ready(0,64));
+    l.fill(123.f);r.fill(-123.f);
+    check(source.read(backup,256,l.data(),r.data(),256).route==R::unavailable);
     for(int i=0;i<256;++i)check(l[i]==123.f&&r[i]==-123.f);
     check(pool.stats().bytes==streamBytes);
     // source outlives session only at scope exit; no further source access.
