@@ -17,7 +17,7 @@ public:
     static constexpr int maxFrames=Session::Controller::maxCallback;
     static constexpr std::size_t recoveryPcmBytes=2u*maxFrames*sizeof(float);
     enum class Route {invalid,stream,recovery,unavailable};
-    struct Result {Route route=Route::invalid;int frames=0,missing=0,failed=0,padded=0;};
+    struct Result {Route route=Route::invalid;int frames=0,missing=0,failed=0,padded=0;bool integrityFault=false;};
     explicit AudioStreamingWindowedSourceCore(Session& session,Position length) noexcept
         :session_(session),length_(length){}
     AudioStreamingWindowedSourceCore(const AudioStreamingWindowedSourceCore&)=delete;
@@ -34,10 +34,11 @@ public:
         return true;
     }
     void clearRecoveryQuiescent() noexcept{backupCount_=0;}
+    bool integrityFault()const noexcept{return integrityFault_;}
     bool prepareSeek(Position start) noexcept
-    {return valid(start,1)&&session_.controller().prepareSeek(start);}
+    {return !integrityFault_&&valid(start,1)&&session_.controller().prepareSeek(start);}
     bool ready(Position start,int count) noexcept
-    {return valid(start,count)&&session_.controller().seekReady(start,count);}
+    {return !integrityFault_&&valid(start,count)&&session_.controller().seekReady(start,count);}
 
     // Destination planes must be disjoint, caller-owned and at least count
     // floats; must not alias any internal session/recovery buffers.
@@ -46,7 +47,8 @@ public:
     {
         if(!valid(start,count)||!l||!r||l==r||capacity<count)return {};
         auto* sl=session_.outputLeft();auto* sr=session_.outputRight();
-        const auto d=session_.controller().render(start,count,sl,sr,maxFrames);
+        const auto d=integrityFault_?Session::Controller::RenderResult{}:
+            session_.controller().render(start,count,sl,sr,maxFrames);
         if(d.valid&&!d.missing&&!d.failed&&!d.padded)
         {
             // If independent reference is still available for this exact
@@ -56,15 +58,18 @@ public:
                 std::copy_n(sl,count,l);std::copy_n(sr,count,r);
                 return {Route::stream,count,0,0,0};
             }
+            // A known bad decoded page may persist in the prefetch cache.
+            // Never resume this session, even after clearing the backup.
+            integrityFault_=true;
         }
         if(covers(start,count))
         {
             const auto offset=int(start-backupStart_);
             std::copy_n(backupL_.data()+offset,count,l);
             std::copy_n(backupR_.data()+offset,count,r);
-            return {Route::recovery,count,d.missing,d.failed,d.padded};
+            return {Route::recovery,count,d.missing,d.failed,d.padded,integrityFault_};
         }
-        return {Route::unavailable,0,d.missing,d.failed,d.padded};
+        return {Route::unavailable,0,d.missing,d.failed,d.padded,integrityFault_};
     }
 private:
     bool valid(Position start,int count)const noexcept
@@ -86,6 +91,7 @@ private:
     const Position length_;
     Position backupStart_=0;
     int backupCount_=0;
+    bool integrityFault_=false;
     std::array<float,maxFrames> backupL_{},backupR_{};
 };
 }
