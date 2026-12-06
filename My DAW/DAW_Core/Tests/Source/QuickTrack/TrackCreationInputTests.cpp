@@ -4960,6 +4960,21 @@ public:
         const auto poolStart=Clock::now();
         PersistentPreparationPool pool;
         const double poolCreationUs=std::chrono::duration<double,std::micro>(Clock::now()-poolStart).count();
+        beginTest("Persistent pool generation isolation and exact worker admission");
+        std::array<std::atomic<int>,8> visits{};
+        int lifecycleJobs=0;
+        for(int generation=0;generation<256;++generation){
+            const int limit=1+(generation%8);
+            for(auto& v:visits)v.store(0,std::memory_order_relaxed);
+            pool.dispatch(limit,[&](int w){visits[static_cast<std::size_t>(w)].fetch_add(1,std::memory_order_relaxed);});
+            for(int w=0;w<8;++w){
+                const int actual=visits[static_cast<std::size_t>(w)].load(std::memory_order_relaxed);
+                expectEquals(actual,w<limit?1:0);
+                lifecycleJobs+=actual;
+            }
+        }
+        expectEquals(lifecycleJobs,1152);
+        logMessage("[PLAYLIST-RECOVERY-POOL-LIFECYCLE] generations=256 jobs="+juce::String(lifecycleJobs));
         beginTest("Concurrent native DSP preparation versus sequential fallback and cached continuation");
         for(double rate:{44100.0,48000.0})
             for(int frames:{32,64,128,256})
