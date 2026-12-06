@@ -31,10 +31,40 @@ def run_case(rate, tracks):
     project.write_text("\n".join(lines)+"\n",encoding="utf-8")
     if out.exists(): out.unlink()
     start=time.perf_counter()
-    p=subprocess.run([str(exe),"-newinst","-nosplash","-renderproject",str(project)],cwd=exe.parent,timeout=90,capture_output=True)
-    elapsed=time.perf_counter()-start
-    if p.returncode: raise RuntimeError(f"REAPER exit {p.returncode}")
-    if not out.exists(): raise RuntimeError(f"No render output: {list(folder.iterdir())}")
+    p=subprocess.Popen([str(exe),"-newinst","-nosplash","-renderproject",str(project)],cwd=exe.parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    expected_bytes=frames*4
+    stable=0
+    last_size=-1
+    try:
+        while time.perf_counter()-start<90:
+            if out.exists():
+                size=out.stat().st_size
+                try:
+                    with wave.open(str(out),"rb") as w:
+                        ready=(w.getnframes()==frames and w.getnchannels()==2 and w.getsampwidth()==2 and w.getframerate()==rate and len(w.readframes(frames))==expected_bytes)
+                except (OSError,EOFError,wave.Error):
+                    ready=False
+                stable=stable+1 if ready and size==last_size else 0
+                last_size=size
+                if stable>=3: break
+            if p.poll() is not None and p.returncode!=0:
+                raise RuntimeError(f"REAPER exit {p.returncode}")
+            time.sleep(.25)
+        else:
+            diagnostic=subprocess.run(["tasklist","/v","/fi",f"PID eq {p.pid}"],capture_output=True,text=True,timeout=10)
+            details=dict(rate=rate,tracks=tracks,returncode=p.poll(),files=[(str(q),q.stat().st_size) for q in folder.rglob("*") if q.is_file()],windows=diagnostic.stdout)
+            (root/"timeout.json").write_text(json.dumps(details,indent=2))
+            print(json.dumps(details),flush=True)
+            raise RuntimeError("No complete stable WAV after 90 seconds")
+        elapsed=time.perf_counter()-start
+    finally:
+        if p.poll() is None:
+            p.terminate()
+            try: p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+
     with wave.open(str(out),"rb") as w:
         assert (w.getnchannels(),w.getsampwidth(),w.getframerate(),w.getnframes())==(2,2,rate,frames),w.getparams()
         actual=struct.unpack("<"+"h"*(frames*2),w.readframes(frames))
