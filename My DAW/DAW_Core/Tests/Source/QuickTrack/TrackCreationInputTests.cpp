@@ -4911,10 +4911,11 @@ public:
         using namespace ArrangementEditor;
         using Clock=std::chrono::steady_clock;
         using Core=ClipIndependentPitchCore;
-        beginTest("Sequential native DSP group fallback versus cached boundary and continuation");
+        beginTest("Concurrent native DSP preparation versus sequential fallback and cached continuation");
         for(double rate:{44100.0,48000.0})
             for(int frames:{32,64,128,256})
                 for(int count:{1,2,4,8})
+                for(int workerCount:{1,2,4,8})
                 {
                     ClipPitchProcessParams p;
                     p.sampleRate=static_cast<int>(rate);p.channels=2;
@@ -4940,9 +4941,28 @@ public:
                         core.processBlock(in,dst,2,frames,p);
                     };
                     auto us=[](Clock::duration d){return std::chrono::duration<double,std::micro>(d).count();};
+                    const int activeWorkers=std::min(count,workerCount);
+                    const auto* const* sharedInput=input.getArrayOfReadPointers();
+                    std::vector<double> workerTimes(static_cast<std::size_t>(activeWorkers),0.0);
+                    std::vector<std::thread> workers;
+                    workers.reserve(static_cast<std::size_t>(activeWorkers));
                     auto t=Clock::now();
-                    for(int k=0;k<count;++k)process(*prepared[k],cached[k],input.getArrayOfReadPointers());
+                    try {
+                        for(int w=0;w<activeWorkers;++w)
+                            workers.emplace_back([&,w](){
+                                const auto started=Clock::now();
+                                for(int k=w;k<count;k+=activeWorkers)
+                                    process(*prepared[k],cached[k],sharedInput);
+                                workerTimes[static_cast<std::size_t>(w)]=us(Clock::now()-started);
+                            });
+                    } catch (...) {
+                        for(auto& worker:workers)if(worker.joinable())worker.join();
+                        throw;
+                    }
+                    for(auto& worker:workers)worker.join();
                     const double preparation=us(Clock::now()-t);
+                    double workerTotal=0.0;
+                    for(double elapsed:workerTimes)workerTotal+=elapsed;
                     t=Clock::now();
                     for(int k=0;k<count;++k)process(*live[k],a[k],input.getArrayOfReadPointers());
                     const double fallback=us(Clock::now()-t);
@@ -4981,6 +5001,9 @@ public:
                     std::sort(samples.begin(),samples.end());
                     logMessage("[PLAYLIST-RECOVERY-MULTI] rate="+juce::String(rate,0)
                         +" frames="+juce::String(frames)+" count="+juce::String(count)
+                        +" workers="+juce::String(activeWorkers)
+                        +" requested_workers="+juce::String(workerCount)
+                        +" worker_total_us="+juce::String(workerTotal,3)
                         +" preparation_us="+juce::String(preparation,3)
                         +" fallback_us="+juce::String(fallback,3)+" cached_copy_us="+juce::String(copy,3)
                         +" continuation_max_us="+juce::String(continuation,3)
