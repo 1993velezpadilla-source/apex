@@ -4911,6 +4911,51 @@ public:
         using namespace ArrangementEditor;
         using Clock=std::chrono::steady_clock;
         using Core=ClipIndependentPitchCore;
+        // Coordinator-only dispatch/wait; worker threads survive all scenarios.
+        struct PersistentPreparationPool {
+            std::mutex mutex;
+            std::condition_variable wake,done;
+            std::vector<std::thread> threads;
+            std::function<void(int)> task;
+            unsigned generation=0;
+            int remaining=0,limit=0;
+            bool stopping=false;
+            PersistentPreparationPool(){
+                threads.reserve(8);
+                try {
+                    for(int w=0;w<8;++w)threads.emplace_back([this,w](){
+                        unsigned seen=0;
+                        std::unique_lock<std::mutex> lock(mutex);
+                        for(;;){
+                            wake.wait(lock,[&]{return stopping||generation!=seen;});
+                            if(stopping)return;
+                            seen=generation;
+                            if(w>=limit)continue;
+                            lock.unlock();
+                            task(w);
+                            lock.lock();
+                            if(--remaining==0)done.notify_one();
+                        }
+                    });
+                } catch (...) { shutdown(); throw; }
+            }
+            void shutdown(){
+                {std::lock_guard<std::mutex> lock(mutex);stopping=true;}
+                wake.notify_all();
+                for(auto& t:threads)if(t.joinable())t.join();
+            }
+            ~PersistentPreparationPool(){shutdown();}
+            void dispatch(int n,std::function<void(int)> work){
+                std::unique_lock<std::mutex> lock(mutex);
+                task=std::move(work);limit=n;remaining=n;++generation;
+                wake.notify_all();
+                done.wait(lock,[&]{return remaining==0;});
+                task={};
+            }
+        };
+        const auto poolStart=Clock::now();
+        PersistentPreparationPool pool;
+        const double poolCreationUs=std::chrono::duration<double,std::micro>(Clock::now()-poolStart).count();
         beginTest("Concurrent native DSP preparation versus sequential fallback and cached continuation");
         for(double rate:{44100.0,48000.0})
             for(int frames:{32,64,128,256})
@@ -4947,19 +4992,12 @@ public:
                     std::vector<std::thread> workers;
                     workers.reserve(static_cast<std::size_t>(activeWorkers));
                     auto t=Clock::now();
-                    try {
-                        for(int w=0;w<activeWorkers;++w)
-                            workers.emplace_back([&,w](){
-                                const auto started=Clock::now();
-                                for(int k=w;k<count;k+=activeWorkers)
-                                    process(*prepared[k],cached[k],sharedInput);
-                                workerTimes[static_cast<std::size_t>(w)]=us(Clock::now()-started);
-                            });
-                    } catch (...) {
-                        for(auto& worker:workers)if(worker.joinable())worker.join();
-                        throw;
-                    }
-                    for(auto& worker:workers)worker.join();
+                    pool.dispatch(activeWorkers,[&](int w){
+                        const auto started=Clock::now();
+                        for(int k=w;k<count;k+=activeWorkers)
+                            process(*prepared[k],cached[k],sharedInput);
+                        workerTimes[static_cast<std::size_t>(w)]=us(Clock::now()-started);
+                    });
                     const double preparation=us(Clock::now()-t);
                     double workerTotal=0.0;
                     for(double elapsed:workerTimes)workerTotal+=elapsed;
@@ -5086,6 +5124,7 @@ public:
                         +" frames="+juce::String(frames)+" count="+juce::String(count)
                         +" workers="+juce::String(activeWorkers)
                         +" requested_workers="+juce::String(workerCount)
+                        +" pool_creation_us="+juce::String(poolCreationUs,3)
                         +" worker_total_us="+juce::String(workerTotal,3)
                         +" preparation_us="+juce::String(preparation,3)
                         +" fallback_us="+juce::String(fallback,3)+" cached_copy_us="+juce::String(copy,3)
