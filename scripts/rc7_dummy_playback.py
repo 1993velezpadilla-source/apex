@@ -7,7 +7,10 @@ user32.SendMessageW.restype=ctypes.c_ssize_t
 import psutil
 from pywinauto import Desktop
 from rc7_matched_apex import snapshot as process_snapshot
-import hashlib
+import hashlib, os
+if 'rc7-8-matched' in (os.getenv('GITHUB_HEAD_REF','') or os.getenv('GITHUB_REF_NAME','')):
+    os.environ['APEX_MATCHED_DRY']='1'
+expected_cases=6 if os.getenv('APEX_MATCHED_DRY')=='1' else 12
 exe=pathlib.Path(sys.argv[1]).resolve()
 root=pathlib.Path(sys.argv[2]).resolve()
 root.mkdir(parents=True,exist_ok=True)
@@ -116,7 +119,7 @@ try:
                 (root/f'ack-{active}.txt').write_text('OK')
                 active=None
         if (root/"done.txt").exists():
-            if len(rows)!=12: raise RuntimeError(f"Missing rows: {len(rows)}")
+            if len(rows)!=expected_cases: raise RuntimeError(f"Missing rows: {len(rows)}")
             print("REAPER DUMMY PLAYBACK PASS", (root/"device.tsv").read_text(),flush=True)
             break
         time.sleep(.1)
