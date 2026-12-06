@@ -75,6 +75,26 @@ jobs:
           "exit_code=$($p.ExitCode)" | Tee-Object -FilePath "$out/native-exit.txt"
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
           Copy-Item "$env:RUNNER_TEMP/precision-real-input/manifest.json" "$out/manifest.json"
+      - name: Download and render Vocadito real voices
+        if: github.ref_name == 'feature/precision-c-vocal-qualification'
+        run: |
+          python Scripts/prepare_precision_vocal.py "$env:RUNNER_TEMP/precision-vocal-input"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = Join-Path $env:RUNNER_TEMP 'precision-lab/PrecisionQualification_artefacts/Release/PrecisionQualification.exe'
+          $out = "$env:RUNNER_TEMP/precision-evidence/vocal-audio"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          & $exe $out --vocal-audio "$env:RUNNER_TEMP/precision-vocal-input"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item "$env:RUNNER_TEMP/precision-vocal-input/manifest.json" "$out/manifest.json"
+          & $exe $out --vocal-curve unused
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python Scripts/prepare_precision_vocal_heldout.py "$env:RUNNER_TEMP/precision-vocal-heldout"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $held = "$env:RUNNER_TEMP/precision-evidence/vocal-heldout"
+          New-Item -ItemType Directory -Force $held | Out-Null
+          & $exe $held --vocal-heldout "$env:RUNNER_TEMP/precision-vocal-heldout"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item "$env:RUNNER_TEMP/precision-vocal-heldout/manifest.json" "$held/manifest.json"
       - name: Preserve native evidence
         if: always()
         uses: actions/upload-artifact@v4

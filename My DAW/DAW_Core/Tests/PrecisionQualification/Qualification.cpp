@@ -165,6 +165,167 @@ int main(int argc,char** argv)
         require(argc==2 || argc==4,"Usage: PrecisionQualification output [--authorized-reference VST3-path]");
         const fs::path dir=fs::u8path(argv[1]); fs::create_directories(dir);
         std::cerr<<"QUALIFICATION_HOST_READY"<<std::endl;
+        if(argc==2)
+        // Final multi-instance serial callback qualification; no DSP changes.
+        {
+            std::ofstream stress(dir/"native-final-stress.csv");
+            stress<<"instances,rate,block,callbacks,p99_us,max_us,deadline_us,overruns,checksum\n";
+            for(int count:{32,64,128}) for(int block:{64,256,1024})
+            {
+                constexpr int rate=48000, callbacks=512;
+                std::vector<std::unique_ptr<Processor>> processors;
+                for(int i=0;i<count;++i) {
+                    auto p=std::make_unique<Processor>();
+                    nativeConfig(*p,i%14);
+                    if(i%14==0) nativeSet(*p,CleanTimingRefined,"On");
+                    if(i%14==10) nativeSet(*p,VocalCurveRefined,"On");
+                    p->setPlayConfigDetails(2,2,rate,block);
+                    p->setNonRealtime(false);
+                    p->prepareToPlay(rate,block);
+                    require(p->getLatencySamples()==0,"Stress latency");
+                    processors.push_back(std::move(p));
+                }
+                juce::AudioBuffer<float> dry(2,block), wet(2,block);
+                juce::MidiBuffer midi;
+                std::vector<double> times; times.reserve(callbacks);
+                double checksum=0; int overruns=0;
+                const double deadline=1e6*block/rate;
+                for(int k=0;k<callbacks;++k) {
+                    for(int j=0;j<block;++j) {
+                        float v=float((k%128<64?.65:.025)*std::sin(2*pi*523*(k*block+j)/rate));
+                        dry.setSample(0,j,v); dry.setSample(1,j,v*.8f);
+                    }
+                    double elapsed=0;
+                    for(auto& p:processors) {
+                        wet.copyFrom(0,0,dry,0,0,block); wet.copyFrom(1,0,dry,1,0,block);
+                        midi.clear();
+                        const auto start=Clock::now();
+                        p->processBlock(wet,midi);
+                        elapsed+=std::chrono::duration<double,std::micro>(Clock::now()-start).count();
+                        require(p->getLatencySamples()==0,"Stress latency changed");
+                        for(int ch=0;ch<2;++ch) for(int j=0;j<block;++j) {
+                            const float v=wet.getSample(ch,j);
+                            require(std::isfinite(v),"Stress nonfinite");
+                            checksum+=std::abs(double(v));
+                        }
+                    }
+                    if(k>=32) { times.push_back(elapsed); if(elapsed>deadline) ++overruns; }
+                }
+                for(auto& p:processors) p->releaseResources();
+                std::sort(times.begin(),times.end());
+                require(checksum>0 && std::isfinite(checksum),"Stress invalid output");
+                stress<<count<<','<<rate<<','<<block<<','<<times.size()<<','<<times[size_t(.99*(times.size()-1))]<<','<<times.back()<<','<<deadline<<','<<overruns<<','<<checksum<<'\n';
+            }
+            stress.flush(); require(bool(stress),"Stress report failed");
+            std::cout<<"NATIVE_FINAL_STRESS_COMPLETE cases=9"<<std::endl;
+        }
+        if(argc==4 && std::string(argv[2])=="--vocal-curve")
+        {
+            std::ofstream csv(dir/"native-vocal-curve.csv");
+            csv<<std::setprecision(10)<<"candidate,ratio,level_db,frequency_hz,window_start_s,window_end_s,gain_db\n";
+            int count=0;
+            for(int candidate:{0,1,2}) for(int ratio:{3,4,6}) for(int db:{-36,-30,-24,-21,-18,-15,-12,-6,-3}) for(int hz:{100,1000,4000})
+            {
+                Audio dry;
+                for(auto& ch:dry) { ch.resize(48000*5); for(size_t i=0;i<ch.size();++i) ch[i]=float(std::pow(10.,(i<48000||i>=192000?-42:db)/20.)*std::sin(2.*3.141592653589793*hz*i/48000.)); }
+                auto p=std::make_unique<Processor>(); nativeConfig(*p,10); p->setResearchVocalProfile(candidate);
+                nativeSet(*p,Threshold,"-18"); nativeSet(*p,Ratio,juce::String(ratio)); nativeSet(*p,Attack,"7"); nativeSet(*p,Release,"200");
+                const auto cap=render(*p,dry,48000,256);
+                require(cap.latency==0,"Vocal curve latency");
+                for(auto w:std::array<std::array<double,2>,6>{{{{.7,.9}},{{1.,1.02}},{{1.02,1.1}},{{3.5,3.9}},{{4.05,4.15}},{{4.7,4.9}}}})
+                    csv<<candidate<<','<<ratio<<','<<db<<','<<hz<<','<<w[0]<<','<<w[1]<<','<<windowDelta(dry,cap,48000,w[0],w[1])<<'\n';
+                ++count;
+            }
+            require(bool(csv)&&count==243,"Vocal curve incomplete");
+            std::cout<<"NATIVE_VOCAL_CURVE_COMPLETE cases="<<count<<std::endl;
+            return 0;
+        }
+        if(argc==4 && std::string(argv[2])=="--vocal-audio")
+        {
+            const auto inputs=fs::u8path(argv[3]);
+            juce::WavAudioFormat format;
+            int count=0;
+            for(int i=1;i<=8;++i)
+            {
+                const auto name=std::string("voice0")+std::to_string(i);
+                const auto file=juce::File(juce::String::fromUTF8((inputs/(name+".wav")).u8string().c_str()));
+                std::unique_ptr<juce::AudioFormatReader> reader(format.createReaderFor(new juce::FileInputStream(file),true));
+                require(reader && reader->numChannels==2 && reader->sampleRate==48000 && reader->lengthInSamples>96000 && reader->lengthInSamples<=672000,"Invalid vocal fixture");
+                juce::AudioBuffer<float> buffer(2,int(reader->lengthInSamples));
+                require(reader->read(&buffer,0,buffer.getNumSamples(),0,true,true),"Vocal read failed");
+                Audio dry;
+                for(int ch=0;ch<2;++ch) dry[ch].assign(buffer.getReadPointer(ch),buffer.getReadPointer(ch)+buffer.getNumSamples());
+                wav(dir/(name+"-dry.wav"),dry,48000);
+                for(int candidate:{0,1,2}) for(int profile=0;profile<3;++profile)
+                {
+                    auto p=std::make_unique<Processor>();
+                    nativeConfig(*p,10);
+                    p->setResearchVocalProfile(candidate);
+                    nativeSet(*p,Threshold,profile==0?"-18":profile==1?"-24":"-12");
+                    nativeSet(*p,Ratio,profile==0?"4":profile==1?"3":"6");
+                    nativeSet(*p,Attack,profile==0?"7":profile==1?"15":"2");
+                    nativeSet(*p,Release,profile==0?"200":profile==1?"120":"60");
+                    const auto cap=render(*p,dry,48000,256);
+                    require(cap.latency==0,"Unexpected vocal latency");
+                    for(const auto& ch:cap.audio) for(float v:ch) require(std::isfinite(v),"Nonfinite vocal output");
+                    wav(dir/(name+"-p"+std::to_string(profile)+(candidate==0?"-native.wav":"-candidate"+std::to_string(candidate)+".wav")),cap.audio,48000);
+                    ++count;
+                }
+            }
+            require(count==72,"Vocal matrix incomplete");
+            std::cout<<"NATIVE_VOCAL_COMPLETE cases="<<count<<"\\n";
+            return 0;
+        }
+        if(argc==4 && std::string(argv[2])=="--vocal-heldout")
+        {
+            const auto inputs=fs::u8path(argv[3]);
+            juce::WavAudioFormat format;
+            int count=0;
+            for(int i=1;i<=8;++i)
+            {
+                const auto name=std::string("voice0")+std::to_string(i);
+                const auto file=juce::File(juce::String::fromUTF8((inputs/(name+".wav")).u8string().c_str()));
+                std::unique_ptr<juce::AudioFormatReader> reader(format.createReaderFor(new juce::FileInputStream(file),true));
+                require(reader && reader->numChannels==2 && reader->sampleRate==48000 && reader->lengthInSamples>96000 && reader->lengthInSamples<=672000,"Invalid vocal fixture");
+                juce::AudioBuffer<float> buffer(2,int(reader->lengthInSamples));
+                require(reader->read(&buffer,0,buffer.getNumSamples(),0,true,true),"Vocal read failed");
+                Audio dry;
+                for(int ch=0;ch<2;++ch) dry[ch].assign(buffer.getReadPointer(ch),buffer.getReadPointer(ch)+buffer.getNumSamples());
+                wav(dir/(name+"-dry.wav"),dry,48000);
+                for(int candidate:{0,1}) for(int profile=0;profile<3;++profile)
+                {
+                    auto p=std::make_unique<Processor>();
+                    nativeConfig(*p,10);
+                    if(candidate==1) nativeSet(*p,VocalCurveRefined,"On");
+                    nativeSet(*p,Threshold,profile==0?"-21":profile==1?"-15":"-27");
+                    nativeSet(*p,Ratio,profile==0?"2":profile==1?"8":"4");
+                    nativeSet(*p,Attack,profile==0?"5":profile==1?"25":"1");
+                    nativeSet(*p,Release,profile==0?"160":profile==1?"350":"80");
+                    const auto cap=render(*p,dry,48000,256);
+                    require(cap.latency==0,"Unexpected vocal latency");
+                    if(candidate==1)
+                    {
+                        juce::MemoryBlock state;
+                        p->getStateInformation(state);
+                        auto recalled=std::make_unique<Processor>();
+                        recalled->setStateInformation(state.getData(),int(state.getSize()));
+                        require(recalled->getC3Parameter(VocalCurveRefined).getValue()==1.f,"Vocal recall missing Refined");
+                        const auto again=render(*recalled,dry,48000,256);
+                        require(again.latency==0 && again.audio==cap.audio,"Vocal recall PCM mismatch");
+                        nativeSet(*recalled,VocalCurveRefined,"Off");
+                        recalled->setResearchVocalProfile(1);
+                        const auto lab=render(*recalled,dry,48000,256);
+                        require(lab.latency==0 && lab.audio==cap.audio,"Vocal production/lab PCM mismatch");
+                    }
+                    for(const auto& ch:cap.audio) for(float v:ch) require(std::isfinite(v),"Nonfinite vocal output");
+                    wav(dir/(name+"-p"+std::to_string(profile)+(candidate==0?"-native.wav":"-candidate"+std::to_string(candidate)+".wav")),cap.audio,48000);
+                    ++count;
+                }
+            }
+            require(count==48,"Vocal matrix incomplete");
+            std::cout<<"NATIVE_VOCAL_HELDOUT_COMPLETE cases="<<count<<std::endl;
+            return 0;
+        }
         if(argc==4 && std::string(argv[2])=="--real-audio")
         {
             const auto inputs=fs::u8path(argv[3]);
@@ -786,6 +947,168 @@ int main(int argc,char** argv)
         ui.flush();
         require(bool(ui)&&uiCases==10,"Editor qualification incomplete");
         std::cout<<"NATIVE_CLEAN_TIMING_EDITOR_COMPLETE cases="<<uiCases<<"\n";
+        std::ofstream vocalUi(dir/"native-vocal-curve-editor.csv");
+        require(bool(vocalUi),"Cannot open editor evidence");
+        vocalUi<<"case,pass\n";
+        int vocalUiCases=0;
+        {
+            auto processor=std::make_unique<Processor>();
+            nativeConfig(*processor,10);
+            std::unique_ptr<juce::AudioProcessorEditor> editor(processor->createEditor());
+            require(bool(editor),"Editor unavailable");
+            auto child=[&](const juce::String& name)->juce::Component*
+            {
+                for(int i=0;i<editor->getNumChildComponents();++i)
+                    if(auto* item=editor->getChildComponent(i); item && item->getName()==name)
+                        return item;
+                throw std::runtime_error("Missing editor control "+name.toStdString());
+            };
+            auto* timing=dynamic_cast<juce::ComboBox*>(child("VOCAL CURVE"));
+            auto* preset=dynamic_cast<juce::ComboBox*>(child("C3 PRESET"));
+            auto* ab=dynamic_cast<juce::TextButton*>(child("C3 A/B"));
+            auto* copy=dynamic_cast<juce::TextButton*>(child("C3 COPY"));
+            auto* undo=dynamic_cast<juce::TextButton*>(child("C3 UNDO"));
+            auto* redo=dynamic_cast<juce::TextButton*>(child("C3 REDO"));
+            require(timing&&preset&&ab&&copy&&undo&&redo,"Unexpected editor control type");
+            auto expect=[&](const char* label,bool refined)
+            {
+                require(processor->getC3Parameter(VocalCurveRefined).getValue()==(refined?1.f:0.f),"Editor timing parameter mismatch");
+                require(timing->getSelectedId()==(refined?2:1),"Editor timing display mismatch");
+                vocalUi<<label<<",1\n";
+                ++vocalUiCases;
+            };
+            expect("default_legacy",false);
+            timing->setSelectedId(2,juce::sendNotificationSync);
+            expect("select_refined",true);
+            require(bool(undo->onClick)&&bool(redo->onClick)&&bool(ab->onClick)&&bool(copy->onClick),"Editor callback absent");
+            undo->onClick(); expect("undo",false);
+            redo->onClick(); expect("redo",true);
+            ab->onClick(); expect("swap_to_legacy",false);
+            ab->onClick(); expect("swap_back_refined",true);
+            copy->onClick();
+            ab->onClick(); expect("copy_refined",true);
+            preset->setSelectedId(2,juce::sendNotificationSync);
+            expect("preset_preserves_choice",true);
+            preset->setSelectedId(1,juce::sendNotificationSync);
+            expect("default_preset_preserves_choice",true);
+            editor.reset();
+            editor.reset(processor->createEditor());
+            timing=dynamic_cast<juce::ComboBox*>(child("VOCAL CURVE"));
+            require(timing!=nullptr,"Reopened timing control missing");
+            expect("editor_reopen",true);
+        }
+        vocalUi.flush();
+        require(bool(vocalUi)&&vocalUiCases==10,"Editor qualification incomplete");
+        std::cout<<"NATIVE_VOCAL_CURVE_EDITOR_COMPLETE cases="<<vocalUiCases<<"\n";
+
+        int vocalGuardCases=0;
+        for(int style=0;style<14;++style)
+        {
+            if(style==10) continue;
+            auto a=std::make_unique<Processor>(),b=std::make_unique<Processor>();
+            nativeConfig(*a,style); nativeConfig(*b,style);
+            nativeSet(*b,VocalCurveRefined,"On");
+            const auto dry=stimulus(48000,0);
+            const auto ca=render(*a,dry,48000,256),cb=render(*b,dry,48000,256);
+            require(ca.audio==cb.audio && ca.latency==cb.latency,"Vocal opt-in leaked into another style");
+            ++vocalGuardCases;
+        }
+        {
+            auto a=std::make_unique<Processor>(),b=std::make_unique<Processor>();
+            nativeConfig(*a,10); nativeConfig(*b,10);
+            nativeSet(*b,VocalCurveRefined,"On");
+            juce::MemoryBlock state;
+            a->getStateInformation(state);
+            auto legacy=juce::ValueTree::readFromData(state.getData(),state.getSize());
+            legacy.removeProperty("c3.vocal.curve",nullptr);
+            juce::MemoryBlock oldState;
+            juce::MemoryOutputStream stream(oldState,false);
+            legacy.writeToStream(stream); stream.flush();
+            b->setStateInformation(oldState.getData(),int(oldState.getSize()));
+            require(b->getC3Parameter(VocalCurveRefined).getValue()==0.f,"Vocal legacy recall did not reset opt-in");
+            const auto dry=stimulus(48000,0);
+            require(render(*a,dry,48000,256).audio==render(*b,dry,48000,256).audio,"Vocal legacy recall PCM mismatch");
+            ++vocalGuardCases;
+        }
+        std::cout<<"NATIVE_VOCAL_GUARDS_COMPLETE cases="<<vocalGuardCases<<std::endl;
+        int vocalUnsupportedCases=0;
+        for(int parameter:{AutoThreshold,AutoRelease,AutoGain,Character})
+        {
+            auto a=std::make_unique<Processor>(),b=std::make_unique<Processor>();
+            nativeConfig(*a,10); nativeConfig(*b,10);
+            const auto setting=parameter==Character?"Tube":"On";
+            nativeSet(*a,parameter,setting); nativeSet(*b,parameter,setting);
+            nativeSet(*b,VocalCurveRefined,"On");
+            const auto dry=stimulus(48000,0);
+            const auto ca=render(*a,dry,48000,256),cb=render(*b,dry,48000,256);
+            require(ca.audio==cb.audio && ca.latency==cb.latency,"Vocal unsupported mode isolation failed");
+            ++vocalUnsupportedCases;
+        }
+        require(vocalUnsupportedCases==4,"Vocal unsupported matrix incomplete");
+        std::cout<<"NATIVE_VOCAL_UNSUPPORTED_COMPLETE cases="<<vocalUnsupportedCases<<std::endl;
+
+        std::ofstream runtime(dir/"native-vocal-runtime.csv");
+        require(bool(runtime),"Cannot open Vocal runtime evidence");
+        runtime<<"rate,block,legacy_p99_us,refined_p99_us,legacy_max_us,refined_max_us,deadline_us,automation_pcm_delta,peak_step\n";
+        int vocalRuntimeCases=0;
+        for(int rate:{44100,48000,96000,192000}) for(int block:{64,256,1024})
+        {
+            const auto dry=stimulus(rate,0);
+            auto a=std::make_unique<Processor>(),b=std::make_unique<Processor>();
+            nativeConfig(*a,10); nativeConfig(*b,10);
+            nativeSet(*b,VocalCurveRefined,"On");
+            const auto ca=render(*a,dry,rate,block),cb=render(*b,dry,rate,block);
+            require(ca.latency==0 && cb.latency==0,"Vocal runtime latency");
+            auto automate=[&](bool lab)
+            {
+                auto p=std::make_unique<Processor>();
+                nativeConfig(*p,10);
+                if(lab) p->setResearchVocalProfile(1);
+                else nativeSet(*p,VocalCurveRefined,"On");
+                p->setPlayConfigDetails(2,2,rate,block);
+                p->setNonRealtime(false);
+                p->prepareToPlay(rate,block);
+                Audio result=dry;
+                juce::MidiBuffer midi;
+                int last=-1;
+                for(size_t pos=0;pos<result[0].size();pos+=size_t(block))
+                {
+                    const int segment=int((pos/size_t(block))/17)%4;
+                    if(segment!=last)
+                    {
+                        const char* thresholds[]={"-24","-15","-30","-18"};
+                        const char* attacks[]={"10","3","70","1"};
+                        const char* releases[]={"120","40","500","200"};
+                        const char* ratios[]={"2","8","4","6"};
+                        nativeSet(*p,Threshold,thresholds[segment]);
+                        nativeSet(*p,Attack,attacks[segment]);
+                        nativeSet(*p,Release,releases[segment]);
+                        nativeSet(*p,Ratio,ratios[segment]);
+                        last=segment;
+                    }
+                    const int n=int(std::min(size_t(block),result[0].size()-pos));
+                    float* ptr[]={result[0].data()+pos,result[1].data()+pos};
+                    juce::AudioBuffer<float> buf(ptr,2,n);
+                    midi.clear(); p->processBlock(buf,midi);
+                    require(p->getLatencySamples()==0,"Vocal automation latency");
+                    for(int ch=0;ch<2;++ch) for(int j=0;j<n;++j)
+                        require(std::isfinite(result[ch][pos+size_t(j)]),"Vocal automation nonfinite");
+                }
+                p->releaseResources();
+                return result;
+            };
+            const auto integrated=automate(false),lab=automate(true);
+            require(integrated==lab,"Vocal automation production/lab mismatch");
+            double step=0;
+            for(const auto& ch:integrated) for(size_t j=1;j<ch.size();++j)
+                step=std::max(step,std::abs(double(ch[j])-double(ch[j-1])));
+            runtime<<rate<<','<<block<<','<<ca.p99us<<','<<cb.p99us<<','<<ca.maxus<<','<<cb.maxus<<','<<1e6*block/rate<<",0,"<<step<<'\n';
+            ++vocalRuntimeCases;
+        }
+        runtime.flush();
+        require(bool(runtime)&&vocalRuntimeCases==12,"Vocal runtime matrix incomplete");
+        std::cout<<"NATIVE_VOCAL_RUNTIME_COMPLETE cases="<<vocalRuntimeCases<<std::endl;
+
         if(argc==4)
         {
             require(std::string(argv[2])=="--authorized-reference","Explicit authorization flag required");

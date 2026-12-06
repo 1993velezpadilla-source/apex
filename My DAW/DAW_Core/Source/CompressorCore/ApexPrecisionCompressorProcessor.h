@@ -27,6 +27,7 @@ enum ParameterIndex : int
     Oversampling2x, // disabled by default, adds exactly 48 samples of PDC
     StereoMode,     // append-only L/R or true M/S domain compression
     CleanTimingRefined, // append-only, opt-in; defaults to legacy timing
+    VocalCurveRefined, // append-only, defaults to Legacy
     ParameterCount
 };
 
@@ -177,6 +178,7 @@ public:
         add(Oversampling2x,"c3.oversampling","Oversampling 2x",0,1,0,2);
         add(StereoMode,"c3.stereo.mode","Stereo Processing (L/R or M/S)",0,1,0,2);
         add(CleanTimingRefined,"c3.clean.timing","Clean Refined Timing",0,1,0,2);
+        add(VocalCurveRefined,"c3.vocal.curve","Vocal Refined Curve",0,1,0,2);
         // JUCE setLatencySamples() can notify the host and is not RT safe.
         // Poll only the atomic requested value from the message thread.
         // The audio callback never posts messages, locks or allocates.
@@ -216,6 +218,10 @@ public:
 #if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
     // Lab builds only. Set while stopped, before prepareToPlay; not a hosted
     // parameter, not persisted, and never enabled by default.
+    void setResearchVocalProfile(int profile) noexcept
+    {
+        researchVocalProfile_=std::clamp(profile,0,2);
+    }
     void setResearchCleanCalibration(bool enabled, bool calibrateThreshold = true) noexcept
     {
         researchCleanCalibration_ = enabled;
@@ -459,7 +465,7 @@ public:
             const auto id=juce::Identifier(parameterIds_[static_cast<std::size_t>(i)]);
             if (!state.hasProperty(id))
             {
-                if (i == StereoMode || i == CleanTimingRefined) // legacy session into reused instance
+                if (i == StereoMode || i == CleanTimingRefined || i == VocalCurveRefined) // legacy session into reused instance
                     precisionParameters_[static_cast<std::size_t>(i)]->setValue(
                         precisionParameters_[static_cast<std::size_t>(i)]->getDefaultValue());
                 continue;
@@ -567,6 +573,13 @@ private:
                 p.thresholdDb=map(Threshold,p.thresholdDb+0.75);
 #endif
         }
+        if(p.style==10 && !p.autoThreshold && !p.autoRelease && !p.autoGain && p.character==0)
+        {
+            p.vocalCurveProfile=value(VocalCurveRefined)>=0.5?1:0;
+#if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+            if(researchVocalProfile_>0) p.vocalCurveProfile=researchVocalProfile_;
+#endif
+        }
         return p;
     }
     static constexpr std::array<const char*,ParameterCount> parameterIds_ {{
@@ -580,11 +593,12 @@ private:
         "c3.sc3.freq","c3.sc3.gain","c3.sc3.q",
         "c3.sc4.freq","c3.sc4.gain","c3.sc4.q",
         "c3.drygain","c3.lookahead","c3.oversampling",
-        "c3.stereo.mode","c3.clean.timing"
+        "c3.stereo.mode","c3.clean.timing","c3.vocal.curve"
     }};
     std::array<PrecisionC3HostedParameter*,ParameterCount> precisionParameters_ {};
     Core engine_;
 #if defined(APEX_PRECISION_C_RESEARCH_PROFILE)
+    int researchVocalProfile_ = 0;
     bool researchCleanCalibration_ = false;
     bool researchThresholdOffset_ = false;
     bool researchAdaptiveTiming_ = false;
