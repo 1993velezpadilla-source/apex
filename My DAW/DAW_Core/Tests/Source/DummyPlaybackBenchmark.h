@@ -64,6 +64,7 @@ inline int run(const juce::File& wav)
         int overruns=0,late=0,nonfinite=0;
         transport.setPosition(0);
         transport.play();
+        std::cout<<"[APEX-DUMMY-BEGIN] tracks="<<n<<std::endl;
         const auto start=Clock::now();
         auto target=start;
         for(int b=0;b<blocks;++b)
@@ -90,6 +91,7 @@ inline int run(const juce::File& wav)
             if(target<after) target=after;
         }
         const auto wall=std::chrono::duration<double>(Clock::now()-start).count();
+        std::cout<<"[APEX-DUMMY-END] tracks="<<n<<std::endl;
         const auto frames=static_cast<long long>(transport.getPosition());
         transport.stop();
         engine.releaseResources();
