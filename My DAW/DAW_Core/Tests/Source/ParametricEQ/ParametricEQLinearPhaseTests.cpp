@@ -108,9 +108,74 @@ public:
         testDenseKernelIntegration();
         testDenseAutomationAdoption();
         testDensePrepareFallback();
+        testDenseDefaultActivation();
     }
 
 private:
+    void testDenseDefaultActivation()
+    {
+        beginTest("Audit 016 default dense activation and paired preparation/callback timing");
+        constexpr int size=128, count=256;
+        for (const auto rate : {44100.,48000.,96000.,192000.})
+        for (const int bands : {1,6})
+        {
+            auto dense=std::make_unique<Processor>();
+            auto conventional=std::make_unique<Processor>();
+            conventional->setDenseKernelForTesting(false);
+            std::array<double,2> prepMs{};
+            std::array<Processor*,2> processors{dense.get(),conventional.get()};
+            for (int i=0;i<2;++i)
+            {
+                auto& p=*processors[i];
+                for(int j=0;j<bands;++j)
+                    enableBell(p,j,static_cast<float>(rate*(12.+j*4.)/512.),
+                               j%2==0?3.f:-3.f,2.f);
+                const auto start=juce::Time::getMillisecondCounterHiRes();
+                p.prepareToPlay(rate,size);
+                prepMs[i]=juce::Time::getMillisecondCounterHiRes()-start;
+                expect(ParametricEQTest::requestLinearPhaseAndSettle(p));
+                juce::AudioBuffer<float> scratch(2,size);
+                juce::MidiBuffer midi;
+                const auto drainStart=juce::Time::getMillisecondCounterHiRes();
+                do {
+                    scratch.clear(); p.processBlock(scratch,midi);
+                    if(p.isDenseKernelIdleForTesting()) break;
+                    juce::Thread::sleep(1);
+                }while(juce::Time::getMillisecondCounterHiRes()-drainStart<10000.);
+                expect(p.isDenseKernelIdleForTesting());
+                expectEquals(p.getLatencySamples(),kLinearPhaseLatencySamples);
+                processSilence(p,64,size);
+            }
+            expect(dense->isDenseKernelActiveForTesting(),"default constructor selects dense");
+            expect(!conventional->isDenseKernelActiveForTesting(),"explicit rollback selects conventional");
+            juce::AudioBuffer<float> input(2,size),output(2,size);
+            ParametricEQTest::fillDeterministic(input,0xC0FFEEu);
+            juce::MidiBuffer midi;
+            std::array<std::array<double,count>,2> times{};
+            for(int iteration=-32;iteration<count;++iteration)
+                for(int order=0;order<2;++order)
+                {
+                    const int i=(order+(iteration&1))%2;
+                    for(int ch=0;ch<2;++ch) output.copyFrom(ch,0,input,ch,0,size);
+                    const auto start=juce::Time::getHighResolutionTicks();
+                    processors[i]->processBlock(output,midi);
+                    const auto elapsed=(juce::Time::getHighResolutionTicks()-start)*1.0e6
+                        /juce::Time::getHighResolutionTicksPerSecond();
+                    expect(ParametricEQTest::allFinite(output));
+                    if(iteration>=0) times[i][iteration]=elapsed;
+                }
+            for(auto& t:times) std::sort(t.begin(),t.end());
+            logMessage("AUDIT016 rate="+juce::String(rate,0)+" bands="+juce::String(bands)
+                +" dense_prepare_ms="+juce::String(prepMs[0],3)
+                +" conventional_prepare_ms="+juce::String(prepMs[1],3)
+                +" dense_p50_us="+juce::String(times[0][128],3)
+                +" conventional_p50_us="+juce::String(times[1][128],3)
+                +" dense_p99_us="+juce::String(times[0][253],3)
+                +" conventional_p99_us="+juce::String(times[1][253],3));
+            for(auto* p:processors) p->releaseResources();
+        }
+    }
+
     void testDensePrepareFallback()
     {
         beginTest("Audit 015.5 dense startup failure retains conventional FIR and fixed PDC");
