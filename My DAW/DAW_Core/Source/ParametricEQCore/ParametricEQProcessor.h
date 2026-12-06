@@ -302,6 +302,10 @@ public:
     {
         if (! prepared_) compactFirRequested_ = enabled;
     }
+    void setDenseKernelForTesting (bool enabled) noexcept
+    {
+        if (! prepared_) denseKernelRequested_ = enabled;
+    }
     bool isCompactFirActiveForTesting() const noexcept { return compactFir_ != nullptr; }
 
     bool isLinearPhaseModeSettledForTesting() const noexcept
@@ -425,6 +429,7 @@ private:
     class KernelWorker;
     std::unique_ptr<KernelWorker> kernelWorker_;
     bool compactFirRequested_ = true;
+    bool denseKernelRequested_ = false;
     std::unique_ptr<CompactFirRenderer<64>> compactFir_;
     std::array<LinearPhaseKernels, 2> linearKernels_ {};
     std::atomic<std::uint32_t> linearKernelActiveIndex_ { 0 };
