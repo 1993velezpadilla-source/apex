@@ -1,4 +1,4 @@
-name: APEX RC7 REAPER portable Windows qualification
+name: APEX RC7.1 REAPER offline render qualification
 on:
   pull_request:
     paths:
@@ -51,3 +51,18 @@ jobs:
           } finally {
             if (!$p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Generate deterministic multitrack sessions and validate actual renders
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'rc7-reaper/reaper/reaper.exe'
+          python scripts/rc7_reaper_render.py "$exe" "$env:RUNNER_TEMP/rc7-render"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc7-reaper-render-evidence
+          path: ${{ runner.temp }}/rc7-render/*.json
