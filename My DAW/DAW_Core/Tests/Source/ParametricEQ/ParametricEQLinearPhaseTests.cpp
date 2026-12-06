@@ -1,6 +1,7 @@
 #include "ParametricEQTestUtils.h"
 #include "../../../Source/ParametricEQCore/ParametricEQProcessor.h"
 #include "../../../Source/ParametricEQCore/ParametricEQLinearPhase.h"
+#include "../../../Source/ParametricEQCore/ParametricEQDenseLinearPhase.h"
 
 #include <algorithm>
 #include <array>
@@ -104,9 +105,56 @@ public:
         testCompactAutomationLifecycleStress();
         testCompactAudibleAutomationAdoption();
         testCompetitiveNarrowResponse();
+        testDenseKernelIntegration();
     }
 
 private:
+    void testDenseKernelIntegration()
+    {
+        beginTest ("Audit 010 opt-in dense kernel processor and stereo placement");
+        constexpr double rate=48000.0;
+        for (auto placement : {ChannelPlacement::Stereo, ChannelPlacement::Mid, ChannelPlacement::Side})
+        {
+            auto p=std::make_unique<Processor>();
+            p->setCompactFirForTesting(true);
+            p->setDenseKernelForTesting(true);
+            enableBell(*p,0,1000.f,6.f,10.f);
+            setUnits(*p,placementParameterIndex(0),static_cast<float>(placement));
+            const auto start=juce::Time::getMillisecondCounterHiRes();
+            p->prepareToPlay(rate,128);
+            logMessage("AUDIT010 prepare_ms="+juce::String(juce::Time::getMillisecondCounterHiRes()-start,3));
+            expect(p->isCompactFirActiveForTesting());
+            expect(ParametricEQTest::requestLinearPhaseAndSettle(*p));
+            expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+            processSilence(*p,64,128);
+            juce::AudioBuffer<float> buffer(2,128);
+            juce::MidiBuffer midi;
+            double inEnergy=0,outEnergy=0,crossError=0;
+            for(int block=0;block<384;++block)
+            {
+                for(int i=0;i<128;++i)
+                {
+                    float v=static_cast<float>(.03*std::sin(2*kPi*1000*(block*128+i)/rate));
+                    buffer.setSample(0,i,v);
+                    buffer.setSample(1,i,placement==ChannelPlacement::Side?-v:v);
+                    if(block>=256)inEnergy+=v*v;
+                }
+                p->processBlock(buffer,midi);
+                for(int i=0;i<128;++i)
+                {
+                    const double l=buffer.getSample(0,i),r=buffer.getSample(1,i);
+                    expect(std::isfinite(l)&&std::isfinite(r));
+                    if(block>=256){outEnergy+=l*l;crossError=std::max(crossError,std::abs(l-(placement==ChannelPlacement::Side?-r:r)));}
+                }
+            }
+            const auto gain=10*std::log10(outEnergy/inEnergy);
+            logMessage("AUDIT010 placement="+juce::String(static_cast<int>(placement))+" gain_db="+juce::String(gain,6)+" symmetry_error="+juce::String(crossError,9));
+            expectWithinAbsoluteError(gain,6.0,.1);
+            expect(crossError<2e-5);
+            p->releaseResources();
+        }
+    }
+
     void testCompetitiveNarrowResponse()
     {
         beginTest ("Competitive Audit 006 fixed kernel narrow response characterization");
