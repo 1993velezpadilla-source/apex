@@ -6,6 +6,8 @@ user32.SendMessageW.argtypes=[wintypes.HWND,wintypes.UINT,wintypes.WPARAM,wintyp
 user32.SendMessageW.restype=ctypes.c_ssize_t
 import psutil
 from pywinauto import Desktop
+from rc7_matched_apex import snapshot as process_snapshot
+import hashlib
 exe=pathlib.Path(sys.argv[1]).resolve()
 root=pathlib.Path(sys.argv[2]).resolve()
 root.mkdir(parents=True,exist_ok=True)
@@ -18,6 +20,7 @@ rate=44100
 with wave.open(str(root/"input.wav"),"wb") as w:
     w.setparams((1,2,rate,rate*12,"NONE","not compressed"))
     w.writeframes(b"".join(struct.pack("<h",round(100*math.sin(2*math.pi*440*i/rate))) for i in range(rate*12)))
+print('WAV SHA256',hashlib.sha256((root/'input.wav').read_bytes()).hexdigest(),flush=True)
 p=subprocess.Popen([str(exe),"-newinst","-nosplash","-new"],cwd=exe.parent)
 proc=psutil.Process(p.pid)
 desk=Desktop(backend="win32")
@@ -90,8 +93,7 @@ try:
             if device.exists(): print('DEVICE RAW',repr(device.read_text()),flush=True)
             raise RuntimeError((root/"failure.txt").read_text())
         if p.poll() is not None: raise RuntimeError("REAPER exited during playback")
-        cpu=proc.cpu_times()
-        snapshot=(time.monotonic(),cpu.user+cpu.system,proc.memory_info().rss)
+        snapshot=process_snapshot(proc)
         if (root/"active.tsv").exists():
             try: case=int((root/"active.tsv").read_text().split("\t")[0])
             except (ValueError,OSError): case=None
@@ -106,7 +108,7 @@ try:
                 i,n,fx,dt,advance,peak=map(float,result.read_text().split("\t"))
                 span=snapshot[0]-baseline[0]
                 if span<5: raise RuntimeError("Insufficient CPU sampling interval")
-                row=dict(case=int(i),tracks=int(n),fx=int(fx),wall_seconds=dt,transport_seconds=advance,speed=advance/dt,master_peak=peak,cpu_one_core_pct=100*(snapshot[1]-baseline[1])/span,peak_rss_bytes=peak_rss,cpu_sample_seconds=span)
+                row=dict(case=int(i),tracks=int(n),fx=int(fx),wall_seconds=dt,transport_seconds=advance,speed=advance/dt,master_peak=peak,cpu_one_core_pct=100*(snapshot[1]-baseline[1])/span,peak_rss_bytes=peak_rss,cpu_sample_seconds=span,process_cycles=snapshot[3]-baseline[3])
                 rows.append(row); print(json.dumps(row),flush=True)
                 with (root/"matrix-verified.csv").open("w",newline="") as f:
                     writer=csv.DictWriter(f,fieldnames=row.keys());writer.writeheader();writer.writerows(rows)
