@@ -13,6 +13,8 @@ const freq = Number(opt("--freq", "1000"));
 const outPath = opt("--out", "");
 const channel = Number(opt("--channel", "0"));
 const latency = Number(opt("--latency", "0"));
+const windowStartSeconds = Number(opt("--window-start", "0.5"));
+const requestedWindowSeconds = Number(opt("--window-seconds", "0"));
 
 function readWav (p) {
   const b = fs.readFileSync(p);
@@ -69,9 +71,15 @@ function stats (a) {
 const dry = readWav(dryPath);
 const wet = readWav(wetPath);
 const sr = wet.sr;
-const start = Math.floor(sr * 0.5);
+if (!Number.isFinite(windowStartSeconds) || windowStartSeconds < 0
+    || !Number.isFinite(requestedWindowSeconds) || requestedWindowSeconds < 0)
+  throw new Error("invalid analysis window");
+const start = Math.floor(sr * windowStartSeconds);
 const shift = Math.max(0, Math.round(latency));
-const n = Math.min(dry.a.length, wet.a.length - shift) - start;
+const available = Math.min(dry.a.length, wet.a.length - shift) - start;
+const n = requestedWindowSeconds > 0
+  ? Math.min(Math.floor(sr * requestedWindowSeconds), available)
+  : available;
 if (n < sr * 0.5) throw new Error("short signal");
 
 const win = (i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1));
@@ -118,6 +126,8 @@ const report = {
   freq,
   sample_rate: sr,
   window_samples: n,
+  window_start_seconds: start / sr,
+  window_seconds: n / sr,
   fundamental_gain_db: rows[0].amp_db,
   channels: wet.ch,
   format: wet.fmt === 3 ? "float" : "pcm",

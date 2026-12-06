@@ -20,6 +20,7 @@ struct Options
     double freq = 1000.0;
     double amplitude = 0.1;
     double toneSeconds = 1.0;
+    double toneFreq = 1100.0;
     std::map<std::string, std::string> setParams;
     bool fixture = false;
 };
@@ -30,7 +31,7 @@ static void usage()
         "Usage:\n"
         "  ApexVst3Lab --probe <plugin.vst3>\n"
         "  ApexVst3Lab --capture <plugin.vst3> <outdir> [--rate N] [--block N] [--seconds N]\n"
-        "              [--signal sine|impulse|step|burst|recprobe|recgate] [--freq N] [--amp N] [--set name=value ...]\n"
+        "              [--signal sine|dualtone|impulse|step|burst|recprobe|recgate] [--freq N] [--tonefreq N] [--amp N] [--set name=value ...]\n"
         "  ApexVst3Lab --fixture <plugin.vst3>\n";
 }
 
@@ -66,6 +67,7 @@ int main(int argc, char** argv)
         else if (a == "--seconds") next(opt.seconds);
         else if (a == "--signal") { if (i + 1 < argc) opt.signal = argv[++i]; }
         else if (a == "--freq") next(opt.freq);
+        else if (a == "--tonefreq") next(opt.toneFreq);
         else if (a == "--amp") next(opt.amplitude);
         else if (a == "--tone") next(opt.toneSeconds);
         else if (a == "--set")
@@ -178,6 +180,9 @@ int main(int argc, char** argv)
         double t = n / opt.sampleRate;
         double s = 0.0;
         if (opt.signal == "sine") s = opt.amplitude * std::sin(2.0 * juce::MathConstants<double>::pi * opt.freq * t);
+        else if (opt.signal == "dualtone")
+            s = 0.5 * opt.amplitude * (std::sin(2.0 * juce::MathConstants<double>::pi * opt.freq * t)
+                                     + std::sin(2.0 * juce::MathConstants<double>::pi * opt.toneFreq * t));
         else if (opt.signal == "impulse") s = (n == (int)std::lround(0.1 * opt.sampleRate)) ? opt.amplitude : 0.0;
         else if (opt.signal == "step") s = (n >= (int)std::lround(0.5 * opt.sampleRate) && t < opt.seconds) ? opt.amplitude : 0.0;
         else if (opt.signal == "burst") s = (t < juce::jmin(opt.toneSeconds, opt.seconds)) ? opt.amplitude * std::sin(2.0 * juce::MathConstants<double>::pi * opt.freq * t) : 0.0;
@@ -197,6 +202,8 @@ int main(int argc, char** argv)
     instance->setNonRealtime(true);
     instance->setRateAndBufferSizeDetails(opt.sampleRate, opt.blockSize);
     instance->prepareToPlay(opt.sampleRate, opt.blockSize);
+    const int reportedLatencySamples = instance->getLatencySamples();
+    std::cout << "HOST_REPORTED_LATENCY_SAMPLES=" << reportedLatencySamples << std::endl;
     juce::AudioBuffer<float> wet(2, total + tail);
     wet.clear();
     juce::AudioBuffer<float> blockBuf(2, opt.blockSize);
@@ -335,6 +342,8 @@ int main(int argc, char** argv)
     summary << "class=" << types[0]->name << " version=" << types[0]->version << "\n";
     summary << "sampleRate=" << opt.sampleRate << " blockSize=" << opt.blockSize << " seconds=" << opt.seconds
             << " signal=" << opt.signal << " freq=" << opt.freq << " amp=" << opt.amplitude << " tone=" << opt.toneSeconds << "\n";
+    if (opt.signal == "dualtone") summary << "toneFreq=" << opt.toneFreq << "\n";
+    summary << "host_reported_latency_samples=" << reportedLatencySamples << "\n";
     summary << "render_ms=" << elapsedMs << "\n";
     summary << "dry_rms=" << dryRms << " dry_peak=" << dryPeak << "\n";
     summary << "wet_rms=" << wetRms << " wet_peak=" << wetPeak << "\n";

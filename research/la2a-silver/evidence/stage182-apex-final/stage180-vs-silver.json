@@ -1,0 +1,2516 @@
+{
+  "schema": "apex.stage180-silver-comparison/1",
+  "capturedAtUtc": "2026-12-06T06:04:02.801Z",
+  "plugin": {
+    "path": "C:\\Program Files\\Common Files\\VST3\\uaudio_teletronix_la-2a_silver.vst3",
+    "version": "1.3.16",
+    "sha256": "34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783"
+  },
+  "captureHostSha256": "c692b13b9c161f8fc58a4734a66fc04d41aff2648c6b7f6cfa1895837d93ba9c",
+  "apexAuditionSha256": "393a1ed6e1083361e8c9d132971334ca19c1b10c7af6a42b9a0d64beed6055ce",
+  "apexAuditionSourceCommit": "9ba63b6a17079dceb406ab976ab41b461214f4ba",
+  "comparisonScope": "Stage157 full output (Air shelf) and Stage176 integrated output (Air shelf plus gain-conditioned residual) vs direct authorized Silver. Same generated dry signal; APEX offline render latency is already trimmed, Silver captures use host-reported latency alignment. Reported APEX reference latencies are 87 samples (Stage157) and 111 samples (Stage176); the offline renderer trims these delays before the PCM comparison.",
+  "gainMapping": "Silver Gain normalized values are interpolated from the independent PR0/−30 dBFS 1 kHz sweep in silver-campaign.json to match APEX Gain dB. Peak Reduction is separately matched by normalized APEX value and actual Silver readback is preserved.",
+  "rawWavsRetained": false,
+  "cases": [
+    {
+      "id": "response_pr0_1000",
+      "kind": "frequency-response",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -30,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.5,
+      "silverGainDisplay": "50",
+      "apexGainDb": 14.5,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        14.5,
+        14.5
+      ],
+      "silver": {
+        "fundamentalGainDb": 14.50455684793759,
+        "fundamentalDbfs": -15.49544315206241,
+        "thdDb": -62.198118355010266,
+        "peakDbfs": -15.462,
+        "rmsDbfs": -18.508,
+        "dcOffset": -2.818109351210296e-9,
+        "harmonicsDbc": {
+          "h1": 14.505,
+          "h2": -62.274,
+          "h3": -79.946,
+          "h4": -111.534,
+          "h5": -96.212,
+          "h6": -115.734,
+          "h7": -114.836,
+          "h8": -133.345,
+          "h9": -132.583,
+          "h10": -137.666,
+          "h11": -152.061,
+          "h12": -143.38,
+          "h13": -142.833,
+          "h14": -151.341,
+          "h15": -138.359
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 14.497310670030503,
+        "fundamentalDbfs": -15.502689329969497,
+        "thdDb": -62.590360213280164,
+        "peakDbfs": -15.493,
+        "rmsDbfs": -18.513,
+        "dcOffset": -4.3534479724864167e-10,
+        "harmonicsDbc": {
+          "h1": 14.497,
+          "h2": -62.612,
+          "h3": -85.764,
+          "h4": -165.315,
+          "h5": -100.531,
+          "h6": -169.95,
+          "h7": -109.108,
+          "h8": -173.85,
+          "h9": -115.299,
+          "h10": -167.476,
+          "h11": -120.12,
+          "h12": -173.958,
+          "h13": -124.78,
+          "h14": -163.417,
+          "h15": -128.503
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 14.497310670030503,
+        "fundamentalDbfs": -15.502689329969497,
+        "thdDb": -62.590360213280164,
+        "peakDbfs": -15.493,
+        "rmsDbfs": -18.513,
+        "dcOffset": -4.3534479724864167e-10,
+        "harmonicsDbc": {
+          "h1": 14.497,
+          "h2": -62.612,
+          "h3": -85.764,
+          "h4": -165.315,
+          "h5": -100.531,
+          "h6": -169.95,
+          "h7": -109.108,
+          "h8": -173.85,
+          "h9": -115.299,
+          "h10": -167.476,
+          "h11": -120.12,
+          "h12": -173.958,
+          "h13": -124.78,
+          "h14": -163.417,
+          "h15": -128.503
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": -0.007246177907086704,
+        "h2Db": -0.33800000000000097,
+        "h3Db": -5.817999999999998,
+        "thdDb": -0.3922418582698981
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": -0.007246177907086704,
+        "h2Db": -0.33800000000000097,
+        "h3Db": -5.817999999999998,
+        "thdDb": -0.3922418582698981
+      },
+      "relativeResponseDb": {
+        "silver": 0,
+        "stage157": 0,
+        "stage176": 0
+      },
+      "relativeResponseDeltaDb": {
+        "stage157VsSilver": 0,
+        "stage176VsSilver": 0
+      }
+    },
+    {
+      "id": "response_pr0_8000",
+      "kind": "frequency-response",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 8000,
+      "inputDbfs": -30,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.5,
+      "silverGainDisplay": "50",
+      "apexGainDb": 14.5,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        14.5,
+        14.5
+      ],
+      "silver": {
+        "fundamentalGainDb": 14.649963369042831,
+        "fundamentalDbfs": -15.350036630957169,
+        "thdDb": -62.17551936199344,
+        "peakDbfs": -15.47,
+        "rmsDbfs": -18.362,
+        "dcOffset": 6.605405360460282e-9,
+        "harmonicsDbc": {
+          "h1": 14.65,
+          "h2": -62.176
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 14.747172189274592,
+        "fundamentalDbfs": -15.252827810725408,
+        "thdDb": -62.369491198890536,
+        "peakDbfs": -16.299,
+        "rmsDbfs": -18.263,
+        "dcOffset": -2.3283064365386963e-10,
+        "harmonicsDbc": {
+          "h1": 14.747,
+          "h2": -62.369
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 14.747172189274592,
+        "fundamentalDbfs": -15.252827810725408,
+        "thdDb": -62.369491198890536,
+        "peakDbfs": -16.299,
+        "rmsDbfs": -18.263,
+        "dcOffset": -2.3283064365386963e-10,
+        "harmonicsDbc": {
+          "h1": 14.747,
+          "h2": -62.369
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 0.09720882023176003,
+        "h2Db": -0.19299999999999784,
+        "h3Db": null,
+        "thdDb": -0.19397183689709863
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": 0.09720882023176003,
+        "h2Db": -0.19299999999999784,
+        "h3Db": null,
+        "thdDb": -0.19397183689709863
+      },
+      "relativeResponseDb": {
+        "silver": 0.145406521105242,
+        "stage157": 0.24986151924408873,
+        "stage176": 0.24986151924408873
+      },
+      "relativeResponseDeltaDb": {
+        "stage157VsSilver": 0.10445499813884673,
+        "stage176VsSilver": 0.10445499813884673
+      }
+    },
+    {
+      "id": "response_pr0_10000",
+      "kind": "frequency-response",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 10000,
+      "inputDbfs": -30,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.5,
+      "silverGainDisplay": "50",
+      "apexGainDb": 14.5,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        14.5,
+        14.5
+      ],
+      "silver": {
+        "fundamentalGainDb": 14.739719035941048,
+        "fundamentalDbfs": -15.260280964058952,
+        "thdDb": -62.15618172280144,
+        "peakDbfs": -15.247,
+        "rmsDbfs": -18.272,
+        "dcOffset": 2.98585412868609e-9,
+        "harmonicsDbc": {
+          "h1": 14.74,
+          "h2": -62.156
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 14.875844052073644,
+        "fundamentalDbfs": -15.124155947926356,
+        "thdDb": -62.4923787425243,
+        "peakDbfs": -15.12,
+        "rmsDbfs": -18.134,
+        "dcOffset": -2.3283064365386963e-10,
+        "harmonicsDbc": {
+          "h1": 14.876,
+          "h2": -62.492
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 14.875844052073644,
+        "fundamentalDbfs": -15.124155947926356,
+        "thdDb": -62.4923787425243,
+        "peakDbfs": -15.12,
+        "rmsDbfs": -18.134,
+        "dcOffset": -2.3283064365386963e-10,
+        "harmonicsDbc": {
+          "h1": 14.876,
+          "h2": -62.492
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 0.13612501613259553,
+        "h2Db": -0.3359999999999985,
+        "h3Db": null,
+        "thdDb": -0.3361970197228601
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": 0.13612501613259553,
+        "h2Db": -0.3359999999999985,
+        "h3Db": null,
+        "thdDb": -0.3361970197228601
+      },
+      "relativeResponseDb": {
+        "silver": 0.2351621880034589,
+        "stage157": 0.37853338204314113,
+        "stage176": 0.37853338204314113
+      },
+      "relativeResponseDeltaDb": {
+        "stage157VsSilver": 0.14337119403968224,
+        "stage176VsSilver": 0.14337119403968224
+      }
+    },
+    {
+      "id": "response_pr0_16000",
+      "kind": "frequency-response",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 16000,
+      "inputDbfs": -30,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.5,
+      "silverGainDisplay": "50",
+      "apexGainDb": 14.5,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        14.5,
+        14.5
+      ],
+      "silver": {
+        "fundamentalGainDb": 15.121126784469887,
+        "fundamentalDbfs": -14.878873215530113,
+        "thdDb": null,
+        "peakDbfs": -14.398,
+        "rmsDbfs": -17.891,
+        "dcOffset": -4.967053731282552e-9,
+        "harmonicsDbc": {
+          "h1": 15.121
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 14.991072472692089,
+        "fundamentalDbfs": -15.008927527307911,
+        "thdDb": null,
+        "peakDbfs": -16.164,
+        "rmsDbfs": -18.019,
+        "dcOffset": -2.2506962219874063e-9,
+        "harmonicsDbc": {
+          "h1": 14.991
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 14.991072472692089,
+        "fundamentalDbfs": -15.008927527307911,
+        "thdDb": null,
+        "peakDbfs": -16.164,
+        "rmsDbfs": -18.019,
+        "dcOffset": -2.2506962219874063e-9,
+        "harmonicsDbc": {
+          "h1": 14.991
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": -0.1300543117777977,
+        "h2Db": null,
+        "h3Db": null,
+        "thdDb": null
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": -0.1300543117777977,
+        "h2Db": null,
+        "h3Db": null,
+        "thdDb": null
+      },
+      "relativeResponseDb": {
+        "silver": 0.6165699365322972,
+        "stage157": 0.4937618026615862,
+        "stage176": 0.4937618026615862
+      },
+      "relativeResponseDeltaDb": {
+        "stage157VsSilver": -0.12280813387071099,
+        "stage176VsSilver": -0.12280813387071099
+      }
+    },
+    {
+      "id": "response_pr0_20000",
+      "kind": "frequency-response",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 20000,
+      "inputDbfs": -30,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.5,
+      "silverGainDisplay": "50",
+      "apexGainDb": 14.5,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        14.5,
+        14.5
+      ],
+      "silver": {
+        "fundamentalGainDb": 15.311306308150376,
+        "fundamentalDbfs": -14.688693691849624,
+        "thdDb": null,
+        "peakDbfs": -14.244,
+        "rmsDbfs": -17.701,
+        "dcOffset": 1.9162155998249848e-9,
+        "harmonicsDbc": {
+          "h1": 15.311
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 14.9969378269782,
+        "fundamentalDbfs": -15.0030621730218,
+        "thdDb": null,
+        "peakDbfs": -14.994,
+        "rmsDbfs": -18.013,
+        "dcOffset": -4.268222255632281e-10,
+        "harmonicsDbc": {
+          "h1": 14.997
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 14.9969378269782,
+        "fundamentalDbfs": -15.0030621730218,
+        "thdDb": null,
+        "peakDbfs": -14.994,
+        "rmsDbfs": -18.013,
+        "dcOffset": -4.268222255632281e-10,
+        "harmonicsDbc": {
+          "h1": 14.997
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": -0.31436848117217586,
+        "h2Db": null,
+        "h3Db": null,
+        "thdDb": null
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": -0.31436848117217586,
+        "h2Db": null,
+        "h3Db": null,
+        "thdDb": null
+      },
+      "relativeResponseDb": {
+        "silver": 0.8067494602127869,
+        "stage157": 0.49962715694769777,
+        "stage176": 0.49962715694769777
+      },
+      "relativeResponseDeltaDb": {
+        "stage157VsSilver": -0.30712230326508916,
+        "stage176VsSilver": -0.30712230326508916
+      }
+    },
+    {
+      "id": "anchor_pr25_m12",
+      "kind": "historical-anchor",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -12,
+      "peakReductionNormalized": 0.25,
+      "silverPeakReductionDisplay": "22",
+      "apexPeakReduction": 25,
+      "silverGainNormalized": 0.5,
+      "silverGainDisplay": "50",
+      "apexGainDb": 14.5,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        14.5,
+        14.5
+      ],
+      "silver": {
+        "fundamentalGainDb": 13.769961089588003,
+        "fundamentalDbfs": 1.7699610895880031,
+        "thdDb": -39.109458542750396,
+        "peakDbfs": 2.175,
+        "rmsDbfs": -1.205,
+        "dcOffset": 4.1463466671605903e-7,
+        "harmonicsDbc": {
+          "h1": 13.77,
+          "h2": -56.443,
+          "h3": -39.624,
+          "h4": -52.051,
+          "h5": -53.111,
+          "h6": -66.351,
+          "h7": -70.614,
+          "h8": -95.322,
+          "h9": -90.605,
+          "h10": -90.525,
+          "h11": -123.852,
+          "h12": -92.679,
+          "h13": -113.046,
+          "h14": -96.518,
+          "h15": -111.18
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 13.77893742836928,
+        "fundamentalDbfs": 1.7789374283692805,
+        "thdDb": -39.07029641778885,
+        "peakDbfs": 2.179,
+        "rmsDbfs": -1.228,
+        "dcOffset": -0.0023426875268341973,
+        "harmonicsDbc": {
+          "h1": 13.779,
+          "h2": -54.577,
+          "h3": -39.195,
+          "h4": -87.607,
+          "h5": -76.205,
+          "h6": -122.422,
+          "h7": -100.573,
+          "h8": -150.762,
+          "h9": -121.38,
+          "h10": -135.684,
+          "h11": -113.957,
+          "h12": -133.779,
+          "h13": -115.986,
+          "h14": -138.13,
+          "h15": -132.131
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 13.77893742836928,
+        "fundamentalDbfs": 1.7789374283692805,
+        "thdDb": -39.07029641778885,
+        "peakDbfs": 2.179,
+        "rmsDbfs": -1.228,
+        "dcOffset": -0.0023426875268341973,
+        "harmonicsDbc": {
+          "h1": 13.779,
+          "h2": -54.577,
+          "h3": -39.195,
+          "h4": -87.607,
+          "h5": -76.205,
+          "h6": -122.422,
+          "h7": -100.573,
+          "h8": -150.762,
+          "h9": -121.38,
+          "h10": -135.684,
+          "h11": -113.957,
+          "h12": -133.779,
+          "h13": -115.986,
+          "h14": -138.13,
+          "h15": -132.131
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 0.008976338781277349,
+        "h2Db": 1.8659999999999997,
+        "h3Db": 0.42900000000000205,
+        "thdDb": 0.03916212496154259
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": 0.008976338781277349,
+        "h2Db": 1.8659999999999997,
+        "h3Db": 0.42900000000000205,
+        "thdDb": 0.03916212496154259
+      }
+    },
+    {
+      "id": "color_pr0_m12",
+      "kind": "input-level",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -12,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.5,
+      "silverGainDisplay": "50",
+      "apexGainDb": 14.5,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        14.5,
+        14.5
+      ],
+      "silver": {
+        "fundamentalGainDb": 14.341406118736398,
+        "fundamentalDbfs": 2.3414061187363977,
+        "thdDb": -37.94931027018562,
+        "peakDbfs": 2.249,
+        "rmsDbfs": -0.67,
+        "dcOffset": -1.206264520684878e-8,
+        "harmonicsDbc": {
+          "h1": 14.341,
+          "h2": -57.95,
+          "h3": -38.722,
+          "h4": -49.883,
+          "h5": -48.626,
+          "h6": -65.444,
+          "h7": -66.968,
+          "h8": -75.308,
+          "h9": -94.638,
+          "h10": -79.274,
+          "h11": -98.165,
+          "h12": -96.235,
+          "h13": -93.892,
+          "h14": -128.631,
+          "h15": -119.336
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 14.255465995651992,
+        "fundamentalDbfs": 2.255465995651992,
+        "thdDb": -38.12342204268737,
+        "peakDbfs": 2.198,
+        "rmsDbfs": -0.756,
+        "dcOffset": -0.001438551099000809,
+        "harmonicsDbc": {
+          "h1": 14.255,
+          "h2": -58.009,
+          "h3": -38.189,
+          "h4": -70.169,
+          "h5": -76.944,
+          "h6": -70.091,
+          "h7": -70.46,
+          "h8": -70.827,
+          "h9": -71.26,
+          "h10": -71.83,
+          "h11": -72.398,
+          "h12": -73.161,
+          "h13": -73.909,
+          "h14": -74.807,
+          "h15": -75.749
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 14.255465995651992,
+        "fundamentalDbfs": 2.255465995651992,
+        "thdDb": -38.12342204268737,
+        "peakDbfs": 2.198,
+        "rmsDbfs": -0.756,
+        "dcOffset": -0.001438551099000809,
+        "harmonicsDbc": {
+          "h1": 14.255,
+          "h2": -58.009,
+          "h3": -38.189,
+          "h4": -70.169,
+          "h5": -76.944,
+          "h6": -70.091,
+          "h7": -70.46,
+          "h8": -70.827,
+          "h9": -71.26,
+          "h10": -71.83,
+          "h11": -72.398,
+          "h12": -73.161,
+          "h13": -73.909,
+          "h14": -74.807,
+          "h15": -75.749
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": -0.08594012308440568,
+        "h2Db": -0.0589999999999975,
+        "h3Db": 0.5330000000000013,
+        "thdDb": -0.17411177250175314
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": -0.08594012308440568,
+        "h2Db": -0.0589999999999975,
+        "h3Db": 0.5330000000000013,
+        "thdDb": -0.17411177250175314
+      }
+    },
+    {
+      "id": "color_pr0_m6",
+      "kind": "input-level",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -6,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.5,
+      "silverGainDisplay": "50",
+      "apexGainDb": 14.5,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        14.5,
+        14.5
+      ],
+      "silver": {
+        "fundamentalGainDb": 11.258544756177663,
+        "fundamentalDbfs": 5.258544756177663,
+        "thdDb": -15.022949299813444,
+        "peakDbfs": 4.537,
+        "rmsDbfs": 2.381,
+        "dcOffset": 6.461433755854765e-7,
+        "harmonicsDbc": {
+          "h1": 11.259,
+          "h2": -28.719,
+          "h3": -15.325,
+          "h4": -45.109,
+          "h5": -34.56,
+          "h6": -43.456,
+          "h7": -36.723,
+          "h8": -60.516,
+          "h9": -39.939,
+          "h10": -48.821,
+          "h11": -65.867,
+          "h12": -58.416,
+          "h13": -50.054,
+          "h14": -58.968,
+          "h15": -55.742
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 10.909489704330985,
+        "fundamentalDbfs": 4.909489704330985,
+        "thdDb": -17.722051248226606,
+        "peakDbfs": 4.333,
+        "rmsDbfs": 1.981,
+        "dcOffset": -0.044024882782056615,
+        "harmonicsDbc": {
+          "h1": 10.909,
+          "h2": -29.669,
+          "h3": -18.254,
+          "h4": -51.943,
+          "h5": -33.019,
+          "h6": -39.852,
+          "h7": -39.324,
+          "h8": -51.038,
+          "h9": -41.71,
+          "h10": -45.119,
+          "h11": -52.611,
+          "h12": -51.061,
+          "h13": -49.116,
+          "h14": -49.845,
+          "h15": -69.874
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 10.909489704330985,
+        "fundamentalDbfs": 4.909489704330985,
+        "thdDb": -17.722051248226606,
+        "peakDbfs": 4.333,
+        "rmsDbfs": 1.981,
+        "dcOffset": -0.044024882782056615,
+        "harmonicsDbc": {
+          "h1": 10.909,
+          "h2": -29.669,
+          "h3": -18.254,
+          "h4": -51.943,
+          "h5": -33.019,
+          "h6": -39.852,
+          "h7": -39.324,
+          "h8": -51.038,
+          "h9": -41.71,
+          "h10": -45.119,
+          "h11": -52.611,
+          "h12": -51.061,
+          "h13": -49.116,
+          "h14": -49.845,
+          "h15": -69.874
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": -0.34905505184667796,
+        "h2Db": -0.9499999999999993,
+        "h3Db": -2.929000000000002,
+        "thdDb": -2.699101948413162
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": -0.34905505184667796,
+        "h2Db": -0.9499999999999993,
+        "h3Db": -2.929000000000002,
+        "thdDb": -2.699101948413162
+      }
+    },
+    {
+      "id": "color_pr25_m6",
+      "kind": "input-level",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -6,
+      "peakReductionNormalized": 0.25,
+      "silverPeakReductionDisplay": "22",
+      "apexPeakReduction": 25,
+      "silverGainNormalized": 0.5,
+      "silverGainDisplay": "50",
+      "apexGainDb": 14.5,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        14.5,
+        14.5
+      ],
+      "silver": {
+        "fundamentalGainDb": 9.72909392575506,
+        "fundamentalDbfs": 3.729093925755061,
+        "thdDb": -25.975111441766153,
+        "peakDbfs": 4.2,
+        "rmsDbfs": 0.774,
+        "dcOffset": -6.531451363116503e-7,
+        "harmonicsDbc": {
+          "h1": 9.729,
+          "h2": -88.495,
+          "h3": -26.317,
+          "h4": -67.526,
+          "h5": -37.572,
+          "h6": -49.211,
+          "h7": -58.9,
+          "h8": -59.107,
+          "h9": -61.038,
+          "h10": -65.338,
+          "h11": -63.286,
+          "h12": -67.027,
+          "h13": -73.338,
+          "h14": -86.103,
+          "h15": -76.26
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 9.994696447731052,
+        "fundamentalDbfs": 3.9946964477310516,
+        "thdDb": -22.827638903389182,
+        "peakDbfs": 3.927,
+        "rmsDbfs": 1.024,
+        "dcOffset": -0.03014600572218963,
+        "harmonicsDbc": {
+          "h1": 9.995,
+          "h2": -30.548,
+          "h3": -24.464,
+          "h4": -37.323,
+          "h5": -33.36,
+          "h6": -66.678,
+          "h7": -44.415,
+          "h8": -44.398,
+          "h9": -56.048,
+          "h10": -46.311,
+          "h11": -54.269,
+          "h12": -71.505,
+          "h13": -88.768,
+          "h14": -51.887,
+          "h15": -65.601
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 9.994696447731052,
+        "fundamentalDbfs": 3.9946964477310516,
+        "thdDb": -22.827638903389182,
+        "peakDbfs": 3.927,
+        "rmsDbfs": 1.024,
+        "dcOffset": -0.03014600572218963,
+        "harmonicsDbc": {
+          "h1": 9.995,
+          "h2": -30.548,
+          "h3": -24.464,
+          "h4": -37.323,
+          "h5": -33.36,
+          "h6": -66.678,
+          "h7": -44.415,
+          "h8": -44.398,
+          "h9": -56.048,
+          "h10": -46.311,
+          "h11": -54.269,
+          "h12": -71.505,
+          "h13": -88.768,
+          "h14": -51.887,
+          "h15": -65.601
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 0.26560252197599077,
+        "h2Db": 57.947,
+        "h3Db": 1.8530000000000015,
+        "thdDb": 3.14747253837697
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": 0.26560252197599077,
+        "h2Db": 57.947,
+        "h3Db": 1.8530000000000015,
+        "thdDb": 3.14747253837697
+      }
+    },
+    {
+      "id": "gain_threshold_16_pr0_low",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -30,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.5346629466527757,
+      "silverGainDisplay": "54",
+      "apexGainDb": 16,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        14.504556814334608,
+        18.818798187537777
+      ],
+      "silver": {
+        "fundamentalGainDb": 16.136855885143806,
+        "fundamentalDbfs": -13.863144114856194,
+        "thdDb": -60.589490871961715,
+        "peakDbfs": -13.827,
+        "rmsDbfs": -16.875,
+        "dcOffset": -5.011922136570017e-9,
+        "harmonicsDbc": {
+          "h1": 16.137,
+          "h2": -60.654,
+          "h3": -79.118,
+          "h4": -115.997,
+          "h5": -92.568,
+          "h6": -115.084,
+          "h7": -107.407,
+          "h8": -122.505,
+          "h9": -126.094,
+          "h10": -133.946,
+          "h11": -139.776,
+          "h12": -144.258,
+          "h13": -143.645,
+          "h14": -140.906,
+          "h15": -138.285
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 15.997310618168491,
+        "fundamentalDbfs": -14.002689381831509,
+        "thdDb": -62.59035027867461,
+        "peakDbfs": -13.993,
+        "rmsDbfs": -17.013,
+        "dcOffset": 1.964508555829525e-10,
+        "harmonicsDbc": {
+          "h1": 15.997,
+          "h2": -62.612,
+          "h3": -85.764,
+          "h4": -169.206,
+          "h5": -100.531,
+          "h6": -171.062,
+          "h7": -109.12,
+          "h8": -169.959,
+          "h9": -115.311,
+          "h10": -168.547,
+          "h11": -120.1,
+          "h12": -166.54,
+          "h13": -124.732,
+          "h14": -169.249,
+          "h15": -128.345
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 15.997310618168491,
+        "fundamentalDbfs": -14.002689381831509,
+        "thdDb": -62.59035027867461,
+        "peakDbfs": -13.993,
+        "rmsDbfs": -17.013,
+        "dcOffset": 1.964508555829525e-10,
+        "harmonicsDbc": {
+          "h1": 15.997,
+          "h2": -62.612,
+          "h3": -85.764,
+          "h4": -169.206,
+          "h5": -100.531,
+          "h6": -171.062,
+          "h7": -109.12,
+          "h8": -169.959,
+          "h9": -115.311,
+          "h10": -168.547,
+          "h11": -120.1,
+          "h12": -166.54,
+          "h13": -124.732,
+          "h14": -169.249,
+          "h15": -128.345
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": -0.13954526697531477,
+        "h2Db": -1.9579999999999984,
+        "h3Db": -6.646000000000001,
+        "thdDb": -2.000859406712898
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": -0.13954526697531477,
+        "h2Db": -1.9579999999999984,
+        "h3Db": -6.646000000000001,
+        "thdDb": -2.000859406712898
+      }
+    },
+    {
+      "id": "gain_threshold_16_pr25_mid",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -12,
+      "peakReductionNormalized": 0.25,
+      "silverPeakReductionDisplay": "22",
+      "apexPeakReduction": 25,
+      "silverGainNormalized": 0.5346629466527757,
+      "silverGainDisplay": "54",
+      "apexGainDb": 16,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        14.504556814334608,
+        18.818798187537777
+      ],
+      "silver": {
+        "fundamentalGainDb": 15.168921712298866,
+        "fundamentalDbfs": 3.168921712298866,
+        "thdDb": -30.866929505581588,
+        "peakDbfs": 3.155,
+        "rmsDbfs": 0.19,
+        "dcOffset": 1.1316748956839243e-7,
+        "harmonicsDbc": {
+          "h1": 15.169,
+          "h2": -52.844,
+          "h3": -31.341,
+          "h4": -50.537,
+          "h5": -41.878,
+          "h6": -58.537,
+          "h7": -55.72,
+          "h8": -58.616,
+          "h9": -68.718,
+          "h10": -71.306,
+          "h11": -77.021,
+          "h12": -81.387,
+          "h13": -87.825,
+          "h14": -76.807,
+          "h15": -78.66
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 15.532974055590785,
+        "fundamentalDbfs": 3.5329740555907847,
+        "thdDb": -26.43130606161174,
+        "peakDbfs": 3.577,
+        "rmsDbfs": 0.532,
+        "dcOffset": -0.02178076650913378,
+        "harmonicsDbc": {
+          "h1": 15.533,
+          "h2": -32.281,
+          "h3": -29.466,
+          "h4": -36.195,
+          "h5": -37.05,
+          "h6": -42.729,
+          "h7": -44.282,
+          "h8": -65.064,
+          "h9": -65.88,
+          "h10": -50.713,
+          "h11": -55.809,
+          "h12": -50.329,
+          "h13": -59.623,
+          "h14": -57.66,
+          "h15": -66.917
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 15.532974055590785,
+        "fundamentalDbfs": 3.5329740555907847,
+        "thdDb": -26.43130606161174,
+        "peakDbfs": 3.577,
+        "rmsDbfs": 0.532,
+        "dcOffset": -0.02178076650913378,
+        "harmonicsDbc": {
+          "h1": 15.533,
+          "h2": -32.281,
+          "h3": -29.466,
+          "h4": -36.195,
+          "h5": -37.05,
+          "h6": -42.729,
+          "h7": -44.282,
+          "h8": -65.064,
+          "h9": -65.88,
+          "h10": -50.713,
+          "h11": -55.809,
+          "h12": -50.329,
+          "h13": -59.623,
+          "h14": -57.66,
+          "h15": -66.917
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 0.3640523432919185,
+        "h2Db": 20.563000000000002,
+        "h3Db": 1.875,
+        "thdDb": 4.435623443969849
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": 0.3640523432919185,
+        "h2Db": 20.563000000000002,
+        "h3Db": 1.875,
+        "thdDb": 4.435623443969849
+      }
+    },
+    {
+      "id": "gain_threshold_16_pr0_mid",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -12,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.5346629466527757,
+      "silverGainDisplay": "54",
+      "apexGainDb": 16,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        14.504556814334608,
+        18.818798187537777
+      ],
+      "silver": {
+        "fundamentalGainDb": 15.59726626615934,
+        "fundamentalDbfs": 3.5972662661593393,
+        "thdDb": -27.683302317285246,
+        "peakDbfs": 3.173,
+        "rmsDbfs": 0.593,
+        "dcOffset": -6.840176259477934e-8,
+        "harmonicsDbc": {
+          "h1": 15.597,
+          "h2": -60.192,
+          "h3": -28.194,
+          "h4": -80.885,
+          "h5": -37.621,
+          "h6": -50.431,
+          "h7": -54.889,
+          "h8": -57.499,
+          "h9": -66.556,
+          "h10": -69.99,
+          "h11": -64.042,
+          "h12": -66.874,
+          "h13": -69.808,
+          "h14": -84.013,
+          "h15": -103.877
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 15.85678485037664,
+        "fundamentalDbfs": 3.8567848503766395,
+        "thdDb": -23.98508841111219,
+        "peakDbfs": 3.702,
+        "rmsDbfs": 0.861,
+        "dcOffset": -0.02717877055471763,
+        "harmonicsDbc": {
+          "h1": 15.857,
+          "h2": -30.85,
+          "h3": -26.154,
+          "h4": -36.33,
+          "h5": -33.862,
+          "h6": -51.868,
+          "h7": -43.623,
+          "h8": -46.591,
+          "h9": -64.632,
+          "h10": -45.969,
+          "h11": -56.12,
+          "h12": -56.007,
+          "h13": -80.725,
+          "h14": -57.56,
+          "h15": -64.812
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 15.85678485037664,
+        "fundamentalDbfs": 3.8567848503766395,
+        "thdDb": -23.98508841111219,
+        "peakDbfs": 3.702,
+        "rmsDbfs": 0.861,
+        "dcOffset": -0.02717877055471763,
+        "harmonicsDbc": {
+          "h1": 15.857,
+          "h2": -30.85,
+          "h3": -26.154,
+          "h4": -36.33,
+          "h5": -33.862,
+          "h6": -51.868,
+          "h7": -43.623,
+          "h8": -46.591,
+          "h9": -64.632,
+          "h10": -45.969,
+          "h11": -56.12,
+          "h12": -56.007,
+          "h13": -80.725,
+          "h14": -57.56,
+          "h15": -64.812
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 0.25951858421730023,
+        "h2Db": 29.342,
+        "h3Db": 2.039999999999999,
+        "thdDb": 3.6982139061730557
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": 0.25951858421730023,
+        "h2Db": 29.342,
+        "h3Db": 2.039999999999999,
+        "thdDb": 3.6982139061730557
+      }
+    },
+    {
+      "id": "gain_threshold_16_pr0_hot",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -6,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.5346629466527757,
+      "silverGainDisplay": "54",
+      "apexGainDb": 16,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        14.504556814334608,
+        18.818798187537777
+      ],
+      "silver": {
+        "fundamentalGainDb": 11.589439564283683,
+        "fundamentalDbfs": 5.589439564283683,
+        "thdDb": -13.226276415991336,
+        "peakDbfs": 4.836,
+        "rmsDbfs": 2.779,
+        "dcOffset": 8.756617705027262e-7,
+        "harmonicsDbc": {
+          "h1": 11.589,
+          "h2": -27.028,
+          "h3": -13.685,
+          "h4": -54.091,
+          "h5": -26.114,
+          "h6": -42.862,
+          "h7": -54.18,
+          "h8": -48.36,
+          "h9": -37.636,
+          "h10": -61.655,
+          "h11": -41.615,
+          "h12": -50.431,
+          "h13": -56.355,
+          "h14": -54.445,
+          "h15": -53.341
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 11.828134566721534,
+        "fundamentalDbfs": 5.828134566721534,
+        "thdDb": -14.641142672288577,
+        "peakDbfs": 4.958,
+        "rmsDbfs": 2.973,
+        "dcOffset": -0.05788483250346811,
+        "harmonicsDbc": {
+          "h1": 11.828,
+          "h2": -30.245,
+          "h3": -14.882,
+          "h4": -42.118,
+          "h5": -44.561,
+          "h6": -42.936,
+          "h7": -32.362,
+          "h8": -44.079,
+          "h9": -43.053,
+          "h10": -55.846,
+          "h11": -43.479,
+          "h12": -47.299,
+          "h13": -45.981,
+          "h14": -63.523,
+          "h15": -57.355
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 11.828134566721534,
+        "fundamentalDbfs": 5.828134566721534,
+        "thdDb": -14.641142672288577,
+        "peakDbfs": 4.958,
+        "rmsDbfs": 2.973,
+        "dcOffset": -0.05788483250346811,
+        "harmonicsDbc": {
+          "h1": 11.828,
+          "h2": -30.245,
+          "h3": -14.882,
+          "h4": -42.118,
+          "h5": -44.561,
+          "h6": -42.936,
+          "h7": -32.362,
+          "h8": -44.079,
+          "h9": -43.053,
+          "h10": -55.846,
+          "h11": -43.479,
+          "h12": -47.299,
+          "h13": -45.981,
+          "h14": -63.523,
+          "h15": -57.355
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 0.2386950024378507,
+        "h2Db": -3.2170000000000023,
+        "h3Db": -1.1969999999999992,
+        "thdDb": -1.4148662562972412
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": 0.2386950024378507,
+        "h2Db": -3.2170000000000023,
+        "h3Db": -1.1969999999999992,
+        "thdDb": -1.4148662562972412
+      }
+    },
+    {
+      "id": "gain_threshold_16_pr25_hot",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -6,
+      "peakReductionNormalized": 0.25,
+      "silverPeakReductionDisplay": "22",
+      "apexPeakReduction": 25,
+      "silverGainNormalized": 0.5346629466527757,
+      "silverGainDisplay": "54",
+      "apexGainDb": 16,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        14.504556814334608,
+        18.818798187537777
+      ],
+      "silver": {
+        "fundamentalGainDb": 10.516394246166563,
+        "fundamentalDbfs": 4.516394246166563,
+        "thdDb": -19.71948405692376,
+        "peakDbfs": 4.56,
+        "rmsDbfs": 1.582,
+        "dcOffset": -0.0000017396166610221067,
+        "harmonicsDbc": {
+          "h1": 10.516,
+          "h2": -36.401,
+          "h3": -19.977,
+          "h4": -40.853,
+          "h5": -36.805,
+          "h6": -49.723,
+          "h7": -41.987,
+          "h8": -51.077,
+          "h9": -51.609,
+          "h10": -57.904,
+          "h11": -57.088,
+          "h12": -60.841,
+          "h13": -63.143,
+          "h14": -70.309,
+          "h15": -67.322
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 11.05171401368066,
+        "fundamentalDbfs": 5.051714013680661,
+        "thdDb": -17.355024456949522,
+        "peakDbfs": 4.516,
+        "rmsDbfs": 2.135,
+        "dcOffset": -0.046545521444000766,
+        "harmonicsDbc": {
+          "h1": 11.052,
+          "h2": -29.742,
+          "h3": -17.841,
+          "h4": -65.352,
+          "h5": -33.331,
+          "h6": -40.018,
+          "h7": -37.072,
+          "h8": -59.33,
+          "h9": -42.711,
+          "h10": -45.102,
+          "h11": -47.883,
+          "h12": -58.669,
+          "h13": -50.445,
+          "h14": -49.615,
+          "h15": -57.854
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 11.05171401368066,
+        "fundamentalDbfs": 5.051714013680661,
+        "thdDb": -17.355024456949522,
+        "peakDbfs": 4.516,
+        "rmsDbfs": 2.135,
+        "dcOffset": -0.046545521444000766,
+        "harmonicsDbc": {
+          "h1": 11.052,
+          "h2": -29.742,
+          "h3": -17.841,
+          "h4": -65.352,
+          "h5": -33.331,
+          "h6": -40.018,
+          "h7": -37.072,
+          "h8": -59.33,
+          "h9": -42.711,
+          "h10": -45.102,
+          "h11": -47.883,
+          "h12": -58.669,
+          "h13": -50.445,
+          "h14": -49.615,
+          "h15": -57.854
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 0.5353197675140979,
+        "h2Db": 6.6590000000000025,
+        "h3Db": 2.1359999999999992,
+        "thdDb": 2.3644595999742393
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": 0.5353197675140979,
+        "h2Db": 6.6590000000000025,
+        "h3Db": 2.1359999999999992,
+        "thdDb": 2.3644595999742393
+      }
+    },
+    {
+      "id": "gain_threshold_19_pr0_low",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -30,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.6023131559291068,
+      "silverGainDisplay": "61",
+      "apexGainDb": 19,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        18.818798187537777,
+        26.65233029759255
+      ],
+      "silver": {
+        "fundamentalGainDb": 18.907282216654448,
+        "fundamentalDbfs": -11.092717783345552,
+        "thdDb": -57.89128706060958,
+        "peakDbfs": -11.051,
+        "rmsDbfs": -14.105,
+        "dcOffset": -9.051912153760593e-9,
+        "harmonicsDbc": {
+          "h1": 18.907,
+          "h2": -57.933,
+          "h3": -78.436,
+          "h4": -106.6,
+          "h5": -89.777,
+          "h6": -120.165,
+          "h7": -98.334,
+          "h8": -117.886,
+          "h9": -110.334,
+          "h10": -121.903,
+          "h11": -126.723,
+          "h12": -135.126,
+          "h13": -144.817,
+          "h14": -140.796,
+          "h15": -136.095
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 18.997310710499484,
+        "fundamentalDbfs": -11.002689289500516,
+        "thdDb": -62.590276343916955,
+        "peakDbfs": -10.993,
+        "rmsDbfs": -14.013,
+        "dcOffset": -2.1221543041368327e-9,
+        "harmonicsDbc": {
+          "h1": 18.997,
+          "h2": -62.612,
+          "h3": -85.765,
+          "h4": -163.942,
+          "h5": -100.526,
+          "h6": -173.99,
+          "h7": -109.135,
+          "h8": -166.9,
+          "h9": -115.264,
+          "h10": -162.37,
+          "h11": -120.176,
+          "h12": -166.878,
+          "h13": -124.656,
+          "h14": -169.855,
+          "h15": -128.477
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 18.997310710499484,
+        "fundamentalDbfs": -11.002689289500516,
+        "thdDb": -62.590276343916955,
+        "peakDbfs": -10.993,
+        "rmsDbfs": -14.013,
+        "dcOffset": -2.1221543041368327e-9,
+        "harmonicsDbc": {
+          "h1": 18.997,
+          "h2": -62.612,
+          "h3": -85.765,
+          "h4": -163.942,
+          "h5": -100.526,
+          "h6": -173.99,
+          "h7": -109.135,
+          "h8": -166.9,
+          "h9": -115.264,
+          "h10": -162.37,
+          "h11": -120.176,
+          "h12": -166.878,
+          "h13": -124.656,
+          "h14": -169.855,
+          "h15": -128.477
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 0.0900284938450362,
+        "h2Db": -4.679000000000002,
+        "h3Db": -7.3289999999999935,
+        "thdDb": -4.698989283307377
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": 0.0900284938450362,
+        "h2Db": -4.679000000000002,
+        "h3Db": -7.3289999999999935,
+        "thdDb": -4.698989283307377
+      }
+    },
+    {
+      "id": "gain_threshold_19_pr25_mid",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -12,
+      "peakReductionNormalized": 0.25,
+      "silverPeakReductionDisplay": "22",
+      "apexPeakReduction": 25,
+      "silverGainNormalized": 0.6023131559291068,
+      "silverGainDisplay": "61",
+      "apexGainDb": 19,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        18.818798187537777,
+        26.65233029759255
+      ],
+      "silver": {
+        "fundamentalGainDb": 16.62717300054799,
+        "fundamentalDbfs": 4.627173000547991,
+        "thdDb": -19.00815096043134,
+        "peakDbfs": 4.171,
+        "rmsDbfs": 1.685,
+        "dcOffset": -0.000002085877931676805,
+        "harmonicsDbc": {
+          "h1": 16.627,
+          "h2": -34.598,
+          "h3": -19.272,
+          "h4": -40.186,
+          "h5": -37.831,
+          "h6": -53.398,
+          "h7": -39.846,
+          "h8": -49.003,
+          "h9": -53.498,
+          "h10": -61.234,
+          "h11": -53.423,
+          "h12": -57.587,
+          "h13": -65.847,
+          "h14": -78.342,
+          "h15": -63.679
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 17.656235938397526,
+        "fundamentalDbfs": 5.656235938397526,
+        "thdDb": -15.431109613678247,
+        "peakDbfs": 4.77,
+        "rmsDbfs": 2.767,
+        "dcOffset": -0.05429928624410726,
+        "harmonicsDbc": {
+          "h1": 17.656,
+          "h2": -29.959,
+          "h3": -15.743,
+          "h4": -45.758,
+          "h5": -42.935,
+          "h6": -40.547,
+          "h7": -31.989,
+          "h8": -46.757,
+          "h9": -55.155,
+          "h10": -46.312,
+          "h11": -40.766,
+          "h12": -47.342,
+          "h13": -50.866,
+          "h14": -51.68,
+          "h15": -48.945
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 15.278919056201413,
+        "fundamentalDbfs": 3.2789190562014134,
+        "thdDb": -13.494574728569084,
+        "peakDbfs": 2.042,
+        "rmsDbfs": 0.456,
+        "dcOffset": -0.027192764018157806,
+        "harmonicsDbc": {
+          "h1": 15.279,
+          "h2": -33.644,
+          "h3": -13.704,
+          "h4": -49.5,
+          "h5": -28.185,
+          "h6": -44.187,
+          "h7": -57.938,
+          "h8": -50.429,
+          "h9": -50.365,
+          "h10": -49.874,
+          "h11": -48.718,
+          "h12": -50.796,
+          "h13": -51.727,
+          "h14": -55.758,
+          "h15": -43.919
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 1.0290629378495346,
+        "h2Db": 4.638999999999999,
+        "h3Db": 3.528999999999998,
+        "thdDb": 3.5770413467530933
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": -1.3482539443465775,
+        "h2Db": 0.9540000000000006,
+        "h3Db": 5.567999999999998,
+        "thdDb": 5.513576231862256
+      }
+    },
+    {
+      "id": "gain_threshold_19_pr0_mid",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -12,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.6023131559291068,
+      "silverGainDisplay": "61",
+      "apexGainDb": 19,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        18.818798187537777,
+        26.65233029759255
+      ],
+      "silver": {
+        "fundamentalGainDb": 16.829367775069738,
+        "fundamentalDbfs": 4.829367775069738,
+        "thdDb": -17.6851294540555,
+        "peakDbfs": 4.181,
+        "rmsDbfs": 1.891,
+        "dcOffset": 3.2683574439336856e-7,
+        "harmonicsDbc": {
+          "h1": 16.829,
+          "h2": -32.072,
+          "h3": -17.952,
+          "h4": -39.637,
+          "h5": -43.079,
+          "h6": -60.99,
+          "h7": -36.977,
+          "h8": -47.391,
+          "h9": -65.74,
+          "h10": -62.399,
+          "h11": -49.728,
+          "h12": -55.799,
+          "h13": -65.583,
+          "h14": -64.062,
+          "h15": -60.578
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 17.871742943994498,
+        "fundamentalDbfs": 5.871742943994498,
+        "thdDb": -14.831941138676916,
+        "peakDbfs": 4.902,
+        "rmsDbfs": 2.999,
+        "dcOffset": -0.05772254367620917,
+        "harmonicsDbc": {
+          "h1": 17.872,
+          "h2": -30.173,
+          "h3": -15.092,
+          "h4": -42.599,
+          "h5": -54.187,
+          "h6": -42.423,
+          "h7": -31.871,
+          "h8": -44.327,
+          "h9": -43.844,
+          "h10": -53.552,
+          "h11": -42.53,
+          "h12": -47.207,
+          "h13": -46.043,
+          "h14": -73.815,
+          "h15": -54.911
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 15.427172565025003,
+        "fundamentalDbfs": 3.4271725650250033,
+        "thdDb": -13.062905133476653,
+        "peakDbfs": 2.136,
+        "rmsDbfs": 0.622,
+        "dcOffset": -0.02888425544044003,
+        "harmonicsDbc": {
+          "h1": 15.427,
+          "h2": -33.781,
+          "h3": -13.313,
+          "h4": -46.206,
+          "h5": -26.572,
+          "h6": -46.01,
+          "h7": -49.168,
+          "h8": -47.916,
+          "h9": -52.735,
+          "h10": -57.052,
+          "h11": -47.398,
+          "h12": -50.725,
+          "h13": -67.169,
+          "h14": -76.371,
+          "h15": -45.529
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 1.0423751689247602,
+        "h2Db": 1.8990000000000045,
+        "h3Db": 2.860000000000001,
+        "thdDb": 2.853188315378583
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": -1.4021952100447344,
+        "h2Db": -1.708999999999996,
+        "h3Db": 4.639000000000001,
+        "thdDb": 4.622224320578846
+      }
+    },
+    {
+      "id": "gain_threshold_19_pr0_hot",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -6,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.6023131559291068,
+      "silverGainDisplay": "61",
+      "apexGainDb": 19,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        18.818798187537777,
+        26.65233029759255
+      ],
+      "silver": {
+        "fundamentalGainDb": 11.999220946637735,
+        "fundamentalDbfs": 5.999220946637735,
+        "thdDb": -11.25257518489258,
+        "peakDbfs": 5.262,
+        "rmsDbfs": 3.301,
+        "dcOffset": 0.0000014828563046952088,
+        "harmonicsDbc": {
+          "h1": 11.999,
+          "h2": -25.815,
+          "h3": -12.099,
+          "h4": -37.521,
+          "h5": -20.372,
+          "h6": -66.515,
+          "h7": -29.783,
+          "h8": -46.396,
+          "h9": -49.263,
+          "h10": -47.216,
+          "h11": -42.393,
+          "h12": -55.009,
+          "h13": -40.622,
+          "h14": -63.458,
+          "h15": -43.443
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 12.581805027942352,
+        "fundamentalDbfs": 6.581805027942352,
+        "thdDb": -11.32439389159197,
+        "peakDbfs": 5.302,
+        "rmsDbfs": 3.888,
+        "dcOffset": -0.07388538974802941,
+        "harmonicsDbc": {
+          "h1": 12.582,
+          "h2": -32.204,
+          "h3": -11.84,
+          "h4": -36.389,
+          "h5": -21.807,
+          "h6": -47.549,
+          "h7": -41.229,
+          "h8": -47.905,
+          "h9": -35.426,
+          "h10": -43.395,
+          "h11": -35.197,
+          "h12": -47.504,
+          "h13": -41.925,
+          "h14": -63.491,
+          "h15": -61.134
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 9.927512194002883,
+        "fundamentalDbfs": 3.927512194002883,
+        "thdDb": -10.467146186053114,
+        "peakDbfs": 2.436,
+        "rmsDbfs": 1.294,
+        "dcOffset": -0.036991489420916575,
+        "harmonicsDbc": {
+          "h1": 9.928,
+          "h2": -35.62,
+          "h3": -11.206,
+          "h4": -39.789,
+          "h5": -19.191,
+          "h6": -50.991,
+          "h7": -28.241,
+          "h8": -51.303,
+          "h9": -41.522,
+          "h10": -46.856,
+          "h11": -65.688,
+          "h12": -51.064,
+          "h13": -70.629,
+          "h14": -65.438,
+          "h15": -52.287
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 0.582584081304617,
+        "h2Db": -6.388999999999999,
+        "h3Db": 0.25900000000000034,
+        "thdDb": -0.07181870669939094
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": -2.0717087526348514,
+        "h2Db": -9.804999999999996,
+        "h3Db": 0.8930000000000007,
+        "thdDb": 0.7854289988394658
+      }
+    },
+    {
+      "id": "gain_threshold_19_pr25_hot",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -6,
+      "peakReductionNormalized": 0.25,
+      "silverPeakReductionDisplay": "22",
+      "apexPeakReduction": 25,
+      "silverGainNormalized": 0.6023131559291068,
+      "silverGainDisplay": "61",
+      "apexGainDb": 19,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        18.818798187537777,
+        26.65233029759255
+      ],
+      "silver": {
+        "fundamentalGainDb": 11.322490057500252,
+        "fundamentalDbfs": 5.322490057500252,
+        "thdDb": -14.5809180973977,
+        "peakDbfs": 5.042,
+        "rmsDbfs": 2.479,
+        "dcOffset": -0.0000011994314069549243,
+        "harmonicsDbc": {
+          "h1": 11.322,
+          "h2": -28.504,
+          "h3": -14.896,
+          "h4": -47.794,
+          "h5": -31.917,
+          "h6": -43.241,
+          "h7": -38.009,
+          "h8": -92.601,
+          "h9": -39.058,
+          "h10": -49.039,
+          "h11": -53.603,
+          "h12": -54.818,
+          "h13": -51.312,
+          "h14": -63.217,
+          "h15": -53.111
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 12.468922022751261,
+        "fundamentalDbfs": 6.468922022751261,
+        "thdDb": -12.560602170871551,
+        "peakDbfs": 5.319,
+        "rmsDbfs": 3.701,
+        "dcOffset": -0.06988491249158202,
+        "harmonicsDbc": {
+          "h1": 12.469,
+          "h2": -31.461,
+          "h3": -12.882,
+          "h4": -37.478,
+          "h5": -26.55,
+          "h6": -69.542,
+          "h7": -37.048,
+          "h8": -44.431,
+          "h9": -33.435,
+          "h10": -46.504,
+          "h11": -41.976,
+          "h12": -78.813,
+          "h13": -47.213,
+          "h14": -51.295,
+          "h15": -42.735
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 9.844140986692748,
+        "fundamentalDbfs": 3.8441409866927483,
+        "thdDb": -11.415247034726832,
+        "peakDbfs": 2.452,
+        "rmsDbfs": 1.14,
+        "dcOffset": -0.034992256127181466,
+        "harmonicsDbc": {
+          "h1": 9.844,
+          "h2": -34.906,
+          "h3": -11.912,
+          "h4": -40.92,
+          "h5": -21.573,
+          "h6": -74.219,
+          "h7": -34.327,
+          "h8": -47.805,
+          "h9": -61.515,
+          "h10": -49.952,
+          "h11": -57.582,
+          "h12": -86.092,
+          "h13": -47.24,
+          "h14": -54.516,
+          "h15": -49.609
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 1.1464319652510095,
+        "h2Db": -2.956999999999997,
+        "h3Db": 2.014000000000001,
+        "thdDb": 2.0203159265261483
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": -1.4783490708075036,
+        "h2Db": -6.4019999999999975,
+        "h3Db": 2.984,
+        "thdDb": 3.1656710626708673
+      }
+    },
+    {
+      "id": "gain_threshold_22_pr0_low",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -30,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.6406100564568947,
+      "silverGainDisplay": "66",
+      "apexGainDb": 22,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        18.818798187537777,
+        26.65233029759255
+      ],
+      "silver": {
+        "fundamentalGainDb": 20.829330146158842,
+        "fundamentalDbfs": -9.170669853841158,
+        "thdDb": -56.1087278791345,
+        "peakDbfs": -9.124,
+        "rmsDbfs": -12.183,
+        "dcOffset": -1.3901105072970191e-8,
+        "harmonicsDbc": {
+          "h1": 20.829,
+          "h2": -56.143,
+          "h3": -77.466,
+          "h4": -96.332,
+          "h5": -90.047,
+          "h6": -113.646,
+          "h7": -96.061,
+          "h8": -121.682,
+          "h9": -102.683,
+          "h10": -119.251,
+          "h11": -113.156,
+          "h12": -122.699,
+          "h13": -127.057,
+          "h14": -131.671,
+          "h15": -134.21
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 21.997310650160195,
+        "fundamentalDbfs": -8.002689349839805,
+        "thdDb": -62.59037665469717,
+        "peakDbfs": -7.993,
+        "rmsDbfs": -11.013,
+        "dcOffset": -4.123042648037275e-11,
+        "harmonicsDbc": {
+          "h1": 21.997,
+          "h2": -62.612,
+          "h3": -85.764,
+          "h4": -162.187,
+          "h5": -100.528,
+          "h6": -157.506,
+          "h7": -109.126,
+          "h8": -164.046,
+          "h9": -115.28,
+          "h10": -172.411,
+          "h11": -120.151,
+          "h12": -166.339,
+          "h13": -124.788,
+          "h14": -168.815,
+          "h15": -128.445
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 21.997310650160195,
+        "fundamentalDbfs": -8.002689349839805,
+        "thdDb": -62.59037665469717,
+        "peakDbfs": -7.993,
+        "rmsDbfs": -11.013,
+        "dcOffset": -4.123042648037275e-11,
+        "harmonicsDbc": {
+          "h1": 21.997,
+          "h2": -62.612,
+          "h3": -85.764,
+          "h4": -162.187,
+          "h5": -100.528,
+          "h6": -157.506,
+          "h7": -109.126,
+          "h8": -164.046,
+          "h9": -115.28,
+          "h10": -172.411,
+          "h11": -120.151,
+          "h12": -166.339,
+          "h13": -124.788,
+          "h14": -168.815,
+          "h15": -128.445
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 1.1679805040013527,
+        "h2Db": -6.469000000000001,
+        "h3Db": -8.298000000000002,
+        "thdDb": -6.481648775562668
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": 1.1679805040013527,
+        "h2Db": -6.469000000000001,
+        "h3Db": -8.298000000000002,
+        "thdDb": -6.481648775562668
+      }
+    },
+    {
+      "id": "gain_threshold_22_pr25_mid",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -12,
+      "peakReductionNormalized": 0.25,
+      "silverPeakReductionDisplay": "22",
+      "apexPeakReduction": 25,
+      "silverGainNormalized": 0.6406100564568947,
+      "silverGainDisplay": "66",
+      "apexGainDb": 22,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        18.818798187537777,
+        26.65233029759255
+      ],
+      "silver": {
+        "fundamentalGainDb": 17.194350401736223,
+        "fundamentalDbfs": 5.194350401736223,
+        "thdDb": -15.359883595020499,
+        "peakDbfs": 4.598,
+        "rmsDbfs": 2.318,
+        "dcOffset": -0.000002060471257815758,
+        "harmonicsDbc": {
+          "h1": 17.194,
+          "h2": -29.231,
+          "h3": -15.638,
+          "h4": -43.804,
+          "h5": -36.817,
+          "h6": -44.673,
+          "h7": -36.422,
+          "h8": -54.098,
+          "h9": -41.326,
+          "h10": -49.265,
+          "h11": -62.699,
+          "h12": -65.957,
+          "h13": -50.229,
+          "h14": -56.979,
+          "h15": -60.136
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 18.54149750684185,
+        "fundamentalDbfs": 6.54149750684185,
+        "thdDb": -11.785556645546542,
+        "peakDbfs": 5.319,
+        "rmsDbfs": 3.815,
+        "dcOffset": -0.0739503993903054,
+        "harmonicsDbc": {
+          "h1": 18.541,
+          "h2": -32.181,
+          "h3": -12.211,
+          "h4": -36.358,
+          "h5": -23.404,
+          "h6": -47.465,
+          "h7": -54.407,
+          "h8": -47.97,
+          "h9": -33.638,
+          "h10": -43.42,
+          "h11": -36.655,
+          "h12": -47.519,
+          "h13": -52.803,
+          "h14": -63.582,
+          "h15": -45.737
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 12.077673823474344,
+        "fundamentalDbfs": 0.0776738234743437,
+        "thdDb": -8.55827115450654,
+        "peakDbfs": -1.796,
+        "rmsDbfs": -2.365,
+        "dcOffset": -0.00014013984065968543,
+        "harmonicsDbc": {
+          "h1": 12.078,
+          "h2": -68.555,
+          "h3": -10.07,
+          "h4": -74.457,
+          "h5": -15.606,
+          "h6": -78.683,
+          "h7": -20.286,
+          "h8": -85.04,
+          "h9": -25.069,
+          "h10": -74.361,
+          "h11": -30.714,
+          "h12": -71.81,
+          "h13": -38.644,
+          "h14": -69.746,
+          "h15": -63.444
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 1.347147105105627,
+        "h2Db": -2.9499999999999957,
+        "h3Db": 3.4269999999999996,
+        "thdDb": 3.5743269494739565
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": -5.116676578261879,
+        "h2Db": -39.324000000000005,
+        "h3Db": 5.568,
+        "thdDb": 6.801612440513958
+      }
+    },
+    {
+      "id": "gain_threshold_22_pr0_mid",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -12,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.6406100564568947,
+      "silverGainDisplay": "66",
+      "apexGainDb": 22,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        18.818798187537777,
+        26.65233029759255
+      ],
+      "silver": {
+        "fundamentalGainDb": 17.33099564792672,
+        "fundamentalDbfs": 5.33099564792672,
+        "thdDb": -14.614331158260027,
+        "peakDbfs": 4.606,
+        "rmsDbfs": 2.467,
+        "dcOffset": 7.278066283712784e-7,
+        "harmonicsDbc": {
+          "h1": 17.331,
+          "h2": -28.286,
+          "h3": -14.94,
+          "h4": -47.55,
+          "h5": -32.129,
+          "h6": -42.91,
+          "h7": -37.67,
+          "h8": -73.218,
+          "h9": -38.878,
+          "h10": -49.057,
+          "h11": -53.383,
+          "h12": -54.458,
+          "h13": -51.114,
+          "h14": -63.541,
+          "h15": -52.8
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 18.569131558654874,
+        "fundamentalDbfs": 6.569131558654874,
+        "thdDb": -11.470163939457162,
+        "peakDbfs": 5.307,
+        "rmsDbfs": 3.862,
+        "dcOffset": -0.07381535071289788,
+        "harmonicsDbc": {
+          "h1": 18.569,
+          "h2": -32.173,
+          "h3": -11.956,
+          "h4": -36.368,
+          "h5": -22.287,
+          "h6": -47.59,
+          "h7": -45.752,
+          "h8": -47.786,
+          "h9": -34.682,
+          "h10": -43.323,
+          "h11": -35.458,
+          "h12": -47.45,
+          "h13": -43.785,
+          "h14": -63.33,
+          "h15": -53.435
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 12.083115830942203,
+        "fundamentalDbfs": 0.08311583094220332,
+        "thdDb": -8.452191891802958,
+        "peakDbfs": -1.781,
+        "rmsDbfs": -2.347,
+        "dcOffset": -0.00010512030598086616,
+        "harmonicsDbc": {
+          "h1": 12.083,
+          "h2": -70.195,
+          "h3": -10.025,
+          "h4": -77.104,
+          "h5": -15.464,
+          "h6": -80.978,
+          "h7": -19.976,
+          "h8": -84.324,
+          "h9": -24.476,
+          "h10": -75.173,
+          "h11": -29.593,
+          "h12": -73.218,
+          "h13": -36.217,
+          "h14": -71.291,
+          "h15": -48.182
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 1.238135910728154,
+        "h2Db": -3.8870000000000005,
+        "h3Db": 2.984,
+        "thdDb": 3.144167218802865
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": -5.247879816984517,
+        "h2Db": -41.90899999999999,
+        "h3Db": 4.914999999999999,
+        "thdDb": 6.1621392664570696
+      }
+    },
+    {
+      "id": "gain_threshold_22_pr0_hot",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -6,
+      "peakReductionNormalized": 0,
+      "silverPeakReductionDisplay": "Min",
+      "apexPeakReduction": 0,
+      "silverGainNormalized": 0.6406100564568947,
+      "silverGainDisplay": "66",
+      "apexGainDb": 22,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        18.818798187537777,
+        26.65233029759255
+      ],
+      "silver": {
+        "fundamentalGainDb": 12.177539162245965,
+        "fundamentalDbfs": 6.177539162245965,
+        "thdDb": -10.250760473667064,
+        "peakDbfs": 5.338,
+        "rmsDbfs": 3.558,
+        "dcOffset": 0.0000017747251937786737,
+        "harmonicsDbc": {
+          "h1": 12.178,
+          "h2": -26.184,
+          "h3": -11.326,
+          "h4": -33.367,
+          "h5": -18.539,
+          "h6": -48.295,
+          "h7": -24.958,
+          "h8": -56.809,
+          "h9": -32.931,
+          "h10": -49.546,
+          "h11": -48.507,
+          "h12": -47.979,
+          "h13": -47.167,
+          "h14": -52.38,
+          "h15": -42.781
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 12.720290566026112,
+        "fundamentalDbfs": 6.720290566026112,
+        "thdDb": -9.595984118424889,
+        "peakDbfs": 5.307,
+        "rmsDbfs": 4.174,
+        "dcOffset": -0.08244730479099477,
+        "harmonicsDbc": {
+          "h1": 12.72,
+          "h2": -34.63,
+          "h3": -10.634,
+          "h4": -36.537,
+          "h5": -17.39,
+          "h6": -40.217,
+          "h7": -24.335,
+          "h8": -47.646,
+          "h9": -34.14,
+          "h10": -61.665,
+          "h11": -52.944,
+          "h12": -47.697,
+          "h13": -38.829,
+          "h14": -45.682,
+          "h15": -37.869
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 6.113463587917214,
+        "fundamentalDbfs": 0.11346358791721389,
+        "thdDb": -7.79265470083404,
+        "peakDbfs": -1.69,
+        "rmsDbfs": -2.227,
+        "dcOffset": -0.0001629576679940025,
+        "harmonicsDbc": {
+          "h1": 6.113,
+          "h2": -67.752,
+          "h3": -9.778,
+          "h4": -70.214,
+          "h5": -14.702,
+          "h6": -69.287,
+          "h7": -18.368,
+          "h8": -71.276,
+          "h9": -21.595,
+          "h10": -72.261,
+          "h11": -24.729,
+          "h12": -73.256,
+          "h13": -27.99,
+          "h14": -76.267,
+          "h15": -31.663
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 0.5427514037801462,
+        "h2Db": -8.446000000000002,
+        "h3Db": 0.6920000000000002,
+        "thdDb": 0.6547763552421753
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": -6.0640755743287516,
+        "h2Db": -41.568,
+        "h3Db": 1.548,
+        "thdDb": 2.458105772833024
+      }
+    },
+    {
+      "id": "gain_threshold_22_pr25_hot",
+      "kind": "gain-threshold",
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "frequencyHz": 1000,
+      "inputDbfs": -6,
+      "peakReductionNormalized": 0.25,
+      "silverPeakReductionDisplay": "22",
+      "apexPeakReduction": 25,
+      "silverGainNormalized": 0.6406100564568947,
+      "silverGainDisplay": "66",
+      "apexGainDb": 22,
+      "silverReportedLatencySamples": 87,
+      "stage157ReportedLatencySamples": 87,
+      "stage176ReportedLatencySamples": 111,
+      "apexRenderLatencySamples": 0,
+      "silverGainCalibrationBoundsDb": [
+        18.818798187537777,
+        26.65233029759255
+      ],
+      "silver": {
+        "fundamentalGainDb": 11.685647981486632,
+        "fundamentalDbfs": 5.685647981486632,
+        "thdDb": -12.659886007864209,
+        "peakDbfs": 5.316,
+        "rmsDbfs": 2.919,
+        "dcOffset": -6.949420397480329e-7,
+        "harmonicsDbc": {
+          "h1": 11.686,
+          "h2": -26.81,
+          "h3": -13.188,
+          "h4": -46.042,
+          "h5": -24.254,
+          "h6": -44.264,
+          "h7": -45.327,
+          "h8": -46.371,
+          "h9": -39.133,
+          "h10": -66.788,
+          "h11": -39.784,
+          "h12": -53.044,
+          "h13": -47.87,
+          "h14": -51.72,
+          "h15": -64.827
+        }
+      },
+      "stage157": {
+        "fundamentalGainDb": 12.671004679966378,
+        "fundamentalDbfs": 6.671004679966378,
+        "thdDb": -10.27626695117647,
+        "peakDbfs": 5.348,
+        "rmsDbfs": 4.062,
+        "dcOffset": -0.08248290290376947,
+        "harmonicsDbc": {
+          "h1": 12.671,
+          "h2": -34.597,
+          "h3": -11.061,
+          "h4": -36.507,
+          "h5": -18.91,
+          "h6": -40.19,
+          "h7": -28.724,
+          "h8": -47.612,
+          "h9": -55.914,
+          "h10": -61.83,
+          "h11": -35.774,
+          "h12": -47.749,
+          "h13": -35.89,
+          "h14": -45.738,
+          "h15": -41.404
+        }
+      },
+      "stage176": {
+        "fundamentalGainDb": 6.10414211558285,
+        "fundamentalDbfs": 0.10414211558285036,
+        "thdDb": -8.009766656529285,
+        "peakDbfs": -1.657,
+        "rmsDbfs": -2.267,
+        "dcOffset": -0.00010321310927004863,
+        "harmonicsDbc": {
+          "h1": 6.104,
+          "h2": -70.457,
+          "h3": -9.854,
+          "h4": -72.97,
+          "h5": -14.932,
+          "h6": -70.671,
+          "h7": -18.845,
+          "h8": -71.518,
+          "h9": -22.421,
+          "h10": -71.154,
+          "h11": -26.058,
+          "h12": -70.896,
+          "h13": -30.024,
+          "h14": -72.077,
+          "h15": -34.802
+        }
+      },
+      "deltaStage157VsSilver": {
+        "fundamentalDb": 0.9853566984797464,
+        "h2Db": -7.787000000000003,
+        "h3Db": 2.1270000000000007,
+        "thdDb": 2.3836190566877384
+      },
+      "deltaStage176VsSilver": {
+        "fundamentalDb": -5.5815058659037815,
+        "h2Db": -43.64699999999999,
+        "h3Db": 3.3340000000000014,
+        "thdDb": 4.650119351334924
+      }
+    }
+  ]
+}

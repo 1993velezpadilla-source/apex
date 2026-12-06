@@ -1,6 +1,7 @@
 # APEX Opto 2A Silver vs UADx LA-2A Silver
 
 Final qualification: `research/la2a-silver/FINAL_SONIC_QUALIFICATION.md`.
+Latest fresh reference measurements and Stage180 comparison: `research/la2a-silver/STAGE182_DIRECT_SILVER_CALIBRATION.md`.
 
 Comparison inventory for the LA-2A Silver research. Status classification:
 
@@ -75,7 +76,8 @@ Comparison inventory for the LA-2A Silver research. Status classification:
   PR1 Limit H2 `-36.66` vs `-37.67`. PR1 Limit recgate improved to `-15.25 dB` Color on
   versus `-20.13 dB` Color off; residual attribution is envelope/timing, not H2.
   Integer-clipped Stage 126 H2 values are invalid.
-- Status: **Partial** (Color off is the production-calibrated default).
+- Status: **Partial** (Stage126.1 data above are historical; current HEAD initializes
+  `opto.color` to on and the Stage182 captures measure that current default).
 
 ## REA static architecture
 

@@ -1,6 +1,8 @@
 # APEX Research - LA-2A Silver Current State
 
-Updated 2026-12-04 for Stage 126.1.
+Historical snapshot updated 2026-12-04 for Stage 126.1. For the current direct
+UADx Silver capture, Stage180 comparison, and residual findings, see
+`STAGE182_DIRECT_SILVER_CALIBRATION.md` and `evidence/stage182-final/`.
 
 ## Branch and status
 
@@ -10,7 +12,9 @@ Updated 2026-12-04 for Stage 126.1.
 - Accepted optical baseline is preserved: static mean `0.112 dB`, static max
   `0.492 dB`, PR 1.0 Limit Color-off recgate `-20.13 dB` (`r=0.9952`),
   latency `87/87/119`, zero-latency monitoring `0`, core about `53 ns/sample`.
-- Color off remains the production default.
+- This historical Stage126.1 snapshot recorded Color off as the production default.
+  At current HEAD, `OptoParameters::colorEnabled` and the `opto.color` parameter
+  initialize to on; the current state is documented and measured in Stage182.
 
 ## Stage 126.1 measurement lab repair
 

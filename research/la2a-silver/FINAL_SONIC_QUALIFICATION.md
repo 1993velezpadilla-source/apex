@@ -3,6 +3,10 @@
 Updated 2026-12-04, Stage 126.1. This report distinguishes measured results,
 inferred behavior, rejected hypotheses and pending subjective validation.
 
+This qualification is the historical Stage126.1 snapshot. Later direct UADx Silver
+captures and Stage180 comparisons are documented in
+`research/la2a-silver/STAGE182_DIRECT_SILVER_CALIBRATION.md`.
+
 ## Measurement-lab correction
 
 Stage 126 used 24-bit PCM WAV captures. Signals above 0 dBFS were clipped by the file
