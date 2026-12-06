@@ -21,6 +21,41 @@ public:
         U frames=0,missing=0,failed=0,padded=0,recoveryChunks=0,ticks=0;
         bool integrityFault=false;
     };
+    // Only events published synchronously on this callback thread and by
+    // this engine instance are correlated. Worker events are NOT covered.
+    struct CallbackSummary
+    {
+        U events=0, faultEvents=0, selectedEvents=0;
+    };
+    class CallbackScope final
+    {
+    public:
+        CallbackScope(const AudioStreamingLiveTelemetryCore* owner,bool enabled) noexcept
+            : owner_(owner),enabled_(enabled)
+        {
+            if(enabled_) { previous_=active_; active_=this; }
+        }
+        ~CallbackScope() noexcept { if(enabled_) active_=previous_; }
+        CallbackScope(const CallbackScope&)=delete;
+        CallbackScope& operator=(const CallbackScope&)=delete;
+        CallbackSummary summary() const noexcept { return summary_; }
+    private:
+        friend class AudioStreamingLiveTelemetryCore;
+        void add(const Event& e) noexcept
+        {
+            ++summary_.events;
+            if(e.outcome==Outcome::selected) ++summary_.selectedEvents;
+            if(e.outcome==Outcome::busy || e.outcome==Outcome::rejected ||
+               e.outcome==Outcome::unavailable || e.outcome==Outcome::mismatch ||
+               e.outcome==Outcome::protectedFallback || e.missing || e.failed ||
+               e.padded || e.recoveryChunks || e.integrityFault)
+                ++summary_.faultEvents;
+        }
+        const AudioStreamingLiveTelemetryCore* owner_;
+        bool enabled_;
+        CallbackScope* previous_=nullptr;
+        CallbackSummary summary_{};
+    };
     struct Snapshot
     {
         std::array<U,outcomes> calls{};
@@ -32,6 +67,7 @@ public:
     {
         const auto i=static_cast<std::size_t>(event.outcome);
         if(i>=outcomes)return;
+        if(active_ && active_->owner_==this) active_->add(event);
         calls_[i].fetch_add(1,std::memory_order_relaxed);
         if(event.outcome==Outcome::selected)selectedFrames_.fetch_add(event.frames,std::memory_order_relaxed);
         if(event.missing)missing_.fetch_add(event.missing,std::memory_order_relaxed);
@@ -55,6 +91,7 @@ public:
         return s;
     }
 private:
+    inline static thread_local CallbackScope* active_=nullptr;
     std::array<std::atomic<U>,outcomes> calls_{};
     std::atomic<U> selectedFrames_{0},missing_{0},failed_{0},padded_{0},recoveryChunks_{0},integrityFaults_{0},totalTicks_{0};
 };
