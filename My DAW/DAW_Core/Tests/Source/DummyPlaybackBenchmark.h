@@ -260,6 +260,24 @@ inline int run(const juce::File& wav)
                      <<" absolute_deadline_misses="<<deadlineMisses<<" PASS"<<std::endl;
         }
         transport.stop();
+#if APEX_ENABLE_TEST_HOOKS
+        if(dryAdmission)
+        {
+            // The fixture is the sole callback owner; no callback is active here.
+            const auto all=clips.getAllClips();
+            if(all.empty()) return 10;
+            const auto id=all.front()->getID();
+            if(engine.admitClipDSPAfterDrainForTests(id,false,true,true,true)) return 11;
+            if(!engine.admitClipDSPAfterDrainForTests(id,true,true,false,false)) return 12;
+            auto counts=engine.getClipResourceCountsForTesting();
+            if(counts[2]!=0 || counts[3]!=1 || counts[5]!=0) return 13;
+            if(!engine.admitClipDSPAfterDrainForTests(id,true,true,true,true)) return 14;
+            if(!engine.admitClipDSPAfterDrainForTests(id,true,true,true,true)) return 15;
+            counts=engine.getClipResourceCountsForTesting();
+            if(counts[2]!=1 || counts[3]!=1 || counts[5]!=1) return 16;
+            std::cout<<"[RC7.12-ADMISSION] rejected_undrained=1 selective=1 idempotent=1 PASS"<<std::endl;
+        }
+#endif
         engine.releaseResources();
         memoryStage(n,"engine_released");
         std::sort(us.begin(),us.end());
