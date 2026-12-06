@@ -1,0 +1,32 @@
+name: Audio streaming adaptive admission research
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioStreamingAdaptiveAdmissionCore.h'
+      - 'My DAW/DAW_Core/Tests/Research/AudioStreamingAdaptiveAdmissionTests.cpp'
+      - '.github/workflows/audio-streaming-adaptive-admission.yml'
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror "My DAW/DAW_Core/Tests/Research/AudioStreamingAdaptiveAdmissionTests.cpp" -o /tmp/admission
+          /tmp/admission
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer "My DAW/DAW_Core/Tests/Research/AudioStreamingAdaptiveAdmissionTests.cpp" -o /tmp/admission-san
+          /tmp/admission-san
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC installation missing' }
+          & (Join-Path $vs 'Common7/Tools/Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $exe = Join-Path $env:RUNNER_TEMP 'admission.exe'
+          cl.exe /nologo /std:c++17 /EHsc /O2 /W4 /WX "My DAW/DAW_Core/Tests/Research/AudioStreamingAdaptiveAdmissionTests.cpp" "/Fe:$exe" "/Fo:$env:RUNNER_TEMP/admission.obj"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $exe
+          exit $LASTEXITCODE
