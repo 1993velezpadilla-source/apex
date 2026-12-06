@@ -1182,6 +1182,11 @@ public:
 
         beginTest("Opto monitoring deferral, cancellation, continuity and reprepare");
         {
+            #if defined(APEX_OPTO_STAGE179_PREVIEW) && APEX_OPTO_STAGE179_PREVIEW
+            constexpr int expectedReferenceLatency=111;
+#else
+            constexpr int expectedReferenceLatency=87;
+#endif
             DAW::HostPlayheadCore playhead;
             DAW::PluginTransportSnapshot transport;
             transport.sampleRate=48000.0;
@@ -1204,12 +1209,12 @@ public:
                 }
                 live.processBlock(audio,events);
             };
-            expectEquals(live.getLatencySamples(),87);
+            expectEquals(live.getLatencySamples(),expectedReferenceLatency);
             processConstant(); // prime the reference delay
             monitoring.setValue(1.f);
             processConstant();
             expect(live.isMonitoringModePendingStop());
-            expectEquals(live.getLatencySamples(),87);
+            expectEquals(live.getLatencySamples(),expectedReferenceLatency);
             monitoring.setValue(0.f);
             processConstant();
             expect(!live.isMonitoringModePendingStop(),
@@ -1217,7 +1222,7 @@ public:
             transport.isPlaying=false;
             playhead.updateSnapshot(transport);
             processConstant();
-            expectEquals(live.getLatencySamples(),87);
+            expectEquals(live.getLatencySamples(),expectedReferenceLatency);
             for(int n=0;n<audio.getNumSamples();++n)
             {
                 expectWithinAbsoluteError(audio.getSample(0,n),0.45f,1.e-6f);
@@ -1228,7 +1233,7 @@ public:
             monitoring.setValue(1.f);
             processConstant();
             expect(live.isMonitoringModePendingStop());
-            expectEquals(live.getLatencySamples(),87,
+            expectEquals(live.getLatencySamples(),expectedReferenceLatency,
                          "Recording must defer a latency change even without PLAY");
             transport.isRecording=false;
             playhead.updateSnapshot(transport);
@@ -1256,7 +1261,7 @@ public:
             transport.isPlaying=false;
             playhead.updateSnapshot(transport);
             live.prepareToPlay(48000.0,128);
-            expectEquals(live.getLatencySamples(),87);
+            expectEquals(live.getLatencySamples(),expectedReferenceLatency);
             expect(!live.isMonitoringModePendingStop(),
                    "A new preparation consumes the requested mode and clears stale state");
             live.releaseResources();
