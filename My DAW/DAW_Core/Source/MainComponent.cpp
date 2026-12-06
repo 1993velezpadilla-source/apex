@@ -9030,6 +9030,24 @@ void MainComponent::inputWatchdogTick()
             const double sampleRate = dev != nullptr ? dev->getCurrentSampleRate() : 0.0;
             const int blockSize = dev != nullptr ? dev->getCurrentBufferSizeSamples() : 0;
             const int xruns = deviceManager.getXRunCount();
+            // Aggregate driver/bridge counters are diagnostic evidence only.
+            // The bridge snapshot is not coherent across render owners.
+            const auto stream = appCore_.getAudioEngine().getStreamingLiveTelemetry();
+            using ST = DAW::AudioStreamingLiveTelemetryCore;
+            using Evidence = apex::streaming::NativeAdmissionIntervalEvidence;
+            const auto outcomeCount = [&stream](ST::Outcome outcome) {
+                return stream.calls[static_cast<std::size_t>(outcome)];
+            };
+            const auto intervalEvidence = adaptiveAdmissionEvidence_.sample(
+                callbackAuditStreamGeneration_, xruns,
+                {outcomeCount(ST::Outcome::unavailable), outcomeCount(ST::Outcome::mismatch),
+                 outcomeCount(ST::Outcome::protectedFallback), stream.missing, stream.failed,
+                 stream.padded, stream.recoveryChunks, stream.integrityFaults});
+            juce::Logger::writeToLog ("[APEX-ADMISSION-EVIDENCE] scope=report-interval driver="
+                + juce::String (Evidence::label(intervalEvidence.driver))
+                + " streamingCounters=" + juce::String (Evidence::label(intervalEvidence.streaming))
+                + " callbackEvidenceKnown=0 runtimeAuthorized=0");
+
 
             juce::Logger::writeToLog ("[APEX-CALLBACK-AUDIT] callbacks=" + juce::String (snap.callbacks)
                 + " deadlineMisses=" + juce::String (snap.deadlineMisses)
@@ -9103,8 +9121,7 @@ void MainComponent::inputWatchdogTick()
                 root->setProperty ("runtimeAuthorized", false);
                 // Engine-lifetime cumulative counters. Not a per-generation
                 // delta or a direct causal attribution of hardware overruns.
-                const auto stream = appCore_.getAudioEngine().getStreamingLiveTelemetry();
-                using ST = DAW::AudioStreamingLiveTelemetryCore;
+                // Reuse the same off-thread streaming snapshot as the interval report.
                 juce::DynamicObject::Ptr streaming = new juce::DynamicObject();
                 streaming->setProperty("scope", "experimental-hermite-bridge-engine-lifetime");
                 streaming->setProperty("snapshotCoherent", false);
@@ -9163,6 +9180,15 @@ void MainComponent::inputWatchdogTick()
                 root->setProperty ("adaptiveAdmissionState", "blocked");
                 root->setProperty ("adaptiveAdmissionEvidenceKnown", false);
                 root->setProperty ("adaptiveAdmissionRuntimeAuthorized", false);
+                juce::DynamicObject::Ptr evidence = new juce::DynamicObject();
+                evidence->setProperty("scope", "report-interval-not-callback");
+                evidence->setProperty("driverXRunCounterStatus", juce::String(Evidence::label(intervalEvidence.driver)));
+                evidence->setProperty("driverXRunDelta", static_cast<juce::int64>(intervalEvidence.driverDelta));
+                evidence->setProperty("streamingFaultCounterStatus", juce::String(Evidence::label(intervalEvidence.streaming)));
+                evidence->setProperty("streamingSnapshotCoherent", false);
+                evidence->setProperty("callbackEvidenceKnown", intervalEvidence.callbackEvidenceKnown);
+                evidence->setProperty("runtimeAuthorized", false);
+                root->setProperty("adaptiveAdmissionIntervalEvidence", juce::var(evidence.get()));
 
                 const auto jsonString = juce::JSON::toString (juce::var (root.get()), true);
                 const auto file = juce::File (callbackAuditOutputPath_);
