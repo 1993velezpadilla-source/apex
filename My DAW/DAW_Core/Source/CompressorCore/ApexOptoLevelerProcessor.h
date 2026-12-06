@@ -1,11 +1,13 @@
 #pragma once
 
-// APEX Opto 2A â€” experimental native insert wrapper.
+// APEX Opto 2A — experimental native insert wrapper.
 // The DSP is an original optical-inspired prototype, NOT yet a measured
 // 1:1 hardware match. Do not ship this as a production emulation.
 #include <JuceHeader.h>
 #include "ApexOptoLevelerCore.h"
-#if defined(APEX_OPTO_STAGE157_PREVIEW) && APEX_OPTO_STAGE157_PREVIEW
+#if defined(APEX_OPTO_STAGE179_PREVIEW) && APEX_OPTO_STAGE179_PREVIEW
+#include "opto-stage176-wrapper.h"
+#elif defined(APEX_OPTO_STAGE157_PREVIEW) && APEX_OPTO_STAGE157_PREVIEW
 #include "stage157-generated.h"
 #elif defined(APEX_OPTO_STAGE143_PREVIEW) && APEX_OPTO_STAGE143_PREVIEW
 #include "stage143-generated.h"
@@ -310,7 +312,9 @@ private:
     }
 
     std::array<OptoHostedParameter*,ParameterCount> params_ {};
-#if defined(APEX_OPTO_STAGE157_PREVIEW) && APEX_OPTO_STAGE157_PREVIEW
+#if defined(APEX_OPTO_STAGE179_PREVIEW) && APEX_OPTO_STAGE179_PREVIEW
+    apex::research::stage176::Candidate dsp_;
+#elif defined(APEX_OPTO_STAGE157_PREVIEW) && APEX_OPTO_STAGE157_PREVIEW
     Stage157OptoCandidate dsp_;
 #elif defined(APEX_OPTO_STAGE143_PREVIEW) && APEX_OPTO_STAGE143_PREVIEW
     Stage143OptoCandidate dsp_;
