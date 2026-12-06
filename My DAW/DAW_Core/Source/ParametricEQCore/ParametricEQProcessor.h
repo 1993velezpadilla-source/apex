@@ -292,8 +292,7 @@ public:
     {
         return compactFir_ && !kernelRebuildPending_ && !transitionActive_
             && linearKernelRequest_.load(std::memory_order_acquire)==0
-            && !compactFir_->transitioning()
-            && compactFir_->generation()==linearKernelGeneration_.load(std::memory_order_acquire);
+            && compactFir_->allQueuedPlansAdopted();
     }
     bool isSpectralModeArmedForTesting() const noexcept
     {
