@@ -109,14 +109,30 @@ struct CallbackAuditRecord
     std::array<int64_t, (size_t) kCallbackAuditStageCount> stageTicks {};
     // Partial evidence: only synchronous Hermite bridge events on the
     // owning callback thread; neither workers nor driver xruns are covered.
-    uint64_t streamingInlineEvents = 0;
-    uint64_t streamingInlineFaultEvents = 0;
-    uint64_t streamingInlineSelectedEvents = 0;
-    uint8_t streamingInlineScope = 0;
+    uint16_t streamingInlineEvents = 0;
+    uint16_t streamingInlineFaultEvents = 0;
+    uint16_t streamingInlineSelectedEvents = 0;
+    uint8_t streamingInlineScope = 0; // 0 absent, 1 exact, 2 overflow/invalid
+
+    void setStreamingInlineEvidence(uint64_t events, uint64_t faults, uint64_t selected) noexcept
+    {
+        streamingInlineEvents = streamingInlineFaultEvents = streamingInlineSelectedEvents = 0;
+        constexpr auto limit = std::numeric_limits<uint16_t>::max();
+        if (events > limit || faults > events || selected > events)
+        {
+            streamingInlineScope = 2;
+            return;
+        }
+        streamingInlineEvents = static_cast<uint16_t>(events);
+        streamingInlineFaultEvents = static_cast<uint16_t>(faults);
+        streamingInlineSelectedEvents = static_cast<uint16_t>(selected);
+        streamingInlineScope = 1;
+    }
 };
 
 static_assert (std::is_trivially_copyable<CallbackAuditRecord>::value,
                "audit record must stay POD for the SPSC ring");
+static_assert(sizeof(CallbackAuditRecord) <= 144, "callback audit record must remain compact");
 
 // Atomic-word publication avoids the old unsynchronized POD read/write.
 // Single writer (reset only while the producer is quiescent). Bounded reader
