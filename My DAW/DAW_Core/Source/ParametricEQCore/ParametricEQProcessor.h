@@ -292,7 +292,18 @@ public:
     {
         return compactFir_ && !kernelRebuildPending_ && !transitionActive_
             && linearKernelRequest_.load(std::memory_order_acquire)==0
+            && !linearKernelBuildFailed_.load(std::memory_order_acquire)
             && compactFir_->allQueuedPlansAdopted();
+    }
+    // Explicit test-only fault injection; consumed by the kernel worker.
+    void failNextLinearKernelBuildForTesting() noexcept
+    {
+        failNextLinearKernelBuild_.store(true,std::memory_order_release);
+    }
+    bool hasLinearKernelBuildFailedForTesting() const noexcept
+    {
+        return linearKernelRequest_.load(std::memory_order_acquire)==0
+            && linearKernelBuildFailed_.load(std::memory_order_acquire);
     }
     bool isSpectralModeArmedForTesting() const noexcept
     {
@@ -442,6 +453,8 @@ private:
     std::atomic<std::uint32_t> linearKernelActiveIndex_ { 0 };
     std::atomic<std::uint32_t> linearKernelGeneration_ { 0 };
     std::atomic<std::uint32_t> linearKernelRequest_ { 0 };
+    std::atomic<bool> linearKernelBuildFailed_ { false };
+    std::atomic<bool> failNextLinearKernelBuild_ { false };
     std::array<BandSettings, kMaxBands> pendingKernelSettings_ {};
     DesignMode pendingKernelMode_ = DesignMode::Realtime;
     double pendingKernelRate_ = 44100.0;
