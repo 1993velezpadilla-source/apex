@@ -163,6 +163,34 @@ private:
                     +" measured_db="+juce::String(db,8)+" adoption_ms="+juce::String(publishMs,3)
                     +" polling_callbacks="+juce::String(callbacks));
             }
+            // Rapid edits deliberately overlap the asynchronous kernel worker.
+            // The final audible response, rather than the logical counter alone,
+            // must converge to the last requested settings.
+            const auto finalFrequency=rate*12./size;
+            const auto beforeBurst=p->linearKernelGenerationForTesting();
+            for (int edit=0;edit<24;++edit)
+            {
+                const float gain=(edit%2==0)?8.f:-8.f;
+                setUnits(*p,parameterIndex(0,BandParameterOffset::Frequency),
+                         static_cast<float>(rate*(8.+edit%5)/size));
+                setUnits(*p,parameterIndex(0,BandParameterOffset::Gain),gain);
+                buffer.clear();
+                p->processBlock(buffer,midi);
+                expect(ParametricEQTest::allFinite(buffer));
+                expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+            }
+            setUnits(*p,parameterIndex(0,BandParameterOffset::Frequency),
+                     static_cast<float>(finalFrequency));
+            setUnits(*p,parameterIndex(0,BandParameterOffset::Gain),-4.f);
+            expect(drain(),"rapid edit burst settles");
+            expect(p->linearKernelGenerationForTesting()!=beforeBurst);
+            processSilence(*p,64,size);
+            const auto finalDb=measuredLevelDb(*p,rate,finalFrequency,.03,32,size);
+            expect(std::isfinite(finalDb));
+            expectWithinAbsoluteError(finalDb,-4.0,.1);
+            expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+            logMessage("AUDIT0153 burst rate="+juce::String(rate,0)
+                +" final_db="+juce::String(finalDb,8));
             p->releaseResources();
         }
     }
