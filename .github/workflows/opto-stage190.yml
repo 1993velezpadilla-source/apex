@@ -1,0 +1,33 @@
+name: Opto Stage 190 dynamic runtime qualification
+on:
+  push:
+    branches: [research/stage116-la2a-silver-rea-bridge]
+    paths: ['.github/workflows/opto-stage190.yml','tools/apex-analysis/opto-stage190-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: bash
+        run: |
+          set -euo pipefail
+          python tools/apex-analysis/opto-stage189-generate.py generated/stage189-generated.h
+          g++ -O2 -std=c++17 -Wall -Wextra -Werror -Igenerated -Itools/apex-analysis -I"My DAW/DAW_Core/Source/CompressorCore" tools/apex-analysis/opto-stage190-test.cpp -o stage190.exe
+          ./stage190.exe
+  sanitizer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python tools/apex-analysis/opto-stage189-generate.py generated/stage189-generated.h
+          g++ -O1 -g -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -Igenerated -Itools/apex-analysis -I"My DAW/DAW_Core/Source/CompressorCore" tools/apex-analysis/opto-stage190-test.cpp -o stage190
+          ./stage190

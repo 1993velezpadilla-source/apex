@@ -1,0 +1,3 @@
+# Stage190 dynamic runtime qualification
+
+Stage189 passed its known-condition gate: 12 steady reference rows and five overlapping dynamic windows. At PR .25/-6 dBFS window 3 s absolute H2 magnitude error fell from .0469591 to .00002037 (99.9566% reduction), while fundamental error increased from .2655 to .2948 dB. This is not independent sonic qualification. Stage190 exercises stereo parameter transitions, exact GR vs Stage184, latency, block partitions, settled bypass, reset parity and silence at 44.1/48/96 kHz with both latency modes, on Windows native and Linux source-only ASan/UBSan (no Windows VST loaded on Linux). Candidate remains experimental. Independent Silver captures and real vocal evaluation still needed. No production changes.
