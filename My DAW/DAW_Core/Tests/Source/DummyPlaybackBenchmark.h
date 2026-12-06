@@ -264,9 +264,9 @@ inline int run(const juce::File& wav)
         if(dryAdmission)
         {
             // The fixture is the sole callback owner; no callback is active here.
-            const auto all=clips.getAllClips();
-            if(all.empty()) return 10;
-            const auto id=all.front()->getID();
+            const auto& all=clips.getAllClips();
+            if(all.isEmpty()) return 10;
+            const auto id=all[0]->getID();
             if(engine.admitClipDSPAfterDrainForTests(id,false,true,true,true)) return 11;
             if(!engine.admitClipDSPAfterDrainForTests(id,true,true,false,false)) return 12;
             auto counts=engine.getClipResourceCountsForTesting();
