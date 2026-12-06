@@ -126,6 +126,16 @@ private:
             processSilence(*p,64,size);
             juce::AudioBuffer<float> buffer(2,size);
             juce::MidiBuffer midi;
+            auto drain=[&](){
+                const auto start=juce::Time::getMillisecondCounterHiRes();
+                do {
+                    buffer.clear();p->processBlock(buffer,midi);
+                    if(p->isDenseKernelIdleForTesting())return true;
+                    juce::Thread::sleep(1);
+                }while(juce::Time::getMillisecondCounterHiRes()-start<10000.);
+                return false;
+            };
+            expect(drain(),"initial generation fully adopted");
             for(float gain:{6.f,-6.f,3.f,0.f})
             {
                 const auto gen=p->linearKernelGenerationForTesting();
@@ -138,18 +148,19 @@ private:
                     ++callbacks;
                     expect(ParametricEQTest::allFinite(buffer));
                     expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
-                    if(p->linearKernelGenerationForTesting()!=gen)break;
+                    if(p->linearKernelGenerationForTesting()!=gen && p->isDenseKernelIdleForTesting())break;
                     juce::Thread::sleep(1);
                 } while(juce::Time::getMillisecondCounterHiRes()-start<10000.);
                 const auto publishMs=juce::Time::getMillisecondCounterHiRes()-start;
                 expect(p->linearKernelGenerationForTesting()!=gen);
+                expect(p->isDenseKernelIdleForTesting(),"edited generation fully adopted");
                 processSilence(*p,64,size);
                 const auto db=measuredLevelDb(*p,rate,frequency,.03,32,size);
                 expect(std::isfinite(db));
                 expectWithinAbsoluteError(db,double(gain),.1);
                 expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
                 logMessage("AUDIT015 rate="+juce::String(rate,0)+" gain="+juce::String(gain,2)
-                    +" measured_db="+juce::String(db,8)+" publish_ms="+juce::String(publishMs,3)
+                    +" measured_db="+juce::String(db,8)+" adoption_ms="+juce::String(publishMs,3)
                     +" polling_callbacks="+juce::String(callbacks));
             }
             p->releaseResources();
