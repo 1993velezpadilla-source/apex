@@ -67,5 +67,31 @@ int main() {
     live.consume(r);
     check(live.observedRecords()==2 && live.current()==S::blocked);
     check(!live.runtimeAuthorized());
+    using E = apex::streaming::NativeAdmissionIntervalEvidence;
+    using ES = E::Status;
+    E evidence;
+    E::Counters counters{};
+    auto interval = evidence.sample(11,0,counters);
+    check(interval.driver==ES::unknown && interval.streaming==ES::unknown);
+    interval=evidence.sample(11,0,counters);
+    check(interval.driver==ES::unchanged && interval.streaming==ES::unchanged);
+    check(!interval.callbackEvidenceKnown);
+    counters[2]=1;
+    interval=evidence.sample(11,3,counters);
+    check(interval.driver==ES::increased && interval.driverDelta==3);
+    check(interval.streaming==ES::increased && !interval.callbackEvidenceKnown);
+    interval=evidence.sample(11,-1,counters);
+    check(interval.driver==ES::unknown && interval.streaming==ES::unchanged);
+    interval=evidence.sample(11,0,counters);
+    check(interval.driver==ES::unknown);
+    counters[2]=0;
+    interval=evidence.sample(11,0,counters);
+    check(interval.streaming==ES::unknown);
+    interval=evidence.sample(12,0,counters);
+    check(interval.driver==ES::unknown && interval.streaming==ES::unknown);
+    for(unsigned i=0;i<8192;++i) {
+        interval=evidence.sample(12,0,counters);
+        check(!interval.callbackEvidenceKnown);
+    }
     std::puts("Adaptive admission shadow policy PASS");
 }

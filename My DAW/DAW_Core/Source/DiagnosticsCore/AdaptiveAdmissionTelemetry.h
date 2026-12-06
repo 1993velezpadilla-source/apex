@@ -68,4 +68,50 @@ private:
     std::uint32_t generation = 0;
     bool seen = false;
 };
+
+// Off-thread interval evidence only. Neither source is callback-correlated;
+// even a clean interval cannot authorize adaptive admission.
+class NativeAdmissionIntervalEvidence final {
+public:
+    using U = std::uint64_t;
+    enum class Status { unknown, unchanged, increased };
+    using Counters = std::array<U, 8>;
+    struct Result {
+        Status driver = Status::unknown, streaming = Status::unknown;
+        U driverDelta = 0;
+        bool callbackEvidenceKnown = false;
+    };
+    Result sample(std::uint32_t generation, int xruns, const Counters& faults) noexcept {
+        Result result;
+        if (seen && generation == previousGeneration) {
+            if (xruns >= 0 && previousXRuns >= 0 && xruns >= previousXRuns) {
+                result.driverDelta = static_cast<U>(xruns) - static_cast<U>(previousXRuns);
+                result.driver = result.driverDelta ? Status::increased : Status::unchanged;
+            }
+            bool monotonic = true, changed = false;
+            for (std::size_t i=0; i<faults.size(); ++i) {
+                monotonic = monotonic && faults[i] >= previousFaults[i];
+                changed = changed || faults[i] > previousFaults[i];
+            }
+            if (monotonic) result.streaming = changed ? Status::increased : Status::unchanged;
+        }
+        seen = true;
+        previousGeneration = generation;
+        previousXRuns = xruns;
+        previousFaults = faults;
+        return result;
+    }
+    static constexpr const char* label(Status status) noexcept {
+        switch (status) {
+            case Status::unchanged: return "unchanged";
+            case Status::increased: return "increased";
+            default: return "unknown";
+        }
+    }
+private:
+    bool seen = false;
+    std::uint32_t previousGeneration = 0;
+    int previousXRuns = -1;
+    Counters previousFaults{};
+};
 }

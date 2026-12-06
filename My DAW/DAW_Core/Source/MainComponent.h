@@ -553,6 +553,7 @@ private:
     CallbackAuditAccumulator callbackAuditAccumulator_;
     // Consumed only on the message thread, never by the audio producer.
     apex::streaming::AdaptiveAdmissionLiveObserver adaptiveAdmissionObserver_;
+    apex::streaming::NativeAdmissionIntervalEvidence adaptiveAdmissionEvidence_;
     juce::String callbackAuditOutputPath_;
     int64_t callbackAuditLastDrainTicks_ = 0;
     double callbackAuditDrainIntervalSeconds_ = 5.0;
