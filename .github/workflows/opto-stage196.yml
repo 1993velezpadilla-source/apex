@@ -1,0 +1,42 @@
+name: Opto Stage 196 local vocal capture kit
+on:
+  push:
+    branches: [research/stage116-la2a-silver-rea-bridge]
+    paths: ['.github/workflows/opto-stage196.yml','tools/apex-analysis/opto-stage196-*','tools/apex-vst3-lab/main.cpp']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          cmake -S tools/apex-vst3-lab -B build-lab -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-lab --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-lab -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hostExe = (Get-ChildItem build-lab -Recurse -Filter ApexVst3Lab.exe | Select-Object -First 1).FullName
+          $plugin = (Get-ChildItem build-lab -Recurse -Directory -Filter 'Apex Lab Gain.vst3' | Select-Object -First 1).FullName
+          if (!$hostExe -or !$plugin) { throw 'Missing fixture or host' }
+          python tools/apex-analysis/opto-stage196-fixture.py $hostExe $plugin
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force kit
+          Copy-Item $hostExe kit/ApexVst3Lab.exe
+      - shell: bash
+        run: |
+          set -euo pipefail
+          python tools/apex-analysis/opto-stage194-generate.py generated/stage194-generated.h
+          g++ -O2 -std=c++17 -Wall -Wextra -Werror -static -Igenerated -Itools/apex-analysis -I"My DAW/DAW_Core/Source/CompressorCore" tools/apex-analysis/opto-stage196-audition.cpp -o kit/opto-audition.exe
+          cp research/la2a-silver/STAGE196_LOCAL_CAPTURE.md kit/README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage196-local-vocal-capture-kit
+          path: kit
+          if-no-files-found: error

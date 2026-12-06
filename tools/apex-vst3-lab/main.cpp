@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <memory>
 
 static std::string lower(std::string s) { for (auto& c : s) c = (char)std::tolower((unsigned char)c); return s; }
 
@@ -13,6 +14,7 @@ struct Options
     std::string mode = "probe";
     std::string pluginPath;
     std::string outDir;
+    std::string inputWav;
     double seconds = 2.0;
     double sampleRate = 48000.0;
     int blockSize = 512;
@@ -31,7 +33,7 @@ static void usage()
         "Usage:\n"
         "  ApexVst3Lab --probe <plugin.vst3>\n"
         "  ApexVst3Lab --capture <plugin.vst3> <outdir> [--rate N] [--block N] [--seconds N]\n"
-        "              [--signal sine|dualtone|impulse|step|burst|recprobe|recgate] [--freq N] [--tonefreq N] [--amp N] [--set name=value ...]\n"
+        "              [--input local.wav | --signal sine|dualtone|impulse|step|burst|recprobe|recgate] [--freq N] [--tonefreq N] [--amp N] [--set name=value ...]\n"
         "  ApexVst3Lab --fixture <plugin.vst3>\n";
 }
 
@@ -66,6 +68,7 @@ int main(int argc, char** argv)
         else if (a == "--block") { if (i + 1 < argc) opt.blockSize = std::atoi(argv[++i]); }
         else if (a == "--seconds") next(opt.seconds);
         else if (a == "--signal") { if (i + 1 < argc) opt.signal = argv[++i]; }
+        else if (a == "--input" && i + 1 < argc) opt.inputWav = argv[++i];
         else if (a == "--freq") next(opt.freq);
         else if (a == "--tonefreq") next(opt.toneFreq);
         else if (a == "--amp") next(opt.amplitude);
@@ -82,6 +85,25 @@ int main(int argc, char** argv)
         else { std::cerr << "Unknown option: " << a << "\n"; return 2; }
     }
 
+    std::unique_ptr<juce::AudioFormatReader> inputReader;
+    if (!opt.inputWav.empty())
+    {
+        if (opt.mode != "capture") return 2;
+        juce::WavAudioFormat wav;
+        auto file = juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(opt.inputWav.c_str()));
+        auto stream = file.createInputStream();
+        if (!stream) { std::cerr << "INPUT_OPEN_FAILED\n"; return 2; }
+        inputReader.reset(wav.createReaderFor(stream.release(), true));
+        if (!inputReader || inputReader->numChannels < 1 || inputReader->numChannels > 2
+            || (inputReader->sampleRate != 44100 && inputReader->sampleRate != 48000 && inputReader->sampleRate != 96000)
+            || inputReader->lengthInSamples < inputReader->sampleRate * .5
+            || inputReader->lengthInSamples > inputReader->sampleRate * 299.)
+        { std::cerr << "INPUT_UNSUPPORTED: mono/stereo WAV, 44.1/48/96 kHz, .5 to 299 seconds\n"; return 2; }
+        opt.sampleRate = inputReader->sampleRate;
+        opt.seconds = double(inputReader->lengthInSamples) / opt.sampleRate;
+        opt.signal = "file";
+    }
+    if (opt.blockSize < 1 || opt.blockSize > 8192) return 2;
     juce::ScopedJuceInitialiser_GUI initialise;
     juce::File pluginFile = juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(opt.pluginPath.c_str()));
     if (!pluginFile.exists())
@@ -152,7 +174,7 @@ int main(int argc, char** argv)
                 std::cout << "SET_PARAM \"" << p->getName(128) << "\" normalized=" << v << " text=" << p->getCurrentValueAsText() << std::endl;
             }
         }
-        if (!found) std::cout << "SET_PARAM_NOT_FOUND \"" << kv.first << "\"" << std::endl;
+        if (!found) { std::cout << "SET_PARAM_NOT_FOUND \"" << kv.first << "\"" << std::endl; if (inputReader) return 7; }
     }
 
     juce::String paramsTxt;
@@ -170,12 +192,19 @@ int main(int argc, char** argv)
     if (!instance->setBusesLayout(layout))
         std::cout << "WARN setBusesLayout(stereo) returned false" << std::endl;
 
-    const int total = (int)std::lround(opt.seconds * opt.sampleRate);
+    const int total = inputReader ? static_cast<int>(inputReader->lengthInSamples) : (int)std::lround(opt.seconds * opt.sampleRate);
     const int tail = (int)std::lround(0.5 * opt.sampleRate);
     juce::AudioBuffer<float> dry(2, total + tail);
     dry.clear();
     juce::Random rng(0xC0FFEE);
-    for (int n = 0; n < total + tail; ++n)
+    if (inputReader)
+    {
+        if (!inputReader->read(&dry, 0, total, 0, true, true)) return 8;
+        if (inputReader->numChannels == 1) dry.copyFrom(1, 0, dry, 0, 0, total);
+        for (int ch=0; ch<2; ++ch) for(int n=0; n<total; ++n)
+            if (!std::isfinite(dry.getSample(ch,n))) return 8;
+    }
+    else for (int n = 0; n < total + tail; ++n)
     {
         double t = n / opt.sampleRate;
         double s = 0.0;
