@@ -50,18 +50,18 @@ public:
             seen = true;
             generation = r.streamGeneration;
             records = 0;
-            inlineScoped = inlineEvents = inlineFaults = 0;
+            inlineScoped = inlineEvents = inlineFaults = inlineInvalid = 0;
             // A callback record is not proof of a physical device or clean evidence.
             telemetry.configure(false, false,
                 r.numSamples > 0 ? static_cast<unsigned>(r.numSamples) : 0u,
                 generation);
         }
         ++records;
-        if(r.streamingInlineScope != 0) {
+        if(r.streamingInlineScope == 1) {
             ++inlineScoped;
             inlineEvents += r.streamingInlineEvents;
             inlineFaults += r.streamingInlineFaultEvents;
-        }
+        } else if(r.streamingInlineScope != 0) ++inlineInvalid;
         // Positive inline faults are diagnostic; absent faults are not
         // evidence of worker coverage or a clean device callback.
         telemetry.consume(r, false, false, false, false);
@@ -70,6 +70,7 @@ public:
     std::uint64_t inlineScopedRecords() const noexcept { return inlineScoped; }
     std::uint64_t inlineObservedEvents() const noexcept { return inlineEvents; }
     std::uint64_t inlineFaultEvents() const noexcept { return inlineFaults; }
+    std::uint64_t inlineInvalidRecords() const noexcept { return inlineInvalid; }
     std::uint32_t observedGeneration() const noexcept { return generation; }
     State current() const noexcept { return telemetry.current(); }
     static constexpr bool runtimeAuthorized() noexcept { return false; }
@@ -77,6 +78,7 @@ private:
     AdaptiveAdmissionTelemetry telemetry;
     std::uint64_t records = 0;
     std::uint64_t inlineScoped = 0, inlineEvents = 0, inlineFaults = 0;
+    std::uint64_t inlineInvalid = 0;
     std::uint32_t generation = 0;
     bool seen = false;
 };
