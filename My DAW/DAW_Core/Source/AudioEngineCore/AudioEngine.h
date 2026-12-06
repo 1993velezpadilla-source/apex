@@ -1130,6 +1130,13 @@ public:
 #if APEX_ENABLE_TEST_HOOKS
     // Observation only, never a dispatch grant. Owner thread or drained fixture
     // must install/remove the sink and retain it through the entire callback.
+    // Research only: an isolated immutable dry fixture, with no automation
+    // or edits for its entire lifetime. Never enable on a live project.
+    // Production builds do not contain this flag or branch.
+    void setImmutableDryFixtureAdmissionForTests(bool enabled) noexcept
+    {
+        immutableDryFixtureAdmissionForTests_=enabled;
+    }
     struct ParallelShadowObservationForTests
     {
         std::uint64_t graphVersion=0, transportEpoch=0;
@@ -1933,6 +1940,9 @@ private:
     ParallelShadowObservationForTests* parallelShadowSink_=nullptr;
 #endif
     bool playlistResetReuseForTests_=false;
+#if APEX_ENABLE_TEST_HOOKS
+    bool immutableDryFixtureAdmissionForTests_=false;
+#endif
 
     // C6: monitoring-PDC mode (default Bypass per product decision) and the
     // Reduced-mode compensation cap, computed in prepare().
@@ -2000,9 +2010,14 @@ public:
         if (sampleRate_ <= 0.0 || blockSize_ <= 0)
             return;
         (void) getOrCreateClipPitchSmoother(clipId);
-        (void) getOrCreateClipPitchCore(clipId);
-        (void) getOrCreateClipDSP(clipId);
-        (void) getOrCreateClipTapeStopProcessor(clipId);
+#if APEX_ENABLE_TEST_HOOKS
+        if (!immutableDryFixtureAdmissionForTests_)
+#endif
+        {
+            (void) getOrCreateClipPitchCore(clipId);
+            (void) getOrCreateClipDSP(clipId);
+            (void) getOrCreateClipTapeStopProcessor(clipId);
+        }
         clipTapeStopParameterIdMap_.try_emplace(
             clipId, AutomationLaneCore::makeClipTapeStopParameterId(clipId));
         clipTapeStopStateMap_.try_emplace(clipId);
