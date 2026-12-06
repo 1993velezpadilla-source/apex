@@ -1,0 +1,1 @@
+Dynamic stereo parameter schedule, exact block partition and GR comparison, zero latency equivalence, settled bypass convergence. Residual delta diagnostic only, not a click audibility gate. No production routing. Stage176 first completed job 467004 checks at publication.
