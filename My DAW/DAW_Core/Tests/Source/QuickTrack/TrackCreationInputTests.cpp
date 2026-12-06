@@ -4929,7 +4929,7 @@ public:
                     const int pre=live[0]->requiredStartupPreRollSamples(p.stretchRatio);
                     expect(pre>0);if(pre<=0)return;
                     p.startupPreRollSamples=pre;
-                    juce::AudioBuffer<float> input(2,pre+4096);
+                    juce::AudioBuffer<float> input(2,pre+65*frames+4096);
                     for(int ch=0;ch<2;++ch)
                         for(int j=0;j<input.getNumSamples();++j)
                             input.setSample(ch,j,static_cast<float>(0.2*std::sin(j*(ch?0.071:0.043))));
@@ -4959,20 +4959,28 @@ public:
                     compare();
                     p.startupPreRollSamples=0;
                     double continuation=0;
-                    for(int block=1;block<=8;++block){
+                    std::array<double,64> samples{};
+                    int sampleIndex=0;
+                    for(int block=1;block<=64;++block){
                         const float* next[]{input.getReadPointer(0)+pre+block*frames,input.getReadPointer(1)+pre+block*frames};
                         for(int k=0;k<count;++k)process(*live[k],a[k],next);
                         t=Clock::now();
                         for(int k=0;k<count;++k)process(*prepared[k],b[k],next);
-                        continuation=std::max(continuation,us(Clock::now()-t));
+                        const double elapsed=us(Clock::now()-t);
+                        samples[static_cast<std::size_t>(sampleIndex++)]=elapsed;
+                        continuation=std::max(continuation,elapsed);
                         compare();
                     }
                     expectEquals(failures,0);
-                    expectEquals(compared,count*2*frames*9);
+                    expectEquals(compared,count*2*frames*65);
+                    std::sort(samples.begin(),samples.end());
                     logMessage("[PLAYLIST-RECOVERY-MULTI] rate="+juce::String(rate,0)
                         +" frames="+juce::String(frames)+" count="+juce::String(count)
                         +" fallback_us="+juce::String(fallback,3)+" cached_copy_us="+juce::String(copy,3)
                         +" continuation_max_us="+juce::String(continuation,3)
+                        +" continuation_p50_us="+juce::String(samples[31],3)
+                        +" continuation_p95_us="+juce::String(samples[60],3)
+                        +" continuation_p99_us="+juce::String(samples[63],3)
                         +" budget_us="+juce::String(1000000.0*frames/rate,3)
                         +" compared="+juce::String(compared)+" failures="+juce::String(failures));
                 }
