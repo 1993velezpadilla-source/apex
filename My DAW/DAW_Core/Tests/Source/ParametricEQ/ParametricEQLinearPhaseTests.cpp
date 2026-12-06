@@ -107,9 +107,54 @@ public:
         testCompetitiveNarrowResponse();
         testDenseKernelIntegration();
         testDenseAutomationAdoption();
+        testDensePrepareFallback();
     }
 
 private:
+    void testDensePrepareFallback()
+    {
+        beginTest("Audit 015.5 dense startup failure retains conventional FIR and fixed PDC");
+        constexpr double rate=48000.;
+        constexpr int size=512;
+        constexpr double frequency=rate*12./size;
+        auto p=std::make_unique<Processor>();
+        p->setCompactFirForTesting(true);
+        p->setDenseKernelForTesting(true);
+        p->failDenseKernelPrepareForTesting();
+        enableBell(*p,0,static_cast<float>(frequency),3.f,2.f);
+        p->prepareToPlay(rate,size);
+        expect(p->isCompactFirActiveForTesting());
+        expect(!p->isDenseKernelActiveForTesting(),"startup failure latches conventional builder");
+        expect(ParametricEQTest::requestLinearPhaseAndSettle(*p));
+        juce::AudioBuffer<float> buffer(2,size);
+        juce::MidiBuffer midi;
+        auto drain=[&](){
+            const auto start=juce::Time::getMillisecondCounterHiRes();
+            do {
+                buffer.clear(); p->processBlock(buffer,midi);
+                if(p->isDenseKernelIdleForTesting()) return true;
+                juce::Thread::sleep(1);
+            }while(juce::Time::getMillisecondCounterHiRes()-start<10000.);
+            return false;
+        };
+        expect(drain(),"fallback initial adoption");
+        processSilence(*p,64,size);
+        expectWithinAbsoluteError(measuredLevelDb(*p,rate,frequency,.03,32,size),3.0,.1);
+        expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+        const auto beforeEdit=p->linearKernelGenerationForTesting();
+        setUnits(*p,parameterIndex(0,BandParameterOffset::Gain),-3.f);
+        expect(drain(),"fallback live edit adoption");
+        expect(p->linearKernelGenerationForTesting()!=beforeEdit);
+        expect(!p->isDenseKernelActiveForTesting());
+        processSilence(*p,64,size);
+        expectWithinAbsoluteError(measuredLevelDb(*p,rate,frequency,.03,32,size),-3.0,.1);
+        expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+        p->releaseResources();
+        p->prepareToPlay(rate,size);
+        expect(p->isDenseKernelActiveForTesting(),"next prepare may retry dense");
+        p->releaseResources();
+    }
+
     void testDenseAutomationAdoption()
     {
         beginTest ("Audit 015 optimized dense live edits and audible adoption");
