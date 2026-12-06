@@ -259,7 +259,7 @@ inline int run(const juce::File& wav)
                      <<" heavy_cores=0 wall_seconds="<<wall<<" overruns="<<overruns
                      <<" absolute_deadline_misses="<<deadlineMisses<<" PASS"<<std::endl;
         }
-        transport.stop();
+        if(!dryAdmission) transport.stop();
 #if APEX_ENABLE_TEST_HOOKS
         if(dryAdmission)
         {
@@ -275,9 +275,26 @@ inline int run(const juce::File& wav)
             if(!engine.admitClipDSPAfterDrainForTests(id,true,true,true,true)) return 15;
             counts=engine.getClipResourceCountsForTesting();
             if(counts[2]!=1 || counts[3]!=1 || counts[5]!=1) return 16;
+            // Resume the same transport timeline with admitted but inactive cores.
+            const auto beforeResume=transport.getPosition();
+            if(!transport.isPlaying()) return 17;
+            for(int k=0;k<64;++k)
+            {
+                engine.process(active);
+                master.processBlock(output.getWritePointer(0),output.getWritePointer(1),quantum);
+                control.processBlock(active);
+                for(int ch=0;ch<2;++ch)
+                    for(int s=0;s<quantum;++s)
+                        if(!std::isfinite(output.getSample(ch,s))) return 18;
+            }
+            if(transport.getPosition()!=beforeResume+64*quantum) return 19;
+            counts=engine.getClipResourceCountsForTesting();
+            if(counts[2]!=1 || counts[3]!=1 || counts[5]!=1) return 20;
+            std::cout<<"[RC7.13-RESUME] active_transport=1 frames="<<64*quantum<<" ownership_stable=1 finite=1 PASS"<<std::endl;
             std::cout<<"[RC7.12-ADMISSION] rejected_undrained=1 selective=1 idempotent=1 PASS"<<std::endl;
         }
 #endif
+        transport.stop();
         engine.releaseResources();
         memoryStage(n,"engine_released");
         std::sort(us.begin(),us.end());
