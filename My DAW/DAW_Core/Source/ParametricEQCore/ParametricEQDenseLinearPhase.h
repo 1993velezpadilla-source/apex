@@ -11,9 +11,9 @@ class DenseLinearPhaseKernelBuilder final
 {
 public:
     void build(const std::array<BandSettings,kMaxBands>& settings, DesignMode mode,
-               double sampleRate, LinearPhaseKernels& destination, bool optimized = true) const
+               double sampleRate, LinearPhaseKernels& destination, bool optimized = true, int grid = 262144) const
     {
-        constexpr int n=262144;
+        const int n=(grid>=4096 && grid<=262144 && (grid&(grid-1))==0)?grid:262144;
         const double rate=std::isfinite(sampleRate)&&sampleRate>1.0?sampleRate:44100.0;
         using Complex=std::complex<double>;
         std::array<std::vector<Complex>,4> spectra;
