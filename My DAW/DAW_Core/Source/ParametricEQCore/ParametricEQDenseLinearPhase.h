@@ -11,10 +11,16 @@ class DenseLinearPhaseKernelBuilder final
 {
 public:
     void build(const std::array<BandSettings,kMaxBands>& settings, DesignMode mode,
-               double sampleRate, LinearPhaseKernels& destination, bool optimized = true, int grid = 262144, bool sharedEvaluation = false) const
+               double sampleRate, LinearPhaseKernels& destination, bool optimized = true, int grid = 262144, bool sharedEvaluation = false, bool neutralFastPath = false) const
     {
         const int n=(grid>=4096 && grid<=262144 && (grid&(grid-1))==0)?grid:262144;
         const double rate=std::isfinite(sampleRate)&&sampleRate>1.0?sampleRate:44100.0;
+        if(optimized && neutralFastPath && std::none_of(settings.begin(),settings.end(),[&](const auto& raw){const auto b=sanitise(raw,rate);return b.enabled&&!b.bypassed;})){
+            destination.ll.fill(0.);destination.lr.fill(0.);destination.rl.fill(0.);destination.rr.fill(0.);
+            destination.ll[kLinearPhaseLatencySamples]=destination.rr[kLinearPhaseLatencySamples]=1.;
+            destination.hasCrossfeed=false;
+            return;
+        }
         using Complex=std::complex<double>;
         std::array<std::vector<Complex>,4> spectra;
         for(auto& s:spectra)s.resize(n);
