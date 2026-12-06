@@ -5021,7 +5021,19 @@ private:
                     // Each clip needs its own DSP core instance for continuity.
                     // We use a per-clip map keyed by ClipID.
                     // If not found, a new one is created (first time per clip).
-                    auto& dspCore = getOrCreateClipDSP(clip->getID());
+                    const bool isIdentityModernMode = SoundEngine::ApexFallbackTimePitchContractCore::isIdentityModernMode(
+                        clipPitch,
+                        fineTuneCents,
+                        clipStretch,
+                        ac ? ac->getFormantSemitones() : 0.0,
+                        ac ? ac->getPreserveFormants() : false);
+
+                    ArrangementEditor::TimePitchDSPCore* dspCore = nullptr;
+#if APEX_ENABLE_TEST_HOOKS
+                    if (!immutableDryFixtureAdmissionForTests_ || !isIdentityModernMode)
+#endif
+                    {
+                    dspCore = &getOrCreateClipDSP(clip->getID());
 
                     const bool renderedLastBlock = renderHistory.cursorValid
                         && renderHistory.block + 1 == processCounter_;
@@ -5047,7 +5059,7 @@ private:
                     }
 
                     if (continuityPlan.shouldReset)
-                        resetClipTimePitch(dspCore);
+                        resetClipTimePitch(*dspCore);
 
                     // Publish state if changed
                     if (ac)
@@ -5072,15 +5084,10 @@ private:
                             renderPath == RenderPath::StretchOnly,
                             ac->getPreserveFormants(),
                             ac->getFormantSemitones());
-                        dspCore.setState(tpState);
+                        dspCore->setState(tpState);
                     }
 
-                    const bool isIdentityModernMode = SoundEngine::ApexFallbackTimePitchContractCore::isIdentityModernMode(
-                        clipPitch,
-                        fineTuneCents,
-                        clipStretch,
-                        ac ? ac->getFormantSemitones() : 0.0,
-                        ac ? ac->getPreserveFormants() : false);
+                    }
 
                     const int renderChannels = getClipRenderTarget().getNumChannels();
                     for (int ch = 0; ch < renderChannels; ++ch)
@@ -5166,7 +5173,7 @@ private:
                                 ac->getFormantSemitones());
                         }
 
-                        dspCore.renderClipSegment(req);
+                        dspCore->renderClipSegment(req);
 
                         // Apply clip gain + fades to scratch, then mix to dst
                         for (int s = 0; s < count; ++s)
