@@ -1,4 +1,4 @@
-name: APEX RC7.3 REAPER portable dialog recovery
+name: APEX RC7.4 REAPER offline audio device recovery
 on:
   pull_request:
     paths:
