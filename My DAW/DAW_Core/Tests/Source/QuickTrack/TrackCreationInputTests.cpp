@@ -4959,6 +4959,8 @@ public:
                     compare();
                     p.startupPreRollSamples=0;
                     double continuation=0;
+                    int deadlineMisses=0;
+                    const double budgetUs=1000000.0*frames/rate;
                     std::array<double,64> samples{};
                     int sampleIndex=0;
                     for(int block=1;block<=64;++block){
@@ -4969,6 +4971,7 @@ public:
                         const double elapsed=us(Clock::now()-t);
                         samples[static_cast<std::size_t>(sampleIndex++)]=elapsed;
                         continuation=std::max(continuation,elapsed);
+                        if(elapsed>budgetUs)++deadlineMisses;
                         compare();
                     }
                     expectEquals(failures,0);
@@ -4981,7 +4984,9 @@ public:
                         +" continuation_p50_us="+juce::String(samples[31],3)
                         +" continuation_p95_us="+juce::String(samples[60],3)
                         +" continuation_p99_us="+juce::String(samples[63],3)
-                        +" budget_us="+juce::String(1000000.0*frames/rate,3)
+                        +" deadline_misses="+juce::String(deadlineMisses)
+                        +" continuation_samples="+juce::String(sampleIndex)
+                        +" budget_us="+juce::String(budgetUs,3)
                         +" compared="+juce::String(compared)+" failures="+juce::String(failures));
                 }
     }
