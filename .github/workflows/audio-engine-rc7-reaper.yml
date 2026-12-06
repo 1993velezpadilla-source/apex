@@ -1,4 +1,4 @@
-name: APEX RC7.5 REAPER Dummy Audio playback
+name: APEX RC7.6 REAPER Dummy Audio initialization
 on:
   pull_request:
     paths:
