@@ -9,7 +9,7 @@ using namespace APEX::ParametricEQ;
 using C=std::complex<double>;
 constexpr double rate=48000.0;
 static double db(double x){return 20*std::log10(std::max(1e-20,x));}
-static std::vector<double> candidate(const std::array<BandSettings,kMaxBands>& b,int n){
+static std::vector<double> candidate(const std::array<BandSettings,kMaxBands>& b,int n, bool hann=true){
     std::vector<C> a(n);
     const int center=n/2-1;
     for(int k=0;k<=n/2;++k){
@@ -25,7 +25,7 @@ static std::vector<double> candidate(const std::array<BandSettings,kMaxBands>& b
         }
     }
     std::vector<double> taps(n-1);
-    for(int i=0;i<n-1;++i)taps[i]=a[i].real()/n*(.5-.5*std::cos(2*kPi*i/(n-2)));
+    for(int i=0;i<n-1;++i)taps[i]=a[i].real()/n*(hann ? (.5-.5*std::cos(2*kPi*i/(n-2))) : 1.0);
     return taps;
 }
 static double response(const double* taps,int len,double f){
@@ -59,5 +59,39 @@ int main(){
             std::cout<<"AUDIT007 f="<<f<<" q="<<q<<" fft="<<n<<" center_db="<<response(h.data(),int(h.size()),f)<<" max_error_db="<<maxError<<" baseline_delta_db="<<baselineDelta<<" candidate_delay="<<n/2-1<<'\n';
         }
         std::cout<<"AUDIT007_SELECTION f="<<f<<" q="<<q<<" fft="<<selected<<" tolerance_db=0.1\n";
+        // Dense design grid independent of physical support. Symmetric crop
+        // retains a declared causal delay; window changes are offline only.
+        auto dense=candidate(b,262144,false);
+        for(int length:{4095,8191,16383,32767,65535})
+            for(double alpha:{0.,0.25,0.5,0.75,1.}){
+                std::vector<double> h(length);
+                const int start=int(dense.size()/2)-length/2;
+                for(int i=0;i<length;++i)
+                    h[i]=dense[start+i]*(1-alpha+alpha*(.5-.5*std::cos(2*kPi*i/(length-1))));
+                double peakError=0, outsideError=0, sumSq=0, symmetry=0;
+                int points=0;
+                for(int i=0;i<257;++i){
+                    double hz=f*std::pow(4.,(i-128)/128.);
+                    double actual=response(h.data(),length,hz);
+                    double ideal=db(std::abs(ResponseCore::wetTransfer(b,DesignMode::Realtime,rate,hz).ll));
+                    if(!std::isfinite(actual)||!std::isfinite(ideal))return 4;
+                    double e=std::abs(actual-ideal);peakError=std::max(peakError,e);sumSq+=e*e;++points;
+                }
+                for(int i=0;i<=256;++i){
+                    double hz=5.*std::pow(4800.,i/256.);
+                    double ideal=db(std::abs(ResponseCore::wetTransfer(b,DesignMode::Realtime,rate,hz).ll));
+                    double actual=response(h.data(),length,hz);
+                    if(!std::isfinite(actual)||!std::isfinite(ideal))return 5;
+                    outsideError=std::max(outsideError,std::abs(actual-ideal));
+                }
+                for(int i=0;i<length;++i)symmetry=std::max(symmetry,std::abs(h[i]-h[length-1-i]));
+                if(symmetry>1e-9)return 6;
+                std::cout<<"AUDIT008 f="<<f<<" q="<<q<<" taps="<<length<<" alpha="<<alpha
+                    <<" center_db="<<response(h.data(),length,f)<<" local_max_db="<<peakError
+                    <<" global_max_db="<<outsideError<<" local_rms_db="<<std::sqrt(sumSq/points)
+                    <<" delay="<<length/2<<" symmetry="<<symmetry
+                    <<" qualifies="<<(std::max(peakError,outsideError)<=.1?1:0)<<'\n';
+            }
+
     }
 }
