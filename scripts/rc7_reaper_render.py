@@ -63,6 +63,7 @@ def run_case(rate, tracks):
     last_size=-1
     seen=set()
     confirmed=False
+    device_declined=False
     try:
         while time.perf_counter()-start<90:
             for hwnd,title,children in windows_for(p.pid):
@@ -76,6 +77,13 @@ def run_case(rate, tracks):
                         user32.PostMessageW(buttons[0],0x00F5,0,0)
                         confirmed=True
                         print("Acknowledged exact portable installation dialog",flush=True)
+                if title.strip().casefold()=="reaper" and not device_declined and any(cls.casefold()=="static" and "You have not yet selected an audio device." in label and "Would you like to select your audio device driver now" in label for _,cls,label,_ in children):
+                    buttons=[h for h,cls,label,enabled in children if cls.casefold()=="button" and enabled and label.replace("&","").strip().casefold()=="no"]
+                    if len(buttons)==1:
+                        if not user32.PostMessageW(buttons[0],0x00F5,0,0):
+                            raise RuntimeError("Could not post exact device dialog response")
+                        device_declined=True
+                        print("Declined optional physical audio device selection for offline render",flush=True)
             if out.exists():
                 size=out.stat().st_size
                 try:
