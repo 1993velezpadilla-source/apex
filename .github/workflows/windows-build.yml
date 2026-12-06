@@ -210,6 +210,152 @@ jobs:
         with:
           name: apex-dummy-playback-evidence
           path: ${{ runner.temp }}/apex-dummy-playback/apex-dummy.log
+      - uses: actions/setup-python@v5
+        if: ${{ (endsWith(github.head_ref, '-rc7-8-matched') || endsWith(github.ref_name, '-rc7-8-matched')) }}
+        with:
+          python-version: '3.12'
+      - name: RC7.8 same-runner sequential AB BA benchmark
+        if: ${{ (endsWith(github.head_ref, '-rc7-8-matched') || endsWith(github.ref_name, '-rc7-8-matched')) }}
+        shell: pwsh
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'rc7-matched'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $hardware = Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors
+          $os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,TotalVisibleMemorySize
+          @{ cpu=$hardware; os=$os; revision=(git rev-parse HEAD); runner=$env:RUNNER_NAME; image=$env:ImageVersion } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $root 'hardware.json')
+          python -m pip install psutil==7.1.3 pywinauto==0.6.9
+          if ($LASTEXITCODE -ne 0) { throw 'Python dependencies failed' }
+          $page = Invoke-WebRequest -Uri 'https://www.mediafire.com/file/lesesf5dftbe8nc/reaperp.zip/file' -UseBasicParsing
+          $link = $page.Links | Where-Object { $_.id -eq 'downloadButton' } | Select-Object -First 1
+          if (!$link) { throw 'MediaFire downloadButton missing' }
+          $uri = [uri]$link.href
+          if ($uri.Scheme -ne 'https' -or $uri.Host -notmatch '(^|\.)mediafire\.com        if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')
+        run: .\Scripts\audit_ci_source.ps1 -Stage after-tests
+      - name: Verify generated build inputs after native tests
+        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')) && steps.native_tests.outcome != 'skipped'
+        run: .\Scripts\audit_generated_build_inputs.ps1 -Stage after-tests
+      - name: Validate streaming evidence on research branch
+        if: startsWith(github.head_ref, 'research/rea-v1-45-14') || startsWith(github.ref_name, 'research/rea-v1-45-14') || startsWith(github.head_ref, 'research/rea-v1-45-20') || startsWith(github.ref_name, 'research/rea-v1-45-20') || startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python .\Scripts\test_validate_streaming_evidence.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $commit = (git rev-parse HEAD).Trim()
+          $manifests = @(Get-ChildItem -Path evidence/runs -Recurse -Filter manifest.json)
+          $matched = @($manifests | Where-Object {
+            $stdout = Join-Path $_.Directory.FullName 'stdout.txt'
+            (Test-Path -LiteralPath $stdout) -and (Select-String -LiteralPath $stdout -SimpleMatch '[STREAM_RT_MATRIX]' -Quiet)
+          })
+          if ($matched.Count -ne 1) { throw "Expected exactly one streaming matrix evidence manifest" }
+          $manifest = Get-Content -Raw -LiteralPath $matched[0].FullName | ConvertFrom-Json
+          Write-Host "[STREAM-EVIDENCE-SOURCE] expected=$commit outer=$($manifest.source.outerCommit) application=$($manifest.source.applicationCommit) outerDirty=$($manifest.source.outerDirty) applicationDirty=$($manifest.source.applicationDirty)"
+          Write-Host "[STREAM-EVIDENCE-WORKTREE] current checkout status:"
+          git status --porcelain
+          $extra = @()
+          $branch = "${{ github.head_ref || github.ref_name }}"
+          if ($branch.StartsWith('research/rea-v1-45-22') -or $branch.StartsWith('research/rea-v1-45-26') -or $branch.StartsWith('research/rea-v1-45-27')) { $extra += '--require-highres' }
+          # Preserve a diagnostic report independently of the strict gate.
+          # Neither a dirty nor a clean diagnostic grants runtime authority.
+          $diagnostic = python .\Scripts\validate_streaming_evidence.py $matched[0].Directory.FullName --commit $commit @extra --diagnostic-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $diagnostic | Set-Content -Encoding UTF8 (Join-Path $matched[0].Directory.FullName 'streaming-diagnostic.json')
+          $report = python .\Scripts\validate_streaming_evidence.py $matched[0].Directory.FullName --commit $commit @extra
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report | Write-Host
+          $report | Set-Content -Encoding UTF8 (Join-Path $matched[0].Directory.FullName 'streaming-qualification.json')
+      - name: Smoke real APEX GUI and project automation persistence
+        run: .\Scripts\smoke_apex_app_launch.ps1 -Configuration ${{ matrix.configuration }}
+      - name: Preserve CI source audit
+        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27'))
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-source-audit-${{ github.sha }}
+          path: ${{ runner.temp }}/apex-source-audit/*.json
+          if-no-files-found: warn
+      - name: Preserve generated input hashes
+        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27'))
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-generated-input-audit-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/apex-generated-input-audit/*.json
+            ${{ runner.temp }}/apex-generated-input-audit/*.patch
+          if-no-files-found: warn
+      - name: Preserve isolated native visual outputs
+        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27'))
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-native-visual-${{ github.sha }}
+          path: ${{ runner.temp }}/apex-native-visual/
+          if-no-files-found: warn
+      - name: Preserve test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-test-evidence-${{ matrix.configuration }}-${{ github.sha }}
+          path: My DAW/DAW_Core/evidence/runs/
+          if-no-files-found: warn
+      - name: Publish verified application build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Apex-Windows-${{ matrix.configuration }}-${{ github.sha }}
+          path: |
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/DAW_Core.exe
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/DAW_Core.pdb
+          if-no-files-found: error
+) { throw 'Unexpected download host' }
+          $zip = Join-Path $root 'reaper.zip'
+          Invoke-WebRequest -Uri $uri.AbsoluteUri -OutFile $zip -UseBasicParsing
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne 'b1267cbf5c820b5f96951107b4f0ffb4ad9fd4d25f170d0ed71679bac557ad79') { throw 'Portable SHA256 mismatch' }
+          $wav = Join-Path $env:RUNNER_TEMP 'apex-dummy-playback/input.wav'
+          $expected = (Get-FileHash $wav -Algorithm SHA256).Hash
+          $apex = Join-Path (Get-Location) 'Tests/Builds/VisualStudio2026/x64/Release/ConsoleApp/APEXTests.exe'
+          $scripts = Join-Path $env:GITHUB_WORKSPACE 'scripts'
+          foreach ($label in @('A1','B1','B2','A2')) {
+            $out = Join-Path $root $label
+            New-Item -ItemType Directory -Force -Path $out | Out-Null
+            if ($label.StartsWith('A')) {
+              python (Join-Path $scripts 'rc7_matched_apex.py') $apex $wav $out
+              if ($LASTEXITCODE -ne 0) { throw "APEX failed: $label" }
+            } else {
+              $portable = Join-Path $env:RUNNER_TEMP "rc7-portable-$label"
+              Expand-Archive -LiteralPath $zip -DestinationPath $portable -Force
+              $exe = Join-Path $portable 'reaper/reaper.exe'
+              $bytes = [IO.File]::ReadAllBytes($exe)
+              $offset = [BitConverter]::ToInt32($bytes,60)
+              if ([BitConverter]::ToUInt32($bytes,$offset) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes,$offset+4) -ne 0x8664) { throw 'Expected x64 PE' }
+              python (Join-Path $scripts 'rc7_dummy_playback.py') $exe $out
+              if ($LASTEXITCODE -ne 0) { throw "REAPER failed: $label" }
+              if ((Get-FileHash (Join-Path $out 'input.wav') -Algorithm SHA256).Hash -ne $expected) { throw 'WAV fixture mismatch' }
+            }
+            Start-Sleep -Seconds 5
+          }
+          $rows = foreach ($label in @('A1','B1','B2','A2')) {
+            foreach ($row in (Import-Csv (Join-Path $root "$label/matrix-verified.csv"))) {
+              if ([int]$row.fx -ne 0) { continue }
+              [pscustomobject]@{ trial=$label; tracks=$row.tracks; cpu_one_core_pct=$row.cpu_one_core_pct; peak_rss_bytes=$row.peak_rss_bytes; process_cycles=$row.process_cycles; transport_seconds=$row.transport_seconds; wall_seconds=$row.wall_seconds; master_peak=$row.master_peak }
+            }
+          }
+          if (@($rows).Count -ne 24) { throw 'Expected 24 dry comparison rows' }
+          $rows | Export-Csv -NoTypeInformation (Join-Path $root 'dry-comparison.csv')
+          $rows | Format-Table -AutoSize | Out-String | Write-Host
+          Write-Host 'SAME RUNNER DATA COLLECTION PASS; not full application or matched-FX certification'
+      - uses: actions/upload-artifact@v4
+        if: always() && (endsWith(github.head_ref, '-rc7-8-matched') || endsWith(github.ref_name, '-rc7-8-matched'))
+        with:
+          name: rc7-matched-dry-evidence
+          path: |
+            ${{ runner.temp }}/rc7-matched/hardware.json
+            ${{ runner.temp }}/rc7-matched/dry-comparison.csv
+            ${{ runner.temp }}/rc7-matched/*/*.csv
+            ${{ runner.temp }}/rc7-matched/*/*.tsv
+            ${{ runner.temp }}/rc7-matched/*/*.log
+            ${{ runner.temp }}/rc7-matched/*/*.txt
+          if-no-files-found: warn
       - name: Source audit - after-tests
         if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')
         run: .\Scripts\audit_ci_source.ps1 -Stage after-tests
