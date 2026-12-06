@@ -1,0 +1,3 @@
+# Stage195 gain guard runtime
+
+Stage194 passed 80 native renders and all 20 endpoint metric parity checks. High-gain mean absolute H2 error fell from 14.486435 to 7.456502 dB, equal to Stage184. Stage195 repeats the Stage190 runtime invariants with Stage194 and adds a dedicated continuous hot-tone gain automation sequence 14.5/15/15.5/16/22/14.5 dB, 3 seconds per step, at 44.1/48/96 kHz and both latency modes. Last 250 ms of endpoint settings must match Stage184 (>=16) or Stage189 (14.5) within 2e-6 absolute PCM. Intermediate settings check finite and exact GR; maximum residual sample-step is diagnostic only, not a perceptual click test. No new Silver reference or independent sonic validation. No production changes.
