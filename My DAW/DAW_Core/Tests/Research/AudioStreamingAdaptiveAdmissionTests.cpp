@@ -1,5 +1,6 @@
 #include "../../Source/AudioEngineCore/AudioStreamingAdaptiveAdmissionCore.h"
 #include "../../Source/DiagnosticsCore/AdaptiveAdmissionTelemetry.h"
+#include "../../Source/AudioEngineCore/AudioStreamingLiveTelemetryCore.h"
 #include <cstdlib>
 #include <cstdio>
 #include <initializer_list>
@@ -93,5 +94,47 @@ int main() {
         interval=evidence.sample(12,0,counters);
         check(!interval.callbackEvidenceKnown);
     }
+    using T = DAW::AudioStreamingLiveTelemetryCore;
+    T t, other;
+    T::Event event;
+    event.outcome=T::Outcome::selected;
+    {
+        T::CallbackScope scope(&t,true);
+        other.add(event);
+        check(scope.summary().events==0);
+        t.add(event);
+        check(scope.summary().events==1 && scope.summary().selectedEvents==1);
+        {
+            T::CallbackScope nested(&t,true);
+            event.outcome=T::Outcome::protectedFallback;
+            t.add(event);
+            check(nested.summary().faultEvents==1);
+        }
+        check(scope.summary().events==1);
+        event.outcome=T::Outcome::unavailable;
+        t.add(event);
+        check(scope.summary().events==2 && scope.summary().faultEvents==1);
+        CallbackAuditRecord correlated;
+        correlated.streamGeneration=13; correlated.numSamples=64;
+        correlated.streamingInlineScope=1;
+        correlated.streamingInlineEvents=scope.summary().events;
+        correlated.streamingInlineFaultEvents=scope.summary().faultEvents;
+        live.consume(correlated);
+        check(live.inlineScopedRecords()==1 && live.inlineObservedEvents()==2);
+        check(live.inlineFaultEvents()==1 && live.current()==S::blocked);
+    }
+    t.add(event);
+    {
+        T::CallbackScope disabled(&t,false);
+        t.add(event);
+        check(disabled.summary().events==0);
+    }
+    for(unsigned i=0;i<10000;++i) {
+        T::CallbackScope scope(&t,true);
+        check(scope.summary().events==0);
+        t.add(event);
+        check(scope.summary().events==1 && scope.summary().faultEvents==1);
+    }
+    check(!live.runtimeAuthorized());
     std::puts("Adaptive admission shadow policy PASS");
 }
