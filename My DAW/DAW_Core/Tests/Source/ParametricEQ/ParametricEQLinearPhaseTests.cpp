@@ -805,8 +805,15 @@ private:
             const auto start = juce::Time::getMillisecondCounter();
             while (p->linearKernelGenerationForTesting() == generation
                    && juce::Time::getMillisecondCounter() - start < 10000u)
+            {
+                // Keep the consumer running while the worker publishes.
+                // A full mailbox cannot make progress if callbacks stop.
+                buffer.clear();
+                p->processBlock (buffer, midi);
                 juce::Thread::sleep (1);
-            expect (p->linearKernelGenerationForTesting() != generation);
+            }
+            expect (p->linearKernelGenerationForTesting() != generation,
+                    "Final kernel publication at rate " + juce::String (rate));
             processSilence (*p, 64, size);
             expectEquals (p->getLatencySamples(), kLinearPhaseLatencySamples);
             p->releaseResources();
