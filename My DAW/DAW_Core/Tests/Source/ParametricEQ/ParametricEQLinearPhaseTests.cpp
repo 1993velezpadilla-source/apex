@@ -106,9 +106,56 @@ public:
         testCompactAudibleAutomationAdoption();
         testCompetitiveNarrowResponse();
         testDenseKernelIntegration();
+        testDenseAutomationAdoption();
     }
 
 private:
+    void testDenseAutomationAdoption()
+    {
+        beginTest ("Audit 015 optimized dense live edits and audible adoption");
+        constexpr int size=512;
+        for (double rate : {44100.,48000.,96000.,192000.})
+        {
+            auto p=std::make_unique<Processor>();
+            p->setCompactFirForTesting(true);
+            p->setDenseKernelForTesting(true);
+            const auto frequency=rate*10./size;
+            enableBell(*p,0,static_cast<float>(frequency),0.f,2.f);
+            p->prepareToPlay(rate,size);
+            expect(ParametricEQTest::requestLinearPhaseAndSettle(*p));
+            processSilence(*p,64,size);
+            juce::AudioBuffer<float> buffer(2,size);
+            juce::MidiBuffer midi;
+            for(float gain:{6.f,-6.f,3.f,0.f})
+            {
+                const auto gen=p->linearKernelGenerationForTesting();
+                const auto start=juce::Time::getMillisecondCounterHiRes();
+                setUnits(*p,parameterIndex(0,BandParameterOffset::Gain),gain);
+                int callbacks=0;
+                do {
+                    buffer.clear();
+                    p->processBlock(buffer,midi);
+                    ++callbacks;
+                    expect(ParametricEQTest::allFinite(buffer));
+                    expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+                    if(p->linearKernelGenerationForTesting()!=gen)break;
+                    juce::Thread::sleep(1);
+                } while(juce::Time::getMillisecondCounterHiRes()-start<10000.);
+                const auto publishMs=juce::Time::getMillisecondCounterHiRes()-start;
+                expect(p->linearKernelGenerationForTesting()!=gen);
+                processSilence(*p,64,size);
+                const auto db=measuredLevelDb(*p,rate,frequency,.03,32,size);
+                expect(std::isfinite(db));
+                expectWithinAbsoluteError(db,double(gain),.1);
+                expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+                logMessage("AUDIT015 rate="+juce::String(rate,0)+" gain="+juce::String(gain,2)
+                    +" measured_db="+juce::String(db,8)+" publish_ms="+juce::String(publishMs,3)
+                    +" polling_callbacks="+juce::String(callbacks));
+            }
+            p->releaseResources();
+        }
+    }
+
     void testDenseKernelIntegration()
     {
         beginTest ("Audit 010 opt-in dense kernel processor and stereo placement");
