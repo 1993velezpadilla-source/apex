@@ -1,4 +1,5 @@
 #include "ParametricEQProcessor.h"
+#include "ParametricEQDenseLinearPhase.h"
 #include "../ParametricEQUI/ApexQ4Editor.h"
 // Legacy Prism editor still compiles as a regression/rollback fixture, but
 // cannot be instantiated by the APEX plugin factory.
@@ -46,8 +47,10 @@ void Processor::buildLinearKernel (std::uint32_t generation) noexcept
         try
         {
             auto kernels = std::make_unique<LinearPhaseKernels>();
-            LinearPhaseKernelBuilder{}.build (pendingKernelSettings_, pendingKernelMode_,
-                                             pendingKernelRate_, *kernels);
+            if (denseKernelRequested_)
+                DenseLinearPhaseKernelBuilder{}.build (pendingKernelSettings_, pendingKernelMode_, pendingKernelRate_, *kernels);
+            else
+                LinearPhaseKernelBuilder{}.build (pendingKernelSettings_, pendingKernelMode_, pendingKernelRate_, *kernels);
             if (! compactFir_->publish (*kernels, generation))
                 return; // current/next/ready slots retained by their owners
             linearKernelGeneration_.store (generation, std::memory_order_release);
@@ -773,7 +776,10 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
         for (int i = 0; i < kMaxBands; ++i)
             initial[static_cast<std::size_t> (i)] = readBandParameters (i);
         auto kernels = std::make_unique<LinearPhaseKernels>();
-        LinearPhaseKernelBuilder{}.build (initial, readDesignModeParameter(), rate, *kernels);
+        if (denseKernelRequested_)
+            DenseLinearPhaseKernelBuilder{}.build (initial, readDesignModeParameter(), rate, *kernels);
+        else
+            LinearPhaseKernelBuilder{}.build (initial, readDesignModeParameter(), rate, *kernels);
         if (candidate->publish (*kernels, 1))
         {
             compactFir_ = std::move (candidate);
