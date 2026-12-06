@@ -1108,17 +1108,26 @@ private:
             p->prepareToPlay (rate, 512);
             expect (ParametricEQTest::requestLinearPhaseAndSettle (*p));
             expect (p->isCompactFirActiveForTesting());
+            juce::AudioBuffer<float> scratch(2,512);
+            juce::MidiBuffer midi;
+            auto drain = [&](){
+                const auto start = juce::Time::getMillisecondCounter();
+                do {
+                    scratch.clear();
+                    p->processBlock(scratch,midi);
+                    if (p->isDenseKernelIdleForTesting()) return true;
+                    juce::Thread::sleep(1);
+                } while (juce::Time::getMillisecondCounter()-start<10000u);
+                return false;
+            };
+            expect(drain(),"initial FIR adoption before edits");
             for (const float gain : {0.0f, 6.0f, -6.0f, 3.0f})
             {
                 if (gain != 0.0f)
                 {
                     const auto generation = p->linearKernelGenerationForTesting();
                     setUnits (*p, parameterIndex (0, BandParameterOffset::Gain), gain);
-                    processSilence (*p, 1);
-                    const auto start = juce::Time::getMillisecondCounter();
-                    while (p->linearKernelGenerationForTesting() == generation
-                           && juce::Time::getMillisecondCounter() - start < 10000u)
-                        juce::Thread::sleep (1);
+                    expect(drain(),"edited FIR fully adopted before audible measurement");
                     expect (p->linearKernelGenerationForTesting() != generation);
                 }
                 processSilence (*p, 64);
