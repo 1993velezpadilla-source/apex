@@ -515,6 +515,8 @@ public:
     { streamingShadowRegistry_=registry; streamingShadow_=nullptr; streamingHermiteBridge_=nullptr; }
     AudioStreamingLiveTelemetryCore::Snapshot getStreamingLiveTelemetry() const noexcept
     {return streamingLiveTelemetry_.snapshot();}
+    AudioStreamingLiveTelemetryCore::CallbackScope beginStreamingCallbackAudit(bool enabled) const noexcept
+    {return AudioStreamingLiveTelemetryCore::CallbackScope(&streamingLiveTelemetry_,enabled);}
     void setStreamingHermiteBridgeQuiescent(AudioStreamingHermiteMixerBridge* bridge) noexcept
     { streamingHermiteBridge_=bridge; streamingShadow_=nullptr; streamingShadowRegistry_=nullptr; }
 
