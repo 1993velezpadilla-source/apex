@@ -4788,6 +4788,9 @@ public:
             for(int frames:{64,128,256})
                 for(double pitch:{-3.0,3.0})
                 {
+                    using Clock=std::chrono::steady_clock;
+                    const auto micros=[](Clock::duration d){return std::chrono::duration<double,std::micro>(d).count();};
+                    double workerUs=0.0;
                     Admission gate;
                     const Identity id{1,static_cast<std::uint64_t>(frames),1,1,1,1};
                     auto live=std::make_unique<ClipIndependentPitchCore>();
@@ -4815,7 +4818,9 @@ public:
                         if(!gate.begin())return;
                         started.store(true,std::memory_order_release);
                         while(!allow.load(std::memory_order_acquire))std::this_thread::yield();
+                        const auto workerStart=Clock::now();
                         standby->processBlock(input.getArrayOfReadPointers(),workerOut,2,frames,p);
+                        workerUs=micros(Clock::now()-workerStart);
                         gate.publish(id);
                     });
                     struct JoinOnExit {
@@ -4831,7 +4836,9 @@ public:
                     expect(!gate.acquire(id));
                     std::array<float,512> fallbackL{},fallbackR{};
                     float* fallbackOut[]{fallbackL.data(),fallbackR.data()};
+                    const auto fallbackStart=Clock::now();
                     live->processBlock(input.getArrayOfReadPointers(),fallbackOut,2,frames,p);
+                    const double fallbackUs=micros(Clock::now()-fallbackStart);
                     for(int ch=0;ch<2;++ch)
                         for(int j=0;j<frames;++j)
                         {
@@ -4850,7 +4857,9 @@ public:
                     expect(admitted);if(!admitted)return;
                     auto* prepared=standby.get();
                     auto* retired=live.get();
+                    const auto swapStart=Clock::now();
                     live.swap(standby); // Preserve old core; no destruction at handoff.
+                    const double swapUs=micros(Clock::now()-swapStart);
                     expect(live.get()==prepared && standby.get()==retired);
                     expect(!gate.acquire(id));expect(!gate.begin());
                     auto compare=[&] {
@@ -4864,16 +4873,24 @@ public:
                     };
                     compare();
                     p.startupPreRollSamples=0;
+                    double continuationMaxUs=0.0;
                     for(int block=1;block<=8;++block)
                     {
                         const float* next[]{input.getReadPointer(0)+pre+block*frames,
                                             input.getReadPointer(1)+pre+block*frames};
                         reference.processBlock(next,refOut,2,frames,p);
+                        const auto continuationStart=Clock::now();
                         live->processBlock(next,workerOut,2,frames,p);
+                        continuationMaxUs=std::max(continuationMaxUs,micros(Clock::now()-continuationStart));
                         compare();
                     }
                     expectEquals(live->activeInputLeadSamples(),reference.activeInputLeadSamples());
                     expectEquals(live->latencySamples(),reference.latencySamples());
+                    logMessage("[PLAYLIST-RECOVERY-TIMING] rate="+juce::String(rate,0)
+                        +" frames="+juce::String(frames)+" pitch="+juce::String(pitch,1)
+                        +" fallback_us="+juce::String(fallbackUs,3)+" worker_us="+juce::String(workerUs,3)
+                        +" swap_us="+juce::String(swapUs,3)+" continuation_max_us="+juce::String(continuationMaxUs,3)
+                        +" budget_us="+juce::String(1000000.0*frames/rate,3));
                     gate.release();
                     expect(!gate.acquire(id));
                 }
