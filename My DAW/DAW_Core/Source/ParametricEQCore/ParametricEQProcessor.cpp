@@ -5,6 +5,7 @@
 // cannot be instantiated by the APEX plugin factory.
 
 #include <cmath>
+#include <new>
 #include <utility>
 
 namespace APEX::ParametricEQ
@@ -46,6 +47,8 @@ void Processor::buildLinearKernel (std::uint32_t generation) noexcept
     {
         try
         {
+            if (failNextLinearKernelBuild_.exchange(false,std::memory_order_acq_rel))
+                throw std::bad_alloc{};
             auto kernels = std::make_unique<LinearPhaseKernels>();
             if (denseKernelRequested_)
                 DenseLinearPhaseKernelBuilder{}.build (pendingKernelSettings_, pendingKernelMode_, pendingKernelRate_, *kernels, true, 262144, true, true);
@@ -54,10 +57,12 @@ void Processor::buildLinearKernel (std::uint32_t generation) noexcept
             if (! compactFir_->publish (*kernels, generation))
                 return; // current/next/ready slots retained by their owners
             linearKernelGeneration_.store (generation, std::memory_order_release);
+            linearKernelBuildFailed_.store(false,std::memory_order_release);
         }
         catch (...)
         {
-            // Keep the last valid matrix on preparation failure.
+            // Keep the last valid matrix on preparation failure; do not report adoption.
+            linearKernelBuildFailed_.store(true,std::memory_order_release);
         }
         linearKernelRequest_.store (0, std::memory_order_release);
         return;
@@ -729,6 +734,8 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
         linearKernelRequest_.store (0, std::memory_order_release);
         linearKernelGeneration_.store (0, std::memory_order_release);
         kernelRebuildPending_ = false;
+        linearKernelBuildFailed_.store(false,std::memory_order_relaxed);
+        failNextLinearKernelBuild_.store(false,std::memory_order_relaxed);
         compactFir_.reset();
     }
     const auto rate = std::isfinite (sampleRate) && sampleRate > 1.0
