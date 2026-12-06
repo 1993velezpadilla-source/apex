@@ -8992,10 +8992,11 @@ bool MainComponent::ensureInputChannelsActive(const char* stage)
 
 void MainComponent::drainCallbackAuditRing()
 {
-    // Message thread. Pops are discarded by design; every record was already
-    // folded into the accumulator on the audio thread.
+    // Both drain paths run on the message thread. Preserve the existing
+    // producer and accumulator; the shadow observer has no routing authority.
     CallbackAuditRecord drained;
-    while (callbackAuditRing_.tryPop (drained)) {}
+    while (callbackAuditRing_.tryPop (drained))
+        adaptiveAdmissionObserver_.consume (drained);
 }
 
 void MainComponent::inputWatchdogTick()
@@ -9021,8 +9022,7 @@ void MainComponent::inputWatchdogTick()
         {
             callbackAuditLastDrainTicks_ = now;
 
-            CallbackAuditRecord drained;
-            while (callbackAuditRing_.tryPop (drained)) {}
+            drainCallbackAuditRing();
 
             auto snap = callbackAuditAccumulator_.snapshot (callbackAuditRing_.getOverflowCount());
 
@@ -9049,6 +9049,11 @@ void MainComponent::inputWatchdogTick()
                 + " sampleRate=" + juce::String (sampleRate, 1)
                 + " blockSize=" + juce::String (blockSize)
                 + " streamGen=" + juce::String (callbackAuditStreamGeneration_));
+
+            juce::Logger::writeToLog ("[APEX-ADMISSION-SHADOW] observedRecords="
+                + juce::String (static_cast<juce::int64> (adaptiveAdmissionObserver_.observedRecords()))
+                + " observedGeneration=" + juce::String (static_cast<juce::int64> (adaptiveAdmissionObserver_.observedGeneration()))
+                + " state=blocked evidenceKnown=0 runtimeAuthorized=0");
 
             // Separate cumulative ApplicationCore-call totals; these may
             // include several prepared chunks per delivered device block.
@@ -9153,6 +9158,11 @@ void MainComponent::inputWatchdogTick()
                 root->setProperty ("sampleRate", sampleRate);
                 root->setProperty ("blockSize", blockSize);
                 root->setProperty ("streamGeneration", static_cast<juce::int64> (callbackAuditStreamGeneration_));
+                root->setProperty ("adaptiveAdmissionObservedRecords", static_cast<juce::int64> (adaptiveAdmissionObserver_.observedRecords()));
+                root->setProperty ("adaptiveAdmissionObservedGeneration", static_cast<juce::int64> (adaptiveAdmissionObserver_.observedGeneration()));
+                root->setProperty ("adaptiveAdmissionState", "blocked");
+                root->setProperty ("adaptiveAdmissionEvidenceKnown", false);
+                root->setProperty ("adaptiveAdmissionRuntimeAuthorized", false);
 
                 const auto jsonString = juce::JSON::toString (juce::var (root.get()), true);
                 const auto file = juce::File (callbackAuditOutputPath_);
