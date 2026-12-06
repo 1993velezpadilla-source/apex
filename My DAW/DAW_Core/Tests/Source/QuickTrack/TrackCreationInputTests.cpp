@@ -4902,6 +4902,85 @@ public:
 };
 static PlaylistRecoveryNativeStateTests playlistRecoveryNativeStateTests;
 
+class PlaylistRecoveryMultiDSPTests final : public juce::UnitTest
+{
+public:
+    PlaylistRecoveryMultiDSPTests():juce::UnitTest("playlist.recovery.multi.dsp","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using Clock=std::chrono::steady_clock;
+        using Core=ClipIndependentPitchCore;
+        beginTest("Sequential native DSP group fallback versus cached boundary and continuation");
+        for(double rate:{44100.0,48000.0})
+            for(int frames:{32,64,128,256})
+                for(int count:{1,2,4,8})
+                {
+                    ClipPitchProcessParams p;
+                    p.sampleRate=static_cast<int>(rate);p.channels=2;
+                    p.pitchSemitones=3.0;p.stretchRatio=1.0;
+                    std::vector<std::unique_ptr<Core>> live,prepared;
+                    for(int k=0;k<count;++k){
+                        live.push_back(std::make_unique<Core>());
+                        prepared.push_back(std::make_unique<Core>());
+                        live.back()->prepare(rate,512,2);
+                        prepared.back()->prepare(rate,512,2);
+                    }
+                    const int pre=live[0]->requiredStartupPreRollSamples(p.stretchRatio);
+                    expect(pre>0);if(pre<=0)return;
+                    p.startupPreRollSamples=pre;
+                    juce::AudioBuffer<float> input(2,pre+4096);
+                    for(int ch=0;ch<2;++ch)
+                        for(int j=0;j<input.getNumSamples();++j)
+                            input.setSample(ch,j,static_cast<float>(0.2*std::sin(j*(ch?0.071:0.043))));
+                    using Stereo=std::array<std::array<float,512>,2>;
+                    std::vector<Stereo> a(count),b(count),cached(count);
+                    auto process=[&](Core& core,Stereo& out,const float* const* in){
+                        float* dst[]{out[0].data(),out[1].data()};
+                        core.processBlock(in,dst,2,frames,p);
+                    };
+                    auto us=[](Clock::duration d){return std::chrono::duration<double,std::micro>(d).count();};
+                    for(int k=0;k<count;++k)process(*prepared[k],cached[k],input.getArrayOfReadPointers());
+                    auto t=Clock::now();
+                    for(int k=0;k<count;++k)process(*live[k],a[k],input.getArrayOfReadPointers());
+                    const double fallback=us(Clock::now()-t);
+                    t=Clock::now();
+                    for(int k=0;k<count;++k)
+                        for(int ch=0;ch<2;++ch)
+                            std::copy_n(cached[k][ch].data(),frames,b[k][ch].data());
+                    const double copy=us(Clock::now()-t);
+                    int failures=0,compared=0;
+                    auto compare=[&](){
+                        for(int k=0;k<count;++k)for(int ch=0;ch<2;++ch)for(int j=0;j<frames;++j){
+                            ++compared;
+                            if(!std::isfinite(a[k][ch][j])||a[k][ch][j]!=b[k][ch][j])++failures;
+                        }
+                    };
+                    compare();
+                    p.startupPreRollSamples=0;
+                    double continuation=0;
+                    for(int block=1;block<=8;++block){
+                        const float* next[]{input.getReadPointer(0)+pre+block*frames,input.getReadPointer(1)+pre+block*frames};
+                        for(int k=0;k<count;++k)process(*live[k],a[k],next);
+                        t=Clock::now();
+                        for(int k=0;k<count;++k)process(*prepared[k],b[k],next);
+                        continuation=std::max(continuation,us(Clock::now()-t));
+                        compare();
+                    }
+                    expectEquals(failures,0);
+                    expectEquals(compared,count*2*frames*9);
+                    logMessage("[PLAYLIST-RECOVERY-MULTI] rate="+juce::String(rate,0)
+                        +" frames="+juce::String(frames)+" count="+juce::String(count)
+                        +" fallback_us="+juce::String(fallback,3)+" cached_copy_us="+juce::String(copy,3)
+                        +" continuation_max_us="+juce::String(continuation,3)
+                        +" budget_us="+juce::String(1000000.0*frames/rate,3)
+                        +" compared="+juce::String(compared)+" failures="+juce::String(failures));
+                }
+    }
+};
+static PlaylistRecoveryMultiDSPTests playlistRecoveryMultiDSPTests;
+
+
 
 // End-to-end isolated pipeline using the native cache/input plan, worker
 // admission and fixed ownership pool. The test thread coordinates edits;
