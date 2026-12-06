@@ -1137,6 +1137,22 @@ public:
     {
         immutableDryFixtureAdmissionForTests_=enabled;
     }
+    // Drained-owner admission prototype. The caller must own the callback
+    // gate and keep the clip edit unpublished until this returns true.
+    // Retain admitted cores until the existing drained retirement path.
+    bool admitClipDSPAfterDrainForTests(const ClipID& id, bool callbacksDrained,
+                                       bool independent, bool timePitch, bool tapeStop)
+    {
+        if (!callbacksDrained || !immutableDryFixtureAdmissionForTests_
+            || !juce::MessageManager::existsAndIsCurrentThread()
+            || sampleRate_ <= 0.0 || blockSize_ <= 0 || clips_ == nullptr
+            || clips_->getClip(id) == nullptr)
+            return false;
+        if (independent) (void) getOrCreateClipPitchCore(id);
+        if (timePitch) (void) getOrCreateClipDSP(id);
+        if (tapeStop) (void) getOrCreateClipTapeStopProcessor(id);
+        return true;
+    }
     struct ParallelShadowObservationForTests
     {
         std::uint64_t graphVersion=0, transportEpoch=0;
