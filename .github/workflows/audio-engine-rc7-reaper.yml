@@ -1,4 +1,4 @@
-name: APEX RC7.1 REAPER offline render qualification
+name: APEX RC7.2 REAPER render recovery
 on:
   pull_request:
     paths:
