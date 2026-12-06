@@ -191,6 +191,38 @@ private:
             expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
             logMessage("AUDIT0153 burst rate="+juce::String(rate,0)
                 +" final_db="+juce::String(finalDb,8));
+            // Exercise the real exception handler after a known audible state.
+            // Keep the previous plan, reject false idle, recover on a new edit.
+            if (rate==48000.)
+            {
+                const auto beforeFailure=p->linearKernelGenerationForTesting();
+                p->failNextLinearKernelBuildForTesting();
+                setUnits(*p,parameterIndex(0,BandParameterOffset::Gain),7.f);
+                const auto faultStart=juce::Time::getMillisecondCounterHiRes();
+                do {
+                    buffer.clear(); p->processBlock(buffer,midi);
+                    expect(ParametricEQTest::allFinite(buffer));
+                    if(p->hasLinearKernelBuildFailedForTesting()) break;
+                    juce::Thread::sleep(1);
+                } while(juce::Time::getMillisecondCounterHiRes()-faultStart<10000.);
+                expect(p->hasLinearKernelBuildFailedForTesting(),"worker failure observed");
+                expect(!p->isDenseKernelIdleForTesting(),"failed edit is not adopted");
+                expectEquals(p->linearKernelGenerationForTesting(),beforeFailure);
+                processSilence(*p,64,size);
+                const auto retainedDb=measuredLevelDb(*p,rate,finalFrequency,.03,32,size);
+                expectWithinAbsoluteError(retainedDb,-4.0,.1);
+                expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+                setUnits(*p,parameterIndex(0,BandParameterOffset::Gain),2.f);
+                expect(drain(),"new edit recovers after worker failure");
+                expect(!p->hasLinearKernelBuildFailedForTesting());
+                expect(p->linearKernelGenerationForTesting()!=beforeFailure);
+                processSilence(*p,64,size);
+                const auto recoveredDb=measuredLevelDb(*p,rate,finalFrequency,.03,32,size);
+                expectWithinAbsoluteError(recoveredDb,2.0,.1);
+                expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+                logMessage("AUDIT0154 retained_db="+juce::String(retainedDb,8)
+                    +" recovered_db="+juce::String(recoveredDb,8));
+            }
             p->releaseResources();
         }
     }
