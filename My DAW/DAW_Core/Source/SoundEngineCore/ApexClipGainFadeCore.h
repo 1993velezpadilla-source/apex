@@ -53,6 +53,31 @@ namespace DAW::SoundEngine
             right = std::sin(angle);
         }
 
+        // Exact stable-pan fast path: when the smoother has already reached
+        // the target, repeated identical trigonometric calls are unnecessary.
+        // Preserve the reference arithmetic on the first sample (including
+        // signed zero), and retain the original loop for moving pan.
+        static void panRamp(float& smoothed, float target, float coeff,
+                            bool bakedStereo, float* left, float* right,
+                            int count) noexcept
+        {
+            if (count <= 0) return;
+            if (smoothed == target)
+            {
+                smoothed += (target - smoothed) * coeff;
+                float l, r;
+                panGains(smoothed, bakedStereo, l, r);
+                std::fill_n(left, count, l);
+                std::fill_n(right, count, r);
+                return;
+            }
+            for (int s = 0; s < count; ++s)
+            {
+                smoothed += (target - smoothed) * coeff;
+                panGains(smoothed, bakedStereo, left[s], right[s]);
+            }
+        }
+
         // Exact same multiplication order for the modern identity realtime
         // path and offline Glue, avoiding a different rounding at the cut.
         static float mixIdentitySample(float sample, float gain, float pan, float fade) noexcept
