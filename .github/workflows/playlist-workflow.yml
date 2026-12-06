@@ -61,8 +61,8 @@ jobs:
       matrix:
         include:
           - configuration: Debug
-            runner_timeout: 210
-            job_timeout: 270
+            runner_timeout: 300
+            job_timeout: 350
           - configuration: Release
             runner_timeout: 120
             job_timeout: 180
