@@ -4964,7 +4964,7 @@ public:
         std::array<std::atomic<int>,8> visits{};
         int lifecycleJobs=0;
         for(int generation=0;generation<256;++generation){
-            const int limit=1+(generation%8);
+            const int limit=generation%9;
             for(auto& v:visits)v.store(0,std::memory_order_relaxed);
             pool.dispatch(limit,[&](int w){visits[static_cast<std::size_t>(w)].fetch_add(1,std::memory_order_relaxed);});
             for(int w=0;w<8;++w){
@@ -4973,7 +4973,27 @@ public:
                 lifecycleJobs+=actual;
             }
         }
-        expectEquals(lifecycleJobs,1152);
+        expectEquals(lifecycleJobs,1014);
+        beginTest("Zero admission and cooperative stop before pool destruction");
+        for(int cycle=0;cycle<16;++cycle){
+            PersistentPreparationPool temporary;
+            std::atomic<int> entered{0};
+            std::atomic<bool> release{false};
+            temporary.launch(8,[&](int){
+                entered.fetch_add(1,std::memory_order_release);
+                while(!release.load(std::memory_order_acquire))std::this_thread::yield();
+            });
+            const auto deadline=Clock::now()+std::chrono::seconds(5);
+            while(entered.load(std::memory_order_acquire)!=8&&Clock::now()<deadline)
+                std::this_thread::yield();
+            const int observed=entered.load(std::memory_order_acquire);
+            release.store(true,std::memory_order_release);
+            temporary.wait();
+            expectEquals(observed,8);
+            expectEquals(entered.load(),8);
+            temporary.dispatch(0,[&](int){entered.fetch_add(1);});
+            expectEquals(entered.load(),8);
+        }
         logMessage("[PLAYLIST-RECOVERY-POOL-LIFECYCLE] generations=256 jobs="+juce::String(lifecycleJobs));
         beginTest("Concurrent native DSP preparation versus sequential fallback and cached continuation");
         for(double rate:{44100.0,48000.0})
