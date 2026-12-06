@@ -1,0 +1,9 @@
+{
+  "schema": "apex.stage121.attack-segments/1",
+  "case": "PR 1.0 Limit recgate, 1 kHz, high -12 dBFS",
+  "reference_peak": { "amplitude": 0.343547, "time_ms": 502.542 },
+  "core_peak": { "amplitude": 0.3609, "time_ms": 502.042 },
+  "segments_db": { "attack_500_700ms": -13.5, "high_700_1400ms": -29.8, "release_1500_3000ms": -26.3, "probe_3000_6500ms": -31.5 },
+  "overall_null_db": -20.13,
+  "note": "PR-dependent lookahead (50 samples at PR 1.0) removes the Stage 119/120 peak overshoot."
+}

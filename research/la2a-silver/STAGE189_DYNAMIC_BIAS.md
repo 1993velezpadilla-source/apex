@@ -1,0 +1,3 @@
+# Stage189 — experimental dynamic output bias
+
+Stage188 isolated the excess H2 to post-gain bias at PR .25/-6 dBFS; removal improved H2 from -30.55 to -86.15 dBc vs Silver -88.58, but harmed other conditions. Stage189 uses a bounded smooth PR/linked dry peak envelope gate and 200 ms suppression / 150 ms recovery, selected heuristically from known data. No phase or topology claim. Five aligned memory windows and 12 steady reference conditions; exact GR/latency checks. Diagnostic gate only, no independent generalization claim. Production routing unchanged. Dynamic stereo, automation, CPU, aliasing and independent captures needed before promotion.

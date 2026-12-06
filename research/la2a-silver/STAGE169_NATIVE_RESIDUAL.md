@@ -1,0 +1,1 @@
+Standalone causal 8x span24 beta5 residual, fixed arrays, interpolation polyphase, decimation only at phase zero. 24 sample aligned dry delay. Direct zero-stuffed convolution oracle, reset, partition, stereo isolation and diagnostic timing. Not integrated into Stage157 or production. No gain policy selected. Linux timing not Windows audio callback certification.

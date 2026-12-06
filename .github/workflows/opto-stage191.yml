@@ -1,0 +1,35 @@
+name: Opto Stage 191 musical candidate comparison
+on:
+  push:
+    branches: [research/stage116-la2a-silver-rea-bridge]
+    paths: ['.github/workflows/opto-stage191.yml', 'tools/apex-analysis/opto-stage191-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.3.5 scipy==1.16.3 soundfile==0.13.1
+      - shell: bash
+        run: |
+          set -euo pipefail
+          python tools/apex-analysis/opto-stage189-generate.py generated/stage189-generated.h
+          g++ -O2 -std=c++17 -Wall -Wextra -Werror -static -Igenerated -Itools/apex-analysis -I"My DAW/DAW_Core/Source/CompressorCore" tools/apex-analysis/opto-stage191-audition.cpp -o opto-audition.exe
+      - shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'reference.zip'
+          try {
+            Invoke-WebRequest -Uri 'https://medias.audiofanzine.com/files/flac-article-470885.zip' -OutFile $zip -TimeoutSec 180
+            python tools/apex-analysis/opto-stage191-compare.py $zip ./opto-audition.exe
+            if ($LASTEXITCODE -ne 0) { throw 'Comparison failed' }
+          } finally { Remove-Item $zip -ErrorAction SilentlyContinue }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage191-metrics-only
+          path: stage191-metrics.json
+          if-no-files-found: error

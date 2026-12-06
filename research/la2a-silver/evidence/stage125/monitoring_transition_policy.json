@@ -1,0 +1,9 @@
+{
+  "schema": "apex.stage125.monitoring-transition/1",
+  "policy": "If the host reports transport playing or recording, a Reference/Monitoring change is queued and applied only after transport stops. If transport state is unavailable, the change applies at the next audio block.",
+  "exposed_state": "OptoProcessor::isMonitoringModePendingStop()",
+  "reason": "Latency changes during active playback/recording can disturb PDC, phase and timeline alignment.",
+  "parameters": ["opto.monitor"],
+  "reference_latency_samples": { "44100": 87, "48000": 87, "96000": 119 },
+  "monitoring_latency_samples": 0
+}

@@ -1,0 +1,3 @@
+# Stage191 musical regression
+
+Stage190.1 passed 3,454,062 checks each Windows native and ASan/UBSan (6,908,124 total). Test the air-only Stage184 and adaptive Stage189 against Stage157 and integrated Stage180 on the four previously used public Silver excerpts. First quarter level offset frozen on remaining quarters, nine spectral/RMS/crest metrics, raw and adjusted stereo peak. Public Silver settings unknown; not an independent authorized same-setting vocal test. Stage189 excludes the Stage176 high-gain residual, so Stage180 comparison is not an isolated bias test. Diagnostic gate compares Stage189 against Stage184 only. No production changes or audio redistribution.

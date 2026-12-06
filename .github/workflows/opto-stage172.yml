@@ -1,0 +1,20 @@
+name: Opto Stage 172 independent scipy equivalence
+on:
+  push:
+    branches: [research/stage116-la2a-silver-rea-bridge]
+    paths:
+      - 'tools/apex-analysis/opto-stage172-*'
+      - '.github/workflows/opto-stage172.yml'
+  workflow_dispatch:
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.3.5 scipy==1.16.3
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/apex-analysis/opto-stage172-test.cpp -o /tmp/stage172
+      - run: /tmp/stage172 > native.csv
+      - run: python tools/apex-analysis/opto-stage172-compare.py

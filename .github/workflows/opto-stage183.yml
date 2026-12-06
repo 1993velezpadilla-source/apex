@@ -1,0 +1,23 @@
+name: Opto Stage 183 direct Silver air fit
+on:
+  push:
+    branches: [research/stage116-la2a-silver-rea-bridge]
+    paths: ['.github/workflows/opto-stage183.yml','tools/apex-analysis/opto-stage183-fit.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fit:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.3.5 scipy==1.16.3
+      - run: python tools/apex-analysis/opto-stage183-fit.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage183-metrics
+          path: stage183-metrics.json
+          if-no-files-found: error

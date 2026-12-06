@@ -1,0 +1,5 @@
+# Stage 166 residual antialias feasibility
+
+Stage164 (47567095446) completed 480 comparisons. No gain-only policy is ready for promotion: the 16–22 dB policy preserves factory gain but increases error by >.05 dB at 33 crossed reference/settings combinations. These are not same-setting Silver tests because public settings remain unknown. Stage165 (47567367501) confirms historical regression at factory gain for the three earlier policies.
+
+Stage166 isolates the additional symmetric soft-saturation residual, with 1x/2x/4x/8x offline processing compared to a 16x numerical reference. Folded-bin error is relative to that reference, not a guarantee of absolute alias suppression. The FIR is symmetric and noncausal as used offline; a realtime version requires separate latency and CPU analysis. On the intense vocal, compare the previously selected setting with and without the additional residual, compensating level only on the first quarter. This does not fix or validate the gain activation policy. No production changes.
