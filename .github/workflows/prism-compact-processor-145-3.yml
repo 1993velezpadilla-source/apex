@@ -1,7 +1,7 @@
 name: Prism EQ compact FIR processor qualification
 on:
   push:
-    branches: [main, lab/prism-fir-145-native, lab/prism-post-merge-ci, lab/prism-competitive-benchmark]
+    branches: [main, lab/prism-fir-145-native, lab/prism-post-merge-ci, lab/prism-competitive-benchmark, lab/prism-dense-kernel-integration]
   pull_request:
     branches: [main]
     paths:
