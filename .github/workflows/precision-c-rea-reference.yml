@@ -1,0 +1,17 @@
+# Retired public reference downloader. Historical implementation is preserved in Git.
+# Active owner-supplied reference qualification runs only in the private Windows lab.
+name: Precision C legacy reference (retired)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  migration-notice:
+    runs-on: windows-2022
+    steps:
+      - name: Reference lab migration notice
+        shell: pwsh
+        run: |
+          Write-Host 'This legacy workflow is retired; no reference binary is downloaded or tested.'
+          Write-Host 'Use the authorized private Windows reference lab for actual qualification.'
+          Add-Content $env:GITHUB_STEP_SUMMARY 'Retired legacy entry point. No DSP certification performed.'
