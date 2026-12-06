@@ -1,4 +1,5 @@
 #include "../../Source/AudioEngineCore/AudioStreamingAdaptiveAdmissionCore.h"
+#include "../../Source/DiagnosticsCore/AdaptiveAdmissionTelemetry.h"
 #include <cstdlib>
 #include <cstdio>
 #include <initializer_list>
@@ -27,5 +28,23 @@ int main() {
         }
         check(!a.runtimeAuthorized());
     }
+    apex::streaming::AdaptiveAdmissionTelemetry bridge;
+    bridge.configure(true,true,64,7);
+    CallbackAuditRecord r;
+    r.numSamples=64; r.streamGeneration=7; r.periodTicks=1000;
+    r.durationTicks=100; r.intervalTicks=1100;
+    for(unsigned i=0;i<8192;++i) {
+        r.sequence=i;
+        check(bridge.consume(r,true,false,true,false)==(i==8191?S::candidate:S::observing));
+    }
+    r.sequence+=2;
+    check(bridge.consume(r,true,false,true,false)==S::cooldown);
+    bridge.configure(true,true,64,7);
+    check(bridge.consume(r,false,false,true,false)==S::cooldown);
+    bridge.configure(true,true,64,7);
+    check(bridge.consume(r,true,false,false,false)==S::cooldown);
+    bridge.configure(true,true,64,8);
+    check(bridge.consume(r,true,false,true,false)==S::cooldown);
+    check(!bridge.runtimeAuthorized());
     std::puts("Adaptive admission shadow policy PASS");
 }

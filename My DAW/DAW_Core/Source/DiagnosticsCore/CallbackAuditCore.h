@@ -139,7 +139,7 @@ public:
             std::array<uint64_t,words> raw{};
             for(size_t i=0;i<words;++i)raw[i]=data_[i].load(std::memory_order_seq_cst);
             if(sequence_.load(std::memory_order_seq_cst)!=before)continue;
-            std::memcpy(&record,raw.data(),sizeof(record));
+            std::memcpy(static_cast<void*>(&record),raw.data(),sizeof(record));
             return true;
         }
         record={};return false;
