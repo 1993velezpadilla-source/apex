@@ -11,6 +11,7 @@ for _,n in ipairs({1,8,16,32,64,128}) do for _,fx in ipairs({0,2}) do cases[#cas
 local i=0
 local function fail(msg) write("failure.txt",tostring(msg)); R.OnStopButton() end
 local function start()
+  if info("MODE")=="" then R.Audio_Init() end
   local mode,sr,bs=info("MODE"),info("SRATE"),info("BSIZE")
   write("device.tsv",mode.."\t"..sr.."\t"..bs)
   assert(mode:lower():find("dummy",1,true) and tonumber(sr)==44100 and tonumber(bs)==512,"Dummy Audio configuration not verified")
@@ -55,11 +56,27 @@ local function start()
       assert(R.GetPlayState()&1==1 and advanced>0 and peak>0,"transport or audio meter did not advance")
       R.OnStopButton()
       write("case-"..i..".tsv",table.concat({i,n,fx*n,dt,advanced,peak},"\t"))
-      R.defer(function() local ok2,e=pcall(start); if not ok2 then fail(e) end end)
+      local waitStart=R.time_precise()
+      local function awaitAck()
+        local f=io.open(dir.."ack-"..i..".txt","r")
+        if f then f:close(); local ok2,e=pcall(start); if not ok2 then fail(e) end
+        elseif R.time_precise()-waitStart>10 then fail("Measurement acknowledgement timeout")
+        else R.defer(awaitAck) end
+      end
+      R.defer(awaitAck)
     end)
     if not ok then fail(err) end
   end
   R.defer(tick)
 end
-local ok,err=pcall(start)
-if not ok then fail(err) end
+local deadline=R.time_precise()+15
+R.Audio_Init()
+local function ready()
+  local mode,sr,bs=info("MODE"),info("SRATE"),info("BSIZE")
+  write("device.tsv",mode.."\t"..sr.."\t"..bs)
+  if mode:lower():find("dummy",1,true) and tonumber(sr)==44100 and tonumber(bs)==512 then
+    local ok,err=pcall(start); if not ok then fail(err) end
+  elseif R.time_precise()>deadline then fail("Dummy Audio configuration not verified after Audio_Init: "..mode.." / "..sr.." / "..bs)
+  else R.defer(ready) end
+end
+R.defer(ready)
