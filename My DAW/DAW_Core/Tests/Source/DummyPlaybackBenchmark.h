@@ -249,6 +249,7 @@ inline int run(const juce::File& wav)
         if(dryAdmission)
         {
             const auto resources=engine.getClipResourceCountsForTesting();
+            std::cout<<"[RC7.11-OWNERSHIP] time_pitch="<<resources[2]<<" independent_pitch="<<resources[3]<<" tape_stop="<<resources[5]<<std::endl;
             if(resources[2] || resources[3] || resources[5]) return 8;
             if(referencePcm.size()!=candidatePcm.size() ||
                referencePcm.size()!=2ULL*blocks*quantum ||
