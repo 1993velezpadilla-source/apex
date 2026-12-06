@@ -1,0 +1,19 @@
+name: Opto Stage 185 harmonic regression
+on:
+  push:
+    branches: [research/stage116-la2a-silver-rea-bridge]
+    paths: ['.github/workflows/opto-stage185.yml','tools/apex-analysis/opto-stage185-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          set -euo pipefail
+          python tools/apex-analysis/opto-stage184-generate.py generated/stage184-generated.h
+          g++ -O2 -std=c++17 -Wall -Wextra -Werror -Igenerated -Itools/apex-analysis -I"My DAW/DAW_Core/Source/CompressorCore" tools/apex-analysis/opto-stage185-test.cpp -o stage185.exe
+          ./stage185.exe
