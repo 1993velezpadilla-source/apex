@@ -1,0 +1,35 @@
+name: Prism adaptive FIR geometry research
+on:
+  push:
+    branches: [lab/prism-competitive-benchmark]
+    paths:
+      - 'My DAW/DAW_Core/Tests/PrismResolutionProbe.cpp'
+      - '.github/workflows/prism-resolution-research.yml'
+permissions:
+  contents: read
+jobs:
+  geometry:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build and run native geometry probe
+        shell: pwsh
+        working-directory: My DAW/DAW_Core
+        run: |
+          $ErrorActionPreference='Stop'
+          cl.exe /nologo /std:c++17 /O2 /EHsc /I Source/ParametricEQCore Tests/PrismResolutionProbe.cpp /Fe:"$env:RUNNER_TEMP/prism-probe.exe" /link /STACK:8388608
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/prism-probe.exe" | Tee-Object -FilePath "$env:RUNNER_TEMP/prism-resolution.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prism-resolution-geometry
+          path: ${{ runner.temp }}/prism-resolution.txt
+          if-no-files-found: warn
