@@ -1,0 +1,35 @@
+name: Audio streaming worker evidence RC5.5
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/DiagnosticsCore/StreamingWorkerEvidenceCore.h'
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioStreamingLiveTelemetryCore.h'
+      - 'My DAW/DAW_Core/Tests/Research/StreamingWorkerEvidenceTests.cpp'
+      - '.github/workflows/audio-streaming-worker-evidence-rc55.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run optimized worker evidence matrix
+        run: |
+          g++ -std=c++17 -O3 -Wall -Wextra -Werror -pthread 'My DAW/DAW_Core/Tests/Research/StreamingWorkerEvidenceTests.cpp' -o /tmp/worker-evidence
+          /tmp/worker-evidence
+      - name: ASan and UBSan worker matrix
+        run: |
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread 'My DAW/DAW_Core/Tests/Research/StreamingWorkerEvidenceTests.cpp' -o /tmp/worker-evidence-san
+          /tmp/worker-evidence-san
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build and run optimized worker evidence matrix
+        shell: cmd
+        run: |
+          cl /nologo /std:c++17 /O2 /EHsc /W4 "My DAW\DAW_Core\Tests\Research\StreamingWorkerEvidenceTests.cpp" /Fe:worker-evidence.exe
+          if errorlevel 1 exit /b 1
+          worker-evidence.exe
