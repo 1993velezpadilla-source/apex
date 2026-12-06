@@ -109,9 +109,65 @@ public:
         testDenseAutomationAdoption();
         testDensePrepareFallback();
         testDenseDefaultActivation();
+        testDenseDefaultSideResponse();
     }
 
 private:
+    void testDenseDefaultSideResponse()
+    {
+        beginTest("Audit 016.1 default dense SIDE response against audible gain target");
+        constexpr int size=512;
+        for (const auto rate : {44100.,48000.})
+        {
+            auto p=std::make_unique<Processor>();
+            const double frequency=rate*12./size;
+            enableBell(*p,0,static_cast<float>(frequency),6.f,2.f);
+            setUnits(*p,placementParameterIndex(0),static_cast<float>(ChannelPlacement::Side));
+            p->prepareToPlay(rate,size);
+            expect(p->isDenseKernelActiveForTesting());
+            expect(ParametricEQTest::requestLinearPhaseAndSettle(*p));
+            juce::AudioBuffer<float> buffer(2,size);
+            juce::MidiBuffer midi;
+            const auto start=juce::Time::getMillisecondCounterHiRes();
+            do {
+                buffer.clear(); p->processBlock(buffer,midi);
+                if(p->isDenseKernelIdleForTesting()) break;
+                juce::Thread::sleep(1);
+            }while(juce::Time::getMillisecondCounterHiRes()-start<10000.);
+            expect(p->isDenseKernelIdleForTesting());
+            for (const int polarity : {-1,1})
+            {
+                processSilence(*p,64,size);
+                double inputEnergy=0.,outputEnergy=0.,symmetryError=0.;
+                for(int block=0;block<64;++block)
+                {
+                    for(int i=0;i<size;++i)
+                    {
+                        const auto v=static_cast<float>(.03*std::sin(2*kPi*frequency*(block*size+i)/rate));
+                        buffer.setSample(0,i,v);
+                        buffer.setSample(1,i,polarity*v);
+                        if(block>=48) inputEnergy+=double(v)*v;
+                    }
+                    p->processBlock(buffer,midi);
+                    expect(ParametricEQTest::allFinite(buffer));
+                    if(block>=48) for(int i=0;i<size;++i)
+                    {
+                        const double l=buffer.getSample(0,i),r=buffer.getSample(1,i);
+                        outputEnergy+=l*l;
+                        symmetryError=std::max(symmetryError,std::abs(l-polarity*r));
+                    }
+                }
+                const auto gain=10.*std::log10(outputEnergy/inputEnergy);
+                expectWithinAbsoluteError(gain,polarity==-1?6.0:0.0,.1);
+                expect(symmetryError<2e-5);
+                expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+                logMessage("AUDIT0161 rate="+juce::String(rate,0)+" polarity="+juce::String(polarity)
+                    +" gain_db="+juce::String(gain,8)+" symmetry_error="+juce::String(symmetryError,9));
+            }
+            p->releaseResources();
+        }
+    }
+
     void testDenseDefaultActivation()
     {
         beginTest("Audit 016 default dense activation and paired preparation/callback timing");
@@ -458,6 +514,8 @@ private:
         beginTest ("opt-in compact FIR processor: PCM, PDC, reset and reprepare");
         auto compact = std::make_unique<Processor>();
         compact->setCompactFirForTesting (true);
+        // This regression isolates the renderer: both paths must use the same kernel design.
+        compact->setDenseKernelForTesting (false);
         for (const auto rate : { 44100.0, 48000.0 })
         {
             // Fresh reference per rate; do not rely on legacy worker generation
@@ -1150,6 +1208,7 @@ private:
             auto compact = std::make_unique<Processor>();
             direct->setCompactFirForTesting (false);
             compact->setCompactFirForTesting (true);
+            compact->setDenseKernelForTesting (false); // retain Audit 148 like-for-like comparison
             for (auto* p : {direct.get(), compact.get()})
             {
                 for (int b = 0; b < bands; ++b)
