@@ -8413,6 +8413,8 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
         return;
     }
 
+    // Optional, synchronous callback-thread evidence only. No routing authority.
+    const auto streamingAudit = appCore_.getAudioEngine().beginStreamingCallbackAudit(callbackAuditEnabled_);
     juce::AudioBuffer<float> outputBuffer(outputChannelData, numOutputChannels, numSamples);
     const int validInputChannels = DAW::RecordingInputValidityCore::clampCallbackChannels(
         numInputChannels, liveCallbackInputBuffer_.getNumChannels());
@@ -8495,6 +8497,11 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
         rec.flags = telemetry.flags;
         rec.contextTrackCount = telemetry.trackCount;
         rec.contextGraphVersion = telemetry.graphVersion;
+        const auto streamingSummary = streamingAudit.summary();
+        rec.streamingInlineScope = 1;
+        rec.streamingInlineEvents = streamingSummary.events;
+        rec.streamingInlineFaultEvents = streamingSummary.faultEvents;
+        rec.streamingInlineSelectedEvents = streamingSummary.selectedEvents;
         callbackAuditRing_.tryPush (rec);
         callbackAuditAccumulator_.add (rec);
     }
@@ -9180,6 +9187,16 @@ void MainComponent::inputWatchdogTick()
                 root->setProperty ("adaptiveAdmissionState", "blocked");
                 root->setProperty ("adaptiveAdmissionEvidenceKnown", false);
                 root->setProperty ("adaptiveAdmissionRuntimeAuthorized", false);
+                juce::DynamicObject::Ptr inlineEvidence = new juce::DynamicObject();
+                inlineEvidence->setProperty("scope", "same-thread-hermite-bridge-only");
+                inlineEvidence->setProperty("observedGeneration", static_cast<juce::int64>(adaptiveAdmissionObserver_.observedGeneration()));
+                inlineEvidence->setProperty("scopedRecords", static_cast<juce::int64>(adaptiveAdmissionObserver_.inlineScopedRecords()));
+                inlineEvidence->setProperty("events", static_cast<juce::int64>(adaptiveAdmissionObserver_.inlineObservedEvents()));
+                inlineEvidence->setProperty("faultEvents", static_cast<juce::int64>(adaptiveAdmissionObserver_.inlineFaultEvents()));
+                inlineEvidence->setProperty("workerCoverageKnown", false);
+                inlineEvidence->setProperty("driverXRunCorrelationKnown", false);
+                inlineEvidence->setProperty("runtimeAuthorized", false);
+                root->setProperty("adaptiveAdmissionInlineEvidence", juce::var(inlineEvidence.get()));
                 juce::DynamicObject::Ptr evidence = new juce::DynamicObject();
                 evidence->setProperty("scope", "report-interval-not-callback");
                 evidence->setProperty("driverXRunCounterStatus", juce::String(Evidence::label(intervalEvidence.driver)));
