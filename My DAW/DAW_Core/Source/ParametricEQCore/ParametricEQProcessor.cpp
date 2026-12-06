@@ -48,7 +48,7 @@ void Processor::buildLinearKernel (std::uint32_t generation) noexcept
         {
             auto kernels = std::make_unique<LinearPhaseKernels>();
             if (denseKernelRequested_)
-                DenseLinearPhaseKernelBuilder{}.build (pendingKernelSettings_, pendingKernelMode_, pendingKernelRate_, *kernels);
+                DenseLinearPhaseKernelBuilder{}.build (pendingKernelSettings_, pendingKernelMode_, pendingKernelRate_, *kernels, true, 262144, true, true);
             else
                 LinearPhaseKernelBuilder{}.build (pendingKernelSettings_, pendingKernelMode_, pendingKernelRate_, *kernels);
             if (! compactFir_->publish (*kernels, generation))
@@ -777,7 +777,7 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
             initial[static_cast<std::size_t> (i)] = readBandParameters (i);
         auto kernels = std::make_unique<LinearPhaseKernels>();
         if (denseKernelRequested_)
-            DenseLinearPhaseKernelBuilder{}.build (initial, readDesignModeParameter(), rate, *kernels);
+            DenseLinearPhaseKernelBuilder{}.build (initial, readDesignModeParameter(), rate, *kernels, true, 262144, true, true);
         else
             LinearPhaseKernelBuilder{}.build (initial, readDesignModeParameter(), rate, *kernels);
         if (candidate->publish (*kernels, 1))
