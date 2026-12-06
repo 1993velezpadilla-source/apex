@@ -116,9 +116,10 @@ int main() {
         check(scope.summary().events==2 && scope.summary().faultEvents==1);
         CallbackAuditRecord correlated;
         correlated.streamGeneration=13; correlated.numSamples=64;
-        correlated.streamingInlineScope=1;
-        correlated.streamingInlineEvents=scope.summary().events;
-        correlated.streamingInlineFaultEvents=scope.summary().faultEvents;
+        const auto evidenceSummary=scope.summary();
+        correlated.setStreamingInlineEvidence(evidenceSummary.events,
+            evidenceSummary.faultEvents,evidenceSummary.selectedEvents);
+        check(correlated.streamingInlineScope==1);
         live.consume(correlated);
         check(live.inlineScopedRecords()==1 && live.inlineObservedEvents()==2);
         check(live.inlineFaultEvents()==1 && live.current()==S::blocked);
