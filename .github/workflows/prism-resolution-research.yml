@@ -1,9 +1,9 @@
-name: Prism shared spectral evaluation qualification
+name: Prism neutral fast path qualification
 on:
   push:
     branches: [lab/prism-dense-grid-research]
     paths:
-      - 'My DAW/DAW_Core/Tests/PrismSharedEvaluationProbe.cpp'
+      - 'My DAW/DAW_Core/Tests/PrismNeutralProbe.cpp'
       - '.github/workflows/prism-resolution-research.yml'
 permissions:
   contents: read
@@ -23,13 +23,13 @@ jobs:
         working-directory: My DAW/DAW_Core
         run: |
           $ErrorActionPreference='Stop'
-          cl.exe /nologo /std:c++17 /O2 /EHsc /I Source/ParametricEQCore Tests/PrismSharedEvaluationProbe.cpp /Fe:"$env:RUNNER_TEMP/prism-probe.exe" /link /STACK:8388608
+          cl.exe /nologo /std:c++17 /O2 /EHsc /I Source/ParametricEQCore Tests/PrismNeutralProbe.cpp /Fe:"$env:RUNNER_TEMP/prism-probe.exe" /link /STACK:8388608
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$env:RUNNER_TEMP/prism-probe.exe" | Tee-Object -FilePath "$env:RUNNER_TEMP/prism-shared-evaluation.txt"
+          & "$env:RUNNER_TEMP/prism-probe.exe" | Tee-Object -FilePath "$env:RUNNER_TEMP/prism-neutral-fast-path.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: prism-dense-grid-evidence
-          path: ${{ runner.temp }}/prism-shared-evaluation.txt
+          path: ${{ runner.temp }}/prism-neutral-fast-path.txt
           if-no-files-found: warn
