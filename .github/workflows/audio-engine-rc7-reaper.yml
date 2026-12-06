@@ -1,4 +1,4 @@
-name: APEX RC7.2 REAPER render recovery
+name: APEX RC7.3 REAPER portable dialog recovery
 on:
   pull_request:
     paths:
