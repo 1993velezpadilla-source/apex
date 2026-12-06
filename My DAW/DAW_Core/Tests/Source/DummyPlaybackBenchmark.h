@@ -146,8 +146,17 @@ inline int run(const juce::File& wav)
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(wav));
     if(!reader || reader->sampleRate!=rate || reader->lengthInSamples!=rate*12 || reader->numChannels!=1)
         return 2;
+    std::vector<float> referencePcm, candidatePcm;
+    referencePcm.reserve(2ULL*blocks*quantum);
+    candidatePcm.reserve(2ULL*blocks*quantum);
+    for(int mode : {0,1})
     for(int n : {1,8,16,32,64,128})
     {
+        const bool dryAdmission=mode==1;
+        if(dryAdmission && n!=128) continue;
+#if !APEX_ENABLE_TEST_HOOKS
+        if(dryAdmission) continue;
+#endif
         DAW::ApplicationState state;
         DAW::TransportController transport(state);
         DAW::TrackManager tracks;
@@ -178,7 +187,13 @@ inline int run(const juce::File& wav)
         engine.setSubsystems(&tracks,&clips,&transport,&routing,&files);
         master.bindMasterTrack(tracks.getMasterTrack());
         memoryStage(n,"session_loaded");
+#if APEX_ENABLE_TEST_HOOKS
+        engine.setImmutableDryFixtureAdmissionForTests(dryAdmission);
+#endif
         engine.prepare(rate,quantum);
+        const auto preparedResources=engine.getClipResourceCountsForTesting();
+        if(dryAdmission && (preparedResources[2] || preparedResources[3] || preparedResources[5])) return 7;
+        if(dryAdmission) memoryStage(n,"dry_admission_prepared");
         memoryStage(n,"engine_prepared");
         master.prepare(rate,quantum);
         control.prepare(rate,quantum);
@@ -192,7 +207,7 @@ inline int run(const juce::File& wav)
         double engineUs=0,masterUs=0,controlUs=0,maxStartLateUs=0;
         transport.setPosition(0);
         transport.play();
-        std::cout<<"[APEX-DUMMY-BEGIN] tracks="<<n<<std::endl;
+        if(!dryAdmission) std::cout<<"[APEX-DUMMY-BEGIN] tracks="<<n<<std::endl;
         const auto start=Clock::now();
         auto target=start;
         for(int b=0;b<blocks;++b)
@@ -219,6 +234,7 @@ inline int run(const juce::File& wav)
                 for(int s=0;s<quantum;++s)
                 {
                     const auto v=output.getSample(c,s);
+                    if(n==128) (dryAdmission ? candidatePcm : referencePcm).push_back(v);
                     if(!std::isfinite(v)) ++nonfinite;
                     else peak=std::max(peak,double(std::abs(v)));
                 }
@@ -226,16 +242,28 @@ inline int run(const juce::File& wav)
             // No dropped blocks; backlog may execute without sleeping.
         }
         const auto wall=std::chrono::duration<double>(Clock::now()-start).count();
-        std::cout<<"[APEX-DUMMY-END] tracks="<<n<<std::endl;
+        if(!dryAdmission) std::cout<<"[APEX-DUMMY-END] tracks="<<n<<std::endl;
         memoryStage(n,"playback_complete");
         std::cout<<"[RC7.9-STAGES] tracks="<<n<<" engine_mean_us="<<engineUs/blocks<<" master_mean_us="<<masterUs/blocks<<" control_mean_us="<<controlUs/blocks<<" absolute_deadline_misses="<<deadlineMisses<<" max_start_late_us="<<maxStartLateUs<<std::endl;
         const auto frames=static_cast<long long>(transport.getPosition());
+        if(dryAdmission)
+        {
+            const auto resources=engine.getClipResourceCountsForTesting();
+            if(resources[2] || resources[3] || resources[5]) return 8;
+            if(referencePcm.size()!=candidatePcm.size() ||
+               referencePcm.size()!=2ULL*blocks*quantum ||
+               std::memcmp(referencePcm.data(),candidatePcm.data(),referencePcm.size()*sizeof(float))) return 9;
+            memoryStage(n,"dry_admission_playback");
+            std::cout<<"[RC7.11-DRY] bit_exact_pcm="<<candidatePcm.size()
+                     <<" heavy_cores=0 wall_seconds="<<wall<<" overruns="<<overruns
+                     <<" absolute_deadline_misses="<<deadlineMisses<<" PASS"<<std::endl;
+        }
         transport.stop();
         engine.releaseResources();
         memoryStage(n,"engine_released");
         std::sort(us.begin(),us.end());
         const auto pct=[&](double q){return us[static_cast<size_t>(q*(us.size()-1))];};
-        std::cout<<"[APEX-DUMMY] tracks="<<n<<" fx=0 rate="<<rate<<" block="<<quantum
+        std::cout<<(dryAdmission?"[RC7.11-DRY-TIMING] tracks=":"[APEX-DUMMY] tracks=")<<n<<" fx=0 rate="<<rate<<" block="<<quantum
                  <<" callbacks="<<blocks<<" frames="<<frames<<" wall_seconds="<<wall
                  <<" transport_seconds="<<double(frames)/rate<<" peak="<<peak
                  <<" p50_us="<<pct(.50)<<" p95_us="<<pct(.95)<<" p99_us="<<pct(.99)
