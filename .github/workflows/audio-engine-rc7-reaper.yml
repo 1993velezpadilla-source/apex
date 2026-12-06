@@ -1,0 +1,53 @@
+name: APEX RC7 REAPER portable Windows qualification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/audio-engine-rc7-reaper.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reaper-portable:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify original portable archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $page = Invoke-WebRequest -Uri 'https://www.mediafire.com/file/lesesf5dftbe8nc/reaperp.zip/file' -UseBasicParsing
+          $link = $page.Links | Where-Object { $_.id -eq 'downloadButton' } | Select-Object -First 1
+          if (-not $link) { throw 'MediaFire downloadButton missing' }
+          $uri = [uri]$link.href
+          if ($uri.Scheme -ne 'https' -or $uri.Host -notmatch '(^|\.)mediafire\.com$') { throw 'Unexpected download host' }
+          $zip = Join-Path $env:RUNNER_TEMP 'reaper.zip'
+          Invoke-WebRequest -Uri $uri.AbsoluteUri -OutFile $zip -UseBasicParsing
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "SHA256=$hash SIZE=$((Get-Item $zip).Length)"
+          if ($hash -ne 'b1267cbf5c820b5f96951107b4f0ffb4ad9fd4d25f170d0ed71679bac557ad79') { throw 'Original archive hash mismatch' }
+          $dest = Join-Path $env:RUNNER_TEMP 'rc7-reaper'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+          $exe = Join-Path $dest 'reaper/reaper.exe'
+          if (!(Test-Path $exe)) { throw 'Missing portable executable' }
+          $info = (Get-Item $exe).VersionInfo
+          Write-Host "REAPER version=$($info.ProductVersion) file=$($info.FileVersion)"
+          $bytes = [IO.File]::ReadAllBytes($exe)
+          $offset = [BitConverter]::ToInt32($bytes,60)
+          if ([BitConverter]::ToUInt32($bytes,$offset) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes,$offset+4) -ne 0x8664) { throw 'Expected x64 PE executable' }
+          Write-Host 'ARCHIVE AND WINDOWS X64 PE PASS'
+      - name: Portable process startup smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'rc7-reaper/reaper'
+          $p = Start-Process -FilePath (Join-Path $dir 'reaper.exe') -ArgumentList '-newinst','-nosplash' -WorkingDirectory $dir -PassThru
+          try {
+            Start-Sleep -Seconds 12
+            $p.Refresh()
+            if ($p.HasExited) { throw "REAPER exited early: $($p.ExitCode)" }
+            Write-Host "REAPER process alive PID=$($p.Id) CPU_seconds=$($p.CPU) working_set_bytes=$($p.WorkingSet64)"
+            Write-Host 'PROCESS STARTUP SMOKE PASS; not an audio render or real-time benchmark'
+          } finally {
+            if (!$p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
