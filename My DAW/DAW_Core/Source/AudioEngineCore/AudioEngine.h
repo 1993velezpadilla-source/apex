@@ -2663,12 +2663,8 @@ private:
 
         const double tau = 0.005;
         const float coeff = (float)(1.0 - std::exp(-1.0 / juce::jmax(1.0, sampleRate_ * tau)));
-        for (int s = 0; s < numSamples; ++s)
-        {
-            state.smoothedPan += (targetPan - state.smoothedPan) * coeff;
-            SoundEngine::ApexClipGainFadeCore::panGains(state.smoothedPan, bakedStereo,
-                clipPanLeftRamp_[(size_t)s], clipPanRightRamp_[(size_t)s]);
-        }
+        SoundEngine::ApexClipGainFadeCore::panRamp(state.smoothedPan, targetPan, coeff,
+            bakedStereo, clipPanLeftRamp_.data(), clipPanRightRamp_.data(), numSamples);
 
         return { clipPanLeftRamp_.data(), clipPanRightRamp_.data() };
     }
