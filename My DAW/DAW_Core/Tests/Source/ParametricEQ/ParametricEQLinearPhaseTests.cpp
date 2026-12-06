@@ -103,9 +103,50 @@ public:
         testWholeProcessorPairedTiming();
         testCompactAutomationLifecycleStress();
         testCompactAudibleAutomationAdoption();
+        testCompetitiveNarrowResponse();
     }
 
 private:
+    void testCompetitiveNarrowResponse()
+    {
+        beginTest ("Competitive Audit 006 fixed kernel narrow response characterization");
+        auto builder = std::make_unique<LinearPhaseKernelBuilder>();
+        auto kernels = std::make_unique<LinearPhaseKernels>();
+        constexpr double rate = 48000.0;
+        const auto measure = [&] (double hz)
+        {
+            std::complex<double> result {};
+            for (int i=0; i<kLinearPhaseKernelLength; ++i)
+                result += kernels->ll[static_cast<std::size_t>(i)]
+                    * std::polar (1.0, -2.0*kPi*hz*(i-kLinearPhaseLatencySamples)/rate);
+            return 20.0*std::log10 (std::max (1.0e-20, std::abs(result)));
+        };
+        for (const auto q : {1.0, 10.0})
+            for (const auto hz : {20.0,40.0,80.0,1000.0})
+            {
+                if (q==1.0 && hz==1000.0) continue;
+                const auto actualHz = hz==20.0 ? 20.068 : hz==80.0 ? 80.177 : hz;
+                std::array<BandSettings,kMaxBands> settings {};
+                settings[0]=ParametricEQTest::band(FilterShape::Bell,actualHz,6.0,q);
+                builder->build(settings,DesignMode::Realtime,rate,*kernels);
+                const auto gain=measure(hz);
+                expect (std::isfinite(gain));
+                logMessage("AUDIT006 center_hz="+juce::String(hz,3)
+                    +" actual_hz="+juce::String(actualHz,3)+" q="+juce::String(q,1)
+                    +" gain_db="+juce::String(gain,9)
+                    +" pdc="+juce::String(kLinearPhaseLatencySamples));
+                for (int i=0;i<129;++i)
+                {
+                    const auto f=hz*std::pow(4.0,(i-64)/64.0);
+                    const auto db=measure(f);
+                    expect(std::isfinite(db));
+                    logMessage("AUDIT006 point hz="+juce::String(hz,3)
+                        +" q="+juce::String(q,1)+" f="+juce::String(f,9)
+                        +" db="+juce::String(db,9));
+                }
+            }
+    }
+
     void testCompactDuplicatePublication()
     {
         beginTest ("compact FIR duplicate publication preserves exact history");
