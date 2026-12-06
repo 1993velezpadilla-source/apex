@@ -1,5 +1,9 @@
 """Windows REAPER Dummy Audio playback qualification. Fail closed on unknown UI."""
-import csv, json, math, pathlib, shutil, struct, subprocess, sys, time, wave
+import csv, json, math, pathlib, shutil, struct, subprocess, sys, time, wave, ctypes
+from ctypes import wintypes
+user32=ctypes.WinDLL('user32',use_last_error=True)
+user32.SendMessageW.argtypes=[wintypes.HWND,wintypes.UINT,wintypes.WPARAM,wintypes.LPARAM]
+user32.SendMessageW.restype=ctypes.c_ssize_t
 import psutil
 from pywinauto import Desktop
 exe=pathlib.Path(sys.argv[1]).resolve()
@@ -7,7 +11,8 @@ root=pathlib.Path(sys.argv[2]).resolve()
 root.mkdir(parents=True,exist_ok=True)
 for name in ("done.txt","failure.txt","active.tsv","device.tsv"):
     (root/name).unlink(missing_ok=True)
-for f in root.glob("case-*.tsv"): f.unlink()
+for pattern in ('case-*.tsv','ack-*.txt'):
+    for f in root.glob(pattern): f.unlink()
 shutil.copyfile(pathlib.Path(__file__).with_name("rc7_dummy_playback.lua"),root/"run.lua")
 rate=44100
 with wave.open(str(root/"input.wav"),"wb") as w:
@@ -45,15 +50,23 @@ def configure():
             combo=combos[0]
             option=next(s for s in combo.item_texts() if "dummy audio" in s.lower())
             combo.select(option)
-            time.sleep(.5)
+            if combo.selected_text()!=option: raise RuntimeError('Dummy selection not reflected in combo')
+            # Notify the actual parent dialog of selection; CB_SETCURSEL alone does not send CBN_SELCHANGE.
+            user32.SendMessageW(combo.parent().handle,0x0111,(1<<16)|combo.control_id(),combo.handle)
+            time.sleep(.75)
             children=win.descendants()
+            print('DUMMY CONTROLS',[(c.class_name(),c.control_id(),c.window_text()) for c in children],flush=True)
             for ident,value in ((1007,"44100"),(1009,"512")):
                 edits=[c for c in children if c.class_name()=="Edit" and c.control_id()==ident and c.is_visible()]
                 if len(edits)!=1: raise RuntimeError(f"Ambiguous dummy setting {ident}")
                 edits[0].set_edit_text(value)
-            b=button(children,"ok")
+                if edits[0].window_text()!=value: raise RuntimeError(f'Edit {ident} readback mismatch')
+            apply=button(children,'apply')
+            if apply: apply.click(); time.sleep(.75)
+            b=button(win.descendants(),"ok")
             if not b: raise RuntimeError("No unique preferences OK")
             b.click()
+            print('Dummy preferences applied; native API confirmation pending',flush=True)
             configured=True
             return
 try:
@@ -72,7 +85,10 @@ try:
     peak_rss=0
     rows=[]
     while time.monotonic()-start<240:
-        if (root/"failure.txt").exists(): raise RuntimeError((root/"failure.txt").read_text())
+        if (root/"failure.txt").exists():
+            device=root/'device.tsv'
+            if device.exists(): print('DEVICE RAW',repr(device.read_text()),flush=True)
+            raise RuntimeError((root/"failure.txt").read_text())
         if p.poll() is not None: raise RuntimeError("REAPER exited during playback")
         cpu=proc.cpu_times()
         snapshot=(time.monotonic(),cpu.user+cpu.system,proc.memory_info().rss)
@@ -95,6 +111,7 @@ try:
                 with (root/"matrix-verified.csv").open("w",newline="") as f:
                     writer=csv.DictWriter(f,fieldnames=row.keys());writer.writeheader();writer.writerows(rows)
                 last_completed=active
+                (root/f'ack-{active}.txt').write_text('OK')
                 active=None
         if (root/"done.txt").exists():
             if len(rows)!=12: raise RuntimeError(f"Missing rows: {len(rows)}")
