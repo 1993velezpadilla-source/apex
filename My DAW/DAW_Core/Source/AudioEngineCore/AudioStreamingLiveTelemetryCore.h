@@ -27,34 +27,45 @@ public:
     {
         U events=0, faultEvents=0, selectedEvents=0;
     };
+private:
+    // Value-owned TLS: no pointer to a stack scope is published. The owner
+    // identity is compared only, never dereferenced. Nested scopes restore
+    // their parent's complete state; no heap or synchronization.
+    struct ScopeState {
+        std::uintptr_t owner=0;
+        U depth=0;
+        CallbackSummary summary{};
+    };
+    static ScopeState& activeState() noexcept {
+        static thread_local ScopeState state{};
+        return state;
+    }
+public:
     class CallbackScope final
     {
     public:
         CallbackScope(const AudioStreamingLiveTelemetryCore* owner,bool enabled) noexcept
-            : owner_(owner),enabled_(enabled)
+            : enabled_(enabled)
         {
-            if(enabled_) { previous_=active_; active_=this; }
+            if(enabled_) {
+                auto& state=activeState();
+                previous_=state;
+                depth_=state.depth+1;
+                state={reinterpret_cast<std::uintptr_t>(owner),depth_,{}};
+            }
         }
-        ~CallbackScope() noexcept { if(enabled_) active_=previous_; }
+        ~CallbackScope() noexcept { if(enabled_) activeState()=previous_; }
         CallbackScope(const CallbackScope&)=delete;
         CallbackScope& operator=(const CallbackScope&)=delete;
-        CallbackSummary summary() const noexcept { return summary_; }
-    private:
-        friend class AudioStreamingLiveTelemetryCore;
-        void add(const Event& e) noexcept
-        {
-            ++summary_.events;
-            if(e.outcome==Outcome::selected) ++summary_.selectedEvents;
-            if(e.outcome==Outcome::busy || e.outcome==Outcome::rejected ||
-               e.outcome==Outcome::unavailable || e.outcome==Outcome::mismatch ||
-               e.outcome==Outcome::protectedFallback || e.missing || e.failed ||
-               e.padded || e.recoveryChunks || e.integrityFault)
-                ++summary_.faultEvents;
+        CallbackSummary summary() const noexcept {
+            if(!enabled_) return {};
+            const auto& state=activeState();
+            return state.depth==depth_?state.summary:CallbackSummary{};
         }
-        const AudioStreamingLiveTelemetryCore* owner_;
+    private:
         bool enabled_;
-        CallbackScope* previous_=nullptr;
-        CallbackSummary summary_{};
+        U depth_=0;
+        ScopeState previous_{};
     };
     struct Snapshot
     {
@@ -67,7 +78,17 @@ public:
     {
         const auto i=static_cast<std::size_t>(event.outcome);
         if(i>=outcomes)return;
-        if(active_ && active_->owner_==this) active_->add(event);
+        auto& scope=activeState();
+        if(scope.depth && scope.owner==reinterpret_cast<std::uintptr_t>(this)) {
+            auto& summary=scope.summary;
+            ++summary.events;
+            if(event.outcome==Outcome::selected) ++summary.selectedEvents;
+            if(event.outcome==Outcome::busy || event.outcome==Outcome::rejected ||
+               event.outcome==Outcome::unavailable || event.outcome==Outcome::mismatch ||
+               event.outcome==Outcome::protectedFallback || event.missing || event.failed ||
+               event.padded || event.recoveryChunks || event.integrityFault)
+                ++summary.faultEvents;
+        }
         calls_[i].fetch_add(1,std::memory_order_relaxed);
         if(event.outcome==Outcome::selected)selectedFrames_.fetch_add(event.frames,std::memory_order_relaxed);
         if(event.missing)missing_.fetch_add(event.missing,std::memory_order_relaxed);
@@ -91,7 +112,6 @@ public:
         return s;
     }
 private:
-    inline static thread_local CallbackScope* active_=nullptr;
     std::array<std::atomic<U>,outcomes> calls_{};
     std::atomic<U> selectedFrames_{0},missing_{0},failed_{0},padded_{0},recoveryChunks_{0},integrityFaults_{0},totalTicks_{0};
 };
