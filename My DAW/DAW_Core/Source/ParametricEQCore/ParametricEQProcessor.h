@@ -287,6 +287,14 @@ public:
     {
         return linearKernelGeneration_.load (std::memory_order_acquire);
     }
+    // Audio-owned diagnostics: call only between callbacks on the test thread.
+    bool isDenseKernelIdleForTesting() const noexcept
+    {
+        return compactFir_ && !kernelRebuildPending_ && !transitionActive_
+            && linearKernelRequest_.load(std::memory_order_acquire)==0
+            && !compactFir_->transitioning()
+            && compactFir_->generation()==linearKernelGeneration_.load(std::memory_order_acquire);
+    }
     bool isSpectralModeArmedForTesting() const noexcept
     {
         return spectralPreparedEnabled_.load (std::memory_order_acquire);
