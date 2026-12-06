@@ -8498,10 +8498,8 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
         rec.contextTrackCount = telemetry.trackCount;
         rec.contextGraphVersion = telemetry.graphVersion;
         const auto streamingSummary = streamingAudit.summary();
-        rec.streamingInlineScope = 1;
-        rec.streamingInlineEvents = streamingSummary.events;
-        rec.streamingInlineFaultEvents = streamingSummary.faultEvents;
-        rec.streamingInlineSelectedEvents = streamingSummary.selectedEvents;
+        rec.setStreamingInlineEvidence(streamingSummary.events, streamingSummary.faultEvents,
+                                       streamingSummary.selectedEvents);
         callbackAuditRing_.tryPush (rec);
         callbackAuditAccumulator_.add (rec);
     }
@@ -9193,6 +9191,7 @@ void MainComponent::inputWatchdogTick()
                 inlineEvidence->setProperty("scopedRecords", static_cast<juce::int64>(adaptiveAdmissionObserver_.inlineScopedRecords()));
                 inlineEvidence->setProperty("events", static_cast<juce::int64>(adaptiveAdmissionObserver_.inlineObservedEvents()));
                 inlineEvidence->setProperty("faultEvents", static_cast<juce::int64>(adaptiveAdmissionObserver_.inlineFaultEvents()));
+                inlineEvidence->setProperty("invalidRecords", static_cast<juce::int64>(adaptiveAdmissionObserver_.inlineInvalidRecords()));
                 inlineEvidence->setProperty("workerCoverageKnown", false);
                 inlineEvidence->setProperty("driverXRunCorrelationKnown", false);
                 inlineEvidence->setProperty("runtimeAuthorized", false);
