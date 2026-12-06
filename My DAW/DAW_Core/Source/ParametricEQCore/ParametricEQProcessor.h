@@ -452,7 +452,7 @@ private:
     class KernelWorker;
     std::unique_ptr<KernelWorker> kernelWorker_;
     bool compactFirRequested_ = true;
-    bool denseKernelRequested_ = false;
+    bool denseKernelRequested_ = true; // Audit 016 activation candidate only
     bool denseKernelActive_ = false; // latched during quiescent prepare
     bool failDenseKernelPrepare_ = false; // test-only, consumed at prepare
     std::unique_ptr<CompactFirRenderer<64>> compactFir_;
