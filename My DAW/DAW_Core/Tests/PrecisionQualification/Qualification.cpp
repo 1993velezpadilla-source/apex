@@ -165,6 +165,60 @@ int main(int argc,char** argv)
         require(argc==2 || argc==4,"Usage: PrecisionQualification output [--authorized-reference VST3-path]");
         const fs::path dir=fs::u8path(argv[1]); fs::create_directories(dir);
         std::cerr<<"QUALIFICATION_HOST_READY"<<std::endl;
+        if(argc==2)
+        // Final multi-instance serial callback qualification; no DSP changes.
+        {
+            std::ofstream stress(dir/"native-final-stress.csv");
+            stress<<"instances,rate,block,callbacks,p99_us,max_us,deadline_us,overruns,checksum\n";
+            for(int count:{32,64,128}) for(int block:{64,256,1024})
+            {
+                constexpr int rate=48000, callbacks=512;
+                std::vector<std::unique_ptr<Processor>> processors;
+                for(int i=0;i<count;++i) {
+                    auto p=std::make_unique<Processor>();
+                    nativeConfig(*p,i%14);
+                    if(i%14==0) nativeSet(*p,CleanTimingRefined,"On");
+                    if(i%14==10) nativeSet(*p,VocalCurveRefined,"On");
+                    p->setPlayConfigDetails(2,2,rate,block);
+                    p->setNonRealtime(false);
+                    p->prepareToPlay(rate,block);
+                    require(p->getLatencySamples()==0,"Stress latency");
+                    processors.push_back(std::move(p));
+                }
+                juce::AudioBuffer<float> dry(2,block), wet(2,block);
+                juce::MidiBuffer midi;
+                std::vector<double> times; times.reserve(callbacks);
+                double checksum=0; int overruns=0;
+                const double deadline=1e6*block/rate;
+                for(int k=0;k<callbacks;++k) {
+                    for(int j=0;j<block;++j) {
+                        float v=float((k%128<64?.65:.025)*std::sin(2*pi*523*(k*block+j)/rate));
+                        dry.setSample(0,j,v); dry.setSample(1,j,v*.8f);
+                    }
+                    double elapsed=0;
+                    for(auto& p:processors) {
+                        wet.copyFrom(0,0,dry,0,0,block); wet.copyFrom(1,0,dry,1,0,block);
+                        midi.clear();
+                        const auto start=Clock::now();
+                        p->processBlock(wet,midi);
+                        elapsed+=std::chrono::duration<double,std::micro>(Clock::now()-start).count();
+                        require(p->getLatencySamples()==0,"Stress latency changed");
+                        for(int ch=0;ch<2;++ch) for(int j=0;j<block;++j) {
+                            const float v=wet.getSample(ch,j);
+                            require(std::isfinite(v),"Stress nonfinite");
+                            checksum+=std::abs(double(v));
+                        }
+                    }
+                    if(k>=32) { times.push_back(elapsed); if(elapsed>deadline) ++overruns; }
+                }
+                for(auto& p:processors) p->releaseResources();
+                std::sort(times.begin(),times.end());
+                require(checksum>0 && std::isfinite(checksum),"Stress invalid output");
+                stress<<count<<','<<rate<<','<<block<<','<<times.size()<<','<<times[size_t(.99*(times.size()-1))]<<','<<times.back()<<','<<deadline<<','<<overruns<<','<<checksum<<'\n';
+            }
+            stress.flush(); require(bool(stress),"Stress report failed");
+            std::cout<<"NATIVE_FINAL_STRESS_COMPLETE cases=9"<<std::endl;
+        }
         if(argc==4 && std::string(argv[2])=="--vocal-curve")
         {
             std::ofstream csv(dir/"native-vocal-curve.csv");
