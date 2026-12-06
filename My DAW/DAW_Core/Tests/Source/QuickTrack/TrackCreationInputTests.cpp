@@ -4945,13 +4945,17 @@ public:
                 for(auto& t:threads)if(t.joinable())t.join();
             }
             ~PersistentPreparationPool(){shutdown();}
-            void dispatch(int n,std::function<void(int)> work){
+            void launch(int n,std::function<void(int)> work){
                 std::unique_lock<std::mutex> lock(mutex);
                 task=std::move(work);limit=n;remaining=n;++generation;
                 wake.notify_all();
+            }
+            void wait(){
+                std::unique_lock<std::mutex> lock(mutex);
                 done.wait(lock,[&]{return remaining==0;});
                 task={};
             }
+            void dispatch(int n,std::function<void(int)> work){launch(n,std::move(work));wait();}
         };
         const auto poolStart=Clock::now();
         PersistentPreparationPool pool;
@@ -4989,8 +4993,6 @@ public:
                     const int activeWorkers=std::min(count,workerCount);
                     const auto* const* sharedInput=input.getArrayOfReadPointers();
                     std::vector<double> workerTimes(static_cast<std::size_t>(activeWorkers),0.0);
-                    std::vector<std::thread> workers;
-                    workers.reserve(static_cast<std::size_t>(activeWorkers));
                     auto t=Clock::now();
                     pool.dispatch(activeWorkers,[&](int w){
                         const auto started=Clock::now();
@@ -5056,26 +5058,18 @@ public:
                     std::atomic<int> admissionLimit{activeWorkers};
                     int admissionChanges=0, quietBlocks=0;
                     std::vector<unsigned long long> jobs(activeWorkers,0);
-                    workers.clear();
-                    try {
-                        for(int w=0;w<activeWorkers;++w)
-                            workers.emplace_back([&,w](){
-                                float* dst[]{backgroundOut[w][0].data(),backgroundOut[w][1].data()};
-                                ready.fetch_add(1,std::memory_order_release);
-                                while(!stop.load(std::memory_order_acquire)){
-                                    if(w>=admissionLimit.load(std::memory_order_acquire)){
-                                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                                        continue;
-                                    }
-                                    background[w]->processBlock(bgInput,dst,2,frames,backgroundParams);
-                                    ++jobs[w];
-                                }
-                            });
-                    } catch (...) {
-                        stop.store(true,std::memory_order_release);
-                        for(auto& worker:workers)if(worker.joinable())worker.join();
-                        throw;
-                    }
+                    pool.launch(activeWorkers,[&](int w){
+                        float* dst[]{backgroundOut[w][0].data(),backgroundOut[w][1].data()};
+                        ready.fetch_add(1,std::memory_order_release);
+                        while(!stop.load(std::memory_order_acquire)){
+                            if(w>=admissionLimit.load(std::memory_order_acquire)){
+                                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                                continue;
+                            }
+                            background[w]->processBlock(bgInput,dst,2,frames,backgroundParams);
+                            ++jobs[w];
+                        }
+                    });
                     while(ready.load(std::memory_order_acquire)!=activeWorkers)std::this_thread::yield();
                     std::array<double,64> loadedSamples{};
                     int loadedMisses=0;
@@ -5100,7 +5094,7 @@ public:
                         compare();
                     }
                     stop.store(true,std::memory_order_release);
-                    for(auto& worker:workers)worker.join();
+                    pool.wait();
                     unsigned long long completedJobs=0;
                     for(auto n:jobs)completedJobs+=n;
                     expectEquals(failures,0);
