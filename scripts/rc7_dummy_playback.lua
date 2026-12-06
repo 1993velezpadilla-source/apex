@@ -7,7 +7,8 @@ local function write(name,s)
 end
 local function info(key) local ok,v=R.GetAudioDeviceInfo(key); if ok then return v end return "" end
 local cases={}
-for _,n in ipairs({1,8,16,32,64,128}) do for _,fx in ipairs({0,2}) do cases[#cases+1]={n,fx} end end
+local fxCounts=os.getenv('APEX_MATCHED_DRY')=='1' and {0} or {0,2}
+for _,n in ipairs({1,8,16,32,64,128}) do for _,fx in ipairs(fxCounts) do cases[#cases+1]={n,fx} end end
 local i=0
 local function fail(msg) write("failure.txt",tostring(msg)); R.OnStopButton() end
 local function start()
