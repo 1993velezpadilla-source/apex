@@ -107,6 +107,12 @@ struct CallbackAuditRecord
     uint32_t contextTrackCount = 0;
     uint64_t contextGraphVersion = 0;
     std::array<int64_t, (size_t) kCallbackAuditStageCount> stageTicks {};
+    // Partial evidence: only synchronous Hermite bridge events on the
+    // owning callback thread; neither workers nor driver xruns are covered.
+    uint64_t streamingInlineEvents = 0;
+    uint64_t streamingInlineFaultEvents = 0;
+    uint64_t streamingInlineSelectedEvents = 0;
+    uint8_t streamingInlineScope = 0;
 };
 
 static_assert (std::is_trivially_copyable<CallbackAuditRecord>::value,
