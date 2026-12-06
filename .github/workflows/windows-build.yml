@@ -192,6 +192,24 @@ jobs:
             New-Item -ItemType Directory -Force -Path $env:APEX_TEST_VISUAL_ROOT | Out-Null
           }
           .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
+      - name: RC7.7 production engine paced Dummy playback
+        if: startsWith(github.head_ref, 'research/rea-v1-45-27-native-fixtures-v1-46-rc7-3') || startsWith(github.ref_name, 'research/rea-v1-45-27-native-fixtures-v1-46-rc7-3')
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'apex-dummy-playback'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $wav = Join-Path $dir 'input.wav'
+          python -c "import wave,struct,math,sys; w=wave.open(sys.argv[1],'wb'); w.setparams((1,2,44100,44100*12,'NONE','not compressed')); w.writeframes(b''.join(struct.pack('<h',round(100*math.sin(2*math.pi*440*i/44100))) for i in range(44100*12))); w.close()" $wav
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Join-Path (Get-Location) 'Tests/Builds/VisualStudio2026/x64/Release/ConsoleApp/APEXTests.exe'
+          if (!(Test-Path -LiteralPath $exe)) { throw 'APEXTests Release missing' }
+          & $exe "--dummy-playback-wav=$wav" 2>&1 | Tee-Object -FilePath (Join-Path $dir 'apex-dummy.log')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always() && (startsWith(github.head_ref, 'research/rea-v1-45-27-native-fixtures-v1-46-rc7-3') || startsWith(github.ref_name, 'research/rea-v1-45-27-native-fixtures-v1-46-rc7-3'))
+        with:
+          name: apex-dummy-playback-evidence
+          path: ${{ runner.temp }}/apex-dummy-playback/apex-dummy.log
       - name: Source audit - after-tests
         if: startsWith(github.head_ref, 'research/rea-v1-45-21') || startsWith(github.ref_name, 'research/rea-v1-45-21') || startsWith(github.head_ref, 'research/rea-v1-45-22') || startsWith(github.ref_name, 'research/rea-v1-45-22') || startsWith(github.head_ref, 'research/rea-v1-45-26') || startsWith(github.ref_name, 'research/rea-v1-45-26') || startsWith(github.head_ref, 'research/rea-v1-45-27') || startsWith(github.ref_name, 'research/rea-v1-45-27')
         run: .\Scripts\audit_ci_source.ps1 -Stage after-tests

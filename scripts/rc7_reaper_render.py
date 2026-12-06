@@ -1,5 +1,31 @@
 """Real REAPER offline render qualification; no APEX timing comparison yet."""
-import sys, pathlib, wave, math, struct, subprocess, time, json, base64
+import sys, pathlib, wave, math, struct, subprocess, time, json, base64, ctypes
+from ctypes import wintypes
+user32=ctypes.windll.user32
+ENUM=ctypes.WINFUNCTYPE(wintypes.BOOL,wintypes.HWND,wintypes.LPARAM)
+def windows_for(pid):
+    result=[]
+    @ENUM
+    def visit(hwnd, _):
+        owner=wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd,ctypes.byref(owner))
+        if owner.value==pid and user32.IsWindowVisible(hwnd):
+            title=ctypes.create_unicode_buffer(1024)
+            user32.GetWindowTextW(hwnd,title,1024)
+            children=[]
+            @ENUM
+            def child(h, _):
+                label=ctypes.create_unicode_buffer(1024)
+                cls=ctypes.create_unicode_buffer(128)
+                user32.GetWindowTextW(h,label,1024)
+                user32.GetClassNameW(h,cls,128)
+                children.append((int(h),cls.value,label.value,user32.IsWindowEnabled(h)))
+                return True
+            user32.EnumChildWindows(hwnd,child,0)
+            result.append((int(hwnd),title.value,children))
+        return True
+    user32.EnumWindows(visit,0)
+    return result
 exe=pathlib.Path(sys.argv[1]).resolve()
 root=pathlib.Path(sys.argv[2]).resolve()
 root.mkdir(parents=True,exist_ok=True)
@@ -35,8 +61,29 @@ def run_case(rate, tracks):
     expected_bytes=frames*4
     stable=0
     last_size=-1
+    seen=set()
+    confirmed=False
+    device_declined=False
     try:
         while time.perf_counter()-start<90:
+            for hwnd,title,children in windows_for(p.pid):
+                key=(title,str(children))
+                if key not in seen:
+                    seen.add(key)
+                    print(json.dumps(dict(window=title,controls=children)),flush=True)
+                if title.strip().casefold()=="portable installation" and not confirmed:
+                    buttons=[h for h,cls,label,enabled in children if cls.casefold()=="button" and enabled and label.replace("&","").strip().casefold() in ("yes","ok","continue")]
+                    if len(buttons)==1:
+                        user32.PostMessageW(buttons[0],0x00F5,0,0)
+                        confirmed=True
+                        print("Acknowledged exact portable installation dialog",flush=True)
+                if title.strip().casefold()=="reaper" and not device_declined and any(cls.casefold()=="static" and "You have not yet selected an audio device." in label and "Would you like to select your audio device driver now" in label for _,cls,label,_ in children):
+                    buttons=[h for h,cls,label,enabled in children if cls.casefold()=="button" and enabled and label.replace("&","").strip().casefold()=="no"]
+                    if len(buttons)==1:
+                        if not user32.PostMessageW(buttons[0],0x00F5,0,0):
+                            raise RuntimeError("Could not post exact device dialog response")
+                        device_declined=True
+                        print("Declined optional physical audio device selection for offline render",flush=True)
             if out.exists():
                 size=out.stat().st_size
                 try:
