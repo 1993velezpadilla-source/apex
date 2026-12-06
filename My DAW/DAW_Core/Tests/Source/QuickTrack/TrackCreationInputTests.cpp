@@ -4940,8 +4940,10 @@ public:
                         core.processBlock(in,dst,2,frames,p);
                     };
                     auto us=[](Clock::duration d){return std::chrono::duration<double,std::micro>(d).count();};
-                    for(int k=0;k<count;++k)process(*prepared[k],cached[k],input.getArrayOfReadPointers());
                     auto t=Clock::now();
+                    for(int k=0;k<count;++k)process(*prepared[k],cached[k],input.getArrayOfReadPointers());
+                    const double preparation=us(Clock::now()-t);
+                    t=Clock::now();
                     for(int k=0;k<count;++k)process(*live[k],a[k],input.getArrayOfReadPointers());
                     const double fallback=us(Clock::now()-t);
                     t=Clock::now();
@@ -4979,6 +4981,7 @@ public:
                     std::sort(samples.begin(),samples.end());
                     logMessage("[PLAYLIST-RECOVERY-MULTI] rate="+juce::String(rate,0)
                         +" frames="+juce::String(frames)+" count="+juce::String(count)
+                        +" preparation_us="+juce::String(preparation,3)
                         +" fallback_us="+juce::String(fallback,3)+" cached_copy_us="+juce::String(copy,3)
                         +" continuation_max_us="+juce::String(continuation,3)
                         +" continuation_p50_us="+juce::String(samples[31],3)
@@ -4986,6 +4989,8 @@ public:
                         +" continuation_p99_us="+juce::String(samples[63],3)
                         +" deadline_misses="+juce::String(deadlineMisses)
                         +" continuation_samples="+juce::String(sampleIndex)
+                        +" fallback_over_budget="+juce::String(fallback>budgetUs?1:0)
+                        +" cached_copy_over_budget="+juce::String(copy>budgetUs?1:0)
                         +" budget_us="+juce::String(budgetUs,3)
                         +" compared="+juce::String(compared)+" failures="+juce::String(failures));
                 }
