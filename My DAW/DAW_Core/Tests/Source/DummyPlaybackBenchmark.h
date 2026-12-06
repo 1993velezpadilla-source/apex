@@ -63,6 +63,78 @@ inline void memoryStage(int n,const char* stage)
     juce::ignoreUnused(n,stage);
 #endif
 }
+// Isolated owner-thread preparation; retain all groups simultaneously to
+// avoid freeing one group's heap into the allocator before measuring the next.
+inline void isolatePrewarmMemory()
+{
+    constexpr int n=128;
+    constexpr double rate=44100.0;
+    constexpr int block=512;
+    std::vector<std::unique_ptr<ArrangementEditor::PitchSmootherCore>> smooth;
+    std::vector<std::unique_ptr<ArrangementEditor::ClipIndependentPitchCore>> pitch;
+    std::vector<std::unique_ptr<ArrangementEditor::TimePitchDSPCore>> timePitch;
+    std::vector<std::unique_ptr<APEX::TapeStop::ProcessorCore>> tape;
+    smooth.reserve(n); pitch.reserve(n); timePitch.reserve(n); tape.reserve(n);
+    memoryStage(n,"isolated_begin");
+    for(int i=0;i<n;++i)
+    {
+        auto x=std::make_unique<ArrangementEditor::PitchSmootherCore>();
+        x->prepare(rate,0.050); smooth.push_back(std::move(x));
+    }
+    memoryStage(n,"isolated_smoother");
+    for(int i=0;i<n;++i)
+    {
+        auto x=std::make_unique<ArrangementEditor::ClipIndependentPitchCore>();
+        x->prepare(rate,block,2); pitch.push_back(std::move(x));
+    }
+    memoryStage(n,"isolated_independent_pitch");
+    for(int i=0;i<n;++i)
+    {
+        auto x=std::make_unique<ArrangementEditor::TimePitchDSPCore>();
+        x->prepare(rate,block); timePitch.push_back(std::move(x));
+    }
+    memoryStage(n,"isolated_time_pitch");
+    for(int i=0;i<n;++i)
+    {
+        auto x=std::make_unique<APEX::TapeStop::ProcessorCore>();
+        x->prepare(rate,block,2); tape.push_back(std::move(x));
+    }
+    memoryStage(n,"isolated_tape_stop");
+    std::cout<<"[RC7.10-PREWARM] smoother="<<smooth.size()<<" independent_pitch="<<pitch.size()
+             <<" time_pitch="<<timePitch.size()<<" tape_stop="<<tape.size()<<std::endl;
+}
+// ABBA microbenchmark in the same process: compare original loop versus fast
+// path on identical changing and stable pan cases. Volatile output sink prevents
+// dead-code elimination; this is a kernel test, not a DAW speed measurement.
+inline void comparePanKernels()
+{
+    using Clock=std::chrono::steady_clock;
+    using Core=DAW::SoundEngine::ApexClipGainFadeCore;
+    constexpr int count=512, iterations=16384;
+    std::array<float,count> l{},r{};
+    volatile float sink=0;
+    const float coeff=float(1.0-std::exp(-1.0/(44100.0*0.005)));
+    for(bool moving : {false,true})
+    for(bool fast : {false,true,true,false})
+    {
+        const auto begin=Clock::now();
+        for(int i=0;i<iterations;++i)
+        {
+            const float target=float(i%101-50)/50.0f;
+            float smoothed=moving ? -target : target;
+            if(fast) Core::panRamp(smoothed,target,coeff,false,l.data(),r.data(),count);
+            else for(int j=0;j<count;++j)
+            {
+                smoothed+=(target-smoothed)*coeff;
+                Core::panGains(smoothed,false,l[j],r[j]);
+            }
+            sink=sink+l[(i*17)%count]+r[(i*31)%count]+smoothed;
+        }
+        const auto elapsed=std::chrono::duration<double,std::micro>(Clock::now()-begin).count();
+        std::cout<<"[RC7.10-PAN-ABBA] moving="<<moving<<" fast="<<fast
+                 <<" mean_block_us="<<elapsed/iterations<<" sink="<<sink<<std::endl;
+    }
+}
 inline int run(const juce::File& wav)
 {
     if(!verifyPanRamp()) return 6;
@@ -170,6 +242,8 @@ inline int run(const juce::File& wav)
                  <<" engine_overruns="<<overruns<<" late_starts="<<late<<" nonfinite="<<nonfinite<<std::endl;
         if(frames!=static_cast<long long>(blocks)*quantum || peak<=0.0 || nonfinite!=0) return 5;
     }
+    isolatePrewarmMemory();
+    comparePanKernels();
     std::cout<<"APEX DUMMY ENGINE PLAYBACK PASS (not physical device or full application callback)"<<std::endl;
     return 0;
 }
