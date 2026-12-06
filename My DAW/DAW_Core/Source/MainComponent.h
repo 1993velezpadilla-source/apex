@@ -67,6 +67,7 @@
 #include "DrumSamplerCore/DrumSamplerEngine.h"
 #include "PatternManagerCore/PatternManagerCore.h"
 #include "DiagnosticsCore/CallbackAuditCore.h"
+#include "DiagnosticsCore/AdaptiveAdmissionTelemetry.h"
 #include "Bubblegum/QuickSendModeCore.h"
 
 namespace DAW { class PianoRollWindow; }
@@ -550,6 +551,8 @@ private:
     uint64_t callbackAuditSequence_ = 0;
     CallbackAuditRing<1024> callbackAuditRing_;
     CallbackAuditAccumulator callbackAuditAccumulator_;
+    // Consumed only on the message thread, never by the audio producer.
+    apex::streaming::AdaptiveAdmissionLiveObserver adaptiveAdmissionObserver_;
     juce::String callbackAuditOutputPath_;
     int64_t callbackAuditLastDrainTicks_ = 0;
     double callbackAuditDrainIntervalSeconds_ = 5.0;

@@ -46,5 +46,26 @@ int main() {
     bridge.configure(true,true,64,8);
     check(bridge.consume(r,true,false,true,false)==S::cooldown);
     check(!bridge.runtimeAuthorized());
+    apex::streaming::AdaptiveAdmissionLiveObserver live;
+    check(live.observedRecords()==0 && live.current()==S::blocked);
+    CallbackAuditRing<16> ring;
+    r.streamGeneration=10; r.numSamples=64; r.durationTicks=100; r.periodTicks=1000;
+    // The production observer consumes the existing SPSC drain, not the audio thread.
+    for(unsigned i=0;i<10000;++i) {
+        r.sequence=i;
+        check(ring.tryPush(r));
+        CallbackAuditRecord drained;
+        check(ring.tryPop(drained));
+        live.consume(drained);
+        check(live.current()==S::blocked);
+    }
+    check(live.observedRecords()==10000 && live.observedGeneration()==10);
+    r.sequence=0; r.streamGeneration=11; r.numSamples=128;
+    live.consume(r);
+    check(live.observedRecords()==1 && live.observedGeneration()==11);
+    r.sequence=2; r.deadlineMiss=1; r.durationTicks=2000;
+    live.consume(r);
+    check(live.observedRecords()==2 && live.current()==S::blocked);
+    check(!live.runtimeAuthorized());
     std::puts("Adaptive admission shadow policy PASS");
 }
