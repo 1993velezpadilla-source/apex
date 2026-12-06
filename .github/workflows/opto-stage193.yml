@@ -1,0 +1,27 @@
+name: Opto Stage 193 direct high gain decision gate
+on:
+  push:
+    branches: [research/stage116-la2a-silver-rea-bridge]
+    paths: ['.github/workflows/opto-stage193.yml','tools/apex-analysis/opto-stage193-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: bash
+        run: |
+          set -euo pipefail
+          python tools/apex-analysis/opto-stage189-generate.py generated/stage189-generated.h
+          g++ -O2 -std=c++17 -Wall -Wextra -Werror -Igenerated -Itools/apex-analysis -I"My DAW/DAW_Core/Source/CompressorCore" tools/apex-analysis/opto-stage193-test.cpp -o stage193.exe
+          python tools/apex-analysis/opto-stage193-compare.py ./stage193.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage193-direct-gain-metrics
+          path: stage193-metrics.json
+          if-no-files-found: error

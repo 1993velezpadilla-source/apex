@@ -1,0 +1,3 @@
+# Stage193 direct high gain decision gate
+
+Stage192 musical gate passed within 0.05 dB, but the combined candidate is slightly worse than Stage180 on the intense vocal. Test 15 already captured direct Silver gain-threshold rows (+16/+19/+22 dB, normalized PR0/.25, -30/-12/-6 dBFS). Four native models per row, 60 renders. Validate harness parity against Stage182 historical measurements with 0.15 dB tolerance on H1-H3; fail on mismatch. THD15 diagnostic only. Gate reports whether residual worsens any H1-H3 error by more than .1 dB versus Stage189. No production activation. Known direct data, not fresh capture or independent validation. Stage192 remains experimental regardless of public music gate.
