@@ -5015,6 +5015,8 @@ public:
                     const float* bgInput[]{input.getReadPointer(0)+pre+frames,input.getReadPointer(1)+pre+frames};
                     std::atomic<bool> stop{false};
                     std::atomic<int> ready{0};
+                    std::atomic<int> admissionLimit{activeWorkers};
+                    int admissionChanges=0, quietBlocks=0;
                     std::vector<unsigned long long> jobs(activeWorkers,0);
                     workers.clear();
                     try {
@@ -5023,6 +5025,10 @@ public:
                                 float* dst[]{backgroundOut[w][0].data(),backgroundOut[w][1].data()};
                                 ready.fetch_add(1,std::memory_order_release);
                                 while(!stop.load(std::memory_order_acquire)){
+                                    if(w>=admissionLimit.load(std::memory_order_acquire)){
+                                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                                        continue;
+                                    }
                                     background[w]->processBlock(bgInput,dst,2,frames,backgroundParams);
                                     ++jobs[w];
                                 }
@@ -5043,6 +5049,16 @@ public:
                         const double elapsed=us(Clock::now()-started);
                         loadedSamples[static_cast<std::size_t>(block)]=elapsed;
                         if(elapsed>budgetUs)++loadedMisses;
+                        const int limit=admissionLimit.load(std::memory_order_relaxed);
+                        if(elapsed>budgetUs*0.8){
+                            quietBlocks=0;
+                            if(limit>0){admissionLimit.store(limit-1,std::memory_order_release);++admissionChanges;}
+                        } else if(elapsed<budgetUs*0.5){
+                            if(++quietBlocks>=8){
+                                quietBlocks=0;
+                                if(limit<activeWorkers){admissionLimit.store(limit+1,std::memory_order_release);++admissionChanges;}
+                            }
+                        } else quietBlocks=0;
                         compare();
                     }
                     stop.store(true,std::memory_order_release);
@@ -5059,6 +5075,8 @@ public:
                         +" loaded_p50_us="+juce::String(loadedSamples[31],3)
                         +" loaded_p95_us="+juce::String(loadedSamples[60],3)
                         +" loaded_p99_us="+juce::String(loadedSamples[63],3)
+                        +" admission_limit="+juce::String(admissionLimit.load())
+                        +" admission_changes="+juce::String(admissionChanges)
                         +" loaded_deadline_misses="+juce::String(loadedMisses)
                         +" budget_us="+juce::String(budgetUs,3)
                         +" compared="+juce::String(compared)+" failures="+juce::String(failures));
