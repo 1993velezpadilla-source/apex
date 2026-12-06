@@ -4998,6 +4998,71 @@ public:
                     }
                     expectEquals(failures,0);
                     expectEquals(compared,count*2*frames*65);
+                    // Independent background cores; no shared mutable DSP state.
+                    std::vector<std::unique_ptr<Core>> background;
+                    std::vector<Stereo> backgroundOut(activeWorkers);
+                    for(int w=0;w<activeWorkers;++w){
+                        background.push_back(std::make_unique<Core>());
+                        background.back()->prepare(rate,512,2);
+                    }
+                    auto backgroundParams=p;
+                    backgroundParams.startupPreRollSamples=pre;
+                    for(int w=0;w<activeWorkers;++w){
+                        float* dst[]{backgroundOut[w][0].data(),backgroundOut[w][1].data()};
+                        background[w]->processBlock(sharedInput,dst,2,frames,backgroundParams);
+                    }
+                    backgroundParams.startupPreRollSamples=0;
+                    const float* bgInput[]{input.getReadPointer(0)+pre+frames,input.getReadPointer(1)+pre+frames};
+                    std::atomic<bool> stop{false};
+                    std::atomic<int> ready{0};
+                    std::vector<unsigned long long> jobs(activeWorkers,0);
+                    workers.clear();
+                    try {
+                        for(int w=0;w<activeWorkers;++w)
+                            workers.emplace_back([&,w](){
+                                float* dst[]{backgroundOut[w][0].data(),backgroundOut[w][1].data()};
+                                ready.fetch_add(1,std::memory_order_release);
+                                while(!stop.load(std::memory_order_acquire)){
+                                    background[w]->processBlock(bgInput,dst,2,frames,backgroundParams);
+                                    ++jobs[w];
+                                }
+                            });
+                    } catch (...) {
+                        stop.store(true,std::memory_order_release);
+                        for(auto& worker:workers)if(worker.joinable())worker.join();
+                        throw;
+                    }
+                    while(ready.load(std::memory_order_acquire)!=activeWorkers)std::this_thread::yield();
+                    std::array<double,64> loadedSamples{};
+                    int loadedMisses=0;
+                    for(int block=0;block<64;++block){
+                        const float* next[]{input.getReadPointer(0)+pre+block*frames,input.getReadPointer(1)+pre+block*frames};
+                        for(int k=0;k<count;++k)process(*live[k],a[k],next);
+                        const auto started=Clock::now();
+                        for(int k=0;k<count;++k)process(*prepared[k],b[k],next);
+                        const double elapsed=us(Clock::now()-started);
+                        loadedSamples[static_cast<std::size_t>(block)]=elapsed;
+                        if(elapsed>budgetUs)++loadedMisses;
+                        compare();
+                    }
+                    stop.store(true,std::memory_order_release);
+                    for(auto& worker:workers)worker.join();
+                    unsigned long long completedJobs=0;
+                    for(auto n:jobs)completedJobs+=n;
+                    expectEquals(failures,0);
+                    expectEquals(compared,count*2*frames*129);
+                    std::sort(loadedSamples.begin(),loadedSamples.end());
+                    logMessage("[PLAYLIST-RECOVERY-CONTENTION] rate="+juce::String(rate,0)
+                        +" frames="+juce::String(frames)+" count="+juce::String(count)
+                        +" workers="+juce::String(activeWorkers)
+                        +" background_blocks="+juce::String(static_cast<juce::int64>(completedJobs))
+                        +" loaded_p50_us="+juce::String(loadedSamples[31],3)
+                        +" loaded_p95_us="+juce::String(loadedSamples[60],3)
+                        +" loaded_p99_us="+juce::String(loadedSamples[63],3)
+                        +" loaded_deadline_misses="+juce::String(loadedMisses)
+                        +" budget_us="+juce::String(budgetUs,3)
+                        +" compared="+juce::String(compared)+" failures="+juce::String(failures));
+
                     std::sort(samples.begin(),samples.end());
                     logMessage("[PLAYLIST-RECOVERY-MULTI] rate="+juce::String(rate,0)
                         +" frames="+juce::String(frames)+" count="+juce::String(count)
