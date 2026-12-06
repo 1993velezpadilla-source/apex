@@ -64,7 +64,7 @@ public:
         }
         // Positive inline faults are diagnostic; absent faults are not
         // evidence of worker coverage or a clean device callback.
-        telemetry.consume(r, false, false, false, r.streamingInlineFaultEvents != 0);
+        telemetry.consume(r, false, false, false, false);
     }
     std::uint64_t observedRecords() const noexcept { return records; }
     std::uint64_t inlineScopedRecords() const noexcept { return inlineScoped; }
