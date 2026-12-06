@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iostream>
 #include "WindowsCrashDiagnostics.h"
+#include "DummyPlaybackBenchmark.h"
 
 // Force-link the Opto host suite even when MSVC Release enables LTCG.
 // Without this anchor, --category=APEX.Compressor may report zero tests.
@@ -108,6 +109,8 @@ int main (int argc, char** argv)
     // deletes process-wide DeletedAtShutdown singletons (including Theme),
     // leaving later suites with dangling singleton references.
     juce::ScopedJuceInitialiser_GUI guiLifetime;
+    if (args.containsOption ("--dummy-playback-wav"))
+        return ApexDummyBenchmark::run(juce::File(args.getValueForOption("--dummy-playback-wav")));
 
     // Explicit capture of the REAL APEX Tune Live JUCE editor. There is no
     // Photoshop/mock-up/hand-painted approximation here: this calls the
