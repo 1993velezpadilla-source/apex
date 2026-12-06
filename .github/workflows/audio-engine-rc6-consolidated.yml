@@ -1,0 +1,52 @@
+name: APEX RC6 consolidated qualification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/audio-engine-rc6-consolidated.yml'
+      - 'My DAW/DAW_Core/Source/DiagnosticsCore/**'
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/**'
+      - 'My DAW/DAW_Core/Tests/Research/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Exact revision and strict native research
+        shell: pwsh
+        run: |
+          git rev-parse HEAD
+          $tests = @('AudioStreamingAdaptiveAdmissionTests','StreamingWorkerEvidenceTests')
+          foreach ($test in $tests) {
+            $source = "My DAW/DAW_Core/Tests/Research/$test.cpp"
+            & cl.exe /nologo /std:c++17 /O2 /EHsc /W4 /WX $source "/Fe:$test.exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "./$test.exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+  linux:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [release, asan-ubsan, tsan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exact revision and strict native research
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          case "${{ matrix.mode }}" in
+            release) flags=(-O3);;
+            asan-ubsan) flags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all);;
+            tsan) flags=(-O1 -g -fsanitize=thread -fno-omit-frame-pointer -fno-pie -no-pie);;
+          esac
+          export TSAN_OPTIONS=halt_on_error=1
+          for test in AudioStreamingAdaptiveAdmissionTests StreamingWorkerEvidenceTests; do
+            g++ -std=c++17 -Wall -Wextra -Werror -pthread "${flags[@]}" "My DAW/DAW_Core/Tests/Research/$test.cpp" -o "/tmp/$test"
+            "/tmp/$test"
+          done
