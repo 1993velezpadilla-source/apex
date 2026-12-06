@@ -110,9 +110,78 @@ public:
         testDensePrepareFallback();
         testDenseDefaultActivation();
         testDenseDefaultSideResponse();
+        testDenseRealtimeAdoptionTiming();
     }
 
 private:
+    void testDenseRealtimeAdoptionTiming()
+    {
+        beginTest("Audit 016.3 paced realtime adoption benchmark");
+        for(const double rate : {44100.,48000.,96000.,192000.})
+        for(const int size : {64,128,512})
+        for(const bool dense : {false,true})
+        {
+            auto p=std::make_unique<Processor>();
+            p->setDenseKernelForTesting(dense);
+            const double frequency=rate*12./512.;
+            enableBell(*p,0,static_cast<float>(frequency),0.f,2.f);
+            p->prepareToPlay(rate,size);
+            expect(ParametricEQTest::requestLinearPhaseAndSettle(*p));
+            juce::AudioBuffer<float> buffer(2,size);
+            juce::MidiBuffer midi;
+            const double budgetMs=1000.*size/rate;
+            std::vector<double> callbackUs,adoptionMs;
+            int misses=0;
+            auto drain=[&](bool record){
+                const auto start=juce::Time::getMillisecondCounterHiRes();
+                double next=start;
+                do {
+                    buffer.clear();
+                    const auto t=juce::Time::getMillisecondCounterHiRes();
+                    p->processBlock(buffer,midi);
+                    const auto elapsed=juce::Time::getMillisecondCounterHiRes()-t;
+                    if(record){
+                        callbackUs.push_back(elapsed*1000.);
+                        if(elapsed>budgetMs) ++misses;
+                    }
+                    if(p->isDenseKernelIdleForTesting()){
+                        if(record) adoptionMs.push_back(juce::Time::getMillisecondCounterHiRes()-start);
+                        return true;
+                    }
+                    next+=budgetMs;
+                    while(juce::Time::getMillisecondCounterHiRes()<next)
+                        juce::Thread::yield();
+                }while(juce::Time::getMillisecondCounterHiRes()-start<10000.);
+                return false;
+            };
+            expect(drain(false),"initial adoption");
+            expect(p->isDenseKernelActiveForTesting()==dense);
+            for(float gain : {6.f,-6.f,3.f,-3.f,0.f,8.f,-8.f,2.f})
+            {
+                const auto gen=p->linearKernelGenerationForTesting();
+                setUnits(*p,parameterIndex(0,BandParameterOffset::Gain),gain);
+                expect(drain(true),"paced edit adoption");
+                expect(p->linearKernelGenerationForTesting()!=gen);
+                expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+            }
+            processSilence(*p,64,size);
+            expectWithinAbsoluteError(measuredLevelDb(*p,rate,frequency,.03,32,512),2.0,.1);
+            auto percentile=[](std::vector<double>& v,double q){
+                if(v.empty()) return -1.;
+                std::sort(v.begin(),v.end());
+                return v[static_cast<std::size_t>(std::ceil(q*v.size()))-1];
+            };
+            logMessage("AUDIT0163 rate="+juce::String(rate,0)+" buffer="+juce::String(size)
+                +" dense="+juce::String(int(dense))+" edits="+juce::String(int(adoptionMs.size()))
+                +" adoption_p50_ms="+juce::String(percentile(adoptionMs,.5),3)
+                +" adoption_max_ms="+juce::String(percentile(adoptionMs,1.),3)
+                +" callback_p99_us="+juce::String(percentile(callbackUs,.99),3)
+                +" callback_max_us="+juce::String(percentile(callbackUs,1.),3)
+                +" budget_us="+juce::String(budgetMs*1000.,3)+" misses="+juce::String(misses));
+            p->releaseResources();
+        }
+    }
+
     void testDenseDefaultSideResponse()
     {
         beginTest("Audit 016.1 default dense SIDE response against audible gain target");
