@@ -1,0 +1,9 @@
+# Prism EQ / Pro-Q 4 paired benchmark
+
+Status: protocol only; external binary and measurements pending.
+
+Use a licensed or official evaluation Pro-Q 4 installation, never commit the binary or license. Record exact version, SHA256, CPU, OS, power profile, host build and plugin format. Use the same Release VST3 host for both plugins; do not compare native processor timings to hosted timings. Disable GUI and analyzer for baseline; test GUI separately. Match bell frequencies, gain, measured bandwidth, routing, phase mode and latency class; report actual latency and frequency response, do not silently equate unlike modes. Disable dynamic EQ, auto gain and saturation where applicable.
+
+Initial matrix: stereo, 48 kHz, 64 samples, 24 bells, 1 instance. Then rates 44100/48000/96000/192000, buffers 32/64/128/256/512, bands 1/6/12/24, instances 1/8/16/32/64. Separate mono/stereo/Mid-Side and phase modes. Mark unsupported cases explicitly. Use identical deterministic non-silent input, warm up at least 128 blocks and until asynchronous updates settle, measure at least 4096 blocks per trial, five paired trials with alternating order. Exclude setup and buffer copies from callback timer equally. Record p50/p95/p99/max, deadline misses, latency samples, peak/RMS output, process memory and baseline memory. Measure frequency response and latency-aligned impulse separately; no claim of PCM identity for differing filter designs. Record raw per-block times and configuration in artifacts; do not redistribute proprietary plugin binaries. For multi-instance tests measure aggregate callback time, not sum of independent medians. No winner until matched measurements exist.
+
+Acceptance: report median paired ratios and trial spread, deadline misses and response differences; no timing pass based on a single shared CI runner. Confirm on physical Windows hardware. Existing Audit 148 native Compact FIR numbers are historical internal references only.
