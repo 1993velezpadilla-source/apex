@@ -136,5 +136,19 @@ int main() {
         check(scope.summary().events==1 && scope.summary().faultEvents==1);
     }
     check(!live.runtimeAuthorized());
+    CallbackAuditRecord compact;
+    check(sizeof(compact)<=144);
+    compact.setStreamingInlineEvidence(65535,65535,0);
+    check(compact.streamingInlineScope==1 && compact.streamingInlineEvents==65535);
+    compact.setStreamingInlineEvidence(65536,0,0);
+    check(compact.streamingInlineScope==2 && compact.streamingInlineEvents==0);
+    compact.setStreamingInlineEvidence(1,2,0);
+    check(compact.streamingInlineScope==2);
+    compact.streamGeneration=14;
+    live.consume(compact);
+    check(live.inlineInvalidRecords()==1 && live.inlineScopedRecords()==0);
+    compact.setStreamingInlineEvidence(2,1,1);
+    live.consume(compact);
+    check(live.inlineScopedRecords()==1 && live.inlineFaultEvents()==1);
     std::puts("Adaptive admission shadow policy PASS");
 }
