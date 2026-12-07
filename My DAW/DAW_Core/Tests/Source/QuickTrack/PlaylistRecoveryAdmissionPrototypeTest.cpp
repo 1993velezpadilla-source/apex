@@ -335,4 +335,29 @@ int main()
         }
         std::printf("[RECOVERY-COST-MODEL] tracks=%u workers=%u fifo_late=%llu edf_late=%llu slack_late=%llu fifo_tardy=%llu edf_tardy=%llu slack_tardy=%llu synthetic=1\n",tracks,workers,late[0],late[1],late[2],tardiness[0],tardiness[1],tardiness[2]);
     }
+
+    // Adaptive admission model: reserve callback headroom, reduce immediately,
+    // increase only after eight quiet blocks. Synthetic costs, no CPU claims.
+    for(unsigned capacity : {1u,2u,4u,8u}) {
+        unsigned limit=capacity, quiet=0, reductions=0, increases=0;
+        for(unsigned block=0;block<1024;++block) {
+            const unsigned load=(block%64<16)?95u:35u;
+            const unsigned before=limit;
+            if(load>=80) {
+                quiet=0;
+                if(limit>0) { --limit; ++reductions; }
+            } else if(load<=50) {
+                if(++quiet>=8) {
+                    quiet=0;
+                    if(limit<capacity) { ++limit; ++increases; }
+                }
+            } else quiet=0;
+            require(limit<=capacity);
+            if(load>=80) require(limit==(before?before-1:0));
+            if(block%64==15) require(limit==0);
+            if(block%64==63) require(limit==(capacity<6?capacity:6));
+        }
+        require(reductions>0 && increases>0);
+        std::printf("[RECOVERY-ADAPTIVE-MODEL] capacity=%u blocks=1024 reductions=%u increases=%u final_limit=%u synthetic=1\n",capacity,reductions,increases,limit);
+    }
 }
