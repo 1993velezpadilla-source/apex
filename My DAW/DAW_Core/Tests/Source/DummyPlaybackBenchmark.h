@@ -254,7 +254,7 @@ inline int run(const juce::File& wav)
             std::cout<<"[RC7.11-OWNERSHIP] time_pitch="<<resources[2]<<" independent_pitch="<<resources[3]<<" tape_stop="<<resources[5]<<std::endl;
             if(resources[2] || resources[3] || resources[5]) return 8;
             if(referencePcm.size()!=candidatePcm.size()+2ULL*384*quantum ||
-               referencePcm.size()!=2ULL*blocks*quantum ||
+               candidatePcm.size()!=2ULL*blocks*quantum ||
                std::memcmp(referencePcm.data(),candidatePcm.data(),candidatePcm.size()*sizeof(float))) return 9;
             memoryStage(n,"dry_admission_playback");
             std::cout<<"[RC7.11-DRY] bit_exact_pcm="<<candidatePcm.size()
