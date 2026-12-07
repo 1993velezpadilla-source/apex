@@ -136,6 +136,96 @@ jobs:
           path: My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/DAW_Core.exe
           if-no-files-found: error
           retention-days: 14
+      - name: RC7.7 production engine paced Dummy playback
+        if: github.ref_name == 'research/playlist-current-reaper-head-to-head'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'apex-dummy-playback'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $wav = Join-Path $dir 'input.wav'
+          python -c "import wave,struct,math,sys; w=wave.open(sys.argv[1],'wb'); w.setparams((1,2,44100,44100*12,'NONE','not compressed')); w.writeframes(b''.join(struct.pack('<h',round(100*math.sin(2*math.pi*440*i/44100))) for i in range(44100*12))); w.close()" $wav
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Join-Path (Get-Location) 'Tests/Builds/VisualStudio2026/x64/Release/ConsoleApp/APEXTests.exe'
+          if (!(Test-Path -LiteralPath $exe)) { throw 'APEXTests Release missing' }
+          & $exe "--dummy-playback-wav=$wav" 2>&1 | Tee-Object -FilePath (Join-Path $dir 'apex-dummy.log')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'research/playlist-current-reaper-head-to-head'
+        with:
+          name: apex-dummy-playback-evidence
+          path: ${{ runner.temp }}/apex-dummy-playback/apex-dummy.log
+      - uses: actions/setup-python@v5
+        if: github.ref_name == 'research/playlist-current-reaper-head-to-head'
+        with:
+          python-version: '3.12'
+      - name: RC7.8 same-runner sequential AB BA benchmark
+        if: github.ref_name == 'research/playlist-current-reaper-head-to-head'
+        shell: pwsh
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'rc7-matched'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $hardware = Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors
+          $os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,TotalVisibleMemorySize
+          @{ cpu=$hardware; os=$os; revision=(git rev-parse HEAD); runner=$env:RUNNER_NAME; image=$env:ImageVersion } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $root 'hardware.json')
+          python -m pip install psutil==7.1.3 pywinauto==0.6.9
+          if ($LASTEXITCODE -ne 0) { throw 'Python dependencies failed' }
+          $page = Invoke-WebRequest -Uri 'https://www.mediafire.com/file/lesesf5dftbe8nc/reaperp.zip/file' -UseBasicParsing
+          $link = $page.Links | Where-Object { $_.id -eq 'downloadButton' } | Select-Object -First 1
+          if (!$link) { throw 'MediaFire downloadButton missing' }
+          $uri = [uri]$link.href
+          if ($uri.Scheme -ne 'https' -or $uri.Host -notmatch '(^|\.)mediafire\.com$') { throw 'Unexpected download host' }
+          $zip = Join-Path $root 'reaper.zip'
+          Invoke-WebRequest -Uri $uri.AbsoluteUri -OutFile $zip -UseBasicParsing
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne 'b1267cbf5c820b5f96951107b4f0ffb4ad9fd4d25f170d0ed71679bac557ad79') { throw 'Portable SHA256 mismatch' }
+          $wav = Join-Path $env:RUNNER_TEMP 'apex-dummy-playback/input.wav'
+          $expected = (Get-FileHash $wav -Algorithm SHA256).Hash
+          $apex = Join-Path (Get-Location) 'Tests/Builds/VisualStudio2026/x64/Release/ConsoleApp/APEXTests.exe'
+          $scripts = Join-Path $env:GITHUB_WORKSPACE 'scripts'
+          foreach ($label in @('A1','B1','B2','A2')) {
+            $out = Join-Path $root $label
+            New-Item -ItemType Directory -Force -Path $out | Out-Null
+            if ($label.StartsWith('A')) {
+              python (Join-Path $scripts 'rc7_matched_apex.py') $apex $wav $out
+              if ($LASTEXITCODE -ne 0) { throw "APEX failed: $label" }
+            } else {
+              $portable = Join-Path $env:RUNNER_TEMP "rc7-portable-$label"
+              Expand-Archive -LiteralPath $zip -DestinationPath $portable -Force
+              $exe = Join-Path $portable 'reaper/reaper.exe'
+              $bytes = [IO.File]::ReadAllBytes($exe)
+              $offset = [BitConverter]::ToInt32($bytes,60)
+              if ([BitConverter]::ToUInt32($bytes,$offset) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes,$offset+4) -ne 0x8664) { throw 'Expected x64 PE' }
+              python (Join-Path $scripts 'rc7_dummy_playback.py') $exe $out
+              if ($LASTEXITCODE -ne 0) { throw "REAPER failed: $label" }
+              if ((Get-FileHash (Join-Path $out 'input.wav') -Algorithm SHA256).Hash -ne $expected) { throw 'WAV fixture mismatch' }
+            }
+            Start-Sleep -Seconds 5
+          }
+          $rows = foreach ($label in @('A1','B1','B2','A2')) {
+            foreach ($row in (Import-Csv (Join-Path $root "$label/matrix-verified.csv"))) {
+              if ([int]$row.fx -ne 0) { continue }
+              [pscustomobject]@{ trial=$label; tracks=$row.tracks; cpu_one_core_pct=$row.cpu_one_core_pct; peak_rss_bytes=$row.peak_rss_bytes; process_cycles=$row.process_cycles; transport_seconds=$row.transport_seconds; wall_seconds=$row.wall_seconds; master_peak=$row.master_peak }
+            }
+          }
+          if (@($rows).Count -ne 24) { throw 'Expected 24 dry comparison rows' }
+          $rows | Export-Csv -NoTypeInformation (Join-Path $root 'dry-comparison.csv')
+          $rows | Format-Table -AutoSize | Out-String | Write-Host
+          Write-Host 'SAME RUNNER DATA COLLECTION PASS; not full application or matched-FX certification'
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'research/playlist-current-reaper-head-to-head'
+        with:
+          name: rc7-matched-dry-evidence
+          path: |
+            ${{ runner.temp }}/rc7-matched/hardware.json
+            ${{ runner.temp }}/rc7-matched/dry-comparison.csv
+            ${{ runner.temp }}/rc7-matched/*/*.csv
+            ${{ runner.temp }}/rc7-matched/*/*.tsv
+            ${{ runner.temp }}/rc7-matched/*/*.log
+            ${{ runner.temp }}/rc7-matched/*/*.txt
+          if-no-files-found: warn
       - name: Run complete test suite
         run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
       - name: Smoke real APEX GUI and project automation persistence
