@@ -43,6 +43,11 @@ jobs:
               print("Archived Silver ladder:",row["id"],row["silver_gain_db"])
           print("Independent steady-state 1kHz peak gains:",[(x[0],x[3]) for x in b if x[1]=="1000"])
           PY
+      - name: Stage200 continuous recovery
+        run: |
+          g++ -std=c++17 -O2 research/la2a-silver/stage200_dynamics.cpp -o /tmp/dynamics
+          set -o pipefail
+          /tmp/dynamics | tee stage200-dynamics.txt
       - uses: actions/upload-artifact@v4
         with:
           name: stage199-exploratory-harmonics
@@ -51,3 +56,4 @@ jobs:
             stage199-sweep.json
             stage199-response.csv
             stage197-response.csv
+            stage200-dynamics.txt
