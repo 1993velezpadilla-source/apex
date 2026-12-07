@@ -1,0 +1,79 @@
+{
+  "schema": "apex.stage131.quiet-color/1",
+  "scope": "isolated memoryless polynomial; PR0, 1kHz, -40..-18 dBFS only",
+  "a": -0.04681242759679967,
+  "b": -0.04926000976529984,
+  "results": [
+    {
+      "inputDbfs": -40,
+      "split": "fit",
+      "silverH2": -71.98,
+      "apexH2": -88.14,
+      "candidateH2": -72.613,
+      "silverH3": -94.16,
+      "apexH3": -93.84,
+      "candidateH3": -118.191,
+      "fundamentalChangeDb": -0.000032,
+      "dc": -0.0000023406213798358354
+    },
+    {
+      "inputDbfs": -30,
+      "split": "held-out",
+      "silverH2": -62.27,
+      "apexH2": -78.15,
+      "candidateH2": -62.613,
+      "silverH3": -79.96,
+      "apexH3": -73.84,
+      "candidateH3": -98.191,
+      "fundamentalChangeDb": -0.000321,
+      "dc": -0.000023406213798387064
+    },
+    {
+      "inputDbfs": -24,
+      "split": "fit",
+      "silverH2": -56.44,
+      "apexH2": -72.18,
+      "candidateH2": -56.612,
+      "silverH3": -77.66,
+      "apexH3": -61.85,
+      "candidateH3": -86.19,
+      "fundamentalChangeDb": -0.001278,
+      "dc": -0.0000931818154864882
+    },
+    {
+      "inputDbfs": -20,
+      "split": "fit",
+      "silverH2": -52.69,
+      "apexH2": -68.23,
+      "candidateH2": -52.61,
+      "silverH3": -80.88,
+      "apexH3": -53.88,
+      "candidateH3": -78.188,
+      "fundamentalChangeDb": -0.00321,
+      "dc": -0.0002340621379840329
+    },
+    {
+      "inputDbfs": -18,
+      "split": "held-out",
+      "silverH2": -50.87,
+      "apexH2": -66.28,
+      "candidateH2": -50.608,
+      "silverH3": -78.01,
+      "apexH3": -49.92,
+      "candidateH3": -74.186,
+      "fundamentalChangeDb": -0.005087,
+      "dc": -0.0003709634891036569
+    }
+  ],
+  "heldOut": {
+    "baseline": 0.001966644034951819,
+    "candidate": 0.00007275224474689363
+  },
+  "limitations": [
+    "sign assumption; no target phase at these levels",
+    "H3 worse at -30 dBFS",
+    "DC offset; no full chain, frequency, vocal, alias or transition validation",
+    "historical baseline; no new plugin render",
+    "not production-enabled"
+  ]
+}

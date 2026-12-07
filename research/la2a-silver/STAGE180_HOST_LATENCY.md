@@ -1,0 +1,1 @@
+Stage179 Windows app and test compilation succeeded; full suite rejected five hardcoded 87-sample expectations in monitoring deferral test (actual 111). Stage180 retains exact 87 baseline and exact 111 preview expectations, all zero-latency and continuity checks unchanged. No DSP changes. Full rerun required.

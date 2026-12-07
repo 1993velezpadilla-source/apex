@@ -1,0 +1,2 @@
+# Stage 145 factory characterization
+48 single-tone cases and 8 two-tone cases at PR25, 48 kHz, Gain14.5. Historical Silver reference only at 1 kHz -12 dBFS Comp/Limit from stage126_1/pr_grid_compare.json. Other rows characterize APEX only. Two-tone products 100 Hz and 900 Hz relative to 1 kHz, equal tones 1 and 1.1 kHz with combined nominal peak level. No fitting or production change; finite check is not equivalence qualification. Stage144.1 Windows/Linux passed, artifacts 15940708069 and 15941022875. CI pending.

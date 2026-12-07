@@ -1,0 +1,5 @@
+# Stage 139 — dormant frequency residual optimisation
+
+Stage 138 (47535408776): 2/2 PASS, 4,994,400 finite checks per job, zero >0.5 dB reference regressions in eight historical cases; worst measured folded residual -144.114316 dBc. At 48 kHz/64, stereo PR25 Color off 60.28 -> 109.73 ns/frame; PR25 Color on 130.23 -> 204.44 ns/frame. Worst observed p99 callback share across 36 configurations ~3% at 96 kHz. Shared Linux CI, not complete plugin or real-time qualification.
+
+Stage 139 sleeps the frequency branch when its existing smoothed contribution has reached numerical zero and resets the residual state once. Wake-up uses the existing 5 ms control smoother, not a Silver-measured constant. The nominal gain normalization is cached. Active stereo state behavior preserved. Test static preservation within 1e-6 PCM, exact GR, wake transitions and settled convergence, 16 timing configurations. Thresholds are engineering criteria. No production change. Stage 138 outstanding PR0 -9 H2 error 8.875 dB, PR75 Limit H3 error 7.854 dB and PR25 quiet Silver targets remain unaddressed. No fresh Silver render or vocal ABX. CI pending.

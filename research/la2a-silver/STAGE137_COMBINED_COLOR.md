@@ -1,0 +1,5 @@
+# Stage 137 combined Color state qualification
+
+Stage 136 run 47534291298 passed optimized and sanitizer, 12,576,935 checks each, zero heuristic warnings. The fitted H3 max error was 0.01063 dB. The two tested folded products reached analyzer floor, not universal zero aliasing.
+
+Combine Stage 133 quiet Color with Stage 136 frozen frequency coefficients in generated test-only core. Frequency residual consumes the existing latency-aligned dry path, with independent per-channel states, smoothed PR weight and existing smoothed gain/Color/mix/bypass. No extra algorithmic delay introduced by the new branch, although its filters have frequency-dependent phase. PR taper and the linear gain law are hypotheses. Existing optical code unchanged. Verify nominal fitted targets, stereo isolation, Color-off/dry/bypass equivalence, selected PR and Gain automation transitions, block partition equivalence. No claim of completed CI at publication, no production changes, no new Silver captures. CPU, broader aliasing, gain reduction-dependent residual, vocal ABX and Android remain open.

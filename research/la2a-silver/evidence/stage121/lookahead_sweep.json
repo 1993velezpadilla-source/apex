@@ -1,0 +1,19 @@
+{
+  "schema": "apex.stage121.lookahead-sweep/1",
+  "sample_rate": 48000,
+  "reference_latency_samples": 87,
+  "coarse_observations": [
+    { "case": "pr100_limit_recgate", "D0": -5.96, "D30": -16.25, "D60": -18.19, "D86": -15.92 },
+    { "case": "pr050_comp_recgate", "D0": -21.54, "D30": -22.72, "D60": -25.82, "D86": -28.00 }
+  ],
+  "selected_mapping": "D = round(86 - 36 * peak_reduction) samples at 48 kHz, time-scaled by sample_rate / 48000 and clamped to latency-1.",
+  "pr_dependent_results": [
+    { "case": "pr100_comp", "lookahead": 50, "null_db": -22.30 },
+    { "case": "pr075_comp", "lookahead": 59, "null_db": -24.19 },
+    { "case": "pr075_limit", "lookahead": 59, "null_db": -20.25 },
+    { "case": "pr050_comp", "lookahead": 68, "null_db": -26.51 },
+    { "case": "pr050_limit", "lookahead": 68, "null_db": -26.32 },
+    { "case": "pr100_limit", "lookahead": 50, "null_db": -20.13 }
+  ],
+  "note": "Best anticipation is not constant; it decreases as Peak Reduction increases. Mapping is empirical and must be validated on unseen signals."
+}

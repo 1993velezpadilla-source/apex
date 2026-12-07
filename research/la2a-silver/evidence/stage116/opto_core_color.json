@@ -1,0 +1,13 @@
+{
+  "schema": "apex.opto.core-color/1",
+  "sample_rate": 48000,
+  "peak_reduction": 0.5,
+  "gain_db": 14.5,
+  "frequency_hz": 1000,
+  "rows": [
+    { "input_dbfs": -20.0, "target_thd_db": -49.28, "core_color_off_thd_db": -99.30, "core_color_on_thd_db": -53.30 },
+    { "input_dbfs": -12.0, "target_thd_db": -49.45, "core_color_off_thd_db": -92.48, "core_color_on_thd_db": -50.05 },
+    { "input_dbfs": -6.0, "target_thd_db": -49.83, "core_color_off_thd_db": -92.85, "core_color_on_thd_db": -48.05 }
+  ],
+  "note": "Color is intentionally optional in APEX; enabling it brings third-harmonic distortion close to the measured Silver range."
+}

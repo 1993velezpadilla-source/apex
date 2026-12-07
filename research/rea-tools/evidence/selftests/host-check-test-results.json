@@ -1,0 +1,102 @@
+{
+  "passed": 24,
+  "total": 24,
+  "results": [
+    {
+      "test": "1ch return",
+      "passed": true
+    },
+    {
+      "test": "1ch readiness",
+      "passed": true
+    },
+    {
+      "test": "1ch no real claim",
+      "passed": true
+    },
+    {
+      "test": "1ch rates",
+      "passed": true
+    },
+    {
+      "test": "1ch channel consistency",
+      "passed": true
+    },
+    {
+      "test": "synthetic-44100-1ch hashes",
+      "passed": true
+    },
+    {
+      "test": "synthetic-48000-1ch hashes",
+      "passed": true
+    },
+    {
+      "test": "1ch reject overwrite",
+      "passed": true
+    },
+    {
+      "test": "2ch return",
+      "passed": true
+    },
+    {
+      "test": "2ch readiness",
+      "passed": true
+    },
+    {
+      "test": "2ch no real claim",
+      "passed": true
+    },
+    {
+      "test": "2ch rates",
+      "passed": true
+    },
+    {
+      "test": "2ch channel consistency",
+      "passed": true
+    },
+    {
+      "test": "synthetic-44100-2ch hashes",
+      "passed": true
+    },
+    {
+      "test": "synthetic-48000-2ch hashes",
+      "passed": true
+    },
+    {
+      "test": "2ch reject overwrite",
+      "passed": true
+    },
+    {
+      "test": "Windows real gate return",
+      "passed": true
+    },
+    {
+      "test": "Windows gate synthetic readiness",
+      "passed": true
+    },
+    {
+      "test": "Windows gate real capture",
+      "passed": true
+    },
+    {
+      "test": "Windows gate recorded",
+      "passed": true
+    },
+    {
+      "test": "original untouched",
+      "passed": true
+    },
+    {
+      "test": "reject invalid channel",
+      "passed": true
+    },
+    {
+      "test": "reject invalid timeout",
+      "passed": true
+    },
+    {
+      "test": "reject plugin name without plugin",
+      "passed": true
+    }
+  ]
+}

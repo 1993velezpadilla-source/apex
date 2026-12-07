@@ -1,0 +1,1003 @@
+{
+  "schema": "apex.silver.rea-comparison.v1",
+  "silver_analysis_dir": "C:\\APEX_WORK\\rea-tools-evidence\\rea-analysis-48000\\silver",
+  "apex_analysis_dir": "C:\\APEX_WORK\\rea-tools-evidence\\rea-analysis-48000\\apex",
+  "input_identity": "Same REA probe manifest and dry hashes for both sets; verify analysis-manifest.json.",
+  "silver_latency_samples": 87,
+  "apex_latency_samples_measured_impulse": 0,
+  "tolerances_exploratory": {
+    "response_gain_db": 1.0,
+    "response_phase_deg": 10.0,
+    "harmonic_gain_db": 1.0,
+    "harmonic_h2_db": 6.0,
+    "harmonic_h3_db": 6.0,
+    "ladder_gain_db": 1.0
+  },
+  "metrics": {
+    "response_gain_db": {
+      "n": 54,
+      "mean": 0.24366384708737618,
+      "mean_abs": 0.2792802468927295,
+      "max_abs": 1.5611404371503586,
+      "rms": 0.5100549878332213
+    },
+    "response_phase_deg": {
+      "n": 54,
+      "mean": 5.669051630997467,
+      "mean_abs": 7.808200204037007,
+      "max_abs": 34.404102850722325,
+      "rms": 12.33740615802464
+    },
+    "harmonic_gain_db": {
+      "n": 6,
+      "mean": 0.08836463937198975,
+      "mean_abs": 0.09006664365225821,
+      "max_abs": 0.2633086316695401,
+      "rms": 0.15204908652412938
+    },
+    "harmonic_h2_db": {
+      "n": 6,
+      "mean": 12.545055152443622,
+      "mean_abs": 14.876674608729035,
+      "max_abs": 41.132594641758985,
+      "rms": 23.79203696359083
+    },
+    "harmonic_h3_db": {
+      "n": 6,
+      "mean": -6.6321941650076885,
+      "mean_abs": 7.717251654349763,
+      "max_abs": 11.598215902496108,
+      "rms": 8.863637112471784
+    },
+    "ladder_gain_db": {
+      "n": 8,
+      "mean": 0.09324249734527856,
+      "mean_abs": 0.10157906259709137,
+      "max_abs": 0.49048996785194454,
+      "rms": 0.1998299313683806
+    }
+  },
+  "counts_within_tolerance": {
+    "response_gain": 48,
+    "response_gain_total": 54,
+    "response_phase": 39,
+    "response_phase_total": 54,
+    "harmonic_gain": 6,
+    "harmonic_gain_total": 6,
+    "harmonic_h2": 4,
+    "harmonic_h2_total": 6,
+    "harmonic_h3": 2,
+    "harmonic_h3_total": 6,
+    "ladder_gain": 8,
+    "ladder_gain_total": 8
+  },
+  "status": "measured-differences; not a claim of PCM or commercial equivalence",
+  "cases": {
+    "response-36": {
+      "kind": "response",
+      "tones": [
+        {
+          "hz": 20,
+          "silver_gain_db": 14.51551392789883,
+          "apex_gain_db": 14.498370138124969,
+          "delta_gain_db": -0.01714378977386133,
+          "silver_phase_deg": 6.869149537197586,
+          "apex_phase_deg": 0.0052878272058478615,
+          "delta_phase_deg": -6.863861709991738
+        },
+        {
+          "hz": 30,
+          "silver_gain_db": 14.50515627510162,
+          "apex_gain_db": 14.498370133602807,
+          "delta_gain_db": -0.006786141498812626,
+          "silver_phase_deg": 4.554866280004717,
+          "apex_phase_deg": 0.007931878154749938,
+          "delta_phase_deg": -4.546934401849967
+        },
+        {
+          "hz": 50,
+          "silver_gain_db": 14.5018667814158,
+          "apex_gain_db": 14.498370122880427,
+          "delta_gain_db": -0.003496658535372177,
+          "silver_phase_deg": 2.689835396345643,
+          "apex_phase_deg": 0.013220066412259257,
+          "delta_phase_deg": -2.6766153299333837
+        },
+        {
+          "hz": 80,
+          "silver_gain_db": 14.500933249921946,
+          "apex_gain_db": 14.4983701342251,
+          "delta_gain_db": -0.0025631156968461966,
+          "silver_phase_deg": 1.616817170120612,
+          "apex_phase_deg": 0.021153279005829972,
+          "delta_phase_deg": -1.595663891114782
+        },
+        {
+          "hz": 100,
+          "silver_gain_db": 14.500764297594559,
+          "apex_gain_db": 14.49837012730569,
+          "delta_gain_db": -0.002394170288868125,
+          "silver_phase_deg": 1.2460792580029647,
+          "apex_phase_deg": 0.026442827596952156,
+          "delta_phase_deg": -1.2196364304060126
+        },
+        {
+          "hz": 160,
+          "silver_gain_db": 14.50050783037733,
+          "apex_gain_db": 14.49837017827325,
+          "delta_gain_db": -0.0021376521040803453,
+          "silver_phase_deg": 0.6505785579204257,
+          "apex_phase_deg": 0.042318072612715696,
+          "delta_phase_deg": -0.60826048530771
+        },
+        {
+          "hz": 250,
+          "silver_gain_db": 14.500478179566443,
+          "apex_gain_db": 14.498370465009119,
+          "delta_gain_db": -0.0021077145573240585,
+          "silver_phase_deg": 0.22229757556283403,
+          "apex_phase_deg": 0.06615693370144982,
+          "delta_phase_deg": -0.1561406418613842
+        },
+        {
+          "hz": 400,
+          "silver_gain_db": 14.500613693399824,
+          "apex_gain_db": 14.498372253058543,
+          "delta_gain_db": -0.0022414403412813755,
+          "silver_phase_deg": -0.18156665447418163,
+          "apex_phase_deg": 0.10599808083975404,
+          "delta_phase_deg": 0.28756473531393567
+        },
+        {
+          "hz": 630,
+          "silver_gain_db": 14.501055067073917,
+          "apex_gain_db": 14.498383178084609,
+          "delta_gain_db": -0.0026718889893082576,
+          "silver_phase_deg": -0.6097730598601174,
+          "apex_phase_deg": 0.1675079984702279,
+          "delta_phase_deg": 0.7772810583303453
+        },
+        {
+          "hz": 1000,
+          "silver_gain_db": 14.502336629451818,
+          "apex_gain_db": 14.498453191365838,
+          "delta_gain_db": -0.0038834380859800177,
+          "silver_phase_deg": -1.1774891829720673,
+          "apex_phase_deg": 0.26813858071818686,
+          "delta_phase_deg": 1.4456277636902541
+        },
+        {
+          "hz": 1600,
+          "silver_gain_db": 14.505841686240416,
+          "apex_gain_db": 14.498918864727152,
+          "delta_gain_db": -0.006922821513263955,
+          "silver_phase_deg": -2.0194539395428137,
+          "apex_phase_deg": 0.43817249974085826,
+          "delta_phase_deg": 2.457626439283672
+        },
+        {
+          "hz": 2500,
+          "silver_gain_db": 14.513754961098924,
+          "apex_gain_db": 14.501693307405532,
+          "delta_gain_db": -0.01206165369339196,
+          "silver_phase_deg": -3.239221101703606,
+          "apex_phase_deg": 0.7166987245253722,
+          "delta_phase_deg": 3.9559198262289783
+        },
+        {
+          "hz": 4000,
+          "silver_gain_db": 14.53536951106237,
+          "apex_gain_db": 14.52054677034705,
+          "delta_gain_db": -0.014822740715320748,
+          "silver_phase_deg": -5.255666873844007,
+          "apex_phase_deg": 1.2572359603615268,
+          "delta_phase_deg": 6.5129028342055335
+        },
+        {
+          "hz": 6300,
+          "silver_gain_db": 14.589596514804867,
+          "apex_gain_db": 14.62230150753457,
+          "delta_gain_db": 0.03270499272970184,
+          "silver_phase_deg": -8.389593640496173,
+          "apex_phase_deg": 2.0917762853900967,
+          "delta_phase_deg": 10.48136992588627
+        },
+        {
+          "hz": 10000,
+          "silver_gain_db": 14.737441154400216,
+          "apex_gain_db": 14.87698671616603,
+          "delta_gain_db": 0.13954556176581434,
+          "silver_phase_deg": -13.726126283784765,
+          "apex_phase_deg": 2.081079268394433,
+          "delta_phase_deg": 15.807205552179198
+        },
+        {
+          "hz": 12500,
+          "silver_gain_db": 14.881599809653224,
+          "apex_gain_db": 14.95896953165313,
+          "delta_gain_db": 0.0773697219999061,
+          "silver_phase_deg": -17.73245467036088,
+          "apex_phase_deg": 1.501547785238472,
+          "delta_phase_deg": 19.234002455599352
+        },
+        {
+          "hz": 16000,
+          "silver_gain_db": 15.118746843262832,
+          "apex_gain_db": 14.992236730990193,
+          "delta_gain_db": -0.12651011227263886,
+          "silver_phase_deg": -24.31516676428032,
+          "apex_phase_deg": 0.8745356134603526,
+          "delta_phase_deg": 25.189702377740673
+        },
+        {
+          "hz": 20000,
+          "silver_gain_db": 15.27778906987389,
+          "apex_gain_db": 14.998081847888683,
+          "delta_gain_db": -0.27970722198520725,
+          "silver_phase_deg": -33.70964438094791,
+          "apex_phase_deg": 0.3692285574361449,
+          "delta_phase_deg": 34.07887293838405
+        }
+      ]
+    },
+    "response-18": {
+      "kind": "response",
+      "tones": [
+        {
+          "hz": 20,
+          "silver_gain_db": 14.492660061417428,
+          "apex_gain_db": 14.482259842686666,
+          "delta_gain_db": -0.010400218730762134,
+          "silver_phase_deg": 6.8799424081314555,
+          "apex_phase_deg": 0.007883800881700154,
+          "delta_phase_deg": -6.872058607249755
+        },
+        {
+          "hz": 30,
+          "silver_gain_db": 14.478176189912746,
+          "apex_gain_db": 14.482192546384095,
+          "delta_gain_db": 0.004016356471348459,
+          "silver_phase_deg": 4.563878851372465,
+          "apex_phase_deg": 0.009772920683190023,
+          "delta_phase_deg": -4.554105930689275
+        },
+        {
+          "hz": 50,
+          "silver_gain_db": 14.468932996380694,
+          "apex_gain_db": 14.482329927615101,
+          "delta_gain_db": 0.013396931234407106,
+          "silver_phase_deg": 2.6969499484313246,
+          "apex_phase_deg": 0.014256043826435416,
+          "delta_phase_deg": -2.682693904604889
+        },
+        {
+          "hz": 80,
+          "silver_gain_db": 14.459009078237983,
+          "apex_gain_db": 14.482721944180032,
+          "delta_gain_db": 0.023712865942048467,
+          "silver_phase_deg": 1.6228065208881617,
+          "apex_phase_deg": 0.02154316767473574,
+          "delta_phase_deg": -1.601263353213426
+        },
+        {
+          "hz": 100,
+          "silver_gain_db": 14.453123911246212,
+          "apex_gain_db": 14.482987306115945,
+          "delta_gain_db": 0.029863394869732218,
+          "silver_phase_deg": 1.251442672993221,
+          "apex_phase_deg": 0.026579794365034104,
+          "delta_phase_deg": -1.224862878628187
+        },
+        {
+          "hz": 160,
+          "silver_gain_db": 14.454551660443649,
+          "apex_gain_db": 14.483634643380348,
+          "delta_gain_db": 0.029082982936699864,
+          "silver_phase_deg": 0.6536067949177777,
+          "apex_phase_deg": 0.04219366510631062,
+          "delta_phase_deg": -0.6114131298114671
+        },
+        {
+          "hz": 250,
+          "silver_gain_db": 14.472472735691348,
+          "apex_gain_db": 14.484189161820883,
+          "delta_gain_db": 0.011716426129535051,
+          "silver_phase_deg": 0.22302741227258593,
+          "apex_phase_deg": 0.06611740489154272,
+          "delta_phase_deg": -0.15691000738104321
+        },
+        {
+          "hz": 400,
+          "silver_gain_db": 14.48593818770873,
+          "apex_gain_db": 14.484616982271385,
+          "delta_gain_db": -0.001321205437344375,
+          "silver_phase_deg": -0.18152261232148703,
+          "apex_phase_deg": 0.10601517271277316,
+          "delta_phase_deg": 0.2875377850342602
+        },
+        {
+          "hz": 630,
+          "silver_gain_db": 14.491070205876886,
+          "apex_gain_db": 14.484983794148985,
+          "delta_gain_db": -0.006086411727901364,
+          "silver_phase_deg": -0.6097741753676473,
+          "apex_phase_deg": 0.16751761870864357,
+          "delta_phase_deg": 0.7772917940762909
+        },
+        {
+          "hz": 1000,
+          "silver_gain_db": 14.49429501065886,
+          "apex_gain_db": 14.485387324351585,
+          "delta_gain_db": -0.008907686307274787,
+          "silver_phase_deg": -1.1774878977341814,
+          "apex_phase_deg": 0.2681422285292001,
+          "delta_phase_deg": 1.4456301262633815
+        },
+        {
+          "hz": 1600,
+          "silver_gain_db": 14.498735432509452,
+          "apex_gain_db": 14.48643206270527,
+          "delta_gain_db": -0.012303369804183006,
+          "silver_phase_deg": -2.0194613195596958,
+          "apex_phase_deg": 0.43817432496530273,
+          "delta_phase_deg": 2.4576356445249985
+        },
+        {
+          "hz": 2500,
+          "silver_gain_db": 14.507091266183478,
+          "apex_gain_db": 14.490078868072763,
+          "delta_gain_db": -0.01701239811071531,
+          "silver_phase_deg": -3.2392205514288435,
+          "apex_phase_deg": 0.7166990963539774,
+          "delta_phase_deg": 3.955919647782821
+        },
+        {
+          "hz": 4000,
+          "silver_gain_db": 14.528885584456415,
+          "apex_gain_db": 14.51066468728218,
+          "delta_gain_db": -0.018220897174234807,
+          "silver_phase_deg": -5.255673011006479,
+          "apex_phase_deg": 1.2572357317317255,
+          "delta_phase_deg": 6.512908742738205
+        },
+        {
+          "hz": 6300,
+          "silver_gain_db": 14.58308808986273,
+          "apex_gain_db": 14.615219706829103,
+          "delta_gain_db": 0.03213161696637279,
+          "silver_phase_deg": -8.389591326896493,
+          "apex_phase_deg": 2.0917761624334616,
+          "delta_phase_deg": 10.481367489329955
+        },
+        {
+          "hz": 10000,
+          "silver_gain_db": 14.730594557884718,
+          "apex_gain_db": 14.870307247486124,
+          "delta_gain_db": 0.13971268960140648,
+          "silver_phase_deg": -13.726145003166266,
+          "apex_phase_deg": 2.0810792472971116,
+          "delta_phase_deg": 15.807224250463378
+        },
+        {
+          "hz": 12500,
+          "silver_gain_db": 14.874340004123841,
+          "apex_gain_db": 14.952451520377632,
+          "delta_gain_db": 0.07811151625379154,
+          "silver_phase_deg": -17.732492155179898,
+          "apex_phase_deg": 1.5015478920929581,
+          "delta_phase_deg": 19.234040047272856
+        },
+        {
+          "hz": 16000,
+          "silver_gain_db": 15.110653422735362,
+          "apex_gain_db": 14.985693752248437,
+          "delta_gain_db": -0.12495967048692513,
+          "silver_phase_deg": -24.315430065663122,
+          "apex_phase_deg": 1.0222170401025323,
+          "delta_phase_deg": 25.337647105765654
+        },
+        {
+          "hz": 20000,
+          "silver_gain_db": 15.268637244592032,
+          "apex_gain_db": 14.99165686767839,
+          "delta_gain_db": -0.27698037691364163,
+          "silver_phase_deg": -33.709686969229324,
+          "apex_phase_deg": 0.36922857800220754,
+          "delta_phase_deg": 34.07891554723153
+        }
+      ]
+    },
+    "response-6": {
+      "kind": "response",
+      "tones": [
+        {
+          "hz": 20,
+          "silver_gain_db": 9.305822286277614,
+          "apex_gain_db": 9.725638996796546,
+          "delta_gain_db": 0.41981671051893166,
+          "silver_phase_deg": 8.32664477859828,
+          "apex_phase_deg": 0.1275377946546996,
+          "delta_phase_deg": -8.19910698394358
+        },
+        {
+          "hz": 30,
+          "silver_gain_db": 9.093533528872266,
+          "apex_gain_db": 9.68137793384624,
+          "delta_gain_db": 0.5878444049739748,
+          "silver_phase_deg": 5.5944221222226815,
+          "apex_phase_deg": 0.023392347662593238,
+          "delta_phase_deg": -5.571029774560088
+        },
+        {
+          "hz": 50,
+          "silver_gain_db": 8.875979462296492,
+          "apex_gain_db": 9.675867371178487,
+          "delta_gain_db": 0.7998879088819955,
+          "silver_phase_deg": 3.398317311071196,
+          "apex_phase_deg": -0.03660441445060769,
+          "delta_phase_deg": -3.4349217255218036
+        },
+        {
+          "hz": 80,
+          "silver_gain_db": 8.57966994048409,
+          "apex_gain_db": 9.720216912595303,
+          "delta_gain_db": 1.1405469721112134,
+          "silver_phase_deg": 2.1045516901318706,
+          "apex_phase_deg": -0.056699852629094494,
+          "delta_phase_deg": -2.161251542760965
+        },
+        {
+          "hz": 100,
+          "silver_gain_db": 8.429557691735534,
+          "apex_gain_db": 9.752306255925959,
+          "delta_gain_db": 1.3227485641904249,
+          "silver_phase_deg": 1.6510846941475847,
+          "apex_phase_deg": -0.05801975661438519,
+          "delta_phase_deg": -1.70910445076197
+        },
+        {
+          "hz": 160,
+          "silver_gain_db": 8.311228053411455,
+          "apex_gain_db": 9.825022329244476,
+          "delta_gain_db": 1.5137942758330212,
+          "silver_phase_deg": 0.9168535362135799,
+          "apex_phase_deg": -0.0358019126824729,
+          "delta_phase_deg": -0.9526554488960528
+        },
+        {
+          "hz": 250,
+          "silver_gain_db": 8.625418998859917,
+          "apex_gain_db": 9.882662001332488,
+          "delta_gain_db": 1.2572430024725705,
+          "silver_phase_deg": 0.38239824192385186,
+          "apex_phase_deg": 0.023877398343756795,
+          "delta_phase_deg": -0.35852084358009506
+        },
+        {
+          "hz": 400,
+          "silver_gain_db": 9.179649835885195,
+          "apex_gain_db": 9.927207793366405,
+          "delta_gain_db": 0.7475579574812095,
+          "silver_phase_deg": -0.10129269319133982,
+          "apex_phase_deg": 0.08380683052348559,
+          "delta_phase_deg": 0.1850995237148254
+        },
+        {
+          "hz": 630,
+          "silver_gain_db": 9.556879829685386,
+          "apex_gain_db": 9.96240339447365,
+          "delta_gain_db": 0.4055235647882647,
+          "silver_phase_deg": -0.5753217843097218,
+          "apex_phase_deg": 0.15277278880682843,
+          "delta_phase_deg": 0.7280945731165502
+        },
+        {
+          "hz": 1000,
+          "silver_gain_db": 9.722435297114597,
+          "apex_gain_db": 9.994690562583308,
+          "delta_gain_db": 0.27225526546871137,
+          "silver_phase_deg": -1.1706629085207396,
+          "apex_phase_deg": 0.2586895860617915,
+          "delta_phase_deg": 1.429352494582531
+        },
+        {
+          "hz": 1600,
+          "silver_gain_db": 9.795729734440675,
+          "apex_gain_db": 10.040500950543096,
+          "delta_gain_db": 0.24477121610242136,
+          "silver_phase_deg": -2.0339609811196624,
+          "apex_phase_deg": 0.4321248831121238,
+          "delta_phase_deg": 2.466085864231786
+        },
+        {
+          "hz": 2500,
+          "silver_gain_db": 9.913867149058017,
+          "apex_gain_db": 10.137516449866975,
+          "delta_gain_db": 0.22364930080895817,
+          "silver_phase_deg": -3.2767298531778124,
+          "apex_phase_deg": 0.7128171159675958,
+          "delta_phase_deg": 3.989546969145408
+        },
+        {
+          "hz": 4000,
+          "silver_gain_db": 10.149657252525373,
+          "apex_gain_db": 10.297622377754546,
+          "delta_gain_db": 0.14796512522917382,
+          "silver_phase_deg": -5.329727050618544,
+          "apex_phase_deg": 1.2547599448570281,
+          "delta_phase_deg": 6.584486995475572
+        },
+        {
+          "hz": 6300,
+          "silver_gain_db": 10.45989475476302,
+          "apex_gain_db": 10.751274574669207,
+          "delta_gain_db": 0.29137981990618655,
+          "silver_phase_deg": -8.518229698546975,
+          "apex_phase_deg": 2.0904220044529893,
+          "delta_phase_deg": 10.608651702999964
+        },
+        {
+          "hz": 10000,
+          "silver_gain_db": 10.847683009989897,
+          "apex_gain_db": 11.506948932142006,
+          "delta_gain_db": 0.6592659221521089,
+          "silver_phase_deg": -13.957768786655038,
+          "apex_phase_deg": 2.0806239170141225,
+          "delta_phase_deg": 16.03839270366916
+        },
+        {
+          "hz": 12500,
+          "silver_gain_db": 10.922805854089066,
+          "apex_gain_db": 11.927356654129538,
+          "delta_gain_db": 1.0045508000404713,
+          "silver_phase_deg": -18.009106550345905,
+          "apex_phase_deg": 1.5018730015256097,
+          "delta_phase_deg": 19.510979551871515
+        },
+        {
+          "hz": 16000,
+          "silver_gain_db": 10.95861359154928,
+          "apex_gain_db": 11.866797824001374,
+          "delta_gain_db": 0.9081842324520935,
+          "silver_phase_deg": -24.49357939099491,
+          "apex_phase_deg": 2.8432328380806666,
+          "delta_phase_deg": 27.336812229075576
+        },
+        {
+          "hz": 20000,
+          "silver_gain_db": 10.922854995297635,
+          "apex_gain_db": 12.483995432447994,
+          "delta_gain_db": 1.5611404371503586,
+          "silver_phase_deg": -34.03166799429084,
+          "apex_phase_deg": 0.37243485643148233,
+          "delta_phase_deg": 34.404102850722325
+        }
+      ]
+    },
+    "harmonic-36": {
+      "kind": "harmonic",
+      "rows": [
+        {
+          "channel": 1,
+          "input_dbfs": -39.01029991057611,
+          "silver_gain_db": 14.494115500314527,
+          "apex_gain_db": 14.498453793181358,
+          "delta_gain_db": 0.00433829286683185,
+          "silver_thd_percent": 0.04721508391410859,
+          "apex_thd_percent": 0.03722532100326386,
+          "silver_h2_dbc": -67.16175589764671,
+          "apex_h2_dbc": -68.61321536600857,
+          "silver_h3_dbc": -80.44747095502181,
+          "apex_h3_dbc": -90.37342378156188,
+          "delta_h2_db": -1.4514594683618611,
+          "delta_h3_db": -9.925952826540069
+        },
+        {
+          "channel": 2,
+          "input_dbfs": -39.01029991057611,
+          "silver_gain_db": 14.494115500314527,
+          "apex_gain_db": 14.498453793181358,
+          "delta_gain_db": 0.00433829286683185,
+          "silver_thd_percent": 0.04721508391410859,
+          "apex_thd_percent": 0.03722532100326386,
+          "silver_h2_dbc": -67.16175589764671,
+          "apex_h2_dbc": -68.61321536600857,
+          "silver_h3_dbc": -80.44747095502181,
+          "apex_h3_dbc": -90.37342378156188,
+          "delta_h2_db": -1.4514594683618611,
+          "delta_h3_db": -9.925952826540069
+        }
+      ]
+    },
+    "harmonic-18": {
+      "kind": "harmonic",
+      "rows": [
+        {
+          "channel": 1,
+          "input_dbfs": -21.01030003081451,
+          "silver_gain_db": 14.487978177041844,
+          "apex_gain_db": 14.485425170621442,
+          "delta_gain_db": -0.0025530064204026814,
+          "silver_thd_percent": 0.3774869774900289,
+          "apex_thd_percent": 0.2950496449458136,
+          "silver_h2_dbc": -48.56766537127152,
+          "apex_h2_dbc": -50.61363508733778,
+          "silver_h3_dbc": -64.93259134552203,
+          "apex_h3_dbc": -76.53080724801814,
+          "delta_h2_db": -2.04596971606626,
+          "delta_h3_db": -11.598215902496108
+        },
+        {
+          "channel": 2,
+          "input_dbfs": -21.01030003081451,
+          "silver_gain_db": 14.487978177041844,
+          "apex_gain_db": 14.485425170621442,
+          "delta_gain_db": -0.0025530064204026814,
+          "silver_thd_percent": 0.3774869774900289,
+          "apex_thd_percent": 0.2950496449458136,
+          "silver_h2_dbc": -48.56766537127152,
+          "apex_h2_dbc": -50.61363508733778,
+          "silver_h3_dbc": -64.93259134552203,
+          "apex_h3_dbc": -76.53080724801814,
+          "delta_h2_db": -2.04596971606626,
+          "delta_h3_db": -11.598215902496108
+        }
+      ]
+    },
+    "harmonic-6": {
+      "kind": "harmonic",
+      "rows": [
+        {
+          "channel": 1,
+          "input_dbfs": -9.010300014146171,
+          "silver_gain_db": 9.757141880095299,
+          "apex_gain_db": 10.020450511764839,
+          "delta_gain_db": 0.2633086316695401,
+          "silver_thd_percent": 5.155967414560261,
+          "apex_thd_percent": 7.214050004206526,
+          "silver_h2_dbc": -71.68109044177123,
+          "apex_h2_dbc": -30.548495800012244,
+          "silver_h3_dbc": -26.09150902101749,
+          "apex_h3_dbc": -24.46392278700438,
+          "delta_h2_db": 41.132594641758985,
+          "delta_h3_db": 1.627586234013112
+        },
+        {
+          "channel": 2,
+          "input_dbfs": -9.010300014146171,
+          "silver_gain_db": 9.757141880095299,
+          "apex_gain_db": 10.020450511764839,
+          "delta_gain_db": 0.2633086316695401,
+          "silver_thd_percent": 5.155967414560261,
+          "apex_thd_percent": 7.214050004206526,
+          "silver_h2_dbc": -71.68109044177123,
+          "apex_h2_dbc": -30.548495800012244,
+          "silver_h3_dbc": -26.09150902101749,
+          "apex_h3_dbc": -24.46392278700438,
+          "delta_h2_db": 41.132594641758985,
+          "delta_h3_db": 1.627586234013112
+        }
+      ]
+    },
+    "level-ladder": {
+      "kind": "dynamics",
+      "plateaus": [
+        {
+          "id": "-48",
+          "input_dbfs": -51.01030003158078,
+          "silver_output_dbfs": -36.509080793005076,
+          "apex_output_dbfs": -36.51078027850821,
+          "silver_gain_db": 14.501219238575704,
+          "apex_gain_db": 14.499519753072576,
+          "delta_gain_db": -0.0016994855031278178,
+          "delta_output_db": -0.0016994855031313705
+        },
+        {
+          "id": "-36",
+          "input_dbfs": -39.01029991057611,
+          "silver_output_dbfs": -24.50796277761833,
+          "apex_output_dbfs": -24.511846117394747,
+          "silver_gain_db": 14.502337132957772,
+          "apex_gain_db": 14.498453793181358,
+          "delta_gain_db": -0.003883339776413308,
+          "delta_output_db": -0.0038833397764150845
+        },
+        {
+          "id": "-30",
+          "input_dbfs": -33.010300011931044,
+          "silver_output_dbfs": -18.505740598657454,
+          "apex_output_dbfs": -18.512986949972433,
+          "silver_gain_db": 14.504559413273586,
+          "apex_gain_db": 14.497313061958607,
+          "delta_gain_db": -0.007246351314979194,
+          "delta_output_db": -0.007246351314979194
+        },
+        {
+          "id": "-24",
+          "input_dbfs": -27.01030006220099,
+          "silver_output_dbfs": -12.505197457999465,
+          "apex_output_dbfs": -12.514923632097137,
+          "silver_gain_db": 14.505102604201525,
+          "apex_gain_db": 14.495376430103853,
+          "delta_gain_db": -0.009726174097671958,
+          "delta_output_db": -0.009726174097671958
+        },
+        {
+          "id": "-18",
+          "input_dbfs": -21.01030003081451,
+          "silver_output_dbfs": -6.514101028912432,
+          "apex_output_dbfs": -6.52489193922749,
+          "silver_gain_db": 14.496199001902077,
+          "apex_gain_db": 14.485408091587018,
+          "delta_gain_db": -0.010790910315058966,
+          "delta_output_db": -0.010790910315058078
+        },
+        {
+          "id": "-12",
+          "input_dbfs": -15.010299919767288,
+          "silver_output_dbfs": -1.2396610919703286,
+          "apex_output_dbfs": -1.2310798170252388,
+          "silver_gain_db": 13.77063882779696,
+          "apex_gain_db": 13.779220102742048,
+          "delta_gain_db": 0.008581274945088424,
+          "delta_output_db": 0.008581274945089756
+        },
+        {
+          "id": "-6",
+          "input_dbfs": -9.010300014146171,
+          "silver_output_dbfs": 0.7297454507309091,
+          "apex_output_dbfs": 1.0099604477033577,
+          "silver_gain_db": 9.740045464877081,
+          "apex_gain_db": 10.020260461849528,
+          "delta_gain_db": 0.2802149969724468,
+          "delta_output_db": 0.28021499697244856
+        },
+        {
+          "id": "-3",
+          "input_dbfs": -6.010300029874648,
+          "silver_output_dbfs": 1.145815286771405,
+          "apex_output_dbfs": 1.6363052546233505,
+          "silver_gain_db": 7.156115316646053,
+          "apex_gain_db": 7.646605284497998,
+          "delta_gain_db": 0.49048996785194454,
+          "delta_output_db": 0.49048996785194543
+        }
+      ],
+      "transitions": []
+    },
+    "recovery-1s": {
+      "kind": "dynamics",
+      "plateaus": [
+        {
+          "id": "baseline",
+          "input_dbfs": -39.01029991057611,
+          "silver_output_dbfs": -24.507962375189962,
+          "apex_output_dbfs": -24.512005578000306,
+          "silver_gain_db": 14.502337535386145,
+          "apex_gain_db": 14.4982943325758,
+          "delta_gain_db": -0.0040432028103456474,
+          "delta_output_db": -0.004043202810343871
+        },
+        {
+          "id": "high",
+          "input_dbfs": -9.01030001414611,
+          "silver_output_dbfs": 0.8196245021663364,
+          "apex_output_dbfs": 1.0101533933980438,
+          "silver_gain_db": 9.829924516312445,
+          "apex_gain_db": 10.020453407544153,
+          "delta_gain_db": 0.19052889123170758,
+          "delta_output_db": 0.19052889123170735
+        },
+        {
+          "id": "recovered",
+          "input_dbfs": -39.01029991057611,
+          "silver_output_dbfs": -24.516216517407557,
+          "apex_output_dbfs": -24.511852618226293,
+          "silver_gain_db": 14.494083393168545,
+          "apex_gain_db": 14.498447292349812,
+          "delta_gain_db": 0.004363899181267783,
+          "delta_output_db": 0.00436389918126423
+        }
+      ],
+      "transitions": [
+        {
+          "id": "attack",
+          "at": 96000,
+          "until": 144000,
+          "silver_delta_gain_db": -4.6724130190737,
+          "apex_delta_gain_db": -4.477840925031646,
+          "delta_of_delta_db": 0.19457209404205322,
+          "crossings": [
+            {
+              "fraction": 0.1,
+              "silver_elapsed_ms": null,
+              "apex_elapsed_ms": null,
+              "delta_ms": null
+            },
+            {
+              "fraction": 0.5,
+              "silver_elapsed_ms": null,
+              "apex_elapsed_ms": null,
+              "delta_ms": null
+            },
+            {
+              "fraction": 0.6321205588285577,
+              "silver_elapsed_ms": null,
+              "apex_elapsed_ms": null,
+              "delta_ms": null
+            },
+            {
+              "fraction": 0.9,
+              "silver_elapsed_ms": 17.260618822402648,
+              "apex_elapsed_ms": null,
+              "delta_ms": null
+            }
+          ]
+        },
+        {
+          "id": "release",
+          "at": 144000,
+          "until": 864000,
+          "silver_delta_gain_db": 4.664158876856099,
+          "apex_delta_gain_db": 4.4779938848056595,
+          "delta_of_delta_db": -0.1861649920504398,
+          "crossings": [
+            {
+              "fraction": 0.1,
+              "silver_elapsed_ms": null,
+              "apex_elapsed_ms": null,
+              "delta_ms": null
+            },
+            {
+              "fraction": 0.5,
+              "silver_elapsed_ms": 48.367749085698954,
+              "apex_elapsed_ms": 106.2330952185742,
+              "delta_ms": 57.86534613287525
+            },
+            {
+              "fraction": 0.6321205588285577,
+              "silver_elapsed_ms": 129.68145557553603,
+              "apex_elapsed_ms": 209.62189752880053,
+              "delta_ms": 79.9404419532645
+            },
+            {
+              "fraction": 0.9,
+              "silver_elapsed_ms": 1218.4632006356514,
+              "apex_elapsed_ms": 1274.1091716737403,
+              "delta_ms": 55.645971038088874
+            }
+          ]
+        }
+      ]
+    },
+    "recovery-10s": {
+      "kind": "dynamics",
+      "plateaus": [
+        {
+          "id": "baseline",
+          "input_dbfs": -39.01029991057611,
+          "silver_output_dbfs": -24.507962375189962,
+          "apex_output_dbfs": -24.512005578000306,
+          "silver_gain_db": 14.502337535386145,
+          "apex_gain_db": 14.4982943325758,
+          "delta_gain_db": -0.0040432028103456474,
+          "delta_output_db": -0.004043202810343871
+        },
+        {
+          "id": "high",
+          "input_dbfs": -9.01030001414611,
+          "silver_output_dbfs": 0.7296398111325764,
+          "apex_output_dbfs": 1.0101545776968253,
+          "silver_gain_db": 9.739939825278686,
+          "apex_gain_db": 10.020454591842933,
+          "delta_gain_db": 0.2805147665642469,
+          "delta_output_db": 0.2805147665642489
+        },
+        {
+          "id": "recovered",
+          "input_dbfs": -39.01029991057611,
+          "silver_output_dbfs": -24.516221407549633,
+          "apex_output_dbfs": -24.511852618226293,
+          "silver_gain_db": 14.494078503026472,
+          "apex_gain_db": 14.498447292349812,
+          "delta_gain_db": 0.004368789323340394,
+          "delta_output_db": 0.004368789323340394
+        }
+      ],
+      "transitions": [
+        {
+          "id": "attack",
+          "at": 96000,
+          "until": 576000,
+          "silver_delta_gain_db": -4.762397710107459,
+          "apex_delta_gain_db": -4.4778397407328665,
+          "delta_of_delta_db": 0.28455796937459255,
+          "crossings": [
+            {
+              "fraction": 0.1,
+              "silver_elapsed_ms": null,
+              "apex_elapsed_ms": null,
+              "delta_ms": null
+            },
+            {
+              "fraction": 0.5,
+              "silver_elapsed_ms": null,
+              "apex_elapsed_ms": null,
+              "delta_ms": null
+            },
+            {
+              "fraction": 0.6321205588285577,
+              "silver_elapsed_ms": null,
+              "apex_elapsed_ms": null,
+              "delta_ms": null
+            },
+            {
+              "fraction": 0.9,
+              "silver_elapsed_ms": 37.030672580855935,
+              "apex_elapsed_ms": null,
+              "delta_ms": null
+            }
+          ]
+        },
+        {
+          "id": "release",
+          "at": 576000,
+          "until": 1296000,
+          "silver_delta_gain_db": 4.754138677747786,
+          "apex_delta_gain_db": 4.47799270050688,
+          "delta_of_delta_db": -0.2761459772409065,
+          "crossings": [
+            {
+              "fraction": 0.1,
+              "silver_elapsed_ms": null,
+              "apex_elapsed_ms": null,
+              "delta_ms": null
+            },
+            {
+              "fraction": 0.5,
+              "silver_elapsed_ms": 63.100400432769675,
+              "apex_elapsed_ms": 106.25061831873124,
+              "delta_ms": 43.15021788596157
+            },
+            {
+              "fraction": 0.6321205588285577,
+              "silver_elapsed_ms": 161.7059292721145,
+              "apex_elapsed_ms": 209.63649961324455,
+              "delta_ms": 47.93057034113005
+            },
+            {
+              "fraction": 0.9,
+              "silver_elapsed_ms": 1372.5714868257564,
+              "apex_elapsed_ms": 1274.1083240499815,
+              "delta_ms": -98.46316277577489
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "evidence_sha256": {
+    "silver": {
+      "harmonic-18.json": "248068884235ba6ff171f8aec4743eb75190a47a1224ac0b954cabc30f5222f0",
+      "harmonic-36.json": "7130c7565b5c8b6d846be915f17882f55d89ee5cd5809a3c12c2f268fe34d513",
+      "harmonic-6.json": "cc2d009af66b1622ea6088ee48556a601427e7bc8f902579c46e0b0c35a61f28",
+      "level-ladder.json": "589b4536650d630f2d9b2e1d7c5f330f9de6e2500decb122b24e457f4045cb85",
+      "recovery-10s.json": "7fcad63728bb7168116dd9355418bdabd4ce65cd44d605a4b74fb2732416a707",
+      "recovery-1s.json": "24986be3f3e4addec6ba4535f61a469d1e20d7ef934437f9fd575c3da2105e5f",
+      "response-18.json": "42ce230d74544f9c0004c622651e91fd1c63cb0e7546d786fcab33599b4719e5",
+      "response-36.json": "d3f46607e4182a769f7025d740626ff0021c9f8cc68b909e1abad060963138a8",
+      "response-6.json": "52264a4110d8b747c7a1b45ab39ed78cdd22c29cf8cff028b7002f4fd78a34b2"
+    },
+    "apex": {
+      "harmonic-18.json": "3ad2ed39b2603eab2d7ac6979953c30081e1b7faf6bcb738a87f62e3f89e0bdb",
+      "harmonic-36.json": "50a1c2399a249f843ff047ff880817989157156eea974ecac01556a507919b1f",
+      "harmonic-6.json": "1d8871d0d0492c8f8fb2fb1475cd860127db39b825fb827906c0eccd644e5e56",
+      "level-ladder.json": "df2ada09847ea8a0b0d4b6b3c06a141bd6f7918d81a8e40f6ccc31b2501177cf",
+      "recovery-10s.json": "978d41c45b29d322f043a1b119b91aac847426526e1942c1086ebb4f506765ca",
+      "recovery-1s.json": "30dc9f4ee9f41d2dd51fbee702ea39590348e594e43d0513b87776ac15f981c2",
+      "response-18.json": "eab81d126beb577fbc5c60c7d1a2183b424168c96c2732d029aa41397d67ffc5",
+      "response-36.json": "225eaf454390f14f9232e764a82e2129b307566af34f2b6f91a6ec3a9cf18aaa",
+      "response-6.json": "39ad08be6d4ee774bdcf1aafbbda78fa2482f3a340b781df4b1e1c5bc89d0f1d"
+    }
+  }
+}

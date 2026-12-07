@@ -1,0 +1,27 @@
+name: Opto Stage 147 reference capture kit
+on:
+  push:
+    branches: [research/stage116-la2a-silver-rea-bridge]
+    paths: ['tools/apex-analysis/opto-stage147-*', '.github/workflows/opto-stage147.yml']
+  workflow_dispatch:
+jobs:
+  kit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.3.5 soundfile==0.13.1
+      - run: python tools/apex-analysis/opto-stage147-capture.py kit
+      - name: Analyzer self-test with synthetic identity only
+        run: |
+          cp kit/input/*.wav kit/silver/
+          python tools/apex-analysis/opto-stage147-capture.py kit --analyze
+          python -c "import json; r=json.load(open('kit/measured.json')); assert len(r)==56; assert max(abs(x['gain']) for x in r)<0.00001"
+          rm kit/silver/*.wav kit/measured.json
+      - run: cp tools/apex-analysis/opto-stage147-* kit/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: silver-reference-input-kit
+          path: kit

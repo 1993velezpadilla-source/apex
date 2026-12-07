@@ -1,0 +1,254 @@
+{
+  "passed": 62,
+  "total": 62,
+  "results": [
+    {
+      "test": "44100 generate",
+      "passed": true
+    },
+    {
+      "test": "44100 manifest",
+      "passed": true
+    },
+    {
+      "test": "44100 response-36 integrity",
+      "passed": true
+    },
+    {
+      "test": "44100 response-36 CLI",
+      "passed": true
+    },
+    {
+      "test": "44100 response-36 identity",
+      "passed": true
+    },
+    {
+      "test": "44100 response-18 integrity",
+      "passed": true
+    },
+    {
+      "test": "44100 response-18 CLI",
+      "passed": true
+    },
+    {
+      "test": "44100 response-18 identity",
+      "passed": true
+    },
+    {
+      "test": "44100 response-6 integrity",
+      "passed": true
+    },
+    {
+      "test": "44100 response-6 CLI",
+      "passed": true
+    },
+    {
+      "test": "44100 response-6 identity",
+      "passed": true
+    },
+    {
+      "test": "44100 level-ladder integrity",
+      "passed": true
+    },
+    {
+      "test": "44100 level-ladder CLI",
+      "passed": true
+    },
+    {
+      "test": "44100 level-ladder identity",
+      "passed": true
+    },
+    {
+      "test": "44100 recovery-1s integrity",
+      "passed": true
+    },
+    {
+      "test": "44100 recovery-1s CLI",
+      "passed": true
+    },
+    {
+      "test": "44100 recovery-1s identity",
+      "passed": true
+    },
+    {
+      "test": "44100 recovery-10s integrity",
+      "passed": true
+    },
+    {
+      "test": "44100 recovery-10s CLI",
+      "passed": true
+    },
+    {
+      "test": "44100 recovery-10s identity",
+      "passed": true
+    },
+    {
+      "test": "44100 harmonic-36 integrity",
+      "passed": true
+    },
+    {
+      "test": "44100 harmonic-36 CLI",
+      "passed": true
+    },
+    {
+      "test": "44100 harmonic-36 null and harmonic identity",
+      "passed": true
+    },
+    {
+      "test": "44100 harmonic-18 integrity",
+      "passed": true
+    },
+    {
+      "test": "44100 harmonic-18 CLI",
+      "passed": true
+    },
+    {
+      "test": "44100 harmonic-18 null and harmonic identity",
+      "passed": true
+    },
+    {
+      "test": "44100 harmonic-6 integrity",
+      "passed": true
+    },
+    {
+      "test": "44100 harmonic-6 CLI",
+      "passed": true
+    },
+    {
+      "test": "44100 harmonic-6 null and harmonic identity",
+      "passed": true
+    },
+    {
+      "test": "44100 reject overwrite",
+      "passed": true
+    },
+    {
+      "test": "48000 generate",
+      "passed": true
+    },
+    {
+      "test": "48000 manifest",
+      "passed": true
+    },
+    {
+      "test": "48000 response-36 integrity",
+      "passed": true
+    },
+    {
+      "test": "48000 response-36 CLI",
+      "passed": true
+    },
+    {
+      "test": "48000 response-36 identity",
+      "passed": true
+    },
+    {
+      "test": "48000 response-18 integrity",
+      "passed": true
+    },
+    {
+      "test": "48000 response-18 CLI",
+      "passed": true
+    },
+    {
+      "test": "48000 response-18 identity",
+      "passed": true
+    },
+    {
+      "test": "48000 response-6 integrity",
+      "passed": true
+    },
+    {
+      "test": "48000 response-6 CLI",
+      "passed": true
+    },
+    {
+      "test": "48000 response-6 identity",
+      "passed": true
+    },
+    {
+      "test": "48000 level-ladder integrity",
+      "passed": true
+    },
+    {
+      "test": "48000 level-ladder CLI",
+      "passed": true
+    },
+    {
+      "test": "48000 level-ladder identity",
+      "passed": true
+    },
+    {
+      "test": "48000 recovery-1s integrity",
+      "passed": true
+    },
+    {
+      "test": "48000 recovery-1s CLI",
+      "passed": true
+    },
+    {
+      "test": "48000 recovery-1s identity",
+      "passed": true
+    },
+    {
+      "test": "48000 recovery-10s integrity",
+      "passed": true
+    },
+    {
+      "test": "48000 recovery-10s CLI",
+      "passed": true
+    },
+    {
+      "test": "48000 recovery-10s identity",
+      "passed": true
+    },
+    {
+      "test": "48000 harmonic-36 integrity",
+      "passed": true
+    },
+    {
+      "test": "48000 harmonic-36 CLI",
+      "passed": true
+    },
+    {
+      "test": "48000 harmonic-36 null and harmonic identity",
+      "passed": true
+    },
+    {
+      "test": "48000 harmonic-18 integrity",
+      "passed": true
+    },
+    {
+      "test": "48000 harmonic-18 CLI",
+      "passed": true
+    },
+    {
+      "test": "48000 harmonic-18 null and harmonic identity",
+      "passed": true
+    },
+    {
+      "test": "48000 harmonic-6 integrity",
+      "passed": true
+    },
+    {
+      "test": "48000 harmonic-6 CLI",
+      "passed": true
+    },
+    {
+      "test": "48000 harmonic-6 null and harmonic identity",
+      "passed": true
+    },
+    {
+      "test": "48000 reject overwrite",
+      "passed": true
+    },
+    {
+      "test": "reject unsupported rate",
+      "passed": true
+    },
+    {
+      "test": "reject unsupported channels",
+      "passed": true
+    }
+  ]
+}
