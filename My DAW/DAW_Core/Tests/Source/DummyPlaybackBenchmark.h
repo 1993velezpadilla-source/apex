@@ -277,7 +277,28 @@ inline int run(const juce::File& wav)
                 const auto elapsed = std::chrono::duration<double,std::micro>(Clock::now()-start).count();
                 return std::make_pair(std::move(prepared), elapsed);
             });
+            // Keep the production engine advancing while the detached worker
+            // owns its private cores. No engine state is shared with the worker.
+            const auto concurrentStart = transport.getPosition();
+            int concurrentBlocks = 0;
+            do
+            {
+                engine.process(active);
+                master.processBlock(output.getWritePointer(0),output.getWritePointer(1),quantum);
+                control.processBlock(active);
+                for(int ch=0;ch<2;++ch)
+                    for(int sample=0;sample<quantum;++sample)
+                        if(!std::isfinite(output.getSample(ch,sample))) return 24;
+                ++concurrentBlocks;
+            }
+            while(concurrentBlocks < 64 &&
+                  future.wait_for(std::chrono::seconds(0)) != std::future_status::ready);
+            if(transport.getPosition()!=concurrentStart+concurrentBlocks*quantum) return 25;
+            const bool readyBeforeJoin = future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
             auto detached = future.get();
+            std::cout<<"[RC7.15.1-CONCURRENT] blocks="<<concurrentBlocks
+                     <<" ready_before_join="<<readyBeforeJoin
+                     <<" finite=1 transport_continuous=1 PASS"<<std::endl;
             if(engine.adoptDetachedClipDSPForTests(id,false,detached.first)) return 21;
             if(!detached.first.pitch || !detached.first.timePitch || !detached.first.tape) return 22;
             const auto prepStart=Clock::now();
