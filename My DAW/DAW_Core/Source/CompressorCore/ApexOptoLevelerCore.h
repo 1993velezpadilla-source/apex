@@ -269,7 +269,7 @@ public:
                     x = std::clamp (x, 0.0, 1.0);
                     return x * x * (3.0 - 2.0 * x);
                 };
-                const double postBiasNow = 0.08 * (1.0 - 0.999 * smooth ((outputEnv_ - 0.45) / 0.55));
+                const double postBiasNow = 0.08 * (1.0 - 0.9915 * smooth ((outputEnv_ - 0.45) / 0.55));
                 const double makeup = 1.0 + 0.15 * std::clamp (outputEnv_ - 1.0, 0.0, 1.0);
                 const double shapedL = outputColorStage (wetL, postBiasNow) * makeup;
                 const double shapedR = stereo ? outputColorStage (wetR, postBiasNow) * makeup : shapedL;
