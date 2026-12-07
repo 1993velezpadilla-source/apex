@@ -474,6 +474,7 @@ inline int run(const juce::File& wav)
         juce::AudioSourceChannelInfo active(&output,0,q);
         std::vector<double> timings; timings.reserve(256);
         int misses=0; double peak=0;
+        int firstMiss=-1, worstBlock=-1; double worstUs=0, firstBlockUs=0;
         double engineTotal=0, masterTotal=0, controlTotal=0;
         double engineMax=0, masterMax=0, controlMax=0;
         const double budget=1e6*q/rate;
@@ -493,7 +494,16 @@ inline int run(const juce::File& wav)
             engineTotal+=eu; masterTotal+=mu; controlTotal+=cu;
             engineMax=std::max(engineMax,eu); masterMax=std::max(masterMax,mu); controlMax=std::max(controlMax,cu);
             const auto elapsed=std::chrono::duration<double,std::micro>(end-t).count();
-            timings.push_back(elapsed); if(elapsed>budget) ++misses;
+            timings.push_back(elapsed);
+            if(k==0) firstBlockUs=elapsed;
+            if(elapsed>worstUs) { worstUs=elapsed; worstBlock=k; }
+            if(elapsed>budget)
+            {
+                if(firstMiss<0) firstMiss=k;
+                ++misses;
+                std::cout<<"[RC7.15.9-MISS] tracks="<<n<<" block="<<q<<" index="<<k
+                         <<" engine_us="<<eu<<" master_us="<<mu<<" control_us="<<cu<<std::endl;
+            }
             for(int ch=0;ch<2;++ch) for(int j=0;j<q;++j)
             {
                 const auto v=output.getSample(ch,j);
@@ -503,6 +513,9 @@ inline int run(const juce::File& wav)
         }
         if(transport.getPosition()!=256*q || peak<=0) return 40;
         transport.stop(); engine.releaseResources();
+        std::cout<<"[RC7.15.9-COLD] tracks="<<n<<" block="<<q
+                 <<" first_us="<<firstBlockUs<<" worst_index="<<worstBlock
+                 <<" first_miss_index="<<firstMiss<<std::endl;
         std::sort(timings.begin(),timings.end());
         std::cout<<"[RC7.15.7-LOW-BUFFER] tracks="<<n<<" block="<<q
                  <<" callbacks=256 budget_us="<<budget<<" p50_us="<<timings[127]
