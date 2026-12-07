@@ -269,4 +269,32 @@ int main()
         std::printf("[RECOVERY-FALLBACK-PCM] tracks=%u frames=%u comparisons=%llu hits=%llu fallbacks=%llu deadline_misses=%u synthetic=1\n",tracks,frames,(unsigned long long)comparisons,(unsigned long long)hits,(unsigned long long)fallbacks,deadlineMisses);
         report("synthetic_fallback_boundary",timing);
     }
+
+    // Deterministic scheduling model, not a wall-clock DSP benchmark.
+    // Equal-cost jobs with staggered deadlines: compare FIFO and EDF.
+    for(unsigned tracks : {8u,32u,64u})
+    for(unsigned workers : {1u,2u,4u,8u}) {
+        unsigned fifoLate=0,edfLate=0;
+        for(unsigned round=0;round<256;++round) {
+            std::array<unsigned,64> order{},deadline{};
+            for(unsigned lane=0;lane<tracks;++lane) {
+                order[lane]=lane;
+                deadline[lane]=1+(lane*7+round)%tracks;
+            }
+            auto countLate=[&](){
+                unsigned late=0;
+                for(unsigned i=0;i<tracks;++i)
+                    if(i/workers+1>deadline[order[i]]) ++late;
+                return late;
+            };
+            const auto fifo=countLate();
+            std::sort(order.begin(),order.begin()+tracks,[&](unsigned a,unsigned b){
+                return deadline[a]<deadline[b] || (deadline[a]==deadline[b] && a<b);
+            });
+            const auto edf=countLate();
+            require(edf<=fifo);
+            fifoLate+=fifo; edfLate+=edf;
+        }
+        std::printf("[RECOVERY-PREDICTIVE-MODEL] tracks=%u workers=%u fifo_late=%u edf_late=%u synthetic=1\n",tracks,workers,fifoLate,edfLate);
+    }
 }
