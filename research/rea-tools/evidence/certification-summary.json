@@ -1,0 +1,934 @@
+{
+  "schema": "apex.rea-tools.certification.v1",
+  "generated_utc": "2026-12-07T02:09:30.999706+00:00",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "status": "AMBER: real execution verified; measured APEX-vs-Silver differences remain; NOT FULL GREEN; no PCM/commercial equivalence claimed.",
+  "integration": {
+    "portable_root": "C:\\APEX_WORK\\rea-portable\\root\\kindria-rea-portable",
+    "extension_dir": "C:\\APEX_WORK\\rea-portable\\root\\kindria-rea-portable\\extensions\\audio",
+    "launcher": {
+      "path": "C:\\APEX_WORK\\rea-portable\\root\\kindria-rea-portable\\bin\\rea.exe",
+      "sha256": "e82494eaa5011435df048d7282a868b798794eb815c11108f98205e2673439d6"
+    },
+    "runtime": {
+      "node": {
+        "path": "C:\\APEX_WORK\\rea-portable\\root\\kindria-rea-portable\\runtime\\node-win-x64\\node.exe",
+        "sha256": "86fc4785327db5f5c7558dc6156c543b433c313e813a222e088086222ab4afa6",
+        "version": "v24.22.3"
+      },
+      "python": {
+        "path": "C:\\APEX_WORK\\rea-portable\\root\\kindria-rea-portable\\runtime\\python312\\python.exe",
+        "sha256": "cfd05f0ad320310c4891a5fd297ec96e25f4a23fe64f3fb06df67004198c4ab5",
+        "version": "3.12.1"
+      },
+      "pip_pyz": {
+        "path": "C:\\APEX_WORK\\rea-portable\\root\\kindria-rea-portable\\extensions\\audio\\bootstrap\\pip.pyz",
+        "sha256": "be510f6d23d345eeabdd3eec2599a3ca2df3cbc98c4afbe2631561ca12e744d7"
+      }
+    },
+    "native_host": {
+      "path": "C:\\APEX_WORK\\rea-portable\\root\\kindria-rea-portable\\extensions\\audio\\native-host\\rea-native-host.exe",
+      "sha256": "04e7d24f913771e1f7be3b5975c552f12a80da55e4b12e0f6aca920badb9955d"
+    },
+    "packages": {
+      "v0.9": {
+        "source_dir": "C:\\APEX_WORK\\rea-audio-universal-host\\REA-Audio-Universal-v0.9 (8)",
+        "sha256sums_sha256": "fcde30a65a37f80758ee8d2c69a8469aa32200eda1f326c267b353ba031c8590"
+      },
+      "v0.10": {
+        "source_dir": "C:\\APEX_WORK\\rea-audio-universal-host\\REA_Audio_Native_Capture_v0.10_candidate (1)",
+        "sha256sums_sha256": null
+      }
+    },
+    "patched_files": {
+      "audio-render.py": {
+        "active_sha256": "e3ada700df9029899473408de271b53b51dd1cb85d6c3d3cfccb84a479ed789b",
+        "original_sha256": "e979ceda7a51bb9157b2ad67e3d80774c1f459cad6f957ffb98fb97ec425b242",
+        "changed": true,
+        "repo_copy": "tools/rea-tools/patched/audio-render.py"
+      },
+      "audio-suite.py": {
+        "active_sha256": "d7b3c68cef5423a3b1d48bf530d1d13956111b0374cf3c293cf0837dc8f1c29b",
+        "original_sha256": "2959e0bed74d0f667039f34e9f4719ed0849db9730abd65519f9ca5b1d51c77f",
+        "changed": true,
+        "repo_copy": "tools/rea-tools/patched/audio-suite.py"
+      },
+      "audio-campaign.py": {
+        "active_sha256": "9f6af048bb028d74a2c7f7c3e4f830572bbfc5c607177683e30b411767191f16",
+        "original_sha256": "2f17a318df4aa0ed425510ab1a791acce7da7458fa6ad82e16a1c4483b750519",
+        "changed": true,
+        "repo_copy": "tools/rea-tools/patched/audio-campaign.py"
+      },
+      "selftest-render.py": {
+        "active_sha256": "71756d97c2507a8ecf25e936e4b8f51889791a27d5fc4be490b725d178e776ea",
+        "original_sha256": "1eea04cb797c579a34f678ef783c821ab5f17e4d08affa6c5562394976f0765a",
+        "changed": true,
+        "repo_copy": "tools/rea-tools/patched/selftest-render.py"
+      },
+      "selftest-host-check.py": {
+        "active_sha256": "1ea6a9acbddb2f31f5432d23db883e9b04d9243af4ac2342505dfbe70e6e82a3",
+        "original_sha256": "97f5c519a3eeaec1114b64130ca30afddb44d64c0108d12934ffad2794a0ced5",
+        "changed": true,
+        "repo_copy": "tools/rea-tools/patched/selftest-host-check.py"
+      },
+      "selftest-campaign.py": {
+        "active_sha256": "95eec3ef47c2a4007fd242e4eb7c1bbf091c9c6a20084eed1c608c2d78d84b3f",
+        "original_sha256": "6fc90e34702d38d87f5c63071219fd8c23b2e4e86a48e2012c80c953fd896afc",
+        "changed": true,
+        "repo_copy": "tools/rea-tools/patched/selftest-campaign.py"
+      },
+      "rea-audio.cmd": {
+        "active_sha256": "b5432615736598389c3dbc26be3cb147f245edfc4426a2953ad0fe93205183f0",
+        "original_sha256": "a5f52674440bac4bbb796614fbb3b43c1300ac89233cc7a91255c942ccaef60f",
+        "changed": true,
+        "repo_copy": "tools/rea-tools/patched/rea-audio.cmd"
+      }
+    }
+  },
+  "plugins": {
+    "silver": {
+      "bundle": "C:\\Program Files\\Common Files\\VST3\\uaudio_teletronix_la-2a_silver.vst3",
+      "inner_binary_sha256": "34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783",
+      "class_name": "UADx LA-2A Silver Compressor",
+      "reported_latency_samples": 87,
+      "uid": -159212213
+    },
+    "apex": {
+      "renderer": "C:\\Users\\1993v\\OneDrive\\Desktop\\vst ports\\la2a\\apex\\work\\stage181-kit\\opto-audition.exe",
+      "renderer_sha256": "393a1ed6e1083361e8c9d132971334ca19c1b10c7af6a42b9a0d64beed6055ce",
+      "measured_latency_samples_impulse": 0,
+      "mapping": {
+        "silver_peak_reduct_normalized": 0.25,
+        "silver_gain_normalized": 0.5,
+        "apex_peak_reduct_percent": 25,
+        "apex_gain_db": 14.5
+      }
+    }
+  },
+  "selftests": {
+    "passed": 308,
+    "total": 308,
+    "all_pass": true,
+    "items": [
+      {
+        "name": "camino-render",
+        "kind": "selftest",
+        "passed": 20,
+        "total": 20,
+        "evidence": "research/rea-tools/evidence/selftests/render-test-results.json",
+        "sha256": "039c5158f4473cdb0c11dc8389dd47f454e5dfcd3d77b8442529e263c2158598"
+      },
+      {
+        "name": "host-check",
+        "kind": "selftest",
+        "passed": 24,
+        "total": 24,
+        "evidence": "research/rea-tools/evidence/selftests/host-check-test-results.json",
+        "sha256": "ef0f2725497524fb0f80e2bdd39801cc4e2fad29bde3c1640916b551f1206fb0"
+      },
+      {
+        "name": "campaign",
+        "kind": "selftest",
+        "passed": 38,
+        "total": 38,
+        "evidence": "research/rea-tools/evidence/selftests/campaign-test-results.json",
+        "sha256": "5c73b9de23a95a0afd8352d9786cc87a58af03a9a3c468fd170aa791a8226b1f"
+      },
+      {
+        "name": "suite",
+        "kind": "selftest",
+        "passed": 41,
+        "total": 41,
+        "evidence": "research/rea-tools/evidence/selftests/suite-test-results.json",
+        "sha256": "f7ba932a3093b3777dc5b650e466aa79cffe25ca18e5e6066e713e74b03de41b"
+      },
+      {
+        "name": "probes",
+        "kind": "selftest",
+        "passed": 62,
+        "total": 62,
+        "evidence": "research/rea-tools/evidence/selftests/probes-test-results.json",
+        "sha256": "3b43cec96aa4f0e129a080fd200a51b208e462a9bc7923243f08f2f6d38a9507"
+      },
+      {
+        "name": "response",
+        "kind": "selftest",
+        "passed": 38,
+        "total": 38,
+        "evidence": "research/rea-tools/evidence/selftests/response-test-results.json",
+        "sha256": "d0b3f858e79b88e287d217f207448bc59f25d76de4d7ceaa48acc0246445322b"
+      },
+      {
+        "name": "dynamics",
+        "kind": "selftest",
+        "passed": 24,
+        "total": 24,
+        "evidence": "research/rea-tools/evidence/selftests/dynamics-test-results.json",
+        "sha256": "057db6c197630a664ab1dc7f47b3383ff06a5ab82a8eaad96c6056b85f8d75cd"
+      },
+      {
+        "name": "v02",
+        "kind": "selftest",
+        "passed": 24,
+        "total": 24,
+        "evidence": "research/rea-tools/evidence/selftests/selftest-results.json",
+        "sha256": "04d5daaf68d488762d24295a44a3dfa7fc6aab74077204ad0056be681f011da9"
+      },
+      {
+        "name": "v01",
+        "kind": "selftest",
+        "passed": 11,
+        "total": 11,
+        "evidence": "C:/Users/1993v/OneDrive/Desktop/vst ports/la2a/apex/research/rea-tools/evidence/selftests/selftest-v01.py.final.log",
+        "log": "11/11 PASS; fixture only\n\nexit=0"
+      },
+      {
+        "name": "native-suite-v0.10",
+        "kind": "selftest",
+        "passed": 11,
+        "total": 11,
+        "evidence": "C:/Users/1993v/OneDrive/Desktop/vst ports/la2a/apex/research/rea-tools/evidence/selftests/selftest-native-suite.py.final.log",
+        "log": "11/11 native adapter checks PASS; no VST3 execution in these tests\n\nexit=0"
+      },
+      {
+        "name": "parameter-contract",
+        "kind": "selftest",
+        "passed": 15,
+        "total": 15,
+        "evidence": "C:/Users/1993v/OneDrive/Desktop/vst ports/la2a/apex/research/rea-tools/evidence/selftests/selftest-parameter-contract.py.final.log",
+        "log": "15/15 parameter contract checks PASS (synthetic records; no VST3 executed)\n\nexit=0"
+      }
+    ]
+  },
+  "real_vst3": {
+    "host_check": {
+      "schema": "rea.audio-host-check.v0.7",
+      "platform": "Windows-11-10.0.26300-SP0",
+      "python": "3.12.1",
+      "pointer_bits": 64,
+      "synthetic_ready": true,
+      "real_vst3_render_verified": true,
+      "windows_vst3_verified": true,
+      "complete": true,
+      "checks": 9,
+      "captures": 4,
+      "evidence": "research/rea-tools/evidence/real-vst3/host-check.json"
+    },
+    "campaign_eq": {
+      "schema": "rea.audio-campaign.v0.8",
+      "profile": "eq",
+      "complete": true,
+      "windows_vst3_verified": true,
+      "rates": [
+        {
+          "sample_rate": 44100,
+          "probe_manifest_sha256": "884abe2810541ea177401a4e35a0f3a26c2a150ae6b87bb3a02b0dad8d8dbdfd",
+          "campaign_sha256": "c32ca4d5d944fa992985e9c71e5ddff5e2db8058a4e0ff5fdf3f3f2133dd4007",
+          "captures": 3
+        },
+        {
+          "sample_rate": 48000,
+          "probe_manifest_sha256": "bf8aef6194abd083fe48b71271e7ff9b6fe5ff3d20365232b14ae806f88e316e",
+          "campaign_sha256": "eee09dcc19be9ea19d192349d92793f32d5548de83b24e3c43449b575a5dcb6b",
+          "captures": 3
+        }
+      ],
+      "host_report_sha256": "ce57634ebf6fb2cba9f31094894ef5c95c12cbb79848340d72452e723ee8b32f",
+      "evidence": "research/rea-tools/evidence/real-vst3/campaign-index.json"
+    },
+    "campaign_all": {
+      "schema": "rea.audio-campaign.v0.8",
+      "profile": "all",
+      "complete": true,
+      "windows_vst3_verified": true,
+      "rates": [
+        {
+          "sample_rate": 44100,
+          "probe_manifest_sha256": "884abe2810541ea177401a4e35a0f3a26c2a150ae6b87bb3a02b0dad8d8dbdfd",
+          "campaign_sha256": "539459ea6f7e0369412156c602382f8b2c7cfa51143229ccac596cae0d6b3946",
+          "captures": 9
+        },
+        {
+          "sample_rate": 48000,
+          "probe_manifest_sha256": "bf8aef6194abd083fe48b71271e7ff9b6fe5ff3d20365232b14ae806f88e316e",
+          "campaign_sha256": "63208c03601fb9c6ac695e77c9358bce201a217dcbdb592813d35f761f14ff63",
+          "captures": 9
+        }
+      ],
+      "host_report_sha256": "e98fb61d3fb04a0affbd5e91edf5d0229f5cc221b921b52ea97943f628977976",
+      "evidence": "research/rea-tools/evidence/real-vst3/campaign-all-index.json"
+    },
+    "native_full": {
+      "schema": "rea.audio-native-suite.v0.10-candidate",
+      "backend": "juce-native",
+      "class_name": "UADx LA-2A Silver Compressor",
+      "complete": true,
+      "selected": [
+        "response-36",
+        "response-18",
+        "response-6",
+        "level-ladder",
+        "recovery-1s",
+        "recovery-10s",
+        "harmonic-36",
+        "harmonic-18",
+        "harmonic-6"
+      ],
+      "captures": 9,
+      "sample_rate": 48000,
+      "block_size": 512,
+      "probe_manifest_sha256": "bf8aef6194abd083fe48b71271e7ff9b6fe5ff3d20365232b14ae806f88e316e",
+      "parameter_plan_sha256": "729d89d5a5e3ce5ab15317232e466a3b3efa9e32463bea977b87444104035463",
+      "host": {
+        "commit": "a4bb1cbf1795638fb37926470ac774663e4b1262",
+        "sha256": "04e7d24f913771e1f7be3b5975c552f12a80da55e4b12e0f6aca920badb9955d",
+        "platform": "windows-x64",
+        "qualification": "compiled-only; consult reference evidence"
+      },
+      "evidence": "research/rea-tools/evidence/real-vst3/native-campaign.json"
+    },
+    "parameter_evidence": {
+      "schema": "apex.rea-tools.native-parameter-summary.v1",
+      "source_capture": "C:\\APEX_WORK\\rea-tools-evidence\\native-silver-full-48000\\harmonic-6\\capture.json",
+      "plugin": {
+        "name": "UADx LA-2A Silver Compressor",
+        "uid": -159212213,
+        "reported_latency_samples": 87,
+        "rms": 1.09981
+      },
+      "parameter_count": 2088,
+      "initial": {
+        "Peak Reduct": {
+          "index": 0,
+          "value": 0.2774658203125,
+          "text": "25"
+        },
+        "Gain": {
+          "index": 1,
+          "value": 0.321868896484375,
+          "text": "30"
+        }
+      },
+      "final": {
+        "Peak Reduct": {
+          "index": 0,
+          "value": 0.25,
+          "text": "22"
+        },
+        "Gain": {
+          "index": 1,
+          "value": 0.5,
+          "text": "50"
+        }
+      },
+      "events": [
+        {
+          "sample": 0,
+          "index": 0,
+          "requested": 0.25,
+          "readback": 0.25
+        },
+        {
+          "sample": 0,
+          "index": 1,
+          "requested": 0.5,
+          "readback": 0.5
+        }
+      ],
+      "requested_vs_readback_max": 0.0,
+      "settings_status": "controller snapshots recorded; not audio equivalence",
+      "capture_io": {
+        "input_sha256": "27408e23ee23044fd64f496eece3c8d70723cddede6c1053d94cad96a4ab9320",
+        "output": {
+          "rate": 48000,
+          "frames": 96000,
+          "channels": 2,
+          "sha256": "ef24b32df9fbebd99a2823447ba440e0b99cd38d662a04be2fff5cef3e1a1f14"
+        },
+        "host_sha256": "04e7d24f913771e1f7be3b5975c552f12a80da55e4b12e0f6aca920badb9955d",
+        "host_log_sha256": "d7951b78dc1738e513c1d7a94e1e169ce5bda5c41ab9927fa698a4cd8095ea9f"
+      }
+    }
+  },
+  "comparison_silver_vs_apex": {
+    "schema": "apex.silver.rea-comparison.v1",
+    "status": "measured-differences; not a claim of PCM or commercial equivalence",
+    "latencies": {
+      "silver_samples": 87,
+      "apex_samples": 0
+    },
+    "tolerances_exploratory": {
+      "response_gain_db": 1.0,
+      "response_phase_deg": 10.0,
+      "harmonic_gain_db": 1.0,
+      "harmonic_h2_db": 6.0,
+      "harmonic_h3_db": 6.0,
+      "ladder_gain_db": 1.0
+    },
+    "metrics": {
+      "response_gain_db": {
+        "n": 54,
+        "mean": 0.24366384708737618,
+        "mean_abs": 0.2792802468927295,
+        "max_abs": 1.5611404371503586,
+        "rms": 0.5100549878332213
+      },
+      "response_phase_deg": {
+        "n": 54,
+        "mean": 5.669051630997467,
+        "mean_abs": 7.808200204037007,
+        "max_abs": 34.404102850722325,
+        "rms": 12.33740615802464
+      },
+      "harmonic_gain_db": {
+        "n": 6,
+        "mean": 0.08836463937198975,
+        "mean_abs": 0.09006664365225821,
+        "max_abs": 0.2633086316695401,
+        "rms": 0.15204908652412938
+      },
+      "harmonic_h2_db": {
+        "n": 6,
+        "mean": 12.545055152443622,
+        "mean_abs": 14.876674608729035,
+        "max_abs": 41.132594641758985,
+        "rms": 23.79203696359083
+      },
+      "harmonic_h3_db": {
+        "n": 6,
+        "mean": -6.6321941650076885,
+        "mean_abs": 7.717251654349763,
+        "max_abs": 11.598215902496108,
+        "rms": 8.863637112471784
+      },
+      "ladder_gain_db": {
+        "n": 8,
+        "mean": 0.09324249734527856,
+        "mean_abs": 0.10157906259709137,
+        "max_abs": 0.49048996785194454,
+        "rms": 0.1998299313683806
+      }
+    },
+    "counts_within_tolerance": {
+      "response_gain": 48,
+      "response_gain_total": 54,
+      "response_phase": 39,
+      "response_phase_total": 54,
+      "harmonic_gain": 6,
+      "harmonic_gain_total": 6,
+      "harmonic_h2": 4,
+      "harmonic_h2_total": 6,
+      "harmonic_h3": 2,
+      "harmonic_h3_total": 6,
+      "ladder_gain": 8,
+      "ladder_gain_total": 8
+    },
+    "response_6_worst_gain": [
+      {
+        "hz": 20000,
+        "silver_gain_db": 10.922854995297635,
+        "apex_gain_db": 12.483995432447994,
+        "delta_gain_db": 1.5611404371503586,
+        "silver_phase_deg": -34.03166799429084,
+        "apex_phase_deg": 0.37243485643148233,
+        "delta_phase_deg": 34.404102850722325
+      },
+      {
+        "hz": 160,
+        "silver_gain_db": 8.311228053411455,
+        "apex_gain_db": 9.825022329244476,
+        "delta_gain_db": 1.5137942758330212,
+        "silver_phase_deg": 0.9168535362135799,
+        "apex_phase_deg": -0.0358019126824729,
+        "delta_phase_deg": -0.9526554488960528
+      },
+      {
+        "hz": 100,
+        "silver_gain_db": 8.429557691735534,
+        "apex_gain_db": 9.752306255925959,
+        "delta_gain_db": 1.3227485641904249,
+        "silver_phase_deg": 1.6510846941475847,
+        "apex_phase_deg": -0.05801975661438519,
+        "delta_phase_deg": -1.70910445076197
+      },
+      {
+        "hz": 250,
+        "silver_gain_db": 8.625418998859917,
+        "apex_gain_db": 9.882662001332488,
+        "delta_gain_db": 1.2572430024725705,
+        "silver_phase_deg": 0.38239824192385186,
+        "apex_phase_deg": 0.023877398343756795,
+        "delta_phase_deg": -0.35852084358009506
+      },
+      {
+        "hz": 80,
+        "silver_gain_db": 8.57966994048409,
+        "apex_gain_db": 9.720216912595303,
+        "delta_gain_db": 1.1405469721112134,
+        "silver_phase_deg": 2.1045516901318706,
+        "apex_phase_deg": -0.056699852629094494,
+        "delta_phase_deg": -2.161251542760965
+      },
+      {
+        "hz": 12500,
+        "silver_gain_db": 10.922805854089066,
+        "apex_gain_db": 11.927356654129538,
+        "delta_gain_db": 1.0045508000404713,
+        "silver_phase_deg": -18.009106550345905,
+        "apex_phase_deg": 1.5018730015256097,
+        "delta_phase_deg": 19.510979551871515
+      }
+    ],
+    "response_6_worst_phase": [
+      {
+        "hz": 20000,
+        "silver_gain_db": 10.922854995297635,
+        "apex_gain_db": 12.483995432447994,
+        "delta_gain_db": 1.5611404371503586,
+        "silver_phase_deg": -34.03166799429084,
+        "apex_phase_deg": 0.37243485643148233,
+        "delta_phase_deg": 34.404102850722325
+      },
+      {
+        "hz": 16000,
+        "silver_gain_db": 10.95861359154928,
+        "apex_gain_db": 11.866797824001374,
+        "delta_gain_db": 0.9081842324520935,
+        "silver_phase_deg": -24.49357939099491,
+        "apex_phase_deg": 2.8432328380806666,
+        "delta_phase_deg": 27.336812229075576
+      },
+      {
+        "hz": 12500,
+        "silver_gain_db": 10.922805854089066,
+        "apex_gain_db": 11.927356654129538,
+        "delta_gain_db": 1.0045508000404713,
+        "silver_phase_deg": -18.009106550345905,
+        "apex_phase_deg": 1.5018730015256097,
+        "delta_phase_deg": 19.510979551871515
+      },
+      {
+        "hz": 10000,
+        "silver_gain_db": 10.847683009989897,
+        "apex_gain_db": 11.506948932142006,
+        "delta_gain_db": 0.6592659221521089,
+        "silver_phase_deg": -13.957768786655038,
+        "apex_phase_deg": 2.0806239170141225,
+        "delta_phase_deg": 16.03839270366916
+      },
+      {
+        "hz": 6300,
+        "silver_gain_db": 10.45989475476302,
+        "apex_gain_db": 10.751274574669207,
+        "delta_gain_db": 0.29137981990618655,
+        "silver_phase_deg": -8.518229698546975,
+        "apex_phase_deg": 2.0904220044529893,
+        "delta_phase_deg": 10.608651702999964
+      },
+      {
+        "hz": 20,
+        "silver_gain_db": 9.305822286277614,
+        "apex_gain_db": 9.725638996796546,
+        "delta_gain_db": 0.41981671051893166,
+        "silver_phase_deg": 8.32664477859828,
+        "apex_phase_deg": 0.1275377946546996,
+        "delta_phase_deg": -8.19910698394358
+      }
+    ],
+    "harmonics": {
+      "harmonic-36": {
+        "input_dbfs": -39.01029991057611,
+        "silver_gain_db": 14.494115500314527,
+        "apex_gain_db": 14.498453793181358,
+        "delta_gain_db": 0.00433829286683185,
+        "silver_thd_percent": 0.04721508391410859,
+        "apex_thd_percent": 0.03722532100326386,
+        "silver_h2_dbc": -67.16175589764671,
+        "apex_h2_dbc": -68.61321536600857,
+        "silver_h3_dbc": -80.44747095502181,
+        "apex_h3_dbc": -90.37342378156188,
+        "delta_h2_db": -1.4514594683618611,
+        "delta_h3_db": -9.925952826540069
+      },
+      "harmonic-18": {
+        "input_dbfs": -21.01030003081451,
+        "silver_gain_db": 14.487978177041844,
+        "apex_gain_db": 14.485425170621442,
+        "delta_gain_db": -0.0025530064204026814,
+        "silver_thd_percent": 0.3774869774900289,
+        "apex_thd_percent": 0.2950496449458136,
+        "silver_h2_dbc": -48.56766537127152,
+        "apex_h2_dbc": -50.61363508733778,
+        "silver_h3_dbc": -64.93259134552203,
+        "apex_h3_dbc": -76.53080724801814,
+        "delta_h2_db": -2.04596971606626,
+        "delta_h3_db": -11.598215902496108
+      },
+      "harmonic-6": {
+        "input_dbfs": -9.010300014146171,
+        "silver_gain_db": 9.757141880095299,
+        "apex_gain_db": 10.020450511764839,
+        "delta_gain_db": 0.2633086316695401,
+        "silver_thd_percent": 5.155967414560261,
+        "apex_thd_percent": 7.214050004206526,
+        "silver_h2_dbc": -71.68109044177123,
+        "apex_h2_dbc": -30.548495800012244,
+        "silver_h3_dbc": -26.09150902101749,
+        "apex_h3_dbc": -24.46392278700438,
+        "delta_h2_db": 41.132594641758985,
+        "delta_h3_db": 1.627586234013112
+      }
+    },
+    "ladder": [
+      {
+        "id": "-48",
+        "input_dbfs": -51.01030003158078,
+        "silver_gain_db": 14.501219238575704,
+        "apex_gain_db": 14.499519753072576,
+        "delta_gain_db": -0.0016994855031278178
+      },
+      {
+        "id": "-36",
+        "input_dbfs": -39.01029991057611,
+        "silver_gain_db": 14.502337132957772,
+        "apex_gain_db": 14.498453793181358,
+        "delta_gain_db": -0.003883339776413308
+      },
+      {
+        "id": "-30",
+        "input_dbfs": -33.010300011931044,
+        "silver_gain_db": 14.504559413273586,
+        "apex_gain_db": 14.497313061958607,
+        "delta_gain_db": -0.007246351314979194
+      },
+      {
+        "id": "-24",
+        "input_dbfs": -27.01030006220099,
+        "silver_gain_db": 14.505102604201525,
+        "apex_gain_db": 14.495376430103853,
+        "delta_gain_db": -0.009726174097671958
+      },
+      {
+        "id": "-18",
+        "input_dbfs": -21.01030003081451,
+        "silver_gain_db": 14.496199001902077,
+        "apex_gain_db": 14.485408091587018,
+        "delta_gain_db": -0.010790910315058966
+      },
+      {
+        "id": "-12",
+        "input_dbfs": -15.010299919767288,
+        "silver_gain_db": 13.77063882779696,
+        "apex_gain_db": 13.779220102742048,
+        "delta_gain_db": 0.008581274945088424
+      },
+      {
+        "id": "-6",
+        "input_dbfs": -9.010300014146171,
+        "silver_gain_db": 9.740045464877081,
+        "apex_gain_db": 10.020260461849528,
+        "delta_gain_db": 0.2802149969724468
+      },
+      {
+        "id": "-3",
+        "input_dbfs": -6.010300029874648,
+        "silver_gain_db": 7.156115316646053,
+        "apex_gain_db": 7.646605284497998,
+        "delta_gain_db": 0.49048996785194454
+      }
+    ],
+    "recovery": {
+      "recovery-1s": {
+        "plateaus": [
+          {
+            "id": "baseline",
+            "input_dbfs": -39.01029991057611,
+            "silver_output_dbfs": -24.507962375189962,
+            "apex_output_dbfs": -24.512005578000306,
+            "silver_gain_db": 14.502337535386145,
+            "apex_gain_db": 14.4982943325758,
+            "delta_gain_db": -0.0040432028103456474,
+            "delta_output_db": -0.004043202810343871
+          },
+          {
+            "id": "high",
+            "input_dbfs": -9.01030001414611,
+            "silver_output_dbfs": 0.8196245021663364,
+            "apex_output_dbfs": 1.0101533933980438,
+            "silver_gain_db": 9.829924516312445,
+            "apex_gain_db": 10.020453407544153,
+            "delta_gain_db": 0.19052889123170758,
+            "delta_output_db": 0.19052889123170735
+          },
+          {
+            "id": "recovered",
+            "input_dbfs": -39.01029991057611,
+            "silver_output_dbfs": -24.516216517407557,
+            "apex_output_dbfs": -24.511852618226293,
+            "silver_gain_db": 14.494083393168545,
+            "apex_gain_db": 14.498447292349812,
+            "delta_gain_db": 0.004363899181267783,
+            "delta_output_db": 0.00436389918126423
+          }
+        ],
+        "transitions": [
+          {
+            "id": "attack",
+            "at": 96000,
+            "until": 144000,
+            "silver_delta_gain_db": -4.6724130190737,
+            "apex_delta_gain_db": -4.477840925031646,
+            "delta_of_delta_db": 0.19457209404205322,
+            "crossings": [
+              {
+                "fraction": 0.1,
+                "silver_elapsed_ms": null,
+                "apex_elapsed_ms": null,
+                "delta_ms": null
+              },
+              {
+                "fraction": 0.5,
+                "silver_elapsed_ms": null,
+                "apex_elapsed_ms": null,
+                "delta_ms": null
+              },
+              {
+                "fraction": 0.6321205588285577,
+                "silver_elapsed_ms": null,
+                "apex_elapsed_ms": null,
+                "delta_ms": null
+              },
+              {
+                "fraction": 0.9,
+                "silver_elapsed_ms": 17.260618822402648,
+                "apex_elapsed_ms": null,
+                "delta_ms": null
+              }
+            ]
+          },
+          {
+            "id": "release",
+            "at": 144000,
+            "until": 864000,
+            "silver_delta_gain_db": 4.664158876856099,
+            "apex_delta_gain_db": 4.4779938848056595,
+            "delta_of_delta_db": -0.1861649920504398,
+            "crossings": [
+              {
+                "fraction": 0.1,
+                "silver_elapsed_ms": null,
+                "apex_elapsed_ms": null,
+                "delta_ms": null
+              },
+              {
+                "fraction": 0.5,
+                "silver_elapsed_ms": 48.367749085698954,
+                "apex_elapsed_ms": 106.2330952185742,
+                "delta_ms": 57.86534613287525
+              },
+              {
+                "fraction": 0.6321205588285577,
+                "silver_elapsed_ms": 129.68145557553603,
+                "apex_elapsed_ms": 209.62189752880053,
+                "delta_ms": 79.9404419532645
+              },
+              {
+                "fraction": 0.9,
+                "silver_elapsed_ms": 1218.4632006356514,
+                "apex_elapsed_ms": 1274.1091716737403,
+                "delta_ms": 55.645971038088874
+              }
+            ]
+          }
+        ]
+      },
+      "recovery-10s": {
+        "plateaus": [
+          {
+            "id": "baseline",
+            "input_dbfs": -39.01029991057611,
+            "silver_output_dbfs": -24.507962375189962,
+            "apex_output_dbfs": -24.512005578000306,
+            "silver_gain_db": 14.502337535386145,
+            "apex_gain_db": 14.4982943325758,
+            "delta_gain_db": -0.0040432028103456474,
+            "delta_output_db": -0.004043202810343871
+          },
+          {
+            "id": "high",
+            "input_dbfs": -9.01030001414611,
+            "silver_output_dbfs": 0.7296398111325764,
+            "apex_output_dbfs": 1.0101545776968253,
+            "silver_gain_db": 9.739939825278686,
+            "apex_gain_db": 10.020454591842933,
+            "delta_gain_db": 0.2805147665642469,
+            "delta_output_db": 0.2805147665642489
+          },
+          {
+            "id": "recovered",
+            "input_dbfs": -39.01029991057611,
+            "silver_output_dbfs": -24.516221407549633,
+            "apex_output_dbfs": -24.511852618226293,
+            "silver_gain_db": 14.494078503026472,
+            "apex_gain_db": 14.498447292349812,
+            "delta_gain_db": 0.004368789323340394,
+            "delta_output_db": 0.004368789323340394
+          }
+        ],
+        "transitions": [
+          {
+            "id": "attack",
+            "at": 96000,
+            "until": 576000,
+            "silver_delta_gain_db": -4.762397710107459,
+            "apex_delta_gain_db": -4.4778397407328665,
+            "delta_of_delta_db": 0.28455796937459255,
+            "crossings": [
+              {
+                "fraction": 0.1,
+                "silver_elapsed_ms": null,
+                "apex_elapsed_ms": null,
+                "delta_ms": null
+              },
+              {
+                "fraction": 0.5,
+                "silver_elapsed_ms": null,
+                "apex_elapsed_ms": null,
+                "delta_ms": null
+              },
+              {
+                "fraction": 0.6321205588285577,
+                "silver_elapsed_ms": null,
+                "apex_elapsed_ms": null,
+                "delta_ms": null
+              },
+              {
+                "fraction": 0.9,
+                "silver_elapsed_ms": 37.030672580855935,
+                "apex_elapsed_ms": null,
+                "delta_ms": null
+              }
+            ]
+          },
+          {
+            "id": "release",
+            "at": 576000,
+            "until": 1296000,
+            "silver_delta_gain_db": 4.754138677747786,
+            "apex_delta_gain_db": 4.47799270050688,
+            "delta_of_delta_db": -0.2761459772409065,
+            "crossings": [
+              {
+                "fraction": 0.1,
+                "silver_elapsed_ms": null,
+                "apex_elapsed_ms": null,
+                "delta_ms": null
+              },
+              {
+                "fraction": 0.5,
+                "silver_elapsed_ms": 63.100400432769675,
+                "apex_elapsed_ms": 106.25061831873124,
+                "delta_ms": 43.15021788596157
+              },
+              {
+                "fraction": 0.6321205588285577,
+                "silver_elapsed_ms": 161.7059292721145,
+                "apex_elapsed_ms": 209.63649961324455,
+                "delta_ms": 47.93057034113005
+              },
+              {
+                "fraction": 0.9,
+                "silver_elapsed_ms": 1372.5714868257564,
+                "apex_elapsed_ms": 1274.1083240499815,
+                "delta_ms": -98.46316277577489
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "evidence": "research/rea-tools/evidence/comparison/comparison.json"
+  },
+  "performance": {
+    "schema": "apex.rea.performance.v1",
+    "platform": "Windows-11-AMD64",
+    "probe": "probes-native-48000/level-ladder.wav (32 s, stereo, 48 kHz)",
+    "note": "Per-process wall/peak working set/CPU measured with 10 ms polling; startup included; no realtime/UI.",
+    "results": [
+      {
+        "tool": "apex-opto-audition",
+        "runs": 3,
+        "wall_ms_median": 1481.6,
+        "wall_ms": "1473.1,1481.6,2280.3",
+        "peak_ws_mb_median": 27.7,
+        "peak_ws_mb": "27.7,27.7,27.7",
+        "cpu_ms_median": 1453.1,
+        "cpu_ms": "1437.5,1453.1,1453.1",
+        "modules_max": 5,
+        "exit": ",,"
+      },
+      {
+        "tool": "rea-native-host-silver",
+        "runs": 3,
+        "wall_ms_median": 2369.7,
+        "wall_ms": "2369.7,2361.9,2385.4",
+        "peak_ws_mb_median": 104.4,
+        "peak_ws_mb": "104.4,103.9,104.7",
+        "cpu_ms_median": 2359.4,
+        "cpu_ms": "2359.4,2296.9,2359.4",
+        "modules_max": 80,
+        "exit": ",,"
+      },
+      {
+        "tool": "node-audio-measure",
+        "runs": 3,
+        "wall_ms_median": 253.8,
+        "wall_ms": "252.9,1032.5,253.8",
+        "peak_ws_mb_median": 105.7,
+        "peak_ws_mb": "113.7,103.4,105.7",
+        "cpu_ms_median": 234.4,
+        "cpu_ms": "234.4,0,312.5",
+        "modules_max": 35,
+        "exit": ",,"
+      },
+      {
+        "tool": "python-audio-host-check",
+        "runs": 3,
+        "wall_ms_median": 1019.3,
+        "wall_ms": "1019.3,1017.8,1025.1",
+        "peak_ws_mb_median": 40.1,
+        "peak_ws_mb": "40.1,40.1,40",
+        "cpu_ms_median": 250,
+        "cpu_ms": "250,250,281.2",
+        "modules_max": 60,
+        "exit": ",,"
+      },
+      {
+        "tool": "rea-native-host-silver-modules",
+        "runs": 3,
+        "modules_max": 80,
+        "loaded_highlights": [
+          "KERNEL32.DLL",
+          "KERNELBASE.DLL",
+          "msvcp_win.dll",
+          "MSVCP140.dll",
+          "VCRUNTIME140.dll",
+          "VCRUNTIME140_1.dll",
+          "uaudio_teletronix_la-2a_silver.vst3",
+          "uaudio_teletronix_la-2a_silver.x64.dll"
+        ],
+        "note": "80 modules observed at peak; host log shows VST3 class UADx LA-2A Silver Compressor, uid -159212213, latency 87."
+      }
+    ]
+  },
+  "limitations": [
+    "No authorized dry vocal stems were available; voice ABX/preference testing was not run.",
+    "APEX vs Silver is a measured comparison, not PCM or commercial equivalence.",
+    "Silver streamed wet files contain exactly the input frame count (no tail); aligned analysis used a +87-zero-sample analysis copy only. Original native evidence is unchanged.",
+    "APEX latency was measured as 0 samples with an impulse; Silver reports 87 samples and was analyzed with --latency 87.",
+    "Harmonic probes use dBFS peak levels (-36/-18/-6 peak = -39.01/-21.01/-9.01 RMS); results are not directly interchangeable with other level conventions.",
+    "Performance wall/peak/CPU sampled at 5-10 ms; short-lived APEX process shows only 5 modules at peak, so module count for APEX is not a full load inventory.",
+    "UADx/Pedalboard rendering does not prove licensing, factory preset defaults, or commercial equivalence.",
+    "Proprietary UAD binaries and host artifacts are not published in the repository or CI."
+  ]
+}

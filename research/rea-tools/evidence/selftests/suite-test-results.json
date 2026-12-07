@@ -1,0 +1,170 @@
+{
+  "passed": 41,
+  "total": 41,
+  "results": [
+    {
+      "test": "nine probe campaign",
+      "passed": true
+    },
+    {
+      "test": "complete campaign",
+      "passed": true
+    },
+    {
+      "test": "synthetic provenance",
+      "passed": true
+    },
+    {
+      "test": "manifest hash",
+      "passed": true
+    },
+    {
+      "test": "response-36 capture hashes",
+      "passed": true
+    },
+    {
+      "test": "response-18 capture hashes",
+      "passed": true
+    },
+    {
+      "test": "response-6 capture hashes",
+      "passed": true
+    },
+    {
+      "test": "level-ladder capture hashes",
+      "passed": true
+    },
+    {
+      "test": "recovery-1s capture hashes",
+      "passed": true
+    },
+    {
+      "test": "recovery-10s capture hashes",
+      "passed": true
+    },
+    {
+      "test": "harmonic-36 capture hashes",
+      "passed": true
+    },
+    {
+      "test": "harmonic-18 capture hashes",
+      "passed": true
+    },
+    {
+      "test": "harmonic-6 capture hashes",
+      "passed": true
+    },
+    {
+      "test": "end to end analysis",
+      "passed": true
+    },
+    {
+      "test": "complete analysis",
+      "passed": true
+    },
+    {
+      "test": "analysis provenance",
+      "passed": true
+    },
+    {
+      "test": "response-36 report hash",
+      "passed": true
+    },
+    {
+      "test": "response-36 known gain",
+      "passed": true
+    },
+    {
+      "test": "response-18 report hash",
+      "passed": true
+    },
+    {
+      "test": "response-18 known gain",
+      "passed": true
+    },
+    {
+      "test": "response-6 report hash",
+      "passed": true
+    },
+    {
+      "test": "response-6 known gain",
+      "passed": true
+    },
+    {
+      "test": "level-ladder report hash",
+      "passed": true
+    },
+    {
+      "test": "level-ladder known gain",
+      "passed": true
+    },
+    {
+      "test": "recovery-1s report hash",
+      "passed": true
+    },
+    {
+      "test": "recovery-1s known gain",
+      "passed": true
+    },
+    {
+      "test": "recovery-10s report hash",
+      "passed": true
+    },
+    {
+      "test": "recovery-10s known gain",
+      "passed": true
+    },
+    {
+      "test": "harmonic-36 report hash",
+      "passed": true
+    },
+    {
+      "test": "harmonic-36 known gain",
+      "passed": true
+    },
+    {
+      "test": "harmonic-18 report hash",
+      "passed": true
+    },
+    {
+      "test": "harmonic-18 known gain",
+      "passed": true
+    },
+    {
+      "test": "harmonic-6 report hash",
+      "passed": true
+    },
+    {
+      "test": "harmonic-6 known gain",
+      "passed": true
+    },
+    {
+      "test": "reject capture overwrite",
+      "passed": true
+    },
+    {
+      "test": "reject analysis overwrite",
+      "passed": true
+    },
+    {
+      "test": "reject changed wet file",
+      "passed": true
+    },
+    {
+      "test": "reject changed plan",
+      "passed": true
+    },
+    {
+      "test": "reject unknown selection",
+      "passed": true
+    },
+    {
+      "test": "Windows fail closed",
+      "passed": true
+    },
+    {
+      "test": "reject incomplete campaign",
+      "passed": true
+    }
+  ]
+}

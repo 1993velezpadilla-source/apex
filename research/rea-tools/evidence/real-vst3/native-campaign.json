@@ -1,0 +1,127 @@
+{
+  "schema": "rea.audio-native-suite.v0.10-candidate",
+  "source_kind": "vst3",
+  "backend": "juce-native",
+  "host": {
+    "commit": "a4bb1cbf1795638fb37926470ac774663e4b1262",
+    "sha256": "04e7d24f913771e1f7be3b5975c552f12a80da55e4b12e0f6aca920badb9955d",
+    "platform": "windows-x64",
+    "qualification": "compiled-only; consult reference evidence"
+  },
+  "plugin_files": [
+    {
+      "path": "Contents/Resources/html/uaserver.html",
+      "sha256": "8aa00b5966cc6cc1e04d54a6abd8f8f2829c92a1f111dc3273fc47145a3952bc"
+    },
+    {
+      "path": "Contents/Resources/manifest.json",
+      "sha256": "e83af2266a22944c70d4e1ee6810bb958a59c207f0e3afe2acc210dd30977fd9"
+    },
+    {
+      "path": "Contents/Resources/page_table.xml",
+      "sha256": "0600b4f074ac95c7807bb3ddb4abf291f21ae4429585e88d94ec9a74e85442af"
+    },
+    {
+      "path": "Contents/Resources/WebView2/runtimes/win-arm64/native/WebView2Loader.dll",
+      "sha256": "7148bd250a64969d900b7703d6a4e9da7998a8ddc1af002e45d1bb043ce9ba06"
+    },
+    {
+      "path": "Contents/Resources/WebView2/runtimes/win-arm64/native_uap/Microsoft.Web.WebView2.Core.dll",
+      "sha256": "e6313f37e7783b04c905c047653b0ece243689ebad0f7c00e7e10256384a06aa"
+    },
+    {
+      "path": "Contents/Resources/WebView2/runtimes/win-x64/native/WebView2Loader.dll",
+      "sha256": "ad8bb426a8e438493db4d703242f373d9cb36d8c13e88b6647cd083716e09bef"
+    },
+    {
+      "path": "Contents/Resources/WebView2/runtimes/win-x64/native_uap/Microsoft.Web.WebView2.Core.dll",
+      "sha256": "bbe329e5250690e90b7fd02aca830ef60685c6865c62cc91c19deee42433e9e3"
+    },
+    {
+      "path": "Contents/Resources/WebView2/runtimes/win-x86/native/WebView2Loader.dll",
+      "sha256": "58adea8c6896abf767ef1ee8c764a4c8734c486cfdb4e001529ea01e9d071fb2"
+    },
+    {
+      "path": "Contents/Resources/WebView2/runtimes/win-x86/native_uap/Microsoft.Web.WebView2.Core.dll",
+      "sha256": "a9501f9da070b8aeb5b37063574c17618d5ff3d6733afc44e3da072c13d6fc24"
+    },
+    {
+      "path": "Contents/x86_64-win/uaudio_teletronix_la-2a_silver.vst3",
+      "sha256": "34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783"
+    }
+  ],
+  "class_name": "UADx LA-2A Silver Compressor",
+  "probe_manifest_sha256": "bf8aef6194abd083fe48b71271e7ff9b6fe5ff3d20365232b14ae806f88e316e",
+  "sample_rate": 48000,
+  "block_size": 512,
+  "selected": [
+    "response-36",
+    "response-18",
+    "response-6",
+    "level-ladder",
+    "recovery-1s",
+    "recovery-10s",
+    "harmonic-36",
+    "harmonic-18",
+    "harmonic-6"
+  ],
+  "complete": true,
+  "results": [
+    {
+      "id": "response-36",
+      "status": "captured",
+      "capture_sha256": "0bd68c07b891c23b8a30780bd704c965320182e01bf04813fb99e88ee4e087e5",
+      "wet_sha256": "0a01c6f3cdfb00adaeb5352d7d5e64db6908e93b88fd0d73d7c69bd971be97f6"
+    },
+    {
+      "id": "response-18",
+      "status": "captured",
+      "capture_sha256": "9dcec6038c4fa97651f423e3f8fa9de6fe30e70e54548a27610d8522ea141550",
+      "wet_sha256": "4513faeb411ddb6bb1e8730695c3e7ed6252215de84767f5d32417297a0e7959"
+    },
+    {
+      "id": "response-6",
+      "status": "captured",
+      "capture_sha256": "90243d5f8d5162a89400aa2dbde1a08182f8359df50e568cfa5beb70d4c72a7f",
+      "wet_sha256": "71f74110f3b240512ea1c674110fcce932e4eca14c76af9709011e8302c56a7d"
+    },
+    {
+      "id": "level-ladder",
+      "status": "captured",
+      "capture_sha256": "92b53ce29a64863bb6732573fc4dfdc30a474bf7b435cea8ba2216fb227379a9",
+      "wet_sha256": "b72018bb3da795535c45a87819b7157e8e4af81131f41b16c7c6e46d26768bcd"
+    },
+    {
+      "id": "recovery-1s",
+      "status": "captured",
+      "capture_sha256": "8140b7feb1cd92b5918bde17643f6686f494fc8928d65176354c8491cb5319c9",
+      "wet_sha256": "f3e70c811a2cc7212e89bb6b91ff2b33f9b53c13147143d1bbd1c2c01dbcd1c1"
+    },
+    {
+      "id": "recovery-10s",
+      "status": "captured",
+      "capture_sha256": "b4cf9b7b2b091fdba88b62572cd1ca174e4f2b022cd0ca1facd02734db972488",
+      "wet_sha256": "6ce4f28b5efbc1f5df69dc8fc72dc6f75dc0754901ab763008ecd90b60d0f8c6"
+    },
+    {
+      "id": "harmonic-36",
+      "status": "captured",
+      "capture_sha256": "4b4367e569c2433771bfa5cd365270787b3f54300bbbc0fdd0fc14463c6c057d",
+      "wet_sha256": "98342e15bbb46e9b50284864bd394dda48c9c66ba797e9a2e07944a52723d8ea"
+    },
+    {
+      "id": "harmonic-18",
+      "status": "captured",
+      "capture_sha256": "61fdc50f2c58b38d5770869203273dc33cffbab42560a4302447289810276c60",
+      "wet_sha256": "1e9b10bc087f2c91973b5fcada799538031a50963b36d623dd804bdcd9e77308"
+    },
+    {
+      "id": "harmonic-6",
+      "status": "captured",
+      "capture_sha256": "08d83c73a62200c0b4925d3c401e29efca7be9cd44dafc946b8a1a6d993317f2",
+      "wet_sha256": "ef24b32df9fbebd99a2823447ba440e0b99cd38d662a04be2fff5cef3e1a1f14"
+    }
+  ],
+  "limitations": "Fresh instances; optional normalized parameter plan and controller readback; tail extension unavailable. Controller readback is not proof of audible processing. Reported latency is not independently verified alignment. No factory preset or commercial equivalence claim.",
+  "parameter_plan_sha256": "729d89d5a5e3ce5ab15317232e466a3b3efa9e32463bea977b87444104035463"
+}

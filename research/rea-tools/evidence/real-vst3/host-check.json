@@ -1,0 +1,113 @@
+{
+  "schema": "rea.audio-host-check.v0.7",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "system": "Windows",
+  "machine": "AMD64",
+  "python": "3.12.1",
+  "pointer_bits": 64,
+  "require_windows": true,
+  "real_plugin_requested": true,
+  "checks": [
+    {
+      "check": "windows_x64",
+      "status": "pass",
+      "detail": "Windows/AMD64/64"
+    },
+    {
+      "check": "numpy_version",
+      "status": "pass",
+      "detail": "2.3.5"
+    },
+    {
+      "check": "soundfile_version",
+      "status": "pass",
+      "detail": "0.13.1"
+    },
+    {
+      "check": "pedalboard_version",
+      "status": "pass",
+      "detail": "0.9.23"
+    },
+    {
+      "check": "vst3_api",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "check": "synthetic-44100-2ch",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "check": "synthetic-48000-2ch",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "check": "vst3-44100-2ch",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "check": "vst3-48000-2ch",
+      "status": "pass",
+      "detail": ""
+    }
+  ],
+  "captures": [
+    {
+      "id": "synthetic-44100-2ch",
+      "source_kind": "synthetic_fixture",
+      "capture_sha256": "21c2aadb31110e4e25d57faab0a9348c887a987bb8d3b9f496b4f74618055518",
+      "dry_sha256": "cd3bdea5783dfd2269522643821e9c636d496ba833359c350b9fcadda54d1766",
+      "wet_sha256": "5b743fdf69b308de40a58e13e7d9c543efaa7f59de10f991bce17463985f95d7",
+      "sample_rate": 44100,
+      "channels": 2,
+      "output_frames": 88200,
+      "reported_latency_samples": null
+    },
+    {
+      "id": "synthetic-48000-2ch",
+      "source_kind": "synthetic_fixture",
+      "capture_sha256": "c1f1d40b48c00b9c70b907f92ef030549297d2f49b7ac0c46dacfa646934a6bf",
+      "dry_sha256": "d5d35ca441d6344f52f77c42507c16ae7863ee66e269a2fcaaf2d71561bb99e8",
+      "wet_sha256": "4d5e8380fac6a994a905f23c9bd3ae8bbbcef90bcf01afd7f711a1bf5ae3ea64",
+      "sample_rate": 48000,
+      "channels": 2,
+      "output_frames": 96000,
+      "reported_latency_samples": null
+    },
+    {
+      "id": "vst3-44100-2ch",
+      "source_kind": "vst3",
+      "capture_sha256": "98d4ebf3e0444e0c80c8898e1dd66cde167016ca481e05d9f043c7a99a595cab",
+      "dry_sha256": "cd3bdea5783dfd2269522643821e9c636d496ba833359c350b9fcadda54d1766",
+      "wet_sha256": "1ebd3398bcf86c45f43105380a31b0868080fe4cb38d5eb85ca734e9aaed00a1",
+      "sample_rate": 44100,
+      "channels": 2,
+      "output_frames": 88200,
+      "reported_latency_samples": 87
+    },
+    {
+      "id": "vst3-48000-2ch",
+      "source_kind": "vst3",
+      "capture_sha256": "8728a534c30fc886a4ce1c42d1c1b012c8d91c7bc7a6e6971f4e40ed8d8de8eb",
+      "dry_sha256": "5cfee400cca28528fa09a3005f216c93d6112412c1c294a5624fb3e937eebd80",
+      "wet_sha256": "4d171044f2fbcc47ac90314f49720e465cda31abe73c49d56418fa1466d98eef",
+      "sample_rate": 48000,
+      "channels": 2,
+      "output_frames": 96000,
+      "reported_latency_samples": 87
+    }
+  ],
+  "limitations": "A successful render does not verify licensing, manufacturer factory defaults, alignment, or sonic equivalence. Synthetic fixtures are not VST3 tests.",
+  "dependencies": {
+    "numpy": "2.3.5",
+    "soundfile": "0.13.1",
+    "pedalboard": "0.9.23"
+  },
+  "synthetic_ready": true,
+  "real_vst3_render_verified": true,
+  "windows_vst3_verified": true,
+  "complete": true
+}

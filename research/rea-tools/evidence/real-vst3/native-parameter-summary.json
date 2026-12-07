@@ -1,0 +1,62 @@
+{
+  "schema": "apex.rea-tools.native-parameter-summary.v1",
+  "source_capture": "C:\\APEX_WORK\\rea-tools-evidence\\native-silver-full-48000\\harmonic-6\\capture.json",
+  "plugin": {
+    "name": "UADx LA-2A Silver Compressor",
+    "uid": -159212213,
+    "reported_latency_samples": 87,
+    "rms": 1.09981
+  },
+  "parameter_count": 2088,
+  "initial": {
+    "Peak Reduct": {
+      "index": 0,
+      "value": 0.2774658203125,
+      "text": "25"
+    },
+    "Gain": {
+      "index": 1,
+      "value": 0.321868896484375,
+      "text": "30"
+    }
+  },
+  "final": {
+    "Peak Reduct": {
+      "index": 0,
+      "value": 0.25,
+      "text": "22"
+    },
+    "Gain": {
+      "index": 1,
+      "value": 0.5,
+      "text": "50"
+    }
+  },
+  "events": [
+    {
+      "sample": 0,
+      "index": 0,
+      "requested": 0.25,
+      "readback": 0.25
+    },
+    {
+      "sample": 0,
+      "index": 1,
+      "requested": 0.5,
+      "readback": 0.5
+    }
+  ],
+  "requested_vs_readback_max": 0.0,
+  "settings_status": "controller snapshots recorded; not audio equivalence",
+  "capture_io": {
+    "input_sha256": "27408e23ee23044fd64f496eece3c8d70723cddede6c1053d94cad96a4ab9320",
+    "output": {
+      "rate": 48000,
+      "frames": 96000,
+      "channels": 2,
+      "sha256": "ef24b32df9fbebd99a2823447ba440e0b99cd38d662a04be2fff5cef3e1a1f14"
+    },
+    "host_sha256": "04e7d24f913771e1f7be3b5975c552f12a80da55e4b12e0f6aca920badb9955d",
+    "host_log_sha256": "d7951b78dc1738e513c1d7a94e1e169ce5bda5c41ab9927fa698a4cd8095ea9f"
+  }
+}

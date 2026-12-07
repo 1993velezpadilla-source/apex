@@ -1,0 +1,86 @@
+{
+  "passed": 20,
+  "total": 20,
+  "results": [
+    {
+      "test": "44100 render",
+      "passed": true
+    },
+    {
+      "test": "44100 provenance",
+      "passed": true
+    },
+    {
+      "test": "44100 sample shape",
+      "passed": true
+    },
+    {
+      "test": "44100 gain",
+      "passed": true
+    },
+    {
+      "test": "44100 silence tail",
+      "passed": true
+    },
+    {
+      "test": "44100 REA measurement",
+      "passed": true
+    },
+    {
+      "test": "44100 reject overwrite",
+      "passed": true
+    },
+    {
+      "test": "48000 render",
+      "passed": true
+    },
+    {
+      "test": "48000 provenance",
+      "passed": true
+    },
+    {
+      "test": "48000 sample shape",
+      "passed": true
+    },
+    {
+      "test": "48000 gain",
+      "passed": true
+    },
+    {
+      "test": "48000 silence tail",
+      "passed": true
+    },
+    {
+      "test": "48000 REA measurement",
+      "passed": true
+    },
+    {
+      "test": "48000 reject overwrite",
+      "passed": true
+    },
+    {
+      "test": "reject invalid Windows module",
+      "passed": true
+    },
+    {
+      "test": "reject invalid tail",
+      "passed": true
+    },
+    {
+      "test": "reject invalid block",
+      "passed": true
+    },
+    {
+      "test": "reject nonfinite gain",
+      "passed": true
+    },
+    {
+      "test": "reject fixture settings",
+      "passed": true
+    },
+    {
+      "test": "reject missing plugin",
+      "passed": true
+    }
+  ]
+}

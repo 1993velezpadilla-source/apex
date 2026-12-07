@@ -1,0 +1,150 @@
+{
+  "passed": 24,
+  "total": 24,
+  "results": [
+    {
+      "test": "48000 CLI exit",
+      "passed": true,
+      "actual": ""
+    },
+    {
+      "test": "48000 ch1 attack",
+      "passed": true,
+      "actual": 50.00130623746486
+    },
+    {
+      "test": "48000 ch1 release",
+      "passed": true,
+      "actual": 199.9814453253002
+    },
+    {
+      "test": "48000 ch1 plateau gain",
+      "passed": true,
+      "actual": [
+        -1.0004923812460693,
+        -10.999835307293544
+      ]
+    },
+    {
+      "test": "48000 ch1 crossings measured",
+      "passed": true,
+      "actual": [
+        "measured",
+        "measured"
+      ]
+    },
+    {
+      "test": "48000 ch2 attack",
+      "passed": true,
+      "actual": 80.00290783471132
+    },
+    {
+      "test": "48000 ch2 release",
+      "passed": true,
+      "actual": 299.8651463420244
+    },
+    {
+      "test": "48000 ch2 plateau gain",
+      "passed": true,
+      "actual": [
+        0,
+        -6.000033330989169
+      ]
+    },
+    {
+      "test": "48000 ch2 crossings measured",
+      "passed": true,
+      "actual": [
+        "measured",
+        "measured"
+      ]
+    },
+    {
+      "test": "48000 reject hop > window",
+      "passed": true,
+      "actual": null
+    },
+    {
+      "test": "48000 reject duplicate plateau",
+      "passed": true,
+      "actual": null
+    },
+    {
+      "test": "44100 CLI exit",
+      "passed": true,
+      "actual": ""
+    },
+    {
+      "test": "44100 ch1 attack",
+      "passed": true,
+      "actual": 50.00223732982877
+    },
+    {
+      "test": "44100 ch1 release",
+      "passed": true,
+      "actual": 199.9985095538125
+    },
+    {
+      "test": "44100 ch1 plateau gain",
+      "passed": true,
+      "actual": [
+        -0.9999998323447492,
+        -10.99999999547933
+      ]
+    },
+    {
+      "test": "44100 ch1 crossings measured",
+      "passed": true,
+      "actual": [
+        "measured",
+        "measured"
+      ]
+    },
+    {
+      "test": "44100 ch2 attack",
+      "passed": true,
+      "actual": 80.00011589694607
+    },
+    {
+      "test": "44100 ch2 release",
+      "passed": true,
+      "actual": 299.8542193113955
+    },
+    {
+      "test": "44100 ch2 plateau gain",
+      "passed": true,
+      "actual": [
+        0,
+        -5.999955437007365
+      ]
+    },
+    {
+      "test": "44100 ch2 crossings measured",
+      "passed": true,
+      "actual": [
+        "measured",
+        "measured"
+      ]
+    },
+    {
+      "test": "44100 reject hop > window",
+      "passed": true,
+      "actual": null
+    },
+    {
+      "test": "44100 reject duplicate plateau",
+      "passed": true,
+      "actual": null
+    },
+    {
+      "test": "upstream version preserved",
+      "passed": true,
+      "actual": "6.10.1"
+    },
+    {
+      "test": "v0.1 command retained",
+      "passed": true,
+      "actual": null
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="560" viewBox="0 0 960 560">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="480.0" y="32" text-anchor="middle" font-family="Segoe UI, Arial" font-size="20" font-weight="600">Silver vs APEX Opto - response phase (48 kHz)</text>
+<line x1="90" y1="490.0" x2="930" y2="490.0" stroke="#e6e6e6"/>
+<text x="80" y="494.0" text-anchor="end" font-family="Consolas" font-size="12">-37.42</text>
+<line x1="90" y1="406.0" x2="930" y2="406.0" stroke="#e6e6e6"/>
+<text x="80" y="410.0" text-anchor="end" font-family="Consolas" font-size="12">-27.59</text>
+<line x1="90" y1="322.0" x2="930" y2="322.0" stroke="#e6e6e6"/>
+<text x="80" y="326.0" text-anchor="end" font-family="Consolas" font-size="12">-17.77</text>
+<line x1="90" y1="238.0" x2="930" y2="238.0" stroke="#e6e6e6"/>
+<text x="80" y="242.0" text-anchor="end" font-family="Consolas" font-size="12">-7.94</text>
+<line x1="90" y1="154.0" x2="930" y2="154.0" stroke="#e6e6e6"/>
+<text x="80" y="158.0" text-anchor="end" font-family="Consolas" font-size="12">1.89</text>
+<line x1="90" y1="70.0" x2="930" y2="70.0" stroke="#e6e6e6"/>
+<text x="80" y="74.0" text-anchor="end" font-family="Consolas" font-size="12">11.72</text>
+<line x1="90.0" y1="70" x2="90.0" y2="490" stroke="#f0f0f0"/>
+<text x="90.0" y="510" text-anchor="middle" font-family="Consolas" font-size="11">20</text>
+<line x1="201.4" y1="70" x2="201.4" y2="490" stroke="#f0f0f0"/>
+<text x="201.4" y="510" text-anchor="middle" font-family="Consolas" font-size="11">50</text>
+<line x1="285.7" y1="70" x2="285.7" y2="490" stroke="#f0f0f0"/>
+<text x="285.7" y="510" text-anchor="middle" font-family="Consolas" font-size="11">100</text>
+<line x1="370.0" y1="70" x2="370.0" y2="490" stroke="#f0f0f0"/>
+<text x="370.0" y="510" text-anchor="middle" font-family="Consolas" font-size="11">200</text>
+<line x1="481.4" y1="70" x2="481.4" y2="490" stroke="#f0f0f0"/>
+<text x="481.4" y="510" text-anchor="middle" font-family="Consolas" font-size="11">500</text>
+<line x1="565.7" y1="70" x2="565.7" y2="490" stroke="#f0f0f0"/>
+<text x="565.7" y="510" text-anchor="middle" font-family="Consolas" font-size="11">1000</text>
+<line x1="650.0" y1="70" x2="650.0" y2="490" stroke="#f0f0f0"/>
+<text x="650.0" y="510" text-anchor="middle" font-family="Consolas" font-size="11">2000</text>
+<line x1="761.4" y1="70" x2="761.4" y2="490" stroke="#f0f0f0"/>
+<text x="761.4" y="510" text-anchor="middle" font-family="Consolas" font-size="11">5000</text>
+<line x1="845.7" y1="70" x2="845.7" y2="490" stroke="#f0f0f0"/>
+<text x="845.7" y="510" text-anchor="middle" font-family="Consolas" font-size="11">10000</text>
+<line x1="930.0" y1="70" x2="930.0" y2="490" stroke="#f0f0f0"/>
+<text x="930.0" y="510" text-anchor="middle" font-family="Consolas" font-size="11">20000</text>
+<rect x="90" y="70" width="840" height="420" fill="none" stroke="#333"/>
+<text x="510.0" y="548" text-anchor="middle" font-family="Segoe UI" font-size="13">Frequency (Hz)</text>
+<text x="18" y="280.0" text-anchor="middle" transform="rotate(-90 18 280.0)" font-family="Segoe UI" font-size="13">Phase (deg)</text>
+<polyline points="90.0,111.4 139.3,131.2 201.4,147.1 258.6,156.3 285.7,159.5 342.9,164.6 397.1,168.2 454.3,171.7 509.5,175.4 565.7,180.2 622.9,187.4 677.1,197.8 734.3,215.1 789.5,241.9 845.7,287.5 872.8,321.7 902.9,378.0 930.0,458.3" fill="none" stroke="#1f77b4" stroke-width="2" stroke-dasharray=""/>
+<polyline points="90.0,170.1 139.3,170.1 201.4,170.0 258.6,170.0 285.7,169.9 342.9,169.8 397.1,169.6 454.3,169.2 509.5,168.7 565.7,167.8 622.9,166.4 677.1,164.0 734.3,159.4 789.5,152.3 845.7,152.4 872.8,157.3 902.9,162.7 930.0,167.0" fill="none" stroke="#1f77b4" stroke-width="2" stroke-dasharray="5,4"/>
+<polyline points="90.0,111.3 139.3,131.1 201.4,147.1 258.6,156.3 285.7,159.4 342.9,164.6 397.1,168.2 454.3,171.7 509.5,175.4 565.7,180.2 622.9,187.4 677.1,197.8 734.3,215.1 789.5,241.9 845.7,287.5 872.8,321.7 902.9,378.0 930.0,458.3" fill="none" stroke="#2ca02c" stroke-width="2" stroke-dasharray=""/>
+<polyline points="90.0,170.1 139.3,170.1 201.4,170.0 258.6,170.0 285.7,169.9 342.9,169.8 397.1,169.6 454.3,169.2 509.5,168.7 565.7,167.8 622.9,166.4 677.1,164.0 734.3,159.4 789.5,152.3 845.7,152.4 872.8,157.3 902.9,161.4 930.0,167.0" fill="none" stroke="#2ca02c" stroke-width="2" stroke-dasharray="5,4"/>
+<polyline points="90.0,99.0 139.3,122.3 201.4,141.1 258.6,152.2 285.7,156.0 342.9,162.3 397.1,166.9 454.3,171.0 509.5,175.1 565.7,180.1 622.9,187.5 677.1,198.1 734.3,215.7 789.5,243.0 845.7,289.4 872.8,324.1 902.9,379.5 930.0,461.0" fill="none" stroke="#d62728" stroke-width="2" stroke-dasharray=""/>
+<polyline points="90.0,169.0 139.3,169.9 201.4,170.5 258.6,170.6 285.7,170.6 342.9,170.4 397.1,169.9 454.3,169.4 509.5,168.8 565.7,167.9 622.9,166.4 677.1,164.0 734.3,159.4 789.5,152.3 845.7,152.4 872.8,157.3 902.9,145.8 930.0,167.0" fill="none" stroke="#d62728" stroke-width="2" stroke-dasharray="5,4"/>
+<line x1="104" y1="88" x2="130" y2="88" stroke="#1f77b4" stroke-width="2" stroke-dasharray=""/>
+<text x="138" y="92" font-family="Segoe UI" font-size="12">silver -36 dBFS</text>
+<line x1="104" y1="108" x2="130" y2="108" stroke="#1f77b4" stroke-width="2" stroke-dasharray="5,4"/>
+<text x="138" y="112" font-family="Segoe UI" font-size="12">apex -36 dBFS</text>
+<line x1="104" y1="128" x2="130" y2="128" stroke="#2ca02c" stroke-width="2" stroke-dasharray=""/>
+<text x="138" y="132" font-family="Segoe UI" font-size="12">silver -18 dBFS</text>
+<line x1="104" y1="148" x2="130" y2="148" stroke="#2ca02c" stroke-width="2" stroke-dasharray="5,4"/>
+<text x="138" y="152" font-family="Segoe UI" font-size="12">apex -18 dBFS</text>
+<line x1="104" y1="168" x2="130" y2="168" stroke="#d62728" stroke-width="2" stroke-dasharray=""/>
+<text x="138" y="172" font-family="Segoe UI" font-size="12">silver -6 dBFS</text>
+<line x1="104" y1="188" x2="130" y2="188" stroke="#d62728" stroke-width="2" stroke-dasharray="5,4"/>
+<text x="138" y="192" font-family="Segoe UI" font-size="12">apex -6 dBFS</text>
+</svg>
