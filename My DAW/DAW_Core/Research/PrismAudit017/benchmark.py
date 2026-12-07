@@ -21,7 +21,8 @@ for phase in (0,1):
                 if i<=count:
                     setattr(fx,prefix+"frequency_hz",100*100**((i-1)/max(1,count-1)))
                     setattr(fx,prefix+"gain_db",3 if i%2 else -3)
-                    setattr(fx,prefix+"q_q",1.)
+                    setattr(fx,prefix+"q_q","Q 1.00")
+                    assert str(getattr(fx,prefix+"q_q")) == "Q 1.00"
             readback={k:str(getattr(fx,k)) for k in fx.parameters}
             for _ in range(2):
                 fx(signal,sr,buffer_size=block,reset=False)
