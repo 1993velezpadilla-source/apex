@@ -1,0 +1,36 @@
+name: Opto Stage 133 isolated full-chain experiment
+on:
+  push:
+    branches: [research/stage116-la2a-silver-rea-bridge]
+    paths:
+      - 'tools/apex-analysis/opto-stage133-*'
+      - '.github/workflows/opto-stage133.yml'
+  workflow_dispatch:
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [optimized, sanitizer]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate candidate from production header
+        run: python3 tools/apex-analysis/opto-stage133-generate.py /tmp/stage133-generated.h
+      - name: Compile and execute
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=(-O2 -Wall -Wextra -Werror)
+          if [[ "${{ matrix.mode }}" == sanitizer ]]; then
+            flags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+          fi
+          g++ -std=c++17 "${flags[@]}" tools/apex-analysis/opto-quiet-color-stage-test.cpp -o /tmp/quiet
+          /tmp/quiet
+          g++ -std=c++17 "${flags[@]}" -I/tmp -Itools/apex-analysis -I"My DAW/DAW_Core/Source/CompressorCore" tools/apex-analysis/opto-stage133-test.cpp -o /tmp/full
+          /tmp/full | tee stage133.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage133-${{ matrix.mode }}
+          path: stage133.txt

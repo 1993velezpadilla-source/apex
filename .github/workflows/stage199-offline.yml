@@ -1,0 +1,79 @@
+name: Stage199 offline DSP
+on:
+  push:
+    branches: [research/stage199-silver-offline]
+    paths:
+      - 'research/la2a-silver/**'
+      - 'My DAW/DAW_Core/Source/CompressorCore/**'
+      - '.github/workflows/stage199-offline.yml'
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run full native regression
+        type: boolean
+        default: true
+jobs:
+  calibration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Batched release calibration
+        run: python3 research/la2a-silver/stage201_sweep.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-calibration
+          path: stage201-sweep.json
+  native:
+    if: github.event_name == 'workflow_dispatch' && inputs.full || contains(github.event.head_commit.modified, 'My DAW/DAW_Core/Source/CompressorCore/ApexOptoLevelerCore.h')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Comparator unit tests
+        run: python3 research/la2a-silver/test_stage199_compare.py
+      - name: Compile and execute production DSP
+        run: |
+          g++ -std=c++17 -O2 research/la2a-silver/stage199_probe.cpp -o /tmp/stage199
+          set -o pipefail
+          /tmp/stage199 | tee stage199-harmonics.csv
+      - name: Execute H2 candidate sweep
+        run: python3 research/la2a-silver/stage199_sweep.py
+      - name: Frequency and level regression
+        run: |
+          g++ -std=c++17 -O2 research/la2a-silver/stage199_regression.cpp -o /tmp/new
+          /tmp/new > stage199-response.csv
+          mkdir -p /tmp/base
+          sed 's/0.08 \* (1.0 - 0.9915 \* smooth/0.08 * (1.0 - 0.999 * smooth/' "My DAW/DAW_Core/Source/CompressorCore/ApexOptoLevelerCore.h" > /tmp/base/core.h
+          sed 's@../../My DAW/DAW_Core/Source/CompressorCore/ApexOptoLevelerCore.h@core.h@' research/la2a-silver/stage199_regression.cpp > /tmp/base/probe.cpp
+          g++ -std=c++17 -O2 /tmp/base/probe.cpp -o /tmp/old
+          /tmp/old > stage197-response.csv
+          python3 -c 'import csv; a=list(csv.reader(open("stage197-response.csv"))); b=list(csv.reader(open("stage199-response.csv"))); assert len(a)==len(b)==144; d=max(abs(float(x[2])-float(y[2])) for x,y in zip(a,b)); print("Maximum fundamental gain change dB:",d); assert d<0.1'
+      - name: Peak response and Silver ladder diagnostic
+        run: |
+          python3 - <<'PY'
+          import csv,json
+          a=list(csv.reader(open("stage197-response.csv")))
+          b=list(csv.reader(open("stage199-response.csv")))
+          assert len(a)==len(b)==144
+          assert all(x[:2]==y[:2] for x,y in zip(a,b))
+          d=max(abs(float(x[3])-float(y[3])) for x,y in zip(a,b))
+          print("Maximum peak gain change dB:",d)
+          assert d<0.1
+          ref=json.load(open("research/rea-tools/evidence/comparison/comparison.json"))
+          for row in ref["cases"]["level-ladder"]["plateaus"]:
+              print("Archived Silver ladder:",row["id"],row["silver_gain_db"])
+          print("Independent steady-state 1kHz peak gains:",[(x[0],x[3]) for x in b if x[1]=="1000"])
+          PY
+      - name: Stage200 continuous recovery
+        run: |
+          g++ -std=c++17 -O2 research/la2a-silver/stage200_dynamics.cpp -o /tmp/dynamics
+          set -o pipefail
+          /tmp/dynamics | tee stage200-dynamics.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage199-exploratory-harmonics
+          path: |
+            stage199-harmonics.csv
+            stage199-sweep.json
+            stage199-response.csv
+            stage197-response.csv
+            stage200-dynamics.txt

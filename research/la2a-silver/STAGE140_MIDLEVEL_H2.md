@@ -1,0 +1,5 @@
+# Stage 140 — PR0 mid-level H2 residual experiment
+
+Stage 139 run 47535894739 passed optimized and sanitizer, 4,890,615 checks each. Static PCM exact in tested cases, settled wake difference zero, peak wake difference 0.0016294. Linux CI median CPU saving at 48k/64 PR25 Color on 15.58%; max 41.21% at 96k/64 PR25 Color off. PR50 Color on incurs 1.27–1.42% overhead.
+
+Remaining Stage 138 discrepancy: historical Silver H2 -39.45 dBc vs actual candidate -30.5748 dBc at PR0, 1kHz, -9 dBFS. New isolated experiment tests a localized, envelope-gated quadratic residual with 5 Hz DC subtraction on the aligned dry path, using complex baseline H2 and least magnitude-error real coefficient (quadratic solve). Target phase is unknown; the word cancellation refers to a measured magnitude decrease, not confirmed physical cancellation. Window boundaries and time constants are hypotheses. Test neighboring levels, rates, and fundamental/H3 preservation. No production routing, no new Silver capture, no admission claim. The mid-level -15 dBFS H2/H3 discrepancy and PR75 Limit H3 remain separate gaps. CI pending.

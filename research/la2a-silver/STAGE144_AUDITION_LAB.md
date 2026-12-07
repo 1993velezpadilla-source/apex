@@ -1,0 +1,5 @@
+# Stage 144 — offline audition lab
+
+Stage 143 optimized run 47538926765 passed 45,304,316 checks; 164 folded-product probes, worst incremental residual -35.16767267 dBc -> analyzer floor (-300 dBc), target anchors retained. Sanitizer status not yet confirmed at authoring. This is not universal alias elimination.
+
+Build standalone offline WAV audition executable directly from frozen generated Stage143 and baseline production core, plus Stage139. Windows/Linux CI, synthetic six-second voiced/formant-like test (not real speech), PR0/25/50 native and RMS-matched WAV outputs. Accept user-owned dry vocal WAV with no external library, preserve float32 headroom, align using reported latency, output native and safe peak-bounded RMS-matched variants. Report levels and nine comparative stereo core timing conditions. The tool is not a VST3 or DAW plugin; no proprietary Silver render or authorization included. User can render their licensed Silver against same input. CI pending; no Windows executable claimed available before artifact verification. No production edits.

@@ -1,0 +1,320 @@
+[
+  {
+    "schema": "apex.attack-release/1",
+    "run": "ar_pr050_comp",
+    "dry_wav": "C:\\APEX_WORK\\evidence\\stage116\\ar\\ar_pr050_comp\\wav\\dry_48000Hz_recgate_512blk.wav",
+    "wet_wav": "C:\\APEX_WORK\\evidence\\stage116\\ar\\ar_pr050_comp\\wav\\wet_48000Hz_recgate_512blk.wav",
+    "sample_rate": 48000,
+    "latency_samples": 87,
+    "window_ms": 1,
+    "hop_ms": 0.25,
+    "gate_on_s": 0.5,
+    "gate_off_s": 1.5,
+    "gain": {
+      "pre_db": 14.5016,
+      "high_steady_db": 4.3444,
+      "final_probe_db": 14.4284,
+      "attack_delta_db": -10.1572,
+      "release_delta_db": 10.084
+    },
+    "levels": {
+      "pre": {
+        "dry_rms": 0.001767763,
+        "wet_rms": 0.009386488
+      },
+      "high": {
+        "dry_rms": 0.176776691,
+        "wet_rms": 0.291503107
+      },
+      "post": {
+        "dry_rms": 0.001767763,
+        "wet_rms": 0.009307713
+      }
+    },
+    "attack": {
+      "t10_ms": 0,
+      "t50_ms": 1,
+      "t63_ms": 1.5,
+      "t90_ms": 36
+    },
+    "release": {
+      "t50_ms": 88.25,
+      "t63_ms": 175.25,
+      "t90_ms": 1030
+    },
+    "probe_recovery_dB": {
+      "0.05s": -5.8295,
+      "0.1s": -4.8531,
+      "0.25s": -2.944,
+      "0.5s": -1.8115,
+      "1s": -1.0388,
+      "2s": -0.4034,
+      "5s": 0.0234
+    }
+  },
+  {
+    "schema": "apex.attack-release/1",
+    "run": "ar_pr050_limit",
+    "dry_wav": "C:\\APEX_WORK\\evidence\\stage116\\ar\\ar_pr050_limit\\wav\\dry_48000Hz_recgate_512blk.wav",
+    "wet_wav": "C:\\APEX_WORK\\evidence\\stage116\\ar\\ar_pr050_limit\\wav\\wet_48000Hz_recgate_512blk.wav",
+    "sample_rate": 48000,
+    "latency_samples": 87,
+    "window_ms": 1,
+    "hop_ms": 0.25,
+    "gate_on_s": 0.5,
+    "gate_off_s": 1.5,
+    "gain": {
+      "pre_db": 14.5016,
+      "high_steady_db": 3.5445,
+      "final_probe_db": 14.4264,
+      "attack_delta_db": -10.9571,
+      "release_delta_db": 10.8819
+    },
+    "levels": {
+      "pre": {
+        "dry_rms": 0.001767763,
+        "wet_rms": 0.009386488
+      },
+      "high": {
+        "dry_rms": 0.176776691,
+        "wet_rms": 0.265858201
+      },
+      "post": {
+        "dry_rms": 0.001767763,
+        "wet_rms": 0.009305544
+      }
+    },
+    "attack": {
+      "t10_ms": 0,
+      "t50_ms": 1,
+      "t63_ms": 1.75,
+      "t90_ms": 40
+    },
+    "release": {
+      "t50_ms": 89.25,
+      "t63_ms": 171.5,
+      "t90_ms": 988.5
+    },
+    "probe_recovery_dB": {
+      "0.05s": -6.4087,
+      "0.1s": -5.2417,
+      "0.25s": -3.1237,
+      "0.5s": -1.8958,
+      "1s": -1.076,
+      "2s": -0.4159,
+      "5s": 0.024
+    }
+  },
+  {
+    "schema": "apex.attack-release/1",
+    "run": "ar_pr075_comp",
+    "dry_wav": "C:\\APEX_WORK\\evidence\\stage116\\ar\\ar_pr075_comp\\wav\\dry_48000Hz_recgate_512blk.wav",
+    "wet_wav": "C:\\APEX_WORK\\evidence\\stage116\\ar\\ar_pr075_comp\\wav\\wet_48000Hz_recgate_512blk.wav",
+    "sample_rate": 48000,
+    "latency_samples": 87,
+    "window_ms": 1,
+    "hop_ms": 0.25,
+    "gate_on_s": 0.5,
+    "gate_off_s": 1.5,
+    "gain": {
+      "pre_db": 14.5035,
+      "high_steady_db": -8.7737,
+      "final_probe_db": 14.4152,
+      "attack_delta_db": -23.2773,
+      "release_delta_db": 23.189
+    },
+    "levels": {
+      "pre": {
+        "dry_rms": 0.001767763,
+        "wet_rms": 0.009388612
+      },
+      "high": {
+        "dry_rms": 0.176776691,
+        "wet_rms": 0.06437801
+      },
+      "post": {
+        "dry_rms": 0.001767763,
+        "wet_rms": 0.009293615
+      }
+    },
+    "attack": {
+      "t10_ms": 0,
+      "t50_ms": 1,
+      "t63_ms": 1.5,
+      "t90_ms": 13.5
+    },
+    "release": {
+      "t50_ms": 78.5,
+      "t63_ms": 129,
+      "t90_ms": 559.5
+    },
+    "probe_recovery_dB": {
+      "0.05s": -14.4344,
+      "0.1s": -10.1573,
+      "0.25s": -4.9771,
+      "0.5s": -2.5732,
+      "1s": -1.335,
+      "2s": -0.4986,
+      "5s": 0.0282
+    }
+  },
+  {
+    "schema": "apex.attack-release/1",
+    "run": "ar_pr075_limit",
+    "dry_wav": "C:\\APEX_WORK\\evidence\\stage116\\ar\\ar_pr075_limit\\wav\\dry_48000Hz_recgate_512blk.wav",
+    "wet_wav": "C:\\APEX_WORK\\evidence\\stage116\\ar\\ar_pr075_limit\\wav\\wet_48000Hz_recgate_512blk.wav",
+    "sample_rate": 48000,
+    "latency_samples": 87,
+    "window_ms": 1,
+    "hop_ms": 0.25,
+    "gate_on_s": 0.5,
+    "gate_off_s": 1.5,
+    "gain": {
+      "pre_db": 14.5035,
+      "high_steady_db": -12.6268,
+      "final_probe_db": 14.4136,
+      "attack_delta_db": -27.1303,
+      "release_delta_db": 27.0404
+    },
+    "levels": {
+      "pre": {
+        "dry_rms": 0.001767763,
+        "wet_rms": 0.009388612
+      },
+      "high": {
+        "dry_rms": 0.176776691,
+        "wet_rms": 0.041312944
+      },
+      "post": {
+        "dry_rms": 0.001767763,
+        "wet_rms": 0.009291925
+      }
+    },
+    "attack": {
+      "t10_ms": 0,
+      "t50_ms": 1.25,
+      "t63_ms": 2.25,
+      "t90_ms": 23.75
+    },
+    "release": {
+      "t50_ms": 78.5,
+      "t63_ms": 122.75,
+      "t90_ms": 495.5
+    },
+    "probe_recovery_dB": {
+      "0.05s": -17.2713,
+      "0.1s": -11.6386,
+      "0.25s": -5.3913,
+      "0.5s": -2.686,
+      "1s": -1.3687,
+      "2s": -0.5088,
+      "5s": 0.0288
+    }
+  },
+  {
+    "schema": "apex.attack-release/1",
+    "run": "ar_pr100_comp",
+    "dry_wav": "C:\\APEX_WORK\\evidence\\stage116\\ar\\ar_pr100_comp\\wav\\dry_48000Hz_recgate_512blk.wav",
+    "wet_wav": "C:\\APEX_WORK\\evidence\\stage116\\ar\\ar_pr100_comp\\wav\\wet_48000Hz_recgate_512blk.wav",
+    "sample_rate": 48000,
+    "latency_samples": 87,
+    "window_ms": 1,
+    "hop_ms": 0.25,
+    "gate_on_s": 0.5,
+    "gate_off_s": 1.5,
+    "gain": {
+      "pre_db": 14.4608,
+      "high_steady_db": -14.4659,
+      "final_probe_db": 14.358,
+      "attack_delta_db": -28.9267,
+      "release_delta_db": 28.8239
+    },
+    "levels": {
+      "pre": {
+        "dry_rms": 0.001767763,
+        "wet_rms": 0.009342519
+      },
+      "high": {
+        "dry_rms": 0.176776691,
+        "wet_rms": 0.033429553
+      },
+      "post": {
+        "dry_rms": 0.001767763,
+        "wet_rms": 0.009232576
+      }
+    },
+    "attack": {
+      "t10_ms": 0,
+      "t50_ms": 1.25,
+      "t63_ms": 2,
+      "t90_ms": 13
+    },
+    "release": {
+      "t50_ms": 59.75,
+      "t63_ms": 115.5,
+      "t90_ms": 457.25
+    },
+    "probe_recovery_dB": {
+      "0.05s": -14.926,
+      "0.1s": -11.7091,
+      "0.25s": -5.4524,
+      "0.5s": -2.6449,
+      "1s": -1.3192,
+      "2s": -0.4725,
+      "5s": 0.0247
+    }
+  },
+  {
+    "schema": "apex.attack-release/1",
+    "run": "ar_pr100_limit",
+    "dry_wav": "C:\\APEX_WORK\\evidence\\stage116\\ar\\ar_pr100_limit\\wav\\dry_48000Hz_recgate_512blk.wav",
+    "wet_wav": "C:\\APEX_WORK\\evidence\\stage116\\ar\\ar_pr100_limit\\wav\\wet_48000Hz_recgate_512blk.wav",
+    "sample_rate": 48000,
+    "latency_samples": 87,
+    "window_ms": 1,
+    "hop_ms": 0.25,
+    "gate_on_s": 0.5,
+    "gate_off_s": 1.5,
+    "gain": {
+      "pre_db": 14.444,
+      "high_steady_db": -21.2838,
+      "final_probe_db": 14.3343,
+      "attack_delta_db": -35.7279,
+      "release_delta_db": 35.6182
+    },
+    "levels": {
+      "pre": {
+        "dry_rms": 0.001767763,
+        "wet_rms": 0.00932448
+      },
+      "high": {
+        "dry_rms": 0.176776691,
+        "wet_rms": 0.015248694
+      },
+      "post": {
+        "dry_rms": 0.001767763,
+        "wet_rms": 0.009207465
+      }
+    },
+    "attack": {
+      "t10_ms": 0,
+      "t50_ms": 1.5,
+      "t63_ms": 3.5,
+      "t90_ms": 26.75
+    },
+    "release": {
+      "t50_ms": 81.5,
+      "t63_ms": 119,
+      "t90_ms": 404.25
+    },
+    "probe_recovery_dB": {
+      "0.05s": -23.06,
+      "0.1s": -15.3998,
+      "0.25s": -6.2148,
+      "0.5s": -2.8156,
+      "1s": -1.3469,
+      "2s": -0.475,
+      "5s": 0.0244
+    }
+  }
+]

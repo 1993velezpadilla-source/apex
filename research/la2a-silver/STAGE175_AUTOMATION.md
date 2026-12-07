@@ -1,0 +1,1 @@
+Standalone stereo wrapper: provisional 16–22 dB smoothstep, 5 ms one-pole smoothing, weight delayed 24 samples to align residual output. Tests DC gain steps, partition invariance, stereo symmetry and disable settling at 44.1/48/96 kHz. Not a full plugin automation or bypass certification. Stage174 pending at publication.

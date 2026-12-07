@@ -37,6 +37,7 @@ node_modules/
 **/CMakeFiles/
 **/CMakeCache.txt
 **/cmake-build-*/
+/build-apex-vst3-lab/
 
 # Runtime recordings, recovery data, logs, and crash/test runs
 crash-reports/

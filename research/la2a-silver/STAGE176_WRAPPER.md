@@ -1,0 +1,1 @@
+Experimental post-output wrapper only. Fixed +24 samples in reference mode, zero-latency path unchanged, disable residual for color off/bypass/nonunity mix. Static disabled PCM and partition/GR checks. Dynamic bypass and mix transitions not yet qualified; no production routing. Stage174 and 175 passed.

@@ -1,0 +1,26 @@
+{
+  "schema": "rea.audio-campaign.v0.8",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "source_kind": "vst3",
+  "profile": "eq",
+  "channels": 2,
+  "node_version": "v24.22.3",
+  "rates": [
+    {
+      "sample_rate": 44100,
+      "probe_manifest_sha256": "884abe2810541ea177401a4e35a0f3a26c2a150ae6b87bb3a02b0dad8d8dbdfd",
+      "campaign_sha256": "c32ca4d5d944fa992985e9c71e5ddff5e2db8058a4e0ff5fdf3f3f2133dd4007",
+      "captures": 3
+    },
+    {
+      "sample_rate": 48000,
+      "probe_manifest_sha256": "bf8aef6194abd083fe48b71271e7ff9b6fe5ff3d20365232b14ae806f88e316e",
+      "campaign_sha256": "eee09dcc19be9ea19d192349d92793f32d5548de83b24e3c43449b575a5dcb6b",
+      "captures": 3
+    }
+  ],
+  "complete": true,
+  "windows_vst3_verified": true,
+  "limitations": "Fresh instance per probe; loaded settings are not proof of factory preset. Capture only, no latency alignment or sonic equivalence claim.",
+  "host_report_sha256": "ce57634ebf6fb2cba9f31094894ef5c95c12cbb79848340d72452e723ee8b32f"
+}

@@ -1,0 +1,3 @@
+# Stage187 — polarity and level attribution
+
+Stage186 confirmed a repeatable Silver H2 reduction of 22.974 dB between windows starting 0.5 and 3.4 seconds; APEX remains constant. Before fitting memory, quantify absolute output H2 magnitude mismatch across 44 direct Silver level and PR rows. Two native instances receive opposite polarity inputs; even/odd decomposition checks which part contributes to H2. Exact gain reduction equality and latency checks. This is not a Silver phase comparison; magnitude-only Silver evidence cannot determine the sign/phase of a correction. No DSP change or production activation.

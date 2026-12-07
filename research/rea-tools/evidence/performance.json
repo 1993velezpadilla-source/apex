@@ -1,0 +1,72 @@
+{
+  "schema": "apex.rea.performance.v1",
+  "platform": "Windows-11-AMD64",
+  "probe": "probes-native-48000/level-ladder.wav (32 s, stereo, 48 kHz)",
+  "note": "Per-process wall/peak working set/CPU measured with 10 ms polling; startup included; no realtime/UI.",
+  "results": [
+    {
+      "tool": "apex-opto-audition",
+      "runs": 3,
+      "wall_ms_median": 1481.6,
+      "wall_ms": "1473.1,1481.6,2280.3",
+      "peak_ws_mb_median": 27.7,
+      "peak_ws_mb": "27.7,27.7,27.7",
+      "cpu_ms_median": 1453.1,
+      "cpu_ms": "1437.5,1453.1,1453.1",
+      "modules_max": 5,
+      "exit": ",,"
+    },
+    {
+      "tool": "rea-native-host-silver",
+      "runs": 3,
+      "wall_ms_median": 2369.7,
+      "wall_ms": "2369.7,2361.9,2385.4",
+      "peak_ws_mb_median": 104.4,
+      "peak_ws_mb": "104.4,103.9,104.7",
+      "cpu_ms_median": 2359.4,
+      "cpu_ms": "2359.4,2296.9,2359.4",
+      "modules_max": 80,
+      "exit": ",,"
+    },
+    {
+      "tool": "node-audio-measure",
+      "runs": 3,
+      "wall_ms_median": 253.8,
+      "wall_ms": "252.9,1032.5,253.8",
+      "peak_ws_mb_median": 105.7,
+      "peak_ws_mb": "113.7,103.4,105.7",
+      "cpu_ms_median": 234.4,
+      "cpu_ms": "234.4,0,312.5",
+      "modules_max": 35,
+      "exit": ",,"
+    },
+    {
+      "tool": "python-audio-host-check",
+      "runs": 3,
+      "wall_ms_median": 1019.3,
+      "wall_ms": "1019.3,1017.8,1025.1",
+      "peak_ws_mb_median": 40.1,
+      "peak_ws_mb": "40.1,40.1,40",
+      "cpu_ms_median": 250,
+      "cpu_ms": "250,250,281.2",
+      "modules_max": 60,
+      "exit": ",,"
+    },
+    {
+      "tool": "rea-native-host-silver-modules",
+      "runs": 3,
+      "modules_max": 80,
+      "loaded_highlights": [
+        "KERNEL32.DLL",
+        "KERNELBASE.DLL",
+        "msvcp_win.dll",
+        "MSVCP140.dll",
+        "VCRUNTIME140.dll",
+        "VCRUNTIME140_1.dll",
+        "uaudio_teletronix_la-2a_silver.vst3",
+        "uaudio_teletronix_la-2a_silver.x64.dll"
+      ],
+      "note": "80 modules observed at peak; host log shows VST3 class UADx LA-2A Silver Compressor, uid -159212213, latency 87."
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+# Stage 165 historical regression audit
+
+Tests the exact four Stage 164 offline policies at the historical 14.5 dB gain using 29 distinct cases from stage126_1/level_compare_selected.json, pr_grid_compare.json and freq_compare_selected.json. Duplicate PR0 1 kHz -12 Comp removed. H3 at 10 kHz is excluded because it exceeds Nyquist. Each policy shares the same native Stage 157 render, followed by the proposed post-output blend. Records absolute reference error and incremental change vs Stage 157, with a diagnostic 0.5 dB regression flag. The historical references were previously used to develop APEX; not independent holdout. This is not a promotion gate. No production changes.

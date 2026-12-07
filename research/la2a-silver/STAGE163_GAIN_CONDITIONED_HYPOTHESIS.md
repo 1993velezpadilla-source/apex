@@ -1,0 +1,5 @@
+# Stage 163 — Gain-conditioned output saturation hypothesis
+
+Stage 162 run 47563689639 executed 64 comparisons. Fixed knee .65 / softness .15 reduced the intense vocal held-out score from 2.2480539578 to 1.2331642304 dB, but worsened moderate vocal from .2774836535 to .4238212595 dB and failed the cross-material gate. Reject fixed saturation.
+
+Stage 163 tests a smoothstep blend driven solely by the existing output Gain setting, with no extra user control. This is a diagnostic hypothesis, not a validated physical model. Threshold pairs 10/12/14/16 dB to 18/20/22 dB are chosen experimentally. These public audio settings already differ between moderate and intense cases, so apparent improvement may merely exploit the known calibration settings. The result cannot justify promotion without a crossed gain/input/PR sweep, historical harmonic checks, and independent recordings. No production core changes. The offline scalar fit uses the first quarter only and is held fixed for the other three quarters.

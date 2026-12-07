@@ -1,0 +1,5 @@
+# Stage 143 — aligned excitation antialias experiment
+
+Stage 142 run 47537002516: 2/2 PASS, 14,561,745 checks per build. Fitted H2/H3 retained. New even/odd residuals had not yet been audited for folded products.
+
+Stage 143 uses a symmetric 129-tap Blackman-windowed sinc on the transition residual excitation only. It reads raw input history centered at the existing reference latency (87 or 119 samples) and therefore needs no extra reported latency. Cutoff min(6500 Hz, .125 fs), finite stopband; not universal alias elimination, especially with envelope modulation. The main audio and optical detector are unchanged. Frozen coefficients, no refit. When the zero-latency path lacks FIR lookahead the two new transition residuals are disabled; conservative engineering choice, not a Silver characteristic. Prior Stage139 behavior retained there. Test 1 kHz anchors, folded second/third products relative to Stage139, dynamic multitone, exact GR and latency; -90 dBc threshold applies only to incremental residual, not total distortion. CI pending. FIR computational overhead not qualified. No production change or fresh reference/vocal ABX.

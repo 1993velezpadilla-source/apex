@@ -1,0 +1,5 @@
+# Stage 135 — frozen frequency residual stress audit
+
+Stage 134 CI run 47522646707, optimized and ASan/UBSan both passed 6,081,633 checks. Frozen coefficients taken from the job logs; fitted H3 errors at 100/1000/5000 Hz respectively +0.00103272/+0.00068529/+0.00070144 dB. These are in-sample, not general equivalence.
+
+The new audit tests 27 level/gain/rate combinations, two-tone IMD at 7/8 kHz, cubic alias at 15 kHz, and gain invariance. The fixed dry-derived cubic residual is independent of output gain by construction; this is an important production risk, especially at high reduction or low gain. At 44.1/48 kHz the 45 kHz third harmonic folds to 900/3000 Hz. Warning thresholds -20 dB relative residual and -90 dBc folded product are engineering heuristics, not measured Silver limits. PASS denotes finite/structural checks only. No changes to production or admission. If problematic, redesign with wet-path scaling, antialiasing and new validation; never claim a hardware circuit identified from three fitted points.

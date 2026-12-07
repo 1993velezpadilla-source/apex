@@ -1,0 +1,95 @@
+{
+  "schema": "apex.harmonic-fingerprint/1",
+  "freq": 1000,
+  "sample_rate": 48000,
+  "window_samples": 48000,
+  "fundamental_gain_db": 8.839734101268335e-8,
+  "channels": 2,
+  "format": "float",
+  "bits": 32,
+  "latency_samples": 0,
+  "peak_dbfs": 3.505,
+  "rms_dbfs": 0.512,
+  "dry_peak_dbfs": 3.522,
+  "dry_rms_dbfs": 0.512,
+  "full_scale_integer_samples": 0,
+  "dc_offset": -2.86672729998827e-9,
+  "thd_db": -39.03090362636464,
+  "harmonics": [
+    {
+      "h": 1,
+      "amp_db": 0,
+      "rel_phase_deg": 0
+    },
+    {
+      "h": 2,
+      "amp_db": -40,
+      "rel_phase_deg": 258.46
+    },
+    {
+      "h": 3,
+      "amp_db": -46.021,
+      "rel_phase_deg": 11.44
+    },
+    {
+      "h": 4,
+      "amp_db": -169.145,
+      "rel_phase_deg": 196.15
+    },
+    {
+      "h": 5,
+      "amp_db": -173.826,
+      "rel_phase_deg": 144.73
+    },
+    {
+      "h": 6,
+      "amp_db": -160.914,
+      "rel_phase_deg": 314.69
+    },
+    {
+      "h": 7,
+      "amp_db": -180.126,
+      "rel_phase_deg": 233
+    },
+    {
+      "h": 8,
+      "amp_db": -160.933,
+      "rel_phase_deg": 21.31
+    },
+    {
+      "h": 9,
+      "amp_db": -170.507,
+      "rel_phase_deg": 224.8
+    },
+    {
+      "h": 10,
+      "amp_db": -165.637,
+      "rel_phase_deg": 59.64
+    },
+    {
+      "h": 11,
+      "amp_db": -165.737,
+      "rel_phase_deg": 96.06
+    },
+    {
+      "h": 12,
+      "amp_db": -164.171,
+      "rel_phase_deg": 81.37
+    },
+    {
+      "h": 13,
+      "amp_db": -171.165,
+      "rel_phase_deg": 328.9
+    },
+    {
+      "h": 14,
+      "amp_db": -169.035,
+      "rel_phase_deg": 193.29
+    },
+    {
+      "h": 15,
+      "amp_db": -165.868,
+      "rel_phase_deg": 325.71
+    }
+  ]
+}

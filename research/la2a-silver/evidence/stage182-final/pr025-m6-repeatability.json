@@ -1,0 +1,152 @@
+{
+  "schema": "apex.silver-pr025-m6-repeatability/1",
+  "capturedAtUtc": "2026-12-06T05:32:18.804Z",
+  "plugin": {
+    "class": "UADx LA-2A Silver Compressor",
+    "version": "1.3.16",
+    "sha256": "34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783"
+  },
+  "host": {
+    "sha256": "c692b13b9c161f8fc58a4734a66fc04d41aff2648c6b7f6cfa1895837d93ba9c",
+    "type": "offline JUCE VST3",
+    "reportedLatencySamples": 87
+  },
+  "condition": {
+    "sampleRate": 48000,
+    "blockSize": 512,
+    "inputFrequencyHz": 1000,
+    "inputDbfs": -6,
+    "peakReductionNormalized": 0.25,
+    "gainNormalized": 0.5,
+    "mode": "Compress",
+    "emphasisText": "0",
+    "mix": 1
+  },
+  "repeatsBitIdentical": true,
+  "captures": [
+    {
+      "repeat": 1,
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "inputDbfs": -6,
+      "peakReductionNormalized": 0.25,
+      "peakReductionDisplay": "22",
+      "gainNormalized": 0.5,
+      "gainDisplay": "50",
+      "mode": "Comp",
+      "hostReportedLatencySamples": 87,
+      "drySha256": "aa2391d3e115617cc07e321ee687c8e2436d9d0eee441d76c3daa5840c83f132",
+      "wetSha256": "04456277702f14cf9827802986050d3e789f16b766ebee79d1e2bcca9efde44d",
+      "windows": [
+        {
+          "windowStartSeconds": 0.5,
+          "windowSeconds": 1,
+          "fundamentalGainDb": 9.786486172541435,
+          "h2Dbc": -65.361,
+          "h3Dbc": -25.836,
+          "thdDb": -25.50354474079913,
+          "rmsDbfs": 0.774
+        },
+        {
+          "windowStartSeconds": 1.5,
+          "windowSeconds": 1,
+          "fundamentalGainDb": 9.737620559426935,
+          "h2Dbc": -85.343,
+          "h3Dbc": -26.246,
+          "thdDb": -25.90532215467792,
+          "rmsDbfs": 0.774
+        },
+        {
+          "windowStartSeconds": 2.5,
+          "windowSeconds": 1,
+          "fundamentalGainDb": 9.72977604853069,
+          "h2Dbc": -89.64,
+          "h3Dbc": -26.312,
+          "thdDb": -25.969540618010747,
+          "rmsDbfs": 0.774
+        },
+        {
+          "windowStartSeconds": 3,
+          "windowSeconds": 1,
+          "fundamentalGainDb": 9.72909392575506,
+          "h2Dbc": -88.495,
+          "h3Dbc": -26.317,
+          "thdDb": -25.975111441766153,
+          "rmsDbfs": 0.774
+        },
+        {
+          "windowStartSeconds": 3.4,
+          "windowSeconds": 1,
+          "fundamentalGainDb": 9.728993820933447,
+          "h2Dbc": -88.335,
+          "h3Dbc": -26.318,
+          "thdDb": -25.975928061640804,
+          "rmsDbfs": 0.774
+        }
+      ]
+    },
+    {
+      "repeat": 2,
+      "sampleRate": 48000,
+      "blockSize": 512,
+      "inputDbfs": -6,
+      "peakReductionNormalized": 0.25,
+      "peakReductionDisplay": "22",
+      "gainNormalized": 0.5,
+      "gainDisplay": "50",
+      "mode": "Comp",
+      "hostReportedLatencySamples": 87,
+      "drySha256": "aa2391d3e115617cc07e321ee687c8e2436d9d0eee441d76c3daa5840c83f132",
+      "wetSha256": "04456277702f14cf9827802986050d3e789f16b766ebee79d1e2bcca9efde44d",
+      "windows": [
+        {
+          "windowStartSeconds": 0.5,
+          "windowSeconds": 1,
+          "fundamentalGainDb": 9.786486172541435,
+          "h2Dbc": -65.361,
+          "h3Dbc": -25.836,
+          "thdDb": -25.50354474079913,
+          "rmsDbfs": 0.774
+        },
+        {
+          "windowStartSeconds": 1.5,
+          "windowSeconds": 1,
+          "fundamentalGainDb": 9.737620559426935,
+          "h2Dbc": -85.343,
+          "h3Dbc": -26.246,
+          "thdDb": -25.90532215467792,
+          "rmsDbfs": 0.774
+        },
+        {
+          "windowStartSeconds": 2.5,
+          "windowSeconds": 1,
+          "fundamentalGainDb": 9.72977604853069,
+          "h2Dbc": -89.64,
+          "h3Dbc": -26.312,
+          "thdDb": -25.969540618010747,
+          "rmsDbfs": 0.774
+        },
+        {
+          "windowStartSeconds": 3,
+          "windowSeconds": 1,
+          "fundamentalGainDb": 9.72909392575506,
+          "h2Dbc": -88.495,
+          "h3Dbc": -26.317,
+          "thdDb": -25.975111441766153,
+          "rmsDbfs": 0.774
+        },
+        {
+          "windowStartSeconds": 3.4,
+          "windowSeconds": 1,
+          "fundamentalGainDb": 9.728993820933447,
+          "h2Dbc": -88.335,
+          "h3Dbc": -26.318,
+          "thdDb": -25.975928061640804,
+          "rmsDbfs": 0.774
+        }
+      ]
+    }
+  ],
+  "interpretation": "H2 changes over aligned windows after a fresh host instance, while repeated renders are bit-identical. This is observable time dependence; it does not identify an internal circuit topology.",
+  "rawWavsRetained": false
+}

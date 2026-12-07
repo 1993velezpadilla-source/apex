@@ -1,0 +1,196 @@
+{
+  "passed": 38,
+  "total": 38,
+  "results": [
+    {
+      "test": "44100 CLI exit",
+      "passed": true,
+      "actual": ""
+    },
+    {
+      "test": "44100 ch1 100Hz gain",
+      "passed": true,
+      "actual": -6.020599913279624
+    },
+    {
+      "test": "44100 ch1 100Hz phase",
+      "passed": true,
+      "actual": 0
+    },
+    {
+      "test": "44100 ch1 1000Hz gain",
+      "passed": true,
+      "actual": -6.020599913279624
+    },
+    {
+      "test": "44100 ch1 1000Hz phase",
+      "passed": true,
+      "actual": 0
+    },
+    {
+      "test": "44100 ch1 5000Hz gain",
+      "passed": true,
+      "actual": -6.020599913279624
+    },
+    {
+      "test": "44100 ch1 5000Hz phase",
+      "passed": true,
+      "actual": 0
+    },
+    {
+      "test": "44100 ch1 10000Hz gain",
+      "passed": true,
+      "actual": -6.020599913279624
+    },
+    {
+      "test": "44100 ch1 10000Hz phase",
+      "passed": true,
+      "actual": 0
+    },
+    {
+      "test": "44100 ch2 100Hz gain",
+      "passed": true,
+      "actual": -0.00022042027632281379
+    },
+    {
+      "test": "44100 ch2 100Hz phase",
+      "passed": true,
+      "actual": -0.40816326530614333
+    },
+    {
+      "test": "44100 ch2 1000Hz gain",
+      "passed": true,
+      "actual": -0.022058426637201964
+    },
+    {
+      "test": "44100 ch2 1000Hz phase",
+      "passed": true,
+      "actual": -4.081632653061206
+    },
+    {
+      "test": "44100 ch2 5000Hz gain",
+      "passed": true,
+      "actual": -0.5630548901053332
+    },
+    {
+      "test": "44100 ch2 5000Hz phase",
+      "passed": true,
+      "actual": -20.408163265306257
+    },
+    {
+      "test": "44100 ch2 10000Hz gain",
+      "passed": true,
+      "actual": -2.420276154803821
+    },
+    {
+      "test": "44100 ch2 10000Hz phase",
+      "passed": true,
+      "actual": -40.81632653061223
+    },
+    {
+      "test": "44100 reject incoherent tone",
+      "passed": true,
+      "actual": null
+    },
+    {
+      "test": "44100 reject out-of-range window",
+      "passed": true,
+      "actual": null
+    },
+    {
+      "test": "48000 CLI exit",
+      "passed": true,
+      "actual": ""
+    },
+    {
+      "test": "48000 ch1 100Hz gain",
+      "passed": true,
+      "actual": -6.020599913279624
+    },
+    {
+      "test": "48000 ch1 100Hz phase",
+      "passed": true,
+      "actual": 0
+    },
+    {
+      "test": "48000 ch1 1000Hz gain",
+      "passed": true,
+      "actual": -6.020599913279624
+    },
+    {
+      "test": "48000 ch1 1000Hz phase",
+      "passed": true,
+      "actual": 0
+    },
+    {
+      "test": "48000 ch1 5000Hz gain",
+      "passed": true,
+      "actual": -6.020599913279624
+    },
+    {
+      "test": "48000 ch1 5000Hz phase",
+      "passed": true,
+      "actual": 0
+    },
+    {
+      "test": "48000 ch1 10000Hz gain",
+      "passed": true,
+      "actual": -6.020599913279624
+    },
+    {
+      "test": "48000 ch1 10000Hz phase",
+      "passed": true,
+      "actual": 0
+    },
+    {
+      "test": "48000 ch2 100Hz gain",
+      "passed": true,
+      "actual": -0.00018595086431380002
+    },
+    {
+      "test": "48000 ch2 100Hz phase",
+      "passed": true,
+      "actual": -0.375
+    },
+    {
+      "test": "48000 ch2 1000Hz gain",
+      "passed": true,
+      "actual": -0.018617180228975762
+    },
+    {
+      "test": "48000 ch2 1000Hz phase",
+      "passed": true,
+      "actual": -3.7499999999998863
+    },
+    {
+      "test": "48000 ch2 5000Hz gain",
+      "passed": true,
+      "actual": -0.47364131804480825
+    },
+    {
+      "test": "48000 ch2 5000Hz phase",
+      "passed": true,
+      "actual": -18.74999999999966
+    },
+    {
+      "test": "48000 ch2 10000Hz gain",
+      "passed": true,
+      "actual": -2.0106669953964853
+    },
+    {
+      "test": "48000 ch2 10000Hz phase",
+      "passed": true,
+      "actual": -37.5
+    },
+    {
+      "test": "48000 reject incoherent tone",
+      "passed": true,
+      "actual": null
+    },
+    {
+      "test": "48000 reject out-of-range window",
+      "passed": true,
+      "actual": null
+    }
+  ]
+}
