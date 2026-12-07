@@ -1,0 +1,21 @@
+name: Stage199 offline DSP
+on:
+  push:
+    branches: [research/stage199-silver-offline]
+  workflow_dispatch:
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Comparator unit tests
+        run: python3 research/la2a-silver/test_stage199_compare.py
+      - name: Compile and execute production DSP
+        run: |
+          g++ -std=c++17 -O2 research/la2a-silver/stage199_probe.cpp -o /tmp/stage199
+          set -o pipefail
+          /tmp/stage199 | tee stage199-harmonics.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage199-exploratory-harmonics
+          path: stage199-harmonics.csv
