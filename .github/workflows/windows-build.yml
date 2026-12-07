@@ -136,6 +136,8 @@ jobs:
           path: My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/DAW_Core.exe
           if-no-files-found: error
           retention-days: 14
+      - name: Run complete test suite
+        run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
       - name: RC7.7 production engine paced Dummy playback
         if: github.ref_name == 'research/playlist-current-reaper-head-to-head'
         run: |
@@ -226,8 +228,6 @@ jobs:
             ${{ runner.temp }}/rc7-matched/*/*.log
             ${{ runner.temp }}/rc7-matched/*/*.txt
           if-no-files-found: warn
-      - name: Run complete test suite
-        run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
       - name: Smoke real APEX GUI and project automation persistence
         run: .\Scripts\smoke_apex_app_launch.ps1 -Configuration ${{ matrix.configuration }}
       - name: Preserve test results
