@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "DummyPlaybackBenchmark.h"
 #include "../../Source/PluginSandboxCore/PluginWorkerMainCore.h"
 #include "../../Source/TuneLiveCore/ApexTuneLiveProcessor.h"
 #include <fstream>
@@ -95,6 +96,9 @@ int main (int argc, char** argv)
                   << std::endl;
         return 0;
     }
+
+    if (args.containsOption ("--dummy-playback-wav"))
+        return ApexDummyBenchmark::run(juce::File(args.getValueForOption("--dummy-playback-wav")));
 
     if (args.containsOption (listOption))
     {
