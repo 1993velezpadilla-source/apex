@@ -2,7 +2,7 @@ name: Prism V2 coefficient identification
 on:
   push:
     branches: [lab/prism-v2-rea-reference]
-    paths: ['.github/workflows/prism-v2-identification.yml','My DAW/DAW_Core/Research/PrismV2/analog_identify.py']
+    paths: ['.github/workflows/prism-v2-identification.yml','My DAW/DAW_Core/Research/PrismV2/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,7 +32,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python $script 16098163826.zip heldout- evidence/diagnostic.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Predictive Bell diagnostic
+        shell: pwsh
+        run: |
+          python "My DAW/DAW_Core/Research/PrismV2/predict_bell.py" evidence/training.json evidence/diagnostic.json evidence/prediction.json
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: prism-v2-identified-coefficients
           path: evidence/
