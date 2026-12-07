@@ -379,6 +379,17 @@ inline int run(const juce::File& wav)
             if(!engine.adoptDetachedClipDSPForTests(id,true,detached.first)) return 14;
             const auto adoptUs=std::chrono::duration<double,std::micro>(Clock::now()-adoptStart).count();
             if(!detached.first.pitch || detached.first.timePitch || detached.first.tape) return 23;
+            // RC7.15.5: a partially consumed bundle cannot be replayed.
+            const auto ownershipBeforeReplay=engine.getClipResourceCountsForTesting();
+            if(engine.adoptDetachedClipDSPForTests(id,true,detached.first)) return 31;
+            const auto ownershipAfterReplay=engine.getClipResourceCountsForTesting();
+            if(ownershipBeforeReplay[2]!=ownershipAfterReplay[2] ||
+               ownershipBeforeReplay[3]!=ownershipAfterReplay[3] ||
+               ownershipBeforeReplay[5]!=ownershipAfterReplay[5]) return 32;
+            auto wrongRate=decltype(engine)::prepareDetachedClipDSPForTests(rate+1000,quantum);
+            if(engine.adoptDetachedClipDSPForTests(id,true,wrongRate)) return 33;
+            if(!wrongRate.pitch || !wrongRate.timePitch || !wrongRate.tape) return 34;
+            std::cout<<"[RC7.15.5-OWNERSHIP] replay_rejected=1 stale_rate_rejected=1 retained_on_rejection=1 PASS"<<std::endl;
             std::cout<<"[RC7.15-DETACHED] worker_us="<<detached.second<<" adopt_us="<<adoptUs<<" rejected_undrained=1 ownership_transfer=1 PASS"<<std::endl;
             if(!engine.admitClipDSPAfterDrainForTests(id,true,true,true,true)) return 15;
             counts=engine.getClipResourceCountsForTesting();
