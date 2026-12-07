@@ -437,6 +437,69 @@ inline int run(const juce::File& wav)
                  <<" engine_overruns="<<overruns<<" late_starts="<<late<<" nonfinite="<<nonfinite<<std::endl;
         if(frames!=static_cast<long long>(blocks)*quantum || peak<=0.0 || nonfinite!=0) return 5;
     }
+    // Separate unpaced matrix: preserve existing paced REAPER comparison contract.
+    for(int q : {64,128,256,512})
+    for(int n : {1,8,16,32,64,128})
+    {
+        DAW::ApplicationState state;
+        DAW::TransportController transport(state);
+        DAW::TrackManager tracks;
+        DAW::ClipManager clips;
+        DAW::RoutingGraph routing;
+        DAW::AudioFileManager files;
+        DAW::AudioEngine engine;
+        DAW::MasterBusEngine master;
+        DAW::ControlRoomEngine control;
+        tracks.createMasterTrack();
+        routing.addNode("master",DAW::RoutingNodeType::Master);
+        for(int i=0;i<n;++i)
+        {
+            auto* track=tracks.createTrack("Stress "+juce::String(i));
+            if(!track) return 37;
+            track->setVolume(1.0f); track->setPan(0.0f);
+            if(!routing.addNode("n"+juce::String(i),DAW::RoutingNodeType::Track,track->getID())) return 37;
+            auto* clip=clips.createAudioClip("input",wav);
+            if(!clip) return 37;
+            clip->setTrackID(track->getID()); clip->setStartPosition(0); clip->setLength(rate*12);
+            if(!files.loadForClip(clip->getID(),wav,false).success) return 38;
+        }
+        routing.publishSnapshotOnly();
+        engine.setSubsystems(&tracks,&clips,&transport,&routing,&files);
+        master.bindMasterTrack(tracks.getMasterTrack());
+#if APEX_ENABLE_TEST_HOOKS
+        engine.setImmutableDryFixtureAdmissionForTests(true);
+#endif
+        engine.prepare(rate,q); master.prepare(rate,q); control.prepare(rate,q);
+        juce::AudioBuffer<float> output(2,8192);
+        juce::AudioSourceChannelInfo active(&output,0,q);
+        std::vector<double> timings; timings.reserve(256);
+        int misses=0; double peak=0;
+        const double budget=1e6*q/rate;
+        transport.setPosition(0); transport.play();
+        for(int k=0;k<256;++k)
+        {
+            const auto t=Clock::now();
+            engine.process(active);
+            master.processBlock(output.getWritePointer(0),output.getWritePointer(1),q);
+            control.processBlock(active);
+            const auto elapsed=std::chrono::duration<double,std::micro>(Clock::now()-t).count();
+            timings.push_back(elapsed); if(elapsed>budget) ++misses;
+            for(int ch=0;ch<2;++ch) for(int j=0;j<q;++j)
+            {
+                const auto v=output.getSample(ch,j);
+                if(!std::isfinite(v)) return 39;
+                peak=std::max(peak,double(std::abs(v)));
+            }
+        }
+        if(transport.getPosition()!=256*q || peak<=0) return 40;
+        transport.stop(); engine.releaseResources();
+        std::sort(timings.begin(),timings.end());
+        std::cout<<"[RC7.15.7-LOW-BUFFER] tracks="<<n<<" block="<<q
+                 <<" callbacks=256 budget_us="<<budget<<" p50_us="<<timings[127]
+                 <<" p95_us="<<timings[242]<<" p99_us="<<timings[252]
+                 <<" max_us="<<timings.back()<<" misses="<<misses
+                 <<" finite=1 transport_exact=1 unpaced=1"<<std::endl;
+    }
     isolatePrewarmMemory();
     comparePanKernels();
     std::cout<<"APEX DUMMY ENGINE PLAYBACK PASS (not physical device or full application callback)"<<std::endl;
