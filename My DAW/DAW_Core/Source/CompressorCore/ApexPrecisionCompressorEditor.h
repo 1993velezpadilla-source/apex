@@ -261,6 +261,14 @@ public:
         preset_.addItem("Vocal Control",2);
         preset_.addItem("Punchy Drums",3);
         preset_.addItem("Gentle Bus",4);
+        preset_.addItem("Vocal / Upfront (adapted)",5);
+        preset_.addItem("Vocal / Total Control (adapted)",6);
+        preset_.addItem("Vocal / Punch (adapted)",7);
+        preset_.addItem("Vocal / Voice Over (adapted)",8);
+        preset_.addItem("Bass / Snappy (adapted)",9);
+        preset_.addItem("Drums / Parallel (adapted)",10);
+        preset_.addItem("Mastering / Transparency (adapted)",11);
+        preset_.addItem("Piano / Sustain (adapted)",12);
         preset_.onChange=[this] { loadPreset(preset_.getSelectedId()); };
         addAndMakeVisible(preset_);
         preset_.setSelectedId(1,juce::dontSendNotification);
@@ -1045,6 +1053,14 @@ private:
                    set(Knee,8);set(Style,3);}
         if(id==4) {set(Threshold,-10);set(Ratio,2);set(Attack,30);set(Release,200);
                    set(Knee,24);set(Style,12);}
+        if(id==5) { for(int j=0;j<ParameterCount;++j) data[static_cast<std::size_t>(j)]=processor_.getC3Parameter(j).getDefaultValue(); set(Threshold,-12);set(Ratio,4);set(Knee,18);set(Range,60);set(Attack,0.005);set(Release,54.82);set(Hold,0); for(int j=0;j<14;++j) if(juce::String(kStyleNames[static_cast<std::size_t>(j)]).equalsIgnoreCase("Vocal")) set(Style,j); set(AutoRelease,0);set(AutoGain,1);set(Input,0);set(Wet,0);set(DryGainDb,-100);set(Output,0); }
+        if(id==6) { for(int j=0;j<ParameterCount;++j) data[static_cast<std::size_t>(j)]=processor_.getC3Parameter(j).getDefaultValue(); set(Threshold,-15);set(Ratio,1.2);set(Knee,9);set(Range,12);set(Attack,2.005);set(Release,41.1);set(Hold,5); for(int j=0;j<14;++j) if(juce::String(kStyleNames[static_cast<std::size_t>(j)]).equalsIgnoreCase("Vocal")) set(Style,j); set(AutoRelease,1);set(AutoGain,1);set(Input,0);set(Wet,-2);set(DryGainDb,-12);set(Output,0); }
+        if(id==7) { for(int j=0;j<ParameterCount;++j) data[static_cast<std::size_t>(j)]=processor_.getC3Parameter(j).getDefaultValue(); set(Threshold,-18);set(Ratio,3.8);set(Knee,5);set(Range,59.63);set(Attack,3.005);set(Release,41.87);set(Hold,16); for(int j=0;j<14;++j) if(juce::String(kStyleNames[static_cast<std::size_t>(j)]).equalsIgnoreCase("Bus")) set(Style,j); set(AutoRelease,0);set(AutoGain,1);set(Input,0);set(Wet,-1);set(DryGainDb,-16);set(Output,0); }
+        if(id==8) { for(int j=0;j<ParameterCount;++j) data[static_cast<std::size_t>(j)]=processor_.getC3Parameter(j).getDefaultValue(); set(Threshold,-21);set(Ratio,2.1);set(Knee,16);set(Range,59.63);set(Attack,2.005);set(Release,9.3);set(Hold,0.037); for(int j=0;j<14;++j) if(juce::String(kStyleNames[static_cast<std::size_t>(j)]).equalsIgnoreCase("Mastering")) set(Style,j); set(AutoRelease,1);set(AutoGain,1);set(Input,0);set(Wet,0);set(DryGainDb,-12);set(Output,-1); }
+        if(id==9) { for(int j=0;j<ParameterCount;++j) data[static_cast<std::size_t>(j)]=processor_.getC3Parameter(j).getDefaultValue(); set(Threshold,-20);set(Ratio,2);set(Knee,6);set(Range,7.5);set(Attack,20);set(Release,16);set(Hold,4); for(int j=0;j<14;++j) if(juce::String(kStyleNames[static_cast<std::size_t>(j)]).equalsIgnoreCase("Bus")) set(Style,j); set(AutoRelease,1);set(AutoGain,1);set(Input,0);set(Wet,0);set(DryGainDb,-12);set(Output,0); }
+        if(id==10) { for(int j=0;j<ParameterCount;++j) data[static_cast<std::size_t>(j)]=processor_.getC3Parameter(j).getDefaultValue(); set(Threshold,-36);set(Ratio,10);set(Knee,24);set(Range,60);set(Attack,0.874);set(Release,101.1);set(Hold,0); for(int j=0;j<14;++j) if(juce::String(kStyleNames[static_cast<std::size_t>(j)]).equalsIgnoreCase("Classic")) set(Style,j); set(AutoRelease,0);set(AutoGain,0);set(Input,0);set(Wet,13.21);set(DryGainDb,-5.07);set(Output,0); }
+        if(id==11) { for(int j=0;j<ParameterCount;++j) data[static_cast<std::size_t>(j)]=processor_.getC3Parameter(j).getDefaultValue(); set(Threshold,-6);set(Ratio,1.18);set(Knee,72);set(Range,60);set(Attack,0.205);set(Release,86.1);set(Hold,0.5); for(int j=0;j<14;++j) if(juce::String(kStyleNames[static_cast<std::size_t>(j)]).equalsIgnoreCase("Clean")) set(Style,j); set(AutoRelease,1);set(AutoGain,1);set(Input,0);set(Wet,0);set(DryGainDb,-100);set(Output,0); }
+        if(id==12) { for(int j=0;j<ParameterCount;++j) data[static_cast<std::size_t>(j)]=processor_.getC3Parameter(j).getDefaultValue(); set(Threshold,-22);set(Ratio,1.4);set(Knee,12);set(Range,60);set(Attack,2.005);set(Release,5);set(Hold,1.252); for(int j=0;j<14;++j) if(juce::String(kStyleNames[static_cast<std::size_t>(j)]).equalsIgnoreCase("Mastering")) set(Style,j); set(AutoRelease,1);set(AutoGain,1);set(Input,0);set(Wet,1.5);set(DryGainDb,-14);set(Output,-1); }
         apply(data);
     }
     void refreshToggleColours()
