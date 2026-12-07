@@ -297,4 +297,42 @@ int main()
         }
         std::printf("[RECOVERY-PREDICTIVE-MODEL] tracks=%u workers=%u fifo_late=%u edf_late=%u synthetic=1\n",tracks,workers,fifoLate,edfLate);
     }
+
+    // Heterogeneous estimated costs: compare FIFO, EDF and least slack.
+    // No universal dominance assumption; report misses and tardiness separately.
+    for(unsigned tracks : {8u,32u,64u})
+    for(unsigned workers : {1u,2u,4u,8u}) {
+        std::array<unsigned long long,3> late{},tardiness{};
+        for(unsigned round=0;round<256;++round) {
+            std::array<unsigned,64> order{},deadline{},cost{};
+            for(unsigned lane=0;lane<tracks;++lane) {
+                deadline[lane]=4+((lane*7+round)%tracks)*3;
+                cost[lane]=1+(lane*13+round*3)%8;
+            }
+            for(unsigned mode=0;mode<3;++mode) {
+                std::array<unsigned,8> available{};
+                for(unsigned lane=0;lane<tracks;++lane) order[lane]=lane;
+                if(mode!=0) std::sort(order.begin(),order.begin()+tracks,[&](unsigned a,unsigned b){
+                    const int ka=int(deadline[a])-(mode==2?int(cost[a]):0);
+                    const int kb=int(deadline[b])-(mode==2?int(cost[b]):0);
+                    return ka<kb || (ka==kb && a<b);
+                });
+                unsigned completed=0;
+                for(unsigned i=0;i<tracks;++i) {
+                    auto worker=std::min_element(available.begin(),available.begin()+workers);
+                    const auto lane=order[i];
+                    *worker+=cost[lane]; ++completed;
+                    if(*worker>deadline[lane]) {
+                        ++late[mode]; tardiness[mode]+=*worker-deadline[lane];
+                    }
+                }
+                require(completed==tracks);
+                unsigned work=0,assigned=0;
+                for(unsigned lane=0;lane<tracks;++lane) work+=cost[lane];
+                for(unsigned w=0;w<workers;++w) assigned+=available[w];
+                require(work==assigned);
+            }
+        }
+        std::printf("[RECOVERY-COST-MODEL] tracks=%u workers=%u fifo_late=%llu edf_late=%llu slack_late=%llu fifo_tardy=%llu edf_tardy=%llu slack_tardy=%llu synthetic=1\n",tracks,workers,late[0],late[1],late[2],tardiness[0],tardiness[1],tardiness[2]);
+    }
 }
