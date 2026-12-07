@@ -10,7 +10,7 @@ results=[]
 with tempfile.TemporaryDirectory() as d:
     p=pathlib.Path(d)
     (p/"probe.cpp").write_text(source.replace('../../My DAW/DAW_Core/Source/CompressorCore/ApexOptoLevelerCore.h','core.h'))
-    for v in [0.995,0.997,0.999,1.0,1.001,1.003,1.005]:
+    for v in [0.989,0.990,0.991,0.9915,0.992,0.9925,0.993,0.9935,0.994,0.995,0.999]:
         (p/"core.h").write_text(original.replace(needle,f"0.08 * (1.0 - {v} * smooth"))
         subprocess.run(["g++","-std=c++17","-O2",str(p/"probe.cpp"),"-o",str(p/"probe")],check=True)
         rows=[]
