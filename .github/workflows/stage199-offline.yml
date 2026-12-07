@@ -48,6 +48,8 @@ jobs:
           g++ -std=c++17 -O2 research/la2a-silver/stage200_dynamics.cpp -o /tmp/dynamics
           set -o pipefail
           /tmp/dynamics | tee stage200-dynamics.txt
+      - name: Stage201 release calibration
+        run: python3 research/la2a-silver/stage201_sweep.py
       - uses: actions/upload-artifact@v4
         with:
           name: stage199-exploratory-harmonics
@@ -57,3 +59,4 @@ jobs:
             stage199-response.csv
             stage197-response.csv
             stage200-dynamics.txt
+            stage201-sweep.json
