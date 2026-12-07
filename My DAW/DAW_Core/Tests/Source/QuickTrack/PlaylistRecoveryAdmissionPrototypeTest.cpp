@@ -96,8 +96,9 @@ int main()
         std::array<std::array<std::uint64_t,512>,64> blocks{};
         constexpr unsigned rounds=1000;
         std::vector<double> costs(rounds);
+        std::atomic<unsigned> publishedRounds{0};
         std::thread worker([&] {
-            for(unsigned round=0;round<rounds;++round)
+            for(unsigned round=0;round<rounds;++round) {
                 for(unsigned lane=0;lane<tracks;++lane) {
                     while(!lanes[lane].begin()) std::this_thread::yield();
                     for(unsigned j=0;j<frames*2;++j)
@@ -105,15 +106,18 @@ int main()
                     auto key=id; key.generation=round; key.clip=lane+1;
                     lanes[lane].publish(key);
                 }
+                publishedRounds.store(round+1,std::memory_order_release);
+            }
         });
         unsigned misses=0;
         for(unsigned round=0;round<rounds;++round) {
-            // Wait outside the measured callback for all lanes to be ready.
+            // Synchronize preparation outside the measured callback.
+            while(publishedRounds.load(std::memory_order_acquire)<round+1) std::this_thread::yield();
+            auto start=Clock::now();
             for(unsigned lane=0;lane<tracks;++lane) {
                 auto key=id; key.generation=round; key.clip=lane+1;
-                while(!lanes[lane].acquire(key)) std::this_thread::yield();
+                require(lanes[lane].acquire(key));
             }
-            auto start=Clock::now();
             for(unsigned lane=0;lane<tracks;++lane) {
                 for(unsigned j=0;j<frames*2;++j)
                     require(blocks[lane][j]==(std::uint64_t(round)*64+lane)*512+j);
@@ -123,7 +127,7 @@ int main()
             if(costs[round]>frames*1e9/48000.0) ++misses;
         }
         worker.join();
-        std::printf("[RECOVERY-STRESS] tracks=%u frames=%u rate=48000 misses=%u synthetic_payload=1 admission_excluded=1\n",tracks,frames,misses);
-        report("payload_validation_release",costs);
+        std::printf("[RECOVERY-STRESS] tracks=%u frames=%u rate=48000 misses=%u synthetic_payload=1 admission_excluded=0\n",tracks,frames,misses);
+        report("admission_validation_release",costs);
     }
 }
