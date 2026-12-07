@@ -160,4 +160,53 @@ int main()
         std::printf("[RECOVERY-MIXED] tracks=%u ready_percent=%u ready_count=%u rounds=1000\n",tracks,readyPercent,readyCount);
         report("mixed_admission_release",timing);
     }
+
+    // Mixed valid, stale and busy candidates with rotating lane assignment.
+    for(unsigned tracks : {8u,32u,64u}) {
+        std::array<Admission,64> lanes{};
+        std::vector<double> timing(1000);
+        for(unsigned round=0;round<timing.size();++round) {
+            auto key=id; key.generation=round;
+            unsigned expectedHits=0;
+            for(unsigned lane=0;lane<tracks;++lane) {
+                require(lanes[lane].begin());
+                const unsigned kind=(lane+round)%3;
+                if(kind==2) continue;
+                auto candidate=key; candidate.clip=lane+1;
+                if(kind==1) {
+                    switch((round+lane/3)%6) {
+                        case 0: ++candidate.clip; break;
+                        case 1: ++candidate.position; break;
+                        case 2: ++candidate.revision; break;
+                        case 3: ++candidate.epoch; break;
+                        case 4: ++candidate.parameters; break;
+                        case 5: ++candidate.generation; break;
+                    }
+                } else ++expectedHits;
+                lanes[lane].publish(candidate);
+            }
+            std::array<bool,64> admitted{};
+            auto start=Clock::now();
+            for(unsigned lane=0;lane<tracks;++lane) {
+                auto expected=key; expected.clip=lane+1;
+                admitted[lane]=lanes[lane].acquire(expected);
+                if(admitted[lane]) lanes[lane].release();
+            }
+            timing[round]=std::chrono::duration<double,std::nano>(Clock::now()-start).count();
+            unsigned hits=0;
+            for(unsigned lane=0;lane<tracks;++lane) {
+                const unsigned kind=(lane+round)%3;
+                require(admitted[lane]==(kind==0));
+                if(admitted[lane]) ++hits;
+                auto expected=key; expected.clip=lane+1;
+                if(kind!=2) require(lanes[lane].begin());
+                lanes[lane].publish(expected);
+                require(lanes[lane].acquire(expected));
+                lanes[lane].release();
+            }
+            require(hits==expectedHits);
+        }
+        std::printf("[RECOVERY-STALE-MIXED] tracks=%u rounds=1000 identity_fields=6\n",tracks);
+        report("mixed_stale_admission_release",timing);
+    }
 }
