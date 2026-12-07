@@ -1,0 +1,64 @@
+name: REA Tools Windows
+
+on:
+  push:
+    branches:
+      - research/stage116-la2a-silver-rea-bridge
+    paths:
+      - "tools/rea-tools/**"
+      - "research/rea-tools/**"
+      - ".github/workflows/rea-tools.yml"
+  pull_request:
+    paths:
+      - "tools/rea-tools/**"
+      - "research/rea-tools/**"
+      - ".github/workflows/rea-tools.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-and-launcher:
+    name: Static evidence + launcher build
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify evidence, patch hashes, and summary invariants
+        run: python tools/rea-tools/ci-check.py
+
+      - name: Build launcher with MSVC
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "rea.exe"
+          ./tools/rea-tools/build-launcher.ps1 -Destination $out
+          if (-not (Test-Path -LiteralPath $out)) { throw "launcher was not produced" }
+          $hash = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()
+          "launcher_sha256=$hash" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Verify launcher fails clearly without bundled runtime
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "rea.exe"
+          & $out --version 2>&1 | Out-Host
+          if ($LASTEXITCODE -ne 12) { throw "expected exit 12 (missing runtime), got $LASTEXITCODE" }
+
+      - name: Upload certification artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rea-tools-certification-windows
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/rea.exe
+            research/rea-tools/REA_TOOLS_CERTIFICATION.md
+            research/rea-tools/evidence/certification-summary.json
+            research/rea-tools/evidence/SHA256SUMS.txt
+            research/rea-tools/evidence/real-vst3/*.json
+            research/rea-tools/evidence/comparison/*
