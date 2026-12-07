@@ -1,9 +1,11 @@
 #include "ParametricEQProcessor.h"
+#include "ParametricEQDenseLinearPhase.h"
 #include "../ParametricEQUI/ApexQ4Editor.h"
 // Legacy Prism editor still compiles as a regression/rollback fixture, but
 // cannot be instantiated by the APEX plugin factory.
 
 #include <cmath>
+#include <new>
 #include <utility>
 
 namespace APEX::ParametricEQ
@@ -45,16 +47,22 @@ void Processor::buildLinearKernel (std::uint32_t generation) noexcept
     {
         try
         {
+            if (failNextLinearKernelBuild_.exchange(false,std::memory_order_acq_rel))
+                throw std::bad_alloc{};
             auto kernels = std::make_unique<LinearPhaseKernels>();
-            LinearPhaseKernelBuilder{}.build (pendingKernelSettings_, pendingKernelMode_,
-                                             pendingKernelRate_, *kernels);
+            if (denseKernelActive_)
+                DenseLinearPhaseKernelBuilder{}.build (pendingKernelSettings_, pendingKernelMode_, pendingKernelRate_, *kernels, true, 262144, true, true);
+            else
+                LinearPhaseKernelBuilder{}.build (pendingKernelSettings_, pendingKernelMode_, pendingKernelRate_, *kernels);
             if (! compactFir_->publish (*kernels, generation))
                 return; // current/next/ready slots retained by their owners
             linearKernelGeneration_.store (generation, std::memory_order_release);
+            linearKernelBuildFailed_.store(false,std::memory_order_release);
         }
         catch (...)
         {
-            // Keep the last valid matrix on preparation failure.
+            // Keep the last valid matrix on preparation failure; do not report adoption.
+            linearKernelBuildFailed_.store(true,std::memory_order_release);
         }
         linearKernelRequest_.store (0, std::memory_order_release);
         return;
@@ -726,6 +734,8 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
         linearKernelRequest_.store (0, std::memory_order_release);
         linearKernelGeneration_.store (0, std::memory_order_release);
         kernelRebuildPending_ = false;
+        linearKernelBuildFailed_.store(false,std::memory_order_relaxed);
+        failNextLinearKernelBuild_.store(false,std::memory_order_relaxed);
         compactFir_.reset();
     }
     const auto rate = std::isfinite (sampleRate) && sampleRate > 1.0
@@ -763,6 +773,8 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
     kernelTransitionActive_ = false;
     kernelMix_ = 1.0;
 
+    denseKernelActive_ = false;
+    const bool injectDensePrepareFailure = std::exchange(failDenseKernelPrepare_, false);
     if (compactFirRequested_)
     {
         // Host preparation is quiescent. Seed an actual settings matrix
@@ -773,10 +785,27 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
         for (int i = 0; i < kMaxBands; ++i)
             initial[static_cast<std::size_t> (i)] = readBandParameters (i);
         auto kernels = std::make_unique<LinearPhaseKernels>();
-        LinearPhaseKernelBuilder{}.build (initial, readDesignModeParameter(), rate, *kernels);
+        bool densePrepared = false;
+        if (denseKernelRequested_)
+        {
+            try
+            {
+                if (injectDensePrepareFailure) throw std::bad_alloc{};
+                DenseLinearPhaseKernelBuilder{}.build (initial, readDesignModeParameter(), rate, *kernels, true, 262144, true, true);
+                densePrepared = true;
+            }
+            catch (...)
+            {
+                // The conventional builder remains available at the same PDC.
+                // Do not retry the dense builder on this prepared instance.
+            }
+        }
+        if (!densePrepared)
+            LinearPhaseKernelBuilder{}.build (initial, readDesignModeParameter(), rate, *kernels);
         if (candidate->publish (*kernels, 1))
         {
             compactFir_ = std::move (candidate);
+            denseKernelActive_ = densePrepared;
             linearKernelGeneration_.store (1, std::memory_order_release);
         }
     }
@@ -835,6 +864,7 @@ void Processor::releaseResources()
     if (kernelWorker_ != nullptr)
         kernelWorker_->stopThread (compactFir_ ? -1 : 500);
     linearKernelRequest_.store (0, std::memory_order_release);
+    denseKernelActive_ = false;
     if (compactFir_)
     {
         compactFir_.reset();

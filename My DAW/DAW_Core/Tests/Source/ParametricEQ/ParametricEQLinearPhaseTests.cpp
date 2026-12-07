@@ -1,6 +1,7 @@
 #include "ParametricEQTestUtils.h"
 #include "../../../Source/ParametricEQCore/ParametricEQProcessor.h"
 #include "../../../Source/ParametricEQCore/ParametricEQLinearPhase.h"
+#include "../../../Source/ParametricEQCore/ParametricEQDenseLinearPhase.h"
 
 #include <algorithm>
 #include <array>
@@ -103,9 +104,450 @@ public:
         testWholeProcessorPairedTiming();
         testCompactAutomationLifecycleStress();
         testCompactAudibleAutomationAdoption();
+        testCompetitiveNarrowResponse();
+        testDenseKernelIntegration();
+        testDenseAutomationAdoption();
+        testDensePrepareFallback();
+        testDenseDefaultActivation();
+        testDenseDefaultSideResponse();
+        testDenseRealtimeAdoptionTiming();
     }
 
 private:
+    void testDenseRealtimeAdoptionTiming()
+    {
+        beginTest("Audit 016.3 paced realtime adoption benchmark");
+        for(const double rate : {44100.,48000.,96000.,192000.})
+        for(const int size : {64,128,512})
+        for(const bool dense : {false,true})
+        {
+            auto p=std::make_unique<Processor>();
+            p->setDenseKernelForTesting(dense);
+            const double frequency=rate*12./512.;
+            enableBell(*p,0,static_cast<float>(frequency),0.f,2.f);
+            p->prepareToPlay(rate,size);
+            expect(ParametricEQTest::requestLinearPhaseAndSettle(*p));
+            juce::AudioBuffer<float> buffer(2,size);
+            juce::MidiBuffer midi;
+            const double budgetMs=1000.*size/rate;
+            std::vector<double> callbackUs,adoptionMs;
+            int misses=0;
+            auto drain=[&](bool record){
+                const auto start=juce::Time::getMillisecondCounterHiRes();
+                double next=start;
+                do {
+                    buffer.clear();
+                    const auto t=juce::Time::getMillisecondCounterHiRes();
+                    p->processBlock(buffer,midi);
+                    const auto elapsed=juce::Time::getMillisecondCounterHiRes()-t;
+                    if(record){
+                        callbackUs.push_back(elapsed*1000.);
+                        if(elapsed>budgetMs) ++misses;
+                    }
+                    if(p->isDenseKernelIdleForTesting()){
+                        if(record) adoptionMs.push_back(juce::Time::getMillisecondCounterHiRes()-start);
+                        return true;
+                    }
+                    next+=budgetMs;
+                    while(juce::Time::getMillisecondCounterHiRes()<next)
+                        juce::Thread::yield();
+                }while(juce::Time::getMillisecondCounterHiRes()-start<10000.);
+                return false;
+            };
+            expect(drain(false),"initial adoption");
+            expect(p->isDenseKernelActiveForTesting()==dense);
+            for(float gain : {6.f,-6.f,3.f,-3.f,0.f,8.f,-8.f,2.f})
+            {
+                const auto gen=p->linearKernelGenerationForTesting();
+                setUnits(*p,parameterIndex(0,BandParameterOffset::Gain),gain);
+                expect(drain(true),"paced edit adoption");
+                expect(p->linearKernelGenerationForTesting()!=gen);
+                expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+            }
+            processSilence(*p,64,size);
+            expectWithinAbsoluteError(measuredLevelDb(*p,rate,frequency,.03,32,512),2.0,.1);
+            auto percentile=[](std::vector<double>& v,double q){
+                if(v.empty()) return -1.;
+                std::sort(v.begin(),v.end());
+                return v[static_cast<std::size_t>(std::ceil(q*v.size()))-1];
+            };
+            logMessage("AUDIT0163 rate="+juce::String(rate,0)+" buffer="+juce::String(size)
+                +" dense="+juce::String(int(dense))+" edits="+juce::String(int(adoptionMs.size()))
+                +" adoption_p50_ms="+juce::String(percentile(adoptionMs,.5),3)
+                +" adoption_max_ms="+juce::String(percentile(adoptionMs,1.),3)
+                +" callback_p99_us="+juce::String(percentile(callbackUs,.99),3)
+                +" callback_max_us="+juce::String(percentile(callbackUs,1.),3)
+                +" budget_us="+juce::String(budgetMs*1000.,3)+" misses="+juce::String(misses));
+            p->releaseResources();
+        }
+    }
+
+    void testDenseDefaultSideResponse()
+    {
+        beginTest("Audit 016.1 default dense SIDE response against audible gain target");
+        constexpr int size=512;
+        for (const auto rate : {44100.,48000.})
+        {
+            auto p=std::make_unique<Processor>();
+            const double frequency=rate*12./size;
+            enableBell(*p,0,static_cast<float>(frequency),6.f,2.f);
+            setUnits(*p,placementParameterIndex(0),static_cast<float>(ChannelPlacement::Side));
+            p->prepareToPlay(rate,size);
+            expect(p->isDenseKernelActiveForTesting());
+            expect(ParametricEQTest::requestLinearPhaseAndSettle(*p));
+            juce::AudioBuffer<float> buffer(2,size);
+            juce::MidiBuffer midi;
+            const auto start=juce::Time::getMillisecondCounterHiRes();
+            do {
+                buffer.clear(); p->processBlock(buffer,midi);
+                if(p->isDenseKernelIdleForTesting()) break;
+                juce::Thread::sleep(1);
+            }while(juce::Time::getMillisecondCounterHiRes()-start<10000.);
+            expect(p->isDenseKernelIdleForTesting());
+            for (const int polarity : {-1,1})
+            {
+                processSilence(*p,64,size);
+                double inputEnergy=0.,outputEnergy=0.,symmetryError=0.;
+                for(int block=0;block<64;++block)
+                {
+                    for(int i=0;i<size;++i)
+                    {
+                        const auto v=static_cast<float>(.03*std::sin(2*kPi*frequency*(block*size+i)/rate));
+                        buffer.setSample(0,i,v);
+                        buffer.setSample(1,i,polarity*v);
+                        if(block>=48) inputEnergy+=double(v)*v;
+                    }
+                    p->processBlock(buffer,midi);
+                    expect(ParametricEQTest::allFinite(buffer));
+                    if(block>=48) for(int i=0;i<size;++i)
+                    {
+                        const double l=buffer.getSample(0,i),r=buffer.getSample(1,i);
+                        outputEnergy+=l*l;
+                        symmetryError=std::max(symmetryError,std::abs(l-polarity*r));
+                    }
+                }
+                const auto gain=10.*std::log10(outputEnergy/inputEnergy);
+                expectWithinAbsoluteError(gain,polarity==-1?6.0:0.0,.1);
+                expect(symmetryError<2e-5);
+                expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+                logMessage("AUDIT0161 rate="+juce::String(rate,0)+" polarity="+juce::String(polarity)
+                    +" gain_db="+juce::String(gain,8)+" symmetry_error="+juce::String(symmetryError,9));
+            }
+            p->releaseResources();
+        }
+    }
+
+    void testDenseDefaultActivation()
+    {
+        beginTest("Audit 016 default dense activation and paired preparation/callback timing");
+        constexpr int size=128, count=256;
+        for (const auto rate : {44100.,48000.,96000.,192000.})
+        for (const int bands : {1,6})
+        {
+            auto dense=std::make_unique<Processor>();
+            auto conventional=std::make_unique<Processor>();
+            conventional->setDenseKernelForTesting(false);
+            std::array<double,2> prepMs{};
+            std::array<Processor*,2> processors{dense.get(),conventional.get()};
+            for (int i=0;i<2;++i)
+            {
+                auto& p=*processors[i];
+                for(int j=0;j<bands;++j)
+                    enableBell(p,j,static_cast<float>(rate*(12.+j*4.)/512.),
+                               j%2==0?3.f:-3.f,2.f);
+                const auto start=juce::Time::getMillisecondCounterHiRes();
+                p.prepareToPlay(rate,size);
+                prepMs[i]=juce::Time::getMillisecondCounterHiRes()-start;
+                expect(ParametricEQTest::requestLinearPhaseAndSettle(p));
+                juce::AudioBuffer<float> scratch(2,size);
+                juce::MidiBuffer midi;
+                const auto drainStart=juce::Time::getMillisecondCounterHiRes();
+                do {
+                    scratch.clear(); p.processBlock(scratch,midi);
+                    if(p.isDenseKernelIdleForTesting()) break;
+                    juce::Thread::sleep(1);
+                }while(juce::Time::getMillisecondCounterHiRes()-drainStart<10000.);
+                expect(p.isDenseKernelIdleForTesting());
+                expectEquals(p.getLatencySamples(),kLinearPhaseLatencySamples);
+                processSilence(p,64,size);
+            }
+            expect(dense->isDenseKernelActiveForTesting(),"default constructor selects dense");
+            expect(!conventional->isDenseKernelActiveForTesting(),"explicit rollback selects conventional");
+            juce::AudioBuffer<float> input(2,size),output(2,size);
+            ParametricEQTest::fillDeterministic(input,0xC0FFEEu);
+            juce::MidiBuffer midi;
+            std::array<std::array<double,count>,2> times{};
+            for(int iteration=-32;iteration<count;++iteration)
+                for(int order=0;order<2;++order)
+                {
+                    const int i=(order+(iteration&1))%2;
+                    for(int ch=0;ch<2;++ch) output.copyFrom(ch,0,input,ch,0,size);
+                    const auto start=juce::Time::getHighResolutionTicks();
+                    processors[i]->processBlock(output,midi);
+                    const auto elapsed=(juce::Time::getHighResolutionTicks()-start)*1.0e6
+                        /juce::Time::getHighResolutionTicksPerSecond();
+                    expect(ParametricEQTest::allFinite(output));
+                    if(iteration>=0) times[i][iteration]=elapsed;
+                }
+            for(auto& t:times) std::sort(t.begin(),t.end());
+            logMessage("AUDIT016 rate="+juce::String(rate,0)+" bands="+juce::String(bands)
+                +" dense_prepare_ms="+juce::String(prepMs[0],3)
+                +" conventional_prepare_ms="+juce::String(prepMs[1],3)
+                +" dense_p50_us="+juce::String(times[0][128],3)
+                +" conventional_p50_us="+juce::String(times[1][128],3)
+                +" dense_p99_us="+juce::String(times[0][253],3)
+                +" conventional_p99_us="+juce::String(times[1][253],3));
+            for(auto* p:processors) p->releaseResources();
+        }
+    }
+
+    void testDensePrepareFallback()
+    {
+        beginTest("Audit 015.5 dense startup failure retains conventional FIR and fixed PDC");
+        constexpr double rate=48000.;
+        constexpr int size=512;
+        constexpr double frequency=rate*12./size;
+        auto p=std::make_unique<Processor>();
+        p->setCompactFirForTesting(true);
+        p->setDenseKernelForTesting(true);
+        p->failDenseKernelPrepareForTesting();
+        enableBell(*p,0,static_cast<float>(frequency),3.f,2.f);
+        p->prepareToPlay(rate,size);
+        expect(p->isCompactFirActiveForTesting());
+        expect(!p->isDenseKernelActiveForTesting(),"startup failure latches conventional builder");
+        expect(ParametricEQTest::requestLinearPhaseAndSettle(*p));
+        juce::AudioBuffer<float> buffer(2,size);
+        juce::MidiBuffer midi;
+        auto drain=[&](){
+            const auto start=juce::Time::getMillisecondCounterHiRes();
+            do {
+                buffer.clear(); p->processBlock(buffer,midi);
+                if(p->isDenseKernelIdleForTesting()) return true;
+                juce::Thread::sleep(1);
+            }while(juce::Time::getMillisecondCounterHiRes()-start<10000.);
+            return false;
+        };
+        expect(drain(),"fallback initial adoption");
+        processSilence(*p,64,size);
+        expectWithinAbsoluteError(measuredLevelDb(*p,rate,frequency,.03,32,size),3.0,.1);
+        expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+        const auto beforeEdit=p->linearKernelGenerationForTesting();
+        setUnits(*p,parameterIndex(0,BandParameterOffset::Gain),-3.f);
+        expect(drain(),"fallback live edit adoption");
+        expect(p->linearKernelGenerationForTesting()!=beforeEdit);
+        expect(!p->isDenseKernelActiveForTesting());
+        processSilence(*p,64,size);
+        expectWithinAbsoluteError(measuredLevelDb(*p,rate,frequency,.03,32,size),-3.0,.1);
+        expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+        p->releaseResources();
+        p->prepareToPlay(rate,size);
+        expect(p->isDenseKernelActiveForTesting(),"next prepare may retry dense");
+        p->releaseResources();
+    }
+
+    void testDenseAutomationAdoption()
+    {
+        beginTest ("Audit 015 optimized dense live edits and audible adoption");
+        constexpr int size=512;
+        for (double rate : {44100.,48000.,96000.,192000.})
+        {
+            auto p=std::make_unique<Processor>();
+            p->setCompactFirForTesting(true);
+            p->setDenseKernelForTesting(true);
+            const auto frequency=rate*10./size;
+            enableBell(*p,0,static_cast<float>(frequency),0.f,2.f);
+            p->prepareToPlay(rate,size);
+            expect(ParametricEQTest::requestLinearPhaseAndSettle(*p));
+            processSilence(*p,64,size);
+            juce::AudioBuffer<float> buffer(2,size);
+            juce::MidiBuffer midi;
+            auto drain=[&](){
+                const auto start=juce::Time::getMillisecondCounterHiRes();
+                do {
+                    buffer.clear();p->processBlock(buffer,midi);
+                    if(p->isDenseKernelIdleForTesting())return true;
+                    juce::Thread::sleep(1);
+                }while(juce::Time::getMillisecondCounterHiRes()-start<10000.);
+                return false;
+            };
+            expect(drain(),"initial generation fully adopted");
+            for(float gain:{6.f,-6.f,3.f,0.f})
+            {
+                const auto gen=p->linearKernelGenerationForTesting();
+                const auto start=juce::Time::getMillisecondCounterHiRes();
+                setUnits(*p,parameterIndex(0,BandParameterOffset::Gain),gain);
+                int callbacks=0;
+                do {
+                    buffer.clear();
+                    p->processBlock(buffer,midi);
+                    ++callbacks;
+                    expect(ParametricEQTest::allFinite(buffer));
+                    expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+                    if(p->linearKernelGenerationForTesting()!=gen && p->isDenseKernelIdleForTesting())break;
+                    juce::Thread::sleep(1);
+                } while(juce::Time::getMillisecondCounterHiRes()-start<10000.);
+                const auto publishMs=juce::Time::getMillisecondCounterHiRes()-start;
+                expect(p->linearKernelGenerationForTesting()!=gen);
+                expect(p->isDenseKernelIdleForTesting(),"edited generation fully adopted");
+                processSilence(*p,64,size);
+                const auto db=measuredLevelDb(*p,rate,frequency,.03,32,size);
+                expect(std::isfinite(db));
+                expectWithinAbsoluteError(db,double(gain),.1);
+                expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+                logMessage("AUDIT015 rate="+juce::String(rate,0)+" gain="+juce::String(gain,2)
+                    +" measured_db="+juce::String(db,8)+" adoption_ms="+juce::String(publishMs,3)
+                    +" polling_callbacks="+juce::String(callbacks));
+            }
+            // Rapid edits deliberately overlap the asynchronous kernel worker.
+            // The final audible response, rather than the logical counter alone,
+            // must converge to the last requested settings.
+            const auto finalFrequency=rate*12./size;
+            const auto beforeBurst=p->linearKernelGenerationForTesting();
+            for (int edit=0;edit<24;++edit)
+            {
+                const float gain=(edit%2==0)?8.f:-8.f;
+                setUnits(*p,parameterIndex(0,BandParameterOffset::Frequency),
+                         static_cast<float>(rate*(8.+edit%5)/size));
+                setUnits(*p,parameterIndex(0,BandParameterOffset::Gain),gain);
+                buffer.clear();
+                p->processBlock(buffer,midi);
+                expect(ParametricEQTest::allFinite(buffer));
+                expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+            }
+            setUnits(*p,parameterIndex(0,BandParameterOffset::Frequency),
+                     static_cast<float>(finalFrequency));
+            setUnits(*p,parameterIndex(0,BandParameterOffset::Gain),-4.f);
+            expect(drain(),"rapid edit burst settles");
+            expect(p->linearKernelGenerationForTesting()!=beforeBurst);
+            processSilence(*p,64,size);
+            const auto finalDb=measuredLevelDb(*p,rate,finalFrequency,.03,32,size);
+            expect(std::isfinite(finalDb));
+            expectWithinAbsoluteError(finalDb,-4.0,.1);
+            expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+            logMessage("AUDIT0153 burst rate="+juce::String(rate,0)
+                +" final_db="+juce::String(finalDb,8));
+            // Exercise the real exception handler after a known audible state.
+            // Keep the previous plan, reject false idle, recover on a new edit.
+            if (rate==48000.)
+            {
+                const auto beforeFailure=p->linearKernelGenerationForTesting();
+                p->failNextLinearKernelBuildForTesting();
+                setUnits(*p,parameterIndex(0,BandParameterOffset::Gain),7.f);
+                const auto faultStart=juce::Time::getMillisecondCounterHiRes();
+                do {
+                    buffer.clear(); p->processBlock(buffer,midi);
+                    expect(ParametricEQTest::allFinite(buffer));
+                    if(p->hasLinearKernelBuildFailedForTesting()) break;
+                    juce::Thread::sleep(1);
+                } while(juce::Time::getMillisecondCounterHiRes()-faultStart<10000.);
+                expect(p->hasLinearKernelBuildFailedForTesting(),"worker failure observed");
+                expect(!p->isDenseKernelIdleForTesting(),"failed edit is not adopted");
+                expectEquals(p->linearKernelGenerationForTesting(),beforeFailure);
+                processSilence(*p,64,size);
+                const auto retainedDb=measuredLevelDb(*p,rate,finalFrequency,.03,32,size);
+                expectWithinAbsoluteError(retainedDb,-4.0,.1);
+                expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+                setUnits(*p,parameterIndex(0,BandParameterOffset::Gain),2.f);
+                expect(drain(),"new edit recovers after worker failure");
+                expect(!p->hasLinearKernelBuildFailedForTesting());
+                expect(p->linearKernelGenerationForTesting()!=beforeFailure);
+                processSilence(*p,64,size);
+                const auto recoveredDb=measuredLevelDb(*p,rate,finalFrequency,.03,32,size);
+                expectWithinAbsoluteError(recoveredDb,2.0,.1);
+                expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+                logMessage("AUDIT0154 retained_db="+juce::String(retainedDb,8)
+                    +" recovered_db="+juce::String(recoveredDb,8));
+            }
+            p->releaseResources();
+        }
+    }
+
+    void testDenseKernelIntegration()
+    {
+        beginTest ("Audit 010 opt-in dense kernel processor and stereo placement");
+        constexpr double rate=48000.0;
+        for (auto placement : {ChannelPlacement::Stereo, ChannelPlacement::Mid, ChannelPlacement::Side})
+        {
+            auto p=std::make_unique<Processor>();
+            p->setCompactFirForTesting(true);
+            p->setDenseKernelForTesting(true);
+            enableBell(*p,0,1000.f,6.f,10.f);
+            setUnits(*p,placementParameterIndex(0),static_cast<float>(placement));
+            const auto start=juce::Time::getMillisecondCounterHiRes();
+            p->prepareToPlay(rate,128);
+            logMessage("AUDIT010 prepare_ms="+juce::String(juce::Time::getMillisecondCounterHiRes()-start,3));
+            expect(p->isCompactFirActiveForTesting());
+            expect(ParametricEQTest::requestLinearPhaseAndSettle(*p));
+            expectEquals(p->getLatencySamples(),kLinearPhaseLatencySamples);
+            processSilence(*p,64,128);
+            juce::AudioBuffer<float> buffer(2,128);
+            juce::MidiBuffer midi;
+            double inEnergy=0,outEnergy=0,crossError=0;
+            for(int block=0;block<384;++block)
+            {
+                for(int i=0;i<128;++i)
+                {
+                    float v=static_cast<float>(.03*std::sin(2*kPi*1000*(block*128+i)/rate));
+                    buffer.setSample(0,i,v);
+                    buffer.setSample(1,i,placement==ChannelPlacement::Side?-v:v);
+                    if(block>=256)inEnergy+=v*v;
+                }
+                p->processBlock(buffer,midi);
+                for(int i=0;i<128;++i)
+                {
+                    const double l=buffer.getSample(0,i),r=buffer.getSample(1,i);
+                    expect(std::isfinite(l)&&std::isfinite(r));
+                    if(block>=256){outEnergy+=l*l;crossError=std::max(crossError,std::abs(l-(placement==ChannelPlacement::Side?-r:r)));}
+                }
+            }
+            const auto gain=10*std::log10(outEnergy/inEnergy);
+            logMessage("AUDIT010 placement="+juce::String(static_cast<int>(placement))+" gain_db="+juce::String(gain,6)+" symmetry_error="+juce::String(crossError,9));
+            expectWithinAbsoluteError(gain,6.0,.1);
+            expect(crossError<2e-5);
+            p->releaseResources();
+        }
+    }
+
+    void testCompetitiveNarrowResponse()
+    {
+        beginTest ("Competitive Audit 006 fixed kernel narrow response characterization");
+        auto builder = std::make_unique<LinearPhaseKernelBuilder>();
+        auto kernels = std::make_unique<LinearPhaseKernels>();
+        constexpr double rate = 48000.0;
+        const auto measure = [&] (double hz)
+        {
+            std::complex<double> result {};
+            for (int i=0; i<kLinearPhaseKernelLength; ++i)
+                result += kernels->ll[static_cast<std::size_t>(i)]
+                    * std::polar (1.0, -2.0*kPi*hz*(i-kLinearPhaseLatencySamples)/rate);
+            return 20.0*std::log10 (std::max (1.0e-20, std::abs(result)));
+        };
+        for (const auto q : {1.0, 10.0})
+            for (const auto hz : {20.0,40.0,80.0,1000.0})
+            {
+                if (q==1.0 && hz==1000.0) continue;
+                const auto actualHz = hz==20.0 ? 20.068 : hz==80.0 ? 80.177 : hz;
+                std::array<BandSettings,kMaxBands> settings {};
+                settings[0]=ParametricEQTest::band(FilterShape::Bell,actualHz,6.0,q);
+                builder->build(settings,DesignMode::Realtime,rate,*kernels);
+                const auto gain=measure(hz);
+                expect (std::isfinite(gain));
+                logMessage("AUDIT006 center_hz="+juce::String(hz,3)
+                    +" actual_hz="+juce::String(actualHz,3)+" q="+juce::String(q,1)
+                    +" gain_db="+juce::String(gain,9)
+                    +" pdc="+juce::String(kLinearPhaseLatencySamples));
+                for (int i=0;i<129;++i)
+                {
+                    const auto f=hz*std::pow(4.0,(i-64)/64.0);
+                    const auto db=measure(f);
+                    expect(std::isfinite(db));
+                    logMessage("AUDIT006 point hz="+juce::String(hz,3)
+                        +" q="+juce::String(q,1)+" f="+juce::String(f,9)
+                        +" db="+juce::String(db,9));
+                }
+            }
+    }
+
     void testCompactDuplicatePublication()
     {
         beginTest ("compact FIR duplicate publication preserves exact history");
@@ -141,6 +583,8 @@ private:
         beginTest ("opt-in compact FIR processor: PCM, PDC, reset and reprepare");
         auto compact = std::make_unique<Processor>();
         compact->setCompactFirForTesting (true);
+        // This regression isolates the renderer: both paths must use the same kernel design.
+        compact->setDenseKernelForTesting (false);
         for (const auto rate : { 44100.0, 48000.0 })
         {
             // Fresh reference per rate; do not rely on legacy worker generation
@@ -733,17 +1177,26 @@ private:
             p->prepareToPlay (rate, 512);
             expect (ParametricEQTest::requestLinearPhaseAndSettle (*p));
             expect (p->isCompactFirActiveForTesting());
+            juce::AudioBuffer<float> scratch(2,512);
+            juce::MidiBuffer midi;
+            auto drain = [&](){
+                const auto start = juce::Time::getMillisecondCounter();
+                do {
+                    scratch.clear();
+                    p->processBlock(scratch,midi);
+                    if (p->isDenseKernelIdleForTesting()) return true;
+                    juce::Thread::sleep(1);
+                } while (juce::Time::getMillisecondCounter()-start<10000u);
+                return false;
+            };
+            expect(drain(),"initial FIR adoption before edits");
             for (const float gain : {0.0f, 6.0f, -6.0f, 3.0f})
             {
                 if (gain != 0.0f)
                 {
                     const auto generation = p->linearKernelGenerationForTesting();
                     setUnits (*p, parameterIndex (0, BandParameterOffset::Gain), gain);
-                    processSilence (*p, 1);
-                    const auto start = juce::Time::getMillisecondCounter();
-                    while (p->linearKernelGenerationForTesting() == generation
-                           && juce::Time::getMillisecondCounter() - start < 10000u)
-                        juce::Thread::sleep (1);
+                    expect(drain(),"edited FIR fully adopted before audible measurement");
                     expect (p->linearKernelGenerationForTesting() != generation);
                 }
                 processSilence (*p, 64);
@@ -833,6 +1286,7 @@ private:
             auto compact = std::make_unique<Processor>();
             direct->setCompactFirForTesting (false);
             compact->setCompactFirForTesting (true);
+            compact->setDenseKernelForTesting (false); // retain Audit 148 like-for-like comparison
             for (auto* p : {direct.get(), compact.get()})
             {
                 for (int b = 0; b < bands; ++b)

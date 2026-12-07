@@ -49,6 +49,7 @@ public:
         auto snapshot = std::make_unique<LinearPhaseKernels>(k);
         if (!mailbox_.publish(k,generation)) return false;
         lastPublished_ = std::move(snapshot);
+        lastQueuedGeneration_.store(generation,std::memory_order_release);
         return true;
     }
     // A false return means no initial plan was ready; input is unchanged.
@@ -118,6 +119,12 @@ public:
     }
     // Audio-thread diagnostics; read only from that thread or at quiescence.
     std::uint64_t generation() const noexcept { return current_.generation; }
+    // Duplicate publications intentionally retain the physical plan generation.
+    // Only the last actually queued plan must be adopted by the consumer.
+    bool allQueuedPlansAdopted() const noexcept
+    {
+        return current_ && !next_ && current_.generation == lastQueuedGeneration_.load(std::memory_order_acquire);
+    }
     bool transitioning() const noexcept { return bool(next_); }
     unsigned transitions() const noexcept { return transitions_; }
     static constexpr int latencySamples() noexcept { return kLinearPhaseLatencySamples; }
@@ -125,6 +132,7 @@ public:
     CompactFirRenderer& operator=(const CompactFirRenderer&)=delete;
 private:
     Mailbox mailbox_;
+    std::atomic<std::uint64_t> lastQueuedGeneration_{0};
     std::unique_ptr<LinearPhaseKernels> lastPublished_; // producer only
     std::array<Bank,2> banks_{};
     Lease current_{},next_{};

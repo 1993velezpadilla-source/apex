@@ -1,7 +1,7 @@
 name: Prism EQ compact FIR processor qualification
 on:
   push:
-    branches: [main, lab/prism-fir-145-native, lab/prism-post-merge-ci]
+    branches: [main, lab/prism-fir-145-native, lab/prism-post-merge-ci, lab/prism-competitive-benchmark, lab/prism-dense-kernel-integration, lab/prism-dense-grid-research, lab/prism-dense-audit-015-3-burst, lab/prism-dense-audit-015-4-recovery, lab/prism-dense-audit-015-5-startup, lab/prism-dense-audit-016-default, lab/prism-dense-audit-016-3-timing]
   pull_request:
     branches: [main]
     paths:
@@ -35,6 +35,19 @@ jobs:
         run: .\Scripts\prepare_ci.ps1
       - name: Execute actual JUCE Prism EQ tests
         run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Category APEX.ParametricEQ -Seed 0xA9E12026
+      - name: Publish Prism timing evidence
+        if: always()
+        run: |
+          $logs = Get-ChildItem -Path evidence/runs -Recurse -File -Include stdout.txt,stderr.txt
+          $rows = @($logs | Select-String -Pattern 'AUDIT0163 rate=|AUDIT016 rate=|AUDIT0161 rate=' | ForEach-Object { $_.Line })
+          $rows | ForEach-Object { Write-Host $_ }
+          $timing = @($rows | Where-Object { $_ -match 'AUDIT0163 rate=' })
+          if ($timing.Count -gt 0) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### Prism paced adoption timing'
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '~~~text'
+            $timing | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '~~~'
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

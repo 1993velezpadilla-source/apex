@@ -287,6 +287,24 @@ public:
     {
         return linearKernelGeneration_.load (std::memory_order_acquire);
     }
+    // Audio-owned diagnostics: call only between callbacks on the test thread.
+    bool isDenseKernelIdleForTesting() const noexcept
+    {
+        return compactFir_ && !kernelRebuildPending_ && !transitionActive_
+            && linearKernelRequest_.load(std::memory_order_acquire)==0
+            && !linearKernelBuildFailed_.load(std::memory_order_acquire)
+            && compactFir_->allQueuedPlansAdopted();
+    }
+    // Explicit test-only fault injection; consumed by the kernel worker.
+    void failNextLinearKernelBuildForTesting() noexcept
+    {
+        failNextLinearKernelBuild_.store(true,std::memory_order_release);
+    }
+    bool hasLinearKernelBuildFailedForTesting() const noexcept
+    {
+        return linearKernelRequest_.load(std::memory_order_acquire)==0
+            && linearKernelBuildFailed_.load(std::memory_order_acquire);
+    }
     bool isSpectralModeArmedForTesting() const noexcept
     {
         return spectralPreparedEnabled_.load (std::memory_order_acquire);
@@ -302,7 +320,16 @@ public:
     {
         if (! prepared_) compactFirRequested_ = enabled;
     }
+    void setDenseKernelForTesting (bool enabled) noexcept
+    {
+        if (! prepared_) denseKernelRequested_ = enabled;
+    }
     bool isCompactFirActiveForTesting() const noexcept { return compactFir_ != nullptr; }
+    bool isDenseKernelActiveForTesting() const noexcept { return denseKernelActive_; }
+    void failDenseKernelPrepareForTesting() noexcept
+    {
+        if (!prepared_) failDenseKernelPrepare_ = true;
+    }
 
     bool isLinearPhaseModeSettledForTesting() const noexcept
     {
@@ -425,11 +452,16 @@ private:
     class KernelWorker;
     std::unique_ptr<KernelWorker> kernelWorker_;
     bool compactFirRequested_ = true;
+    bool denseKernelRequested_ = true; // Audit 016 activation candidate only
+    bool denseKernelActive_ = false; // latched during quiescent prepare
+    bool failDenseKernelPrepare_ = false; // test-only, consumed at prepare
     std::unique_ptr<CompactFirRenderer<64>> compactFir_;
     std::array<LinearPhaseKernels, 2> linearKernels_ {};
     std::atomic<std::uint32_t> linearKernelActiveIndex_ { 0 };
     std::atomic<std::uint32_t> linearKernelGeneration_ { 0 };
     std::atomic<std::uint32_t> linearKernelRequest_ { 0 };
+    std::atomic<bool> linearKernelBuildFailed_ { false };
+    std::atomic<bool> failNextLinearKernelBuild_ { false };
     std::array<BandSettings, kMaxBands> pendingKernelSettings_ {};
     DesignMode pendingKernelMode_ = DesignMode::Realtime;
     double pendingKernelRate_ = 44100.0;
