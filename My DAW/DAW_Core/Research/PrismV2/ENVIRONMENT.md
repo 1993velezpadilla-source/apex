@@ -1,0 +1,3 @@
+# Mandatory execution environment
+
+User instruction: Windows execution means GitHub Actions hosted windows-2022 x64, not the Lenovo Legion Go. Use GitHub Actions for Windows compilation, REA restoration and authorized VST3 execution. Do not wait for the Lenovo unless a specific licensed dependency genuinely requires that machine (e.g. authorized local UAD Silver). Recover existing REA tools and evidence from project chats, Library and GitHub before requesting reuploads. Use REA Portable for Prism V2 research and validation. Report actual blockers and direct workflow run links; never claim execution without evidence.
