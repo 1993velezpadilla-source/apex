@@ -209,4 +209,64 @@ int main()
         std::printf("[RECOVERY-STALE-MIXED] tracks=%u rounds=1000 identity_fields=6\n",tracks);
         report("mixed_stale_admission_release",timing);
     }
+
+    // Synthetic stateful PCM oracle: cached and fallback paths must advance
+    // the same per-lane state exactly once, including stale/busy rejection.
+    for(unsigned tracks : {8u,32u,64u})
+    for(unsigned frames : {64u,128u,256u}) {
+        std::array<Admission,64> lanes{};
+        std::array<std::uint32_t,64> live{}, reference{};
+        std::array<std::array<std::uint32_t,512>,64> cached{};
+        std::array<std::uint32_t,64> endState{};
+        std::vector<double> timing(1000);
+        unsigned deadlineMisses=0;
+        std::uint64_t comparisons=0, hits=0, fallbacks=0;
+        auto step=[](std::uint32_t& state) noexcept {
+            state=state*1664525u+1013904223u;
+            return state;
+        };
+        for(unsigned lane=0;lane<tracks;++lane) live[lane]=reference[lane]=lane+1;
+        for(unsigned round=0;round<timing.size();++round) {
+            auto key=id; key.generation=round;
+            for(unsigned lane=0;lane<tracks;++lane) {
+                require(lanes[lane].begin());
+                auto candidate=key; candidate.clip=lane+1;
+                auto state=live[lane];
+                for(unsigned j=0;j<frames*2;++j) cached[lane][j]=step(state);
+                endState[lane]=state;
+                const unsigned kind=(lane+round)%3;
+                if(kind==1) ++candidate.revision;
+                if(kind!=2) lanes[lane].publish(candidate);
+            }
+            std::array<std::array<std::uint32_t,512>,64> output{};
+            auto start=Clock::now();
+            for(unsigned lane=0;lane<tracks;++lane) {
+                auto expected=key; expected.clip=lane+1;
+                if(lanes[lane].acquire(expected)) {
+                    std::copy_n(cached[lane].begin(),frames*2,output[lane].begin());
+                    live[lane]=endState[lane];
+                    lanes[lane].release(); ++hits;
+                } else {
+                    for(unsigned j=0;j<frames*2;++j) output[lane][j]=step(live[lane]);
+                    ++fallbacks;
+                }
+            }
+            timing[round]=std::chrono::duration<double,std::nano>(Clock::now()-start).count();
+            if(timing[round]>frames*1e9/48000.0) ++deadlineMisses;
+            for(unsigned lane=0;lane<tracks;++lane) {
+                for(unsigned j=0;j<frames*2;++j) {
+                    require(output[lane][j]==step(reference[lane])); ++comparisons;
+                }
+                require(live[lane]==reference[lane]);
+                if((lane+round)%3==2) {
+                    auto expected=key; expected.clip=lane+1;
+                    lanes[lane].publish(expected);
+                    require(lanes[lane].acquire(expected)); lanes[lane].release();
+                }
+            }
+        }
+        require(hits+fallbacks==std::uint64_t(tracks)*timing.size());
+        std::printf("[RECOVERY-FALLBACK-PCM] tracks=%u frames=%u comparisons=%llu hits=%llu fallbacks=%llu deadline_misses=%u synthetic=1\n",tracks,frames,(unsigned long long)comparisons,(unsigned long long)hits,(unsigned long long)fallbacks,deadlineMisses);
+        report("synthetic_fallback_boundary",timing);
+    }
 }
