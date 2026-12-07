@@ -8273,7 +8273,7 @@ public:
                 const int activeCount=mode==0?4:8;
                 std::vector<float> reference(static_cast<std::size_t>(callbacks*frames*2));
                 // Routes 4/5 repeat forced single/all-lane refusal with native DSP candidates.
-                for(int route=0;route<6;++route)
+                for(int route=0;route<8;++route)
                 {
                     EngineHarness h(rate);
                     std::array<AudioClip*,maxActive> active{};
@@ -8431,7 +8431,7 @@ public:
                                    lane.complete.load(std::memory_order_acquire)==gen&&lane.prepared;
                                 // Inject a refusal at the owner admission boundary.
                                 // Never mutate a worker-owned payload or wait for it.
-                                const bool withhold=forcedBoundary&&(route==3||route==5||k==pool.used-1);
+                                const bool withhold=forcedBoundary&&(route==3||route==5||route==7||k==pool.used-1);
                                 if(withhold){++forced;++missed;if(ready)++forcedReady;}
                                 else if(ready){t.armed=true;++readyCount;}
                                 else {++missed;++naturalMisses;}
@@ -8484,8 +8484,21 @@ public:
                                 const auto due=next+period*(blocksPerLoop-i%blocksPerLoop);
                                 const double window=std::chrono::duration<double,std::micro>(due-Clock::now()).count();
                                 const double reserve=budgetUs+250.0;
-                                for(std::size_t k=0;k<pool.used;++k)
+                                // V12.22.20: optional shortest estimated cost first,
+                                // within each fixed worker partition and common deadline.
+                                std::array<std::size_t,Pool::maxCapacity> order{};
+                                for(std::size_t k=0;k<pool.used;++k)order[k]=k;
+                                if(route>=6)
+                                    for(std::size_t j=1;j<pool.used;++j)
+                                    {
+                                        const auto lane=order[j];auto pos=j;
+                                        while(pos>0&&estimate[lane]<estimate[order[pos-1]])
+                                        {order[pos]=order[pos-1];--pos;}
+                                        order[pos]=lane;
+                                    }
+                                for(std::size_t index=0;index<pool.used;++index)
                                 {
+                                    const auto k=order[index];
                                     auto& lane=workers.lanes[k];
                                     auto& t=pool.tickets[k];
                                     const int old=lane.request.load(std::memory_order_relaxed);
@@ -8594,7 +8607,7 @@ public:
                     expectEquals(readyCount,hits+rejected);
                     expectEquals(readyCount+missed,route?activeCount*(loops-1):0);
                     expectEquals(forcedBlocks,route>=2?11:0);
-                    expectEquals(forced,(route==2||route==4)?11:(route==3||route==5)?11*activeCount:0);
+                    expectEquals(forced,(route==2||route==4||route==6)?11:(route==3||route==5||route==7)?11*activeCount:0);
                     expect(forcedStartups>=forced);
                     if(optimizeNative){expect(nativeDirect>0);expect(forcedNativeDirect>0);}
                     else {expectEquals(nativeDirect,0);expectEquals(nativeBuffered,0);}
