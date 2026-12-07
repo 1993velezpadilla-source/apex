@@ -474,15 +474,25 @@ inline int run(const juce::File& wav)
         juce::AudioSourceChannelInfo active(&output,0,q);
         std::vector<double> timings; timings.reserve(256);
         int misses=0; double peak=0;
+        double engineTotal=0, masterTotal=0, controlTotal=0;
+        double engineMax=0, masterMax=0, controlMax=0;
         const double budget=1e6*q/rate;
         transport.setPosition(0); transport.play();
         for(int k=0;k<256;++k)
         {
             const auto t=Clock::now();
             engine.process(active);
+            const auto e=Clock::now();
             master.processBlock(output.getWritePointer(0),output.getWritePointer(1),q);
+            const auto m=Clock::now();
             control.processBlock(active);
-            const auto elapsed=std::chrono::duration<double,std::micro>(Clock::now()-t).count();
+            const auto end=Clock::now();
+            const double eu=std::chrono::duration<double,std::micro>(e-t).count();
+            const double mu=std::chrono::duration<double,std::micro>(m-e).count();
+            const double cu=std::chrono::duration<double,std::micro>(end-m).count();
+            engineTotal+=eu; masterTotal+=mu; controlTotal+=cu;
+            engineMax=std::max(engineMax,eu); masterMax=std::max(masterMax,mu); controlMax=std::max(controlMax,cu);
+            const auto elapsed=std::chrono::duration<double,std::micro>(end-t).count();
             timings.push_back(elapsed); if(elapsed>budget) ++misses;
             for(int ch=0;ch<2;++ch) for(int j=0;j<q;++j)
             {
@@ -499,6 +509,10 @@ inline int run(const juce::File& wav)
                  <<" p95_us="<<timings[242]<<" p99_us="<<timings[252]
                  <<" max_us="<<timings.back()<<" misses="<<misses
                  <<" finite=1 transport_exact=1 unpaced=1"<<std::endl;
+        std::cout<<"[RC7.15.8-STAGES] tracks="<<n<<" block="<<q
+                 <<" engine_mean_us="<<engineTotal/256<<" master_mean_us="<<masterTotal/256
+                 <<" control_mean_us="<<controlTotal/256<<" engine_max_us="<<engineMax
+                 <<" master_max_us="<<masterMax<<" control_max_us="<<controlMax<<std::endl;
     }
     isolatePrewarmMemory();
     comparePanKernels();
