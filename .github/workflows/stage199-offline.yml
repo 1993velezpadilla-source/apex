@@ -17,9 +17,21 @@ jobs:
           /tmp/stage199 | tee stage199-harmonics.csv
       - name: Execute H2 candidate sweep
         run: python3 research/la2a-silver/stage199_sweep.py
+      - name: Frequency and level regression
+        run: |
+          g++ -std=c++17 -O2 research/la2a-silver/stage199_regression.cpp -o /tmp/new
+          /tmp/new > stage199-response.csv
+          mkdir -p /tmp/base
+          sed 's/0.08 \* (1.0 - 0.9915 \* smooth/0.08 * (1.0 - 0.999 * smooth/' "My DAW/DAW_Core/Source/CompressorCore/ApexOptoLevelerCore.h" > /tmp/base/core.h
+          sed 's@../../My DAW/DAW_Core/Source/CompressorCore/ApexOptoLevelerCore.h@core.h@' research/la2a-silver/stage199_regression.cpp > /tmp/base/probe.cpp
+          g++ -std=c++17 -O2 /tmp/base/probe.cpp -o /tmp/old
+          /tmp/old > stage197-response.csv
+          python3 -c 'import csv; a=list(csv.reader(open("stage197-response.csv"))); b=list(csv.reader(open("stage199-response.csv"))); assert len(a)==len(b)==144; d=max(abs(float(x[2])-float(y[2])) for x,y in zip(a,b)); print("Maximum fundamental gain change dB:",d); assert d<0.1'
       - uses: actions/upload-artifact@v4
         with:
           name: stage199-exploratory-harmonics
           path: |
             stage199-harmonics.csv
             stage199-sweep.json
+            stage199-response.csv
+            stage197-response.csv
