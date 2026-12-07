@@ -15,14 +15,14 @@ def digital(t):
  l,k=t
  return np.array([1+l+k,2-2*k,1-l+k])
 def predict(f,q,g,sr):
- # Frequency scaling and gain scaling are experimental hypotheses, not reference facts.
- v=np.exp(interp([[f,q]])[0]); scale=sr/48000
- v*=np.array([scale,scale**2,scale,scale**2])
- power=abs(g-.5)/.25
- mid=(np.log(v[:2])+np.log(v[2:]))/2
- diff=(np.log(v[:2])-np.log(v[2:]))/2*power
- b,a=digital(np.exp(mid+diff)),digital(np.exp(mid-diff))
- if g<.5:b,a=a,b
+ # Independent matched-pole/zero candidate; not a claim about reference internals.
+ hz=10*3000**f
+ Q=40**(2*q-1)/np.sqrt(2)
+ x=2*np.pi*hz/sr
+ A=10**((g-.5)*60/40)
+ a=np.poly(np.exp(np.roots([1,x/(Q*A),x*x]))).real
+ b=np.poly(np.exp(np.roots([1,x*A/Q,x*x]))).real
+ b*=sum(a)/sum(b)
  return b/a[0],a/a[0]
 results=[]
 for r in load(diagnostic):
