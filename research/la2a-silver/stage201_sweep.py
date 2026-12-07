@@ -9,8 +9,8 @@ assert h.count(needle)==1
 rows=[]
 with tempfile.TemporaryDirectory() as d:
  p=pathlib.Path(d); (p/"probe.cpp").write_text(s)
- for w1,w2,w3,w4 in [(0.25,0.20,0.25,0.30)]+[(a,b,c,round(1-a-b-c,6)) for a in (0.23,0.25,0.27,0.29) for b in (0.18,0.20,0.22,0.24) for c in (0.20,0.25,0.30)]:
-  fast,early,mid,slow,mem=0.008,0.030,0.120,0.875,0.16
+ configs=[((.25,.20,.25,.30),(.008,.030,.120,.875,.16))]+[(w,(f,e,.120,t,m)) for w in ((.25,.20,.25,.30),(.27,.18,.25,.30),(.27,.18,.23,.32)) for f in (.004,.006,.008) for e in (.025,.028,.030) for t in (.875,.900) for m in (.14,.16,.18)]
+ for (w1,w2,w3,w4),(fast,early,mid,slow,mem) in configs:
   candidate=h.replace(needle,f"{{{fast}, {early}, {mid}, {slow}}}").replace("1.0 + 0.16 * memS",f"1.0 + {mem} * memS")
   assert candidate.count("{0.25, 0.20, 0.25, 0.30}")==1
   candidate=candidate.replace("{0.25, 0.20, 0.25, 0.30}",f"{{{w1}, {w2}, {w3}, {w4}}}")
