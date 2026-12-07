@@ -1,0 +1,2 @@
+ # Bell holdout gate
+REA Windows native run 47908357944, artifact 16098163826, SHA256 c4bb407b8b573afbfac75a1b0fe01310e67cb618916cbc7c2a3eaa63cade3502. Logs confirm 36 captures PASS (32 held-out settings plus 4 controls). Training remains artifact 16094451109. Freeze candidate coefficient law before inspecting holdout responses. Require <=0.1 dB maximum magnitude error across 20 Hz–20 kHz, stable poles, report complex phase residual and actual parameter readback. Capture success is not model acceptance. No integration.
