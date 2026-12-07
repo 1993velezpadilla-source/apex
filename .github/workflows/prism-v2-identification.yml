@@ -1,0 +1,38 @@
+name: Prism V2 coefficient identification
+on:
+  push:
+    branches: [lab/prism-v2-rea-reference]
+    paths: ['.github/workflows/prism-v2-identification.yml','My DAW/DAW_Core/Research/PrismV2/analog_identify.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  identify:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.3.5 scipy==1.16.3
+      - name: Restore REA evidence
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.REA_ARTIFACT_TOKEN || github.token }}
+        run: |
+          foreach ($id in @(16094451109,16098163826)) {
+            Invoke-WebRequest -Uri "https://api.github.com/repos/1993velezpadilla-source/hayuya-studio/actions/artifacts/$id/zip" -Headers @{Authorization="Bearer $env:GH_TOKEN"} -OutFile "$id.zip"
+          }
+      - name: Identify both matrices
+        shell: pwsh
+        run: |
+          $script="My DAW/DAW_Core/Research/PrismV2/analog_identify.py"
+          New-Item -ItemType Directory evidence
+          python $script 16094451109.zip bell- evidence/training.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python $script 16098163826.zip heldout- evidence/diagnostic.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prism-v2-identified-coefficients
+          path: evidence/
