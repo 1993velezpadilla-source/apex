@@ -1,0 +1,28 @@
+name: Prism V2 REA Native Restore
+on:
+  push:
+    branches: [lab/prism-v2-rea-reference]
+    paths: ['.github/workflows/prism-v2-rea-native.yml']
+  workflow_dispatch:
+jobs:
+  restore:
+    runs-on: windows-2022
+    steps:
+      - name: Download original native host
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.REA_ARTIFACT_TOKEN || github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip="$env:RUNNER_TEMP/rea-native.zip"
+          gh api repos/1993velezpadilla-source/Drag-mini/actions/artifacts/15655319631/zip > $null
+          if ($LASTEXITCODE -ne 0) { throw 'Cross-repository artifact access required' }
+          Invoke-WebRequest -Uri 'https://api.github.com/repos/1993velezpadilla-source/Drag-mini/actions/artifacts/15655319631/zip' -Headers @{Authorization="Bearer $env:GH_TOKEN"} -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne '97653b5877f7407ac732dc3c29ae411ea5bd77b4e4062200a2c37fa564976a60') { throw 'Artifact hash mismatch' }
+          Expand-Archive $zip "$env:RUNNER_TEMP/rea-native"
+          $exe=Get-ChildItem "$env:RUNNER_TEMP/rea-native" -Recurse -Filter rea-native-host.exe | Select-Object -First 1
+          if (!$exe) { throw 'Native host missing' }
+          Get-FileHash $exe.FullName
+          & $exe.FullName --help
+          Write-Host "Native host exit: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { throw 'Native host help failed' }
