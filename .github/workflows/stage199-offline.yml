@@ -15,7 +15,11 @@ jobs:
           g++ -std=c++17 -O2 research/la2a-silver/stage199_probe.cpp -o /tmp/stage199
           set -o pipefail
           /tmp/stage199 | tee stage199-harmonics.csv
+      - name: Execute H2 candidate sweep
+        run: python3 research/la2a-silver/stage199_sweep.py
       - uses: actions/upload-artifact@v4
         with:
           name: stage199-exploratory-harmonics
-          path: stage199-harmonics.csv
+          path: |
+            stage199-harmonics.csv
+            stage199-sweep.json
