@@ -253,13 +253,26 @@ inline int run(const juce::File& wav)
             const auto resources=engine.getClipResourceCountsForTesting();
             std::cout<<"[RC7.11-OWNERSHIP] time_pitch="<<resources[2]<<" independent_pitch="<<resources[3]<<" tape_stop="<<resources[5]<<std::endl;
             if(resources[2] || resources[3] || resources[5]) return 8;
-            if(referencePcm.size()!=candidatePcm.size() ||
+            if(referencePcm.size()!=candidatePcm.size()+2ULL*384*quantum ||
                referencePcm.size()!=2ULL*blocks*quantum ||
-               std::memcmp(referencePcm.data(),candidatePcm.data(),referencePcm.size()*sizeof(float))) return 9;
+               std::memcmp(referencePcm.data(),candidatePcm.data(),candidatePcm.size()*sizeof(float))) return 9;
             memoryStage(n,"dry_admission_playback");
             std::cout<<"[RC7.11-DRY] bit_exact_pcm="<<candidatePcm.size()
                      <<" heavy_cores=0 wall_seconds="<<wall<<" overruns="<<overruns
                      <<" absolute_deadline_misses="<<deadlineMisses<<" PASS"<<std::endl;
+        }
+        // Capture a fixed reference horizon with the same uninterrupted graph.
+        if(!dryAdmission && n==128)
+        {
+            for(int k=0;k<384;++k)
+            {
+                engine.process(active);
+                master.processBlock(output.getWritePointer(0),output.getWritePointer(1),quantum);
+                control.processBlock(active);
+                for(int ch=0;ch<2;++ch)
+                    for(int sample=0;sample<quantum;++sample)
+                        referencePcm.push_back(output.getSample(ch,sample));
+            }
         }
         if(!dryAdmission) transport.stop();
 #if APEX_ENABLE_TEST_HOOKS
@@ -270,6 +283,18 @@ inline int run(const juce::File& wav)
             if(all.isEmpty()) return 10;
             const auto id=all[0]->getID();
             if(engine.admitClipDSPAfterDrainForTests(id,false,true,true,true)) return 11;
+            size_t pcmCursor=candidatePcm.size();
+            const auto verifyConcurrentPCM = [&]() {
+                for(int ch=0;ch<2;++ch)
+                    for(int sample=0;sample<quantum;++sample)
+                    {
+                        const float v=output.getSample(ch,sample);
+                        if(pcmCursor>=referencePcm.size() ||
+                           std::memcmp(&v,&referencePcm[pcmCursor],sizeof(float))) return false;
+                        ++pcmCursor;
+                    }
+                return true;
+            };
             // RC7.15: isolated worker, no engine access during preparation.
             auto future = std::async(std::launch::async, [rate, quantum] {
                 const auto start = Clock::now();
@@ -291,6 +316,7 @@ inline int run(const juce::File& wav)
                 engine.process(active);
                 master.processBlock(output.getWritePointer(0),output.getWritePointer(1),quantum);
                 control.processBlock(active);
+                if(!verifyConcurrentPCM()) return 30;
                 const auto callbackUs = std::chrono::duration<double,std::micro>(Clock::now()-callbackStart).count();
                 concurrentUs.push_back(callbackUs);
                 if(callbackUs > deadlineUs) ++concurrentMisses;
@@ -312,6 +338,7 @@ inline int run(const juce::File& wav)
                 engine.process(active);
                 master.processBlock(output.getWritePointer(0),output.getWritePointer(1),quantum);
                 control.processBlock(active);
+                if(!verifyConcurrentPCM()) return 30;
                 for(int ch=0;ch<2;++ch)
                     for(int sample=0;sample<quantum;++sample)
                         if(!std::isfinite(output.getSample(ch,sample))) return 27;
@@ -366,6 +393,7 @@ inline int run(const juce::File& wav)
                 engine.process(active);
                 master.processBlock(output.getWritePointer(0),output.getWritePointer(1),quantum);
                 control.processBlock(active);
+                if(!verifyConcurrentPCM()) return 30;
                 for(int ch=0;ch<2;++ch)
                     for(int s=0;s<quantum;++s)
                         if(!std::isfinite(output.getSample(ch,s))) return 18;
@@ -374,6 +402,7 @@ inline int run(const juce::File& wav)
             const auto resumeUs=std::chrono::duration<double,std::micro>(Clock::now()-admissionStart).count();
             counts=engine.getClipResourceCountsForTesting();
             if(counts[2]!=1 || counts[3]!=1 || counts[5]!=1) return 20;
+            std::cout<<"[RC7.15.4-PCM] bit_exact_values="<<pcmCursor-candidatePcm.size()<<" PASS"<<std::endl;
             std::cout<<"[RC7.14-RESUME-COST] blocks=64 mean_us="<<resumeUs/64<<std::endl;
             std::cout<<"[RC7.13-RESUME] active_transport=1 frames="<<64*quantum<<" ownership_stable=1 finite=1 PASS"<<std::endl;
             std::cout<<"[RC7.12-ADMISSION] rejected_undrained=1 selective=1 idempotent=1 PASS"<<std::endl;
