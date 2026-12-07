@@ -51,7 +51,14 @@ public:
         latencySamples_ = zeroLatencyMode_ ? 0 : (sampleRate_ <= 48000.0 ? 87 : 119);
         detectorLookahead_ = 0;
         scLowpassCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 1500.0));
-        scHighCutCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 9000.0));
+        scHighCutCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 24000.0));
+        scBandLoCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 80.0));
+        scBandHiCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 320.0));
+        scBandGain_ = dbToGain(3.5) - 1.0;
+        outHfCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 12000.0));
+        outHfGain_ = dbToGain(1.6) - 1.0;
+        outHfHiCoeff_ = timeCoefficient(1.0 / (2.0 * 3.141592653589793 * 8000.0));
+        outHfHiGain_ = dbToGain(1.2) - 1.0;
         scEnvAttackCoeff_ = timeCoefficient(0.0005);
         scEnvReleaseCoeff_ = timeCoefficient(0.010);
         memoryAttackCoeff_ = timeCoefficient(1.75);
@@ -69,6 +76,9 @@ public:
         releaseState_.fill (0.0);
         scLowL_ = scLowR_ = 0.0;
         scHighCutL_ = scHighCutR_ = 0.0;
+        scBandLoL_ = scBandLoR_ = scBandHiL_ = scBandHiR_ = 0.0;
+        outHfL_ = outHfR_ = 0.0;
+        outHfHiL_ = outHfHiR_ = 0.0;
         scEnvL_ = scEnvR_ = 0.0;
         delayL_.fill (0.0);
         delayR_.fill (0.0);
@@ -160,6 +170,12 @@ public:
                 detL = delayL_[(std::size_t) idx];
                 detR = stereo ? delayR_[(std::size_t) idx] : detL;
             }
+            scBandLoL_ = scBandLoCoeff_ * scBandLoL_ + (1.0 - scBandLoCoeff_) * detL;
+            scBandLoR_ = scBandLoCoeff_ * scBandLoR_ + (1.0 - scBandLoCoeff_) * detR;
+            scBandHiL_ = scBandHiCoeff_ * scBandHiL_ + (1.0 - scBandHiCoeff_) * detL;
+            scBandHiR_ = scBandHiCoeff_ * scBandHiR_ + (1.0 - scBandHiCoeff_) * detR;
+            detL += scBandGain_ * (scBandHiL_ - scBandLoL_);
+            detR += scBandGain_ * (scBandHiR_ - scBandLoR_);
 
             currentMix_ = controlCoeff_ * currentMix_ + (1.0 - controlCoeff_) * targetMix;
             currentGain_ = controlCoeff_ * currentGain_ + (1.0 - controlCoeff_) * targetGain;
@@ -230,8 +246,10 @@ public:
             if (currentColorBlend_ > 1.0e-12)
             {
                 const double drive = currentColorDrive_ * colorDriveScale_;
-                const double coloredL = color(wetL, drive, colorBiasBase_);
-                const double coloredR = stereo ? color(wetR, drive, colorBiasBase_) : coloredL;
+                const double slope = 0.5 + 2.2 * std::max (0.0, drive - 0.375);
+                const double biasBase = std::clamp (colorBiasBase_ * 11.23, 0.0, 0.50);
+                const double coloredL = color(wetL, slope, biasBase, 0.020);
+                const double coloredR = stereo ? color(wetR, slope, biasBase, 0.020) : coloredL;
                 wetL += (coloredL - wetL) * currentColorBlend_;
                 wetR += (coloredR - wetR) * currentColorBlend_;
                 const double colorMakeup = dbToGain (colorMakeupDb_ * currentColorBlend_);
@@ -246,11 +264,34 @@ public:
                 const double coeff = peak > outputEnv_ ? outputEnvAttackCoeff_
                                                        : outputEnvReleaseCoeff_;
                 outputEnv_ = coeff * outputEnv_ + (1.0 - coeff) * peak;
-                const double makeup = 1.0 + 0.30 * std::clamp (outputEnv_ - 1.0, 0.0, 1.0);
-                const double shapedL = outputColorStage (wetL) * makeup;
-                const double shapedR = stereo ? outputColorStage (wetR) * makeup : shapedL;
+                const auto smooth = [] (double x) noexcept
+                {
+                    x = std::clamp (x, 0.0, 1.0);
+                    return x * x * (3.0 - 2.0 * x);
+                };
+                const double postBiasNow = 0.08 * (1.0 - 0.999 * smooth ((outputEnv_ - 0.45) / 0.55));
+                const double makeup = 1.0 + 0.15 * std::clamp (outputEnv_ - 1.0, 0.0, 1.0);
+                const double shapedL = outputColorStage (wetL, postBiasNow) * makeup;
+                const double shapedR = stereo ? outputColorStage (wetR, postBiasNow) * makeup : shapedL;
                 wetL += (shapedL - wetL) * currentColorBlend_;
                 wetR += (shapedR - wetR) * currentColorBlend_;
+            }
+            if (outHfGain_ != 0.0)
+            {
+                outHfL_ = outHfCoeff_ * outHfL_ + (1.0 - outHfCoeff_) * wetL;
+                outHfR_ = outHfCoeff_ * outHfR_ + (1.0 - outHfCoeff_) * wetR;
+                wetL += outHfGain_ * (wetL - outHfL_);
+                wetR += outHfGain_ * (wetR - outHfR_);
+            }
+            if (outHfHiGain_ != 0.0)
+            {
+                const double t = std::clamp ((outputEnv_ - 0.80) / 0.70, 0.0, 1.0);
+                const double w = t * t * (3.0 - 2.0 * t);
+                const double g = outHfHiGain_ * w;
+                outHfHiL_ = outHfHiCoeff_ * outHfHiL_ + (1.0 - outHfHiCoeff_) * wetL;
+                outHfHiR_ = outHfHiCoeff_ * outHfHiR_ + (1.0 - outHfHiCoeff_) * wetR;
+                wetL += g * (wetL - outHfHiL_);
+                wetR += g * (wetR - outHfHiR_);
             }
             const double effectiveMix = currentMix_ * activeMix_;
             left[n] = static_cast<float>(dryL * (1.0 - effectiveMix) + wetL * effectiveMix);
@@ -287,12 +328,12 @@ private:
         static constexpr double attackFastWeightLimit[3] = {0.70, 0.70, 0.70};
         static constexpr double attackSlowWeightLimit[3] = {0.30, 0.30, 0.30};
         static constexpr double releaseWeight[3][4] = {
-            {0.15, 0.22, 0.33, 0.30},
+            {0.25, 0.20, 0.25, 0.30},
             {0.15, 0.22, 0.33, 0.30},
             {0.15, 0.22, 0.33, 0.30}
         };
         static constexpr double releaseTau[3][4] = {
-            {0.009, 0.050, 0.160, 0.930},
+            {0.008, 0.030, 0.120, 0.875},
             {0.0080, 0.045, 0.130, 0.450},
             {0.0070, 0.040, 0.100, 0.350}
         };
@@ -391,10 +432,13 @@ private:
 
         aScale = std::clamp (aScale, 0.30, 4.0);
         const double releaseScale = std::clamp (rScale, 0.50, 1.60);
+        const double memX = std::clamp ((compressionMemory_ - 0.07) / 0.08, 0.0, 1.0);
+        const double memS = memX * memX * (3.0 - 2.0 * memX);
+        const double memReleaseScale = 1.0 + 0.16 * memS;
         attackFastCoeff_ = std::pow (attackFastBaseCoeff_, 1.0 / aScale);
         attackSlowCoeff_ = std::pow (attackSlowBaseCoeff_, 1.0 / aScale);
         for (std::size_t i = 0; i < releaseCoeff_.size(); ++i)
-            releaseCoeff_[i] = std::pow (releaseBaseCoeff_[i], 1.0 / releaseScale);
+            releaseCoeff_[i] = std::pow (releaseBaseCoeff_[i], 1.0 / (releaseScale * memReleaseScale));
     }
 
     static double staticReductionDb (double inputDb, double pr, bool limit) noexcept
@@ -473,24 +517,23 @@ private:
         return std::clamp (base + trim, 0.0, 90.0);
     }
 
-    static double color (double input, double drive, double biasBase) noexcept
+    static double color (double input, double slope, double biasBase, double odd2) noexcept
     {
         // A simple level-dependent asymmetric saturation, not a validated
         // transformer/tube circuit clone. DC-free at zero input.
-        const double slope = 1.0 + 1.5 * drive;
         const double asym = std::clamp ((std::abs (input) - 1.15) / 0.20, 0.0, 1.0);
         const double bias = biasBase + 0.35 * asym;
         const double slopeAtZero = slope * (1.0 - std::tanh(bias) * std::tanh(bias));
-        return (std::tanh(slope * input + bias) - std::tanh(bias)) / slopeAtZero;
+        return (std::tanh(slope * input + bias) - std::tanh(bias)
+                + odd2 * input * std::abs (input)) / slopeAtZero;
     }
 
-    static double outputColorStage (double input) noexcept
+    static double outputColorStage (double input, double bias) noexcept
     {
         // Post-gain soft clip for the measured high-level transformer/tube
         // signature. It is intentionally inactive below the measured knee.
         constexpr double knee = 1.30;
         constexpr double soft = 0.03;
-        constexpr double bias = 0.08;
         const auto shape = [=] (double z)
         {
             const double a = std::abs (z);
@@ -512,6 +555,10 @@ private:
     double scLowpassCoeff_ = 0.0;
     double scHighCutCoeff_ = 0.0;
     double scHighCutL_ = 0.0, scHighCutR_ = 0.0;
+    double scBandLoCoeff_ = 0.0, scBandHiCoeff_ = 0.0, scBandGain_ = 0.0;
+    double scBandLoL_ = 0.0, scBandLoR_ = 0.0, scBandHiL_ = 0.0, scBandHiR_ = 0.0;
+    double outHfCoeff_ = 0.0, outHfGain_ = 0.0, outHfL_ = 0.0, outHfR_ = 0.0;
+    double outHfHiCoeff_ = 0.0, outHfHiGain_ = 0.0, outHfHiL_ = 0.0, outHfHiR_ = 0.0;
     double scEnvAttackCoeff_ = 0.0, scEnvReleaseCoeff_ = 0.0;
     double scEnvL_ = 0.0, scEnvR_ = 0.0;
     double memoryAttackCoeff_ = 0.0, memoryReleaseCoeff_ = 0.0;

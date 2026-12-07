@@ -191,3 +191,23 @@
   term to 0.060*pr^8. Final PR1 Comp H2 -31.48 / H3 -39.28; PR1 Limit H2 -37.67 /
   H3 -52.24; Color-on PR1 Limit recgate -15.25 dB (from -13.74), correlation 0.9852.
   Color-off recgate unchanged -20.13 dB. PR1 sine null -25.80 Comp / -21.45 Limit.
+
+## 2026-12-07 - Stage 197 Silver gate pass
+
+- Promoted the tuned production core (no env overrides): sidechain 80-320 Hz band,
+  24 kHz high-cut, revised pre-color slope/bias, quadratic-odd color term, dynamic
+  post-bias suppression, output HF shelves, revised PR25 release row and
+  memory-dependent release scaling.
+- Silver comparison after promotion: response mean `0.090 dB` / max `0.432 dB`;
+  H2 mean `2.144 dB` / max `5.728 dB`; H3 mean `0.665 dB` / max `0.930 dB`;
+  level ladder `-3 dBFS` `+0.076 dB`; recovery 1 s `56.56/135.72/1189.91 ms`;
+  recovery 10 s `65.09/157.01/1379.13 ms`.
+- BEFORE: response mean `0.318` / max `1.514 dB`; H2 mean `20.894` / max
+  `41.131 dB`; H3 mean `7.336` / max `15.002 dB`; `-3 dBFS` `+0.490 dB`.
+- Standalone opto tests `11/11 PASS`; repository policy PASS; evidence validator
+  `6/6 PASS`; zero-latency impulse PASS; expanded 44.1/48/96 kHz, frequency,
+  level, voicing, PR, gain and Limit matrix `failures=0`.
+- Full JUCE build remains blocked by the missing pinned Projucer; local
+  `verify_dependencies.ps1` remains blocked by endpoint protection. Vocal ABX
+  remains pending authorized stems.
+- Full record: `STAGE197_SILVER_GATE_PASS.md`.
