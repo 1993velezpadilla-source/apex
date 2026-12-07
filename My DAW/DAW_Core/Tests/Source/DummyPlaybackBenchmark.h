@@ -303,6 +303,31 @@ inline int run(const juce::File& wav)
                   future.wait_for(std::chrono::seconds(0)) != std::future_status::ready);
             if(transport.getPosition()!=concurrentStart+concurrentBlocks*quantum) return 25;
             const bool readyBeforeJoin = future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+            // RC7.15.3: a not-ready result never grants admission.
+            // Continue dry playback for a bounded additional horizon.
+            int deferredBlocks = 0;
+            while(future.wait_for(std::chrono::seconds(0)) != std::future_status::ready &&
+                  deferredBlocks < 256)
+            {
+                engine.process(active);
+                master.processBlock(output.getWritePointer(0),output.getWritePointer(1),quantum);
+                control.processBlock(active);
+                for(int ch=0;ch<2;++ch)
+                    for(int sample=0;sample<quantum;++sample)
+                        if(!std::isfinite(output.getSample(ch,sample))) return 27;
+                ++deferredBlocks;
+            }
+            if(transport.getPosition()!=concurrentStart+(concurrentBlocks+deferredBlocks)*quantum) return 28;
+            const bool readyForAdmission = future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+            std::cout<<"[RC7.15.3-DEFER] blocks="<<deferredBlocks
+                     <<" ready="<<readyForAdmission<<" transport_continuous=1"<<std::endl;
+            if(!readyForAdmission)
+            {
+                // Fixture teardown may wait, but admission must not.
+                transport.stop();
+                future.wait();
+                return 29;
+            }
             const auto joinStart = Clock::now();
             auto detached = future.get();
             const auto joinUs = std::chrono::duration<double,std::micro>(Clock::now()-joinStart).count();
