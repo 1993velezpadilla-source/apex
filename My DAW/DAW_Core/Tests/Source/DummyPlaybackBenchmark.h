@@ -281,11 +281,19 @@ inline int run(const juce::File& wav)
             // owns its private cores. No engine state is shared with the worker.
             const auto concurrentStart = transport.getPosition();
             int concurrentBlocks = 0;
+            std::vector<double> concurrentUs;
+            concurrentUs.reserve(64);
+            const double deadlineUs = 1.0e6 * quantum / rate;
+            int concurrentMisses = 0;
             do
             {
+                const auto callbackStart = Clock::now();
                 engine.process(active);
                 master.processBlock(output.getWritePointer(0),output.getWritePointer(1),quantum);
                 control.processBlock(active);
+                const auto callbackUs = std::chrono::duration<double,std::micro>(Clock::now()-callbackStart).count();
+                concurrentUs.push_back(callbackUs);
+                if(callbackUs > deadlineUs) ++concurrentMisses;
                 for(int ch=0;ch<2;++ch)
                     for(int sample=0;sample<quantum;++sample)
                         if(!std::isfinite(output.getSample(ch,sample))) return 24;
@@ -295,7 +303,17 @@ inline int run(const juce::File& wav)
                   future.wait_for(std::chrono::seconds(0)) != std::future_status::ready);
             if(transport.getPosition()!=concurrentStart+concurrentBlocks*quantum) return 25;
             const bool readyBeforeJoin = future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+            const auto joinStart = Clock::now();
             auto detached = future.get();
+            const auto joinUs = std::chrono::duration<double,std::micro>(Clock::now()-joinStart).count();
+            if(concurrentUs.size()!=static_cast<size_t>(concurrentBlocks)) return 26;
+            std::sort(concurrentUs.begin(),concurrentUs.end());
+            const auto concurrentPct = [&](double q) { return concurrentUs[static_cast<size_t>(q*(concurrentUs.size()-1))]; };
+            std::cout<<"[RC7.15.2-DEADLINE] budget_us="<<deadlineUs
+                     <<" p50_us="<<concurrentPct(.50)<<" p95_us="<<concurrentPct(.95)
+                     <<" p99_us="<<concurrentPct(.99)<<" max_us="<<concurrentUs.back()
+                     <<" misses="<<concurrentMisses<<" join_us="<<joinUs
+                     <<" ready_before_join="<<readyBeforeJoin<<std::endl;
             std::cout<<"[RC7.15.1-CONCURRENT] blocks="<<concurrentBlocks
                      <<" ready_before_join="<<readyBeforeJoin
                      <<" finite=1 transport_continuous=1 PASS"<<std::endl;
