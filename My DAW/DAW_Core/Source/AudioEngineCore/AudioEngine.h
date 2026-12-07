@@ -1153,6 +1153,50 @@ public:
         if (tapeStop) (void) getOrCreateClipTapeStopProcessor(id);
         return true;
     }
+    // RC7.15: detached preparation owns no engine state. Only the drained
+    // owner may publish; fixture configuration must remain immutable.
+    struct PreparedClipDSPForTests
+    {
+        double rate = 0.0;
+        int block = 0;
+        std::unique_ptr<ArrangementEditor::ClipIndependentPitchCore> pitch;
+        std::unique_ptr<ArrangementEditor::TimePitchDSPCore> timePitch;
+        std::unique_ptr<APEX::TapeStop::ProcessorCore> tape;
+    };
+
+    static PreparedClipDSPForTests prepareDetachedClipDSPForTests(double rate, int block)
+    {
+        PreparedClipDSPForTests result;
+        if (rate <= 0.0 || block <= 0) return result;
+        result.rate = rate;
+        result.block = block;
+        result.pitch = std::make_unique<ArrangementEditor::ClipIndependentPitchCore>();
+        result.pitch->prepare(rate, block, 2);
+        result.timePitch = std::make_unique<ArrangementEditor::TimePitchDSPCore>();
+        result.timePitch->prepare(rate, block);
+        result.tape = std::make_unique<APEX::TapeStop::ProcessorCore>();
+        result.tape->prepare(rate, block, 2);
+        return result;
+    }
+
+    bool adoptDetachedClipDSPForTests(const ClipID& id, bool callbacksDrained,
+                                      PreparedClipDSPForTests& prepared)
+    {
+        if (!callbacksDrained || !immutableDryFixtureAdmissionForTests_
+            || !juce::MessageManager::existsAndIsCurrentThread()
+            || prepared.rate != sampleRate_ || prepared.block != blockSize_
+            || !prepared.pitch || !prepared.timePitch || !prepared.tape
+            || clips_ == nullptr || clips_->getClip(id) == nullptr)
+            return false;
+        // Map node allocation remains on the drained owner, never callback.
+        if (clipPitchCoreMap_.find(id) == clipPitchCoreMap_.end())
+            clipPitchCoreMap_.emplace(id, std::move(prepared.pitch));
+        if (clipDspMap_.find(id) == clipDspMap_.end())
+            clipDspMap_.emplace(id, std::move(prepared.timePitch));
+        if (clipTapeStopProcessorMap_.find(id) == clipTapeStopProcessorMap_.end())
+            clipTapeStopProcessorMap_.emplace(id, std::move(prepared.tape));
+        return true;
+    }
     struct ParallelShadowObservationForTests
     {
         std::uint64_t graphVersion=0, transportEpoch=0;
