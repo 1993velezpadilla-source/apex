@@ -5,6 +5,7 @@ source=(root/"research/la2a-silver/stage199_probe.cpp").read_text()
 ref=json.loads((root/"research/rea-tools/evidence/comparison/comparison.json").read_text())
 original=header.read_text()
 needle="0.08 * (1.0 - 0.999 * smooth"
+original=original.replace("0.08 * (1.0 - 0.9915 * smooth",needle)
 assert original.count(needle)==1
 results=[]
 with tempfile.TemporaryDirectory() as d:
