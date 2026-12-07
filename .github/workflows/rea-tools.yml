@@ -47,8 +47,9 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP "rea.exe"
-          & $out --version 2>&1 | Out-Host
-          if ($LASTEXITCODE -ne 12) { throw "expected exit 12 (missing runtime), got $LASTEXITCODE" }
+          $p = Start-Process -FilePath $out -ArgumentList "--version" -Wait -PassThru -NoNewWindow
+          "launcher_exit=$($p.ExitCode)"
+          if ($p.ExitCode -ne 12) { throw "expected exit 12 (missing runtime), got $($p.ExitCode)" }
 
       - name: Upload certification artifacts
         uses: actions/upload-artifact@v4
