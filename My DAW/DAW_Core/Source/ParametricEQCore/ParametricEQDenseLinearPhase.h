@@ -107,9 +107,15 @@ public:
                 if(duplicate){if(p==1||p==2)for(int i=0;i<kLinearPhaseKernelLength;++i)if(std::abs(taps[p][i])>1e-12)destination.hasCrossfeed=true;continue;}
             }
             for(int i=1,j=0;i<n;++i){int bit=n/2;for(;j&bit;bit>>=1)j^=bit;j^=bit;if(i<j)std::swap(a[i],a[j]);}
-            for(int len=2;len<=n;len*=2)for(int j=0;j<len/2;++j){
-                const auto w=std::polar(1.0,2*kPi*j/len);
-                for(int i=j;i<n;i+=len){const auto u=a[i],v=a[i+len/2]*w;a[i]=u+v;a[i+len/2]=u-v;}
+            for(int len=2;len<=n;len*=2){
+                std::vector<Complex> twiddles(static_cast<std::size_t>(len/2));
+                for(int j=0;j<len/2;++j)
+                    twiddles[static_cast<std::size_t>(j)]=std::polar(1.0,2*kPi*j/len);
+                for(int i=0;i<n;i+=len)
+                    for(int j=0;j<len/2;++j){
+                        const auto u=a[i+j],v=a[i+j+len/2]*twiddles[static_cast<std::size_t>(j)];
+                        a[i+j]=u+v;a[i+j+len/2]=u-v;
+                    }
             }
             for(int i=0;i<kLinearPhaseKernelLength;++i){
                 const int offset=i-kLinearPhaseLatencySamples;
