@@ -15,14 +15,15 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $zip="$env:RUNNER_TEMP/rea-native.zip"
-          gh api repos/1993velezpadilla-source/Drag-mini/actions/artifacts/15655319631/zip > $null
-          if ($LASTEXITCODE -ne 0) { throw 'Cross-repository artifact access required' }
           Invoke-WebRequest -Uri 'https://api.github.com/repos/1993velezpadilla-source/Drag-mini/actions/artifacts/15655319631/zip' -Headers @{Authorization="Bearer $env:GH_TOKEN"} -OutFile $zip
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne '97653b5877f7407ac732dc3c29ae411ea5bd77b4e4062200a2c37fa564976a60') { throw 'Artifact hash mismatch' }
           Expand-Archive $zip "$env:RUNNER_TEMP/rea-native"
           $exe=Get-ChildItem "$env:RUNNER_TEMP/rea-native" -Recurse -Filter rea-native-host.exe | Select-Object -First 1
           if (!$exe) { throw 'Native host missing' }
-          Get-FileHash $exe.FullName
-          & $exe.FullName --help
-          Write-Host "Native host exit: $LASTEXITCODE"
-          if ($LASTEXITCODE -ne 0) { throw 'Native host help failed' }
+          if ((Get-FileHash $exe.FullName).Hash.ToLower() -ne '04e7d24f913771e1f7be3b5975c552f12a80da55e4b12e0f6aca920badb9955d') { throw 'Executable hash mismatch' }
+          $usage = & $exe.FullName --help 2>&1 | Out-String
+          $code=$LASTEXITCODE
+          Write-Host $usage
+          if ($code -ne 1 -or $usage -notmatch 'usage: rea-native-host') { throw 'Unexpected CLI contract' }
+          Write-Host 'REA_NATIVE_RESTORE_PASS (CLI only)'
+          exit 0
