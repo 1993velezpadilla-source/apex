@@ -489,6 +489,9 @@ public:
                 state.lastGain = dbGain(-gr[c]);
             }
             if (!stereo) gr[1] = gr[0];
+            // Reuse the identical gain conversion already stored for feedback.
+            const double gainL = channels_[0].lastGain;
+            const double gainR = stereo ? channels_[1].lastGain : gainL;
             gainReductionDb_ = std::max(0.0, std::max(gr[0], gr[1]));
             // The legacy positive-only GR meter is silent in Upward mode,
             // even though the DSP is actually boosting the audio. Preserve
@@ -501,8 +504,8 @@ public:
                              0.0, 12.0) : 0.0;
             smoothedMakeup_ = smooth(smoothedMakeup_, dbGain(makeup));
             const double wetGain = smoothedWet_ * smoothedMakeup_;
-            const double compressedL=colouredIn[0]*dbGain(-gr[0]);
-            const double compressedR=colouredIn[1]*dbGain(-gr[1]);
+            const double compressedL=colouredIn[0]*gainL;
+            const double compressedR=colouredIn[1]*gainR;
             // Always maintain neutral tap history when switching character
             // modes so mode Off cannot reveal an old/empty 48-sample tail.
             const double neutralWetL=delayNeutralWet(0,compressedL);
