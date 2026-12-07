@@ -296,9 +296,10 @@ inline int run(const juce::File& wav)
                 return true;
             };
             // RC7.15: isolated worker, no engine access during preparation.
-            auto future = std::async(std::launch::async, [rate, quantum] {
+            const auto epoch=engine.getDetachedDspEpochForTests();
+            auto future = std::async(std::launch::async, [rate, quantum, epoch] {
                 const auto start = Clock::now();
-                auto prepared = decltype(engine)::prepareDetachedClipDSPForTests(rate, quantum);
+                auto prepared = decltype(engine)::prepareDetachedClipDSPForTests(rate, quantum, epoch);
                 const auto elapsed = std::chrono::duration<double,std::micro>(Clock::now()-start).count();
                 return std::make_pair(std::move(prepared), elapsed);
             });
@@ -370,6 +371,11 @@ inline int run(const juce::File& wav)
                      <<" ready_before_join="<<readyBeforeJoin
                      <<" finite=1 transport_continuous=1 PASS"<<std::endl;
             if(engine.adoptDetachedClipDSPForTests(id,false,detached.first)) return 21;
+            detached.first.epoch=epoch-1;
+            if(engine.adoptDetachedClipDSPForTests(id,true,detached.first)) return 35;
+            if(!detached.first.pitch || !detached.first.timePitch || !detached.first.tape) return 36;
+            detached.first.epoch=epoch;
+            std::cout<<"[RC7.15.6-EPOCH] stale_rejected=1 ownership_retained=1 PASS"<<std::endl;
             if(!detached.first.pitch || !detached.first.timePitch || !detached.first.tape) return 22;
             const auto prepStart=Clock::now();
             if(!engine.admitClipDSPAfterDrainForTests(id,true,true,false,false)) return 12;
@@ -386,7 +392,7 @@ inline int run(const juce::File& wav)
             if(ownershipBeforeReplay[2]!=ownershipAfterReplay[2] ||
                ownershipBeforeReplay[3]!=ownershipAfterReplay[3] ||
                ownershipBeforeReplay[5]!=ownershipAfterReplay[5]) return 32;
-            auto wrongRate=decltype(engine)::prepareDetachedClipDSPForTests(rate+1000,quantum);
+            auto wrongRate=decltype(engine)::prepareDetachedClipDSPForTests(rate+1000,quantum,epoch);
             if(engine.adoptDetachedClipDSPForTests(id,true,wrongRate)) return 33;
             if(!wrongRate.pitch || !wrongRate.timePitch || !wrongRate.tape) return 34;
             std::cout<<"[RC7.15.5-OWNERSHIP] replay_rejected=1 stale_rate_rejected=1 retained_on_rejection=1 PASS"<<std::endl;
