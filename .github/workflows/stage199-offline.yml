@@ -27,6 +27,22 @@ jobs:
           g++ -std=c++17 -O2 /tmp/base/probe.cpp -o /tmp/old
           /tmp/old > stage197-response.csv
           python3 -c 'import csv; a=list(csv.reader(open("stage197-response.csv"))); b=list(csv.reader(open("stage199-response.csv"))); assert len(a)==len(b)==144; d=max(abs(float(x[2])-float(y[2])) for x,y in zip(a,b)); print("Maximum fundamental gain change dB:",d); assert d<0.1'
+      - name: Peak response and Silver ladder diagnostic
+        run: |
+          python3 - <<'PY'
+          import csv,json
+          a=list(csv.reader(open("stage197-response.csv")))
+          b=list(csv.reader(open("stage199-response.csv")))
+          assert len(a)==len(b)==144
+          assert all(x[:2]==y[:2] for x,y in zip(a,b))
+          d=max(abs(float(x[3])-float(y[3])) for x,y in zip(a,b))
+          print("Maximum peak gain change dB:",d)
+          assert d<0.1
+          ref=json.load(open("research/rea-tools/evidence/comparison/comparison.json"))
+          for row in ref["cases"]["level-ladder"]["plateaus"]:
+              print("Archived Silver ladder:",row["id"],row["silver_gain_db"])
+          print("Independent steady-state 1kHz peak gains:",[(x[0],x[3]) for x in b if x[1]=="1000"])
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: stage199-exploratory-harmonics
