@@ -10,6 +10,8 @@
 #include <cmath>
 #include <iostream>
 #include <thread>
+#include <future>
+#include <utility>
 #include <vector>
 #include <array>
 #include <cstring>
@@ -268,11 +270,25 @@ inline int run(const juce::File& wav)
             if(all.isEmpty()) return 10;
             const auto id=all[0]->getID();
             if(engine.admitClipDSPAfterDrainForTests(id,false,true,true,true)) return 11;
+            // RC7.15: isolated worker, no engine access during preparation.
+            auto future = std::async(std::launch::async, [rate, quantum] {
+                const auto start = Clock::now();
+                auto prepared = decltype(engine)::prepareDetachedClipDSPForTests(rate, quantum);
+                const auto elapsed = std::chrono::duration<double,std::micro>(Clock::now()-start).count();
+                return std::make_pair(std::move(prepared), elapsed);
+            });
+            auto detached = future.get();
+            if(engine.adoptDetachedClipDSPForTests(id,false,detached.first)) return 21;
+            if(!detached.first.pitch || !detached.first.timePitch || !detached.first.tape) return 22;
             const auto prepStart=Clock::now();
             if(!engine.admitClipDSPAfterDrainForTests(id,true,true,false,false)) return 12;
             auto counts=engine.getClipResourceCountsForTesting();
             if(counts[2]!=0 || counts[3]!=1 || counts[5]!=0) return 13;
-            if(!engine.admitClipDSPAfterDrainForTests(id,true,true,true,true)) return 14;
+            const auto adoptStart=Clock::now();
+            if(!engine.adoptDetachedClipDSPForTests(id,true,detached.first)) return 14;
+            const auto adoptUs=std::chrono::duration<double,std::micro>(Clock::now()-adoptStart).count();
+            if(!detached.first.pitch || detached.first.timePitch || detached.first.tape) return 23;
+            std::cout<<"[RC7.15-DETACHED] worker_us="<<detached.second<<" adopt_us="<<adoptUs<<" rejected_undrained=1 ownership_transfer=1 PASS"<<std::endl;
             if(!engine.admitClipDSPAfterDrainForTests(id,true,true,true,true)) return 15;
             counts=engine.getClipResourceCountsForTesting();
             if(counts[2]!=1 || counts[3]!=1 || counts[5]!=1) return 16;
