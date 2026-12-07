@@ -1,5 +1,5 @@
 #pragma once
-// APEX Opto 2A — tactile rack editor, drawn entirely in JUCE (no embedded
+// APEX Opto 2A â€” tactile rack editor, drawn entirely in JUCE (no embedded
 // Teletronix/UA artwork). Inspired by classic LA-2A hardware control layout.
 // User supplied a photograph as the visual reference. Brand and graphics are
 // original APEX. UI provides real hosted automation, meter source and state.
@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include "ApexOptoLevelerProcessor.h"
+#include "ApexOptoVuScale.h"
 #include "../PluginHostCore/ApexEvoEyeStamp.h"
 
 namespace APEX::Compressor
@@ -80,14 +81,10 @@ public:
         : juce::AudioProcessorEditor(&processor), processor_(processor)
     {
         setLookAndFeel(&lookAndFeel_);
-        configureRotary(gain_,Gain,"GAIN",0.0,40.0);
+        configureRotary(gain_,Gain,"GAIN",0.0,29.0);
         configureRotary(peak_,PeakReduction,"PEAK REDUCTION",0.0,100.0);
-        configureRotary(mix_,Mix,"PARALLEL MIX",0.0,100.0);
-        configureRotary(emphasis_,Emphasis,"EMPHASIS / KEY",0.0,100.0);
-        configureRotary(drive_,ColorDrive,"COLOR DRIVE",0.25,4.0);
         configureSwitch(limit_,Limit,false,"COMPRESS / LIMIT");
         configureSwitch(power_,Bypass,true,"POWER");
-        configureSwitch(color_,ColorEnabled,false,"TUBE COLOR EXPERIMENTAL");
         meterMode_.setName("METER MODE");
         meterMode_.setTooltip("Meter mode: Gain Reduction, Output +4, Output +10");
         meterMode_.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
@@ -109,26 +106,7 @@ public:
         };
         addAndMakeVisible(meterMode_);
 
-        // Three APEX-original optical responses inside ONE processor. Host
-        // automation and saved sessions own this choice, not a GUI-only flag.
-        voice_.setName("OPTICAL VOICE");
-        voice_.setTooltip("Optical response: FAST / CLASSIC / SLOW");
-        voice_.addItem("FAST",1);
-        voice_.addItem("CLASSIC",2);
-        voice_.addItem("SLOW",3);
-        voice_.setSelectedId(static_cast<int>(
-            processor_.getParameterAt(Voicing).getUnits())+1,
-            juce::dontSendNotification);
-        voice_.onChange=[this] {
-            auto& parameter=processor_.getParameterAt(Voicing);
-            parameter.beginChangeGesture();
-            parameter.setValueNotifyingHost(parameter.toNormalised(
-                static_cast<float>(juce::jlimit(1,3,voice_.getSelectedId())-1)));
-            parameter.endChangeGesture();
-        };
-        addAndMakeVisible(voice_);
-
-        // One real, touch-safe value readout shared by all six rotary knobs.
+        // One real, touch-safe value readout shared by the three rotary knobs.
         // It is a non-intercepting child (not a desktop tooltip), so the
         // performer can read the value on touchscreens as well as with a mouse
         // without losing slider drag capture or automation gestures.
@@ -147,11 +125,23 @@ public:
 
         setOpaque(true);
         setResizable(true,true);
-        // The approved rack presentation is 4:3. Keep the analogue controls
-        // in their native proportions instead of stretching the faceplate.
-        getConstrainer()->setFixedAspectRatio(4.0 / 3.0);
-        setResizeLimits(700,525,1560,1170);
-        setSize(1040,780);
+        setResizeLimits(200,260,2080,1560);
+        getConstrainer()->setFixedAspectRatio(0.0);
+       #if JUCE_ANDROID
+        if(auto* display=juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        {
+            const auto area=display->userArea;
+            if(area.getHeight()>area.getWidth())
+            {
+                setSize(juce::jlimit(200,340,juce::roundToInt(area.getWidth()*0.72f)),
+                        juce::jlimit(280,550,area.getHeight()-100));
+            }
+            else setSize(1040,280);
+        }
+        else setSize(320,550);
+       #else
+        setSize(1040,280);
+       #endif
         startTimerHz(30);
     }
 
@@ -167,55 +157,64 @@ public:
         g.saveState();
         const auto scale=faceScale();
         g.addTransform(juce::AffineTransform::scale(scale).translated(
-            (getWidth()-kFaceWidth*scale)*0.5f,
-            (getHeight()-kFaceHeight*scale)*0.5f));
-        drawChassis(g);
-        drawMeter(g);
-        drawBubblegumStrip(g);
-        // Canonical open boot-eye: a SMALL, STATIC branding stamp directly
-        // right of the APEX wordmark in the bottom-left strip. It never
-        // intersects the GR/+4/+10 VU selector or any analogue controls.
-        APEX::Branding::EvoEyeStamp::paint(g, {143.0f, 292.0f, 128.0f, 38.0f});
+            (getWidth()-faceWidth()*scale)*0.5f,
+            (getHeight()-faceHeight()*scale)*0.5f));
+        if(isPortrait())
+        {
+            drawPortraitChassis(g);
+            drawMeter(g,22,58,276,145);
+        }
+        else
+        {
+            drawChassis(g);
+            drawMeter(g,405,45,231,153);
+        }
         g.restoreState();
     }
 
     void resized() override
     {
-        // Match every JUCE hit target to the same uniform transform used by
-        // paint(); visual positions, gestures and labels remain aligned.
-        gain_.setBounds(faceRect(243,101,119,119));
-        peak_.setBounds(faceRect(684,101,119,119));
-        limit_.setBounds(faceRect(106,158,71,69));
-        power_.setBounds(faceRect(876,164,71,69));
-        meterMode_.setBounds(faceRect(883,65,75,75));
-        voice_.setBounds(faceRect(322,303,144,31));
-
-        mix_.setBounds(faceRect(499,310,66,55));
-        emphasis_.setBounds(faceRect(663,310,66,55));
-        drive_.setBounds(faceRect(822,310,66,55));
-        color_.setBounds(faceRect(907,300,77,68));
+        if(isPortrait())
+        {
+            gain_.setBounds(faceRect(105,279,110,110));
+            peak_.setBounds(faceRect(105,416,110,110));
+            limit_.setBounds(faceRect(23,227,74,48));
+            meterMode_.setBounds(faceRect(124,225,72,48));
+            power_.setBounds(faceRect(225,227,70,48));
+        }
+        else
+        {
+            gain_.setBounds(faceRect(243,101,119,119));
+            peak_.setBounds(faceRect(684,101,119,119));
+            limit_.setBounds(faceRect(106,158,71,69));
+            power_.setBounds(faceRect(876,164,71,69));
+            meterMode_.setBounds(faceRect(883,65,75,75));
+        }
         if(valueReadout_.isVisible() && activeValueControl_!=nullptr)
             positionValueReadout(*activeValueControl_);
     }
 
 private:
-    static constexpr float kFaceWidth=1040.0f;
-    static constexpr float kFaceHeight=380.0f;
-
+    bool isPortrait() const noexcept { return getHeight()>getWidth()*1.10f; }
+    float faceWidth() const noexcept { return isPortrait()?320.0f:1040.0f; }
+    float faceHeight() const noexcept
+    {
+        return isPortrait()?550.0f:280.0f;
+    }
     float faceScale() const noexcept
     {
-        return juce::jmin(getWidth()/kFaceWidth,getHeight()/kFaceHeight);
+        return juce::jmin(getWidth()/faceWidth(),getHeight()/faceHeight());
     }
 
     juce::Rectangle<int> faceRect(float x,float y,float width,float height) const
     {
         const auto scale=faceScale();
-        const auto offsetX=(getWidth()-kFaceWidth*scale)*0.5f;
-        const auto offsetY=(getHeight()-kFaceHeight*scale)*0.5f;
+        const auto offsetX=(getWidth()-faceWidth()*scale)*0.5f;
+        const auto offsetY=(getHeight()-faceHeight()*scale)*0.5f;
         return {juce::roundToInt(offsetX+x*scale),
                 juce::roundToInt(offsetY+y*scale),
-                juce::jmax(10,juce::roundToInt(width*scale)),
-                juce::jmax(10,juce::roundToInt(height*scale))};
+                juce::jmax(1,juce::roundToInt(width*scale)),
+                juce::jmax(1,juce::roundToInt(height*scale))};
     }
 
     static void label(juce::Graphics& g,const juce::String& t,float x,float y,float w,
@@ -283,7 +282,7 @@ private:
             screw(g,x,254);
         }
 
-        // Custom APEX wordmark — do not copy Teletronix / UAD trademarks.
+        // Custom APEX wordmark â€” do not copy Teletronix / UAD trademarks.
         label(g,"APEX",120,48,156,33,28,juce::Colour(0xffa12069),true,
               juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffa12069));
@@ -305,80 +304,85 @@ private:
         label(g,"POWER",869,219,81,19,11,juce::Colour(0xff343a40),true);
         label(g,"ON",887,161,43,15,10,juce::Colour(0xff40474e),true);
 
+        APEX::Branding::EvoEyeStamp::paint(g,{53.0f,96.0f,58.0f,30.0f});
+
         // Tiny jewel lamp responds to actual host bypass.
         const bool active=processor_.getParameterAt(Bypass).getUnits()<0.5f;
         g.setColour(active ? juce::Colour(0xfff6928c) : juce::Colour(0xff67666a));
         g.fillEllipse(962,205,11,11);
     }
 
-    void drawMeter(juce::Graphics& g)
+    void drawPortraitChassis(juce::Graphics& g)
     {
-        constexpr float x=405, y=45,w=231,h=153;
-        // Rectangular VU housing, amber glass and dark edge.
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff0f1ed),5,5,
+                                               juce::Colour(0xffb9c0c3),315,548,false));
+        g.fillRoundedRectangle(5,5,310,543,8);
+        g.setColour(juce::Colour(0xff828c91));
+        g.drawRoundedRectangle(5,5,310,543,8,1);
+        for(float x : {17.0f,303.0f})
+            for(float y : {17.0f,536.0f}) screw(g,x,y);
+        label(g,"APEX",40,14,105,30,26,juce::Colour(0xffa12069),true);
+        label(g,"OPTO 2A",146,12,135,19,15,juce::Colour(0xff343b41),true);
+        label(g,"OPTICAL LEVELER",146,30,135,15,9,juce::Colour(0xff626c72));
+        const auto ink=juce::Colour(0xff343b41);
+        label(g,"COMP / LIMIT",8,214,103,16,11,ink,true);
+        label(g,"GR / +4 / +10",110,214,100,16,11,ink,true);
+        label(g,"POWER",224,214,77,16,11,ink,true);
+        const bool active=processor_.getParameterAt(Bypass).getUnits()<0.5f;
+        g.setColour(active?juce::Colour(0xffe94d54):juce::Colour(0xff67666a));
+        g.fillEllipse(295,246,8,8);
+        dialTicks(g,160,334,55);
+        label(g,"GAIN",75,390,170,21,15,ink,true);
+        dialTicks(g,160,471,55);
+        label(g,"PEAK REDUCTION",55,525,210,19,13,ink,true);
+    }
+
+    void drawMeter(juce::Graphics& g,float x,float y,float w,float h)
+    {
         g.setColour(juce::Colour(0xff343e43));
-        g.fillRoundedRectangle(x-6,y-6,w+12,h+12,6.0f);
+        g.fillRoundedRectangle(x-5,y-5,w+10,h+10,6.0f);
         g.setColour(juce::Colour(0xff718087));
-        g.drawRoundedRectangle(x-6,y-6,w+12,h+12,6.0f,2.0f);
+        g.drawRoundedRectangle(x-5,y-5,w+10,h+10,6.0f,2.0f);
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xfffce9b5),x,y,
                                                juce::Colour(0xffbba276),x+w,y+h,false));
         g.fillRect(x,y,w,h);
         g.setColour(juce::Colour(0x66a18055));
-        g.fillRoundedRectangle(x+9,y+8,w-18,h-35,8);
-
-        // Keep the engraved scale and moving needle unobscured by branding.
-        label(g,"APEX",x+79,y+112,w-158,14,11,juce::Colour(0xff7a553a),true);
-        const float pivotX=x+w/2,pivotY=y+132;
-        const float radius=105.0f;
-        for(int i=0;i<=10;++i)
+        g.fillRoundedRectangle(x+8,y+7,w-16,h-25,8);
+        const float pivotX=x+w*0.5f,pivotY=y+h*0.88f;
+        const float radius=juce::jmin(w*0.43f,h*0.69f);
+        // Classic VU scale: spacing follows voltage, not linear dB.
+        // The same conversion drives every tick and the live needle.
+        const auto tick=[&](int db,bool major)
         {
-            const float a=(-0.94f+1.88f*i/10.0f);
-            const float x0=pivotX+std::sin(a)*radius;
-            const float y0=pivotY-std::cos(a)*radius;
-            const float x1=pivotX+std::sin(a)*(radius-12.0f);
-            const float y1=pivotY-std::cos(a)*(radius-12.0f);
-            g.setColour(i>7?juce::Colour(0xffb43835):juce::Colour(0xff433d36));
-            g.drawLine(x0,y0,x1,y1,i%2==0?1.6f:0.9f);
-            if(i%2==0)
+            const float a=OptoVuScale::angle(OptoVuScale::deflection(static_cast<float>(db)));
+            const float inner=radius-(major?12.0f:5.0f);
+            const float x0=pivotX+std::sin(a)*radius,y0=pivotY-std::cos(a)*radius;
+            const float x1=pivotX+std::sin(a)*inner,y1=pivotY-std::cos(a)*inner;
+            const auto ink=juce::Colour(db>0?0xffb43835:0xff433d36);
+            g.setColour(ink);
+            g.drawLine(x0,y0,x1,y1,major?1.8f:0.7f);
+            if(major)
             {
-                const auto num=juce::String(-20+i*2);
-                label(g,num,x0-15,y0-18,30,14,10,juce::Colour(0xff4b423a));
+                const auto num=(db>0?juce::String("+"):juce::String())+juce::String(db);
+                const float tx=pivotX+std::sin(a)*(radius+11.0f);
+                const float ty=pivotY-std::cos(a)*(radius+11.0f);
+                label(g,num,tx-12,ty-6,24,12,isPortrait()?10.0f:8.5f,ink,true);
             }
-        }
-
-        // Anti-phase needle shadows then needle, fully live, no fake motion.
-        const float angle=-0.94f+1.88f*needle_;
-        const float ex=pivotX+std::sin(angle)*101.0f;
-        const float ey=pivotY-std::cos(angle)*101.0f;
+        };
+        for(const int db:OptoVuScale::minorTicks) tick(db,false);
+        for(const int db:OptoVuScale::labels) tick(db,true);
+        label(g,"APEX",x+15,y+h*0.60f,w-30,14,12,juce::Colour(0xff7a553a),true);
+        label(g,meterLabel()+" (dB)",x+8,y+h*0.70f,w-16,13,10,
+              juce::Colour(0xff57452f),true);
+        const float angle=OptoVuScale::angle(needle_);
+        const float ex=pivotX+std::sin(angle)*(radius-2.0f);
+        const float ey=pivotY-std::cos(angle)*(radius-2.0f);
         g.setColour(juce::Colour(0x55000000));
         g.drawLine(pivotX+1,pivotY+2,ex+1,ey+2,3.2f);
         g.setColour(juce::Colour(0xff3c3530));
         g.drawLine(pivotX,pivotY,ex,ey,1.8f);
         g.setColour(juce::Colour(0xff4e5351));
         g.fillEllipse(pivotX-6,pivotY-6,12,12);
-        label(g,meterLabel(),x+24,y+169,w-48,20,11,juce::Colour(0xff38454c),true);
-    }
-
-    void drawBubblegumStrip(juce::Graphics& g)
-    {
-        g.setColour(juce::Colour(0xff101723));
-        g.fillRoundedRectangle(5,283,1030,92,8);
-        g.setColour(juce::Colour(0xffde348f));
-        g.fillRoundedRectangle(12,288,7,81,2);
-        label(g,"APEX",34,295,100,35,29,juce::Colour(0xfffa4baf),true,
-              juce::Justification::centredLeft);
-        label(g,"ADVANCED CONTROLS",34,333,239,17,11,juce::Colour(0xffc7ced9),true,
-              juce::Justification::centredLeft);
-        label(g,"Vintage face / Modern workflow",34,350,244,14,10,
-              juce::Colour(0xff8997ac),false,juce::Justification::centredLeft);
-        g.setColour(juce::Colour(0xff363d4d));
-        g.drawVerticalLine(310,301,361);
-        label(g,"PARALLEL MIX",478,289,110,15,10,juce::Colour(0xffd3dae5),true);
-        label(g,"KEY EMPHASIS",636,289,120,15,10,juce::Colour(0xffd3dae5),true);
-        label(g,"COLOR DRIVE",797,289,117,15,10,juce::Colour(0xffd3dae5),true);
-        label(g,"COLOR",906,351,101,15,10,juce::Colour(0xffd3dae5),true);
-        label(g,"VOICE",318,289,150,14,10,juce::Colour(0xffd3dae5),true);
-        label(g,"ZERO LATENCY / APEX NATIVE",314,334,158,30,9,
-              juce::Colour(0xffb2a4ba));
     }
 
     juce::String meterLabel() const
@@ -492,9 +496,8 @@ private:
             valueReadout_.setVisible(false);
             valueReadoutHideAtMs_=0.0;
         }
-        const std::array<std::pair<juce::Slider*,int>,5> pairs {{
-            {&gain_,Gain},{&peak_,PeakReduction},{&mix_,Mix},
-            {&emphasis_,Emphasis},{&drive_,ColorDrive}
+        const std::array<std::pair<juce::Slider*,int>,2> pairs {{
+            {&gain_,Gain},{&peak_,PeakReduction}
         }};
         for (const auto& p:pairs)
             if(!p.first->isMouseButtonDown())
@@ -505,44 +508,39 @@ private:
         };
         limit_.setToggleState(value(Limit),juce::dontSendNotification);
         power_.setToggleState(!value(Bypass),juce::dontSendNotification);
-        color_.setToggleState(value(ColorEnabled),juce::dontSendNotification);
         if(!meterMode_.isMouseButtonDown())
             meterMode_.setValue(processor_.getMeterMode(),juce::dontSendNotification);
-        if(!voice_.isMouseButtonDown())
-            voice_.setSelectedId(static_cast<int>(
-                processor_.getParameterAt(Voicing).getUnits())+1,
-                juce::dontSendNotification);
-
         const int mode=processor_.getMeterMode();
-        float target=1.0f;
-        if(mode==0)
+        const float target=mode==0
+            ? OptoVuScale::gainReduction(processor_.getGainReductionMeterDb())
+            : OptoVuScale::output(processor_.getOutputRmsDbfs(),mode);
+        // Output indication already has sample-rate 300 ms ballistics.
+        // Avoid a second GUI filter. Keep GR visual damping and reset when
+        // switching modes so the needle never interpolates between sources.
+        if(mode!=lastMeterMode_ || mode!=0) needle_=target;
+        else needle_+=(target-needle_)*0.18f;
+        lastMeterMode_=mode;
+        if(isPortrait())
         {
-            const auto reduction=processor_.getGainReductionMeterDb();
-            target=1.0f-juce::jlimit(0.0f,1.0f,reduction/20.0f);
+            repaint(faceRect(15,51,290,159));
+            repaint(faceRect(285,235,25,30));
         }
         else
         {
-            // UAD-style nominal calibration +4 dBu=-12 dBFS; +10 is 6 dB
-            // higher. This is a level display, NOT a calibrated true VU
-            // ballistics/circuit model. Exact analog VU match remains a gate.
-            const float zero=mode==1 ? -12.0f : -6.0f;
-            const float vu=processor_.getOutputRmsDbfs()-zero;
-            target=juce::jlimit(0.0f,1.0f,(vu+20.0f)/23.0f);
+            repaint(faceRect(392,31,258,181));
+            repaint(faceRect(948,192,34,40));
         }
-        needle_+=(target-needle_)*0.18f;
-        repaint(faceRect(392,31,258,189));
-        repaint(faceRect(948,192,34,40));
     }
 
     OptoProcessor& processor_;
     OptoRackLookAndFeel lookAndFeel_;
-    juce::Slider gain_,peak_,mix_,emphasis_,drive_,meterMode_;
+    juce::Slider gain_,peak_,meterMode_;
     juce::Label valueReadout_;
     juce::Slider* activeValueControl_ = nullptr; // GUI/message thread only
     double valueReadoutHideAtMs_ = 0.0;
-    juce::ComboBox voice_;
-    juce::ToggleButton limit_,power_,color_;
-    float needle_=1.0f;
+    juce::ToggleButton limit_,power_;
+    int lastMeterMode_=-1;
+    float needle_=OptoVuScale::deflection(0.0f);
 };
 
 inline juce::AudioProcessorEditor* OptoProcessor::createEditor()
