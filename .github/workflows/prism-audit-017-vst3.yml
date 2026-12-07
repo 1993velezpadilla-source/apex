@@ -25,15 +25,20 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install pedalboard==0.9.23 numpy==2.3.5
+      - name: Inspect binary
+        shell: pwsh
+        run: |
+          Get-ChildItem "$env:RUNNER_TEMP/prism-build/PrismAudit_artefacts/Release/VST3" -Recurse | Select-Object FullName,Length
       - name: Host smoke
         shell: pwsh
         run: |
           $p = Get-ChildItem "$env:RUNNER_TEMP/prism-build" -Directory -Recurse -Filter "*.vst3" | Select-Object -First 1
           if (!$p) { throw "Missing VST3 bundle" }
           $env:PRISM_VST3 = $p.FullName
-          python -c "import os, pedalboard as pb, numpy as np; p=pb.load_plugin(os.environ['PRISM_VST3']); x=np.random.default_rng(17).normal(0,.03,(2,48000)).astype(np.float32); y=p(x,48000,buffer_size=64); assert np.isfinite(y).all() and y.size and np.max(np.abs(y))>0; print(p.name,len(p.parameters)); print(list(p.parameters))"
+          python -c "import os, pedalboard as pb, numpy as np; from pathlib import Path; root=Path(os.environ['PRISM_VST3']); binaries=list(root.rglob('*.vst3')); print('Binary candidates:',binaries,flush=True); p=pb.load_plugin(str(next(q for q in binaries if q.is_file()))); x=np.random.default_rng(17).normal(0,.03,(2,48000)).astype(np.float32); y=p(x,48000,buffer_size=64); assert np.isfinite(y).all() and y.size and np.max(np.abs(y))>0; print(p.name,len(p.parameters)); print(list(p.parameters))"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: prism-audit-017-vst3
           path: ${{ runner.temp }}/prism-build/PrismAudit_artefacts/Release/VST3/
