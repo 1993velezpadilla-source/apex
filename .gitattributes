@@ -17,3 +17,8 @@
 *.exe binary
 *.pdb binary
 *.dmp binary
+
+# REA Tools certification artifacts are SHA256-pinned as checked out.
+research/rea-tools/** text eol=lf
+tools/rea-tools/** text eol=lf
+tools/rea-tools/**/*.cmd text eol=crlf
