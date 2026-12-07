@@ -913,6 +913,9 @@ public:
 
     void prepare(double sampleRate, int blockSize)
     {
+#if APEX_ENABLE_TEST_HOOKS
+        ++detachedDspEpochForTests_;
+#endif
         if(playlistAuditSession_)setPlaylistCallbackAuditForTests(nullptr);
         if(playlistCallbackAudit_)playlistCallbackAudit_->reset();
         // prepare() is entered only after the device/project callback gate has
@@ -1091,6 +1094,9 @@ public:
 
     void releaseResources()
     {
+#if APEX_ENABLE_TEST_HOOKS
+        ++detachedDspEpochForTests_;
+#endif
         setPlaylistCallbackAuditForTests(nullptr);
         // A device stop destroys this execution lifetime. If transport.stop()
         // happened after the last callback, engineWasPlaying_ still describes
@@ -1155,8 +1161,10 @@ public:
     }
     // RC7.15: detached preparation owns no engine state. Only the drained
     // owner may publish; fixture configuration must remain immutable.
+    std::uint64_t getDetachedDspEpochForTests() const noexcept { return detachedDspEpochForTests_; }
     struct PreparedClipDSPForTests
     {
+        std::uint64_t epoch = 0;
         double rate = 0.0;
         int block = 0;
         std::unique_ptr<ArrangementEditor::ClipIndependentPitchCore> pitch;
@@ -1164,10 +1172,11 @@ public:
         std::unique_ptr<APEX::TapeStop::ProcessorCore> tape;
     };
 
-    static PreparedClipDSPForTests prepareDetachedClipDSPForTests(double rate, int block)
+    static PreparedClipDSPForTests prepareDetachedClipDSPForTests(double rate, int block, std::uint64_t epoch = 0)
     {
         PreparedClipDSPForTests result;
         if (rate <= 0.0 || block <= 0) return result;
+        result.epoch = epoch;
         result.rate = rate;
         result.block = block;
         result.pitch = std::make_unique<ArrangementEditor::ClipIndependentPitchCore>();
@@ -1184,6 +1193,7 @@ public:
     {
         if (!callbacksDrained || !immutableDryFixtureAdmissionForTests_
             || !juce::MessageManager::existsAndIsCurrentThread()
+            || prepared.epoch != detachedDspEpochForTests_
             || prepared.rate != sampleRate_ || prepared.block != blockSize_
             || !prepared.pitch || !prepared.timePitch || !prepared.tape
             || clips_ == nullptr || clips_->getClip(id) == nullptr)
@@ -2002,6 +2012,7 @@ private:
     bool playlistResetReuseForTests_=false;
 #if APEX_ENABLE_TEST_HOOKS
     bool immutableDryFixtureAdmissionForTests_=false;
+    std::uint64_t detachedDspEpochForTests_=0;
 #endif
 
     // C6: monitoring-PDC mode (default Bypass per product decision) and the
