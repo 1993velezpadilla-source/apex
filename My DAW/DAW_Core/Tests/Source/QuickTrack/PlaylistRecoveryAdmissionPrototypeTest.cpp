@@ -130,4 +130,34 @@ int main()
         std::printf("[RECOVERY-STRESS] tracks=%u frames=%u rate=48000 misses=%u synthetic_payload=1 admission_excluded=0\n",tracks,frames,misses);
         report("admission_validation_release",costs);
     }
+
+    // Mixed ready/writing lanes: bounded single-attempt admission, no waiting.
+    for(unsigned tracks : {8u,32u,64u})
+    for(unsigned readyPercent : {0u,25u,50u,75u,100u}) {
+        std::array<Admission,64> lanes{};
+        std::vector<double> timing(1000);
+        const unsigned readyCount=tracks*readyPercent/100;
+        for(unsigned round=0;round<timing.size();++round) {
+            auto key=id; key.generation=round;
+            for(unsigned lane=0;lane<tracks;++lane) {
+                require(lanes[lane].begin());
+                if(lane<readyCount) lanes[lane].publish(key);
+            }
+            unsigned hits=0, misses=0;
+            auto start=Clock::now();
+            for(unsigned lane=0;lane<tracks;++lane) {
+                if(lanes[lane].acquire(key)) { ++hits; lanes[lane].release(); }
+                else ++misses;
+            }
+            timing[round]=std::chrono::duration<double,std::nano>(Clock::now()-start).count();
+            require(hits==readyCount && misses==tracks-readyCount);
+            for(unsigned lane=readyCount;lane<tracks;++lane) {
+                lanes[lane].publish(key);
+                require(lanes[lane].acquire(key));
+                lanes[lane].release();
+            }
+        }
+        std::printf("[RECOVERY-MIXED] tracks=%u ready_percent=%u ready_count=%u rounds=1000\n",tracks,readyPercent,readyCount);
+        report("mixed_admission_release",timing);
+    }
 }
