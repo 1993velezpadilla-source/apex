@@ -1,0 +1,4 @@
+# Bell identification evidence
+REA artifact 16094451109, SHA256 f73e90c4ea036b42e71cc0501a4b80b3b69eef918fc900dc9a61435b1de43588 verified. Local numerical analysis of existing REA PCM (no new plugin capture).
+18 curves, 48 kHz, float32 PCM, 513 log-spaced evaluation frequencies 20 Hz–20 kHz. Fit second-order denominator by time-domain least squares on first 8192 impulse samples, numerator from first three convolution samples. All 18 stable; max pole radius 0.99954336; max magnitude error 0.00825 dB; max phase error 0.00158 rad. These are fitted settings, NOT held-out parameter settings. No internal topology claim.
+Next gate: new REA captures at unseen frequencies, Q, gains and both sample rates; identify a continuous coefficient law from training settings only and freeze before evaluating held-out settings. Keep old Core.h gate red. Do not ship a table of fitted captures as a general-purpose EQ.
