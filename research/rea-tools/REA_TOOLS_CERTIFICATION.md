@@ -287,6 +287,7 @@ the analysis scripts are preserved under `tools/rea-tools/analysis/`.
 | `evidence/performance.json` | Wall/peak/CPU/modules |
 | `evidence/SHA256SUMS.txt` | Hashes of every committed evidence file |
 | `../../.github/workflows/rea-tools.yml` | CI: static evidence checks + MSVC launcher build (no proprietary plugin) |
+| CI verification | [push run 47745910432](https://github.com/1993velezpadilla-source/apex/actions/runs/47745910432) PASS; [PR run 47745915369](https://github.com/1993velezpadilla-source/apex/actions/runs/47745915369) PASS |
 
 Local evidence (not committed; large or proprietary):
 

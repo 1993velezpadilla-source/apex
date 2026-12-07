@@ -47,6 +47,12 @@ Synthetic-only:
 .\run-selftests.ps1 -SkipReal
 ```
 
+## CI
+
+`.github/workflows/rea-tools.yml` runs on Windows: static evidence/hash checks
+and an MSVC launcher build. It never loads the proprietary UADx plugin. Latest
+verified runs: push `47745910432` and PR `47745915369`.
+
 ## Backup / restore
 
 ```powershell
