@@ -1,0 +1,19 @@
+name: Prism V2 Core
+on:
+  push:
+    branches: [lab/prism-v2-rea-reference]
+    paths: ['My DAW/DAW_Core/Research/PrismV2/**', '.github/workflows/prism-v2-core.yml']
+  workflow_dispatch:
+jobs:
+  core:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - shell: pwsh
+        run: |
+          Set-Location 'My DAW/DAW_Core/Research/PrismV2'
+          cl /std:c++17 /O2 /EHsc test_core.cpp /Fe:core.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./core.exe
+          exit $LASTEXITCODE
