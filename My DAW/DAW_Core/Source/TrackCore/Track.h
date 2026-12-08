@@ -43,6 +43,12 @@ public:
     // Pro-Tools-style persistent playlist versions on ONE audio track/FX chain.
     struct Playlist { juce::String id, name; };
     const std::vector<Playlist>& getPlaylists() const noexcept { return playlists_; }
+    // Control-thread revision of completed visibility publications. This
+    // is runtime-only and deliberately not restored by playlist Undo/Redo.
+    // Read only on the same control thread; not a realtime eligibility gate.
+    uint64_t playlistVisibilityRevision() const noexcept { return playlistVisibilityRevision_; }
+    void notePlaylistVisibilityPublished() noexcept { ++playlistVisibilityRevision_; }
+
     // Playlist-only snapshots: record Undo/Redo must never replace inserts,
     // routing, faders, native automation, or track identity.
     juce::ValueTree getPlaylistState() const;
@@ -371,6 +377,7 @@ private:
     juce::String mainPlaylistId_ { "main" };
     juce::String targetPlaylistId_ { "main" };
     juce::String auditionPlaylistId_;
+    uint64_t playlistVisibilityRevision_=0;
     TrackID id_;
     juce::String name_;
     std::atomic<bool> muted_{false};

@@ -10,7 +10,10 @@ param(
 
     [string] $Seed,
 
-    [string] $ResultsJson
+    [string] $ResultsJson,
+
+    [ValidateRange(1, 300)]
+    [int] $RunnerTimeoutMinutes = 90
 )
 
 $ErrorActionPreference = 'Stop'

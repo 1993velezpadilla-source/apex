@@ -1,8 +1,12 @@
 // ===========================================================================
 // ArrangementViewCore.cpp
 // ===========================================================================
+#include "../../../Source/TrackCore/TrackPlaylistCompCore.h"
 #include "ArrangementViewCore.h"
+#include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
+#include "../../../Source/CommandCore/GeneralCommands.h"
 #include "TouchNavigationMath.h"
+#include "ArrangementHorizontalRingCore.h"
 #include "../../../Source/UICore/BeatMakingFeaturePolicy.h"
 #include "../../../Source/UICore/TrackPlaylistInlineLayoutCore.h"
 #include "../../../Source/AutomationCore/AutomationGroupedCurveCore.h"
@@ -10,7 +14,10 @@
 #include "../../../Source/AutomationCore/AutomationMacroVst3TargetCore.h"
 #include "../../../Source/PluginHostCore/PluginChainCore.h"
 #include "ClipSplitCore.h"
-#include "ClipGlueCore.h"
+#include "ClipGroupMoveCore.h"
+#include "ClipGlueStaticJobCore.h"
+#include "ClipGlueHistoryCore.h"
+#include "ClipCheckedDeleteCore.h"
 #include "ClipMuteCore.h"
 #include "ClipEraserCore.h"
 #include "ClipTimePitchBridgeCore.h"
@@ -28,6 +35,23 @@
 #include <algorithm>
 #include <functional>
 #include <limits>
+
+#if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+namespace juce
+{
+    void setApexTimelineViewport(Viewport& viewport, int headerHeight);
+}
+#endif
+#if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+namespace juce
+{
+    void noteApexTimelineMotion(Component& viewport);
+    bool isApexLegacyHorizontalFilterEnabled() noexcept;
+    bool isApexSlowPanReplayEnabled() noexcept;
+    bool isApexViewportPreparationEnabled() noexcept;
+    void recordApexTouchPanForBenchmark(Point<float> finger, Point<int> origin) noexcept;
+}
+#endif
 
 namespace ArrangementEditor
 {
@@ -171,20 +195,477 @@ namespace ArrangementEditor
         }
     }
 
+   #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+    class ArrangementViewCore::ViewportPaintCache final : public juce::CachedComponentImage
+    {
+    public:
+        explicit ViewportPaintCache(ArrangementViewCore& owner)
+            : view(owner), pixelsPerSecond(owner.m_zoom.getPixelsPerSecond()),
+              laneHeight(owner.m_zoom.getTrackHeightPx()) {}
+
+        void paint(juce::Graphics& graphics) override
+        {
+            auto* software = dynamic_cast<juce::LowLevelGraphicsSoftwareRenderer*>(
+                &graphics.getInternalContext());
+            const auto scale = graphics.getInternalContext().getPhysicalPixelScaleFactor();
+            const auto visible = view.getViewportVisibleBounds().getIntersection(view.getLocalBounds());
+            const auto zoom = view.m_zoom.getPixelsPerSecond();
+            const auto height = view.m_zoom.getTrackHeightPx();
+            const bool zoomChanged = pixelsPerSecond != zoom || laneHeight != height;
+            const bool separateForeground = juce::isApexAndroidFramePacingEnabled();
+            const bool preparePreviously = canPrepare;
+            canPrepare = false;
+            if (zoomChanged)
+                invalidateAll();
+            if (separateForeground != paintsForegroundSeparately)
+            {
+                invalidateAll();
+                paintsForegroundSeparately = separateForeground;
+            }
+            pixelsPerSecond = zoom;
+            laneHeight = height;
+
+            // JUCE's software raster uses single-precision coordinates. Keep
+            // the existing direct path at deep offsets, while zooming, and
+            // when an offscreen paint doesn't have a real viewport.
+            constexpr double maxRasterCoordinate = 1 << 21;
+            constexpr int64_t maxImagePixels = 4'000'000;
+            if (software == nullptr || !view.isOpaque() || view.getAlpha() != 1.0f
+                || visible.isEmpty() || !std::isfinite(scale) || scale <= 0.0f
+                || visible.getRight() * static_cast<double>(scale) >= maxRasterCoordinate
+                || visible.getBottom() * static_cast<double>(scale) >= maxRasterCoordinate
+                || view.findParentComponentOfClass<juce::Viewport>() == nullptr)
+            {
+                invalidateAll();
+                view.paintEntireComponent(graphics, false);
+                return;
+            }
+
+            const int headerHeight = juce::jmin(visible.getHeight(), view.arrangementContentTop());
+            const auto header = visible.withHeight(headerHeight);
+            const auto body = visible.withTrimmedTop(headerHeight);
+            juce::RectangleList<int> pixels;
+            bool splitHeader = juce::isApexAndroidArrangerDamageClippingEnabled();
+            if (splitHeader)
+            {
+                juce::Graphics::ScopedSaveState bodyClip(graphics);
+                if (graphics.reduceClipRegion(body))
+                    splitHeader = software->getApexDeviceClip(scale, pixels);
+            }
+            if (splitHeader != paintsHeaderSeparately)
+            {
+                invalidateAll();
+                paintsHeaderSeparately = splitHeader;
+            }
+
+            const auto deviceView = toPixels(visible, scale);
+            // The horizontal backing store is a ring, not a periodically
+            // shifted bitmap. Every X movement advances the logical frame and
+            // the image storage offset by the same amount, so retained pixels
+            // NEVER move in RAM when a swipe crosses a halo boundary.
+            //
+            // Y retains its existing contiguous copy path (smooth on phone).
+            // Painting/blitting remain clipped to the real viewport. Clips,
+            // live REC waveforms, gain and fades are never hidden.
+            const auto viewSize = toPixels(visible.withZeroOrigin(), scale).getBottomRight()
+                + juce::Point<int>(5, 5);
+            if (static_cast<int64_t>(viewSize.x) * viewSize.y > maxImagePixels)
+            {
+                releaseResources();
+                view.paintEntireComponent(graphics, false);
+                return;
+            }
+
+            const auto spareColumns = juce::jmax<int64_t>(
+                0, maxImagePixels / juce::jmax(1, viewSize.y) - viewSize.x);
+            const int haloX = static_cast<int>(juce::jmin<int64_t>(
+                viewSize.x / 3, spareColumns / 2));
+            const auto size = viewSize + juce::Point<int>(haloX * 2, 0);
+            const bool reset = !image.isValid()
+                || image.getBounds().getBottomRight() != size || scale != pixelScale;
+            // The physical X address of a content column is:
+            // (contentX - frameX + ringX) modulo imageWidth. Advancing both
+            // frameX and ringX by delta leaves that address invariant.
+            const juce::Rectangle<int> nextFrame(
+                deviceView.getX() - 2 - haloX, deviceView.getY() - 2,
+                size.x, size.y);
+
+            if (reset)
+            {
+                preparationPending = true;
+                image = juce::Image(juce::Image::ARGB, size.x, size.y,
+                                    false, juce::SoftwareImageType());
+                valid.clear();
+                pixelScale = scale;
+                ringX = 0;
+            }
+            else if (nextFrame != frame)
+            {
+                preparationPending = true;
+                valid.clipTo(nextFrame);
+                // Preserve the original efficient vertical move: copy ONLY
+                // the cached valid columns, not the full ring allocation.
+                // The physical X span can be split at the circular seam.
+                // Horizontal-only navigation still copies ZERO bitmap bytes.
+                if (nextFrame.getY() != frame.getY())
+                {
+                    // The overscan is horizontal. Drop pixels outside the
+                    // previous viewport before shifting rows. At fractional
+                    // DPI its clipped bottom row can become interior.
+                    valid.clipTo(toPixels(previousView, scale));
+                    const auto overlap = valid.getBounds();
+                    if (!overlap.isEmpty())
+                    {
+                        const int sourceY = overlap.getY() - frame.getY();
+                        const int destinationY = overlap.getY() - nextFrame.getY();
+                        if (sourceY != destinationY)
+                        {
+                            const int seam = frame.getX()
+                                + ArrangementHorizontalRingCore::seamOffset(ringX, size.x);
+                            const auto first = overlap.getIntersection(
+                                juce::Rectangle<int>::leftTopRightBottom(
+                                    frame.getX(), overlap.getY(), seam, overlap.getBottom()));
+                            const auto second = overlap.getIntersection(
+                                juce::Rectangle<int>::leftTopRightBottom(
+                                    seam, overlap.getY(), frame.getRight(), overlap.getBottom()));
+                            uint64_t copiedPixels = 0;
+                            const auto copyColumns = [&] (const juce::Rectangle<int>& part, int wrapShift)
+                            {
+                                if (part.isEmpty())
+                                    return;
+                                const int imageX = part.getX() - frame.getX() + ringX + wrapShift;
+                                image.moveImageSection(imageX, destinationY, imageX, sourceY,
+                                                       part.getWidth(), part.getHeight());
+                                copiedPixels += static_cast<uint64_t>(part.getWidth())
+                                               * part.getHeight();
+                            };
+                            copyColumns(first, 0);
+                            copyColumns(second, -size.x);
+                            if (copiedPixels > 0
+                                && TimelinePaintMetrics::active.load(std::memory_order_relaxed))
+                            {
+                                TimelinePaintMetrics::inc(TimelinePaintMetrics::arrangerCacheRebases);
+                                TimelinePaintMetrics::inc(TimelinePaintMetrics::arrangerCacheCopyPixels,
+                                    copiedPixels);
+                            }
+                        }
+                    }
+                }
+                ringX = ArrangementHorizontalRingCore::advance(
+                    ringX, static_cast<int64_t>(nextFrame.getX()) - frame.getX(), size.x);
+            }
+
+            if (visible.getY() != previousView.getY() || (!splitHeader && visible != previousView))
+            {
+                // Toolbar and ruler are pinned to screen space, not to the
+                // timeline's world coordinates. Always invalidate both old
+                // and new header positions even when the backing bitmap
+                // stays fixed across a pan. Otherwise labels ghost.
+                const int header = view.arrangementContentTop();
+                valid.subtract(toPixels(previousView.withHeight(header), scale).expanded(2));
+                valid.subtract(toPixels(visible.withHeight(header), scale).expanded(2));
+            }
+            frame = nextFrame;
+            previousView = visible;
+            canPrepare = splitHeader && separateForeground;
+            preparationPending |= canPrepare && !preparePreviously;
+
+            if (zoomChanged)
+            {
+                // Draw this zoom frame directly. Keep its new cache geometry
+                // ready so the first horizontal gesture can use prepared edges.
+                view.paintEntireComponent(graphics, false);
+                return;
+            }
+
+            if (splitHeader)
+            {
+                // Paint only the requested device pixels. Gaps between a
+                // playhead and a waveform update already have valid pixels.
+                // Keep a one-device-pixel margin for rounding in the two
+                // independently translated blits across the ring seam.
+                juce::RectangleList<int> padded;
+                for (const auto& area : pixels)
+                    padded.add(area.expanded(1).getIntersection(frame));
+                pixels = std::move(padded);
+            }
+            else
+            {
+                const auto dirty = graphics.getClipBounds().getIntersection(visible);
+                if (dirty.isEmpty())
+                    return;
+                pixels.add(toPixels(dirty, scale).expanded(1).getIntersection(frame));
+            }
+            auto missing = pixels;
+            missing.subtract(valid);
+            if (missing.getNumRectangles() > 32)
+                missing = pixels;
+
+            const int seamX = frame.getX()
+                + ArrangementHorizontalRingCore::seamOffset(ringX, size.x);
+            rasterMissing(missing, seamX);
+
+            // Each half maps one contiguous physical image into its original
+            // world-space columns. Both are clipped to the viewport; their
+            // destination spans meet at the seam without overlap or gaps.
+            const auto blitHalf = [&] (int shiftX) -> bool
+            {
+                const auto toUser = juce::AffineTransform::scale(1.0f / scale)
+                    .translated(static_cast<float>(frame.getX() - ringX + shiftX) / scale,
+                                static_cast<float>(frame.getY()) / scale);
+                return software->blitOpaqueImage(image, toUser);
+            };
+            bool copied = true;
+            if (!pixels.isEmpty())
+            {
+                juce::Graphics::ScopedSaveState viewportClip(graphics);
+                if (graphics.reduceClipRegion(splitHeader ? body : visible))
+                {
+                    const auto pixelBounds = pixels.getBounds();
+                    if (pixelBounds.getX() < seamX)
+                        copied = blitHalf(0);
+                    if (copied && pixelBounds.getRight() > seamX)
+                        copied = blitHalf(size.x);
+                }
+            }
+            if (!copied)
+            {
+                canPrepare = false;
+                invalidateAll();
+                view.paintEntireComponent(graphics, false);
+                return;
+            }
+
+            const bool collectMetrics = TimelinePaintMetrics::active.load(std::memory_order_relaxed);
+            uint64_t headerPixels = 0;
+            if (splitHeader)
+            {
+                // The toolbar and ruler are pinned to the screen. Draw them
+                // once, even when the world-coordinate ring crosses a seam.
+                juce::Graphics::ScopedSaveState headerClip(graphics);
+                if (graphics.reduceClipRegion(header))
+                {
+                    if (collectMetrics)
+                    {
+                        juce::RectangleList<int> headerDamage;
+                        if (software->getApexDeviceClip(scale, headerDamage))
+                            headerPixels = countPixels(headerDamage);
+                    }
+                    const juce::ScopedValueSetter<bool> backgroundOnly(
+                        view.m_paintingViewportBackground, separateForeground);
+                    view.paintEntireComponent(graphics, true);
+                }
+            }
+
+            if (separateForeground)
+                view.paintTimelineForeground(graphics);
+
+            if (collectMetrics)
+            {
+                const auto drawn = countPixels(missing);
+                TimelinePaintMetrics::inc(TimelinePaintMetrics::arrangerRasterPixels, headerPixels + drawn);
+                TimelinePaintMetrics::inc(TimelinePaintMetrics::arrangerReusePixels,
+                    countPixels(pixels) - drawn);
+            }
+        }
+
+        void prepareOutsideViewport()
+        {
+            if (!canPrepare || !preparationPending || !image.isValid() || !view.isShowing()
+                || view.m_drag.active || view.m_drag.pending || view.m_rubberBand.isVisible()
+                || pixelsPerSecond != view.m_zoom.getPixelsPerSecond()
+                || laneHeight != view.m_zoom.getTrackHeightPx()
+                || previousView != view.getViewportVisibleBounds().getIntersection(view.getLocalBounds()))
+                return;
+
+            const auto visible = toPixels(previousView, pixelScale);
+            const auto body = toPixels(previousView.withTrimmedTop(view.arrangementContentTop()),
+                                       pixelScale);
+            if (body.getHeight() <= 1)
+                return;
+            const auto local = toPixels(overscannedView(), pixelScale);
+            // Skip the antialiased boundary shared with the pinned ruler.
+            // Only prepare within the existing ring and the clip overscan.
+            const auto range = frame.withY(body.getY() + 1).withHeight(body.getHeight() - 1)
+                .getIntersection(local);
+            juce::RectangleList<int> missing(range);
+            missing.subtract(visible.expanded(1, 0));
+            missing.subtract(valid);
+            if (missing.isEmpty())
+            {
+                preparationPending = false;
+                return;
+            }
+
+            // One small stripe per idle display callback. Start at the edge
+            // closest to the viewport so the first movement benefits first.
+            int bestDistance = std::numeric_limits<int>::max();
+            juce::Rectangle<int> next;
+            for (const auto& rect : missing)
+            {
+                const auto left = rect.getRight() <= visible.getX();
+                const int distance = left ? visible.getX() - rect.getRight()
+                                          : rect.getX() - visible.getRight();
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    const int width = juce::jmin(rect.getWidth(), 24,
+                                                 juce::jmax(1, 32000 / rect.getHeight()));
+                    next = left ? rect.withLeft(rect.getRight() - width) : rect.withWidth(width);
+                }
+            }
+            const int seamX = frame.getX()
+                + ArrangementHorizontalRingCore::seamOffset(ringX, image.getWidth());
+            rasterMissing(juce::RectangleList<int>(next), seamX);
+            TimelinePaintMetrics::inc(TimelinePaintMetrics::arrangerPreparedPixels,
+                                      static_cast<uint64_t>(next.getWidth()) * next.getHeight());
+        }
+
+        bool invalidateAll() override
+        {
+            valid.clear();
+            preparationPending = true;
+            return true;
+        }
+
+        bool invalidate(const juce::Rectangle<int>& area) override
+        {
+            if (image.isValid())
+            {
+                const auto logicalDamage = area.getIntersection(overscannedView().expanded(4));
+                if (logicalDamage.isEmpty())
+                    return true;
+                const auto dirty = toPixels(logicalDamage, pixelScale).expanded(2).getIntersection(frame);
+                if (!dirty.isEmpty())
+                {
+                    valid.subtract(dirty);
+                    preparationPending |= !toPixels(previousView, pixelScale).contains(dirty);
+                }
+                if (valid.getNumRectangles() > 64)
+                    invalidateAll();
+            }
+            return true;
+        }
+
+        void releaseResources() override
+        {
+            image = {};
+            invalidateAll();
+        }
+
+    private:
+        juce::Rectangle<int> overscannedView() const
+        {
+            return previousView.expanded(previousView.getWidth() / 2, 0)
+                .getIntersection(view.getLocalBounds());
+        }
+
+        void rasterMissing(const juce::RectangleList<int>& missing, int seamX)
+        {
+            if (missing.isEmpty())
+                return;
+            // A world-space dirty rectangle may cross the ring seam.
+            // Split it into at most two image-space clips, with separate
+            // transforms; no texture copy or whole-frame regeneration.
+            juce::RectangleList<int> firstHalf, secondHalf;
+            const auto beforeSeam = juce::Rectangle<int>::leftTopRightBottom(
+                frame.getX(), frame.getY(), seamX, frame.getBottom());
+            const auto afterSeam = juce::Rectangle<int>::leftTopRightBottom(
+                seamX, frame.getY(), frame.getRight(), frame.getBottom());
+            for (const auto& area : missing)
+            {
+                const auto first = area.getIntersection(beforeSeam);
+                if (!first.isEmpty())
+                    firstHalf.add(first.withPosition(
+                        first.getX() - frame.getX() + ringX,
+                        first.getY() - frame.getY()));
+                const auto second = area.getIntersection(afterSeam);
+                if (!second.isEmpty())
+                    secondHalf.add(second.withPosition(
+                        second.getX() - frame.getX() + ringX - image.getWidth(),
+                        second.getY() - frame.getY()));
+            }
+            const auto rasterHalf = [&] (const juce::RectangleList<int>& local, int shiftX)
+            {
+                if (local.isEmpty())
+                    return;
+                juce::Graphics raster(image);
+                raster.reduceClipRegion(local);
+                raster.addTransform(juce::AffineTransform::scale(pixelScale)
+                    .translated(static_cast<float>(-frame.getX() + ringX + shiftX),
+                                static_cast<float>(-frame.getY())));
+                const juce::ScopedValueSetter<bool> backgroundOnly(
+                    view.m_paintingViewportBackground, paintsForegroundSeparately);
+                const juce::ScopedValueSetter<bool> overscan(
+                    view.m_paintingViewportOverscan, paintsHeaderSeparately);
+                view.paintEntireComponent(raster, true);
+            };
+            rasterHalf(firstHalf, 0);
+            rasterHalf(secondHalf, -image.getWidth());
+            valid.add(missing);
+            valid.consolidate();
+        }
+
+        static uint64_t countPixels(const juce::RectangleList<int>& region)
+        {
+            uint64_t pixels = 0;
+            for (const auto& area : region)
+                pixels += static_cast<uint64_t>(area.getWidth()) * area.getHeight();
+            return pixels;
+        }
+
+        static juce::Rectangle<int> toPixels(juce::Rectangle<int> bounds, float scale)
+        {
+            return (bounds.toDouble() * static_cast<double>(scale)).getSmallestIntegerContainer();
+        }
+
+        ArrangementViewCore& view;
+        double pixelsPerSecond;
+        int laneHeight;
+        bool paintsForegroundSeparately = false;
+        bool paintsHeaderSeparately = false;
+        bool canPrepare = false;
+        bool preparationPending = false;
+        float pixelScale = 0.0f;
+        juce::Image image;
+        juce::Rectangle<int> frame;
+        int ringX = 0;
+        juce::Rectangle<int> previousView;
+        juce::RectangleList<int> valid;
+    };
+   #endif
+
+   #if JUCE_ANDROID
+    void ArrangementViewCore::setViewportPaintCacheEnabled(bool enabled)
+    {
+       #if defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+        if (enabled != (getCachedComponentImage() != nullptr))
+            setCachedComponentImage(enabled ? new ViewportPaintCache(*this) : nullptr);
+       #else
+        juce::ignoreUnused(enabled);
+       #endif
+    }
+   #endif
+
     ArrangementViewCore::ArrangementViewCore()
         : m_toolbar(m_toolState)
         , m_ruler(m_zoom)
         , m_pianoRollBtn(PianoRollButtonCore::Style::ToolbarButton)
         , m_ghostOverlay(*this)
     {
-        // Initialize timers for deferred operations
+        setOpaque(true); // paint() fills the entire surface
+       #if JUCE_ANDROID && (!defined(APEX_ANDROID_DIRECT_TIMELINE) || !APEX_ANDROID_DIRECT_TIMELINE)
+        setViewportPaintCacheEnabled(true);
+       #endif
+        // Initialize timers for deferred clip work.
         m_rebuildDeferTimer = std::make_unique<RebuildDeferTimer>(*this);
         m_waveformLoadTimer = std::make_unique<WaveformLoadTimer>(*this);
 
         addAndMakeVisible(m_headerClipGuard);
         addAndMakeVisible(m_toolbar);
         addAndMakeVisible(m_ruler);
-        addAndMakeVisible(m_rubberBand);
+        addChildComponent(m_rubberBand);
+        m_rubberBand.setVisible(false);
         addAndMakeVisible(m_splitIndicator);
         // Keep the existing Piano Roll component, but do not display or
         // activate it during APEX's audio-first release.
@@ -220,6 +701,10 @@ namespace ArrangementEditor
         };
 
         m_toolbar.setSelectedSnapModeIndex(getSnapModeIndex());
+        m_toolbar.onToolChanged = [this](EditorTool tool)
+        {
+            if (tool == EditorTool::Glue) requestGlueSelected();
+        };
         m_toolbar.onSnapModeSelected = [this](int index)
         {
             switch (index)
@@ -343,12 +828,6 @@ namespace ArrangementEditor
             repaint();
         };
 
-        // Wire zoom callbacks
-        m_zoom.onZoomChanged = [this]() {
-            rebuildClipRenderers();
-            repaint();
-        };
-
         // Wire rubber band
         m_rubberBand.onSelectionChanged = [this](juce::Rectangle<int> bounds)
         {
@@ -385,7 +864,6 @@ namespace ArrangementEditor
         m_clipState.onClipRemoved = nullptr;
         m_clipState.onClipChanged = nullptr;
         m_clipState.onStateChanged = nullptr;
-        m_zoom.onZoomChanged = nullptr;
         m_toolState.removeListener(this);
         DAW::CommandManager::getInstance().removeListener(this);
     }
@@ -581,120 +1059,47 @@ namespace ArrangementEditor
         };
     }
 
-    // ── Playhead dirty-rect helpers for F1 bounded repaint ────────────
-    namespace {
-        // Body playhead area: 1px line + 5px glow (x-2..x+2) + 1px AA margin.
-        // Covers the timeline body below the ruler only.
-        constexpr int kPlayheadBodyHalfWidth = 3;
-
-        // Ruler playhead area: 1px line + 10px triangle (x-5..x+5) + 1px AA margin.
-        // Covers the entire ruler height.
-        constexpr int kPlayheadRulerHalfWidth = 6;
-
-        /** Returns a dirty rectangle for the body playhead at |playheadX|
-         *  (core-local X coordinate). The rect is clamped to the body area
-         *  (top … bottom, componentWidth × componentHeight).
-         *  Returns an empty rect when the playhead is entirely outside bounds. */
-        juce::Rectangle<int> playheadBodyDirtyRect(
-            int playheadX, int top, int bottom,
-            int componentWidth, int componentHeight) noexcept
-        {
-            const auto body = juce::Rectangle<int>(
-                0, top, componentWidth, componentHeight - top);
-            const auto glow = juce::Rectangle<int>(
-                playheadX - kPlayheadBodyHalfWidth, top,
-                kPlayheadBodyHalfWidth * 2 + 1,
-                juce::jmax(0, bottom - top));
-            return glow.getIntersection(body);
-        }
-
-        /** Returns a dirty rectangle for the ruler playhead at |playheadX|
-         *  (ruler-local X coordinate). Clamped to the ruler's local bounds.
-         *  Returns an empty rect when the playhead is entirely outside bounds. */
-        juce::Rectangle<int> playheadRulerDirtyRect(
-            int playheadX, int rulerWidth, int rulerHeight) noexcept
-        {
-            const auto bounds = juce::Rectangle<int>(0, 0, rulerWidth, rulerHeight);
-            const auto glow = juce::Rectangle<int>(
-                playheadX - kPlayheadRulerHalfWidth, 0,
-                kPlayheadRulerHalfWidth * 2 + 1, rulerHeight);
-            return glow.getIntersection(bounds);
-        }
-
-        /** Issues one or two partial-repaint rects for old and new playhead
-         *  positions.  When the two rects are the same or overlapping, JUCE
-         *  coalesces them into a single repaint region. */
-        void repaintPlayheadPositions(
-            juce::Component& comp,
-            int oldX, int newX,
-            int top, int bottom,
-            int compWidth, int compHeight) noexcept
-        {
-            if (oldX == newX)
-            {
-                auto r = playheadBodyDirtyRect(newX, top, bottom, compWidth, compHeight);
-                if (!r.isEmpty()) comp.repaint(r);
-                return;
-            }
-            auto oldR = playheadBodyDirtyRect(oldX, top, bottom, compWidth, compHeight);
-            if (!oldR.isEmpty()) comp.repaint(oldR);
-            auto newR = playheadBodyDirtyRect(newX, top, bottom, compWidth, compHeight);
-            if (!newR.isEmpty()) comp.repaint(newR);
-        }
-
-        /** Records partial-repaint dirty-area metrics for old and new positions. */
-        void recordPlayheadDirtyAreaMetrics(
-            int oldX, int newX,
-            int top, int bottom,
-            int compWidth, int compHeight) noexcept
-        {
-            auto recordOne = [&](int x) {
-                auto r = playheadBodyDirtyRect(x, top, bottom, compWidth, compHeight);
-                if (r.isEmpty()) return;
-                TimelinePaintMetrics::requestedPartialRepaints.fetch_add(1);
-                auto area = static_cast<uint64_t>(r.getWidth())
-                          * static_cast<uint64_t>(r.getHeight());
-                TimelinePaintMetrics::requestedDirtyAreaPixels.fetch_add(
-                    static_cast<int64_t>(area));
-                TimelinePaintMetrics::requestedDirtyAreaPixelsRing.push(area);
-            };
-            if (oldX == newX) {
-                recordOne(newX);
-            } else {
-                recordOne(oldX);
-                recordOne(newX);
-            }
-        }
-    } // anonymous namespace
-
     void ArrangementViewCore::setPlayheadPosition(double timeSeconds)
     {
         timeSeconds = juce::jmax(0.0, timeSeconds);
         if (std::abs(m_playheadTimeSeconds - timeSeconds) < 0.0001)
             return;
 
-        const double oldTime = m_playheadTimeSeconds;
-        const int oldX = timeToScreenX(oldTime);
+        const int oldX = timeToScreenX(m_playheadTimeSeconds);
         m_playheadTimeSeconds = timeSeconds;
         const int newX = timeToScreenX(timeSeconds);
-
-        // Delegate to ruler FIRST — ruler handles its own partial repaint
         m_ruler.setPlayheadPosition(timeSeconds);
+        if (oldX == newX)
+            return;
 
-        // Body playhead area: below the ruler
-        const int top = m_ruler.getBottom();
-        const int bottom = getHeight();
-        const int compW = getWidth();
-        const int compH = getHeight();
-
-        if (TimelinePaintMetrics::active.load(std::memory_order_relaxed))
+        const auto body = getViewportVisibleBounds().getIntersection(
+            getLocalBounds().withTop(m_ruler.getBottom()));
+        const bool metricsActive = TimelinePaintMetrics::active.load(std::memory_order_relaxed);
+       #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+        auto* overlayParent = getCachedComponentImage() != nullptr
+                           && juce::isApexAndroidFramePacingEnabled() ? getParentComponent() : nullptr;
+       #endif
+        for (const int x : { oldX, newX })
         {
-            recordPlayheadDirtyAreaMetrics(
-                oldX, newX, top, bottom, compW, compH);
+            // The 5 px glow needs one extra pixel of antialiasing margin.
+            const auto dirty = body.getIntersection({ x - 3, body.getY(), 7, body.getHeight() });
+            if (dirty.isEmpty())
+                continue;
+           #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+            // Redraw the old and new line from cached clip/background pixels.
+            if (overlayParent != nullptr)
+                overlayParent->repaint(overlayParent->getLocalArea(this, dirty));
+            else
+           #endif
+                repaint(dirty);
+            if (metricsActive)
+            {
+                const auto area = static_cast<uint64_t>(dirty.getWidth()) * dirty.getHeight();
+                TimelinePaintMetrics::requestedPartialRepaints.fetch_add(1);
+                TimelinePaintMetrics::requestedDirtyAreaPixels.fetch_add(static_cast<int64_t>(area));
+                TimelinePaintMetrics::requestedDirtyAreaPixelsRing.push(area);
+            }
         }
-
-        repaintPlayheadPositions(
-            *this, oldX, newX, top, bottom, compW, compH);
     }
 
     void ArrangementViewCore::addOrUpdateEngineClipModel(const ArrangementClipModel& model, const juce::String& engineClipId)
@@ -765,17 +1170,6 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::paint(juce::Graphics& g)
     {
-        // Keep the ruler in sync with the real viewport position. The scroll
-        // callback path is not wired, so the ruler's scroll offset went stale
-        // and its bar numbers drifted away from the clip positions while
-        // scrolling.
-        if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
-        {
-            const int viewX = viewport->getViewPositionX();
-            const int viewY = viewport->getViewPositionY();
-            if (viewX != m_viewportScrollX || viewY != m_viewportScrollY)
-                setViewportScrollOffset(viewX, viewY);
-        }
         const bool metricsActive = TimelinePaintMetrics::active.load(std::memory_order_relaxed);
 
         if (metricsActive)
@@ -804,7 +1198,10 @@ namespace ArrangementEditor
         int trackH = (int)m_zoom.getTrackHeightPx();
         const int trackCount = getArrangementTrackCount();
         const int contentTop = arrangementContentTop();
-        const auto visibleBounds = getViewportVisibleBounds();
+        const auto visibleBounds = getViewportPaintBounds().getIntersection(g.getClipBounds());
+        if (visibleBounds.isEmpty())
+            return;
+
         // The unfolded take bands consume real vertical content height. Do
         // not cull the physical tracks below using uniform-height division.
         const int firstVisibleTrack = juce::jlimit(0, trackCount,
@@ -830,16 +1227,22 @@ namespace ArrangementEditor
         for (int i = firstVisibleTrack; i < lastVisibleTrack; ++i)
         {
             const int y = getLaneTopForIndex(i);
-            g.setColour(fromU32(i % 2 == 0 ? Col::trackBg : Col::bg));
-            g.fillRect(0, y, getWidth(), trackH);
+            if (i % 2 == 0)
+            {
+                g.setColour(fromU32(Col::trackBg));
+                g.fillRect(visibleBounds.getIntersection(
+                    { visibleBounds.getX(), y, visibleBounds.getWidth(), trackH }));
+            }
             g.setColour(fromU32(Col::trackLine));
-            g.drawHorizontalLine(y + trackH - 1, 0.f, (float)getWidth());
+            g.drawHorizontalLine(y + trackH - 1, static_cast<float>(visibleBounds.getX()),
+                                 static_cast<float>(visibleBounds.getRight()));
         }
 
         // ── Beat/bar grid across lanes ──────────────────────────────────────
         // Restrained cool tones: bars read above beats, grid never competes
         // with clips. LOD policy shared with ArrangementRulerCore via
         // GridLodPolicy.
+        if (std::isfinite(m_tempoBpm))
         {
             const double beatDuration = 60.0 / juce::jmax(1.0, m_tempoBpm);
             const double barDuration  = beatDuration * 4.0;
@@ -850,25 +1253,19 @@ namespace ArrangementEditor
             // scrolled content, so it must NOT subtract the scroll offset.
             // Subtracting it shifted every bar line away from the clips and
             // the ruler as soon as the view scrolled.
-            auto timeToLaneX = [this](double t) { return (int) m_zoom.timeToX(t); };
-            const double viewStart = m_zoom.xToTime((double) m_viewportScrollX);
-            const double viewEnd   = m_zoom.xToTime((double) (m_viewportScrollX + getWidth()));
-            const int    gridVisibleX0 = (int) visibleBounds.getX();
-            const int    gridVisibleX1 = (int) visibleBounds.getRight();
-
+            auto timeToLaneX = [this](double t) { return timeToScreenX(t); };
+            const int gridVisibleX0 = visibleBounds.getX();
+            const int gridVisibleX1 = visibleBounds.getRight();
             const double pxPerBeat = beatDuration * m_zoom.getPixelsPerSecond();
-            const double pxPerBar  = barDuration  * m_zoom.getPixelsPerSecond();
-            const int    barStart  = (int) (viewStart / barDuration);
-            const int    barEnd    = (int) (viewEnd   / barDuration) + 1;
-            const int    barStep   = GridLodPolicy::barStep(pxPerBar);
-            const bool   noBeats   = GridLodPolicy::suppressBeats(pxPerBeat);
-
-            for (int bar = barStart; bar <= barEnd; ++bar)
+            const double pxPerBar = barDuration * m_zoom.getPixelsPerSecond();
+            const int barStep = GridLodPolicy::barStep(pxPerBar);
+            const bool noBeats = GridLodPolicy::suppressBeats(pxPerBeat);
+            // A long project only visits bars intersecting this paint. The
+            // aligned preceding bar can still supply visible beat subdivisions.
+            const auto first = static_cast<int64_t>(gridVisibleX0 / pxPerBar);
+            const auto last = static_cast<int64_t>(gridVisibleX1 / pxPerBar);
+            for (auto bar = first - first % barStep; bar <= last; bar += barStep)
             {
-                // Skip bars at extreme zoom-out to reduce GPU draw calls
-                if (barStep > 1 && (bar % barStep) != 0)
-                    continue;
-
                 const double barTime = bar * barDuration;
                 const int x = timeToLaneX(barTime);
                 if (x >= gridVisibleX0 && x <= gridVisibleX1)
@@ -898,9 +1295,11 @@ namespace ArrangementEditor
         }
 
         // ── Folder Track hierarchy — branch/continuity guides ───────────────
-        // Visual only: subtle grouping band + inherited parent accent on the
-        // lane's left edge. FolderBusCore/routing semantics are untouched.
-        if (m_engineTrackManager != nullptr)
+        // All folder guides lie along the start of the canvas.
+        constexpr int maxDepth = 16;
+        constexpr int indent = 6;
+        constexpr int guideRight = 2 + (maxDepth - 1) * indent + 1;
+        if (visibleBounds.getX() < guideRight && m_engineTrackManager != nullptr)
         {
             // Lane 0 is the MASTER lane when a master track exists; engine
             // tracks sit at lane = engineIndex + masterOffset (mirrors the
@@ -935,7 +1334,7 @@ namespace ArrangementEditor
                 {
                     DAW::Track* cursor = track;
                     juce::String parentId = cursor->getParentTrackID();
-                    while (parentId.isNotEmpty() && depth < 16)
+                    while (parentId.isNotEmpty() && depth < maxDepth)
                     {
                         auto* parent = m_engineTrackManager->getTrack(parentId);
                         if (parent == nullptr) break;
@@ -961,14 +1360,14 @@ namespace ArrangementEditor
                 {
                     // Child lane: darker grouping band + branch guide in the
                     // parent's accent, stepping right with nesting depth.
-                    const int bandW = juce::jmin(4 + (depth - 1) * 6, 22);
+                    const int bandW = juce::jmin(4 + (depth - 1) * indent, 22);
                     g.setColour(fromU32(Col::folderBand).withAlpha(0.60f));
                     g.fillRect(0, laneY, bandW, trackH);
 
                     for (int d = 0; d < depth; ++d)
                     {
                         g.setColour(parentAccent.withAlpha(d == depth - 1 ? 0.50f : 0.28f));
-                        g.fillRect(2 + d * 6, laneY, 1, trackH);
+                        g.fillRect(2 + d * indent, laneY, 1, trackH);
                     }
                 }
             }
@@ -1063,22 +1462,42 @@ namespace ArrangementEditor
             onEngineClipSelectionCleared();
     }
 
-    bool ArrangementViewCore::applyTouchPanInertia()
+    void ArrangementViewCore::timelineDisplayFrame(double seconds)
+    {
+        if (m_touchNavigationArmed)
+        {
+            const double frames = m_previousTouchFrame > 0.0 && seconds > m_previousTouchFrame
+                ? juce::jlimit(0.06, 3.0, (seconds - m_previousTouchFrame) * 60.0) : 1.0;
+            m_previousTouchFrame = seconds;
+            if (!applyTouchPanInertia(frames))
+                stopTouchNavigation();
+        }
+        presentPendingZoom();
+       #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+        if (onDisplayFrame && juce::isApexAndroidFramePacingEnabled())
+            onDisplayFrame();
+       #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+        if (!m_touchNavigationArmed && !m_pendingZoom && juce::isApexViewportPreparationEnabled())
+            if (auto* cache = dynamic_cast<ViewportPaintCache*>(getCachedComponentImage()))
+                cache->prepareOutsideViewport();
+       #endif
+       #endif
+    }
+
+    void ArrangementViewCore::stopTouchNavigation() noexcept
+    {
+        m_touchNavigationArmed = false;
+        m_previousTouchFrame = 0.0;
+    }
+
+    bool ArrangementViewCore::applyTouchPanInertia(double frames)
     {
         auto* viewport = findParentComponentOfClass<juce::Viewport>();
         if (viewport == nullptr)
             return false;
 
-        // Scroll/gesture LOD must be activated only after REAL movement.
-        // Previously tapping/holding the arranger hid every waveform and
-        // rebuilding all clips on release caused a visible frame hitch.
-        // A stationary tap/hold now keeps full-detail paint and requires no
-        // unnecessary end-of-gesture renderer rebuild.
-
-        // ── Live two-finger gesture, sampled at 60 Hz ──
-        // Driving the pan/pinch from this timer instead of the irregular mouse
-        // event stream is what makes it feel like an Apple device: every frame
-        // advances by the same amount, no bursts, no stalls.
+        // Sample all contacts together at display time so a hardware event
+        // containing both fingers yields one coherent pinch.
         int touchCount = 0;
         int gestureAreaFingerCount = 0;
         juce::Point<float> firstTouch, secondTouch;
@@ -1147,6 +1566,9 @@ namespace ArrangementEditor
 
         if (touchCount >= 2)
         {
+            if (m_rubberBand.isVisible())
+                m_rubberBand.endDrag();
+            m_marqueePending = false;
             // A second finger changes the gesture owner from region editing
             // to navigation. Discard the uncommitted move rather than
             // allowing viewport pinch + clip drag in the same transaction.
@@ -1161,79 +1583,26 @@ namespace ArrangementEditor
             m_holdDragging = false;
             m_touchPanVelocityX = m_touchPanVelocityY = 0.0;
 
-            // SCREEN coordinates are stable across Viewport scrolling. Using
-            // content-local deltas fed scrolling back into itself (jitter).
-            const auto centreScreen = (firstTouch + secondTouch) * 0.5f;
-            const double sepX = std::abs((double) firstTouch.x - (double) secondTouch.x);
-            const double sepY = std::abs((double) firstTouch.y - (double) secondTouch.y);
-            if (! m_twoFingerGestureActive)
+            const auto a = viewport->getLocalPoint(nullptr, firstTouch);
+            const auto b = viewport->getLocalPoint(nullptr, secondTouch);
+            const TimelineZoomController::Point centre{ (a.x + b.x) * 0.5, (a.y + b.y) * 0.5 };
+            const TimelineZoomController::Point distance{ b.x - a.x, b.y - a.y };
+            if (!m_twoFingerGestureActive)
             {
-                ++m_touchGestureEpoch; // cancel any pending selected-clip tap menu
+                cancelOutstandingClipEdits();
                 m_twoFingerGestureActive = true;
-                m_lastTwoFingerPos = centreScreen;
-                m_lastPinchSepX = sepX;
-                m_lastPinchSepY = sepY;
+                m_zoomPinch.begin(centre, distance);
                 return true;
             }
 
-            const auto delta = centreScreen - m_lastTwoFingerPos;
-            const bool zoomingX = TouchNavigationMath::pinchReady(m_lastPinchSepX, sepX);
-            const bool zoomingY = TouchNavigationMath::pinchReady(m_lastPinchSepY, sepY);
-            if (delta.getDistanceFromOrigin() >= 1.0f || zoomingX || zoomingY)
-                ClipRenderCore::s_lightweightPaint.store(true, std::memory_order_relaxed);
-            const int maxX = juce::jmax(0, getWidth() - viewport->getViewWidth());
-            const int maxY = juce::jmax(0, getHeight() - viewport->getViewHeight());
-            viewport->setViewPosition(
-                TouchNavigationMath::panPosition(viewport->getViewPositionX(), delta.x, maxX),
-                TouchNavigationMath::panPosition(viewport->getViewPositionY(), delta.y, maxY));
-
-            // Horizontal spread = time zoom. Keep the musical time under the
-            // two-finger midpoint fixed rather than zooming toward song start.
-            // Compare to LAST APPLIED separation to catch slow pinches.
-            if (zoomingX)
-            {
-                const double oldPps = m_zoom.getPixelsPerSecond();
-                const double newPps = juce::jlimit(2.0, 4000.0,
-                    oldPps * TouchNavigationMath::pinchRatio(m_lastPinchSepX, sepX));
-                const double focusX = (double) getLocalPoint(nullptr, centreScreen.toInt()).x;
-                const double focusViewportX = focusX - viewport->getViewPositionX();
-                m_zoom.setPixelsPerSecond(newPps);
-                viewport->setViewPosition(
-                    TouchNavigationMath::zoomPosition(focusX, focusViewportX,
-                        newPps / juce::jmax(1.0, oldPps),
-                        juce::jmax(0, getWidth() - viewport->getViewWidth())),
-                    viewport->getViewPositionY());
-                m_lastPinchSepX = sepX;
-                repaint();
-            }
-
-            // Vertical spread = lane zoom; preserve the lane beneath fingers.
-            if (zoomingY)
-            {
-                const double oldH = m_zoom.getTrackHeightPx();
-                const double newH = juce::jlimit(24.0, 180.0,
-                    oldH * TouchNavigationMath::pinchRatio(m_lastPinchSepY, sepY));
-                const double focusY = (double) getLocalPoint(nullptr, centreScreen.toInt()).y;
-                const double focusViewportY = focusY - viewport->getViewPositionY();
-                const double contentTop = (double) arrangementContentTop();
-                m_zoom.setTrackHeightPx(newH);
-                const double newFocusY = contentTop + (focusY - contentTop) * (newH / oldH);
-                viewport->setViewPosition(viewport->getViewPositionX(),
-                    juce::jlimit(0, juce::jmax(0, getHeight() - viewport->getViewHeight()),
-                        juce::roundToInt(newFocusY - focusViewportY)));
-                m_lastPinchSepY = sepY;
-                repaint();
-            }
-
-            m_lastTwoFingerPos = centreScreen;
+            const auto scroll = viewport->getViewPosition();
+            queueZoom(m_zoomPinch.move(m_zoom, { (double)scroll.x, (double)scroll.y },
+                                       zoomLanes(), centre, distance, requestedZoom()), false);
             return true;
         }
 
-        // On 2 -> 1 fingers, acquire a new one-finger screen anchor rather
-        // than jumping to the obsolete single-finger pan origin.
+        // A remaining contact gets its own pan origin.
         m_twoFingerGestureActive = false;
-        m_lastPinchSepX = 0.0;
-        m_lastPinchSepY = 0.0;
 
         // Fingers lifted: close the gesture HERE. mouseUp is not reliable for
         // touch (a press that started on a clip never reaches the view), and a
@@ -1248,7 +1617,7 @@ namespace ArrangementEditor
             m_smoothedTouchValid = false;
 
             // A clip renderer owns clip-long-press dispatch on its OWN
-            // mouseUp. Do not open a second wheel from this polling timer,
+            // mouseUp. Do not open a second wheel from the display callback,
             // which sometimes ran before mouseUp and swallowed the menu.
             const auto endedHoldPos = m_holdLocalPos.toInt();
             const bool hadHoldGlow = m_holdActive;
@@ -1258,7 +1627,7 @@ namespace ArrangementEditor
                 repaint(endedHoldPos.x - 48, endedHoldPos.y - 48, 96, 96);
 
             // A stationary tap or a tiny digitizer jitter must NEVER enter
-            // inertial motion, even though this 60 Hz timer is already active.
+            // inertial motion, even though navigation is already active.
             const double swipeX = m_lastTouchPanPos.x - m_touchPanDownScreenPos.x;
             const double swipeY = m_lastTouchPanPos.y - m_touchPanDownScreenPos.y;
             if (swipeX * swipeX + swipeY * swipeY <= 24.0 * 24.0)
@@ -1288,15 +1657,15 @@ namespace ArrangementEditor
                 m_touchScrollActive = false;
                 m_touchPanVelocityX = m_touchPanVelocityY = 0.0;
                 m_smoothedTouchValid = false;
-                ClipRenderCore::s_lightweightPaint.store(false, std::memory_order_relaxed);
+
                 return false;
             }
             // One finger pans the timeline — anchored, with a 6 px slop so a
             // small nudge does not register, and the release velocity tracked
             // for the iOS momentum.
-            // Low-pass the touch position before using it: digitizers report
-            // ±1 px of noise on a nearly still finger, which is what made slow
-            // pans shake. The filter trades ~1 frame of lag for stability.
+            // Use one continuous filter for both axes on Android. A
+            // threshold bypass can alternate a stationary frame and a jump
+            // during a slow, steady drag.
             const auto localRaw = firstTouch; // screen-space; never shifts as the viewport pans
             if (! m_smoothedTouchValid)
             {
@@ -1305,7 +1674,25 @@ namespace ArrangementEditor
             }
             else
             {
-                m_smoothedTouchPos = m_smoothedTouchPos * 0.6f + localRaw * 0.4f;
+                double filterFrames = frames;
+               #if JUCE_ANDROID
+                bool legacyHorizontalFilter = false;
+                #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+                legacyHorizontalFilter = juce::isApexLegacyHorizontalFilterEnabled();
+                // Replay consecutive 60 Hz input samples independently of
+                // the emulator's rendering cadence.
+                if (juce::isApexSlowPanReplayEnabled())
+                    filterFrames = 1.0;
+                #endif
+               #else
+                constexpr bool legacyHorizontalFilter = true;
+               #endif
+                const auto retained = static_cast<float>(std::pow(0.6, filterFrames));
+                m_smoothedTouchPos.x = legacyHorizontalFilter
+                    ? TouchNavigationMath::followHorizontalPan(m_smoothedTouchPos.x, localRaw.x, retained)
+                    : TouchNavigationMath::smoothTouchPan(m_smoothedTouchPos.x, localRaw.x, retained);
+                m_smoothedTouchPos.y = TouchNavigationMath::smoothTouchPan(
+                    m_smoothedTouchPos.y, localRaw.y, retained);
             }
             const auto posScreen = m_smoothedTouchPos.toInt();
             const auto local = getLocalPoint(nullptr, posScreen).toFloat();
@@ -1334,7 +1721,6 @@ namespace ArrangementEditor
                 m_gestureStartViewX = viewport->getViewPositionX();
                 m_gestureStartViewY = viewport->getViewPositionY();
                 m_lastTouchPanPos    = posScreen;
-                m_lastTouchPanTimeMs = juce::Time::getMillisecondCounterHiRes();
                 m_touchPanVelocityX  = 0.0;
                 m_touchPanVelocityY  = 0.0;
 
@@ -1342,7 +1728,7 @@ namespace ArrangementEditor
 
                 // Long-press detection starts now.
                 m_holdLocalPos = local;
-                m_holdStartMs  = m_lastTouchPanTimeMs;
+                m_holdStartMs  = juce::Time::getMillisecondCounterHiRes();
                 m_holdActive   = false;
                 m_holdDragging = false;
                 return true;
@@ -1393,56 +1779,59 @@ namespace ArrangementEditor
                 return true;
             }
 
-            ClipRenderCore::s_lightweightPaint.store(true, std::memory_order_relaxed);
-            viewport->setViewPosition(
-                TouchNavigationMath::panPosition(m_gestureStartViewX,
-                    pos.x - m_touchPanDownScreenPos.x,
-                    juce::jmax(0, getWidth() - viewport->getViewWidth())),
-                TouchNavigationMath::panPosition(m_gestureStartViewY,
-                    pos.y - m_touchPanDownScreenPos.y,
-                    juce::jmax(0, getHeight() - viewport->getViewHeight())));
-
-            const auto nowMs = juce::Time::getMillisecondCounterHiRes();
-            const auto dtMs  = nowMs - m_lastTouchPanTimeMs;
-            if (dtMs > 0.0 && dtMs < 120.0)
+            // A one-finger drag pinned at an edge (or moving < 1 pixel)
+            // must not notify the viewport unnecessarily. A free axis can still scroll.
+            const int beforeX = viewport->getViewPositionX();
+            const int beforeY = viewport->getViewPositionY();
+            const int nextX = TouchNavigationMath::panPosition(m_gestureStartViewX,
+                pos.x - m_touchPanDownScreenPos.x,
+                juce::jmax(0, getWidth() - viewport->getViewWidth()));
+            const int nextY = TouchNavigationMath::panPosition(m_gestureStartViewY,
+                pos.y - m_touchPanDownScreenPos.y,
+                juce::jmax(0, getHeight() - viewport->getViewHeight()));
+            if (TouchNavigationMath::touchPanChangesViewport(beforeX, beforeY, nextX, nextY))
             {
-                const auto delta = pos - m_lastTouchPanPos;
-                m_touchPanVelocityX = 0.7 * m_touchPanVelocityX + 0.3 * (double) delta.x;
-                m_touchPanVelocityY = 0.7 * m_touchPanVelocityY + 0.3 * (double) delta.y;
+
+                viewport->setViewPosition(nextX, nextY);
             }
-            m_lastTouchPanPos    = pos;
-            m_lastTouchPanTimeMs = nowMs;
+           #if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+            if (juce::isApexSlowPanReplayEnabled())
+                juce::recordApexTouchPanForBenchmark(localRaw, viewport->getViewPosition());
+           #endif
+
+            const auto delta = pos - m_lastTouchPanPos;
+            const double retention = std::pow(0.7, frames);
+            const double weight = (1.0 - retention) / frames;
+            m_touchPanVelocityX = retention * m_touchPanVelocityX + weight * delta.x;
+            m_touchPanVelocityY = retention * m_touchPanVelocityY + weight * delta.y;
+            m_lastTouchPanPos = pos;
             return true;
         }
 
-        m_gestureIsPinch = false;
-
-        // Exponential decay per frame. 0.967 per 16 ms frame is the iOS
-        // UIScrollView "normal" deceleration (0.998 per ms) — the natural,
-        // long glide. 0.93 was stopping noticeably short.
-        m_touchPanVelocityX *= 0.967;
-        m_touchPanVelocityY *= 0.967;
-
+        constexpr double decay = 0.967;
+        const double retention = std::pow(decay, frames);
+        const double distance = decay * (1.0 - retention) / (1.0 - decay);
+        const auto before = viewport->getViewPosition();
+        const auto origin = m_zoom.origin({ (double)before.x, (double)before.y });
+        const double maxX = juce::jmax(0, getWidth() - viewport->getViewWidth());
+        const double maxY = juce::jmax(0, getHeight() - viewport->getViewHeight());
+        const TimelineZoomController::Point exact{
+            juce::jlimit(0.0, maxX, origin.x - distance * m_touchPanVelocityX),
+            juce::jlimit(0.0, maxY, origin.y - distance * m_touchPanVelocityY)
+        };
+        m_touchPanVelocityX *= retention;
+        m_touchPanVelocityY *= retention;
         if (std::abs(m_touchPanVelocityX) < 0.35 && std::abs(m_touchPanVelocityY) < 0.35)
-        {
-            // Gesture (and its momentum) finished: restore full detail and
-            // re-lay-out the clips once, not every frame.
-            const bool wasLightweight = ClipRenderCore::s_lightweightPaint.exchange(
-                false, std::memory_order_relaxed);
-            if (wasLightweight)
-            {
-                rebuildClipRenderers();
-                updateAutomationLayout();
-                repaint();
-            }
             return false;
-        }
 
-        const int maxX = juce::jmax(0, getWidth()  - viewport->getViewWidth());
-        const int maxY = juce::jmax(0, getHeight() - viewport->getViewHeight());
-        viewport->setViewPosition(
-            juce::jlimit(0, maxX, viewport->getViewPositionX() - juce::roundToInt(m_touchPanVelocityX)),
-            juce::jlimit(0, maxY, viewport->getViewPositionY() - juce::roundToInt(m_touchPanVelocityY)));
+        const juce::Point<int> requested{ juce::roundToInt(exact.x), juce::roundToInt(exact.y) };
+        if (requested != before)
+            viewport->setViewPosition(requested);
+        const auto actual = viewport->getViewPosition();
+        m_zoom.remember(exact, { (double)requested.x, (double)requested.y },
+                       { (double)actual.x, (double)actual.y });
+        if (exact.x <= 0.0 || exact.x >= maxX) m_touchPanVelocityX = 0.0;
+        if (exact.y <= 0.0 || exact.y >= maxY) m_touchPanVelocityY = 0.0;
         return true;
     }
 
@@ -1452,8 +1841,7 @@ namespace ArrangementEditor
         // Simply selecting a clip must not reuse a stale viewport anchor or
         // keep moving after finger-up (the reported timeline-flying bug).
         ++m_touchGestureEpoch;
-        if (m_inertiaTimer)
-            m_inertiaTimer->stopTimer();
+        stopTouchNavigation();
         m_touchScrollActive = false;
         m_smoothedTouchValid = false;
         m_holdActive = false;
@@ -1461,7 +1849,7 @@ namespace ArrangementEditor
         m_skipSlop = false;
         m_touchPanVelocityX = 0.0;
         m_touchPanVelocityY = 0.0;
-        ClipRenderCore::s_lightweightPaint.store(false, std::memory_order_relaxed);
+
     }
 
     void ArrangementViewCore::finishUnselectedClipTouchPan() noexcept
@@ -1475,14 +1863,14 @@ namespace ArrangementEditor
         {
             m_touchPanVelocityX = 0.0;
             m_touchPanVelocityY = 0.0;
-            if (m_inertiaTimer)
-                m_inertiaTimer->stopTimer();
+            stopTouchNavigation();
         }
     }
 
     void ArrangementViewCore::endTouchPanGesture()
     {
         m_touchScrollActive = false;
+        m_smoothedTouchValid = false;
 
         // Momentum only after a REAL swipe. A tiny nudge used to fling on a
         // spurious velocity spike, which is what made small movements jitter.
@@ -1493,24 +1881,19 @@ namespace ArrangementEditor
         if (realSwipe
             && (std::abs(m_touchPanVelocityX) > 1.0 || std::abs(m_touchPanVelocityY) > 1.0))
         {
-            if (! m_inertiaTimer)
-                m_inertiaTimer = std::make_unique<TouchPanInertiaTimer>(*this);
-            m_inertiaTimer->startTimerHz(60);
+            m_touchNavigationArmed = true;
         }
         else
         {
-            // The timer may have started on initial touch drag, *before*
-            // mouseUp. Ending with a non-fling must cancel that existing
-            // timer and its velocity, not merely decline to start a new one.
             m_touchPanVelocityX = m_touchPanVelocityY = 0.0;
-            if (m_inertiaTimer)
-                m_inertiaTimer->stopTimer();
-            ClipRenderCore::s_lightweightPaint.store(false, std::memory_order_relaxed);
+            stopTouchNavigation();
+
         }
     }
 
     void ArrangementViewCore::applyViewOnlyMode()
     {
+        if (m_viewOnlyMode) cancelOutstandingClipEdits();
         // Publish to the global flag FIRST: every clip renderer reads it live,
         // so the guard applies even to renderers not in the local list.
         ClipRenderCore::s_viewOnlyMode.store(m_viewOnlyMode, std::memory_order_relaxed);
@@ -1755,165 +2138,223 @@ namespace ArrangementEditor
         return snap != nullptr && !snap->empty();
     }
 
+    namespace
+    {
+        constexpr double masterPreviewHz = 25.0;
+        constexpr size_t maxMasterPreviewBins = 45000; // 30 minutes
+
+        double previewBinX(int64_t bin, double pixelsPerSecond) noexcept
+        {
+            return bin / masterPreviewHz * pixelsPerSecond;
+        }
+    }
+
     void ArrangementViewCore::recordMasterOutputPreview(
         double seconds, float leftPeak, float rightPeak, bool playing)
     {
+       #if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+        // A/B diagnostic only: never hide master output in normal playback/REC.
+        if (juce::isApexAndroidMasterPreviewBenchSuppressed())
+            return;
+       #endif
+        TimelinePaintMetrics::ScopedTimer updateTimer(
+            TimelinePaintMetrics::masterPreviewUpdateDurationNs);
+        TimelinePaintMetrics::inc(TimelinePaintMetrics::masterPreviewUpdateCalls);
         if (!playing || !std::isfinite(seconds) || seconds < 0.0)
         {
             m_masterPreviewWasPlaying = false;
             return;
         }
-        if (!m_masterPreviewWasPlaying)
-        {
-            // Each playback pass re-evaluates clips: a gain/limiter adjustment
-            // can eliminate previously observed clipping. No stale red marks.
+
+        const auto bin = static_cast<int64_t>(std::floor(seconds * masterPreviewHz));
+        const bool resetPreview = m_masterPreviewBins.empty() || !m_masterPreviewWasPlaying
+            || bin < m_masterPreviewBins.back().timeBin
+            || bin - m_masterPreviewBins.back().timeBin > 2500;
+        if (resetPreview)
             m_masterPreviewBins.clear();
-            // Keep old red clips until the playhead REVISITS that same bin.
-            // A safe sample at that position erases just that marker.
-        }
         m_masterPreviewWasPlaying = true;
-        constexpr double kPreviewHz = 25.0;
-        constexpr size_t kMaxBins = 45000; // 30 minutes, bounded on UI thread
-        const int64_t bin = (int64_t)std::floor(seconds * kPreviewHz);
-        if (!m_masterPreviewBins.empty())
-        {
-            const auto previous = m_masterPreviewBins.back().timeBin;
-            // Seek/rewind is a new listen pass. Never display old output
-            // values at a location that now belongs to another mix state.
-            if (bin < previous || bin - previous > 2500)
-            {
-                m_masterPreviewBins.clear();
-                // Seeking does not invalidate historical observed clipping.
-                // Replaying the same time bin safely clears the marker.
-            }
-        }
+
         const float l = std::isfinite(leftPeak) ? juce::jlimit(0.0f, 8.0f, leftPeak) : 0.0f;
         const float r = std::isfinite(rightPeak) ? juce::jlimit(0.0f, 8.0f, rightPeak) : 0.0f;
+        bool binChanged = true;
+        std::optional<int64_t> expiredBin;
         if (!m_masterPreviewBins.empty() && m_masterPreviewBins.back().timeBin == bin)
         {
-            m_masterPreviewBins.back().left = juce::jmax(m_masterPreviewBins.back().left, l);
-            m_masterPreviewBins.back().right = juce::jmax(m_masterPreviewBins.back().right, r);
+            auto& latest = m_masterPreviewBins.back();
+            binChanged = l > latest.left || r > latest.right;
+            latest.left = juce::jmax(latest.left, l);
+            latest.right = juce::jmax(latest.right, r);
         }
         else
         {
-            m_masterPreviewBins.push_back({bin, l, r});
-            while (m_masterPreviewBins.size() > kMaxBins)
-                m_masterPreviewBins.pop_front();
-        }
-        // Actual track-output clipping is observed during playback, never
-        // inferred from the source file or a static visual gain estimate.
-        // Attribute it only when EXACTLY ONE clip owns that track at this time;
-        // overlapping clips make attribution ambiguous.
-        if (m_engineTrackManager != nullptr)
-        {
-            const int masterOffset = m_engineTrackManager->hasMasterTrack() ? 1 : 0;
-            for (int index = 0; index < m_engineTrackManager->getNumTracks(); ++index)
+            m_masterPreviewBins.push_back({ bin, l, r });
+            if (m_masterPreviewBins.size() > maxMasterPreviewBins)
             {
-                auto* track = m_engineTrackManager->getTrack(index);
-                if (track == nullptr || track->isMaster())
-                    continue;
-                const ArrangementClipModel* active = nullptr;
-                int owners = 0;
-                for (const auto& candidate : m_clipState.allClips())
-                {
-                    const double duration = candidate.length
-                        * juce::jmax(0.01, (double)candidate.timePitch.stretchRatio);
-                    if (candidate.trackIndex == index + masterOffset
-                        && !candidate.muted && candidate.startTime <= seconds
-                        && seconds < candidate.startTime + duration)
-                    {
-                        active = &candidate;
-                        if (++owners > 1)
-                            break;
-                    }
-                }
-                if (owners != 1 || active == nullptr)
-                    continue;
-                const auto key = active->id.toString();
-                const float peak = juce::jmax(track->getPeakLevelLeft(), track->getPeakLevelRight());
-                // >1.0f, not >=1.0f: a brickwall limiter exactly at
-                // digital full-scale is NOT evidence of overshoot.
-                if (std::isfinite(peak) && peak > 1.0f)
-                    m_playbackClippedClipBins[key].insert(bin);
-                else if (auto it = m_playbackClippedClipBins.find(key);
-                         it != m_playbackClippedClipBins.end())
-                    it->second.erase(bin);
-                // The tick is a tiny read-only timeline overlay, not a
-                // cached waveform rewrite. Invalidate just the playhead
-                // vicinity of the owning clip while sampling the meter.
-                if (auto* renderer = findClipRendererFor(active->id))
-                    repaint(timeToScreenX(seconds) - 3,
-                            renderer->getY() + 15, 7, 14);
+                expiredBin = m_masterPreviewBins.front().timeBin;
+                m_masterPreviewBins.pop_front();
             }
         }
-        // Only the MASTER lane is invalidated, not the entire arrangement.
-        const int y = getLaneTopForIndex(0);
-        repaint(m_viewportScrollX, y,
-                juce::jmax(1, getViewportVisibleBounds().getWidth()),
-                juce::jmax(16, (int)m_zoom.getTrackHeightPx()));
+
+        const auto visible = getViewportVisibleBounds().withTrimmedTop(arrangementContentTop());
+        auto damage = visible;
+       #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+        if (getCachedComponentImage() != nullptr)
+            damage = damage.withX(0).withWidth(getWidth());
+       #endif
+        const auto pps = m_zoom.getPixelsPerSecond();
+        const int x = static_cast<int>(std::floor(previewBinX(bin, pps)));
+        const auto masterLane = damage.withY(getLaneTopForIndex(0))
+            .withHeight(m_zoom.getTrackHeightPx()).getIntersection(damage);
+        const auto repaintMaster = [this, visible](juce::Rectangle<int> dirty)
+        {
+            if (dirty.isEmpty())
+                return;
+            repaint(dirty);
+            dirty = dirty.getIntersection(visible);
+            if (dirty.isEmpty())
+                return;
+            TimelinePaintMetrics::inc(TimelinePaintMetrics::masterPreviewRepaintCalls);
+            TimelinePaintMetrics::inc(TimelinePaintMetrics::masterPreviewDirtyPixels,
+                static_cast<uint64_t>(dirty.getWidth()) * dirty.getHeight());
+        };
+
+        // A new pass removes the previous meter history. During a pass only
+        // the columns where a peak changed or expired need repainting.
+        if (resetPreview)
+            repaintMaster(masterLane);
+        else if (!masterLane.isEmpty())
+        {
+            if (binChanged)
+                repaintMaster(masterLane.getIntersection({ x - 1, masterLane.getY(),
+                                                           4, masterLane.getHeight() }));
+            if (expiredBin)
+            {
+                const int expiredX = static_cast<int>(std::floor(previewBinX(*expiredBin, pps)));
+                repaintMaster(masterLane.getIntersection({ expiredX - 1, masterLane.getY(),
+                                                           4, masterLane.getHeight() }));
+            }
+        }
+
+        if (m_engineTrackManager == nullptr)
+            return;
+
+        // Look for a clip only if the track clips or a previously observed
+        // marker in this bin may need clearing when it is heard again.
+        const bool binHasMarker = std::any_of(m_playbackClippedClipBins.begin(),
+            m_playbackClippedClipBins.end(), [bin](const auto& entry)
+            { return entry.second.find(bin) != entry.second.end(); });
+        const int masterOffset = m_engineTrackManager->hasMasterTrack() ? 1 : 0;
+        for (int index = 0; index < m_engineTrackManager->getNumTracks(); ++index)
+        {
+            auto* track = m_engineTrackManager->getTrack(index);
+            if (track == nullptr || track->isMaster())
+                continue;
+
+            const float peak = juce::jmax(track->getPeakLevelLeft(), track->getPeakLevelRight());
+            const bool clipped = std::isfinite(peak) && peak > 1.0f;
+            if (!clipped && !binHasMarker)
+                continue;
+
+            const ArrangementClipModel* active = nullptr;
+            int owners = 0;
+            for (const auto& candidate : m_clipState.allClips())
+            {
+                if (candidate.trackIndex != index + masterOffset
+                    || candidate.muted || candidate.startTime > seconds)
+                    continue;
+                const double duration = candidate.length
+                    * juce::jmax(0.01, static_cast<double>(candidate.timePitch.stretchRatio));
+                if (seconds < candidate.startTime + duration)
+                {
+                    active = &candidate;
+                    if (++owners > 1)
+                        break;
+                }
+            }
+
+            if (owners != 1 || active == nullptr)
+                continue;
+            bool markerChanged = false;
+            if (clipped)
+            {
+                markerChanged = m_playbackClippedClipBins[active->id].insert(bin).second;
+            }
+            else if (auto it = m_playbackClippedClipBins.find(active->id);
+                     it != m_playbackClippedClipBins.end())
+            {
+                markerChanged = it->second.erase(bin) > 0;
+                if (it->second.empty())
+                    m_playbackClippedClipBins.erase(it);
+            }
+            if (markerChanged)
+                if (auto* renderer = findClipRendererFor(active->id))
+                {
+                    const int y = juce::jmax(renderer->getY() + 17, visible.getY());
+                    repaint(damage.getIntersection({ x - 1, y, 4, 7 }));
+                }
+        }
     }
 
     void ArrangementViewCore::drawReadOnlyMasterPreview(juce::Graphics& g)
     {
+       #if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+        if (juce::isApexAndroidMasterPreviewBenchSuppressed())
+            return;
+       #endif
+        TimelinePaintMetrics::ScopedTimer paintTimer(
+            TimelinePaintMetrics::masterPreviewPaintDurationNs);
+        TimelinePaintMetrics::inc(TimelinePaintMetrics::masterPreviewPaintCalls);
         if (m_masterPreviewBins.empty() || m_engineTrackManager == nullptr
             || !m_engineTrackManager->hasMasterTrack())
             return;
 
-        const float laneH = m_zoom.getTrackHeightPx();
-        const float laneY = (float)getLaneTopForIndex(0);
-        const float top = laneY + 11.0f;
-        const float bottom = laneY + laneH - 11.0f;
-        if (bottom <= top)
+        const int laneHeight = m_zoom.getTrackHeightPx();
+        const int laneY = getLaneTopForIndex(0);
+        const auto visible = getViewportPaintBounds().withTrimmedTop(arrangementContentTop());
+        const auto dirty = visible.withY(laneY).withHeight(laneHeight)
+            .getIntersection(visible).getIntersection(g.getClipBounds());
+        if (dirty.isEmpty() || laneHeight <= 22)
             return;
 
-        const float centre = (top + bottom) * 0.5f;
-        const float half = (bottom - top) * 0.5f;
-        const int visibleLeft = m_viewportScrollX;
-        const int visibleRight = visibleLeft
-            + juce::jmax(1, getViewportVisibleBounds().getWidth());
+        juce::Graphics::ScopedSaveState clipToLane(g);
+        if (!g.reduceClipRegion(dirty))
+            return;
+
+        const float centre = laneY + laneHeight * 0.5f;
+        const float half = laneHeight * 0.5f - 11.0f;
+        const float top = centre - half;
         const double pps = m_zoom.getPixelsPerSecond();
+        const auto teal = juce::Colour(0xFF5DDAD0);
+        const auto waveform = teal.withAlpha(0.76f);
+        const auto clipping = juce::Colour(0xFFFF3B30);
+        g.setColour(teal.withAlpha(0.28f));
+        g.drawHorizontalLine(static_cast<int>(centre),
+                             static_cast<float>(dirty.getX()), static_cast<float>(dirty.getRight()));
+        g.setColour(waveform);
 
-        g.saveState();
-        // The master is part of the scrollable canvas, but this is painted
-        // above child components. Clip to the visible timeline BELOW both
-        // pinned toolbars so playback peaks never draw across their controls.
-        const int protectedTop = m_viewportScrollY + 80;
-        const int visibleTop = juce::jmax((int)laneY, protectedTop);
-        const int visibleBottom = (int)(laneY + laneH);
-        if (visibleBottom <= visibleTop)
-        {
-            g.restoreState();
-            return;
-        }
-        g.reduceClipRegion(juce::Rectangle<int>(
-            visibleLeft, visibleTop, visibleRight - visibleLeft,
-            visibleBottom - visibleTop));
-        g.setColour(juce::Colour(0xFF5DDAD0).withAlpha(0.28f));
-        g.drawHorizontalLine((int)centre, (float)visibleLeft, (float)visibleRight);
-
-        const int64_t firstBin = (int64_t)std::floor(visibleLeft / pps * 25.0) - 2;
+        const auto firstBin = static_cast<int64_t>(std::floor((dirty.getX() - 2) / pps * masterPreviewHz));
         const auto first = std::lower_bound(m_masterPreviewBins.begin(),
             m_masterPreviewBins.end(), firstBin,
             [](const MasterPreviewBin& item, int64_t query)
             { return item.timeBin < query; });
         for (auto it = first; it != m_masterPreviewBins.end(); ++it)
         {
-            const float x = (float)(it->timeBin / 25.0 * pps);
-            if (x > visibleRight + 2)
+            const float x = static_cast<float>(previewBinX(it->timeBin, pps));
+            if (x >= dirty.getRight())
                 break;
+            TimelinePaintMetrics::inc(TimelinePaintMetrics::masterPreviewBinsDrawn);
             const float left = juce::jmin(1.0f, it->left);
             const float right = juce::jmin(1.0f, it->right);
-            g.setColour(juce::Colour(0xFF5DDAD0).withAlpha(0.76f));
             g.fillRect(x, centre - left * half, 1.5f, left * half);
             g.fillRect(x, centre, 1.5f, right * half);
 
             if (it->left > 1.0f || it->right > 1.0f)
             {
-                g.setColour(juce::Colour(0xFFFF3B30));
-                g.fillRect(x, top, 2.0f, juce::jmax(3.0f, laneH * 0.125f));
+                g.setColour(clipping);
+                g.fillRect(x, top, 2.0f, juce::jmax(3.0f, laneHeight * 0.125f));
+                g.setColour(waveform);
             }
         }
-        g.restoreState();
     }
 
     void ArrangementViewCore::paintOverChildren(juce::Graphics& g)
@@ -1927,36 +2368,37 @@ namespace ArrangementEditor
         // plugin chain or audio mutation. Draw the observed stereo peak history.
         drawReadOnlyMasterPreview(g);
 
-        // n-Track-inspired playback history, sourced from REAL channel meters.
-        // No red tick before playback; every new playback pass clears history.
-        // Display only the single clip owning a clipping track, never all the
-        // source-file peaks or other clips sharing an overlapping track.
+        // Playback clipping history comes from channel meters when a single
+        // clip owns the playing track. Draw only ticks in the dirty area.
         if (!m_playbackClippedClipBins.empty())
         {
-            const auto visible = getViewportVisibleBounds();
-            const auto pps = m_zoom.getPixelsPerSecond();
-            const auto leftBin = (int64_t)std::floor(m_viewportScrollX / pps * 25.0);
-            const auto rightBin = (int64_t)std::ceil(
-                (m_viewportScrollX + visible.getWidth()) / pps * 25.0);
-            const int protectedTop = m_viewportScrollY + 80;
-            g.setColour(juce::Colour(0xFFFF3B30));
-            for (const auto& entry : m_playbackClippedClipBins)
+            const auto visible = getViewportPaintBounds().withTrimmedTop(arrangementContentTop());
+            const auto dirty = visible.getIntersection(g.getClipBounds());
+            if (!dirty.isEmpty())
             {
-                const juce::Uuid id(entry.first);
-                const auto* clip = m_clipState.findClip(id);
-                auto* renderer = findClipRendererFor(id);
-                if (clip == nullptr || renderer == nullptr)
-                    continue;
-                const auto bounds = renderer->getBounds();
-                const int top = juce::jmax(bounds.getY() + 17, protectedTop);
-                if (top >= bounds.getBottom())
-                    continue;
-                for (auto it = entry.second.lower_bound(leftBin);
-                     it != entry.second.end() && *it <= rightBin; ++it)
+                const auto pps = m_zoom.getPixelsPerSecond();
+                const auto firstBin = static_cast<int64_t>(
+                    std::floor((dirty.getX() - 2) / pps * masterPreviewHz));
+                const auto lastBin = static_cast<int64_t>(
+                    std::ceil(dirty.getRight() / pps * masterPreviewHz));
+                g.setColour(juce::Colour(0xFFFF3B30));
+                for (const auto& entry : m_playbackClippedClipBins)
                 {
-                    const float x = (float)((double)(*it) / 25.0 * pps);
-                    if (x >= bounds.getX() && x < bounds.getRight())
-                        g.fillRect(x, (float)top, 2.0f, 6.0f);
+                    const auto* renderer = findClipRendererFor(entry.first);
+                    if (renderer == nullptr)
+                        continue;
+                    const auto bounds = renderer->getBounds();
+                    const int top = juce::jmax(bounds.getY() + 17, visible.getY());
+                    if (top >= bounds.getBottom() || top >= dirty.getBottom()
+                        || top + 6 <= dirty.getY() || !bounds.intersects(dirty.expanded(2, 0)))
+                        continue;
+                    for (auto it = entry.second.lower_bound(firstBin);
+                         it != entry.second.end() && *it <= lastBin; ++it)
+                    {
+                        const float x = static_cast<float>(previewBinX(*it, pps));
+                        if (x >= bounds.getX() && x < bounds.getRight())
+                            g.fillRect(x, static_cast<float>(top), 2.0f, 6.0f);
+                    }
                 }
             }
         }
@@ -1967,6 +2409,15 @@ namespace ArrangementEditor
         if (m_drag.active)
             drawGhost(g);
 
+       #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+        if (m_paintingViewportBackground)
+            return;
+       #endif
+        paintTimelineForeground(g);
+    }
+
+    void ArrangementViewCore::paintTimelineForeground(juce::Graphics& g)
+    {
         const int x = timeToScreenX(m_playheadTimeSeconds);
         if (x >= 0 && x <= getWidth())
         {
@@ -2033,13 +2484,169 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::resized()
     {
+        if (m_applyingZoom)
+            return;
         updatePinnedViewportControls();
-
-        rebuildClipRenderers();
+        updateClipRendererVisibility();
         updateAutomationLayout();
     }
 
-    void ArrangementViewCore::updatePinnedViewportControls()
+    TimelineZoomController::Lanes ArrangementViewCore::zoomLanes() const noexcept
+    {
+        return { arrangementContentTop(), m_zoom.getTrackHeightPx(),
+                 getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels };
+    }
+
+    TimelineZoomController::Scale ArrangementViewCore::requestedZoom() const noexcept
+    {
+        return m_pendingZoom ? m_pendingZoom->scale : m_zoom.scale();
+    }
+
+    TimelineZoomController::Point ArrangementViewCore::zoomFocus(const juce::MouseEvent& event) const
+    {
+        if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+        {
+            const auto p = event.getEventRelativeTo(viewport).position;
+            return { p.x, p.y };
+        }
+        return {};
+    }
+
+    void ArrangementViewCore::zoomTo(TimelineZoomController::Scale scale,
+                                      TimelineZoomController::Point focus, bool nextFrame)
+    {
+        const auto viewport = findParentComponentOfClass<juce::Viewport>();
+        const auto actual = viewport ? viewport->getViewPosition() : juce::Point<int>();
+        scale = TimelineZoomController::clamp(scale, requestedZoom());
+        const auto anchor = TimelineZoomController::capture(m_zoom.scale(),
+            m_zoom.origin({ (double)actual.x, (double)actual.y }), focus, zoomLanes());
+        queueZoom({ scale, anchor, focus,
+                    scale.pixelsPerSecond != m_zoom.getPixelsPerSecond(),
+                    TimelineZoomController::displayHeight(scale.laneHeight) != m_zoom.getTrackHeightPx() },
+                  nextFrame);
+    }
+
+    void ArrangementViewCore::zoomStep(bool vertical, bool in)
+    {
+        const auto viewport = findParentComponentOfClass<juce::Viewport>();
+        auto scale = requestedZoom();
+        const double factor = vertical ? 1.15 : 1.25;
+        (vertical ? scale.laneHeight : scale.pixelsPerSecond) *= in ? factor : 1.0 / factor;
+        zoomTo(scale, { viewport ? viewport->getViewWidth() * 0.5 : 0.0,
+                        viewport ? viewport->getViewHeight() * 0.5 : 0.0 });
+    }
+
+    void ArrangementViewCore::zoomScrollbar(bool vertical, bool startEdge, double ratio,
+                                             TimelineZoomController::Scale reference,
+                                             TimelineZoomController::Point origin)
+    {
+        const auto viewport = findParentComponentOfClass<juce::Viewport>();
+        if (!viewport || !std::isfinite(ratio) || ratio <= 0.0)
+            return;
+        auto target = requestedZoom();
+        (vertical ? target.laneHeight : target.pixelsPerSecond)
+            = ratio * (vertical ? reference.laneHeight : reference.pixelsPerSecond);
+        const TimelineZoomController::Point focus{
+            !vertical && startEdge ? (double)viewport->getViewWidth() : 0.0,
+             vertical && startEdge ? (double)viewport->getViewHeight() : 0.0
+        };
+        auto lanes = zoomLanes();
+        const int takeCount = lanes.takePixels / DAW::TrackPlaylistInlineLayoutCore::takeHeightForTrackHeight(lanes.trackHeight);
+        reference = TimelineZoomController::clamp(reference, m_zoom.scale());
+        lanes.trackHeight = TimelineZoomController::displayHeight(reference.laneHeight);
+        lanes.takePixels = takeCount * DAW::TrackPlaylistInlineLayoutCore::takeHeightForTrackHeight(lanes.trackHeight);
+        queueZoom({ TimelineZoomController::clamp(target, requestedZoom()),
+                    TimelineZoomController::capture(reference, origin, focus, lanes),
+                    focus, !vertical, vertical }, false);
+    }
+
+    void ArrangementViewCore::queueZoom(TimelineZoomController::Request request, bool nextFrame)
+    {
+        if (m_applyingZoom || !std::isfinite(request.focus.x) || !std::isfinite(request.focus.y))
+            return;
+
+        m_pendingZoom = request;
+        if (!nextFrame || getPeer() == nullptr || !isShowing())
+            presentPendingZoom();
+    }
+
+    void ArrangementViewCore::presentPendingZoom()
+    {
+        if (!m_pendingZoom || m_applyingZoom)
+            return;
+
+        TimelinePaintMetrics::ScopedTimer zoomTimer(TimelinePaintMetrics::viewportZoomDurationNs);
+        auto request = *m_pendingZoom;
+        m_pendingZoom.reset();
+        if (m_drag.active || m_drag.pending || m_rubberBand.isVisible())
+            return;
+
+        const auto viewport = findParentComponentOfClass<juce::Viewport>();
+        const auto start = viewport ? viewport->getViewPosition() : juce::Point<int>();
+        const auto exactStart = m_zoom.origin({ (double)start.x, (double)start.y });
+        const auto oldHeight = m_zoom.getTrackHeightPx();
+        const auto oldScale = m_zoom.getPixelsPerSecond();
+        m_zoom.apply(request.scale);
+        request.scale = m_zoom.scale();
+        const bool heightChanged = oldHeight != m_zoom.getTrackHeightPx();
+        const bool scaleChanged = heightChanged || oldScale != m_zoom.getPixelsPerSecond();
+        if (!scaleChanged && !request.projectX && !request.projectY)
+            return;
+
+        auto exact = exactStart;
+        auto projected = start;
+        {
+            const juce::ScopedValueSetter<bool> transaction(m_applyingZoom, true);
+            if (scaleChanged && onZoomLayout)
+                onZoomLayout(heightChanged);
+            if (viewport != nullptr)
+            {
+                exact = TimelineZoomController::projectOrigin(request, zoomLanes(), exactStart,
+                    { (double)(getWidth() - viewport->getViewWidth()),
+                      (double)(getHeight() - viewport->getViewHeight()) });
+                projected = { juce::roundToInt(exact.x), juce::roundToInt(exact.y) };
+                if (projected != viewport->getViewPosition())
+                    viewport->setViewPosition(projected);
+            }
+        }
+
+        const auto actual = viewport ? viewport->getViewPosition() : juce::Point<int>();
+        m_zoom.remember(exact, { (double)projected.x, (double)projected.y },
+                       { (double)actual.x, (double)actual.y });
+        if (scaleChanged)
+        {
+            TimelinePaintMetrics::inc(TimelinePaintMetrics::arrangementZoomUpdates);
+            m_viewportScrollX = actual.x;
+            m_viewportScrollY = actual.y;
+            updatePinnedViewportControls(heightChanged || actual.y != start.y);
+            m_ruler.setScrollOffsetX(actual.x);
+            updateClipRendererVisibility(heightChanged ? ClipBoundsUpdate::all : ClipBoundsUpdate::time);
+            updateAutomationLayout(heightChanged);
+           #if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+            if (viewport != nullptr && m_touchNavigationArmed)
+                juce::noteApexTimelineMotion(*viewport);
+           #endif
+            repaint(getViewportVisibleBounds());
+        }
+        else
+            setViewportScrollOffset(actual.x, actual.y);
+
+        if ((scaleChanged || start != actual) && onZoomPresented)
+            onZoomPresented();
+    }
+
+    void ArrangementViewCore::setCompactPhoneHeader(bool compact)
+    {
+        if (m_compactPhoneHeader == compact) return;
+        m_compactPhoneHeader = compact;
+        updatePinnedViewportControls(true);
+        m_clipVisibilityGuard = {};
+        updateClipRendererVisibility(ClipBoundsUpdate::all);
+        updateAutomationLayout();
+        repaint();
+    }
+
+    void ArrangementViewCore::updatePinnedViewportControls(bool restack)
     {
         const auto viewportWidth = [this]() -> int
         {
@@ -2049,14 +2656,15 @@ namespace ArrangementEditor
         }();
 
         int w = getWidth();
-        int toolbarH = 48;
-        int rulerH = 32;
+        const int toolbarH = DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
+        const int rulerH = DAW::mobile::arrangementRulerHeight(m_compactPhoneHeader);
 
         // This is an explicit occlusion boundary for all scrollable content.
         // It moves with the pinned controls in content coordinates, therefore
         // the Viewport presents it at a fixed screen-space top edge.
         m_headerClipGuard.setBounds(m_viewportScrollX, m_viewportScrollY,
                                     viewportWidth, toolbarH + rulerH);
+        m_toolbar.setVisible(!m_compactPhoneHeader);
         m_toolbar.setBounds(m_viewportScrollX, m_viewportScrollY, juce::jmax(120, viewportWidth - 140), toolbarH);
 
         // Lock button (horizontal lock) — sits left of piano roll button
@@ -2064,6 +2672,11 @@ namespace ArrangementEditor
 
         // Free View Mode button — sits left of the lock button
         m_viewOnlyBtnBounds = juce::Rectangle<int>(m_viewportScrollX + viewportWidth - 144, m_viewportScrollY + 10, 28, 28);
+        if (m_compactPhoneHeader)
+        {
+            m_lockBtnBounds = {};
+            m_viewOnlyBtnBounds = {};
+        }
 
         // Shield over the pinned-button cluster: clips scroll underneath it,
         // so without this they swallow the clicks meant for the buttons.
@@ -2075,13 +2688,17 @@ namespace ArrangementEditor
         // The hidden Piano Roll must not leave a transparent mouse/touch
         // interception region. Shield only the two active buttons (Free View
         // and Lock), preserving the right-hand arranger interaction area.
-        m_headerButtonShield->setBounds(m_viewportScrollX + viewportWidth - 152,
-                                        m_viewportScrollY + 6, 80, 36);
-        m_headerButtonShield->toFront(false);
-        m_pianoRollBtn.toFront(false);
+        m_headerButtonShield->setVisible(!m_compactPhoneHeader);
+        m_headerButtonShield->setBounds(m_compactPhoneHeader ? juce::Rectangle<int>{}
+            : juce::Rectangle<int>(m_viewportScrollX + viewportWidth - 152, m_viewportScrollY + 6, 80, 36));
+        if (restack)
+        {
+            m_headerButtonShield->toFront(false);
+            m_pianoRollBtn.toFront(false);
+        }
 
         // Keep Piano Roll code intact but hide/disable its actual widget.
-        if (DAW::BeatMakingFeaturePolicy::kPianoRollEnabled)
+        if (DAW::BeatMakingFeaturePolicy::kPianoRollEnabled && !m_compactPhoneHeader)
         {
             m_pianoRollBtn.setBounds(m_viewportScrollX + viewportWidth - 56, m_viewportScrollY + 10, 48, 28);
             m_pianoRollBtn.setVisible(true);
@@ -2100,15 +2717,30 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::setViewportScrollOffset(int scrollX, int scrollY)
     {
+        if (m_applyingZoom)
+            return;
+        auto* viewport = findParentComponentOfClass<juce::Viewport>();
+       #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+        if (viewport != nullptr)
+            juce::setApexTimelineViewport(*viewport, arrangementContentTop());
+       #endif
+        m_zoom.observeScroll({ (double)scrollX, (double)scrollY });
         scrollX = juce::jmax(0, scrollX);
         scrollY = juce::jmax(0, scrollY);
 
         if (m_viewportScrollX == scrollX && m_viewportScrollY == scrollY)
             return;
 
+        const bool verticalMoved = m_viewportScrollY != scrollY;
+        const bool horizontalMoved = m_viewportScrollX != scrollX;
         m_viewportScrollX = scrollX;
         m_viewportScrollY = scrollY;
-        m_ruler.setScrollOffsetX(scrollX);
+        m_ruler.setScrollOffsetX(scrollX, horizontalMoved);
+
+       #if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+        if (m_touchNavigationArmed && viewport != nullptr)
+            juce::noteApexTimelineMotion(*viewport);
+       #endif
 
         TimelinePaintMetrics::inc(TimelinePaintMetrics::arrangementScrollEvents);
         const juce::ScopedValueSetter<bool> scrollGuard(m_inViewportScroll, true);
@@ -2117,13 +2749,14 @@ namespace ArrangementEditor
         // existing clip components are eligible to paint.  It is not a
         // structural resize: clip models, bounds, automation layout, and
         // renderer ownership remain unchanged.
-        updatePinnedViewportControls();
+        updatePinnedViewportControls(verticalMoved);
         updateClipRendererVisibility();
 
-        // Repaint only the viewport-visible content region.  JUCE coalesces
-        // this with the Viewport's exposed-area invalidation, while keeping
-        // the culling/LOD decisions above authoritative.  Unchanged clip
-        // renderers are not individually invalidated by a pure translation.
+        // Moving the viewed JUCE component already invalidates the viewport.
+        // A detached arranger can still receive an explicit offset in tests.
+        if (viewport != nullptr)
+            if (viewport->getViewPosition() == juce::Point<int>(scrollX, scrollY))
+                return;
         const auto visibleRepaint = getViewportVisibleBounds().getIntersection(getLocalBounds());
         if (!visibleRepaint.isEmpty())
         {
@@ -2259,8 +2892,15 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::setTempoBpm(double bpm)
     {
-        m_tempoBpm = juce::jmax(1.0, bpm);
-        m_ruler.setTempo(m_tempoBpm);
+        bpm = juce::jmax(1.0, bpm);
+        if (m_tempoBpm == bpm)
+            return;
+        m_tempoBpm = bpm;
+        m_ruler.setTempo(bpm);
+       #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+        if (getCachedComponentImage() != nullptr)
+            repaint(); // Regenerate the body grid at the new tempo.
+       #endif
     }
 
     void ArrangementViewCore::rebuildClipRenderers()
@@ -2285,6 +2925,7 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::rebuildClipRenderersInternal()
     {
+        TimelinePaintMetrics::inc(TimelinePaintMetrics::arrangementRendererRebuilds);
         std::set<juce::Uuid> liveClipIds;
         for (const auto& clip : m_clipState.allClips())
             liveClipIds.insert(clip.id);
@@ -2310,7 +2951,7 @@ namespace ArrangementEditor
         if (!m_clipAuditionSoloId.isNull()
             && m_clipState.findClip(m_clipAuditionSoloId) == nullptr)
         {
-            m_clipAuditionSoloId = {};
+            m_clipAuditionSoloId = juce::Uuid::null();
             juce::ScopedValueSetter<bool> guard(m_syncingArrangementToEngine, true);
             for (const auto& model : m_clipState.allClips())
                 syncClipToEngine(model);
@@ -2342,36 +2983,38 @@ namespace ArrangementEditor
             m_waveformLoadTimer->startTimer(16);  // ~60 FPS
     }
 
-    void ArrangementViewCore::upsertClipRenderer(const juce::Uuid& clipId)
+    juce::Rectangle<int> ArrangementViewCore::projectClipBounds(const ArrangementClipModel& clip) const
     {
-        auto* clip = m_clipState.findClip(clipId);
-        if (clip == nullptr)
-            return;
-
-        int toolbarH = 48;
-        int rulerH = 32;
         int trackH = (int)m_zoom.getTrackHeightPx();
 
-        int x = timeToScreenX(clip->startTime);
-        int w = (int)(clip->visualLength() * m_zoom.getPixelsPerSecond());
-        w = juce::jmax(4, w);
-        int y = getLaneTopForIndex(clip->trackIndex);
+        int x = timeToScreenX(clip.startTime);
+        const int w = juce::jmax(4, timeToScreenX(clip.visualLength()));
+        int y = getLaneTopForIndex(clip.trackIndex);
         int h = trackH - 2;
 
         // Collapsed folder: keep the renderer alive but park it offscreen so
         // expanding the folder restores every clip instantly. laneIndex 0 is
         // the MASTER lane; regular tracks sit at laneIndex = index + offset.
-        if (m_engineTrackManager != nullptr)
+        if (m_engineTrackManager != nullptr && !m_collapsedFolderIds.empty())
         {
             const int masterOffset = m_engineTrackManager->hasMasterTrack() ? 1 : 0;
-            if (clip->trackIndex >= masterOffset)
-                if (auto* track = m_engineTrackManager->getTrack(clip->trackIndex - masterOffset))
+            if (clip.trackIndex >= masterOffset)
+                if (auto* track = m_engineTrackManager->getTrack(clip.trackIndex - masterOffset))
                     if (isTrackHiddenByCollapsedFolder(track))
                     {
                         y = -100000;
                         h = 1;
                     }
         }
+
+        return { x, y, w, h };
+    }
+
+    void ArrangementViewCore::upsertClipRenderer(const juce::Uuid& clipId)
+    {
+        auto* clip = m_clipState.findClip(clipId);
+        if (clip == nullptr)
+            return;
 
         DAW::AudioFileManager::CachedAudioHandle cachedAudio;
         bool hasEngineAudioOwner = false;
@@ -2385,14 +3028,17 @@ namespace ArrangementEditor
             }
         }
 
-        const juce::Rectangle<int> targetBounds(x, y, w, h);
+        const auto targetBounds = projectClipBounds(*clip);
 
         if (auto* renderer = findClipRendererFor(clipId))
         {
             renderer->updateClipData(*clip);
             renderer->setCachedAudioHandle(cachedAudio, !hasEngineAudioOwner);
             if (renderer->getBounds() != targetBounds)
+            {
+                m_clipVisibilityGuard = {};
                 renderer->setBounds(targetBounds);
+            }
             renderer->setSelected(m_selection.isSelected(clip->id));
             renderer->setSoloActive(!m_clipAuditionSoloId.isNull()
                 && clip->id == m_clipAuditionSoloId);
@@ -2432,7 +3078,7 @@ namespace ArrangementEditor
                     {
                         if (id == clipUuid) continue;
                         if (auto* other = m_clipState.findClip(id))
-                            preEdit->push_back(*other);
+                            if (!other->locked) preEdit->push_back(*other);
                     }
                 }
             }
@@ -2503,6 +3149,7 @@ namespace ArrangementEditor
                                 const auto& original = (*preEdit)[i];
                                 if (auto* other = m_clipState.findClip(original.id))
                                 {
+                                    if (other->locked) continue;
                                     auto changed = ClipGroupEditCore::apply(original, kind, dx, stretch);
                                     changed.bumpWaveformVisualVersion();
                                     {
@@ -2539,17 +3186,26 @@ namespace ArrangementEditor
             {
             public:
                 QuickGainPopup(ArrangementViewCore& v, juce::Uuid anchorId)
-                    : view(v), uuid(anchorId)
+                    : view(v), safeView(&v), uuid(anchorId)
                 {
-                    setSize(154, 183);
+                    setSize(184, 220);
                     title.setText("Clip Volume", juce::dontSendNotification);
                     title.setJustificationType(juce::Justification::centred);
-                    title.setFont(juce::Font("Segoe UI", 12.0f, juce::Font::bold));
+                    title.setFont(juce::Font(juce::FontOptions(13.f, juce::Font::bold)));
+                    title.setColour(juce::Label::textColourId, DAW::Theme::getInstance().apex.color.textPrimary);
                     addAndMakeVisible(title);
 
                     knob.setSliderStyle(juce::Slider::RotaryVerticalDrag);
-                    knob.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 80, 20);
-                    knob.setRange(-60.0, 12.0, 0.0);
+                    knob.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 110, 26);
+                    const auto& colours = DAW::Theme::getInstance().apex.color;
+                    knob.setColour(juce::Slider::textBoxTextColourId, colours.textPrimary);
+                    knob.setColour(juce::Slider::textBoxBackgroundColourId, colours.deepestA);
+                    knob.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+                    knob.setColour(juce::Slider::textBoxHighlightColourId, colours.magenta.withAlpha(0.3f));
+                    knob.setRange(-60.0, 12.0, 0.1);
+                    knob.setSkewFactorFromMidPoint(0.0);
+                    knob.setRotaryParameters(juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+                    knob.setLookAndFeel(&DAW::phoneui::clipGainLook());
                     knob.textFromValueFunction = [](double v)
                     {
                         return juce::String(v, 1) + " dB";
@@ -2558,13 +3214,14 @@ namespace ArrangementEditor
                     knob.addListener(this);
                     addAndMakeVisible(knob);
 
-                    normalizeBtn.setButtonText("N");
+                    normalizeBtn.setButtonText("Normalize: Off");
                     normalizeBtn.setTooltip("Normalize / Revert Normalize (synced with Clip Properties)");
                     normalizeBtn.setColour(juce::TextButton::buttonOnColourId,
                                            juce::Colour(0xFF2FC58C));
                     normalizeBtn.setClickingTogglesState(false);
                     normalizeBtn.onClick = [this]
                     {
+                        if (!safeView) return;
                         // Finish any in-progress gain gesture before N resets
                         // clip gain to 1x. An old popup baseline must NEVER
                         // undo that reset when the popup closes.
@@ -2577,7 +3234,7 @@ namespace ArrangementEditor
 
                     normalizeLabel.setJustificationType(juce::Justification::centredLeft);
                     normalizeLabel.setFont(juce::Font(juce::FontOptions(11.0f)));
-                    addAndMakeVisible(normalizeLabel);
+                    // State is shown by the custom Normalize control itself.
                     captureBaseline();
                     refreshNormalizeButton();
                     startTimerHz(10);
@@ -2587,35 +3244,35 @@ namespace ArrangementEditor
                 {
                     stopTimer();
                     knob.removeListener(this);
-                    commitGainGesture();
+                    knob.setLookAndFeel(nullptr);
+                    if (safeView) commitGainGesture();
                 }
 
                 void resized() override
                 {
-                    auto area = getLocalBounds().reduced(6);
-                    title.setBounds(area.removeFromTop(21));
-                    auto footer = area.removeFromBottom(34);
+                    auto area = getLocalBounds().reduced(8);
+                    title.setBounds(area.removeFromTop(24));
+                    normalizeBtn.setBounds(area.removeFromBottom(48));
                     knob.setBounds(area);
-                    normalizeBtn.setBounds(footer.removeFromLeft(31).reduced(1));
-                    normalizeLabel.setBounds(footer.reduced(2, 0));
                 }
 
             private:
                 void refreshNormalizeButton()
                 {
+                    if (!safeView) return;
                     const bool valid = view.m_engineAudioFiles != nullptr
                         && view.m_engineClipManager != nullptr
                         && view.m_clipState.findClip(uuid) != nullptr;
                     const bool normalized = valid && view.isClipPeakNormalized(uuid);
                     normalizeBtn.setEnabled(valid);
                     normalizeBtn.setToggleState(normalized, juce::dontSendNotification);
-                    normalizeLabel.setText(normalized ? "Normalized" : "Normalize",
-                                            juce::dontSendNotification);
+                    normalizeBtn.setButtonText(normalized ? "Normalize: On" : "Normalize: Off");
                 }
 
                 void captureBaseline()
                 {
                     before.clear();
+                    if (!safeView) return;
                     if (auto* c = view.m_clipState.findClip(uuid))
                     {
                         const float engineGain = view.getCanonicalClipGain(uuid);
@@ -2635,7 +3292,7 @@ namespace ArrangementEditor
 
                 void commitGainGesture()
                 {
-                    if (!gainGestureTouched || before.empty())
+                    if (!safeView || !gainGestureTouched || before.empty())
                         return;
                     std::vector<std::pair<juce::Uuid, float>> after;
                     bool changed = false;
@@ -2647,7 +3304,7 @@ namespace ArrangementEditor
                         after.emplace_back(entry.first, gain);
                         changed = changed || std::abs(gain - entry.second) > 1.0e-5f;
                     }
-                    if (!changed) return;
+                    if (!changed) { gainGestureTouched = false; return; }
                     auto apply = [&v = view](const std::vector<std::pair<juce::Uuid, float>>& values)
                     {
                         {
@@ -2673,9 +3330,23 @@ namespace ArrangementEditor
                     gainGestureTouched = false;
                 }
 
+                void sliderDragStarted(juce::Slider* slider) override
+                {
+                    if (slider != &knob || !safeView) return;
+                    commitGainGesture();
+                    captureBaseline();
+                }
+
+                void sliderDragEnded(juce::Slider* slider) override
+                {
+                    if (slider != &knob || !safeView) return;
+                    commitGainGesture();
+                    captureBaseline();
+                }
+
                 void sliderValueChanged(juce::Slider* slider) override
                 {
-                    if (slider != &knob || before.empty())
+                    if (!safeView || slider != &knob || before.empty())
                         return;
                     gainGestureTouched = true;
                     const float deltaDb = (float)knob.getValue() - initialDb;
@@ -2704,9 +3375,11 @@ namespace ArrangementEditor
 
                 void timerCallback() override
                 {
-                    if (view.m_clipState.findClip(uuid) == nullptr)
+                    if (!safeView || view.m_clipState.findClip(uuid) == nullptr)
                     {
                         stopTimer();
+                        knob.setEnabled(false);
+                        normalizeBtn.setEnabled(false);
                         return;
                     }
                     refreshNormalizeButton();
@@ -2721,17 +3394,19 @@ namespace ArrangementEditor
                 }
 
                 ArrangementViewCore& view;
+                juce::Component::SafePointer<ArrangementViewCore> safeView;
                 juce::Uuid uuid;
                 juce::Slider knob;
                 juce::Label title, normalizeLabel;
-                juce::TextButton normalizeBtn;
+                DAW::phoneui::ToolButton normalizeBtn;
                 float initialDb = 0.0f;
                 bool gainGestureTouched = false;
                 std::vector<std::pair<juce::Uuid, float>> before;
             };
 
             auto popup = std::make_unique<QuickGainPopup>(*this, clipUuid);
-            juce::CallOutBox::launchAsynchronously(std::move(popup), anchor->getScreenBounds(), nullptr);
+            auto& callout = juce::CallOutBox::launchAsynchronously(std::move(popup), anchor->getScreenBounds(), nullptr);
+            callout.setLookAndFeel(&DAW::phoneui::clipGainLook());
         };
 
         rendererPtr->onMuteButtonClicked = [this, clipUuid]()
@@ -2841,6 +3516,30 @@ namespace ArrangementEditor
             repaint();
         };
 
+        rendererPtr->onEditCancel = [this, preEdit]()
+        {
+            const auto before = std::move(*preEdit);
+            preEdit->clear();
+            std::set<int> tracks;
+            {
+                juce::ScopedValueSetter<bool> syncGuard(m_syncingArrangementToEngine, true);
+                for (const auto& original : before)
+                    if (auto* current = m_clipState.findClip(original.id))
+                    {
+                        *current = original;
+                        current->bumpWaveformVisualVersion();
+                        m_clipState.updateClip(*current);
+                        syncClipToEngine(*current);
+                        tracks.insert(current->trackIndex);
+                    }
+            }
+            for (int track : tracks) refreshAutoCrossfadesForTrack(track);
+            for (const auto& original : before) upsertClipRenderer(original.id);
+            m_activeClipEditInfo.clear();
+            if (onClipEditInfoChanged) onClipEditInfoChanged({});
+            repaint();
+        };
+
         rendererPtr->onEditCommit = [this, preEdit]()
         {
             m_activeClipEditInfo.clear();
@@ -2902,6 +3601,7 @@ namespace ArrangementEditor
         };
 
         auto* addedRenderer = renderer.get();
+        m_clipVisibilityGuard = {};
         addAndMakeVisible(*addedRenderer);
         addedRenderer->setVisible(shouldShowClipRenderer(*addedRenderer));
         if (addedRenderer->isVisible() && addedRenderer->shouldRenderWaveform()
@@ -3050,8 +3750,29 @@ namespace ArrangementEditor
     // Tool state listener
     // -----------------------------------------------------------------------
 
+    void ArrangementViewCore::cancelOutstandingClipEdits()
+    {
+        ++m_touchGestureEpoch;
+        cancelClipDragForTouchNavigation();
+        m_pendingExclusiveOnRelease.reset();
+        m_marqueePending = false;
+        m_holdActive = false;
+        m_holdDragging = false;
+        if (m_rubberBand.isVisible()) m_rubberBand.endDrag();
+
+        // Rollback callbacks may update renderer membership. Never keep an
+        // iterator into that container across the callback.
+        std::vector<juce::Component::SafePointer<ClipRenderCore>> pending;
+        pending.reserve(m_clipRenderers.size());
+        for (const auto& renderer : m_clipRenderers)
+            if (renderer) pending.emplace_back(renderer.get());
+        for (const auto& renderer : pending)
+            if (renderer) renderer->cancelPointerEdit();
+    }
+
     void ArrangementViewCore::activeToolChanged(EditorTool newTool)
     {
+        cancelOutstandingClipEdits();
         DBG("[ArrangementView] Active tool changed to: " << toolName(newTool));
         setMouseCursorForActiveTool();
         repaint();
@@ -3127,37 +3848,25 @@ namespace ArrangementEditor
             return;
         }
 
-        // ── Pinned-strip guard (Quick New Track click-through fix) ────────
-        // The toolbar strip is pinned INSIDE the scrollable content at
-        // [scrollY, scrollY + 48]. Pointer-down events in the strip belong
-        // exclusively to the strip layer (real toolbar children, piano-roll
-        // button, lock button, or dead gaps). They must NEVER be interpreted
-        // as lane interactions with content scrolled underneath — no track
-        // selection, rubber band, clip edit, or automation point from a
-        // strip-area press.
+        // Pinned controls are never lane edit targets, even after vertical scrolling.
+        const int stripTop = m_viewportScrollY;
+        const int stripBottom = stripTop + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
+        if (m_viewOnlyBtnBounds.contains(e.getPosition()))
         {
-            const int stripTop = m_viewportScrollY;
-            const int stripBottom = m_viewportScrollY + 48; // toolbar height
-            if (e.getPosition().y >= stripTop && e.getPosition().y < stripBottom)
-            {
-                // The lock button is painted and hit-tested here (it is not
-                // a child component); everything else in the strip is owned
-                // by the toolbar layer or is an inert gap.
-                if (m_viewOnlyBtnBounds.contains(e.getPosition()))
-        {
-            m_viewOnlyMode = ! m_viewOnlyMode;
-            applyViewOnlyMode();
-            repaint();
+            toggleViewOnly();
             return;
         }
-
-        // Free View Mode: view only — no selection, no drags, no marquee.
-        if (m_viewOnlyMode)
+        if (m_lockBtnBounds.contains(e.getPosition()))
+        {
+            toggleHorizontalLock();
             return;
+        }
+        if (e.y >= stripTop && e.y < stripBottom) return;
 
-        // Empty-space gesture setup. Industry model (Logic/Cubasis/GarageBand):
-        // a MOUSE drag starts the marquee immediately; a TOUCH drag scrolls the
-        // timeline. No hold delay — no DAW does that, it just feels laggy.
+        // Free View applies everywhere, not just inside the desktop toolbar.
+        if (m_viewOnlyMode || e.mods.isRightButtonDown()) return;
+        if (e.y < m_viewportScrollY + arrangementContentTop()) return;
+
         m_gestureDownPos = e.getPosition();
         m_holdFired = false;
         m_gestureMoved = false;
@@ -3165,17 +3874,6 @@ namespace ArrangementEditor
         {
             m_gestureStartViewX = viewport->getViewPositionX();
             m_gestureStartViewY = viewport->getViewPositionY();
-        }
-
-        if (m_lockBtnBounds.contains(e.getPosition()))
-                {
-                    m_lockHorizontal = !m_lockHorizontal;
-                    repaint();
-                    return;
-                }
-                appendDebugLog("[mouseDown] pinned-strip guard: consumed by strip layer");
-                return;
-            }
         }
 
         if (m_automationManager != nullptr && m_engineTrackManager != nullptr && m_toolState.getActiveTool() == EditorTool::Draw)
@@ -3198,7 +3896,7 @@ namespace ArrangementEditor
                         const auto activeParameterId = track->getActiveAutomationParameterId().isNotEmpty()
                             ? track->getActiveAutomationParameterId()
                             : juce::String(DAW::AutomationLaneCore::trackVolumeParameterId);
-                        const float yTop = (float)(arrangementContentTop() + trackIndex * trackH);
+                        const float yTop = (float)getLaneTopForIndex(trackIndex);
                         const auto laneBounds = juce::Rectangle<float>(0.0f, yTop, (float)getWidth(), (float)trackH).reduced(0.0f, 7.0f);
 
                         if (laneBounds.contains(e.position))
@@ -3231,10 +3929,7 @@ namespace ArrangementEditor
             && m_toolState.getActiveTool() == EditorTool::Select
             && !m_viewOnlyMode && findClipAt(e.getPosition()) == nullptr)
         {
-            if (! m_inertiaTimer)
-                m_inertiaTimer = std::make_unique<TouchPanInertiaTimer>(*this);
-            if (!m_inertiaTimer->isTimerRunning())
-                m_inertiaTimer->startTimerHz(60);
+            m_touchNavigationArmed = true;
         }
 
         grabKeyboardFocus();
@@ -3275,6 +3970,22 @@ namespace ArrangementEditor
             handleMuteTool(e);
             break;
 
+        case EditorTool::Zoom:
+        {
+            auto scale = requestedZoom();
+            scale.pixelsPerSecond *= e.mods.isAltDown() || e.mods.isShiftDown() ? 0.8 : 1.25;
+            zoomTo(scale, zoomFocus(e), true);
+            break;
+        }
+
+        case EditorTool::TimeScrub:
+        {
+            const auto time = juce::jmax(0.0, screenXToTime(e.x));
+            setPlayheadPosition(time);
+            if (onPlayheadMoved) onPlayheadMoved(time);
+            break;
+        }
+
         default:
             break;
         }
@@ -3285,6 +3996,13 @@ namespace ArrangementEditor
         // Touch navigation (pan / pinch) works in EVERY mode — Free View's
         // whole purpose is free navigation, so this must come before the
         // view-only guard below.
+        if (!m_viewOnlyMode && m_toolState.getActiveTool() == EditorTool::TimeScrub)
+        {
+            const auto time = juce::jmax(0.0, screenXToTime(e.x));
+            setPlayheadPosition(time);
+            if (onPlayheadMoved) onPlayheadMoved(time);
+            return;
+        }
         if (e.source.getType() == juce::MouseInputSource::InputSourceType::touch)
         {
             // Logic iPad: first drag of an unselected clip pans; after
@@ -3295,7 +4013,7 @@ namespace ArrangementEditor
                 && (m_drag.pending || m_drag.active))
             {
                 // A simultaneous second finger cancels this pending edit;
-                // the two-finger timer becomes the sole gesture owner.
+                // the display callback takes ownership of navigation.
                 int activeFingers = 0;
                 for (const auto& input : juce::Desktop::getInstance().getMouseSources())
                     if (input.getType() == juce::MouseInputSource::InputSourceType::touch
@@ -3304,20 +4022,14 @@ namespace ArrangementEditor
                 if (activeFingers > 1)
                 {
                     cancelClipDragForTouchNavigation();
-                    if (!m_inertiaTimer)
-                        m_inertiaTimer = std::make_unique<TouchPanInertiaTimer>(*this);
-                    if (!m_inertiaTimer->isTimerRunning())
-                        m_inertiaTimer->startTimerHz(60);
+                    m_touchNavigationArmed = true;
                     return;
                 }
 
                 updateClipDrag(e.getPosition());
                 return;
             }
-            if (!m_inertiaTimer)
-                m_inertiaTimer = std::make_unique<TouchPanInertiaTimer>(*this);
-            if (!m_inertiaTimer->isTimerRunning())
-                m_inertiaTimer->startTimerHz(60);
+            m_touchNavigationArmed = true;
             return;
         }
 
@@ -3359,24 +4071,6 @@ namespace ArrangementEditor
                 return;
             }
 
-            // Input-source split (industry standard): a TOUCH drag scrolls the
-            // timeline with the finger; a MOUSE drag runs the marquee below.
-            const bool touchDrag =
-                e.source.getType() == juce::MouseInputSource::InputSourceType::touch;
-
-            if (touchDrag)
-            {
-                // ALL touch navigation is sampled by the 60 Hz gesture timer
-                // (see applyTouchPanInertia): one finger pans the timeline,
-                // two fingers pinch each axis. The raw event stream is too
-                // irregular to drive a smooth gesture.
-                if (! m_inertiaTimer)
-                    m_inertiaTimer = std::make_unique<TouchPanInertiaTimer>(*this);
-                if (! m_inertiaTimer->isTimerRunning())
-                    m_inertiaTimer->startTimerHz(60);
-                return;
-            }
-
             // Rubber band select.  Keep updating while the pointer crosses
             // clips; ClipRenderCore forwards body drags here and the old
             // findClipAt() gate froze the marquee over any clip.
@@ -3408,9 +4102,8 @@ namespace ArrangementEditor
             m_holdActive = false;
             m_holdDragging = false;
             m_touchPanVelocityX = m_touchPanVelocityY = 0.0;
-            ClipRenderCore::s_lightweightPaint.store(false, std::memory_order_relaxed);
-            if (m_inertiaTimer)
-                m_inertiaTimer->stopTimer();
+
+            stopTouchNavigation();
             showEmptyTrackContextMenu(e.getScreenPosition(), e.getPosition());
             repaint(juce::Rectangle<int>(e.x - 48, e.y - 48, 96, 96));
             return;
@@ -3434,13 +4127,15 @@ namespace ArrangementEditor
             return;
         }
 
+        if (m_viewOnlyMode) return;
+
         // Pinned-strip guard (mirror of mouseDown): a release inside the
         // strip layer never finalizes lane interactions (rubber band,
         // clip drags, context menus) unless a real drag began on the lanes
         // below and is still active.
         {
             const int stripTop = m_viewportScrollY;
-            const int stripBottom = m_viewportScrollY + 48;
+            const int stripBottom = m_viewportScrollY + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
             if (e.getPosition().y >= stripTop && e.getPosition().y < stripBottom
                 && !m_drag.active && !m_drag.pending)
                 return;
@@ -3551,7 +4246,7 @@ namespace ArrangementEditor
         // Touchscreen fingers use the selected-clip second-tap context
         // action instead. Guard the parent too: JUCE may dispatch a synthetic
         // mouseDoubleClick directly here instead of via ClipRenderCore.
-        if (m_viewOnlyMode
+        if (m_viewOnlyMode || m_toolState.getActiveTool() != EditorTool::Select
             || !TouchNavigationMath::mouseDoubleClickMayOpenProperties(
                 e.source.getType() == juce::MouseInputSource::InputSourceType::touch,
                 e.mods.isRightButtonDown()))
@@ -3610,54 +4305,33 @@ namespace ArrangementEditor
         DBG("[ArrangementView] clip properties unavailable for unmapped clip: " << clip->clipName);
     }
 
-    void ArrangementViewCore::mouseWheelMove(const juce::MouseEvent& e,
-                                              const juce::MouseWheelDetails& wheel)
+    bool ArrangementViewCore::zoomWheel(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
     {
+        if (!event.mods.isCtrlDown() && !event.mods.isAltDown())
+            return false;
+        auto scale = requestedZoom();
+        auto& axis = event.mods.isCtrlDown() ? scale.pixelsPerSecond : scale.laneHeight;
+        axis *= TimelineZoomController::wheelFactor(wheel.deltaY);
+        zoomTo(scale, zoomFocus(event), true);
+        return true;
+    }
+
+    void ArrangementViewCore::mouseWheelMove(const juce::MouseEvent& event,
+                                             const juce::MouseWheelDetails& wheel)
+    {
+        if (zoomWheel(event, wheel))
+            return;
         if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+            viewport->mouseWheelMove(event.getEventRelativeTo(viewport), wheel);
+    }
+
+    void ArrangementViewCore::mouseMagnify(const juce::MouseEvent& event, float scaleFactor)
+    {
+        if (std::isfinite(scaleFactor) && scaleFactor > 0.0f)
         {
-            if (e.mods.isCtrlDown())
-            {
-                // Ctrl+scroll = horizontal zoom, anchored to mouse position
-                const double oldPps = m_zoom.getPixelsPerSecond();
-                const double anchorTime = m_zoom.xToTime((double)e.x);
-                const int mouseXInViewport = e.x - viewport->getViewPositionX();
-                const double zoomFactor = std::pow(1.2, (double)wheel.deltaY * 2.0);
-                const double newPps = juce::jlimit(10.0, 4000.0, oldPps * zoomFactor);
-
-                m_zoom.setPixelsPerSecond(newPps);
-
-                const int maxX = juce::jmax(0, getWidth() - viewport->getViewWidth());
-                const int anchoredViewX = juce::roundToInt(anchorTime * newPps) - mouseXInViewport;
-                viewport->setViewPosition(juce::jlimit(0, maxX, anchoredViewX), viewport->getViewPositionY());
-                return;
-            }
-
-            if (e.mods.isAltDown())
-            {
-                // Alt+scroll = vertical zoom (track/lane height), anchored to mouse Y
-                const double oldH = (double)m_zoom.getTrackHeightPx();
-                const double anchorTrackY = (double)(e.y);  // content-local Y
-                const int mouseYInViewport = e.y - viewport->getViewPositionY();
-                const double zoomFactor = std::pow(1.2, (double)wheel.deltaY * 2.0);
-                const double newH = juce::jlimit(24.0, 240.0, oldH * zoomFactor);
-
-                m_zoom.setTrackHeightPx(newH);
-
-                // Keep the track under the cursor visually stable
-                const double scale = newH / juce::jmax(1.0, oldH);
-                const int maxY = juce::jmax(0, getHeight() - viewport->getViewHeight());
-                const int anchoredViewY = juce::roundToInt(anchorTrackY * scale) - mouseYInViewport;
-                viewport->setViewPosition(viewport->getViewPositionX(), juce::jlimit(0, maxY, anchoredViewY));
-                return;
-            }
-
-            // Plain scroll
-            const int dx = juce::roundToInt((wheel.deltaX != 0.0f ? -wheel.deltaX : 0.0f) * 120.0f);
-            const int dy = juce::roundToInt((wheel.deltaY != 0.0f ? -wheel.deltaY : 0.0f) * 120.0f);
-            const int maxX = juce::jmax(0, getWidth() - viewport->getViewWidth());
-            const int maxY = juce::jmax(0, getHeight() - viewport->getViewHeight());
-            viewport->setViewPosition(juce::jlimit(0, maxX, viewport->getViewPositionX() + dx),
-                                      juce::jlimit(0, maxY, viewport->getViewPositionY() + dy));
+            auto scale = requestedZoom();
+            scale.pixelsPerSecond *= scaleFactor;
+            zoomTo(scale, zoomFocus(event), true);
         }
     }
 
@@ -3698,7 +4372,8 @@ namespace ArrangementEditor
             if (c == 'R') { m_toolState.setActiveTool(EditorTool::Select); return true; }
             if (c == 'E') { m_toolState.setActiveTool(EditorTool::Eraser); return true; }
             if (c == 'D') { m_toolState.setActiveTool(EditorTool::Draw); return true; }
-            if (c == 'G') { m_toolState.setActiveTool(EditorTool::Glue); return true; }
+            if (c == 'G') { requestGlueSelected(); return true; }
+            if (c == 'X') { m_toolState.setActiveTool(EditorTool::Stretch); return true; }
             if (c == 'M') { m_toolState.setActiveTool(EditorTool::Mute); return true; }
             if (c == 'Z') { m_toolState.setActiveTool(EditorTool::Zoom); return true; }
             if (c == 'T') { m_toolState.setActiveTool(EditorTool::TimeScrub); return true; }
@@ -3750,6 +4425,11 @@ namespace ArrangementEditor
                 if (auto* c = m_clipState.findClip(id))
                     snapshots.push_back(*c);
 
+            if (!snapshots.empty() && m_engineClipManager)
+            {
+                deleteAudioSnapshotsChecked(snapshots, snapshots.size() > 1 ? "Delete Clips" : "Delete Clip");
+                return true;
+            }
             if (!snapshots.empty())
             {
                 m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
@@ -3803,10 +4483,7 @@ namespace ArrangementEditor
                 if (arrangementFingers > 1)
                 {
                     cancelClipDragForTouchNavigation();
-                    if (!m_inertiaTimer)
-                        m_inertiaTimer = std::make_unique<TouchPanInertiaTimer>(*this);
-                    if (!m_inertiaTimer->isTimerRunning())
-                        m_inertiaTimer->startTimerHz(60);
+                    m_touchNavigationArmed = true;
                     return;
                 }
             }
@@ -3897,10 +4574,10 @@ namespace ArrangementEditor
     void ArrangementViewCore::handleSplitTool(const juce::MouseEvent& e)
     {
         auto* clip = findClipAt(e.getPosition());
-        if (!clip) return;
+        if (!clip || clip->locked || m_viewOnlyMode) return;
 
         const auto clipSnapshot = *clip;
-        const double splitTime = screenXToTime(e.x);
+        const double splitTime = snapTimeToGrid(screenXToTime(e.x));
 
         juce::MessageManager::callAsync([safe = juce::Component::SafePointer<ArrangementViewCore>(this), clipSnapshot, splitTime]() mutable
         {
@@ -3912,7 +4589,20 @@ namespace ArrangementEditor
     void ArrangementViewCore::performSplit(const ArrangementClipModel& clipSnapshot, double splitTime)
     {
         auto* clip = m_clipState.findClip(clipSnapshot.id);
-        if (clip == nullptr)
+        if (clip == nullptr || clip->locked || m_viewOnlyMode)
+            return;
+
+        // The deferred blade command is tied to the source and geometry
+        // the user actually aimed at, not a moved/replaced clip.
+        if (clip->trackIndex != clipSnapshot.trackIndex
+            || clip->startTime != clipSnapshot.startTime
+            || clip->length != clipSnapshot.length
+            || clip->sourcePath != clipSnapshot.sourcePath
+            || clip->sourceOffset != clipSnapshot.sourceOffset
+            || clip->sourceStartSample != clipSnapshot.sourceStartSample
+            || clip->sourceEndSample != clipSnapshot.sourceEndSample
+            || clip->timePitch.stretchRatio != clipSnapshot.timePitch.stretchRatio
+            || clip->reversed != clipSnapshot.reversed)
             return;
 
         const auto splitResult = ClipSplitCore::splitClip(*clip, splitTime);
@@ -3931,6 +4621,8 @@ namespace ArrangementEditor
             juce::ValueTree origAutomationState;
             DAW::ClipRegionPluginCore::ClipStateSnapshot origPluginState;
             DAW::AudioFileManager::CachedAudioHandle audioSnapshot;
+            std::shared_ptr<const apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot> tuning;
+            apex::vocaltune::ApexTuneIntegrationCore* integration = nullptr;
             DAW::ClipID origEngineId;
             DAW::ClipID rightEngineId;
             int64_t splitSample = 0;
@@ -3958,6 +4650,19 @@ namespace ArrangementEditor
             if (mapIt == m_uuidToEngineId.end())
                 return;
 
+            if (!glueHasVocalTuneState) return;
+            if (glueHasVocalTuneState(mapIt->second))
+            {
+                ctx->integration = editVocalTuneIntegration ? editVocalTuneIntegration() : nullptr;
+                auto snapshot = std::make_shared<apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot>();
+                if (!ctx->integration || !glueTransportStopped || !glueTransportStopped()
+                    || !ctx->integration->captureEditSnapshot(mapIt->second, *snapshot))
+                {
+                    if (onClipEditInfoChanged) onClipEditInfoChanged("Split: close Vocal Tune and finish its render first.");
+                    return;
+                }
+                ctx->tuning = std::move(snapshot);
+            }
             auto* original = m_engineClipManager->getClip(mapIt->second);
             if (original == nullptr)
                 return;
@@ -4008,6 +4713,9 @@ namespace ArrangementEditor
             const auto rightEngineLength = origLength - leftEngineLength;
             const auto leftTimelineLength = (DAW::SamplePosition)std::llround(
                 (double)origTimelineLength * splitFraction);
+            if (leftEngineLength <= 0 || rightEngineLength <= 0
+                || leftTimelineLength <= 0 || leftTimelineLength >= origTimelineLength)
+                return;
             const auto splitSample = origStart + leftTimelineLength;
             const auto rightSourceOffset = origSourceOffset
                 + (DAW::SamplePosition)std::llround(
@@ -4032,10 +4740,59 @@ namespace ArrangementEditor
                 leftSourceEnd = rightSourceStart;
             }
 
+            // Only allow splits whose source traversal and outer fades
+            // remain identical under the modern identity playback path.
+            if (ctx->tuning)
+            {
+                const auto& t = *ctx->tuning;
+                const bool exact = audioClip && ctx->audioSnapshot && t.render.valid()
+                    && t.cachedRenderVersion == t.state.renderVersion
+                    && t.render.sampleRate == sourceRate
+                    && sourceTotalSamples > 0
+                    && t.render.audio->size() == static_cast<std::size_t>(sourceTotalSamples)
+                    && t.state.sourceFile == audioClip->getSourceFile()
+                    && audioClip->getSourceStartSample() == origSourceOffset
+                    && origTimelineLength == origLength
+                    && ClipSplitCore::preservesIdentityReadAtSplit(
+                        origSourceOffset, audioClip->getSourceEndSample(), sourceTotalSamples,
+                        leftSourceStart, leftSourceEnd, rightSourceStart, rightSourceEnd,
+                        leftEngineLength, rightEngineLength, sourceRate, m_engineSampleRate,
+                        audioClip->isReversed(), audioClip->getFadeInLength(), audioClip->getFadeOutLength())
+                    && (audioClip->isReversed() || rightSourceStart == rightSourceOffset)
+                    && !audioClip->hasBakedStereoMix()
+                    && audioClip->getGain() == 1.0f && audioClip->getClipPan() == 0.0f
+                    && !audioClip->getAutoCrossfadeState().hasAnyRange()
+                    && audioClip->getTimePitchMode() != DAW::TimePitchModeIds::Resample
+                    && DAW::SoundEngine::ApexFallbackTimePitchContractCore::isIdentityModernMode(
+                        audioClip->getPitch(), audioClip->getFineTuneCents(), audioClip->getTimeStretch(),
+                        audioClip->getFormantSemitones(), audioClip->getPreserveFormants())
+                    && ctx->origPluginState.empty()
+                    && ctx->origAutomationState.getNumChildren() == 0
+                    && !ctx->audioSnapshot->hasReversibleNormalization();
+                if (!exact)
+                {
+                    if (onClipEditInfoChanged) onClipEditInfoChanged("Split: this tuned clip needs the extended DSP path.");
+                    return;
+                }
+            }
+
+            auto leftOffset = origSourceOffset;
+            auto rightOffset = rightSourceOffset;
+            if (audioClip != nullptr && audioClip->isReversed())
+            {
+                if (leftSourceEnd <= leftSourceStart || rightSourceEnd <= rightSourceStart
+                    || leftSourceStart != rightSourceEnd
+                    || rightSourceStart != juce::jmax<int64_t>(origSourceOffset, audioClip->getSourceStartSample())
+                    || (sourceTotalSamples > 0 && leftSourceEnd > sourceTotalSamples))
+                    return;
+                leftOffset = leftSourceStart;
+                rightOffset = rightSourceStart;
+            }
+            leftState.setProperty("sourceOffset", (juce::int64)leftOffset, nullptr);
             leftState.setProperty("length", (juce::int64)leftEngineLength, nullptr);
             rightState.setProperty("startPosition", (juce::int64)splitSample, nullptr);
             rightState.setProperty("length", (juce::int64)rightEngineLength, nullptr);
-            rightState.setProperty("sourceOffset", (juce::int64)rightSourceOffset, nullptr);
+            rightState.setProperty("sourceOffset", (juce::int64)rightOffset, nullptr);
             if (audioClip != nullptr)
             {
                 leftState.setProperty("sourceStartSample", (juce::int64)leftSourceStart, nullptr);
@@ -4113,6 +4870,8 @@ namespace ArrangementEditor
                     if (m_engineClipManager->getClip(ctx->rightEngineId) != nullptr
                         && !m_engineClipManager->deleteClip(ctx->rightEngineId))
                         success = false;
+                    if (ctx->tuning && !m_engineClipManager->getClip(ctx->rightEngineId))
+                        ctx->integration->onClipDeleted(ctx->rightEngineId);
                     m_engineAudioFiles->unloadClip(ctx->rightEngineId);
                 }
 
@@ -4260,7 +5019,7 @@ namespace ArrangementEditor
                 if (m_pluginFormatManager != nullptr)
                     success = m_clipRegionPlugins->restoreClipState(
                         ctx->rightEngineId, ctx->origPluginState,
-                        *m_pluginFormatManager);
+                        *m_pluginFormatManager, false);
                 else if (!ctx->origPluginState.empty())
                     success = false;
                 else
@@ -4287,6 +5046,12 @@ namespace ArrangementEditor
             if (success && shouldFail("automation"))
                 success = false;
 
+            if (success && ctx->tuning)
+                success = ctx->integration->cloneEditSnapshotForSplit(
+                    ctx->origEngineId, ctx->rightEngineId, *ctx->tuning);
+            if (success && shouldFail("tuning"))
+                success = false;
+
             if (success)
             {
                 m_uuidToEngineId[ctx->origVisual.id] = ctx->origEngineId;
@@ -4307,17 +5072,74 @@ namespace ArrangementEditor
         if (!applySplit({}))
             return;
 
-        const auto redoFn = [applySplit, restoreOriginal, ctx]() mutable
+        // Vocal Tune edits can occur outside the arrangement history. A
+        // subsequent Undo/Redo must not delete or overwrite those edits.
+        const auto safe = juce::Component::SafePointer<ArrangementViewCore>(this);
+        auto* manager = m_engineClipManager;
+        auto* files = m_engineAudioFiles;
+        const auto project = glueProjectFile ? glueProjectFile() : juce::File();
+        const bool hasProjectScope = bool(glueProjectFile);
+        const auto canReplay = [safe, ctx, manager, files, project, hasProjectScope](bool undo)
         {
-            if (!applySplit(ctx->rightEngineId))
-                (void)restoreOriginal();
+            if (!safe || safe->m_viewOnlyMode) return false;
+            if (!ctx->hasEngine) return true;
+            if (safe->m_engineClipManager != manager || safe->m_engineAudioFiles != files
+                || (hasProjectScope && (!safe->glueProjectFile || safe->glueProjectFile() != project))
+                || (safe->glueTransportStopped && !safe->glueTransportStopped())
+                || !safe->glueHasVocalTuneState)
+                return false;
+            if (ctx->tuning)
+            {
+                if (!safe->editVocalTuneIntegration || safe->editVocalTuneIntegration() != ctx->integration
+                    || !safe->glueTransportStopped
+                    || !ctx->integration->matchesEditSnapshot(ctx->origEngineId, *ctx->tuning)
+                    || (undo ? !ctx->integration->matchesEditSnapshot(ctx->rightEngineId, *ctx->tuning)
+                             : ctx->integration->hasEditingState(ctx->rightEngineId)))
+                    return false;
+            }
+            else if (safe->glueHasVocalTuneState(ctx->origEngineId)
+                     || safe->glueHasVocalTuneState(ctx->rightEngineId))
+                return false;
+            if (!manager || !files || !manager->getClip(ctx->origEngineId)
+                || !safe->playlistClipUnlocked(ctx->origEngineId)
+                || !safe->playlistClipUnlocked(ctx->rightEngineId)) return false;
+            auto matches=[&](const DAW::ClipID& id,const juce::ValueTree& state)
+            {
+                const auto* live=manager->getClip(id);
+                if (!live) return false;
+                auto actual=live->getState().createCopy();
+                auto expected=state.createCopy();
+                expected.setProperty("id",id,nullptr);
+                actual.removeProperty("selected",nullptr);
+                expected.removeProperty("selected",nullptr);
+                if (!actual.isEquivalentTo(expected)) return false;
+                if (ctx->audioSnapshot)
+                {
+                    const auto pcm=files->getCachedAudioSnapshot(id);
+                    if (!pcm || &pcm->getBufferRef()!=&ctx->audioSnapshot->getBufferRef()
+                        || pcm->sampleRate!=ctx->audioSnapshot->sampleRate) return false;
+                }
+                return true;
+            };
+            if (!matches(ctx->origEngineId,undo?ctx->leftEngineState:ctx->origEngineState))
+                return false;
+            if (undo) return matches(ctx->rightEngineId,ctx->rightEngineState);
+            return !manager->getClip(ctx->rightEngineId)
+                && !files->getCachedAudioSnapshot(ctx->rightEngineId)
+                && (!safe->m_clipRegionPlugins || !safe->m_clipRegionPlugins->hasPluginsForClip(ctx->rightEngineId))
+                && (!safe->m_automationManager
+                    || safe->m_automationManager->captureClipAutomationState(ctx->rightEngineId).getNumChildren()==0);
         };
-        const auto undoFn = [restoreOriginal]() mutable
+        const auto redoFn = [applySplit, ctx, canReplay]() mutable
         {
-            (void)restoreOriginal();
+            return canReplay(false) && applySplit(ctx->rightEngineId);
+        };
+        const auto undoFn = [restoreOriginal, canReplay]() mutable
+        {
+            return canReplay(true) && restoreOriginal();
         };
 
-        m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
+        m_undo.executeCommand(std::make_unique<CheckedLambdaArrangementCommand>(
             "Split Clip", redoFn, undoFn, /*alreadyApplied*/ true));
         repaint();
     }
@@ -4327,6 +5149,28 @@ namespace ArrangementEditor
         auto* clip = findClipAt(e.getPosition());
         if (clip)
         {
+            if (clip->locked) return;
+            if (m_engineClipManager != nullptr)
+            {
+                const auto mapped = m_uuidToEngineId.find(clip->id);
+                if (mapped == m_uuidToEngineId.end()) return;
+                // Use the same engine-level Delete command as the Edit menu,
+                // rather than reconstructing audio from an incomplete visual model.
+                // Defer removal until the renderer's pointer handler has returned.
+                const auto id = clip->id;
+                const auto engineId = mapped->second;
+                juce::MessageManager::callAsync([safe = juce::Component::SafePointer<ArrangementViewCore>(this), id, engineId]
+                {
+                    if (!safe || safe->m_viewOnlyMode || !safe->m_engineClipManager) return;
+                    auto* model = safe->m_clipState.findClip(id);
+                    const auto mapping = safe->m_uuidToEngineId.find(id);
+                    if (!model || model->locked || mapping == safe->m_uuidToEngineId.end()
+                        || mapping->second != engineId) return;
+                    // Eraser and keyboard Delete use one checked transaction.
+                    safe->deleteAudioSnapshotsChecked({*model},"Erase Clip");
+                });
+                return;
+            }
             const ArrangementClipModel snapshot = *clip;
             m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
                 "Erase Clip",
@@ -4343,15 +5187,16 @@ namespace ArrangementEditor
         if (isAutomationComponentAt(e.getPosition()) || isAutomationInteractionBlockingClipAt(e.getPosition()))
             return;
 
-        // Calculate which track was clicked
-        int toolbarH = 48;
-        int rulerH = 32;
-        int trackH = (int)m_zoom.getTrackHeightPx();
-        int trackIndex = (e.y - toolbarH - rulerH) / trackH;
+        // Use the same coordinate mapping as the rendered lanes. A virtual
+        // playlist take or a click above the ruler cannot create a new clip.
+        const int trackIndex = getLaneIndexForY(e.y);
 
-        if (trackIndex < 0 || trackIndex >= 3) return;
+        const int firstTrack = m_engineTrackManager && m_engineTrackManager->hasMasterTrack() ? 1 : 0;
+        const int laneCount = m_engineTrackManager ? m_engineTrackManager->getNumTracks() + firstTrack : getArrangementTrackCount();
+        if (trackIndex < firstTrack || trackIndex >= laneCount || findClipAt(e.getPosition())) return;
+        if (m_engineClipManager != nullptr) return; // no phantom source-less audio clip
 
-        double startTime = screenXToTime(e.x);
+        double startTime = juce::jmax(0.0, snapTimeToGrid(screenXToTime(e.x)));
         double length = 4.0; // default 4 seconds
 
         auto newClip = ArrangementClipModel::createNew(trackIndex, startTime, length);
@@ -4366,60 +5211,146 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::handleGlueTool(const juce::MouseEvent& e)
     {
-        auto* clip = findClipAt(e.getPosition());
-        if (!clip) return;
+        auto* hit = findClipAt(e.getPosition());
+        if (!hit || !m_selection.isSelected(hit->id)) return;
+        requestGlueSelected();
+    }
 
-        // Find adjacent clip on the same track
-        ArrangementClipModel* adjacent = nullptr;
-        double minDist = 0.1; // max gap tolerance
-
-        for (auto& c : m_clipState.allClips())
+    void ArrangementViewCore::requestGlueSelected()
+    {
+        using namespace GlueRender;
+        auto message = [this](const juce::String& text)
         {
-            if (c.id == clip->id) continue;
-            if (c.trackIndex != clip->trackIndex) continue;
-
-            double gap = std::abs(c.startTime - clip->endTime());
-            if (gap < minDist)
+            if (onClipEditInfoChanged) onClipEditInfoChanged(text);
+            juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, "APEX Glue", text);
+        };
+        if (m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy) return;
+        // Glue snapshots only committed edit state, not a half-finished trim.
+        cancelOutstandingClipEdits();
+        if (!m_engineClipManager || !m_engineAudioFiles || !glueTransportStopped
+            || !glueProjectFile || !glueHasVocalTuneState || !glueTransportStopped())
+        {
+            message("Stop playback and recording before consolidating.");
+            return;
+        }
+        const auto project = glueProjectFile();
+        if (!project.existsAsFile())
+        {
+            message("Save the project before consolidating audio.");
+            return;
+        }
+        std::vector<DAW::ClipID> ids;
+        for (const auto& uuid : m_selection.getSelectedIds())
+        {
+            const auto mapped = m_uuidToEngineId.find(uuid);
+            if (mapped == m_uuidToEngineId.end())
             {
-                minDist = gap;
-                adjacent = const_cast<ArrangementClipModel*>(&c);
+                message("Every selected clip must contain loaded audio.");
+                return;
             }
+            ids.push_back(mapped->second);
+        }
+        auto locked = [this](const DAW::ClipID& id)
+        {
+            for (const auto& mapping : m_uuidToEngineId)
+                if (mapping.second == id)
+                    if (auto* model = m_clipState.findClip(mapping.first))
+                        return model->locked;
+            return true;
+        };
+        auto* tuning = editVocalTuneIntegration ? editVocalTuneIntegration() : nullptr;
+        auto* clips = m_engineClipManager;
+        auto* files = m_engineAudioFiles;
+        const auto selection = preflightSelection(*m_engineClipManager, *m_engineAudioFiles,
+            ids, locked, glueHasVocalTuneState, m_automationManager, m_clipRegionPlugins,
+            staticJobFrameLimit, tuning);
+        if (!selection.valid())
+        {
+            message(selection.error);
+            return;
         }
 
-        if (adjacent)
+        const auto rate = m_engineSampleRate;
+        const auto output = project.getParentDirectory().getChildFile("_APEX_Processed")
+            .getChildFile("Glue_" + juce::Uuid().toString() + ".wav");
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        glueRenderBusy = true;
+        if (onClipEditInfoChanged) onClipEditInfoChanged("Glue: rendering selection...");
+        std::thread([safe, project, rate, ids, selection, output, tuning, clips, files]()
         {
-            const ArrangementClipModel leftSnap  = *clip;
-            const ArrangementClipModel rightSnap = *adjacent;
-
-            auto result = ClipGlueCore::glueClips(*clip, *adjacent);
-            if (result.valid)
+            auto result = std::make_shared<StaticJobResult>();
+            try { *result = renderStaticSelection(selection, rate, output); }
+            catch (...) { result->error = "Glue: offline render failed. Original clips unchanged."; }
+            const bool posted = juce::MessageManager::callAsync([safe, project, rate, ids, selection, output, result, tuning, clips, files]()
             {
-                const ArrangementClipModel merged = result.merged;
-                m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
-                    "Glue Clips",
-                    [this, leftSnap, rightSnap, merged]()
-                    {
-                        m_selection.deselectAll();
-                        m_clipState.removeClip(leftSnap.id);
-                        m_clipState.removeClip(rightSnap.id);
-                        m_clipState.addClip(merged);
-                        m_selection.selectClip(merged.id);
-                    },
-                    [this, leftSnap, rightSnap, merged]()
-                    {
-                        m_selection.deselectAll();
-                        m_clipState.removeClip(merged.id);
-                        m_clipState.addClip(leftSnap);
-                        m_clipState.addClip(rightSnap);
-                    }));
-            }
-        }
+                if (!safe) { output.deleteFile(); return; }
+                auto& view = *safe.getComponent();
+                view.glueRenderBusy = false;
+                auto fail = [&](const juce::String& error)
+                {
+                    output.deleteFile();
+                    if (view.onClipEditInfoChanged) view.onClipEditInfoChanged(error);
+                    juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, "APEX Glue", error);
+                };
+                auto guard = [safe, project, rate, tuning, clips, files]()
+                {
+                    return safe && !safe->m_viewOnlyMode && safe->glueTransportStopped
+                        && safe->glueTransportStopped() && safe->glueProjectFile
+                        && safe->glueProjectFile() == project && safe->m_engineSampleRate == rate
+                        && safe->m_engineClipManager == clips && safe->m_engineAudioFiles == files
+                        && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration() == tuning));
+                };
+                if (!result->valid()) { fail(result->error); return; }
+                if (!guard() || !view.m_engineClipManager || !view.m_engineAudioFiles)
+                {
+                    fail("Glue: project or transport changed during rendering.");
+                    return;
+                }
+                auto lockedNow = [&view](const DAW::ClipID& id)
+                {
+                    for (const auto& mapping : view.m_uuidToEngineId)
+                        if (mapping.second == id)
+                            if (auto* model = view.m_clipState.findClip(mapping.first)) return model->locked;
+                    return true;
+                };
+                const auto current = preflightSelection(*view.m_engineClipManager,
+                    *view.m_engineAudioFiles, ids, lockedNow, view.glueHasVocalTuneState,
+                    view.m_automationManager, view.m_clipRegionPlugins, staticJobFrameLimit, tuning);
+                if (!current.valid()) { fail(current.error); return; }
+                auto noExternalEffects = [safe](const DAW::ClipID& id)
+                {
+                    return safe && safe->m_clipRegionPlugins && safe->m_automationManager
+                        && !safe->m_clipRegionPlugins->hasPluginsForClip(id)
+                        && safe->m_automationManager->captureClipAutomationState(id).getNumChildren() == 0;
+                };
+                auto transaction = std::make_unique<ClipGlueTransaction>(*view.m_engineClipManager,
+                    *view.m_engineAudioFiles, selection.originals, result->staged, result->prepared,
+                    tuning, noExternalEffects);
+                auto changed = [safe, ids](bool applied, const DAW::ClipID& merged)
+                {
+                    if (!safe) return;
+                    std::set<juce::Uuid> selected;
+                    for (const auto& mapping : safe->m_uuidToEngineId)
+                        if (applied ? mapping.second == merged
+                                    : std::find(ids.begin(), ids.end(), mapping.second) != ids.end())
+                            selected.insert(mapping.first);
+                    safe->m_selection.setSelection(selected);
+                    safe->refreshAutoCrossfadesForAllTracks();
+                    if (safe->onClipEditInfoChanged)
+                        safe->onClipEditInfoChanged(applied ? "Glue: consolidated audio" : "Glue: original clips restored");
+                };
+                auto command = std::make_unique<GlueHistoryCommand>(std::move(transaction), guard, changed);
+                if (!DAW::CommandManager::getInstance().executeChecked(std::move(command)))
+                    fail("Glue: clips changed during rendering. Original audio preserved.");
+            });
+            if (!posted) output.deleteFile();
+        }).detach();
     }
 
     void ArrangementViewCore::handleMuteTool(const juce::MouseEvent& e)
     {
         auto* clip = findClipAt(e.getPosition());
-        if (clip)
+        if (clip && !clip->locked && !m_viewOnlyMode)
         {
             const bool before = clip->muted;
             const bool after  = !before;
@@ -4460,6 +5391,16 @@ namespace ArrangementEditor
         return { m_viewportScrollX, m_viewportScrollY, viewW, viewH };
     }
 
+    juce::Rectangle<int> ArrangementViewCore::getViewportPaintBounds() const
+    {
+        const auto visible = getViewportVisibleBounds();
+       #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+        if (m_paintingViewportOverscan)
+            return visible.expanded(visible.getWidth() / 2, 0).getIntersection(getLocalBounds());
+       #endif
+        return visible;
+    }
+
     bool ArrangementViewCore::shouldShowClipRenderer(const ClipRenderCore& renderer) const
     {
         // Keep active edits alive if the user drags an item across a viewport
@@ -4468,30 +5409,59 @@ namespace ArrangementEditor
         if (m_drag.active || renderer.isEditGestureActive())
             return true;
 
-        const int trackH = juce::jmax(1, (int)m_zoom.getTrackHeightPx());
-        const int overscanY = juce::jmax(ArrangementClipLodPolicy::kViewportOverscanPx, trackH);
-        const auto renderRegion = getViewportVisibleBounds().expanded(
-            ArrangementClipLodPolicy::kViewportOverscanPx, overscanY);
-        return renderRegion.intersects(renderer.getBounds());
+        const auto bounds = renderer.getBounds();
+        // A model-only edit must not hide a previously prepared clip inside
+        // the guard. Inserts and bounds changes invalidate the guard first.
+        return (renderer.isVisible() && m_clipVisibilityGuard.intersects(bounds))
+            || ArrangementClipLodPolicy::intersectsViewport(bounds,
+                getViewportVisibleBounds(), m_zoom.getTrackHeightPx());
     }
 
-    void ArrangementViewCore::updateClipRendererVisibility()
+    void ArrangementViewCore::updateClipRendererVisibility(ClipBoundsUpdate update)
     {
+        const auto viewport = getViewportVisibleBounds();
+        if (update == ClipBoundsUpdate::none && m_inViewportScroll
+            && !m_drag.active && m_clipVisibilityGuard.contains(viewport))
+            return;
+
+        const int trackHeight = m_zoom.getTrackHeightPx();
+        const auto region = ArrangementClipLodPolicy::renderRegion(viewport, trackHeight);
+        auto guard = ArrangementClipLodPolicy::visibilityGuard(viewport, getWidth(), trackHeight);
         for (auto& renderer : m_clipRenderers)
         {
             if (renderer == nullptr)
                 continue;
 
+            const auto* clip = renderer->getClip();
+            const auto oldBounds = renderer->getBounds();
+            auto nextBounds = oldBounds;
+            if (clip != nullptr)
+            {
+                if (update == ClipBoundsUpdate::time)
+                    nextBounds = oldBounds.withX(timeToScreenX(clip->startTime))
+                        .withWidth(juce::jmax(4, timeToScreenX(clip->visualLength())));
+                else if (update == ClipBoundsUpdate::all)
+                    nextBounds = projectClipBounds(*clip);
+            }
             const bool wasVisible = renderer->isVisible();
-            const bool shouldBeVisible = shouldShowClipRenderer(*renderer);
+            const bool shouldBeVisible = m_drag.active || renderer->isEditGestureActive()
+                                          || region.intersects(nextBounds);
+            if (!shouldBeVisible)
+                ArrangementClipLodPolicy::excludeHiddenClip(guard, viewport, nextBounds, trackHeight);
             if (m_inViewportScroll)
             {
                 TimelinePaintMetrics::inc(TimelinePaintMetrics::arrangementScrollClipIterations);
                 if (wasVisible != shouldBeVisible)
                     TimelinePaintMetrics::inc(TimelinePaintMetrics::arrangementScrollVisibilityChanges);
             }
-            if (wasVisible != shouldBeVisible)
-                renderer->setVisible(shouldBeVisible);
+            // Project hidden clips before showing them so the old bounds
+            // never dirty another area during a zoom transaction.
+            if (wasVisible && !shouldBeVisible)
+                renderer->setVisible(false);
+            if (nextBounds != oldBounds)
+                renderer->setBounds(nextBounds);
+            if (!wasVisible && shouldBeVisible)
+                renderer->setVisible(true);
 
             if (TimelinePaintMetrics::active.load(std::memory_order_relaxed)
                 && !shouldBeVisible)
@@ -4502,8 +5472,7 @@ namespace ArrangementEditor
             // Tiny or non-audio clips therefore never start a cache worker just
             // because their renderer exists.
             if (shouldBeVisible && renderer->shouldRenderWaveform()
-                && renderer->getClip() != nullptr
-                && !renderer->getClip()->sourcePath.empty()
+                && clip != nullptr && !clip->sourcePath.empty()
                 && renderer->needsWaveformUpdate())
             {
                 if (m_inViewportScroll)
@@ -4511,6 +5480,9 @@ namespace ArrangementEditor
                 renderer->refresh();
             }
         }
+        // An active drag can force offscreen clips visible. Re-evaluate
+        // once after the drag so that temporary visibility is retired.
+        m_clipVisibilityGuard = m_drag.active ? juce::Rectangle<int>() : guard;
     }
 
     void ArrangementViewCore::updateRubberBandSelection(const juce::Rectangle<int>& bounds)
@@ -4703,12 +5675,12 @@ namespace ArrangementEditor
 
     int ArrangementViewCore::timeToScreenX(double time) const
     {
-        return (int)m_zoom.timeToX(time);
+        return m_zoom.timeToPixel(time);
     }
 
     int ArrangementViewCore::arrangementContentTop() const
     {
-        return 48 + 32;
+        return DAW::mobile::arrangementHeaderHeight(m_compactPhoneHeader);
     }
 
     int ArrangementViewCore::computeClampedDragAnchorX() const
@@ -4728,6 +5700,47 @@ namespace ArrangementEditor
             return clampedAnchorX;
 
         return juce::jmax(0, timeToScreenX(snapTimeToGrid(screenXToTime(clampedAnchorX))));
+    }
+
+    double ArrangementViewCore::translatedDragTime(double originalTime, int64_t deltaSamples) const
+    {
+        if (deltaSamples == 0) return originalTime;
+        const double rate = juce::jmax(1.0, m_engineSampleRate);
+        return double((int64_t)std::llround(originalTime * rate) + deltaSamples) / rate;
+    }
+
+    std::pair<int64_t, int> ArrangementViewCore::computeGroupDragDelta() const
+    {
+        if (m_drag.items.empty()) return {};
+        const double rate = juce::jmax(1.0, m_engineSampleRate);
+        int64_t earliest = std::numeric_limits<int64_t>::max(), latest = 0;
+        int first = std::numeric_limits<int>::max(), last = 0;
+        double anchorTime = m_drag.items.front().clip.startTime;
+        for (const auto& item : m_drag.items)
+        {
+            const auto sample = (int64_t)std::llround(item.clip.startTime * rate);
+            earliest = std::min(earliest, sample);
+            latest = std::max(latest, sample);
+            first = std::min(first, item.clip.trackIndex);
+            last = std::max(last, item.clip.trackIndex);
+            if (item.clipId == m_drag.clipId) anchorTime = item.clip.startTime;
+        }
+        const int anchorX = m_drag.currentMouse.x - m_drag.mouseOffsetX;
+        const double rawTime = anchorTime + double(anchorX - m_drag.anchorOriginalBounds.getX())
+            / juce::jmax(1.0, m_zoom.getPixelsPerSecond());
+        const double targetTime = m_snapMode == SnapMode::Free ? rawTime : snapTimeToGrid(rawTime);
+        const auto requested = m_lockHorizontal ? int64_t(0)
+            : (int64_t)std::llround(targetTime * rate) - (int64_t)std::llround(anchorTime * rate);
+        const int h = juce::jmax(1, (int)m_zoom.getTrackHeightPx());
+        const int dy = m_drag.currentMouse.y - m_drag.mouseOffsetY - m_drag.anchorOriginalBounds.getY();
+        const int requestedTracks = getInlineExpandedLaneIndex() >= 0 ? 0
+            : (dy + (dy >= 0 ? h/2 : -h/2))/h;
+        const int firstAllowed = m_engineTrackManager && m_engineTrackManager->hasMasterTrack() ? 1 : 0;
+        const int lastAllowed = m_engineTrackManager ? firstAllowed + m_engineTrackManager->getNumTracks()-1
+            : getArrangementTrackCount()-1;
+        const auto delta = ClipGroupMoveCore::clamp(requested, requestedTracks,
+            earliest, latest, first, last, firstAllowed, lastAllowed);
+        return {delta.samples, delta.tracks};
     }
 
     int ArrangementViewCore::trackIndexAt(juce::Point<int> pos) const
@@ -5037,7 +6050,7 @@ namespace ArrangementEditor
             return;
 
         // Resolve a canonical engine ClipID, not a transient renderer pointer.
-        juce::Uuid selectedId;
+        auto selectedId = juce::Uuid::null();
         for (const auto& mapped : m_uuidToEngineId)
         {
             if (mapped.second == engineClipId
@@ -5051,7 +6064,7 @@ namespace ArrangementEditor
             return;
 
         const juce::Uuid previousId = m_clipAuditionSoloId;
-        m_clipAuditionSoloId = previousId == selectedId ? juce::Uuid() : selectedId;
+        m_clipAuditionSoloId = previousId == selectedId ? juce::Uuid::null() : selectedId;
 
         // Solo is deliberately transient audition masking. Do not toggle
         // persisted model Mute or the track's own Solo/Automation lanes.
@@ -5189,6 +6202,175 @@ namespace ArrangementEditor
         cb.cutClip       = [this](ArrangementClipModel* c) { onClipCut(c);       };
         cb.copyClip      = [this](ArrangementClipModel* c) { onClipCopy(c);      };
         cb.duplicateClip = [this](ArrangementClipModel* c) { onClipDuplicate(c); };
+        cb.playlistDestinations = [weakOwner](ArrangementClipModel* c, bool move)
+        {
+            juce::PopupMenu menu;
+            if (!weakOwner || !c || c->locked || !weakOwner->m_engineClipManager
+                || !weakOwner->m_engineTrackManager || !weakOwner->glueTransportStopped
+                || !weakOwner->glueTransportStopped()) return menu;
+            const auto mapped = weakOwner->m_uuidToEngineId.find(c->id);
+            if (mapped == weakOwner->m_uuidToEngineId.end()) return menu;
+            auto* source = dynamic_cast<DAW::AudioClip*>(weakOwner->m_engineClipManager->getClip(mapped->second));
+            if (!source) return menu;
+            auto* track = weakOwner->m_engineTrackManager->getTrack(source->getTrackID());
+            if (!track) return menu;
+            const auto stableId = c->id;
+            const auto sourceId = source->getID();
+            const auto trackId = source->getTrackID();
+            const auto sourcePlaylist = source->getPlaylistId();
+            for (const auto& playlist : track->getPlaylists())
+            {
+                if (playlist.id == sourcePlaylist) continue;
+                // Role labels distinguish a visible Main from the comp
+                // destination, without reordering the saved take identities.
+                juce::String label=playlist.name;
+                const bool main=playlist.id==track->getMainPlaylistId();
+                const bool target=playlist.id==track->getTargetPlaylistId();
+                if (main && target) label+=" (Main / Target)";
+                else if (main) label+=" (Main)";
+                else if (target) label+=" (Target)";
+                juce::PopupMenu::Item item(label);
+                item.action = [weakOwner,stableId,sourceId,trackId,sourcePlaylist,id=playlist.id,move]
+                {
+                    if (!weakOwner || !weakOwner->m_engineClipManager) return;
+                    auto* current = weakOwner->m_clipState.findClip(stableId);
+                    auto* engine = weakOwner->m_engineClipManager->getClip(sourceId);
+                    if (!current || current->locked || !engine || engine->getTrackID()!=trackId
+                        || engine->getPlaylistId()!=sourcePlaylist) return;
+                    const auto mappedNow=weakOwner->m_uuidToEngineId.find(stableId);
+                    if (mappedNow==weakOwner->m_uuidToEngineId.end() || mappedNow->second!=sourceId) return;
+                    if (!move)
+                    {
+                        weakOwner->publishCopiedAudio(weakOwner->captureCopyAudio({*current}),
+                            {*current},"Copy to Playlist",id);
+                        return;
+                    }
+                    if (!weakOwner->glueProjectFile || !weakOwner->glueTransportStopped
+                        || !weakOwner->glueTransportStopped()) return;
+                    const auto project=weakOwner->glueProjectFile();
+                    auto* manager=weakOwner->m_engineClipManager;
+                    auto* tracks=weakOwner->m_engineTrackManager;
+                    auto guard=[weakOwner,project,manager,tracks,sourceId]()
+                    {
+                        if (!weakOwner || weakOwner->m_viewOnlyMode || weakOwner->glueRenderBusy
+                            || weakOwner->m_voiceCleanerBusy || weakOwner->m_engineClipManager!=manager
+                            || weakOwner->m_engineTrackManager!=tracks || !weakOwner->glueProjectFile
+                            || weakOwner->glueProjectFile()!=project || !weakOwner->glueTransportStopped
+                            || !weakOwner->glueTransportStopped()) return false;
+                        return weakOwner->playlistClipUnlocked(sourceId);
+                    };
+                    auto exists=[tracks](const DAW::TrackID& tid,const juce::String& pid)
+                    {
+                        auto* t=tracks ? tracks->getTrack(tid) : nullptr;
+                        return t && std::any_of(t->getPlaylists().begin(),t->getPlaylists().end(),
+                            [&](const auto& p){return p.id==pid;});
+                    };
+                    auto changed=[weakOwner](bool applied)
+                    {
+                        if (!weakOwner) return;
+                        weakOwner->refreshAutoCrossfadesForAllTracks();
+                        weakOwner->repaint();
+                        if (weakOwner->onClipEditInfoChanged)
+                            weakOwner->onClipEditInfoChanged(applied ? "Moved to playlist" : "Playlist move undone");
+                    };
+                    auto failMove=[]
+                    {
+                        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
+                            "APEX Playlists","Cannot safely replace this destination. Check locked or partially covered clips.");
+                    };
+                    if (!guard() || !exists(trackId,id) || !exists(trackId,sourcePlaylist)
+                        || !weakOwner->m_engineAudioFiles) { failMove(); return; }
+                    const auto* sourceAudio=dynamic_cast<DAW::AudioClip*>(engine);
+                    if (!sourceAudio || sourceAudio->getProcessedTimelineLength()!=sourceAudio->getLength())
+                        { failMove(); return; }
+                    const auto first=engine->getStartPosition(), last=engine->getEndPosition();
+                    if (first<0 || last<=first) { failMove(); return; }
+                    std::vector<DAW::ClipID> coveredIds;
+                    for (auto* other:manager->getClipsOnTrack(trackId))
+                    {
+                        if (!other || other->getPlaylistId()!=id) continue;
+                        int64_t otherFirst=0,otherLast=0;
+                        if (!playlistClipSpan(*other,otherFirst,otherLast)) { failMove(); return; }
+                        if (otherFirst>=last || otherLast<=first) continue;
+                        if (!dynamic_cast<DAW::AudioClip*>(other)) { failMove(); return; }
+                        if (!weakOwner->playlistClipUnlocked(other->getID())) { failMove(); return; }
+                        coveredIds.push_back(other->getID());
+                    }
+                    std::unique_ptr<DAW::Command> action;
+                    if (coveredIds.empty())
+                        action=std::make_unique<ClipCheckedPlaylistMove>(*manager,sourceId,trackId,
+                            sourcePlaylist,id,guard,exists,changed);
+                    else
+                    {
+                        auto covered=weakOwner->captureCopyAudioById(coveredIds);
+                        if (covered.size()!=coveredIds.size()) { failMove(); return; }
+                        auto* files=weakOwner->m_engineAudioFiles;
+                        auto* tuning=weakOwner->editVocalTuneIntegration
+                            ? weakOwner->editVocalTuneIntegration():nullptr;
+                        const CheckedClipFx fx{weakOwner->m_clipRegionPlugins,weakOwner->m_pluginFormatManager,
+                            weakOwner->m_automationManager,tuning};
+                        auto replacementGuard=[weakOwner,guard,files,tuning,exists,trackId,id,sourcePlaylist,
+                            manager,sourceId,first,last]()
+                        {
+                            if (!guard() || !weakOwner) return false;
+                            const auto* live=manager->getClip(sourceId);
+                            return live && live->getStartPosition()==first && live->getEndPosition()==last
+                                && weakOwner->m_engineAudioFiles==files
+                                && exists(trackId,id) && exists(trackId,sourcePlaylist)
+                                && (!tuning || (weakOwner->editVocalTuneIntegration
+                                    && weakOwner->editVocalTuneIntegration()==tuning));
+                        };
+                        auto validate=[weakOwner,manager](const DAW::ClipID& clipId)
+                        {
+                            return weakOwner && manager->getClip(clipId)
+                                && weakOwner->playlistClipUnlocked(clipId);
+                        };
+                        std::vector<ClipCheckedCopy::Snapshot> tails;
+                        std::vector<ClipCheckedCopy::Destination> tailDest;
+                        for (const auto& old:covered)
+                        {
+                            const auto* live=dynamic_cast<DAW::AudioClip*>(manager->getClip(old.id));
+                            if (!live || live->getProcessedTimelineLength()!=live->getLength()
+                                || ((live->getStartPosition()<first || live->getEndPosition()>last)
+                                    && live->getAutoCrossfadeState().hasAnyRange())
+                                || !planPlaylistReplacementTails(old,first,last,weakOwner->m_engineSampleRate,
+                                    tails,tailDest)) { failMove(); return; }
+                        }
+                        auto before=playlistOriginalSpans(covered);
+                        before.push_back({sourceId,trackId,sourcePlaylist,first,last-first});
+                        auto after=playlistCopySpans(tails,tailDest);
+                        after.push_back({sourceId,trackId,id,first,last-first});
+                        auto preflight=playlistReplacementPreflight(*manager,std::move(before),
+                            std::move(after),replacementGuard);
+                        auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
+                            "Replace covered playlist clips",replacementGuard,validate,
+                            ClipCheckedDelete::Changed{},fx,true);
+                        std::unique_ptr<DAW::Command> transfer=std::make_unique<ClipCheckedPlaylistMove>(
+                            *manager,sourceId,trackId,sourcePlaylist,id,replacementGuard,exists);
+                        if (!tails.empty())
+                        {
+                            auto tailGuard=[replacementGuard,manager,tails,tailDest,weakOwner]()
+                            {
+                                if (!replacementGuard()
+                                    || !playlistTailDestinationsClear(*manager,tails,tailDest)) return false;
+                                for(const auto& d:tailDest)
+                                    if (manager->getClip(d.id) && !weakOwner->playlistClipUnlocked(d.id)) return false;
+                                return true;
+                            };
+                            auto retain=std::make_unique<ClipCheckedCopy>(*manager,*files,tails,tailDest,
+                                "Retain playlist edges",tailGuard,ClipCheckedCopy::Changed{},fx);
+                            transfer=std::make_unique<ClipCheckedPlaylistReplace>(std::move(transfer),
+                                std::move(retain),"Move and retain edges");
+                        }
+                        action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),
+                            std::move(transfer),"Move to Playlist",changed,preflight);
+                    }
+                    if (!DAW::CommandManager::getInstance().executeChecked(std::move(action))) failMove();
+                };
+                menu.addItem(item);
+            }
+            return menu;
+        };
         cb.deleteClip    = [this](ArrangementClipModel* c) { onClipDelete(c);    };
         cb.renameClip    = [this](ArrangementClipModel* c) { onClipRename(c);    };
         cb.openClipProperties = [this](ArrangementClipModel* c) { openClipProperties(c); };
@@ -6406,6 +7588,920 @@ namespace ArrangementEditor
     // Standard DAW clip operations
     // =========================================================================
 
+    std::vector<ClipCheckedCopy::Snapshot> ArrangementViewCore::captureCopyAudio(
+        const std::vector<ArrangementClipModel>& models)
+    {
+        std::vector<DAW::ClipID> ids;
+        for (const auto& model:models)
+        {
+            const auto mapped=m_uuidToEngineId.find(model.id);
+            if (mapped==m_uuidToEngineId.end()) return {};
+            ids.push_back(mapped->second);
+        }
+        return captureCopyAudioById(ids);
+    }
+
+    bool ArrangementViewCore::playlistClipUnlocked(const DAW::ClipID& id) const
+    {
+        if (playlistHiddenLockedClips.count(id)) return false;
+        for (const auto& mapping:m_uuidToEngineId)
+            if (mapping.second==id)
+                if (const auto* model=m_clipState.findClip(mapping.first))
+                    return !model->locked;
+        return true; // an alternate take need not have a visible arranger model
+    }
+
+    std::vector<ClipCheckedCopy::Snapshot> ArrangementViewCore::captureCopyAudioById(
+        const std::vector<DAW::ClipID>& ids)
+    {
+        if (!m_engineClipManager || !m_engineAudioFiles || !m_automationManager
+            || !m_clipRegionPlugins || !glueHasVocalTuneState || !glueProjectFile)
+            return {};
+        for (const auto& id:ids)
+        {
+            auto* audio=dynamic_cast<DAW::AudioClip*>(m_engineClipManager->getClip(id));
+            auto cache=m_engineAudioFiles->getCachedAudioSnapshot(id);
+            if (!audio || !cache || (audio->isPeakNormalizeActive()
+                && !cache->hasReversibleNormalization())) return {};
+        }
+        auto snapshots=GlueRender::ClipGlueTransaction::capture(*m_engineClipManager,*m_engineAudioFiles,ids);
+        if (snapshots.size()!=ids.size()) return {};
+        try
+        {
+            for (auto& snapshot:snapshots)
+            {
+                if (m_clipRegionPlugins->hasPluginsForClip(snapshot.id)
+                    && (!m_pluginFormatManager || !glueTransportStopped || !glueTransportStopped())) return {};
+                auto chain=m_clipRegionPlugins->captureClipState(snapshot.id);
+                std::vector<juce::String> pluginIds;
+                for (const auto& entry:chain) pluginIds.push_back(entry.instanceId);
+                if (glueHasVocalTuneState(snapshot.id))
+                {
+                    auto* integration=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+                    auto saved=std::make_shared<apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot>();
+                    if (!integration || !integration->captureEditSnapshot(snapshot.id,*saved)) return {};
+                    auto* clip=dynamic_cast<DAW::AudioClip*>(m_engineClipManager->getClip(snapshot.id));
+                    if (!clip || saved->state.sourceFile!=clip->getSourceFile()) return {};
+                    if (saved->render.valid() && (saved->render.sampleRate!=snapshot.audio->sampleRate
+                        || saved->render.audio->size()!=static_cast<size_t>(snapshot.audio->getBufferRef().getNumSamples())))
+                        return {};
+                    snapshot.tuning=std::move(saved);
+                }
+                snapshot.automation=m_automationManager->captureClipAutomationState(snapshot.id,pluginIds);
+                if (!snapshot.automation.isValid()) return {};
+                if (!chain.empty())
+                    snapshot.fx=std::make_shared<const DAW::ClipRegionPluginCore::ClipStateSnapshot>(std::move(chain));
+            }
+        }
+        catch (...) { return {}; }
+        return snapshots;
+    }
+
+    void ArrangementViewCore::notifyPlaylistEditCommitted(const DAW::TrackID& trackId,bool applied)
+    {
+        ++m_playlistEditRevision;
+        if(onPlaylistEditCommitted)
+            onPlaylistEditCommitted(trackId,m_playlistEditRevision,applied);
+    }
+
+    bool ArrangementViewCore::editPlaylistChecked(const DAW::TrackID& trackId,
+        const juce::StringArray& lanes,const juce::String& renameTo)
+    {
+        if(m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy || !m_engineTrackManager
+            || !m_engineClipManager || !m_engineAudioFiles || !glueProjectFile
+            || !glueTransportStopped || !glueTransportStopped() || lanes.isEmpty()) return false;
+        auto* tracks=m_engineTrackManager;
+        auto* manager=m_engineClipManager;
+        auto* files=m_engineAudioFiles;
+        auto* track=tracks->getTrack(trackId);
+        if(!track) return false;
+        const auto project=glueProjectFile();
+        const auto rate=m_engineSampleRate;
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto guard=[safe,tracks,manager,files,trackId,project,rate,tuning]()
+        {
+            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy && !safe->m_voiceCleanerBusy
+                && safe->m_engineTrackManager==tracks && safe->m_engineClipManager==manager
+                && safe->m_engineAudioFiles==files && safe->m_engineSampleRate==rate
+                && safe->glueProjectFile && safe->glueProjectFile()==project
+                && safe->glueTransportStopped && safe->glueTransportStopped()
+                && tracks->getTrack(trackId)
+                && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
+        };
+        auto changed=[safe,tracks,manager,trackId](bool applied)
+        {
+            if(!safe) return;
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
+            safe->refreshAutoCrossfadesForAllTracks();
+            safe->notifyPlaylistEditCommitted(trackId,applied);
+        };
+        if(renameTo.isNotEmpty())
+        {
+            if(lanes.size()!=1 || renameTo.trim().isEmpty()) return false;
+            for(const auto& lane:track->getPlaylists())
+                if(lane.id==lanes[0])
+                    return DAW::CommandManager::getInstance().executeChecked(
+                        std::make_unique<ClipCheckedRenamePlaylist>(*tracks,trackId,lane.id,
+                            lane.name,renameTo.trim(),guard,changed));
+            return false;
+        }
+        if(track->getAuditionPlaylistId().isNotEmpty()) return false;
+        auto before=track->getPlaylistState();
+        auto after=before.createCopy();
+        juce::StringArray unique;
+        for(const auto& id:lanes)
+        {
+            if(id.isEmpty() || id=="main" || id==track->getMainPlaylistId()
+                || id==track->getTargetPlaylistId() || unique.contains(id)) return false;
+            bool found=false;
+            for(int i=after.getNumChildren()-1;i>=0;--i)
+                if(after.getChild(i).getProperty("id").toString()==id)
+                {after.removeChild(i,nullptr);found=true;break;}
+            if(!found) return false;
+            unique.add(id);
+        }
+        std::vector<DAW::ClipID> ids;
+        for(auto* clip:manager->getClipsOnTrack(trackId))
+            if(clip && unique.contains(clip->getPlaylistId()))
+            {
+                if(!dynamic_cast<DAW::AudioClip*>(clip) || !playlistClipUnlocked(clip->getID()))
+                    return false;
+                ids.push_back(clip->getID());
+            }
+        std::unique_ptr<ClipCheckedDelete> removal;
+        if(!ids.empty())
+        {
+            auto snapshots=captureCopyAudioById(ids);
+            if(snapshots.size()!=ids.size()) return false;
+            const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
+            auto validate=[safe,manager](const DAW::ClipID& id)
+            {
+                return safe && manager->getClip(id) && safe->playlistClipUnlocked(id);
+            };
+            removal=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(snapshots),
+                "Delete playlist clips",guard,validate,ClipCheckedDelete::Changed{},fx,true);
+        }
+        return DAW::CommandManager::getInstance().executeChecked(
+            std::make_unique<ClipCheckedRemovePlaylist>(*tracks,*manager,trackId,before,after,
+                unique,std::set<DAW::ClipID>(ids.begin(),ids.end()),std::move(removal),guard,changed));
+    }
+
+    bool ArrangementViewCore::createPlaylistChecked(const DAW::TrackID& trackId,
+        const juce::String& duplicateSource)
+    {
+        if (m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy || !m_engineTrackManager
+            || !m_engineClipManager || !m_engineAudioFiles || !glueProjectFile
+            || !glueTransportStopped || !glueTransportStopped()) return false;
+        auto* tracks=m_engineTrackManager;
+        auto* manager=m_engineClipManager;
+        auto* files=m_engineAudioFiles;
+        auto* track=tracks->getTrack(trackId);
+        if(!track) return false;
+        const auto project=glueProjectFile();
+        const auto rate=m_engineSampleRate;
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto guard=[safe,tracks,manager,files,trackId,project,rate,tuning]()
+        {
+            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy && !safe->m_voiceCleanerBusy
+                && safe->m_engineTrackManager==tracks && safe->m_engineClipManager==manager
+                && safe->m_engineAudioFiles==files && safe->m_engineSampleRate==rate
+                && safe->glueProjectFile && safe->glueProjectFile()==project
+                && safe->glueTransportStopped && safe->glueTransportStopped()
+                && tracks->getTrack(trackId)
+                && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
+        };
+        const auto before=track->getPlaylistState();
+        auto after=before.createCopy();
+        const auto newId=juce::Uuid().toString();
+        juce::StringArray names;
+        bool known=duplicateSource.isEmpty();
+        for(const auto& lane:track->getPlaylists())
+        {
+            names.add(lane.name);
+            known|=lane.id==duplicateSource;
+        }
+        if(!known) return false;
+        int number=1;
+        juce::String name;
+        do {name=track->getName()+"."+juce::String(number++).paddedLeft('0',2);}
+        while(names.contains(name,true));
+        juce::ValueTree lane("Playlist");
+        lane.setProperty("id",newId,nullptr);
+        lane.setProperty("name",name,nullptr);
+        after.addChild(lane,-1,nullptr);
+        after.setProperty("main",newId,nullptr);
+        after.setProperty("target",newId,nullptr);
+        std::vector<DAW::ClipID> ids;
+        if(duplicateSource.isNotEmpty())
+            for(auto* clip:manager->getClipsOnTrack(trackId))
+                if(clip && clip->getPlaylistId()==duplicateSource)
+                {
+                    // Other clip types need their own checked duplication.
+                    if(!dynamic_cast<DAW::AudioClip*>(clip)) return false;
+                    ids.push_back(clip->getID());
+                }
+        std::set<DAW::ClipID> newIds;
+        std::unique_ptr<ClipCheckedCopy> copy;
+        if(!ids.empty())
+        {
+            const auto snapshots=captureCopyAudioById(ids);
+            if(snapshots.size()!=ids.size()) return false;
+            std::vector<ClipCheckedCopy::Destination> dest;
+            for(const auto& item:snapshots)
+            {
+                const auto id=juce::Uuid().toString();
+                newIds.insert(id);
+                dest.push_back({id,trackId,newId,(int64_t)(juce::int64)item.state.getProperty("startPosition")});
+            }
+            auto copyGuard=[guard,safe,manager,newIds]()
+            {
+                if(!guard()) return false;
+                for(const auto& id:newIds)
+                    if(manager->getClip(id) && !safe->playlistClipUnlocked(id)) return false;
+                return true;
+            };
+            const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
+            copy=std::make_unique<ClipCheckedCopy>(*manager,*files,snapshots,dest,
+                "Duplicate playlist clips",copyGuard,ClipCheckedCopy::Changed{},fx);
+        }
+        auto changed=[safe,tracks,manager,trackId](bool applied)
+        {
+            if(!safe) return;
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
+            safe->refreshAutoCrossfadesForAllTracks();
+            safe->notifyPlaylistEditCommitted(trackId,applied);
+            if(safe->onClipEditInfoChanged)
+                safe->onClipEditInfoChanged(applied?"Playlist created":"Playlist creation undone");
+        };
+        return DAW::CommandManager::getInstance().executeChecked(
+            std::make_unique<ClipCheckedCreatePlaylist>(*tracks,*manager,trackId,before,after,
+                track->getAuditionPlaylistId(),newId,std::move(newIds),std::move(copy),guard,changed,
+                duplicateSource.isEmpty()?"New Playlist":"Duplicate Playlist"));
+    }
+
+    int64_t ArrangementViewCore::snapPlaylistMoveDestination(int64_t original,int64_t requested) const
+    {
+        if (original<0 || requested<0 || !std::isfinite(m_engineSampleRate)
+            || m_engineSampleRate<=0.0) return -1;
+        if (m_lockHorizontal) return original;
+        if (m_snapMode==SnapMode::Free) return requested;
+        const double target=snapTimeToGrid(static_cast<double>(requested)/m_engineSampleRate)*m_engineSampleRate;
+        if (!std::isfinite(target) || target<0.0
+            || target>=static_cast<double>(std::numeric_limits<int64_t>::max())) return -1;
+        return static_cast<int64_t>(std::llround(target));
+    }
+
+    bool ArrangementViewCore::moveAlternatePlaylistClipChecked(const DAW::TrackID& trackId,
+        const juce::String& lane,const DAW::ClipID& id,int64_t from,int64_t to)
+    {return moveAlternatePlaylistClipToLaneChecked(trackId,lane,lane,id,from,to);}
+
+    bool ArrangementViewCore::moveAlternatePlaylistClipToLaneChecked(const DAW::TrackID& trackId,
+        const juce::String& lane,const juce::String& destinationLane,const DAW::ClipID& id,int64_t from,int64_t to)
+    {
+        if (id.isEmpty() || lane.isEmpty() || destinationLane.isEmpty() || from<0 || to<0
+            || (from==to && lane==destinationLane)
+            || m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy
+            || !m_engineTrackManager || !m_engineClipManager || !m_engineAudioFiles
+            || !glueProjectFile || !glueTransportStopped || !glueTransportStopped()) return false;
+        auto* tracks=m_engineTrackManager;auto* manager=m_engineClipManager;auto* files=m_engineAudioFiles;
+        auto* track=tracks->getTrack(trackId);
+        auto* clip=dynamic_cast<DAW::AudioClip*>(manager->getClip(id));
+        if (!track || !clip || clip->getTrackID()!=trackId || clip->getPlaylistId()!=lane
+            || clip->getStartPosition()!=from || lane==track->getMainPlaylistId()
+            || destinationLane==track->getMainPlaylistId()
+            || track->getAuditionPlaylistId().isNotEmpty() || !playlistClipUnlocked(id)) return false;
+        const auto project=glueProjectFile();const auto rate=m_engineSampleRate;
+        const auto manifest=track->getPlaylistState().createCopy();
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto guard=[safe,tracks,manager,files,trackId,lane,destinationLane,id,project,rate,manifest,tuning]()
+        {
+            if (!safe || safe->m_viewOnlyMode || safe->glueRenderBusy || safe->m_voiceCleanerBusy
+                || safe->m_engineTrackManager!=tracks || safe->m_engineClipManager!=manager
+                || safe->m_engineAudioFiles!=files || safe->m_engineSampleRate!=rate
+                || !safe->glueProjectFile || safe->glueProjectFile()!=project
+                || !safe->glueTransportStopped || !safe->glueTransportStopped()
+                || !safe->playlistClipUnlocked(id)
+                || (tuning && (!safe->editVocalTuneIntegration || safe->editVocalTuneIntegration()!=tuning)))
+                return false;
+            auto* current=tracks->getTrack(trackId);
+            return current && current->getMainPlaylistId()!=lane
+                && current->getMainPlaylistId()!=destinationLane && current->getAuditionPlaylistId().isEmpty()
+                && playlistMetadataMatches(current->getPlaylistState(),manifest)
+                && std::any_of(current->getPlaylists().begin(),current->getPlaylists().end(),
+                    [&](const auto& p){return p.id==lane;})
+                && std::any_of(current->getPlaylists().begin(),current->getPlaylists().end(),
+                    [&](const auto& p){return p.id==destinationLane;});
+        };
+        if (!guard()) return false;
+        auto originals=captureCopyAudioById({id});
+        if (originals.size()!=1) return false;
+        const auto& original=originals.front();
+        // Position-dependent automation and stateful DSP need their own
+        // relocation contract. Do not silently detach or retime them.
+        if (original.tuning || (original.fx && !original.fx->empty())
+            || original.automation.getNumChildren()!=0 || clip->isPeakNormalizeActive()
+            || clip->getTimeStretch()!=1.0f || clip->getPitch()!=0.0f
+            || clip->getFineTuneCents()!=0.0f || clip->getFormantSemitones()!=0.0f
+            || clip->getPreserveFormants() || clip->getTimePitchMode()==DAW::TimePitchModeIds::Resample) return false;
+        const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
+        auto changed=[safe,tracks,manager,trackId](bool applied)
+        {
+            if (!safe) return;
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
+            safe->refreshAutoCrossfadesForAllTracks();
+            safe->notifyPlaylistEditCommitted(trackId,applied);
+            if(safe->onClipEditInfoChanged)
+                safe->onClipEditInfoChanged(applied?"Moved alternate clip":"Alternate clip move undone");
+        };
+        return DAW::CommandManager::getInstance().executeChecked(
+            std::make_unique<ClipCheckedPlaylistTimelineMove>(*manager,*files,original,to,guard,changed,fx,destinationLane));
+    }
+
+    bool ArrangementViewCore::splitAlternatePlaylistClipChecked(const DAW::TrackID& trackId,
+        const juce::String& lane,int64_t cursor)
+    { return editAlternatePlaylistClipChecked(trackId,lane,cursor,cursor,true); }
+
+    bool ArrangementViewCore::trimAlternatePlaylistClipChecked(const DAW::TrackID& trackId,
+        const juce::String& lane,int64_t first,int64_t last)
+    { return editAlternatePlaylistClipChecked(trackId,lane,first,last,false); }
+
+    bool ArrangementViewCore::editAlternatePlaylistClipChecked(const DAW::TrackID& trackId,
+        const juce::String& lane,int64_t cursor,int64_t selectionEnd,bool split)
+    {
+        if (lane.isEmpty() || cursor<0 || (split ? selectionEnd!=cursor : selectionEnd<=cursor)
+            || m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy
+            || !m_engineTrackManager || !m_engineClipManager || !m_engineAudioFiles
+            || !glueProjectFile || !glueTransportStopped || !glueTransportStopped()) return false;
+        auto* tracks=m_engineTrackManager;
+        auto* manager=m_engineClipManager;
+        auto* files=m_engineAudioFiles;
+        auto* track=tracks->getTrack(trackId);
+        if (!track || lane==track->getMainPlaylistId()
+            || track->getAuditionPlaylistId().isNotEmpty()) return false;
+        const auto project=glueProjectFile();
+        const auto rate=m_engineSampleRate;
+        const auto manifest=track->getPlaylistState().createCopy();
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto guard=[safe,tracks,manager,files,trackId,lane,project,rate,manifest,tuning]()
+        {
+            if (!safe || safe->m_viewOnlyMode || safe->glueRenderBusy || safe->m_voiceCleanerBusy
+                || safe->m_engineTrackManager!=tracks || safe->m_engineClipManager!=manager
+                || safe->m_engineAudioFiles!=files || safe->m_engineSampleRate!=rate
+                || !safe->glueProjectFile || safe->glueProjectFile()!=project
+                || !safe->glueTransportStopped || !safe->glueTransportStopped()
+                || (tuning && (!safe->editVocalTuneIntegration || safe->editVocalTuneIntegration()!=tuning)))
+                return false;
+            auto* current=tracks->getTrack(trackId);
+            return current && current->getMainPlaylistId()!=lane
+                && current->getAuditionPlaylistId().isEmpty()
+                && current->getPlaylistState().isEquivalentTo(manifest)
+                && std::any_of(current->getPlaylists().begin(),current->getPlaylists().end(),
+                    [&](const auto& p){return p.id==lane;});
+        };
+        if (!guard()) return false;
+        DAW::ClipID id;
+        int64_t begin=0,end=0;
+        for (auto* item:manager->getClipsOnTrack(trackId))
+        {
+            if (!item || item->getPlaylistId()!=lane) continue;
+            int64_t a=0,b=0;
+            if (!playlistClipSpan(*item,a,b)) return false;
+            if (split ? (cursor<=a || cursor>=b) : (selectionEnd<=a || cursor>=b)) continue;
+            if (!split && (cursor==a && selectionEnd==b)) return false;
+            if (!split && (cursor<a || selectionEnd>b)
+                && !((cursor<a && selectionEnd==b)||(cursor==a && selectionEnd>b))) return false;
+            auto* audio=dynamic_cast<DAW::AudioClip*>(item);
+            if (id.isNotEmpty() || !audio || !playlistClipUnlocked(item->getID())
+                || audio->getAutoCrossfadeState().hasAnyRange()
+                || audio->getProcessedTimelineLength()!=audio->getLength()) return false;
+            id=item->getID();begin=a;end=b;
+        }
+        if (id.isEmpty()) return false;
+        // Undo must be able to restore the entire original interval without
+        // overwriting an existing overlapping clip, even outside a trim.
+        for (auto* other:manager->getClipsOnTrack(trackId))
+        {
+            if (!other || other->getID()==id || other->getPlaylistId()!=lane) continue;
+            int64_t a=0,b=0;
+            if (!playlistClipSpan(*other,a,b) || (a<end && b>begin)) return false;
+        }
+        auto originals=captureCopyAudioById({id});
+        if (originals.size()!=1) return false;
+        std::vector<ClipCheckedCopy::Snapshot> pieces;
+        std::vector<ClipCheckedCopy::Destination> dest;
+        if (split)
+        {
+            if (!planPlaylistReplacementTails(originals.front(),begin,cursor,rate,pieces,dest,true)
+                || !planPlaylistReplacementTails(originals.front(),cursor,end,rate,pieces,dest,true)
+                || pieces.size()!=2 || dest.size()!=2) return false;
+        }
+        else
+        {
+            const bool extending=cursor<begin || selectionEnd>end;
+            const bool planned=extending
+                ? planPlaylistIdentityExtension(originals.front(),cursor,selectionEnd,rate,pieces,dest)
+                : planPlaylistReplacementTails(originals.front(),cursor,selectionEnd,rate,pieces,dest,true);
+            if(!planned || pieces.size()!=1 || dest.size()!=1) return false;
+        }
+        auto preflight=playlistReplacementPreflight(*manager,playlistOriginalSpans(originals),
+            playlistCopySpans(pieces,dest),guard);
+        auto copyGuard=[guard,manager,pieces,dest,safe]()
+        {
+            if (!guard() || !playlistTailDestinationsClear(*manager,pieces,dest)) return false;
+            for (const auto& item:dest)
+                if (manager->getClip(item.id) && !safe->playlistClipUnlocked(item.id)) return false;
+            return true;
+        };
+        auto validate=[safe,manager](const DAW::ClipID& clipId)
+        {return safe && manager->getClip(clipId) && safe->playlistClipUnlocked(clipId);};
+        auto changed=[safe,tracks,manager,trackId,split](bool applied)
+        {
+            if (!safe) return;
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
+            safe->refreshAutoCrossfadesForAllTracks();
+            safe->notifyPlaylistEditCommitted(trackId,applied);
+            if (safe->onClipEditInfoChanged)
+                safe->onClipEditInfoChanged(split?(applied?"Split alternate clip":"Alternate clip split undone")
+                    :(applied?"Trimmed alternate clip":"Alternate clip trim undone"));
+        };
+        const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
+        auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(originals),
+            split?"Split alternate clip":"Trim alternate clip",guard,validate,ClipCheckedDelete::Changed{},fx,true);
+        auto copy=std::make_unique<ClipCheckedCopy>(*manager,*files,pieces,dest,
+            "Create retained clip fragments",copyGuard,ClipCheckedCopy::Changed{},fx);
+        return DAW::CommandManager::getInstance().executeChecked(
+            std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),std::move(copy),
+                split?"Split Alternate Clip":"Trim Alternate Clip",changed,preflight));
+    }
+
+    bool ArrangementViewCore::promotePlaylistRangeChecked(const DAW::TrackID& track,
+        const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
+    { return transferPlaylistRangeChecked(track,source,target,begin,end,false); }
+
+    bool ArrangementViewCore::movePlaylistRangeChecked(const DAW::TrackID& track,
+        const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
+    { return transferPlaylistRangeChecked(track,source,target,begin,end,true); }
+
+    bool ArrangementViewCore::transferPlaylistRangeChecked(const DAW::TrackID& trackId,
+        const juce::String& source,const juce::String& targetInput,int64_t begin,int64_t end,bool moveSource,int createMode)
+    {
+        auto fail=[this]()
+        {
+            if (onClipEditInfoChanged) onClipEditInfoChanged("Cannot safely transfer this range. Stop playback and check locks, processing and source audio.");
+            return false;
+        };
+        if (createMode<0 || createMode>2 || begin<0 || end<=begin
+            || (createMode==0 && source==targetInput) || source.isEmpty() || targetInput.isEmpty()
+            || m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy || !m_engineTrackManager
+            || !m_engineClipManager || !m_engineAudioFiles || !glueProjectFile
+            || !glueTransportStopped || !glueTransportStopped()) return fail();
+        auto* tracks=m_engineTrackManager;
+        auto* manager=m_engineClipManager;
+        auto* files=m_engineAudioFiles;
+        const auto project=glueProjectFile();
+        const auto rate=m_engineSampleRate;
+        auto* originalTrack=tracks->getTrack(trackId);
+        if (!originalTrack) return fail();
+        if (createMode==2 && std::none_of(originalTrack->getPlaylists().begin(),originalTrack->getPlaylists().end(),
+            [&](const auto& lane){return lane.id==targetInput;})) return fail();
+        const bool creating=createMode!=0;
+        const juce::String target=creating?juce::Uuid().toString():targetInput;
+        const auto before=originalTrack->getPlaylistState();
+        auto after=before.createCopy();
+        const auto audition=originalTrack->getAuditionPlaylistId();
+        if (creating)
+        {
+            juce::StringArray names;
+            for (const auto& lane:originalTrack->getPlaylists()) names.add(lane.name);
+            juce::String name;
+            int number=1;
+            do { name=originalTrack->getName()+"."+juce::String(number++).paddedLeft('0',2); }
+            while (names.contains(name,true));
+            juce::ValueTree lane("Playlist");
+            lane.setProperty("id",target,nullptr); lane.setProperty("name",name,nullptr);
+            after.addChild(lane,-1,nullptr);
+            after.setProperty("main",target,nullptr); after.setProperty("target",target,nullptr);
+        }
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        auto guard=[safe,tracks,manager,files,project,rate,tuning,trackId,source,target,creating,before,after]()
+        {
+            if (!safe || safe->m_viewOnlyMode || safe->glueRenderBusy || safe->m_voiceCleanerBusy
+                || safe->m_engineTrackManager!=tracks || safe->m_engineClipManager!=manager
+                || safe->m_engineAudioFiles!=files || safe->m_engineSampleRate!=rate
+                || !safe->glueProjectFile || safe->glueProjectFile()!=project
+                || !safe->glueTransportStopped || !safe->glueTransportStopped()
+                || (tuning && (!safe->editVocalTuneIntegration || safe->editVocalTuneIntegration()!=tuning)))
+                return false;
+            auto* track=tracks->getTrack(trackId);
+            if (!track) return false;
+            bool hasSource=false,hasTarget=false;
+            for (const auto& p:track->getPlaylists())
+            {
+                hasSource|=p.id==source;
+                hasTarget|=p.id==target;
+            }
+            return hasSource && (hasTarget || creating)
+                && (!creating || playlistMetadataMatches(track->getPlaylistState(),before)
+                    || playlistMetadataMatches(track->getPlaylistState(),after));
+        };
+        if (!guard()) return fail();
+        std::vector<DAW::ClipID> sourceIds,targetIds;
+        for (auto* clip:manager->getClipsOnTrack(trackId))
+        {
+            if (!clip) continue;
+            const auto lane=clip->getPlaylistId();
+            const bool sourceLane=lane==source;
+            const bool targetLane=creating ? (createMode==2 && lane==targetInput) : lane==target;
+            if (!sourceLane && !targetLane) continue;
+            auto* audio=dynamic_cast<DAW::AudioClip*>(clip);
+            int64_t first=0,last=0;
+            if (!playlistClipSpan(*clip,first,last)) return fail();
+            const bool intersects=first<end && last>begin;
+            if ((!sourceLane || !intersects) && (!targetLane || (!creating && !intersects))) continue;
+            // Whole processed regions may retain their original boundaries.
+            // Partial processed regions still fail before any mutation.
+            if (!audio || !playlistClipUnlocked(clip->getID())
+                || audio->getAutoCrossfadeState().hasAnyRange()) return fail();
+            if (intersects && audio->getProcessedTimelineLength()!=audio->getLength()
+                && !(begin<=first && end>=last)) return fail();
+            if (sourceLane && intersects) sourceIds.push_back(clip->getID());
+            if (targetLane && (creating || intersects)) targetIds.push_back(clip->getID());
+        }
+        if (sourceIds.empty()) return fail();
+        auto from=captureCopyAudioById(sourceIds);
+        auto targetSnapshots=captureCopyAudioById(targetIds);
+        if (from.size()!=sourceIds.size() || targetSnapshots.size()!=targetIds.size()) return fail();
+        auto covered=creating?std::vector<ClipCheckedCopy::Snapshot>{}:targetSnapshots;
+        std::vector<ClipCheckedCopy::Snapshot> pieces;
+        std::vector<ClipCheckedCopy::Destination> dest;
+        for (const auto& item:from)
+            if (!planPlaylistReplacementTails(item,begin,end,rate,pieces,dest,true)) return fail();
+        if (pieces.empty()) return fail();
+        for (auto& d:dest) d.playlist=target;
+        for (const auto& item:targetSnapshots)
+        {
+            const auto start=(int64_t)(juce::int64)item.state.getProperty("startPosition");
+            const auto length=playlistSnapshotLength(item.state);
+            if (length<=0 || start<0 || start>std::numeric_limits<int64_t>::max()-length) return fail();
+            const auto offset=dest.size();
+            if (creating && (start>=end || start+length<=begin))
+            {
+                if (!playlistWholeProcessedSnapshotSafe(item)) return fail();
+                pieces.push_back(item);
+                dest.push_back({juce::Uuid().toString(),trackId,target,start});
+            }
+            else if (!planPlaylistReplacementTails(item,begin,end,rate,pieces,dest)) return fail();
+            if (creating) for(size_t i=offset;i<dest.size();++i) dest[i].playlist=target;
+        }
+        if (moveSource)
+        {
+            // Cut the source only in the same checked replacement transaction.
+            // Its retained edges keep exact source coordinates and attachments.
+            for (const auto& item:from)
+                if (!planPlaylistReplacementTails(item,begin,end,rate,pieces,dest)) return fail();
+            covered.insert(covered.end(),from.begin(),from.end());
+        }
+        // Source overlaps need a separate layered-comp policy, never silently
+        // pick one region. All emitted intervals must be disjoint.
+        std::vector<int64_t> processedLengths;
+        processedLengths.reserve(pieces.size());
+        for (size_t i=0;i<dest.size();++i)
+        {
+            const auto length=playlistSnapshotLength(pieces[i].state);
+            if (length<=0 || dest[i].start<0
+                || dest[i].start>std::numeric_limits<int64_t>::max()-length) return fail();
+            processedLengths.push_back(length);
+        }
+        for (size_t i=0;i<dest.size();++i)
+            for (size_t j=i+1;j<dest.size();++j)
+            {
+                if (dest[i].track==dest[j].track && dest[i].playlist==dest[j].playlist
+                    && dest[i].start<dest[j].start+processedLengths[j]
+                    && dest[j].start<dest[i].start+processedLengths[i]) return fail();
+            }
+        const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
+        auto copyGuard=[guard,manager,pieces,dest,safe]()
+        {
+            if (!guard() || !playlistTailDestinationsClear(*manager,pieces,dest)) return false;
+            for(const auto& d:dest)
+                if (manager->getClip(d.id) && !safe->playlistClipUnlocked(d.id)) return false;
+            return true;
+        };
+        auto changed=[safe,tracks,manager,trackId,moveSource](bool applied)
+        {
+            if (!safe) return;
+            DAW::TrackPlaylistCompCore::publishPlaybackVisibility(*tracks,*manager);
+            safe->refreshAutoCrossfadesForAllTracks();
+            safe->notifyPlaylistEditCommitted(trackId,applied);
+            if (safe->onClipEditInfoChanged)
+                safe->onClipEditInfoChanged(moveSource ? (applied?"Moved highlight to target":"Playlist move undone")
+                    : (applied?"Promoted highlight to target":"Playlist promotion undone"));
+        };
+        auto validate=[safe,manager](const DAW::ClipID& id)
+        {
+            return safe && manager->getClip(id) && safe->playlistClipUnlocked(id);
+        };
+        const juce::String label=creating
+            ? (moveSource?"Move Selection to ":"Copy Selection to ")+juce::String(createMode==2?"Duplicate Playlist":"New Playlist")
+            : juce::String(moveSource?"Move Playlist Selection":"Promote Playlist Selection");
+        std::unique_ptr<DAW::Command> action;
+        if (covered.empty())
+            action=std::make_unique<ClipCheckedCopy>(*manager,*files,pieces,dest,
+                label,copyGuard,creating?ClipCheckedCopy::Changed{}:changed,fx);
+        else
+        {
+            auto preflight=playlistReplacementPreflight(*manager,playlistOriginalSpans(covered),
+                playlistCopySpans(pieces,dest),guard);
+            auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
+                "Replace target range",guard,validate,ClipCheckedDelete::Changed{},fx,true);
+            auto copy=std::make_unique<ClipCheckedCopy>(*manager,*files,pieces,dest,
+                "Copy selected phrase and retain edges",copyGuard,ClipCheckedCopy::Changed{},fx);
+            action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),std::move(copy),
+                label,creating?ClipCheckedDelete::Changed{}:changed,preflight);
+        }
+        if (creating)
+        {
+            std::set<DAW::ClipID> expected;
+            for (const auto& d:dest) if(d.playlist==target) expected.insert(d.id);
+            // The child transaction stages audio with no UI publication. The
+            // envelope publishes Main/Target only after every fragment exists.
+            action=std::make_unique<ClipCheckedCreatePlaylist>(*tracks,*manager,trackId,
+                before,after,audition,target,std::move(expected),std::move(action),guard,changed,label);
+        }
+        return DAW::CommandManager::getInstance().executeChecked(std::move(action)) || fail();
+    }
+
+    bool ArrangementViewCore::publishCopiedAudio(
+        const std::vector<ClipCheckedCopy::Snapshot>& sources,
+        const std::vector<ArrangementClipModel>& destinations, const juce::String& label,
+        const juce::String& playlistOverride)
+    {
+        auto fail = [this]()
+        {
+            const juce::String message = "Cannot safely copy selected audio. Stop playback and verify clip processing and destination tracks.";
+            if (onClipEditInfoChanged) onClipEditInfoChanged(message);
+            juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"APEX Edit",message);
+            return false;
+        };
+        if (sources.empty() || sources.size()!=destinations.size() || m_viewOnlyMode
+            || glueRenderBusy || m_voiceCleanerBusy || !m_engineTrackManager
+            || !m_engineClipManager || !m_engineAudioFiles || !glueTransportStopped
+            || !glueTransportStopped() || !glueProjectFile) return fail();
+        const int master = m_engineTrackManager->hasMasterTrack()?1:0;
+        std::vector<ClipCheckedCopy::Destination> dest;
+        std::vector<DAW::ClipID> coveredClips;
+        std::set<DAW::ClipID> coveredIds;
+        for (const auto& model : destinations)
+        {
+            const int index=model.trackIndex-master;
+            if (index<0 || index>=m_engineTrackManager->getNumTracks()
+                || !std::isfinite(model.startTime) || model.startTime<0) return fail();
+            auto* track=m_engineTrackManager->getTrack(index);
+            if (!track) return fail();
+            const auto& source = sources[dest.size()];
+            const auto playlist = playlistOverride.isEmpty() ? track->getMainPlaylistId() : playlistOverride;
+            auto start = (int64_t)std::llround(model.startTime*m_engineSampleRate);
+            if (playlistOverride.isNotEmpty())
+            {
+                if (source.state.getProperty("trackID").toString()!=track->getID()
+                    || source.state.getProperty("playlistId").toString()==playlist
+                    || std::none_of(track->getPlaylists().begin(),track->getPlaylists().end(),
+                        [&](const auto& p){return p.id==playlist;})) return fail();
+                DAW::AudioClip sourceShape(source.id,"Playlist copy span");
+                sourceShape.restoreState(source.state);
+                if (sourceShape.getProcessedTimelineLength()!=sourceShape.getLength()) return fail();
+                start = (int64_t)(juce::int64)source.state.getProperty("startPosition");
+                const auto length = (int64_t)(juce::int64)source.state.getProperty("length");
+                if (start<0 || length<=0 || start>std::numeric_limits<int64_t>::max()-length) return fail();
+                for (auto* other : m_engineClipManager->getClipsOnTrack(track->getID()))
+                {
+                    if (!other || other->getPlaylistId()!=playlist) continue;
+                    int64_t otherFirst=0,otherLast=0;
+                    if (!playlistClipSpan(*other,otherFirst,otherLast)) return fail();
+                    if (otherFirst>=start+length || otherLast<=start) continue;
+                    // A partial intersection must be planned from the full
+                    // captured snapshot before any destination audio is removed.
+                    if (sources.size()!=1 || !dynamic_cast<DAW::AudioClip*>(other)) return fail();
+                    if (!coveredIds.insert(other->getID()).second) continue;
+                    if (!playlistClipUnlocked(other->getID())) return fail();
+                    coveredClips.push_back(other->getID());
+                }
+            }
+            dest.push_back({juce::Uuid().toString(),track->getID(),playlist,start});
+        }
+        auto* manager=m_engineClipManager;
+        auto* files=m_engineAudioFiles;
+        const auto project=glueProjectFile();
+        const auto rate=m_engineSampleRate;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        std::vector<int64_t> lengths;
+        for (const auto& source : sources) lengths.push_back((int64_t)(juce::int64)source.state.getProperty("length"));
+        auto baseGuard=[safe,project,rate,manager,files,tuning]()
+        {
+            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy
+                && !safe->m_voiceCleanerBusy
+                && safe->m_engineClipManager==manager && safe->m_engineAudioFiles==files
+                && safe->m_engineSampleRate==rate && safe->glueProjectFile
+                && safe->glueProjectFile()==project && safe->glueTransportStopped
+                && safe->glueTransportStopped()
+                && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
+        };
+        auto guard=[safe,manager,dest,playlistOverride,lengths,baseGuard]()
+        {
+            if (!baseGuard()) return false;
+            if (safe && playlistOverride.isNotEmpty())
+            {
+                if (!safe->m_engineTrackManager) return false;
+                if (safe->m_engineClipManager!=manager) return false;
+                for (std::size_t i=0;i<dest.size();++i)
+                {
+                    const auto& d=dest[i];
+                    auto* track=safe->m_engineTrackManager->getTrack(d.track);
+                    if (!track) return false;
+                    const auto& lanes=track->getPlaylists();
+                    if (std::none_of(lanes.begin(),lanes.end(),
+                        [&](const auto& p){return p.id==d.playlist;})) return false;
+                    if (manager->getClip(d.id) && !safe->playlistClipUnlocked(d.id)) return false;
+                    // Undo removes our own clip; initial apply and redo must
+                    // not place a duplicate over audio added in the meantime.
+                    if (!manager->getClip(d.id))
+                        for (auto* other:manager->getClipsOnTrack(d.track))
+                        {
+                            if (!other || other->getPlaylistId()!=d.playlist) continue;
+                            int64_t first=0,last=0;
+                            if (!playlistClipSpan(*other,first,last)
+                                || (first<d.start+lengths[i] && last>d.start)) return false;
+                        }
+                }
+            }
+            return true;
+        };
+        auto changed=[safe,dest,playlistOverride](bool applied)
+        {
+            if (!safe) return;
+            std::set<juce::Uuid> selected;
+            if (applied)
+                for (const auto& mapping:safe->m_uuidToEngineId)
+                    for (const auto& d:dest)
+                        if (mapping.second==d.id) selected.insert(mapping.first);
+            if (playlistOverride.isEmpty()) safe->m_selection.setSelection(selected);
+            safe->refreshAutoCrossfadesForAllTracks();
+            if (playlistOverride.isNotEmpty() && safe->onClipEditInfoChanged)
+                safe->onClipEditInfoChanged(applied ? "Copied to playlist" : "Playlist copy undone");
+        };
+        const CheckedClipFx fx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning};
+        std::unique_ptr<DAW::Command> action;
+        if (coveredClips.empty())
+            action=std::make_unique<ClipCheckedCopy>(*manager,*files,sources,dest,label,guard,changed,fx);
+        else
+        {
+            // Capture target attachments before making any modification.
+            auto covered=captureCopyAudioById(coveredClips);
+            if (covered.size()!=coveredClips.size()) return fail();
+            auto validate=[safe,manager](const DAW::ClipID& id)
+            {
+                return safe && manager->getClip(id) && safe->playlistClipUnlocked(id);
+            };
+            std::vector<ClipCheckedCopy::Snapshot> tails;
+            std::vector<ClipCheckedCopy::Destination> tailDest;
+            for (const auto& old:covered)
+            {
+                const auto* live=dynamic_cast<DAW::AudioClip*>(manager->getClip(old.id));
+                const auto first=dest.front().start, last=first+lengths.front();
+                if (!live || live->getProcessedTimelineLength()!=live->getLength()
+                    || ((live->getStartPosition()<first || live->getEndPosition()>last)
+                        && live->getAutoCrossfadeState().hasAnyRange())
+                    || !planPlaylistReplacementTails(old,first,last,rate,tails,tailDest)) return fail();
+            }
+            auto targetGuard=[baseGuard,safe,dest]()
+            {
+                if (!baseGuard() || !safe->m_engineTrackManager) return false;
+                for (const auto& d:dest)
+                {
+                    auto* t=safe->m_engineTrackManager->getTrack(d.track);
+                    if (!t || std::none_of(t->getPlaylists().begin(),t->getPlaylists().end(),
+                        [&](const auto& p){return p.id==d.playlist;})) return false;
+                }
+                return true;
+            };
+            auto after=playlistCopySpans(sources,dest);
+            auto edges=playlistCopySpans(tails,tailDest);
+            after.insert(after.end(),edges.begin(),edges.end());
+            auto preflight=playlistReplacementPreflight(*manager,playlistOriginalSpans(covered),
+                std::move(after),targetGuard);
+            auto remove=std::make_unique<ClipCheckedDelete>(*manager,*files,std::move(covered),
+                "Replace covered playlist clips",targetGuard,validate,ClipCheckedDelete::Changed{},fx,true);
+            std::unique_ptr<DAW::Command> copy=std::make_unique<ClipCheckedCopy>(*manager,*files,
+                sources,dest,label,guard,ClipCheckedCopy::Changed{},fx);
+            if (!tails.empty())
+            {
+                auto tailGuard=[targetGuard,manager,tails,tailDest,safe]()
+                {
+                    if (!targetGuard() || !playlistTailDestinationsClear(*manager,tails,tailDest)) return false;
+                    for(const auto& d:tailDest)
+                        if (manager->getClip(d.id) && !safe->playlistClipUnlocked(d.id)) return false;
+                    return true;
+                };
+                auto retain=std::make_unique<ClipCheckedCopy>(*manager,*files,tails,tailDest,
+                    "Retain playlist edges",tailGuard,ClipCheckedCopy::Changed{},fx);
+                copy=std::make_unique<ClipCheckedPlaylistReplace>(std::move(copy),
+                    std::move(retain),"Copy and retain edges");
+            }
+            action=std::make_unique<ClipCheckedPlaylistReplace>(std::move(remove),std::move(copy),label,changed,preflight);
+        }
+        if (!DAW::CommandManager::getInstance().executeChecked(std::move(action))) return fail();
+        return true;
+    }
+
+    bool ArrangementViewCore::deleteAudioSnapshotsChecked(
+        const std::vector<ArrangementClipModel>& snapshots, const juce::String& label)
+    {
+        auto fail = [this](const juce::String& why)
+        {
+            if (onClipEditInfoChanged) onClipEditInfoChanged(why);
+            juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, "APEX " + juce::String("Edit"), why);
+            return false;
+        };
+        if (snapshots.empty() || m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy)
+            return false;
+        if (!m_engineClipManager || !m_engineAudioFiles || !glueProjectFile || !glueTransportStopped
+            || !glueTransportStopped() || !m_automationManager || !m_clipRegionPlugins || !glueHasVocalTuneState)
+            return fail("Stop playback/recording. The complete clip state must be available.");
+        const auto project = glueProjectFile();
+        auto* manager = m_engineClipManager;
+        auto* files = m_engineAudioFiles;
+        const juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
+        auto guard = [safe, project, manager, files, tuning]
+        {
+            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy
+                && safe->m_engineClipManager == manager && safe->m_engineAudioFiles == files
+                && safe->glueProjectFile && safe->glueProjectFile() == project
+                && safe->glueTransportStopped && safe->glueTransportStopped()
+                && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
+        };
+        auto validate = [safe, manager](const DAW::ClipID& id)
+        {
+            if (!safe || !safe->m_clipRegionPlugins || !safe->m_automationManager
+                || !safe->glueHasVocalTuneState) return false;
+            auto* audio = dynamic_cast<DAW::AudioClip*>(manager->getClip(id));
+            if (!audio
+                 || (audio->isPeakNormalizeActive() && (!safe->m_engineAudioFiles
+                    || !safe->m_engineAudioFiles->getCachedAudioSnapshot(id)
+                    || !safe->m_engineAudioFiles->getCachedAudioSnapshot(id)->hasReversibleNormalization())))
+                return false;
+            std::vector<juce::String> pluginIds;
+            for (const auto& entry:safe->m_clipRegionPlugins->getEntriesForClip(id))
+                pluginIds.push_back(entry.instanceId);
+            if (!pluginIds.empty() && !safe->m_pluginFormatManager) return false;
+            for (const auto& mapping : safe->m_uuidToEngineId)
+                if (mapping.second == id)
+                    if (const auto* model = safe->m_clipState.findClip(mapping.first))
+                        return !model->locked;
+            return false;
+        };
+        std::vector<DAW::ClipID> ids;
+        for (const auto& snapshot : snapshots)
+        {
+            const auto found = m_uuidToEngineId.find(snapshot.id);
+            if (found == m_uuidToEngineId.end())
+                return fail("Clip identity is missing. No clips changed.");
+            if (!manager->getClip(found->second))
+                return fail("Clip is no longer in the project. No clips changed.");
+            if (snapshot.locked) return fail("Unlock the selected clip before editing.");
+            if (!files->getCachedAudioSnapshot(found->second))
+                return fail("The clip audio is not loaded. No clips changed.");
+            if (!validate(found->second))
+                return fail("Clip processing cannot be restored safely. No clips changed.");
+            ids.push_back(found->second);
+        }
+        auto captured = captureCopyAudio(snapshots);
+        if (captured.size() != ids.size())
+            return fail("Could not preserve the selected audio. No clips changed.");
+        auto changed = [safe, ids](bool deleted)
+        {
+            if (!safe) return;
+            std::set<juce::Uuid> selected;
+            if (!deleted)
+                for (const auto& mapping : safe->m_uuidToEngineId)
+                    if (std::find(ids.begin(),ids.end(),mapping.second) != ids.end())
+                        selected.insert(mapping.first);
+            safe->m_selection.setSelection(selected);
+            safe->refreshAutoCrossfadesForAllTracks();
+        };
+        if (!DAW::CommandManager::getInstance().executeChecked(std::make_unique<ClipCheckedDelete>(
+                *manager,*files,std::move(captured),label,guard,validate,changed,
+                CheckedClipFx{m_clipRegionPlugins,m_pluginFormatManager,m_automationManager,tuning})))
+            return fail("Edit could not be safely committed.");
+        return true;
+    }
+
     void ArrangementViewCore::onClipCut(ArrangementClipModel* clip)
     {
         purgeInvalidSelectedClips();
@@ -6417,10 +8513,24 @@ namespace ArrangementEditor
         }
         DBG("[CRASH TRACE] action=clip_cut file=ArrangementViewCore track=" << clip->trackIndex
             << " clip=" << formatUuidShort(clip->id));
-        m_clipboardClips.assign(1, *clip);
+        ArrangementClipModel snapshot = *clip;
+        if (m_engineClipManager)
+        {
+            auto audio = captureCopyAudio({snapshot});
+            if (audio.size()==1 && deleteAudioSnapshotsChecked({snapshot}, "Cut Clip"))
+            {
+                m_clipboardAudio=std::move(audio);
+                m_clipboardProject=glueProjectFile();
+                m_clipboardRate=m_engineSampleRate;
+                m_clipboardClips.assign(1, snapshot);
+                m_clipboardWasCut = true;
+            }
+            return;
+        }
+        if (snapshot.locked || m_viewOnlyMode) return;
+        m_clipboardClips.assign(1, snapshot);
         m_clipboardWasCut = true;
 
-        ArrangementClipModel snapshot = *clip;
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             "Cut Clip",
             [this, snapshot]() { m_clipState.removeClip(snapshot.id); m_selection.deselectAll(); },
@@ -6438,6 +8548,14 @@ namespace ArrangementEditor
         }
         DBG("[CRASH TRACE] action=clip_copy file=ArrangementViewCore track=" << clip->trackIndex
             << " clip=" << formatUuidShort(clip->id));
+        if (m_engineClipManager)
+        {
+            auto audio=captureCopyAudio({*clip});
+            if (audio.size()!=1) { if(onClipEditInfoChanged) onClipEditInfoChanged("Copy: unsupported clip state."); return; }
+            m_clipboardAudio=std::move(audio);
+            m_clipboardProject=glueProjectFile();
+            m_clipboardRate=m_engineSampleRate;
+        }
         m_clipboardClips.assign(1, *clip);
         m_clipboardWasCut = false;
     }
@@ -6457,6 +8575,25 @@ namespace ArrangementEditor
 
         if (snapshots.empty()) return;
 
+        if (m_engineClipManager)
+        {
+            auto audio=captureCopyAudio(snapshots);
+            if (audio.size()!=snapshots.size())
+            {
+                juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"APEX Edit",
+                    "Copy/Cut cannot preserve the selected clip processing. Nothing changed.");
+                return;
+            }
+            if (cut && !deleteAudioSnapshotsChecked(snapshots,snapshots.size()>1?"Cut Clips":"Cut Clip")) return;
+            m_clipboardAudio=std::move(audio);
+            m_clipboardProject=glueProjectFile();
+            m_clipboardRate=m_engineSampleRate;
+            m_clipboardClips=snapshots;
+            m_clipboardWasCut=cut;
+            return;
+        }
+        if (cut && (m_viewOnlyMode || std::any_of(snapshots.begin(),snapshots.end(),
+            [](const auto& clip) { return clip.locked; }))) return;
         m_clipboardClips = snapshots;
         m_clipboardWasCut = cut;
 
@@ -6488,7 +8625,18 @@ namespace ArrangementEditor
         auto selected = m_selection.getSelectedIds();
         if (selected.empty()) return;
 
-        // Duplicate EVERY selected clip, each placed right after its source.
+        // Duplicate the selection as a single arrangement, including gaps.
+        double earliest = std::numeric_limits<double>::max(), latest = 0.0;
+        for (const auto& id : selected)
+            if (auto* clip = m_clipState.findClip(id))
+            {
+                earliest = std::min(earliest, clip->startTime);
+                latest = std::max(latest, clip->startTime + clip->visualLength());
+            }
+        if (!std::isfinite(earliest) || latest <= earliest) return;
+        const auto rate = juce::jmax(1.0, m_engineSampleRate);
+        const auto displacement = (int64_t)std::llround(latest * rate)
+            - (int64_t)std::llround(earliest * rate);
         std::vector<ArrangementClipModel> dupes;
         dupes.reserve(selected.size());
         for (auto& id : selected)
@@ -6497,12 +8645,19 @@ namespace ArrangementEditor
             {
                 ArrangementClipModel dupe = *c;
                 dupe.id        = juce::Uuid();          // new unique ID
-                dupe.startTime = c->startTime + c->length;
+                dupe.startTime = translatedDragTime(c->startTime, displacement);
                 dupes.push_back(dupe);
             }
         }
 
         if (dupes.empty()) return;
+        if (m_engineClipManager)
+        {
+            std::vector<ArrangementClipModel> originals;
+            for(const auto& id:selected) if(auto* clip=m_clipState.findClip(id)) originals.push_back(*clip);
+            publishCopiedAudio(captureCopyAudio(originals),dupes,dupes.size()>1?"Duplicate Clips":"Duplicate Clip");
+            return;
+        }
 
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             dupes.size() > 1 ? "Duplicate Clips" : "Duplicate Clip",
@@ -6531,7 +8686,12 @@ namespace ArrangementEditor
             << " clip=" << formatUuidShort(clip->id));
         ArrangementClipModel dupe = *clip;
         dupe.id        = juce::Uuid();          // new unique ID
-        dupe.startTime = clip->startTime + clip->length;
+        dupe.startTime = clip->startTime + clip->visualLength();
+        if (m_engineClipManager)
+        {
+            publishCopiedAudio(captureCopyAudio({*clip}),{dupe},"Duplicate Clip");
+            return;
+        }
 
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             "Duplicate Clip",
@@ -6547,6 +8707,12 @@ namespace ArrangementEditor
             << " clip=" << formatUuidShort(clip->id));
 
         ArrangementClipModel snapshot = *clip;
+        if (m_engineClipManager)
+        {
+            deleteAudioSnapshotsChecked({snapshot}, "Delete Clip");
+            return;
+        }
+        if (snapshot.locked || m_viewOnlyMode) return;
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             "Delete Clip",
             [this, snapshot]() { m_selection.deselectClip(snapshot.id); m_clipState.removeClip(snapshot.id); },
@@ -6658,8 +8824,23 @@ namespace ArrangementEditor
             anchorTrack = juce::jmin(anchorTrack, c.trackIndex);
         }
 
-        const double timeDelta  = time - anchorTime;
-        const int    trackDelta = trackIndex - anchorTrack;
+        if (!std::isfinite(time)) return;
+        const double rate = juce::jmax(1.0, m_engineSampleRate);
+        const auto first = (int64_t)std::llround(anchorTime * rate);
+        int64_t last = first;
+        int lastTrack = anchorTrack;
+        for (const auto& clip : m_clipboardClips)
+        {
+            last = std::max(last, (int64_t)std::llround(clip.startTime * rate));
+            lastTrack = std::max(lastTrack, clip.trackIndex);
+        }
+        const int firstAllowed = m_engineTrackManager && m_engineTrackManager->hasMasterTrack() ? 1 : 0;
+        const int lastAllowed = m_engineTrackManager ? firstAllowed + m_engineTrackManager->getNumTracks()-1
+            : getArrangementTrackCount()-1;
+        if (lastTrack - anchorTrack > lastAllowed - firstAllowed
+            || anchorTrack < firstAllowed || lastTrack > lastAllowed) return;
+        const auto delta = ClipGroupMoveCore::clamp((int64_t)std::llround(time * rate)-first,
+            trackIndex-anchorTrack, first, last, anchorTrack, lastTrack, firstAllowed, lastAllowed);
 
         std::vector<ArrangementClipModel> pastedClips;
         pastedClips.reserve(m_clipboardClips.size());
@@ -6667,11 +8848,27 @@ namespace ArrangementEditor
         {
             ArrangementClipModel pasted = c;
             pasted.id         = juce::Uuid();      // fresh ID
-            pasted.startTime  = c.startTime + timeDelta;
-            pasted.trackIndex = clampTrackIndex(c.trackIndex + trackDelta);
+            pasted.startTime  = translatedDragTime(c.startTime, delta.samples);
+            pasted.trackIndex = c.trackIndex + delta.tracks;
             pastedClips.push_back(pasted);
         }
 
+        if (m_engineClipManager)
+        {
+            if (!glueProjectFile || glueProjectFile()!=m_clipboardProject || m_engineSampleRate!=m_clipboardRate)
+            {
+                if(onClipEditInfoChanged) onClipEditInfoChanged("Clipboard belongs to another project or sample rate.");
+                return;
+            }
+            if (publishCopiedAudio(m_clipboardAudio,pastedClips,pastedClips.size()>1?"Paste Clips":"Paste Clip")
+                && m_clipboardWasCut)
+            {
+                m_clipboardClips.clear();
+                m_clipboardAudio.clear();
+                m_clipboardWasCut=false;
+            }
+            return;
+        }
         m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
             pastedClips.size() > 1 ? "Paste Clips" : "Paste Clip",
             [this, pastedClips]()
@@ -6706,7 +8903,7 @@ namespace ArrangementEditor
                                              juce::Point<int> localPos,
                                              juce::ModifierKeys mods)
     {
-        if (!clip) return;
+        if (!clip || clip->locked || m_viewOnlyMode) return;
         auto* renderer = findClipRendererFor(clip->id);
         if (!renderer) return;
 
@@ -6730,6 +8927,7 @@ namespace ArrangementEditor
 
         auto addDragItem = [this](const ArrangementClipModel& sourceClip)
         {
+            if (sourceClip.locked) return;
             for (const auto& existing : m_drag.items)
                 if (existing.clipId == sourceClip.id)
                     return;
@@ -6742,11 +8940,9 @@ namespace ArrangementEditor
             }
             else
             {
-                const int trackH = (int)m_zoom.getTrackHeightPx();
-                const int x = timeToScreenX(sourceClip.startTime);
-                const int y = arrangementContentTop() + sourceClip.trackIndex * trackH;
-                const int w = juce::jmax(4, (int)(sourceClip.visualLength() * m_zoom.getPixelsPerSecond()));
-                bounds = { x, y, w, trackH - 2 };
+                // Offscreen clips must use the same lane origin and playlist
+                // expansion as rendered clips when a group drag starts.
+                bounds = projectClipBounds(sourceClip);
             }
 
             m_drag.clipIds.push_back(sourceClip.id);
@@ -6803,9 +8999,8 @@ namespace ArrangementEditor
         m_touchScrollActive = false;
         m_smoothedTouchValid = false;
         m_touchPanVelocityX = m_touchPanVelocityY = 0.0;
-        if (m_inertiaTimer)
-            m_inertiaTimer->stopTimer();
-        ClipRenderCore::s_lightweightPaint.store(false, std::memory_order_relaxed);
+        stopTouchNavigation();
+
 
         appendDebugLog("[startClipDrag end] selectionCount=" + juce::String(m_selection.getSelectionCount())
             + " dragItemCount=" + juce::String((int)m_drag.items.size()));
@@ -6839,23 +9034,15 @@ namespace ArrangementEditor
         // Duplicate drags keep their original renderers in place and show a ghost.
         if (m_drag.active && !m_drag.duplicate)
         {
-            const int newAnchorX = computeSnappedDragAnchorX();
-            const int newAnchorY = m_drag.currentMouse.y - m_drag.mouseOffsetY;
-            const int rawDx = newAnchorX - m_drag.anchorOriginalBounds.getX();
-            const int dx = m_lockHorizontal ? 0 : rawDx;
-            const int dy = newAnchorY - m_drag.anchorOriginalBounds.getY();
-
-            const int trackH    = (int)m_zoom.getTrackHeightPx();
-            const int trackDelta = (getInlineExpandedLaneIndex() >= 0 ? 0
-            : (dy + (dy >= 0 ? trackH / 2 : -(trackH / 2))) / trackH);
-            const int snappedDy  = trackDelta * trackH;
+            const auto delta = computeGroupDragDelta();
 
             for (const auto& item : m_drag.items)
             {
                 if (auto* renderer = findClipRendererFor(item.clipId))
                 {
-                    renderer->setBounds(item.bounds.getX() + dx,
-                                        item.bounds.getY() + snappedDy,
+                    renderer->setBounds(timeToScreenX(translatedDragTime(item.clip.startTime, delta.first)),
+                                        item.bounds.getY() + getLaneTopForIndex(item.clip.trackIndex + delta.second)
+                                            - getLaneTopForIndex(item.clip.trackIndex),
                                         item.bounds.getWidth(),
                                         item.bounds.getHeight());
                 }
@@ -6876,27 +9063,44 @@ namespace ArrangementEditor
             return;
         }
         purgeInvalidSelectedClips();
+        // Reject the entire move if any captured target became locked, was
+        // deleted, or moved while the pointer was held.
+        for (const auto& item : m_drag.items)
+        {
+            const auto* current = m_clipState.findClip(item.clipId);
+            if (!current || current->locked || current->trackIndex != item.clip.trackIndex
+                || current->startTime != item.clip.startTime || current->length != item.clip.length)
+            {
+                cancelClipDragForTouchNavigation();
+                return;
+            }
+        }
 
-        // Compute delta in pixels
-        const int newAnchorX  = computeSnappedDragAnchorX();
-        const int newAnchorY  = m_drag.currentMouse.y - m_drag.mouseOffsetY;
-        const int rawDx = newAnchorX - m_drag.anchorOriginalBounds.getX();
-        const int dx = m_lockHorizontal ? 0 : rawDx;
-        const int dy = newAnchorY - m_drag.anchorOriginalBounds.getY();
-
-        const int trackH     = (int)m_zoom.getTrackHeightPx();
-        const int contentTop = arrangementContentTop();
-        const int trackDelta  = (getInlineExpandedLaneIndex() >= 0 ? 0
-            : (dy + (dy >= 0 ? trackH / 2 : -(trackH / 2))) / trackH);
-        const int snappedDy   = trackDelta * trackH;
+        const auto delta = computeGroupDragDelta();
+        const int trackDelta = delta.second;
         std::vector<juce::Uuid> committedIds;
 
         const bool shouldDuplicateOnCommit = m_drag.duplicate;
+        if (shouldDuplicateOnCommit && m_engineClipManager)
+        {
+            std::vector<ArrangementClipModel> originals, copies;
+            for (const auto& item:m_drag.items)
+            {
+                originals.push_back(item.clip);
+                auto copy=item.clip;
+                copy.id=juce::Uuid();
+                copy.startTime=translatedDragTime(copy.startTime,delta.first);
+                copy.trackIndex+=delta.second;
+                copies.push_back(copy);
+            }
+            cancelClipDragForTouchNavigation();
+            publishCopiedAudio(captureCopyAudio(originals),copies,copies.size()>1?"Duplicate Clips":"Duplicate Clip");
+            return;
+        }
 
         appendDebugLog("[commitDrag] duplicate=" + juce::String(shouldDuplicateOnCommit ? "true" : "false")
             + " itemCount=" + juce::String((int)m_drag.items.size())
-            + " dx=" + juce::String(dx)
-            + " dy=" + juce::String(dy)
+            + " deltaSamples=" + juce::String((juce::int64)delta.first)
             + " trackDelta=" + juce::String(trackDelta));
 
         // Move or duplicate every captured clip by the same delta.
@@ -6914,9 +9118,8 @@ namespace ArrangementEditor
                 auto* c = m_clipState.findClip(item.clipId);
                 if (c == nullptr) continue;
 
-                const int newX       = juce::jmax(0, item.bounds.getX() + dx);
-                const double newTime = juce::jmax(0.0, screenXToTime(newX));
-                const int newTrack   = clampTrackIndex(item.clip.trackIndex + trackDelta);
+                const double newTime = translatedDragTime(item.clip.startTime, delta.first);
+                const int newTrack = item.clip.trackIndex + trackDelta;
 
                 if (shouldDuplicateOnCommit)
                 {
@@ -7077,21 +9280,19 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::drawGhost(juce::Graphics& g)
     {
-        // Compute pixel delta from drag anchor
-        const int newAnchorX  = computeSnappedDragAnchorX();
-        const int newAnchorY  = m_drag.currentMouse.y - m_drag.mouseOffsetY;
-        const int rawDx = newAnchorX - m_drag.anchorOriginalBounds.getX();
-        const int dx = m_lockHorizontal ? 0 : rawDx;
-        const int dy = newAnchorY - m_drag.anchorOriginalBounds.getY();
-
-        const int trackH     = (int)m_zoom.getTrackHeightPx();
+        const auto delta = computeGroupDragDelta();
+        const int trackDelta = delta.second;
+        const int trackH = juce::jmax(1, (int)m_zoom.getTrackHeightPx());
         const int contentTop = arrangementContentTop();
         const int trackCount = getArrangementTrackCount();
-
-        // Snap dy to nearest track lane increment
-        const int trackDelta  = (getInlineExpandedLaneIndex() >= 0 ? 0
-            : (dy + (dy >= 0 ? trackH / 2 : -(trackH / 2))) / trackH);
-        const int snappedDy   = trackDelta * trackH;
+        const auto* anchor = m_clipState.findClip(m_drag.clipId);
+        const int newAnchorX = anchor ? timeToScreenX(translatedDragTime(anchor->startTime, delta.first))
+                                      : m_drag.anchorOriginalBounds.getX();
+        auto translatedY = [&](const auto& item)
+        {
+            return item.bounds.getY() + getLaneTopForIndex(item.clip.trackIndex + trackDelta)
+                - getLaneTopForIndex(item.clip.trackIndex);
+        };
 
         appendDebugLog("[drawGhost] active=" + juce::String(m_drag.active ? "true" : "false")
             + " duplicate=" + juce::String(m_drag.duplicate ? "true" : "false")
@@ -7099,8 +9300,7 @@ namespace ArrangementEditor
 
         // One-time draw of the drop-lane highlight for the anchor clip
         {
-            const int destTrack = clampTrackIndex(getLaneIndexForY(
-                m_drag.anchorOriginalBounds.getY() + snappedDy));
+            const int destTrack = anchor ? anchor->trackIndex + trackDelta : 0;
             const int laneY = getLaneTopForIndex(destTrack);
             const auto* anchorClip = m_clipState.findClip(m_drag.clipId);
             if (anchorClip)
@@ -7121,15 +9321,14 @@ namespace ArrangementEditor
         for (const auto& item : m_drag.items)
         {
             const auto& clip = item.clip;
-            const int origX  = item.bounds.getX();
             const int clipW  = juce::jmax(4, item.bounds.getWidth());
             const int clipH  = juce::jmax(8, item.bounds.getHeight());
 
             // Use the captured renderer Y so ghosts follow the exact visual rows
             // where the selected clips started, including cross-track selections.
-            const int ghostY = item.bounds.getY() + snappedDy;
-            const int destTrack = clampTrackIndex(getLaneIndexForY(ghostY));
-            const int ghostX = origX + dx;
+            const int ghostY = translatedY(item);
+            const int destTrack = item.clip.trackIndex + trackDelta;
+            const int ghostX = timeToScreenX(translatedDragTime(item.clip.startTime, delta.first));
 
             const juce::Rectangle<float> ghostRect((float)ghostX,
                                                    (float)ghostY + 1.f,
@@ -7274,9 +9473,9 @@ namespace ArrangementEditor
             m_lastGhostLogSignature = ghostLogSignature;
             for (const auto& item : m_drag.items)
             {
-                const int ghostY = item.bounds.getY() + snappedDy;
-                const int destTrack = clampTrackIndex(getLaneIndexForY(ghostY));
-                const int ghostX = item.bounds.getX() + dx;
+                const int ghostY = translatedY(item);
+                const int destTrack = item.clip.trackIndex + trackDelta;
+                const int ghostX = timeToScreenX(translatedDragTime(item.clip.startTime, delta.first));
                 const juce::Rectangle<int> ghostRect(ghostX, ghostY + 1,
                     juce::jmax(4, item.bounds.getWidth()), juce::jmax(8, item.bounds.getHeight()) - 3);
                 const bool visible = ghostRect.getWidth() >= 4 && ghostRect.getHeight() >= 4;
@@ -7295,7 +9494,7 @@ namespace ArrangementEditor
             {
                 for (const auto& item : m_drag.items)
                 {
-                    const int rawDestY = item.bounds.getY() + snappedDy;
+                    const int rawDestY = translatedY(item);
                     if (((rawDestY - contentTop) / trackH) > 2)
                     {
                         appendDebugLog("[WARNING] BUG: hardcoded 3-track clamp");
@@ -8248,11 +10447,12 @@ void ArrangementViewCore::clearAutomationLanes(const DAW::TrackID& trackId)
     }
 }
 
-void ArrangementViewCore::updateAutomationLayout()
+void ArrangementViewCore::updateAutomationLayout(bool restack)
 {
-    // Send all clip renderers to the back first
-    for (auto& r : m_clipRenderers)
-        r->toBack();
+    // Time zoom changes dimensions without changing any child ownership.
+    if (restack)
+        for (auto& renderer : m_clipRenderers)
+            renderer->toBack();
 
     for (auto& [trackId, container] : m_automationContainers)
     {
@@ -8284,7 +10484,8 @@ void ArrangementViewCore::updateAutomationLayout()
 
         container->setVisible(true);
         container->setBounds(laneBounds.getX(), y, laneBounds.getWidth(), height);
-        container->toFront(false);
+        if (restack)
+            container->toFront(false);
         container->setSamplesPerPixel(juce::jmax(1.0, m_engineSampleRate / juce::jmax(1.0, m_zoom.getPixelsPerSecond())));
         container->setZoomLevel(m_zoom.getPixelsPerSecond());
         container->setSampleRate(m_engineSampleRate);
@@ -8297,7 +10498,8 @@ void ArrangementViewCore::updateAutomationLayout()
 
     // Re-front the pinned toolbar/ruler AFTER every container toFront so the
     // Quick New Track button always wins hit-testing in the pinned strip.
-    ensureToolbarZOrder();
+    if (restack)
+        ensureToolbarZOrder();
 }
 
 void ArrangementViewCore::changeListenerCallback(juce::ChangeBroadcaster* source)
@@ -8333,24 +10535,27 @@ int ArrangementViewCore::getLaneTopForIndex(int laneIndex) const noexcept
 {
     return DAW::TrackPlaylistInlineLayoutCore::topOfLane(
         laneIndex, juce::jmax(1, (int)m_zoom.getTrackHeightPx()),
-        getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels);
+        getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels, arrangementContentTop());
 }
 
 int ArrangementViewCore::getLaneIndexForY(int y) const noexcept
 {
     return DAW::TrackPlaylistInlineLayoutCore::laneAtY(
         y, juce::jmax(1, (int)m_zoom.getTrackHeightPx()),
-        getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels);
+        getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels, arrangementContentTop());
 }
 
 void ArrangementViewCore::setInlinePlaylistExpansion(
     const DAW::TrackID& trackId, int extraPixels)
 {
-    const int clamped = juce::jlimit(0, 128 * 180, extraPixels);
+    const int clamped = juce::jlimit(0, DAW::TrackPlaylistInlineLayoutCore::maxTakeRows
+            * DAW::TrackPlaylistInlineLayoutCore::maxTakeHeight, extraPixels);
     if (m_inlinePlaylistTrackId == trackId && m_inlinePlaylistExtraPixels == clamped)
         return;
     m_inlinePlaylistTrackId = trackId;
     m_inlinePlaylistExtraPixels = clamped;
+    if (m_applyingZoom)
+        return;
     // Structural UI layout only; clips are never recreated and audio stays on
     // the existing track. This updates renderer Y and automation containers.
     rebuildClipRenderers();

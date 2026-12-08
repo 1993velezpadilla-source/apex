@@ -1,0 +1,38 @@
+name: Playlist integrated Windows Release
+on:
+  workflow_dispatch:
+  push:
+    branches: [integration/playlist-main-clean]
+permissions:
+  contents: write
+jobs:
+  integrated:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - shell: bash
+        run: |
+          git config user.name "Integration CI"
+          git config user.email "integration@example.invalid"
+          git fetch origin main research/playlist-v12-21-2-recovery-admission
+          git merge --no-edit origin/main
+          git merge --no-edit origin/research/playlist-v12-21-2-recovery-admission
+          git submodule update --init --recursive
+          git log -1 --format=%H
+          git branch -f integration/playlist-certified HEAD
+          git diff --stat origin/main HEAD
+      - shell: pwsh
+        working-directory: 'My DAW/DAW_Core'
+        run: |
+          & ./Scripts/prepare_ci.ps1
+          if (-not $?) { throw "Preparation failed" }
+          & ./Scripts/run_apex_tests.ps1 -Configuration Release -Category APEX.Arrangement -Seed 0xA9E12001 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/playlist-tests.log"
+          if (-not $? -or $LASTEXITCODE -ne 0) { throw "Integrated tests failed" }
+          # The test runner writes native output directly to the Actions log; verify DSP evidence there during review.
+      - shell: bash
+        run: |
+          git push origin integration/playlist-certified:refs/heads/integration/playlist-certified

@@ -3,6 +3,7 @@
 #include "ExportThreadStartStateCore.h"
 #include "../AppCore/ApplicationCore.h"
 #include "../ClipCore/Clip.h"
+#include "../TrackCore/TrackPlaylistCompCore.h"
 
 namespace DAW {
 
@@ -476,23 +477,7 @@ int64_t ExportRenderCore::detectProjectEndSample(double sampleRate) const
 {
     juce::ignoreUnused(sampleRate);
 
-    int64_t latestClipEnd = 0;
-    auto& clipManager = appCore_.getClipManager();
-    juce::ScopedLock lock(clipManager.getLock());
-
-    for (auto* clip : clipManager.getAllClips())
-    {
-        if (clip == nullptr || clip->isMuted())
-            continue;
-
-        int64_t clipLength = (int64_t)clip->getLength();
-        if (auto* audioClip = dynamic_cast<AudioClip*>(clip))
-            clipLength = (int64_t)audioClip->getProcessedTimelineLength();
-
-        latestClipEnd = juce::jmax(latestClipEnd, (int64_t)clip->getStartPosition() + clipLength);
-    }
-
-    return latestClipEnd;
+    return TrackPlaylistCompCore::audibleProjectEnd(appCore_.getClipManager());
 }
 
 bool ExportRenderCore::isSupportedBitDepth(ExportAudioFormat format, int bitDepth) noexcept

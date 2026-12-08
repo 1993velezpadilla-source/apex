@@ -63,6 +63,7 @@ public:
         juce::PluginDescription description;
         juce::MemoryBlock state;
         bool bypassed = false;
+        bool unresolved = false;
     };
 
     using ClipStateSnapshot = std::vector<EntryStateSnapshot>;
@@ -78,6 +79,7 @@ public:
 
     void prepare(double sampleRate, int blockSize)
     {
+        ++editPreparationGeneration_;
         sampleRate_ = sampleRate;
         blockSize_ = blockSize;
         offlinePrepared_ = false;
@@ -115,6 +117,7 @@ public:
             return;
         }
 
+        ++editPreparationGeneration_;
         sampleRate_ = sampleRate;
         blockSize_ = blockSize;
         offlinePrepared_ = true;
@@ -152,6 +155,7 @@ public:
         if (sampleRate <= 0.0 || blockSize <= 0)
             return;
 
+        ++editPreparationGeneration_;
         sampleRate_ = sampleRate;
         blockSize_ = blockSize;
         offlinePrepared_ = false;
@@ -186,6 +190,7 @@ public:
 
     void releaseResources()
     {
+        ++editPreparationGeneration_;
         for (auto& [id, entries] : entriesByClip_)
             for (auto& entry : entries)
                 if (entry && entry->instance)
@@ -194,7 +199,8 @@ public:
 
     LoadResult loadForClip(const ClipID& clipId,
                            const juce::PluginDescription& desc,
-                           juce::AudioPluginFormatManager& formatManager)
+                           juce::AudioPluginFormatManager& formatManager,
+                           bool publishImmediately = true)
     {
         jassert(sampleRate_ > 0.0 && "sampleRate_ read before prepareToPlay");
         jassert(blockSize_  > 0   && "blockSize_ read before prepareToPlay");
@@ -240,7 +246,7 @@ public:
 
         auto* raw = entry.get();
         entriesByClip_[clipId].push_back(std::move(entry));
-        publishEntries();
+        if (publishImmediately) publishEntries();
 
         DBG("[ClipRegionPlugin] loaded dedicated plugin=" << desc.name << " clipId=" << clipId);
         return { true, {}, raw->instance.get(), false };
@@ -290,14 +296,18 @@ public:
         snapshot.reserve(it->second.size());
         for (const auto& entry : it->second)
         {
-            if (!entry || !entry->instance)
-                continue;
+            if (!entry) continue;
 
             EntryStateSnapshot saved;
             saved.instanceId = entry->instanceId;
             saved.description = entry->description;
             saved.bypassed = entry->bypassed.load(std::memory_order_acquire);
-            entry->instance->getStateInformation(saved.state);
+            if (entry->instance) entry->instance->getStateInformation(saved.state);
+            else
+            {
+                saved.state = entry->unresolvedState;
+                saved.unresolved = true;
+            }
             snapshot.push_back(std::move(saved));
         }
         return snapshot;
@@ -475,6 +485,47 @@ public:
         publishEntries();
     }
 
+    // Keep the actual prepared processors alive across a stopped-transport
+    // structural edit. This preserves runtime history (delay lines, detector
+    // state, etc.) that getStateInformation() need not serialize.
+    struct RetainedEditChain
+    {
+        ClipID owner;
+        double sampleRate = 0.0;
+        int blockSize = 0;
+        uint64_t generation = 0;
+        std::vector<std::shared_ptr<Entry>> entries;
+    };
+
+    RetainedEditChain retainEditChain(const ClipID& clipId) const
+    {
+        RetainedEditChain result{clipId,sampleRate_,blockSize_,editPreparationGeneration_,{}};
+        if (auto it=entriesByClip_.find(clipId); it!=entriesByClip_.end())
+            result.entries=it->second;
+        return result;
+    }
+
+    // No reload, prepareToPlay, or preset restoration on the rollback path.
+    // An engine reconfiguration invalidates the retained runtime history.
+    bool canRestoreRetainedEditChain(const RetainedEditChain& chain) const
+    {
+        if (chain.owner.isEmpty() || chain.entries.empty()
+            || chain.sampleRate!=sampleRate_ || chain.blockSize!=blockSize_
+            || chain.generation!=editPreparationGeneration_
+            || entriesByClip_.find(chain.owner)!=entriesByClip_.end()) return false;
+        for (const auto& entry:chain.entries)
+            if (!entry || entry->clipId!=chain.owner) return false;
+        return true;
+    }
+
+    bool restoreRetainedEditChain(const RetainedEditChain& chain)
+    {
+        if (!canRestoreRetainedEditChain(chain)) return false;
+        entriesByClip_.emplace(chain.owner,chain.entries);
+        publishEntries();
+        return true;
+    }
+
     /** Remove the complete runtime chain for one clip. */
     void removeAllEntriesForClip(const ClipID& clipId)
     {
@@ -485,17 +536,27 @@ public:
     /** Restore one clip's chain from a detached snapshot. */
     bool restoreClipState(const ClipID& clipId,
                           const ClipStateSnapshot& snapshot,
-                          juce::AudioPluginFormatManager& formatManager)
+                          juce::AudioPluginFormatManager& formatManager,
+                          bool preserveInstanceIds = true)
     {
-        const auto previous = captureClipState(clipId);
-        removeAllEntriesForClip(clipId);
-
-        if (appendSnapshotEntries(clipId, snapshot, formatManager))
-            return true;
-
-        removeAllEntriesForClip(clipId);
-        (void) appendSnapshotEntries(clipId, previous, formatManager);
-        return false;
+        // Keep the actual previous processors alive. Do not publish any
+        // partially restored chain or attempt to reload the old plugins on failure.
+        std::vector<std::shared_ptr<Entry>> previous;
+        if (auto it = entriesByClip_.find(clipId); it != entriesByClip_.end())
+        {
+            previous = std::move(it->second);
+            entriesByClip_.erase(it);
+        }
+        bool success = false;
+        try { success = appendSnapshotEntries(clipId, snapshot, formatManager, preserveInstanceIds); }
+        catch (...) { success = false; }
+        if (!success)
+        {
+            entriesByClip_.erase(clipId);
+            if (!previous.empty()) entriesByClip_[clipId] = std::move(previous);
+        }
+        publishEntries();
+        return success;
     }
 
     /** Clone a chain into a distinct clip-keyed runtime chain. */
@@ -503,7 +564,7 @@ public:
                         const ClipID& targetClipId,
                         juce::AudioPluginFormatManager& formatManager)
     {
-        return restoreClipState(targetClipId, captureClipState(sourceClipId), formatManager);
+        return restoreClipState(targetClipId, captureClipState(sourceClipId), formatManager, false);
     }
 
     /** Return source-instance to target-instance IDs in chain order. */
@@ -712,6 +773,7 @@ private:
     std::map<ClipID, std::vector<std::shared_ptr<Entry>>> entriesByClip_;
     juce::MidiBuffer scratchMidi_;
     uint64_t nextInstanceId_ = 1;
+    uint64_t editPreparationGeneration_ = 0;
 
     // ── C4: published immutable entries for the audio thread ─────────────
     using EntriesSnapshot = std::map<ClipID, std::vector<std::shared_ptr<Entry>>>;
@@ -752,24 +814,48 @@ private:
 
     bool appendSnapshotEntries(const ClipID& clipId,
                                const ClipStateSnapshot& snapshot,
-                               juce::AudioPluginFormatManager& formatManager)
+                               juce::AudioPluginFormatManager& formatManager,
+                               bool preserveInstanceIds)
     {
+        juce::StringArray ids;
         for (const auto& saved : snapshot)
         {
-            auto loaded = loadForClip(clipId, saved.description, formatManager);
-            if (!loaded.success || loaded.instance == nullptr)
+            if (saved.instanceId.isEmpty() || ids.contains(saved.instanceId)
+                || saved.state.getSize() > static_cast<size_t>(std::numeric_limits<int>::max()))
                 return false;
-
-            const auto stateSize = juce::jmin<size_t>(saved.state.getSize(),
-                                                       static_cast<size_t>(std::numeric_limits<int>::max()));
-            if (stateSize > 0)
-                loaded.instance->setStateInformation(saved.state.getData(), static_cast<int>(stateSize));
-
-            if (auto* entry = findEntryByInstance(clipId, loaded.instance))
+            ids.add(saved.instanceId);
+            const auto prefix = clipId + "_clipfx_";
+            const auto desired = preserveInstanceIds
+                ? saved.instanceId : prefix + "clone_" + saved.instanceId;
+            if (findEntryById(clipId, desired)) return false;
+            // An already missing plugin is a lossless placeholder. Editing
+            // its clip must not discard the opaque preset or automation ID.
+            if (saved.unresolved)
+            {
+                auto entry = std::make_shared<Entry>();
+                entry->clipId = clipId;
+                entry->instanceId = desired;
+                entry->description = saved.description;
+                entry->unresolvedState = saved.state;
                 entry->bypassed.store(saved.bypassed, std::memory_order_release);
-        }
+                entriesByClip_[clipId].push_back(std::move(entry));
+                continue;
+            }
+            auto loaded = loadForClip(clipId, saved.description, formatManager, false);
+            if (!loaded.success || !loaded.instance) return false;
+            if (saved.state.getSize() > 0)
+                loaded.instance->setStateInformation(saved.state.getData(),
+                    static_cast<int>(saved.state.getSize()));
+            auto* entry = findEntryByInstance(clipId, loaded.instance);
+            if (!entry) return false;
 
-        publishEntries();
+            // Historical IDs belong to their original clip. A split/clone
+            // needs a different, deterministic ID for its own automation.
+            if (auto* collision = findEntryById(clipId, desired); collision && collision != entry)
+                return false;
+            entry->instanceId = desired;
+            entry->bypassed.store(saved.bypassed, std::memory_order_release);
+        }
         return true;
     }
 

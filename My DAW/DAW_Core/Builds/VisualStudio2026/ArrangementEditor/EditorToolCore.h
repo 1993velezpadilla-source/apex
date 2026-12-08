@@ -79,6 +79,8 @@ namespace ArrangementEditor
         void removeListener(Listener* l) { m_listeners.remove(l); }
 
         EditorTool getActiveTool() const { return m_active; }
+        bool useTouchBladeSwipe() const noexcept { return touchBladeSwipe_; }
+        void setTouchBladeSwipe(bool enabled) noexcept { touchBladeSwipe_ = enabled; }
 
         void setActiveTool(EditorTool t)
         {
@@ -104,6 +106,7 @@ namespace ArrangementEditor
 
     private:
         EditorTool m_active = EditorTool::Select;
+        bool touchBladeSwipe_ = true;
         juce::ListenerList<Listener> m_listeners;
     };
 

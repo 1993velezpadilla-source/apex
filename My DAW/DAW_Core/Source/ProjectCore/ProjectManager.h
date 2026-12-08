@@ -9,6 +9,7 @@
 #include "../StateCore/ApplicationState.h"
 #include "FilePublicationCore.h"
 #include "ProjectUpgradeReport.h"
+#include "ProjectMediaRelinkCore.h"
 
 // Forward declarations
 namespace DAW {
@@ -141,6 +142,10 @@ public:
                                      + lastSaveError_);
             return false;
         }
+
+        // Store relocation evidence only on explicit save, not autosave or
+        // the realtime path. Project-local sources are eligible for recovery.
+        ProjectMediaRelinkCore::capture(state,file.getParentDirectory());
 
         auto xml   = state.createXml();
         if (!xml)

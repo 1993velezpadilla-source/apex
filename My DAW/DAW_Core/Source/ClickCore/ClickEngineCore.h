@@ -21,13 +21,19 @@ public:
     void prepare(double sampleRate, int blockSize)
     {
         sampleRate_ = sampleRate;
+        preparedBlockSize_ = juce::jmax(1, blockSize);
         soundBank_.prepare(sampleRate);
         pattern_.setSampleRate(sampleRate);
         countIn_.prepare(sampleRate);
-        routing_.prepare(blockSize);
+        if (state_) state_->countInActive.store(false, std::memory_order_release);
+        routing_.prepare(blockSize, static_cast<int>(std::max(
+            soundBank_.getAccentSample().size(), soundBank_.getRegularSample().size())));
     }
 
-    void releaseResources() {}
+    void releaseResources() { preparedBlockSize_ = 0; }
+
+    bool canProcessBlock(int count) const noexcept
+    { return count > 0 && count <= preparedBlockSize_; }
 
     void beginCountIn()
     {
@@ -37,12 +43,13 @@ public:
         const int bars = (int) state_->getCountInBars();
         if (bars <= 0)
         {
-            state_->countInActive.store(false, std::memory_order_release);
+            cancelCountIn();
             return;
         }
 
-        countIn_.begin(bars, transport_->getTempo(), state_->beatsPerBar.load(std::memory_order_relaxed));
-        state_->countInActive.store(true, std::memory_order_release);
+        countIn_.begin(bars, transport_->getTempo(), state_->beatsPerBar.load(std::memory_order_relaxed),
+                       state_->beatUnit.load(std::memory_order_relaxed));
+        state_->countInActive.store(countIn_.isActive(), std::memory_order_release);
     }
 
     void cancelCountIn()
@@ -57,6 +64,11 @@ public:
 
     bool processBlock(int64_t blockStartSamples, int numSamples)
     {
+        if (!canProcessBlock(numSamples))
+        {
+            routing_.clear(0); // reject without consuming tails or exposing a stale mix
+            return false;
+        }
         routing_.clear(numSamples);
         routing_.carryTailIntoBlock();   // C9: finish truncated bursts across the boundary
 
@@ -71,6 +83,7 @@ public:
         const bool isPlaying   = transport_->isPlaying();
         const bool isRecording = transport_->isRecording();
         const bool countingIn  = countIn_.isActive();
+        const auto countStep = countingIn ? countIn_.advance(numSamples) : CountInCore::Step{};
 
         bool shouldClick = false;
         if (!muted)
@@ -88,7 +101,16 @@ public:
             }
         }
 
-        if (shouldClick)
+        if (countingIn && shouldClick)
+        {
+            const float gain = state_->volumeLinear.load(std::memory_order_relaxed);
+            CountInCore::forEachBeat(countStep,[&](int offset,bool accent) noexcept
+            {
+                const auto& sample = accent ? soundBank_.getAccentSample() : soundBank_.getRegularSample();
+                if (!sample.empty()) routing_.addClickAtOffset(offset,sample.data(),static_cast<int>(sample.size()),gain);
+            });
+        }
+        else if (shouldClick)
         {
             constexpr int kMaxBeatsPerBlock = 16;
             ClickPatternCore::BeatHit hits[kMaxBeatsPerBlock];
@@ -103,15 +125,9 @@ public:
             }
         }
 
-        bool countInFinished = false;
-        if (countingIn)
-        {
-            countInFinished = countIn_.processBlock(numSamples);
-            if (countInFinished && state_)
-                state_->countInActive.store(false, std::memory_order_release);
-        }
-
-        return countInFinished;
+        if (countStep.finished && state_)
+            state_->countInActive.store(false, std::memory_order_release);
+        return countStep.finished;
     }
 
     void sumIntoOutput(float* outL, float* outR, int numSamples, const float* gainRamp = nullptr) const noexcept
@@ -124,6 +140,7 @@ private:
     ClickStateModel*     state_     = nullptr;
 
     double             sampleRate_ { 0.0 };
+    int                preparedBlockSize_ { 0 };
     ClickSoundBankCore soundBank_;
     ClickPatternCore   pattern_;
     ClickRoutingCore   routing_;

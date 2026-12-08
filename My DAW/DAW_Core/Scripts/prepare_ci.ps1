@@ -34,8 +34,22 @@ $juceRoot = [IO.Path]::GetFullPath((Join-Path $core $contract.juce.rootRelativeT
 $projucer = Join-Path $juceRoot 'Projucer.exe'
 # Regenerate test projects using their explicit pinned module paths, not a
 # developer's global Projucer settings or stale machine-relative paths.
-foreach ($project in Get-ChildItem -LiteralPath (Join-Path $core 'Tests') -Recurse -Filter '*.jucer' -File) {
-    & $projucer --resave $project.FullName
-    if ($LASTEXITCODE -ne 0) { throw "Projucer failed for $($project.FullName)." }
+$projects = @(Get-ChildItem -LiteralPath (Join-Path $core 'Tests') -Recurse -Filter '*.jucer' -File | Sort-Object FullName)
+foreach ($project in $projects) {
+    # Projucer is a Windows GUI executable. The call operator can return
+    # before it exits; several VST3 fixtures share JuceLibraryCode.
+    # Explicitly wait for each process to finish before another can write.
+    $process = Start-Process -FilePath $projucer -ArgumentList @('--resave', ('"' + $project.FullName + '"')) -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "Projucer failed for $($project.FullName) (exit $($process.ExitCode))." }
+    $header = Join-Path $project.DirectoryName 'JuceLibraryCode/JuceHeader.h'
+    if (-not (Test-Path -LiteralPath $header -PathType Leaf)) { throw "Generated JUCE header missing: $header" }
+    $contents = [IO.File]::ReadAllText($header)
+    if ([regex]::Matches($contents, '\bnamespace\s+ProjectInfo\b').Count -ne 1) {
+        throw "Generated JUCE header must contain exactly one ProjectInfo declaration: $header"
+    }
+    if ([regex]::Matches($contents, '(?m)^[ \t]*#pragma[ \t]+once[ \t]*\r?(?:\n|\z)').Count -ne 1) {
+        throw "Generated JUCE header has invalid header guard count: $header"
+    }
+    Write-Host "[PROJUCER-RESAVE] validated $($project.Name)"
 }
 Write-Host '[PASS] CI dependencies match the desktop dependency contract.'

@@ -1,3 +1,4 @@
+#include "PlaylistCallbackSafetyCore.h"
 #include "ApplicationCore.h"
 #include "../UICore/CrashRecoveryDialogComponent.h"
 #include "../VocalTuneCore/IApexTuneEngineAdapter.h"
@@ -53,11 +54,16 @@ namespace
         {
             apex::vocaltune::ApexTuneAudioPayload payload;
 
-            auto* clip = dynamic_cast<AudioClip*>(owner_.getClipManager().getClip(clipId));
-            if (clip == nullptr)
-                return payload;
-
-            const auto sourceFile = clip->getSourceFile();
+            juce::File sourceFile;
+            {
+                // The worker must not retain a raw clip pointer while the
+                // message thread deletes or restores that clip.
+                auto& clips=owner_.getClipManager();
+                const juce::ScopedLock lock(clips.getLock());
+                auto* clip=dynamic_cast<AudioClip*>(clips.getClip(clipId));
+                if(!clip) return payload;
+                sourceFile=clip->getSourceFile();
+            }
             if (!sourceFile.existsAsFile())
                 return payload;
 
@@ -65,11 +71,14 @@ namespace
             formatManager.registerBasicFormats();
 
             std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(sourceFile));
-            if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels <= 0)
+            if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels <= 0
+                || reader->lengthInSamples > std::numeric_limits<int>::max()
+                || !std::isfinite(reader->sampleRate) || reader->sampleRate <= 0)
                 return payload;
 
             juce::AudioBuffer<float> buffer((int) reader->numChannels, (int) reader->lengthInSamples);
-            reader->read(&buffer, 0, (int) reader->lengthInSamples, 0, true, true);
+            if (!reader->read(&buffer, 0, (int) reader->lengthInSamples, 0, true, true))
+                return payload;
 
             payload.samples.assign((size_t) reader->lengthInSamples, 0.0f);
             if (reader->numChannels == 1)
@@ -1573,11 +1582,36 @@ void ApplicationCore::endProjectStateRestore(bool restoreSucceeded) noexcept
     }
 }
 
+// The segmented proof path must not be activated by a QA flag or an
+// unrelated release configuration. This assertion forces an explicit
+// production callback integration review before the gate can be changed.
+static_assert(!PlaylistCallbackSafetyCore::productionEnabled,
+              "Playlist segmented device callback has not been qualified");
+
 bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& bufferToFill,
                                         const juce::AudioBuffer<float>* hardwareInputBuffer,
                                         int hardwareInputNumSamples,
                                         int validInputChannels)
 {
+
+    using ShadowPolicy = PlaylistCallbackSafetyCore;
+    const bool stageAudit = callbackStageTimingArmed_.load(std::memory_order_relaxed);
+    ShadowPolicy::ShadowObservation shadow;
+    const auto recordShadow = [&]() noexcept
+    {
+        if (!stageAudit) return;
+        switch (shadow.result())
+        {
+            case ShadowPolicy::ShadowResult::OuterBlocked:
+                shadowOuterBlocked_.fetch_add(1, std::memory_order_relaxed); break;
+            case ShadowPolicy::ShadowResult::KnownLegacy:
+                shadowKnownLegacy_.fetch_add(1, std::memory_order_relaxed); break;
+            case ShadowPolicy::ShadowResult::Incomplete:
+                shadowIncomplete_.fetch_add(1, std::memory_order_relaxed); break;
+            case ShadowPolicy::ShadowResult::Candidate:
+                shadowCandidate_.fetch_add(1, std::memory_order_relaxed); break;
+        }
+    };
 
     // This is the first shared-engine decision in the device path. Callbacks
     // already in flight are counted; callbacks entering after the flag publish
@@ -1586,9 +1620,11 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
             isOfflineRendering_.load(std::memory_order_acquire),
             projectStateRestoreSuspensionActive_.load(std::memory_order_acquire)))
     {
+        if (stageAudit) { shadow.observe(ShadowPolicy::Realtime, false); recordShadow(); }
         bufferToFill.clearActiveBufferRegion();
         return false;
     }
+    if (stageAudit) shadow.observe(ShadowPolicy::Realtime, true);
 
     // One immutable PPQ map for ALL tracks, sends, buses and master inserts
     // within this complete device callback. Nested chain/plugin snapshots
@@ -1621,7 +1657,6 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
 
     // ── Callback stage timing (armed only by APEX_CALLBACK_AUDIT=1) ──────
     // When disarmed this costs one relaxed atomic load per callback.
-    const bool stageAudit = callbackStageTimingArmed_.load (std::memory_order_relaxed);
     if (stageAudit)
         callbackStageTelemetry_.stageTicks.fill (0);
     int64_t stagePrevTicks = stageAudit ? juce::Time::getHighResolutionTicks() : 0;
@@ -1728,20 +1763,52 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
     // (sidechain bus reconfiguration). Recording capture above is
     // unaffected; engine/plugin processing is suppressed for the bounded
     // drain window instead of racing setBusesLayout/prepareToPlay.
+    if (stageAudit) shadow.observe(ShadowPolicy::Routing, routingGraphAvailable);
     if (pluginReprepareSuspensionActive_.load(std::memory_order_acquire))
     {
+        if (stageAudit) { shadow.observe(ShadowPolicy::Plugins, false); recordShadow(); }
         bufferToFill.clearActiveBufferRegion();
         audioEngine_.clearLiveInputBuffer();
         return false;
     }
 
+    if (stageAudit) shadow.observe(ShadowPolicy::Plugins, true);
+
     // In Release builds jassert is a no-op. Recording has already received
     // this block, but rendering still returns silence when the graph is absent.
     if (!routingGraphAvailable)
     {
+        recordShadow();
         bufferToFill.clearActiveBufferRegion();
         audioEngine_.clearLiveInputBuffer();
         return true;
+    }
+
+    if (stageAudit)
+    {
+        shadow.observe(ShadowPolicy::Playback, transport_ != nullptr && transport_->isPlaying());
+        shadow.observe(ShadowPolicy::RecorderInactive, transport_ != nullptr &&
+            !transport_->isRecording() && !recordingCallbackScope.shouldCapture() &&
+            !recordingEngine_.isRecording());
+        // An active input is a blocker. No fresh input is NOT proof that
+        // the hardware/live-monitor configuration is inactive.
+        if (hardwareInputChannelCount > 0 || hasFreshHardwareInput)
+            shadow.observe(ShadowPolicy::InputInactive, false);
+        shadow.observe(ShadowPolicy::CountInInactive, !clickEngine_.isCountInActive());
+        const auto* out = bufferToFill.buffer;
+        shadow.observe(ShadowPolicy::StereoRange, out != nullptr &&
+            out->getNumChannels() == 2 && bufferToFill.startSample >= 0 &&
+            bufferToFill.numSamples > 0 && bufferToFill.startSample <= out->getNumSamples() &&
+            bufferToFill.numSamples <= out->getNumSamples() - bufferToFill.startSample);
+        const auto preflight = audioEngine_.inspectPlaylistPreflight(bufferToFill, 8);
+        if (preflight.planKnown)
+            shadow.observe(ShadowPolicy::LoopPlan, preflight.planSupported);
+        // Scratch shortage is a definite blocker. Scratch success does not
+        // certify all plugin, routing or delay-line capacity; leave unknown.
+        if (preflight.scratchKnown && !preflight.scratchReady)
+            shadow.observe(ShadowPolicy::Capacity, false);
+        // Pinned graph/transport and positive full capacity remain unknown.
+        recordShadow();
     }
 
     const int64_t blockStart = transport_ ? (int64_t) transport_->getPosition() : 0;
@@ -1761,7 +1828,21 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
     markStage (CallbackStageMonitorTrim);
 
     audioEngine_.setPostFaderRecordCaptureEnabled(recordingCallbackScope.shouldCapture());
-    audioEngine_.process(bufferToFill);
+    {
+        AudioEngine::PlaylistNativeShadowCounters nativeShadow;
+        // Existing diagnostic opt-in; scope only the single native dispatch.
+        // No QA profile, ticket, worker or production admission override.
+        const AudioEngine::ScopedPlaylistNativeShadow observe(
+            audioEngine_,stageAudit?&nativeShadow:nullptr);
+        audioEngine_.process(bufferToFill);
+        if(stageAudit)
+        {
+            nativeShadowCallbacks_.fetch_add(1,std::memory_order_relaxed);
+            nativeShadowIndependent_.fetch_add(nativeShadow.independentCalls,std::memory_order_relaxed);
+            nativeShadowStartups_.fetch_add(nativeShadow.startupCalls,std::memory_order_relaxed);
+            nativeShadowSamples_.fetch_add(nativeShadow.startupSamples,std::memory_order_relaxed);
+        }
+    }
     audioEngine_.setPostFaderRecordCaptureEnabled(false);
     markStage (CallbackStageEngine);
 
@@ -2064,9 +2145,16 @@ void ApplicationCore::logOfflinePluginChains(double sampleRate, int samplesPerBl
     }
 }
 
-void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::String&)> progress)
+void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::String&)> progress,
+                                       juce::StringArray* mediaIssues)
 {
     audioFileManager_.clearAll();
+    if(mediaIssues) mediaIssues->clear();
+    const auto reportIssue=[mediaIssues](const juce::String& issue)
+    {
+        juce::Logger::writeToLog("[PROJECT MEDIA] "+issue);
+        if(mediaIssues) mediaIssues->add(issue);
+    };
     struct ReloadRequest
     {
         TrackID clipId;
@@ -2085,12 +2173,15 @@ void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::
             const auto source = ac->getSourceFile();
             if (source.existsAsFile())
             {
-                const auto key = source.getFullPathName().toLowerCase().toStdString();
+                const auto key = AudioFileManager::sourceIdentityKey(source);
                 auto [it, inserted] = sourceIndices.emplace(key, uniqueSources.size());
                 if (inserted)
                     uniqueSources.push_back(source);
                 reloadRequests.push_back({ ac->getID(), source, it->second });
             }
+            else
+                reportIssue("Missing source for clip "+ac->getID()+" (playlist "
+                    +ac->getPlaylistId()+"): "+source.getFullPathName());
         }
     }
 
@@ -2144,6 +2235,17 @@ void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::
     {
         const auto published = audioFileManager_.publishPreparedForClip(
             request.clipId, prepared[request.preparedIndex]);
+
+        if(!published.success)
+            reportIssue("Could not decode source for clip "+request.clipId+": "+request.source.getFullPathName());
+        else if(auto* audio=dynamic_cast<AudioClip*>(clipManager_->getClip(request.clipId)))
+        {
+            // Preserve the exact persisted take window for later relinking.
+            // Never silently shorten it or substitute a different recording.
+            if(audio->getSourceEndSample()>published.numSamples)
+                reportIssue("Source shorter than saved take window for clip "+request.clipId
+                    +": "+request.source.getFullPathName());
+        }
 
         // Normalize previously lived only in AudioFileManager's in-memory
         // cache. Recreate that transform after decoding the original source,

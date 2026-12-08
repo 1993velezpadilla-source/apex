@@ -191,6 +191,15 @@ public:
                                float targetDb = 0.0f);
 
     // Gain
+    // Consolidated stereo already contains the source clip gain and pan.
+    // Persist this playback contract through split, duplication and reload.
+    bool hasBakedStereoMix() const noexcept { return bakedStereoMix_.load(std::memory_order_relaxed); }
+    void setBakedStereoMix(bool baked) noexcept
+    {
+        bakedStereoMix_.store(baked, std::memory_order_relaxed);
+        notifyPropertyChanged();
+    }
+
     float getGain() const { return gain_; }
     void setGain(float newGain);
 
@@ -402,6 +411,7 @@ private:
     SamplePosition peakNormalizeStartSample_{0};
     SamplePosition peakNormalizeEndSample_{0};
     float peakNormalizeTargetDb_{0.0f};
+    std::atomic<bool> bakedStereoMix_{false};
     float gain_{1.0f};
     std::atomic<float> clipPan_{0.0f};
     bool reversed_{false};

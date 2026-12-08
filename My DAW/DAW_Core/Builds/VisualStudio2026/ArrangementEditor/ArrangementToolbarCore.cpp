@@ -1,6 +1,7 @@
 // ===========================================================================
 // ArrangementToolbarCore.cpp
 // ===========================================================================
+#include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
 #include "ArrangementToolbarCore.h"
 
 namespace ArrangementEditor
@@ -58,7 +59,6 @@ namespace ArrangementEditor
         const struct { EditorTool tool; juce::String label; juce::String icon; } tools[] = {
             { EditorTool::Select,    "Select",    juce::CharPointer_UTF8("\xe2\x86\x92") },
             { EditorTool::Split,     "Blade",     juce::CharPointer_UTF8("\xe2\x9c\x82") },
-            { EditorTool::RazorEdit, "Razor",     juce::CharPointer_UTF8("\xe2\x96\xb0") },
             { EditorTool::Eraser,    "Eraser",    juce::CharPointer_UTF8("") }, // custom classic eraser
             { EditorTool::Draw,      "Draw",      juce::CharPointer_UTF8("\xe2\x9c\x8e") },
             { EditorTool::Glue,      "Glue",      juce::CharPointer_UTF8("\xe2\x8a\x95") },
@@ -195,41 +195,10 @@ namespace ArrangementEditor
             g.setColour(fromU32(isActive ? Col::accent : Col::border));
             g.drawRoundedRectangle(btn.bounds.toFloat().reduced(0.5f), 4.f, 1.f);
 
-            // Icon — same size as before (20px), only the button box shrank.
-            if (btn.tool == EditorTool::Eraser)
-            {
-                // Classic half-pink / half-white eraser: a tilted rounded
-                // rectangle split horizontally — pink top, white bottom.
-                const auto r = btn.bounds.toFloat().reduced(7.f, 6.f);
-                const float tilt = 0.18f;
-                juce::Path eraser;
-                eraser.addRoundedRectangle(r.getX() + r.getHeight() * tilt, r.getY(),
-                                           r.getWidth() - r.getHeight() * tilt, r.getHeight(),
-                                           3.f, 3.f, true, true, false, false);
-                // Top half — pink
-                juce::Path topHalf;
-                topHalf.addRoundedRectangle(r.getX() + r.getHeight() * tilt, r.getY(),
-                                            r.getWidth() - r.getHeight() * tilt, r.getHeight() * 0.5f,
-                                            3.f, 3.f, true, true, false, false);
-                g.setColour(isActive ? juce::Colours::white : fromU32(Col::pink));
-                g.fillPath(topHalf);
-                // Bottom half — white
-                juce::Path bottomHalf;
-                bottomHalf.addRoundedRectangle(r.getX() + r.getHeight() * tilt, r.getY() + r.getHeight() * 0.5f,
-                                               r.getWidth() - r.getHeight() * tilt, r.getHeight() * 0.5f,
-                                               3.f, 3.f, false, false, true, true);
-                g.setColour(isActive ? fromU32(Col::pink) : juce::Colours::white);
-                g.fillPath(bottomHalf);
-                // Outline
-                g.setColour(fromU32(isActive ? 0xFFFFFFFF : Col::border));
-                g.strokePath(eraser, juce::PathStrokeType(1.f));
-            }
-            else
-            {
-                g.setColour(fromU32(isActive ? 0xFFFFFFFF : Col::text));
-                g.setFont(juce::Font("Segoe UI", 20.f, juce::Font::plain));
-                g.drawText(btn.icon, btn.bounds, juce::Justification::centred);
-            }
+            const auto iconInk = fromU32(isActive ? 0xFFFFFFFF : Col::text)
+                .withAlpha(1.f);
+            DAW::phoneui::drawGlyph(g, DAW::phoneui::glyphFor(juce::String(toolName(btn.tool))),
+                btn.bounds.toFloat().withSizeKeepingCentre(20.f,20.f), iconInk);
 
             // Keyboard shortcut hint
             char key = toolShortcut(btn.tool);
@@ -405,6 +374,21 @@ namespace ArrangementEditor
         {
             if (btn.bounds.contains(e.getPosition()))
             {
+                if (btn.tool == EditorTool::Split && e.mods.isRightButtonDown())
+                {
+                    juce::PopupMenu menu;
+                    menu.addItem(1,"Touch Split: aim and swipe down",true,m_toolState.useTouchBladeSwipe());
+                    menu.addItem(2,"Touch Split: direct tap",true,!m_toolState.useTouchBladeSwipe());
+                    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+                        [safe=juce::Component::SafePointer<ArrangementToolbarCore>(this)](int result)
+                        { if (safe && result != 0) safe->m_toolState.setTouchBladeSwipe(result == 1); });
+                    return;
+                }
+                if (btn.tool == EditorTool::Glue)
+                {
+                    if (onToolChanged) onToolChanged(btn.tool);
+                    return; // one-shot command, never changes the selection tool
+                }
                 DBG("[Toolbar] Button clicked: " << toolName(btn.tool));
                 m_toolState.setActiveTool(btn.tool);
                 if (onToolChanged) onToolChanged(btn.tool);
@@ -433,62 +417,10 @@ namespace ArrangementEditor
                     ? (juce::String(" [") + juce::String::charToString(key) + juce::String("]"))
                     : juce::String();
 
-                switch (btn.tool)
-                {
-                case EditorTool::Select:
-                    tip = "Select Tool" + keyStr
-                        + "\nClick to select clips. Drag to move selected clips."
-                        + "\nHold Shift for multi-select. Hold Ctrl to marquee-select.";
-                    break;
-                case EditorTool::Split:
-                    tip = "Blade Tool" + keyStr
-                        + "\nClick on a clip to split it at the cursor position."
-                        + "\nHold Shift to snap the split to the grid.";
-                    break;
-                case EditorTool::RazorEdit:
-                    tip = "Razor Edit" + keyStr
-                        + "\nClick and drag across tracks to define a time range."
-                        + "\nThe selected region can then be deleted or moved.";
-                    break;
-                case EditorTool::Eraser:
-                    tip = "Eraser Tool" + keyStr
-                        + "\nClick on a clip to delete it."
-                        + "\nDrag across multiple clips to delete them all at once.";
-                    break;
-                case EditorTool::Draw:
-                    tip = "Draw Tool" + keyStr
-                        + "\nClick on an empty track lane to create a new clip."
-                        + "\nIn automation lanes, drag to draw automation curves.";
-                    break;
-                case EditorTool::Glue:
-                    tip = "Glue Tool" + keyStr
-                        + "\nClick on a clip to merge it with its adjacent clip."
-                        + "\nAdjacent clips must be on the same track and touching.";
-                    break;
-                case EditorTool::Mute:
-                    tip = "Mute Tool" + keyStr
-                        + "\nClick on a clip to toggle mute on or off."
-                        + "\nMuted clips are silent during playback but remain in place.";
-                    break;
-                case EditorTool::Stretch:
-                    tip = "Stretch Tool" + keyStr
-                        + "\nDrag the edge of a clip to time-stretch or compress it."
-                        + "\nHold Alt to preserve pitch during stretch.";
-                    break;
-                case EditorTool::Zoom:
-                    tip = "Zoom Tool" + keyStr
-                        + "\nClick to zoom in on the timeline."
-                        + "\nAlt+Click to zoom out. Drag to zoom into a region.";
-                    break;
-                case EditorTool::TimeScrub:
-                    tip = "Scrub Tool" + keyStr
-                        + "\nDrag across the timeline to scrub through audio."
-                        + "\nThe playhead follows your cursor at variable speed.";
-                    break;
-                default:
-                    tip = btn.label + keyStr;
-                    break;
-                }
+                const juce::String name(toolName(btn.tool));
+                tip = name + keyStr
+                    + "\n" + DAW::phoneui::toolHint(name);
+                if (btn.tool == EditorTool::Split) tip += "\nRight-click Split to choose touch behavior.";
                 m_currentTooltip = tip;
                 return;
             }

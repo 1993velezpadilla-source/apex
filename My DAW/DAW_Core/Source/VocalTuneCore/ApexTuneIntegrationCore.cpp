@@ -12,6 +12,7 @@
 #include "ApexNoteSegmentationCore.h"
 #include "ApexSibilantDetectorCore.h"
 #include "ApexTuneRenderCore.h"
+#include "ApexTuneProjectStateCore.h"
 
 namespace apex { namespace vocaltune {
 
@@ -88,7 +89,10 @@ ApexTuneIntegrationCore::getOrCreateRecord (const juce::String& clipId)
     missingAvailabilityReasons_.erase (clipId);
     auto it = records_.find (clipId);
     if (it == records_.end())
+    {
         it = records_.emplace (clipId, ClipRecord{}).first;
+        it->second.generation = nextGeneration_++;
+    }
     return it->second;
 }
 
@@ -113,7 +117,7 @@ void ApexTuneIntegrationCore::openEditorForClip (const juce::String& clipId)
     {
         std::lock_guard<std::mutex> lock (recordsMutex_);
         auto* rec = findRecord (clipId);
-        if (rec != nullptr && rec->activeSession != nullptr) return;
+        if (rec != nullptr && (rec->activeSession != nullptr || rec->analysisPending)) return;
     }
 
     // Schedule analysis on a worker; presentEditor() runs on the message
@@ -124,14 +128,28 @@ void ApexTuneIntegrationCore::openEditorForClip (const juce::String& clipId)
 // -----------------------------------------------------------------------------
 void ApexTuneIntegrationCore::runAnalysisJob (const juce::String& clipId)
 {
-    adapter_.scheduleBackgroundJob ([this, clipId]
+    std::uint64_t generation;
+    {
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        auto& rec=getOrCreateRecord(clipId);
+        if(rec.analysisPending || rec.activeSession) return;
+        rec.analysisPending=true;
+        generation=rec.generation;
+    }
+    adapter_.scheduleBackgroundJob ([this, clipId, generation]
     {
         // ---- Worker thread -----------------------------------------------
         auto payload = adapter_.loadClipMonoAudio (clipId);
         if (payload.samples.empty() || payload.sampleRate <= 0.0)
         {
-            adapter_.postToMessageThread ([this, clipId]
+            adapter_.postToMessageThread ([this, clipId, generation]
             {
+                {
+                    std::lock_guard<std::mutex> lock(recordsMutex_);
+                    auto* rec=findRecord(clipId);
+                    if(!rec || rec->generation!=generation || !rec->analysisPending) return;
+                    rec->analysisPending=false;
+                }
                 adapter_.showError ("Vocal Tune",
                                     "Could not load audio for clip " + clipId);
             });
@@ -147,12 +165,18 @@ void ApexTuneIntegrationCore::runAnalysisJob (const juce::String& clipId)
 
         // Hand results back to message thread by-value (moved into the lambda).
         adapter_.postToMessageThread (
-            [this, clipId,
+            [this, clipId, generation,
              payload  = std::move (payload),
              analysis = std::move (analysis),
              notes    = std::move (notes),
              sibilants = std::move (sibilants)] () mutable
             {
+                {
+                    std::lock_guard<std::mutex> lock(recordsMutex_);
+                    auto* rec=findRecord(clipId);
+                    if(!rec || rec->generation!=generation || !rec->analysisPending) return;
+                    rec->analysisPending=false;
+                }
                 presentEditor (clipId, std::move (payload),
                                std::move (analysis),
                                std::move (notes),
@@ -245,10 +269,18 @@ void ApexTuneIntegrationCore::renderForSession (ApexTuneSessionCore& session)
     auto               monoPtr      = session.getMonoPtr();
     auto               analysisPtr  = session.getAnalysisPtr();
     auto               sibilantsPtr = session.getSibilantsPtr();
+    std::uint64_t generation, ticket;
+    {
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        auto* rec=findRecord(clipId);
+        if(!rec || rec->activeSession!=&session) return;
+        generation=rec->generation;
+        ticket=++rec->renderTicket;
+    }
     session.getEditor().setRenderInProgress (true);
 
     adapter_.scheduleBackgroundJob (
-        [this, clipId, sr, ver, notes, monoPtr, analysisPtr, sibilantsPtr]
+        [this, clipId, sr, ver, notes, monoPtr, analysisPtr, sibilantsPtr, generation, ticket]
         {
             auto res = ApexTuneRenderCore::renderClipMono (
                 monoPtr->data(), (int) monoPtr->size(), sr,
@@ -256,11 +288,11 @@ void ApexTuneIntegrationCore::renderForSession (ApexTuneSessionCore& session)
 
             if (! res.success)
             {
-                adapter_.postToMessageThread ([this, clipId]
+                adapter_.postToMessageThread ([this, clipId, generation, ticket]
                 {
                     std::lock_guard<std::mutex> lock (recordsMutex_);
                     if (auto* rec = findRecord (clipId))
-                        if (rec->activeSession != nullptr)
+                        if (rec->generation==generation && rec->renderTicket==ticket && rec->activeSession != nullptr)
                             rec->activeSession->getEditor().setRenderInProgress (false);
                 });
                 return;
@@ -269,7 +301,10 @@ void ApexTuneIntegrationCore::renderForSession (ApexTuneSessionCore& session)
             // Publish to the record. Lock briefly to swap buffers atomically.
             {
                 std::lock_guard<std::mutex> lock (recordsMutex_);
-                auto& rec = getOrCreateRecord (clipId);
+                auto* current=findRecord(clipId);
+                if(!current || current->generation!=generation || current->renderTicket!=ticket
+                    || current->state.renderVersion!=ver) return;
+                auto& rec=*current;
                 rec.tunedAudio          = std::make_shared<const std::vector<float>> (std::move (res.audio));
                 rec.tunedSampleRate     = res.sampleRate;
                 rec.cachedRenderVersion = ver;
@@ -277,11 +312,11 @@ void ApexTuneIntegrationCore::renderForSession (ApexTuneSessionCore& session)
             // Publish snapshot outside recordsMutex_ to avoid deadlock with snapshotMutex_.
             publishAudioSnapshot();
 
-            adapter_.postToMessageThread ([this, clipId]
+            adapter_.postToMessageThread ([this, clipId, generation, ticket]
             {
                 std::lock_guard<std::mutex> lock (recordsMutex_);
                 if (auto* rec = findRecord (clipId))
-                    if (rec->activeSession != nullptr)
+                    if (rec->generation==generation && rec->renderTicket==ticket && rec->activeSession != nullptr)
                         rec->activeSession->getEditor().setRenderInProgress (false);
             });
         });
@@ -291,26 +326,119 @@ void ApexTuneIntegrationCore::renderForSession (ApexTuneSessionCore& session)
 // RT-safe audio-thread accessors — read from prebuilt snapshot, no recordsMutex_
 // -----------------------------------------------------------------------------
 
+ApexTuneIntegrationCore::TunedAudioRead
+ApexTuneIntegrationCore::readTunedAudio (const juce::String& clipId) const noexcept
+{
+    auto published=std::atomic_load_explicit(&publishedAudioSnapshot_,std::memory_order_acquire);
+    if (!published) return {};
+    auto it=published->clips.find(clipId);
+    if(it==published->clips.end()) return {};
+    TunedAudioRead result{it->second.tunedAudio,it->second.tunedSampleRate};
+    if (!result.valid()) return {};
+    result.hasRenderedSource = true;
+    // Bypass still selects the dry source, but does not reintroduce the
+    // artificial per-fragment gain attack on a committed tuned source.
+    if (it->second.bypassed) return {nullptr, 0.0, true};
+    return result;
+}
+
 std::shared_ptr<const std::vector<float>>
 ApexTuneIntegrationCore::getTunedAudioForClip (const juce::String& clipId) const noexcept
 {
-    auto published = std::atomic_load_explicit (&publishedAudioSnapshot_, std::memory_order_acquire);
-    if (!published) return nullptr;
-    auto it = published->clips.find (clipId);
-    if (it == published->clips.end()) return nullptr;
-    const auto& snap = it->second;
-    if (snap.bypassed || snap.tunedAudio == nullptr || snap.tunedSampleRate <= 0.0)
-        return nullptr;
-    return snap.tunedAudio;
+    return readTunedAudio(clipId).audio;
 }
 
 double ApexTuneIntegrationCore::getTunedAudioSampleRate (const juce::String& clipId) const
 {
-    auto published = std::atomic_load_explicit (&publishedAudioSnapshot_, std::memory_order_acquire);
-    if (!published) return 0.0;
-    auto it = published->clips.find (clipId);
-    if (it == published->clips.end()) return 0.0;
-    return it->second.tunedSampleRate;
+    return readTunedAudio(clipId).sampleRate;
+}
+
+bool ApexTuneIntegrationCore::captureEditSnapshot(const juce::String& clipId, EditSnapshot& out) const
+{
+    std::lock_guard<std::mutex> lock(recordsMutex_);
+    const auto* rec=findRecord(clipId);
+    if(!rec || rec->analysisPending || rec->activeSession || !rec->state.analyzed) return false;
+    TunedAudioRead render{rec->tunedAudio,rec->tunedSampleRate};
+    // A non-bypassed edited clip must never become dry during copy/undo.
+    if(!rec->bypassed && !rec->state.notes.empty()
+        && (!render.valid() || rec->cachedRenderVersion!=rec->state.renderVersion)) return false;
+    out={rec->state,std::move(render),rec->cachedRenderVersion};
+    return true;
+}
+
+bool ApexTuneIntegrationCore::restoreEditSnapshot(const juce::String& clipId,const EditSnapshot& snapshot)
+{
+    if(clipId.isEmpty() || !snapshot.state.analyzed
+        || (!snapshot.state.bypassed && !snapshot.state.notes.empty()
+            && (!snapshot.render.valid() || snapshot.cachedRenderVersion!=snapshot.state.renderVersion)))
+        return false;
+    {
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        auto* existing=findRecord(clipId);
+        if(existing && (existing->activeSession || existing->analysisPending)) return false;
+        auto& rec=getOrCreateRecord(clipId);
+        rec.generation=nextGeneration_++;
+        rec.renderTicket=0;
+        rec.state=snapshot.state;
+        rec.state.clipId=clipId;
+        rec.bypassed=rec.state.bypassed;
+        rec.tunedAudio=snapshot.render.audio;
+        rec.tunedSampleRate=snapshot.render.sampleRate;
+        rec.cachedRenderVersion=snapshot.cachedRenderVersion;
+        rec.lastAvailabilityReason={};
+    }
+    publishAudioSnapshot();
+    return true;
+}
+
+bool ApexTuneIntegrationCore::matchesEditSnapshot(const juce::String& clipId,
+                                                  const EditSnapshot& snapshot) const
+{
+    EditSnapshot current;
+    if (!captureEditSnapshot(clipId, current)) return false;
+    auto expected = snapshot.state;
+    expected.clipId = clipId;
+    return ApexTuneProjectStateCore::toValueTree(current.state).isEquivalentTo(
+               ApexTuneProjectStateCore::toValueTree(expected))
+        && current.render.audio == snapshot.render.audio
+        && current.render.sampleRate == snapshot.render.sampleRate
+        && current.cachedRenderVersion == snapshot.cachedRenderVersion;
+}
+
+bool ApexTuneIntegrationCore::cloneEditSnapshotForSplit(const juce::String& sourceId,
+    const juce::String& destinationId, const EditSnapshot& snapshot)
+{
+    if (destinationId.isEmpty() || sourceId == destinationId) return false;
+    {
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        const auto* source = findRecord(sourceId);
+        if (!source || findRecord(destinationId) || source->activeSession
+            || source->analysisPending || !source->state.analyzed
+            || source->bypassed != snapshot.state.bypassed
+            || source->tunedAudio != snapshot.render.audio
+            || source->tunedSampleRate != snapshot.render.sampleRate
+            || source->cachedRenderVersion != snapshot.cachedRenderVersion
+            || (!source->bypassed && !source->state.notes.empty()
+                && (!snapshot.render.valid()
+                    || source->cachedRenderVersion != source->state.renderVersion)))
+            return false;
+        auto expected = snapshot.state;
+        expected.clipId = sourceId;
+        if (!ApexTuneProjectStateCore::toValueTree(source->state).isEquivalentTo(
+                ApexTuneProjectStateCore::toValueTree(expected))) return false;
+
+        // Independent note values; immutable full-source PCM shared by ownership.
+        auto& dest = getOrCreateRecord(destinationId);
+        dest.generation = nextGeneration_++;
+        dest.state = snapshot.state;
+        dest.state.clipId = destinationId;
+        dest.bypassed = dest.state.bypassed;
+        dest.tunedAudio = snapshot.render.audio;
+        dest.tunedSampleRate = snapshot.render.sampleRate;
+        dest.cachedRenderVersion = snapshot.cachedRenderVersion;
+    }
+    publishAudioSnapshot();
+    return true;
 }
 
 // -----------------------------------------------------------------------------
@@ -331,8 +459,8 @@ void ApexTuneIntegrationCore::publishAudioSnapshot()
         snap->clips[id] = cs;
     }
     // Publish with a release store — the audio thread acquires lock-free.
-    // (lock releases before the store so the snapshot never publishes under recordsMutex_)
-    lock.unlock();
+    // Serialize the publication with record changes: unlocking before the
+    // store allowed a delayed worker to overwrite a newer deletion snapshot.
     const std::shared_ptr<const AudioSnapshot> immutableSnap = std::move (snap);
     std::atomic_store_explicit (&publishedAudioSnapshot_, std::move (immutableSnap), std::memory_order_release);
 }
@@ -348,12 +476,23 @@ ApexTuneIntegrationCore::getClipState (const juce::String& clipId) const
 }
 
 // -----------------------------------------------------------------------------
+bool ApexTuneIntegrationCore::hasEditingState (const juce::String& clipId) const
+{
+    std::lock_guard<std::mutex> lock(recordsMutex_);
+    const auto* rec=findRecord(clipId);
+    return rec && (rec->state.analyzed || rec->analysisPending || rec->activeSession || rec->bypassed);
+}
+
 void ApexTuneIntegrationCore::restoreClipState (const juce::String& clipId,
                                                 ApexTuneClipState state)
 {
     {
         std::lock_guard<std::mutex> lock (recordsMutex_);
         auto& rec = getOrCreateRecord (clipId);
+        rec.generation          = nextGeneration_++;
+        rec.renderTicket        = 0;
+        rec.analysisPending     = false;
+        rec.activeSession       = nullptr;
         rec.state               = std::move (state);
         rec.state.clipId        = clipId;
         rec.bypassed            = rec.state.bypassed;  // restore persisted bypass
@@ -368,14 +507,17 @@ void ApexTuneIntegrationCore::restoreClipState (const juce::String& clipId,
 // -----------------------------------------------------------------------------
 void ApexTuneIntegrationCore::scheduleRerenderAfterLoad (const juce::String& clipId)
 {
-    // Only bother if the restored state already has notes (was previously tuned).
+    // Bind the worker to the exact restored record and latest render request.
+    std::uint64_t generation, ticket;
     {
         std::lock_guard<std::mutex> lock (recordsMutex_);
         auto* rec = findRecord (clipId);
         if (rec == nullptr || rec->state.notes.empty()) return;
+        generation=rec->generation;
+        ticket=++rec->renderTicket;
     }
 
-    adapter_.scheduleBackgroundJob ([this, clipId]
+    adapter_.scheduleBackgroundJob ([this, clipId, generation, ticket]
     {
         auto payload = adapter_.loadClipMonoAudio (clipId);
         if (payload.samples.empty() || payload.sampleRate <= 0.0) return;
@@ -388,7 +530,7 @@ void ApexTuneIntegrationCore::scheduleRerenderAfterLoad (const juce::String& cli
         {
             std::lock_guard<std::mutex> lock (recordsMutex_);
             auto* rec = findRecord (clipId);
-            if (rec == nullptr) return;
+            if (!rec || rec->generation!=generation || rec->renderTicket!=ticket) return;
             notes     = rec->state.notes;
             renderVer = rec->state.renderVersion;
         }
@@ -406,7 +548,10 @@ void ApexTuneIntegrationCore::scheduleRerenderAfterLoad (const juce::String& cli
 
         {
             std::lock_guard<std::mutex> lock (recordsMutex_);
-            auto& rec = getOrCreateRecord (clipId);
+            auto* current=findRecord(clipId);
+            if(!current || current->generation!=generation || current->renderTicket!=ticket
+                || current->state.renderVersion!=renderVer) return;
+            auto& rec=*current;
             rec.tunedAudio          = std::make_shared<const std::vector<float>> (std::move (res.audio));
             rec.tunedSampleRate     = res.sampleRate;
             rec.cachedRenderVersion = renderVer;
@@ -460,7 +605,9 @@ void ApexTuneIntegrationCore::handleSessionStateModified (ApexTuneSessionCore& s
 {
     {
         std::lock_guard<std::mutex> lock (recordsMutex_);
-        auto& rec = getOrCreateRecord (session.getClipId());
+        auto* current=findRecord(session.getClipId());
+        if(!current || current->activeSession!=&session) return;
+        auto& rec=*current;
         rec.state = session.getState();
         rec.lastAvailabilityReason = {};
     }
@@ -502,7 +649,9 @@ void ApexTuneIntegrationCore::handleSessionBypassChanged (ApexTuneSessionCore& s
     session.getMutableState().bypassed = bypassed;   // keep session copy in sync for handleSessionClosed
     {
         std::lock_guard<std::mutex> lock (recordsMutex_);
-        auto& rec = getOrCreateRecord (session.getClipId());
+        auto* current=findRecord(session.getClipId());
+        if(!current || current->activeSession!=&session) return;
+        auto& rec=*current;
         rec.bypassed       = bypassed;
         rec.state.bypassed = bypassed;
         adapter_.markProjectDirty();
@@ -514,7 +663,7 @@ void ApexTuneIntegrationCore::handleSessionClosed (ApexTuneSessionCore& session)
 {
     std::lock_guard<std::mutex> lock (recordsMutex_);
     auto* rec = findRecord (session.getClipId());
-    if (rec != nullptr)
+    if (rec != nullptr && rec->activeSession==&session)
     {
         rec->state         = session.getState();
         rec->activeSession = nullptr;

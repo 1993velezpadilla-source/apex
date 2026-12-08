@@ -21,5 +21,53 @@ int main()
     assert(ApexRadialGeometry::sectorAt(100, 40, 100, 100, 20, 80, 0) == -1);
     assert(ApexRadialGeometry::isCentre(100, 100, 100, 100, 20));
     assert(!ApexRadialGeometry::isCentre(160, 100, 100, 100, 20));
-    std::cout << "APEX Flow radial geometry: 13 assertions passed\n";
+    using G=DAW::ApexRadialGesture;
+    G gesture;
+    for(int cycle=0;cycle<128;++cycle)
+    {
+        gesture.begin(0,3);
+        assert(gesture.release(0,3)==3);
+        gesture.begin(0,G::centre);
+        assert(gesture.release(0,5)==5);
+        gesture.begin(0,3);
+        assert(gesture.release(0,G::centre)==G::neutral);
+        gesture.begin(0,G::centre);
+        assert(gesture.release(0,G::centre)==G::centre);
+        gesture.begin(0,G::outside);
+        assert(gesture.release(0,3)==G::neutral);
+        gesture.begin(0,G::outside);
+        assert(gesture.release(0,G::outside)==G::outside);
+        gesture.begin(0,G::neutral);
+        assert(gesture.release(0,3)==G::neutral);
+        gesture.begin(0,3);
+        gesture.begin(1,4);
+        assert(gesture.release(1,4)==G::neutral);
+        assert(gesture.release(0,3)==G::neutral);
+        gesture.begin(0,3);
+        assert(gesture.release(1,3)==G::neutral);
+        assert(gesture.release(0,3)==G::neutral);
+        gesture.begin(0,3);
+        gesture.cancel();
+        assert(gesture.release(0,3)==G::neutral);
+        assert(!gesture.active());
+    }
+    // The playlist wheel retains 14 ordered actions even when individual
+    // entries are disabled. The same slot maps to the same direction on
+    // both pages, and More never becomes a destructive action.
+    constexpr int playlistActions=14;
+    assert(ApexRadialGeometry::pageCount(playlistActions)==2);
+    assert(ApexRadialGeometry::slotCount(playlistActions)==8);
+    assert(ApexRadialGeometry::actionAtSlot(7,playlistActions,0)==-2);
+    assert(ApexRadialGeometry::actionAtSlot(7,playlistActions,1)==-1);
+    constexpr double pi=3.14159265358979323846;
+    for(int page=0;page<2;++page)
+        for(int slot=0;slot<7;++slot)
+        {
+            const double angle=-pi/2+(slot+0.5)*2*pi/8;
+            const int hit=ApexRadialGeometry::safeSectorAt(100+60*std::cos(angle),
+                100+60*std::sin(angle),100,100,20,80,8);
+            assert(hit==slot);
+            assert(ApexRadialGeometry::actionAtSlot(hit,playlistActions,page)==page*7+slot);
+        }
+    std::cout << "APEX Flow radial geometry, gesture ownership and playlist layout: 1709 assertions passed\n";
 }

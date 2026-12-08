@@ -1,0 +1,23 @@
+name: Playlist recovery prototype
+on:
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Tests/Source/QuickTrack/PlaylistRecoveryAdmissionPrototype*'
+      - '.github/workflows/playlist-recovery-prototype.yml'
+permissions:
+  contents: read
+jobs:
+  prototype:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+        working-directory: 'My DAW/DAW_Core/Tests/Source/QuickTrack'
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread PlaylistRecoveryAdmissionPrototypeTest.cpp -o recovery-test
+      - run: ./recovery-test

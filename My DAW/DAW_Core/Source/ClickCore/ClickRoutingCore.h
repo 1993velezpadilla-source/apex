@@ -1,31 +1,40 @@
 #pragma once
 #include <JuceHeader.h>
+#include "ClickTailAccumulatorCore.h"
 
 namespace DAW {
 
 class ClickRoutingCore
 {
 public:
-    void prepare(int blockSize) noexcept
+    void prepare(int blockSize, int maxClickSamples = 4096)
     {
         clickBus_.setSize(2, juce::jmax(1, blockSize), false, true, true);
+        activeSamples_ = 0;
+        anyContent_ = false;
+        carried_ = false;
+        tails_.prepare(maxClickSamples);
     }
 
     void clear(int numSamples) noexcept
     {
-        if (numSamples <= clickBus_.getNumSamples())
-            clickBus_.clear(0, numSamples);
+        activeSamples_ = numSamples > 0 && numSamples <= clickBus_.getNumSamples()
+            ? numSamples : 0;
+        if (activeSamples_ > 0)
+            clickBus_.clear(0, activeSamples_);
         anyContent_ = false;
+        carried_ = false;
     }
 
     void addClickAtOffset(int sampleOffset, const float* clickSample, int clickSampleLength, float gain) noexcept
     {
         if (clickSample == nullptr || clickSampleLength <= 0) return;
-        const int busLen = clickBus_.getNumSamples();
-        if (sampleOffset >= busLen) return;
+        const int busLen = activeSamples_;
+        if (sampleOffset < 0 || sampleOffset >= busLen) return;
 
         const int copyLen = juce::jmin(clickSampleLength, busLen - sampleOffset);
-        if (copyLen <= 0) return;
+        if (copyLen <= 0 || clickSampleLength - copyLen > tails_.capacity()) return;
+        carryTailIntoBlock();
 
         for (int ch = 0; ch < 2; ++ch)
         {
@@ -34,43 +43,27 @@ public:
                 dst[s] += clickSample[s] * gain;
         }
 
-        // C9: carry the truncated remainder into the next block instead of
-        // hard-cutting the burst at the block boundary. Latest tail wins
-        // (concurrent tails are the same click sample at near-identical phase).
+        // Accumulate every overlapping remainder on the chronological
+        // device timeline. No retained sample pointers or voice stealing.
         if (copyLen < clickSampleLength)
-        {
-            pendingTail_.clickSample = clickSample;
-            pendingTail_.gain = gain;
-            pendingTail_.offset = copyLen;
-            pendingTail_.remaining = clickSampleLength - copyLen;
-        }
+            tails_.add(clickSample + copyLen, clickSampleLength - copyLen, gain);
         anyContent_ = true;
     }
 
-    /** C9: mix a burst tail carried over from the previous block. Call once
-     *  per block after clear() and before adding new beats. */
+    /** Consume pending samples exactly once per valid active block. */
     void carryTailIntoBlock() noexcept
     {
-        if (pendingTail_.clickSample == nullptr || pendingTail_.remaining <= 0) return;
-        const int busLen = clickBus_.getNumSamples();
-        const int copyLen = juce::jmin(pendingTail_.remaining, busLen);
-        for (int ch = 0; ch < 2; ++ch)
-        {
-            float* dst = clickBus_.getWritePointer(ch);
-            for (int s = 0; s < copyLen; ++s)
-                dst[s] += pendingTail_.clickSample[pendingTail_.offset + s] * pendingTail_.gain;
-        }
-        pendingTail_.offset += copyLen;
-        pendingTail_.remaining -= copyLen;
-        if (pendingTail_.remaining <= 0)
-            pendingTail_.clickSample = nullptr;
-        anyContent_ = true;
+        if (activeSamples_ <= 0 || carried_) return;
+        carried_ = true;
+        if (tails_.consume(clickBus_.getWritePointer(0), clickBus_.getWritePointer(1),
+                           activeSamples_))
+            anyContent_ = true;
     }
 
     void sumIntoOutput(float* outL, float* outR, int numSamples, const float* gainRamp = nullptr) const noexcept
     {
         if (!anyContent_ || numSamples <= 0) return;
-        if (numSamples > clickBus_.getNumSamples()) return;
+        if (numSamples > activeSamples_) return;
         if (gainRamp != nullptr)
         {
             // C9: fade the click with the engine's transport fade ramp so a
@@ -91,17 +84,11 @@ public:
     bool hasContent() const noexcept { return anyContent_; }
 
 private:
-    struct PendingTail
-    {
-        const float* clickSample = nullptr;
-        float gain = 1.0f;
-        int offset = 0;
-        int remaining = 0;
-    };
-
     juce::AudioBuffer<float> clickBus_;
+    int activeSamples_ { 0 };
     bool anyContent_ { false };
-    PendingTail pendingTail_;
+    bool carried_ { false };
+    ClickTailAccumulatorCore tails_;
 };
 
 } // namespace DAW

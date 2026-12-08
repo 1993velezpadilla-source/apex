@@ -434,7 +434,8 @@ public:
     void endOfflineRender();
 
     /** Reload audio buffers for all AudioClips from their source files. */
-    void reloadAudioFiles(std::function<void(int, int, const juce::String&)> progress = {});
+    void reloadAudioFiles(std::function<void(int, int, const juce::String&)> progress = {},
+                          juce::StringArray* mediaIssues = nullptr);
 
     // ── Plugin chain serialization (called by ProjectManager during save/load) ──────
 
@@ -671,6 +672,34 @@ public:
         uint64_t graphVersion = 0;
     };
 
+    // Diagnostic-only totals per ApplicationCore call, not per device block.
+    // Independent relaxed reads can straddle an in-flight callback.
+    struct PlaylistShadowTotals
+    {
+        uint32_t outerBlocked, knownLegacy, incomplete, candidate;
+    };
+    PlaylistShadowTotals getPlaylistShadowTotals() const noexcept
+    {
+        return {shadowOuterBlocked_.load(std::memory_order_relaxed),
+                shadowKnownLegacy_.load(std::memory_order_relaxed),
+                shadowIncomplete_.load(std::memory_order_relaxed),
+                shadowCandidate_.load(std::memory_order_relaxed)};
+    }
+
+    // Diagnostic totals for native graph dispatches only. Independent
+    // relaxed reads can straddle a callback; counters wrap modulo 2^32.
+    struct PlaylistNativeShadowTotals
+    {
+        uint32_t callbacks, independentCalls, startupCalls, startupSamples;
+    };
+    PlaylistNativeShadowTotals getPlaylistNativeShadowTotals() const noexcept
+    {
+        return {nativeShadowCallbacks_.load(std::memory_order_relaxed),
+                nativeShadowIndependent_.load(std::memory_order_relaxed),
+                nativeShadowStartups_.load(std::memory_order_relaxed),
+                nativeShadowSamples_.load(std::memory_order_relaxed)};
+    }
+
     void setCallbackStageTimingArmed (bool armed) noexcept
     {
         callbackStageTimingArmed_.store (armed, std::memory_order_release);
@@ -684,6 +713,12 @@ public:
 private:
     std::atomic<bool> callbackStageTimingArmed_ { false };
     CallbackStageTelemetry callbackStageTelemetry_;
+    static_assert(std::atomic<uint32_t>::is_always_lock_free,
+                  "Shadow callback counters must be lock free");
+    std::atomic<uint32_t> shadowOuterBlocked_{0}, shadowKnownLegacy_{0},
+                          shadowIncomplete_{0}, shadowCandidate_{0};
+    std::atomic<uint32_t> nativeShadowCallbacks_{0}, nativeShadowIndependent_{0},
+                          nativeShadowStartups_{0}, nativeShadowSamples_{0};
 
 public:
 
