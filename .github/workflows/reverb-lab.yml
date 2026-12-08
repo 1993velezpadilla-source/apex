@@ -2,7 +2,7 @@ name: APEX Reverb Lab Windows
 on:
   push:
     branches: [research/reverb-lab-v1]
-    paths: ['labs/reverb/**', '.github/workflows/reverb-lab.yml']
+    paths: ['labs/reverb/**', '.github/workflows/reverb-lab.yml', '**/CryptReverbCore.h']
   workflow_dispatch:
 permissions:
   contents: read
