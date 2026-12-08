@@ -22,6 +22,7 @@ jobs:
           mapfile -t paths < <(git diff --name-only "$base" "$candidate" | grep -Ei 'playlist|ClipPrepared|LoopPlaylist' | grep -v '^.github/')
           paths+=("My DAW/DAW_Core/Source/TrackCore/Track.h" "My DAW/DAW_Core/Source/UICore/MobilePanelGeometry.h")
           paths+=("My DAW/DAW_Core/Tests/APEXTests.jucer" "My DAW/DAW_Core/Tests/Builds/VisualStudio2026/APEXTests_ConsoleApp.vcxproj")
+          paths+=("My DAW/DAW_Core/Source/SoundEngineCore/ApexClipGainFadeCore.h")
           git diff --binary "$base" "$candidate" -- "${paths[@]}" > "$RUNNER_TEMP/playlist.patch"
           git apply --3way --index "$RUNNER_TEMP/playlist.patch"
           git diff --cached --stat
