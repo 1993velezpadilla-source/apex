@@ -33,7 +33,7 @@ jobs:
               .\Scripts\prepare_ci.ps1
               if (-not $?) { throw 'Preparation failed' }
               $timer = [Diagnostics.Stopwatch]::StartNew()
-              .\Scripts\run_apex_tests.ps1 -Configuration Release -Category APEX.Arrangement -Seed 0xA9E12001 -RunnerTimeoutMinutes 120
+              .\Scripts\run_apex_tests.ps1 -Configuration Release -Category APEX.Arrangement -Seed 0xA9E12001
               if (-not $?) { throw 'Tests failed' }
               $timer.Stop()
               $results += @{variant=$variant; commit=$sha; suite_seconds=$timer.Elapsed.TotalSeconds}
