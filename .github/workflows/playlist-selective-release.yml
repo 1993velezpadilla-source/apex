@@ -25,6 +25,7 @@ jobs:
           paths+=("My DAW/DAW_Core/Source/SoundEngineCore/ApexClipGainFadeCore.h")
           paths+=("My DAW/DAW_Core/Source/UICore/ApexRadialContextMenu.h" "My DAW/DAW_Core/Source/AudioEngineCore/AudioFileManager.h" "My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipGlueStaticDspCore.h")
           paths+=("My DAW/DAW_Core/Source/UICore/ApexPhoneToolsVisuals.h" "My DAW/DAW_Core/Source/UICore/ApexRadialGeometry.h")
+          paths+=("My DAW/DAW_Core/Source/ClipCore/Clip.h" "My DAW/DAW_Core/Source/ClipCore/Clip.cpp" "My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor")
           git diff --binary "$base" "$candidate" -- "${paths[@]}" > "$RUNNER_TEMP/playlist.patch"
           git apply --3way --index "$RUNNER_TEMP/playlist.patch"
           git diff --cached --stat
