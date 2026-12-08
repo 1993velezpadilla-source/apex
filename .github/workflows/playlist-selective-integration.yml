@@ -1,0 +1,33 @@
+name: Playlist selective integration
+on:
+  push:
+    branches: [integration/playlist-only]
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main research/playlist-v12-21-2-recovery-admission
+          candidate=origin/research/playlist-v12-21-2-recovery-admission
+          base=$(git merge-base origin/main "$candidate")
+          mkdir -p evidence
+          git diff --name-only "$base" "$candidate" > evidence/all-paths.txt
+          grep -Ei 'playlist|ClipPrepared|LoopPlaylist' evidence/all-paths.txt | grep -v '^.github/' > evidence/playlist-paths.txt
+          mapfile -t paths < evidence/playlist-paths.txt
+          git diff --binary "$base" "$candidate" -- "${paths[@]}" > evidence/playlist.patch
+          git apply --3way --index evidence/playlist.patch
+          git diff --cached --stat
+          git diff --cached --binary > evidence/integration.patch
+          git grep -n -i 'playlistSnapshot\|playlistIdentity\|playlistCallback\|playlistTrackSynchronizer' "$candidate" -- 'My DAW/DAW_Core/Source/MainComponent*' 'My DAW/DAW_Core/Source/AudioEngineCore/*' > evidence/production-references.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playlist-selective-patch
+          path: evidence/
