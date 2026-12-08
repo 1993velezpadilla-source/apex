@@ -1,0 +1,30 @@
+name: Playlist integration conflicts
+on:
+  push:
+    branches: [integration/playlist-main-clean]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  conflicts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - shell: bash
+        run: |
+          git fetch origin main research/playlist-v12-21-2-recovery-admission
+          git config user.name "Integration audit"
+          git config user.email "integration@example.invalid"
+          mkdir -p "$RUNNER_TEMP/evidence"
+          git merge --no-commit --no-ff origin/research/playlist-v12-21-2-recovery-admission > "$RUNNER_TEMP/evidence/merge.txt" 2>&1 || true
+          git diff --name-only --diff-filter=U | tee "$RUNNER_TEMP/evidence/conflicts.txt"
+          git diff --cc > "$RUNNER_TEMP/evidence/conflict-patches.diff"
+          git status --short > "$RUNNER_TEMP/evidence/status.txt"
+          cat "$RUNNER_TEMP/evidence/merge.txt"
+          git merge --abort || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: integration-conflicts
+          path: ${{ runner.temp }}/evidence
