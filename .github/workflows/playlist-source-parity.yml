@@ -1,0 +1,39 @@
+name: Playlist source parity
+on:
+  push:
+    branches: [benchmark/main-vs-playlist-417]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: baseline
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/417/head
+          path: candidate
+      - name: Inventory actual render entry points
+        shell: bash
+        run: |
+          for variant in baseline candidate; do
+            (
+              cd "$variant"
+              git rev-parse HEAD
+              git ls-files | grep -Ei '(playlist|soundengine|audioprocess|arrangement).*\.(cpp|h|hpp)$' || true
+              git grep -n -E 'processBlock\(|audioDeviceIOCallback|renderNextBlock\(' -- '*.cpp' '*.h' || true
+            ) > "$variant-inventory.txt"
+          done
+          diff -u baseline-inventory.txt candidate-inventory.txt > source-diff.txt || test "$?" = 1
+          cat baseline-inventory.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playlist-source-parity
+          path: |
+            baseline-inventory.txt
+            candidate-inventory.txt
+            source-diff.txt
