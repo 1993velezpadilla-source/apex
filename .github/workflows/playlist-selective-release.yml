@@ -1,0 +1,32 @@
+name: Playlist selective Windows Release
+on:
+  push:
+    branches: [integration/playlist-only]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main research/playlist-v12-21-2-recovery-admission
+          candidate=origin/research/playlist-v12-21-2-recovery-admission
+          base=$(git merge-base origin/main "$candidate")
+          mapfile -t paths < <(git diff --name-only "$base" "$candidate" | grep -Ei 'playlist|ClipPrepared|LoopPlaylist' | grep -v '^.github/')
+          git diff --binary "$base" "$candidate" -- "${paths[@]}" > "$RUNNER_TEMP/playlist.patch"
+          git apply --3way --index "$RUNNER_TEMP/playlist.patch"
+          git diff --cached --stat
+      - shell: pwsh
+        working-directory: 'My DAW/DAW_Core'
+        run: |
+          & ./Scripts/prepare_ci.ps1
+          if (-not $?) { throw "Preparation failed" }
+          & ./Scripts/run_apex_tests.ps1 -Configuration Release -Category APEX.Arrangement -Seed 0xA9E12001
+          if (-not $? -or $LASTEXITCODE -ne 0) { throw "Tests failed" }
