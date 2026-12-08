@@ -30,6 +30,25 @@ def measure(path, label):
             silence_peak=float(np.max(np.abs(silence))); assert silence_peak<1e-9, "Nonzero output on reset silence"
             result["measurements"].append({"silence_peak":silence_peak,"sample_rate":sr,"block":block,"peak":peak,"rt60_t30_estimate":rt,"offline_render_ms":elapsed*1000,"realtime_factor":12/elapsed,"stereo_correlation":corr if np.isfinite(corr) else None,"band_energy_db_fft":bands,"active_sample_fraction":float(np.mean(np.max(np.abs(tail),axis=0)>peak*0.001))})
             sf.write(root/f"{label}-{sr}-{block}.wav",y.T,sr,subtype="FLOAT")
+    result["headroom"]=[]
+    for sr in (44100,48000):
+        t=np.arange(sr*4)/sr
+        rng=np.random.default_rng(42)
+        envelope=(0.5+0.5*np.sin(2*np.pi*3*t))**2
+        voice=sum(np.sin(2*np.pi*130*k*t)/k for k in range(1,20))*envelope
+        voice+=0.035*rng.standard_normal(t.size)*envelope
+        voice=voice/np.max(np.abs(voice))
+        for level in (-18,-6,-1):
+            x=np.tile((voice*10**(level/20)).astype(np.float32),(2,1))
+            x=np.pad(x,((0,0),(0,sr*6)))
+            for mix in (0.25,0.5,1.0):
+                p.parameters["mix"].raw_value=mix
+                p(np.zeros((2,sr),dtype=np.float32),sr,buffer_size=128,reset=True)
+                y=p(x,sr,buffer_size=128,reset=False)
+                assert np.isfinite(y).all()
+                peak=float(np.max(np.abs(y)))
+                result["headroom"].append(dict(sample_rate=sr,input_dbfs=level,mix=mix,peak_dbfs=20*np.log10(max(peak,1e-30)),over_full_scale=int(np.sum(np.abs(y)>1)),rms_dbfs=20*np.log10(max(float(np.sqrt(np.mean(y.astype(np.float64)**2))),1e-30))))
+                sf.write(root/f"{label}-synthetic-voice-{sr}-{level}-{mix}.wav",y.T,sr,subtype="FLOAT")
     (root/f"{label}.json").write_text(json.dumps(result,indent=2,allow_nan=False))
     print(json.dumps(result,indent=2))
 apex=next(pathlib.Path("build-reverb").glob("**/Release/VST3/*.vst3"))
