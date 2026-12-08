@@ -3,7 +3,7 @@ on:
   push:
     branches: [integration/playlist-main-clean]
 permissions:
-  contents: read
+  contents: write
 jobs:
   integrated:
     runs-on: windows-2025
@@ -22,10 +22,16 @@ jobs:
           git merge --no-edit origin/research/playlist-v12-21-2-recovery-admission
           git submodule update --init --recursive
           git log -1 --format=%H
+          git branch -f integration/playlist-certified HEAD
+          git diff --stat origin/main HEAD
       - shell: pwsh
         working-directory: 'My DAW/DAW_Core'
         run: |
           & ./Scripts/prepare_ci.ps1
           if (-not $?) { throw "Preparation failed" }
-          & ./Scripts/run_apex_tests.ps1 -Configuration Release -Category APEX.Arrangement -Seed 0xA9E12001
+          & ./Scripts/run_apex_tests.ps1 -Configuration Release -Category APEX.Arrangement -Seed 0xA9E12001 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/playlist-tests.log"
           if (-not $? -or $LASTEXITCODE -ne 0) { throw "Integrated tests failed" }
+          if (-not (Select-String -Path "$env:RUNNER_TEMP/playlist-tests.log" -Pattern "PLAYLIST-MIXED-DSP" -Quiet)) { throw "New DSP suite missing" }
+      - shell: bash
+        run: |
+          git push origin integration/playlist-certified:refs/heads/integration/playlist-certified
