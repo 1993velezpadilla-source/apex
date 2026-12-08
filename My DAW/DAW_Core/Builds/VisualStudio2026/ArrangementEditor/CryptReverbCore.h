@@ -28,6 +28,7 @@ public:
         for (auto& line : lines_) line.reset();
         for (auto& s : dampState_) s = 0.0f;
         smoothedAmount_ = 0.0;
+        modPhase_ = 0.0;
     }
 
     void process(const float* input, float* outL, float* outR, int numSamples, double cryptAmount) noexcept
@@ -69,7 +70,7 @@ public:
             const float dampCoeff = cachedDampCoeff;
             const float feedback  = cachedFeedback;
             const float wet       = cachedWet;
-            const float in = input[i] + 0.00003f * std::sin(modPhase_);
+            const float in = input[i];
 
             float sumL = 0.0f;
             float sumR = 0.0f;
