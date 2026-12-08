@@ -7,6 +7,10 @@
 #include "../RoutingCore/RoutingSnapshot.h"
 #include "../RoutingCore/RoutingSnapshotPublisher.h"
 #include "../SoundEngineCore/ApexSoundEngineNucleus.h"
+#include "../SoundEngineCore/ApexClipGainFadeCore.h"
+#include "../SoundEngineCore/PlaylistCallbackAudit.h"
+#include "../SoundEngineCore/PlaylistAuditSession.h"
+#include <array>
 #include "AudioFileManager.h"
 #include "VolumeRampCore.h"
 #include "ConnectionGainRampCore.h"
@@ -82,14 +86,7 @@ namespace DAW {
 
 static inline float applyClipFadeCurve(float x, int curve = 0) noexcept
 {
-    x = juce::jlimit(0.0f, 1.0f, x);
-    switch (juce::jlimit(0, 3, curve))
-    {
-        case 1:  return x * x;
-        case 2:  return 1.0f - (1.0f - x) * (1.0f - x);
-        case 3:  return x * x * (3.0f - 2.0f * x);
-        default: return x;
-    }
+    return SoundEngine::ApexClipGainFadeCore::curve(x, curve);
 }
 
 static inline void sanitizeStereoBuffer(juce::AudioBuffer<float>& buffer, int numSamples) noexcept
@@ -135,10 +132,168 @@ public:
 
     AudioEngine() = default;
 
+    // Research/QA only: configure or remove after device callbacks drain.
+    // No application feature enables this path. Publication is single-writer.
+    using PlaylistAudit=SoundEngine::PlaylistCallbackAudit;
+    void setPlaylistCallbackAuditForTests(std::unique_ptr<PlaylistAudit> audit) noexcept
+    {
+        playlistAuditSession_.reset();
+        playlistAuditTrack_=nullptr;
+        playlistAuditTrackId_.clear();
+        playlistAuditProofKnown_=false;
+        playlistAuditProofEligible_=false;
+        playlistAuditClipStamps_.clear();
+        playlistCallbackAudit_=std::move(audit);
+    }
+
+    // Research/QA only: caller must drain the existing audio callback gate
+    // before configuration or destruction, and before deleting the track.
+    bool configurePlaylistAuditSessionForTests(const TrackID& id,int capacity)
+    {
+        setPlaylistCallbackAuditForTests(nullptr);
+        if(!tracks_ || !clips_ || !audioFiles_ || capacity<=0)return false;
+        auto* track=tracks_->getTrack(id);
+        if(!track)return false;
+        auto audit=std::make_unique<PlaylistAudit>(id,capacity);
+        auto session=std::make_unique<SoundEngine::PlaylistAuditSession>(
+            *track,*clips_,*audioFiles_,*audit);
+        playlistCallbackAudit_=std::move(audit);
+        playlistAuditSession_=std::move(session);
+        playlistAuditTrack_=track;
+        playlistAuditTrackId_=id;
+        return true;
+    }
+
+    template<class Proof>
+    SoundEngine::PlaylistAuditSession::Status tickPlaylistAuditSessionForTests(
+        uint64_t revision,bool stable,Proof&& proof)
+    {
+        using Status=SoundEngine::PlaylistAuditSession::Status;
+        if(!playlistAuditSession_)return Status::Suspended;
+        if(!tracks_ || tracks_->getTrack(playlistAuditTrackId_)!=playlistAuditTrack_)
+        {
+            playlistAuditSession_->invalidate();
+            return Status::Suspended;
+        }
+        return playlistAuditSession_->tick(revision,sampleRate_,stable,
+                                            std::forward<Proof>(proof));
+    }
+    // Conservative real-engine eligibility for a drained diagnostic tick.
+    // Never inspect the audio-thread ramp maps while callbacks can run.
+    // Check per-clip processing attachments in a stable, drained interval.
+    // Recheck track-wide attachment/steady-ramp eligibility each drained tick.
+    // Compare exact render parameters and audible order, not UI metadata.
+    SoundEngine::PlaylistAuditSession::Status tickDrainedPlaylistAuditForTests(
+        uint64_t revision,bool callbacksDrained,bool stable)
+    {
+        using Status=SoundEngine::PlaylistAuditSession::Status;
+        if(!callbacksDrained || !stable)
+        {
+            invalidatePlaylistAuditSessionForTests();
+            return Status::Suspended;
+        }
+        if(!playlistAuditSession_ || !tracks_ || !clips_ ||
+           tracks_->getTrack(playlistAuditTrackId_)!=playlistAuditTrack_)
+        {
+            invalidatePlaylistAuditSessionForTests();
+            return Status::Suspended;
+        }
+        auto proof=[this](const AudioClip& clip)
+        {
+            using Eligibility=SoundEngine::PlaylistIdentityRenderDescriptor::Eligibility;
+            const auto id=clip.getID();
+            if(clipRegionPlugins_ && clipRegionPlugins_->hasPluginsForClip(id))
+                return Eligibility{};
+            if(vocalTuneIntegration_)
+            {
+                const auto tuned=vocalTuneIntegration_->readTunedAudio(id);
+                if(vocalTuneIntegration_->hasEditingState(id) ||
+                   tuned.hasRenderedSource || tuned.audio)
+                    return Eligibility{};
+            }
+            if(automationManager_)
+            {
+                const auto snapshot=automationManager_->getSnapshotPublisher().get();
+                if(!snapshot)return Eligibility{};
+                const auto trackId=clip.getTrackID();
+                // Reject even disabled attachments: a later enable is an
+                // eligibility-changing edit, not a new identity descriptor.
+                const juce::String parameters[]={
+                    AutomationLaneCore::makeClipGainParameterId(id),
+                    AutomationLaneCore::makeClipPanParameterId(id),
+                    AutomationLaneCore::makeClipFadeInParameterId(id),
+                    AutomationLaneCore::makeClipFadeOutParameterId(id),
+                    AutomationLaneCore::makeClipPitchParameterId(id),
+                    AutomationLaneCore::makeClipStretchParameterId(id),
+                    AutomationLaneCore::makeClipTapeStopParameterId(id),
+                    AutomationLaneCore::trackTapeStopParameterId
+                };
+                for(const auto& parameter:parameters)
+                    if(snapshot->findLaneRT(trackId,parameter))
+                        return Eligibility{};
+            }
+            const auto gain=clip.getGain(),pan=clip.getClipPan();
+            if(!std::isfinite(gain) || !std::isfinite(pan))return Eligibility{};
+            const auto gainIt=lastClipGain_.find(clip.getID());
+            const auto panIt=clipPanRampMap_.find(clip.getID());
+            const auto targetPan=juce::jlimit(-1.0f,1.0f,pan);
+            const bool gainSteady=gainIt!=lastClipGain_.end()
+                ? gainIt->second==gain
+                : SoundEngine::ApexClipGainFadeCore::initialGain(
+                    gain,clip.hasBakedStereoMix(),false)==gain;
+            const bool panSteady=panIt==clipPanRampMap_.end()
+                || !panIt->second.initialised || panIt->second.smoothedPan==targetPan;
+            return Eligibility{true,gainSteady && panSteady};
+        };
+        // Entire track must be eligible. A change in this aggregate proof
+        // forces a fresh capture even if editor/visibility/cache revisions
+        // did not advance (e.g. Vocal Tune or automation attachment edits).
+        bool eligible=true;
+        std::vector<PlaylistAuditClipStamp> stamps;
+        {
+            const juce::ScopedLock lock(clips_->getLock());
+            for(auto* item:clips_->getClipsOnTrack(playlistAuditTrackId_))
+            {
+                if(!item){eligible=false;break;}
+                if(item->isMuted() || !item->isPlaylistAudible())continue;
+                const auto* clip=dynamic_cast<const AudioClip*>(item);
+                if(!clip){eligible=false;break;}
+                stamps.push_back(playlistAuditClipStamp(*clip));
+                const auto result=proof(*clip);
+                if(!result.attachmentsAbsent || !result.steadyGainAndPan)
+                {eligible=false;break;}
+            }
+        }
+        if(!playlistAuditProofKnown_ || eligible!=playlistAuditProofEligible_ ||
+           stamps!=playlistAuditClipStamps_)
+            playlistAuditSession_->invalidate();
+        playlistAuditClipStamps_=std::move(stamps);
+        playlistAuditProofKnown_=true;
+        playlistAuditProofEligible_=eligible;
+        // If eligibility is absent, the complete capture must fail; a
+        // previous eligible generation must never be treated as current.
+        return tickPlaylistAuditSessionForTests(revision,true,
+            [&](const AudioClip& clip)
+            {
+                return eligible?proof(clip):
+                    SoundEngine::PlaylistIdentityRenderDescriptor::Eligibility{};
+            });
+    }
+    PlaylistAudit::Counts playlistAuditCountsForTests() const noexcept
+    {
+        return playlistCallbackAudit_?playlistCallbackAudit_->counts():PlaylistAudit::Counts{};
+    }
+    void invalidatePlaylistAuditSessionForTests() noexcept
+    {
+        playlistAuditProofKnown_=false;
+        if(playlistAuditSession_)playlistAuditSession_->invalidate();
+    }
     void setSubsystems(TrackManager* tracks, ClipManager* clips,
                        TransportController* transport, RoutingGraph* routing,
                        AudioFileManager* audioFiles = nullptr)
     {
+        // The audit is project-specific and must not retain an old project's PCM.
+        setPlaylistCallbackAuditForTests(nullptr);
         tracks_     = tracks;
         clips_      = clips;
         transport_  = transport;
@@ -283,7 +438,9 @@ public:
     using PluginChainSnapshotMap = std::map<TrackID, std::shared_ptr<PluginChainCore>>;
     void publishPluginChainsSnapshot(std::shared_ptr<const PluginChainSnapshotMap> snap) noexcept
     {
+        playlistChainPublication_.fetch_add(1,std::memory_order_acq_rel);
         std::atomic_store_explicit(&pluginChainsSnapshot_, std::move(snap), std::memory_order_release);
+        playlistChainPublication_.fetch_add(1,std::memory_order_release);
     }
     std::shared_ptr<const PluginChainSnapshotMap> getPluginChainsSnapshotRT() const noexcept
     {
@@ -317,14 +474,34 @@ public:
                             int validInputChannels) noexcept
     {
         liveInputBuffer_ = inputBuffer;
+        liveInputOffset_ = 0;
         liveInputNumSamples_ = numSamples;
         liveInputValidChannels_ = inputBuffer != nullptr
             ? juce::jmin(inputBuffer->getNumChannels(), juce::jmax(0, validInputChannels))
             : 0;
     }
+    // A non-owning window into one hardware callback. The caller must
+    // keep the original input alive and restore/clear the view after use.
+    // No copy, allocation or pointer arithmetic until all bounds are valid.
+    bool setLiveInputBufferWindow(const juce::AudioBuffer<float>* inputBuffer,
+                                  int validSamples,int validInputChannels,
+                                  int offset,int count) noexcept
+    {
+        if(inputBuffer==nullptr || validSamples<=0 ||
+           validSamples>inputBuffer->getNumSamples() || offset<0 ||
+           offset>validSamples || count<=0 || count>validSamples-offset)
+        {
+            clearLiveInputBuffer();
+            return false;
+        }
+        setLiveInputBuffer(inputBuffer,count,validInputChannels);
+        liveInputOffset_=offset;
+        return true;
+    }
     void clearLiveInputBuffer() noexcept
     {
         liveInputBuffer_ = nullptr;
+        liveInputOffset_ = 0;
         liveInputNumSamples_ = 0;
         liveInputValidChannels_ = 0;
     }
@@ -347,10 +524,12 @@ public:
     using ChainLatencyMap = std::map<TrackID, int>;
     void publishChainLatencies(std::shared_ptr<const ChainLatencyMap> latencies) noexcept
     {
+        playlistLatencyPublication_.fetch_add(1,std::memory_order_acq_rel);
         std::atomic_store_explicit(&chainLatencies_, std::move(latencies), std::memory_order_release);
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
         graphPdcLatencyRevision_.fetch_add(1,std::memory_order_release);
 #endif
+        playlistLatencyPublication_.fetch_add(1,std::memory_order_release);
     }
     /** Acquire the current latency map (audio-thread safe, lock-free). */
     std::shared_ptr<const ChainLatencyMap> getChainLatenciesRT() const noexcept
@@ -391,6 +570,89 @@ public:
     double getSampleRate() const noexcept { return sampleRate_; }
     int getBlockSize() const noexcept { return blockSize_; }
 
+    // QA diagnostic only. The caller must own or drain the audio callback;
+    // pdcLines_ is mutable audio-thread state, not a published snapshot.
+    SoundEngine::ApexPluginPdcContractCore::PreparedLineStatus
+    inspectPreparedSidechainLineForTests(const RouteID& route, int expectedDelay,
+                                         int numSamples) const noexcept
+    {
+        using Contract = SoundEngine::ApexPluginPdcContractCore;
+        if (numSamples <= 0) return Contract::PreparedLineStatus::InvalidRequest;
+        const auto it = pdcLines_.find(route);
+        const bool exists = it != pdcLines_.end();
+        const int safeBlock = juce::jmax(juce::jmax(blockSize_, 8192), numSamples);
+        return Contract::inspectPreparedLine(expectedDelay, safeBlock, exists,
+            exists ? it->second.getCapacity() : 0,
+            exists ? it->second.getDelaySamples() : 0);
+    }
+
+    // QA/control-only prerequisite. The caller must own an exclusive,
+    // stopped, drained engine interval (including any offline renderer)
+    // and serialize graph/latency publishers. Transport stop is NOT a gate.
+    // Do not call from the device callback or a live graph listener.
+    bool prepareDrainedPlaylistRoutingForTests(int requestedFrames)
+    {
+        using Contract = SoundEngine::ApexPluginPdcContractCore;
+        if (!routing_ || !transport_ || transport_->isPlaying() ||
+            transport_->isRecording() || playlistGraphPin_ != nullptr ||
+            liveInputBuffer_ != nullptr || postFaderRecordCaptureEnabled_ ||
+            !std::isfinite(sampleRate_) || sampleRate_ <= 0.0 ||
+            blockSize_ <= 0 || requestedFrames <= 0) return false;
+        const int capacity = juce::jmax(blockSize_, 8192);
+        if (requestedFrames > capacity || capacity > trackBuffer_.getNumSamples())
+            return false;
+        const auto graph = routing_->getSnapshotPublisher().get();
+        const auto revision = playlistLatencyPublication_.load(std::memory_order_acquire);
+        const auto latencies = getChainLatenciesRT();
+        if (!graph || (revision & 1u) ||
+            !SoundEngine::ApexSoundEngineCore::isSnapshotUsable(graph.get()))
+            return false;
+        const auto latencyOf = [&](const juce::String& nodeId)
+        {
+            const auto node = graph->nodeIndexById.find(nodeId);
+            if (!latencies || node == graph->nodeIndexById.end() ||
+                node->second >= graph->nodes.size()) return 0;
+            const auto it = latencies->find(graph->nodes[node->second].trackId);
+            return it == latencies->end() ? 0 : juce::jmax(0, it->second);
+        };
+        for (const auto& node : graph->nodes)
+            if (node.id.isEmpty()) return false;
+        for (const auto& edge : graph->edges)
+        {
+            if (edge.type != ConnectionType::Sidechain) continue;
+            if (edge.id.isEmpty()) return false;
+            const int delay = Contract::computeSidechainDelaySamples(
+                latencyOf(edge.sourceNodeId), latencyOf(edge.destNodeId));
+            int required = 0;
+            if (!Contract::tryPreparedDelayLineCapacity(delay, capacity, required))
+                return false;
+        }
+        const auto stable = [&]()
+        {
+            return routing_->getSnapshotPublisher().get() == graph &&
+                playlistLatencyPublication_.load(std::memory_order_acquire) == revision &&
+                getChainLatenciesRT() == latencies;
+        };
+        if (!stable()) return false;
+        // Existing engine-owned banks; prepare only in the exclusive interval.
+        // Do not acknowledge graph adoption or suppress later PDC resync.
+        markMasterPdcDirty();
+        routingBuffers_.syncFromSnapshot(*graph, capacity);
+        SoundEngine::reserveRoutingMapAtLeast(pdcLines_, graph->edges.size() + 4);
+        rebuildPdcLines(*graph, latencies.get(), capacity);
+        if (!routingBuffers_.inspectPreparedCapacity(*graph, capacity).ready())
+            return false;
+        for (const auto& edge : graph->edges)
+        {
+            if (edge.type != ConnectionType::Sidechain) continue;
+            const int delay = Contract::computeSidechainDelaySamples(
+                latencyOf(edge.sourceNodeId), latencyOf(edge.destNodeId));
+            if (inspectPreparedSidechainLineForTests(edge.id, delay, capacity) !=
+                Contract::PreparedLineStatus::Ready) return false;
+        }
+        return stable();
+    }
+
 #if APEX_ENABLE_TEST_HOOKS
     struct DeviceLifecycleSnapshotForTesting
     {
@@ -411,6 +673,33 @@ public:
         uint64_t routingSnapshotVersion = 0;
     };
 
+    // Owner-thread/drained fixture inspection only; never concurrent with DSP.
+    // Explicitly report every engine-owned per-clip resource independently.
+    std::array<size_t, 11> getClipResourceCountsForTesting() const
+    {
+        return {clipRenderHistory_.size(), resampleReadStateMap_.size(),
+            clipDspMap_.size(), clipPitchCoreMap_.size(), clipPitchSmootherMap_.size(),
+            clipTapeStopProcessorMap_.size(), clipTapeStopParameterIdMap_.size(),
+            clipTapeStopStateMap_.size(), clipPanRampMap_.size(),
+            lastClipGain_.size(), clipAudioCacheMap_.size()};
+    }
+
+    std::pair<size_t, size_t> getResampleReadStateCountsForTesting() const
+    {
+        size_t valid=0;
+        for (const auto& entry : resampleReadStateMap_)
+            if (entry.second.valid) ++valid;
+        return {resampleReadStateMap_.size(), valid};
+    }
+
+    std::pair<size_t, size_t> getClipRenderHistoryCountsForTesting() const
+    {
+        size_t valid=0;
+        for (const auto& entry : clipRenderHistory_)
+            if (entry.second.sourceValid) ++valid;
+        return {clipRenderHistory_.size(), valid};
+    }
+
     DeviceLifecycleSnapshotForTesting getDeviceLifecycleSnapshotForTesting() const
     {
         DeviceLifecycleSnapshotForTesting s;
@@ -424,10 +713,10 @@ public:
         s.clipTapeStopCount = clipTapeStopProcessorMap_.size();
         // Identity direct reads invalidate the logical cursor with a path sentinel.
         // Count only live continuity entries; keep map nodes allocated on the audio thread.
-        for (const auto& entry : lastClipRenderEndOffset_)
+        for (const auto& entry : clipRenderHistory_)
         {
-            const auto path = lastClipRenderPath_.find(entry.first);
-            if (path == lastClipRenderPath_.end() || path->second != kIdentityDirectRenderPath)
+            const auto& h=entry.second;
+            if (h.cursorValid && (!h.pathValid || h.path != kIdentityDirectRenderPath))
                 ++s.clipRenderCursorCount;
         }
         s.trackVolumeRampCount = trackVolumeRampMap_.size();
@@ -610,11 +899,14 @@ public:
 
     void prepare(double sampleRate, int blockSize)
     {
+        if(playlistAuditSession_)setPlaylistCallbackAuditForTests(nullptr);
+        if(playlistCallbackAudit_)playlistCallbackAudit_->reset();
         // prepare() is entered only after the device/project callback gate has
         // drained admitted realtime work. Retire the previous block's chain
         // snapshot here so replacing it in processWithSnapshot() can never
         // become the last-owner release of an old project on the audio thread.
         pluginChainsBlockSnap_.reset();
+        pruneRetiredClipResourcesAfterDrain();
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
         // New device timeline: stale delayed samples must not survive a
         // restart, including a restart at the SAME sample rate.
@@ -638,7 +930,7 @@ public:
         trackBuffer_.setSize(2, worstCaseBlock);
         preFxBuffer_.setSize(2, worstCaseBlock);
         routingBuffers_.prepare(worstCaseBlock, routing_ != nullptr ? routing_->getNodeCount() + 4 : 128);
-        pdcLines_.reserve(64);
+        SoundEngine::reserveRoutingMapAtLeast(pdcLines_, 64);
         scratchBuf_.assign(worstCaseBlock * 8, 0.f); // 8x for stretch overrun
         pitchRamp_.assign(worstCaseBlock * 2, 0.f);
         resampleRateRamp_.assign(worstCaseBlock * 2, 0.0);  // per-sample Resample-mode read-rate trajectory
@@ -659,8 +951,10 @@ public:
         clipPitchCoreMap_.reserve(kMaxClips);
         clipPitchSmootherMap_.reserve(kMaxClips);
         clipPanRampMap_.reserve(kMaxClips);
+        lastClipGain_.reserve(kMaxClips);
         clipTapeStopStateMap_.reserve(kMaxClips);
         resampleReadStateMap_.reserve(kMaxClips);
+        clipRenderHistory_.reserve(kMaxClips);
         liveInputMonitorGainByTrack_.reserve(kMaxTracks);
         // Routing edges: reserve buckets so first-use inserts never rehash
         // inside the audio callback. (Per-node first-use allocation is still
@@ -668,8 +962,7 @@ public:
         constexpr size_t kMaxEdges = 4096;
         connectionGainRamps_.reserve(kMaxEdges);
         clipAudioCacheMap_.reserve(kMaxClips);
-        retiredClipAudio_.reserve((size_t) kMaxRetiredClipAudio);
-        retiredClipAudio_.clear();
+        if (audioFiles_) audioFiles_->collectRetiredAudioOnControlThread();
 
         constexpr double liveInputTauSeconds = 0.005;
         liveInputMonitorSmoothingCoeff_ = (float) (1.0 - std::exp(-1.0 / juce::jmax(1.0, sampleRate_ * liveInputTauSeconds)));
@@ -706,7 +999,7 @@ public:
         stepSequencerPlayback_.prepareToPlay(sampleRate, blockSize);
         if (routing_)
         {
-            pdcLines_.reserve((size_t) juce::jmax(8, routing_->getConnectionCount() + 4));
+            SoundEngine::reserveRoutingMapAtLeast(pdcLines_, (size_t) juce::jmax(8, routing_->getConnectionCount() + 4));
         }
         // Re-prepare any engine-owned connection gain ramps at the new sample rate.
         // Capacity uses the worst-case block so a mid-session driver reconfigure
@@ -784,6 +1077,7 @@ public:
 
     void releaseResources()
     {
+        setPlaylistCallbackAuditForTests(nullptr);
         // A device stop destroys this execution lifetime. If transport.stop()
         // happened after the last callback, engineWasPlaying_ still describes
         // the previous session and would otherwise synthesize its stop-fade on
@@ -812,12 +1106,472 @@ public:
         clipTapeStopStateMap_.clear();
         resampleReadStateMap_.clear();
         clipPanRampMap_.clear();
+        lastClipGain_.clear();
         trackVolumeRampMap_.clear();
         muteFadeMap_.clear();
-        lastClipRenderEndOffset_.clear();
-        lastClipRenderBlock_.clear();
-        lastClipRenderMode_.clear();
-        lastClipRenderPath_.clear();
+        clipRenderHistory_.clear();
+    }
+
+    // Optional owner-thread-only diagnostic sink; null for normal playback.
+    // QA-only bounded record of the actual independent render route.
+    // Clip pointers are borrowed identities for a stable, fixture-owned graph;
+    // never retain across graph edits or pass to another thread.
+    struct PlaylistNativeDspDiscoveryForTests
+    {
+        struct Entry { const Clip* clip=nullptr; int preRoll=0, frames=0; };
+        std::array<Entry,64> entries{};
+        unsigned count=0, overflow=0;
+        void record(const Clip* clip,int preRoll,int frames) noexcept
+        {
+            if(count>=entries.size()){++overflow;return;}
+            entries[count++]={clip,preRoll,frames};
+        }
+    };
+    // Owner-thread-only QA ticket. Buffers and standby core are prepared
+    // outside graph processing. No production producer, lifetime or RT
+    // scheduling contract is implied. Captured clip identity is fixture-local.
+    struct PlaylistPreparedGraphDispatchForTests
+    {
+        const Clip* target=nullptr;
+        int64_t position=0;
+        std::uint64_t sourceRevision=0;
+        std::uint32_t epoch=0;
+        int frames=0,preRoll=0;
+        bool captureRequested=false,armed=false;
+        int captures=0,hits=0,rejected=0;
+        juce::AudioBuffer<float> input;
+        // Opt-in diagnostic boundary render: entire safe input is captured
+        // and the standby's first block is advanced outside dispatch.
+        bool cacheBoundary=false,cachedReady=false;
+        int capturedSafe=0;
+        std::uint64_t cachedSeal=0;
+        std::array<float,512> cachedLeft{},cachedRight{};
+        // Owner-only diagnostic integrity seal, not a production trust boundary.
+        std::uint64_t computeCachedSeal() const noexcept
+        {
+            std::uint64_t hash=14695981039346656037ull;
+            for(int j=0;j<frames;++j)
+            {
+                std::uint32_t l=0,r=0;
+                std::memcpy(&l,&cachedLeft[static_cast<std::size_t>(j)],sizeof(l));
+                std::memcpy(&r,&cachedRight[static_cast<std::size_t>(j)],sizeof(r));
+                hash=(hash^l)*1099511628211ull;
+                hash=(hash^r)*1099511628211ull;
+            }
+            return hash;
+        }
+        bool hasIntactCachedPCM() const noexcept
+        {
+            return cachedReady&&frames>0&&frames<=512&&cachedSeal==computeCachedSeal();
+        }
+        std::array<float,512> ramp{};
+        ArrangementEditor::ClipPitchProcessParams params{};
+        std::unique_ptr<ArrangementEditor::ClipIndependentPitchCore> standby;
+        ArrangementEditor::ClipPitchProcessParams capturedParams() const noexcept
+        {
+            auto p=params;
+            p.pitchRampData=p.pitchRampLength>0?ramp.data():nullptr;
+            return p;
+        }
+        bool capture(const float* const* in,int channels,int count,int safe,
+                     const ArrangementEditor::ClipPitchProcessParams& p,
+                     std::uint64_t revision,std::uint32_t transportEpoch) noexcept
+        {
+            if(channels!=2||p.startupPreRollSamples<=0||p.startupPreRollSamples>safe
+                ||input.getNumChannels()<2||input.getNumSamples()<p.startupPreRollSamples
+                ||p.pitchRampLength<0||p.pitchRampLength>count||p.pitchRampLength>512
+                ||(p.pitchRampLength>0&&!p.pitchRampData))return false;
+            if(cacheBoundary&&(count<=0||count>512||safe<=p.startupPreRollSamples
+                ||input.getNumSamples()<safe))return false;
+            cachedReady=false;
+            capturedSafe=cacheBoundary?safe:p.startupPreRollSamples;
+            params=p;params.pitchRampData=nullptr;params.startupSeekProfileForTests=nullptr;
+            if(p.pitchRampLength>0)std::copy_n(p.pitchRampData,p.pitchRampLength,ramp.data());
+            for(int ch=0;ch<2;++ch)std::copy_n(in[ch],capturedSafe,input.getWritePointer(ch));
+            frames=count;preRoll=p.startupPreRollSamples;sourceRevision=revision;epoch=transportEpoch;
+            ++captures;captureRequested=false;return true;
+        }
+        // Called only by the exclusive standby owner, outside dispatch.
+        // The same captured input and ramp are used for startup and first block.
+        bool prepareCachedBoundaryForTests()
+        {
+            cachedReady=false;
+            if(!cacheBoundary||!standby||captures<=0||frames<=0||frames>512
+                ||preRoll<=0||capturedSafe<=preRoll||capturedSafe>input.getNumSamples()
+                ||input.getNumChannels()<2)return false;
+            auto p=capturedParams();
+            if(!std::isfinite(p.stretchRatio)||p.stretchRatio<0.1||p.stretchRatio>10.0)return false;
+            // Bound the actual core read, including its rounded sub-blocks.
+            const int tail=capturedSafe-preRoll;
+            const double ratio=std::max(0.01,p.stretchRatio);
+            const int need=std::max(1,static_cast<int>(std::llround(double(frames)/ratio)));
+            if(tail<need)return false;
+            for(int offset=0;offset<frames;offset+=32)
+                if(tail<std::max(1,static_cast<int>(std::llround(double(std::min(32,frames-offset))/ratio))))return false;
+            if(standby->prepareStartupSeekForTests(input.getArrayOfReadPointers(),2,p)!=preRoll)return false;
+            p.startupPreRollSamples=0;
+            const float* advanced[]{input.getReadPointer(0)+preRoll,input.getReadPointer(1)+preRoll};
+            float* output[]{cachedLeft.data(),cachedRight.data()};
+            standby->processBlock(advanced,output,2,frames,p);
+            for(int j=0;j<frames;++j)
+                if(!std::isfinite(cachedLeft[static_cast<std::size_t>(j)])||
+                    !std::isfinite(cachedRight[static_cast<std::size_t>(j)]))return false;
+            cachedSeal=computeCachedSeal();cachedReady=true;return true;
+        }
+        bool matchesCachedInput(const float* const* in,int safe) const noexcept
+        {
+            if(!cacheBoundary||!cachedReady||safe!=capturedSafe||capturedSafe<=preRoll||
+                capturedSafe>input.getNumSamples())return false;
+            for(int ch=0;ch<2;++ch)
+                if(!std::equal(input.getReadPointer(ch)+preRoll,
+                    input.getReadPointer(ch)+capturedSafe,in[ch]+preRoll))return false;
+            return true;
+        }
+        bool matches(const float* const* in,int channels,int count,int safe,
+                     const ArrangementEditor::ClipPitchProcessParams& p,
+                     std::uint64_t revision,std::uint32_t transportEpoch) const noexcept
+        {
+            if(!standby||captures<=0||channels!=2||frames!=count||preRoll<=0||preRoll>safe
+                ||p.startupPreRollSamples!=preRoll||sourceRevision!=revision||epoch!=transportEpoch
+                ||standby->activeInputLeadSamples()!=preRoll
+                ||standby->requiredStartupPreRollSamples(p.stretchRatio)!=0
+                ||p.pitchSemitones!=params.pitchSemitones||p.fineTuneCents!=params.fineTuneCents
+                ||p.formantSemitones!=params.formantSemitones||p.preserveFormants!=params.preserveFormants
+                ||p.sampleRate!=params.sampleRate||p.channels!=params.channels
+                ||p.stretchRatio!=params.stretchRatio||p.pitchRampLength!=params.pitchRampLength
+                ||p.reuseConstantPitchFactorForTests!=params.reuseConstantPitchFactorForTests
+                ||(p.pitchRampLength>0&&(!p.pitchRampData||
+                    !std::equal(ramp.begin(),ramp.begin()+p.pitchRampLength,p.pitchRampData))))return false;
+            for(int ch=0;ch<2;++ch)
+                if(!std::equal(input.getReadPointer(ch),input.getReadPointer(ch)+preRoll,in[ch]))return false;
+            return true;
+        }
+    };
+    // V12.16.1 owner-only, bounded QA resource pool. All standby cores and
+    // input buffers are prepared outside dispatch. Binding is immutable during
+    // graph processing; workers must be drained before destruction or reuse.
+    struct PlaylistPreparedGraphPoolForTests
+    {
+        static constexpr std::size_t capacity=4; // legacy fixture default
+        static constexpr std::size_t maxCapacity=8;
+        std::array<PlaylistPreparedGraphDispatchForTests,maxCapacity> tickets{};
+        std::size_t used=0;
+    private:
+        std::size_t limit_=capacity;
+    public:
+        std::size_t limit() const noexcept {return limit_;}
+        // Control/fixture owner only, before binding or starting workers.
+        // Use conservative aggregate work estimate, not a device RT promise.
+        // Division avoids multiplication overflow. No heap growth here.
+        bool configureBudget(std::size_t requested,std::size_t available,
+                             std::uint64_t window,std::uint64_t reserve,
+                             std::uint64_t perCandidate) noexcept
+        {
+            if(used!=0)return false;
+            limit_=0;
+            if(!perCandidate||window<=reserve)return true;
+            const auto affordable=(window-reserve)/perCandidate;
+            limit_=std::min(std::min(requested,available),maxCapacity);
+            if(affordable<limit_)limit_=static_cast<std::size_t>(affordable);
+            return true;
+        }
+        PlaylistPreparedGraphDispatchForTests* find(const Clip* clip) noexcept
+        {
+            if(!clip)return nullptr;
+            for(std::size_t i=0;i<used;++i)
+                if(tickets[i].target==clip)return &tickets[i];
+            return nullptr;
+        }
+        PlaylistPreparedGraphDispatchForTests* bind(const Clip* clip,int64_t position) noexcept
+        {
+            if(!clip||used>=limit_||find(clip))return nullptr;
+            auto& ticket=tickets[used++];
+            ticket.target=clip;ticket.position=position;
+            return &ticket;
+        }
+    };
+    // QA-only shadow transaction: native audio is authoritative for the
+    // boundary block. Validate and advance every standby before a group swap.
+    // Fixture must own a stable graph and completed worker payloads.
+    struct PlaylistAtomicGraphGroupForTests
+    {
+        using Pool=PlaylistPreparedGraphPoolForTests;
+        using Core=ArrangementEditor::ClipIndependentPitchCore;
+        bool requested=false,invalid=false;
+        bool useCachedBoundary=false;
+        int attempts=0,commits=0,aborts=0,shadowRenders=0,validated=0,cachedChecks=0;
+        std::array<bool,Pool::maxCapacity> seen{},matched{};
+        std::array<Core*,Pool::maxCapacity> original{};
+        std::array<float,512> left{},right{};
+    };
+    // Production-path observation only. No clip pointers, tickets, worker
+    // scheduling or PCM mutation. Owned by the processing thread.
+    struct PlaylistNativeShadowCounters
+    {
+        uint32_t independentCalls=0, startupCalls=0, startupSamples=0;
+        void record(int preRoll) noexcept
+        {
+            ++independentCalls;
+            if(preRoll>0){++startupCalls;startupSamples+=static_cast<uint32_t>(preRoll);}
+        }
+    };
+    class ScopedPlaylistNativeShadow final
+    {
+    public:
+        ScopedPlaylistNativeShadow(AudioEngine& engine,PlaylistNativeShadowCounters* sink) noexcept
+            : engine_(engine), previous_(engine.playlistNativeShadow_)
+        { engine_.playlistNativeShadow_=sink; }
+        ~ScopedPlaylistNativeShadow() noexcept {engine_.playlistNativeShadow_=previous_;}
+        ScopedPlaylistNativeShadow(const ScopedPlaylistNativeShadow&)=delete;
+        ScopedPlaylistNativeShadow& operator=(const ScopedPlaylistNativeShadow&)=delete;
+    private:
+        AudioEngine& engine_;
+        PlaylistNativeShadowCounters* previous_;
+    };
+    struct PlaylistGraphProfileForTests
+    {
+        int resets=0, routes=0, clipRenders=0;
+        int timePitchResetRequests=0, timePitchResetsSkipped=0;
+        int64_t resetTicks=0, routeTicks=0, clipTicks=0;
+        int independentResets=0, independentCalls=0, fallbackCalls=0, startupCalls=0;
+        int64_t independentResetTicks=0, inputReadTicks=0, independentTicks=0, fallbackTicks=0;
+        int64_t startupTicks=0, startupSamples=0, independentMaxTicks=0, fallbackMaxTicks=0;
+        // Explicit QA-only opt-in; never used by the device callback.
+        bool directCachedPCM=false;
+        // QA-only: applies solely to native renders after cached ticket admission.
+        bool optimizeNativeRenderForTests=false;
+        ArrangementEditor::ClipDirectBufferProfileForTests nativeBufferProfile{};
+        int directCachedHits=0,directCachedRejects=0;
+        PlaylistNativeDspDiscoveryForTests* nativeDiscovery=nullptr;
+        PlaylistPreparedGraphDispatchForTests* preparedDispatch=nullptr;
+        PlaylistPreparedGraphPoolForTests* preparedPool=nullptr;
+        PlaylistAtomicGraphGroupForTests* atomicGroup=nullptr;
+    };
+    void finishPlaylistAtomicGraphGroupForTests(PlaylistGraphProfileForTests& profile,
+                                                int64_t position) noexcept
+    {
+        auto* group=profile.atomicGroup;
+        if(!group||!group->requested)return;
+        group->requested=false;++group->attempts;
+        auto* pool=profile.preparedPool;
+        bool valid=pool&&pool->limit()>0&&pool->used==pool->limit()
+            &&!group->invalid&&audioFiles_&&transport_;
+        using Core=ArrangementEditor::ClipIndependentPitchCore;
+        std::array<std::unique_ptr<Core>*,PlaylistPreparedGraphPoolForTests::maxCapacity> live{};
+        if(valid)
+            for(std::size_t k=0;k<pool->used;++k)
+            {
+                auto& t=pool->tickets[k];
+                if(!group->matched[k]||!group->seen[k]||!t.target||!t.standby
+                    ||t.position!=position||t.sourceRevision!=audioFiles_->getChangeGeneration()
+                    ||t.epoch!=transport_->playlistTransportEpoch())
+                {valid=false;break;}
+                auto it=clipPitchCoreMap_.find(t.target->getID());
+                if(it==clipPitchCoreMap_.end()||it->second.get()!=group->original[k])
+                {valid=false;break;}
+                live[k]=&it->second;
+                for(std::size_t j=0;j<k;++j)
+                    if(live[j]==live[k]){valid=false;break;}
+                if(!valid)break;
+            }
+        if(valid)
+        {
+            for(std::size_t k=0;k<pool->used;++k)
+            {
+                live[k]->swap(pool->tickets[k].standby);
+                ++pool->tickets[k].hits;
+            }
+            ++group->commits;
+        }
+        else
+        {
+            if(pool)for(std::size_t k=0;k<pool->used;++k)++pool->tickets[k].rejected;
+            ++group->aborts;
+        }
+        if(pool)for(std::size_t k=0;k<pool->used;++k)pool->tickets[k].armed=false;
+    }
+    void setPlaylistGraphProfileForTests(PlaylistGraphProfileForTests* sink) noexcept
+    {
+        playlistGraphProfileForTests_=sink;
+    }
+
+    void setPlaylistResetReuseForTests(bool enabled) noexcept
+    {
+        playlistResetReuseForTests_=enabled;
+    }
+
+    // QA-only full-engine segmented dispatch. No ApplicationCore callback,
+    // input/recording, external transport mutation or master bus processing.
+    // The fixture owns the engine and all transport/routing/plugin state.
+    // Reuse process() so each segment receives the real graph, PDC, clock,
+    // output offset and transport discontinuity handling. Never call this
+    // from the production device callback: its outer contracts differ.
+    bool processPlaylistLoopForTests(const juce::AudioSourceChannelInfo& output,
+                                     int segmentBudget)
+    {
+        return processPlaylistLoopWithStagesForTests(output, segmentBudget,
+            [](int64_t, int) {}, [](const juce::AudioSourceChannelInfo&, int) {});
+    }
+
+    // Read-only owner-thread observation, not a dispatch ticket. A positive
+    // scratch/buffer result is only partial capacity evidence: plugin and
+    // delay-line readiness and mutable object lifetimes are not proven here.
+    struct PlaylistPreflightObservation
+    {
+        bool planKnown = false;
+        bool planSupported = false;
+        bool scratchKnown = false;
+        bool scratchReady = false;
+        int segments = 0;
+        int largestSlice = 0;
+    };
+
+    PlaylistPreflightObservation inspectPlaylistPreflight(
+        const juce::AudioSourceChannelInfo& output, int segmentBudget) const noexcept
+    {
+        PlaylistPreflightObservation result;
+        if (!transport_) return result;
+        const auto epoch = transport_->playlistTransportEpoch();
+        const bool looping = transport_->isLooping();
+        const auto range = transport_->getLoopRange();
+        const auto position = transport_->getPosition();
+        const auto* out = output.buffer;
+        const bool validRange = out && out->getNumChannels() == 2 &&
+            output.startSample >= 0 && output.numSamples > 0 &&
+            output.startSample <= out->getNumSamples() &&
+            output.numSamples <= out->getNumSamples() - output.startSample;
+        result.planKnown = true;
+        // Bound work even if a diagnostic caller supplies an excessive budget.
+        if (looping && validRange && position < range.second &&
+            segmentBudget > 0 && segmentBudget <= 64)
+        {
+            auto plan = SoundEngine::PlaylistLoopSegmentPlan::make(position,
+                output.numSamples, true, range.first, range.second, segmentBudget);
+            result.planSupported = plan.status() == SoundEngine::PlaylistLoopSegmentPlan::Status::Ready;
+            if (result.planSupported)
+            {
+                result.segments = plan.segmentCount();
+                SoundEngine::PlaylistLoopSegmentPlan::Segment slice;
+                while (plan.next(slice))
+                    result.largestSlice = juce::jmax(result.largestSlice, slice.count);
+                const auto n = static_cast<size_t>(result.largestSlice);
+                result.scratchKnown = true;
+                result.scratchReady = std::isfinite(sampleRate_) && sampleRate_ > 0.0 &&
+                    trackBuffer_.getNumChannels() >= 2 &&
+                    trackBuffer_.getNumSamples() >= result.largestSlice &&
+                    masterPdcScratchL_.size() >= n && masterPdcScratchR_.size() >= n &&
+                    pdcScratchL_.size() >= n && pdcScratchR_.size() >= n;
+            }
+        }
+        // Observations are discarded if the transport changes while sampled.
+        // Equality is not a pin and must never authorize future dispatch.
+        if (epoch != transport_->playlistTransportEpoch() ||
+            looping != transport_->isLooping() || range != transport_->getLoopRange() ||
+            position != transport_->getPosition()) return {};
+        return result;
+    }
+
+    // QA-only stage hooks: run click generation before each graph slice and
+    // master/click output immediately after it, while the slice clock/fade is current.
+    // Fixture owns all stage lifetimes; no shipping caller or count-in support.
+    template <typename Before, typename After>
+    bool processPlaylistLoopWithStagesForTests(const juce::AudioSourceChannelInfo& output,
+                                              int segmentBudget, Before before, After after)
+    {
+        if(!transport_ || !tracks_ || !routing_ || !transport_->isPlaying() ||
+           transport_->isRecording() || liveInputBuffer_!=nullptr ||
+           postFaderRecordCaptureEnabled_ || !transport_->isLooping() ||
+           output.buffer==nullptr || output.buffer->getNumChannels()!=2 ||
+           output.startSample<0 || output.numSamples<=0 ||
+           output.startSample>output.buffer->getNumSamples() ||
+           output.numSamples>output.buffer->getNumSamples()-output.startSample)
+            return false;
+        const auto [start,end]=transport_->getLoopRange();
+        const auto position=transport_->getPosition();
+        if(position>=end)return false; // do not silently reposition transport
+        auto plan=SoundEngine::PlaylistLoopSegmentPlan::make(
+            position,output.numSamples,true,start,end,segmentBudget);
+        if(plan.status()!=SoundEngine::PlaylistLoopSegmentPlan::Status::Ready)
+            return false;
+        // QA-only immutable publication pin. This does not freeze mutable
+        // Track/PluginChain objects or make independent publishers atomic.
+        if(playlistGraphPin_!=nullptr)return false;
+        const auto chainRevision=playlistChainPublication_.load(std::memory_order_acquire);
+        const auto latencyRevision=playlistLatencyPublication_.load(std::memory_order_acquire);
+        if((chainRevision&1u) || (latencyRevision&1u))return false;
+        const auto graph=routing_->getSnapshotPublisher().get();
+        if(!graph || !apexSoundEngineCore_.validateSnapshot(graph.get()) ||
+           !std::isfinite(sampleRate_) || sampleRate_<=0.0)return false;
+        const auto chains=getPluginChainsSnapshotRT();
+        const auto latencies=getChainLatenciesRT();
+        const auto epoch=transport_->playlistTransportEpoch();
+        const auto rate=sampleRate_;
+        const auto stable=[&]()
+        {
+            return transport_->isPlaying() && !transport_->isRecording() &&
+                transport_->isLooping() && transport_->getLoopRange()==std::make_pair(start,end) &&
+                transport_->playlistTransportEpoch()==epoch && sampleRate_==rate &&
+                liveInputBuffer_==nullptr && !postFaderRecordCaptureEnabled_ &&
+                routing_->getSnapshotPublisher().get()==graph &&
+                getPluginChainsSnapshotRT()==chains && getChainLatenciesRT()==latencies &&
+                playlistChainPublication_.load(std::memory_order_acquire)==chainRevision &&
+                playlistLatencyPublication_.load(std::memory_order_acquire)==latencyRevision;
+        };
+        // Check every slice's prepared capacity BEFORE modifying output.
+        auto preflight=plan;
+        SoundEngine::PlaylistLoopSegmentPlan::Segment segment;
+        while(preflight.next(segment))
+            if(segment.count>trackBuffer_.getNumSamples() ||
+               static_cast<std::size_t>(segment.count)>masterPdcScratchL_.size() ||
+               static_cast<std::size_t>(segment.count)>masterPdcScratchR_.size())
+                return false;
+        if(!stable())return false;
+        const PlaylistGraphPin pin{graph,chains,latencies};
+        struct ResetPin
+        {
+            AudioEngine& engine;
+            bool completed=false;
+            ~ResetPin()
+            {
+                engine.playlistGraphPin_=nullptr;
+                if(!completed)engine.markMasterPdcDirty();
+            }
+        } resetPin{*this};
+        playlistGraphPin_=&pin;
+        // Pin the automation lane generation across all subcallbacks.
+        const apex::automation::AutomationLaneStore::ScopedRtPin outerPin(
+            apex::automation::AutomationLaneStore::getInstance());
+#if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
+        int observedAuthority=-1;
+#endif
+        while(plan.next(segment))
+        {
+            if(!stable() || transport_->getPosition()!=segment.position)return false;
+#if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
+            const auto beforePdc=graphPdcRenderedBlocks_.load(std::memory_order_relaxed);
+#endif
+            const juce::AudioSourceChannelInfo slice(
+                output.buffer,output.startSample+segment.offset,segment.count);
+            before(segment.position, segment.count);
+            // The before stage may itself trigger a publication or seek.
+            // Do not enter graph DSP with an invalidated callback ticket.
+            if(!stable() || transport_->getPosition()!=segment.position)return false;
+            process(slice);
+            // A mid-dispatch failure may have produced partial QA output.
+            // Never treat false as permission to re-render the whole buffer.
+            if(!stable())return false;
+#if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
+            const auto rendered=graphPdcRenderedBlocks_.load(std::memory_order_relaxed)-beforePdc;
+            if(rendered>1)return false;
+            const int authority=rendered==1?1:0;
+            if(observedAuthority!=-1 && observedAuthority!=authority)return false;
+            observedAuthority=authority;
+#endif
+            after(slice, segment.offset);
+            if(!stable())return false;
+        }
+        resetPin.completed=stable() && transport_->getPosition()==plan.nextPosition();
+        return resetPin.completed;
     }
 
     /** Called on the audio thread. Fills the output buffer. */
@@ -846,12 +1600,14 @@ public:
 
         if (!tracks_ || !transport_) return;
 
+        bool playlistExplicitSeek=false;
         if (pluginPlayheadInfo_ != nullptr)
         {
             int64_t requestedPosition = 0;
             if (pluginPlayheadInfo_->consumePendingSeek(requestedPosition))
             {
                 transport_->setPositionFromAudioThread((SamplePosition)requestedPosition);
+                playlistExplicitSeek=true;
                 DBG("[PluginPlayhead] plugin requested playhead seek samples=" << requestedPosition);
             }
         }
@@ -892,52 +1648,9 @@ public:
 
         ++processCounter_;
 
-        // ===== APEX Automation Phase 1B integration ================================
-        // Drive the automation clock and evaluator before any audio processing reads
-        // parameter values for this block. The evaluator may update parameter values
-        // for any track currently in Read/Touch/Latch mode based on lane breakpoints;
-        // downstream code must see those updated values, NOT pre-block stale ones.
-        //
-        // This call is the ONLY thing that publishes transport-rolling state into
-        // the automation system. Without it the recorder's rolling check fails on
-        // every event and no writes ever land in lanes.
-        //
-        // Cost: one lock-free clock publish + a registry forEach that early-outs on
-        // parameters with no lane (zero-cost for unautomated params).
-        {
-            const double bpm_        = transport_->getTempo();
-            const double timeInSec_  = (sampleRate_ > 0.0)
-                                           ? (double) position / sampleRate_
-                                           : 0.0;
-            const double ppqPos_     = (timeInSec_ / 60.0) * bpm_;
-            const double ppqPerSamp_ = (sampleRate_ > 0.0)
-                                           ? (bpm_ / 60.0) / sampleRate_
-                                           : 0.0;
-
-#if APEX_AUDIO_DEBUG_LOGS
-            {
-                static int blockCount = 0;
-                ++blockCount;
-                if (blockCount % 90 == 0)
-                {
-                    juce::Logger::writeToLog (
-                        juce::String ("[AUTO-CLOCK] block#") + juce::String (blockCount)
-                        + " ppq=" + juce::String (ppqPos_)
-                        + " bpm=" + juce::String (bpm_)
-                        + " sr="  + juce::String (sampleRate_)
-                        + " rolling=" + juce::String ((int) isPlaying));
-                }
-            }
-#endif
-
-            apex::automation::AutomationSystem::getInstance()
-                .onAudioBlockStart (ppqPos_, ppqPerSamp_, isPlaying);
-        }
-        // ===== End Phase 1B automation integration =================================
-
-        const auto playheadSnapshot = buildPluginTransportSnapshot(position, isPlaying);
-        if (pluginPlayheadInfo_ != nullptr)
-            pluginPlayheadInfo_->updateSnapshot(playheadSnapshot);
+        // Publish one timeline snapshot for automation and hosted plugins.
+        // Preserve the real transport view for the legacy stop-fade block.
+        const auto playheadSnapshot=publishLiveSegmentTimeline(position,isPlaying);
 
         pluginPlayheadDebugSampleCounter_ += numSamples;
         const int64_t debugIntervalSamples = (int64_t)juce::jmax(1.0, sampleRate_);
@@ -960,7 +1673,16 @@ public:
         if (transportDiscontinuous)
             clipRenderCore_.noteDspResetRequest();
         if (transportDiscontinuous)
+        {
+            auto* profile=playlistGraphProfileForTests_;
+            const auto start=profile ? juce::Time::getHighResolutionTicks() : 0;
             resetAllClipDSPState();
+            if(profile)
+            {
+                ++profile->resets;
+                profile->resetTicks+=juce::Time::getHighResolutionTicks()-start;
+            }
+        }
 
         // Seek while playing (position jump): the waveform is about to jump
         // mid-cycle. Re-arm the soft start so the jump is masked by a ~5 ms
@@ -985,25 +1707,59 @@ public:
         // Zero locks in this path.
         if (routing_)
         {
-            auto snap = routing_->getSnapshotPublisher().get();
+            // The QA pin already owns the graph for the whole hardware block.
+            // Only the unpinned path needs an additional shared owner here.
+            const auto* pin = playlistGraphPin_;
+            const auto ownedSnap = pin ? std::shared_ptr<const RoutingSnapshot>{}
+                                       : routing_->getSnapshotPublisher().get();
+            const auto* snap = pin ? pin->graph.get() : ownedSnap.get();
             auto automationSnap = automationManager_ != nullptr
                 ? automationManager_->getSnapshotPublisher().get()
                 : std::shared_ptr<const AutomationSnapshot>();
-            if (snap && apexSoundEngineCore_.validateSnapshot(snap.get()))
+            // The QA loop preflight validates this exact immutable graph before
+            // installing the pin. Publication/transport checks remain at every
+            // stage boundary; unpinned production callbacks still validate normally.
+            if (snap && (pin != nullptr || apexSoundEngineCore_.validateSnapshot(snap)))
             {
                 masterWasProcessed_ = false;
-                processWithSnapshot(snap.get(), output, numSamples, effectivePlaying, effectivePosition, anySolo, fbSnap.get(), automationSnap.get());
+                if(playlistCallbackAudit_)
+                {
+                    bool crosses=false;
+                    if(isPlaying && transport_->isLooping())
+                    {
+                        const auto [start,end]=transport_->getLoopRange();
+                        crosses=PlaylistAudit::crossesLoopBoundary(
+                            effectivePosition,numSamples,start,end);
+                    }
+                    if(crosses)playlistCallbackAudit_->skipLoopBoundary();
+                    else playlistCallbackAudit_->begin(effectivePosition,numSamples,sampleRate_,
+                        effectivePlaying,transportDiscontinuous || playlistExplicitSeek,
+                        transport_->playlistTransportEpoch());
+                }
+                auto* profile=playlistGraphProfileForTests_;
+                const auto routeStart=profile ? juce::Time::getHighResolutionTicks() : 0;
+                processWithSnapshot(snap, output, numSamples, effectivePlaying, effectivePosition, anySolo, fbSnap.get(), automationSnap.get());
+                if(profile&&profile->atomicGroup)
+                    finishPlaylistAtomicGraphGroupForTests(*profile,effectivePosition);
+                if(profile)
+                {
+                    ++profile->routes;
+                    profile->routeTicks+=juce::Time::getHighResolutionTicks()-routeStart;
+                }
+                if(playlistCallbackAudit_)playlistCallbackAudit_->end();
                 apexSoundEngineCore_.finalizeMasterContract(masterWasProcessed_, renderContext, output);
                 apexSoundEngineCore_.sanitizeOutput(*output.buffer, output.startSample, numSamples);
             }
             else
             {
+                if(playlistCallbackAudit_)playlistCallbackAudit_->reset();
                 output.clearActiveBufferRegion();
             }
         }
         else
         {
             // No routing graph wired — output silence.
+            if(playlistCallbackAudit_)playlistCallbackAudit_->reset();
             output.clearActiveBufferRegion();
         }
 
@@ -1129,6 +1885,42 @@ private:
     TransportController* transport_  = nullptr;
     RoutingGraph*        routing_    = nullptr;
     AudioFileManager*    audioFiles_ = nullptr;
+    std::unique_ptr<PlaylistAudit> playlistCallbackAudit_;
+    // Reverse destruction order: session must retire before its audit.
+    std::unique_ptr<SoundEngine::PlaylistAuditSession> playlistAuditSession_;
+    const Track* playlistAuditTrack_=nullptr;
+    TrackID playlistAuditTrackId_;
+    bool playlistAuditProofKnown_=false;
+    bool playlistAuditProofEligible_=false;
+    // Exact, control-thread-only identity input stamp. No hashes, no
+    // serializing UI properties, and no reads from the audio callback.
+    struct PlaylistAuditClipStamp
+    {
+        ClipID id;
+        juce::String lane;
+        std::array<int64_t,10> geometry;
+        std::array<float,6> parameters;
+        std::array<bool,5> flags;
+        bool operator==(const PlaylistAuditClipStamp& other) const noexcept
+        {
+            return id==other.id && lane==other.lane &&
+                   geometry==other.geometry && parameters==other.parameters &&
+                   flags==other.flags;
+        }
+    };
+    static PlaylistAuditClipStamp playlistAuditClipStamp(const AudioClip& clip)
+    {
+        return {clip.getID(),clip.getPlaylistId(),
+            {clip.getStartPosition(),clip.getLength(),clip.getSourceOffset(),
+             clip.getSourceStartSample(),clip.getSourceEndSample(),
+             clip.getFadeInLength(),clip.getFadeOutLength(),
+             clip.getFadeInCurve(),clip.getFadeOutCurve(),clip.getTimePitchMode()},
+            {clip.getGain(),clip.getClipPan(),clip.getPitch(),clip.getTimeStretch(),
+             clip.getFineTuneCents(),clip.getFormantSemitones()},
+            {clip.isReversed(),clip.hasBakedStereoMix(),clip.getPreserveFormants(),
+             clip.isPeakNormalizeActive(),clip.getAutoCrossfadeState().hasAnyRange()}};
+    }
+    std::vector<PlaylistAuditClipStamp> playlistAuditClipStamps_;
     // Published plugin-chain map (C3). pluginChainsBlockSnap_ is refreshed
     // once per block in processWithSnapshot() and used by all chain lookups.
     std::shared_ptr<const PluginChainSnapshotMap> pluginChainsSnapshot_;
@@ -1147,6 +1939,7 @@ private:
     apex::vocaltune::ApexTuneIntegrationCore* vocalTuneIntegration_ = nullptr;
     const juce::AudioBuffer<float>* liveInputBuffer_ = nullptr;
     int liveInputNumSamples_ = 0;
+    int liveInputOffset_ = 0;
     int liveInputValidChannels_ = 0;
     void* postFaderRecordContext_ = nullptr;
     PostFaderRecordTap postFaderRecordTap_ = nullptr;
@@ -1169,9 +1962,6 @@ private:
         std::uint64_t generation = ~0ull;
     };
     std::unordered_map<ClipID, ClipAudioCacheRef, JuceStringHash> clipAudioCacheMap_;
-    std::vector<AudioFileManager::CachedAudioHandle> retiredClipAudio_;
-    static constexpr int kMaxRetiredClipAudio = 256;
-    int retireWritePos_ = 0;
     float liveInputMonitorSmoothingCoeff_ = 1.0f;
     static constexpr float liveInputMonitorEpsilon_ = 1.0e-5f;
     struct MonitorJumpDiagState
@@ -1207,18 +1997,21 @@ private:
 
     // Per-clip DSP cores for Mode 1-6 processing (one per unique ClipID)
     std::unordered_map<ClipID, std::unique_ptr<ArrangementEditor::TimePitchDSPCore>, JuceStringHash> clipDspMap_;
-    std::unordered_map<ClipID, SamplePosition, JuceStringHash> lastClipRenderEndOffset_;
-    std::unordered_map<ClipID, uint64_t, JuceStringHash>       lastClipRenderBlock_;
-    std::unordered_map<ClipID, int, JuceStringHash>            lastClipRenderMode_;
-    std::unordered_map<ClipID, bool, JuceStringHash>           lastClipUsingTunedAudio_;
-    std::unordered_map<ClipID, double, JuceStringHash>         lastClipSourceSampleRate_;
     static constexpr int kIdentityDirectRenderPath = std::numeric_limits<int>::min();
-
-    // Tracks which RenderPath last used the per-clip dspCore so we can reset
-    // it when switching between StretchThenPitch and Normal/StretchOnly.
-    // Without this, the dspCore retains Stretch-only WSOLA state when the path
-    // switches back to Normal, causing a reset glitch on the first Normal block.
-    std::unordered_map<ClipID, int, JuceStringHash>            lastClipRenderPath_;
+    // One retained node per clip; validity is independent for source metadata,
+    // fallback cursor and render path. A reset invalidates all three without
+    // destroying nodes or treating an old cursor as current.
+    struct ClipRenderHistory
+    {
+        SamplePosition endOffset = 0;
+        uint64_t block = 0;
+        int mode = 0, path = 0;
+        double sourceRate = 0.0;
+        bool tuned = false, sourceValid = false;
+        bool cursorValid = false, pathValid = false;
+        void setPath(int value) noexcept { path=value; pathValid=true; }
+    };
+    std::unordered_map<ClipID, ClipRenderHistory, JuceStringHash> clipRenderHistory_;
     uint64_t                         processCounter_ = 0;
     int64_t                          pluginPlayheadDebugSampleCounter_ = 0;
     bool                             masterWasProcessed_ = false;
@@ -1364,6 +2157,19 @@ private:
     // Published per-track plugin-chain latency map (message thread publishes,
     // audio thread acquires). Read via getChainLatenciesRT() only.
     std::shared_ptr<const ChainLatencyMap> chainLatencies_;
+    // Single control writer per publication. Odd means publication in flight.
+    // Monotonic counters also detect re-publication of the same shared_ptr.
+    std::atomic<uint64_t> playlistChainPublication_{0}, playlistLatencyPublication_{0};
+    struct PlaylistGraphPin
+    {
+        std::shared_ptr<const RoutingSnapshot> graph;
+        std::shared_ptr<const PluginChainSnapshotMap> chains;
+        std::shared_ptr<const ChainLatencyMap> latencies;
+    };
+    const PlaylistGraphPin* playlistGraphPin_=nullptr; // QA audio thread only
+    PlaylistGraphProfileForTests* playlistGraphProfileForTests_=nullptr;
+    PlaylistNativeShadowCounters* playlistNativeShadow_=nullptr;
+    bool playlistResetReuseForTests_=false;
 
     // C6: monitoring-PDC mode (default Bypass per product decision) and the
     // Reduced-mode compensation cap, computed in prepare().
@@ -1438,6 +2244,7 @@ public:
             clipId, AutomationLaneCore::makeClipTapeStopParameterId(clipId));
         clipTapeStopStateMap_.try_emplace(clipId);
         resampleReadStateMap_.try_emplace(clipId);
+        clipRenderHistory_.try_emplace(clipId);
     }
 
 private:
@@ -1837,22 +2644,15 @@ private:
      *  generation. Steady-state blocks do one map find + one atomic load —
      *  no ReadWriteLock (previously taken twice per clip per block).
      *  Re-resolution happens only on the first block after a cache mutation
-     *  (load, normalize, share, unload, clear). Replaced handles are moved
-     *  into a bounded retire ring reclaimed in prepare() (message thread),
-     *  so large CachedAudio destruction never happens on the audio thread. */
+     *  (load, normalize, share, unload, clear). The cache publisher retains
+     *  replaced wrappers before removing their live-map ownership; the
+     *  engine can drop its old reference without a bounded retire ring. */
     const ClipAudioCacheRef& resolveClipAudio(const ClipID& clipId)
     {
         auto& ref = clipAudioCacheMap_[clipId];   // map reserved in prepare(); first-use node insert only
         const std::uint64_t gen = audioFiles_ != nullptr ? audioFiles_->getChangeGeneration() : 0;
         if (ref.generation != gen)
         {
-            if (ref.handle != nullptr)
-            {
-                if ((int) retiredClipAudio_.size() < kMaxRetiredClipAudio)
-                    retiredClipAudio_.push_back(std::move(ref.handle));
-                else
-                    retiredClipAudio_[(size_t)(retireWritePos_++ % kMaxRetiredClipAudio)] = std::move(ref.handle);
-            }
             ref.handle     = audioFiles_ != nullptr ? audioFiles_->getCachedAudioSnapshot(clipId) : nullptr;
             ref.buffer     = ref.handle ? &ref.handle->getBufferRef() : nullptr;
             ref.sourceRate = ref.handle ? ref.handle->sampleRate : 44100.0;
@@ -1898,21 +2698,76 @@ private:
         if (!routing_) return;
 
         routingBuffers_.syncFromSnapshot(snapshot, numSamples);
-        pdcLines_.reserve(snapshot.edges.size() + 4);
+        SoundEngine::reserveRoutingMapAtLeast(pdcLines_, snapshot.edges.size() + 4);
 
-        auto latencies = getChainLatenciesRT();
+        auto latencies = playlistGraphPin_ ? playlistGraphPin_->latencies : getChainLatenciesRT();
         rebuildPdcLines(snapshot, latencies.get(), numSamples);
+    }
+
+    // Only called from prepare(), whose caller owns the drained device/project
+    // callback gate. Transport stop alone does not authorize erasing nodes.
+    // Keep current clip IDs (including muted/inactive playlists) and reclaim
+    // engine-owned resources of deleted clips on the control thread. The
+    // AudioFileManager, undo snapshots and external readers retain their own
+    // shared owners; never unload their data here.
+    void pruneRetiredClipResourcesAfterDrain()
+    {
+        if (!clips_) return;
+        const juce::ScopedLock lock(clips_->getLock());
+        std::unordered_set<ClipID, JuceStringHash> live;
+        live.reserve(static_cast<size_t>(clips_->getAllClips().size()));
+        for (auto* clip : clips_->getAllClips())
+            if (clip != nullptr) live.insert(clip->getID());
+        const auto prune = [&live](auto& map)
+        {
+            for (auto it=map.begin(); it!=map.end();)
+                if (live.find(it->first)==live.end()) it=map.erase(it);
+                else ++it;
+        };
+        prune(clipRenderHistory_);
+        prune(resampleReadStateMap_);
+        prune(clipDspMap_);
+        prune(clipPitchCoreMap_);
+        prune(clipPitchSmootherMap_);
+        prune(clipTapeStopProcessorMap_);
+        prune(clipTapeStopParameterIdMap_);
+        prune(clipTapeStopStateMap_);
+        prune(clipPanRampMap_);
+        prune(lastClipGain_);
+        prune(clipAudioCacheMap_);
+    }
+
+    void resetClipTimePitch(ArrangementEditor::TimePitchDSPCore& dsp)
+    {
+        auto* profile=playlistGraphProfileForTests_;
+        if(profile)++profile->timePitchResetRequests;
+        if(!playlistResetReuseForTests_)
+        {
+            dsp.reset();
+            return;
+        }
+        if(!dsp.resetIfRequiredForTests() && profile)
+            ++profile->timePitchResetsSkipped;
     }
 
     void resetAllClipDSPState()
     {
         for (auto& [id, dsp] : clipDspMap_)
             if (dsp)
-                dsp->reset();
+                resetClipTimePitch(*dsp);
 
         for (auto& [id, core] : clipPitchCoreMap_)
             if (core)
+            {
+                auto* profile=playlistGraphProfileForTests_;
+                const auto tick=profile?juce::Time::getHighResolutionTicks():0;
                 core->reset();
+                if(profile)
+                {
+                    ++profile->independentResets;
+                    profile->independentResetTicks+=juce::Time::getHighResolutionTicks()-tick;
+                }
+            }
 
         // C8: reset pitch smoothers to each clip's CURRENT pitch target
         // (AudioClip::getPitch is an audio-thread-safe atomic read), not
@@ -1961,13 +2816,29 @@ private:
         for (auto& [id, state] : clipTapeStopStateMap_)
             state = {};
 
-        lastClipRenderEndOffset_.clear();
-        lastClipRenderBlock_.clear();
-        lastClipRenderMode_.clear();
-        lastClipRenderPath_.clear();
-        lastClipUsingTunedAudio_.clear();
-        lastClipSourceSampleRate_.clear();
-        resampleReadStateMap_.clear();
+        for (auto& entry : clipRenderHistory_)
+            entry.second = {};
+        // A transport discontinuity invalidates the resample cursor, not its
+        // storage. Preserve prewarmed nodes across seeks/loop wraps; the
+        // next render re-anchors from engineClipOffset because valid=false.
+        // releaseResources() still destroys the device-lifetime map.
+        for (auto& entry : resampleReadStateMap_)
+            entry.second = {};
+    }
+
+    // Call once before graph dispatch for each contiguous live segment.
+    // The existing callback still calls this once for the whole block.
+    // Reuse one tempo/position read so automation and hosted plugins agree.
+    PluginTransportSnapshot publishLiveSegmentTimeline(SamplePosition position,bool rolling)
+    {
+        const auto snapshot=buildPluginTransportSnapshot(position,rolling);
+        const double ppqPerSample=snapshot.sampleRate>0.0
+            ? (snapshot.bpm/60.0)/snapshot.sampleRate:0.0;
+        apex::automation::AutomationSystem::getInstance().onAudioBlockStart(
+            snapshot.ppqPosition,ppqPerSample,snapshot.isPlaying);
+        if(pluginPlayheadInfo_!=nullptr)
+            pluginPlayheadInfo_->updateSnapshot(snapshot);
+        return snapshot;
     }
 
     PluginTransportSnapshot buildPluginTransportSnapshot(SamplePosition position, bool isPlaying) const
@@ -2011,19 +2882,11 @@ private:
                           int fadeInLen, int fadeOutLen,
                           int fadeInCurve = 0, int fadeOutCurve = 0) const noexcept
     {
-        float g = 1.0f;
-        if (fadeInLen > 0 && posInClip < fadeInLen)
-            g *= applyClipFadeCurve((float)posInClip / (float)juce::jmax(1, fadeInLen), fadeInCurve);
-        const int fadeOutStart = juce::jmax(0, clipLength - fadeOutLen);
-        if (fadeOutLen > 0 && posInClip >= fadeOutStart)
-        {
-            const float x = (float)(posInClip - fadeOutStart) / (float)juce::jmax(1, fadeOutLen);
-            g *= applyClipFadeCurve(juce::jlimit(0.f, 1.f, 1.f - x), fadeOutCurve);
-        }
-        return g;
+        return SoundEngine::ApexClipGainFadeCore::fade(posInClip, clipLength, fadeInLen, fadeOutLen,
+                                                      fadeInCurve, fadeOutCurve);
     }
 
-    std::pair<const float*, const float*> generateClipPanGainRamps(const ClipID& clipId, float targetPan, int numSamples)
+    std::pair<const float*, const float*> generateClipPanGainRamps(const ClipID& clipId, float targetPan, int numSamples, bool bakedStereo)
     {
         // Buffers are pre-allocated to worstCaseBlock in prepare(). Never resize in audio callback.
         jassert((int)clipPanLeftRamp_.size() >= numSamples);
@@ -2049,9 +2912,8 @@ private:
         for (int s = 0; s < numSamples; ++s)
         {
             state.smoothedPan += (targetPan - state.smoothedPan) * coeff;
-            const float angle = (state.smoothedPan + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
-            clipPanLeftRamp_[(size_t)s] = std::cos(angle);
-            clipPanRightRamp_[(size_t)s] = std::sin(angle);
+            SoundEngine::ApexClipGainFadeCore::panGains(state.smoothedPan, bakedStereo,
+                clipPanLeftRamp_[(size_t)s], clipPanRightRamp_[(size_t)s]);
         }
 
         return { clipPanLeftRamp_.data(), clipPanRightRamp_.data() };
@@ -2152,10 +3014,18 @@ private:
         return false;
     }
 
+    bool hasLiveInputWindow(int count) const noexcept
+    {
+        return liveInputBuffer_!=nullptr && count>0 &&
+            liveInputNumSamples_==count && liveInputOffset_>=0 &&
+            liveInputOffset_<=liveInputBuffer_->getNumSamples() &&
+            count<=liveInputBuffer_->getNumSamples()-liveInputOffset_;
+    }
+
     bool usesLiveInputOnlyForTrimMeter(const Track& track, int numSamples) const noexcept
     {
-        if (!track.isArmed() || liveInputBuffer_ == nullptr
-            || liveInputNumSamples_ != numSamples || transport_ == nullptr
+        if (!track.isArmed() || !hasLiveInputWindow(numSamples)
+            || transport_ == nullptr
             || shouldMonitorLiveInputForTrack(track))
             return false;
 
@@ -2187,8 +3057,7 @@ private:
             diagLastMonitorTrackHash_.store((int64_t) track.getID().hashCode64(), std::memory_order_relaxed);
         }
 
-        const bool haveValidLiveInput = liveInputBuffer_ != nullptr
-            && liveInputNumSamples_ == numSamples
+        const bool haveValidLiveInput = hasLiveInputWindow(numSamples)
             && RecordingInputValidityCore::isRouteAvailable(
                 track.getInputFirstChannel(), track.isInputMono(), liveInputValidChannels_)
             && numSamples > 0;
@@ -2199,7 +3068,7 @@ private:
             {
                 if (liveInputBuffer_ == nullptr || liveInputValidChannels_ <= 0 || numSamples <= 0)
                     diagMonitorZeroInputRejects_.fetch_add(1, std::memory_order_relaxed);
-                else if (liveInputNumSamples_ != numSamples)
+                else if (!hasLiveInputWindow(numSamples))
                     diagMonitorShortRejects_.fetch_add(1, std::memory_order_relaxed);
             }
             smoothedGain = targetGain;
@@ -2212,8 +3081,8 @@ private:
         const bool mono     = track.isInputMono();
         const int srcL = wantFirst;
         const int srcR = mono ? wantFirst : wantFirst + 1;
-        const float* inL = liveInputBuffer_->getReadPointer(srcL);
-        const float* inR = liveInputBuffer_->getReadPointer(srcR);
+        const float* inL = liveInputBuffer_->getReadPointer(srcL,liveInputOffset_);
+        const float* inR = liveInputBuffer_->getReadPointer(srcR,liveInputOffset_);
 
         auto& tb = activeTrackBuffer();
         auto* dstL = tb.getWritePointer(0);
@@ -2415,7 +3284,7 @@ private:
 
         // Refresh the per-block plugin-chain view from the published
         // snapshot (C3) — one atomic load per block, then lock-free finds.
-        pluginChainsBlockSnap_ = getPluginChainsSnapshotRT();
+        pluginChainsBlockSnap_ = playlistGraphPin_ ? playlistGraphPin_->chains : getPluginChainsSnapshotRT();
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
         // The Reader outlives ALL routed edge processing in this callback.
         // Its destructor only decreases an atomic counter (RCU retirement is
@@ -2513,7 +3382,7 @@ private:
             // pluginChains_ map here (previously a data race), and
             // MasterPdcCore::sync updates delay lines in place (no mass
             // free/clear of delay history).
-            auto latencies = getChainLatenciesRT();
+            auto latencies = playlistGraphPin_ ? playlistGraphPin_->latencies : getChainLatenciesRT();
             masterPdc_.syncRealtime(*snap, latencies.get(), numSamples);
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
             graphPdcLegacyResyncs_.fetch_add(1,std::memory_order_relaxed);
@@ -2531,15 +3400,10 @@ private:
 
         // Sequential processing — parallel dispatch disabled for now
         // (parallel tracks race on shared node buffers).
-        for (const auto& nodeId : snap->processingOrder)
+        for (size_t slot = 0; slot < snap->processingOrder.size(); ++slot)
         {
-            const RoutingSnapshot::NodeSnapshot* nodeMeta = nullptr;
-            const auto indexed = snap->nodeIndexById.find(nodeId);
-            if (indexed != snap->nodeIndexById.end() && indexed->second < snap->nodes.size())
-                nodeMeta = &snap->nodes[indexed->second];
-            else
-                for (const auto& node : snap->nodes) // compatibility for hand-built test snapshots
-                    if (node.id == nodeId) { nodeMeta = &node; break; }
+            const auto& nodeId = snap->processingOrder[slot];
+            const auto* nodeMeta = snap->processingNodeAt(slot);
             if (!nodeMeta || !nodeMeta->active) continue;
 
             switch (nodeMeta->type)
@@ -2628,7 +3492,8 @@ private:
         auto* track = tracks_->getTrack(nodeMeta->trackId);
         if (!track) return;
 
-        auto* nodeBufPtr = findNodeBuffer(nodeMeta->id);
+        const auto localBuffers = routingBuffers_.findBufferPair(nodeMeta->id);
+        auto* nodeBufPtr = localBuffers.audio;
         if (nodeBufPtr == nullptr) return;
 
         trackBuf.clear();
@@ -2639,11 +3504,13 @@ private:
                                         track->getID(),trackBuf,numSamples);
 #endif
         bool liveInputWasAdded = false;
+        bool playlistLegacyComplete=false;
         if (clips_)
         {
             juce::ScopedTryLock cl(clips_->getLock());
             if (cl.isLocked())
             {
+                playlistLegacyComplete=true;
                 // thread_local: parallel track processing must not share one
                 // scratch array across worker threads (data race → corrupted
                 // clip lists → dropouts/crackles).
@@ -2653,7 +3520,16 @@ private:
                 {
                     if (clip->isMuted() || !clip->isPlaylistAudible()) continue;
                     if (isPlaying)
+                    {
+                        auto* profile=playlistGraphProfileForTests_;
+                        const auto start=profile ? juce::Time::getHighResolutionTicks() : 0;
                         renderClip(clip, position, numSamples, automationSnap);
+                        if(profile)
+                        {
+                            ++profile->clipRenders;
+                            profile->clipTicks+=juce::Time::getHighResolutionTicks()-start;
+                        }
+                    }
                 }
             }
             else
@@ -2662,6 +3538,12 @@ private:
                     + ": clip manager locked by message thread");
             }
         }
+
+        // Audit only the sequential live path, before live input, track
+        // plug-ins, routing and faders. Never replace or write the audible buffer.
+        if(playlistCallbackAudit_ && &trackBuf==&trackBuffer_ && isPlaying)
+            playlistCallbackAudit_->compare(track->getID(),position,numSamples,
+                                             trackBuf,playlistLegacyComplete);
 
         liveInputWasAdded = addLiveInputToTrackBuffer(*track, numSamples);
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
@@ -2679,9 +3561,7 @@ private:
 #endif
 
         {
-            auto* incomingBufPtr = findNodeBuffer(nodeMeta->id);
-            if (incomingBufPtr == nullptr) return;
-            auto& incomingBuf = *incomingBufPtr;
+            auto& incomingBuf = *nodeBufPtr;
             auto* srcL = incomingBuf.getReadPointer(0);
             auto* srcR = incomingBuf.getReadPointer(juce::jmin(1, incomingBuf.getNumChannels() - 1));
             auto* dstL = trackBuf.getWritePointer(0);
@@ -2812,7 +3692,7 @@ private:
                 auto& chain = *it->second;
                 const bool hasMidiInput = (track->getRole() == TrackRole::MIDI || track->getRole() == TrackRole::Instrument) && !trackMidi.isEmpty();
                 bool hasSidechainInput = false;
-                for (const auto& e : snap->edges)
+                for (const auto& e : snap->incomingSidechainEdges(nodeMeta->id))
                 {
                     if (e.destNodeId == nodeMeta->id
                         && e.type == ConnectionType::Sidechain
@@ -2825,7 +3705,7 @@ private:
                 emitMonitorJumpDiagIfNeeded(*track, liveInputWasAdded, numSamples);
 #endif
 
-                auto* sc = hasSidechainInput ? findSidechainBuffer(nodeMeta->id) : nullptr;
+                auto* sc = hasSidechainInput ? localBuffers.sidechain : nullptr;
                 chain.processBlockWithAutomation(
                     trackBuf,
                     hasMidiInput ? &trackMidi : nullptr,
@@ -2949,8 +3829,9 @@ private:
         const float* muteRamp = muteFade.generate(!audible, numSamples);
         if (!audible && muteFade.isFullyMuted()) return;
 
-        // ── Pre-fader sends (scan snapshot edges) ───────────────────────
-        for (const auto& edge : snap->edges)
+        const auto outgoing = snap->outgoingEdges(nodeMeta->id);
+        // ── Pre-fader sends (indexed snapshot edges) ───────────────────────
+        for (const auto& edge : outgoing)
         {
             if (edge.sourceNodeId != nodeMeta->id) continue;
             logExportRouteIfNeeded(logRoutesThisBlock, edge);
@@ -2958,7 +3839,7 @@ private:
             if (edge.type != ConnectionType::PreSend) continue;
             if (!isStemProgrammeEdgeAllowed(edge)) continue;
 
-            auto* destBufPtr = findNodeBuffer(edge.destNodeId);
+            auto* destBufPtr = routingBuffers_.findDestinationBuffers(edge).audio;
             if (destBufPtr == nullptr) continue;
 
             const float* sendGain = getConnectionGainRamp(edge.id, edge.gain, numSamples);
@@ -2987,7 +3868,7 @@ private:
                                 numSamples, true);
 
         // ── Route to outputs (Direct + Post-fader sends) ────────────────
-        for (const auto& edge : snap->edges)
+        for (const auto& edge : outgoing)
         {
             if (edge.sourceNodeId != nodeMeta->id) continue;
             logExportRouteIfNeeded(logRoutesThisBlock, edge);
@@ -2999,7 +3880,7 @@ private:
                 continue;
             if (!isStemProgrammeEdgeAllowed(edge)) continue;
 
-            auto* destBufPtr = findNodeBuffer(edge.destNodeId);
+            auto* destBufPtr = routingBuffers_.findDestinationBuffers(edge).audio;
             if (destBufPtr == nullptr) continue;
 
             const float* routeGain = getConnectionGainRamp(edge.id, edge.gain, numSamples);
@@ -3051,7 +3932,7 @@ private:
         }
 
         // ── Sidechain sends ──────────────────────────────────────────────
-        for (const auto& edge : snap->edges)
+        for (const auto& edge : outgoing)
         {
             if (edge.sourceNodeId != nodeMeta->id) continue;
             logExportRouteIfNeeded(logRoutesThisBlock, edge);
@@ -3059,7 +3940,7 @@ private:
             if (edge.type != ConnectionType::Sidechain) continue;
             if (!isStemSidechainEdgeAllowed(edge)) continue;
 
-            auto* scBufPtr = findSidechainBuffer(edge.destNodeId);
+            auto* scBufPtr = routingBuffers_.findDestinationBuffers(edge).sidechain;
             if (scBufPtr == nullptr) continue;
 
             const float* scGain = getConnectionGainRamp(edge.id, edge.gain, numSamples);
@@ -3111,7 +3992,8 @@ private:
                         bool logRoutesThisBlock,
                          const apex::automation::NativeSoloBlockState& soloState)
     {
-        auto* nodeBufPtr = findNodeBuffer(nodeMeta->id);
+        const auto localBuffers = routingBuffers_.findBufferPair(nodeMeta->id);
+        auto* nodeBufPtr = localBuffers.audio;
         if (nodeBufPtr == nullptr) return;
         auto& nodeBuf = *nodeBufPtr;
 
@@ -3145,7 +4027,7 @@ private:
                 // previously fell through to processBlock and never saw the
                 // sidechain signal.
                 bool hasSidechainInput = false;
-                for (const auto& e : snap->edges)
+                for (const auto& e : snap->incomingSidechainEdges(nodeMeta->id))
                 {
                     if (e.destNodeId == nodeMeta->id
                         && e.type == ConnectionType::Sidechain
@@ -3154,7 +4036,7 @@ private:
                     { hasSidechainInput = true; break; }
                 }
 
-                auto* sc = hasSidechainInput ? findSidechainBuffer(nodeMeta->id) : nullptr;
+                auto* sc = hasSidechainInput ? localBuffers.sidechain : nullptr;
                 it->second->processBlockWithAutomation(
                     nodeBuf, nullptr, sc, busTrack->getID(), automationSnap,
                     (int64_t)position, sampleRate_,
@@ -3223,8 +4105,9 @@ private:
                 SoundEngine::ApexMixFanoutCore::applyStereoMuteRamp(bufL, bufR, busMuteRamp, numSamples);
         }
 
+        const auto outgoing = snap->outgoingEdges(nodeMeta->id);
         // Route bus output to connected destinations (typically master)
-        for (const auto& edge : snap->edges)
+        for (const auto& edge : outgoing)
         {
             if (edge.sourceNodeId != nodeMeta->id) continue;
             logExportRouteIfNeeded(logRoutesThisBlock, edge);
@@ -3232,7 +4115,7 @@ private:
             if (edge.type == ConnectionType::Sidechain) continue;
             if (!isStemProgrammeEdgeAllowed(edge)) continue;
 
-            auto* destBufPtr = findNodeBuffer(edge.destNodeId);
+            auto* destBufPtr = routingBuffers_.findDestinationBuffers(edge).audio;
             if (destBufPtr == nullptr) continue;
 
             const float* routeGain = getConnectionGainRamp(edge.id, edge.gain, numSamples);
@@ -3279,7 +4162,7 @@ private:
         // separate pre-FX capture in this path, so the post-fader bus signal
         // (bufL/bufR) feeds every tap point — the detector still receives the
         // bus's programme material.
-        for (const auto& edge : snap->edges)
+        for (const auto& edge : outgoing)
         {
             if (edge.sourceNodeId != nodeMeta->id) continue;
             logExportRouteIfNeeded(logRoutesThisBlock, edge);
@@ -3287,7 +4170,7 @@ private:
             if (edge.type != ConnectionType::Sidechain) continue;
             if (!isStemSidechainEdgeAllowed(edge)) continue;
 
-            auto* scBufPtr = findSidechainBuffer(edge.destNodeId);
+            auto* scBufPtr = routingBuffers_.findDestinationBuffers(edge).sidechain;
             if (scBufPtr == nullptr) continue;
 
             const float* scGain = getConnectionGainRamp(edge.id, edge.gain, numSamples);
@@ -3530,39 +4413,33 @@ private:
             // per clip per block (previously 2x per clip per block).
             const auto& clipAudio = resolveClipAudio(clip->getID());
             const juce::AudioBuffer<float>* srcBuf = clipAudio.buffer;
-            std::shared_ptr<const std::vector<float>> tunedAudio;
-            const float* tunedSrc = nullptr;
-            if (vocalTuneIntegration_ != nullptr)
-            {
-                tunedAudio = vocalTuneIntegration_->getTunedAudioForClip(clip->getID());
-                if (tunedAudio != nullptr && !tunedAudio->empty())
-                    tunedSrc = tunedAudio->data();
-            }
+            const auto tuned = vocalTuneIntegration_ != nullptr
+                ? vocalTuneIntegration_->readTunedAudio(clip->getID())
+                : apex::vocaltune::ApexTuneIntegrationCore::TunedAudioRead{};
+            const auto& tunedAudio = tuned.audio;
+            const bool useTunedAudio = tuned.valid();
+            const float* tunedSrc = useTunedAudio ? tunedAudio->data() : nullptr;
 
-            if ((tunedSrc != nullptr) || (srcBuf != nullptr && srcBuf->getNumSamples() > 0))
+            if (useTunedAudio || (srcBuf != nullptr && srcBuf->getNumSamples() > 0))
             {
-                const bool useTunedAudio = tunedSrc != nullptr
-                    && vocalTuneIntegration_->getTunedAudioSampleRate(clip->getID()) > 0.0;
                 int srcTotal = useTunedAudio ? (int)tunedAudio->size() : srcBuf->getNumSamples();
                 int srcChans = useTunedAudio ? 1 : srcBuf->getNumChannels();
-                double srcRate = useTunedAudio
-                    ? vocalTuneIntegration_->getTunedAudioSampleRate(clip->getID())
-                    : clipAudio.sourceRate;
+                double srcRate = useTunedAudio ? tuned.sampleRate : clipAudio.sourceRate;
 
-                const auto tunedStateIt = lastClipUsingTunedAudio_.find(clip->getID());
-                const auto srcRateIt = lastClipSourceSampleRate_.find(clip->getID());
-                const bool tunedStateChanged = tunedStateIt == lastClipUsingTunedAudio_.end()
-                    || tunedStateIt->second != useTunedAudio;
-                const bool srcRateChanged = srcRateIt == lastClipSourceSampleRate_.end()
-                    || std::abs(srcRateIt->second - srcRate) > 0.001;
+                auto& renderHistory = clipRenderHistory_[clip->getID()];
+                const bool tunedStateChanged = !renderHistory.sourceValid
+                    || renderHistory.tuned != useTunedAudio;
+                const bool srcRateChanged = !renderHistory.sourceValid
+                    || std::abs(renderHistory.sourceRate - srcRate) > 0.001;
                 if (tunedStateChanged || srcRateChanged)
                 {
                     FORENSIC_LOG("[VOCAL TUNE SOURCE] clipId=" << clip->getID()
                         << " source=" << (useTunedAudio ? "tuned" : "dry")
                         << " sampleRate=" << juce::String(srcRate, 2)
                         << " samples=" << juce::String(srcTotal));
-                    lastClipUsingTunedAudio_[clip->getID()] = useTunedAudio;
-                    lastClipSourceSampleRate_[clip->getID()] = srcRate;
+                    renderHistory.tuned = useTunedAudio;
+                    renderHistory.sourceRate = srcRate;
+                    renderHistory.sourceValid = true;
                 }
 
                 double srcPerEngineSample = srcRate / sampleRate_;
@@ -3732,7 +4609,8 @@ private:
                     << " stretchActive=" << (stretchActive ? "true" : "false")
                     << " independentPitchMode=" << (independentPitchMode ? "true" : "false"));
 
-                const auto clipPanGains = generateClipPanGainRamps(clip->getID(), clipPan, count);
+                const bool bakedStereo = ac != nullptr && ac->hasBakedStereoMix();
+                const auto clipPanGains = generateClipPanGainRamps(clip->getID(), clipPan, count, bakedStereo);
 
                 // Per-sample clip gain ramp — prevents zipper noise when clip
                 // gain automation or the gain slider changes between blocks.
@@ -3743,33 +4621,15 @@ private:
                     auto gainIt = lastClipGain_.find(clip->getID());
                     if (gainIt == lastClipGain_.end())
                     {
-                        auto [ins, _] = lastClipGain_.emplace(clip->getID(), 0.0f);
+                        auto [ins, _] = lastClipGain_.emplace(clip->getID(), SoundEngine::ApexClipGainFadeCore::initialGain(clipGain, bakedStereo, tuned.hasRenderedSource));
                         gainIt = ins;
                     }
                     float& lastGain = gainIt->second;
                     const float gainTarget = clipGain;
                     // Buffer is pre-allocated to worstCaseBlock in prepare(). Never resize in audio callback.
                     jassert((int)clipGainRamp_.size() >= count);
-                    if (std::abs(lastGain - gainTarget) > 0.0001f)
-                    {
-                        const float clipGainCoeff = (float)(1.0 - std::exp(-1.0 / juce::jmax(1.0, sampleRate_ * 0.010)));
-                        for (int s = 0; s < count; ++s)
-                        {
-                            lastGain += (gainTarget - lastGain) * clipGainCoeff;
-                            if (std::abs(lastGain - gainTarget) < 0.0001f)
-                            {   lastGain = gainTarget;
-                                for (int r = s; r < count; ++r)
-                                    clipGainRamp_[(size_t)r] = gainTarget;
-                                break;
-                            }
-                            clipGainRamp_[(size_t)s] = lastGain;
-                        }
-                    }
-                    else
-                    {
-                        lastGain = gainTarget;
-                        std::fill(clipGainRamp_.begin(), clipGainRamp_.begin() + count, gainTarget);
-                    }
+                    SoundEngine::ApexClipGainFadeCore::gainRamp(lastGain, gainTarget, sampleRate_,
+                        clipGainRamp_.data(), count);
                 }
 
                 // ═══════════════════════════════════════════════════════════════════
@@ -4054,6 +4914,8 @@ private:
                         auto& pitchCore = getOrCreateClipPitchCore(clip->getID());
                         const int startupPreRollSamples = pitchCore.requiredStartupPreRollSamples(clipStretch);
                         SoundEngine::PitchTimeInputPlan inputPlan;
+                        auto* activeProfile=playlistGraphProfileForTests_;
+                        const auto readStart=activeProfile?juce::Time::getHighResolutionTicks():0;
                         {
                             // Defensive: clear the full count region BEFORE reading so
                             // any samples not written by the loop below are zero, not stale.
@@ -4140,6 +5002,9 @@ private:
                             }
                         }
 
+                        if(activeProfile)
+                            activeProfile->inputReadTicks+=juce::Time::getHighResolutionTicks()-readStart;
+
                         if (pitchActive)
                             DBG("[INDEPENDENT PITCH] Read complete: " << count << " samples in pitch input buffer");
 
@@ -4202,7 +5067,150 @@ private:
                                 }
                             }
 #endif
-                            pitchCore.processBlock(inPtrs, outPtrs, maxChans, count, pitchParams);
+                            const auto pitchStart=activeProfile?juce::Time::getHighResolutionTicks():0;
+                            auto* renderCore=&pitchCore;
+                            bool usedCachedPCM=false;
+                            auto* atomicGroup=activeProfile?activeProfile->atomicGroup:nullptr;
+                            int shadowSlot=-1;
+                            auto* preparedTicket=activeProfile
+                                ? (activeProfile->preparedPool?activeProfile->preparedPool->find(clip)
+                                    :activeProfile->preparedDispatch):nullptr;
+                            if(preparedTicket)
+                            {
+                                auto& ticket=*preparedTicket;
+                                if(ticket.target==clip&&ticket.position==playPos&&audioFiles_&&transport_)
+                                {
+                                    const auto revision=audioFiles_->getChangeGeneration();
+                                    const auto epoch=transport_->playlistTransportEpoch();
+                                    if(atomicGroup&&atomicGroup->requested&&activeProfile->preparedPool)
+                                    {
+                                        const auto k=static_cast<std::size_t>(&ticket-activeProfile->preparedPool->tickets.data());
+                                        if(atomicGroup->seen[k])atomicGroup->invalid=true;
+                                        else
+                                        {
+                                            atomicGroup->seen[k]=true;
+                                            if(ticket.armed&&count>0&&count<=512&&
+                                               ticket.matches(inPtrs,maxChans,count,inputPlan.safeInputSamples,pitchParams,revision,epoch))
+                                            {
+                                                atomicGroup->original[k]=&pitchCore;
+                                                if(atomicGroup->useCachedBoundary)
+                                                {
+                                                    if(ticket.matchesCachedInput(inPtrs,inputPlan.safeInputSamples))
+                                                    {
+                                                        ++atomicGroup->cachedChecks;
+                                                        shadowSlot=static_cast<int>(k);
+                                                    }
+                                                    else atomicGroup->invalid=true;
+                                                }
+                                                else if(!ticket.cacheBoundary)
+                                                {
+                                                    auto q=pitchParams;q.startupPreRollSamples=0;q.startupSeekProfileForTests=nullptr;
+                                                    const float* advanced[]{inPtrs[0]+ticket.preRoll,inPtrs[1]+ticket.preRoll};
+                                                    float* shadow[]{atomicGroup->left.data(),atomicGroup->right.data()};
+                                                    ticket.standby->processBlock(advanced,shadow,2,count,q);
+                                                    ++atomicGroup->shadowRenders;shadowSlot=static_cast<int>(k);
+                                                }
+                                                else atomicGroup->invalid=true;
+                                            }
+                                            else atomicGroup->invalid=true;
+                                        }
+                                    }
+                                    else if(ticket.captureRequested)
+                                        ticket.capture(inPtrs,maxChans,count,inputPlan.safeInputSamples,pitchParams,revision,epoch);
+                                    else if(ticket.armed&&ticket.cacheBoundary&&activeProfile->directCachedPCM)
+                                    {
+                                        // Per-clip, not a group transaction. The fixture owns
+                                        // immutable completed payloads and has drained the worker.
+                                        ticket.armed=false;
+                                        auto it=clipPitchCoreMap_.find(clip->getID());
+                                        if(it!=clipPitchCoreMap_.end()&&it->second.get()==&pitchCore
+                                            &&count>0&&count<=512
+                                            &&ticket.matches(inPtrs,maxChans,count,inputPlan.safeInputSamples,pitchParams,revision,epoch)
+                                            &&ticket.matchesCachedInput(inPtrs,inputPlan.safeInputSamples)
+                                            &&ticket.hasIntactCachedPCM())
+                                        {
+                                            std::copy_n(ticket.cachedLeft.data(),count,outPtrs[0]);
+                                            std::copy_n(ticket.cachedRight.data(),count,outPtrs[1]);
+                                            it->second.swap(ticket.standby);
+                                            renderCore=it->second.get();
+                                            ticket.cachedReady=false;
+                                            pitchParams.startupPreRollSamples=0;
+                                            usedCachedPCM=true;
+                                            ++ticket.hits;++activeProfile->directCachedHits;
+                                        }
+                                        else
+                                        {
+                                            // A rejected completed payload cannot be replayed.
+                                            // The owner must prepare a new generation before arming.
+                                            ticket.cachedReady=false;
+                                            ++ticket.rejected;++activeProfile->directCachedRejects;
+                                        }
+                                    }
+                                    else if(ticket.armed&&!ticket.cacheBoundary)
+                                    {
+                                        ticket.armed=false;
+                                        auto it=clipPitchCoreMap_.find(clip->getID());
+                                        if(it!=clipPitchCoreMap_.end()&&it->second.get()==&pitchCore
+                                           &&ticket.matches(inPtrs,maxChans,count,inputPlan.safeInputSamples,pitchParams,revision,epoch))
+                                        {
+                                            // Swap ownership without destruction. Old core remains in
+                                            // the fixture and the new core handles subsequent blocks.
+                                            it->second.swap(ticket.standby);
+                                            renderCore=it->second.get();
+                                            inPtrs[0]+=ticket.preRoll;inPtrs[1]+=ticket.preRoll;
+                                            pitchParams.startupPreRollSamples=0;
+                                            ++ticket.hits;
+                                        }
+                                        else ++ticket.rejected;
+                                    }
+                                }
+                            }
+                            if(!usedCachedPCM)
+                            {
+                                if(auto* shadow=playlistNativeShadow_)
+                                    shadow->record(pitchParams.startupPreRollSamples);
+                                if(activeProfile && activeProfile->optimizeNativeRenderForTests)
+                                {
+                                    // Never pass a callback-owned profiling pointer into a
+                                    // captured worker ticket. Admission/capture is finished.
+                                    pitchParams.reuseConstantPitchFactorForTests=true;
+                                    pitchParams.reuseRepeatedRampFactorForTests=true;
+                                    pitchParams.directBuffersForTests=true;
+                                    pitchParams.directBufferProfileForTests=&activeProfile->nativeBufferProfile;
+                                }
+                                renderCore->processBlock(inPtrs, outPtrs, maxChans, count, pitchParams);
+                            }
+                            if(shadowSlot>=0)
+                            {
+                                const auto k=static_cast<std::size_t>(shadowSlot);
+                                const auto& candidate=*preparedTicket->standby;
+                                bool equal=candidate.activeInputLeadSamples()==pitchCore.activeInputLeadSamples()
+                                    &&candidate.latencySamples()==pitchCore.latencySamples()
+                                    &&candidate.getCurrentPitchFactor()==pitchCore.getCurrentPitchFactor();
+                                const auto& expectedL=atomicGroup->useCachedBoundary?preparedTicket->cachedLeft:atomicGroup->left;
+                                const auto& expectedR=atomicGroup->useCachedBoundary?preparedTicket->cachedRight:atomicGroup->right;
+                                for(int j=0;j<count&&equal;++j)
+                                    equal=std::isfinite(outPtrs[0][j])&&std::isfinite(outPtrs[1][j])
+                                        &&expectedL[static_cast<std::size_t>(j)]==outPtrs[0][j]
+                                        &&expectedR[static_cast<std::size_t>(j)]==outPtrs[1][j];
+                                atomicGroup->matched[k]=equal;
+                                if(equal)++atomicGroup->validated;else atomicGroup->invalid=true;
+                            }
+                            if(activeProfile)
+                            {
+                                const auto elapsed=juce::Time::getHighResolutionTicks()-pitchStart;
+                                ++activeProfile->independentCalls;
+                                if(activeProfile->nativeDiscovery)
+                                    activeProfile->nativeDiscovery->record(clip,pitchParams.startupPreRollSamples,count);
+                                activeProfile->independentTicks+=elapsed;
+                                activeProfile->independentMaxTicks=std::max(activeProfile->independentMaxTicks,elapsed);
+                                if(pitchParams.startupPreRollSamples>0)
+                                {
+                                    ++activeProfile->startupCalls;
+                                    activeProfile->startupSamples+=pitchParams.startupPreRollSamples;
+                                    activeProfile->startupTicks+=elapsed;
+                                }
+                            }
 
                             DBG("[INDEPENDENT PITCH] OK PROOF: processBlock received " << count
                                 << " samples in, produced " << count << " samples out.");
@@ -4268,7 +5276,7 @@ private:
                         // EXPLICIT RETURN: Bypass the old TimePitchDSPCore fallback path entirely
                         // Record which render path used the dspCore this block so the Normal
                         // fallback can detect a STP→Normal transition and reset accordingly.
-                        lastClipRenderPath_[clip->getID()] = (int)renderPath;
+                        renderHistory.setPath((int)renderPath);
                         return;
                     }
 
@@ -4292,22 +5300,15 @@ private:
                     // If not found, a new one is created (first time per clip).
                     auto& dspCore = getOrCreateClipDSP(clip->getID());
 
-                    const auto lastBlockIt = lastClipRenderBlock_.find(clip->getID());
-                    const auto lastEndIt   = lastClipRenderEndOffset_.find(clip->getID());
-                    const auto lastModeIt  = lastClipRenderMode_.find(clip->getID());
-                    const bool renderedLastBlock = (lastBlockIt != lastClipRenderBlock_.end()
-                                                    && lastBlockIt->second + 1 == processCounter_);
-                    const bool continuousOffset = (lastEndIt != lastClipRenderEndOffset_.end()
-                                                   && lastEndIt->second == engineClipOffset);
-                    const bool sameMode = (lastModeIt != lastClipRenderMode_.end()
-                                           && lastModeIt->second == tpMode);
-                    // Bug 15 fix: also reset if last block used StretchThenPitch path —
-                    // that path sets dspCore to Stretch-only state which is incompatible
-                    // with Normal/StretchOnly full-state processing.
-                    const auto lastPathIt = lastClipRenderPath_.find(clip->getID());
-                    const bool samePath = (lastPathIt == lastClipRenderPath_.end())
-                                       || (lastPathIt->second != (int)RenderPath::StretchThenPitch
-                                           && lastPathIt->second != kIdentityDirectRenderPath);
+                    const bool renderedLastBlock = renderHistory.cursorValid
+                        && renderHistory.block + 1 == processCounter_;
+                    const bool continuousOffset = renderHistory.cursorValid
+                        && renderHistory.endOffset == engineClipOffset;
+                    const bool sameMode = renderHistory.cursorValid && renderHistory.mode == tpMode;
+                    // Preserve the prior path compatibility rule (Bug 15).
+                    const bool samePath = !renderHistory.pathValid
+                        || (renderHistory.path != (int)RenderPath::StretchThenPitch
+                            && renderHistory.path != kIdentityDirectRenderPath);
                     const auto continuityPlan = SoundEngine::ApexFallbackTimePitchContractCore::makeContinuityPlan(
                         renderedLastBlock,
                         continuousOffset,
@@ -4323,7 +5324,7 @@ private:
                     }
 
                     if (continuityPlan.shouldReset)
-                        dspCore.reset();
+                        resetClipTimePitch(dspCore);
 
                     // Publish state if changed
                     if (ac)
@@ -4385,16 +5386,16 @@ private:
                                     renderChannels,
                                     clipPanGains.first[s],
                                     clipPanGains.second[s]);
-                                float sample = src[(int) readPlan.sourceIndex] * clipGainRamp_[(size_t)s] * panGain;
                                 float fadeGain = computeFadeGain(readPlan.posInClip, (int) clipTimelineLength,
                                                                  fadeInLength, fadeOutLength,
                                                                  fadeInCurve, fadeOutCurve);
-                                dst[s] += sample * fadeGain;
+                                dst[s] += SoundEngine::ApexClipGainFadeCore::mixIdentitySample(
+                                    src[(int) readPlan.sourceIndex], clipGainRamp_[(size_t)s], panGain, fadeGain);
                             }
 
                             // This direct-read path advances no DSP cursor. Mark prior continuity
                             // state invalid without erasing map nodes from the realtime thread.
-                            lastClipRenderPath_[clip->getID()] = kIdentityDirectRenderPath;
+                            renderHistory.setPath(kIdentityDirectRenderPath);
                             continue;
                         }
 
@@ -4442,7 +5443,16 @@ private:
                                 ac->getFormantSemitones());
                         }
 
+                        auto* activeProfile=playlistGraphProfileForTests_;
+                        const auto fallbackStart=activeProfile?juce::Time::getHighResolutionTicks():0;
                         dspCore.renderClipSegment(req);
+                        if(activeProfile)
+                        {
+                            const auto elapsed=juce::Time::getHighResolutionTicks()-fallbackStart;
+                            ++activeProfile->fallbackCalls;
+                            activeProfile->fallbackTicks+=elapsed;
+                            activeProfile->fallbackMaxTicks=std::max(activeProfile->fallbackMaxTicks,elapsed);
+                        }
 
                         // Apply clip gain + fades to scratch, then mix to dst
                         for (int s = 0; s < count; ++s)
@@ -4470,10 +5480,11 @@ private:
                             processCounter_,
                             tpMode,
                             (int)renderPath);
-                        lastClipRenderEndOffset_[clip->getID()] = renderStatePlan.endOffset;
-                        lastClipRenderBlock_[clip->getID()]     = renderStatePlan.processBlock;
-                        lastClipRenderMode_[clip->getID()]      = renderStatePlan.mode;
-                        lastClipRenderPath_[clip->getID()]      = renderStatePlan.path;
+                        renderHistory.endOffset = renderStatePlan.endOffset;
+                        renderHistory.block = renderStatePlan.processBlock;
+                        renderHistory.mode = renderStatePlan.mode;
+                        renderHistory.cursorValid = true;
+                        renderHistory.setPath(renderStatePlan.path);
                     }
                 }
                 return;

@@ -57,6 +57,15 @@ public:
     {
         if (!audioClip) return;
 
+        // These flags are part of the source playback contract, not just UI
+        // decoration. A copied Glue clip must not apply pan attenuation twice.
+        if (audioClip->getClipPan() != model.clipPan)
+            audioClip->setClipPan(model.clipPan);
+        if (audioClip->hasBakedStereoMix() != model.bakedStereoMix)
+            audioClip->setBakedStereoMix(model.bakedStereoMix);
+        if (audioClip->isReversed() != model.reversed)
+            audioClip->setReversed(model.reversed);
+
         const TimePitchState& tp = model.timePitch;
         DBG("[PITCH WRITE] source=LoadState value=" << (float) tp.pitchSemitones);
 
@@ -96,6 +105,9 @@ public:
     {
         if (!audioClip) return;
 
+        model.clipPan = audioClip->getClipPan();
+        model.bakedStereoMix = audioClip->hasBakedStereoMix();
+        model.reversed = audioClip->isReversed();
         TimePitchState& tp = model.timePitch;
         tp.pitchSemitones   = audioClip->getPitch();
         tp.fineTuneCents    = audioClip->getFineTuneCents();

@@ -61,6 +61,7 @@
 
 #include <unordered_map>
 #include <mutex>
+#include <cstdint>
 
 namespace apex { namespace vocaltune {
 
@@ -96,6 +97,33 @@ public:
     //  shared_ptr keeps the audio alive for the duration of the block.
     std::shared_ptr<const std::vector<float>> getTunedAudioForClip (const juce::String& clipId) const noexcept;
 
+    // The audio and its sample rate MUST come from the same published version.
+    struct TunedAudioRead
+    {
+        std::shared_ptr<const std::vector<float>> audio;
+        double sampleRate = 0.0;
+        // A committed render exists even when bypass selects dry playback.
+        // Used only for stable initial clip gain, never to select PCM.
+        bool hasRenderedSource = false;
+        bool valid() const noexcept { return audio && !audio->empty() && sampleRate > 0.0; }
+    };
+    TunedAudioRead readTunedAudio (const juce::String& clipId) const noexcept;
+
+    // Full-source coordinates: never shift note positions by timeline offset.
+    struct EditSnapshot
+    {
+        ApexTuneClipState state;
+        TunedAudioRead render;
+        int cachedRenderVersion = -1;
+    };
+    bool captureEditSnapshot (const juce::String& clipId, EditSnapshot& out) const;
+    bool restoreEditSnapshot (const juce::String& clipId, const EditSnapshot& snapshot);
+    bool matchesEditSnapshot (const juce::String& clipId, const EditSnapshot& snapshot) const;
+    // Clone only to an unused ID; do not overwrite a session or newer edits.
+    bool cloneEditSnapshotForSplit (const juce::String& sourceId, const juce::String& destinationId,
+                                    const EditSnapshot& snapshot);
+
+
     // Sample rate of the cached tuned audio for `clipId`.
     // Returns 0.0 if no tuned audio is available.
     double getTunedAudioSampleRate (const juce::String& clipId) const;
@@ -105,6 +133,7 @@ public:
     //  Returns the stored state or nullopt if this clip has none.
     // -------------------------------------------------------------------------
     const ApexTuneClipState* getClipState (const juce::String& clipId) const;
+    bool hasEditingState (const juce::String& clipId) const;
 
     // -------------------------------------------------------------------------
     //  Entry point [6]: project load restores per-clip state.
@@ -136,6 +165,9 @@ private:
     struct ClipRecord
     {
         ApexTuneClipState   state;
+        std::uint64_t generation = 0;
+        std::uint64_t renderTicket = 0;
+        bool analysisPending = false;
         std::shared_ptr<const std::vector<float>> tunedAudio;   // last render output (shared ownership)
         double              tunedSampleRate = 0.0;
         int                 cachedRenderVersion = -1;
@@ -149,6 +181,7 @@ private:
     IApexTuneEngineAdapter& adapter_;
 
     mutable std::mutex                            recordsMutex_;
+    std::uint64_t nextGeneration_ = 1; // guarded by recordsMutex_
     std::unordered_map<juce::String, ClipRecord>  records_;
     mutable std::unordered_map<juce::String, juce::String> missingAvailabilityReasons_;
 

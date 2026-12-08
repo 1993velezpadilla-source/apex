@@ -8,9 +8,11 @@
 #include "ClipPitchCore.h"
 #include "ClipGainCore.h"
 #include "ClipWaveformColourCore.h"
+#include "../../../Source/UICore/PlaylistWaveformGeometryCore.h"
 #include "ClipBodyColourCore.h"
 #include "ArrangementViewCore.h"
 #include "EditorToolCore.h"
+#include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
 #include "PatternClipRenderer.h"
 #include "../../../Source/DiagnosticsCore/TimelinePaintMetrics.h"
 #include "../../../Source/UICore/CursorThemeCore.h"
@@ -31,7 +33,7 @@ namespace ArrangementEditor
     }
 
     ClipRenderCore::ClipRenderCore(ArrangementClipModel& model,
-                                   ArrangementZoomCore& zoom,
+                                   const TimelineZoomController& zoom,
                                    DAW::AudioFileManager::CachedAudioHandle cachedAudio,
                                    bool allowFileFallback)
         : m_clipData(model), m_clipId(model.id), m_zoom(zoom),
@@ -75,6 +77,7 @@ namespace ArrangementEditor
 
     void ClipRenderCore::refresh()
     {
+        TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformRefreshes);
         std::lock_guard<std::recursive_mutex> lock(m_dataMutex);
         if (m_model)
         {
@@ -194,20 +197,31 @@ namespace ArrangementEditor
         if (m_model->muted)
             drawMuteOverlay(g);
 
-        // Layer 7: Lock icon
-        if (m_model->locked)
+        // A horizontal pan usually paints a narrow clip-local stripe.
+        // The four outer edges still paint normally, but no offscreen
+        // decoration should allocate a font/path for a central stripe.
+        const auto dirty = g.getClipBounds().getIntersection(getLocalBounds());
+        const bool headerVisible = dirty.getY() < clipHeaderHeight() && !dirty.isEmpty();
+
+        // Layer 7: Lock icon occupies (4,4)-(20,20) even below the header.
+        if (m_model->locked && dirty.intersects(juce::Rectangle<int>(4, 4, 16, 16)))
             drawLockIcon(g);
 
-        // Layer 8: Clip name  (always at very top, never on waveform)
-        if (ArrangementClipLodPolicy::drawClipName(getWidth(), getHeight()))
+        // Layer 8: Clip name (at the left edge of the clip)
+        if (headerVisible && ArrangementClipLodPolicy::drawClipName(getWidth(), getHeight()))
             drawClipName(g);
 
-        // Layer 9: Pitch/rate badges  (below name bar)
-        if (ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
+        // Layer 9: Pitch/rate badges (at the right edge of the clip)
+        if (headerVisible && ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
             drawPitchRateBadges(g);
 
-        // Layer 9b: TimePitch cache/render status
-        if (ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
+        // Layer 9b: status badges live near the clip's bottom-left.
+        // The offline HQ "Rendering..." banner alone spans the full width,
+        // so keep its visual during a center-of-clip horizontal pan.
+        const bool fullWidthStatus = m_renderingStretch
+            && static_cast<int>(m_model->timePitch.mode) == 6;
+        if (ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight())
+            && (dirty.getX() < 240 || fullWidthStatus))
             drawTimePitchStatus(g);
 
         // Layer 10: Selection highlight
@@ -220,12 +234,27 @@ namespace ArrangementEditor
 
         // Layer 11b: Interactive handles (fade corners, edge resize, volume btn)
         drawClipHandles(g);
-        // M / S / V share the same canonical engine clip properties.
-        drawMuteButton(g);
-        drawSoloButton(g);
-        drawVolumeButton(g);
+        // M / S / V occupy x=2..48 at the LEFT edge. The header
+        // remains visible on every horizontal pan, but those buttons do
+        // not need to be rebuilt when we repaint a distant clip column.
+        if (headerVisible && dirty.intersects(juce::Rectangle<int>(0, 0, juce::jmin(getWidth(), 3 * (kHeaderButtonW + 2) + 2), clipHeaderHeight())))
+        {
+            drawMuteButton(g);
+            drawSoloButton(g);
+            drawVolumeButton(g);
+        }
         // Drag status is now painted in the pinned ruler by ArrangementViewCore.
         // Never cover waveform pixels with the opaque trim/fade information.
+
+        const int bladeX = m_bladePreviewX.load(std::memory_order_relaxed);
+        if (bladeX >= 0)
+        {
+            const auto accent = juce::Colour(Col::accent);
+            g.setColour(accent); g.drawVerticalLine(bladeX,0.f,(float)getHeight());
+            auto marker = juce::Rectangle<float>(juce::jlimit(0.f,juce::jmax(0.f,(float)getWidth()-30.f),(float)bladeX-15.f),0.f,30.f,30.f);
+            g.setColour(juce::Colour(Col::bg)); g.fillRoundedRectangle(marker,6.f);
+            DAW::phoneui::drawGlyph(g,DAW::phoneui::Glyph::Split,marker.reduced(5.f),accent);
+        }
 
         // Layer 12: Automation-active dim overlay
         if (m_automationActive)
@@ -238,11 +267,6 @@ namespace ArrangementEditor
 
     void ClipRenderCore::resized()
     {
-        const int oldWidth = m_lastWaveformRequestWidth;
-        const bool oldWaveformLod = m_lastWaveformRenderable;
-        m_lastWaveformRequestWidth = getWidth();
-        m_lastWaveformRenderable = shouldRenderWaveform();
-
         // Position Piano Roll button in top-right corner only when the clip is
         // wide enough to keep header controls usable and avoid overlapping the
         // lock icon (drawn at x=4, width=16).
@@ -258,15 +282,8 @@ namespace ArrangementEditor
                 : juce::Rectangle<int>());
         }
 
-        // setBounds() is also used for every scroll reposition.  Refreshing
-        // the waveform from resized() made a horizontal scroll walk every
-        // cache even though the clip width did not change.  Only refresh when
-        // width or waveform LOD changes, and only for a renderer currently
-        // shown in the viewport.
-        const bool waveformGeometryChanged = oldWidth != m_lastWaveformRequestWidth
-            || oldWaveformLod != m_lastWaveformRenderable;
-        if (waveformGeometryChanged && isShowing() && shouldRenderWaveform())
-            refresh();
+        // Zoom changes the projection of the source peaks. The arrangement's
+        // visibility update requests peaks for newly drawable, dirty clips.
     }
 
     // -----------------------------------------------------------------------
@@ -277,8 +294,6 @@ namespace ArrangementEditor
     // Edge zones do TRIM (left-edge trim does not slip the audio inside).
     static constexpr int kHandleSize = 14;
     static constexpr int kEdgeWidth  = 10;
-    static constexpr int kVolBtnSize = 14;
-    static constexpr int kMuteBtnSize = 14;
 
     juce::Rectangle<int> ClipRenderCore::fadeInHandleRect() const
     {
@@ -291,7 +306,7 @@ namespace ArrangementEditor
         int fadePx = juce::jlimit(0, juce::jmax(0, getWidth() - 1),
                                    (int)std::lround(m_model->fadeInLength * pps));
         const int x = juce::jmax(0, fadePx - kHandleSize);
-        return { x, kNameH, kHandleSize, kHandleSize };
+        return { x, clipHeaderHeight(), kHandleSize, kHandleSize };
     }
 
     juce::Rectangle<int> ClipRenderCore::fadeOutHandleRect() const
@@ -302,14 +317,14 @@ namespace ArrangementEditor
                                    (int)std::lround(m_model->fadeOutLength * pps));
         const int x = juce::jlimit(0, juce::jmax(0, getWidth() - kHandleSize),
                                     getWidth() - fadePx);
-        return { x, kNameH, kHandleSize, kHandleSize };
+        return { x, clipHeaderHeight(), kHandleSize, kHandleSize };
     }
 
     // The full fade band (header bottom â†’ green divider line). Hit-testing in
     // this band is reserved exclusively for fades.
     juce::Rectangle<int> ClipRenderCore::fadeBandRect() const
     {
-        return { 0, kNameH, getWidth(), kHandleSize };
+        return { 0, clipHeaderHeight(), getWidth(), kHandleSize };
     }
 
     juce::Rectangle<int> ClipRenderCore::leftEdgeRect() const
@@ -318,14 +333,14 @@ namespace ArrangementEditor
         // the band directly under the header is reserved exclusively for the
         // fade in/out handles. This stops the edge zone from stealing grabs
         // meant for the fade triangles.
-        const int top = kNameH + kHandleSize;
+        const int top = clipHeaderHeight() + kHandleSize;
         return { 0, top, kEdgeWidth,
                  juce::jmax(0, getHeight() - top) };
     }
 
     juce::Rectangle<int> ClipRenderCore::rightEdgeRect() const
     {
-        const int top = kNameH + kHandleSize;
+        const int top = clipHeaderHeight() + kHandleSize;
         return { getWidth() - kEdgeWidth, top, kEdgeWidth,
                  juce::jmax(0, getHeight() - top) };
     }
@@ -334,26 +349,26 @@ namespace ArrangementEditor
     {
         // Third small pill after M/S. All three controls remain in the
         // 16-pixel clip header, not over the waveform or text.
-        return { 6 + 2 * kMuteBtnSize, 2, kVolBtnSize, kNameH - 4 };
+        return headerButtonRect(2);
     }
 
     juce::Rectangle<int> ClipRenderCore::muteButtonRect() const
     {
-        return { 2, 2, kMuteBtnSize, kNameH - 4 };
+        return headerButtonRect(0);
     }
 
     juce::Rectangle<int> ClipRenderCore::soloButtonRect() const
     {
-        return { 4 + kMuteBtnSize, 2, kMuteBtnSize, kNameH - 4 };
+        return headerButtonRect(1);
     }
 
     ClipRenderCore::Zone ClipRenderCore::hitTestZone(juce::Point<int> pos) const
     {
         if (!m_model) return Zone::None;
 
-        if (getWidth() >= 44 && muteButtonRect().contains(pos)) return Zone::MuteBtn;
-        if (getWidth() >= 62 && soloButtonRect().contains(pos)) return Zone::SoloBtn;
-        if (getWidth() >= 82 && volumeButtonRect().contains(pos)) return Zone::VolumeBtn;
+        if (muteButtonRect().contains(pos)) return Zone::MuteBtn;
+        if (soloButtonRect().contains(pos)) return Zone::SoloBtn;
+        if (volumeButtonRect().contains(pos)) return Zone::VolumeBtn;
 
         // The fade band (header bottom â†’ green divider line) is reserved
         // exclusively for fade in/out. The left half grows fade-in, the right
@@ -411,10 +426,42 @@ namespace ArrangementEditor
         }
     }
 
+    void ClipRenderCore::cancelPointerEdit()
+    {
+        const bool editing = m_gainDragActive || getActiveGroupEditKind() != ClipGroupEditCore::Kind::None;
+        const bool visibleGesture = editing || m_toolTapPending || m_headerTouchPending
+            || m_touchMenuPending || m_showTrimTooltip || m_activeZone != Zone::None;
+        m_cancelledPointerEdit = true;
+        m_toolTapPending = false;
+        m_toolTapCancelled = true;
+        m_touchBlade.cancel();
+        m_bladePreviewX.store(-1, std::memory_order_relaxed);
+        m_touchMenuPending = false;
+        m_headerTouchPending = false;
+        m_touchPanFromUnselected = false;
+        m_gainDragActive = false;
+        m_activeZone = Zone::None;
+        m_showTrimTooltip = false;
+        m_trimTooltipText = {};
+        if (visibleGesture) repaint();
+        // The callback may replace this renderer. No member access afterwards.
+        if (editing)
+        {
+            auto rollback = onEditCancel;
+            if (rollback) rollback();
+        }
+    }
+
     void ClipRenderCore::mouseDown(const juce::MouseEvent& e)
     {
+        m_cancelledPointerEdit = false;
         m_touchPanFromUnselected = false;
         m_touchMenuPending = false;
+        m_headerTouchPending = false;
+        m_toolTapPending = m_toolTapCancelled = false;
+        m_touchBlade.cancel();
+        m_bladePreviewX.store(-1, std::memory_order_relaxed);
+        repaint();
         if (!m_model)
         {
             if (auto* parent = getParentComponent())
@@ -445,6 +492,52 @@ namespace ArrangementEditor
 
         const Zone z = hitTestZone(e.getPosition());
 
+        // Explicit tools take precedence over the Select tool's first-tap
+        // selection and edge handles. Destructive touch edits wait for release.
+        if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
+        {
+            const auto tool = view->getToolState().getActiveTool();
+            const bool header = z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn;
+            if (!header && tool != EditorTool::Select && tool != EditorTool::Stretch)
+            {
+                if (DAW::ApexPointerPolicy::isDirect(e))
+                {
+                    if (tool == EditorTool::Split && m_model->locked) return;
+                    if (tool == EditorTool::Split && DAW::ApexPointerPolicy::shouldKineticPan(e)
+                        && view->getToolState().useTouchBladeSwipe())
+                    {
+                        m_toolTapPending = true;
+                        m_toolTapEpoch = view->getTouchGestureEpoch();
+                        m_toolTapMode = (int)tool;
+                        m_touchBlade.begin(e.source.getIndex(), e.getScreenX(), e.getScreenY());
+                        const auto time = view->snapTimeToGrid(view->screenXToTime(e.getEventRelativeTo(view).x));
+                        const int x = juce::roundToInt((time-m_model->startTime)*view->getZoom().getPixelsPerSecond());
+                        m_bladePreviewX.store(juce::jlimit(0,juce::jmax(0,getWidth()-1),x),std::memory_order_relaxed);
+                        repaint();
+                        return;
+                    }
+                    // Scrub is continuous seeking rather than a destructive tap.
+                    // Pinch remains owned by the global two-finger navigation.
+                    if (tool == EditorTool::TimeScrub)
+                    {
+                        m_toolTapPending = true;
+                        m_toolTapEpoch = view->getTouchGestureEpoch();
+                        m_toolTapMode = (int)tool;
+                        m_toolTapScreen = e.getScreenPosition();
+                        view->mouseDown(e.getEventRelativeTo(view));
+                        return;
+                    }
+                    m_toolTapPending = true;
+                    m_toolTapEpoch = view->getTouchGestureEpoch();
+                    m_toolTapMode = (int)tool;
+                    m_toolTapScreen = e.getScreenPosition();
+                    return;
+                }
+                view->mouseDown(e.getEventRelativeTo(view));
+                return;
+            }
+        }
+
         // Preset curve toggle: the pitch/stretch/mode badges in the name bar
         // act as the button. Consume the click so it does not start a drag.
         if (onPresetCurveToggle && !presetBadgeHitArea_.isEmpty()
@@ -453,6 +546,18 @@ namespace ArrangementEditor
             onPresetCurveToggle();
             m_activeZone = Zone::VolumeBtn; // marks the gesture as consumed
             return;
+        }
+
+        if (DAW::ApexPointerPolicy::isDirect(e) && (z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn))
+        {
+            if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
+            {
+                m_headerTouchPending = true;
+                m_headerTouchEpoch = view->getTouchGestureEpoch();
+                m_headerTouchSource = e.source.getIndex();
+                m_activeZone = z;
+                return;
+            }
         }
 
         // Volume / Mute buttons â†’ fire callback and consume
@@ -522,6 +627,10 @@ namespace ArrangementEditor
         // it conflicted with the expected waveform interactions. The dedicated
         // gain handle remains the way to adjust clip gain.
 
+        // A locked clip remains selectable but its edge and fade controls
+        // cannot mutate the underlying source window.
+        if (m_model->locked && z != Zone::None) return;
+
         // Fade / resize handles begin an interactive edit
         if (z != Zone::None)
         {
@@ -556,6 +665,41 @@ namespace ArrangementEditor
 
     void ClipRenderCore::mouseDrag(const juce::MouseEvent& e)
     {
+        if (m_cancelledPointerEdit) return;
+        if (m_toolTapPending)
+        {
+            if (m_toolTapMode == (int)EditorTool::Split && m_touchBlade.active)
+            {
+                auto* view = findParentComponentOfClass<ArrangementViewCore>();
+                if (!view || view->getTouchGestureEpoch() != m_toolTapEpoch || view->getToolState().getActiveTool() != EditorTool::Split
+                    || s_viewOnlyMode.load(std::memory_order_relaxed))
+                    m_touchBlade.cancel();
+                else m_touchBlade.move(e.source.getIndex(),e.getScreenX(),e.getScreenY());
+                if (m_touchBlade.active && m_model && view)
+                {
+                    const auto p = view->getLocalPoint(nullptr,juce::Point<int>(m_touchBlade.aimX,e.getScreenY()));
+                    const auto time = view->snapTimeToGrid(view->screenXToTime(p.x));
+                    const int x = juce::roundToInt((time-m_model->startTime)*view->getZoom().getPixelsPerSecond());
+                    m_bladePreviewX.store(juce::jlimit(0,juce::jmax(0,getWidth()-1),x),std::memory_order_relaxed);
+                }
+                else { m_toolTapCancelled = true; m_bladePreviewX.store(-1,std::memory_order_relaxed); }
+                repaint(); return;
+            }
+            if (m_toolTapMode == (int)EditorTool::TimeScrub)
+            {
+                if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
+                    if (!s_viewOnlyMode.load(std::memory_order_relaxed)
+                        && view->getTouchGestureEpoch() == m_toolTapEpoch
+                        && view->getToolState().getActiveTool() == EditorTool::TimeScrub)
+                        view->mouseDrag(e.getEventRelativeTo(view));
+                return;
+            }
+            if (!TouchNavigationMath::withinTapSlop(m_toolTapScreen.x,m_toolTapScreen.y,
+                e.getScreenPosition().x,e.getScreenPosition().y))
+                m_toolTapCancelled = true;
+            return;
+        }
+        if (m_headerTouchPending) return;
         if (m_touchMenuPending && ! TouchNavigationMath::withinTapSlop(
                 m_touchMenuDownScreen.x, m_touchMenuDownScreen.y,
                 e.getScreenPosition().x, e.getScreenPosition().y))
@@ -585,6 +729,7 @@ namespace ArrangementEditor
             return;
         }
 
+        if (m_model->locked) return;
         const double pps     = juce::jmax(1.0, m_zoom.getPixelsPerSecond());
         // Use SCREEN x for the drag delta. Left-edge trim calls setBounds() on
         // this component every frame (the clip's left edge / local origin moves),
@@ -783,6 +928,61 @@ namespace ArrangementEditor
 
     void ClipRenderCore::mouseUp(const juce::MouseEvent& e)
     {
+        if (m_cancelledPointerEdit) return;
+        if (m_toolTapPending)
+        {
+            m_toolTapPending = false;
+            if (m_toolTapMode == (int)EditorTool::Split && m_touchBlade.active)
+            {
+                const int aim = m_touchBlade.aimX;
+                const bool cut = m_touchBlade.release(e.source.getIndex(),e.getScreenY());
+                m_bladePreviewX.store(-1,std::memory_order_relaxed); repaint();
+                auto* view = findParentComponentOfClass<ArrangementViewCore>();
+                if (cut && view && m_model && !m_model->locked && !s_viewOnlyMode.load(std::memory_order_relaxed)
+                    && view->getTouchGestureEpoch() == m_toolTapEpoch && view->getToolState().getActiveTool() == EditorTool::Split)
+                {
+                    const auto p = view->getLocalPoint(nullptr,juce::Point<int>(aim,e.getScreenY()));
+                    const auto time = view->snapTimeToGrid(view->screenXToTime(p.x));
+                    const auto snapshot = *m_model;
+                    juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ArrangementViewCore>(view),snapshot,time]
+                    { if (safe) safe->performSplit(snapshot,time); });
+                }
+                return;
+            }
+            if (m_toolTapMode == (int)EditorTool::TimeScrub) return;
+            if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
+                if (!m_toolTapCancelled && !s_viewOnlyMode.load(std::memory_order_relaxed)
+                    && view->getTouchGestureEpoch() == m_toolTapEpoch
+                    && (int)view->getToolState().getActiveTool() == m_toolTapMode
+                    && TouchNavigationMath::withinTapSlop(m_toolTapScreen.x,m_toolTapScreen.y,
+                        e.getScreenPosition().x,e.getScreenPosition().y))
+                {
+                    // A short tap on a narrow clip must not edit the adjacent
+                    // clip just because the finger drifted across its edge.
+                    const auto event = e.getEventRelativeTo(view);
+                    const auto* target = view->findClipAt(event.getPosition());
+                    if (target != nullptr && target->id == m_clipId)
+                        view->mouseDown(event);
+                }
+            return;
+        }
+        if (m_headerTouchPending)
+        {
+            const auto zone = m_activeZone;
+            m_headerTouchPending = false;
+            m_activeZone = Zone::None;
+            auto* view = findParentComponentOfClass<ArrangementViewCore>();
+            if (view && !s_viewOnlyMode.load(std::memory_order_relaxed)
+                && e.source.getIndex() == m_headerTouchSource
+                && view->getTouchGestureEpoch() == m_headerTouchEpoch
+                && !e.mouseWasDraggedSinceMouseDown() && hitTestZone(e.getPosition()) == zone)
+            {
+                if (zone == Zone::VolumeBtn && onVolumeButtonClicked) onVolumeButtonClicked();
+                else if (zone == Zone::MuteBtn && onMuteButtonClicked) onMuteButtonClicked();
+                else if (zone == Zone::SoloBtn && onSoloButtonClicked) onSoloButtonClicked();
+            }
+            return;
+        }
         const auto* touchView = findParentComponentOfClass<ArrangementViewCore>();
         const bool requestTouchMenu = m_touchMenuPending
             && touchView != nullptr && touchView->getTouchGestureEpoch() == m_touchMenuGestureEpoch
@@ -889,22 +1089,46 @@ namespace ArrangementEditor
         const juce::Colour bodyCol   = ClipBodyColourCore::resolveClipBodyColour(
             m_model->trackColour, m_selected, m_model->muted, m_hovered, overrideColour);
 
-        // Body
+        const auto dirty = g.getClipBounds().getIntersection(getLocalBounds());
+        const bool insideStraightEdges = dirty.getX() >= 5 && dirty.getRight() <= getWidth() - 5;
+
+        // Large zoomed clips usually cross the whole viewport. Inside the
+        // straight edges, the body and header occupy ordinary rectangles.
         g.setColour(bodyCol);
-        g.fillRoundedRectangle(b, 4.f);
+        if (insideStraightEdges)
+            g.fillRect(dirty);
+        else
+            g.fillRoundedRectangle(b, 4.f);
 
         // Header strip (solid colour, same as clip colour)
-        juce::Rectangle<float> header(b.getX(), b.getY(), b.getWidth(), (float)kNameH);
-        g.setColour(headerCol);
-        g.fillRect(header);
-        // Round top corners only
-        g.fillRoundedRectangle(header, 4.f);
-        // Square bottom of header
-        g.fillRect(header.withTrimmedTop(4.f));
+        juce::Rectangle<float> header(b.getX(), b.getY(), b.getWidth(), (float)clipHeaderHeight());
+        if (dirty.getY() < clipHeaderHeight())
+        {
+            const auto visibleHeader = header.getIntersection(dirty.toFloat());
+            g.setColour(headerCol);
+            g.fillRect(visibleHeader);
+            if (insideStraightEdges)
+                g.fillRect(visibleHeader);
+            else
+                g.fillRoundedRectangle(header, 4.f);
+            g.fillRect(visibleHeader.withTop(juce::jmax(4.f, visibleHeader.getY())));
+        }
 
         // Border
         g.setColour(fromU32(Col::border));
-        g.drawRoundedRectangle(b.reduced(0.5f), 4.f, 1.f);
+        if (insideStraightEdges)
+        {
+            const auto left = static_cast<float>(dirty.getX());
+            const auto right = static_cast<float>(dirty.getRight());
+            if (dirty.getY() == 0)
+                g.drawHorizontalLine(0, left, right);
+            if (dirty.getBottom() == getHeight())
+                g.drawHorizontalLine(getHeight() - 1, left, right);
+        }
+        else
+        {
+            g.drawRoundedRectangle(b.reduced(0.5f), 4.f, 1.f);
+        }
     }
 
     void ClipRenderCore::drawWaveform(juce::Graphics& g)
@@ -912,23 +1136,24 @@ namespace ArrangementEditor
         if (!shouldRenderWaveform())
             return;
 
-        const bool metricsActive = TimelinePaintMetrics::active.load(std::memory_order_relaxed);
-        if (metricsActive)
-            TimelinePaintMetrics::waveformDrawCalls.fetch_add(1);
-
-        if (!m_waveformCache->isReady())
+        const auto full = getLocalBounds();
+        const auto dirty = g.getClipBounds().getIntersection(full.withTrimmedTop(clipHeaderHeight()));
+        if (dirty.isEmpty())
             return;
 
-        // Thread-safe peak access: lock to prevent race with background waveform generation
-        juce::CriticalSection::ScopedLockType lock(m_waveformCache->getPeaksLock());
-
-        auto& peaks = m_waveformCache->getPeaks();
-        if (peaks.minPeaks.empty() || peaks.maxPeaks.empty())
+        // Immutable ownership survives a background cache refresh; render
+        // only the current visible waveform columns without holding peaksLock_.
+        const auto peaksSnapshot = m_waveformCache->getPeaksSnapshot();
+        if (!peaksSnapshot)
+            return;
+        const auto& peaks = *peaksSnapshot;
+        const auto& minimums = peaks.minimums();
+        const auto& maximums = peaks.maximums();
+        if (!peaks.valid || minimums.empty() || maximums.empty())
             return;
 
         // Waveform area starts BELOW the name bar so they never overlap.
-        const auto  full      = getLocalBounds();
-        const float areaTop   = (float)(full.getY() + kNameH);
+        const float areaTop   = (float)(full.getY() + clipHeaderHeight());
         const float areaBot   = (float)full.getBottom();
         const float areaH     = areaBot - areaTop;
         if (areaH < 4.f) return;
@@ -937,79 +1162,35 @@ namespace ArrangementEditor
         const float halfHeight = areaH * 0.42f;
         const float clipW     = (float)full.getWidth();
 
-        // â”€â”€ Stretch-aware peak mapping â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        //
-        // The peaks array represents the source audio at 1:1.
-        // We map each output pixel â†’ source peak index accounting for:
-        //
-        //   Mode 0 Resample +12st: clip plays 2x speed â†’ source window is
-        //     compressed into half the visual width â†’ peaks are stretched
-        //     across full width (we show more source material per pixel).
-        //
-        //   Mode 1 Stretch 200%: clip visual is 2x wide, source material
-        //     is spread across double â†’ peaks are compressed (each pixel
-        //     shows less source).
-        //
-        //   Mode 2 PitchOnly: duration unchanged â†’ 1:1 mapping.
-        //
-        // Formula:
-        //   Unified pitch: pitch does not change arrangement duration.
-        //   Stretch remains the only timeline/waveform density control.
-        //   peakIndex = outputPixel * readRatio / clipW * numPeaks
-        //
-        // This makes the waveform look correct relative to what you hear.
-
-        const auto& tp   = m_model->timePitch;
-        const int   mode = static_cast<int>(tp.mode);
-
-        double readRatio = 1.0;
-        if (mode == 2) // PitchOnly: duration unchanged
-        {
-            readRatio = 1.0;
-        }
-        else // Stretch / Vocal / unified pitch / etc.
-        {
-            // stretch > 1 = slower = expanded peaks spread over more pixels
-            // readRatio < 1 means we read fewer source samples per pixel
-            readRatio = (tp.stretchRatio > 0.001) ? 1.0 / tp.stretchRatio : 1.0;
-        }
-
-        const int totalPeaks = (int)peaks.minPeaks.size();
-        if (totalPeaks <= 0)
+        // The component width already includes the timeline stretch. Map the
+        // complete retained source interval across that width exactly once.
+        // Applying 1/stretch here again shifts or truncates its transients.
+        const int totalPeaks = static_cast<int>(std::min(minimums.size(), maximums.size()));
+        const double samplesPerPeak = peaks.sourceSamplesPerPeak();
+        if (totalPeaks <= 0 || !std::isfinite(samplesPerPeak) || samplesPerPeak <= 0.0)
             return;
+        const double totalSamples = peaks.totalSamples > 0
+            ? static_cast<double>(peaks.totalSamples) : totalPeaks * samplesPerPeak;
+        const double sourceRate = peaks.sourceSampleRate > 0.0 ? peaks.sourceSampleRate : 44100.0;
+        const double offset = m_model->sourceOffset * sourceRate;
+        if (!std::isfinite(offset) || !std::isfinite(m_model->length))
+            return;
+        double firstSample = std::max({0.0, offset, static_cast<double>(m_model->sourceStartSample)});
+        double lastSample = m_model->sourceEndSample > 0
+            ? std::min(totalSamples, static_cast<double>(m_model->sourceEndSample)) : totalSamples;
+        const double used = std::min(lastSample - firstSample, std::max(0.0, m_model->length) * sourceRate);
+        if (used <= 0.0)
+            return;
+        if (m_model->reversed) firstSample = lastSample - used;
+        else lastSample = firstSample + used;
+        const double firstPeak = std::clamp(firstSample / samplesPerPeak, 0.0, static_cast<double>(totalPeaks));
+        const double endPeak = std::clamp(lastSample / samplesPerPeak, firstPeak, static_cast<double>(totalPeaks));
+        const int visibleStartPeak = std::clamp(static_cast<int>(std::floor(firstPeak)), 0, totalPeaks - 1);
+        const int lastPeak = std::clamp(static_cast<int>(std::ceil(endPeak)) - 1, visibleStartPeak, totalPeaks - 1);
+        const int visiblePeakCount = lastPeak - visibleStartPeak + 1;
 
-        int visibleStartPeak = 0;
-        int visiblePeakCount = totalPeaks;
-        if (peaks.samplesPerPeak > 0)
-        {
-            int64_t visibleStartSample = m_model->sourceStartSample;
-            int64_t visibleEndSample = m_model->sourceEndSample;
-
-            if (visibleEndSample <= visibleStartSample)
-            {
-                const double sourceRate = peaks.sourceSampleRate > 0.0 ? peaks.sourceSampleRate : 44100.0;
-                visibleStartSample = (int64_t)std::llround(juce::jmax(0.0, m_model->sourceOffset) * sourceRate);
-                visibleEndSample = visibleStartSample + (int64_t)std::llround(juce::jmax(0.0, m_model->length) * sourceRate);
-            }
-
-            if (peaks.totalSamples > 0)
-            {
-                visibleStartSample = juce::jlimit((int64_t)0, peaks.totalSamples - 1, visibleStartSample);
-                visibleEndSample = juce::jlimit(visibleStartSample + 1, peaks.totalSamples, visibleEndSample);
-            }
-
-            if (visibleEndSample > visibleStartSample)
-            {
-                visibleStartPeak = juce::jlimit(0, totalPeaks - 1,
-                    (int)(visibleStartSample / (int64_t)peaks.samplesPerPeak));
-                const int visibleEndPeak = juce::jlimit(visibleStartPeak + 1, totalPeaks,
-                    (int)std::ceil((double)visibleEndSample / (double)peaks.samplesPerPeak));
-                visiblePeakCount = juce::jmax(1, visibleEndPeak - visibleStartPeak);
-            }
-        }
-
-        if (metricsActive)
-            TimelinePaintMetrics::waveformPeaksWalked.fetch_add(static_cast<uint64_t>(visiblePeakCount));
+        TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformPeaksWalked,
+                                  static_cast<uint64_t>(visiblePeakCount));
 
         // â”€â”€ Visual gain/fade multipliers (REALTIME, NO CACHE REGEN) â”€â”€â”€â”€â”€â”€
         // This is the KEY FIX:
@@ -1021,37 +1202,26 @@ namespace ArrangementEditor
 
         const float clipGainLinear = m_model->gain; // already in linear 0..4
 
-        // For fade visual: clip length in samples at the engine rate
-        // (cancels against clipLengthSamples for pixel mapping; previously
-        // hardcoded 44.1k as "approximation for visual").
+        // Both Main and alternate lanes use the engine fade shapes over the
+        // processed project duration. Sample the centre of each pixel column,
+        // not the unstretched source position; reverse changes the source
+        // window but never reverses the project-time gain envelope.
         const double visualSampleRate = engineSampleRate_;
-        const int64_t clipLengthSamples = (int64_t)std::llround(m_model->length * visualSampleRate);
-        const int64_t fadeInSamp  = m_model->fadeInSamples(visualSampleRate);
+        const double visualLengthSamples = m_model->visualLength() * visualSampleRate;
+        if (!std::isfinite(visualLengthSamples) || visualLengthSamples <= 0.0)
+            return;
+        const int64_t clipLengthSamples = (int64_t)std::llround(visualLengthSamples);
+        const int64_t fadeInSamp = m_model->fadeInSamples(visualSampleRate);
         const int64_t fadeOutSamp = m_model->fadeOutSamples(visualSampleRate);
-
-        // Helper: compute fade gain for a given pixel position
-        auto getFadeGainAtPixel = [&](int px) -> float
+        const bool hasFade = fadeInSamp > 0 || fadeOutSamp > 0;
+        const bool reversed = m_model->reversed;
+        const auto getFadeGainAtPixel = [&](int px) -> float
         {
-            if (clipLengthSamples < 1) return 1.f;
-
-            // Map pixel â†’ sample position in clip
-            const int64_t samplePos = (int64_t)std::llround(
-                ((double)px / clipW) * clipLengthSamples);
-
-            float fadeGain = 1.f;
-
-            // Fade in
-            if (fadeInSamp > 0 && samplePos < fadeInSamp)
-                fadeGain *= (float)samplePos / (float)fadeInSamp;
-
-            // Fade out
-            if (fadeOutSamp > 0 && samplePos > (clipLengthSamples - fadeOutSamp))
-            {
-                const int64_t fromEnd = clipLengthSamples - samplePos;
-                fadeGain *= (float)fromEnd / (float)fadeOutSamp;
-            }
-
-            return juce::jlimit(0.f, 1.f, fadeGain);
+            return DAW::PlaylistWaveformGeometryCore::fadeGain(
+                (static_cast<double>(px) + 0.5) / clipW * clipLengthSamples,
+                clipLengthSamples, fadeInSamp, fadeOutSamp,
+                static_cast<int>(m_model->fadeInCurve),
+                static_cast<int>(m_model->fadeOutCurve));
         };
 
         // Waveform follows the TRACK colour (canonical authority â€” mirrored
@@ -1072,42 +1242,53 @@ namespace ArrangementEditor
         //    previous one's range) so the waveform reads as a continuous
         //    shape at any zoom â€” the same approach used by pro editors.
 
-        const double peaksPerPixel = readRatio * (double)visiblePeakCount / (double)clipW;
-        const int    lastPeak      = visibleStartPeak + visiblePeakCount - 1;
+        const double peaksPerPixel = (endPeak - firstPeak) / static_cast<double>(clipW);
 
         // The Graphics clip region already excludes the offscreen part of
         // the component. Avoid walking cached peaks for pixels that cannot
         // possibly be drawn. This matters for wide, zoomed arrangements.
-        const auto dirty = g.getClipBounds();
-        const int startPx = juce::jlimit(0, (int)clipW,
-                                       dirty.getX() - full.getX());
-        const int endPx = juce::jlimit(startPx, (int)clipW,
-                                     dirty.getRight() - full.getX());
+        const int startPx = dirty.getX() - full.getX();
+        const int endPx = dirty.getRight() - full.getX();
+
+        // JUCE explicitly recommends fillRectList() for many same-colour
+        // rectangles. The old path called Graphics::fillRect once PER
+        // waveform column, triggering repeated graphics-context dispatch,
+        // clipping and state machinery during every horizontal pan.
+        // Keep the exact floating-point geometry and envelope; never hide
+        // the waveform while moving. Small 1..11px damage strips avoid
+        // allocating a list when direct rectangles are cheaper.
+        const bool batchColumns = endPx - startPx >= 12;
+        juce::RectangleList<float> waveformColumns;
+        if (batchColumns)
+            waveformColumns.ensureStorageAllocated(endPx - startPx);
+        TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformDrawCalls);
         float prevTop = 0.f, prevBot = 0.f;
         bool  havePrev = false;
 
-        for (int px = startPx; px < endPx; ++px)
+        // Include the preceding column when drawing a partial stripe so
+        // the connected waveform has the same edge as a full paint.
+        for (int px = juce::jmax(0, startPx - 1); px < endPx; ++px)
         {
             // Map output pixel â†’ source peak range
-            const int visualPx = m_model->reversed ? ((int)clipW - 1 - px) : px;
-            const double fStart = (double)visualPx * peaksPerPixel;
+            const int visualPx = reversed ? (full.getWidth() - 1 - px) : px;
+            const double fStart = firstPeak + static_cast<double>(visualPx) * peaksPerPixel;
 
             float rawMin, rawMax;
 
             if (peaksPerPixel >= 1.0)
             {
                 // Aggregate every peak column under this pixel
-                int i0 = visibleStartPeak + (int)fStart;
-                int i1 = visibleStartPeak + (int)std::ceil(fStart + peaksPerPixel) - 1;
+                int i0 = static_cast<int>(std::floor(fStart));
+                int i1 = static_cast<int>(std::ceil(fStart + peaksPerPixel)) - 1;
                 i0 = juce::jlimit(visibleStartPeak, lastPeak, i0);
                 i1 = juce::jlimit(i0, lastPeak, i1);
 
-                rawMin = peaks.minPeaks[(size_t)i0];
-                rawMax = peaks.maxPeaks[(size_t)i0];
+                rawMin = minimums[(size_t)i0];
+                rawMax = maximums[(size_t)i0];
                 for (int i = i0 + 1; i <= i1; ++i)
                 {
-                    rawMin = juce::jmin(rawMin, peaks.minPeaks[(size_t)i]);
-                    rawMax = juce::jmax(rawMax, peaks.maxPeaks[(size_t)i]);
+                    rawMin = juce::jmin(rawMin, minimums[(size_t)i]);
+                    rawMax = juce::jmax(rawMax, maximums[(size_t)i]);
                 }
             }
             else
@@ -1118,17 +1299,17 @@ namespace ArrangementEditor
                 const float  t      = (float)(centre - fl);
 
                 const int ia = juce::jlimit(visibleStartPeak, lastPeak,
-                                            visibleStartPeak + (int)fl);
+                                            static_cast<int>(fl));
                 const int ib = juce::jlimit(visibleStartPeak, lastPeak, ia + 1);
 
-                rawMin = peaks.minPeaks[(size_t)ia]
-                       + (peaks.minPeaks[(size_t)ib] - peaks.minPeaks[(size_t)ia]) * t;
-                rawMax = peaks.maxPeaks[(size_t)ia]
-                       + (peaks.maxPeaks[(size_t)ib] - peaks.maxPeaks[(size_t)ia]) * t;
+                rawMin = minimums[(size_t)ia]
+                       + (minimums[(size_t)ib] - minimums[(size_t)ia]) * t;
+                rawMax = maximums[(size_t)ia]
+                       + (maximums[(size_t)ib] - maximums[(size_t)ia]) * t;
             }
 
             // â”€â”€ APPLY VISUAL TRANSFORMS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-            const float fadeGain  = getFadeGainAtPixel(px);
+            const float fadeGain = hasFade ? getFadeGainAtPixel(px) : 1.0f;
             const float totalGain = clipGainLinear * fadeGain;
 
             const float displayMin = rawMin * totalGain;
@@ -1147,6 +1328,9 @@ namespace ArrangementEditor
             prevBot  = centreY - displayMin * halfHeight;
             havePrev = true;
 
+            if (px < startPx)
+                continue;
+
             // Guarantee at least a hairline so silence still draws a centreline
             if (bot - top < 1.0f)
             {
@@ -1156,15 +1340,29 @@ namespace ArrangementEditor
             }
 
             const float x = (float)(full.getX() + px);
-            g.fillRect(x, top, 1.0f, bot - top);
+            if (batchColumns)
+                waveformColumns.addWithoutMerging({ x, top, 1.0f, bot - top });
+            else
+                g.fillRect(x, top, 1.0f, bot - top);
 
             // Red clipping markers are NOT a source-waveform decoration.
             // ArrangementViewCore now paints only playback-observed output
             // over-0 dBFS markers, so a limiter/gain change clears them on
             // the next listen pass rather than producing false positives.
         }
-
-
+        if (batchColumns && !waveformColumns.isEmpty())
+        {
+            bool rendered = false;
+           #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+            // The benchmark toggles the Android arranger paint changes together.
+            if (juce::isApexAndroidArrangerDamageClippingEnabled())
+                if (auto* software = dynamic_cast<juce::LowLevelGraphicsSoftwareRenderer*>(&g.getInternalContext()))
+                    rendered = software->fillApexWaveformColumns(waveformColumns);
+           #endif
+            if (!rendered)
+                g.fillRectList(waveformColumns);
+            TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformBatchedPaints);
+        }
     }
 
     void ClipRenderCore::drawFades(juce::Graphics& g)
@@ -1174,7 +1372,7 @@ namespace ArrangementEditor
 
         // Keep fade visuals strictly below the header strip so the dim wedge
         // and ramp line never paint over the V/M buttons or clip name.
-        auto b = getLocalBounds().toFloat().withTop((float)kNameH);
+        auto b = getLocalBounds().toFloat().withTop((float)clipHeaderHeight());
         if (b.getHeight() <= 1.f) return;
 
         juce::Colour fadeCol = m_model->colour.brighter(0.2f);
@@ -1225,28 +1423,53 @@ namespace ArrangementEditor
         if (!ArrangementClipLodPolicy::drawClipName(getWidth(), getHeight()))
             return;
 
-        // â”€â”€ Name bar: sits at the very top of the clip, kNameH pixels tall.
+        // â”€â”€ Name bar: sits at the very top of the clip, clipHeaderHeight() pixels tall.
         // A semi-opaque background strip guarantees text never overlaps waveform.
-        // The waveform drawWaveform() starts its bounds at kNameH, so they can
+        // The waveform drawWaveform() starts its bounds at clipHeaderHeight(), so they can
         // never intersect.
         const auto b   = getLocalBounds();
         const int  bx  = b.getX();
         const int  bw  = b.getWidth();
-        const int  textX = bx + (bw >= 82 ? 8 + 2 * kMuteBtnSize + kVolBtnSize
-                                         : bw >= 62 ? 5 + 2 * (kMuteBtnSize + 2)
-                                         : bw >= 44 ? 5 + kMuteBtnSize + 2 : 5);
+        const int  textX = bx + headerLayout().nameX;
         const int  textW = bw - (textX - bx) - 5;
 
         if (textW <= 0)
             return;
 
         // Header is already drawn in drawBackground() with the clip colour.
-        // Just draw the name text on top of the header.
-        auto name = m_model->clipName.empty() ? "(unnamed)" : m_model->clipName;
+        // Cull BEFORE constructing the string or measuring font glyphs.
+        // Use the measured width of the currently cached name, NOT an
+        // arbitrary 300px cap: very long artist/clip labels must remain
+        // visible when the viewport intersects their actual painted text.
+        // updateClipData invalidates the measurement on every rename.
+        const int labelExtent = measuredClipNameWidth > 0
+            ? juce::jmin(textW, measuredClipNameWidth + 4) : textW;
+        if (!g.clipRegionIntersects({ textX, 1, labelExtent, clipHeaderHeight() - 2 }))
+            return;
+        TimelinePaintMetrics::ScopedTimer nameTimer(TimelinePaintMetrics::clipNameDurationNs);
+        const juce::String name(m_model->clipName.empty() ? "(unnamed)" : m_model->clipName);
+        int labelWidth = textW;
+       #if JUCE_ANDROID
+        static const juce::Font font(juce::FontOptions(juce::Font::getDefaultSansSerifFontName(),
+            9.5f, juce::Font::bold).withMetricsKind(juce::TypefaceMetricsKind::legacy));
+       #else
+        static const juce::Font font("Segoe UI", 9.5f, juce::Font::bold);
+       #endif
+        // Keep JUCE's cached glyph layout keyed to the name's width
+        // whenever the entire name fits at the current zoom.
+        if (measuredClipName != name)
+        {
+            measuredClipName = name;
+            measuredClipNameWidth = juce::GlyphArrangement::getStringWidthInt(font, name);
+        }
+        if (measuredClipNameWidth > 0)
+            labelWidth = juce::jmin(textW, measuredClipNameWidth + 4);
+        if (!g.clipRegionIntersects({ textX, 1, labelWidth, clipHeaderHeight() - 2 }))
+            return;
         g.setColour(juce::Colours::white.withAlpha(0.92f));
-        g.setFont(juce::Font("Segoe UI", 9.5f, juce::Font::bold));
-        g.drawText(juce::String(name), textX, 1, textW, kNameH - 2,
-                   juce::Justification::centredLeft, true /*ellipsis*/);
+        g.setFont(font);
+        g.drawText(name, textX, 1, labelWidth, clipHeaderHeight() - 2,
+                   juce::Justification::centredLeft, true);
     }
 
     void ClipRenderCore::drawPitchRateBadges(juce::Graphics& g)
@@ -1254,9 +1477,12 @@ namespace ArrangementEditor
         if (!ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
             return;
 
-        // Badges live inside the name bar (top kNameH pixels), right-aligned.
-        // Order right-to-left: stretch badge, then pitch badge.
-        // This keeps them completely above the waveform area.
+        // Badges live inside the name bar at the right edge. The broad
+        // 300px guard covers even multiple long pitch/stretch labels; do
+        // not set up typefaces for an offscreen edge of a long clip.
+        const auto rightEdge = juce::jmax(0, getWidth() - 300);
+        if (!g.clipRegionIntersects({ rightEdge, 0, getWidth() - rightEdge, clipHeaderHeight() }))
+            return;
 
         const auto& tp   = m_model->timePitch;
         const int   mode = static_cast<int>(tp.mode);
@@ -1305,14 +1531,16 @@ namespace ArrangementEditor
             && getWidth() >= 40;
         int x = bx + getWidth() - (pianoRollVisible ? 28 : 4);
         const int badgeRight = x;
+        const int minBadgeX = headerLayout().nameX;
         const int badgeY = 1;
-        const int badgeH = kNameH - 2;
+        const int badgeH = clipHeaderHeight() - 2;
 
         auto drawBadge = [&](const char* txt, juce::Colour col)
         {
             if (txt[0] == '\0') return;
             const juce::String s(txt);
             const int tw = g.getCurrentFont().getStringWidth(s) + 6;
+            if (x - tw < minBadgeX) return;
             x -= tw;
             // pill background
             g.setColour(col.withAlpha(0.82f));
@@ -1431,8 +1659,9 @@ namespace ArrangementEditor
 
         const juce::Colour handleCol = juce::Colours::white;
 
-        // Fade-in wedge (top-left). Draw the wedge plus a dark outline for
-        // contrast against any waveform colour. No anchor dot.
+        // Fade-in wedge (top-left). On a long clip, do not construct paths
+        // for handles outside the visible damage strip.
+        if (g.clipRegionIntersects(fadeInHandleRect().expanded(2)))
         {
             auto r = fadeInHandleRect().toFloat();
             const float a = highlight(Zone::FadeIn);
@@ -1447,7 +1676,8 @@ namespace ArrangementEditor
             g.fillPath(p);
         }
 
-        // Fade-out wedge (top-right) â€” mirror of the fade-in handle.
+        // Fade-out wedge (top-right) — mirror of the fade-in handle.
+        if (g.clipRegionIntersects(fadeOutHandleRect().expanded(2)))
         {
             auto r = fadeOutHandleRect().toFloat();
             const float a = highlight(Zone::FadeOut);
@@ -1466,11 +1696,13 @@ namespace ArrangementEditor
         // user can find the trim edge, and brighten it on hover/active.
         const float leftAlpha  = highlight(Zone::ResizeLeft);
         const float rightAlpha = highlight(Zone::ResizeRight);
+        if (g.clipRegionIntersects(leftEdgeRect()))
         {
             auto r = leftEdgeRect().toFloat();
             g.setColour(handleCol.withAlpha(leftAlpha * 0.5f + 0.12f));
             g.fillRect(r.withWidth(juce::jmin(3.0f, r.getWidth())));
         }
+        if (g.clipRegionIntersects(rightEdgeRect()))
         {
             auto r = rightEdgeRect().toFloat();
             g.setColour(handleCol.withAlpha(rightAlpha * 0.5f + 0.12f));
@@ -1489,7 +1721,7 @@ namespace ArrangementEditor
         const int textH = 18;
         int x = juce::jlimit(2, juce::jmax(2, getWidth() - textW - 2),
                               (getWidth() - textW) / 2);
-        int y = juce::jmax(kNameH + 2, getHeight() - textH - 4);
+        int y = juce::jmax(clipHeaderHeight() + 2, getHeight() - textH - 4);
         juce::Rectangle<int> r(x, y, textW, textH);
         g.setColour(juce::Colours::black.withAlpha(0.85f));
         g.fillRoundedRectangle(r.toFloat(), 3.f);
@@ -1499,28 +1731,26 @@ namespace ArrangementEditor
 
     void ClipRenderCore::drawVolumeButton(juce::Graphics& g)
     {
-        if (getWidth() < 82
-            || !ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
+        if (visibleHeaderButtons() < 3)
             return; // no overlapping M/S/name on tiny clips
 
-        auto r = volumeButtonRect().toFloat();
+        auto r = volumeButtonRect().toFloat().reduced(1.f,2.f);
         const bool hot = (m_hoveredZone == Zone::VolumeBtn);
 
         g.setColour(juce::Colours::black.withAlpha(hot ? 0.55f : 0.35f));
         g.fillRoundedRectangle(r, 2.f);
 
         g.setColour(juce::Colours::white.withAlpha(hot ? 0.95f : 0.78f));
-        g.setFont(juce::Font("Segoe UI", (float)(kNameH - 6), juce::Font::bold));
+        g.setFont(juce::Font(juce::FontOptions(juce::jmin(14.f, (float)(clipHeaderHeight() - 5)), juce::Font::bold)));
         g.drawText("V", r.toNearestInt(), juce::Justification::centred, false);
     }
 
     void ClipRenderCore::drawMuteButton(juce::Graphics& g)
     {
-        if (getWidth() < 44
-            || !ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
+        if (visibleHeaderButtons() < 1)
             return; // need room for the second pill and a usable lane height
 
-        auto r = muteButtonRect().toFloat();
+        auto r = muteButtonRect().toFloat().reduced(1.f,2.f);
         const bool hot   = (m_hoveredZone == Zone::MuteBtn);
         const bool muted = m_model && m_model->muted;
 
@@ -1532,23 +1762,22 @@ namespace ArrangementEditor
         g.fillRoundedRectangle(r, 2.f);
 
         g.setColour(juce::Colours::white.withAlpha(muted ? 1.0f : (hot ? 0.95f : 0.78f)));
-        g.setFont(juce::Font("Segoe UI", (float)(kNameH - 6), juce::Font::bold));
+        g.setFont(juce::Font(juce::FontOptions(juce::jmin(14.f, (float)(clipHeaderHeight() - 5)), juce::Font::bold)));
         g.drawText("M", r.toNearestInt(), juce::Justification::centred, false);
     }
 
     void ClipRenderCore::drawSoloButton(juce::Graphics& g)
     {
-        if (getWidth() < 62
-            || !ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
+        if (visibleHeaderButtons() < 2)
             return;
-        const auto r = soloButtonRect().toFloat();
+        const auto r = soloButtonRect().toFloat().reduced(1.f,2.f);
         const bool hot = (m_hoveredZone == Zone::SoloBtn);
         g.setColour(m_soloActive ? juce::Colour(0xFFFFCC49)
                                  : juce::Colours::black.withAlpha(hot ? 0.55f : 0.35f));
         g.fillRoundedRectangle(r, 2.0f);
         g.setColour(m_soloActive ? juce::Colours::black
                                  : juce::Colours::white.withAlpha(0.86f));
-        g.setFont(juce::Font("Segoe UI", (float)(kNameH - 6), juce::Font::bold));
+        g.setFont(juce::Font(juce::FontOptions(juce::jmin(14.f, (float)(clipHeaderHeight() - 5)), juce::Font::bold)));
         g.drawText("S", r.toNearestInt(), juce::Justification::centred, false);
     }
 

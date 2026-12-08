@@ -1,0 +1,95 @@
+{
+  "sourceCommit": "51832c8762def62030c83584e7b2be51e9450e48",
+  "sourceTree": "7400cdc99bb814ca3b76b15bb64470fd562f5c90",
+  "workflowUrl": "https://github.com/1993velezpadilla-source/apex/actions/runs/46729110767",
+  "artifactId": 15534834641,
+  "artifactSha256": "89f92aad4c11d6db8d18f607c39205688df53ea53aae6f95ed67950a7c4933c5",
+  "manifestArtifactHashesVerified": true,
+  "evidenceGrade": "diagnostic",
+  "sourceDirtyFlags": {
+    "outerCommit": "51832c8762def62030c83584e7b2be51e9450e48",
+    "outerDirty": true,
+    "applicationCommit": "51832c8762def62030c83584e7b2be51e9450e48",
+    "applicationDirty": true
+  },
+  "testBinarySha256": "4EF355764195790128724E331D714EE2A89B558617F33ADDDEE99CFEF491411B",
+  "fullSuite": {
+    "resultGroups": 1977,
+    "assertionsPassed": 2581757,
+    "assertionsFailed": 0
+  },
+  "renameRegression": {
+    "groups": 8,
+    "passed": 61,
+    "failed": 0,
+    "tests": [
+      {
+        "name": "playlist.wav.rename.history.v1",
+        "subcategory": "WAV dialog forwards through TrackList to checked Undo/Redo without changing Main or Target",
+        "passes": 16,
+        "failures": 0,
+        "messages": []
+      },
+      {
+        "name": "playlist.wav.rename.history.v1",
+        "subcategory": "Duplicate names differing in case are rejected and preserve the existing redo branch",
+        "passes": 9,
+        "failures": 0,
+        "messages": []
+      },
+      {
+        "name": "playlist.wav.rename.history.v1",
+        "subcategory": "Cancelled, blank and unchanged names create no history or mutation notification",
+        "passes": 7,
+        "failures": 0,
+        "messages": []
+      },
+      {
+        "name": "playlist.wav.rename.history.v1",
+        "subcategory": "A changed manifest or audition invalidates an open dialog before dispatch",
+        "passes": 13,
+        "failures": 0,
+        "messages": []
+      },
+      {
+        "name": "playlist.wav.rename.history.v1",
+        "subcategory": "Recording/finalization/export permission is rechecked at dialog completion",
+        "passes": 3,
+        "failures": 0,
+        "messages": []
+      },
+      {
+        "name": "playlist.wav.rename.history.v1",
+        "subcategory": "Playback beginning during rename is rejected by the checked backend",
+        "passes": 5,
+        "failures": 0,
+        "messages": []
+      },
+      {
+        "name": "playlist.wav.rename.history.v1",
+        "subcategory": "Removing the named playlist invalidates the dialog without touching another lane",
+        "passes": 4,
+        "failures": 0,
+        "messages": []
+      },
+      {
+        "name": "playlist.wav.rename.history.v1",
+        "subcategory": "A destroyed TrackList/row cannot dispatch a pending rename",
+        "passes": 4,
+        "failures": 0,
+        "messages": []
+      }
+    ]
+  },
+  "allPlaylistAssertions": {
+    "passed": 4182,
+    "failed": 0
+  },
+  "androidReleaseWorkflow": "https://github.com/1993velezpadilla-source/apex/actions/runs/46729110835",
+  "androidCompileWorkflow": "https://github.com/1993velezpadilla-source/apex/actions/runs/46729111003",
+  "limits": [
+    "No physical Pixel Fold interaction",
+    "No full Pro Tools parity certification",
+    "Diagnostic CI manifest marks source dirty; not a clean-tree release attestation"
+  ]
+}

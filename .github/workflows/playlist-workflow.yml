@@ -1,0 +1,114 @@
+name: Playlist workflow focused Windows regression
+on:
+  push:
+    paths:
+      - '.github/workflows/playlist-workflow.yml'
+      - 'My DAW/DAW_Core/Source/UICore/TrackPlaylist*'
+      - 'My DAW/DAW_Core/Source/UICore/PlaylistWaveform*'
+      - 'My DAW/DAW_Core/Source/UICore/TrackList.h'
+      - 'My DAW/DAW_Core/Source/TrackCore/**'
+      - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ArrangementViewCore.*'
+      - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipCheckedCopyCore.h'
+      - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipRenderCore.*'
+      - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipWaveformCacheCore.*'
+      - 'My DAW/DAW_Core/Tests/Source/Arrangement/PlaylistWorkflowTests.cpp'
+      - 'My DAW/DAW_Core/Source/SoundEngineCore/Playlist*.h'
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioEngine.h'
+      - 'My DAW/DAW_Core/Source/TransportCore/TransportController.*'
+      - 'My DAW/DAW_Core/Source/RecordingCore/RecordingEngine.h'
+      - 'My DAW/DAW_Core/Tests/Source/QuickTrack/TrackCreationInputTests.cpp'
+      - 'My DAW/DAW_Core/Tests/APEXTests.jucer'
+      - 'My DAW/DAW_Core/Scripts/run_apex_tests.ps1'
+      - 'My DAW/DAW_Core/Scripts/publish_test_run.ps1'
+      - 'My DAW/DAW_Core/Scripts/playlist_ci_source.py'
+      - 'My DAW/DAW_Core/Scripts/playlist_v20_qualification.py'
+  pull_request:
+    paths:
+      - '.github/workflows/playlist-workflow.yml'
+      - 'My DAW/DAW_Core/Source/UICore/TrackPlaylist*'
+      - 'My DAW/DAW_Core/Source/UICore/PlaylistWaveform*'
+      - 'My DAW/DAW_Core/Source/UICore/TrackList.h'
+      - 'My DAW/DAW_Core/Source/TrackCore/**'
+      - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ArrangementViewCore.*'
+      - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipCheckedCopyCore.h'
+      - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipRenderCore.*'
+      - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipWaveformCacheCore.*'
+      - 'My DAW/DAW_Core/Tests/Source/Arrangement/PlaylistWorkflowTests.cpp'
+      - 'My DAW/DAW_Core/Source/SoundEngineCore/Playlist*.h'
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioEngine.h'
+      - 'My DAW/DAW_Core/Source/TransportCore/TransportController.*'
+      - 'My DAW/DAW_Core/Source/RecordingCore/RecordingEngine.h'
+      - 'My DAW/DAW_Core/Tests/Source/QuickTrack/TrackCreationInputTests.cpp'
+      - 'My DAW/DAW_Core/Tests/APEXTests.jucer'
+      - 'My DAW/DAW_Core/Scripts/run_apex_tests.ps1'
+      - 'My DAW/DAW_Core/Scripts/publish_test_run.ps1'
+      - 'My DAW/DAW_Core/Scripts/playlist_ci_source.py'
+      - 'My DAW/DAW_Core/Scripts/playlist_v20_qualification.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: playlist-workflow-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  playlist:
+    runs-on: windows-2025
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    timeout-minutes: ${{ matrix.job_timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - configuration: Debug
+            runner_timeout: 300
+            job_timeout: 350
+          - configuration: Release
+            runner_timeout: 120
+            job_timeout: 180
+    defaults:
+      run:
+        shell: powershell
+        working-directory: My DAW/DAW_Core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify clean checkout
+        run: python -B Scripts/playlist_ci_source.py checkout --commit "${{ github.sha }}" --out (Join-Path $env:RUNNER_TEMP 'playlist-checkout.json')
+      - name: Verify validator does not dirty source
+        run: |
+          python -B Scripts/playlist_v20_qualification.py --help
+          if ($LASTEXITCODE -ne 0) { throw 'Validator import smoke failed' }
+          python -B Scripts/playlist_ci_source.py checkout --commit "${{ github.sha }}" --out (Join-Path $env:RUNNER_TEMP 'playlist-checkout.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Validator import modified source' }
+      - name: Prepare pinned JUCE and test projects
+        run: .\Scripts\prepare_ci.ps1
+      - name: Audit prepared source before expensive tests
+        run: python -B Scripts/playlist_ci_source.py prepared --commit "${{ github.sha }}" --baseline (Join-Path $env:RUNNER_TEMP 'playlist-checkout.json') --out (Join-Path $env:RUNNER_TEMP 'playlist-prepared.json')
+      - name: Run arrangement and real playlist UI regressions
+        run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Category APEX.Arrangement -Seed 0xA9E12026 -RunnerTimeoutMinutes ${{ matrix.runner_timeout }}
+      - name: Validate V12.20 experimental qualification evidence
+        run: |
+          $manifests = @(Get-ChildItem -LiteralPath 'evidence/runs/APEX.Arrangement' -Filter manifest.json -Recurse -File)
+          if ($manifests.Count -ne 1) { throw 'Expected one fresh arrangement manifest' }
+          $dir = $manifests[0].Directory.FullName
+          python -B Scripts/playlist_v20_qualification.py $dir --commit "${{ github.sha }}" --configuration "${{ matrix.configuration }}" --out (Join-Path $dir 'playlist-v20-qualification.json') --prepared-source (Join-Path $env:RUNNER_TEMP 'playlist-prepared.json')
+          if ($LASTEXITCODE -ne 0) { throw 'V12.20 functional evidence failed' }
+      - name: Preserve source audit witnesses
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playlist-source-audit-${{ matrix.configuration }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/playlist-checkout.json
+            ${{ runner.temp }}/playlist-prepared.json
+          if-no-files-found: warn
+      - name: Preserve runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playlist-workflow-${{ matrix.configuration }}-${{ github.sha }}
+          path: My DAW/DAW_Core/evidence/runs/
+          if-no-files-found: error

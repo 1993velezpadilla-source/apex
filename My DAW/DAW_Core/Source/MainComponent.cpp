@@ -26,16 +26,38 @@
 #include "VocalTuneCore/ApexTuneIntegrationCore.h"
 #include "RecordingCore/RecordingInputValidityCore.h"
 #include "UICore/QuickSendPopup.h"
+#include "UICore/MobilePanelGeometry.h"
 #include <set>
 #include <algorithm>
 #include <cstdlib>
+#if JUCE_ANDROID
+ #include <android/log.h>
+#endif
 
 namespace
 {
-    // Request a practical multichannel input ceiling so JUCE can expose and
-    // compact the user's active ASIO input pair instead of hard-limiting the
-    // app to channels 1-2.
+    // Android and iPhone share the phone Mixer policy; iPad, Windows and Mac
+    // retain the original dock/desktop presentation.
+    static bool usesPhoneMixerPresentation()
+    {
+       #if JUCE_ANDROID
+        return true;
+       #elif JUCE_IOS
+        return !juce::SystemStats::getDeviceDescription().containsIgnoreCase("iPad");
+       #else
+        return false;
+       #endif
+    }
+
+   #if JUCE_ANDROID
+    // Android's JUCE/Oboe device exposes the OS-negotiated route. Request a
+    // modest channel count rather than asking a phone for 64 inputs; USB
+    // class-compliant devices still expose their actual granted channels.
+    static constexpr int kMaxHardwareInputChannels = 2;
+   #else
+    // Preserve desktop multi-input ASIO recording support on Windows.
     static constexpr int kMaxHardwareInputChannels = 64;
+   #endif
 
     class RealtimeDeviceCallbackGuard
     {
@@ -452,50 +474,87 @@ public:
 
     /** (isVertical, zoomIn) — fired by the corner zoom buttons. */
     std::function<void(bool, bool)> onZoomButton;
+    std::function<void()> onVisibleAreaChanged;
+    std::function<bool(const juce::MouseEvent&, const juce::MouseWheelDetails&)> onZoomWheel;
+
+    void setPhonePresentation(bool phone)
+    {
+        const auto chrome = DAW::mobile::timelineViewportChrome(phone);
+        phonePresentation_ = phone;
+        wheelCarry_.reset();
+        // JUCE must explicitly allow scrolling when its scrollbars are hidden.
+        // Arrangement still drives setViewPosition() for touch navigation.
+        setScrollBarsShown(chrome.showVerticalBar, chrome.showHorizontalBar,
+                           chrome.allowVerticalScrollWithoutBar,
+                           chrome.allowHorizontalScrollWithoutBar);
+        layoutCornerZoomButtons();
+    }
 
     void resized() override
     {
+        // A rotation or viewport resize changes the pixels-per-wheel-unit scale.
+        wheelCarry_.reset();
         juce::Viewport::resized();
         layoutCornerZoomButtons();
     }
 
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
-        // Vertical wheel scrolls lanes; Shift+wheel scrolls horizontally.
-        if (auto* c = getViewedComponent())
+        if (onZoomWheel && onZoomWheel(e, wheel))
+            return;
+        const auto* content = getViewedComponent();
+        if (content == nullptr)
+            return;
+
+        const int contentW = content->getWidth();
+        const int contentH = content->getHeight();
+        wheelCarry_.observeContentSize(contentW, contentH);
+        wheelCarry_.observeContentScale(getPixelsPerSecond ? getPixelsPerSecond() : 0.0,
+                                        getLaneHeight ? getLaneHeight() : 0.0);
+
+        auto scrollAxis = [&](int position, int extent, int view, float delta, double& carry)
         {
-            const int contentW = juce::jmax(1, c->getWidth());
-            const int contentH = juce::jmax(1, c->getHeight());
-
-            const int viewW = juce::jmax(1, getViewWidth());
-            const int viewH = juce::jmax(1, getViewHeight());
-
-            auto pos = getViewPosition();
-
-            const float dx = wheel.deltaX;
-            const float dy = wheel.deltaY;
-
-            const bool shift = e.mods.isShiftDown();
-            const float primary = shift ? dx : dy;
-
-            // Normalize to pixels; keep it feeling consistent across wheel types.
-            const int step = (int)std::lround((float)(shift ? viewW : viewH) * primary * -0.65f);
-
-            if (step != 0)
+            if (DAW::mobile::timelinePhoneWheelBlockedAtEdge(position, extent, view, delta))
             {
-                if (shift)
-                    pos.x = juce::jlimit(0, juce::jmax(0, contentW - viewW), pos.x + step);
-                else
-                    pos.y = juce::jlimit(0, juce::jmax(0, contentH - viewH), pos.y + step);
-
-                setViewPosition(pos);
+                carry = 0.0;
+                return position;
             }
-        }
+            const auto movement = phonePresentation_
+                ? DAW::mobile::timelinePhoneWheelPixelMotion(view, delta, carry)
+                : DAW::mobile::timelineWheelPixelMotion(120.0, delta, carry);
+            const int next = DAW::mobile::timelineWheelClampedPosition(position, extent, view, movement.pixels);
+            carry = DAW::mobile::timelinePhoneWheelBlockedAtEdge(next, extent, view, delta)
+                ? 0.0 : movement.remainder;
+            return next;
+        };
 
-        juce::Viewport::mouseWheelMove(e, wheel);
+        const auto start = getViewPosition();
+        auto next = start;
+        const bool shift = e.mods.isShiftDown();
+        if (phonePresentation_ || shift)
+        {
+            const auto intent = DAW::mobile::timelinePhoneWheelIntent(shift, wheel.deltaX, wheel.deltaY);
+            if (intent.horizontal)
+                next.x = scrollAxis(start.x, contentW, getViewWidth(), intent.delta, wheelCarry_.x);
+            else
+                next.y = scrollAxis(start.y, contentH, getViewHeight(), intent.delta, wheelCarry_.y);
+        }
+        else
+        {
+            next.x = scrollAxis(start.x, contentW, getViewWidth(), wheel.deltaX, wheelCarry_.x);
+            next.y = scrollAxis(start.y, contentH, getViewHeight(), wheel.deltaY, wheelCarry_.y);
+        }
+        if (next != start)
+            setViewPosition(next);
     }
 
 protected:
+    void visibleAreaChanged(const juce::Rectangle<int>&) override
+    {
+        if (onVisibleAreaChanged)
+            onVisibleAreaChanged();
+    }
+
     juce::ScrollBar* createScrollBarComponent(bool isVertical) override
     {
         auto* bar = new TimelineZoomScrollBar(isVertical);
@@ -559,7 +618,8 @@ private:
         const int th = getScrollBarThickness();
         const int btn = th; // square buttons matching scrollbar thickness
 
-        const bool showButtons = hVisible && vVisible && getWidth() > btn * 6 && getHeight() > btn * 6;
+        const bool showButtons = !phonePresentation_ && hVisible && vVisible
+            && getWidth() > btn * 6 && getHeight() > btn * 6;
 
         hZoomInBtn_.setVisible(showButtons);
         hZoomOutBtn_.setVisible(showButtons);
@@ -607,6 +667,8 @@ private:
     TimelineCornerZoomButton vZoomOutBtn_ { false };
     BarListener barListener_;
     bool layoutGuard_ = false;
+    bool phonePresentation_ = false;
+    DAW::mobile::TimelinePhoneWheelCarryState wheelCarry_{};
 };
 
 class TimelineTrackHeightHandle final : public juce::Component
@@ -1064,7 +1126,12 @@ MainComponent::MainComponent()
     // next record and ghost audio on play.
     DAW::CommandManager::getInstance().setUndoRedoBlockedQuery([this]
     {
-        return appCore_.getTransport().isRecording();
+        // The transport REC flag may drop before the writer has finished
+        // flushing and publishing its take/history entry. Export also owns
+        // the render state until the message-thread completion is delivered.
+        return activeExportLifecycleGeneration_ != 0
+            || appCore_.getTransport().isRecording()
+            || appCore_.getRecordingEngine().isRecording();
     });
     appendMainStartupTrace("ctor.after-command-listener");
 
@@ -1125,6 +1192,9 @@ MainComponent::MainComponent()
 
     // Menu bar
     menuBar_ = std::make_unique<DAW::DAWMenuBar>();
+    // APEX phone gets its own 50-unit touch header instead of the desktop
+    // File/Edit/... bar and Windows minimize/maximize/close controls.
+    menuBar_->setPhoneMode(usesPhoneMixerPresentation());
     appendMainStartupTrace("ctor.menu-bar.created");
     menuBar_->setMenuAction("Track", "Add Audio Track", [this]
     {
@@ -1273,6 +1343,14 @@ MainComponent::MainComponent()
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleSettings);
     });
+    menuBar_->setMenuAction("Settings", "Tools: Show Zoom In / Out", [this]
+    {
+        if (transportBar_) transportBar_->setPhoneZoomButtonsVisible(true);
+    });
+    menuBar_->setMenuAction("Settings", "Tools: Hide Zoom In / Out", [this]
+    {
+        if (transportBar_) transportBar_->setPhoneZoomButtonsVisible(false);
+    });
     // Directly accessible from Settings, not buried in the Preferences window.
     menuBar_->setMenuAction("Settings", "Right-click Menu: Radial Wheel", []
     {
@@ -1340,6 +1418,12 @@ MainComponent::MainComponent()
     // Use the single authoritative click state from ApplicationCore.
     clickState_ = &appCore_.getClickState();
     transportBar_ = std::make_unique<DAW::TransportBar>(appCore_.getTransport(), clickState_);
+   #if JUCE_ANDROID
+    transportBar_->setPhoneLayout(true);
+   #elif JUCE_IOS
+    transportBar_->setPhoneLayout(
+        !juce::SystemStats::getDeviceDescription().containsIgnoreCase("iPad"));
+   #endif
     appendMainStartupTrace("ctor.transport-bar.created");
     addAndMakeVisible(transportBar_.get());
 
@@ -1435,13 +1519,22 @@ MainComponent::MainComponent()
     trackList_->onCreatePlaylistRequested = [this](const DAW::TrackID& trackId, bool duplicate)
     {
         if (!playlistPanel_ || !arrangement_) return;
-        if (appCore_.getRecordingEngine().isRecording()
+        if (activeExportLifecycleGeneration_ != 0
+            || appCore_.getRecordingEngine().isRecording()
             || appCore_.getTransport().isRecording())
             return;
         playlistPanel_->createForTrack(trackId, duplicate, appCore_.getCurrentSampleRate());
         arrangement_->setInlinePlaylistPanel(playlistPanel_.get(), trackId);
         resized();
         syncPlaylistTimeline();
+    };
+    trackList_->onRenamePlaylistCheckedRequested = [this](const DAW::TrackID& track,
+        const juce::String& lane, const juce::String& name)
+    {
+        return activeExportLifecycleGeneration_ == 0
+            && !appCore_.getRecordingEngine().isRecording()
+            && !appCore_.getTransport().isRecording()
+            && arrangement_ && arrangement_->editPlaylistChecked(track,{lane},name);
     };
     trackList_->onGetAutoLoopPlaylistsRequested = [this]
     {
@@ -1475,8 +1568,20 @@ MainComponent::MainComponent()
     };
     trackList_->onCanModifyPlaylistsRequested = [this]
     {
-        return !appCore_.getRecordingEngine().isRecording()
+        return activeExportLifecycleGeneration_ == 0
+            && !appCore_.getRecordingEngine().isRecording()
             && !appCore_.getTransport().isRecording();
+    };
+    trackList_->onCanEditPlaylistStructureRequested = [this]
+    {
+        return activeExportLifecycleGeneration_ == 0
+            && !appCore_.getRecordingEngine().isRecording()
+            && !appCore_.getTransport().isRecording()
+            && !appCore_.getTransport().isPlaying();
+    };
+    trackList_->onPlaylistActionRejectedRequested = [](const juce::String& message)
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Playlists",message);
     };
     trackList_->onPlaylistStateChangedRequested = [this](const DAW::TrackID&)
     {
@@ -1485,6 +1590,18 @@ MainComponent::MainComponent()
         if (arrangement_) arrangement_->requestClipRemirror();
         appCore_.getProjectManager().markDirty();
         if (trackList_) trackList_->repaint();
+    };
+    trackList_->onIsBatchPlaylistSelectedRequested = [this](const DAW::TrackID& track,const juce::String& lane)
+    {
+        return playlistPanel_ && playlistPanel_->isBatchSelected(track,lane);
+    };
+    trackList_->onOpenPlaylistTakeMenuRequested = [this](const DAW::TrackID& track,const juce::String& lane,juce::Point<int> point)
+    {
+        if(playlistPanel_) playlistPanel_->openMenuFromTrackHeader(track,lane,point);
+    };
+    trackList_->onSelectPlaylistTakeRequested = [this](const DAW::TrackID& track,const juce::String& lane,juce::ModifierKeys mods)
+    {
+        if(playlistPanel_) playlistPanel_->selectFromTrackHeader(track,lane,mods);
     };
     trackList_->onCanPromotePlaylistTakeRequested =
         [this](const DAW::TrackID& trackId, const juce::String& laneId)
@@ -2138,8 +2255,84 @@ MainComponent::MainComponent()
         appCore_.getAudioFileManager());
     playlistPanel_->canModify = [this]
     {
-        return !appCore_.getRecordingEngine().isRecording()
+        return activeExportLifecycleGeneration_ == 0
+            && !appCore_.getRecordingEngine().isRecording()
             && !appCore_.getTransport().isRecording();
+    };
+    playlistPanel_->canEditStructure = [this]
+    {
+        return activeExportLifecycleGeneration_ == 0
+            && !appCore_.getRecordingEngine().isRecording()
+            && !appCore_.getTransport().isPlaying()
+            && !appCore_.getTransport().isRecording();
+    };
+    playlistPanel_->onRevealTake = [this](int top,int height)
+    {
+        if (!timelineViewport_ || !arrangement_ || !playlistPanel_) return;
+        const auto bounds=arrangement_->getLocalArea(playlistPanel_.get(),juce::Rectangle<int>{0,top,1,height});
+        const auto position=timelineViewport_->getViewPosition();
+        const int available=timelineViewport_->getViewHeight();
+        // Leave the pinned ruler/transport strip clear when revealing a take.
+        const int pinned=80;
+        int y=position.y;
+        if (bounds.getY()<y+pinned) y=bounds.getY()-pinned;
+        else if (bounds.getBottom()>y+available) y=bounds.getBottom()-available;
+        y=juce::jlimit(0,juce::jmax(0,arrangement_->getHeight()-available),y);
+        timelineViewport_->setViewPosition(position.x,y);
+        if (trackList_) trackList_->setScrollOffset(y);
+    };
+    playlistPanel_->onEditChecked = [this](const DAW::TrackID& track,const juce::StringArray& lanes,const juce::String& renameTo)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_ && arrangement_->editPlaylistChecked(track,lanes,renameTo);
+    };
+    playlistPanel_->onCreateChecked = [this](const DAW::TrackID& track,const juce::String& source)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_ && arrangement_->createPlaylistChecked(track,source);
+    };
+    playlistPanel_->onPromoteChecked = [this](const DAW::TrackID& track,
+        const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_ && arrangement_->promotePlaylistRangeChecked(track,source,target,begin,end);
+    };
+    playlistPanel_->onSplitChecked = [this](const DAW::TrackID& track,
+        const juce::String& lane,int64_t cursor)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_
+            && arrangement_->splitAlternatePlaylistClipChecked(track,lane,cursor);
+    };
+    playlistPanel_->onSnapTimelineMove = [this](int64_t original,int64_t requested)->int64_t
+    {
+        return arrangement_ ? arrangement_->snapPlaylistMoveDestination(original,requested) : -1;
+    };
+    playlistPanel_->onTimelineMoveChecked = [this](const DAW::TrackID& track,
+        const juce::String& lane,const DAW::ClipID& id,int64_t from,int64_t to)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_
+            && arrangement_->moveAlternatePlaylistClipChecked(track,lane,id,from,to);
+    };
+    playlistPanel_->onCrossLaneMoveChecked = [this](const DAW::TrackID& track,
+        const juce::String& lane,const juce::String& destination,const DAW::ClipID& id,int64_t from,int64_t to)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_
+            && arrangement_->moveAlternatePlaylistClipToLaneChecked(track,lane,destination,id,from,to);
+    };
+    playlistPanel_->onTrimChecked = [this](const DAW::TrackID& track,
+        const juce::String& lane,int64_t first,int64_t last)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_
+            && arrangement_->trimAlternatePlaylistClipChecked(track,lane,first,last);
+    };
+    playlistPanel_->onMoveChecked = [this](const DAW::TrackID& track,
+        const juce::String& source,const juce::String& target,int64_t begin,int64_t end)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_
+            && arrangement_->movePlaylistRangeChecked(track,source,target,begin,end);
+    };
+    playlistPanel_->onTransferToNewChecked = [this](const DAW::TrackID& track,
+        const juce::String& source,const juce::String& target,int64_t begin,int64_t end,bool duplicate,bool move)
+    {
+        return activeExportLifecycleGeneration_ == 0 && arrangement_
+            && arrangement_->transferPlaylistToNewChecked(track,source,target,begin,end,duplicate,move);
     };
     playlistPanel_->onSelectionChanged = [this]
     {
@@ -2316,7 +2509,12 @@ MainComponent::MainComponent()
         if (!arrangement_ || !trackList_)
             return;
 
-        updateTimelineViewportContentBounds();
+        // The zoom transaction sizes the viewport from its cached song
+        // extent after the lane heights have been updated.
+        if (arrangement_->isApplyingZoom())
+            trackList_->beginTimelineHeightZoom();
+        else
+            updateTimelineViewportContentBounds();
 
         trackList_->setScrollOffset(arrangement_->getVerticalScrollOffset());
 
@@ -2472,7 +2670,23 @@ MainComponent::MainComponent()
     // created its own fallback manager: timeline lanes were empty (no dots to
     // edit) and preset curves written by the view never reached the engine.
     if (arrangement_ && arrangement_->getCore() != nullptr)
-        arrangement_->getCore()->setAutomationManager(&appCore_.getAutomationManager());
+    {
+        auto* core = arrangement_->getCore();
+        core->setAutomationManager(&appCore_.getAutomationManager());
+        core->glueTransportStopped = [this]
+        {
+            return !appCore_.getTransport().isPlaying()
+                && !appCore_.getTransport().isRecording()
+                && !appCore_.getRecordingEngine().isRecording();
+        };
+        core->glueProjectFile = [this] { return appCore_.getProjectManager().getProjectFile(); };
+        core->editVocalTuneIntegration = [this] { return appCore_.getVocalTuneIntegrationPtr(); };
+        core->glueHasVocalTuneState = [this](const DAW::ClipID& id)
+        {
+            auto* integration = appCore_.getVocalTuneIntegrationPtr();
+            return integration != nullptr && integration->hasEditingState(id);
+        };
+    }
 
     // Unified pinned value box: clip edit has first priority; otherwise show
     // the last touched host/VST3 parameter for 3.5 seconds (normalized value).
@@ -2707,8 +2921,25 @@ MainComponent::MainComponent()
                 return false;
             };
         }
-        auto area = getLocalBounds().reduced(80, 60).withSizeKeepingCentre(420, 360);
-        clipPropertiesWindow_->setBounds(area);
+        // Clip Properties also hosts clip-region FX. Keep its close/title
+        // chrome inside the phone safe area, clear of the bottom Transport.
+        // iPad/desktop retain the original floating dialog geometry.
+        if (usesPhoneMixerPresentation())
+        {
+            const auto fit = DAW::mobile::fitPhoneClipProperties(
+                getWidth(), getHeight(), 50 + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0),
+                transportBar_ ? transportBar_->getHeight() : 0);
+            if (fit.window.width > 0 && fit.window.height > 0)
+                clipPropertiesWindow_->setBounds(
+                    fit.window.x, fit.window.y, fit.window.width, fit.window.height);
+            else
+                clipPropertiesWindow_->setBounds({});
+        }
+        else
+        {
+            auto area = getLocalBounds().reduced(80, 60).withSizeKeepingCentre(420, 360);
+            clipPropertiesWindow_->setBounds(area);
+        }
         clipPropertiesWindow_->setVisible(true);
         clipPropertiesWindow_->restoreIfMinimized();
         if (auto it = clipFxPanelOpenByClipId_.find(clipId); it != clipFxPanelOpenByClipId_.end())
@@ -2825,7 +3056,7 @@ MainComponent::MainComponent()
     };
 
     timelineViewport->setViewedComponent(arrangement_.get(), false);
-    timelineViewport->setScrollBarsShown(true, true);
+    timelineViewport->setPhonePresentation(usesPhoneMixerPresentation());
     timelineViewport->setScrollBarThickness(14);
     timelineViewport->setSingleStepSizes(32, 32);
     timelineViewport->getPixelsPerSecond = [this]() -> double
@@ -2859,66 +3090,9 @@ MainComponent::MainComponent()
         const double newThumbSize = juce::jmax(minSz, newEnd - newStart);
         const double zoomRatio    = (double)info.initialThumbSizePixels / newThumbSize;
 
-        if (!info.isVertical)
-        {
-            const double refPps   = juce::jmax(1.0, info.referencePixelsPerSecond);
-            const double newPps   = juce::jlimit(10.0, 4000.0, refPps * zoomRatio);
-            const double vpWidth  = (double)timelineViewport_->getViewWidth();
-
-            // Anchor: the edge that does NOT move stays at the same time position.
-            // Start edge drag ? right side of viewport is anchor.
-            // End edge drag   ? left  side of viewport is anchor.
-            double anchorTime;
-            if (info.isStartEdge)
-                anchorTime = ((double)info.referenceViewX + vpWidth) / refPps;
-            else
-                anchorTime = (double)info.referenceViewX / refPps;
-
-            arrangement_->setPixelsPerSecond(newPps);
-            updateTimelineViewportContentBounds();
-
-            int newViewX;
-            if (info.isStartEdge)
-                newViewX = juce::roundToInt(anchorTime * newPps - vpWidth);
-            else
-                newViewX = juce::roundToInt(anchorTime * newPps);
-
-            const auto va = timelineViewport_->getViewArea();
-            const int maxX = juce::jmax(0, arrangement_->getWidth() - va.getWidth());
-            timelineViewport_->setViewPosition(juce::jlimit(0, maxX, newViewX), va.getY());
-        }
-        else
-        {
-            const double refLaneH  = juce::jmax(1.0, info.referenceLaneHeight);
-            const double newLaneH  = juce::jlimit(24.0, 240.0, refLaneH * zoomRatio);
-            const double vpHeight  = (double)timelineViewport_->getViewHeight();
-
-            double anchorContentY;
-            if (info.isStartEdge)
-                anchorContentY = ((double)info.referenceViewY + vpHeight) / juce::jmax(1.0, refLaneH);
-            else
-                anchorContentY = (double)info.referenceViewY / juce::jmax(1.0, refLaneH);
-
-            arrangement_->setLaneHeight(0, juce::roundToInt(newLaneH));
-            updateTimelineViewportContentBounds();
-
-            int newViewY;
-            if (info.isStartEdge)
-                newViewY = juce::roundToInt(anchorContentY * newLaneH - vpHeight);
-            else
-                newViewY = juce::roundToInt(anchorContentY * newLaneH);
-
-            const auto va = timelineViewport_->getViewArea();
-            const int maxY = juce::jmax(0, arrangement_->getHeight() - va.getHeight());
-            timelineViewport_->setViewPosition(va.getX(), juce::jlimit(0, maxY, newViewY));
-
-            if (trackList_)
-                trackList_->setScrollOffset(timelineViewport_->getViewPositionY());
-        }
-
-        // Force scrollbar repaint so thumb redraws at the new size immediately
-        timelineViewport_->getHorizontalScrollBar().repaint();
-        timelineViewport_->getVerticalScrollBar().repaint();
+        arrangement_->zoomScrollbar(info.isVertical, info.isStartEdge, zoomRatio,
+            { info.referencePixelsPerSecond, info.referenceLaneHeight },
+            { (double)info.referenceViewX, (double)info.referenceViewY });
     };
     // Corner zoom buttons and Ctrl+arrow keyboard zoom share one operation.
     // Zoom keeps the viewport centre anchored — pro-DAW behaviour.
@@ -2926,6 +3100,26 @@ MainComponent::MainComponent()
     {
         applyTimelineZoom(isVertical, zoomIn);
     };
+    timelineViewport->onVisibleAreaChanged = [this] { syncTimelineViewportPosition(); };
+    timelineViewport->onZoomWheel = [this](const auto& event, const auto& wheel)
+    {
+        return arrangement_ && arrangement_->zoomWheel(event, wheel);
+    };
+    arrangement_->onZoomLayout = [this](bool heightChanged) { sizeTimelineContent(heightChanged); };
+    arrangement_->onZoomPresented = [this]
+    {
+        syncTimelineViewportPosition();
+        syncPlaylistTimeline();
+    };
+   #if JUCE_ANDROID
+    arrangement_->onTransportTick = [this]
+    {
+        // The RT transport does NOT fire positionChanged() as recording
+        // progresses. Keep scroll room ahead of the playhead from the
+        // existing message-thread UI timer, not the audio callback.
+        positionChanged(appCore_.getTransport().getPosition());
+    };
+   #endif
     timelineViewport_ = std::move(timelineViewport);
     timelineViewport_->getVerticalScrollBar().addListener(this);
     timelineViewport_->getHorizontalScrollBar().addListener(this);
@@ -3115,6 +3309,7 @@ MainComponent::MainComponent()
     addChildComponent(mixerViewport_);
 
     mixerWindow_ = std::make_unique<DAW::MixerWindow>();
+    mixerWindow_->setPhonePresentation(usesPhoneMixerPresentation());
     mixerWindow_->setContent(&mixerViewport_);
     mixerWindow_->setVisible(true);
     addChildComponent(mixerWindow_.get());
@@ -3128,13 +3323,20 @@ MainComponent::MainComponent()
     mixerWindow_->onCloseClicked = [this]
     {
         mixerWindow_->setVisible(false);
-        if (mixerBubble_) mixerBubble_->setVisible(true);
+        // A phone's persistent Mixer deck replaces the floating desktop
+        // restore bubble. Closing must not reintroduce a draggable desktop orb.
+        if (mixerBubble_) mixerBubble_->setVisible(!usesPhoneMixerPresentation());
         if (slimeSidePanel_ && slimeSidePanel_->isAttached())
             slimeSidePanel_->setVisible(false);
     };
     mixerWindow_->onDragEnded = [this]
     {
         mixerWindowPlaced_ = true;
+        // A drag can end outside the activity without any orientation change.
+        // Re-run phone layout once on release so the Mixer header/close button
+        // cannot remain stranded beyond the visible safe area.
+        if (usesPhoneMixerPresentation())
+            resized();
         cableOverlay_.notifyMotionFinished();
         refreshBubblegumOffscreenState();
     };
@@ -3189,15 +3391,23 @@ MainComponent::MainComponent()
         mixerWindow_->browserOpen = browserChrome_->isVisible();
         mixerWindow_->refreshToolbar();
     };
+   #if JUCE_ANDROID
+    // Android UX: no visible routing cables (including the overlay's profiler).
+    // Keep the component hidden and inert; the real Bubblegum routing/send
+    // engine and its panels continue working without visual cable graphics.
+    // Startup/Loading overlays are already sized in MainComponent::resized().
+    addChildComponent(cableOverlay_);
+   #else
     addAndMakeVisible(cableOverlay_);
-    // Drive offscreen bubble/panel updates at the same 60 Hz cadence as cable motion.
-    cableOverlay_.onTick = [this]() {     if (loadingOverlay_)
-        loadingOverlay_->setBounds(getLocalBounds());
-    if (startupPanel_)
-        startupPanel_->setBounds(getLocalBounds());
-
-    refreshBubblegumOffscreenState();
+    // Preserve the existing Windows presentation/update behavior.
+    cableOverlay_.onTick = [this]() {
+        if (loadingOverlay_)
+            loadingOverlay_->setBounds(getLocalBounds());
+        if (startupPanel_)
+            startupPanel_->setBounds(getLocalBounds());
+        refreshBubblegumOffscreenState();
     };
+   #endif
     addAndMakeVisible(offscreenEndpoint_);
     offscreenEndpoint_.toFront(false);
 
@@ -3959,6 +4169,10 @@ MainComponent::MainComponent()
     browserChrome_->onMoved = [this]
     {
         DBG("[MainComponent] FX browser moved to " + browserChrome_->getBounds().toString());
+        // Apply the phone safe-area clamp immediately on drag release, not
+        // only after the next orientation change or parent resize.
+        if (usesPhoneMixerPresentation())
+            resized();
     };
     addChildComponent(browserChrome_.get());
 
@@ -3997,6 +4211,96 @@ MainComponent::MainComponent()
     };
     transportBar_->onQuickAccessSidePanel = quickAccessSidePanel;
     transportBar_->onQuickAccessFxBrowser = quickAccessFxBrowser;
+    transportBar_->onOpenFloatingMixer = [this]
+    {
+        if (!mixerWindow_) return;
+        mixerWindow_->restoreIfMinimized();
+        mixerWindow_->setVisible(true);
+        mixerWindow_->toFront(false);
+        if (mixerBubble_) mixerBubble_->setVisible(false);
+        // A restored desktop-sized Mixer may exceed a phone's safe area.
+        // Refit only through the existing responsive layout after opening.
+        if (usesPhoneMixerPresentation()) resized();
+    };
+    transportBar_->onOpenBubblegumSends = [this]
+    {
+        if (!bubblegumPanel_ || !mixerPanel_) return;
+        // Open/close through the canonical Bubblegum controller so the
+        // current source, PRE/POST, and routing state stay synchronized.
+        if (mixerPanel_->isBubblegumModeActive())
+            mixerPanel_->deactivateBubblegumMode();
+        else
+        {
+            auto source = mixerPanel_->getSelectedTrackId();
+            auto& tracks = appCore_.getTrackManager();
+            if (source.isEmpty() && tracks.hasMasterTrack())
+                source = tracks.getMasterTrack()->getID();
+            if (source.isNotEmpty())
+                mixerPanel_->activateBubblegumMode(source);
+        }
+    };
+
+    // Mobile Tools selects the real editor modes; Blade is not a one-shot split.
+    transportBar_->phoneActiveTool = [this]() -> juce::String
+    {
+        if (!arrangement_ || !arrangement_->getCore()) return "Select";
+        return ArrangementEditor::toolName(arrangement_->getCore()->getToolState().getActiveTool());
+    };
+    transportBar_->phoneEditingTools = [this]
+    {
+        std::vector<DAW::TransportBar::PhoneToolEntry> entries;
+        if (!arrangement_ || !arrangement_->getCore()) return entries;
+        using Core = ArrangementEditor::ArrangementViewCore;
+        using Tool = ArrangementEditor::EditorTool;
+        juce::Component::SafePointer<Core> core(arrangement_->getCore());
+        const auto active = core->getToolState().getActiveTool();
+        for (const auto tool : {Tool::Select, Tool::Split, Tool::Eraser,
+                                Tool::Draw, Tool::Glue, Tool::Mute, Tool::Stretch, Tool::Zoom, Tool::TimeScrub})
+        {
+            if (tool == Tool::Glue)
+            {
+                entries.push_back({"Glue selected clips", [core] { if (core) core->requestGlueSelected(); }});
+                continue;
+            }
+            auto label = juce::String(ArrangementEditor::toolName(tool));
+            if (tool == Tool::Draw) label = "Draw automation";
+            if (tool == Tool::TimeScrub) label = "Time Scrub (seek)";
+            if (active == tool) label += " (Active)";
+            entries.push_back({label, [core, tool] { if (core) core->getToolState().setActiveTool(tool); }});
+        }
+        entries.push_back({core->getToolState().useTouchBladeSwipe() ? "Split touch: Swipe" : "Split touch: Tap",
+            [core] { if (core) { auto& state=core->getToolState(); state.setTouchBladeSwipe(!state.useTouchBladeSwipe()); } }, true});
+        auto& toolbar = core->getToolbar();
+        entries.push_back({"Snap: " + toolbar.snapLabel(toolbar.getSelectedSnapModeIndex()), [core]
+        {
+            if (!core) return;
+            juce::PopupMenu menu;
+            auto& bar = core->getToolbar();
+            for (int i = 0; i <= 8; ++i)
+                menu.addItem(i + 1, bar.snapLabel(i), true, i == bar.getSelectedSnapModeIndex());
+            menu.showMenuAsync(juce::PopupMenu::Options(), [core](int id)
+            {
+                if (core && id > 0) core->getToolbar().chooseSnapMode(id - 1);
+            });
+        }, true});
+        entries.push_back({core->isHorizontalLocked() ? "Lock X: On" : "Lock X: Off",
+                           [core] { if (core) core->toggleHorizontalLock(); }, true});
+        entries.push_back({core->isViewOnly() ? "Free view: On" : "Free view: Off",
+                           [core] { if (core) core->toggleViewOnly(); }});
+        return entries;
+    };
+    transportBar_->phoneTransportTools = [this]
+    {
+        std::vector<DAW::TransportBar::PhoneToolEntry> entries;
+        if (!arrangement_ || !arrangement_->getCore()) return entries;
+        juce::Component::SafePointer<ArrangementEditor::ArrangementViewCore> core(arrangement_->getCore());
+        auto& toolbar = core->getToolbar();
+        entries.push_back({toolbar.isAutoArmEnabled() ? "Auto arm: On" : "Auto arm: Off",
+                           [core] { if (core) core->getToolbar().toggleAutoArm(); }});
+        entries.push_back({toolbar.isAutoPlaylistEnabled() ? "Auto playlist: On" : "Auto playlist: Off",
+                           [core] { if (core) core->getToolbar().toggleAutoPlaylist(); }});
+        return entries;
+    };
 
     // Wire same quick-access to ArrangementView timeline toolbar
     if (arrangement_)
@@ -4058,7 +4362,19 @@ MainComponent::MainComponent()
     appendMainStartupTrace("ctor.startup-panel.created");
     // Closing the start page is an explicit choice. An in-flight plugin scan
     // must never resurrect it over an active user session.
-    startupPanel_->onDismissed = [this] { startupPanelMayBeShown_ = false; };
+    startupPanel_->onDismissed = [this]
+    {
+        startupPanelMayBeShown_ = false;
+       #if JUCE_ANDROID
+        // Show the genuine movable MixerWindow above the track arranger,
+        // never behind the later-added timeline and taskbar components.
+        if (mixerWindow_ && mixerWindow_->isVisible())
+        {
+            mixerWindow_->toFront(false);
+            if (mixerBubble_) mixerBubble_->setVisible(false);
+        }
+       #endif
+    };
     startupPanel_->onNewProject = [this]
     {
         startupPanel_->dismiss();
@@ -4129,6 +4445,15 @@ MainComponent::MainComponent()
     DAW::StartupProgressCore::reach(65);
     startupPanel_->onRescanPlugins = [this]
     {
+       #if JUCE_ANDROID
+        // Android natively loads built-in APEX processors; Windows plugin
+        // subprocess scanners and VST3 discovery must not run on a phone.
+        juce::AlertWindow::showMessageBoxAsync(
+            juce::MessageBoxIconType::InfoIcon, "APEX Android",
+            "Native APEX effects are available without scanning. "
+            "Desktop VST3 scanning is not available on Android.");
+        return;
+       #endif
         // Don't dismiss startup panel — let user see it close via X or after scan.
         // Route through the dialog so the loading bar receives progress + completion.
         if (scanDialog_)
@@ -4212,7 +4537,7 @@ MainComponent::MainComponent()
     mixerBubble_->setInterceptsMouseClicks(true, true);
     mixerBubble_->onClicked = [this]
     {
-        if (!mixerDocked_)
+            if (!mixerDocked_)
         {
             mixerWindow_->setVisible(true);
             mixerWindow_->restoreIfMinimized();
@@ -4229,8 +4554,9 @@ MainComponent::MainComponent()
     mixerWindow_->onMinimized = [this]
     {
         mixerWindow_->setVisible(false);
-        mixerBubble_->setVisible(true);
-        mixerBubble_->toFront(false);
+        mixerBubble_->setVisible(!usesPhoneMixerPresentation());
+        if (!usesPhoneMixerPresentation())
+            mixerBubble_->toFront(false);
         if (slimeSidePanel_ && slimeSidePanel_->isAttached())
             slimeSidePanel_->setVisible(false);
         resized();
@@ -4241,6 +4567,18 @@ MainComponent::MainComponent()
         if (slimeSidePanel_ && slimeSidePanel_->isAttached())
             slimeSidePanel_->setVisible(true);
     };
+
+   #if JUCE_ANDROID || JUCE_IOS
+    // Phones start on Arrangement with a floating Mixer, never a dock.
+    // iPad keeps its desktop mixer and Matrix presentation.
+    if (usesPhoneMixerPresentation())
+    {
+        mixerDocked_ = false;
+        mixerPanel_->setDockedState(false);
+        mixerWindow_->setVisible(false);
+        mixerBubble_->setVisible(false);
+    }
+   #endif
 
     // Timeline bubble - shows when timeline window is minimized/closed
     timelineBubble_ = std::make_unique<DAW::TimelineBubble>();
@@ -4277,6 +4615,13 @@ MainComponent::MainComponent()
     // Bubblegum V2 floating send panel - lives on MainComponent, not inside mixer
     bubblegumPanel_ = std::make_unique<DAW::BubblegumV2PanelUI>();
     bubblegumPanel_->bind(&appCore_.getBubblegumV2(), &appCore_.getTrackManager());
+   #if JUCE_ANDROID
+    bubblegumPanel_->setPhonePresentation(true);
+   #elif JUCE_IOS
+    // iPad retains the desktop Send Matrix; iPhone gets Sends only.
+    bubblegumPanel_->setPhonePresentation(
+        !juce::SystemStats::getDeviceDescription().containsIgnoreCase("iPad"));
+   #endif
     bubblegumPanel_->onIsMasterSelected = [this]
     {
         auto& mgr = appCore_.getTrackManager();
@@ -5107,13 +5452,20 @@ MainComponent::MainComponent()
     {
         if (mixerDocked_)
         {
-            mixerViewport_.setVisible(!mixerViewport_.isVisible());
+            const bool showMixer = !mixerViewport_.isVisible();
+            mixerViewport_.setVisible(showMixer);
+           #if JUCE_ANDROID
+            // Keep a floating one-tap reopen control only while mixer dock
+            // is closed, without permanently obscuring the arrangement.
+            if (mixerBubble_) mixerBubble_->setVisible(!showMixer && DAW::mobile::desktopRestoreBubbleVisible(usesPhoneMixerPresentation()));
+            if (showMixer) mixerViewport_.toFront(false);
+           #endif
             if (slimeSidePanel_ && slimeSidePanel_->isAttached())
-                slimeSidePanel_->setVisible(mixerViewport_.isVisible());
+                slimeSidePanel_->setVisible(showMixer);
         }
         else
         {
-            if (mixerWindow_->isVisible()) { mixerWindow_->setVisible(false); mixerBubble_->setVisible(true); if (slimeSidePanel_ && slimeSidePanel_->isAttached()) slimeSidePanel_->setVisible(false); }
+            if (mixerWindow_->isVisible()) { mixerWindow_->setVisible(false); mixerBubble_->setVisible(DAW::mobile::desktopRestoreBubbleVisible(usesPhoneMixerPresentation())); if (slimeSidePanel_ && slimeSidePanel_->isAttached()) slimeSidePanel_->setVisible(false); }
             else { mixerWindow_->setVisible(true); mixerWindow_->restoreIfMinimized(); mixerWindow_->toFront(false); mixerBubble_->setVisible(false); if (slimeSidePanel_ && slimeSidePanel_->isAttached()) slimeSidePanel_->setVisible(true); }
         }
         resized();
@@ -5152,14 +5504,46 @@ MainComponent::MainComponent()
     });
 
     juce::Component::SafePointer<MainComponent> safeForAudioInit(this);
-    // The first paint of StartupPanel must not wait behind potentially slow
-    // ASIO device enumeration/initialization. Give the message pump one frame
-    // to present navigation; then initialize the device on the control thread.
-    // Never initialize the JUCE AudioDeviceManager on a worker thread.
+    // The first paint of StartupPanel must not wait behind device
+    // enumeration/initialization. Keep all AudioDeviceManager mutations on
+    // JUCE's message thread. Android must grant RECORD_AUDIO before opening
+    // any input (including USB class-compliant devices).
     juce::Timer::callAfterDelay(150, [safeForAudioInit]
     {
         if (auto* self = safeForAudioInit.getComponent())
         {
+           #if JUCE_ANDROID
+            if (!juce::RuntimePermissions::isGranted(juce::RuntimePermissions::recordAudio))
+            {
+                juce::Logger::writeToLog("[APEX-ANDROID-AUDIO] requesting RECORD_AUDIO before input init");
+                juce::RuntimePermissions::request(juce::RuntimePermissions::recordAudio,
+                    [safeForAudioInit](bool granted)
+                    {
+                        if (auto* main = safeForAudioInit.getComponent())
+                        {
+                            if (granted)
+                            {
+                                appendMainStartupTrace("android-mic-granted.audio-init.begin");
+                                main->initializeSafeStartupAudio();
+                                appendMainStartupTrace("android-mic-granted.audio-init.complete");
+                            }
+                            else
+                            {
+                                // Permission denial must never trigger repeated
+                                // input-device reopen attempts. Output-only
+                                // playback remains available; the user can
+                                // grant microphone permission in Android Settings
+                                // and restart APEX.
+                                juce::Logger::writeToLog("[APEX-ANDROID-AUDIO] RECORD_AUDIO denied; output-only until restart");
+                                main->setAudioChannels(0, 2);
+                                main->cachedEnabledAudioInputChannels_.store(0, std::memory_order_release);
+                                main->appCore_.setHardwareInputChannelCount(0);
+                            }
+                        }
+                    });
+                return;
+            }
+           #endif
             appendMainStartupTrace("audio-init.begin");
             self->initializeSafeStartupAudio();
             appendMainStartupTrace("audio-init.after-setAudioChannels");
@@ -6182,7 +6566,11 @@ void MainComponent::toggleQuickSendMode(const DAW::TrackID& sourceId)
             if (auto* mw = dynamic_cast<DAW::MixerWindow*>(mixerWindow_.get()))
             {
                 mw->restoreIfMinimized();
-                if (mw->getHeight() < DAW::MixerWindow::kMixerMinH)
+                // Quick Send's desktop 800x260 recovery must never enlarge
+                // the phone Mixer beyond its portrait/landscape safe area.
+                if (DAW::mobile::quickSendNeedsDesktopMixerMinimum(
+                        usesPhoneMixerPresentation(), mw->getHeight(),
+                        DAW::MixerWindow::kMixerMinH))
                     mw->setSize(juce::jmax(mw->getWidth(), 800),
                                 DAW::MixerWindow::kMixerMinH);
                 // Force a re-layout of the content viewport. When the window
@@ -6192,6 +6580,9 @@ void MainComponent::toggleQuickSendMode(const DAW::TrackID& sourceId)
                 // The explicit call guarantees the strips (not just the header)
                 // are visible and sized before the user starts clicking.
                 mw->resized();
+                // Restore a valid phone window after opening Quick Send.
+                // The desktop branch retains its existing sizing behavior.
+                if (usesPhoneMixerPresentation()) resized();
             }
         }
         if (mixerPanel_ != nullptr)
@@ -7067,14 +7458,7 @@ void MainComponent::scrollBarMoved(juce::ScrollBar* scrollBar, double /*newRange
     if (timelineViewport_ != nullptr
         && (scrollBar == &timelineViewport_->getHorizontalScrollBar()
             || scrollBar == &timelineViewport_->getVerticalScrollBar()))
-    {
-        if (arrangement_)
-            arrangement_->setViewportScrollOffsets(timelineViewport_->getViewPositionX(), timelineViewport_->getViewPositionY());
-        if (trackList_)
-            trackList_->setScrollOffset(timelineViewport_->getViewPositionY());
-        syncPlaylistTimeline();
         return;
-    }
 
     resized();
 }
@@ -7156,7 +7540,7 @@ void MainComponent::undockMixer()
     mixerWindow_->onCloseClicked = [this]
     {
         mixerWindow_->setVisible(false);
-        if (mixerBubble_) mixerBubble_->setVisible(true);
+        if (mixerBubble_) mixerBubble_->setVisible(DAW::mobile::desktopRestoreBubbleVisible(usesPhoneMixerPresentation()));
         if (slimeSidePanel_ && slimeSidePanel_->isAttached())
             slimeSidePanel_->setVisible(false);
     };
@@ -7166,21 +7550,57 @@ void MainComponent::undockMixer()
 
 void MainComponent::dockMixer()
 {
+   #if JUCE_ANDROID || JUCE_IOS
+    // Android/iPhone only: do not reparent the floating mixer into a dock.
+    // iPad still follows the desktop docking path below.
+    if (usesPhoneMixerPresentation())
+    {
+        if (mixerWindow_)
+        {
+            mixerWindow_->restoreIfMinimized();
+            mixerWindow_->setVisible(true);
+            mixerWindow_->toFront(false);
+        }
+        if (mixerBubble_) mixerBubble_->setVisible(false);
+        return;
+    }
+   #endif
     mixerDocked_ = true;
     mixerPanel_->setDockedState(true);
     addChildComponent(mixerViewport_);
     mixerViewport_.setViewedComponent(mixerPanel_.get(), false);
     mixerViewport_.setVisible(true);
     mixerWindow_->setVisible(false);
-    mixerBubble_->setVisible(false);
+    if (mixerBubble_) mixerBubble_->setVisible(false);
+    // Maintain explicit Android owner of mixer viewport: no phantom
+    // floating mixer window and no hidden parent swallowing touch input.
     resized();
 }
 
 void MainComponent::initializeSafeStartupAudio()
 {
+   #if ! JUCE_ANDROID
+    // The Windows ASIO/SEH device wrapper is deliberately not compiled on
+    // Android. JUCE's AudioDeviceManager supplies Android/USB routing.
     DAW::installSafeAudioDeviceTypes(getOwnedDeviceManager());
+   #endif
     selectSafeStartupAudioDeviceType();
     setAudioChannels(kMaxHardwareInputChannels, 2);
+
+   #if JUCE_ANDROID
+    // USB audio routing belongs to Android/Oboe. The Windows-era repair
+    // workflow can close/reopen the Android stream on the message thread,
+    // starving input dispatch and causing an Application Not Responding.
+    // Capture the negotiated channels once; explicit Audio Settings remains
+    // the path for changing devices. No periodic Windows ASIO/USB repair.
+    const int activeInputs = getEnabledAudioInputChannelCount();
+    cachedEnabledAudioInputChannels_.store(activeInputs, std::memory_order_release);
+    appCore_.setHardwareInputChannelCount(activeInputs);
+    __android_log_print(ANDROID_LOG_INFO, "APEX_ANDROID_BOOT",
+                        "06 Android audio initialized inputs=%d", activeInputs);
+    inputWatchdog_.startTimer(2000);  // heartbeat only, never reopens device
+    return;
+   #endif
 
     if (!repairInvalidCurrentAudioDevice())
     {
@@ -7743,7 +8163,7 @@ void MainComponent::hideBubblegumPanel()
         bubblegumPanel_->hideAnimated();
 
     if (bubblegumOrb_)
-        bubblegumOrb_->setVisible(true);
+        bubblegumOrb_->setVisible(DAW::mobile::desktopRestoreBubbleVisible(usesPhoneMixerPresentation()));
 }
 
 void MainComponent::refreshPinnedValueHint()
@@ -7769,8 +8189,32 @@ void MainComponent::refreshPinnedValueHint()
                                       : (showPlugin ? lastPluginValueHint_ : juce::String()));
 }
 
+#if JUCE_ANDROID && defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
+void MainComponent::enableAndroidGpuPresentation()
+{
+    androidGpuContext_.setRenderer(&androidGpuFrames_);
+    androidGpuContext_.setComponentPaintingEnabled(true);
+    androidGpuContext_.setContinuousRepainting(false);
+    androidGpuContext_.attachTo(*this);
+
+    // Keep the software peer available on devices that cannot start EGL.
+    juce::Component::SafePointer<MainComponent> safe(this);
+    juce::Timer::callAfterDelay(4000, [safe]
+    {
+        if (safe != nullptr && safe->androidGpuFrames_.rendered.load(std::memory_order_relaxed) == 0)
+        {
+            safe->androidGpuContext_.detach();
+            safe->repaint();
+        }
+    });
+}
+#endif
+
 MainComponent::~MainComponent()
 {
+   #if JUCE_ANDROID && defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
+    androidGpuContext_.detach();
+   #endif
     pinnedValueTimer_.stopTimer();
     // 1. Detach listeners first - prevents callbacks into dying objects
     removeKeyListener(this);
@@ -7875,7 +8319,10 @@ void MainComponent::prepareToPlay(int samplesPerBlockExpected, double sampleRate
     {
         if (auto* self = safeThis.getComponent())
             if (self->arrangement_)
+            {
                 self->arrangement_->setEngineSampleRate(sampleRate);
+                self->updateTimelineViewportContentBounds();
+            }
     });
 }
 
@@ -8027,7 +8474,10 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
         rec.sequence = callbackAuditSequence_++;
         rec.startTicks = auditStartTicks;
         rec.durationTicks = auditEndTicks - auditStartTicks;
-        rec.periodTicks = callbackAuditPeriodTicks_;
+        // Use the delivered quantum, not the prepared graph capacity or
+        // requested Oboe queue depth, for the deadline of this callback.
+        rec.periodTicks = computeCallbackPeriodTicks(numSamples, appCore_.getCurrentSampleRate(),
+            static_cast<double>(juce::Time::getHighResolutionTicksPerSecond()));
         // Measured start-to-start interval: distinguishes "APEX exceeded the
         // deadline" from "the driver/OS delivered this callback late".
         rec.intervalTicks = callbackAuditPrevStartTicks_ != 0
@@ -8036,7 +8486,7 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
         callbackAuditPrevStartTicks_ = auditStartTicks;
         rec.numSamples = numSamples;
         rec.streamGeneration = callbackAuditStreamGeneration_;
-        rec.deadlineMiss = (callbackAuditPeriodTicks_ > 0 && rec.durationTicks > callbackAuditPeriodTicks_) ? 1 : 0;
+        rec.deadlineMiss = (rec.periodTicks > 0 && rec.durationTicks > rec.periodTicks) ? 1 : 0;
         // Stage breakdown + spike context captured inside getNextAudioBlock.
         const auto& telemetry = appCore_.getCallbackStageTelemetry();
         rec.stageTicks = telemetry.stageTicks;
@@ -8058,6 +8508,13 @@ void MainComponent::audioDeviceAboutToStart(juce::AudioIODevice* device)
     preparation.blockSize = device != nullptr
         ? juce::jmax(1, device->getCurrentBufferSizeSamples()) : 1;
     preparation.sampleRate = device != nullptr ? device->getCurrentSampleRate() : 44100.0;
+   #if JUCE_ANDROID
+    // Oboe's queue size is not its callback quantum. Preparing a tiny graph
+    // maximum (e.g. 32/96) forces one native callback through many graph
+    // dispatches. Reserve headroom without delaying or accumulating samples.
+    if (device != nullptr && device->getTypeName().containsIgnoreCase("Oboe"))
+        preparation.blockSize = juce::jmax(512, preparation.blockSize);
+   #endif
     preparation.valid = true;
 
     if (audioResourceReleaseState_.isExportOwned())
@@ -8540,6 +8997,16 @@ void MainComponent::drainCallbackAuditRing()
 
 void MainComponent::inputWatchdogTick()
 {
+   #if JUCE_ANDROID
+    // Evidence for device ANRs: this heartbeat stops if JUCE's GUI thread
+    // becomes blocked. Never run the Windows device-reopen watchdog or
+    // sandbox maintenance on Android.
+    __android_log_print(ANDROID_LOG_INFO, "APEX_ANDROID_BOOT",
+                        "UI heartbeat inputs=%d audioCallbacks=%lld",
+                        cachedEnabledAudioInputChannels_.load(std::memory_order_acquire),
+                        static_cast<long long>(audioCallbackTickCounter_.load(std::memory_order_relaxed)));
+    return;
+   #endif
     // ── Callback audit: drain and report from message thread (5-second interval) ──
     if (callbackAuditEnabled_)
     {
@@ -8579,6 +9046,16 @@ void MainComponent::inputWatchdogTick()
                 + " sampleRate=" + juce::String (sampleRate, 1)
                 + " blockSize=" + juce::String (blockSize)
                 + " streamGen=" + juce::String (callbackAuditStreamGeneration_));
+
+            // Separate cumulative ApplicationCore-call totals; these may
+            // include several prepared chunks per delivered device block.
+            const auto shadow = appCore_.getPlaylistShadowTotals();
+            juce::Logger::writeToLog("[APEX-PLAYLIST-SHADOW] scope=application_calls"
+                + juce::String(" outer_blocked=") + juce::String((juce::int64)shadow.outerBlocked)
+                + " known_legacy=" + juce::String((juce::int64)shadow.knownLegacy)
+                + " incomplete=" + juce::String((juce::int64)shadow.incomplete)
+                + " candidate=" + juce::String((juce::int64)shadow.candidate)
+                + " production_enabled=0");
 
             // Slowest-callback forensics: which stage consumed the time and
             // in what session context (transport/tracks/graph generation).
@@ -8643,6 +9120,20 @@ void MainComponent::inputWatchdogTick()
                 root->setProperty ("sampleRate", sampleRate);
                 root->setProperty ("blockSize", blockSize);
                 root->setProperty ("streamGeneration", static_cast<juce::int64> (callbackAuditStreamGeneration_));
+                // Message-thread hardware evidence: observed device identity
+                // and diagnostic totals, not a production activation token.
+                root->setProperty ("deviceType", getOwnedDeviceManager().getCurrentAudioDeviceType());
+                root->setProperty ("deviceName", dev != nullptr ? dev->getName() : juce::String());
+                root->setProperty ("deviceOpen", dev != nullptr && dev->isOpen());
+                root->setProperty ("devicePlaying", dev != nullptr && dev->isPlaying());
+                root->setProperty ("transportPlaying", appCore_.getTransport().isPlaying());
+                root->setProperty ("transportRecording", appCore_.getTransport().isRecording());
+                const auto nativeShadow = appCore_.getPlaylistNativeShadowTotals();
+                root->setProperty ("nativeShadowCallbacks", static_cast<juce::int64>(nativeShadow.callbacks));
+                root->setProperty ("nativeShadowIndependent", static_cast<juce::int64>(nativeShadow.independentCalls));
+                root->setProperty ("nativeShadowStartups", static_cast<juce::int64>(nativeShadow.startupCalls));
+                root->setProperty ("nativeShadowSamples", static_cast<juce::int64>(nativeShadow.startupSamples));
+                root->setProperty ("productionEnabled", false);
 
                 const auto jsonString = juce::JSON::toString (juce::var (root.get()), true);
                 const auto file = juce::File (callbackAuditOutputPath_);
@@ -8799,13 +9290,38 @@ void MainComponent::resized()
     if (loadingOverlay_)
         loadingOverlay_->setBounds(getLocalBounds());
 
+    // Desktop and iPad keep their original layout. Phone transport stays at
+    // the bottom for thumb reach and leaves the Arrangement dominant.
+    const bool phoneLayout = usesPhoneMixerPresentation();
+    const bool compactHeader = phoneLayout && getHeight() >= getWidth()
+        && getHeight() >= 254 && getWidth() >= 220
+        && !DAW::BeatMakingFeaturePolicy::kPianoRollEnabled;
+    if (arrangement_ && arrangement_->getCore()) arrangement_->getCore()->setCompactPhoneHeader(compactHeader);
+    if (trackList_) trackList_->setCompactPhoneHeader(compactHeader);
     if (menuBar_)
-        menuBar_->setBounds(area.removeFromTop(kMenuH));
+        menuBar_->setBounds(area.removeFromTop(phoneLayout ? 50 : kMenuH));
 
-    // Transport lives in the TOP command/control zone (the original APEX shell
-    // design); the bottom belongs to the workspace and the docked mixer.
     if (transportBar_)
-        transportBar_->setBounds(area.removeFromTop(kTransportH));
+    {
+        if (phoneLayout)
+        {
+            const bool portrait = getHeight() >= getWidth();
+            // Preserve the compact landscape fallback. A normal portrait
+            // viewport gets a 44-unit readout header and two 44-unit bottom rows.
+            const bool premiumPortrait = portrait && area.getHeight() >= 204 && area.getWidth() >= 220;
+            transportBar_->setPremiumPhoneHeader(*this,
+                premiumPortrait ? area.removeFromTop(44) : juce::Rectangle<int>{});
+            const int wanted = premiumPortrait ? 88 : (portrait ? 144 : 96);
+            const int available = juce::jmax(0, area.getHeight() - 72);
+            const int actual = juce::jmin(wanted, available);
+            transportBar_->setBounds(area.removeFromBottom(actual));
+        }
+        else
+        {
+            transportBar_->setPremiumPhoneHeader(*this, {});
+            transportBar_->setBounds(area.removeFromTop(kTransportH));
+        }
+    }
 
     if (bubblegumTaskbar_)
         bubblegumTaskbar_->setBounds({});
@@ -8829,7 +9345,15 @@ void MainComponent::resized()
     if (markerBubble_)
         markerBubble_->setBounds(getLocalBounds());
     if (bubblegumOrb_)
-        bubblegumOrb_->setBounds(getWidth() - bubbleSize - 18, 92, bubbleSize, bubbleSize);
+    {
+        // "Sends" lives in the bottom touch transport. The desktop B orb
+        // steals a 54x54 hit area from a narrow phone Arrangement.
+        if (phoneLayout)
+            bubblegumOrb_->setVisible(false);
+        else
+            bubblegumOrb_->setBounds(getWidth() - bubbleSize - 18,
+                                     92, bubbleSize, bubbleSize);
+    }
     if (masterBubble_)
         masterBubble_->setBounds(84, getHeight() - bubbleSize - 76, bubbleSize, bubbleSize);
 
@@ -8844,9 +9368,19 @@ void MainComponent::resized()
     }
 
     auto content = area;
-    if (mixerDocked_ && mixerPanel_)
+    if (mixerDocked_ && mixerPanel_ && mixerViewport_.isVisible())
     {
-        auto mixerArea = content.removeFromBottom(mixerH_);
+       #if JUCE_ANDROID
+        // Device-independent responsive split: reserve timeline working
+        // space while exposing real faders. Do not reserve ANY mixer height
+        // after View > Mixer hides it.
+        const int visibleMixerHeight = juce::jmin(
+            juce::jmax(0, content.getHeight() - 120),
+            juce::jmax(180, juce::roundToInt(content.getHeight() * 0.46)));
+       #else
+        const int visibleMixerHeight = mixerH_;
+       #endif
+        auto mixerArea = content.removeFromBottom(visibleMixerHeight);
         if (monitorSection_)
             monitorSection_->setBounds(mixerArea.removeFromRight(DAW::MonitorSectionUI::kPreferredWidth));
 
@@ -8870,7 +9404,15 @@ void MainComponent::resized()
     }
 
     if (trackListWindow_ && trackListWindow_->isVisible() && trackListW_ > 0 && !trackListWindow_->isMaximized())
-        trackListWindow_->setBounds(content.removeFromLeft(trackListW_));
+    {
+        // Android and iPhone share the compact Track List policy. iPad and
+        // desktop keep the original user-selected width and Matrix workspace.
+        // A tiny split-screen viewport still reserves a sliver for Arrangement.
+        const int trackWidth = phoneLayout
+            ? DAW::mobile::phoneTrackListWidth(trackListW_, content.getWidth())
+            : trackListW_;
+        trackListWindow_->setBounds(content.removeFromLeft(trackWidth));
+    }
 
     if (timelineWindow_)
         timelineWindow_->setBounds(content);
@@ -8879,16 +9421,36 @@ void MainComponent::resized()
 
     if (mixerWindow_ && !mixerDocked_)
     {
-        // Place the floating mixer exactly once, in a SAFE position that never
-        // covers the app header (kMenuH + kTransportH). The MixerWindow ctor
-        // pre-sizes itself, so bounds are never empty — the placed flag (set
-        // by user move/resize and by Reset Size) is the real guard.
-        if (!mixerWindowPlaced_)
+        if (phoneLayout)
         {
-            // Default to six normal strips plus the pinned Master; the user can resize the floating
-            // window freely (the viewport scrolls horizontally for the rest).
-            setDefaultMixerWindowBounds();
+            // On Android/iPhone, preserve manual size and position if they
+            // still fit above the bottom Transport after rotation.
+            const int safeTop = juce::jmin(getHeight() / 3, juce::jmax(50, kMenuH + 8) + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0));
+            const auto fit = DAW::mobile::fitFloatingMixer(
+                getWidth(), getHeight(), safeTop,
+                transportBar_ ? transportBar_->getHeight() : 0);
+            if (fit.safe.width > 0 && fit.safe.height > 0)
+            {
+                const auto current = mixerWindow_->getBounds();
+                const DAW::mobile::PanelBounds currentBounds{
+                    current.getX(), current.getY(),
+                    current.getWidth(), current.getHeight() };
+                if (!mixerWindowPlaced_)
+                    setDefaultMixerWindowBounds();
+                else if (!DAW::mobile::floatingMixerFits(fit, currentBounds))
+                {
+                    // Only an oversized window needs the responsive default.
+                    // A window dragged beyond an edge keeps its manual size.
+                    const auto corrected = DAW::mobile::constrainFloatingMixerPlacement(
+                        fit, currentBounds);
+                    mixerWindow_->setMinimumSize(fit.minimumWidth, fit.minimumHeight);
+                    mixerWindow_->setBounds(corrected.x, corrected.y,
+                                            corrected.width, corrected.height);
+                }
+            }
         }
+        else if (!mixerWindowPlaced_)
+            setDefaultMixerWindowBounds();
     }
 
     if (playlistPanel_ && playlistPanel_->getParentComponent() == this)
@@ -8918,12 +9480,52 @@ void MainComponent::resized()
         syncPlaylistTimeline();
     }
 
+    // After rotation, an open Clip Properties/clip FX dialog must not keep
+    // stale landscape/portrait bounds over the persistent phone Transport.
+    if (phoneLayout && clipPropertiesWindow_ && clipPropertiesWindow_->isVisible())
+    {
+        const auto fit = DAW::mobile::fitPhoneClipProperties(
+            getWidth(), getHeight(), 50 + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0),
+            transportBar_ ? transportBar_->getHeight() : 0);
+        if (fit.window.width > 0 && fit.window.height > 0)
+        {
+            const auto current = clipPropertiesWindow_->getBounds();
+            if (!DAW::mobile::phoneClipPropertiesFits(
+                    fit, { current.getX(), current.getY(),
+                           current.getWidth(), current.getHeight() }))
+                clipPropertiesWindow_->setBounds(
+                    fit.window.x, fit.window.y, fit.window.width, fit.window.height);
+        }
+    }
+
     if (pianoRollWindow_ && pianoRollWindow_->getBounds().isEmpty())
         pianoRollWindow_->setBounds(getLocalBounds().reduced(90, 70));
 
     updateSlimeAttachedPosition();
-    if (browserChrome_ && browserChrome_->isVisible() && !browserChrome_->isMaximized())
-        browserChrome_->setBounds(24, kMenuH + kTransportH + 18, 340, juce::jmin(560, getHeight() - 150));
+    if (pluginBrowser_)
+        pluginBrowser_->setPhonePresentation(phoneLayout);
+    if (browserChrome_)
+        browserChrome_->setPhonePresentation(phoneLayout);
+    if (browserChrome_ && browserChrome_->isVisible()
+        && (phoneLayout || !browserChrome_->isMaximized()))
+    {
+        if (phoneLayout)
+        {
+            // FX Browser must not use desktop's fixed width or top Transport
+            // offset on phones. Leave the persistent bottom Transport clear
+            // through portrait/landscape and split-window resize.
+            const auto current = browserChrome_->getBounds();
+            const auto bounds = DAW::mobile::fitPhonePluginBrowserPlacement(
+                getWidth(), getHeight(), 50 + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0),
+                transportBar_ ? transportBar_->getHeight() : 0,
+                { current.getX(), current.getY(), current.getWidth(), current.getHeight() },
+                browserChrome_->isMaximized());
+            browserChrome_->setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
+        }
+        else
+            browserChrome_->setBounds(24, kMenuH + kTransportH + 18,
+                                     340, juce::jmin(560, getHeight() - 150));
+    }
 
     if (settingsPanel_ && settingsPanel_->isVisible())
         settingsPanel_->setBounds(getLocalBounds().reduced(120, 70));
@@ -8933,10 +9535,28 @@ void MainComponent::resized()
 
     cableOverlay_.setBounds(getLocalBounds());
     offscreenEndpoint_.setBounds(getLocalBounds());
+    if (phoneLayout)
+    {
+        // Keep Bubblegum routing audio intact, but never paint Matrix cables
+        // or desktop-only offscreen routing endpoints over phone controls.
+        cableOverlay_.setVisible(false);
+        offscreenEndpoint_.setVisible(false);
+    }
    #if JUCE_DEBUG
     // Left of the custom title-bar window controls so the overlay never covers
     // the minimize / maximize / close buttons.
     fpsOverlay_.setBounds(getWidth() - 70 - 160, 6, 60, 20);
+   #endif
+
+   #if JUCE_ANDROID || JUCE_IOS
+    if (phoneLayout && bubblegumPanel_)
+    {
+        // The Sends panel shares the same header/Transport reservations as
+        // the floating Mixer and FX Browser, including after phone rotation.
+        bubblegumPanel_->setPhoneSafeInsets(
+            50 + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0), transportBar_ ? transportBar_->getHeight() : 0);
+        bubblegumPanel_->constrainPhonePanelToParent();
+    }
    #endif
 
     refreshBubblegumOffscreenState();
@@ -8946,6 +9566,25 @@ void MainComponent::setDefaultMixerWindowBounds()
 {
     if (!mixerWindow_ || !mixerPanel_)
         return;
+
+   #if JUCE_ANDROID || JUCE_IOS
+    if (usesPhoneMixerPresentation())
+    {
+        // Keep the floating mixer inside the live phone viewport and ABOVE
+        // the persistent bottom Transport. iPad/desktop keep original chrome.
+        const int safeTop = juce::jmin(getHeight() / 3, juce::jmax(50, kMenuH + 8) + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0));
+        const auto fit = DAW::mobile::fitFloatingMixer(
+            getWidth(), getHeight(), safeTop,
+            transportBar_ ? transportBar_->getHeight() : 0);
+        if (fit.window.width <= 0 || fit.window.height <= 0)
+            return;
+        mixerWindow_->setMinimumSize(fit.minimumWidth, fit.minimumHeight);
+        mixerWindow_->setBounds(fit.window.x, fit.window.y,
+                                fit.window.width, fit.window.height);
+        mixerWindowPlaced_ = true;
+        return;
+    }
+   #endif
 
     // The outer frame/title chrome is not part of the Mixer content width.
     // Derive it from the live window rather than duplicating frame constants.
@@ -8985,26 +9624,43 @@ void MainComponent::syncPlaylistTimeline()
     playlistPanel_->followArrangementTimeline(0.0, pps);
 }
 
+void MainComponent::syncTimelineViewportPosition()
+{
+    if (!timelineViewport_ || !arrangement_ || arrangement_->isApplyingZoom())
+        return;
+    const auto origin = timelineViewport_->getViewPosition();
+    arrangement_->setViewportScrollOffsets(origin.x, origin.y);
+    if (trackList_)
+        trackList_->setScrollOffset(origin.y);
+}
+
+void MainComponent::sizeTimelineContent(bool updateHeight)
+{
+    if (!arrangement_ || !timelineViewport_)
+        return;
+    const auto pps = arrangement_->getPixelsPerSecond();
+    const int width = ArrangementEditor::TimelineZoomController::contentWidth(
+        juce::jmax(30.0, lastTimelineContentLengthSeconds_), pps, timelineViewport_->getWidth());
+    int height = arrangement_->getHeight();
+    if (updateHeight)
+    {
+        int contentHeight = arrangement_->getCore() ? arrangement_->getCore()->arrangementContentTop() : 80;
+        const int trackCount = juce::jmax(1, arrangement_->getNumLanes());
+        for (int i = 0; i < trackCount; ++i)
+            contentHeight += arrangement_->getLaneHeight(i);
+        height = juce::jmax(juce::jmax(1, timelineViewport_->getHeight()) + 1, contentHeight);
+    }
+    arrangement_->setSize(width, height);
+}
+
 void MainComponent::updateTimelineViewportContentBounds()
 {
     if (!arrangement_)
         return;
 
-    const auto viewportBounds = timelineWindow_ != nullptr && timelineWindow_->isVisible()
-        ? timelineWindow_->getContentArea()
-        : (timelineViewport_ != nullptr && timelineViewport_->getParentComponent() != nullptr ? timelineViewport_->getBounds() : juce::Rectangle<int>());
-
-    const int viewportW = juce::jmax(1, viewportBounds.getWidth());
-    const int viewportH = juce::jmax(1, viewportBounds.getHeight());
-
-    const int trackCount = juce::jmax(1, arrangement_->getNumLanes());
-    int contentH = 80;
-    for (int i = 0; i < trackCount; ++i)
-        contentH += arrangement_->getLaneHeight(i);
-
-    const auto zoomPxPerSecond = arrangement_->getPixelsPerSecond();
     double projectLengthSeconds = 30.0;
-    const auto sampleRate = juce::jmax(1.0, appCore_.getCurrentSampleRate());
+    // Use the same timebase as the clips, including before audio starts.
+    const auto sampleRate = arrangement_->getEngineSampleRate();
     for (auto* clip : appCore_.getClipManager().getAllClips())
     {
         if (clip == nullptr)
@@ -9017,53 +9673,42 @@ void MainComponent::updateTimelineViewportContentBounds()
     // The timeline must never clamp at the last clip: the playhead and the
     // loop-region end also deserve scroll room, otherwise scrubbing/looping
     // past the material hits a hard scrollbar limit.
-    projectLengthSeconds = juce::jmax(projectLengthSeconds,
-        (double) appCore_.getTransport().getPosition() / sampleRate + 2.0);
+    const double playheadSeconds =
+        (double) appCore_.getTransport().getPosition() / sampleRate;
     const auto loopRange = appCore_.getTransport().getLoopRange();
     projectLengthSeconds = juce::jmax(projectLengthSeconds,
         (double) loopRange.second / sampleRate + 2.0);
+    // Pass only clip/loop extent to the phone runway policy. Including
+    // playhead+2s first would defeat its near-end threshold on every tick.
+    if (usesPhoneMixerPresentation())
+        projectLengthSeconds = DAW::mobile::timelinePhonePlaybackExtentSeconds(
+            projectLengthSeconds, playheadSeconds);
+    else
+        projectLengthSeconds = juce::jmax(projectLengthSeconds, playheadSeconds + 2.0);
     lastTimelineContentLengthSeconds_ = projectLengthSeconds;
 
-    // Content width = zoom * project length, but never below viewportW + 1.
-    // At extreme zoom-out the raw length would shrink under the viewport and
-    // collapse into an empty void with the horizontal scrollbar hidden — the
-    // same way the vertical clamp to viewportH + 1 keeps the vertical bar
-    // alive. Keeping one extra pixel of scroll range means the timeline
-    // always fills the view and the scrollbar never disappears.
-    const int contentW = juce::jmax(viewportW + 1,
-        juce::jmax(4, (int)std::ceil(zoomPxPerSecond * projectLengthSeconds)));
-
-    arrangement_->setSize(contentW, juce::jmax(viewportH + 1, contentH));
-
-    // Force the viewport to re-sync its scrollbar ranges and repaint the thumbs.
-    // JUCE only does this when the view position is set, not on content resize alone.
-    if (timelineViewport_ != nullptr)
-    {
-        const auto cur = timelineViewport_->getViewPosition();
-        const int maxX = juce::jmax(0, contentW    - timelineViewport_->getViewWidth());
-        const int maxY = juce::jmax(0, contentH    - timelineViewport_->getViewHeight());
-        timelineViewport_->setViewPosition(juce::jlimit(0, maxX, cur.x),
-                                           juce::jlimit(0, maxY, cur.y));
-        if (arrangement_)
-            arrangement_->setViewportScrollOffsets(timelineViewport_->getViewPositionX(), timelineViewport_->getViewPositionY());
-        timelineViewport_->getHorizontalScrollBar().repaint();
-        timelineViewport_->getVerticalScrollBar().repaint();
-    }
-
-    if (trackList_)
-        trackList_->setScrollOffset(timelineViewport_ != nullptr ? timelineViewport_->getViewPosition().y : 0);
+    sizeTimelineContent();
+    syncTimelineViewportPosition();
     syncPlaylistTimeline();
 }
 
 void MainComponent::positionChanged(DAW::SamplePosition newPosition)
 {
-    // Grow the timeline scroll extent when the playhead approaches or passes
-    // the current content end (ruler scrubbing, transport commands, looping).
-    // Guarded by the cached length so the viewport bounds are not rebuilt on
-    // every transport tick during playback.
-    const double sampleRate = juce::jmax(1.0, appCore_.getCurrentSampleRate());
+    // The phone starts with a ten-minute virtual timeline instead of the
+    // old 30-second "page". Grow once with two minutes of warning so a long
+    // live recording never encounters the end of the scrollable Viewport.
+    // Do this on the message thread, not in the audio callback.
+    if (!arrangement_)
+        return;
+    const double sampleRate = arrangement_->getEngineSampleRate();
     const double playheadSeconds = (double) newPosition / sampleRate;
-    if (playheadSeconds + 2.0 > lastTimelineContentLengthSeconds_)
+    // Do not repeat an expensive viewport resize at 60 Hz if the transport
+    // reports an invalid/out-of-range position during route or project restore.
+    if (!std::isfinite(playheadSeconds) || playheadSeconds < 0.0 || playheadSeconds > 86400.0)
+        return;
+    const double warning = usesPhoneMixerPresentation()
+        ? DAW::mobile::kTimelinePhoneGrowthWarningSeconds : 2.0;
+    if (playheadSeconds + warning > lastTimelineContentLengthSeconds_)
         updateTimelineViewportContentBounds();
 }
 
@@ -9235,61 +9880,8 @@ bool MainComponent::hasMixerKeyboardFocus() const
 
 void MainComponent::applyTimelineZoom(bool isVertical, bool zoomIn)
 {
-    if (!arrangement_ || !timelineViewport_)
-        return;
-
-    if (!isVertical)
-    {
-        const double oldPps = juce::jmax(1.0, arrangement_->getPixelsPerSecond());
-        const double newPps = juce::jlimit(5.0, 4000.0,
-                                           zoomIn ? oldPps * 1.25 : oldPps / 1.25);
-        if (juce::approximatelyEqual(oldPps, newPps))
-            return;
-
-        const double vpW       = (double) timelineViewport_->getViewWidth();
-        const double centreSec = ((double) timelineViewport_->getViewPositionX()
-                                  + vpW * 0.5) / oldPps;
-
-        arrangement_->setPixelsPerSecond(newPps);
-        updateTimelineViewportContentBounds();
-
-        const int maxX = juce::jmax(0, arrangement_->getWidth()
-                                       - timelineViewport_->getViewWidth());
-        const int newX = juce::jlimit(0, maxX,
-                                      juce::roundToInt(centreSec * newPps - vpW * 0.5));
-        timelineViewport_->setViewPosition(newX, timelineViewport_->getViewPositionY());
-    }
-    else
-    {
-        // The first arranger lane can itself be expanded if there is no
-        // Master track. Zoom the PHYSICAL strip, never strip+all take rows.
-        const double oldLaneH = juce::jmax(1.0,
-                                           (double) arrangement_->getPhysicalTrackHeight());
-        const double newLaneH = juce::jlimit(24.0, 240.0,
-                                             zoomIn ? oldLaneH * 1.15
-                                                    : oldLaneH / 1.15);
-        if (juce::approximatelyEqual(oldLaneH, newLaneH))
-            return;
-
-        const double vpH        = (double) timelineViewport_->getViewHeight();
-        const double centreLane = ((double) timelineViewport_->getViewPositionY()
-                                   + vpH * 0.5) / oldLaneH;
-
-        arrangement_->setLaneHeight(0, juce::roundToInt(newLaneH));
-        updateTimelineViewportContentBounds();
-
-        const int maxY = juce::jmax(0, arrangement_->getHeight()
-                                       - timelineViewport_->getViewHeight());
-        const int newY = juce::jlimit(0, maxY,
-                                      juce::roundToInt(centreLane * newLaneH - vpH * 0.5));
-        timelineViewport_->setViewPosition(timelineViewport_->getViewPositionX(), newY);
-
-        if (trackList_)
-            trackList_->setScrollOffset(timelineViewport_->getViewPositionY());
-    }
-
-    timelineViewport_->getHorizontalScrollBar().repaint();
-    timelineViewport_->getVerticalScrollBar().repaint();
+    if (arrangement_ && timelineViewport_)
+        arrangement_->zoomStep(isVertical, zoomIn);
 }
 
 void MainComponent::parentHierarchyChanged()
@@ -9366,6 +9958,14 @@ void MainComponent::startPluginScanIfNeeded()
     const bool hasCachedPlugins = scanner.getCache().getCount() > 0
         || scanner.getKnownPlugins().getNumTypes() > 0;
     scanStarted_ = true;
+   #if JUCE_ANDROID
+    // On Android there are no desktop VST3 DLLs to enumerate. The old
+    // first-run scan was being scheduled shortly after the startup screen
+    // appeared and could block the UI message thread (ANR). Built-in effects
+    // are registered in the DAW; Android has no auto plugin scan.
+    juce::Logger::writeToLog("[APEX-ANDROID-BOOT] bypass desktop auto plugin scan");
+    return;
+   #endif
     if (hasCachedPlugins)
         return; // Persisted registry is ready; manual Rescan stays available.
 
@@ -9390,6 +9990,296 @@ void MainComponent::startPluginScanIfNeeded()
         appendMainStartupTrace("startPluginScanIfNeeded.after-startScan");
     });
 }
+
+#if JUCE_WINDOWS || (JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK)
+bool MainComponent::prepareTimelineNavigationBenchmark(bool withClip, bool deepZoom, bool reference,
+                                                       TimelineBenchmarkTransport mode, bool retainedViewport,
+                                                       bool rulerReplay)
+{
+    // Benchmark mode only populates a disposable, empty session.
+    if (!arrangement_ || !timelineViewport_ || !timelineWindow_ || !trackList_ || !trackListWindow_)
+        return false;
+    if (!appCore_.getProjectManager().getProjectFile().getFullPathName().isEmpty()
+        || !appCore_.getClipManager().getAllClips().isEmpty())
+        return false;
+    startupPanelMayBeShown_ = false;
+    if (startupPanel_)
+        startupPanel_->dismiss();
+    if (mixerWindow_)
+        mixerWindow_->setVisible(false);
+    timelineWindow_->setVisible(true);
+   #if JUCE_WINDOWS
+    timelineWindow_->setBufferedToImage(reference);
+    trackListWindow_->setBufferedToImage(reference);
+    juce::ignoreUnused(retainedViewport);
+   #elif JUCE_ANDROID
+    arrangement_->getCore()->setViewportPaintCacheEnabled(retainedViewport);
+   #endif
+    trackList_->setDirectHeightZoomPaintForBenchmark(!reference);
+
+   #if JUCE_WINDOWS
+    if (mode == TimelineBenchmarkTransport::Playing)
+    {
+        // Feed the shared engine from the replay's buffer clock. Windows CI
+        // can have no output endpoint. Remove hardware callbacks first.
+        inputWatchdog_.stopTimer();
+        shutdownAudio();
+        cachedEnabledAudioInputChannels_.store(0, std::memory_order_release);
+        prepareToPlay(timelineBenchmarkBlockSize, timelineBenchmarkSampleRate);
+        arrangement_->setEngineSampleRate(timelineBenchmarkSampleRate);
+    }
+   #endif
+
+    auto& tracks = appCore_.getTrackManager();
+    while (tracks.getNumTracks() < 12)
+        if (tracks.createTrack("UI benchmark lane") == nullptr)
+            break;
+
+    if (withClip)
+    {
+        const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getNonexistentChildFile("apex-ui-benchmark", ".wav");
+        auto output = file.createOutputStream();
+        juce::WavAudioFormat format;
+        const double sr = arrangement_ ? arrangement_->getEngineSampleRate() : 44100.0;
+        std::unique_ptr<juce::AudioFormatWriter> writer(output == nullptr ? nullptr
+            : format.createWriterFor(output.release(), sr, 1, 16, {}, 0));
+        if (writer != nullptr)
+        {
+            juce::AudioBuffer<float> block(1, 4096);
+            const int length = (int)(sr * 24.0);
+            bool written = true;
+            for (int start = 0; start < length && written; start += block.getNumSamples())
+            {
+                const int count = juce::jmin(block.getNumSamples(), length - start);
+                for (int i = 0; i < count; ++i)
+                {
+                    const double t = (start + i) / sr;
+                    block.setSample(0, i, (float)(0.7 * std::sin(t * 1382.30076758)
+                        * (0.2 + 0.8 * std::abs(std::sin(t * 2.3)))));
+                }
+                written = writer->writeFromAudioSampleBuffer(block, 0, count);
+            }
+            writer.reset();
+            if (written)
+            {
+                juce::Array<juce::File> files;
+                files.add(file);
+                // The REC navigation replay deliberately starts near 29s
+                // to cross the old bar-15/30s scroll limit. Keep a *regular*
+                // WAV clip visible in that region on a separate, unarmed
+                // track so the benchmark can independently assert that both
+                // imported waveforms and the LIVE recording waveform paint
+                // throughout the pan. Previously the reference WAV ended
+                // at 24s, so the generic waveform assertion failed despite
+                // successful live-take drawing.
+                auto* track = mode == TimelineBenchmarkTransport::Recording
+                    && tracks.getNumTracks() > 1 ? tracks.getTrack(1)
+                    : (tracks.getNumTracks() > 0 ? tracks.getTrack(0)
+                                                : tracks.createTrack("UI benchmark"));
+                const DAW::SamplePosition insertAt = mode == TimelineBenchmarkTransport::Recording
+                    ? static_cast<DAW::SamplePosition>(sr * 28.0) : 0;
+                if (track != nullptr)
+                    DAW::CommandManager::getInstance().execute(
+                        std::make_unique<DAW::ImportAudioFilesCommand>(tracks,
+                            appCore_.getClipManager(), appCore_.getAudioFileManager(),
+                            std::move(files), track->getID(), insertAt, sr));
+            }
+        }
+    }
+    resized();
+    updateTimelineViewportContentBounds();
+    if (deepZoom && arrangement_)
+        arrangement_->getCore()->zoomTo({ 9'000.0, 240.0 }, {});
+    if (rulerReplay)
+    {
+        // At 120 BPM this puts bar 34 at the left and bar 37 at the
+        // right, idling at the same ruler scale in both A/B runs.
+        auto* core = arrangement_->getCore();
+        const auto width = static_cast<double>(timelineViewport_->getViewWidth());
+        const auto pps = width / (2.0 * 3.68);
+        core->zoomTo({ pps, static_cast<double>(core->getZoom().getTrackHeightPx()) }, {});
+        timelineViewport_->setViewPosition(juce::roundToInt(66.0 * pps) - 4, 0);
+        syncTimelineViewportPosition();
+    }
+    TimelinePaintMetrics::reset();
+    TimelinePaintMetrics::active.store(true, std::memory_order_relaxed);
+    if (mode == TimelineBenchmarkTransport::Recording)
+    {
+        const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getNonexistentChildFile("apex-ui-recording", {});
+        auto* track = tracks.getTrack(0);
+        if (track == nullptr || !dir.createDirectory().wasOk())
+            return false;
+        appCore_.getRecordingEngine().setProjectDirectory(dir);
+        track->setInputSource(0, true);
+        track->setArmed(true);
+
+        // Regression for a real user report: at 120 BPM the ruler reaches
+        // bar 15 (~28 seconds), then Android used to clamp horizontal pan
+        // during REC until Stop finalized the audio clip. Start the
+        // disposable emulator take at 29s and pan past the old 30s edge.
+        // Keep the *initial viewport* half a second behind the take start:
+        // at 29.0s the 1.5s warm-up can put all newly grown recording
+        // columns to the left of the viewport after a pan, making a visible-
+        // waveform assertion nondeterministic despite uninterrupted audio.
+        // Starting at 28.5s still crosses the old limit during the gesture
+        // while keeping newly recorded columns in the visible viewport.
+        // Do NOT seek or change any real user session outside benchmark mode.
+        const auto sr = juce::jmax(1.0, arrangement_->getEngineSampleRate());
+        appCore_.getTransport().setPosition(
+            static_cast<DAW::SamplePosition>(sr * 29.0));
+        timelineViewport_->setViewPosition(
+            juce::roundToInt(28.5 * arrangement_->getPixelsPerSecond()), 0);
+        syncTimelineViewportPosition();
+    }
+    repaint();
+    return !withClip || !appCore_.getClipManager().getAllClips().isEmpty();
+}
+
+bool MainComponent::startTimelineNavigationBenchmarkTransport(TimelineBenchmarkTransport mode)
+{
+    auto& transport = appCore_.getTransport();
+    if (mode == TimelineBenchmarkTransport::Recording)
+    {
+        transport.record();
+        return appCore_.getRecordingEngine().isActivelyRecording();
+    }
+    if (mode == TimelineBenchmarkTransport::Playing)
+        transport.play();
+    return true;
+}
+
+juce::var MainComponent::timelineNavigationBenchmarkState(bool finishPhase)
+{
+    auto* state = new juce::DynamicObject();
+    state->setProperty("scrollX", timelineViewport_ ? timelineViewport_->getViewPositionX() : -1);
+    state->setProperty("scrollY", timelineViewport_ ? timelineViewport_->getViewPositionY() : -1);
+    state->setProperty("viewWidth", timelineViewport_ ? timelineViewport_->getViewWidth() : 0);
+    state->setProperty("timelineContentSeconds", lastTimelineContentLengthSeconds_);
+    state->setProperty("timelineContentWidth", arrangement_ ? arrangement_->getWidth() : 0);
+    state->setProperty("pps", arrangement_ ? arrangement_->getPixelsPerSecond() : 0.0);
+    state->setProperty("laneHeight", arrangement_ ? arrangement_->getCore()->getZoom().getTrackHeightPx() : 0);
+    state->setProperty("tracksWindowBuffered",
+        trackListWindow_ && trackListWindow_->getCachedComponentImage() != nullptr);
+    state->setProperty("timelineWindowBuffered",
+        timelineWindow_ && timelineWindow_->getCachedComponentImage() != nullptr);
+    state->setProperty("directRowPaint", trackList_ && trackList_->isDirectHeightZoomPaintForBenchmark());
+    if (const auto* firstRow = trackList_ ? trackList_->getRow(0) : nullptr)
+        state->setProperty("trackHeaderHeight", firstRow->getHeight());
+    state->setProperty("clips", appCore_.getClipManager().getAllClips().size());
+   #if JUCE_WINDOWS
+    if (auto* peer = getPeer())
+        state->setProperty("backend", peer->getAvailableRenderingEngines()[peer->getCurrentRenderingEngine()]);
+   #elif JUCE_ANDROID && defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
+    const auto gpuFrames = androidGpuFrames_.rendered.load(std::memory_order_relaxed);
+    state->setProperty("backend", androidGpuContext_.isAttached() && gpuFrames > 0 ? "OpenGL" : "software");
+    state->setProperty("gpuFrames", gpuFrames);
+   #else
+    state->setProperty("backend", "software");
+   #endif
+    state->setProperty("rebuilds", static_cast<juce::int64>(TimelinePaintMetrics::arrangementRendererRebuilds.load()));
+    state->setProperty("waveformRefreshes", static_cast<juce::int64>(TimelinePaintMetrics::waveformRefreshes.load()));
+    state->setProperty("waveformPaints", static_cast<juce::int64>(TimelinePaintMetrics::waveformDrawCalls.load()));
+    state->setProperty("waveformBatchedPaints", static_cast<juce::int64>(TimelinePaintMetrics::waveformBatchedPaints.load()));
+    state->setProperty("waveformPeaksWalked", static_cast<juce::int64>(TimelinePaintMetrics::waveformPeaksWalked.load()));
+    // A paint() entry alone does not prove that source peaks were ready or visible.
+    // Export the actual visible audio-cache readiness for the Android runtime gauntlet.
+    if (arrangement_ != nullptr)
+    {
+        const auto ready = arrangement_->getCore()->getVisibleWaveformReadinessForDiagnostics();
+        state->setProperty("visibleAudioWaveforms", ready.visibleAudioRenderers);
+        state->setProperty("readyAudioWaveforms", ready.ready);
+    }
+    state->setProperty("liveWaveformPaints", static_cast<juce::int64>(TimelinePaintMetrics::liveRecordingWaveformPaints.load()));
+    state->setProperty("masterPreviewDirtyPixels", static_cast<juce::int64>(TimelinePaintMetrics::masterPreviewDirtyPixels.load()));
+    state->setProperty("masterPreviewUpdateCalls", static_cast<juce::int64>(TimelinePaintMetrics::masterPreviewUpdateCalls.load()));
+    state->setProperty("masterPreviewPaintCalls", static_cast<juce::int64>(TimelinePaintMetrics::masterPreviewPaintCalls.load()));
+    state->setProperty("masterPreviewRepaintCalls", static_cast<juce::int64>(TimelinePaintMetrics::masterPreviewRepaintCalls.load()));
+    state->setProperty("masterPreviewBinsDrawn", static_cast<juce::int64>(TimelinePaintMetrics::masterPreviewBinsDrawn.load()));
+   #if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+    state->setProperty("masterPreviewSuppressedForBenchmark",
+                       juce::isApexAndroidMasterPreviewBenchSuppressed());
+   #endif
+    state->setProperty("scrollClipChecks", static_cast<juce::int64>(TimelinePaintMetrics::arrangementScrollClipIterations.load()));
+    state->setProperty("arrangerReusePixels", static_cast<juce::int64>(TimelinePaintMetrics::arrangerReusePixels.load()));
+    state->setProperty("arrangerRasterPixels", static_cast<juce::int64>(TimelinePaintMetrics::arrangerRasterPixels.load()));
+    state->setProperty("arrangerPreparedPixels", static_cast<juce::int64>(TimelinePaintMetrics::arrangerPreparedPixels.load()));
+    state->setProperty("arrangerCacheCopyPixels", static_cast<juce::int64>(TimelinePaintMetrics::arrangerCacheCopyPixels.load()));
+    state->setProperty("arrangerCacheRebases", static_cast<juce::int64>(TimelinePaintMetrics::arrangerCacheRebases.load()));
+    state->setProperty("scrollEvents", static_cast<juce::int64>(TimelinePaintMetrics::arrangementScrollEvents.load()));
+    auto& transport = appCore_.getTransport();
+    state->setProperty("playing", transport.isPlaying());
+    state->setProperty("recording", transport.isRecording());
+    state->setProperty("playheadFrames", static_cast<juce::int64>(transport.getPosition()));
+   #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+    state->setProperty("framePacing", juce::isApexAndroidFramePacingEnabled());
+    state->setProperty("audioCallbacks", static_cast<juce::int64>(audioCallbackTickCounter_.load(std::memory_order_relaxed)));
+    state->setProperty("audioXRuns", getOwnedDeviceManager().getXRunCount());
+   #endif
+    if (auto* track = appCore_.getTrackManager().getTrack(0))
+    {
+        auto& waveform = track->getLiveRecordWaveform();
+        state->setProperty("recordedFrames", static_cast<juce::int64>(waveform.getRecordedSpan().length));
+        state->setProperty("recordingInputAvailable", waveform.isInputAvailable());
+    }
+    state->setProperty("windowWidth", getWidth());
+    state->setProperty("windowHeight", getHeight());
+    state->setProperty("timelineWidth", arrangement_ ? arrangement_->getWidth() : 0);
+    const auto addTiming = [&](const juce::Identifier& name, SampleRing& ring)
+    {
+        if (finishPhase)
+        {
+            const auto stats = ring.computePercentiles();
+            auto* timing = new juce::DynamicObject();
+            timing->setProperty("count", static_cast<int>(ring.size()));
+            timing->setProperty("p50", stats.p50_ns / 1.0e6);
+            timing->setProperty("p95", stats.p95_ns / 1.0e6);
+            timing->setProperty("worst", static_cast<double>(stats.worst_ns) / 1.0e6);
+            state->setProperty(name, juce::var(timing));
+        }
+        else
+        {
+            ring.reset();
+        }
+    };
+    addTiming("zoomMs", TimelinePaintMetrics::viewportZoomDurationNs);
+    addTiming("arrangerPaintMs", TimelinePaintMetrics::paintDurationNs);
+    addTiming("arrangerOverlayMs", TimelinePaintMetrics::paintChildrenDurationNs);
+    addTiming("waveformMs", TimelinePaintMetrics::waveformDurationNs);
+    addTiming("masterPreviewUpdateMs", TimelinePaintMetrics::masterPreviewUpdateDurationNs);
+    addTiming("masterPreviewPaintMs", TimelinePaintMetrics::masterPreviewPaintDurationNs);
+    addTiming("clipNameMs", TimelinePaintMetrics::clipNameDurationNs);
+    return juce::var(state);
+}
+#endif
+
+#if JUCE_WINDOWS
+void MainComponent::replayTimelineWheel(float horizontal, float vertical, juce::ModifierKeys modifiers)
+{
+    auto* core = arrangement_->getCore();
+    const auto focusInView = timelineViewport_->getLocalBounds().getCentre();
+    const auto focus = core->getLocalPoint(timelineViewport_.get(), focusInView).toFloat();
+    const auto now = juce::Time::getCurrentTime();
+    const juce::MouseEvent event(juce::Desktop::getInstance().getMainMouseSource(), focus,
+        modifiers, 0.f, 0.f, 0.f, 0.f, 0.f, core, core, now, focus, now, 0, false);
+    juce::MouseWheelDetails wheel {};
+    wheel.deltaX = horizontal;
+    wheel.deltaY = vertical;
+    wheel.isSmooth = true;
+    core->mouseWheelMove(event, wheel);
+}
+#endif
+
+#if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+juce::Rectangle<int> MainComponent::androidUiBenchmarkBounds() const
+{
+    if (timelineViewport_ == nullptr)
+        return {};
+    const auto logical = timelineViewport_->getScreenBounds().withTrimmedTop(90).toFloat();
+    return juce::Desktop::getInstance().getDisplays().logicalToPhysical(logical).toNearestInt();
+}
+#endif
 
 void MainComponent::openPianoRollForClip(DAW::MidiClip& clip)
 {
@@ -9541,10 +10431,30 @@ void MainComponent::showExportAudioDialog()
 
 void MainComponent::startAudioExport(DAW::ExportSettings settings, const juce::File& displayDestination)
 {
-    if (exportRenderCore_ && exportRenderCore_->isExportRunning())
+    if (activeExportLifecycleGeneration_ != 0
+        || (exportRenderCore_ && exportRenderCore_->isExportRunning()))
         return;
+    if (appCore_.getTransport().isRecording()
+        || appCore_.getRecordingEngine().isRecording())
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+            "Export Unavailable", "Stop recording and allow the current take to finish saving before exporting.");
+        return;
+    }
     if (exportRenderCore_)
         cancelAndJoinExportBeforeAudioRelease();
+
+    if (DAW::TrackPlaylistCompCore::hasActiveAudition(appCore_.getTrackManager()))
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+            "Export Unavailable", "Stop playlist audition before exporting. Export uses the Main Playlist on each track.");
+        return;
+    }
+    // Synchronize derived visibility before starting the worker; Main and
+    // Comp Target are not changed. UI playlist edits remain blocked until
+    // the export lifecycle releases its ownership.
+    DAW::TrackPlaylistCompCore::publishPlaybackVisibility(
+        appCore_.getTrackManager(),appCore_.getClipManager());
 
     DAW::AudioResourceReleaseStateCore::Generation claimedDeviceGeneration = 0;
     {

@@ -964,12 +964,18 @@ public:
 
     /** Remove clip lanes and clip-region records for the supplied IDs. */
     bool removeClipAutomationForIds(const std::vector<juce::String>& clipIds,
-                                    bool publish = true)
+                                    bool publish = true,
+                                    const std::vector<juce::String>& pluginInstanceIds = {})
     {
-        const auto containsId = [&clipIds](const juce::String& parameterId)
+        const auto containsId = [&clipIds, &pluginInstanceIds](const juce::String& parameterId)
         {
             const auto id = AutomationLaneCore::tryExtractClipIdFromParameterId(parameterId);
-            return std::find(clipIds.begin(), clipIds.end(), id) != clipIds.end();
+            if (id.isNotEmpty() && std::find(clipIds.begin(), clipIds.end(), id) != clipIds.end())
+                return true;
+            for (const auto& instanceId : pluginInstanceIds)
+                if (instanceId.isNotEmpty() && parameterId.contains("." + instanceId + "."))
+                    return true;
+            return false;
         };
 
         const auto laneEnd = std::remove_if(lanes_.begin(), lanes_.end(),
@@ -1002,12 +1008,23 @@ public:
      * payload and never reads mutable fragment state.
      */
     bool restoreClipAutomationState(const juce::ValueTree& snapshot,
-                                    const std::vector<juce::String>& clearClipIds)
+                                    const std::vector<juce::String>& clearClipIds,
+                                    const std::vector<juce::String>& clearPluginIds = {})
     {
         if (!snapshot.isValid() || !snapshot.hasType("ClipAutomationSnapshot"))
             return false;
 
-        removeClipAutomationForIds(clearClipIds, false);
+        // Validate the complete payload before removing any live lane.
+        for (int i=0;i<snapshot.getNumChildren();++i)
+        {
+            const auto child=snapshot.getChild(i);
+            if (child.getProperty("trackId").toString().isEmpty()
+                || child.getProperty("parameterId").toString().isEmpty()
+                || (!child.hasType("AutomationLane") && !child.hasType("AutomationClipRegion"))
+                || (child.hasType("AutomationClipRegion") && !AutomationClipRegionCore::fromState(child).isValid()))
+                return false;
+        }
+        removeClipAutomationForIds(clearClipIds, false, clearPluginIds);
 
         for (int i = 0; i < snapshot.getNumChildren(); ++i)
         {
@@ -1057,7 +1074,7 @@ public:
                 return parameterId;
 
             const auto prefix = juce::String("clip.") + originalClipId;
-            if (parameterId.startsWith(prefix))
+            if (AutomationLaneCore::tryExtractClipIdFromParameterId(parameterId) == originalClipId)
                 return juce::String("clip.") + rightClipId
                     + parameterId.substring(prefix.length());
 
@@ -1174,7 +1191,13 @@ public:
             }
         }
 
-        removeClipAutomationForIds({ originalClipId, rightClipId }, false);
+        std::vector<juce::String> pluginIds;
+        for (const auto& mapping : pluginInstanceMap)
+        {
+            pluginIds.push_back(mapping.first);
+            pluginIds.push_back(mapping.second);
+        }
+        removeClipAutomationForIds({ originalClipId, rightClipId }, false, pluginIds);
         for (auto& lane : leftLanes) lanes_.push_back(std::move(lane));
         for (auto& lane : rightLanes) lanes_.push_back(std::move(lane));
         for (auto& region : leftRegions) clipRegions_.push_back(std::move(region));

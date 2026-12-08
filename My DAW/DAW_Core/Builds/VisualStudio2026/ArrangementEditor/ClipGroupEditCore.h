@@ -17,6 +17,7 @@ struct ClipGroupEditCore
                                       double dxSeconds, bool stretch)
     {
         ArrangementClipModel result = origin;
+        if (origin.locked || !std::isfinite(dxSeconds)) return result;
         const double sr = origin.sourceSampleRate > 0.0 ? origin.sourceSampleRate : 44100.0;
         const double minLen = 0.01;
         switch (kind)

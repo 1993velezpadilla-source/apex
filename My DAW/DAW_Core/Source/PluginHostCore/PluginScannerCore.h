@@ -45,6 +45,7 @@ public:
         seedNativeBubblegumLimiterEntry();
         seedNativeBubblegumDelayEntry();
         seedNativeReverieEntry();
+        seedNativeTuneLiveEntry();
         browserFeed_.rebuildFromCache(cache_, knownPlugins_);
 
         PluginScanAuditLogCore::appendStartupTrace(
@@ -283,6 +284,7 @@ private:
         seedNativeBubblegumLimiterEntry();
         seedNativeBubblegumDelayEntry();
         seedNativeReverieEntry();
+        seedNativeTuneLiveEntry();
 
         coordinator_.startScan(
             [progressCb](const PluginScanHostCoordinatorCore::ScanProgress& p)
@@ -382,6 +384,16 @@ private:
         juce::PluginDescription description;
         prototype.fillInPluginDescription(description);
         cache_.cacheFromDescription(description);
+    }
+
+    // APEX Tune Live remains intrinsic, including after a clean rescan.
+    void seedNativeTuneLiveEntry()
+    {
+        // Remove the retired Studio entry even on upgrades with an old cache.
+        // The native format still restores existing Studio instances unchanged.
+        cache_.remove(APEX::TuneLive::Processor::kFileOrIdentifier);
+        cache_.cacheFromDescription (DAW::ApexNativePluginFormat::createTuneLiveDescription (
+            APEX::TuneLive::Processor::Engine::Tracking));
     }
 
     void savePersistentData()

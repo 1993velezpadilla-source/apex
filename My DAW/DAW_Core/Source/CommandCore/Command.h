@@ -30,6 +30,11 @@ public:
     /** Reverse the action. Must perfectly restore previous state. */
     virtual void undo() = 0;
 
+    /** Transactional commands override these to report a rejected operation.
+     * Existing infallible commands retain their previous behavior. */
+    virtual bool tryExecute() { execute(); return true; }
+    virtual bool tryUndo() { undo(); return true; }
+
     /** Optional: merge with a subsequent command of the same type.
      *  Return true if merged (the other command will be discarded).
      *  Useful for coalescing rapid parameter changes (e.g., fader drags). */

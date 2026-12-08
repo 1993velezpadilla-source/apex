@@ -11,6 +11,7 @@
 #include "ClipFadeRenderCore.h"
 #include "ClipGroupEditCore.h"
 #include "ArrangementZoomCore.h"
+#include "../../../Source/UICore/MobilePanelGeometry.h"
 #include "PianoRollButtonCore.h"
 #include <memory>
 #include <cstdint>
@@ -22,7 +23,7 @@ namespace ArrangementEditor
     {
     public:
         ClipRenderCore(ArrangementClipModel& model,
-                       ArrangementZoomCore& zoom,
+                       const TimelineZoomController& zoom,
                        DAW::AudioFileManager::CachedAudioHandle cachedAudio = {},
                        bool allowFileFallback = true);
         ~ClipRenderCore() override;
@@ -78,6 +79,14 @@ namespace ArrangementEditor
                     || m_clipData.sourceEndSample != data.sourceEndSample
                     || m_clipData.processedWaveformVersion != data.processedWaveformVersion;
 
+                // A rename changes the text's true horizontal extent.
+                // Invalidate the preflight clip-name cull before the next
+                // paint, otherwise long labels could disappear offscreen.
+                if (m_clipData.clipName != data.clipName)
+                {
+                    measuredClipName = {};
+                    measuredClipNameWidth = 0;
+                }
                 m_clipData = data;
                 m_clipId   = data.id;
                 m_model    = &m_clipData;  // keep pointer valid
@@ -124,7 +133,6 @@ namespace ArrangementEditor
     // Scroll/gesture LOD: while a pan or pinch is running every renderer stops
     // after its background + header, so each frame stays cheap and the gesture
     // is smooth. Full detail (waveform, badges, fades) returns on release.
-    static inline std::atomic<bool> s_lightweightPaint { false };
 
         // Interactive handle callbacks — wired by ArrangementViewCore
         // onEditBegin: called when user starts dragging a fade/resize handle.
@@ -136,6 +144,10 @@ namespace ArrangementEditor
         std::function<void()> onEditBegin;
         std::function<void()> onEditLive;
         std::function<void()> onEditCommit;
+        std::function<void()> onEditCancel;
+        // Invalidate a captured pointer without committing a partial edit.
+        void cancelPointerEdit();
+
         std::function<void()> onVolumeButtonClicked;
         std::function<void()> onMuteButtonClicked;
     std::function<void()> onSoloButtonClicked;
@@ -186,7 +198,7 @@ namespace ArrangementEditor
         ArrangementClipModel* m_model = &m_clipData;   // always points to m_clipData
         juce::Uuid             m_clipId;                // stable copy of clip ID
         double                 engineSampleRate_ = 44100.0;
-        ArrangementZoomCore&  m_zoom;
+        const TimelineZoomController&  m_zoom;
         DAW::AudioFileManager::CachedAudioHandle m_cachedAudio;
         bool m_allowFileFallback = true;
 
@@ -261,12 +273,44 @@ namespace ArrangementEditor
 
         // DEBUG: Paint counter to verify paint() is actually being called
         mutable int m_paintDebugCounter = 0;
-        int m_lastWaveformRequestWidth = -1;
-        bool m_lastWaveformRenderable = false;
 
         // NAME_H: height reserved at top for clip name label
         // Waveform starts below this so name never overlaps waveform.
-        static constexpr int kNameH = 16;
+        // The same portable geometry determines painting and touch zones.
+       #if JUCE_ANDROID || JUCE_IOS
+        static constexpr bool kPhoneClipHeader = true;
+        static constexpr int kHeaderButtonW = 27;
+       #else
+        static constexpr bool kPhoneClipHeader = false;
+        static constexpr int kHeaderButtonW = 20;
+       #endif
+        DAW::mobile::ClipHeaderLayout headerLayout() const noexcept
+        {
+            return DAW::mobile::clipHeaderLayout(getWidth(),getHeight(),kPhoneClipHeader,
+                ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(),getHeight()));
+        }
+        int visibleHeaderButtons() const noexcept { return headerLayout().buttonCount; }
+        int clipHeaderHeight() const noexcept { return headerLayout().height; }
+        juce::Rectangle<int> headerButtonRect(int index) const noexcept
+        {
+            const auto b = headerLayout().button(index);
+            return {b.x,b.y,b.width,b.height};
+        }
+        // Explicit edit mode owns the gesture, not Select's first-tap guard.
+        DAW::mobile::TouchBladeGesture m_touchBlade;
+        std::atomic<int> m_bladePreviewX {-1};
+        bool m_cancelledPointerEdit = false;
+        bool m_toolTapPending = false;
+        bool m_toolTapCancelled = false;
+        int m_toolTapMode = -1;
+        std::uint64_t m_toolTapEpoch = 0;
+        juce::Point<int> m_toolTapScreen;
+        bool m_headerTouchPending = false;
+        int m_headerTouchSource = -1;
+        std::uint64_t m_headerTouchEpoch = 0;
+
+        juce::String measuredClipName;
+        int measuredClipNameWidth = 0;
 
         void drawBackground(juce::Graphics& g);
         void drawWaveform(juce::Graphics& g);

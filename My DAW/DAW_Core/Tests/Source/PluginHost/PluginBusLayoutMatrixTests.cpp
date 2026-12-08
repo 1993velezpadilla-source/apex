@@ -59,7 +59,8 @@ constexpr int kUidFamilyBase      = 0x4D54300C;   // same vendor, similar name
 constexpr int kUidFamilyPro       = 0x4D54300D;
 constexpr int kUidModulePro       = 0x4D54300E;   // module A ("ShellA")
 constexpr int kUidModuleBase      = 0x4D54300F;   // module B ("ShellB")
-constexpr int kUidModuleSibling   = 0x4D543010;   // module B, second component
+constexpr int kUidModuleSibling   = 0x4D543010;
+constexpr int kUidStatefulDelay   = 0x4D543011;   // module B, second component
 
 constexpr const char* kShellAPath = "APEX::ShellA.vst3";
 constexpr const char* kShellBPath = "APEX::ShellB.vst3";
@@ -81,6 +82,7 @@ struct MatrixSpec
     bool rejectEnabledAuxBus      = false;    // veto any enabled auxiliary input
     bool stateThrows              = false;
     float gain                    = 1.0f;
+    bool statefulDelay            = false;   // transient DSP memory, intentionally not serialized
     bool parameterControlsGain    = false;
     bool parameterIsBoolean      = false;   // true: discrete VST3 choice/switch probe
     juce::uint32 stateMarker      = 0;        // written to state / recorded from state
@@ -179,6 +181,7 @@ public:
     void prepareToPlay (double, int blockSize) override
     {
         ++prepareCount;
+        delayMemory_.fill(0.f);
         maxBlock_ = juce::jmax(maxBlock_, blockSize);
         log_->push_back (juce::String::formatted ("prepare in=%d out=%d",
             getTotalNumInputChannels(), getTotalNumOutputChannels()));
@@ -264,7 +267,13 @@ public:
                 }
                 const float parameterGain = spec_.parameterControlsGain
                     ? getParameters()[0]->getValue() : 1.0f;
-                d[i] = spec_.gain * parameterGain * src;
+                const float input = spec_.gain * parameterGain * src;
+                if (spec_.statefulDelay && ch < 2)
+                {
+                    d[i] = delayMemory_[(size_t)ch];
+                    delayMemory_[(size_t)ch] = input;
+                }
+                else d[i] = input;
             }
         }
     }
@@ -319,6 +328,7 @@ public:
 private:
     std::shared_ptr<MockModule> retainedModule_;
     int maxBlock_ = kBlock;
+    std::array<float,2> delayMemory_{};
 };
 
 // ── Spec registry ────────────────────────────────────────────────────────────
@@ -428,6 +438,12 @@ std::optional<MatrixSpec> makeSpecForUid (int uid)
             s.allowedOutputChannels = { 2 };
             s.stateMarker = 0xD00D00;
             s.modulePath = kShellBPath;
+            break;
+        case kUidStatefulDelay:
+            s.name = "APEX Stateful Delay Probe";
+            s.allowedInputChannels = { 2 };
+            s.allowedOutputChannels = { 2 };
+            s.statefulDelay = true;
             break;
         default:
             return std::nullopt;
@@ -2540,6 +2556,67 @@ public:
 
 static ClipRegionPluginReorderRegressionTests clipRegionPluginReorderRegressionTests;
 
+// The processor's one-sample delay memory is deliberately absent from its
+// opaque preset. Recreating from the preset must fail this continuity test.
+class ClipRegionPluginRetainedRuntimeTests final : public juce::UnitTest
+{
+public:
+    ClipRegionPluginRetainedRuntimeTests()
+        : UnitTest("clip-region-fx.retained-runtime-continuity.v1","PluginHost") {}
+    void runTest() override
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        juce::AudioPluginFormatManager formats;
+        formats.addFormat(std::make_unique<MatrixTestPluginFormat>());
+        DAW::ClipRegionPluginCore host, reference;
+        host.prepare(kRate,kBlock);
+        reference.prepare(kRate,kBlock);
+        const DAW::ClipID id="retained-runtime-delay";
+        const auto desc=makeDescription(*makeSpecForUid(kUidStatefulDelay));
+        const auto loaded=host.loadForClip(id,desc,formats);
+        const auto control=reference.loadForClip(id,desc,formats);
+        beginTest("active delay retains nonserialized history through 32 detach restore cycles");
+        expect(loaded.success && control.success);
+        if (!loaded.success || !control.success) return;
+        auto* probe=dynamic_cast<MatrixProbeProcessor*>(loaded.instance);
+        if (!probe) {expect(false); return;}
+        const auto prepares=probe->prepareCount;
+        juce::AudioBuffer<float> actual(2,17), expected(2,17);
+        for(int cycle=0;cycle<32;++cycle)
+        {
+            fillTonePair(actual,17,float(cycle+1)/64.f,-float(cycle+1)/64.f);
+            expected.makeCopyOf(actual);
+            host.processClipBlock(id,actual,17);
+            reference.processClipBlock(id,expected,17);
+            auto held=host.retainEditChain(id);
+            expectEquals((int)held.entries.size(),1);
+            host.removeAllEntriesForClip(id);
+            expect(!host.hasPluginsForClip(id));
+            expect(host.restoreRetainedEditChain(held));
+            expect(host.retainEditChain(id).entries==held.entries);
+            expectEquals(probe->prepareCount,prepares);
+            fillTonePair(actual,17,0.f,0.f);
+            expected.makeCopyOf(actual);
+            host.processClipBlock(id,actual,17);
+            reference.processClipBlock(id,expected,17);
+            expect(actual.getSample(0,0)!=0.f,"delay memory must survive structural edit");
+            for(int ch=0;ch<2;++ch)
+                for(int n=0;n<17;++n)
+                    expectEquals(actual.getSample(ch,n),expected.getSample(ch,n));
+        }
+        beginTest("a new processor restored from the same preset does not inherit delay history");
+        fillTonePair(actual,17,0.5f,-0.5f);
+        host.processClipBlock(id,actual,17);
+        const auto preset=host.captureClipState(id);
+        host.removeAllEntriesForClip(id);
+        expect(host.restoreClipState(id,preset,formats));
+        actual.clear();
+        host.processClipBlock(id,actual,17);
+        expectEquals(actual.getSample(0,0),0.f);
+    }
+};
+static ClipRegionPluginRetainedRuntimeTests clipRegionPluginRetainedRuntimeTests;
+
 class ClipRegionPluginProjectPersistenceTests final : public juce::UnitTest
 {
 public:
@@ -2873,6 +2950,27 @@ public:
             for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
                 finite = finite && std::isfinite(buffer.getSample(ch, sample));
         expect(finite, "third-party VST3 DSP produced NaN/Inf");
+
+        beginTest("active third-party reverb and delay retain actual processor instances");
+        for (int cycle=0;cycle<8;++cycle)
+        {
+            const auto held=chain.retainEditChain(clipId);
+            expectEquals((int)held.entries.size(),2);
+            chain.removeAllEntriesForClip(clipId);
+            expect(!chain.hasPluginsForClip(clipId));
+            if (!chain.restoreRetainedEditChain(held)) {expect(false); return;}
+            expect(chain.retainEditChain(clipId).entries==held.entries);
+            const auto* first=chain.findEntryById(clipId,reverbId);
+            const auto* second=chain.findEntryById(clipId,delayId);
+            expect(first && first->instance.get()==reverb.instance);
+            expect(second && second->instance.get()==delay.instance);
+            if (!first || !second) return;
+            buffer.clear();
+            chain.processClipBlock(clipId,buffer,128);
+            for(int ch=0;ch<2;++ch)
+                for(int n=0;n<128;++n)
+                    expect(std::isfinite(buffer.getSample(ch,n)));
+        }
         chain.setBypassed(clipId, delayId, true);
 
         beginTest("save binary state, identity, order and bypass into project XML");

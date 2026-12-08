@@ -11,6 +11,53 @@ namespace
 juce::String testProjectState = "complete";
 }
 
+class ProjectMediaRelinkTests final : public juce::UnitTest
+{
+public:
+    ProjectMediaRelinkTests():UnitTest("project.media.relink.v1","APEX.Project") {}
+    void runTest() override
+    {
+        beginTest("Only exact project-local source content can relink");
+        const auto root=juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getNonexistentChildFile("apex_media_relink",{},false);
+        const auto oldDir=root.getChildFile("old"), newDir=root.getChildFile("new");
+        expect(oldDir.createDirectory());
+        expect(newDir.createDirectory());
+        const auto original=oldDir.getChildFile("take.wav");
+        const auto candidate=newDir.getChildFile("take.wav");
+        expect(original.replaceWithText("original-content"));
+        expect(candidate.replaceWithText("different-conten"));
+        juce::ValueTree project("DAWProject"), clips("Clips");
+        juce::ValueTree clip("AudioClip");
+        clip.setProperty("id","take-id",nullptr);
+        clip.setProperty("playlistId","alternate",nullptr);
+        clip.setProperty("sourceFile",original.getFullPathName(),nullptr);
+        clip.setProperty("sourceStartSample",juce::int64(100),nullptr);
+        juce::ValueTree tune("ApexTuneClipState");
+        tune.setProperty("sourceFile",original.getFullPathName(),nullptr);
+        tune.setProperty("testEdit",42,nullptr);
+        clip.addChild(tune,-1,nullptr);
+        clips.addChild(clip,-1,nullptr);
+        project.addChild(clips,-1,nullptr);
+        DAW::ProjectMediaRelinkCore::capture(project,oldDir);
+        expectEquals(project.getChildWithName("MediaRelink").getNumChildren(),1);
+        expectEquals(DAW::ProjectMediaRelinkCore::relink(project,newDir),0);
+        expect(original.deleteFile());
+        expectEquals(DAW::ProjectMediaRelinkCore::relink(project,newDir),0);
+        expectEquals(clip.getProperty("sourceFile").toString(),original.getFullPathName());
+        expect(candidate.replaceWithText("original-content"));
+        expectEquals(DAW::ProjectMediaRelinkCore::relink(project,newDir),1);
+        expectEquals(clip.getProperty("sourceFile").toString(),candidate.getFullPathName());
+        expectEquals(tune.getProperty("sourceFile").toString(),candidate.getFullPathName());
+        expectEquals((int)tune.getProperty("testEdit"),42);
+        expectEquals(clip.getProperty("playlistId").toString(),juce::String("alternate"));
+        expectEquals((int)clip.getProperty("sourceStartSample"),100);
+        expectEquals(DAW::ProjectMediaRelinkCore::relink(project,newDir),0);
+        root.deleteRecursively();
+    }
+};
+static ProjectMediaRelinkTests projectMediaRelinkTests;
+
 #if defined(APEX_ENABLE_TEST_HOOKS) && APEX_ENABLE_TEST_HOOKS
 // The focused test target intentionally does not link the full application
 // ProjectManager.cpp graph.  These test-only state hooks let the production

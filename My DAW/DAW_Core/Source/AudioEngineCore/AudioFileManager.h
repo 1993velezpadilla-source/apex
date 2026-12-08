@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "../UtilityCore/Types.h"
 #include <memory>
+#include <list>
 
 namespace DAW {
 
@@ -21,6 +22,13 @@ public:
     AudioFileManager()
     {
         formatManager_.registerBasicFormats(); // WAV, AIFF, FLAC, OGG, MP3
+    }
+
+    // Exact path identity is shared by the project reload and decoded
+    // source cache. Case-folding aliases distinct files on Android/Linux.
+    static std::string sourceIdentityKey(const juce::File& file)
+    {
+        return file.getFullPathName().toStdString();
     }
 
     struct CachedAudio
@@ -79,6 +87,20 @@ public:
         const juce::AudioBuffer<float>& getBufferRef() const
         {
             return source_ ? source_->getBufferRef() : buffer;
+        }
+
+        const juce::AudioBuffer<float>& getPreNormalizeBufferRef() const
+        {
+            return source_ ? source_->getPreNormalizeBufferRef() : preNormalizeBuffer;
+        }
+
+        bool hasReversibleNormalization() const
+        {
+            const auto& dry = getPreNormalizeBufferRef();
+            const auto& wet = getBufferRef();
+            return normalizeActive && dry.getNumSamples() > 0
+                && dry.getNumSamples() == wet.getNumSamples()
+                && dry.getNumChannels() == wet.getNumChannels();
         }
 
         const std::vector<float>& getRawMinRef() const
@@ -153,9 +175,10 @@ public:
         auto entry = makeCachedFromDecoded(prepared.decodedSource, false);
         {
             const juce::ScopedWriteLock lock(cacheLock_);
-            cache_[clipId] = std::move(entry);
+            replaceCachedAudioLocked(clipId, std::move(entry));
             bumpCacheGeneration();
         }
+        collectRetiredAudioOnControlThread();
         return prepared.result;
     }
 
@@ -179,6 +202,23 @@ public:
     {
         const juce::ScopedReadLock sl(cacheLock_);
         return cache_.count(clipId) > 0;
+    }
+
+    // Control/publisher thread only. The retired entry is no longer accessible
+    // through the live map, so a sole retirement owner can be detached safely.
+    // Destruction occurs after releasing cacheLock_, never in the callback.
+    void collectRetiredAudioOnControlThread()
+    {
+        std::list<CachedAudioHandle> garbage;
+        {
+            const juce::ScopedWriteLock lock(cacheLock_);
+            for (auto it=retiredCacheEntries_.begin(); it!=retiredCacheEntries_.end();)
+            {
+                auto current=it++;
+                if (current->use_count()==1)
+                    garbage.splice(garbage.end(),retiredCacheEntries_,current);
+            }
+        }
     }
 
     CachedAudioHandle getCachedAudioSnapshot(const ClipID& clipId) const
@@ -230,10 +270,17 @@ public:
         //      playback or overview rendering.
         auto next = std::make_shared<CachedAudio>();
         next->sampleRate = current->sampleRate;
-        next->normalizeActive = current->normalizeActive;
+        if (current->normalizeActive && !current->hasReversibleNormalization())
+            return NormalizeResult::MissingAudio;
+        next->normalizeActive = true;
         // Copy the decoded audio we need to modify — this IS the
         // normalized buffer that will be used for playback.
-        next->buffer.makeCopyOf(current->getBufferRef());
+        // Explicit Normalize (including reload) is idempotent against the
+        // original dry source, not a previously normalized version.
+        const auto& dry = current->normalizeActive
+            ? current->getPreNormalizeBufferRef() : current->getBufferRef();
+        next->buffer.makeCopyOf(dry);
+        next->preNormalizeBuffer.makeCopyOf(dry);
         // overviewImage/dynamicImage left invalid — rebuilt lazily by drawWaveform()
 
         auto& cached = *next;
@@ -266,9 +313,10 @@ public:
 
         {
             const juce::ScopedWriteLock sl(cacheLock_);
-            cache_[clipId] = std::move(next);
+            replaceCachedAudioLocked(clipId, std::move(next));
             bumpCacheGeneration();
         }
+        collectRetiredAudioOnControlThread();
 
         return NormalizeResult::Applied;
     }
@@ -301,7 +349,9 @@ public:
         // restores from it, so without this the new entry restores an EMPTY
         // buffer: the waveform vanished from clip properties and playback
         // produced garbage/noise.
-        next->preNormalizeBuffer.makeCopyOf(current->preNormalizeBuffer);
+        if (current->normalizeActive && !current->hasReversibleNormalization())
+            return NormalizeResult::MissingAudio;
+        next->preNormalizeBuffer.makeCopyOf(current->getPreNormalizeBufferRef());
 
         auto& cached = *next;
         if (cached.normalizeActive)
@@ -314,13 +364,14 @@ public:
 
             {
                 const juce::ScopedWriteLock sl(cacheLock_);
-                cache_[clipId] = std::move(next);
+                replaceCachedAudioLocked(clipId, std::move(next));
                 // Same as the apply path: the buffer was swapped, so the
                 // generation must change or the engine keeps resolving the
                 // stale (normalized) buffer — audible as garbage/pitch noise
                 // — and the rendered waveform cache never invalidates.
                 bumpCacheGeneration();
             }
+            collectRetiredAudioOnControlThread();
 
             return NormalizeResult::Applied;
         }
@@ -356,9 +407,10 @@ public:
 
         {
             const juce::ScopedWriteLock sl(cacheLock_);
-            cache_[clipId] = std::move(next);
+            replaceCachedAudioLocked(clipId, std::move(next));
             bumpCacheGeneration();
         }
+        collectRetiredAudioOnControlThread();
 
         return NormalizeResult::Applied;
     }
@@ -393,12 +445,24 @@ public:
      * direct BitmapData writes, bypassing JUCE's D2D pipeline entirely.
      * Only rebuilt when colour or clip range changes — never on zoom or vertical resize.
      */
+    // Explicit overload avoids Clang's nested-type default-initializer
+    // error under Android while retaining the desktop call contract.
+    void drawWaveform(const ClipID& clipId, juce::Graphics& g,
+                      juce::Rectangle<float> bounds,
+                      SamplePosition sourceOffset,
+                      SamplePosition numSourceSamples,
+                      juce::Colour colour) const
+    {
+        drawWaveform(clipId, g, bounds, sourceOffset, numSourceSamples,
+                     colour, WaveformVisualOptions{});
+    }
+
     void drawWaveform(const ClipID& clipId, juce::Graphics& g,
                       juce::Rectangle<float> bounds,
                       SamplePosition sourceOffset,
                       SamplePosition numSourceSamples,
                       juce::Colour colour,
-                      const WaveformVisualOptions& visual = {}) const
+                      const WaveformVisualOptions& visual) const
     {
         auto cachedHandle = getCachedAudioSnapshot(clipId);
         if (!cachedHandle) return;
@@ -605,17 +669,35 @@ public:
     /** Remove cached data for a clip. */
     void unloadClip(const ClipID& clipId)
     {
-        const juce::ScopedWriteLock sl(cacheLock_);
-        cache_.erase(clipId);
-        bumpCacheGeneration();
+        {
+            const juce::ScopedWriteLock sl(cacheLock_);
+            const auto it=cache_.find(clipId);
+            if (it!=cache_.end())
+            {
+                retainReplacedAudioLocked(it->second);
+                cache_.erase(it);
+            }
+            bumpCacheGeneration();
+        }
+        collectRetiredAudioOnControlThread();
     }
 
     /** Clear all cached data. */
     void clearAll()
     {
-        const juce::ScopedWriteLock sl(cacheLock_);
-        cache_.clear();
-        bumpCacheGeneration();
+        {
+            const juce::ScopedWriteLock sl(cacheLock_);
+            // Stage owners before changing the map. Allocation failure leaves
+            // publication intact and cannot create duplicate retirement nodes.
+            std::list<CachedAudioHandle> staged;
+            for (const auto& item : cache_)
+                if (item.second && item.second.use_count()>1)
+                    staged.push_back(item.second);
+            retiredCacheEntries_.splice(retiredCacheEntries_.end(),staged);
+            cache_.clear();
+            bumpCacheGeneration();
+        }
+        collectRetiredAudioOnControlThread();
     }
 
     /**
@@ -648,7 +730,11 @@ public:
         // The mutable image caches (overviewImage, dynamicImage) are left invalid
         // so each clip lazily rebuilds its own on first paint — cheap and correct.
         auto newEntry = std::make_shared<CachedAudio>();
-        newEntry->source_ = existing;   // point to original — no buffer copy
+        // Keep a single hop to the immutable backing allocation. Repeated
+        // split / duplicate / undo must not grow recursive reference chains.
+        auto backing = existing;
+        while (backing->source_) backing = backing->source_;
+        newEntry->source_ = std::move(backing);
         newEntry->sampleRate = existing->sampleRate;
         newEntry->normalizeActive = existing->normalizeActive;
         // rawMin/rawMax left empty — getRawMinRef()/getRawMaxRef() dereference through source_
@@ -656,9 +742,10 @@ public:
         // (invalid) — they will be rebuilt on demand per-clip by drawWaveform().
         {
             const juce::ScopedWriteLock sl(cacheLock_);
-            cache_[newId] = std::move(newEntry);
+            replaceCachedAudioLocked(newId, std::move(newEntry));
             bumpCacheGeneration();
         }
+    collectRetiredAudioOnControlThread();
     }
 
     juce::AudioFormatManager& getFormatManager() { return formatManager_; }
@@ -737,7 +824,7 @@ private:
 
     static std::string makeSourceKey(const juce::File& file)
     {
-        return file.getFullPathName().toStdString();
+        return sourceIdentityKey(file);
     }
 
     std::shared_ptr<CachedAudio> findDecodedSource(const juce::File& file) const
@@ -803,6 +890,27 @@ private:
         return cached;
     }
 
+    // Caller holds the write lock. The live map remains an owner until
+    // the retirement node exists; no audio reader can become the last owner
+    // of a replaced cache wrapper in the publication/retirement transition.
+    void retainReplacedAudioLocked(const std::shared_ptr<CachedAudio>& old)
+    {
+        if (old && old.use_count()>1)
+            retiredCacheEntries_.push_back(old);
+    }
+
+    void replaceCachedAudioLocked(const ClipID& id,std::shared_ptr<CachedAudio> next)
+    {
+        auto it=cache_.find(id);
+        if (it==cache_.end()) cache_.emplace(id,std::move(next));
+        else
+        {
+            retainReplacedAudioLocked(it->second);
+            it->second=std::move(next);
+        }
+    }
+
+    std::list<CachedAudioHandle> retiredCacheEntries_;
     mutable juce::ReadWriteLock cacheLock_;
     std::unordered_map<ClipID, std::shared_ptr<CachedAudio>> cache_;
 

@@ -22,6 +22,8 @@ namespace ArrangementEditor
         double       sourceOffset    = 0.0;      // trim start into source file
         double       referenceBpm    = 120.0;    // BPM at which this clip was created (for tempo-relative playback)
         float        gain            = 1.f;      // linear, 0..4 (shown as dB)
+        float        clipPan         = 0.f;
+        bool         bakedStereoMix  = false; // preserve unity playback on copies of Glue audio
 
         // --- Legacy pitch/rate fields (kept for backward compat) ---
         // Estos campos se reemplazan por timePitch.pitchSemitones y
@@ -32,11 +34,10 @@ namespace ArrangementEditor
 
         float        fadeInLength    = 0.f;      // seconds
         float        fadeOutLength   = 0.f;      // seconds
-        // Fade curve shape: -1 = exponential (slow start), 0 = linear,
-        // +1 = logarithmic (fast start). Used by the fade renderer and the
-        // fade DSP. Drag the small curve handle on the ramp to change.
-        float        fadeInCurve     = 0.f;      // -1..+1
-        float        fadeOutCurve    = 0.f;      // -1..+1
+        // Engine fade-shape indices (0..3), not a signed curve parameter.
+        // Retain the existing float fields for editor snapshot compatibility.
+        float        fadeInCurve     = 0.f;
+        float        fadeOutCurve    = 0.f;
         int          stretchMode     = 0;        // index into stretch modes
         bool         reversed        = false;
         bool         muted           = false;

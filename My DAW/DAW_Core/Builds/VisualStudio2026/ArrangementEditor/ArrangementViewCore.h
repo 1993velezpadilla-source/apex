@@ -13,10 +13,12 @@
 #include "ArrangementSelectionCore.h"
 #include "ArrangementZoomCore.h"
 #include "ArrangementUndoCore.h"
+#include "ClipCheckedCopyCore.h"
 #include <optional>
 #include "EditorToolCore.h"
 #include "EditorToolSelectorCore.h"
 #include "ArrangementToolbarCore.h"
+#include "../../../Source/UICore/MobilePanelGeometry.h"
 #include "ArrangementRulerCore.h"
 #include "ClipRenderCore.h"
 #include "RubberBandSelectCore.h"
@@ -62,6 +64,14 @@ namespace DAW
     class AutomationLaneCore;
     class ClipRegionPluginCore;
 }
+
+#if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+namespace juce {
+    bool isApexAndroidFramePacingEnabled() noexcept;
+    bool isApexAndroidMasterPreviewBenchSuppressed() noexcept;
+    bool isApexAndroidArrangerDamageClippingEnabled() noexcept;
+}
+#endif
 
 namespace ArrangementEditor
 {
@@ -234,8 +244,44 @@ namespace ArrangementEditor
 
         // Access to subsystems
         ArrangementClipStateCore& getClipState() { return m_clipState; }
+        bool editPlaylistChecked(const DAW::TrackID&,const juce::StringArray& lanes,const juce::String& renameTo);
+        bool movePlaylistRangeChecked(const DAW::TrackID&,const juce::String&,const juce::String&,int64_t,int64_t);
+        bool splitAlternatePlaylistClipChecked(const DAW::TrackID&,const juce::String&,int64_t);
+        bool trimAlternatePlaylistClipChecked(const DAW::TrackID&,const juce::String&,int64_t,int64_t);
+        bool moveAlternatePlaylistClipChecked(const DAW::TrackID&,const juce::String&,const DAW::ClipID&,int64_t,int64_t);
+        int64_t snapPlaylistMoveDestination(int64_t original,int64_t requested) const;
+        bool moveAlternatePlaylistClipToLaneChecked(const DAW::TrackID&,const juce::String&,const juce::String&,const DAW::ClipID&,int64_t,int64_t);
+        bool editAlternatePlaylistClipChecked(const DAW::TrackID&,const juce::String&,int64_t,int64_t,bool);
+        bool transferPlaylistRangeChecked(const DAW::TrackID&,const juce::String&,const juce::String&,int64_t,int64_t,bool moveSource,int createMode=0);
+        bool createPlaylistChecked(const DAW::TrackID&,const juce::String& duplicateSource);
+        bool promotePlaylistRangeChecked(const DAW::TrackID&,const juce::String& source,
+            const juce::String& target,int64_t begin,int64_t end);
+        // Hidden alternate lanes have no visual model. Retain their edit lock
+        // when the wrapper removes the Main waveform from the arranger.
+        std::set<DAW::ClipID> playlistHiddenLockedClips;
+
+        // Experimental control-plane notification only. Called after an
+        // outer checked playlist command completes its visibility/crossfade
+        // update, including Undo/Redo. Listener must only mark work dirty;
+        // capture/publication belongs to a later stable control tick.
+        std::function<void(const DAW::TrackID&,uint64_t,bool)> onPlaylistEditCommitted;
+        uint64_t playlistEditRevision() const noexcept { return m_playlistEditRevision; }
+
+
         ArrangementSelectionCore& getSelection() { return m_selection; }
-        ArrangementZoomCore& getZoom() { return m_zoom; }
+        const TimelineZoomController& getZoom() const noexcept { return m_zoom; }
+        bool isApplyingZoom() const noexcept { return m_applyingZoom; }
+        void zoomTo(TimelineZoomController::Scale scale, TimelineZoomController::Point focus,
+                    bool nextFrame = false);
+        void zoomStep(bool vertical, bool in);
+        void zoomScrollbar(bool vertical, bool startEdge, double ratio,
+                           TimelineZoomController::Scale reference, TimelineZoomController::Point origin);
+        bool zoomWheel(const juce::MouseEvent&, const juce::MouseWheelDetails&);
+        std::function<void(bool)> onZoomLayout;
+        std::function<void()> onZoomPresented;
+       #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+        std::function<void()> onDisplayFrame;
+       #endif
         // One native expanded playlist owner, with virtual take bands that
         // do not become transport tracks. Called only on the UI thread.
         void setInlinePlaylistExpansion(const DAW::TrackID& trackId, int extraPixels);
@@ -258,6 +304,12 @@ namespace ArrangementEditor
         void stopTouchMomentumOnClipPress() noexcept;
         void finishUnselectedClipTouchPan() noexcept;
         ArrangementToolbarCore& getToolbar() { return m_toolbar; }
+        void setCompactPhoneHeader(bool compact);
+        bool isCompactPhoneHeader() const noexcept { return m_compactPhoneHeader; }
+        bool isHorizontalLocked() const noexcept { return m_lockHorizontal; }
+        bool isViewOnly() const noexcept { return m_viewOnlyMode; }
+        void toggleHorizontalLock() { m_lockHorizontal = !m_lockHorizontal; repaint(); }
+        void toggleViewOnly() { m_viewOnlyMode = !m_viewOnlyMode; applyViewOnlyMode(); repaint(); }
 
         // ── Diagnostics / benchmark access ──────────────────────────────────
         /** Benchmark and diagnostics use ONLY — do not bypass production authority.
@@ -318,7 +370,7 @@ namespace ArrangementEditor
         /**
          * Update layout of all automation containers.
          */
-        void updateAutomationLayout();
+        void updateAutomationLayout(bool restack = true);
 
         int getYForTrackId(const DAW::TrackID& trackId) const;
         int getYForTrack(const DAW::TrackID& trackId) const { return getYForTrackId(trackId); }
@@ -363,6 +415,9 @@ namespace ArrangementEditor
         void recordMasterOutputPreview(double seconds, float leftPeak,
                                        float rightPeak, bool playing);
         void setViewportScrollOffset(int scrollX, int scrollY);
+       #if JUCE_ANDROID
+        void setViewportPaintCacheEnabled(bool enabled);
+       #endif
         void setSnapMode(SnapMode mode);
         SnapMode getSnapMode() const noexcept { return m_snapMode; }
         int getSnapModeIndex() const noexcept;
@@ -400,6 +455,7 @@ namespace ArrangementEditor
         void mouseDoubleClick(const juce::MouseEvent& e) override;
         void mouseWheelMove(const juce::MouseEvent& e,
                             const juce::MouseWheelDetails& wheel) override;
+        void mouseMagnify(const juce::MouseEvent&, float scaleFactor) override;
 
         bool keyPressed(const juce::KeyPress& key) override;
 
@@ -416,6 +472,14 @@ namespace ArrangementEditor
         std::function<void(DAW::Clip&)> onEngineClipVocalTuneRequested;
         std::function<void(DAW::Clip&)> onEngineClipVocalTuneBypassToggled;
         std::function<bool(const DAW::Clip&)> onEngineClipIsVocalTuneBypassed;
+        // Glue requires host-owned project and transport authority.
+        std::function<bool()> glueTransportStopped;
+        std::function<juce::File()> glueProjectFile;
+        std::function<bool(const DAW::ClipID&)> glueHasVocalTuneState;
+        std::function<apex::vocaltune::ApexTuneIntegrationCore*()> editVocalTuneIntegration;
+        bool glueRenderBusy = false;
+        void requestGlueSelected();
+        bool deleteAudioSnapshotsChecked(const std::vector<ArrangementClipModel>& snapshots, const juce::String& label);
         std::function<void(DAW::MidiClip&)> onEngineMidiClipDoubleClicked;
         std::function<void()> onOpenPianoRollRequested;
         std::function<void(double)> onPlayheadMoved;
@@ -436,13 +500,25 @@ namespace ArrangementEditor
         // Plain click on an already-selected member of a group collapses it
         // only on mouse release. A real drag must preserve the whole group.
         std::optional<juce::Uuid> m_pendingExclusiveOnRelease;
-        ArrangementZoomCore      m_zoom;
+        TimelineZoomController m_zoom;
+        TimelineZoomController::Pinch m_zoomPinch;
+        std::optional<TimelineZoomController::Request> m_pendingZoom;
+        bool m_applyingZoom = false;
+        juce::VBlankAttachment m_zoomClock { this, [this](double seconds) { timelineDisplayFrame(seconds); } };
+        void timelineDisplayFrame(double seconds);
+        TimelineZoomController::Lanes zoomLanes() const noexcept;
+        TimelineZoomController::Scale requestedZoom() const noexcept;
+        TimelineZoomController::Point zoomFocus(const juce::MouseEvent&) const;
+        void queueZoom(TimelineZoomController::Request, bool nextFrame);
+        void presentPendingZoom();
+        juce::Rectangle<int> projectClipBounds(const ArrangementClipModel&) const;
         ArrangementUndoCore      m_undo;
         EditorToolState          m_toolState;
 
         // -----------------------------------------------------------------------
         // UI components
         // -----------------------------------------------------------------------
+        bool m_compactPhoneHeader = false;
         ArrangementToolbarCore   m_toolbar;      // NEW: Visible tool buttons
         ArrangementRulerCore     m_ruler;
         HeaderClipGuard          m_headerClipGuard;
@@ -461,6 +537,7 @@ namespace ArrangementEditor
         // Drawn from paintOverChildren() so the opaque HeaderClipGuard child
         // cannot hide it.
         void drawLockButton(juce::Graphics& g);
+        void paintTimelineForeground(juce::Graphics& g);
 
         // ── Free View Mode button (view-only: scroll/zoom, no editing) ──
         juce::Rectangle<int> m_viewOnlyBtnBounds;
@@ -468,6 +545,7 @@ namespace ArrangementEditor
         bool m_viewOnlyBtnHovered = false;
         // Applies/removes the view-only mouse guards on clips and lanes.
         void applyViewOnlyMode();
+        void cancelOutstandingClipEdits();
 
         // ── Empty-space gesture state: 1-finger drag = scroll, hold = marquee ──
         juce::Point<int> m_gestureDownPos;
@@ -479,14 +557,6 @@ namespace ArrangementEditor
         bool m_touchScrollActive = false; // a touch pan gesture is in progress
         bool m_twoFingerGestureActive = false; // separately anchored multi-touch phase
         std::uint64_t m_touchGestureEpoch = 0; // invalidates tap/context on any pinch
-        double m_lastPinchDistance = 0.0; // legacy pinch scratch state
-        juce::Point<float> m_lastTwoFingerPos { -1.0f, -1.0f }; // SCREEN-space centroid
-        // Gesture classification: decided once per gesture (pan by default,
-        // promoted to pinch on a clear separation change) so the two never
-        // flip-flop mid-gesture.
-        bool m_gestureIsPinch = false;
-        double m_lastPinchSepX = 0.0;   // last horizontal finger separation
-        double m_lastPinchSepY = 0.0;   // last vertical finger separation
         // Low-pass filtered touch position: touch digitizers jitter ±1 px even
         // on a nearly still finger, which made slow pans shake.
         juce::Point<float> m_smoothedTouchPos;
@@ -502,25 +572,14 @@ namespace ArrangementEditor
         void onEmptySpaceHold();
 
         // ── Touch pan inertia (iOS-style momentum) ──
-        class TouchPanInertiaTimer : public juce::Timer
-        {
-        public:
-            explicit TouchPanInertiaTimer(ArrangementViewCore& owner) : m_owner(owner) {}
-            void timerCallback() override
-            {
-                if (! m_owner.applyTouchPanInertia())
-                    stopTimer();
-            }
-        private:
-            ArrangementViewCore& m_owner;
-        };
-        std::unique_ptr<TouchPanInertiaTimer> m_inertiaTimer;
-        juce::Point<int> m_touchPanDownScreenPos; // screen-space origin avoids scroll feedback
-        juce::Point<int> m_lastTouchPanPos; // screen-space for stable velocity
-        double m_lastTouchPanTimeMs = 0.0;
-        double m_touchPanVelocityX = 0.0;   // pixels per 16 ms frame
+        bool m_touchNavigationArmed = false;
+        double m_previousTouchFrame = 0.0;
+        juce::Point<int> m_touchPanDownScreenPos;
+        juce::Point<int> m_lastTouchPanPos;
+        double m_touchPanVelocityX = 0.0; // pixels per nominal 60 Hz frame
         double m_touchPanVelocityY = 0.0;
-        bool applyTouchPanInertia();
+        bool applyTouchPanInertia(double frames);
+        void stopTouchNavigation() noexcept;
         void endTouchPanGesture();
 
         std::unique_ptr<ClipPropertiesWindowCore> m_propertiesWindow;
@@ -612,10 +671,17 @@ namespace ArrangementEditor
         bool isAutomationComponentAt(juce::Point<int> pos) const;
         bool isAutomationInteractionBlockingClipAt(juce::Point<int> pos) const;
         void updateClipAutomationDim();
-        void updatePinnedViewportControls();
+        void updatePinnedViewportControls(bool restack = true);
         juce::Rectangle<int> getViewportVisibleBounds() const;
+        juce::Rectangle<int> getViewportPaintBounds() const;
+       #if JUCE_ANDROID
+        class ViewportPaintCache;
+        bool m_paintingViewportBackground = false;
+        bool m_paintingViewportOverscan = false;
+       #endif
         bool shouldShowClipRenderer(const ClipRenderCore& renderer) const;
-        void updateClipRendererVisibility();
+        enum class ClipBoundsUpdate { none, time, all };
+        void updateClipRendererVisibility(ClipBoundsUpdate update = ClipBoundsUpdate::none);
         ClipRenderCore* findClipRendererAt(juce::Point<int> pos);
         ClipRenderCore* findClipRendererFor(const juce::Uuid& clipId) const;
         ArrangementClipModel* findClipAt(juce::Point<int> pos);
@@ -633,6 +699,8 @@ namespace ArrangementEditor
         int arrangementContentTop() const;
         int computeClampedDragAnchorX() const;
         int computeSnappedDragAnchorX() const;
+        std::pair<int64_t, int> computeGroupDragDelta() const;
+        double translatedDragTime(double originalTime, int64_t deltaSamples) const;
         double snapTimeToGrid(double time) const;
         int trackIndexAt(juce::Point<int> pos) const;
         int getArrangementTrackCount() const;
@@ -673,7 +741,7 @@ namespace ArrangementEditor
         bool                   m_syncingArrangementToEngine = false;
         bool                   m_syncingEngineToArrangement = false;
         // UI-only clip audition solo; project mutes are untouched.
-        juce::Uuid             m_clipAuditionSoloId;
+        juce::Uuid             m_clipAuditionSoloId = juce::Uuid::null();
         double                 m_playheadTimeSeconds = 0.0;
         struct MasterPreviewBin
         {
@@ -684,7 +752,7 @@ namespace ArrangementEditor
         // GUI-thread observation only: audio-track output meters >0 dBFS
         // while its single active clip is playing. Never prelabel cached
         // source waveform peaks as audible output clipping.
-        std::map<juce::String, std::set<int64_t>> m_playbackClippedClipBins;
+        std::map<juce::Uuid, std::set<int64_t>> m_playbackClippedClipBins;
         bool m_masterPreviewWasPlaying = false;
         void drawReadOnlyMasterPreview(juce::Graphics& g);
 
@@ -745,6 +813,17 @@ namespace ArrangementEditor
         // Clipboard — holds every copied/cut clip (multi-clip capable).
         // Relative startTime/trackIndex offsets are preserved on paste.
         std::vector<ArrangementClipModel> m_clipboardClips;
+        std::vector<ClipCheckedCopy::Snapshot> m_clipboardAudio;
+        juce::File m_clipboardProject;
+        double m_clipboardRate = 0.0;
+        std::vector<ClipCheckedCopy::Snapshot> captureCopyAudio(const std::vector<ArrangementClipModel>& models);
+        std::vector<ClipCheckedCopy::Snapshot> captureCopyAudioById(const std::vector<DAW::ClipID>& ids);
+        uint64_t m_playlistEditRevision=0;
+        void notifyPlaylistEditCommitted(const DAW::TrackID&,bool applied);
+        bool playlistClipUnlocked(const DAW::ClipID& id) const;
+        bool publishCopiedAudio(const std::vector<ClipCheckedCopy::Snapshot>& sources,
+            const std::vector<ArrangementClipModel>& destinations, const juce::String& label,
+            const juce::String& playlistOverride = {});
         bool                              m_clipboardWasCut = false;
 
         // ── Clip drag / ghost ─────────────────────────────────────────────
@@ -793,6 +872,7 @@ namespace ArrangementEditor
         int m_viewportScrollX = 0;
         int m_viewportScrollY = 0;
         bool m_inViewportScroll = false;
+        juce::Rectangle<int> m_clipVisibilityGuard;
         bool m_middleMousePanActive = false;
         juce::Point<int> m_middleMousePanScreenPos;
 

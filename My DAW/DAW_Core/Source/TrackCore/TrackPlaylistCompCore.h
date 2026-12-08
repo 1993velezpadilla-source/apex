@@ -6,6 +6,7 @@
 #include "../CommandCore/Command.h"
 #include <JuceHeader.h>
 #include <vector>
+#include <map>
 
 namespace DAW
 {
@@ -24,6 +25,77 @@ struct TrackPlaylistCompCore final
             clip->setPlaylistAudible(track == nullptr
                 || clip->getPlaylistId() == track->getPlaybackPlaylistId());
         }
+        // Invalidate conservatively after all flags are coherent, even when
+        // the flags did not change (recording may have added new PCM).
+        // No listener invocation, capture or allocation is introduced here.
+        for(auto* track:tracks.getAllTracks())
+            if(track)track->notePlaylistVisibilityPublished();
+    }
+
+    // Message-thread preflight: Audition is a listening aid, never an
+    // implicit choice of the final export playlist. Do not mutate Main.
+    static bool hasActiveAudition(const TrackManager& tracks)
+    {
+        for(auto* track:tracks.getAllTracks())
+            if(track && track->getAuditionPlaylistId().isNotEmpty()) return true;
+        return false;
+    }
+
+    // Export duration must reflect audible playlist membership, not the
+    // longest hidden alternate. Only atomic visibility is read by workers.
+    static int64_t audibleProjectEnd(ClipManager& clips)
+    {
+        int64_t latest=0;
+        juce::ScopedLock lock(clips.getLock());
+        for(auto* clip:clips.getAllClips())
+        {
+            if(!clip || clip->isMuted() || !clip->isPlaylistAudible()) continue;
+            int64_t length=(int64_t)clip->getLength();
+            if(auto* audio=dynamic_cast<AudioClip*>(clip))
+                length=(int64_t)audio->getProcessedTimelineLength();
+            latest=juce::jmax(latest,(int64_t)clip->getStartPosition()+length);
+        }
+        return latest;
+    }
+
+    // Legacy/damaged manifests can contain a valid audio clip with a lane ID
+    // absent from the track's list. Keep the original ID and all clip-owned
+    // data; do not silently move it to Main or leave an inaccessible take.
+    // Called only during project loading, before reopening the audio gate.
+    static int recoverMissingPlaylistLanes(TrackManager& tracks, ClipManager& clips)
+    {
+        std::map<TrackID,juce::StringArray> missing;
+        {
+            juce::ScopedLock lock(clips.getLock());
+            for (auto* clip:clips.getAllClips())
+            {
+                if (!clip) continue;
+                auto* track=tracks.getTrack(clip->getTrackID());
+                if (!track) continue;
+                const auto id=clip->getPlaylistId();
+                if (id.isEmpty()) continue;
+                bool known=false;
+                for (const auto& lane:track->getPlaylists()) known|=lane.id==id;
+                if (!known) missing[track->getID()].addIfNotAlreadyThere(id);
+            }
+        }
+        int count=0;
+        for (const auto& entry:missing)
+        {
+            auto* track=tracks.getTrack(entry.first);
+            if (!track) continue;
+            auto state=track->getPlaylistState();
+            for (const auto& id:entry.second)
+            {
+                juce::ValueTree lane("Playlist");
+                lane.setProperty("id",id,nullptr);
+                lane.setProperty("name","Recovered Take "+juce::String(state.getNumChildren()),nullptr);
+                state.addChild(lane,-1,nullptr);
+                ++count;
+            }
+            track->restorePlaylistState(state,false);
+        }
+        return count;
     }
 
     // One transport recording pass is NOT a loop.  The FIRST take lands on
@@ -49,8 +121,8 @@ struct TrackPlaylistCompCore final
         for (auto* clip : clips.getClipsOnTrack(track.getID()))
         {
             if (!clip) continue;
-            const auto a = (int64_t)clip->getStartPosition();
-            const auto b = (int64_t)clip->getEndPosition();
+            const auto a = (juce::int64)clip->getStartPosition();
+            const auto b = (juce::int64)clip->getEndPosition();
             if (b <= a) continue;
             // Historical alternate takes count, even when the current Main
             // was switched/cleared during comping. Never lose take #3 just
@@ -83,19 +155,19 @@ struct TrackPlaylistCompCore final
     {
         if (!original.hasType("AudioClip") || end <= begin)
             return {};
-        const int64_t base = (int64_t)original.getProperty("startPosition", (juce::int64)0);
-        const int64_t length = (int64_t)original.getProperty("length", (juce::int64)0);
+        const int64_t base = (juce::int64)original.getProperty("startPosition", (juce::int64)0);
+        const int64_t length = (juce::int64)original.getProperty("length", (juce::int64)0);
         if (begin < base || end > base + length)
             return {};
         auto result = original.createCopy();
         const int64_t delta = begin - base;
         const double ratio = sourceSampleRate > 0.0 && projectSampleRate > 0.0
             ? sourceSampleRate / projectSampleRate : 1.0;
-        const int64_t sourceDelta = (int64_t)std::llround(delta * ratio);
-        const int64_t sourceLength = (int64_t)std::llround((end - begin) * ratio);
-        const int64_t sourceOffset = (int64_t)original.getProperty("sourceOffset", (juce::int64)0);
-        const int64_t sourceStart = (int64_t)original.getProperty("sourceStartSample", (juce::int64)0);
-        const int64_t sourceEnd = (int64_t)original.getProperty("sourceEndSample", (juce::int64)0);
+        const int64_t sourceDelta = (juce::int64)std::llround(delta * ratio);
+        const int64_t sourceLength = (juce::int64)std::llround((end - begin) * ratio);
+        const int64_t sourceOffset = (juce::int64)original.getProperty("sourceOffset", (juce::int64)0);
+        const int64_t sourceStart = (juce::int64)original.getProperty("sourceStartSample", (juce::int64)0);
+        const int64_t sourceEnd = (juce::int64)original.getProperty("sourceEndSample", (juce::int64)0);
 
         result.setProperty("startPosition", (juce::int64)begin, nullptr);
         result.setProperty("length", (juce::int64)(end - begin), nullptr);
@@ -113,10 +185,10 @@ struct TrackPlaylistCompCore final
         const int64_t keptLength = end - begin;
         const int64_t fadeIn = begin == base
             ? juce::jmin(keptLength, juce::jmax<int64_t>(0,
-                (int64_t)original.getProperty("fadeInLength", (juce::int64)0))) : 0;
+                (juce::int64)original.getProperty("fadeInLength", (juce::int64)0))) : 0;
         const int64_t fadeOut = end == base + length
             ? juce::jmin(keptLength, juce::jmax<int64_t>(0,
-                (int64_t)original.getProperty("fadeOutLength", (juce::int64)0))) : 0;
+                (juce::int64)original.getProperty("fadeOutLength", (juce::int64)0))) : 0;
         result.setProperty("fadeInLength", (juce::int64)fadeIn, nullptr);
         result.setProperty("fadeOutLength", (juce::int64)fadeOut, nullptr);
         return result;
@@ -163,8 +235,8 @@ public:
         // Remove only selected target interval; preserve unselected parts.
         for (const auto& old : before_)
         {
-            const auto a = (int64_t)old.getProperty("startPosition", (juce::int64)0);
-            const auto b = a + (int64_t)old.getProperty("length", (juce::int64)0);
+            const auto a = (juce::int64)old.getProperty("startPosition", (juce::int64)0);
+            const auto b = a + (juce::int64)old.getProperty("length", (juce::int64)0);
             if (b <= start_ || a >= end_)
             {
                 after_.push_back(old.createCopy());

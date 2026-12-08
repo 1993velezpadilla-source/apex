@@ -295,8 +295,10 @@ bool ProjectManager::loadFromFile(const juce::File& file)
             if (id.isNotEmpty()) lastLoadedCollapsedFolderIds_.push_back(id);
         }
 
+    int relinkedMedia=0;
     try
     {
+        relinkedMedia=ProjectMediaRelinkCore::relink(state,file.getParentDirectory());
         if (!restoreFromState(state))
             return false;
     }
@@ -315,7 +317,15 @@ bool ProjectManager::loadFromFile(const juce::File& file)
 
     projectFile_ = file;
     projectName_ = file.getFileNameWithoutExtension();
-    dirty_ = false;
+    dirty_ = relinkedMedia>0;
+    if(relinkedMedia>0)
+    {
+        const auto message="Recovered "+juce::String(relinkedMedia)
+            +" clip source reference(s) from the relocated project folder. Save to persist the new paths.";
+        if(lastLoadWarning_.isNotEmpty()) lastLoadWarning_+="; ";
+        lastLoadWarning_+=message;
+        juce::Logger::writeToLog("[PROJECT MEDIA] "+message);
+    }
     // Project-loaded listeners rebuild windows/UI and can do expensive work.
     // 100% must NOT be published until all listeners have returned.
     reportLoadProgress("Finalizing project", 0.99, file.getFileName(), 0, 1);
@@ -412,7 +422,7 @@ bool ProjectManager::newProject()
 bool ProjectManager::resetToRawMix(juce::File& backupFile, juce::String& error)
 {
     jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
-    backupFile = {};
+    backupFile = juce::File();
     error.clear();
     if (!projectStateUsable_ || subs_.appCore == nullptr)
     {
@@ -458,7 +468,7 @@ bool ProjectManager::resetToRawMix(juce::File& backupFile, juce::String& error)
     if (xml == nullptr)
     {
         error = "Could not serialize pre-reset project backup.";
-        backupFile = {};
+        backupFile = juce::File();
         return false;
     }
 
@@ -476,14 +486,14 @@ bool ProjectManager::resetToRawMix(juce::File& backupFile, juce::String& error)
     if (!ready || juce::XmlDocument::parse(temporary.getFile()) == nullptr)
     {
         error = "Pre-reset backup did not pass write/parse verification.";
-        backupFile = {};
+        backupFile = juce::File();
         return false;
     }
     juce::String publicationError;
     if (!DAW::publishFileTransactionally(temporary.getFile(), backupFile, publicationError))
     {
         error = "Pre-reset backup publication failed: " + publicationError;
-        backupFile = {};
+        backupFile = juce::File();
         return false;
     }
 
@@ -672,6 +682,14 @@ bool ProjectManager::restoreFromState(const juce::ValueTree& state)
     if (subs_.tracks && subs_.clips)
     {
         try {
+            const auto recovered=TrackPlaylistCompCore::recoverMissingPlaylistLanes(*subs_.tracks,*subs_.clips);
+            if (recovered>0)
+            {
+                const auto message="Recovered "+juce::String(recovered)+" missing playlist lane(s); original take IDs retained.";
+                if (lastLoadWarning_.isNotEmpty()) lastLoadWarning_+="; ";
+                lastLoadWarning_+=message;
+                juce::Logger::writeToLog("[PROJECT] "+message);
+            }
             TrackPlaylistCompCore::publishPlaybackVisibility(*subs_.tracks, *subs_.clips);
         } catch (const std::exception& e) {
             recordFailure("TrackPlaylists", e.what());
@@ -1106,12 +1124,23 @@ bool ProjectManager::restoreFromState(const juce::ValueTree& state)
             // AudioFileManager is callback-visible. Replace its cache before
             // releasing the whole-project callback-admission gate.
             reportLoadProgress("Loading project audio", 0.82, {}, 0, 0);
+            juce::StringArray mediaIssues;
             subs_.appCore->reloadAudioFiles([this](int completed, int total, const juce::String& fileName)
             {
                 const double local = total > 0 ? (double) completed / (double) total : 1.0;
                 reportLoadProgress("Loading project audio", 0.82 + local * 0.15,
                                    fileName, completed, total, total > 0);
-            });
+            },&mediaIssues);
+            if(!mediaIssues.isEmpty())
+            {
+                if(lastLoadWarning_.isNotEmpty()) lastLoadWarning_+="; ";
+                lastLoadWarning_+="Audio media: "+juce::String(mediaIssues.size())
+                    +" clip(s) need attention. Saved clips and playlists retained. ";
+                // Keep the dialog bounded; complete paths are in the log.
+                for(int i=0;i<juce::jmin(3,mediaIssues.size());++i)
+                    lastLoadWarning_+=mediaIssues[i]+"; ";
+                if(mediaIssues.size()>3) lastLoadWarning_+="See project log for remaining clips.";
+            }
         }
         catch (const std::exception& e)
         {

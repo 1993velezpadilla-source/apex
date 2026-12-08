@@ -8,6 +8,37 @@
 
 #include <JuceHeader.h>
 #include "MainComponent.h"
+
+#if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+#include <jni.h>
+#include <juce_core/native/juce_JNIHelpers_android.h>
+namespace DAW
+{
+    inline juce::String androidLaunchExtra(const char* key)
+    {
+        auto* env = juce::getEnv();
+        const auto activity = juce::getMainActivity();
+        if (activity == nullptr)
+            return {};
+        const juce::LocalRef<jclass> cls(env->GetObjectClass(activity.get()));
+        const auto getIntent = env->GetMethodID(cls.get(), "getIntent", "()Landroid/content/Intent;");
+        const juce::LocalRef<jobject> intent(env->CallObjectMethod(activity.get(), getIntent));
+        if (intent == nullptr)
+            return {};
+        const juce::LocalRef<jclass> intentClass(env->GetObjectClass(intent.get()));
+        const auto getString = env->GetMethodID(intentClass.get(), "getStringExtra",
+                                               "(Ljava/lang/String;)Ljava/lang/String;");
+        const juce::LocalRef<jstring> name(env->NewStringUTF(key));
+        const juce::LocalRef<jstring> value(static_cast<jstring>(
+            env->CallObjectMethod(intent.get(), getString, name.get())));
+        return value == nullptr ? juce::String() : juce::juceString(env, value.get());
+    }
+
+    // Used only by explicit adb benchmark launches, never by normal user flows.
+    inline std::function<juce::String(bool)> androidUiBenchmarkSnapshot;
+
+}
+#endif
 #include "SplashScreen.h"
 #include "UICore/ApexPresentationClock.h"
 #include "PluginScanCore/PluginScanWorkerProcessCore.h"
@@ -17,8 +48,10 @@
 #include "PluginHostCore/HostedPluginIsolationCore.h"
 #include "PluginSandboxCore/PluginSandboxProtocolCore.h"
 #include "PluginSandboxCore/PluginSandboxProcessCore.h"
+#if JUCE_WINDOWS
 #include "PluginSandboxCore/PluginSandboxSelfTestCore.h"
 #include "PluginSandboxCore/PluginWorkerMainCore.h"
+#endif
 #include "Benchmark/TimelineBenchmarkController.h"
 #include "ThemeCore/ApexPrimitives.h"
 #include "Automation/AutomationLaneStoreCore.h"
@@ -31,6 +64,16 @@
 #include <vector>
 #include <utility>
 #include <array>
+
+#if JUCE_ANDROID
+ #include <android/log.h>
+ // Logcat remains usable even if the existing Windows-era session file
+ // location is inaccessible or the application blocks during startup.
+ static void apexAndroidBootLog (const char* stage) noexcept
+ {
+     __android_log_print (ANDROID_LOG_INFO, "APEX_ANDROID_BOOT", "%s", stage);
+ }
+#endif
 
 #if JUCE_WINDOWS
  #include <windows.h>
@@ -425,7 +468,11 @@ private:
         if (! pluginFile_.existsAsFile())
             fail("plugin file does not exist: " + pluginFile_.getFullPathName());
 
+       #if JUCE_PLUGINHOST_VST3
         formatManager_.addFormat(std::make_unique<juce::VST3PluginFormat>());
+       #else
+        fail("Windows VST3 forensic diagnostic is not available on Android");
+       #endif
         auto* format = formatManager_.getFormat(0);
         if (format == nullptr)
             fail("VST3 format unavailable");
@@ -485,8 +532,12 @@ private:
 
         juce::OwnedArray<juce::PluginDescription> scanned;
         auto& fm = manager();
+       #if JUCE_PLUGINHOST_VST3
         if (fm.getNumFormats() == 0)
             fm.addFormat(std::make_unique<juce::VST3PluginFormat>());
+       #else
+        fail("Windows VST3 forensic diagnostic is not available on Android");
+       #endif
         auto* format = fm.getFormat(0);
         if (format == nullptr)
             fail("VST3 format unavailable");
@@ -834,8 +885,22 @@ public:
     //==============================================================================
     void initialise (const juce::String& commandLine) override
     {
+       #if JUCE_ANDROID
+        apexAndroidBootLog ("01 JUCEApplication initialise entered");
+        // Portrait-first refers to the phone layout, not an orientation lock.
+        // Keep both landscape rotations and reverse portrait available, in
+        // agreement with the generated Android fullSensor Activity.
+        juce::Desktop::getInstance().setOrientationsEnabled (
+            juce::Desktop::allOrientations);
+       #endif
         const auto processArguments = getCommandLineParameterArray();
+       #if JUCE_ANDROID
+        // Android always launches the actual DAW application in-process.
+        // Windows worker and sandbox command-line entry points are disabled.
+        processMode_ = DAW::ApexProcessMode::NormalApex;
+       #else
         processMode_ = DAW::PluginSandboxCommandLineCore::resolveProcessMode(processArguments);
+       #endif
         DAW::ApexProcessModeStateCore::setProcessMode(processMode_);
 
 #if JUCE_WINDOWS
@@ -849,6 +914,7 @@ public:
         SetUnhandledExceptionFilter(ApexCrashHandler);
 #endif
 
+#if JUCE_WINDOWS
         // #7F Phase A: resolve the process role before any normal APEX logger,
         // MainWindow, MainComponent, project, plugin browser, audio device, or
         // presentation infrastructure is created. Worker mode cannot recurse:
@@ -866,6 +932,8 @@ public:
             quit();
             return;
         }
+
+#endif
 
         // Deterministic QA snapshot of THE ACTUAL PROCEDURAL BOOT DRAWER.
         // Independent of plugin scans/project/audio, so screenshot comparison
@@ -994,7 +1062,24 @@ public:
             : "[EVO EYE] Procedural renderer unavailable; existing StartupPanel still opens");
 
         const auto beforeWindowMs = juce::Time::getMillisecondCounterHiRes();
+       #if JUCE_ANDROID
+        apexAndroidBootLog ("02 creating fast first-paint Android window");
+       #endif
         mainWindow.reset (new MainWindow (getApplicationName()));
+       #if JUCE_ANDROID
+        apexAndroidBootLog ("03 first-paint window created");
+        // A full Windows-grade MainComponent may do expensive startup work.
+        // Returning from initialise() lets the Android activity render the
+        // boot surface BEFORE touching that real original DAW component.
+        juce::Timer::callAfterDelay (350, [this]
+        {
+            if (mainWindow == nullptr)
+                return;
+            apexAndroidBootLog ("04 constructing ORIGINAL APEX MainComponent");
+            mainWindow->mountOriginalDawOnAndroid();
+            apexAndroidBootLog ("05 original APEX MainComponent mounted");
+        });
+       #endif
         juce::Logger::writeToLog(
             "[APEX STARTUP PROFILE] main-window-construction="
             + juce::String(juce::Time::getMillisecondCounterHiRes() - beforeWindowMs, 1)
@@ -1046,8 +1131,9 @@ public:
             });
         }
 
-        // Wire the MessageBox suppressor to activate only during plugin scans.
-        // This cuts EnumWindows overhead from 11% continuous CPU to near-zero.
+        // Wire the Windows MessageBox suppressor only on Windows. Android
+        // does not load Windows protection DLLs or run Windows plugin scans.
+       #if JUCE_WINDOWS
         if (auto* mc = mainWindow->getMainComponent())
         {
             DAW::MessageBoxSuppressorCore* suppressor = msgBoxSuppressor_.get();
@@ -1057,6 +1143,33 @@ public:
                     suppressor->setScanActive(active);
             });
         }
+       #endif
+
+       #if JUCE_WINDOWS
+        if (processArguments.contains("--apex-ci-timeline-navigation"))
+        {
+            const auto report = juce::SystemStats::getEnvironmentVariable("APEX_TIMELINE_NAV_REPORT", {});
+            const bool reference = processArguments.contains("--timeline-reference");
+            const bool deep = processArguments.contains("--timeline-deep");
+            const bool playing = processArguments.contains("--timeline-playing");
+            juce::Timer::callAfterDelay(3000, [this, report, reference, deep, playing]
+            {
+                auto* component = mainWindow ? mainWindow->getMainComponent() : nullptr;
+                if (report.isEmpty() || component == nullptr || mainWindow->getPeer() == nullptr)
+                {
+                    setApplicationReturnValue(1);
+                    quit();
+                    return;
+                }
+                timelineNavigationReplay_ = std::make_unique<TimelineNavigationReplay>(*component,
+                    juce::File(report), reference, deep, playing, [this](bool success)
+                    {
+                        setApplicationReturnValue(success ? 0 : 1);
+                        quit();
+                    });
+            });
+        }
+       #endif
 
         // ── Production GUI launch smoke for Windows CI ────────────────────
         // Unlike the unit-test executable, this launches the actual DAW with
@@ -1661,6 +1774,9 @@ public:
         // serves as a safety net if this path is somehow missed.
         DAW::ApexPresentationClock::instance().setMainWindow (nullptr);
 
+       #if JUCE_WINDOWS
+        timelineNavigationReplay_.reset();
+       #endif
         mainWindow = nullptr; // (deletes our window)
 
         // Detach the logger LAST so all teardown diagnostics are captured.
@@ -1688,6 +1804,34 @@ public:
         This class implements the desktop window that contains an instance of
         our MainComponent class.
     */
+   #if JUCE_ANDROID
+    // First visible JUCE frame, not a mock DAW or a replacement GUI.
+    // It is replaced by the original MainComponent on the message thread.
+    class AndroidFirstPaint final : public juce::Component
+    {
+    public:
+        AndroidFirstPaint() { setOpaque(true); }
+        void paint(juce::Graphics& g) override
+        {
+            g.fillAll(juce::Colour::fromRGB(10, 12, 20));
+            auto bounds = getLocalBounds().reduced(20);
+            g.setColour(juce::Colour::fromRGB(125, 221, 255));
+            g.setFont(juce::Font(juce::FontOptions(juce::jlimit(24.0f, 44.0f,
+                (float) getWidth() * 0.060f), juce::Font::bold)));
+            g.drawFittedText("APEX  /  ANDROID", bounds.removeFromTop(90),
+                juce::Justification::centred, 1);
+            g.setColour(juce::Colour::fromRGB(212, 220, 233));
+            g.setFont(juce::Font(juce::FontOptions(18.0f)));
+            g.drawFittedText("Starting the original APEX studio...",
+                bounds.removeFromTop(55), juce::Justification::centred, 2);
+            g.setColour(juce::Colour::fromRGB(130, 143, 162));
+            g.setFont(juce::Font(juce::FontOptions(13.0f)));
+            g.drawFittedText("First Android build - please report if this screen remains.",
+                bounds.removeFromTop(45), juce::Justification::centred, 2);
+        }
+    };
+   #endif
+
     class MainWindow    : public juce::DocumentWindow
     {
     public:
@@ -1705,7 +1849,14 @@ public:
             // safely, once — never during normal operation.
             setUsingNativeTitleBar (false);
             setTitleBarHeight (0);
+           #if JUCE_ANDROID
+            // Do NOT block Activity launch constructing the desktop shell.
+            // Paint a real, branded JUCE surface before beginning its startup.
+            // The activity/peer owns phone dimensions, never a child component.
+            setContentOwned (new AndroidFirstPaint(), false);
+           #else
             setContentOwned (new MainComponent(), true);
+           #endif
 
             // Premium cursor theme: the custom arrow applies to every
             // default-cursor area in the whole DAW (floating windows are
@@ -1755,6 +1906,16 @@ public:
 
             setVisible (true);
 
+           #if JUCE_ANDROID
+            // setFullScreen(true) alone only fills the Android display and
+            // explicitly DOES NOT hide the OS status/navigation bars (JUCE
+            // Android windowing contract). Use JUCE's own native kiosk mode
+            // on the ACTUAL Android ComponentPeer so the OS bars hide like a
+            // game and can still be revealed transiently by an edge swipe.
+            // Do not move, scale or re-layout the APEX GUI to work around it.
+            juce::Desktop::getInstance().setKioskModeComponent(this, false);
+           #endif
+
            #if JUCE_WINDOWS
             installSubclass();
            #endif
@@ -1782,6 +1943,86 @@ public:
             return dynamic_cast<MainComponent*>(getContentComponent());
         }
 
+       #if JUCE_ANDROID
+        // Must run on the JUCE message thread, AFTER the first activity frame.
+        void mountOriginalDawOnAndroid()
+        {
+            jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
+            if (getMainComponent() != nullptr)
+                return;
+            // This is the exact same MainComponent Windows instantiates,
+            // not Android/Source/Main.cpp's independent USB diagnostic.
+            // IMPORTANT: do NOT use resizeToFit=true here. MainComponent's
+            // desktop constructor intentionally sets 1280x800; allowing
+            // ResizableWindow::setContentOwned to size the TOP-LEVEL window
+            // to that preference overwrites Android's real landscape
+            // viewport. This caused the startup panel to be centred in an
+            // off-screen 1280x800 canvas and clipped on the Pixel Fold.
+            auto* daw = new MainComponent();
+            setContentOwned (daw, false);
+            resized(); // JUCE derives owned content bounds from the actual peer
+           #if defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
+               #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+                if (DAW::androidLaunchExtra("apex_renderer") == "gpu")
+               #endif
+                    daw->enableAndroidGpuPresentation();
+           #endif
+           #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+            const auto scene = DAW::androidLaunchExtra("apex_scene");
+            const auto renderer = DAW::androidLaunchExtra("apex_renderer");
+            using BenchmarkTransport = MainComponent::TimelineBenchmarkTransport;
+            const auto mode = scene == "recording" ? BenchmarkTransport::Recording
+                : scene == "playback" ? BenchmarkTransport::Playing : BenchmarkTransport::Stopped;
+            const bool rulerReplay = scene == "ruler" || scene == "ruler-left";
+            const bool benchmark = (scene == "empty" || rulerReplay || scene == "clip" || scene == "deep"
+                                    || mode != BenchmarkTransport::Stopped)
+                && daw->prepareTimelineNavigationBenchmark(scene != "empty" && !rulerReplay, scene == "deep",
+                    renderer == "reference", mode, renderer == "retained" || renderer == "frame-paced",
+                    rulerReplay);
+            if (benchmark)
+            {
+                juce::Component::SafePointer<MainWindow> safe(this);
+                DAW::androidUiBenchmarkSnapshot = [safe](bool finishPhase) -> juce::String
+                {
+                    if (safe == nullptr || safe->getMainComponent() == nullptr)
+                        return "{}";
+                    return juce::JSON::toString(
+                        safe->getMainComponent()->timelineNavigationBenchmarkState(finishPhase), true);
+                };
+                juce::Timer::callAfterDelay(3000, [safe, mode]
+                {
+                    if (safe == nullptr || safe->getMainComponent() == nullptr)
+                        return;
+                    // Android opens the input and prepares its writer after
+                    // mounting the MainComponent.
+                    auto* component = safe->getMainComponent();
+                    if (!component->startTimelineNavigationBenchmarkTransport(mode))
+                    {
+                        __android_log_print(ANDROID_LOG_ERROR, "APEX_UI_BENCH",
+                            "RESULT {\"error\":\"The recording engine did not start a take\"}");
+                        return;
+                    }
+                    const auto bounds = component->androidUiBenchmarkBounds();
+                    auto* env = juce::getEnv();
+                    const auto activity = juce::getMainActivity();
+                    const juce::LocalRef<jclass> cls(env->GetObjectClass(activity.get()));
+                    const auto method = env->GetMethodID(cls.get(), "startApexUiBenchmark", "(IIII)V");
+                    env->CallVoidMethod(activity.get(), method, bounds.getX(), bounds.getY(),
+                                        bounds.getWidth(), bounds.getHeight());
+                });
+            }
+           #endif
+            // ResizableWindow::resized() is JUCE's authoritative owner of
+            // content bounds. Do not override it with a desktop-sized guess:
+            // Android can rotate while MainComponent is being constructed.
+            repaint();
+            __android_log_print(ANDROID_LOG_INFO, "APEX_ANDROID_BOOT",
+                "mounted window=%dx%d content=%dx%d origin=%d,%d",
+                getWidth(), getHeight(), daw->getWidth(), daw->getHeight(),
+                daw->getX(), daw->getY());
+        }
+       #endif
+
         /** The APEX content lives inside the shell frame, not under it. The
          *  frame (drawOuterWindowFrame) ends ~5.75 px inside the client area;
          *  insetting the content by the same shell margin guarantees that no
@@ -1789,7 +2030,14 @@ public:
          *  right — is ever overlapped, clipped or covered by the frame. */
         juce::BorderSize<int> getContentComponentBorder() const override
         {
+           #if JUCE_ANDROID
+            // Touchscreen has no desktop resize frame. Fill the whole
+            // native portrait activity instead of reserving 24/8/8/24 pixels
+            // for decorative desktop window chrome.
+            return juce::BorderSize<int>(0);
+           #else
             return juce::BorderSize<int>(kFrameInset);
+           #endif
         }
 
         /** Routes the OS non-client hit-test so the APEX shell behaves like a
@@ -1805,6 +2053,12 @@ public:
         juce::Component::WindowControlKind findControlAtPoint(juce::Point<float> pt) const override
         {
             using Kind = juce::Component::WindowControlKind;
+           #if JUCE_ANDROID
+            // No draggable Win32 caption, edge-resize or close hit zones on
+            // a phone. Every point belongs to touch input inside APEX.
+            juce::ignoreUnused(pt);
+            return Kind::client;
+           #endif
 
             const auto b = getLocalBounds();
             const int x = (int) std::floor(pt.x);
@@ -1896,6 +2150,12 @@ public:
 
         void paintOverChildren(juce::Graphics& g) override
         {
+           #if JUCE_ANDROID
+            // Android native portrait window is edge-to-edge. The desktop
+            // electric-blue resize frame must not consume the touch screen.
+            juce::ignoreUnused(g);
+            return;
+           #endif
             // One continuous shell frame around the COMPLETE top-level client
             // area. getLocalBounds() is the only visual authority: the frame is
             // redrawn automatically on every resize / DPI change / repaint, the
@@ -2121,6 +2381,9 @@ private:
 
     // ── Timeline benchmark controller (--timeline-benchmark flag) ──────
     std::unique_ptr<TimelineBenchmarkController> benchmarkController_;
+   #if JUCE_WINDOWS
+    std::unique_ptr<TimelineNavigationReplay> timelineNavigationReplay_;
+   #endif
 
     // ── Command-line argument helpers for subprocess scanner mode ─────
     static juce::String extractQuotedArg(const juce::String& cmdLine, const juce::String& flag)
@@ -2165,3 +2428,12 @@ private:
 //==============================================================================
 // This macro generates the main() routine that launches the app.
 START_JUCE_APPLICATION (DAW_CoreApplication)
+
+#if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_xziel_apex_mobileportrait_ApexImmersiveActivity_nativeNavigationState(JNIEnv* env, jobject, jboolean finishPhase)
+{
+    const auto state = DAW::androidUiBenchmarkSnapshot ? DAW::androidUiBenchmarkSnapshot(finishPhase == JNI_TRUE) : "{}";
+    return env->NewStringUTF(state.toRawUTF8());
+}
+#endif

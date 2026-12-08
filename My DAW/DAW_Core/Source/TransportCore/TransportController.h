@@ -43,6 +43,10 @@ public:
     void setPositionFromAudioThread(SamplePosition samples) noexcept;
     void setPositionBarBeat(BarBeatPosition barBeat);
     SamplePosition getPosition() const;
+    // Explicit transport commands only; ordinary audio-thread position
+    // advances must not invalidate a contiguous playlist handover.
+    uint32_t playlistTransportEpoch() const noexcept
+    { return playlistTransportEpoch_.load(std::memory_order_acquire); }
     BarBeatPosition getPositionBarBeat() const;
     
     // Time conversion
@@ -86,6 +90,8 @@ private:
     ApplicationState& state_;
     juce::ListenerList<Listener> listeners_;
     std::atomic<SamplePosition> currentPosition_{0};
+    static_assert(std::atomic<uint32_t>::is_always_lock_free);
+    std::atomic<uint32_t> playlistTransportEpoch_{0};
     std::atomic<bool> isPlayingAtomic_{false};
     std::atomic<bool> isRecordingAtomic_{false};
     std::atomic<bool> isPausedAtomic_{false};

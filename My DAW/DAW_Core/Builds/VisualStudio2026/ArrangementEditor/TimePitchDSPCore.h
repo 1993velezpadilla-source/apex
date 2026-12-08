@@ -83,6 +83,7 @@ public:
     // -----------------------------------------------------------------------
     void prepare(double sampleRate, int maxBlockSize)
     {
+        resetRequired_ = true;
         sampleRate_   = sampleRate;
         maxBlockSize_ = maxBlockSize;
 
@@ -102,6 +103,17 @@ public:
         percEngine_->reset();
         granularEngine_->reset();
         unifiedPitchPath_->reset();
+        resetRequired_ = false;
+    }
+
+    // Opt-in experimental transport reset. Only reuse a completed reset
+    // if no prepare, parameter mutation or render has intervened.
+    // The regular reset() contract remains unconditional.
+    bool resetIfRequiredForTests()
+    {
+        if (!resetRequired_) return false;
+        reset();
+        return true;
     }
 
     // -----------------------------------------------------------------------
@@ -111,6 +123,7 @@ public:
     void setQuality(TimePitchQuality quality)
     {
         if (quality == currentQuality_) return;
+        resetRequired_ = true;
         currentQuality_ = quality;
         vocoderEngine_->prepare(sampleRate_, maxBlockSize_, quality);
         percEngine_->prepare(sampleRate_, maxBlockSize_);
@@ -128,6 +141,7 @@ public:
 
         if (!statesEqual(old, newState))
         {
+            resetRequired_ = true;
             offlineCache_->invalidate();
 
             // Do NOT call reset() here — resetting overlap/OLA buffers on every
@@ -184,6 +198,8 @@ public:
     void renderClipSegment(const TimePitchRenderRequest& req)
     {
         if (req.outputData == nullptr || req.numOutputSamples <= 0) return;
+        // Conservative: even direct-copy requests invalidate the proof.
+        resetRequired_ = true;
 
         if (req.state.isPitchActive()
             || (unifiedPitchPath_ != nullptr && unifiedPitchPath_->isPitchTransitionActive()))
@@ -447,6 +463,7 @@ private:
             && a.voiceTransform.reactiveMode == b.voiceTransform.reactiveMode;
     }
 
+    bool resetRequired_ = true; // same owner-thread contract as the DSP state
     double sampleRate_   = 44100.0;
     int    maxBlockSize_ = 512;
 
