@@ -21,6 +21,7 @@ jobs:
           base=$(git merge-base origin/main "$candidate")
           mapfile -t paths < <(git diff --name-only "$base" "$candidate" | grep -Ei 'playlist|ClipPrepared|LoopPlaylist' | grep -v '^.github/')
           paths+=("My DAW/DAW_Core/Source/TrackCore/Track.h" "My DAW/DAW_Core/Source/UICore/MobilePanelGeometry.h")
+          paths+=("My DAW/DAW_Core/Tests/APEXTests.jucer" "My DAW/DAW_Core/Tests/Builds/VisualStudio2026/APEXTests_ConsoleApp.vcxproj")
           git diff --binary "$base" "$candidate" -- "${paths[@]}" > "$RUNNER_TEMP/playlist.patch"
           git apply --3way --index "$RUNNER_TEMP/playlist.patch"
           git diff --cached --stat
@@ -29,5 +30,6 @@ jobs:
         run: |
           & ./Scripts/prepare_ci.ps1
           if (-not $?) { throw "Preparation failed" }
-          & ./Scripts/run_apex_tests.ps1 -Configuration Release -Category APEX.Arrangement -Seed 0xA9E12001
+          & ./Scripts/run_apex_tests.ps1 -Configuration Release -Category APEX.Arrangement -Seed 0xA9E12001 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/playlist-tests.log"
           if (-not $? -or $LASTEXITCODE -ne 0) { throw "Tests failed" }
+          if (-not (Select-String -Path "$env:RUNNER_TEMP/playlist-tests.log" -Pattern "PLAYLIST-MIXED-DSP" -Quiet)) { throw "New playlist DSP suite not executed" }
