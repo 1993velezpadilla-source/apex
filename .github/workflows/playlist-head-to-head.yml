@@ -1,0 +1,50 @@
+name: Playlist head-to-head
+on:
+  push:
+    branches: [benchmark/main-vs-playlist-417]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: baseline
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/417/head
+          path: candidate
+          submodules: recursive
+          persist-credentials: false
+      - name: Run identical Release arrangement suites
+        shell: powershell
+        run: |
+          $results = @()
+          foreach ($variant in @('baseline','candidate')) {
+            Push-Location "$variant/My DAW/DAW_Core"
+            try {
+              $sha = git rev-parse HEAD
+              .\Scripts\prepare_ci.ps1
+              if (-not $?) { throw 'Preparation failed' }
+              $timer = [Diagnostics.Stopwatch]::StartNew()
+              .\Scripts\run_apex_tests.ps1 -Configuration Release -Category APEX.Arrangement -Seed 0xA9E12001 -RunnerTimeoutSec 7200
+              if (-not $?) { throw 'Tests failed' }
+              $timer.Stop()
+              $results += @{variant=$variant; commit=$sha; suite_seconds=$timer.Elapsed.TotalSeconds}
+            } finally { Pop-Location }
+          }
+          $results | ConvertTo-Json | Set-Content comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: head-to-head-evidence
+          path: |
+            comparison.json
+            baseline/My DAW/DAW_Core/evidence/runs/
+            candidate/My DAW/DAW_Core/evidence/runs/
