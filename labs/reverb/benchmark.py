@@ -4,19 +4,19 @@ import soundfile as sf
 from pedalboard import load_plugin
 root=pathlib.Path("reverb-results"); root.mkdir(exist_ok=True)
 def measure(path, label):
-    p=load_plugin(str(path))
+    p=load_plugin(str(path.resolve()), initialization_timeout=30)
     result={"plugin":label,"parameters":{k:str(v.raw_value) for k,v in p.parameters.items()},"measurements":[]}
     if label=="APEX":
-        p.mix=1.0; p.crypt_amount=1.0
+        p.parameters["mix"].raw_value=1.0; p.parameters["crypt_amount"].raw_value=1.0
     else:
         for k in p.parameters:
             if k.lower()=="mix": p.parameters[k].raw_value=1.0
     for sr in (44100,48000):
         for block in (128,512):
-            x=np.zeros((2,sr*8),dtype=np.float32); x[:,sr//2]=1
+            x=np.zeros((2,sr*12),dtype=np.float32); x[:,sr//2]=0.5
             start=time.perf_counter(); y=p(x,sr,buffer_size=block,reset=True); elapsed=time.perf_counter()-start
             assert np.isfinite(y).all()
-            tail=y[:,sr//2:]; energy=np.sum(tail.astype(np.float64)**2,axis=0)
+            tail=y[:,sr//2+int(sr*.01):]; energy=np.sum(tail.astype(np.float64)**2,axis=0)
             peak=float(np.max(np.abs(tail))); assert peak>0
             edc=np.cumsum(energy[::-1])[::-1]; db=10*np.log10(np.maximum(edc,1e-30)/max(edc[0],1e-30))
             idx=np.flatnonzero((db<=-5)&(db>=-35)); rt=None
@@ -25,12 +25,19 @@ def measure(path, label):
             spec=np.abs(np.fft.rfft(tail,axis=1))**2; freq=np.fft.rfftfreq(tail.shape[1],1/sr)
             bands={str(f):float(10*np.log10(max(np.sum(spec[:,(freq>=f/2**.5)&(freq<f*2**.5)]),1e-30))) for f in (125,250,500,1000,2000,4000,8000)}
             corr=float(np.corrcoef(tail)[0,1])
-            result["measurements"].append({"sample_rate":sr,"block":block,"peak":peak,"rt60_t30_estimate":rt,"offline_render_ms":elapsed*1000,"realtime_factor":8/elapsed,"stereo_correlation":corr if np.isfinite(corr) else None,"band_energy_db_fft":bands,"active_sample_fraction":float(np.mean(np.max(np.abs(tail),axis=0)>peak*0.001))})
+            result["measurements"].append({"sample_rate":sr,"block":block,"peak":peak,"rt60_t30_estimate":rt,"offline_render_ms":elapsed*1000,"realtime_factor":12/elapsed,"stereo_correlation":corr if np.isfinite(corr) else None,"band_energy_db_fft":bands,"active_sample_fraction":float(np.mean(np.max(np.abs(tail),axis=0)>peak*0.001))})
             sf.write(root/f"{label}-{sr}-{block}.wav",y.T,sr,subtype="FLOAT")
     (root/f"{label}.json").write_text(json.dumps(result,indent=2,allow_nan=False))
     print(json.dumps(result,indent=2))
 apex=next(pathlib.Path("build-reverb").glob("**/Release/VST3/*.vst3"))
-measure(apex,"APEX")
+print("Bundle:",apex.resolve(),flush=True)
+binaries=list(apex.glob("Contents/x86_64-win/*.vst3"))
+print("Binaries:",[str(x.resolve()) for x in binaries],flush=True)
+try:
+    measure(apex,"APEX")
+except ImportError:
+    if len(binaries)!=1: raise
+    measure(binaries[0],"APEX")
 ref=os.environ.get("VALHALLA_VST3")
 if ref: measure(pathlib.Path(ref),"Valhalla")
 else: print("Reference not supplied; APEX baseline only")
