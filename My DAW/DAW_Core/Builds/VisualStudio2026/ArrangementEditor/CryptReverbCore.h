@@ -67,7 +67,8 @@ public:
                 const float excitation=input[i]*0.22f*((l&4)?-1.0f:1.0f);
                 lines_[l].write(excitation+gains[l]*mixed);
             }
-            const float wet=static_cast<float>(smoothedAmount_)*0.25f;
+            // Wet output calibration: +9 dB relative to V3.1, outside feedback loop.
+            const float wet=static_cast<float>(smoothedAmount_)*0.7045957f;
             outL[i]+=PitchScaleMathCore::flushDenormal(left*wet);
             outR[i]+=PitchScaleMathCore::flushDenormal(right*wet);
             modPhase_+=2.0*juce::MathConstants<double>::pi*0.37/sampleRate_;
