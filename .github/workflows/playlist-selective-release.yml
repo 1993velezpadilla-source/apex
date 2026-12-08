@@ -20,6 +20,7 @@ jobs:
           candidate=origin/research/playlist-v12-21-2-recovery-admission
           base=$(git merge-base origin/main "$candidate")
           mapfile -t paths < <(git diff --name-only "$base" "$candidate" | grep -Ei 'playlist|ClipPrepared|LoopPlaylist' | grep -v '^.github/')
+          paths+=("My DAW/DAW_Core/Source/TrackCore/Track.h" "My DAW/DAW_Core/Source/UICore/MobilePanelGeometry.h")
           git diff --binary "$base" "$candidate" -- "${paths[@]}" > "$RUNNER_TEMP/playlist.patch"
           git apply --3way --index "$RUNNER_TEMP/playlist.patch"
           git diff --cached --stat
