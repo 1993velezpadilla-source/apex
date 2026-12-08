@@ -40,18 +40,21 @@ public:
         cryptAmount = std::clamp(PitchScaleMathCore::sanitizeNaN(cryptAmount), 0.0, 1.0);
         const double amountCoeff = PitchScaleMathCore::onePoleCoefficient(sampleRate_, 0.015);
 
-        const double targetRT = 0.8 + 4.2 * cryptAmount;
+        const double targetRT = 0.8 + 4.85 * cryptAmount;
         const float damp = lowpassCoeff(6500.0);
         const float gains[8] = {
             decayGain(0,targetRT),decayGain(1,targetRT),decayGain(2,targetRT),decayGain(3,targetRT),
             decayGain(4,targetRT),decayGain(5,targetRT),decayGain(6,targetRT),decayGain(7,targetRT)};
+        int delays[8]; for(int l=0;l<8;++l) delays[l]=delaySamplesForLine(l);
+        constexpr float invSqrt2=0.70710678118f;
         for (int i=0;i<numSamples;++i)
         {
             smoothedAmount_=PitchScaleMathCore::onePoleNext(smoothedAmount_,cryptAmount,amountCoeff);
             float v[8], sum=0.0f, left=0.0f,right=0.0f;
+            const float s=static_cast<float>(std::sin(modPhase_)), c=static_cast<float>(std::cos(modPhase_));
+            const float modulation[8]={s,(s+c)*invSqrt2,c,(c-s)*invSqrt2,-s,-(s+c)*invSqrt2,-c,(s-c)*invSqrt2};
             for(int l=0;l<8;++l){
-                const double phase=modPhase_+l*0.7853981633974483;
-                const float delay=static_cast<float>(delaySamplesForLine(l)+sampleRate_*0.00035*std::sin(phase));
+                const float delay=static_cast<float>(delays[l]+sampleRate_*0.00035*modulation[l]);
                 v[l]=lines_[l].readFractional(delay);
                 dampState_[l]+=damp*(v[l]-dampState_[l]);
                 v[l]=PitchScaleMathCore::flushDenormal(dampState_[l]);
@@ -103,7 +106,11 @@ private:
         {
             const int d=static_cast<int>(delay);
             const float f=delay-d;
-            const float a=read(d), b=read(d+1);
+            const int n=buffer.getNumSamples();
+            int p=writePos-std::clamp(d,1,n-2); if(p<0)p+=n;
+            const int q=p==0?n-1:p-1;
+            const auto* data=buffer.getReadPointer(0);
+            const float a=data[p], b=data[q];
             return a+f*(b-a);
         }
 
@@ -112,7 +119,7 @@ private:
             const int n = buffer.getNumSamples();
             if (n <= 0) return;
             buffer.getWritePointer(0)[writePos] = PitchScaleMathCore::flushDenormal(v);
-            writePos = (writePos + 1) % n;
+            if (++writePos == n) writePos=0;
         }
 
         juce::AudioBuffer<float> buffer;
