@@ -26,6 +26,7 @@ struct SidechainBellBand
 };
 struct Parameters
 {
+    int vocalCurveProfile = 0;
     double thresholdDb = -18.0;
     double ratio = 4.0;
     double kneeDb = 12.0;
@@ -116,6 +117,16 @@ inline double precisionStaticReductionDb(double levelDb, double threshold,
 {
     if (!std::isfinite(levelDb) || !std::isfinite(threshold)) return 0.0;
     const int style=std::clamp(parameters.style,0,13);
+    if(style==10 && parameters.vocalCurveProfile>0)
+    {
+        // Descriptive steady sine fit, not an asserted internal detector law.
+        // Test two detector-domain offsets to account for peak vs RMS behavior.
+        const double offset=parameters.vocalCurveProfile==1?0.0:3.0;
+        const double z=(levelDb-threshold-3.808817957+offset)/8.748065282;
+        const double softplus=std::max(0.0,z)+std::log1p(std::exp(-std::abs(z)));
+        return std::min(std::clamp(parameters.rangeDb,0.0,60.0),
+                        1.129563351*8.748065282*softplus);
+    }
     double ratio=std::clamp(parameters.ratio,1.0,40.0);
     if(style==10) ratio=std::max(ratio,3.0); // Vocal assist
     if(style==7) ratio=1.0+(ratio-1.0)
@@ -478,6 +489,9 @@ public:
                 state.lastGain = dbGain(-gr[c]);
             }
             if (!stereo) gr[1] = gr[0];
+            // Reuse the identical gain conversion already stored for feedback.
+            const double gainL = channels_[0].lastGain;
+            const double gainR = stereo ? channels_[1].lastGain : gainL;
             gainReductionDb_ = std::max(0.0, std::max(gr[0], gr[1]));
             // The legacy positive-only GR meter is silent in Upward mode,
             // even though the DSP is actually boosting the audio. Preserve
@@ -490,8 +504,8 @@ public:
                              0.0, 12.0) : 0.0;
             smoothedMakeup_ = smooth(smoothedMakeup_, dbGain(makeup));
             const double wetGain = smoothedWet_ * smoothedMakeup_;
-            const double compressedL=colouredIn[0]*dbGain(-gr[0]);
-            const double compressedR=colouredIn[1]*dbGain(-gr[1]);
+            const double compressedL=colouredIn[0]*gainL;
+            const double compressedR=colouredIn[1]*gainR;
             // Always maintain neutral tap history when switching character
             // modes so mode Off cannot reveal an old/empty 48-sample tail.
             const double neutralWetL=delayNeutralWet(0,compressedL);
