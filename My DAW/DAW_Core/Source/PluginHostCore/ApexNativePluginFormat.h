@@ -7,6 +7,7 @@
 #include "../CompressorCore/ApexOptoLevelerProcessor.h"
 #include "../CompressorCore/ApexPrecisionCompressorProcessor.h"
 #include "../LimiterCore/ApexLimiterProcessor.h"
+#include "../GateCore/ApexPrecisionGateProcessor.h"
 #include "../DelayCore/ApexBubblegumDelayProcessor.h"
 #include "../ReverieCore/ApexReverieProcessor.h"
 #include "../TuneLiveCore/ApexTuneLiveProcessor.h"
@@ -74,6 +75,10 @@ public:
         APEX::Limiter::Processor limiterPrototype;
         limiterPrototype.fillInPluginDescription(limiter);
         results.add(new juce::PluginDescription(limiter));
+        juce::PluginDescription gate;
+        APEX::Gate::Processor gatePrototype;
+        gatePrototype.fillInPluginDescription(gate);
+        results.add(new juce::PluginDescription(gate));
         juce::PluginDescription delay;
         APEX::Delay::Processor delayPrototype;
         delayPrototype.fillInPluginDescription(delay);
@@ -99,6 +104,7 @@ public:
             || fileOrIdentifier == APEX::Compressor::OptoProcessor::kFileOrIdentifier
             || fileOrIdentifier == APEX::PrecisionC3::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::Limiter::Processor::kFileOrIdentifier
+            || fileOrIdentifier == APEX::Gate::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::Delay::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::TuneLive::Processor::kFileOrIdentifier
@@ -119,6 +125,8 @@ public:
             return APEX::PrecisionC3::Processor::kPluginName;
         if (fileOrIdentifier == APEX::Limiter::Processor::kFileOrIdentifier)
             return APEX::Limiter::Processor::kPluginName;
+        if (fileOrIdentifier == APEX::Gate::Processor::kFileOrIdentifier)
+            return APEX::Gate::Processor::kPluginName;
         if (fileOrIdentifier == APEX::Delay::Processor::kFileOrIdentifier)
             return APEX::Delay::Processor::kPluginName;
         if (fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier)
@@ -149,6 +157,7 @@ public:
             || (desc.uniqueId == APEX::Limiter::Processor::kUniqueId
                 && desc.pluginFormatName.equalsIgnoreCase(kFormatName)
                 && desc.fileOrIdentifier == APEX::Limiter::Processor::kFileOrIdentifier)
+            || (desc.uniqueId == APEX::Gate::Processor::kUniqueId && desc.pluginFormatName.equalsIgnoreCase(kFormatName) && desc.fileOrIdentifier == APEX::Gate::Processor::kFileOrIdentifier)
             || (desc.uniqueId == APEX::Delay::Processor::kUniqueId
                 && desc.pluginFormatName.equalsIgnoreCase(kFormatName)
                 && desc.fileOrIdentifier == APEX::Delay::Processor::kFileOrIdentifier)
@@ -208,6 +217,8 @@ protected:
                 && description.pluginFormatName.equalsIgnoreCase(kFormatName)
                 && description.fileOrIdentifier == APEX::Limiter::Processor::kFileOrIdentifier)
                 instance = std::make_unique<APEX::Limiter::Processor>();
+            else if (description.uniqueId == APEX::Gate::Processor::kUniqueId && description.pluginFormatName.equalsIgnoreCase(kFormatName) && description.fileOrIdentifier == APEX::Gate::Processor::kFileOrIdentifier)
+                instance = std::make_unique<APEX::Gate::Processor>();
             else if (description.uniqueId == APEX::Delay::Processor::kUniqueId
                 && description.pluginFormatName.equalsIgnoreCase(kFormatName)
                 && description.fileOrIdentifier == APEX::Delay::Processor::kFileOrIdentifier)
