@@ -31,6 +31,10 @@ jobs:
         working-directory: My DAW/DAW_Core
         shell: powershell
         run: .\Scripts\prepare_ci.ps1
+      - name: Build application and production worker
+        working-directory: My DAW/DAW_Core
+        shell: powershell
+        run: .\Scripts\build_apex.ps1 -Configuration Release -Rebuild -Unsigned
       - name: Full regression
         working-directory: My DAW/DAW_Core
         shell: powershell
