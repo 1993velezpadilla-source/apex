@@ -24,7 +24,7 @@ try:
             if head[:2] != b"MZ": raise ValueError("Downloaded file is not a Windows PE binary")
             binary.seek(struct.unpack_from("<I",head,60)[0])
             pe = binary.read(24)
-            if pe[:4] != b"PE\\0\\0": raise ValueError("Invalid PE signature")
+            if pe[:4] != bytes([80, 69, 0, 0]): raise ValueError("Invalid PE signature")
             report["machine"] = hex(struct.unpack_from("<H",pe,4)[0])
             if report["machine"] != "0x8664": raise ValueError("Not Windows x64")
         import subprocess
