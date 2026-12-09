@@ -1,0 +1,43 @@
+name: Melodyne Native Host Probe
+on:
+  push:
+    branches: [research/vocal-tune-melodyne-lab-v1]
+    paths: ['.github/workflows/vocal-tune-native-host.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: research/stage115-la2a-silver-native-capture
+      - run: cmake -S tools/apex-vst3-lab -B build-host -A x64
+      - run: cmake --build build-host --config Release --target ApexVst3Lab --parallel 4
+      - shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "melodyne-probe"
+          New-Item -ItemType Directory -Force $dir, evidence | Out-Null
+          try {
+            $page = Invoke-WebRequest 'https://www.mediafire.com/file/zhweakhw7i0vzks/Melodyne.vst3/file'
+            $match = [regex]::Match($page.Content, 'id="downloadButton"[^>]*href="([^"]+)"|href="([^"]+)"[^>]*id="downloadButton"')
+            if (!$match.Success) { throw 'Download button not found' }
+            $url = [Net.WebUtility]::HtmlDecode(($match.Groups[1].Value + $match.Groups[2].Value))
+            if (!$url.StartsWith('https://')) { throw 'Invalid download URL' }
+            $plugin = Join-Path $dir 'Melodyne.vst3'
+            Invoke-WebRequest $url -OutFile $plugin
+            Get-FileHash $plugin -Algorithm SHA256 | Out-File evidence/hash.txt
+            $hostExe = Get-ChildItem build-host -Recurse -Filter ApexVst3Lab.exe | Select-Object -First 1
+            if (!$hostExe) { throw 'Host executable missing' }
+            & $hostExe.FullName --probe $plugin 2>&1 | Tee-Object evidence/probe.txt
+            if ($LASTEXITCODE -ne 0) { throw "Native host probe failed: $LASTEXITCODE" }
+          } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: melodyne-native-probe
+          path: evidence/
