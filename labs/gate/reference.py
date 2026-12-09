@@ -19,3 +19,4 @@ with tempfile.TemporaryDirectory(prefix="pro-g-reference-",dir=os.environ.get("R
     (out/"reference-download.json").write_text(json.dumps(info,indent=2))
     import subprocess, sys
     subprocess.run([sys.executable,"labs/gate/benchmark.py",str(path)],check=True)
+    subprocess.run([sys.executable,"labs/gate/presets.py",str(path)],check=True)
