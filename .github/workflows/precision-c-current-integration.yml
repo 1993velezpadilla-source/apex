@@ -1,0 +1,46 @@
+name: Precision C current integration
+on:
+  push:
+    branches: [integration/precision-c-current-main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  integrate:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - name: Integrate certified candidate
+        shell: pwsh
+        run: |
+          git config user.name "APEX CI"
+          git config user.email "apex-ci@users.noreply.github.com"
+          git fetch origin main feature/precision-c-vocal-qualification
+          git merge --no-edit origin/main
+          if ($LASTEXITCODE -ne 0) { throw 'Main merge failed' }
+          git merge --no-edit 3a71241b6dcc2a81835230ea90e86c43883b477f
+          if ($LASTEXITCODE -ne 0) { git diff --name-only --diff-filter=U; throw 'Precision C conflicts require resolution' }
+          git diff --stat origin/main HEAD
+          git submodule update --init --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'Submodule update failed' }
+      - name: Prepare CI
+        working-directory: My DAW/DAW_Core
+        shell: powershell
+        run: .\Scripts\prepare_ci.ps1
+      - name: Build application and production worker
+        working-directory: My DAW/DAW_Core
+        shell: powershell
+        run: .\Scripts\build_apex.ps1 -Configuration Release -Rebuild -Unsigned
+      - name: Full regression
+        working-directory: My DAW/DAW_Core
+        shell: powershell
+        run: .\Scripts\run_apex_tests.ps1 -Configuration Release -Seed 0xA9E12026 -RunnerTimeoutMinutes 120
+      - name: Publish tested candidate
+        shell: pwsh
+        run: |
+          git push origin HEAD:refs/heads/integration/precision-c-current-tested
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate push failed' }
