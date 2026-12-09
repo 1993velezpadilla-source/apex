@@ -17,6 +17,20 @@ try:
             import shutil
             shutil.copyfileobj(response, f)
         report.update(size=path.stat().st_size, sha256=hashlib.file_digest(path.open("rb"), "sha256").hexdigest(), original_hash_verified=False)
+        import struct
+        with path.open("rb") as binary:
+            head = binary.read(64)
+            report["magic"] = head[:8].hex()
+            if head[:2] != b"MZ": raise ValueError("Downloaded file is not a Windows PE binary")
+            binary.seek(struct.unpack_from("<I",head,60)[0])
+            pe = binary.read(24)
+            if pe[:4] != b"PE\\0\\0": raise ValueError("Invalid PE signature")
+            report["machine"] = hex(struct.unpack_from("<H",pe,4)[0])
+            if report["machine"] != "0x8664": raise ValueError("Not Windows x64")
+        import subprocess
+        diagnostic = subprocess.run(["powershell","-NoProfile","-Command","Get-Item -LiteralPath $env:MELODYNE_PROBE | Select-Object -ExpandProperty VersionInfo | ConvertTo-Json -Compress"],env={**os.environ,"MELODYNE_PROBE":str(path)},capture_output=True,text=True)
+        report["version_info"] = diagnostic.stdout
+        print(json.dumps(report),flush=True)
         plugin = load_plugin(str(path), initialization_timeout=30)
         report.update(name=plugin.name, plugin_type=type(plugin).__name__, parameters=list(plugin.parameters), loaded=True, cases=[])
         for sr in (44100, 48000):
