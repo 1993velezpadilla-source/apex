@@ -1,0 +1,27 @@
+name: Limiter Lab
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/limiter-lab-v1]
+    paths:
+      - 'labs/limiter/**'
+      - 'My DAW/DAW_Core/Source/LimiterCore/**'
+      - 'My DAW/DAW_Core/Source/MeteringCore/**'
+      - '.github/workflows/limiter-lab.yml'
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: pip install pedalboard==0.9.23 numpy==2.3.5 soundfile==0.13.1
+      - run: cmake -S labs/limiter -B build-limiter -G "Visual Studio 17 2022" -A x64
+      - run: cmake --build build-limiter --config Release --target ApexLimiterLab_VST3 --parallel 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apex-limiter-vst3
+          path: build-limiter/ApexLimiterLab_artefacts/Release/VST3/
+          if-no-files-found: error
