@@ -202,9 +202,9 @@ private:
             juce::OwnedArray<juce::PluginDescription> found;
             formats.findFormatByName ("APEX Native")->findAllTypesForFile (
                 found, "APEX::C4");
-            expectEquals (found.size(), 8,
-                          "discover G10, EQ, Opto 2A, Precision C, Limiter, Delay, Reverie and one Tune Live insert");
-            if (found.size() == 8)
+            expectEquals (found.size(), 9,
+                          "discover G10, EQ, Opto 2A, Precision C, Limiter, Precision G, Delay, Reverie and one Tune Live insert");
+            if (found.size() == 9)
             {
                 expectEquals (found[0]->fileOrIdentifier, juce::String ("APEX::G10"));
                 expectEquals (found[1]->fileOrIdentifier, juce::String (
@@ -212,9 +212,10 @@ private:
                 expectEquals (found[2]->fileOrIdentifier, juce::String ("APEX::Opto2A"));
                 expectEquals (found[3]->fileOrIdentifier, juce::String ("APEX::PrecisionC3"));
                 expectEquals (found[4]->fileOrIdentifier, juce::String ("APEX::BubblegumLimiter"));
-                expectEquals (found[5]->fileOrIdentifier, juce::String ("APEX::BubblegumDelay"));
-                expectEquals (found[6]->fileOrIdentifier, juce::String ("APEX::ReverieReverb"));
-                expectEquals (found[7]->fileOrIdentifier, juce::String (APEX::TuneLive::Processor::kTrackingIdentifier));
+                expectEquals (found[5]->fileOrIdentifier, juce::String ("APEX::PrecisionG"));
+                expectEquals (found[6]->fileOrIdentifier, juce::String ("APEX::BubblegumDelay"));
+                expectEquals (found[7]->fileOrIdentifier, juce::String ("APEX::ReverieReverb"));
+                expectEquals (found[8]->fileOrIdentifier, juce::String (APEX::TuneLive::Processor::kTrackingIdentifier));
             }
             for (const auto* item : found)
                 expect (item->fileOrIdentifier != "APEX::C4" && item->fileOrIdentifier != "APEX::TuneLive", "unfinished C4 and legacy Tune Live remain hidden");
