@@ -1069,6 +1069,23 @@ public:
         masterMeter_.prepare(sampleRate, blockSize);
         prepareTrackInputProcessors(sampleRate, blockSize);
 
+        // RC7.16: construct the same initially lazy ramp cores on the drained
+        // control thread. Do not advance ramps or consume transport samples.
+        if (tracks_ != nullptr)
+        {
+            for (int i = 0; i < tracks_->getNumTracks(); ++i)
+                if (auto* track = tracks_->getTrack(i))
+                {
+                    (void)getOrCreateVolumeRamp(track->getID());
+                    (void)getOrCreateMuteFade(track->getID());
+                }
+            if (auto* master = tracks_->getMasterTrack())
+            {
+                (void)getOrCreateVolumeRamp(master->getID());
+                (void)getOrCreateMuteFade(master->getID());
+            }
+        }
+
         // ═══════════════════════════════════════════════════════════════
         // FORENSIC AUDIT — Start Counter Report Timer
         // ═══════════════════════════════════════════════════════════════
