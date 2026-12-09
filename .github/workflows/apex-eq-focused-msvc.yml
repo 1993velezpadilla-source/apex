@@ -43,7 +43,7 @@ jobs:
       - name: Checkout APEX
         uses: actions/checkout@v4
         with:
-          submodules: false
+          submodules: recursive
           persist-credentials: false
 
       - name: Materialize pinned and patched JUCE 8.0.12

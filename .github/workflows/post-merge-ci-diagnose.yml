@@ -1,0 +1,22 @@
+name: Post-merge targeted CI audit
+on:
+  push:
+    branches: [fix/post-merge-playlist-ci]
+  workflow_dispatch:
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Locate fallback route contract and EQ workflow
+        shell: bash
+        run: |
+          git grep -n -F 'PLAYLIST-NATIVE-FALLBACK-OPT' -- '*.cpp' '*.h' '*.py'
+          git grep -n -F 'APEX EQ Windows Focused Compile' -- .github/workflows
+          find 'My DAW/DAW_Core/Source/ThirdParty' -name signalsmith-stretch.h
+          git grep -n -i 'signalsmith' -- .github/workflows
+      - name: Validator controls
+        working-directory: My DAW/DAW_Core/Scripts
+        run: python -B -m unittest test_playlist_v20_qualification
