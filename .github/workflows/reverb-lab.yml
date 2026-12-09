@@ -1,0 +1,36 @@
+name: APEX Reverb Lab Windows
+on:
+  push:
+    branches: [research/reverb-lab-v1]
+    paths: ['labs/reverb/**', '.github/workflows/reverb-lab.yml', '**/CryptReverbCore.h']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vst3:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: build-reverb/_deps
+          key: juce-reverb-8.0.12-windows-v1
+      - run: cmake -S labs/reverb -B build-reverb -A x64
+      - run: cmake --build build-reverb --config Release --target ApexReverbLab_VST3 --parallel 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Reverb-Lab-V1-Windows-x64
+          path: build-reverb/ApexReverbLab_artefacts/Release/VST3/
+          if-no-files-found: error
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pedalboard==0.9.23 numpy==2.3.5 soundfile==0.13.1
+      - run: python labs/reverb/benchmark.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reverb-baseline
+          path: reverb-results/
+          if-no-files-found: warn

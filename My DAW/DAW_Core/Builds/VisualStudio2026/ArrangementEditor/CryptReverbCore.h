@@ -28,6 +28,7 @@ public:
         for (auto& line : lines_) line.reset();
         for (auto& s : dampState_) s = 0.0f;
         smoothedAmount_ = 0.0;
+        modPhase_ = 0.0;
     }
 
     void process(const float* input, float* outL, float* outR, int numSamples, double cryptAmount) noexcept
@@ -39,58 +40,39 @@ public:
         cryptAmount = std::clamp(PitchScaleMathCore::sanitizeNaN(cryptAmount), 0.0, 1.0);
         const double amountCoeff = PitchScaleMathCore::onePoleCoefficient(sampleRate_, 0.015);
 
-        // Bug 42 fix: dampCoeff, feedback, and wet all derive from smoothedAmount_
-        // which changes by only ~onePoleCoefficient * (target - current) per sample.
-        // Recomputing std::exp and std::pow every sample was 3 expensive math calls
-        // per sample for effectively constant values. Cache and only recompute when
-        // smoothedAmount_ shifts by more than 0.002 (inaudible granularity).
-        float cachedDampCoeff = lowpassCoeff(PitchScaleMathCore::lerp(6000.0, 2500.0, smoothedAmount_));
-        float cachedFeedback  = static_cast<float>(std::clamp(std::exp(-3.0 * baseDelayMs_
-                                    / PitchScaleMathCore::lerp(800.0, 3000.0, smoothedAmount_)), 0.15, 0.82));
-        float cachedWet       = dbToGain(PitchScaleMathCore::lerp(-72.0, -14.0, smoothedAmount_));
-        double lastCachedAmount = smoothedAmount_;
-
-        for (int i = 0; i < numSamples; ++i)
+        const double targetRT = 0.8 + 4.85 * cryptAmount;
+        const float damp = lowpassCoeff(6500.0);
+        const float gains[8] = {
+            decayGain(0,targetRT),decayGain(1,targetRT),decayGain(2,targetRT),decayGain(3,targetRT),
+            decayGain(4,targetRT),decayGain(5,targetRT),decayGain(6,targetRT),decayGain(7,targetRT)};
+        int delays[8]; for(int l=0;l<8;++l) delays[l]=delaySamplesForLine(l);
+        constexpr float invSqrt2=0.70710678118f;
+        for (int i=0;i<numSamples;++i)
         {
-            smoothedAmount_ = PitchScaleMathCore::onePoleNext(smoothedAmount_, cryptAmount, amountCoeff);
-            if (smoothedAmount_ < 0.001)
-                continue;
-
-            if (std::abs(smoothedAmount_ - lastCachedAmount) > 0.002)
-            {
-                const double decayMs   = PitchScaleMathCore::lerp(800.0, 3000.0, smoothedAmount_);
-                const double dampingHz = PitchScaleMathCore::lerp(6000.0, 2500.0, smoothedAmount_);
-                cachedDampCoeff = lowpassCoeff(dampingHz);
-                cachedFeedback  = static_cast<float>(std::clamp(std::exp(-3.0 * baseDelayMs_ / decayMs), 0.15, 0.82));
-                cachedWet       = dbToGain(PitchScaleMathCore::lerp(-72.0, -14.0, smoothedAmount_));
-                lastCachedAmount = smoothedAmount_;
+            smoothedAmount_=PitchScaleMathCore::onePoleNext(smoothedAmount_,cryptAmount,amountCoeff);
+            float v[8], sum=0.0f, left=0.0f,right=0.0f;
+            const float s=static_cast<float>(std::sin(modPhase_)), c=static_cast<float>(std::cos(modPhase_));
+            const float modulation[8]={s,(s+c)*invSqrt2,c,(c-s)*invSqrt2,-s,-(s+c)*invSqrt2,-c,(s-c)*invSqrt2};
+            for(int l=0;l<8;++l){
+                const float delay=static_cast<float>(delays[l]+sampleRate_*0.00035*modulation[l]);
+                v[l]=lines_[l].readFractional(delay);
+                dampState_[l]+=damp*(v[l]-dampState_[l]);
+                v[l]=PitchScaleMathCore::flushDenormal(dampState_[l]);
+                sum+=v[l];
+                left+=v[l]*((l&1)?-1.0f:1.0f);
+                right+=v[l]*((l&2)?-1.0f:1.0f);
             }
-
-            const float dampCoeff = cachedDampCoeff;
-            const float feedback  = cachedFeedback;
-            const float wet       = cachedWet;
-            const float in = input[i] + 0.00003f * std::sin(modPhase_);
-
-            float sumL = 0.0f;
-            float sumR = 0.0f;
-            for (int l = 0; l < 8; ++l)
-            {
-                const int delaySamples = delaySamplesForLine(l);
-                float y = lines_[l].read(delaySamples);
-                dampState_[l] += dampCoeff * (y - dampState_[l]);
-                dampState_[l] = PitchScaleMathCore::flushDenormal(dampState_[l]);
-                y = dampState_[l];
-                const float feed = in * 0.18f + y * feedback * ((l & 1) ? -0.72f : 0.72f);
-                lines_[l].write(feed);
-                if (l & 1) sumR += y; else sumL += y;
+            for(int l=0;l<8;++l){
+                const float mixed=v[l]-0.25f*sum;
+                const float excitation=input[i]*0.22f*((l&4)?-1.0f:1.0f);
+                lines_[l].write(excitation+gains[l]*mixed);
             }
-
-            modPhase_ += 2.0 * juce::MathConstants<double>::pi * 0.11 / sampleRate_;
-            if (modPhase_ >= 2.0 * juce::MathConstants<double>::pi)
-                modPhase_ -= 2.0 * juce::MathConstants<double>::pi;
-
-            outL[i] += PitchScaleMathCore::flushDenormal(sumL * 0.25f * wet);
-            outR[i] += PitchScaleMathCore::flushDenormal(sumR * 0.25f * wet);
+            // Wet output calibration: +9 dB relative to V3.1, outside feedback loop.
+            const float wet=static_cast<float>(smoothedAmount_)*0.7045957f;
+            outL[i]+=PitchScaleMathCore::flushDenormal(left*wet);
+            outR[i]+=PitchScaleMathCore::flushDenormal(right*wet);
+            modPhase_+=2.0*juce::MathConstants<double>::pi*0.37/sampleRate_;
+            if(modPhase_>=2.0*juce::MathConstants<double>::pi)modPhase_-=2.0*juce::MathConstants<double>::pi;
         }
     }
 
@@ -121,12 +103,24 @@ private:
             return buffer.getReadPointer(0)[pos % n];
         }
 
+        float readFractional(float delay) const noexcept
+        {
+            const int d=static_cast<int>(delay);
+            const float f=delay-d;
+            const int n=buffer.getNumSamples();
+            int p=writePos-std::clamp(d,1,n-2); if(p<0)p+=n;
+            const int q=p==0?n-1:p-1;
+            const auto* data=buffer.getReadPointer(0);
+            const float a=data[p], b=data[q];
+            return a+f*(b-a);
+        }
+
         void write(float v) noexcept
         {
             const int n = buffer.getNumSamples();
             if (n <= 0) return;
             buffer.getWritePointer(0)[writePos] = PitchScaleMathCore::flushDenormal(v);
-            writePos = (writePos + 1) % n;
+            if (++writePos == n) writePos=0;
         }
 
         juce::AudioBuffer<float> buffer;
@@ -137,6 +131,11 @@ private:
     {
         static constexpr double ms[8] { 29.0, 37.0, 43.0, 53.0, 61.0, 71.0, 83.0, 97.0 };
         return static_cast<int>(sampleRate_ * ms[line & 7] / 1000.0);
+    }
+
+    float decayGain(int line,double rt) const noexcept
+    {
+        return static_cast<float>(std::pow(10.0,-3.0*delaySamplesForLine(line)/(sampleRate_*rt)));
     }
 
     float lowpassCoeff(double hz) const noexcept
