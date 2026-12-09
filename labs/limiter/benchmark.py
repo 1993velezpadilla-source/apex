@@ -23,6 +23,9 @@ for label,path in [("apex",a.native),("pro_l2",a.reference)]:
         for key,value in settings.items():
             setattr(plugin,key,value)
             actual=getattr(plugin,key)
+            if isinstance(value,bool):
+                assert bool(actual)==value, (key,actual,value)
+                continue
             assert abs(float(actual)-float(value)) <= (2.0 if key in ("attack","attack_ms","release","release_ms") else .1), (key,actual,value)
     info={"name":plugin.name,"parameters":{k:str(v) for k,v in plugin.parameters.items()},"cases":[]}
     report[label]=info
