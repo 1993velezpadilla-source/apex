@@ -51,6 +51,13 @@ jobs:
           } finally {
             Remove-Item $temp -Recurse -Force
           }
+      - name: Publish baseline numbers
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path limiter-evidence/baseline.json) {
+            Get-Content limiter-evidence/baseline.json -Raw
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
