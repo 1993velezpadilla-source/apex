@@ -3,8 +3,15 @@ import numpy as np
 import soundfile as sf
 from pedalboard import load_plugin
 out=pathlib.Path("delay-results"); out.mkdir(exist_ok=True)
-path=next(pathlib.Path("build-delay").rglob("APEX Delay Lab.vst3"))
-p=load_plugin(str(path.resolve()),initialization_timeout=30)
+path=next(pathlib.Path("build-delay").glob("**/Release/VST3/*.vst3"))
+binaries=list(path.glob("Contents/x86_64-win/*.vst3"))
+print("Bundle:",path.resolve(),"Binaries:",[str(x.resolve()) for x in binaries],flush=True)
+try:
+ p=load_plugin(str(path.resolve()),initialization_timeout=30)
+except ImportError:
+ if len(binaries)!=1: raise
+ p=load_plugin(str(binaries[0].resolve()),initialization_timeout=30)
+print("Loaded:",p.name,flush=True)
 report={"name":p.name,"parameters":{k:str(v) for k,v in p.parameters.items()},"cases":[]}
 (out/"parameters.json").write_text(json.dumps(report,indent=2))
 for sr in (44100,48000):
