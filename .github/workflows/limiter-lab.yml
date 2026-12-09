@@ -1,0 +1,69 @@
+name: Limiter Lab
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/limiter-lab-v1]
+    paths:
+      - 'labs/limiter/**'
+      - 'My DAW/DAW_Core/Source/LimiterCore/**'
+      - 'My DAW/DAW_Core/Source/MeteringCore/**'
+      - '.github/workflows/limiter-lab.yml'
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: pip install pedalboard==0.9.23 numpy==2.3.5 soundfile==0.13.1 scipy==1.16.3 pyloudnorm==0.1.1
+      - run: cmake -S labs/limiter -B build-limiter -G "Visual Studio 17 2022" -A x64
+      - run: cmake --build build-limiter --config Release --target ApexLimiterLab_VST3 --parallel 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apex-limiter-vst3
+          path: build-limiter/ApexLimiterLab_artefacts/Release/VST3/
+          if-no-files-found: error
+      - name: Native baseline
+        shell: pwsh
+        run: |
+          $plugin = Get-ChildItem build-limiter/ApexLimiterLab_artefacts/Release/VST3 -Recurse -File -Filter *.vst3 | Select-Object -First 1
+          if (!$plugin) { throw "Native VST3 missing" }
+          python labs/limiter/benchmark.py "$($plugin.FullName)"
+          if ($LASTEXITCODE -ne 0) { throw "Native benchmark failed" }
+      - name: Reference baseline
+        shell: pwsh
+        run: |
+          $temp = Join-Path $env:RUNNER_TEMP "limiter-reference"
+          New-Item -ItemType Directory -Force $temp | Out-Null
+          try {
+            $page = Invoke-WebRequest -Uri 'https://www.mediafire.com/file/gyyozxc767wwk0k/FabFilter_Pro-L_2.vst3/file'
+            $link = $page.Links | Where-Object id -eq 'downloadButton' | Select-Object -First 1
+            if (!$link.href) { throw "Reference download unavailable" }
+            $ref = Join-Path $temp 'FabFilter Pro-L 2.vst3'
+            Invoke-WebRequest -Uri $link.href -OutFile $ref
+            Get-FileHash $ref -Algorithm SHA256 | Format-List
+            Get-Item $ref | Select-Object Length
+            $plugin = Get-ChildItem build-limiter/ApexLimiterLab_artefacts/Release/VST3 -Recurse -File -Filter *.vst3 | Select-Object -First 1
+            python labs/limiter/benchmark.py "$($plugin.FullName)" --reference "$ref"
+            if ($LASTEXITCODE -ne 0) { throw "Default benchmark failed" }
+            python labs/limiter/benchmark.py "$($plugin.FullName)" --reference "$ref" --matched --out limiter-evidence/matched
+            if ($LASTEXITCODE -ne 0) { throw "Reference benchmark failed; inspect loading or license error" }
+          } finally {
+            Remove-Item $temp -Recurse -Force
+          }
+      - name: Publish baseline numbers
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path limiter-evidence/baseline.json) {
+            Get-Content limiter-evidence/baseline.json -Raw
+            if (Test-Path limiter-evidence/matched/baseline.json) { Get-Content limiter-evidence/matched/baseline.json -Raw }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: limiter-baseline-evidence
+          path: limiter-evidence/
+          if-no-files-found: warn

@@ -12,10 +12,12 @@ namespace APEX { namespace Limiter {
 // permitted +0.03211dBTP after the sample ceiling. A 0.06dB ceiling
 // allowance is a conservative initial synthetic-test guard, NOT a general
 // intersample-peak or BS.1770 guarantee. Only enable for quality=8x (3):
-// lower FIR detector qualities are not yet calibrated.
+// 4x reserve is a provisional lab candidate based on matched timing overshoot.
 inline double native1xTruePeakReserveDb(int detectorQuality,bool enabled) noexcept
 {
-    return enabled && detectorQuality==3 ? 0.06 : 0.0;
+    if (!enabled) return 0.0;
+    if (detectorQuality==2) return 0.15; // lab candidate: measured +0.118 dBTP
+    return detectorQuality==3 ? 0.06 : 0.0;
 }
 
 inline double audioTruePeakReserveDb(int factor,bool enabled) noexcept
