@@ -1,0 +1,42 @@
+name: RC7.16 integration
+on:
+  push:
+    branches: [integration/rc7-16-main-current]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  integrate:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - name: Integrate candidate preserving current main
+        shell: pwsh
+        run: |
+          git config user.name "APEX CI"
+          git config user.email "apex-ci@users.noreply.github.com"
+          git fetch origin integration/audio-engine-rc7-16 main
+          git merge --no-edit origin/main
+          if ($LASTEXITCODE -ne 0) { throw 'Main merge failed' }
+          git merge --no-edit origin/integration/audio-engine-rc7-16
+          if ($LASTEXITCODE -ne 0) { git diff --name-only --diff-filter=U; throw 'RC7.16 conflicts require resolution' }
+          git diff --stat origin/main HEAD
+          git submodule update --init --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'Submodule update failed' }
+      - name: Prepare CI
+        working-directory: My DAW/DAW_Core
+        shell: powershell
+        run: .\Scripts\prepare_ci.ps1
+      - name: Arrangement regression
+        working-directory: My DAW/DAW_Core
+        shell: powershell
+        run: .\Scripts\run_apex_tests.ps1 -Configuration Release -Category APEX.Arrangement -Seed 0xA9E12026 -RunnerTimeoutMinutes 120
+      - name: Publish tested integration candidate
+        shell: pwsh
+        run: |
+          git push origin HEAD:refs/heads/integration/rc7-16-tested
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate push failed' }
