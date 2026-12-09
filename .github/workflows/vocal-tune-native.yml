@@ -1,0 +1,25 @@
+name: APEX Vocal Tune Native Baseline
+on:
+  push:
+    branches: [research/vocal-tune-melodyne-lab-v1]
+    paths: ['labs/vocal-tune/**', '.github/workflows/vocal-tune-native.yml', '**/VocalTuneCore/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S labs/vocal-tune -B build-vocal-tune -A x64
+      - run: cmake --build build-vocal-tune --config Release --target ApexVocalTuneLab --parallel 4
+      - run: |
+          New-Item -ItemType Directory -Force vocal-tune-results
+          & build-vocal-tune/ApexVocalTuneLab_artefacts/Release/ApexVocalTuneLab.exe | Tee-Object vocal-tune-results/native.jsonl
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-baseline
+          path: vocal-tune-results/
