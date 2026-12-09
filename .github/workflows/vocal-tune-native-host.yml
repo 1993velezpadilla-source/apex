@@ -27,8 +27,16 @@ jobs:
             $url = [Net.WebUtility]::HtmlDecode(($match.Groups[1].Value + $match.Groups[2].Value))
             if (!$url.StartsWith('https://')) { throw 'Invalid download URL' }
             $plugin = Join-Path $dir 'Melodyne.vst3'
-            Invoke-WebRequest $url -OutFile $plugin
-            Get-FileHash $plugin -Algorithm SHA256 | Out-File evidence/hash.txt
+            $inner = Join-Path $plugin 'Contents/x86_64-win'
+            New-Item -ItemType Directory -Force $inner | Out-Null
+            $binary = Join-Path $inner 'Melodyne.vst3'
+            Invoke-WebRequest $url -OutFile $binary
+            $dumpbin = Get-ChildItem 'C:/Program Files/Microsoft Visual Studio/2022' -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue | Where-Object FullName -Match 'Hostx64.x64' | Select-Object -First 1
+            if ($dumpbin) {
+              & $dumpbin.FullName /DEPENDENTS $binary | Out-File evidence/dependencies.txt
+              & $dumpbin.FullName /EXPORTS $binary | Out-File evidence/exports.txt
+            }
+            Get-FileHash $binary -Algorithm SHA256 | Out-File evidence/hash.txt
             $hostExe = Get-ChildItem build-host -Recurse -Filter ApexVst3Lab.exe | Select-Object -First 1
             if (!$hostExe) { throw 'Host executable missing' }
             & $hostExe.FullName --probe $plugin 2>&1 | Tee-Object evidence/probe.txt
