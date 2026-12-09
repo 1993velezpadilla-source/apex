@@ -10,6 +10,7 @@ p=argparse.ArgumentParser()
 p.add_argument("native")
 p.add_argument("--reference")
 p.add_argument("--out",default="limiter-evidence")
+p.add_argument("--matched",action="store_true")
 a=p.parse_args()
 out=Path(a.out); out.mkdir(exist_ok=True)
 report={}
@@ -17,6 +18,12 @@ def db(x): return float(20*np.log10(max(float(x),1e-12)))
 for label,path in [("apex",a.native),("pro_l2",a.reference)]:
     if not path: continue
     plugin=load_plugin(path,initialization_timeout=30)
+    if a.matched:
+        settings = ({"input_gain_db":0.0,"output_ceiling_dbfs":-1.0,"lookahead_ms":5.0,"attack_ms":275.0,"release_ms":400.0,"stereo_link":75.0,"release_stereo_link":100.0,"inter_sample_peak_guard":True} if label=="apex" else {"gain":0.0,"output_level":-1.0,"lookahead":5.0,"attack":275.0,"release":400.0,"channel_link_transients":75.0,"channel_link_release":100.0,"true_peak_limiting":True})
+        for key,value in settings.items():
+            setattr(plugin,key,value)
+            actual=getattr(plugin,key)
+            assert abs(float(actual)-float(value)) <= (2.0 if key in ("attack","attack_ms","release","release_ms") else .1), (key,actual,value)
     info={"name":plugin.name,"parameters":{k:str(v) for k,v in plugin.parameters.items()},"cases":[]}
     report[label]=info
     for sr in (44100,48000):
@@ -34,6 +41,13 @@ for label,path in [("apex",a.native),("pro_l2",a.reference)]:
                 tp=db(np.max(np.abs(resample_poly(y,4,1,axis=1))))
                 lufs=float(pyln.Meter(sr).integrated_loudness(y.T)) if np.any(y) else None
                 if lufs is not None and not np.isfinite(lufs): lufs=None
-                info["cases"].append(dict(sr=sr,block=block,signal=name,peak_dbfs=peak,estimated_true_peak_dbtp=tp,lufs=lufs,offline_seconds=elapsed,input_peak_dbfs=db(np.max(np.abs(x)))))
+                thdn=None
+                if name=="sine":
+                    z=y[0,sr:3*sr].astype(float)
+                    tt=np.arange(len(z))/sr
+                    basis=np.column_stack([np.sin(2*np.pi*1000*tt),np.cos(2*np.pi*1000*tt),np.ones(len(z))])
+                    fit=basis@np.linalg.lstsq(basis,z,rcond=None)[0]
+                    thdn=db(np.sqrt(np.mean((z-fit)**2))/max(np.sqrt(np.mean(fit**2)),1e-12))
+                info["cases"].append(dict(thdn_db=thdn,sr=sr,block=block,signal=name,peak_dbfs=peak,estimated_true_peak_dbtp=tp,lufs=lufs,offline_seconds=elapsed,input_peak_dbfs=db(np.max(np.abs(x)))))
                 sf.write(out/f"{label}_{sr}_{block}_{name}.wav",y.T,sr,subtype="FLOAT")
     (out/"baseline.json").write_text(json.dumps(report,indent=2,allow_nan=False))
