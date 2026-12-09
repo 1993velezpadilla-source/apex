@@ -1,0 +1,36 @@
+name: APEX Delay Lab Windows
+on:
+  push:
+    branches: [research/delay-lab-v1]
+    paths: ['labs/delay/**', '.github/workflows/delay-lab.yml', '**/DelayCore/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vst3:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: build-delay/_deps
+          key: juce-delay-8.0.12-windows-v1
+      - run: cmake -S labs/delay -B build-delay -A x64
+      - run: cmake --build build-delay --config Release --target ApexDelayLab_VST3 --parallel 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Delay-Lab-V1-Windows-x64
+          path: build-delay/ApexDelayLab_artefacts/Release/VST3/
+          if-no-files-found: error
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pedalboard==0.9.23 numpy==2.3.5 soundfile==0.13.1
+      - run: python labs/delay/benchmark.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: delay-baseline
+          path: delay-results/
+          if-no-files-found: warn
