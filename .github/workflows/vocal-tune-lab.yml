@@ -1,0 +1,25 @@
+name: APEX Vocal Tune Lab
+on:
+  push:
+    branches: [research/vocal-tune-melodyne-lab-v1]
+    paths: ['labs/vocal-tune/**', '.github/workflows/vocal-tune-lab.yml', '**/VocalTuneCore/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install pedalboard==0.9.23 numpy==2.3.5 soundfile==0.13.1
+      - run: python labs/vocal-tune/reference_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: melodyne-capability-evidence
+          path: vocal-tune-results/
