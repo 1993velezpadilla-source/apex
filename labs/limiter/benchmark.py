@@ -1,5 +1,8 @@
 import argparse, json, time
 from pathlib import Path
+from urllib.request import urlretrieve
+from math import gcd
+import tempfile
 import numpy as np
 import soundfile as sf
 from pedalboard import load_plugin
@@ -12,8 +15,22 @@ p.add_argument("--reference")
 p.add_argument("--out",default="limiter-evidence")
 p.add_argument("--matched",action="store_true")
 a=p.parse_args()
-out=Path(a.out); out.mkdir(exist_ok=True)
+out=Path(a.out); out.mkdir(parents=True,exist_ok=True)
 report={}
+# Speech and music examples from the librosa example-data collection.
+# Download once, use identical decoded PCM for both plugins.
+fixtures={}
+for name,url in {
+    "speech":"https://librosa.org/data/audio/5703-47212-0000.ogg",
+    "music":"https://librosa.org/data/audio/Kevin_MacLeod_-_Vibe_Ace.ogg",
+}.items():
+    with tempfile.TemporaryDirectory() as tmp:
+        file=Path(tmp)/"fixture.ogg"
+        urlretrieve(url,file)
+        pcm,rate=sf.read(file,always_2d=True,dtype="float32")
+        pcm=pcm[:rate*12]
+        assert len(pcm)>=rate*4 and np.max(np.abs(pcm))>0
+        fixtures[name]=(pcm,rate)
 def db(x): return float(20*np.log10(max(float(x),1e-12)))
 for label,path in [("apex",a.native),("pro_l2",a.reference)]:
     if not path: continue
@@ -33,6 +50,12 @@ for label,path in [("apex",a.native),("pro_l2",a.reference)]:
         t=np.arange(sr*4)/sr
         tone=np.sin(2*np.pi*1000*t)
         signals={"sine":np.stack([tone,tone]),"transients":np.stack([tone*(.1+.9*(t%0.5<.025)),tone*.5]),"silence":np.zeros((2,len(t)))}
+        for name,(pcm,rate) in fixtures.items():
+            g=gcd(sr,rate)
+            z=resample_poly(pcm,sr//g,rate//g,axis=0).T
+            if z.shape[0]==1: z=np.repeat(z,2,axis=0)
+            z=z[:2]
+            signals[name]=z/np.max(np.abs(z))
         for block in (128,512):
             for name,x in signals.items():
                 x=(x*1.4).astype(np.float32)
@@ -52,5 +75,6 @@ for label,path in [("apex",a.native),("pro_l2",a.reference)]:
                     fit=basis@np.linalg.lstsq(basis,z,rcond=None)[0]
                     thdn=db(np.sqrt(np.mean((z-fit)**2))/max(np.sqrt(np.mean(fit**2)),1e-12))
                 info["cases"].append(dict(thdn_db=thdn,sr=sr,block=block,signal=name,peak_dbfs=peak,estimated_true_peak_dbtp=tp,lufs=lufs,offline_seconds=elapsed,input_peak_dbfs=db(np.max(np.abs(x)))))
+                if name in fixtures and label=="apex": sf.write(out/f"dry_{sr}_{block}_{name}.wav",x.T,sr,subtype="FLOAT")
                 sf.write(out/f"{label}_{sr}_{block}_{name}.wav",y.T,sr,subtype="FLOAT")
     (out/"baseline.json").write_text(json.dumps(report,indent=2,allow_nan=False))
