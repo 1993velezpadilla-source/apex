@@ -28,7 +28,7 @@ jobs:
       - name: Native baseline
         shell: pwsh
         run: |
-          $plugin = Get-ChildItem build-limiter/ApexLimiterLab_artefacts/Release/VST3 -Filter *.vst3 | Select-Object -First 1
+          $plugin = Get-ChildItem build-limiter/ApexLimiterLab_artefacts/Release/VST3 -Recurse -File -Filter *.vst3 | Select-Object -First 1
           if (!$plugin) { throw "Native VST3 missing" }
           python labs/limiter/benchmark.py "$($plugin.FullName)"
           if ($LASTEXITCODE -ne 0) { throw "Native benchmark failed" }
@@ -45,7 +45,7 @@ jobs:
             Invoke-WebRequest -Uri $link.href -OutFile $ref
             Get-FileHash $ref -Algorithm SHA256 | Format-List
             Get-Item $ref | Select-Object Length
-            $plugin = Get-ChildItem build-limiter/ApexLimiterLab_artefacts/Release/VST3 -Filter *.vst3 | Select-Object -First 1
+            $plugin = Get-ChildItem build-limiter/ApexLimiterLab_artefacts/Release/VST3 -Recurse -File -Filter *.vst3 | Select-Object -First 1
             python labs/limiter/benchmark.py "$($plugin.FullName)" --reference "$ref"
             if ($LASTEXITCODE -ne 0) { throw "Reference benchmark failed; inspect loading or license error" }
           } finally {
