@@ -8,7 +8,9 @@ try: p=load_plugin(str(path.resolve()),initialization_timeout=30)
 except ImportError: p=load_plugin(str(next(path.glob("Contents/x86_64-win/*.vst3")).resolve()),initialization_timeout=30)
 label="reference" if len(sys.argv)>1 else "APEX"
 if label=="reference":
- for k,v in dict(threshold=-40,range=80,attack=1,hold=50,release=100,high_pass_frequency=20,low_pass_frequency=20000).items(): setattr(p,k,v)
+ for k,v in dict(threshold=-40,range=80,hold=50,release=100,high_pass_frequency=20,low_pass_frequency=20000).items(): setattr(p,k,v)
+ p.parameters["attack"].raw_value=0.177828
+ assert "1.000 ms" in str(p.parameters["attack"]),str(p.parameters["attack"])
 else:
  p.hysteresis_db=0
 params={k:str(v) for k,v in p.parameters.items()}
