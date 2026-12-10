@@ -41,6 +41,48 @@ jobs:
               }
               if (opt.mode == "probe" || opt.mode == "fixture")
           '@)
+          $src = '#include <windows.h>' + [Environment]::NewLine + $src
+          $src = $src.Replace('auto image = editor->createComponentSnapshot(editor->getLocalBounds());', @'
+                      editor->setTopLeftPosition(20, 20);
+                      editor->toFront(true);
+                      for (int i = 0; i < 300; ++i)
+                      {
+                          MSG msg;
+                          while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE))
+                          {
+                              TranslateMessage(&msg);
+                              DispatchMessage(&msg);
+                          }
+                          juce::Thread::sleep(10);
+                      }
+                      auto image = juce::Image(juce::Image::RGB, editor->getWidth(), editor->getHeight(), true);
+                      auto hwnd = static_cast<HWND>(editor->getWindowHandle());
+                      auto dc = GetDC(hwnd);
+                      auto mem = CreateCompatibleDC(dc);
+                      auto bmp = CreateCompatibleBitmap(dc, editor->getWidth(), editor->getHeight());
+                      auto old = SelectObject(mem, bmp);
+                      BOOL captured = PrintWindow(hwnd, mem, 2);
+                      std::cout << "PRINT_WINDOW=" << captured << std::endl;
+                      SelectObject(mem, old);
+                      BITMAPINFO bi{};
+                      bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                      bi.bmiHeader.biWidth = editor->getWidth();
+                      bi.bmiHeader.biHeight = -editor->getHeight();
+                      bi.bmiHeader.biPlanes = 1;
+                      bi.bmiHeader.biBitCount = 32;
+                      bi.bmiHeader.biCompression = BI_RGB;
+                      std::vector<unsigned char> pixels(editor->getWidth()*editor->getHeight()*4);
+                      if (GetDIBits(dc,bmp,0,editor->getHeight(),pixels.data(),&bi,DIB_RGB_COLORS))
+                          for (int y=0;y<editor->getHeight();++y)
+                              for(int x=0;x<editor->getWidth();++x)
+                              {
+                                  auto k=4*(y*editor->getWidth()+x);
+                                  image.setPixelAt(x,y,juce::Colour(pixels[k+2],pixels[k+1],pixels[k]));
+                              }
+                      DeleteObject(bmp);
+                      DeleteDC(mem);
+                      ReleaseDC(hwnd,dc);
+          '@)
           Set-Content $p $src
       - run: cmake -S tools/apex-vst3-lab -B build-host -A x64
       - run: cmake --build build-host --config Release --target ApexVst3Lab --parallel 4
