@@ -53,6 +53,15 @@ jobs:
             if (!$hostExe) { throw 'Host executable missing' }
             & $hostExe.FullName --probe $plugin 2>&1 | Tee-Object evidence/probe.txt
             if ($LASTEXITCODE -ne 0) { throw "Native host probe failed: $LASTEXITCODE" }
+            foreach ($rate in @(44100,48000)) {
+              foreach ($block in @(128,512)) {
+                $out = "evidence/capture-$rate-$block"
+                New-Item -ItemType Directory -Force $out | Out-Null
+                & $hostExe.FullName --capture $plugin $out --rate $rate --block $block --seconds 3 --signal sine --freq 220 --amp 0.2 2>&1 | Tee-Object "$out/log.txt"
+                if ($LASTEXITCODE -ne 0) { throw "Capture failed: $LASTEXITCODE" }
+              }
+            }
+            Write-Output "DEFAULT_CAPTURE_ONLY: no pitch edit or license verification claimed"
           } finally {
             Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
           }
