@@ -29,7 +29,7 @@ public:
         DAW::ApexNativePluginFormat native;
         juce::OwnedArray<juce::PluginDescription> results;
         native.findAllTypesForFile(results,{});
-        expectEquals(results.size(),8,"eight visible APEX Native processors");
+        expectEquals(results.size(),9,"nine visible APEX Native processors");
         int trackingMatches=0;
         int limiterMatches=0;
         int precisionMatches=0;
