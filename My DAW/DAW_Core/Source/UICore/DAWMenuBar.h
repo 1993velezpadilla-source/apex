@@ -33,6 +33,7 @@ public:
                              {"Delete", nullptr, ActionID::ClipDelete},
                              {"---"}, {"Select All", nullptr, ActionID::EditSelectAll},
                              {"Deselect", nullptr},
+                             {"Vocal Tune", nullptr},
                              {"---"}, {"History...", nullptr, ActionID::ViewToggleHistory} } },
 { "View",     { {"Mixer", nullptr, ActionID::ViewToggleMixer},
                               {"Track List", nullptr, ActionID::ViewToggleTrackList},
