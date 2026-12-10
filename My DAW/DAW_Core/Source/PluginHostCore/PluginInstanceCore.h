@@ -117,6 +117,7 @@ public:
 
         ~PluginEditorWindow() override
         {
+            restoreAndroidPluginOrientation();
             // ResizableWindow normally deletes owned content from its base
             // destructor, after this class's callback members have died.
             // Destroy the SafeEditorHost (and native plugin view) now, while
@@ -178,6 +179,7 @@ public:
 
         void closeButtonPressed() override
         {
+            restoreAndroidPluginOrientation();
             closeRequestedByUser_ = true;
             juce::Logger::writeToLog("[PluginEditorWindow] closeButtonPressed");
             if (onCloseRequested) onCloseRequested();
@@ -185,6 +187,7 @@ public:
 
         void minimiseButtonPressed() override
         {
+            restoreAndroidPluginOrientation();
             minimiseRequestedByUser_ = true;
             juce::Logger::writeToLog("[PluginEditorWindow] minimiseButtonPressed");
             setVisible(false);
@@ -236,8 +239,32 @@ public:
             return juce::DocumentWindow::keyPressed(key);
         }
 
+        void restoreAndroidPluginOrientation()
+        {
+#if JUCE_ANDROID
+            if (maximized_)
+                juce::Desktop::getInstance().setOrientationsEnabled(juce::Desktop::upright);
+#endif
+        }
+
         void maximiseButtonPressed() override
         {
+#if JUCE_ANDROID
+            juce::Desktop::getInstance().setOrientationsEnabled(maximized_
+                ? juce::Desktop::upright
+                : (juce::Desktop::rotatedClockwise | juce::Desktop::rotatedAntiClockwise));
+            juce::Component::SafePointer<PluginEditorWindow> safe(this);
+            juce::Timer::callAfterDelay(450, [safe]
+            {
+                if (safe == nullptr) return;
+                if (safe->maximized_)
+                {
+                    if (auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+                        safe->setBounds(display->userArea);
+                }
+                safe->clampToScreen();
+            });
+#endif
             if (!maximized_)
             {
                 restoreBounds_ = getBounds();
