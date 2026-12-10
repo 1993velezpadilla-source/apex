@@ -654,6 +654,16 @@ public:
 
                     addAndMakeVisible(editor_.get());
 #if JUCE_ANDROID
+                    if (auto* e = dynamic_cast<juce::AudioProcessorEditor*>(editor_.get()))
+                    {
+                        auto& processor = e->getAudioProcessor();
+                        if (processor.getName().containsIgnoreCase("APEX") || processor.getName().containsIgnoreCase("Precision") || processor.getName().containsIgnoreCase("Bubblegum"))
+                        {
+                            portraitPanel_ = std::make_unique<juce::GenericAudioProcessorEditor>(processor);
+                            portraitViewport_.setViewedComponent(portraitPanel_.get(), false);
+                            addChildComponent(portraitViewport_);
+                        }
+                    }
                     startTimerHz(15);
 #else
                     startTimerHz(60);
@@ -840,6 +850,20 @@ public:
                 latchButton_.setBounds(automationArea.removeFromLeft(50).reduced(2, 0));
                 lastTouchedLabel_.setBounds(automationArea.reduced(4, 0));
 
+#if JUCE_ANDROID
+                if (portraitPanel_)
+                {
+                    const bool portrait = editorArea.getHeight() > editorArea.getWidth();
+                    portraitViewport_.setVisible(portrait);
+                    editor_->setVisible(!portrait);
+                    if (portrait)
+                    {
+                        portraitViewport_.setBounds(editorArea);
+                        portraitPanel_->setSize(juce::jmax(1, editorArea.getWidth()-16), portraitPanel_->getHeight());
+                        return;
+                    }
+                }
+#endif
                 if (editorResizable_)
                 {
                     editor_->setBounds(editorArea);
@@ -1074,6 +1098,10 @@ public:
             HeaderPillButton latchButton_;
             juce::Label     lastTouchedLabel_;
             std::unique_ptr<juce::Component> editor_;
+#if JUCE_ANDROID
+            std::unique_ptr<juce::GenericAudioProcessorEditor> portraitPanel_;
+            juce::Viewport portraitViewport_;
+#endif
             int nativeEditorW_ = 0;
             int nativeEditorH_ = 0;
             bool editorResizable_ = false;
