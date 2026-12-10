@@ -1,7 +1,7 @@
 name: Live Tune V3 independent Android ARM64 research APK
 on:
   push:
-    branches: [experiment/apex-live-tune-v3-isolated]
+    branches: [experiment/apex-live-tune-v3-isolated, integration/live-tune-v3-evo-last-apk-20261202]
     paths:
       - 'Research/LiveTuneV3/Native/**'
       - 'Research/LiveTuneV3/Prototype/*.h'
