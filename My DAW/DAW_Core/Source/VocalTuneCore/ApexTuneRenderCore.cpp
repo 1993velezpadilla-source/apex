@@ -83,7 +83,8 @@ namespace
          const std::vector<float>&                             formantCurve,
          int                                                   controlHopSamples,
          int                                                   blockSize,
-         bool                                                  preserveFormants)
+         bool                                                  preserveFormants,
+         const ApexTuneAnalysis&                               analysis)
     {
         std::vector<float> wet ((size_t) numSamples, 0.0f);
         if (numSamples <= 0) return wet;
@@ -105,6 +106,9 @@ namespace
             stretch.setTransposeFactor (juce::jlimit (0.25f, 4.0f, ratio));
             const float formant = preserveFormants ? sampleControlFloat (formantCurve, controlHopSamples, evalPos) : 0.0f;
             stretch.setFormantSemitones (juce::jlimit (-12.0f, 12.0f, formant), preserveFormants);
+            const auto frameIndex = juce::jlimit (0, (int) analysis.frames.size() - 1, (int) (evalPos / analysis.hopSamples));
+            const auto& frame = analysis.frames[(size_t) frameIndex];
+            stretch.setFormantBase (preserveFormants && frame.voiced && frame.f0Hz > 0.0f ? frame.f0Hz / (float) sampleRate : 0.0f);
             const float* inPtr[1] = { padded.data() + pos };
             float* outPtr[1] = { rendered.data() + pos };
             stretch.process (inPtr, count, outPtr, count);
@@ -219,7 +223,7 @@ ApexTuneRenderCore::renderClipMono (const float*                            sour
                                              pitchCurve, formantCurve,
                                              analysis.hopSamples,
                                              juce::jmax (32, params.processingBlockSize),
-                                             params.preserveFormants);
+                                             params.preserveFormants, analysis);
 
     if ((int) wet.size() != numSamples)
     {
