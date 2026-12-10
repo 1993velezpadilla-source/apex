@@ -90,6 +90,7 @@ public:
                        const TrackID& destTrack)> onPluginDragCopy;
 
     std::function<void(const TrackID&)> onAddPluginRequested;
+    std::function<void()> onOpenVocalTuneRequested;
 
     std::function<void(PluginChainCore&, std::function<void()>, const juce::String&)> onPluginChainEditRequested;
     std::function<void(PluginChainCore&, int, int)> onPluginSlotMoveRequested;
@@ -1438,6 +1439,8 @@ private:
         for (auto& manufacturer : manufacturers)
         {
             juce::PopupMenu subMenu;
+            if (manufacturer == "APEX" && onOpenVocalTuneRequested && capturedSlot < 0)
+                subMenu.addItem(900001, "APEX Vocal Tune [Clip Editor]");
             for (auto& description : list)
             {
                 if (description.manufacturerName != manufacturer)
@@ -1455,6 +1458,7 @@ private:
             [safePanel, options, capturedSlot, requestedMode,
              preserveCurrentMode](int result)
             {
+                if (safePanel && result == 900001) { if (safePanel->onOpenVocalTuneRequested) safePanel->onOpenVocalTuneRequested(); return; }
                 if (!safePanel || result < 1 || result > static_cast<int>(options.size()))
                     return;
 
