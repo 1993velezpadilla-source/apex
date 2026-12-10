@@ -14,13 +14,36 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: research/stage115-la2a-silver-native-capture
+      - shell: pwsh
+        run: |
+          $p = 'tools/apex-vst3-lab/main.cpp'
+          $src = Get-Content $p -Raw
+          $src = $src.Replace('if (opt.mode == "probe" || opt.mode == "fixture")', @'
+              for (auto* p : instance->getParameters())
+                  std::cout << "PARAM=" << p->getName(128) << " value=" << p->getValue() << std::endl;
+              if (opt.mode == "probe")
+              {
+                  std::cout << "HAS_EDITOR=" << instance->hasEditor() << std::endl;
+                  std::unique_ptr<juce::AudioProcessorEditor> editor(instance->createEditorIfNeeded());
+                  if (editor)
+                  {
+                      editor->addToDesktop(0);
+                      editor->setVisible(true);
+                      std::cout << "EDITOR_SIZE=" << editor->getWidth() << "x" << editor->getHeight() << std::endl;
+                      auto image = editor->createComponentSnapshot(editor->getLocalBounds());
+                      juce::File file = juce::File::getCurrentWorkingDirectory().getChildFile("evidence/editor.png");
+                      juce::FileOutputStream stream(file);
+                      juce::PNGImageFormat png;
+                      if (stream.openedOk()) png.writeImageToStream(image, stream);
+                      editor->setVisible(false);
+                      editor->removeFromDesktop();
+                  }
+              }
+              if (opt.mode == "probe" || opt.mode == "fixture")
+          '@)
+          Set-Content $p $src
       - run: cmake -S tools/apex-vst3-lab -B build-host -A x64
       - run: cmake --build build-host --config Release --target ApexVst3Lab --parallel 4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          architecture: x64
-      - run: python -m pip install pedalboard==0.9.23 numpy==2.3.5 soundfile==0.13.1
       - shell: pwsh
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "vovious-probe"
@@ -66,23 +89,7 @@ jobs:
                 if ($LASTEXITCODE -ne 0) { throw "Capture failed: $LASTEXITCODE" }
               }
             }
-            @'
-          import sys, json, numpy as np
-          from pedalboard import load_plugin
-          p=load_plugin(sys.argv[1], initialization_timeout=30)
-          report={"parameters":{k:str(v) for k,v in p.parameters.items()}, "tests":[]}
-          print(json.dumps(report))
-          for rate in (44100,48000):
-              t=np.arange(rate*3)/rate
-              x=(0.2*np.sin(2*np.pi*233*t)).astype(np.float32)
-              y=p(np.stack([x,x]),rate,buffer_size=128)
-              report["tests"].append({"rate":rate,"finite":bool(np.isfinite(y).all()),"max_difference":float(np.max(np.abs(y-np.stack([x,x]))))})
-          report["edit_verified"]=False
-          print(json.dumps(report))
-          with open("evidence/parameter-report.json","w") as f: json.dump(report,f,indent=2)
-          '@ | Set-Content "$dir/parameters.py"
-            python "$dir/parameters.py" $plugin
-            if ($LASTEXITCODE -ne 0) { throw "Parameter probe failed" }
+            Write-Output "EDITOR_PROBE_ONLY: pitch edit not verified"
           } finally {
             Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
           }
