@@ -33,10 +33,22 @@ jobs:
             Invoke-WebRequest $url -OutFile $binary
             $dumpbin = Get-ChildItem 'C:/Program Files/Microsoft Visual Studio/2022' -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue | Where-Object FullName -Match 'Hostx64.x64' | Select-Object -First 1
             if ($dumpbin) {
-              & $dumpbin.FullName /DEPENDENTS $binary | Out-File evidence/dependencies.txt
-              & $dumpbin.FullName /EXPORTS $binary | Out-File evidence/exports.txt
+              & $dumpbin.FullName /DEPENDENTS $binary | Tee-Object evidence/dependencies.txt
+              & $dumpbin.FullName /EXPORTS $binary | Tee-Object evidence/exports.txt
             }
-            Get-FileHash $binary -Algorithm SHA256 | Out-File evidence/hash.txt
+            Get-FileHash $binary -Algorithm SHA256 | Tee-Object evidence/hash.txt
+            @'
+          import ctypes, sys, os
+          p = sys.argv[1]
+          with os.add_dll_directory(os.path.dirname(p)):
+              try:
+                  lib = ctypes.WinDLL(p)
+                  print("WINDOWS_LOADER=PASS")
+                  print("GET_PLUGIN_FACTORY_PRESENT=" + str(hasattr(lib, "GetPluginFactory")))
+              except OSError as e:
+                  print("WINDOWS_LOADER=FAIL", repr(e), "winerror=", e.winerror)
+          '@ | Set-Content "$dir/loader.py"
+            python "$dir/loader.py" $binary | Tee-Object evidence/loader.txt
             $hostExe = Get-ChildItem build-host -Recurse -Filter ApexVst3Lab.exe | Select-Object -First 1
             if (!$hostExe) { throw 'Host executable missing' }
             & $hostExe.FullName --probe $plugin 2>&1 | Tee-Object evidence/probe.txt
