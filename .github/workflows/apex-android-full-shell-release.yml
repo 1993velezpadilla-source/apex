@@ -315,3 +315,5 @@ jobs:
           path: android-full-shell-diagnostics/
           if-no-files-found: warn
           retention-days: 14
+
+# Trigger ARM64 preview build of integrated main, 2026-12-10.
