@@ -151,8 +151,10 @@ private:
             const int target=engine->targetNote();
             if(inputPeak>1.e-4f&&std::isfinite(hz)&&hz>0.&&target>=0){
                 const double midi=69.+12.*std::log2(hz/c.a4);
-                if(std::isfinite(midi)&&midi>=-.5&&midi<127.5)
+                if(std::isfinite(midi)&&midi>=-.5&&midi<127.5){
                     pair=VoiceVisualSignal::pack(int(std::lround(midi)),target);
+                    visual.cents.store(float((midi-std::round(midi))*100.),std::memory_order_relaxed);
+                }
             }
             visual.notes.store(pair,std::memory_order_relaxed);
         }else{

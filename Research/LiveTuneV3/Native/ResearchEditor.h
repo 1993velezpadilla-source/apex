@@ -16,6 +16,7 @@ struct VoiceVisualSignal {
     // -1 = no fresh update, 0 = no valid pitch, otherwise both MIDI notes
     // encoded in one atomic snapshot (detected+1 in high byte, target+1 low).
     std::atomic<int> notes{-1};
+    std::atomic<float> cents{0.f};
     static int pack(int input,int target) noexcept {
         return input>=0&&input<=127&&target>=0&&target<=127?((input+1)<<8)|(target+1):0;
     }
@@ -186,6 +187,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
     public:
         float voice=0.f;
         int notePair=0;
+        float deviation=0.f;
         static juce::String noteName(int midi){
             static constexpr const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
             if(midi<0||midi>127)return {};
@@ -347,6 +349,16 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
                     g.setColour(muted().withAlpha(.45f));g.setFont(font(nf*.75f));
                     g.drawText("--",noteBox.toNearestInt(),juce::Justification::centred);
                 }
+                const auto meter=juce::Rectangle<float>(c.x-d*.22f,c.y+d*.105f,d*.44f,std::max(3.f,d*.018f));
+                g.setColour(base());g.fillRoundedRectangle(meter,2.f);
+                g.setColour(muted().withAlpha(.45f));
+                for(int tick=-2;tick<=2;++tick){const float tx=meter.getCentreX()+tick*meter.getWidth()*.25f;g.drawVerticalLine(int(tx),meter.getY()-2.f,meter.getBottom()+2.f);}
+                if(target>=0){
+                    const float px=meter.getCentreX()+std::clamp(deviation/50.f,-1.f,1.f)*meter.getWidth()*.5f;
+                    const auto tint=cyan().interpolatedWith(magenta(),std::min(1.f,std::abs(deviation)/50.f));
+                    g.setColour(tint.withAlpha(.22f+voice*.35f));g.fillRoundedRectangle(juce::Rectangle<float>(std::min(px,meter.getCentreX()),meter.getY(),std::abs(px-meter.getCentreX()),meter.getHeight()),2.f);
+                    g.setColour(tint);g.fillRoundedRectangle(juce::Rectangle<float>(px-2.f,meter.getY()-1.f,4.f,meter.getHeight()+2.f),2.f);
+                }
                 g.setColour(muted());g.setFont(captionTypeface(std::clamp(d*.057f,8.f,12.f)));
                 g.drawFittedText("Retune speed",face.withHeight(d*.10f).withY(c.y+d*.14f).reduced(d*.09f,0).toNearestInt(),juce::Justification::centred,1);
             }
@@ -505,6 +517,8 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         else if(++framesWithoutNote>=5){nextPair=0;framesWithoutNote=5;}
         const bool notesChanged=nextPair!=theme.notePair;
         theme.notePair=nextPair;
+        const float oldDeviation=theme.deviation;
+        theme.deviation=nextPair>0?oldDeviation+(visual.cents.load(std::memory_order_relaxed)-oldDeviation)*.38f:0.f;
         // Advance the envelope on every tick. Quantize only the repaint
         // decision: quantizing the envelope itself stalls the release tail.
         theme.voice=settled;
@@ -514,7 +528,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
             if(levelChanged){
                 lastPaintedVoice=settled;
                 for(size_t i=0;i<3;++i)knobs[i].repaint();
-            }else if(notesChanged)knobs[0].repaint();
+            }else if(notesChanged||std::abs(theme.deviation-oldDeviation)>.05f)knobs[0].repaint();
         }else lastPaintedVoice=0.f;
     }
     std::array<juce::Slider,4> knobs;
@@ -651,7 +665,7 @@ public:
         choiceOverlay.dismiss=[this]{dismissChoiceMenu();};
         addChildComponent(choiceOverlay);
         setWantsKeyboardFocus(true);
-        setResizable(true,true);setResizeLimits(300,220,1600,1200);setSize(420,520);setAdvanced(false);startTimerHz(30);
+        setResizable(true,true);setResizeLimits(300,220,1600,1200);setSize(420,520);setAdvanced(false);startTimerHz(45);
     }
     ~ResearchEditor() override{stopTimer();visual.enabled.store(false,std::memory_order_relaxed);visual.peak.store(0.f,std::memory_order_relaxed);visual.notes.store(0,std::memory_order_relaxed);setLookAndFeel(nullptr);}
     void dismissChoiceMenu(){
