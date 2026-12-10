@@ -1,0 +1,63 @@
+name: Vovious Native Host Probe
+on:
+  push:
+    branches: [research/vocal-tune-melodyne-lab-v1]
+    paths: ['.github/workflows/vocal-tune-vovious-host.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: research/stage115-la2a-silver-native-capture
+      - run: cmake -S tools/apex-vst3-lab -B build-host -A x64
+      - run: cmake --build build-host --config Release --target ApexVst3Lab --parallel 4
+      - shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "vovious-probe"
+          New-Item -ItemType Directory -Force $dir, evidence | Out-Null
+          try {
+            $page = Invoke-WebRequest 'https://www.mediafire.com/file/u2lne10wrwvtvny/Vovious.vst3/file'
+            $match = [regex]::Match($page.Content, 'id="downloadButton"[^>]*href="([^"]+)"|href="([^"]+)"[^>]*id="downloadButton"')
+            if (!$match.Success) { throw 'Download button not found' }
+            $url = [Net.WebUtility]::HtmlDecode(($match.Groups[1].Value + $match.Groups[2].Value))
+            if (!$url.StartsWith('https://')) { throw 'Invalid download URL' }
+            $plugin = Join-Path $dir 'Vovious.vst3'
+            $inner = Join-Path $plugin 'Contents/x86_64-win'
+            New-Item -ItemType Directory -Force $inner | Out-Null
+            $binary = Join-Path $inner 'Vovious.vst3'
+            Invoke-WebRequest $url -OutFile $binary
+            $dumpbin = Get-ChildItem 'C:/Program Files/Microsoft Visual Studio/2022' -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue | Where-Object FullName -Match 'Hostx64.x64' | Select-Object -First 1
+            if ($dumpbin) {
+              & $dumpbin.FullName /DEPENDENTS $binary | Tee-Object evidence/dependencies.txt
+              & $dumpbin.FullName /EXPORTS $binary | Tee-Object evidence/exports.txt
+            }
+            Get-FileHash $binary -Algorithm SHA256 | Tee-Object evidence/hash.txt
+            @'
+          import ctypes, sys, os
+          p = sys.argv[1]
+          with os.add_dll_directory(os.path.dirname(p)):
+              try:
+                  lib = ctypes.WinDLL(p)
+                  print("WINDOWS_LOADER=PASS")
+                  print("GET_PLUGIN_FACTORY_PRESENT=" + str(hasattr(lib, "GetPluginFactory")))
+              except OSError as e:
+                  print("WINDOWS_LOADER=FAIL", repr(e), "winerror=", e.winerror)
+          '@ | Set-Content "$dir/loader.py"
+            python "$dir/loader.py" $binary | Tee-Object evidence/loader.txt
+            $hostExe = Get-ChildItem build-host -Recurse -Filter ApexVst3Lab.exe | Select-Object -First 1
+            if (!$hostExe) { throw 'Host executable missing' }
+            & $hostExe.FullName --probe $plugin 2>&1 | Tee-Object evidence/probe.txt
+            if ($LASTEXITCODE -ne 0) { throw "Native host probe failed: $LASTEXITCODE" }
+          } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vovious-native-probe
+          path: evidence/
