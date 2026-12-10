@@ -653,7 +653,11 @@ public:
                     lastTouchedLabel_.setFont(juce::Font(10.0f, juce::Font::plain));
 
                     addAndMakeVisible(editor_.get());
-                    startTimerHz(60);   // 60 Hz — smooth host header UI polling
+#if JUCE_ANDROID
+                    startTimerHz(15);
+#else
+                    startTimerHz(60);
+#endif
             }
 
             ~SafeEditorHost() override
@@ -822,6 +826,11 @@ public:
                 auto gearArea = header.removeFromRight(90).reduced(6, 5);
                 gearButton_.setBounds(gearArea);
 
+#if JUCE_ANDROID
+                const bool compact = getWidth() < 650;
+                for (auto* c : {static_cast<juce::Component*>(&mixControl_), static_cast<juce::Component*>(&bypassButton_), static_cast<juce::Component*>(&readButton_), static_cast<juce::Component*>(&writeButton_), static_cast<juce::Component*>(&touchButton_), static_cast<juce::Component*>(&latchButton_), static_cast<juce::Component*>(&lastTouchedLabel_)})
+                    c->setVisible(!compact);
+#endif
                 auto automationArea = header.removeFromRight(396).reduced(4, 5);
                 mixControl_.setBounds(automationArea.removeFromLeft(66));
                 bypassButton_.setBounds(automationArea.removeFromLeft(58).reduced(3, 0));
