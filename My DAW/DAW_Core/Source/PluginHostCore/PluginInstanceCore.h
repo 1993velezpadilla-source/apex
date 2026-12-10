@@ -656,10 +656,10 @@ public:
 #if JUCE_ANDROID
                     if (auto* e = dynamic_cast<juce::AudioProcessorEditor*>(editor_.get()))
                     {
-                        auto& processor = e->getAudioProcessor();
-                        if (!processor.getName().containsIgnoreCase("Precision G") && (processor.getName().containsIgnoreCase("APEX") || processor.getName().containsIgnoreCase("Precision") || processor.getName().containsIgnoreCase("Bubblegum")))
+                        auto* processor = e->getAudioProcessor();
+                        if (processor != nullptr && !processor->getName().containsIgnoreCase("Precision G") && (processor->getName().containsIgnoreCase("APEX") || processor->getName().containsIgnoreCase("Precision") || processor->getName().containsIgnoreCase("Bubblegum")))
                         {
-                            portraitPanel_ = std::make_unique<PortraitControls>(processor);
+                            portraitPanel_ = std::make_unique<PortraitControls>(*processor);
                             portraitViewport_.setViewedComponent(portraitPanel_.get(), false);
                             addChildComponent(portraitViewport_);
                         }
