@@ -16,6 +16,7 @@
 #include "../LimiterCore/ApexLimiterProcessor.h"
 #include "../DelayCore/ApexBubblegumDelayProcessor.h"
 #include "../ReverieCore/ApexReverieProcessor.h"
+#include "../GateCore/ApexPrecisionGateProcessor.h"
 
 namespace DAW {
 
@@ -45,6 +46,7 @@ public:
         seedNativeBubblegumLimiterEntry();
         seedNativeBubblegumDelayEntry();
         seedNativeReverieEntry();
+        seedNativePrecisionGateEntry();
         seedNativeTuneLiveEntry();
         browserFeed_.rebuildFromCache(cache_, knownPlugins_);
 
@@ -284,6 +286,7 @@ private:
         seedNativeBubblegumLimiterEntry();
         seedNativeBubblegumDelayEntry();
         seedNativeReverieEntry();
+        seedNativePrecisionGateEntry();
         seedNativeTuneLiveEntry();
 
         coordinator_.startScan(
@@ -381,6 +384,14 @@ private:
     void seedNativeReverieEntry()
     {
         APEX::Reverie::Processor prototype;
+        juce::PluginDescription description;
+        prototype.fillInPluginDescription(description);
+        cache_.cacheFromDescription(description);
+    }
+
+    void seedNativePrecisionGateEntry()
+    {
+        APEX::Gate::Processor prototype;
         juce::PluginDescription description;
         prototype.fillInPluginDescription(description);
         cache_.cacheFromDescription(description);

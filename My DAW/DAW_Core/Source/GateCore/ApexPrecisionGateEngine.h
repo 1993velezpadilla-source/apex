@@ -1,0 +1,32 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+namespace APEX::Gate {
+struct Settings { float threshold=-40, range=80, ratio=10, attack=1, hold=50, release=100, hysteresis=3, hp=20, lp=20000; };
+class Engine {
+ Settings s; double sr=48000; float env=0,gain=1,low[2]{},high[2]{}; int remaining=0; bool open=false;
+ float coeff(float ms) const { return std::exp(-1.0f/(float(sr)*std::max(ms,0.01f)*0.001f)); }
+public:
+ void setSettings(Settings v){s=v;}
+ void prepare(double rate){sr=std::max(1.0,rate);reset();}
+ void reset(){env=0;gain=1;remaining=0;open=false;low[0]=low[1]=high[0]=high[1]=0;}
+ void process(float* l,float* r,int n){
+ const float a=coeff(s.attack), rel=coeff(s.release), detector=coeff(5);
+ const float h=1-std::exp(-6.2831853f*std::clamp(s.hp,1.f,float(sr*.45))/float(sr));
+ const float p=1-std::exp(-6.2831853f*std::clamp(s.lp,1.f,float(sr*.45))/float(sr));
+ const int hold=int(sr*s.hold*.001);
+ for(int i=0;i<n;++i){
+ float x[2]={l[i],r[i]}, peak=0;
+ for(int c=0;c<2;++c){low[c]+=h*(x[c]-low[c]);high[c]+=p*(x[c]-low[c]-high[c]);peak=std::max(peak,std::abs(high[c]));}
+ env=std::max(peak,env*detector);
+ const float db=20*std::log10(std::max(env,1e-12f));
+ if(db>=s.threshold){open=true;remaining=hold;}
+ else if(open && db<s.threshold-s.hysteresis){if(remaining>0)--remaining;else open=false;}
+ else if(open)remaining=hold;
+ const float reduction=open?0.f:std::clamp((s.threshold-db)*(s.ratio-1),0.f,s.range);
+ const float target=std::pow(10.f,-reduction*.05f), c=target>gain?a:rel;
+ gain=target+c*(gain-target);l[i]*=gain;r[i]*=gain;
+ }
+ }
+};
+}
