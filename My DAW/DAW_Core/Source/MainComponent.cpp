@@ -1280,6 +1280,7 @@ MainComponent::MainComponent()
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::EditSelectAll);
     });
+    menuBar_->setMenuAction("Edit", "Vocal Tune", [this] { openVocalTuneForSelectedClip(); });
     menuBar_->setMenuAction("Clip", "Vocal Tune", [this]
     {
         openVocalTuneForSelectedClip();
@@ -3450,6 +3451,7 @@ MainComponent::MainComponent()
     pluginSidePanel_ = std::make_unique<DAW::MixerPluginSidePanel>(appCore_.getPluginScanner());
     appendMainStartupTrace("ctor.plugin-side-panel.created");
     pluginSidePanel_->setTrackManager(&appCore_.getTrackManager());
+    pluginSidePanel_->onOpenVocalTuneRequested = [this] { openVocalTuneForSelectedClip(); };
 
     // Arranger, docked Mixer, and Floating Mixer all feed the same canonical
     // MultiSelectionCore state.  MixerPanel is the shared content component for
@@ -5892,7 +5894,10 @@ void MainComponent::openVocalTuneForSelectedClip()
 {
     const auto selectedClipId = appCore_.getState().selectedClipID.getValue().toString();
     if (selectedClipId.isEmpty())
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Vocal Tune", "Select an audio clip first.");
         return;
+    }
 
     auto* clip = appCore_.getClipManager().getClip(selectedClipId);
     if (clip == nullptr)
