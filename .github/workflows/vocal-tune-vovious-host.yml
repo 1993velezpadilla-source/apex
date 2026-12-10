@@ -63,6 +63,17 @@ jobs:
                       auto old = SelectObject(mem, bmp);
                       BOOL captured = PrintWindow(hwnd, mem, 2);
                       std::cout << "PRINT_WINDOW=" << captured << std::endl;
+                      // Enumerate native editor children for documented UI interaction.
+                      EnumChildWindows(hwnd, [](HWND child, LPARAM) -> BOOL {
+                          wchar_t name[256]{}, cls[256]{};
+                          GetWindowTextW(child, name, 256);
+                          GetClassNameW(child, cls, 256);
+                          RECT rect{}; GetWindowRect(child, &rect);
+                          std::cout << "UI_CHILD class=" << juce::String(cls)
+                                    << " text=" << juce::String(name)
+                                    << " rect=" << rect.left << "," << rect.top << "," << rect.right << "," << rect.bottom << std::endl;
+                          return TRUE;
+                      }, 0);
                       SelectObject(mem, old);
                       BITMAPINFO bi{};
                       bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
