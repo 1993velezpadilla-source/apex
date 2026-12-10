@@ -92,52 +92,25 @@ namespace
         stretch.presetDefault (1, (float) sampleRate);
         stretch.reset();
 
-        const int latency = stretch.inputLatency();
-
-        // ---- Prime with `latency` zeros so output is sample-aligned ---------
-        // We feed `latency` zero-input samples and discard the output. After
-        // this, the stretcher's pipeline is full and subsequent process()
-        // calls yield latency-compensated audio.
-        if (latency > 0)
+        const int latency = stretch.inputLatency() + stretch.outputLatency();
+        std::vector<float> padded ((size_t) numSamples + latency, 0.0f);
+        std::copy (source, source + numSamples, padded.begin());
+        std::vector<float> rendered (padded.size(), 0.0f);
+        int pos = 0;
+        while (pos < (int) padded.size())
         {
-            std::vector<float> priming ((size_t) latency, 0.0f);
-            std::vector<float> trash   ((size_t) latency, 0.0f);
-
-            stretch.setTransposeFactor (1.0f);
-            if (preserveFormants) stretch.setFormantSemitones (0.0f);
-
-            const float* primingPtr[1] = { priming.data() };
-            float*       trashPtr  [1] = { trash.data()   };
-            stretch.process (primingPtr, latency, trashPtr, latency);
-        }
-
-        // ---- Main processing loop ------------------------------------------
-        int  pos = 0;
-        while (pos < numSamples)
-        {
-            const int thisBlock = juce::jmin (blockSize, numSamples - pos);
-
-            // Use the block's MIDPOINT for ratio / formant evaluation -- gives
-            // smoother behavior than the start, and the linear-interp curves
-            // average out across the block.
-            const int64_t evalPos = (int64_t) pos + thisBlock / 2;
-
+            const int count = juce::jmin (blockSize, (int) padded.size() - pos);
+            const int64_t evalPos = juce::jlimit<int64_t> (0, numSamples - 1, (int64_t) pos + count / 2 - stretch.inputLatency());
             const float ratio = sampleControlRatio (pitchCurve, controlHopSamples, evalPos);
             stretch.setTransposeFactor (juce::jlimit (0.25f, 4.0f, ratio));
-
-            if (preserveFormants)
-            {
-                const float formant = sampleControlFloat (formantCurve, controlHopSamples, evalPos);
-                stretch.setFormantSemitones (juce::jlimit (-12.0f, 12.0f, formant));
-            }
-
-            const float* inPtr [1] = { source + pos };
-            float*       outPtr[1] = { wet.data() + pos };
-            stretch.process (inPtr, thisBlock, outPtr, thisBlock);
-
-            pos += thisBlock;
+            const float formant = preserveFormants ? sampleControlFloat (formantCurve, controlHopSamples, evalPos) : 0.0f;
+            stretch.setFormantSemitones (juce::jlimit (-12.0f, 12.0f, formant), preserveFormants);
+            const float* inPtr[1] = { padded.data() + pos };
+            float* outPtr[1] = { rendered.data() + pos };
+            stretch.process (inPtr, count, outPtr, count);
+            pos += count;
         }
-
+        std::copy_n (rendered.begin() + latency, numSamples, wet.begin());
         return wet;
     }
 
@@ -240,7 +213,9 @@ ApexTuneRenderCore::renderClipMono (const float*                            sour
     // -------------------------------------------------------------------------
     // 2. Run source through SignalSmith with per-block ratio + formant.
     // -------------------------------------------------------------------------
-    const auto wet = renderThroughStretcher (source, numSamples, sampleRate,
+    const bool neutralPitch = std::all_of (pitchCurve.begin(), pitchCurve.end(), [] (const auto& point) { return std::abs (point.ratio - 1.0f) < 1.0e-6f; });
+    const bool neutralFormant = !params.preserveFormants || std::all_of (formantCurve.begin(), formantCurve.end(), [] (float v) { return std::abs (v) < 1.0e-6f; });
+    const auto wet = (neutralPitch && neutralFormant) ? std::vector<float> (source, source + numSamples) : renderThroughStretcher (source, numSamples, sampleRate,
                                              pitchCurve, formantCurve,
                                              analysis.hopSamples,
                                              juce::jmax (32, params.processingBlockSize),
