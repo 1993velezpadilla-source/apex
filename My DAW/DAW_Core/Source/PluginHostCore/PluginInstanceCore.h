@@ -654,16 +654,6 @@ public:
 
                     addAndMakeVisible(editor_.get());
 #if JUCE_ANDROID
-                    if (auto* e = dynamic_cast<juce::AudioProcessorEditor*>(editor_.get()))
-                    {
-                        auto* processor = e->getAudioProcessor();
-                        if (processor != nullptr && !processor->getName().containsIgnoreCase("Precision G") && (processor->getName().containsIgnoreCase("APEX") || processor->getName().containsIgnoreCase("Precision") || processor->getName().containsIgnoreCase("Bubblegum")))
-                        {
-                            portraitPanel_ = std::make_unique<PortraitControls>(*processor);
-                            portraitViewport_.setViewedComponent(portraitPanel_.get(), false);
-                            addChildComponent(portraitViewport_);
-                        }
-                    }
                     startTimerHz(15);
 #else
                     startTimerHz(60);
@@ -850,20 +840,7 @@ public:
                 latchButton_.setBounds(automationArea.removeFromLeft(50).reduced(2, 0));
                 lastTouchedLabel_.setBounds(automationArea.reduced(4, 0));
 
-#if JUCE_ANDROID
-                if (portraitPanel_)
-                {
-                    const bool portrait = editorArea.getHeight() > editorArea.getWidth();
-                    portraitViewport_.setVisible(portrait);
-                    editor_->setVisible(!portrait);
-                    if (portrait)
-                    {
-                        portraitViewport_.setBounds(editorArea);
-                        portraitPanel_->setSize(juce::jmax(1, editorArea.getWidth()-16), portraitPanel_->getHeight());
-                        return;
-                    }
-                }
-#endif
+
                 if (editorResizable_)
                 {
                     editor_->setBounds(editorArea);
@@ -1098,60 +1075,7 @@ public:
             HeaderPillButton latchButton_;
             juce::Label     lastTouchedLabel_;
             std::unique_ptr<juce::Component> editor_;
-#if JUCE_ANDROID
-            class PortraitControls final : public juce::Component, private juce::Timer
-            {
-                struct Row {
-                    juce::AudioProcessorParameter* parameter = nullptr;
-                    juce::Label name, value;
-                    juce::Slider dial;
-                };
-                std::vector<std::unique_ptr<Row>> rows;
-                juce::String title;
-            public:
-                explicit PortraitControls(juce::AudioProcessor& p):title(p.getName())
-                {
-                    for(auto* parameter:p.getParameters())
-                    {
-                        if(!parameter || !parameter->isAutomatable()) continue;
-                        auto row=std::make_unique<Row>(); auto* item=row.get(); item->parameter=parameter;
-                        item->name.setText(parameter->getName(48),juce::dontSendNotification);
-                        item->name.setColour(juce::Label::textColourId,juce::Colour(0xffe5dce9));
-                        item->value.setColour(juce::Label::textColourId,juce::Colour(0xffed75b2));
-                        item->value.setJustificationType(juce::Justification::centredRight);
-                        item->dial.setSliderStyle(juce::Slider::LinearHorizontal);
-                        item->dial.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
-                        const int steps=parameter->getNumSteps();
-                        item->dial.setRange(0.0,1.0,parameter->isDiscrete() && steps>1 ? 1.0/(steps-1):0.0);
-                        item->dial.setColour(juce::Slider::trackColourId,juce::Colour(0xffed529d));
-                        item->dial.setColour(juce::Slider::thumbColourId,juce::Colour(0xfff6d4e7));
-                        item->dial.onDragStart=[item]{item->parameter->beginChangeGesture();};
-                        item->dial.onDragEnd=[item]{item->parameter->endChangeGesture();};
-                        item->dial.onValueChange=[item]{item->parameter->setValueNotifyingHost((float)item->dial.getValue());};
-                        addAndMakeVisible(item->name);addAndMakeVisible(item->value);addAndMakeVisible(item->dial);
-                        rows.push_back(std::move(row));
-                    }
-                    setSize(340,64+(int)rows.size()*64); startTimerHz(12);
-                }
-                void paint(juce::Graphics& g) override
-                {
-                    g.fillAll(juce::Colour(0xff17141f));g.setColour(juce::Colour(0xffed75b2));g.setFont(juce::Font(19.0f,juce::Font::bold));
-                    g.drawFittedText(title,12,8,getWidth()-24,40,juce::Justification::centredLeft,1);
-                    g.setColour(juce::Colour(0xff30283b));for(int i=0;i<(int)rows.size();++i)g.fillRoundedRectangle(8.0f,54.0f+i*64.0f,(float)getWidth()-16,60.0f,8.0f);
-                }
-                void resized() override
-                {
-                    int y=54;for(auto& row:rows){row->name.setBounds(14,y,getWidth()*2/3-14,24);row->value.setBounds(getWidth()*2/3,y,getWidth()/3-14,24);row->dial.setBounds(14,y+24,getWidth()-28,34);y+=64;}
-                }
-                void timerCallback() override
-                {
-                    if(!isShowing())return;
-                    for(auto& row:rows){const auto v=row->parameter->getValue();if(!row->dial.isMouseButtonDown())row->dial.setValue(v,juce::dontSendNotification);row->value.setText(row->parameter->getText(v,32),juce::dontSendNotification);}
-                }
-            };
-            std::unique_ptr<PortraitControls> portraitPanel_;
-            juce::Viewport portraitViewport_;
-#endif
+
             int nativeEditorW_ = 0;
             int nativeEditorH_ = 0;
             bool editorResizable_ = false;
