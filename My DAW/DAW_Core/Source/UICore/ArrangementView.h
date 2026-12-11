@@ -600,7 +600,7 @@ trackManager_.addListener(this);
                     if (owner->androidImportCopyInFlight_)
                         owner->importOverlay_.setState("Importing audio...", name, progress);
             },
-            [safeThis, targetTrackId, insertSample](juce::Array<juce::File> files, int failures)
+            [safeThis, targetTrackId, insertSample](juce::Array<juce::File> files, int failures, juce::String detail)
             {
                 if (auto* owner = safeThis.getComponent())
                 {
@@ -612,7 +612,7 @@ trackManager_.addListener(this);
                                 "Audio import", juce::String(failures) + " selected file(s) could not be read.");
                         return;
                     }
-                    owner->importOverlay_.setState("Audio import failed", "Could not read selected audio", 0.0);
+                    owner->importOverlay_.setState("Audio import failed", detail.isNotEmpty() ? detail : "File rejected by import queue", 0.0);
                     owner->importOverlay_.setVisible(true);
                     owner->importCompletionTicksRemaining_ = 180;
                 }
@@ -1054,7 +1054,7 @@ private:
     public:
         AndroidAudioCopyJob(juce::Array<juce::URL> urls,
                             std::function<void(juce::String, double)> progress,
-                            std::function<void(juce::Array<juce::File>, int)> completion)
+                            std::function<void(juce::Array<juce::File>, int, juce::String)> completion)
             : juce::ThreadPoolJob("APEX Android audio import"), urls_(std::move(urls)),
               progress_(std::move(progress)), completion_(std::move(completion)) {}
 
@@ -1062,6 +1062,7 @@ private:
         {
             juce::Array<juce::File> files;
             int failures = 0;
+            juce::String detail;
             auto root = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
                             .getChildFile("APEX").getChildFile("ImportedAudio");
             for (int i = 0; i < urls_.size() && !shouldExit(); ++i)
@@ -1078,13 +1079,14 @@ private:
                     name = juce::File::createLegalFileName(url.getFileName());
                 auto folder = root.getChildFile(juce::Uuid().toString());
                 if (name.isEmpty() || !folder.createDirectory().wasOk())
-                { ++failures; continue; }
+                { detail = name.isEmpty() ? "Provider returned no filename" : "Cannot create import directory"; ++failures; continue; }
                 auto file = folder.getChildFile(name);
                 auto input = document.createInputStream();
                 if (input == nullptr)
                     input = url.createInputStream(juce::URL::InputStreamOptions(
                         juce::URL::ParameterHandling::inAddress));
                 bool ok = false;
+                detail = input == nullptr ? "Provider stream unavailable" : "Cannot write local audio";
                 if (input != nullptr)
                 {
                     juce::FileOutputStream output(file);
@@ -1099,7 +1101,8 @@ private:
                             const int count = input->read(buffer, sizeof(buffer));
                             if (count <= 0)
                             {
-                                ok = count == 0 && copied > 0 && (total < 0 || copied == total);
+                                ok = copied > 0 && (total <= 0 || copied == total);
+                                detail = "Read " + juce::String(copied) + " / " + juce::String(total) + " bytes";
                                 break;
                             }
                             if (!output.write(buffer, (size_t) count)) break;
@@ -1122,14 +1125,14 @@ private:
                 else { folder.deleteRecursively(); ++failures; }
             }
             if (!shouldExit())
-                juce::MessageManager::callAsync([cb = std::move(completion_), files, failures]() mutable
-                { cb(std::move(files), failures); });
+                juce::MessageManager::callAsync([cb = std::move(completion_), files, failures, detail]() mutable
+                { cb(std::move(files), failures, detail); });
             return jobHasFinished;
         }
     private:
         juce::Array<juce::URL> urls_;
         std::function<void(juce::String, double)> progress_;
-        std::function<void(juce::Array<juce::File>, int)> completion_;
+        std::function<void(juce::Array<juce::File>, int, juce::String)> completion_;
     };
     bool androidImportCopyInFlight_ = false;
    #endif
