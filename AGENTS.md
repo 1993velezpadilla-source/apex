@@ -28,6 +28,9 @@ For repository questions:
 
 ## Project invariants
 
+- Default to implementing requested features for both Windows and Android.
+- Support touchscreen input on Windows too; distinguish touch and mouse by the input source rather than by operating system.
+
 - No blocking, allocation, file I/O, GUI calls, plugin lifecycle work, or graph rebuilding in the realtime callback.
 - Preserve one-owner monitoring paths and prevent duplicate live-input contribution.
 - Preserve offline-render isolation from live monitoring and transport-only fades.

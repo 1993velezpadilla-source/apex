@@ -44,6 +44,12 @@ public:
 
     std::function<void(const juce::MouseWheelDetails&)> onWheel;
 
+    void visibleAreaChanged(const juce::Rectangle<int>& area) override
+    {
+        if (area.getX() != 0)
+            setViewPosition(0, area.getY());
+    }
+
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
         if (onWheel)
@@ -239,18 +245,19 @@ public:
 
     void itemDragEnter(const juce::DragAndDropTarget::SourceDetails& details) override
     {
-        updateReorderIndicator(details);
+        trackReorderDrag(details);
         repaint();
     }
 
     void itemDragMove(const juce::DragAndDropTarget::SourceDetails& details) override
     {
-        updateReorderIndicator(details);
+        trackReorderDrag(details);
         repaint();
     }
 
     void itemDragExit(const juce::DragAndDropTarget::SourceDetails&) override
     {
+        dragAutoScrollActive_ = false;
         reorderDropIndex_ = -1;
         isCrossTrackDrag_ = false;
         repaint();
@@ -258,6 +265,7 @@ public:
 
     void itemDropped(const juce::DragAndDropTarget::SourceDetails& details) override
     {
+        dragAutoScrollActive_ = false;
         reorderDropIndex_ = -1;
         isCrossTrackDrag_ = false;
 
@@ -270,8 +278,10 @@ public:
         if (srcTrackId == track_->getID())
         {
             if (!chain_) return;
-            int targetSlot = juce::jlimit(0, juce::jmax(0, chain_->getNumSlots() - 1),
-                                          (int)(details.localPosition.y - kHeaderH) / kSlotHeight);
+            const int count = chain_->getNumSlots();
+            if (srcSlot < 0 || srcSlot >= count) return;
+            const int insertion = insertionAt(details.localPosition.y);
+            const int targetSlot = fxpanel::moveDestination(srcSlot, insertion, count);
             if (targetSlot != srcSlot)
             {
                 requestSlotMove(srcSlot, targetSlot);
@@ -648,9 +658,11 @@ public:
 
         if (reorderDropIndex_ >= 0 && !isCrossTrackDrag_)
         {
-            int indicatorY = getViewportTop() + reorderDropIndex_ * kSlotHeight - viewport_.getViewPositionY();
+            juce::Graphics::ScopedSaveState clip(g);
+            g.reduceClipRegion(viewport_.getBounds());
+            const int indicatorY = viewport_.getY() + 4 + reorderDropIndex_ * kSlotHeight - viewport_.getViewPositionY();
             g.setColour(a.color.magenta);
-            g.fillRect(8, indicatorY - 1, getWidth() - 16, 2);
+            g.fillRect(viewport_.getX() + 4, indicatorY - 1, viewport_.getWidth() - 8, 2);
         }
 
         if (isCrossTrackDrag_)
@@ -707,6 +719,9 @@ private:
     int dragSlot_          = -1;
     int reorderDropIndex_  = -1;
     bool isCrossTrackDrag_ = false;
+    bool dragAutoScrollActive_ = false;
+    juce::Point<int> dragPointer_;
+    juce::String dragDescription_;
     int lastObservedSlotCount_ = -1;
     bool draggingHeaderMix_ = false;
     bool draggingHeader_ = false;
@@ -875,29 +890,51 @@ private:
         repaint(getLocalBounds().removeFromTop(getViewportTop()));
     }
 
-    void updateReorderIndicator(const juce::DragAndDropTarget::SourceDetails& details)
+    int insertionAt(int panelY) const
     {
-        auto parts = juce::StringArray::fromTokens(details.description.toString(), ":", "");
+        return fxpanel::insertionIndex(panelY, viewport_.getY(), viewport_.getViewPositionY(),
+                                       chain_ ? chain_->getNumSlots() : 0, kSlotHeight);
+    }
+
+    void trackReorderDrag(const juce::DragAndDropTarget::SourceDetails& details)
+    {
+        dragPointer_ = details.localPosition;
+        dragDescription_ = details.description.toString();
+        dragAutoScrollActive_ = true;
+        updateReorderIndicator();
+    }
+
+    void updateReorderIndicator()
+    {
+        auto parts = juce::StringArray::fromTokens(dragDescription_, ":", "");
         if (parts.size() < 3 || !track_ || !chain_)
         {
             reorderDropIndex_ = -1;
             isCrossTrackDrag_ = false;
             return;
         }
-        auto srcTrackId = parts[1];
+        isCrossTrackDrag_ = parts[1] != track_->getID();
+        reorderDropIndex_ = isCrossTrackDrag_ ? -1 : insertionAt(dragPointer_.y);
+    }
 
-        if (srcTrackId == track_->getID())
+    void advanceDragAutoScroll()
+    {
+        if (!dragAutoScrollActive_) return;
+        if (!isDragAndDropActive())
         {
-            isCrossTrackDrag_ = false;
-            int slot = juce::jlimit(0, chain_->getNumSlots(),
-                                    (int)(details.localPosition.y - kHeaderH + viewport_.getViewPositionY()) / kSlotHeight);
-            reorderDropIndex_ = slot;
-        }
-        else
-        {
-            isCrossTrackDrag_ = true;
+            dragAutoScrollActive_ = false;
             reorderDropIndex_ = -1;
+            isCrossTrackDrag_ = false;
+            repaint(viewport_.getBounds());
+            return;
         }
+        const int step = fxpanel::edgeScrollStep(dragPointer_.y - viewport_.getY(), viewport_.getHeight());
+        const int before = viewport_.getViewPositionY();
+        const int after = juce::jlimit(0, juce::jmax(0, content_.getHeight() - viewport_.getHeight()), before + step);
+        if (after == before) return;
+        viewport_.setViewPosition(0, after);
+        updateReorderIndicator(); // held pointer is converted through the new scroll position
+        repaint(viewport_.getBounds());
     }
 
     void toggleSlotEditor(int slotIndex)
@@ -969,13 +1006,15 @@ private:
 
     void layoutContent()
     {
+        const int width = fxpanel::listWidth(viewport_.getWidth(), viewport_.getScrollBarThickness());
         int y = 4;
         for (auto* w : slotWidgets_)
         {
-            w->setBounds(0, y, viewport_.getWidth() - 4, kSlotHeight);
+            w->setBounds(0, y, juce::jmax(0, width - 4), kSlotHeight);
             y += kSlotHeight;
         }
-        content_.setSize(viewport_.getWidth(), juce::jmax(y, viewport_.getHeight()));
+        content_.setSize(width, juce::jmax(y, viewport_.getHeight()));
+        viewport_.setViewPosition(0, viewport_.getViewPositionY());
     }
 
     void positionAddButton()
@@ -994,6 +1033,8 @@ private:
             stopTimer();
             return;
         }
+
+        advanceDragAutoScroll();
 
         // Drive the Living Seal timeline from the existing 60 Hz poll.
         // Repaint is clipped to the seal's body area, not the whole panel.
@@ -1058,7 +1099,12 @@ private:
         if (sealVisible)
             startTimerHz(60);
         else
+        {
+            dragAutoScrollActive_ = false;
+            reorderDropIndex_ = -1;
+            isCrossTrackDrag_ = false;
             stopTimer();
+        }
     }
 
     // ── Slot Widget ─────────────────────────────────────────────────────
@@ -1128,19 +1174,12 @@ private:
 
             const float cy = b.getCentreY();
 
-            // Slot number — visible
-            g.setFont(juce::Font(9.5f, juce::Font::bold));
+            // Identical two-column grip for mouse and touch on every platform.
             g.setColour(a.color.textMuted);
             auto grip = b.removeFromLeft(18);
-            if (owner_.phonePresentation_)
-            {
-                for (int row = -1; row <= 1; ++row)
-                    for (int column = 0; column < 2; ++column)
-                        g.fillEllipse((float)grip.getX() + 5.0f + column * 4.0f, cy + row * 4.0f - 0.8f, 1.6f, 1.6f);
-            }
-            else
-                g.drawText(juce::String(index_ + 1).paddedLeft('0', 2),
-                           grip.toFloat(), juce::Justification::centred);
+            for (int row = -1; row <= 1; ++row)
+                for (int column = 0; column < 2; ++column)
+                    g.fillEllipse((float)grip.getX() + 5.0f + column * 4.0f, cy + row * 4.0f - 0.8f, 1.6f, 1.6f);
 
             // Bypass dot — small
             g.setColour(bypassed ? juce::Colour(0xFFFF9500)
@@ -1182,8 +1221,7 @@ private:
             const float wet = chain->getSlotMix(index_);
             paintSlotMixKnob(g, knobRect.toFloat(), wet, a.color.violet);
 
-            // Delete X — on hover
-            if (hovered_)
+            // Delete X is always visible, including touch devices without hover.
             {
                 auto xHit = xArea.reduced(1, 8);
                 g.setColour(juce::Colour(0xFFEF4444).withAlpha(0.40f));
@@ -1386,6 +1424,7 @@ private:
                 gg.drawText(pluginName, 8, 0, ghostW - 16, ghostH, juce::Justification::centredLeft, true);
             }
             dragStarted_ = true;
+            clickedForToggle_ = false;
             owner_.startDragging(dragDesc, this, juce::ScaledImage(ghost), true);
         }
 

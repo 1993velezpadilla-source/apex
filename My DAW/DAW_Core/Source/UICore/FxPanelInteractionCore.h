@@ -6,6 +6,37 @@ namespace DAW::fxpanel
 {
 struct Bounds { int x, y, width, height; };
 
+// Reserve the vertical rail even before it appears, so content never gains
+// a horizontal scroll range when the scrollbar reduces the visible width.
+inline int listWidth(int viewportWidth, int scrollbarWidth)
+{
+    return std::max(0, viewportWidth - scrollbarWidth);
+}
+
+inline int edgeScrollStep(int y, int viewportHeight)
+{
+    if (viewportHeight <= 0) return 0;
+    const int band = std::max(1, std::min(24, viewportHeight / 3));
+    if (y < band)
+        return -std::clamp((band - y + 2) / 3, 1, 8);
+    if (y >= viewportHeight - band)
+        return std::clamp((y - (viewportHeight - band) + 3) / 3, 1, 8);
+    return 0;
+}
+
+inline int insertionIndex(int y, int viewportTop, int scrollY, int count,
+                          int rowHeight = 36, int padding = 4)
+{
+    const int contentY = y - viewportTop + scrollY - padding;
+    return std::clamp((contentY + rowHeight / 2) / rowHeight, 0, std::max(0, count));
+}
+
+inline int moveDestination(int source, int insertion, int count)
+{
+    return std::clamp(insertion > source ? insertion - 1 : insertion,
+                      0, std::max(0, count - 1));
+}
+
 inline Bounds fit(Bounds panel, Bounds area)
 {
     panel.width = std::max(0, std::min(panel.width, area.width));
