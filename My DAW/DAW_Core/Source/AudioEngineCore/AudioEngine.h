@@ -5220,7 +5220,7 @@ private:
                                 if(activeProfile->nativeDiscovery)
                                     activeProfile->nativeDiscovery->record(clip,pitchParams.startupPreRollSamples,count);
                                 activeProfile->independentTicks+=elapsed;
-                                activeProfile->independentMaxTicks=std::max(activeProfile->independentMaxTicks,elapsed);
+                                activeProfile->independentMaxTicks=std::max(activeProfile->independentMaxTicks,static_cast<decltype(activeProfile->independentMaxTicks)>(elapsed));
                                 if(pitchParams.startupPreRollSamples>0)
                                 {
                                     ++activeProfile->startupCalls;
@@ -5468,7 +5468,7 @@ private:
                             const auto elapsed=juce::Time::getHighResolutionTicks()-fallbackStart;
                             ++activeProfile->fallbackCalls;
                             activeProfile->fallbackTicks+=elapsed;
-                            activeProfile->fallbackMaxTicks=std::max(activeProfile->fallbackMaxTicks,elapsed);
+                            activeProfile->fallbackMaxTicks=std::max(activeProfile->fallbackMaxTicks,static_cast<decltype(activeProfile->fallbackMaxTicks)>(elapsed));
                         }
 
                         // Apply clip gain + fades to scratch, then mix to dst

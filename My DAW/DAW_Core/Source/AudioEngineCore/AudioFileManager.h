@@ -128,6 +128,7 @@ public:
     {
         LoadResult result;
         std::shared_ptr<CachedAudio> decodedSource;
+        juce::String failureReason;
     };
 
     /** Decode and optionally build peaks without publishing a clip-cache entry.
@@ -144,14 +145,25 @@ public:
         else
         {
             auto reader = std::unique_ptr<juce::AudioFormatReader>(formatManager_.createReaderFor(file));
-            if (!reader || reader->lengthInSamples <= 0 || reader->lengthInSamples > std::numeric_limits<int>::max())
+            if (!reader)
+            {
+                prepared.failureReason = "Decoder open failed (" + juce::String(file.getSize()) + " bytes)";
                 return prepared;
+            }
+            if (reader->lengthInSamples <= 0 || reader->lengthInSamples > std::numeric_limits<int>::max())
+            {
+                prepared.failureReason = "Invalid sample count: " + juce::String(reader->lengthInSamples);
+                return prepared;
+            }
 
             auto newDecoded = std::make_shared<CachedAudio>();
             newDecoded->sampleRate = reader->sampleRate;
             newDecoded->buffer.setSize((int) reader->numChannels, (int) reader->lengthInSamples);
             if (!reader->read(&newDecoded->buffer, 0, (int) reader->lengthInSamples, 0, true, true))
+            {
+                prepared.failureReason = "PCM decode failed: " + juce::String(reader->lengthInSamples) + " samples";
                 return prepared;
+            }
             if (buildWaveformOverviewNow)
                 rebuildWaveformOverview(*newDecoded);
             storeDecodedSource(file, newDecoded, buildWaveformOverviewNow);
