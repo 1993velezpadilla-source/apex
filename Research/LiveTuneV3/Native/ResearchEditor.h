@@ -517,6 +517,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         else if(++framesWithoutNote>=5){nextPair=0;framesWithoutNote=5;}
         const bool notesChanged=nextPair!=theme.notePair;
         theme.notePair=nextPair;
+        if(pitchKeys.pair!=nextPair){pitchKeys.pair=nextPair;pitchKeys.repaint();}
         const float oldDeviation=theme.deviation;
         theme.deviation=nextPair>0?oldDeviation+(visual.cents.load(std::memory_order_relaxed)-oldDeviation)*.38f:0.f;
         // Advance the envelope on every tick. Quantize only the repaint
@@ -531,6 +532,44 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
             }else if(notesChanged||std::abs(theme.deviation-oldDeviation)>.05f)knobs[0].repaint();
         }else lastPaintedVoice=0.f;
     }
+    class PitchKeys final : public juce::Component {
+    public:
+        int pair=0, root=0, scale=0;
+        std::function<void(int)> choose;
+        juce::Rectangle<float> keyBounds(int n) const {
+            static constexpr int slots[]={0,1,2,3,4,6,7,8,9,10,11,12};
+            const bool sharp=n==1||n==3||n==6||n==8||n==10;
+            auto b=getLocalBounds().toFloat().reduced(3.f);
+            const float unit=b.getWidth()/14.f, h=b.getHeight();
+            return {b.getX()+unit*slots[n]+2.f,b.getY()+(sharp?0.f:h*.46f),
+                    std::max(1.f,unit*2.f-4.f),h*(sharp?.43f:.54f)};
+        }
+        void paint(juce::Graphics& g) override {
+            static constexpr const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+            const int input=VoiceVisualSignal::inputNote(pair), target=VoiceVisualSignal::targetNote(pair);
+            for(int n=0;n<12;++n){
+                const int rel=(n-root+12)%12;
+                const bool allowed=scale==0||((scale==1?0xAB5:0x5AD)&(1<<rel))!=0;
+                const bool active=input>=0&&input%12==n, corrected=target>=0&&target%12==n;
+                auto b=keyBounds(n); const float radius=std::min(b.getWidth(),b.getHeight())*.43f;
+                auto tint=juce::Colour(0xff16b9ad);
+                if(active){g.setColour(tint.withAlpha(.22f));g.fillRoundedRectangle(b.expanded(2.f),radius+2.f);}
+                auto top=active?tint.brighter(.55f):allowed?juce::Colour(0xff126c68):juce::Colour(0xff242b37);
+                auto bottom=active?tint:allowed?juce::Colour(0xff103b40):juce::Colour(0xff111722);
+                g.setGradientFill(juce::ColourGradient(top,b.getCentreX(),b.getY(),bottom,b.getCentreX(),b.getBottom(),false));
+                g.fillRoundedRectangle(b,radius);
+                g.setColour(corrected?cyan():active?ink():allowed?tint.withAlpha(.65f):border().brighter(.3f));
+                g.drawRoundedRectangle(b.reduced(.5f),radius,corrected?1.8f:1.f);
+                g.setColour(active?ink():allowed?ink().withAlpha(.9f):muted());
+                g.setFont(font(std::clamp(b.getHeight()*.38f,8.f,13.f),true));
+                g.drawText(names[n],b.toNearestInt(),juce::Justification::centred);
+            }
+        }
+        void mouseUp(const juce::MouseEvent& e) override {
+            for(int n=0;n<12;++n)if(keyBounds(n).contains(e.position)){if(choose)choose(n);break;}
+        }
+    };
+    PitchKeys pitchKeys;
     std::array<juce::Slider,4> knobs;
     std::array<CompactChoice,3> choices;
     ChoiceOverlay choiceOverlay;
@@ -655,7 +694,12 @@ public:
         resetA4.setColour(juce::TextButton::buttonColourId,raised());
         resetA4.setColour(juce::TextButton::textColourOffId,ink());
         resetA4.onClick=[this]{knobs[3].setValue(440.,juce::sendNotificationSync);};
-        for(auto& choice:choices)choice.onChange=[this]{resized();repaint();};
+        addAndMakeVisible(pitchKeys);
+        pitchKeys.setTitle("Live chromatic pitch keyboard; tap to select root key");
+        pitchKeys.choose=[this](int n){choices[1].setSelectedId(n+1,juce::sendNotificationSync);};
+        for(auto& choice:choices)choice.onChange=[this]{pitchKeys.root=std::max(0,choices[1].getSelectedId()-1);pitchKeys.scale=std::max(0,choices[2].getSelectedId()-1);pitchKeys.repaint();resized();repaint();};
+        pitchKeys.root=std::max(0,choices[1].getSelectedId()-1);
+        pitchKeys.scale=std::max(0,choices[2].getSelectedId()-1);
         knobs[3].onValueChange=[this]{
             settings.setButtonText(juce::String(knobs[3].getValue(),2)+" Hz");
             resized();repaint();
@@ -736,7 +780,7 @@ public:
         auto frame=getLocalBounds().reduced(5);
         auto content=knobs[0].getBounds().getUnion(knobs[1].getBounds()).getUnion(knobs[2].getBounds());
         for(const auto& choice:choices)content=content.getUnion(choice.getBounds());
-        content=content.getUnion(settings.getBounds());
+        content=content.getUnion(settings.getBounds()).getUnion(pitchKeys.getBounds());
         if(advanced)content=content.getUnion(calibrationCard.getBounds());
         if(getWidth()>getHeight()*1.15f){
             const int w=std::min(frame.getWidth(),std::max(300,content.getWidth()+28));
@@ -803,7 +847,8 @@ public:
         }
         const int utilityTotal=utilityH+((wrap||tall)?utilityH:0)+(tall?6:0);
         const bool landscape=getWidth()>getHeight()*1.15f;
-        const int available=std::max(1,body.getHeight()-utilityTotal-6);
+        const int keysH=std::clamp(body.getHeight()/6,38,82);
+        const int available=std::max(1,body.getHeight()-utilityTotal-12-keysH);
         int heroD=0,sideD=0,knobHeight=0;
         if(landscape){
             heroD=std::max(1,std::min(available, (body.getWidth()-2*gap)*100/224));
@@ -815,7 +860,7 @@ public:
             sideD=std::max(1,heroD*sideRatio/100);
             knobHeight=heroD+gap+labelH+sideD;
         }
-        const int clusterH=std::min(body.getHeight(),knobHeight+6+utilityTotal);
+        const int clusterH=std::min(body.getHeight(),knobHeight+12+keysH+utilityTotal);
         auto cluster=body.withSizeKeepingCentre(body.getWidth(),clusterH);
         // Anchor the instruments just below the header in both orientations.
         // Do not vertically center a short control group inside a tall panel.
@@ -842,6 +887,9 @@ public:
             row.removeFromLeft(sideGap);
             side(row.removeFromLeft(sideD),2);
         }
+        cluster.removeFromTop(6);
+        auto keysRow=cluster.removeFromTop(keysH);
+        pitchKeys.setBounds(keysRow.withSizeKeepingCentre(std::min(keysRow.getWidth(),440),keysH));
         cluster.removeFromTop(6);
         if(tall){
             const int colW=(std::min(body.getWidth(),360)-gap)/2;
