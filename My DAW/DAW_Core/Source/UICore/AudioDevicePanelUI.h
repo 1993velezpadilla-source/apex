@@ -815,8 +815,9 @@ private:
            #if JUCE_ANDROID
             if (device != nullptr)
                 if (const auto queue = device->getOutputQueueSizeSamples(); queue > 0)
-                    queueText = "\nAndroid queue: " + juce::String(queue) + " smp ("
-                        + juce::String(1000.0 * queue / activeRate, 2) + " ms)";
+                    queueText = "\nOutput: " + juce::String(queue) + " smp ("
+                        + juce::String(1000.0 * queue / activeRate, 2) + " ms)"
+                        + (queue != request.bufferSize ? " - Android adjusted" : "");
            #endif
             statusLabel_.setText("Processing: " + juce::String(activeBuffer) + " smp ("
                 + juce::String(1000.0 * activeBuffer / activeRate, 2) + " ms)" + queueText,

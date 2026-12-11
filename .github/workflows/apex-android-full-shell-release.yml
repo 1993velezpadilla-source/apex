@@ -24,6 +24,7 @@ on:
       - "Android/scripts/fix_mp3_frame_lengths.py"
       - "Android/scripts/test_oboe_processing_buffers.py"
       - "Android/Tests/OboeProcessingBufferTests.cpp"
+      - "Android/Tests/OboeOutputQueueTests.cpp"
       - "Android/Source/ApexOboeInputContinuity.h"
       - "Android/Tests/ApexOboeInputContinuityTests.cpp"
       - "Android/scripts/enable_immersive_fullscreen.py"

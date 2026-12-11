@@ -42,6 +42,13 @@ def main():
 
     common = devices / "native/oboe/src/common"
     with tempfile.TemporaryDirectory(prefix="apex-oboe-buffers-") as directory:
+        queue_request = source.split("// APEX OUTPUT QUEUE BEGIN\n", 1)[1].split("// APEX OUTPUT QUEUE END", 1)[0]
+        (Path(directory) / "ApexOboeQueueRequest.inc").write_text(queue_request)
+        queue_binary = Path(directory) / "oboe-output-queue"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
+                        "-I", directory, str(root / "Android/Tests/OboeOutputQueueTests.cpp"),
+                        "-o", str(queue_binary)], check=True)
+        subprocess.run([str(queue_binary)], check=True)
         binary = Path(directory) / "oboe-processing-buffers"
         subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-I", str(common), str(root / "Android/Tests/OboeProcessingBufferTests.cpp"),
