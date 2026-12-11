@@ -1068,7 +1068,7 @@ private:
             for (int i = 0; i < urls_.size() && !shouldExit(); ++i)
             {
                 const auto& url = urls_.getReference(i);
-                if (url.isLocalFile())
+                if (url.getScheme() == "file")
                 {
                     auto file = url.getLocalFile();
                     if (file.existsAsFile() && file.getSize() > 0 && file.isAChildOf(root)) { files.add(file); continue; }
@@ -1082,15 +1082,18 @@ private:
                 { detail = name.isEmpty() ? "Provider returned no filename" : "Cannot create import directory"; ++failures; continue; }
                 auto file = folder.getChildFile(name);
                 std::unique_ptr<juce::InputStream> input;
-                if (url.isLocalFile())
-                    input = url.getLocalFile().createInputStream();
-                else
+                // A content URI may map to a filesystem path in JUCE, but
+                // Android scoped storage can still deny access to that path.
+                // Always prefer ContentResolver for content:// documents.
+                if (url.getScheme() == "content")
                     input = document.createInputStream();
+                if (input == nullptr && url.getScheme() == "file")
+                    input = url.getLocalFile().createInputStream();
                 if (input == nullptr)
                     input = url.createInputStream(juce::URL::InputStreamOptions(
                         juce::URL::ParameterHandling::inAddress));
                 bool ok = false;
-                detail = input == nullptr ? "Provider stream unavailable" : "Cannot write local audio";
+                detail = input == nullptr ? "Cannot open " + url.getScheme() + " document" : "Cannot write local audio";
                 if (input != nullptr)
                 {
                     juce::FileOutputStream output(file);
