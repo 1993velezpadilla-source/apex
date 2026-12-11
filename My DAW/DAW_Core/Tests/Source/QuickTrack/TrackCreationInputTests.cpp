@@ -8563,7 +8563,22 @@ public:
                     const double periodUs=std::chrono::duration<double,std::micro>(period).count();
                     expect(period>Clock::duration::zero());
                     expect(elapsedPacedUs+1.0>=periodUs*callbacks);
+                    // V12.22.22: three disjoint eight-loop measurement epochs,
+                    // with identical callback counts across routes. Sort only
+                    // after the paced callback loop; no new callback work.
+                    constexpr int epochs=3;
+                    static_assert(loops%epochs==0,"complete loop epochs");
+                    const int epochSamples=callbacks/epochs;
+                    std::array<double,epochs> epochP95{},epochP99{};
+                    for(int e=0;e<epochs;++e)
+                    {
+                        auto first=ownerTimes.begin()+e*epochSamples;
+                        std::sort(first,first+epochSamples);
+                        epochP95[static_cast<std::size_t>(e)]=first[(95*epochSamples+99)/100-1];
+                        epochP99[static_cast<std::size_t>(e)]=first[(99*epochSamples+99)/100-1];
+                    }
                     std::sort(ownerTimes.begin(),ownerTimes.end());
+                    const double ownerP95=ownerTimes[static_cast<std::size_t>((95*callbacks+99)/100-1)];
                     const double ownerP99=ownerTimes[static_cast<std::size_t>((99*callbacks+99)/100-1)];
                     // Drain only after the last measured callback. This is
                     // not a readiness gate on the playback path.
@@ -8594,7 +8609,9 @@ public:
                     expectEquals(failures,0);expect(peak>1.0e-5f&&peak<1.0f);
                     expectEquals(boundaryAbsoluteMisses+steadyAbsoluteMisses,absoluteMisses);
                     expect(ownerOverruns>=overruns&&absoluteMisses>=ownerOverruns);
-                    expect(ownerP99<=ownerMaxUs&&maxConsecutiveMisses<=absoluteMisses);
+                    expect(ownerP95>=0.0&&ownerP95<=ownerP99&&ownerP99<=ownerMaxUs&&maxConsecutiveMisses<=absoluteMisses);
+                    for(int e=0;e<epochs;++e)
+                        expect(epochP95[e]>=0.0&&epochP95[e]<=epochP99[e]&&epochP99[e]<=ownerMaxUs);
                     expectEquals(int(pool.used),route?activeCount:0);
                     expectEquals(duplicates,route?activeCount:0);expectEquals(overflow,0);
                     expectEquals(captures,route?activeCount:0);
@@ -8659,7 +8676,14 @@ public:
                         +" forced_owner_overruns="+juce::String(forcedOwnerOverruns)
                         +" forced_absolute_misses="+juce::String(forcedAbsoluteMisses)
                         +" forced_owner_max_us="+juce::String(forcedOwnerMaxUs,3)
-                        +" owner_p99_us="+juce::String(ownerP99,3)+" absolute_misses="+juce::String(absoluteMisses)
+                        +" owner_p95_us="+juce::String(ownerP95,3)
+                        +" owner_p99_us="+juce::String(ownerP99,3)
+                        +" owner_max_us="+juce::String(ownerMaxUs,3)
+                        +" epoch_samples="+juce::String(epochSamples)
+                        +" epoch0_p95_us="+juce::String(epochP95[0],3)+" epoch0_p99_us="+juce::String(epochP99[0],3)
+                        +" epoch1_p95_us="+juce::String(epochP95[1],3)+" epoch1_p99_us="+juce::String(epochP99[1],3)
+                        +" epoch2_p95_us="+juce::String(epochP95[2],3)+" epoch2_p99_us="+juce::String(epochP99[2],3)
+                        +" absolute_misses="+juce::String(absoluteMisses)
                         +" compared="+juce::String(compared)+" max_delta="+juce::String(maxDelta,9)
                         +" failures="+juce::String(failures));
                 }
