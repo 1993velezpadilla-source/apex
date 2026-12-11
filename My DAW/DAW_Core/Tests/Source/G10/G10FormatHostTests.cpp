@@ -238,8 +238,10 @@ public:
                     "scanner seeded Reverie into cache/browser");
             expect (!scanner.getCache().hasCachedEntry ("APEX::TuneLive"),
                     "legacy Studio Tune Live remains hidden from browser discovery");
-            expect (scanner.getCache().hasCachedEntry (APEX::TuneLive::Processor::kTrackingIdentifier),
-                    "scanner seeded the Tracking insert for immediate browser discovery");
+            expect (!scanner.getCache().hasCachedEntry (APEX::TuneLive::Processor::kTrackingIdentifier),
+                    "retired Tracking insert must not be visible");
+            expect (scanner.getCache().hasCachedEntry (apex::v3::native::Processor::identifier),
+                    "scanner seeded Evo 6 for immediate browser discovery");
             int apexNativeCount = 0;
             for (const auto& c : scanner.getCache().getAll())
                 if (c.format.equalsIgnoreCase ("APEX Native"))
@@ -331,29 +333,32 @@ public:
         // harness: the same PluginChainCore used for G10 and VST3 must
         // load it, process samples, and preserve its host-saved state.
         using Tune = APEX::TuneLive::Processor;
-        for (auto engine : {Tune::Engine::Studio, Tune::Engine::Tracking})
+        using Evo = apex::v3::native::Processor;
+        Evo prototype;
+        juce::PluginDescription evoDescription;
+        prototype.fillInPluginDescription(evoDescription);
+        for (const auto& description : {evoDescription,
+                DAW::ApexNativePluginFormat::createTuneLiveDescription(Tune::Engine::Studio),
+                DAW::ApexNativePluginFormat::createTuneLiveDescription(Tune::Engine::Tracking)})
         {
-            const bool tracking = engine == Tune::Engine::Tracking;
-            beginTest (tracking ? "Tune Live Tracking through the APEX PluginChainCore"
-                                : "Tune Live Studio through the APEX PluginChainCore");
+            beginTest ("Evo 6 through PluginChainCore: " + description.fileOrIdentifier);
 
             DAW::PluginChainCore chain;
             chain.prepare (48000.0, 128);
             chain.setAutomationContext ("tunelivetesttrack", nullptr, nullptr);
 
             juce::String error;
-            const auto description = DAW::ApexNativePluginFormat::createTuneLiveDescription (engine);
             const bool inserted = chain.loadPlugin (0, description, manager, error);
             expect (inserted, "native Tune Live must insert into an APEX track: " + error);
             if (inserted)
             {
                 auto* slot = chain.getSlot (0);
                 auto* processor = slot != nullptr ? slot->getProcessor() : nullptr;
-                expect (dynamic_cast<APEX::TuneLive::Processor*> (processor) != nullptr,
+                expect (dynamic_cast<Evo*> (processor) != nullptr,
                         "track insert must be the real Tune Live instance");
-                if (processor != nullptr)
+                if (dynamic_cast<Evo*> (processor) != nullptr)
                 {
-                    expectEquals (processor->getLatencySamples(), tracking ? 0 : 1920,
+                    expectEquals (processor->getLatencySamples(), 1200,
                                   "PluginChain must receive the fixed latency of the selected insert");
 
                     int automationBound = 0;
@@ -365,21 +370,33 @@ public:
                         if (tagged == nullptr)
                             continue;
                         const auto key = KR::pluginParamKey (
-                            "tunelivetesttrack", 0, description.name,
-                            tagged->paramID);
+                            "tunelivetesttrack", 0, processor->getName(),
+                            tagged->paramID, Evo::uniqueId);
                         const auto id = KR::getInstance().findID (key);
                         if (id != apex::automation::kInvalidParameterID
                             && automation.getRegistry().find (id) != nullptr)
                             ++automationBound;
                     }
-                    expectEquals (automationBound, static_cast<int> (APEX::TuneLive::Processor::kNumParams),
+                    expectEquals (automationBound, 8,
                                   "all Tune Live parameters must be APEX automation-bound");
 
                     // The hosted signal is processed through the ACTUAL chain.
-                    auto* correction = processor->getParameters()[APEX::TuneLive::Processor::kAmount];
-                    correction->setValueNotifyingHost (0.735f);
-                    processor->getParameters()[Tune::kVocalRange]->setValueNotifyingHost (1.0f);
-                    processor->getParameters()[Tune::kVibratoPreserve]->setValueNotifyingHost (0.42f);
+                    const auto find = [](juce::AudioProcessor& p, const juce::String& id)
+                        -> juce::AudioProcessorParameter* {
+                        for (auto* param : p.getParameters())
+                            if (auto* tagged = dynamic_cast<juce::AudioProcessorParameterWithID*>(param))
+                                if (tagged->paramID == id) return param;
+                        return nullptr;
+                    };
+                    auto* retune = find(*processor, "retune");
+                    auto* humanize = find(*processor, "humanize");
+                    auto* flex = find(*processor, "flex");
+                    expect(retune != nullptr && humanize != nullptr && flex != nullptr,
+                           "Evo 6 controls must exist");
+                    if (retune == nullptr || humanize == nullptr || flex == nullptr) continue;
+                    retune->setValueNotifyingHost(0.025f);
+                    humanize->setValueNotifyingHost(0.0f);
+                    flex->setValueNotifyingHost(0.0f);
                     juce::AudioBuffer<float> block (2, 128);
                     APEX::TuneLive::PitchTracker chainWetPitch;
                     chainWetPitch.prepare (48000.0);
@@ -419,17 +436,21 @@ public:
                                   "native Tune Live must reopen with the session");
                     auto* restoredSlot = restored.getSlot (0);
                     auto* reopened = restoredSlot != nullptr ? restoredSlot->getProcessor() : nullptr;
-                    const auto* restoredTune = dynamic_cast<Tune*> (reopened);
-                    expect (restoredTune != nullptr && restoredTune->isTracking() == tracking,
-                            "restored DAW session must use the saved Tune Live engine");
-                    if (reopened != nullptr)
+                    expect (dynamic_cast<Evo*> (reopened) != nullptr,
+                            "restored DAW session must use Evo 6");
+                    if (dynamic_cast<Evo*> (reopened) != nullptr)
                     {
-                        expectEquals (reopened->getLatencySamples(), tracking ? 0 : 1920);
-                        expectWithinAbsoluteError (reopened->getParameters()[Tune::kAmount]->getValue(),
-                                                   0.735f, 1.0e-4f);
-                        expectWithinAbsoluteError (reopened->getParameters()[Tune::kVibratoPreserve]->getValue(),
-                                                   0.42f, 1.0e-4f);
-                        expectEquals (reopened->getParameters()[Tune::kVocalRange]->getValue(), 1.0f);
+                        expectEquals (reopened->getLatencySamples(), 1200);
+                        auto* savedRetune = find(*reopened, "retune");
+                        auto* savedHumanize = find(*reopened, "humanize");
+                        auto* savedFlex = find(*reopened, "flex");
+                        expect(savedRetune != nullptr && savedHumanize != nullptr && savedFlex != nullptr);
+                        if (savedRetune && savedHumanize && savedFlex)
+                        {
+                            expectWithinAbsoluteError(savedRetune->getValue(), 0.025f, 1.0e-4f);
+                            expectWithinAbsoluteError(savedHumanize->getValue(), 0.0f, 1.0e-4f);
+                            expectWithinAbsoluteError(savedFlex->getValue(), 0.0f, 1.0e-4f);
+                        }
                     }
                 }
             }

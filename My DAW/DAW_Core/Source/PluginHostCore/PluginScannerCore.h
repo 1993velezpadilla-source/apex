@@ -400,11 +400,13 @@ private:
     // APEX Tune Live remains intrinsic, including after a clean rescan.
     void seedNativeTuneLiveEntry()
     {
-        // Remove the retired Studio entry even on upgrades with an old cache.
-        // The native format still restores existing Studio instances unchanged.
+        // Replace both retired browser entries even when upgrading a cached install.
         cache_.remove(APEX::TuneLive::Processor::kFileOrIdentifier);
-        cache_.cacheFromDescription (DAW::ApexNativePluginFormat::createTuneLiveDescription (
-            APEX::TuneLive::Processor::Engine::Tracking));
+        cache_.remove(APEX::TuneLive::Processor::kTrackingIdentifier);
+        apex::v3::native::Processor prototype;
+        juce::PluginDescription description;
+        prototype.fillInPluginDescription(description);
+        cache_.cacheFromDescription(description);
     }
 
     void savePersistentData()
