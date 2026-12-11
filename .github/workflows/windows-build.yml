@@ -150,6 +150,36 @@ jobs:
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/codec-licenses/*.txt
           if-no-files-found: error
           retention-days: 14
+      - name: Focused FX panel placement and gesture regression
+        if: startsWith(github.ref_name, 'fix/windows-fx-panel-preview-')
+        run: |
+          cmake -S Tests/FxPanelProbe -B Builds/FxPanelProbe -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'FX interaction test configuration failed.' }
+          cmake --build Builds/FxPanelProbe --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'FX interaction test compilation failed.' }
+          $result = & .\Builds\FxPanelProbe\Release\ApexFxPanelInteractionTests.exe
+          if ($LASTEXITCODE -ne 0) { throw 'FX interaction regression failed.' }
+          Write-Host $result
+          @(
+            'APEX - FX panel UI preview for manual validation'
+            "Commit: $env:GITHUB_SHA"
+            $result
+            'This is a UI preview. The complete suite and project persistence smoke run separately below.'
+            'Keep ApexImportOpus.dll and codec-licenses alongside DAW_Core.exe.'
+            'Verify detach moves the panel, close/reopen, plugin scroll and deliberate reordering.'
+          ) | Set-Content -Encoding UTF8 Builds/VisualStudio2026/x64/Release/App/FX-PREVIEW.txt
+      - name: Publish FX panel manual-validation preview
+        if: startsWith(github.ref_name, 'fix/windows-fx-panel-preview-')
+        uses: actions/upload-artifact@v4
+        with:
+          name: APEX-FX-Panel-Windows-x64-PREVIEW-${{ github.sha }}
+          path: |
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/DAW_Core.exe
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/ApexImportOpus.dll
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/codec-licenses/*.txt
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/FX-PREVIEW.txt
+          if-no-files-found: error
+          retention-days: 14
       - name: Run complete test suite
         run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
       - name: Smoke real APEX GUI and project automation persistence

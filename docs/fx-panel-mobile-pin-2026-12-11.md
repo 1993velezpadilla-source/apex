@@ -43,3 +43,12 @@ decoration so controls and names stay readable.
   gates; local syntax/tests alone do not certify those outcomes.
 
 Import decoding and the selected-buffer negotiation correction are retained.
+
+## Windows manual UI preview
+
+The `fix/windows-fx-panel-preview-*` branch publishes a clearly named UI
+preview only after the real app builds, native import regression passes,
+Evo Eye GUI launch/render checks pass, and the focused FX test passes. It
+contains the EXE, Opus DLL, notices and a preview scope note. The full suite
+and project persistence smoke still run, and the verified shipping artifact
+remains gated by both. No suite or assertion is disabled for this preview.

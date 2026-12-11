@@ -1,0 +1,4 @@
+cmake_minimum_required(VERSION 3.22)
+project(ApexFxPanelInteractionTests LANGUAGES CXX)
+add_executable(ApexFxPanelInteractionTests ../Standalone/FxPanelInteractionTests.cpp)
+target_compile_features(ApexFxPanelInteractionTests PRIVATE cxx_std_17)
