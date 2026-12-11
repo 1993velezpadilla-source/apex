@@ -69,12 +69,14 @@ def assess(text):
         need(number(r, "owner_p99_us") <= maximum and integer(r, "steady_overruns") <= over <= absolute <= cb, f"worker {k}: timing counts")
         need(over == absolute == 0 and integer(r, "missed") == 0 and maximum <= block*1e6/rate+0.001, f"worker {k}: deadline/readiness", holds)
 
+    # V12.22.20 adds cost-ordered single/all-lane refusal routes 6/7.
+    # Require all cells and apply the same PCM, witness and deadline gates.
     def fallback(r, k):
         rate, block, active, route = k
         cb = 36864//block
         need(integer(r, "callbacks") == cb and integer(r, "compared") == cb*block*2, f"fallback {k}: count")
         need(number(r, "max_delta") == 0, f"fallback {k}: PCM")
-        forced = 11*(active if route in (3, 5) else 1)
+        forced = 11*(active if route in (3, 5, 7) else 1)
         need(integer(r, "optimized") == int(route >= 4) and integer(r, "forced_blocks") == 11 and integer(r, "forced") == forced, f"fallback {k}: injection")
         need(integer(r, "forced_ready") <= forced <= integer(r, "forced_startups"), f"fallback {k}: witnesses")
         d, b, fd = (integer(r, x) for x in ("native_direct", "native_buffered", "forced_native_direct"))
@@ -86,7 +88,7 @@ def assess(text):
     matrix("PLAYLIST-SEEK-PROOF", ("rate","block","mode"), (RATES,(64,256),range(6)), seek)
     matrix("PLAYLIST-DIRECT-BUFFERS", ("rate","block","channels","mode","alias"), (RATES,BLOCKS,(1,2),range(3),(0,1)), direct)
     matrix("PLAYLIST-WORKER-CONTENTION", ("rate","block","active","route"), (RATES,BLOCKS,ACTIVE,(2,3,4)), contention)
-    matrix("PLAYLIST-NATIVE-FALLBACK-OPT", ("rate","block","active","route"), (RATES,BLOCKS,ACTIVE,(2,3,4,5)), fallback)
+    matrix("PLAYLIST-NATIVE-FALLBACK-OPT", ("rate","block","active","route"), (RATES,BLOCKS,ACTIVE,(2,3,4,5,6,7)), fallback)
     return {"functional": "FAIL" if errors else "PASS",
             "timing": "HOLD" if errors or holds else "PASS",
             "errors": errors, "timing_holds": holds, "matrices": totals,
