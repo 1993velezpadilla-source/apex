@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "../ThemeCore/Theme.h"
+#include "FxPanelInteractionCore.h"
 
 namespace DAW {
 
@@ -26,6 +27,12 @@ public:
 
     void setAttachmentMode(AttachmentMode m);
     void toggleAttachment();
+    void setPhonePresentation(bool phone);
+    bool isPinned() const noexcept { return pinned_; }
+    void togglePin() { pinned_ = !pinned_; repaint(); }
+    void setPlacementArea(juce::Rectangle<int> area);
+    void constrainToPlacementArea();
+    void nudgeDetached();
 
     void setMixerPanel(MixerPanel* mp) { mixerPanel_ = mp; }
     void setAnimationState(float t);
@@ -77,6 +84,14 @@ private:
     MixerPanel* mixerPanel_ = nullptr;
     juce::Point<int> lastMousePos_;
     bool wasDrag_ = false;
+    bool phonePresentation_ = false;
+    bool pinned_ = false;
+    bool hasBubblePosition_ = false;
+    juce::Point<int> bubblePosition_;
+    juce::Rectangle<int> placementArea_;
+    juce::Rectangle<int> fitBounds(juce::Rectangle<int> bounds, bool bubble = false) const;
+    void prepareOpenBounds();
+    void finishClose();
 
     static constexpr float kAnimDurationSec = 0.3f;
     static constexpr int kTimerIntervalMs = 16;
@@ -98,41 +113,105 @@ inline SlimeSidePanel::SlimeSidePanel(juce::Component* fxContent)
     setSize(kClosedW, kClosedH);
 }
 
+inline juce::Rectangle<int> SlimeSidePanel::fitBounds(juce::Rectangle<int> b, bool bubble) const
+{
+    auto area = placementArea_;
+    if (bubble && phonePresentation_ && getParentComponent())
+        area = getParentComponent()->getLocalBounds().reduced(4);
+    if (area.isEmpty()) return b;
+    const auto r = fxpanel::fit({b.getX(), b.getY(), b.getWidth(), b.getHeight()},
+        {area.getX(), area.getY(), area.getWidth(), area.getHeight()});
+    return {r.x, r.y, r.width, r.height};
+}
+
+inline void SlimeSidePanel::setPhonePresentation(bool phone)
+{
+    if (phonePresentation_ == phone) return;
+    phonePresentation_ = phone;
+    if (phone)
+    {
+        setAttachmentMode(AttachmentMode::Detached);
+        if (!isOpen() && !pinned_) setVisible(false);
+    }
+}
+
+inline void SlimeSidePanel::setPlacementArea(juce::Rectangle<int> area)
+{
+    if (placementArea_ == area) return;
+    placementArea_ = area;
+    if (phonePresentation_ && !hasBubblePosition_ && !area.isEmpty())
+    {
+        bubblePosition_ = {area.getRight() - kClosedW, area.getY()};
+        hasBubblePosition_ = true;
+        if (!isOpen()) setTopLeftPosition(bubblePosition_);
+    }
+    if (isOpen()) setBounds(fitBounds({getX(), getY(), kOpenW, kOpenH}));
+    else if (state_ == VisualState::ClosedDrip)
+        setBounds(fitBounds({getX(), getY(), kClosedW, kClosedH}, true));
+    constrainToPlacementArea();
+    resized();
+}
+
+inline void SlimeSidePanel::constrainToPlacementArea()
+{
+    setBounds(fitBounds(getBounds(), state_ == VisualState::ClosedDrip));
+    if (phonePresentation_ && state_ == VisualState::ClosedDrip)
+        bubblePosition_ = getPosition();
+}
+
+inline void SlimeSidePanel::prepareOpenBounds()
+{
+    auto pos = getPosition();
+    if (phonePresentation_ && state_ == VisualState::ClosedDrip && hasBubblePosition_)
+        pos = bubblePosition_.translated(kClosedW - kOpenW, 0);
+    setBounds(fitBounds({pos.x, pos.y, kOpenW, kOpenH}));
+    setAlwaysOnTop(false);
+    setVisible(true);
+    toFront(false);
+}
+
+inline void SlimeSidePanel::finishClose()
+{
+    state_ = VisualState::ClosedDrip;
+    auto pos = phonePresentation_ && hasBubblePosition_ ? bubblePosition_ : getPosition();
+    setBounds(fitBounds({pos.x, pos.y, kClosedW, kClosedH}, true));
+    if (phonePresentation_)
+    {
+        bubblePosition_ = getPosition();
+        setAlwaysOnTop(pinned_);
+        setVisible(pinned_);
+    }
+}
+
+inline void SlimeSidePanel::nudgeDetached()
+{
+    const int dx = !placementArea_.isEmpty() && getRight() + 32 > placementArea_.getRight() ? -48 : 32;
+    setBounds(fitBounds(getBounds().translated(dx, 20)));
+    toFront(false);
+}
+
 inline void SlimeSidePanel::toggle()
 {
-    if (state_ == VisualState::OpenPuddle || state_ == VisualState::Opening)
-    {
-        state_ = VisualState::Closing;
-        animationT_ = 1.0f;
-    }
-    else
-    {
-        state_ = VisualState::Opening;
-        animationT_ = 0.0f;
-        setSize(kOpenW, kOpenH);
-    }
-    startTimer(kTimerIntervalMs);
+    if (isOpen()) closePanel();
+    else openPanel();
 }
 
 inline void SlimeSidePanel::closePanel()
 {
-    if (state_ == VisualState::OpenPuddle || state_ == VisualState::Opening)
+    if (isOpen())
     {
         state_ = VisualState::Closing;
-        animationT_ = 1.0f;
         startTimer(kTimerIntervalMs);
     }
 }
 
 inline void SlimeSidePanel::openPanel()
 {
-    if (state_ == VisualState::ClosedDrip)
-    {
-        state_ = VisualState::Opening;
-        animationT_ = 0.0f;
-        setSize(kOpenW, kOpenH);
-        startTimer(kTimerIntervalMs);
-    }
+    if (isOpen()) return;
+    prepareOpenBounds();
+    state_ = VisualState::Opening;
+    syncBoundsAndContent();
+    startTimer(kTimerIntervalMs);
 }
 
 inline void SlimeSidePanel::setAttachmentMode(AttachmentMode m)
@@ -160,22 +239,23 @@ inline void SlimeSidePanel::toggleAttachment()
 
 inline void SlimeSidePanel::setAnimationState(float t)
 {
-    animationT_ = juce::jlimit(0.0f, 1.0f, t);
+    stopTimer();
     if (t >= 1.0f)
     {
+        prepareOpenBounds();
+        animationT_ = 1.0f;
         state_ = VisualState::OpenPuddle;
-        setSize(kOpenW, kOpenH);
     }
     else
     {
-        state_ = VisualState::ClosedDrip;
-        setSize(kClosedW, kClosedH);
+        animationT_ = 0.0f;
+        finishClose();
     }
     interpolatePoints(animationT_);
     rebuildPath();
     syncBoundsAndContent();
     repaint();
-    if (onStateChanged) onStateChanged(state_ == VisualState::OpenPuddle);
+    if (onStateChanged) onStateChanged(isOpen());
 }
 
 inline void SlimeSidePanel::defineClosedPoints(PtArray& p)
@@ -209,8 +289,10 @@ inline void SlimeSidePanel::interpolatePoints(float t)
     const float tt = juce::jlimit(0.0f, 1.0f, t);
     for (int i = 0; i < kNumPts; ++i)
     {
-        currentPts_.pts[i].x = closedPts_.pts[i].x + (openPts_.pts[i].x - closedPts_.pts[i].x) * tt;
-        currentPts_.pts[i].y = closedPts_.pts[i].y + (openPts_.pts[i].y - closedPts_.pts[i].y) * tt;
+        const float sx = placementArea_.isEmpty() ? 1.0f : juce::jmin(1.0f, (float)placementArea_.getWidth() / kOpenW);
+        const float sy = placementArea_.isEmpty() ? 1.0f : juce::jmin(1.0f, (float)placementArea_.getHeight() / kOpenH);
+        currentPts_.pts[i].x = closedPts_.pts[i].x + (openPts_.pts[i].x * sx - closedPts_.pts[i].x) * tt;
+        currentPts_.pts[i].y = closedPts_.pts[i].y + (openPts_.pts[i].y * sy - closedPts_.pts[i].y) * tt;
     }
 }
 
@@ -245,7 +327,9 @@ inline void SlimeSidePanel::syncBoundsAndContent()
     {
         const int inset = 14;
         const int bottomReserve = 52; // curved area reserved for Add button
-        contentArea_ = { inset, inset + 2, kOpenW - inset * 2, kOpenH - inset * 2 - bottomReserve };
+        const int w = placementArea_.isEmpty() ? kOpenW : juce::jmin(kOpenW, placementArea_.getWidth());
+        const int h = placementArea_.isEmpty() ? kOpenH : juce::jmin(kOpenH, placementArea_.getHeight());
+        contentArea_ = { inset, inset + 2, juce::jmax(0, w - inset * 2), juce::jmax(0, h - inset * 2 - bottomReserve) };
         fxContent_->setBounds(contentArea_);
         fxContent_->setVisible(showContent);
     }
@@ -341,45 +425,33 @@ inline void SlimeSidePanel::paint(juce::Graphics& g)
 
 inline void SlimeSidePanel::resized()
 {
-    if (fxContent_)
-        fxContent_->setBounds(getContentArea());
+    interpolatePoints(animationT_);
+    rebuildPath();
+    syncBoundsAndContent();
 }
 
 inline void SlimeSidePanel::mouseDown(const juce::MouseEvent& e)
 {
-    if (state_ == VisualState::ClosedDrip)
-    {
-        if (attachmentMode_ == AttachmentMode::Detached)
-        {
-            dragger_.startDraggingComponent(this, e);
-            wasDrag_ = false;
-        }
-        else
-        {
-            toggle();
-        }
-    }
-    else if (attachmentMode_ == AttachmentMode::Detached && isOpen())
-    {
+    wasDrag_ = false;
+    if (!isAttached())
         dragger_.startDraggingComponent(this, e);
-        wasDrag_ = false;
-    }
 }
 
 inline void SlimeSidePanel::mouseDrag(const juce::MouseEvent& e)
 {
-    if (attachmentMode_ == AttachmentMode::Detached
-        && (isOpen() || state_ == VisualState::ClosedDrip))
+    if (!isAttached() && e.getDistanceFromDragStart() >= 8)
     {
-        dragger_.dragComponent(this, e, nullptr);
         wasDrag_ = true;
+        dragger_.dragComponent(this, e, nullptr);
+        constrainToPlacementArea();
     }
 }
 
 inline void SlimeSidePanel::mouseUp(const juce::MouseEvent& e)
 {
-    if (state_ == VisualState::ClosedDrip && !wasDrag_)
-        toggle();
+    if (state_ == VisualState::ClosedDrip && !wasDrag_
+        && e.getDistanceFromDragStart() < 8 && hitTest((int)e.position.x, (int)e.position.y))
+        openPanel();
 }
 
 inline bool SlimeSidePanel::hitTest(int x, int y)
@@ -408,8 +480,7 @@ inline void SlimeSidePanel::timerCallback()
         if (animationT_ <= 0.0f)
         {
             animationT_ = 0.0f;
-            state_ = VisualState::ClosedDrip;
-            setSize(kClosedW, kClosedH);
+            finishClose();
             stopTimer();
             if (onStateChanged) onStateChanged(false);
         }

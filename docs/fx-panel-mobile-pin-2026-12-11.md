@@ -1,0 +1,45 @@
+# FX panel placement and touch interaction
+
+The phone FX panel is owned by MainComponent independently of Mixer. It starts
+hidden and detached; FX opens it within the visible workspace, clear of the
+phone header and bottom transport. Opening, closing and orientation changes
+fit the actual bounds and scale the organic outline/content to the available
+width/height rather than retaining the desktop 320x370 footprint off screen.
+
+The phone header's former detach arrow is a pin with a 36px hit target. With
+pin enabled, X and the FX button collapse the panel into the purple bubble;
+with pin disabled, closing hides it. The pinned bubble retains its position
+and may move across the full app surface. A movement of at least 8px commits
+to dragging and suppresses opening on release; a tap reopens the panel fitted
+inside the workspace. Closed pinned bubbles remain above ordinary app panels.
+
+Desktop retains attachment to Mixer by default. Detaching immediately offsets
+the panel by 32px horizontally and 20px vertically (leftward if the right edge
+has insufficient space), with bounds constrained to the app surface. Attaching
+again restores the Mixer anchor.
+
+Touch row swipes scroll. Delete/bypass/editor actions wait until release and
+cancel on a swipe. Reordering requires holding the dotted left grip for at
+least 400ms before dragging; once scrolling starts, it cannot become a reorder.
+Vertical swipes over Mix scroll; deliberate horizontal Mix gestures adjust wet.
+Desktop mouse dragging and wheel scrolling retain their existing behavior.
+The canonical plugin edit/reorder callbacks, Undo and DSP ownership are intact.
+
+The Living Seal now uses full shared prominence for its forged strokes instead
+of a 12% watermark mixed with an unattenuated spine/eye. Gradient opacity is
+applied after selecting its fill. Occupied plugin cards continue masking the
+decoration so controls and names stay readable.
+
+## Verification
+
+- Standalone shared geometry/gesture test: 85 checks passed, covering narrow
+  portrait, short landscape, offscreen positions, resize, touch swipe lock,
+  grip hold, buttons and Mix classification.
+- Android NDK r26d ARM64 syntax compile of actual SlimeSidePanel,
+  MixerPluginSidePanel and ApexLivingSeal headers passed, using the pinned
+  JUCE SDK and Signalsmith submodules.
+- The optimized Android workflow runs the focused test before the full APK.
+- Full APK/Windows builds and physical touch interaction are separate runtime
+  gates; local syntax/tests alone do not certify those outcomes.
+
+Import decoding and the selected-buffer negotiation correction are retained.

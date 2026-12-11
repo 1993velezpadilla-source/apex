@@ -108,6 +108,8 @@ public:
     std::function<void()> onCloseRequested;
     std::function<void()> onDetachToggleRequested;
     std::function<bool()> isSlimeAttached;
+    std::function<bool()> isSlimePinned;
+    void setPhonePresentation(bool phone) { phonePresentation_ = phone; repaint(); }
 
     std::function<void(int slotIndex, const juce::ModifierKeys&)> onSlotClickedWithModifiers;
 
@@ -137,11 +139,9 @@ public:
             juce::Colour(0xFF40E0A0).withAlpha(0.18f));
         viewport_.setRepaintsOnMouseActivity(false);
 
-        // Watermark mode: the Living Seal is attenuated to a subtle premium
-        // watermark so plugin names, cards, bypass/active controls, Mix values
-        // and buttons always stay the visual priority. Main structural shapes
-        // land ~8-15%, secondary particles/lines ~4-10% (see ApexLivingSeal).
-        livingSeal_.setProminence(0.12f);
+        // All forged glyph strokes use the same prominence as the central
+        // spine and eye. Occupied cards still mask the decoration below.
+        livingSeal_.setProminence(1.0f);
         viewport_.onWheel = [this](const juce::MouseWheelDetails& wheel)
         {
             auto* viewed = viewport_.getViewedComponent();
@@ -296,10 +296,11 @@ public:
 
         // Compact action group: [detach][close] — right side
         headerArea.removeFromRight(90); // push left so buttons sit inside the curved panel
-        auto actionArea = headerArea.removeFromRight(34);
+        auto actionArea = headerArea.removeFromRight(phonePresentation_ ? 76 : 34);
 
         // Close button — 16 px hit area, compact X icon
-        closeBtnBounds_ = actionArea.removeFromRight(16).withSizeKeepingCentre(16, 16);
+        const int actionSize = phonePresentation_ ? 36 : 16;
+        closeBtnBounds_ = actionArea.removeFromRight(actionSize).withSizeKeepingCentre(actionSize, actionSize);
         {
             auto cb = closeBtnBounds_.toFloat();
             if (closeHovered_)
@@ -317,7 +318,7 @@ public:
         }
 
         // Detach button — matching 16 px
-        detachBtnBounds_ = actionArea.removeFromRight(16).withSizeKeepingCentre(16, 16);
+        detachBtnBounds_ = actionArea.removeFromRight(actionSize).withSizeKeepingCentre(actionSize, actionSize);
         {
             bool attached = isSlimeAttached ? isSlimeAttached() : true;
             auto db = detachBtnBounds_.toFloat();
@@ -330,7 +331,17 @@ public:
             g.setColour(juce::Colours::white.withAlpha(detachHovered_ ? 0.85f : 0.45f));
             float s = 3.5f;
             juce::Path ap;
-            if (attached)
+            if (phonePresentation_)
+            {
+                const bool pinned = isSlimePinned && isSlimePinned();
+                g.setColour(pinned ? t.apex.color.magenta : juce::Colours::white.withAlpha(0.65f));
+                ap.startNewSubPath(cx - 4, cy - 5); ap.lineTo(cx + 4, cy - 5);
+                ap.startNewSubPath(cx - 2, cy - 5); ap.lineTo(cx - 2, cy + 1);
+                ap.lineTo(cx - 4, cy + 3); ap.lineTo(cx + 4, cy + 3);
+                ap.lineTo(cx + 2, cy + 1); ap.lineTo(cx + 2, cy - 5);
+                ap.startNewSubPath(cx, cy + 3); ap.lineTo(cx, cy + 8);
+            }
+            else if (attached)
             {
                 ap.startNewSubPath(cx - s, cy + s);
                 ap.lineTo(cx + s, cy - s);
@@ -572,7 +583,13 @@ public:
         if (draggingHeader_ && isSlimeAttached && !isSlimeAttached())
         {
             if (auto* slime = findParentComponentOfClass<SlimeSidePanel>())
-                slime->getDragger().dragComponent(slime, e, nullptr);
+            {
+                if (e.getDistanceFromDragStart() >= 8)
+                {
+                    slime->getDragger().dragComponent(slime, e, nullptr);
+                    slime->constrainToPlacementArea();
+                }
+            }
             return;
         }
         if (!draggingHeaderMix_ || chain_ == nullptr) return;
@@ -695,6 +712,7 @@ private:
     bool draggingHeader_ = false;
     bool closeHovered_ = false;
     bool detachHovered_ = false;
+    bool phonePresentation_ = false;
 
     juce::Rectangle<int> closeBtnBounds_;
     juce::Rectangle<int> detachBtnBounds_;
@@ -1113,8 +1131,16 @@ private:
             // Slot number — visible
             g.setFont(juce::Font(9.5f, juce::Font::bold));
             g.setColour(a.color.textMuted);
-            g.drawText(juce::String(index_ + 1).paddedLeft('0', 2),
-                       b.removeFromLeft(18).toFloat(), juce::Justification::centred);
+            auto grip = b.removeFromLeft(18);
+            if (owner_.phonePresentation_)
+            {
+                for (int row = -1; row <= 1; ++row)
+                    for (int column = 0; column < 2; ++column)
+                        g.fillEllipse((float)grip.getX() + 5.0f + column * 4.0f, cy + row * 4.0f - 0.8f, 1.6f, 1.6f);
+            }
+            else
+                g.drawText(juce::String(index_ + 1).paddedLeft('0', 2),
+                           grip.toFloat(), juce::Justification::centred);
 
             // Bypass dot — small
             g.setColour(bypassed ? juce::Colour(0xFFFF9500)
@@ -1180,6 +1206,18 @@ private:
             if (!chain || !chain->hasPlugin(index_)) return;
 
             dragMode_ = DragMode::None;
+            clickedForToggle_ = false;
+            dragStarted_ = false;
+            touchInput_ = e.source.isTouch();
+            touchStartView_ = owner_.viewport_.getViewPositionY();
+            touchGesture_.begin(targetAt(e.position.toInt()));
+            const auto target = touchGesture_.target();
+            setViewportIgnoreDragFlag(touchInput_ && (target == fxpanel::Target::Handle || target == fxpanel::Target::Mix));
+            if (touchInput_)
+            {
+                dragStartMix_ = chain->getSlotMix(index_);
+                return; // actions commit on release, after swipe/tap arbitration
+            }
 
             // Right side layout constants (must match paint)
             const int scrollTrackW = 4;
@@ -1245,6 +1283,34 @@ private:
 
         void mouseUp(const juce::MouseEvent& e) override
         {
+            setViewportIgnoreDragFlag(false);
+            if (touchInput_)
+            {
+                touchInput_ = false;
+                if (!touchGesture_.canTap() || e.getDistanceFromDragStart() >= 8) return;
+                const auto target = touchGesture_.target();
+                if (targetAt(e.position.toInt()) != target) return;
+                auto* chain = owner_.chain_;
+                if (!chain || !chain->hasPlugin(index_)) return;
+                if (target == fxpanel::Target::Remove)
+                {
+                    if (owner_.onPluginChainEditRequested)
+                        owner_.onPluginChainEditRequested(*chain, [chain, this] { chain->removePlugin(index_); }, "Remove Plugin");
+                    else chain->removePlugin(index_);
+                    owner_.rebuildSlots();
+                    return;
+                }
+                if (target == fxpanel::Target::Bypass)
+                {
+                    chain->setSlotBypassed(index_, !chain->getSlot(index_)->isBypassed());
+                    repaint();
+                    return;
+                }
+                if (target == fxpanel::Target::Mix) return;
+                if (owner_.onSlotClickedWithModifiers) owner_.onSlotClickedWithModifiers(index_, e.mods);
+                owner_.toggleSlotEditor(index_);
+                return;
+            }
             if (dragMode_ != DragMode::None)
             {
                 dragMode_ = DragMode::None;
@@ -1260,6 +1326,31 @@ private:
         void mouseDrag(const juce::MouseEvent& e) override
         {
             auto* chain = owner_.chain_;
+            if (touchInput_)
+            {
+                const auto delta = e.getOffsetFromDragStart();
+                const auto motion = touchGesture_.update((float)delta.x, (float)delta.y, e.getLengthOfMousePress());
+                if (motion == fxpanel::Motion::Pending) return;
+                if (motion == fxpanel::Motion::Scroll)
+                {
+                    // The normal row uses JUCE's inertial touch viewport.
+                    // Grips/Mix suppress it so their vertical swipes scroll here.
+                    const auto target = touchGesture_.target();
+                    if (target == fxpanel::Target::Handle || target == fxpanel::Target::Mix)
+                        owner_.viewport_.setViewPosition(0, juce::jlimit(0,
+                            juce::jmax(0, owner_.content_.getHeight() - owner_.viewport_.getHeight()), touchStartView_ - delta.y));
+                    return;
+                }
+                if (motion == fxpanel::Motion::Mix)
+                {
+                    if (chain && chain->hasPlugin(index_))
+                    {
+                        chain->setSlotMix(index_, juce::jlimit(0.0f, 1.0f, dragStartMix_ + (float)delta.x / 180.0f));
+                        repaint();
+                    }
+                    return;
+                }
+            }
             if (dragMode_ != DragMode::None)
             {
                 if (!chain || !chain->hasPlugin(index_)) return;
@@ -1271,7 +1362,7 @@ private:
                 return;
             }
 
-            if (e.getDistanceFromDragStart() < 8) return;
+            if (dragStarted_ || e.getDistanceFromDragStart() < 8) return;
             if (!chain || !chain->hasPlugin(index_)) return;
             if (!owner_.track_) return;
 
@@ -1294,6 +1385,7 @@ private:
                 gg.setFont(juce::Font(10.f, juce::Font::bold));
                 gg.drawText(pluginName, 8, 0, ghostW - 16, ghostH, juce::Justification::centredLeft, true);
             }
+            dragStarted_ = true;
             owner_.startDragging(dragDesc, this, juce::ScaledImage(ghost), true);
         }
 
@@ -1305,6 +1397,21 @@ private:
         }
 
     private:
+        fxpanel::Target targetAt(juce::Point<int> point) const
+        {
+            auto right = getLocalBounds().removeFromRight(90);
+            right.removeFromRight(34);
+            if (right.removeFromRight(14).reduced(1, 8).contains(point)) return fxpanel::Target::Remove;
+            right.removeFromRight(6);
+            if (right.removeFromRight(32).contains(point)) return fxpanel::Target::Mix;
+            if (point.x >= 18 && point.x < 32) return fxpanel::Target::Bypass;
+            if (point.x < 18) return fxpanel::Target::Handle;
+            return fxpanel::Target::Body;
+        }
+        bool touchInput_ = false;
+        bool dragStarted_ = false;
+        int touchStartView_ = 0;
+        fxpanel::TouchGesture touchGesture_;
         MixerPluginSidePanel& owner_;
         int  index_;
         bool hovered_ = false;

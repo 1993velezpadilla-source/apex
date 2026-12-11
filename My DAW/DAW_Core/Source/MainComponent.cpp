@@ -3899,10 +3899,17 @@ MainComponent::MainComponent()
     {
         if (slimeSidePanel_)
         {
-            slimeSidePanel_->toggleAttachment();
-            // Immediately re-attach position when switching back to attached mode
-            if (slimeSidePanel_->isAttached())
-                updateSlimeAttachedPosition();
+            if (usesPhoneMixerPresentation())
+            {
+                slimeSidePanel_->togglePin();
+                pluginSidePanel_->repaint();
+            }
+            else
+            {
+                slimeSidePanel_->toggleAttachment();
+                if (slimeSidePanel_->isAttached()) updateSlimeAttachedPosition();
+                else slimeSidePanel_->nudgeDetached();
+            }
         }
     };
     pluginSidePanel_->isSlimeAttached = [this]() -> bool
@@ -3910,8 +3917,11 @@ MainComponent::MainComponent()
         return slimeSidePanel_ ? slimeSidePanel_->isAttached() : true;
     };
 
-    // Slime Side Panel — organic slime extension of the mixer edge
+    pluginSidePanel_->setPhonePresentation(usesPhoneMixerPresentation());
+    pluginSidePanel_->isSlimePinned = [this] { return slimeSidePanel_ && slimeSidePanel_->isPinned(); };
+    // The phone FX panel belongs to the main surface, independently of Mixer.
     slimeSidePanel_ = std::make_unique<DAW::SlimeSidePanel>(pluginSidePanel_.get());
+    slimeSidePanel_->setPhonePresentation(usesPhoneMixerPresentation());
     slimeSidePanel_->onStateChanged = [this](bool open)
     {
         DBG("[MainComponent] Slime side panel state changed: open=" + juce::String((int)open));
@@ -3921,7 +3931,8 @@ MainComponent::MainComponent()
             bubbleTaskbar_->unregisterWindow("sidepanel");
         resized();
     };
-    addAndMakeVisible(slimeSidePanel_.get());
+    if (usesPhoneMixerPresentation()) addChildComponent(slimeSidePanel_.get());
+    else addAndMakeVisible(slimeSidePanel_.get());
 
     // Plugin browser panel - categorized FX explorer
     pluginBrowser_ = std::make_unique<DAW::PluginBrowserPanel>(appCore_.getPluginScanner());
@@ -7524,8 +7535,13 @@ void MainComponent::childrenChanged()
 
 void MainComponent::updateSlimeAttachedPosition()
 {
-    if (!slimeSidePanel_ || !mixerWindow_ || !slimeSidePanel_->isAttached())
-        return;
+    if (!slimeSidePanel_) return;
+    const bool phone = usesPhoneMixerPresentation();
+    slimeSidePanel_->setPhonePresentation(phone);
+    const int top = phone ? 50 + (transportBar_ ? transportBar_->premiumPhoneHeaderHeight() : 0) + 8 : 8;
+    const int bottom = phone && transportBar_ ? transportBar_->getHeight() + 8 : 8;
+    slimeSidePanel_->setPlacementArea({8, top, juce::jmax(1, getWidth() - 16), juce::jmax(1, getHeight() - top - bottom)});
+    if (phone || !mixerWindow_ || !slimeSidePanel_->isAttached()) return;
 
     auto mixerBounds = mixerWindow_->getBounds();
     auto anchorLocal = getLocalPoint(nullptr, mixerBounds.getTopRight());
@@ -7533,6 +7549,7 @@ void MainComponent::updateSlimeAttachedPosition()
     int posX = anchorLocal.x + 5;
     int posY = anchorLocal.y + 18; // offset so slime top aligns with mixer top
     slimeSidePanel_->setTopLeftPosition(posX, posY);
+    slimeSidePanel_->constrainToPlacementArea();
 }
 
 void MainComponent::setupBubblePhysics()
