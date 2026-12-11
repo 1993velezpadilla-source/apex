@@ -30,6 +30,8 @@ on:
       - "Android/scripts/enable_immersive_fullscreen.py"
       - "Android/scripts/configure_android_frame_tiles.py"
       - "Android/scripts/pin_full_exporter_ndk.py"
+      - "Android/scripts/configure_gradle_repositories.py"
+      - "Android/scripts/tests/test_gradle_repositories.py"
       - "Android/Source/ApexAndroidFrameTiles.h"
       - "Android/Source/ApexAndroidCanvasGraphics.h"
       - ".github/workflows/apex-android-full-shell-release.yml"
@@ -170,6 +172,7 @@ jobs:
           /tmp/apex-oboe-continuity
           g++ -std=c++17 -O2 -Wall -Wextra -Werror "My DAW/DAW_Core/Tests/Standalone/FxPanelInteractionTests.cpp" -o /tmp/apex-fx-panel-tests
           /tmp/apex-fx-panel-tests
+          python3 -m unittest discover -s Android/scripts/tests -p test_gradle_repositories.py
 
       - name: Verify MP3 decoding before building the APK
         shell: bash
@@ -212,6 +215,7 @@ jobs:
             "My DAW/DAW_Core/DAW_Core_AndroidFull.jucer"
           test -f "My DAW/DAW_Core/Builds/AndroidFull/gradlew"
           python3 Android/scripts/pin_full_exporter_ndk.py
+          python3 Android/scripts/configure_gradle_repositories.py
           python3 Android/scripts/configure_android_frame_tiles.py
           # Configure the generated Java activity and manifest.
           # Android 15/16 WindowInsetsController hides the real status/nav

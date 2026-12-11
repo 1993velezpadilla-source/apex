@@ -52,3 +52,15 @@ Evo Eye GUI launch/render checks pass, and the focused FX test passes. It
 contains the EXE, Opus DLL, notices and a preview scope note. The full suite
 and project persistence smoke still run, and the verified shipping artifact
 remains gated by both. No suite or assertion is disabled for this preview.
+
+## Android dependency download recovery
+
+Run804 failed during Gradle configuration, before C++ compilation: Maven
+Central returned HTTP429 for pinned Kotlin2.1.0/httpmime4.5.6/ASM9.7.1 POMs
+on all three retries. Generated root repositories now try Google's documented
+Central mirror before the original Central endpoint. google(), Central, TLS,
+dependency versions and all gates remain. A sampled Kotlin POM from canonical
+Central and the mirror both returned200 with identical SHA256
+`e762b8c45690ae8a6a35df584f54be9c9da65885e61a905426aeafca5937e1ce`.
+The generated-file patch is tested for both repository blocks and idempotence.
+Application/FX source is unchanged from95a94dd.
