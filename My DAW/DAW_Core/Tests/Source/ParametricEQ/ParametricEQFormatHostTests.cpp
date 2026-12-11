@@ -119,7 +119,7 @@ private:
             expectEquals (descriptions[7]->fileOrIdentifier,
                           juce::String ("APEX::ReverieReverb"));
             expectEquals (descriptions[8]->fileOrIdentifier,
-                          juce::String (APEX::TuneLive::Processor::kTrackingIdentifier));
+                          juce::String (apex::v3::native::Processor::identifier));
         }
         for (const auto* desc : descriptions)
             expect (desc->fileOrIdentifier != "APEX::C4", "unfinished C4 remains hidden");

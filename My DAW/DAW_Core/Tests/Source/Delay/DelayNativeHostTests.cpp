@@ -37,7 +37,7 @@ public:
         {
             expect(item->fileOrIdentifier!="APEX::C4","unfinished C4 is not advertised");
             expect(item->fileOrIdentifier!="APEX::TuneLive","legacy Studio Tune Live is not advertised");
-            if(item->fileOrIdentifier==APEX::TuneLive::Processor::kTrackingIdentifier) ++trackingMatches;
+            if(item->fileOrIdentifier==apex::v3::native::Processor::identifier) ++trackingMatches;
             if (item->fileOrIdentifier=="APEX::BubblegumLimiter") ++limiterMatches;
             if (item->fileOrIdentifier=="APEX::PrecisionC3") ++precisionMatches;
         }
