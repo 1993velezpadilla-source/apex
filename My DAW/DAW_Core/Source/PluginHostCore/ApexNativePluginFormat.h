@@ -238,15 +238,8 @@ protected:
                 && description.pluginFormatName.equalsIgnoreCase(kFormatName)
                 && description.fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier)
                 instance = std::make_unique<APEX::Reverie::Processor>();
-            else if (isEvo6Description(description))
+            else if (isEvo6Description(description) || isTuneLiveDescription(description))
                 instance = std::make_unique<apex::v3::native::Processor>();
-            else if (isTuneLiveDescription (description))
-            {
-                using Tune = APEX::TuneLive::Processor;
-                const auto engine = description.uniqueId == Tune::kTrackingUniqueId
-                    ? Tune::Engine::Tracking : Tune::Engine::Studio;
-                instance = std::make_unique<Tune> (engine);
-            }
             else
                 error = "Not an APEX native plugin (identifier="
                     + description.fileOrIdentifier + ").";
