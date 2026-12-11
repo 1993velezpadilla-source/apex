@@ -1071,7 +1071,7 @@ private:
                 if (url.isLocalFile())
                 {
                     auto file = url.getLocalFile();
-                    if (file.existsAsFile()) { files.add(file); continue; }
+                    if (file.existsAsFile() && file.getSize() > 0 && file.isAChildOf(root)) { files.add(file); continue; }
                 }
                 auto document = juce::AndroidDocument::fromDocument(url);
                 auto name = juce::File::createLegalFileName(document.getInfo().getName());
@@ -1081,7 +1081,11 @@ private:
                 if (name.isEmpty() || !folder.createDirectory().wasOk())
                 { detail = name.isEmpty() ? "Provider returned no filename" : "Cannot create import directory"; ++failures; continue; }
                 auto file = folder.getChildFile(name);
-                auto input = document.createInputStream();
+                std::unique_ptr<juce::InputStream> input;
+                if (url.isLocalFile())
+                    input = url.getLocalFile().createInputStream();
+                else
+                    input = document.createInputStream();
                 if (input == nullptr)
                     input = url.createInputStream(juce::URL::InputStreamOptions(
                         juce::URL::ParameterHandling::inAddress));
@@ -1168,6 +1172,7 @@ private:
 
         pendingDroppedFileImports_.clear();
         preparedDroppedFileImports_.clear();
+        lastImportDecodeError_.clear();
         pendingDroppedFileImportCursor_ = 0;
         importTotalDroppedFileCount_ = 0;
         importedDroppedFileCount_ = 0;
@@ -1267,7 +1272,10 @@ private:
             if (owner->preparedDroppedFileImports_[index].result.success)
                 ++owner->importedDroppedFileCount_;
             else
+            {
                 ++owner->failedDroppedFileCount_;
+                owner->lastImportDecodeError_ = owner->preparedDroppedFileImports_[index].failureReason;
+            }
             owner->importDecodeInFlight_ = false;
             owner->updateDroppedFileImportOverlay(file.getFileName());
             owner->importOverlay_.toFront(false);
@@ -1331,10 +1339,12 @@ private:
             : "Dropped files loaded";
         importOverlayDetail_ = juce::String(totalImported) + " imported"
             + (totalFailed > 0 ? " - " + juce::String(totalFailed) + " failed" : juce::String());
+        if (totalFailed > 0 && lastImportDecodeError_.isNotEmpty())
+            importOverlayDetail_ = lastImportDecodeError_;
         importOverlay_.setState(importOverlayTitle_, importOverlayDetail_, importOverlayProgress_);
         importOverlay_.setVisible(true);
         importOverlay_.toFront(false);
-        importCompletionTicksRemaining_ = 45;
+        importCompletionTicksRemaining_ = totalFailed > 0 ? 600 : 45;
 
         if (onLaneLayoutChanged)
             onLaneLayoutChanged();
@@ -2045,6 +2055,7 @@ std::unordered_map<juce::String, juce::Uuid> engineClipIdsToArrangementIds_;
     SamplePosition pendingImportStartSample_ = 0;
     uint64_t importGeneration_ = 0;
     size_t pendingDroppedFileImportCursor_ = 0;
+    juce::String lastImportDecodeError_;
     juce::String importOverlayTitle_;
     juce::String importOverlayDetail_;
     double importOverlayProgress_ = 0.0;
