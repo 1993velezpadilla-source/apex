@@ -26,6 +26,7 @@ public:
         range=state.getRawParameterValue("range");
         key=state.getRawParameterValue("key");
         scale=state.getRawParameterValue("scale");
+        noteMask=state.getRawParameterValue("noteMask");
     }
     const juce::String getName() const override {return "APEX Live Tune V3 (Research)";}
     void fillInPluginDescription(juce::PluginDescription& d) const override {
@@ -83,13 +84,14 @@ private:
         p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("a4",1),"A4 Reference",juce::NormalisableRange<float>{a4Min,a4Max,0.f},440.f));
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("range",1),"Vocal Range",juce::StringArray{"Full","Baritone / Bass","Alto / Tenor","Soprano"},0));
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("key",1),"Key",juce::StringArray{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"},0));
+        p.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID("noteMask",1),"Custom Notes",0,4095,0));
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("scale",1),"Scale",juce::StringArray{"Chromatic","Major","Minor"},0));
         return p;
     }
     VoiceVisualSignal visual;
     juce::AudioProcessorValueTreeState state;
     std::unique_ptr<VocalCorrectionPrototype> engine;
-    std::atomic<float>* speed=nullptr,*human=nullptr,*flex=nullptr,*a4=nullptr,*range=nullptr,*key=nullptr,*scale=nullptr;
+    std::atomic<float>* speed=nullptr,*human=nullptr,*flex=nullptr,*a4=nullptr,*range=nullptr,*key=nullptr,*scale=nullptr,*noteMask=nullptr;
     std::array<float,4096> bypassHistory{};
     int bypassWrite=0;
     bool bypassInitialized=false;
@@ -108,6 +110,8 @@ private:
         c.root=unsigned(std::lround(read(key,0,0,11)));
         const int mode=int(std::lround(read(scale,0,0,2)));
         c.mask=mode==1?0xAB5:mode==2?0x5AD:0xFFF;
+        const unsigned custom=unsigned(std::lround(read(noteMask,0,0,4095)));
+        if(custom!=0)c.mask=((custom>>c.root)|(custom<<(12-c.root)))&0xFFF;
         if(!engine->setControls(c)){buffer.clear();return;}
         float* x=buffer.getWritePointer(0);
         const int delay=engine->nominalDelaySamples();

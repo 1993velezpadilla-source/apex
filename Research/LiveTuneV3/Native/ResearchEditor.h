@@ -517,6 +517,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         else if(++framesWithoutNote>=5){nextPair=0;framesWithoutNote=5;}
         const bool notesChanged=nextPair!=theme.notePair;
         theme.notePair=nextPair;
+        if(noteMaskParameter){const int mask=int(std::lround(noteMaskParameter->convertFrom0to1(noteMaskParameter->getValue())));if(mask!=pitchKeys.custom){pitchKeys.custom=mask;pitchKeys.repaint();}}
         if(pitchKeys.pair!=nextPair){pitchKeys.pair=nextPair;pitchKeys.repaint();}
         const float oldDeviation=theme.deviation;
         theme.deviation=nextPair>0?oldDeviation+(visual.cents.load(std::memory_order_relaxed)-oldDeviation)*.38f:0.f;
@@ -534,7 +535,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
     }
     class PitchKeys final : public juce::Component {
     public:
-        int pair=0, root=0, scale=0;
+        int pair=0, root=0, scale=0, custom=0;
         std::function<void(int)> choose;
         juce::Rectangle<float> keyBounds(int n) const {
             static constexpr int slots[]={0,1,2,3,4,6,7,8,9,10,11,12};
@@ -549,7 +550,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
             const int input=VoiceVisualSignal::inputNote(pair), target=VoiceVisualSignal::targetNote(pair);
             for(int n=0;n<12;++n){
                 const int rel=(n-root+12)%12;
-                const bool allowed=scale==0||((scale==1?0xAB5:0x5AD)&(1<<rel))!=0;
+                const bool allowed=custom!=0?(custom&(1<<n))!=0:scale==0||((scale==1?0xAB5:0x5AD)&(1<<rel))!=0;
                 const bool active=input>=0&&input%12==n, corrected=target>=0&&target%12==n;
                 auto b=keyBounds(n); const float radius=std::min(b.getWidth(),b.getHeight())*.43f;
                 auto tint=juce::Colour(0xff16b9ad);
@@ -570,6 +571,9 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         }
     };
     PitchKeys pitchKeys;
+    juce::TextButton resetNotes{"Reset Notes"};
+    juce::RangedAudioParameter* noteMaskParameter=nullptr;
+    void setNoteMask(int mask){if(noteMaskParameter){noteMaskParameter->beginChangeGesture();noteMaskParameter->setValueNotifyingHost(noteMaskParameter->convertTo0to1(float(mask)));noteMaskParameter->endChangeGesture();}pitchKeys.custom=mask;pitchKeys.repaint();}
     std::array<juce::Slider,4> knobs;
     std::array<CompactChoice,3> choices;
     ChoiceOverlay choiceOverlay;
@@ -695,9 +699,11 @@ public:
         resetA4.setColour(juce::TextButton::textColourOffId,ink());
         resetA4.onClick=[this]{knobs[3].setValue(440.,juce::sendNotificationSync);};
         addAndMakeVisible(pitchKeys);
-        pitchKeys.setTitle("Live chromatic pitch keyboard; tap to select root key");
-        pitchKeys.choose=[this](int n){choices[1].setSelectedId(n+1,juce::sendNotificationSync);};
-        for(auto& choice:choices)choice.onChange=[this]{pitchKeys.root=std::max(0,choices[1].getSelectedId()-1);pitchKeys.scale=std::max(0,choices[2].getSelectedId()-1);pitchKeys.repaint();resized();repaint();};
+        pitchKeys.setTitle("Live chromatic pitch keyboard; tap to toggle correction note");
+        noteMaskParameter=state.getParameter("noteMask");
+        addAndMakeVisible(resetNotes);resetNotes.setColour(juce::TextButton::buttonColourId,raised());resetNotes.onClick=[this]{setNoteMask(0);};
+        pitchKeys.choose=[this](int n){int mask=pitchKeys.custom;if(mask==0){const int baseMask=pitchKeys.scale==1?0xAB5:pitchKeys.scale==2?0x5AD:0xFFF;mask=((baseMask<<pitchKeys.root)|(baseMask>>(12-pitchKeys.root)))&0xFFF;}const int next=mask^(1<<n);if(next!=0)setNoteMask(next);};
+        for(auto& choice:choices)choice.onChange=[this]{if(pitchKeys.root!=choices[1].getSelectedId()-1||pitchKeys.scale!=choices[2].getSelectedId()-1)setNoteMask(0);pitchKeys.root=std::max(0,choices[1].getSelectedId()-1);pitchKeys.scale=std::max(0,choices[2].getSelectedId()-1);pitchKeys.repaint();resized();repaint();};
         pitchKeys.root=std::max(0,choices[1].getSelectedId()-1);
         pitchKeys.scale=std::max(0,choices[2].getSelectedId()-1);
         knobs[3].onValueChange=[this]{
@@ -847,7 +853,7 @@ public:
         }
         const int utilityTotal=utilityH+((wrap||tall)?utilityH:0)+(tall?6:0);
         const bool landscape=getWidth()>getHeight()*1.15f;
-        const int keysH=std::clamp(body.getHeight()/6,38,82);
+        const int keysH=std::clamp(body.getHeight()/6,38,82)+20;
         const int available=std::max(1,body.getHeight()-utilityTotal-12-keysH);
         int heroD=0,sideD=0,knobHeight=0;
         if(landscape){
@@ -889,7 +895,8 @@ public:
         }
         cluster.removeFromTop(6);
         auto keysRow=cluster.removeFromTop(keysH);
-        pitchKeys.setBounds(keysRow.withSizeKeepingCentre(std::min(keysRow.getWidth(),440),keysH));
+        resetNotes.setBounds(keysRow.removeFromTop(20).removeFromRight(88));
+        pitchKeys.setBounds(keysRow.withSizeKeepingCentre(std::min(keysRow.getWidth(),440),keysH-20));
         cluster.removeFromTop(6);
         if(tall){
             const int colW=(std::min(body.getWidth(),360)-gap)/2;
