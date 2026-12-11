@@ -185,10 +185,19 @@ jobs:
       # Keep the exact unsigned binary as a QA artifact. This is NOT a
       # signed end-user release: physical ASIO and plugin-path checks remain
       # outside CI. Fail rather than claim GREEN if the EXE is missing.
+      - name: Package the Opus import decoder with the Windows QA build
+        working-directory: My DAW/DAW_Core
+        run: |
+          python Scripts/build_audio_import_codecs.py --build Dependencies/AudioImportCodecs/build/windows-x64 --output "Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App"
+          if ($LASTEXITCODE -ne 0) { throw 'Opus decoder packaging failed.' }
+
       - name: Publish APEX Windows QA executable
         uses: actions/upload-artifact@v4
         with:
           name: APEX-EQ-Windows-${{ matrix.configuration }}-${{ github.run_id }}
-          path: My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/DAW_Core.exe
+          path: |
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/DAW_Core.exe
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/ApexImportOpus.dll
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/codec-licenses/*.txt
           if-no-files-found: error
           retention-days: 7

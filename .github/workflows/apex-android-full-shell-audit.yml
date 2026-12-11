@@ -9,6 +9,11 @@ on:
     paths:
       - "Android/scripts/generate_full_exporter.py"
       - "Android/scripts/enable_oboe_low_buffer_requests.py"
+      - "My DAW/DAW_Core/Dependencies/AudioImportCodecs/**"
+      - "My DAW/DAW_Core/Scripts/build_audio_import_codecs.py"
+      - "Android/scripts/fix_mp3_frame_lengths.py"
+      - "Android/scripts/test_oboe_processing_buffers.py"
+      - "Android/Tests/OboeProcessingBufferTests.cpp"
       - "Android/scripts/enable_immersive_fullscreen.py"
       - "Android/scripts/configure_android_frame_tiles.py"
       - "Android/scripts/pin_full_exporter_ndk.py"
@@ -78,6 +83,8 @@ jobs:
           git clone --quiet --depth 1 --branch 8.0.12 \
             https://github.com/juce-framework/JUCE.git third_party/JUCE
           python3 Android/scripts/enable_oboe_low_buffer_requests.py third_party/JUCE
+          python3 Android/scripts/fix_mp3_frame_lengths.py third_party/JUCE
+          python3 Android/scripts/test_oboe_processing_buffers.py third_party/JUCE
 
       - name: Restore pinned JUCE Projucer cache
         id: projucer-cache
@@ -143,6 +150,17 @@ jobs:
             test -s "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/java/com/xziel/apex/fulltest/ApexImmersiveActivity.java"
           fi
 
+      - name: Build and package the pinned Opus import decoder
+        shell: bash
+        run: |
+          python3 "My DAW/DAW_Core/Scripts/build_audio_import_codecs.py" \
+            --build "$RUNNER_TEMP/apex-opus-arm64-v8a" \
+            --output "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/jniLibs/arm64-v8a" \
+            --android-ndk "$ANDROID_NDK_HOME" --abi arm64-v8a
+          mkdir -p "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/assets/codec-licenses"
+          cp "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/jniLibs/arm64-v8a/codec-licenses/"*.txt \
+            "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/assets/codec-licenses/"
+
       - name: Create disposable Android Debug signing key
         shell: bash
         run: |
@@ -194,6 +212,7 @@ jobs:
             grep -qx 'lib/arm64-v8a/libjuce_jni.so' <<< "$entries" || {
               echo "Missing real ARM64 JUCE native library in $apk"; exit 1;
             }
+            grep -qx 'lib/arm64-v8a/libApexImportOpus.so' <<< "$entries"
             grep -qx 'classes.dex' <<< "$entries" || {
               echo "Missing Java dex entry in $apk"; exit 1;
             }

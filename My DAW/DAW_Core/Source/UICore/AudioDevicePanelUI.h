@@ -214,7 +214,11 @@ public:
         area.removeFromTop(8);
         // Full-width status row — the old 88px sliver truncated "Applying…"
         // and every error message, making Apply feedback look broken.
+       #if JUCE_ANDROID
+        statusLabel_.setBounds(16, getHeight() - 76, getWidth() - 32, 34);
+       #else
         statusLabel_.setBounds(16, getHeight() - 66, getWidth() - 32, 22);
+       #endif
         const int y = getHeight() - 34;
         configureAsioButton_.setBounds(getWidth() - 132, y, 120, 26);
         applyButton_.setBounds(getWidth() - 228, y, 92, 26);
@@ -807,11 +811,15 @@ private:
         refreshFromSnapshot();
         if (DAW::DevicePanelModelCore::usesAndroidOboeCapabilities(activeType))
         {
-            const auto requested = juce::String(request.bufferSize);
-            const auto negotiated = juce::String(activeBuffer);
-            statusLabel_.setText("Oboe: " + juce::String(juce::roundToInt(activeRate)) + " Hz / requested "
-                + requested + ", opened " + negotiated + " samples"
-                + (activeBuffer != request.bufferSize ? juce::String(" (safe negotiated size)") : juce::String()),
+            juce::String queueText;
+           #if JUCE_ANDROID
+            if (device != nullptr)
+                if (const auto queue = device->getOutputQueueSizeSamples(); queue > 0)
+                    queueText = "\nAndroid queue: " + juce::String(queue) + " smp ("
+                        + juce::String(1000.0 * queue / activeRate, 2) + " ms)";
+           #endif
+            statusLabel_.setText("Processing: " + juce::String(activeBuffer) + " smp ("
+                + juce::String(1000.0 * activeBuffer / activeRate, 2) + " ms)" + queueText,
                 juce::dontSendNotification);
         }
         applyButton_.setButtonText("Apply");

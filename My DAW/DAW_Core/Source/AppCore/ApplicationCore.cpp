@@ -1,3 +1,4 @@
+#include "../AudioEngineCore/AudioImportFormatsCore.h"
 #include "PlaylistCallbackSafetyCore.h"
 #include "ApplicationCore.h"
 #include "../UICore/CrashRecoveryDialogComponent.h"
@@ -68,7 +69,7 @@ namespace
                 return payload;
 
             juce::AudioFormatManager formatManager;
-            formatManager.registerBasicFormats();
+            DAW::AudioImport::registerFormats(formatManager);
 
             std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(sourceFile));
             if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels <= 0

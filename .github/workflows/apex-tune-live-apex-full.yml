@@ -62,6 +62,8 @@ jobs:
           path: |
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/DAW_Core.exe
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/DAW_Core.pdb
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/ApexImportOpus.dll
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/codec-licenses/*.txt
           if-no-files-found: error
       - name: Build and run focused APEX native host tests before heavy fixtures
         run: .\Scripts\run_tune_live_native_host_tests.ps1 -Configuration ${{ matrix.configuration }}

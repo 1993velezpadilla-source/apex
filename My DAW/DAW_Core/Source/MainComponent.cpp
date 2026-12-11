@@ -5193,7 +5193,11 @@ MainComponent::MainComponent()
         auto chooser = std::make_shared<juce::FileChooser>(
             "Import Audio",
             juce::File::getSpecialLocation(juce::File::userMusicDirectory),
-            "*.wav;*.aiff;*.aif;*.flac;*.mp3;*.ogg");
+           #if JUCE_ANDROID
+            "*"); // Providers sometimes label WhatsApp voice notes as application/octet-stream.
+           #else
+            DAW::AudioImport::wildcard());
+           #endif
         chooser->launchAsync(juce::FileBrowserComponent::openMode
                              | juce::FileBrowserComponent::canSelectFiles
                              | juce::FileBrowserComponent::canSelectMultipleItems,
@@ -5201,13 +5205,21 @@ MainComponent::MainComponent()
             {
                 if (auto* self = safeThis.getComponent())
                 {
-                    auto files = fc.getResults();
-                    if (files.isEmpty())
-                        return;
                     auto selectedTrackId = self->appCore_.getState().selectedTrackID.getValue().toString();
                     const auto insertPos = self->appCore_.getTransport().getPosition();
-                    if (self->arrangement_ != nullptr)
+                   #if JUCE_ANDROID
+                    auto urls = fc.getURLResults();
+                    if (urls.isEmpty())
+                        return;
+                    if (self->arrangement_ == nullptr
+                        || !self->arrangement_->queueAndroidAudioURLs(urls, selectedTrackId, insertPos))
+                        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                            "Audio import", "Audio import is unavailable or already running.");
+                   #else
+                    auto files = fc.getResults();
+                    if (!files.isEmpty() && self->arrangement_ != nullptr)
                         self->arrangement_->queueAudioFilesForImport(files, selectedTrackId, insertPos);
+                   #endif
                 }
             });
     });

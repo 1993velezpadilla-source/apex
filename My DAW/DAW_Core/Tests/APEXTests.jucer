@@ -4,6 +4,7 @@
               companyName="Apex" companyCopyright="Apex" useAppConfig="0" addUsingNamespaceToJuceHeader="0"
               jucerFormatVersion="1" defines="JUCE_ENABLE_ALLOCATION_HOOKS=1 JUCE_STRICT_REFCOUNTEDPOINTER=1 APEX_ENABLE_TEST_HOOKS=1 APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1 APEX_PDC_V2_PRODUCTION_CANDIDATE=1 APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC=1 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=1">
   <MAINGROUP id="ApexTestsMG" name="APEXTests">
+    <FILE id="AUDIO_IMPORT_FORMATS_CPP" name="AudioImportFormatsCore.cpp" compile="1" resource="0" file="../Source/AudioEngineCore/AudioImportFormatsCore.cpp"/>
     <GROUP id="{A1A1A1A1-0000-0000-0000-000000000001}" name="Source">
       <GROUP id="{A1A1A1A1-0000-0000-0000-0000000000F2}" name="PDC V2">
         <FILE id="PDC2_MAIN_JUCE1" name="PdcV2MainlineJuceTests.cpp" compile="1" resource="0"

@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Verify the patched SDK contract and run its real Oboe block adapter on host.
+
+This checks block adaptation, not physical device latency or Android scheduling.
+"""
+import importlib.util
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def main():
+    root = Path(__file__).resolve().parents[2]
+    sdk = Path(sys.argv[1]).resolve()
+    devices = sdk / "modules/juce_audio_devices"
+    native = devices / "native/juce_Oboe_android.cpp"
+    source = native.read_text()
+    spec = importlib.util.spec_from_file_location("oboe_patch", root / "Android/scripts/enable_oboe_low_buffer_requests.py")
+    patch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(patch)
+
+    # Every pinned edit must be applied, including the Android-only queue getter.
+    for relative, edits in (("native/juce_Oboe_android.cpp", patch.OBOE_EDITS),
+                            ("audio_io/juce_AudioDeviceManager.cpp", patch.MANAGER_EDITS),
+                            ("audio_io/juce_AudioIODevice.h", patch.DEVICE_EDITS)):
+        text = (devices / relative).read_text()
+        if not all(after in text for _, after in edits):
+            raise RuntimeError(f"Missing Oboe buffer patch in {relative}")
+
+    # Never regress to reporting queue size as the processing buffer; fixed
+    # callback configuration must take effect before the stream is opened.
+    getter = source.split("int getOutputCallbackSize() const", 1)[1].split("int getOutputQueueSizeSamples()", 1)[0]
+    if "getFramesPerCallback()" not in getter or "getBufferSizeInFrames()" in getter:
+        raise RuntimeError("Processing-size readback is using the hardware queue")
+    if source.index("builder.setFramesPerDataCallback (newBufferSize)") > source.index("openResult = builder.openStream (stream)"):
+        raise RuntimeError("Fixed callback size was set after open")
+    snapshot = native.read_bytes()
+    subprocess.run([sys.executable, str(root / "Android/scripts/enable_oboe_low_buffer_requests.py"), str(sdk)], check=True)
+    if native.read_bytes() != snapshot:
+        raise RuntimeError("Repeated SDK patch changed the backend")
+
+    common = devices / "native/oboe/src/common"
+    with tempfile.TemporaryDirectory(prefix="apex-oboe-buffers-") as directory:
+        binary = Path(directory) / "oboe-processing-buffers"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
+                        "-I", str(common), str(root / "Android/Tests/OboeProcessingBufferTests.cpp"),
+                        str(common / "FixedBlockAdapter.cpp"), str(common / "FixedBlockReader.cpp"),
+                        "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+
+
+if __name__ == "__main__":
+    main()

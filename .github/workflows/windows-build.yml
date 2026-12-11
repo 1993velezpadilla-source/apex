@@ -37,6 +37,17 @@ jobs:
           .\Scripts\test_test_result_tools.ps1
       - name: Download and verify pinned dependencies
         run: .\Scripts\prepare_ci.ps1
+      - name: Install audio fixture generator
+        run: choco install ffmpeg --yes --no-progress
+      - name: Verify real audio imports including WhatsApp Opus and M4A/AAC
+        run: |
+          $sdk = (Resolve-Path '../Sdk setups/juce-8.0.12-windows/JUCE').Path
+          $codecs = Join-Path $env:RUNNER_TEMP 'apex-import-codecs'
+          python Scripts/build_audio_import_codecs.py --build Dependencies/AudioImportCodecs/build/windows-x64 --output $codecs
+          if ($LASTEXITCODE -ne 0) { throw 'Audio codec build failed.' }
+          python Scripts/test_audio_import_formats.py --juce $sdk --codecs-dir $codecs
+          if ($LASTEXITCODE -ne 0) { throw 'Real Windows audio-import regression failed.' }
+
       - name: Build application without signing
         run: .\Scripts\build_apex.ps1 -Configuration ${{ matrix.configuration }} -Rebuild -Unsigned
       - name: Verify procedural Evo Eye boot GUI and absence of raster assets
@@ -133,7 +144,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: APEX-Zoom-Rewrite-Windows-x64-${{ github.sha }}
-          path: My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/DAW_Core.exe
+          path: |
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/DAW_Core.exe
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/ApexImportOpus.dll
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/codec-licenses/*.txt
           if-no-files-found: error
           retention-days: 14
       - name: Run complete test suite
@@ -154,4 +168,6 @@ jobs:
           path: |
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/DAW_Core.exe
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/DAW_Core.pdb
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/ApexImportOpus.dll
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/codec-licenses/*.txt
           if-no-files-found: error

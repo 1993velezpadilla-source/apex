@@ -148,6 +148,7 @@
     <Lib/>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="..\..\..\Source\AudioEngineCore\AudioImportFormatsCore.cpp"/>
     <ClCompile Include="..\..\Source\Smoke\RunnerSmokeTests.cpp"/>
     <ClCompile Include="..\..\Source\Arrangement\ClipSplitCoreTests.cpp"/>
     <ClCompile Include="..\..\Source\Arrangement\ClipCrossfadeCoreTests.cpp"/>

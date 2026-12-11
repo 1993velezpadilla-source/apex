@@ -1,4 +1,5 @@
 #pragma once
+#include "AudioImportFormatsCore.h"
 #include <JuceHeader.h>
 #include "../UtilityCore/Types.h"
 #include <memory>
@@ -21,7 +22,7 @@ class AudioFileManager
 public:
     AudioFileManager()
     {
-        formatManager_.registerBasicFormats(); // WAV, AIFF, FLAC, OGG, MP3
+        DAW::AudioImport::registerFormats(formatManager_); // JUCE formats, Opus and platform audio decoders
     }
 
     // Exact path identity is shared by the project reload and decoded
@@ -128,6 +129,7 @@ public:
     {
         LoadResult result;
         std::shared_ptr<CachedAudio> decodedSource;
+        juce::String failureReason;
     };
 
     /** Decode and optionally build peaks without publishing a clip-cache entry.
@@ -144,14 +146,26 @@ public:
         else
         {
             auto reader = std::unique_ptr<juce::AudioFormatReader>(formatManager_.createReaderFor(file));
-            if (!reader || reader->lengthInSamples <= 0 || reader->lengthInSamples > std::numeric_limits<int>::max())
+            if (!reader)
+            {
+                prepared.failureReason = DAW::AudioImport::lastError().isNotEmpty()
+                    ? DAW::AudioImport::lastError() : "Cannot decode this audio file.";
                 return prepared;
+            }
+            if (reader->lengthInSamples <= 0 || reader->lengthInSamples > std::numeric_limits<int>::max())
+            {
+                prepared.failureReason = "Invalid sample count: " + juce::String(reader->lengthInSamples);
+                return prepared;
+            }
 
             auto newDecoded = std::make_shared<CachedAudio>();
             newDecoded->sampleRate = reader->sampleRate;
             newDecoded->buffer.setSize((int) reader->numChannels, (int) reader->lengthInSamples);
             if (!reader->read(&newDecoded->buffer, 0, (int) reader->lengthInSamples, 0, true, true))
+            {
+                prepared.failureReason = "PCM decode failed: " + juce::String(reader->lengthInSamples) + " samples";
                 return prepared;
+            }
             if (buildWaveformOverviewNow)
                 rebuildWaveformOverview(*newDecoded);
             storeDecodedSource(file, newDecoded, buildWaveformOverviewNow);
