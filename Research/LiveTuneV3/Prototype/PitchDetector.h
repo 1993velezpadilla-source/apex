@@ -1,0 +1,195 @@
+#pragma once
+// APEX V3 independent experimental frame detector; no vendor implementation.
+// Standalone: c++ -std=c++17 -O2 -Wall -Wextra -Werror PitchDetector.cpp -o pitch && ./pitch
+#include <array>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdint>
+#include <limits>
+
+namespace apex::v3 {
+struct PitchEstimate { bool voiced; double hz; double confidence; };
+class PitchDetector {
+    static constexpr int maxLag = 2048;
+    std::array<double, maxLag + 2> corr{};
+    static constexpr int fftCapacity=16384;
+    std::array<double,fftCapacity> real{}, imag{};
+    std::array<double,fftCapacity/2> twiddleReal{}, twiddleImag{};
+    std::array<int,fftCapacity> reversal{};
+    int planned=0;
+    bool fftEnabled=true;
+    static int transformSize(int n,int span) noexcept {
+        int size=1;
+        while(size<n+span-1)size*=2;
+        return size;
+    }
+    void plan(int size) noexcept {
+        if(size==planned)return;
+        planned=size;
+        int bits=0;
+        for(int k=size;k>1;k/=2)++bits;
+        reversal[0]=0;
+        for(int k=1;k<size;++k)
+            reversal[k]=(reversal[k>>1]>>1)|((k&1)<<(bits-1));
+        for(int k=0;k<size/2;++k){
+            const double angle=-6.2831853071795864769*k/size;
+            twiddleReal[k]=std::cos(angle);twiddleImag[k]=std::sin(angle);
+        }
+    }
+    // Forward DIF leaves frequencies in bit-reversed order. Inverse DIT
+    // consumes that order directly, avoiding two full permutation passes.
+    void forward() noexcept {
+        const int n=planned;
+        for(int width=n;width>=2;width/=2){
+            const int half=width/2,stride=n/width;
+            for(int base=0;base<n;base+=width){
+                for(int j=0;j<half;++j){
+                    const int a=base+j,b=a+half,k=j*stride;
+                    const double ar=real[a],ai=imag[a],br=real[b],bi=imag[b];
+                    const double dr=ar-br,di=ai-bi,wr=twiddleReal[k],wi=twiddleImag[k];
+                    real[a]=ar+br;imag[a]=ai+bi;
+                    real[b]=dr*wr-di*wi;imag[b]=dr*wi+di*wr;
+                }
+            }
+        }
+    }
+    void inverse() noexcept {
+        const int n=planned;
+        for(int width=2;width<=n;width*=2){
+            const int half=width/2,stride=n/width;
+            for(int base=0;base<n;base+=width){
+                for(int j=0;j<half;++j){
+                    const int a=base+j,b=a+half,k=j*stride;
+                    const double ar=real[a],ai=imag[a],br=real[b],bi=imag[b];
+                    const double wr=twiddleReal[k],wi=twiddleImag[k];
+                    const double tr=br*wr+bi*wi,ti=bi*wr-br*wi;
+                    real[a]=ar+tr;imag[a]=ai+ti;
+                    real[b]=ar-tr;imag[b]=ai-ti;
+                }
+            }
+        }
+        // Scaling is deferred to the requested real correlation lags.
+    }
+    void correlate(const float* x,int n,int span,double mean) noexcept {
+        plan(transformSize(n,span));
+        for(int i=0;i<planned;++i){
+            const double a=i<n?double(x[i])-mean:0.;
+            real[i]=a;imag[i]=i<span?a:0.;
+        }
+        forward();
+        // Recover two real spectra from the packed complex transform.
+        // Each conjugate pair is visited once, including DC and Nyquist.
+        for(int k=0;k<=planned/2;++k){
+            const int i=reversal[k],j=reversal[k==0?0:planned-k];
+            const double zr=real[i],zi=imag[i],mr=real[j],mi=imag[j];
+            const double ar=.5*(zr+mr),ai=.5*(zi-mi);
+            const double br=.5*(zi+mi),bi=.5*(mr-zr);
+            const double pr=ar*br+ai*bi,pi=ai*br-ar*bi;
+            real[i]=pr;imag[i]=pi;
+            real[j]=pr;imag[j]=-pi;
+        }
+        inverse();
+    }
+public:
+    PitchDetector() noexcept = default;
+    explicit PitchDetector(bool enableFFT) noexcept : fftEnabled(enableFFT) {}
+    // Preplan the maximum required transform off the audio thread.
+    void prepare(int n) noexcept {
+        if(n>=32&&n<=8192)plan(transformSize(n,n));
+    }
+    // Frame-based normalized autocorrelation. No heap allocation, no host calls.
+    // One instance per processing stream; not safe for concurrent calls.
+    PitchEstimate analyze(const float* x, int n, double sr, double low = 55, double high = 1000, bool octaveGuard = false, double octaveMargin = .004, bool adaptiveFFT = false) noexcept {
+        constexpr PitchEstimate invalid{false, 0, 0};
+        if (!x || n < 32 || n > 8192 || !std::isfinite(sr) || sr < 8000 || sr > 96000 ||
+            !std::isfinite(low) || !std::isfinite(high) || low < 40 || high <= low || high > sr / 4) return invalid;
+        const int lo = std::max(2, static_cast<int>(std::floor(sr / high)));
+        const int hi = static_cast<int>(std::ceil(sr / low));
+        if (hi > maxLag || hi <= lo || n < 2 * hi + 2) return invalid;
+        const int span = n - hi - 1;
+        double sx = 0, xx = 0;
+        for (int i = 0; i < n; ++i) {
+            if (!std::isfinite(x[i])) return invalid;
+            if (i < span) { sx += x[i]; xx += double(x[i]) * x[i]; }
+        }
+        const double vx = xx - sx * sx / span;
+        if (vx <= span * 1e-10) return invalid;
+        // High-rate FFT path preserves the reference span and lag grid.
+        // Centering avoids loss of precision for DC-offset input.
+        // Optional workload-based FFT selection for the fast-clock experiment.
+        // Keep the original path for all other profiles.
+        const bool largeDirectWork=adaptiveFFT&&sr>=44100&&span*(hi-lo+3)>=350000;
+        const bool fast=fftEnabled&&((sr>48000&&n>=3000)||largeDirectWork)&&vx>xx*1e-5;
+        const double mean=sx/span;
+        if(fast)correlate(x,n,span,mean);
+        // Rolling window moments: exact same sample set at each lag.
+        // Separate dot accumulators shorten the dependency chain.
+        double sy = 0, yy = 0;
+        for (int i=0; i<span; ++i) {
+            const double b=x[i+lo-1]; sy+=b; yy+=b*b;
+        }
+        for (int lag=lo-1; lag<=hi+1; ++lag) {
+            double centered=0;
+            if(fast) centered=real[lag]/planned;
+            else {
+                double xy0=0,xy1=0,xy2=0,xy3=0;
+                int i=0;
+                for (; i+3<span; i+=4) {
+                    xy0+=double(x[i])*x[i+lag];
+                    xy1+=double(x[i+1])*x[i+lag+1];
+                    xy2+=double(x[i+2])*x[i+lag+2];
+                    xy3+=double(x[i+3])*x[i+lag+3];
+                }
+                for (; i<span; ++i) xy0+=double(x[i])*x[i+lag];
+                centered=(xy0+xy1)+(xy2+xy3)-sx*sy/span;
+            }
+            const double vy=yy-sy*sy/span;
+            corr[lag]=vy>span*1e-10?std::clamp(centered/std::sqrt(vx*vy),-1.0,1.0):0;
+            if(lag<hi+1){
+                const double outgoing=x[lag],incoming=x[lag+span];
+                sy+=incoming-outgoing; yy+=incoming*incoming-outgoing*outgoing;
+            }
+        }
+        double best = 0;
+        for (int lag = lo; lag <= hi; ++lag)
+            if (corr[lag] >= corr[lag - 1] && corr[lag] >= corr[lag + 1]) best = std::max(best, corr[lag]);
+        if (best < 0.8) return invalid;
+        for (int lag = lo; lag <= hi; ++lag) {
+            const double a = corr[lag - 1], b = corr[lag], c = corr[lag + 1];
+            if (b < 0.95 * best || b < a || b < c) continue;
+            const double d = a - 2 * b + c;
+            const double offset = d < -1e-12 ? std::clamp(0.5 * (a - c) / d, -0.5, 0.5) : 0;
+            const double hz = sr / (lag + offset);
+            if (hz >= low * 0.995 && hz <= high * 1.005) {
+                // Experimental: prefer a doubled period only when it is a
+                // substantially better local correlation peak, not merely
+                // because a multiple of a pure tone also correlates well.
+                if(octaveGuard){
+                    const double doubled=2*(lag+offset);
+                    const int from=std::max(lo,int(std::floor(doubled*.98)));
+                    const int to=std::min(hi,int(std::ceil(doubled*1.02)));
+                    int candidate=-1;
+                    double strength=b+octaveMargin;
+                    for(int k=from;k<=to;++k){
+                        if(corr[k]>=corr[k-1]&&corr[k]>=corr[k+1]&&corr[k]>strength){
+                            candidate=k;strength=corr[k];
+                        }
+                    }
+                    if(candidate>=0){
+                        const double l=corr[candidate-1],r=corr[candidate+1];
+                        const double curvature=l-2*strength+r;
+                        const double sub=curvature < -1e-12?std::clamp(.5*(l-r)/curvature,-.5,.5):0.;
+                        const double lower=sr/(candidate+sub);
+                        if(lower>=low*.995&&lower<=high*1.005&&std::abs((candidate+sub)/doubled-1.)<=.02)
+                            return {true,lower,strength};
+                    }
+                }
+                return {true,hz,b};
+            }
+        }
+        return invalid;
+    }
+};
+}
+

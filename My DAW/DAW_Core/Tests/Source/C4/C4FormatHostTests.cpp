@@ -215,7 +215,7 @@ private:
                 expectEquals (found[5]->fileOrIdentifier, juce::String ("APEX::PrecisionG"));
                 expectEquals (found[6]->fileOrIdentifier, juce::String ("APEX::BubblegumDelay"));
                 expectEquals (found[7]->fileOrIdentifier, juce::String ("APEX::ReverieReverb"));
-                expectEquals (found[8]->fileOrIdentifier, juce::String (APEX::TuneLive::Processor::kTrackingIdentifier));
+                expectEquals (found[8]->fileOrIdentifier, juce::String (apex::v3::native::Processor::identifier));
             }
             for (const auto* item : found)
                 expect (item->fileOrIdentifier != "APEX::C4" && item->fileOrIdentifier != "APEX::TuneLive", "unfinished C4 and legacy Tune Live remain hidden");
