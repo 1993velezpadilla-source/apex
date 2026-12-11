@@ -1072,13 +1072,18 @@ private:
                     auto file = url.getLocalFile();
                     if (file.existsAsFile()) { files.add(file); continue; }
                 }
-                auto name = juce::File::createLegalFileName(url.getFileName());
+                auto document = juce::AndroidDocument::fromDocument(url);
+                auto name = juce::File::createLegalFileName(document.getInfo().getName());
+                if (name.isEmpty())
+                    name = juce::File::createLegalFileName(url.getFileName());
                 auto folder = root.getChildFile(juce::Uuid().toString());
                 if (name.isEmpty() || !folder.createDirectory().wasOk())
                 { ++failures; continue; }
                 auto file = folder.getChildFile(name);
-                auto input = url.createInputStream(juce::URL::InputStreamOptions(
-                    juce::URL::ParameterHandling::inAddress));
+                auto input = document.createInputStream();
+                if (input == nullptr)
+                    input = url.createInputStream(juce::URL::InputStreamOptions(
+                        juce::URL::ParameterHandling::inAddress));
                 bool ok = false;
                 if (input != nullptr)
                 {
