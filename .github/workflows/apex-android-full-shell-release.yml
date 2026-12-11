@@ -315,3 +315,5 @@ jobs:
           path: android-full-shell-diagnostics/
           if-no-files-found: warn
           retention-days: 14
+
+# Android release build for merged Evo 6.
