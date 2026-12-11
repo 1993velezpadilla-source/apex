@@ -2,6 +2,10 @@
 #include <cmath>
 #include <iostream>
 
+#if defined(__ANDROID__) && !JUCE_ANDROID
+ #error "The NDK import probe must compile the real JUCE_ANDROID reader path"
+#endif
+
 // Uses the actual APEX reader registration and real codec implementations.
 // Windows runs additionally exercise its native M4A/AAC/ALAC/WMA decoders.
 int main (int argc, char** argv)
