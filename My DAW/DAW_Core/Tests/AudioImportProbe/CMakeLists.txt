@@ -14,14 +14,16 @@ target_compile_definitions(ApexAudioImportProbe PRIVATE
 if(ANDROID)
     # Build the actual readers as a command-line NDK probe. Local filesystem
     # streams and NDK MediaCodec do not require a GUI or an Activity.
-    target_include_directories(ApexAudioImportProbe PRIVATE "${JUCE_ROOT}/modules")
+    target_include_directories(ApexAudioImportProbe PRIVATE "${JUCE_ROOT}/modules"
+        "${CMAKE_ANDROID_NDK}/sources/android/cpufeatures")
     target_compile_definitions(ApexAudioImportProbe PRIVATE
         JUCE_ANDROID=1 JUCE_ANDROID_API_VERSION=26 JUCE_USE_MP3AUDIOFORMAT=1)
     target_sources(ApexAudioImportProbe PRIVATE
         "${JUCE_ROOT}/modules/juce_core/juce_core.cpp"
         "${JUCE_ROOT}/modules/juce_core/juce_core_CompilationTime.cpp"
         "${JUCE_ROOT}/modules/juce_audio_basics/juce_audio_basics.cpp"
-        "${JUCE_ROOT}/modules/juce_audio_formats/juce_audio_formats.cpp")
+        "${JUCE_ROOT}/modules/juce_audio_formats/juce_audio_formats.cpp"
+        "${CMAKE_ANDROID_NDK}/sources/android/cpufeatures/cpu-features.c")
     target_link_libraries(ApexAudioImportProbe PRIVATE android log mediandk z dl)
 else()
     target_link_libraries(ApexAudioImportProbe PRIVATE juce::juce_audio_formats)
