@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from create_audio_import_fixtures import create_fixtures
 
 
 def main():
@@ -21,36 +22,7 @@ def main():
     sdk = args.juce.resolve()
     with tempfile.TemporaryDirectory(prefix="apex-audio-import-") as directory:
         root = Path(directory)
-        rows = []
-
-        def fixture(name, rate, channels, codec, container, duration=6):
-            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-                            f"sine=frequency=437:sample_rate={rate}:duration={duration}", "-ac", str(channels),
-                            "-c:a", codec, "-f", container, "-y", str(root / name)], check=True)
-            decoded_rate = 48000 if codec == "libopus" else rate
-            rows.append(f"{name}\t{decoded_rate}\t{channels}\t{duration}\t1152\n")
-
-        for channels in (1, 2):
-            for extension, codec, container in (("wav", "pcm_s16le", "wav"), ("wave", "pcm_f32le", "wav"),
-                    ("aiff", "pcm_s24be", "aiff"), ("flac", "flac", "flac"), ("ogg", "libvorbis", "ogg"),
-                    ("opus", "libopus", "opus"), ("oga", "libopus", "opus"), ("mp3", "libmp3lame", "mp3")):
-                fixture(f"audio-{channels}-café.{extension}", 48000, channels, codec, container)
-        fixture("WhatsApp PTT voice note.opus", 16000, 1, "libopus", "opus")
-        fixture("voice-note-renamed.ogg", 48000, 1, "libopus", "opus")
-        fixture("voice-note-no-extension", 48000, 1, "libopus", "opus")
-        fixture("instrumental-lsf.mp3", 22050, 2, "libmp3lame", "mp3")
-        fixture("INSTRUMENTAL.WAV", 44100, 2, "pcm_s24le", "wav")
-        fixture("audio-file-without-extension", 44100, 1, "pcm_s16le", "wav")
-        if sys.platform == "win32":
-            for channels in (1, 2):
-                fixture(f"voice-{channels}.m4a", 44100, channels, "aac", "ipod")
-                fixture(f"voice-{channels}.aac", 48000, channels, "aac", "adts")
-                fixture(f"voice-{channels}-lossless.m4a", 44100, channels, "alac", "ipod")
-                fixture(f"voice-{channels}.wma", 44100, channels, "wmav2", "asf")
-        (root / "fixtures.tsv").write_text("".join(rows), encoding="utf-8")
-        for extension in ("mp3", "wav", "opus", "ogg", "m4a", "aac"):
-            (root / f"empty.{extension}").touch()
-            (root / f"invalid.{extension}").write_bytes(b"This is not an audio file.\n" * 512)
+        create_fixtures(root, "windows" if sys.platform == "win32" else "portable", long=True)
 
         binary = args.binary.resolve() if args.binary else root / "ApexAudioImportProbe"
         if args.binary is None:

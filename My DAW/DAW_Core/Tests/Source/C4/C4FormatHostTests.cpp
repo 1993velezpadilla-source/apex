@@ -231,14 +231,14 @@ private:
             expect (tune != nullptr, "unified native host must create Tune Live: " + error);
             if (tune != nullptr)
             {
-                expect (dynamic_cast<APEX::TuneLive::Processor*> (tune.get()) != nullptr,
-                        "host created the real Tune Live processor");
+                expect (dynamic_cast<apex::v3::native::Processor*> (tune.get()) != nullptr,
+                        "host created the selected Evo 6 processor");
                 expectEquals (tune->getNumParameters(),
-                              static_cast<int> (APEX::TuneLive::Processor::kNumParams),
+                              8,
                               "all native parameters are hosted");
                 tune->prepareToPlay (48000.0, 128);
-                expectEquals (tune->getLatencySamples(), 1920,
-                              "production native Tune Live reports honest 40-ms plugin PDC");
+                expectEquals (tune->getLatencySamples(), 1200,
+                              "Evo 6 reports its measured 25-ms plugin PDC at 48 kHz");
 
                 // Verify all native parameter IDs are discoverable by the
                 // existing APEX automation-binding mechanism. This tests
@@ -247,13 +247,26 @@ private:
                 for (auto* parameter : tune->getParameters())
                     if (dynamic_cast<juce::AudioProcessorParameterWithID*> (parameter))
                         ++tagged;
-                expectEquals (tagged, static_cast<int> (APEX::TuneLive::Processor::kNumParams),
+                expectEquals (tagged, 8,
                               "APEX automation finds IDs on every Tune Live parameter");
 
                 // Persist a host-created instance into project-style
                 // binary state and reopen into an independent instance.
-                auto* amount = tune->getParameters()[APEX::TuneLive::Processor::kAmount];
-                amount->setValueNotifyingHost (0.735f);
+                const auto findParameter = [](juce::AudioProcessor& processor, const juce::String& id)
+                    -> juce::AudioProcessorParameterWithID*
+                {
+                    for (auto* parameter : processor.getParameters())
+                        if (auto* named = dynamic_cast<juce::AudioProcessorParameterWithID*>(parameter))
+                            if (named->paramID == id) return named;
+                    return nullptr;
+                };
+                const juce::StringArray ids { "retune", "humanize", "flex", "a4", "range", "key", "noteMask", "scale" };
+                for (const auto& id : ids)
+                    expect(findParameter(*tune, id) != nullptr, "Evo 6 automation parameter exists: " + id);
+                auto* retune = findParameter(*tune, "retune");
+                expect(retune != nullptr, "saved setting uses the stable retune ID");
+                if (retune == nullptr) return;
+                retune->setValueNotifyingHost (0.735f);
                 juce::MemoryBlock projectState;
                 tune->getStateInformation (projectState);
                 expect (projectState.getSize() > 0, "host obtains session state");
@@ -267,10 +280,17 @@ private:
                 {
                     reopen->setStateInformation (projectState.getData(),
                                                  static_cast<int> (projectState.getSize()));
-                    expectWithinAbsoluteError (
-                        reopen->getParameters()[APEX::TuneLive::Processor::kAmount]->getValue(),
-                        0.735f, 1.0e-4f,
-                        "correction amount survives a real host session reload");
+                    expect(dynamic_cast<apex::v3::native::Processor*>(reopen.get()) != nullptr,
+                           "legacy host identity reopens the selected Evo 6 processor");
+                    for (const auto& id : ids)
+                    {
+                        auto* before = findParameter(*tune, id);
+                        auto* after = findParameter(*reopen, id);
+                        expect(before != nullptr && after != nullptr, "restored automation ID: " + id);
+                        if (before != nullptr && after != nullptr)
+                            expectWithinAbsoluteError(after->getValue(), before->getValue(), 1.0e-4f,
+                                "Evo 6 setting survives host state reload: " + id);
+                    }
                 }
             }
         }

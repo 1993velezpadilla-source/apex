@@ -409,7 +409,7 @@ public:
             else if (bytes >= 4 && std::memcmp(signature.data(), "OggS", 4) == 0)
                 sniffed = std::make_unique<juce::OggVorbisAudioFormat>();
            #endif
-           #if JUCE_USE_MP3AUDIOFORMAT && !JUCE_WINDOWS
+           #if JUCE_USE_MP3AUDIOFORMAT && !JUCE_WINDOWS && !JUCE_ANDROID
             else if (bytes >= 3 && (std::memcmp(signature.data(), "ID3", 3) == 0
                 || (static_cast<unsigned char>(signature[0]) == 0xff
                     && (static_cast<unsigned char>(signature[1]) & 0xe0) == 0xe0)))
@@ -440,11 +440,13 @@ public:
 void registerFormats(juce::AudioFormatManager& formats)
 {
     formats.clearFormats();
-   #if JUCE_WINDOWS
+   #if JUCE_WINDOWS || JUCE_ANDROID
     // Preserve the standard lossless/Vorbis readers. Compressed Windows media
-    // goes through our Media Foundation reader, which decodes once and seeks
-    // by PCM frame. The legacy WMVCore reader returns different PCM after a
+    // uses Media Foundation (Windows) or MediaCodec (Android), then seeks
+    // by decoded PCM frame. The legacy WMVCore reader returns different PCM after a
     // seek and overestimates some MP3 lengths (native regression #7708).
+    // Android portable MP3 also rejected a real instrumental after opening
+    // it successfully; use its platform decoder instead of that reader.
     formats.registerFormat(new juce::WavAudioFormat(), true);
     formats.registerFormat(new juce::AiffAudioFormat(), false);
     #if JUCE_USE_FLAC
