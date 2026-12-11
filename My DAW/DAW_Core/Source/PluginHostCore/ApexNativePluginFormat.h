@@ -11,6 +11,7 @@
 #include "../DelayCore/ApexBubblegumDelayProcessor.h"
 #include "../ReverieCore/ApexReverieProcessor.h"
 #include "../TuneLiveCore/ApexTuneLiveProcessor.h"
+#include "../../../../Research/LiveTuneV3/Native/ApexLiveTuneV3ResearchProcessor.h"
 
 namespace DAW {
 
@@ -52,6 +53,13 @@ public:
                 || (desc.uniqueId == Tune::kTrackingUniqueId && desc.fileOrIdentifier == Tune::kTrackingIdentifier));
     }
 
+    static bool isEvo6Description(const juce::PluginDescription& d)
+    {
+        return d.pluginFormatName.equalsIgnoreCase(kFormatName)
+            && d.uniqueId == apex::v3::native::Processor::uniqueId
+            && d.fileOrIdentifier == apex::v3::native::Processor::identifier;
+    }
+
     juce::String getName() const override { return kFormatName; }
 
     void findAllTypesForFile (juce::OwnedArray<juce::PluginDescription>& results,
@@ -87,10 +95,10 @@ public:
         APEX::Reverie::Processor reveriePrototype;
         reveriePrototype.fillInPluginDescription(reverie);
         results.add(new juce::PluginDescription(reverie));
-        // Only the zero-PDC Tracking engine is offered for new inserts.
-        // Keep Studio's original identity in the restoration factory below.
-        results.add (new juce::PluginDescription (
-            createTuneLiveDescription (APEX::TuneLive::Processor::Engine::Tracking)));
+        juce::PluginDescription evo6;
+        apex::v3::native::Processor evo6Prototype;
+        evo6Prototype.fillInPluginDescription(evo6);
+        results.add(new juce::PluginDescription(evo6));
     }
 
     /** The manager matches on getName() AND this predicate; accept every
@@ -108,7 +116,8 @@ public:
             || fileOrIdentifier == APEX::Delay::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::TuneLive::Processor::kFileOrIdentifier
-            || fileOrIdentifier == APEX::TuneLive::Processor::kTrackingIdentifier;
+            || fileOrIdentifier == APEX::TuneLive::Processor::kTrackingIdentifier
+            || fileOrIdentifier == apex::v3::native::Processor::identifier;
     }
 
     juce::String getNameOfPluginFromIdentifier (const juce::String& fileOrIdentifier) override
@@ -135,6 +144,8 @@ public:
             return APEX::TuneLive::Processor::kPluginName;
         if (fileOrIdentifier == APEX::TuneLive::Processor::kTrackingIdentifier)
             return APEX::TuneLive::Processor::kTrackingName;
+        if (fileOrIdentifier == apex::v3::native::Processor::identifier)
+            return "APEX Live Tune V3";
         return {};
     }
 
@@ -164,7 +175,7 @@ public:
             || (desc.uniqueId == APEX::Reverie::Processor::kUniqueId
                 && desc.pluginFormatName.equalsIgnoreCase(kFormatName)
                 && desc.fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier)
-            || isTuneLiveDescription (desc);
+            || isTuneLiveDescription (desc) || isEvo6Description(desc);
     }
 
     bool canScanForPlugins() const override { return false; }
@@ -227,6 +238,8 @@ protected:
                 && description.pluginFormatName.equalsIgnoreCase(kFormatName)
                 && description.fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier)
                 instance = std::make_unique<APEX::Reverie::Processor>();
+            else if (isEvo6Description(description))
+                instance = std::make_unique<apex::v3::native::Processor>();
             else if (isTuneLiveDescription (description))
             {
                 using Tune = APEX::TuneLive::Processor;
