@@ -202,9 +202,9 @@ private:
             juce::OwnedArray<juce::PluginDescription> found;
             formats.findFormatByName ("APEX Native")->findAllTypesForFile (
                 found, "APEX::C4");
-            expectEquals (found.size(), 9,
-                          "discover G10, EQ, Opto 2A, Precision C, Limiter, Precision G, Delay, Reverie and one Tune Live insert");
-            if (found.size() == 9)
+            expectEquals (found.size(), 10,
+                          "discover G10, EQ, Opto 2A, Precision C, Limiter, Precision G, Delay, Reverie one Tune Live insert and Preamp");
+            if (found.size() == 10)
             {
                 expectEquals (found[0]->fileOrIdentifier, juce::String ("APEX::G10"));
                 expectEquals (found[1]->fileOrIdentifier, juce::String (
