@@ -99,13 +99,24 @@ def dismiss_known_startup():
     def cb(h,_):
         if not u.IsWindowVisible(h):return True
         for c in children(h):
-            if c['caption'] in ('Still Evaluating','Still evaluating'):
+            if c['caption'].replace('&','').lower().startswith('still evaluating'):
                 u.SendMessageW(c['hwnd'],0x00F5,0,0)
         return True
     u.EnumWindows(cb,0)
 report={'source_url':'https://www.mediafire.com/file/lesesf5dftbe8nc/reaperp.zip/file','source_zip_sha256':source_sha,'reaper_exe_sha256':hashlib.sha256(exe.read_bytes()).hexdigest(),'external_fixture_sha256':vsha,'cases':[]}
+(OUT/'source-identity.json').write_text(json.dumps(report,indent=2))
+def observed_windows():
+    out=[]
+    @CALLBACK
+    def cb(h,_):
+        if u.IsWindowVisible(h):
+            b=C.create_unicode_buffer(256);u.GetClassNameW(W.HWND(h),b,len(b))
+            out.append({'class':b.value,'title':title(h)[:120],
+                        'controls':[c['caption'] for c in children(h) if c['caption']][:30]})
+        return True
+    u.EnumWindows(cb,0);return out
 env=dict(os.environ,APEX_REAPER_GUI_AUDIT=str(ROOT).replace('\\','/'))
-p=subprocess.Popen([str(exe),'-newinst','-nosplash','-ignoreerrors','-cfgfile',str(ini),str(lua)],env=env,cwd=exe.parent)
+p=subprocess.Popen([str(exe),'-newinst','-new','-nosplash','-ignoreerrors','-cfgfile',str(ini),str(lua)],env=env,cwd=exe.parent)
 try:
     for index in range(1,4):
         deadline=time.time()+120;s={}
@@ -136,5 +147,6 @@ try:
     (OUT/'measurements.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
     print(json.dumps({'status':'REAPER_REAL_GUI_CAPTURED','version':report['reaper_version'],'fx_count':3,'resize_cases':len(report['cases']),'source_zip_sha256':source_sha}))
 finally:
+    (OUT/'startup-windows.json').write_text(json.dumps({'process_exit':p.poll(),'state':s if 's' in locals() else {},'windows':observed_windows()},indent=2))
     if p.poll() is None:p.terminate()
     # Only sanitized screenshots/metrics in OUT are uploaded, never the package.
