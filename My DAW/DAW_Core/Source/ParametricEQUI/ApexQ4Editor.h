@@ -832,7 +832,7 @@ public:
             const auto readout = metering
                 ? juce::String (db >= 0.0f ? "+" : "")
                     + juce::String (db, 1) + " dB"
-                : juce::String ("— dB");
+                : juce::String ("-- dB");
             g.drawFittedText (readout, dynamicPanel_.getRight() - 133,
                 dynamicPanel_.getY() + 6, 75, 22,
                 juce::Justification::centredRight, 1);
@@ -1646,6 +1646,7 @@ private:
                 }
             }
             g.setFont (juce::FontOptions (10.0f));
+            g.setColour (juce::Colour (0xffe0e7ed));
             g.drawFittedText (slider.getTitle(), x, y + h - 15, w, 14,
                               juce::Justification::centred, 1);
         }
@@ -1817,7 +1818,8 @@ private:
                 // reference, without changing any saved automation value.
                 const auto displayDb = -parameter->fromNormalised (
                     static_cast<float> (1.0 - uiValue));
-                return juce::String (displayDb >= 0.0f ? "+" : "")
+                if (std::abs (displayDb) < 0.05f) return juce::String ("0.0 dB");
+                return juce::String (displayDb > 0.0f ? "+" : "")
                     + juce::String (displayDb, 1) + " dB";
             }
             return parameter->getText (static_cast<float> (uiValue), 0);
@@ -2365,9 +2367,9 @@ private:
                 && (lastDynamicActiveMask_ & (1u << selected_)) != 0;
             gain_.measuredDb = dynamicGainDbDisplay_[
                 static_cast<std::size_t> (selected_)];
-            dynamic_.setButtonText (isDynamic ? "Dyn •" : "Dyn");
+            dynamic_.setButtonText (isDynamic ? "Dyn on" : "Dyn");
             const bool automatic = param (dynamicAutoThresholdParameterIndex (selected_))->getBool();
-            dynAuto_.setButtonText (automatic ? "Auto ✓" : "Auto");
+            dynAuto_.setButtonText (automatic ? "Auto on" : "Auto");
             dynToggle_.setButtonText (isDynamic ? "DYN ON" : "DYN OFF");
             dynSpectral_.setButtonText (
                 param (spectralBandParameterIndex (selected_))->getBool()
@@ -2858,7 +2860,7 @@ private:
             else if (item.isSeparator) section.clear();
             else if (item.isEnabled && item.itemID > 0)
                 rows.push_back ({item.itemID, item.text, item.isTicked
-                    ? (section.isEmpty() ? juce::String ("Selected") : section + " · Selected")
+                    ? (section.isEmpty() ? juce::String ("Selected") : section + " / Selected")
                     : section, false});
         }
         juce::Component::SafePointer<ApexQ4Editor> owner (this);
@@ -2889,7 +2891,7 @@ private:
         menu.addItem (13, "Smooth - 1/9 octave", true,
                       spectrumSmoothingOctaves_ >= 1.0 / 13.0);
         menu.addSeparator();
-        menu.addSectionHeader ("CAPTURE — DISPLAY ONLY");
+        menu.addSectionHeader ("CAPTURE / DISPLAY ONLY");
         menu.addItem (21, "Freeze measured FFT", spectrumReady_,
                       analyzerFrozen_);
         menu.addItem (22, "Peak hold (real FFT maxima)",
@@ -3045,7 +3047,7 @@ private:
         menu.addItem (1, "Band-limited (follow this EQ band)", true, filter);
         menu.addItem (2, "Full-band (wideband key)", true, ! filter);
         menu.addSeparator();
-        menu.addSectionHeader ("DETECTOR SOURCE — SHARED ACROSS BANDS");
+        menu.addSectionHeader ("DETECTOR SOURCE / SHARED ACROSS BANDS");
         menu.addItem (3, "Internal program signal", true, ! ext);
         menu.addItem (4, "External sidechain bus", true, ext);
         menu.addSeparator();
