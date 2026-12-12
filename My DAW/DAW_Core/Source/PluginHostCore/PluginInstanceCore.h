@@ -743,8 +743,6 @@ public:
                 {
                     if(audio&&lastScale_!=1.0f){safelySetEditorScale(audio,1.0f);lastScale_=1.0f;}
                     auto requested=juce::Rectangle<int>(0,0,area.getWidth(),area.getHeight());
-                    if(audio)if(auto* c=audio->getConstrainer())
-                        c->checkBounds(requested,audio->getBounds(),{0,0,100000,100000},false,false,true,true);
                     safelySetEditorBounds(editor_.get(),requested.withPosition(0,0));
                 }
                 const auto logicalW=editorResizable_?editor_->getWidth():nativeEditorW_;
