@@ -115,7 +115,13 @@ public:
         const int rows=portrait?3:2;
         const int toggleRows=portrait?2:1;
         const int hero=juce::jlimit(40,120,area.getHeight()-50-rows*82-toggleRows*44-22);
-        visual_=area.removeFromTop(hero);area.removeFromTop(5);
+        if(!portrait && getHeight()<380)
+        {
+            // Integrate the timing display into the wide header so the host's
+            // own toolbar never forces the parameter hit areas to shrink.
+            visual_={350,3,std::max(1,getWidth()-436),40};
+        }
+        else {visual_=area.removeFromTop(hero);area.removeFromTop(5);}
         auto selectors=area.removeFromTop(44);
         const int cw=selectors.getWidth()/3;
         sync_.setBounds(selectors.removeFromLeft(cw).reduced(2,0));

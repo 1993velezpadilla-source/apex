@@ -134,12 +134,12 @@ public:
     void paint(juce::Graphics& g) override
     {
         using namespace APEX::SpaceUI;
-        header(g,{0,0,getWidth(),48},"Reverie");
+        header(g,{0,0,getWidth(),getHeight()<360?40:48},"Reverie");
         text(g,"SPACE",mode_.getBounds().withHeight(16).translated(0,-17),10,muted());
         text(g,"COLOR",era_.getBounds().withHeight(16).translated(0,-17),10,muted());
         surface(g,visual_);
-        text(g,"REVERB ENVELOPE",visual_.reduced(12).withHeight(16),9,muted());
-        auto plot=visual_.reduced(14,8).withTrimmedTop(18).toFloat();
+        if(visual_.getHeight()>60)text(g,"REVERB ENVELOPE",visual_.reduced(12).withHeight(16),9,muted());
+        auto plot=visual_.reduced(14,6).withTrimmedTop(visual_.getHeight()>60?18:0).toFloat();
         if(plot.getHeight()>8)
         {
             const float pre=std::min(.24f,processor_.floatAt(2).get()/1000.f);
@@ -165,7 +165,7 @@ public:
     void resized() override
     {
         const bool portrait=getWidth()<580;
-        auto area=getLocalBounds().reduced(10,0);area.removeFromTop(52);
+        auto area=getLocalBounds().reduced(10,0);area.removeFromTop(getHeight()<360?44:52);
         auto selectors=area.removeFromTop(62);selectors.removeFromTop(17);
         const int bw=64,gap=8;
         const int cw=(selectors.getWidth()-bw-2*gap)/2;

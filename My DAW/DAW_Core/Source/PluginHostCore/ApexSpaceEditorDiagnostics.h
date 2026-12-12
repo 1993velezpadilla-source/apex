@@ -38,7 +38,7 @@ inline bool writeSpaceEditorFrames(const juce::File& folder)
         }
         juce::MemoryBlock before;
         processor->getStateInformation(before);
-        for(const auto size:{juce::Point<int>{320,568},{350,680},{740,340},{900,450},{1000,600},{1280,720}})
+        for(const auto size:{juce::Point<int>{320,568},{350,680},{740,300},{740,306},{740,340},{900,450},{1000,600},{1280,720}})
         {
             editor->setSize(size.x,size.y);
             std::vector<juce::Rectangle<int>> targets;
