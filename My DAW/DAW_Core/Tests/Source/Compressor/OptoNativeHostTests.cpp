@@ -173,12 +173,8 @@ public:
                             // (before-pulse vs after-pulse production paint).
                             // A cosmetically plausible but frozen EQ screenshot
                             // must fail this gate.
-                            juce::Image dormant(juce::Image::ARGB,1080,740,true,
-                                                juce::SoftwareImageType{});
-                            {
-                                juce::Graphics graph(dormant);
-                                c3Editor->paint(graph);
-                            }
+                            c3Editor->setSize(1080,740);
+                            auto dormant=c3Editor->createComponentSnapshot(c3Editor->getLocalBounds());
                             juce::AudioBuffer<float> meterDrive(2,128);
                             for(int block=0;block<440;++block)
                             {
@@ -195,15 +191,11 @@ public:
                             }
                             // Measure changed LIVE meter pixels in the central
                             // graph. No random decoration qualifies as audio.
-                            juce::Image active(juce::Image::ARGB,1080,740,true,
-                                               juce::SoftwareImageType{});
-                            {
-                                juce::Graphics graph(active);
-                                c3Editor->paint(graph);
-                            }
+                            auto active=c3Editor->createComponentSnapshot(c3Editor->getLocalBounds());
                             int changedTimelinePixels=0;
-                            for(int y=79;y<283;y+=4)
-                                for(int x=64;x<948;x+=4)
+                            const auto liveLayout=APEX::PrecisionC3::UI::Layout::make(1068,740,false);
+                            for(int y=liveLayout.plot.y;y<liveLayout.plot.bottom();y+=3)
+                                for(int x=liveLayout.plot.x;x<liveLayout.plot.x+liveLayout.plot.w;x+=3)
                                     if(dormant.getPixelAt(x,y)!=active.getPixelAt(x,y))
                                         ++changedTimelinePixels;
                             expect(changedTimelinePixels > 60,
@@ -216,27 +208,34 @@ public:
                             const int gainIndex=APEX::PrecisionC3::SC2Gain;
                             auto& gainParam=native->getC3Parameter(gainIndex);
                             const float oldGain=gainParam.getValue();
-                            juce::Image flatFilter(juce::Image::ARGB,1080,740,true,
-                                                  juce::SoftwareImageType{});
-                            {
-                                juce::Graphics before(flatFilter);
-                                c3Editor->paint(before);
-                            }
+                            auto findNamed=[&](auto&& self,juce::Component& parent,const juce::String& name)->juce::Component* {
+                                if(parent.getName()==name)return &parent;
+                                for(int i=0;i<parent.getNumChildComponents();++i)
+                                    if(auto* c=self(self,*parent.getChildComponent(i),name))return c;
+                                return nullptr;
+                            };
+                            auto* scButton=dynamic_cast<juce::TextButton*>(findNamed(findNamed,*c3Editor,"C3 SIDECHAIN PANEL"));
+                            expect(scButton!=nullptr,"Responsive detector panel has a real disclosure control");
+                            if(scButton&&scButton->onClick)scButton->onClick();
+                            auto* viewport=dynamic_cast<juce::Viewport*>(c3Editor->getChildComponent(0));
+                            // The editor owns a JUCE resize corner too: locate the viewport by type.
+                            for(int i=0;i<c3Editor->getNumChildComponents();++i)
+                                if(auto* v=dynamic_cast<juce::Viewport*>(c3Editor->getChildComponent(i)))viewport=v;
+                            expect(viewport!=nullptr,"Responsive editor exposes vertical viewport");
+                            if(viewport)viewport->setViewPosition(0,100000);
+                            auto flatFilter=c3Editor->createComponentSnapshot(c3Editor->getLocalBounds());
                             gainParam.setValue(gainParam.toNormalised(14.0f));
-                            juce::Image hotFilter(juce::Image::ARGB,1080,740,true,
-                                                 juce::SoftwareImageType{});
-                            {
-                                juce::Graphics after(hotFilter);
-                                c3Editor->paint(after);
-                            }
+                            auto hotFilter=c3Editor->createComponentSnapshot(c3Editor->getLocalBounds());
                             int movedEqPixels=0;
-                            for(int y=541;y<636;y+=2)
-                                for(int x=179;x<1000;x+=3)
+                            for(int y=0;y<hotFilter.getHeight();y+=2)
+                                for(int x=0;x<hotFilter.getWidth();x+=3)
                                     if(flatFilter.getPixelAt(x,y)!=hotFilter.getPixelAt(x,y))
                                         ++movedEqPixels;
                             expect(movedEqPixels>28,
                                 "Bell 2 gain must visibly redraw the real six-filter EQ curve");
                             gainParam.setValue(oldGain);
+                            if(scButton&&scButton->onClick)scButton->onClick();
+                            if(viewport)viewport->setViewPosition(0,0);
                             expectEquals(native->getParameters().size(),
                                          (int)APEX::PrecisionC3::ParameterCount);
                             constexpr int bellOffsets[] = {
@@ -251,8 +250,13 @@ public:
                                         "All six-filter controls have stable host IDs");
                             }
 
-                            expect(c3Editor->getNumChildComponents() >= 25,
-                                   "one production GUI must expose actual host-bound controls");
+                            auto countChildren=[](auto&& self,juce::Component& parent)->int {
+                                int count=parent.getNumChildComponents();
+                                for(int i=0;i<parent.getNumChildComponents();++i)count+=self(self,*parent.getChildComponent(i));
+                                return count;
+                            };
+                            expect(countChildren(countChildren,*c3Editor)>=25,
+                                   "production viewport must retain the actual nested host-bound controls");
 
                             const auto outDir = juce::File::getCurrentWorkingDirectory()
                                 .getChildFile("evidence")
@@ -266,45 +270,15 @@ public:
                                 auto* actualEditor=selectedEditor!=nullptr
                                     ? selectedEditor : c3Editor.get();
                                 actualEditor->setSize(width,height);
-                                juce::Image image(juce::Image::ARGB,width,height,true,
-                                                  juce::SoftwareImageType{});
-                                juce::Graphics graphics(image);
-                                actualEditor->paint(graphics);
-                                // Headless CI has no window peer. The previous
-                                // renderer painted only direct children, which
-                                // dropped Slider value Labels, ComboBox selected
-                                // text and other nested JUCE components.
-                                // Paint each production component recursively,
-                                // preserving local transforms and clip bounds.
-                                // This is not an invented GUI mockup.
-                                auto paintDescendants =
-                                    [&](auto&& self,juce::Component& parent,
-                                        juce::Graphics& g)->void
-                                {
-                                    for(int i=0;i<parent.getNumChildComponents();++i)
-                                    {
-                                        auto* child=parent.getChildComponent(i);
-                                        if(child==nullptr || !child->isVisible())
-                                            continue;
-                                        const auto bounds=child->getBounds();
-                                        juce::Graphics::ScopedSaveState state(g);
-                                        g.reduceClipRegion(bounds);
-                                        g.addTransform(juce::AffineTransform::translation(
-                                            (float)bounds.getX(),(float)bounds.getY()));
-                                        child->paint(g);
-                                        self(self,*child,g);
-                                        child->paintOverChildren(g);
-                                    }
-                                };
-                                paintDescendants(paintDescendants,*actualEditor,graphics);
-                                actualEditor->paintOverChildren(graphics);
+                                auto image=actualEditor->createComponentSnapshot(actualEditor->getLocalBounds());
                                 if(filename.containsIgnoreCase("upward"))
                                 {
                                     // Green segments must originate from the
                                     // production JUCE paint() and DSP history.
                                     int greenPixels=0;
-                                    for(int y=85;y<283;++y)
-                                        for(int x=55;x<940;++x)
+                                    const auto layout=APEX::PrecisionC3::UI::Layout::make(width-12,height,false);
+                                    for(int y=layout.plot.y;y<std::min(image.getHeight(),layout.plot.bottom());++y)
+                                        for(int x=layout.plot.x;x<std::min(image.getWidth(),layout.plot.x+layout.plot.w);++x)
                                         {
                                             const auto pixel=image.getPixelAt(x,y);
                                             if(pixel.getGreen()>pixel.getRed()+45
