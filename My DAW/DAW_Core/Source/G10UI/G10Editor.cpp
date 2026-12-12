@@ -498,10 +498,16 @@ void G10Editor::resized()
     if (content_ == nullptr || inputMeter_ == nullptr) return;
     viewport_.setBounds (getLocalBounds());
     const bool stacked = getWidth() < 600;
-    const int minimumHeight = stacked ? 590 : 300;
-    const int h = juce::jmax (getHeight(), minimumHeight);
-    const int scrollbar = h > getHeight() ? viewport_.getScrollBarThickness() : 0;
-    content_->setBounds (0, 0, juce::jmax (1, getWidth() - scrollbar), h);
+    int h = juce::jmax (getHeight(), stacked ? 590 : 300);
+    int w = getWidth() - (h > getHeight() ? viewport_.getScrollBarThickness() : 0);
+    // A scrollbar can move a host just below the five-column breakpoint.
+    // Resolve that width before choosing the minimum height for its rows.
+    if (w < 600)
+    {
+        h = juce::jmax (getHeight(), 590);
+        w = getWidth() - (h > getHeight() ? viewport_.getScrollBarThickness() : 0);
+    }
+    content_->setBounds (0, 0, juce::jmax (1, w), h);
     contentScale_ = 1.0f;
     layoutContent();
 }

@@ -298,7 +298,7 @@ public:
         gain->setValueNotifyingHost (gain->getValueForText ("4.5"));
         const std::pair<int,int> sizes[] {
             {393,715}, {360,640}, {320,590}, {740,300}, {852,340},
-            {1000,612}, {1400,900}, {700,700}, {1500,918}, {300,260}
+            {1000,612}, {1400,900}, {700,700}, {1500,918}, {300,260}, {600,260}, {605,260}, {600,300}, {610,260}
         };
         for (const auto& size : sizes)
         {
@@ -310,7 +310,7 @@ public:
             expect (content->getWidth() <= size.first && content->getWidth() >= size.first - 12,
                     "content uses the available width");
             expect (content->getHeight() >= size.second, "tall portrait has no letterbox");
-            const bool stacked = size.first < 600;
+            const bool stacked = content->getWidth() < 600;
             auto* first = g10->getBandFader (0);
             auto* sixth = g10->getBandFader (5);
             expect (stacked ? sixth->getY() > first->getY() : sixth->getY() == first->getY(),

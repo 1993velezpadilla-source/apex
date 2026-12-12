@@ -17,12 +17,14 @@ value through balanced JUCE host gestures, clamped to the real band range.
 ## Focused verification
 
 The actual JUCE 8.0.12 G10 editor and G10.EditorHook regression suite were built
-and run on Linux with GCC/C++17. Result: **1,290 passed, zero failures**.
+and run on Linux with GCC/C++17. Result: **1,614 passed, zero failures**.
 The suite covers responsive containment and independent hit regions at
 393x715, 360x640, 320x590, 740x300, 852x340, 1000x612, 1400x900, 700x700,
-1500x918 and 300x260. It also exercises gain preservation while resizing,
+1500x918, 300x260, 600x260, 605x260, 600x300 and 610x260. It also exercises gain preservation while resizing,
 relative drag without a touch-down jump, neighbour isolation, unity reset,
-numeric entry, invalid text and range clamping. Existing Mini EQ interaction,
+numeric entry, invalid text and range clamping. Scrollbar-induced breakpoint
+changes are covered explicitly so a 600-pixel-wide short host cannot select
+two band rows without reserving enough height for them. Existing Mini EQ interaction,
 inspector, host resize policy, FIFO visibility gate and live meter tests pass.
 
 Native component snapshots were inspected at phone portrait, phone landscape
