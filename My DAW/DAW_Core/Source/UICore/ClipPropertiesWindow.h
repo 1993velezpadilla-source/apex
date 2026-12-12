@@ -818,6 +818,7 @@ class ClipPropertiesPanel : public juce::Component,
 {
 public:
     // Callbacks set by MainComponent
+    std::function<void(const ClipID&)> onOpenVocalTune;
     std::function<void(MidiClip&)>                                   onOpenPianoRoll;
     std::function<void(Clip&, const juce::PluginDescription&)>       onOpenClipRegionPlugin;
     std::function<void(Clip&, const juce::String&)>                  onOpenActiveClipRegionPlugin;
@@ -2424,11 +2425,18 @@ private:
         for(const auto& d:filteredPlugins_)catalog.add(d);
         juce::Component::SafePointer<ClipPropertiesPanel> safe(this);
         const auto* expectedClip=clip_;
+        std::function<void()> openVocal;
+        if (dynamic_cast<AudioClip*>(clip_) && onOpenVocalTune)
+            openVocal = [safe, id = clip_->getID()]
+            {
+                if (safe && safe->clip_ && safe->clip_->getID() == id)
+                    safe->onOpenVocalTune(id);
+            };
         DAW::PluginPickerSheet::show(*this,catalog,[safe,expectedClip](const juce::PluginDescription& description){
             if(!safe||safe->clip_!=expectedClip||!safe->onOpenClipRegionPlugin)return;
             safe->onOpenClipRegionPlugin(*safe->clip_,description);
             if(safe)safe->refreshActivePlugins();
-        });
+        }, std::move(openVocal));
     }
 
     // juce::Slider::Listener

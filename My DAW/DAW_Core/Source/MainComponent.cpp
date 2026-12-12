@@ -2779,6 +2779,11 @@ MainComponent::MainComponent()
         // "Automate This Clip" (onOpenClipAutomation), which wires the same
         // callbacks and calls activateAutomationMode() itself.
 
+        clipPropertiesWindow_->getPanel().onOpenVocalTune = [this](const DAW::ClipID& id)
+        {
+            if (auto* integration = appCore_.getVocalTuneIntegrationPtr())
+                integration->openEditorForClip(id);
+        };
         clipPropertiesWindow_->getPanel().onOpenPianoRoll = [this](DAW::MidiClip& midiClip)
         {
             openPianoRollForClip(midiClip);
@@ -3460,6 +3465,7 @@ MainComponent::MainComponent()
 
     pluginSidePanel_ = std::make_unique<DAW::MixerPluginSidePanel>(appCore_.getPluginScanner());
     appendMainStartupTrace("ctor.plugin-side-panel.created");
+    pluginSidePanel_->onOpenVocalTune = [this](const DAW::TrackID& track) { chooseVocalTuneClip(track); };
     pluginSidePanel_->setTrackManager(&appCore_.getTrackManager());
 
     // Arranger, docked Mixer, and Floating Mixer all feed the same canonical
@@ -3947,6 +3953,10 @@ MainComponent::MainComponent()
 
     // Plugin browser panel - categorized FX explorer
     pluginBrowser_ = std::make_unique<DAW::PluginBrowserPanel>(appCore_.getPluginScanner());
+    pluginBrowser_->onOpenVocalTune = [this]
+    {
+        chooseVocalTuneClip(appCore_.getState().selectedTrackID.getValue().toString());
+    };
     appendMainStartupTrace("ctor.plugin-browser.created");
     auto handleBrowserPlugin = [this](const juce::PluginDescription& desc,
                                       DAW::PluginExecutionMode executionMode)
@@ -5920,6 +5930,36 @@ void MainComponent::syncFolderCollapseState()
         arrangement_->setCollapsedFolders(collapsedFolderTrackIds_);
     if (mixerPanel_)
         mixerPanel_->setCollapsedFolderBuses(collapsedFolderTrackIds_);
+}
+
+void MainComponent::chooseVocalTuneClip(const DAW::TrackID& track)
+{
+    const auto selected = appCore_.getState().selectedClipID.getValue().toString();
+    juce::StringArray ids;
+    std::vector<DAW::UI::ApexSelectionSheet::Choice> choices;
+    for (auto* clip : appCore_.getClipManager().getClipsOnTrack(track))
+    {
+        if (dynamic_cast<DAW::AudioClip*>(clip) == nullptr) continue;
+        if (clip->getID() == selected) { openVocalTuneForSelectedClip(); return; }
+        ids.add(clip->getID());
+        choices.push_back({ids.size(), clip->getName(), static_cast<DAW::AudioClip*>(clip)->getSourceFile().getFileName(), true});
+    }
+    if (ids.isEmpty())
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
+            "APEX Vocal Tune", "Select a track with a recorded or imported vocal clip.");
+        return;
+    }
+    auto open = [safe = juce::Component::SafePointer<MainComponent>(this), ids, track](int id)
+    {
+        if (!safe || id < 1 || id > ids.size()) return;
+        auto* clip = safe->appCore_.getClipManager().getClip(ids[id - 1]);
+        if (!clip || clip->getTrackID() != track) return;
+        safe->appCore_.getState().selectedClipID.setValue(clip->getID());
+        safe->openVocalTuneForSelectedClip();
+    };
+    if (ids.size() == 1) open(1);
+    else DAW::UI::ApexSelectionSheet::show(*this, "Choose vocal clip", std::move(choices), std::move(open));
 }
 
 void MainComponent::openVocalTuneForSelectedClip()

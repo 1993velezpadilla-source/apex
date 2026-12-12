@@ -12,7 +12,6 @@ namespace apex { namespace vocaltune {
 
 namespace
 {
-    constexpr int kRotaryWidth   = 80;
     constexpr int kButtonWidth   = 72;
     constexpr int kLabelHeight   = 14;
     constexpr int kEdgePadding   = 8;
@@ -139,10 +138,11 @@ void ApexTuneToolBarComponent::resized()
     auto area = getLocalBounds().reduced (kEdgePadding, 4);
 
     // ---- Buttons on the right ----------------------------------------------
-    auto right = area.removeFromRight (kButtonWidth * 3 + kControlGap * 2);
-    auto bypassArea = right.removeFromRight (kButtonWidth);
+    const int buttonWidth = juce::jlimit(42, kButtonWidth, area.getWidth() / 12);
+    auto right = area.removeFromRight (buttonWidth * 3 + kControlGap * 2);
+    auto bypassArea = right.removeFromRight (buttonWidth);
     right.removeFromRight (kControlGap);
-    auto renderArea = right.removeFromRight (kButtonWidth);
+    auto renderArea = right.removeFromRight (buttonWidth);
     right.removeFromRight (kControlGap);
     auto snapArea   = right;
 
@@ -151,11 +151,12 @@ void ApexTuneToolBarComponent::resized()
     bypassButton_.setBounds (bypassArea.reduced (0, 6));
 
     // ---- Rotaries on the left ----------------------------------------------
+    const int rootWidth = juce::jlimit(42, 58, area.getWidth() / 8);
+    const int scaleWidth = juce::jlimit(70, 128, area.getWidth() / 4);
+    const int rotaryWidth = std::max(1, (area.getWidth() - rootWidth - scaleWidth - 6*kControlGap) / 5);
     auto layoutRotary = [&] (juce::Slider& s, juce::Label& l)
     {
-        if (area.getWidth() < kRotaryWidth) return;
-
-        auto cell = area.removeFromLeft (kRotaryWidth);
+        auto cell = area.removeFromLeft (rotaryWidth);
         area.removeFromLeft (kControlGap);
 
         auto labelArea = cell.removeFromTop (kLabelHeight);
@@ -179,8 +180,8 @@ void ApexTuneToolBarComponent::resized()
         box.setBounds (cell.reduced (0, 8));
     };
 
-    layoutCombo (rootBox_,  rootLabel_,  58);
-    layoutCombo (scaleBox_, scaleLabel_, 128);
+    layoutCombo (rootBox_,  rootLabel_,  rootWidth);
+    layoutCombo (scaleBox_, scaleLabel_, scaleWidth);
 }
 
 // -----------------------------------------------------------------------------

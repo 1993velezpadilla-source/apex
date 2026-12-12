@@ -125,7 +125,7 @@ void ApexTunePianoGridComponent::paint (juce::Graphics& g)
         }
 
         // Octave label on each C
-        if (octaveC && rowH >= 9.0f)
+        if ((octaveC && rowH >= 9.0f) || rowH >= 15.f)
         {
             g.setColour (Col::VocalTune::pianoKeyLabel());
             const float fontH = juce::jlimit (8.0f, 11.0f, rowH - 2.0f);

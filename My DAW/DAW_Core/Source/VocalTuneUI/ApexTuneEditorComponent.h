@@ -17,6 +17,7 @@
 
 #include <JuceHeader.h>
 #include "../VocalTuneCore/ApexTuneTypes.h"
+#include "../PluginHostCore/ApexSpaceLookAndFeel.h"
 #include "ApexTuneToolBarComponent.h"
 #include "ApexTunePianoGridComponent.h"
 #include "ApexTunePitchTraceComponent.h"
@@ -58,6 +59,10 @@ public:
     bool keyPressed (const juce::KeyPress& key) override;
 
 private:
+    APEX::SpaceUI::LookAndFeel skin_;
+    juce::TextButton split_{"Split"}, glue_{"Glue"}, undo_{"Undo"}, zoomIn_{"+"}, zoomOut_{"-"},
+                     controls_{"Controls"}, done_{"Done"};
+    bool controlsExpanded_ = false;
     ApexTuneClipState* state_ = nullptr;
 
     std::unique_ptr<ApexTuneToolBarComponent>    toolbar_;

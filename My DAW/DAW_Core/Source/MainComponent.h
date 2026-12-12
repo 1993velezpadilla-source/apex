@@ -422,6 +422,7 @@ private:
     void hideBubblegumPanel();
     void openPianoRollForClip(DAW::MidiClip& clip);
     void openVocalTuneForSelectedClip();
+    void chooseVocalTuneClip(const DAW::TrackID& track);
     void showExportAudioDialog();
     void startAudioExport(DAW::ExportSettings settings, const juce::File& displayDestination);
     void showRecordOverwriteConfirmDialog(const std::vector<DAW::RecordArmSafetyCore::OverwriteWarning>& warnings);

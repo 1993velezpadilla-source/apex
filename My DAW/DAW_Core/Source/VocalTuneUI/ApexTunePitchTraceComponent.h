@@ -37,6 +37,8 @@ public:
     void setSourceAudio (const float* mono, int numSamples, double sampleRate);
 
     // ---- View configuration ------------------------------------------------
+    std::function<void(int, int)> onMidiRangeChanged;
+    void zoomTime(float factor);
     void setMidiRange   (int lowMidi, int highMidi);
     void setScaleInfo   (const juce::String& scaleRoot, const juce::String& scaleType);
     void setPlayheadSample (int64_t sample);
@@ -79,6 +81,8 @@ private:
     int                      sourceLen_   = 0;
     double                   sourceSr_    = 0.0;
 
+    std::vector<std::pair<float, float>> waveformBins_;
+    std::pair<float, float> peaksBetween(int64_t start, int64_t end) const;
     int lowMidi_   = 36;
     int highMidi_  = 84;
 
