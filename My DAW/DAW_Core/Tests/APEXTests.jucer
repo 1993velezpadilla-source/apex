@@ -276,6 +276,8 @@
               file="Source/G10/G10FormatHostTests.cpp"/>
         <FILE id="G10_CPP4" name="G10RtAllocationTests.cpp" compile="1" resource="0"
               file="Source/G10/G10RtAllocationTests.cpp"/>
+        <FILE id="GATE_GUI_TEST" name="PrecisionGateEditorTests.cpp" compile="1" resource="0"
+              file="Source/Gate/PrecisionGateEditorTests.cpp"/>
         <FILE id="G10_CPP5" name="G10CpuGateTests.cpp" compile="1" resource="0"
               file="Source/G10/G10CpuGateTests.cpp"/>
         <FILE id="G10_CPP6" name="G10AnalogTests.cpp" compile="1" resource="0"

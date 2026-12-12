@@ -7,6 +7,10 @@ class Engine {
  Settings s; double sr=48000; float env=0,gain=1,low[2]{},high[2]{}; int remaining=0; bool open=false;
  float coeff(float ms) const { return std::exp(-1.0f/(float(sr)*std::max(ms,0.01f)*0.001f)); }
 public:
+ // Audio-thread observations only; the processor publishes these through atomics.
+ float detectorLevel() const noexcept { return env; }
+ float appliedGain() const noexcept { return gain; }
+ bool isOpen() const noexcept { return open; }
  void setSettings(Settings v){s=v;}
  void prepare(double rate){sr=std::max(1.0,rate);reset();}
  void reset(){env=0;gain=1;remaining=0;open=false;low[0]=low[1]=high[0]=high[1]=0;}
