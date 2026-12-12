@@ -587,11 +587,11 @@ public:
             text(g,names[i],layout_.portrait?r.withTrimmedLeft(61).withTrimmedTop(34).withHeight(12)
                        :r.withTrimmedTop(c.h-20).withHeight(16).reduced(8,0),layout_.portrait?10.5f:11.0f);
         }
-        constexpr std::array<const char*,4> small{{"RANGE","HOLD","DRIVE","INPUT"}};
+        constexpr std::array<const char*,4> secondaryLabels{{"RANGE","HOLD","DRIVE","INPUT"}};
         if(detailsOpen_) for(int i=0;i<4;++i)
         {
             const auto value=processor_.getC3Parameter(i<3?kMiniParams[i]:Input).getUnits();
-            text(g,juce::String(small[i])+"  "+juce::String(value,1),box(layout_.mini[i]).withHeight(18),11.5f);
+            text(g,juce::String(secondaryLabels[i])+"  "+juce::String(value,1),box(layout_.mini[i]).withHeight(18),11.5f);
         }
         panel(g,layout_.voicing);
         text(g,"STYLE",box(layout_.style).translated(0,-20).withHeight(18),10.5f);
