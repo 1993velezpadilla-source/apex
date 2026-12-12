@@ -75,6 +75,17 @@ public:
         setColour(juce::Slider::textBoxOutlineColourId,juce::Colours::transparentBlack);
         setColour(juce::Slider::textBoxHighlightColourId,juce::Colour(0xff643c8e));
     }
+    juce::Slider::SliderLayout getSliderLayout(juce::Slider& slider) override
+    {
+        auto layout=juce::LookAndFeel_V4::getSliderLayout(slider);
+        // Short hosts retain a proper dial and place the editable value beside it.
+        if(slider.getHeight()<80 && slider.getWidth()>=128)
+        {
+            layout.sliderBounds={0,0,52,slider.getHeight()};
+            layout.textBoxBounds={52,(slider.getHeight()-22)/2,slider.getWidth()-52,22};
+        }
+        return layout;
+    }
     void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,
                           float pos,float start,float end,juce::Slider&) override
     {
