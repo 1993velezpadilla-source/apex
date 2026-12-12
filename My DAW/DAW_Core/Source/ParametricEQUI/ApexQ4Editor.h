@@ -503,6 +503,9 @@ public:
                                 BandParameterOffset::Enabled))->getBool())
                         continue;
                     const auto point = nodePoint (band);
+                    // On a narrow desktop window the touch margins may overlap
+                    // every candidate. Keep the actual node available to tap.
+                    if (candidate.contains (point)) penalty += 1000000.0f;
                     if (candidate.expanded (24).contains (point))
                         penalty += band == selected_ ? 500000.0f : 250000.0f;
                     if (band == selected_)
