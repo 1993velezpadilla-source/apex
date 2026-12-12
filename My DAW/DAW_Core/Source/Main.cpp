@@ -56,6 +56,7 @@ namespace DAW
 #include "ThemeCore/ApexPrimitives.h"
 #include "CompressorCore/ApexPrecisionCompressorProcessor.h"
 #include "PluginHostCore/PluginEditorHostDiagnostics.h"
+#include "PluginHostCore/ApexSpaceEditorDiagnostics.h"
 namespace APEX::ParametricEQ { bool writePrismEditorFrames (const juce::File&); }
 
 #include "Automation/AutomationLaneStoreCore.h"
@@ -945,7 +946,8 @@ public:
                 .getChildFile("apex-precision-c-gui");
             setApplicationReturnValue(APEX::PrecisionC3::Editor::writeDiagnosticFrames(outputDir)
                 && DAW::writePluginHostDiagnosticFrames(outputDir)
-                && APEX::ParametricEQ::writePrismEditorFrames(outputDir)?0:1);
+                && APEX::ParametricEQ::writePrismEditorFrames(outputDir)
+                && APEX::SpaceUI::writeSpaceEditorFrames(outputDir)?0:1);
             quit();return;
         }
 

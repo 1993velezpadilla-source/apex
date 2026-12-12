@@ -2,133 +2,13 @@
 // Original APEX Bubblegum GUI: dark glass + magenta/teal; no Waves assets.
 #include <JuceHeader.h>
 #include "ApexBubblegumDelayProcessor.h"
-#include "../PluginHostCore/ApexEvoEyeStamp.h"
+#include "../PluginHostCore/ApexSpaceLookAndFeel.h"
 #include <array>
 #include <cmath>
 
 namespace APEX::Delay
 {
-class DelayLookAndFeel final : public juce::LookAndFeel_V4
-{
-public:
-    void drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h,
-                          float pos, float start, float end, juce::Slider&) override
-    {
-        const float cx=x+w*0.5f, cy=y+h*0.49f;
-        const float r=0.405f*static_cast<float>(juce::jmin(w,h));
-        const auto pink=juce::Colour(0xffff55bd);
-        const auto cyan=juce::Colour(0xff37f3fa);
-        // Subtle shadow, rim light and glossy original vector dial.
-        g.setColour(juce::Colour(0x65000000));
-        g.fillEllipse(cx-r-2,cy-r+5,2*r+8,2*r+8);
-        g.setColour(juce::Colour(0xff18283d));
-        g.fillEllipse(cx-r-5,cy-r-5,2*r+10,2*r+10);
-        g.setColour(juce::Colour(0xff497394));
-        g.drawEllipse(cx-r-4,cy-r-4,2*r+8,2*r+8,1.0f);
-        const float angle=start+(end-start)*juce::jlimit(0.0f,1.0f,pos);
-        juce::Path arc;
-        arc.addCentredArc(cx,cy,r+5,r+5,0,start,angle,true);
-        g.setColour(pink.withAlpha(0.16f));
-        g.strokePath(arc,juce::PathStrokeType(10.0f));
-        g.setColour(pink);
-        g.strokePath(arc,juce::PathStrokeType(4.0f,juce::PathStrokeType::curved,
-                                             juce::PathStrokeType::rounded));
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colour(0xff465976),cx-r,cy-r,
-            juce::Colour(0xff080f20),cx+r,cy+r,false));
-        g.fillEllipse(cx-r,cy-r,2*r,2*r);
-        g.setColour(juce::Colour(0xff7793ae));
-        g.drawEllipse(cx-r+1,cy-r+1,2*r-2,2*r-2,1.25f);
-        g.setColour(pink.withAlpha(0.45f));
-        juce::Path rimShine;
-        rimShine.addCentredArc(cx,cy,r-3,r-3,0,0.28f,1.95f,true);
-        g.strokePath(rimShine,juce::PathStrokeType(1.0f));
-        const float vx=std::sin(angle), vy=-std::cos(angle);
-        g.setColour(cyan.withAlpha(0.2f));
-        g.drawLine(cx+vx*r*0.30f,cy+vy*r*0.30f,
-                   cx+vx*r*0.79f,cy+vy*r*0.79f,6.0f);
-        g.setColour(juce::Colour(0xffccfaff));
-        g.drawLine(cx+vx*r*0.32f,cy+vy*r*0.32f,
-                   cx+vx*r*0.76f,cy+vy*r*0.76f,2.8f);
-        g.setColour(cyan.withAlpha(0.19f));
-        g.fillEllipse(cx-5,cy-5,10,10);
-        g.setColour(cyan);
-        g.fillEllipse(cx-2.7f,cy-2.7f,5.4f,5.4f);
-    }
-
-    void drawComboBox(juce::Graphics& g, int w, int h, bool,
-                      int, int, int, int, juce::ComboBox&) override
-    {
-        auto box=juce::Rectangle<float>(0,0,(float)w,(float)h).reduced(1.0f);
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colour(0xff1a324b),0,0,juce::Colour(0xff071221),0,(float)h,false));
-        g.fillRoundedRectangle(box,5.5f);
-        g.setColour(juce::Colour(0xff477da6));
-        g.drawRoundedRectangle(box,5.5f,1.1f);
-        g.setColour(juce::Colour(0xff35e6ef));
-        juce::Path arrow;
-        const float ax=(float)w-16.0f,ay=(float)h*0.50f;
-        arrow.addTriangle(ax-6,ay-3,ax+6,ay-3,ax,ay+4);
-        g.fillPath(arrow);
-    }
-
-    void drawToggleButton(juce::Graphics& g, juce::ToggleButton& b,
-                          bool over, bool down) override
-    {
-        const auto rect=b.getLocalBounds().toFloat().reduced(1.0f);
-        const bool on=b.getToggleState();
-        g.setGradientFill(juce::ColourGradient(
-            on?juce::Colour(0xff37213e):juce::Colour(0xff14283d),0,0,
-            juce::Colour(0xff091424),0,rect.getBottom(),false));
-        g.fillRoundedRectangle(rect,6.0f);
-        g.setColour(on?juce::Colour(0xfffa65c0):juce::Colour(0xff396b91));
-        g.drawRoundedRectangle(rect,6.0f,1.0f);
-        auto cb=juce::Rectangle<float>(16.0f,rect.getCentreY()-8.0f,16.0f,16.0f);
-        g.setColour(on?juce::Colour(0xffff5cbf):juce::Colour(0xff081728));
-        g.fillRoundedRectangle(cb,2.0f);
-        g.setColour(on?juce::Colour(0xffff86d5):juce::Colour(0xff5791ae));
-        g.drawRoundedRectangle(cb,2.0f,1.3f);
-        if(on)
-        {
-            juce::Path tick;tick.startNewSubPath(cb.getX()+4,cb.getY()+8);
-            tick.lineTo(cb.getX()+7,cb.getY()+12);tick.lineTo(cb.getX()+13,cb.getY()+4);
-            g.setColour(juce::Colours::white);
-            g.strokePath(tick,juce::PathStrokeType(2.0f));
-        }
-        g.setColour(b.isEnabled()?juce::Colour(0xffe8f0fb):juce::Colour(0xff697a90));
-        g.setFont(juce::Font(juce::FontOptions(13.0f,juce::Font::bold)));
-        g.drawText(b.getButtonText(),38,0,b.getWidth()-44,b.getHeight(),
-                   juce::Justification::centredLeft);
-        if(over||down)
-        {
-            g.setColour(juce::Colour(0x3339f7ff));
-            g.drawRoundedRectangle(rect.reduced(2),5.0f,1.0f);
-        }
-    }
-
-    void drawButtonBackground(juce::Graphics& g, juce::Button& b,
-                              const juce::Colour&, bool over, bool down) override
-    {
-        auto r=b.getLocalBounds().toFloat().reduced(1.0f);
-        g.setColour(juce::Colour(0x24ff4fbd));
-        g.fillRoundedRectangle(r.expanded(1),7.0f);
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colour(down?0xff71204c:0xff54203f),0,0,
-            juce::Colour(over?0xff462044:0xff21132b),0,r.getBottom(),false));
-        g.fillRoundedRectangle(r,7.0f);
-        g.setColour(juce::Colour(0xffff62c4));
-        g.drawRoundedRectangle(r,7.0f,1.5f);
-    }
-    void drawButtonText(juce::Graphics& g, juce::TextButton& b,
-                        bool, bool) override
-    {
-        g.setColour(juce::Colour(0xfffce9f6));
-        g.setFont(juce::Font(juce::FontOptions(15.0f,juce::Font::bold)));
-        g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(7),
-                         juce::Justification::centred,1);
-    }
-};
-
+using DelayLookAndFeel = APEX::SpaceUI::LookAndFeel;
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -147,6 +27,7 @@ public:
         makeKnob(7,OutputDb,-18,18,0,0.1," dB");
         makeKnob(8,ManualBpm,30,300,120,0.1," BPM");
 
+        sync_.setName("Timing source");note_.setName("Note division");colour_.setName("Delay character");
         sync_.addItemList({"MS","HOST","BPM"},1);
         sync_.setTooltip("Manual milliseconds / host tempo / manual BPM");
         addAndMakeVisible(sync_);
@@ -160,7 +41,7 @@ public:
         note_.onChange=[this]{setChoice(Note,note_.getSelectedId()-1);};
 
         colour_.addItemList({"CLEAN","TAPE I","TAPE II","DARK","HOT"},1);
-        colour_.setTooltip("Four APEX-original saturation characters");
+        colour_.setTooltip("Clean or APEX tape, dark and hot characters");
         addAndMakeVisible(colour_);
         colour_.onChange=[this]{setChoice(Analog,colour_.getSelectedId()-1);};
 
@@ -193,8 +74,8 @@ public:
         addAndMakeVisible(readout_);
         readout_.setVisible(false);
         setResizable(true,true);
-        setResizeLimits(760,400,1560,750);
-        setSize(1060,510);
+        setResizeLimits(320,300,2560,1600);
+        setSize(1000,560);
         syncFromParameters();
         startTimerHz(20);
     }
@@ -202,143 +83,59 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        // Draw at the fixed design grid and scale it with the live JUCE
-        // controls. No flattened screenshot: every dial remains interactive.
-        g.fillAll(juce::Colour(0xff050c19));
-        g.addTransform(juce::AffineTransform::scale(
-            getWidth()/1060.0f,getHeight()/510.0f));
-
-        const auto pink=juce::Colour(0xffff5abf);
-        const auto cyan=juce::Colour(0xff35f1f3);
-        const auto ivory=juce::Colour(0xffeaf1fb);
-        const auto muted=juce::Colour(0xffa3b5ce);
-
-        // The reference's continuous rounded dark-blue shell and inner card.
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colour(0xff152039),0,0,juce::Colour(0xff050e1c),1050,505,false));
-        g.fillRoundedRectangle(12.0f,10.0f,1036.0f,488.0f,20.0f);
-        g.setColour(juce::Colour(0xff44749b));
-        g.drawRoundedRectangle(12.0f,10.0f,1036.0f,488.0f,20.0f,0.9f);
-        g.setColour(juce::Colour(0xff192a43));
-        g.drawRoundedRectangle(20.0f,77.0f,1020.0f,413.0f,13.0f,1.0f);
-
-        // APEX neon brand, deliberately anchored to the reference.
-        g.setColour(pink.withAlpha(0.24f));
-        g.fillRoundedRectangle(25.0f,23.0f,9.0f,55.0f,5.0f);
-        g.setColour(pink);
-        g.fillRoundedRectangle(27.0f,24.0f,5.0f,52.0f,3.0f);
-        g.setColour(pink.withAlpha(0.18f));
-        g.setFont(juce::Font(juce::FontOptions(31.0f,juce::Font::bold)));
-        g.drawText("APEX",45,22,139,43,juce::Justification::centredLeft);
-        g.setColour(juce::Colour(0xffff7fcf));
-        g.drawText("APEX",44,21,139,43,juce::Justification::centredLeft);
-        g.setColour(ivory);
-        g.setFont(juce::Font(juce::FontOptions(21.0f)));
-        g.drawText("BUBBLEGUM DELAY",188,25,385,37,
-                   juce::Justification::centredLeft);
-        g.setColour(cyan);
-        g.setFont(juce::Font(juce::FontOptions(11.0f)));
-        g.drawText("ORIGINAL NATIVE DSP  •  STEREO  •  ZERO PDC",
-                   710,27,306,31,juce::Justification::centredRight);
-        APEX::Branding::EvoEyeStamp::paint(g,
-            {908.0f,65.0f,122.0f,38.0f});
-
-        // Dark central tempo glass; thin cyan edge, no obstruction of the
-        // combo boxes, touch regions or popup lists.
-        auto panel=juce::Rectangle<float>(314,93,433,171);
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colour(0xff1a324c),panel.getX(),panel.getY(),
-            juce::Colour(0xff08162a),panel.getRight(),panel.getBottom(),false));
-        g.fillRoundedRectangle(panel,12.0f);
-        g.setColour(juce::Colour(0xff3b789f));
-        g.drawRoundedRectangle(panel,12.0f,1.4f);
-        g.setColour(cyan.withAlpha(0.11f));
-        g.drawRoundedRectangle(panel.reduced(2),11.0f,1.0f);
-        g.setColour(cyan.withAlpha(0.05f));
-        for(int iy=0;iy<6;++iy)
-            for(int ix=0;ix<25;++ix)
-                g.fillEllipse(339.0f+ix*15.2f,110.0f+iy*9.0f,1.0f,1.0f);
-        g.setColour(muted);
-        g.setFont(juce::Font(juce::FontOptions(13.0f,juce::Font::bold)));
-        g.drawText("TEMPO / DELAY",335,102,392,22,juce::Justification::centred);
-
-        const auto sync=static_cast<int>(processor_.getParameterAt(SyncMode).getUnits());
-        const double ms=processor_.getEffectiveDelayMsForDisplay();
-        const juce::String shown=sync==0?juce::String(ms,1)+" ms"
-                                              :juce::String(juce::roundToInt(ms))+" ms";
-        g.setColour(cyan.withAlpha(0.13f));
-        g.setFont(juce::Font(juce::FontOptions(51.0f,juce::Font::bold)));
-        g.drawText(shown,337,126,387,55,juce::Justification::centred);
-        g.setColour(cyan);
-        g.drawText(shown,335,124,387,55,juce::Justification::centred);
-        g.setColour(muted);
-        g.setFont(juce::Font(juce::FontOptions(11.5f)));
-        const auto hostBpm=processor_.getHostTempoForDisplay();
-        juce::String tempoSub=sync==0?"Free-running millisecond timing"
-            :sync==2?"Manual tempo: "+juce::String(
-                processor_.getParameterAt(ManualBpm).getUnits(),1)+" BPM"
-            :processor_.hasHostTempo()?"Host tempo drives timing • "
-                +juce::String(hostBpm,1)+" BPM"
-            :"Host sync: awaiting project tempo (120 BPM fallback)";
-        g.drawText(tempoSub,338,183,387,18,juce::Justification::centred);
-
-        // Left/right hero knobs.
-        g.setColour(pink);
-        g.setFont(juce::Font(juce::FontOptions(16.0f,juce::Font::bold)));
-        g.drawText("DELAY",75,100,178,25,juce::Justification::centred);
-        g.drawText("FEEDBACK",807,100,178,25,juce::Justification::centred);
-
-        // Clearly separate the lower parameter band. Labels are ONLY 6 px
-        // above their associated rotary surfaces, not inside the hero row.
-        g.setColour(juce::Colour(0xff346080));
-        g.drawLine(31.0f,278.0f,1029.0f,278.0f,0.85f);
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colour(0x132e5675),28,288,
-            juce::Colour(0x00071122),28,424,false));
-        g.fillRoundedRectangle(28.0f,284.0f,1004.0f,140.0f,6.0f);
-        const char* captions[]={"MOD DEPTH","MOD RATE","HIGH PASS","LOW PASS",
-                                 "DRY / WET","OUTPUT","BPM"};
-        const int centers[]={99,234,369,503,638,773,957};
-        g.setColour(ivory);
-        g.setFont(juce::Font(juce::FontOptions(12.2f,juce::Font::bold)));
-        for(int i=0;i<7;++i)
-            g.drawText(captions[i],centers[i]-66,288,132,22,
-                       juce::Justification::centred);
-        g.setColour(juce::Colour(0xff3d6b8c));
-        g.drawLine(861.0f,294.0f,861.0f,416.0f,1.0f);
-
-        // Touch-safe footer; no text drawn underneath its actual buttons.
-        g.setColour(juce::Colour(0xff325c7a));
-        g.drawLine(31.0f,425.0f,1029.0f,425.0f,1.0f);
-        g.setColour(juce::Colour(0x330d1a30));
-        g.fillRoundedRectangle(24.0f,434.0f,1012.0f,55.0f,8.0f);
+        using namespace APEX::SpaceUI;
+        header(g,{0,0,getWidth(),48},"Bubblegum Delay");
+        surface(g,visual_);
+        const auto ms=processor_.getEffectiveDelayMsForDisplay();
+        auto a=visual_.reduced(12,5);
+        auto left=a.removeFromLeft(std::min(170,a.getWidth()*2/3));
+        if(visual_.getHeight()>=58)text(g,"ECHO TIME",left.removeFromTop(14),9,muted());
+        text(g,juce::String(ms,ms<100?1:0)+" ms",left.removeFromTop(30),visual_.getHeight()<58?19.f:25.f);
+        if(left.getHeight()>=14)
+            text(g,juce::String(processor_.getHostTempoForDisplay(),1)+" BPM",left.withHeight(14),10,muted());
+        // Parameter illustration. It carries no live audio or artificial motion.
+        const float feedback=std::min(.98f,processor_.getParameterAt(Feedback).getUnits()/100.f);
+        const float base=visual_.getBottom()-10.f;
+        for(int i=0;i<10;++i)
+        {
+            const float x=a.getX()+a.getWidth()*(i+.4f)/10.f;
+            const float height=std::max(2.f,(visual_.getHeight()-26)*std::pow(feedback,float(i)));
+            g.setColour((i%2?accent():violet()).withAlpha(1.f-i*.065f));
+            g.fillRoundedRectangle(x,base-height,3.f,height,1.5f);
+        }
+        surface(g,bank_);
+        static constexpr const char* labels[]{"TIME","FEEDBACK","MOD DEPTH","MOD RATE",
+            "HIGH PASS","LOW PASS","MIX","OUTPUT","BPM"};
+        for(int i=0;i<9;++i)dialLabel(g,knobs_[i],labels[i]);
     }
     void resized() override
     {
-        const float sx=getWidth()/1060.0f,sy=getHeight()/510.0f;
-        auto r=[sx,sy](int x,int y,int w,int h)
+        const bool portrait=getWidth()<580;
+        auto area=getLocalBounds().reduced(10,0);area.removeFromTop(52);
+        const int rows=portrait?3:2;
+        const int toggleRows=portrait?2:1;
+        const int hero=juce::jlimit(40,120,area.getHeight()-50-rows*82-toggleRows*44-22);
+        visual_=area.removeFromTop(hero);area.removeFromTop(5);
+        auto selectors=area.removeFromTop(44);
+        const int cw=selectors.getWidth()/3;
+        sync_.setBounds(selectors.removeFromLeft(cw).reduced(2,0));
+        note_.setBounds(selectors.removeFromLeft(cw).reduced(2,0));
+        colour_.setBounds(selectors.reduced(2,0));area.removeFromTop(6);
+        area.removeFromBottom(6);
+        auto footer=area.removeFromBottom(toggleRows*44);area.removeFromBottom(5);
+        bank_=area;
+        constexpr std::array<int,9> vertical{{0,1,6,4,5,7,2,3,8}};
+        constexpr std::array<int,9> horizontal{{0,1,6,7,8,4,5,2,3}};
+        APEX::SpaceUI::layoutDials(knobs_,bank_.reduced(4,3),portrait?3:5,portrait?vertical:horizontal);
+        const int cols=portrait?3:6;
+        for(int i=0;i<6;++i)
         {
-            return juce::Rectangle<int>(juce::roundToInt(x*sx),
-                juce::roundToInt(y*sy),juce::roundToInt(w*sx),
-                juce::roundToInt(h*sy));
-        };
-        // Exactly two larger dials; readouts remain inside slider bounds.
-        knobs_[0].setBounds(r(92,128,138,138));
-        knobs_[1].setBounds(r(829,128,138,138));
-        // Layout taken from approved APEX GUI reference, not from a bitmap.
-        constexpr int x[]={47,182,317,451,586,721,905};
-        for(int i=2;i<9;++i)
-            knobs_[i].setBounds(r(x[i-2],307,104,111));
-
-        sync_.setBounds(r(333,210,119,40));
-        note_.setBounds(r(465,210,120,40));
-        colour_.setBounds(r(598,210,121,40));
-        tap_.setBounds(r(31,437,161,48));
-        constexpr int tx[]={210,378,538,703,868};
-        constexpr int tw[]={157,151,154,155,162};
-        for(int i=0;i<5;++i) toggles_[i].setBounds(r(tx[i],437,tw[i],48));
-        // A value popup only during interaction; unobstructed default GUI.
-        readout_.setBounds(r(360,71,340,26));
+            auto box=juce::Rectangle<int>(footer.getX()+footer.getWidth()*(i%cols)/cols,
+                footer.getY()+(i/cols)*44,footer.getWidth()*((i%cols)+1)/cols-footer.getWidth()*(i%cols)/cols,44).reduced(2,0);
+            if(!i)tap_.setBounds(box);else toggles_[i-1].setBounds(box);
+        }
+        // Keep the exact value inside its own dial rather than covering others.
+        readout_.setBounds({});readout_.setVisible(false);
     }
 
 private:
@@ -399,6 +196,8 @@ private:
             if(needGesture) p.endChangeGesture();
             showValue(target);
         };
+        APEX::SpaceUI::styleDial(s);
+        s.setDoubleClickReturnValue(true,p.getUnits());
         addAndMakeVisible(s);
     }
     void makeToggle(int slot,int parameter,const char* label)
@@ -436,7 +235,7 @@ private:
         const auto value=index==Note
             ? divisionName(static_cast<int>(std::lround(p.getUnits())))
             : p.getText(p.getValue(),128);
-        readout_.setVisible(true);
+        readout_.setVisible(false);
         readout_.setText(p.getName(128).toUpperCase()+": "+value,
                          juce::dontSendNotification);
         hideReadoutAfter_=juce::Time::getMillisecondCounterHiRes()+1600.0;
@@ -454,6 +253,7 @@ private:
             if(selectedSync!=0)
             {
                 knobs_[0].setRange(0.0,12.0,1.0);
+                knobs_[0].setDoubleClickReturnValue(true,5);
                 knobs_[0].setTextValueSuffix({});
                 knobs_[0].setName("SYNC DIVISION");
                 knobs_[0].setTooltip("Tempo-synced subdivision: turn the delay dial");
@@ -472,6 +272,7 @@ private:
             else
             {
                 knobs_[0].setRange(1.0,3500.0,1.0);
+                knobs_[0].setDoubleClickReturnValue(true,375);
                 knobs_[0].setTextValueSuffix(" ms");
                 knobs_[0].setName("DELAY (MS)");
                 knobs_[0].setTooltip("Delay duration in milliseconds");
@@ -508,13 +309,20 @@ private:
     }
     void timerCallback() override
     {
+        const auto ms=processor_.getEffectiveDelayMsForDisplay();
+        const auto feedback=processor_.getParameterAt(Feedback).getUnits();
+        const auto bpm=processor_.getHostTempoForDisplay();
         syncFromParameters();
+        if(ms!=lastDisplayMs_ || feedback!=lastDisplayFeedback_ || bpm!=lastDisplayBpm_)
+        {
+            lastDisplayMs_=ms;lastDisplayFeedback_=feedback;lastDisplayBpm_=bpm;
+            repaint(visual_);
+        }
         if(juce::Time::getMillisecondCounterHiRes()>hideReadoutAfter_)
         {
             readout_.setText({},juce::dontSendNotification);
             readout_.setVisible(false);
         }
-        repaint();
     }
     Processor& processor_;
     DelayLookAndFeel skin_;
@@ -524,9 +332,11 @@ private:
     // -1 forces first construction to select a real source for the knob.
     int syncModeForKnob_=-1;
     std::array<juce::ToggleButton,5> toggles_;
-    juce::ComboBox sync_,note_,colour_;
+    APEX::SpaceUI::Choice sync_,note_,colour_;
     juce::TextButton tap_;
     juce::Label readout_;
+    juce::Rectangle<int> visual_,bank_;
+    double lastDisplayMs_=-1,lastDisplayFeedback_=-1,lastDisplayBpm_=-1;
     bool updating_=false;
     double lastTap_=0,hideReadoutAfter_=0;
 };

@@ -246,8 +246,10 @@ public:
                 {
                     expect(hero->getBottom()<firstLower->getY(),
                            "top and lower knob rows do not overlap");
-                    expect(firstLower->getBottom()<=437,
-                           "knob value plates never overlap footer buttons");
+                    for(int child=0;child<editor->getNumChildComponents();++child)
+                        if(auto* button=dynamic_cast<juce::ToggleButton*>(editor->getChildComponent(child)))
+                            expect(firstLower->getBottom()<=button->getY(),
+                                "knob values never overlap effect switches");
                     expect(lastLower->getRight()<editor->getWidth(),
                            "manual BPM knob stays inside reference design");
                     expect(hero->getX()<feedback->getX());
