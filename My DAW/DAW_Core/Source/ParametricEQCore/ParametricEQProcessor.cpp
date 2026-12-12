@@ -52,7 +52,8 @@ bool writePrismEditorFrames (const juce::File& directory)
                 parameterIndex (0, BandParameterOffset::Frequency))->getUnitsValue()) > .02f) return false;
     }
     editor->selectBandForTesting (0);
-    editor->dragGainRangeForTesting (-3.0f);
+    editor->setSize (350, 680);
+    if (! editor->exerciseRangeButtonForTesting()) return false;
     if (std::abs (editor->gainRingRangeForTesting() + 3.0f) > .02f
         || std::abs (initialHz - processor->getParametricEQParameter (
             parameterIndex (0, BandParameterOffset::Frequency))->getUnitsValue()) > .02f

@@ -310,7 +310,7 @@ public:
         shape_.onClick = [this] { showShapeMenu(); };
         slope_.onClick = [this] { showSlopeMenu(); };
         placement_.onClick = [this] { showPlacementMenu(); };
-        dynamic_.setTooltip ("Drag up to expand or down to compress. Tap for dynamics.");
+        dynamic_.setTooltip ("Drag up to lift quieter signals or down to tame peaks. Tap for dynamics.");
         dynamic_.onClick = [this] { setDynamicExpanded (! dynamicExpanded_); };
         advanced_.onClick = [this] { showAdvancedMenu(); };
         closeBand_.onClick = [this] { select (-1); };
@@ -1619,6 +1619,32 @@ public:
     void redoForTesting() { historyStep (1); }
     void createBandForTesting (juce::Point<float> pt) { createBand (pt); }
     void loadPresetForTesting (int index) { loadPreset (index); }
+    bool exerciseRangeButtonForTesting()
+    {
+        auto* mouse = juce::Desktop::getInstance().getMouseSource (0);
+        if (mouse == nullptr) return false;
+        const auto start = dynamic_.getLocalBounds().getCentre().toFloat();
+        const auto now = juce::Time::getCurrentTime();
+        const auto swipe = [&] (float dy)
+        {
+            auto event = [&] (float distance)
+            {
+                return juce::MouseEvent (*mouse, start.translated (0, distance), {}, 1.f,
+                    0.f, 0.f, 0.f, 0.f, &dynamic_, &dynamic_, now, start, now, 1, distance != 0);
+            };
+            dynamic_.mouseDown (event (0));
+            dynamic_.mouseDrag (event (dy));
+            dynamic_.mouseUp (event (dy));
+        };
+        swipe (-25);
+        if (dynamicExpanded_ || std::abs (gain_.rangeDb - 3.f) > .02f) return false;
+        swipe (50);
+        if (dynamicExpanded_ || std::abs (gain_.rangeDb + 3.f) > .02f) return false;
+        swipe (2);
+        if (! dynamicExpanded_) return false;
+        setDynamicExpanded (false);
+        return true;
+    }
     void resetAllBandsForTesting() { resetToFlat(); }
     void refreshForTesting() { curveDirty_ = true; sync(); repaint(); }
 
@@ -1709,6 +1735,21 @@ private:
             g.strokePath (path, juce::PathStrokeType (1.65f, juce::PathStrokeType::curved,
                                                     juce::PathStrokeType::rounded));
         }
+        // Keep full-size touch geometry. Short hosts use one baseline for
+        // the parameter and its editable value, below the entire rotary arc.
+        juce::Slider::SliderLayout getSliderLayout (juce::Slider& slider) override
+        {
+            auto layout = juce::LookAndFeel_V4::getSliderLayout (slider);
+            if (slider.getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag
+                && layout.sliderBounds.getHeight() < 64 && slider.getWidth() >= 118)
+            {
+                const int width = slider.getTitle() == "Q" ? 66 : 86;
+                layout.textBoxBounds.setWidth (width);
+                layout.textBoxBounds.setX ((slider.getWidth() - width + 32) / 2);
+            }
+            return layout;
+        }
+
         void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h,
                                float value, float start, float end, juce::Slider& slider) override
         {
@@ -1754,7 +1795,14 @@ private:
             }
             g.setFont (juce::FontOptions (10.f,juce::Font::bold));
             g.setColour (ink.brighter (.25f));
-            g.drawText (slider.getTitle(), x,y+h-12,w,12,juce::Justification::centred);
+            if (h < 64 && w >= 118)
+            {
+                const auto valueBounds = getSliderLayout (slider).textBoxBounds;
+                g.drawText (slider.getTitle(), valueBounds.getX()-32, valueBounds.getY(),
+                            32, valueBounds.getHeight(), juce::Justification::centredRight);
+            }
+            else
+                g.drawText (slider.getTitle(), x,y+h-12,w,12,juce::Justification::centred);
         }
     };
 
@@ -1873,8 +1921,9 @@ private:
                 const float hz = param (parameterIndex (selected_, offset))->fromNormalised (static_cast<float> (value));
                 return hz >= 1000 ? juce::String (hz / 1000, 2) + " kHz" : juce::String (hz, 1) + " Hz";
             }
-            return param (parameterIndex (selected_, offset))->getText (
+            const auto text = param (parameterIndex (selected_, offset))->getText (
                 static_cast<float> (value), 0);
+            return offset == BandParameterOffset::Q && text.startsWith ("Q ") ? text.substring (2) : text;
         };
         slider.valueFromTextFunction = [this, offset] (const juce::String& text)
         {
