@@ -11,6 +11,7 @@
 #include "../CommandCore/CommandManager.h"
 #include "../CommandCore/GeneralCommands.h"
 #include "../UICore/SlimeSidePanel.h"
+#include "PluginPickerSheet.h"
 
 namespace DAW {
 
@@ -1569,49 +1570,30 @@ private:
             return;
         }
 
-        struct PluginOption
-        {
-            juce::PluginDescription description;
-        };
-        std::vector<PluginOption> options;
-        juce::PopupMenu menu;
-        juce::StringArray manufacturers;
-        for (auto& description : list)
-            manufacturers.addIfNotAlreadyThere(description.manufacturerName);
-        manufacturers.sort(true);
-
-        int itemId = 1;
-        for (auto& manufacturer : manufacturers)
-        {
-            juce::PopupMenu subMenu;
-            for (auto& description : list)
-            {
-                if (description.manufacturerName != manufacturer)
-                    continue;
-                subMenu.addItem(itemId++,
-                                description.name + "  [" + description.pluginFormatName + "]");
-                options.push_back({ description });
-            }
-            menu.addSubMenu(manufacturer, subMenu);
-        }
-
+        const auto* expectedChain=chain_;
+        const auto expectedTrack=track_?track_->getID():TrackID();
+        const auto expectedSlot=capturedSlot>=0&&chain_->getSlot(capturedSlot)
+            ?chain_->getSlot(capturedSlot)->getPluginInstanceId():juce::String();
         juce::Component::SafePointer<MixerPluginSidePanel> safePanel(this);
-        menu.showMenuAsync(
-            juce::PopupMenu::Options().withTargetComponent(this),
-            [safePanel, options, capturedSlot, requestedMode,
-             preserveCurrentMode](int result)
+        PluginPickerSheet::show(*this,list,
+            [safePanel,expectedChain,expectedTrack,expectedSlot,capturedSlot,requestedMode,
+             preserveCurrentMode](const juce::PluginDescription& description)
             {
-                if (!safePanel || result < 1 || result > static_cast<int>(options.size()))
-                    return;
-
-                auto* chain = safePanel->chain_;
-                if (!chain)
-                    return;
-
+                if(!safePanel||safePanel->chain_!=expectedChain||!safePanel->track_
+                   ||safePanel->track_->getID()!=expectedTrack)return;
+                auto* chain=safePanel->chain_;
+                int targetSlot=capturedSlot;
+                if(expectedSlot.isNotEmpty())
+                {
+                    targetSlot=-1;
+                    for(int i=0;i<chain->getNumSlots();++i)
+                        if(auto* slot=chain->getSlot(i);slot&&slot->getPluginInstanceId()==expectedSlot){targetSlot=i;break;}
+                    if(targetSlot<0)return;
+                }
                 PluginInsertOptions insertOptions;
                 insertOptions.executionMode = requestedMode;
                 if (preserveCurrentMode)
-                    if (auto* current = chain->getSlot(capturedSlot))
+                    if (auto* current = chain->getSlot(targetSlot))
                         insertOptions.executionMode = current->getExecutionMode();
 
                 juce::String error;
@@ -1624,21 +1606,21 @@ private:
                         PluginHostingProductPolicyCore::kSandboxDisabledMessage);
                     return;
                 }
-                const auto& option = options[static_cast<std::size_t>(result - 1)];
                 int slotIndex = -1;
-                if (capturedSlot >= 0)
+                if (targetSlot >= 0)
                 {
-                    if (chain->loadPlugin(capturedSlot, option.description, insertOptions,
+                    if (chain->loadPlugin(targetSlot, description, insertOptions,
                                           safePanel->scanner_.getFormatManager(), error))
-                        slotIndex = capturedSlot;
+                        slotIndex = targetSlot;
                 }
                 else
                 {
                     slotIndex = chain->appendPlugin(
-                        option.description, insertOptions,
+                        description, insertOptions,
                         safePanel->scanner_.getFormatManager(), error);
                 }
 
+                if(!safePanel||safePanel->chain_!=expectedChain)return;
                 safePanel->rebuildSlots();
                 if (slotIndex >= 0)
                     if (auto* loaded = chain->getSlot(slotIndex); loaded != nullptr
@@ -1679,9 +1661,9 @@ private:
         void mouseEnter(const juce::MouseEvent&) override { hovered_ = true;  repaint(); }
         void mouseExit (const juce::MouseEvent&) override { hovered_ = false; repaint(); }
 
-        void mouseDown(const juce::MouseEvent&) override
+        void mouseUp(const juce::MouseEvent& e) override
         {
-            showPluginBrowser();
+            if(!e.mouseWasDraggedSinceMouseDown()&&getLocalBounds().toFloat().contains(e.position))showPluginBrowser();
         }
 
     private:
@@ -1689,112 +1671,8 @@ private:
         bool hovered_ = false;
 
         void showPluginBrowser()
-        {
-            if (!owner_.chain_)
-            {
-                juce::AlertWindow::showMessageBoxAsync(
-                    juce::MessageBoxIconType::InfoIcon, "No Track Selected",
-                    "Select a track first to add effects.");
-                return;
-            }
+        { owner_.showPluginBrowserForSlot(-1,PluginExecutionMode::InProcess,false); }
 
-            auto finalVisibleCount = owner_.scanner_.ensureBrowserVisibleDataReady("MixerPluginSidePanel::AddButton::showPluginBrowser");
-            auto& known = owner_.scanner_.getKnownPlugins();
-            const auto& list = known.getTypes();
-            if (list.isEmpty())
-            {
-                PluginScanAuditLogCore::appendLine(
-                    "plugin_ui_flow.log",
-                    "MixerPluginSidePanel::AddButton::showPluginBrowser noPluginsPopup"
-                        " scannerId=0x" + juce::String::toHexString((juce::int64) reinterpret_cast<uintptr_t>(&owner_.scanner_))
-                        + " cacheCount=" + juce::String(owner_.scanner_.getCache().getCount())
-                        + " knownCount=" + juce::String(owner_.scanner_.getKnownPlugins().getNumTypes())
-                        + " browserFeedCount=" + juce::String(finalVisibleCount)
-                        + " panelItemCount=unavailable"
-                        + " scanRunning=" + juce::String(owner_.scanner_.isScanning() ? 1 : 0));
-                juce::AlertWindow::showMessageBoxAsync(
-                    juce::MessageBoxIconType::InfoIcon, "No Plugins",
-                    "No plugins found. Go to Settings to scan for plugins.");
-                return;
-            }
-
-            juce::PopupMenu menu;
-            juce::StringArray manufacturers;
-            for (auto& d : list)
-                manufacturers.addIfNotAlreadyThere(d.manufacturerName);
-            manufacturers.sort(true);
-
-            int itemId = 1;
-            struct AddOption
-            {
-                juce::PluginDescription description;
-                PluginExecutionMode executionMode = PluginExecutionMode::InProcess;
-            };
-            std::vector<AddOption> orderedOptions;
-
-            for (auto& mfr : manufacturers)
-            {
-                juce::PopupMenu sub;
-                for (auto& d : list)
-                {
-                    if (d.manufacturerName == mfr)
-                    {
-                        juce::PopupMenu actions;
-                        actions.addItem(itemId++, "Load");
-                        orderedOptions.push_back({ d, PluginExecutionMode::InProcess });
-                        if (PluginHostingProductPolicyCore::kSandboxUserFeatureEnabled)
-                        {
-                            actions.addItem(itemId++, "Load Sandboxed");
-                            orderedOptions.push_back({ d, PluginExecutionMode::Sandboxed });
-                        }
-                        sub.addSubMenu(d.name + "  [" + d.pluginFormatName + "]", actions);
-                    }
-                }
-                menu.addSubMenu(mfr, sub);
-            }
-
-            juce::Component::SafePointer<MixerPluginSidePanel> safePanel(&owner_);
-            menu.showMenuAsync(
-                juce::PopupMenu::Options().withTargetComponent(this),
-                [safePanel, orderedOptions](int result)
-                {
-                    if (!safePanel) return;
-                    if (result < 1 || result > (int)orderedOptions.size()) return;
-                    const auto& option = orderedOptions[(size_t)result - 1];
-                    juce::String err;
-                    if (safePanel->chain_)
-                    {
-                        PluginInsertOptions insertOptions;
-                        insertOptions.executionMode = option.executionMode;
-                        if (insertOptions.executionMode == PluginExecutionMode::Sandboxed
-                            && ! PluginHostingProductPolicyCore::kSandboxUserFeatureEnabled)
-                        {
-                            juce::AlertWindow::showMessageBoxAsync(
-                                juce::MessageBoxIconType::WarningIcon,
-                                "Plugin Hosting Unavailable",
-                                PluginHostingProductPolicyCore::kSandboxDisabledMessage);
-                            return;
-                        }
-                        int slotIndex = safePanel->chain_->appendPlugin(
-                            option.description, insertOptions,
-                            safePanel->scanner_.getFormatManager(), err);
-                        safePanel->rebuildSlots();
-
-                        if (slotIndex >= 0 && safePanel)
-                            safePanel->openSlotEditor(slotIndex);
-                    }
-                    else
-                    {
-                        juce::AlertWindow::showMessageBoxAsync(
-                            juce::MessageBoxIconType::InfoIcon, "No Track Selected",
-                            "Select a track first to add effects.");
-                        return;
-                    }
-                    if (err.isNotEmpty())
-                        juce::AlertWindow::showMessageBoxAsync(
-                            juce::MessageBoxIconType::WarningIcon, "Error", err);
-                });
-        }
     };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MixerPluginSidePanel)

@@ -28,6 +28,7 @@ For repository questions:
 
 ## Project invariants
 
+- Prefer flat, searchable pickers and direct controls over cascading submenus or legacy system-style popup menus. Keep plugin host controls simple and touch-friendly.
 - Default to implementing requested features for both Windows and Android.
 - Support touchscreen input on Windows too; distinguish touch and mouse by the input source rather than by operating system.
 

@@ -22,8 +22,56 @@ struct Layout
     std::array<Box,3> automatic{},settings{};
     Box style,character,routing,scToggle,detailsToggle,bypass,trigger,domain,q;
 
+    static Layout landscape(int width,int height,bool sc,bool details)
+    {
+        Layout l;l.width=width;l.height=height;l.columns=8;
+        const int pad=8,gap=6,w=width-2*pad;
+        const int header=36,cardH=height<500?90:104;
+        const int visualH=height-header-cardH-2*gap-pad;
+        const int rail=std::clamp(width/4,190,232),mainW=w-rail-gap;
+        const int x=pad+mainW+gap,y=header;
+        l.knobDiameter=height<500?40:56;
+        l.brand={pad,4,160,24};
+        for(int i=0;i<4;++i)l.toolbar[i]={width-pad-216+i*55,6,50,26};
+        l.preset={pad+168,6,std::max(80,w-168-224),26};
+        l.scope={pad,y,mainW,visualH};
+        l.plot={pad+10,y+24,mainW-76,visualH-42};
+        l.meters={pad+mainW-60,y+4,54,visualH-8};
+        const int top=y+std::max(0,(visualH-152)/2),cw=(rail-18)/2;
+        l.voicing={x,top,rail,60};
+        l.style={x+6,top+14,cw,22};l.character={x+12+cw,top+14,cw,22};
+        l.routing={x+6,top+38,cw,20};l.automatic[2]={x+12+cw,top+38,cw,20};
+        l.footer={x,top+62,rail,60};
+        l.settings[0]={x+6,top+74,cw,20};l.settings[1]={x+12+cw,top+74,cw,20};
+        l.settings[2]={x+6,top+102,cw,20};l.bypass={x+12+cw,top+102,cw,20};
+        l.scToggle={x,top+126,rail/2-3,26};l.detailsToggle={x+rail/2+3,top+126,rail/2-3,26};
+        const int cell=(w-7*4)/8,ky=y+visualH+gap;
+        for(int i=0;i<8;++i)l.cards[i]={pad+i*(cell+4),ky,cell,cardH};
+        for(int i=0;i<2;++i){const auto c=l.cards[i==0?0:3];l.automatic[i]={c.x+4,c.y+2,c.w-8,16};}
+        l.showScope=!(sc||details);l.showPrimary=true;
+        if(sc)
+        {
+            l.sidechain=l.scope;
+            const int half=(mainW-24)/2;
+            l.trigger={pad+8,y+16,half,26};l.domain={pad+16+half,y+16,half,26};
+            l.eq={pad+12,y+66,mainW-24,visualH-122};
+            const int by=l.eq.bottom()+20,col=(mainW-16)/4;
+            for(int i=0;i<3;++i)l.utility[i]={pad+8+i*col,by,col-4,32};
+            l.q={pad+8+3*col,by,col-4,32};
+        }
+        if(details&&!sc)
+        {
+            l.secondary=l.scope;const int c=(mainW-24)/2;
+            const int row=std::max(36,std::min(70,(visualH-32)/2));
+            const int ty=y+std::max(12,(visualH-2*row)/2);
+            for(int i=0;i<4;++i)l.mini[i]={pad+8+(i%2)*(c+4),ty+(i/2)*row,c,row-8};
+        }
+        return l;
+    }
+
     static Layout make(int width,int height,bool sc,bool details=false)
     {
+        if(width>=height&&width>=600)return landscape(width,height,sc,details);
         Layout l;
         l.width=std::max(300,width);
         l.portrait=height>width;

@@ -6,6 +6,7 @@
 #include "../PluginHostCore/PluginHostingProductPolicyCore.h"
 #include "../PluginHostCore/PluginScannerCore.h"
 #include "../UICore/ApexRadialContextMenu.h"
+#include "PluginPickerSheet.h"
 
 namespace DAW {
 
@@ -200,44 +201,16 @@ private:
             return;
         }
 
-        juce::PopupMenu menu;
-        // Group by manufacturer, show format tag (VST3 / VST / LV2)
-        juce::StringArray manufacturers;
-        for (auto& d : list)
-            manufacturers.addIfNotAlreadyThere(d.manufacturerName);
-        manufacturers.sort(true);
-
-        int itemId = 1;
-        std::vector<juce::PluginDescription> orderedDescs;
-
-        for (auto& mfr : manufacturers)
-        {
-            juce::PopupMenu sub;
-            for (auto& d : list)
-            {
-                if (d.manufacturerName == mfr)
-                {
-                    juce::String label = d.name + "  [" + d.pluginFormatName + "]";
-                    sub.addItem(itemId++, label);
-                    orderedDescs.push_back(d);
-                }
-            }
-            menu.addSubMenu(mfr, sub);
-        }
-
         auto* chainPtr   = &chain_;
          auto* scannerPtr = &scanner_;
          int capturedSlot = slotIndex_;
 
         juce::Component::SafePointer<PluginSlotUI> safeThis(this);
-        ApexRadialContextMenu::show(std::move(menu), this,
-             getScreenBounds().getCentre(),
-             [safeThis, chainPtr, scannerPtr, capturedSlot, orderedDescs,
-              requestedMode, preserveCurrentMode](int result)
+        PluginPickerSheet::show(*this,list,
+             [safeThis, chainPtr, scannerPtr, capturedSlot,
+              requestedMode, preserveCurrentMode](const juce::PluginDescription& desc)
              {
                 if (!safeThis) return;
-                if (result < 1 || result > (int)orderedDescs.size()) return;
-                 const auto& desc = orderedDescs[(size_t)result - 1];
                  juce::String err;
                  PluginInsertOptions insertOptions;
                  insertOptions.executionMode = requestedMode;

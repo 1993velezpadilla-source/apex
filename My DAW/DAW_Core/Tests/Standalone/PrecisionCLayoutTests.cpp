@@ -34,6 +34,9 @@ int main()
         ++cases;
     }
     assert(Layout::make(740,340,false).cards[7].y==Layout::make(740,340,false).cards[0].y);
+    const auto mobileLandscape=Layout::make(740,340,false);
+    assert(mobileLandscape.plot.h>=140); // previously 68; keep the graph useful above knobs
+    assert(mobileLandscape.scToggle.bottom()<=mobileLandscape.cards[0].y);
     assert(Layout::make(350,680,false).plot.h>=200);
     assert(Layout::make(1080,700,false).plot.h>=350);
     std::printf("PRECISION_C_LAYOUT_PASS cases=%d no_scroll=true knob_cap=56 (actual portrait/landscape host sizes and all panel states)\n",cases);

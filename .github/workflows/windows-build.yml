@@ -199,6 +199,11 @@ jobs:
           $report = Get-Content (Join-Path $source 'report.txt') -Raw
           if ($report -notmatch 'PRECISION_C_GUI_PASS') { throw 'Missing native GUI results.' }
           Write-Host $report
+          foreach ($check in @(@('picker-report.txt','APEX_SELECTION_SHEET_PASS'), @('host-report.txt','APEX_HOST_FIT_PASS'))) {
+            $result = Get-Content (Join-Path $source $check[0]) -Raw
+            if ($result -notmatch $check[1]) { throw "GUI check failed: $($check[0])" }
+            Write-Host $result
+          }
           $dest = Join-Path $PWD 'evidence/precision-c-gui'
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
           Copy-Item (Join-Path $source '*') -Destination $dest -Force

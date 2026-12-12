@@ -6,6 +6,17 @@
 #include "PluginSehGuardCore.h"
 
 namespace DAW {
+bool safelySetEditorScale(juce::AudioProcessorEditor* editor,float scale)
+{
+    if(editor==nullptr)return false;
+    try { editor->setScaleFactor(scale);return true; } catch(...) { return false; }
+}
+bool safelySetEditorBounds(juce::Component* editor,juce::Rectangle<int> bounds)
+{
+    if(editor==nullptr)return false;
+    try { editor->setBounds(bounds);return true; } catch(...) { return false; }
+}
+
 
 // ═══════════════════════════════════════════════════════════════════════════
 // createEditor — SEH guarded via /EHa catch(...)

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <complex>
 #include "PrecisionCLayout.h"
+#include "../UICore/ApexSelectionSheet.h"
 
 namespace APEX::PrecisionC3
 {
@@ -505,7 +506,8 @@ public:
         // These are real hosted parameters; resizing/collapsing never writes DSP state.
         report<<"PRECISION_C_GUI_PASS layouts=12 snapshots=24 state_preserved=true no_scroll=true knob_cap=56\n";
         processor.releaseResources();
-        return folder.getChildFile("report.txt").replaceWithText(report);
+        return DAW::UI::ApexSelectionSheet::writeDiagnosticFrames(folder)
+            && folder.getChildFile("report.txt").replaceWithText(report);
     }
 
     ~Editor() override
@@ -787,12 +789,13 @@ private:
         const auto r=box(layout_.plot).toFloat();
         const float left=r.getX(),right=r.getRight(),top=r.getY(),bottom=r.getBottom();
         g.setColour(juce::Colour(0xff292b38));
-        for(int i=0;i<=10;++i)
+        const int ticks=r.getHeight()<140?4:r.getHeight()<240?6:10;
+        for(int i=0;i<=ticks;++i)
         {
-            const float y=top+r.getHeight()*i/10.0f;
+            const float y=top+r.getHeight()*i/(float)ticks;
             g.drawHorizontalLine(juce::roundToInt(y),left,right);
-            g.drawVerticalLine(juce::roundToInt(left+r.getWidth()*i/10.0f),top,bottom);
-            text(g,juce::String(-6*i),{(int)right-26,(int)y-7,24,14},9.0f);
+            g.drawVerticalLine(juce::roundToInt(left+r.getWidth()*i/(float)ticks),top,bottom);
+            text(g,juce::String(-60*i/ticks),{(int)right-26,(int)y-7,24,14},9.0f);
             g.setColour(juce::Colour(0xff292b38));
         }
         if(curvesDirty_ || transfer_.isEmpty())
@@ -1212,7 +1215,7 @@ private:
     void updateCharacterRouting()
     {
         const bool pre=processor_.getC3Parameter(CharacterPre).getUnits() >= 0.5f;
-        charPrePost_.setButtonText(pre ? "CHARACTER PRE" : "CHARACTER POST");
+        charPrePost_.setButtonText(pre ? "PRE" : "POST");
         charPrePost_.setColour(juce::TextButton::buttonColourId,
             pre ? juce::Colour(0xff564425) : juce::Colour(0xff302a30));
         charPrePost_.setColour(juce::TextButton::textColourOffId,
@@ -1322,13 +1325,13 @@ private:
     Snapshot paintState_{};
     int qGesture_=-1;
     juce::Slider eqQ_;
-    juce::ComboBox domain_;
+    DAW::UI::ApexChoiceBox domain_;
     std::array<juce::Slider,8> knobs_{};
     std::array<juce::Slider,3> minis_{};
     std::array<juce::Slider,4> utilities_{};
     std::array<juce::TextButton,4> toggles_{};
     juce::TextButton detailsToggle_,scToggle_,aB_,copy_,undo_,redo_,charPrePost_;
-    juce::ComboBox style_,character_,preset_,triggerSource_,lookahead_,oversampling_,cleanTiming_,vocalCurve_;
+    DAW::UI::ApexChoiceBox style_,character_,preset_,triggerSource_,lookahead_,oversampling_,cleanTiming_,vocalCurve_;
     std::array<Snapshot,2> snapshots_{};
     Snapshot undoState_{},redoState_{};
     bool hasUndo_=false,hasRedo_=false;

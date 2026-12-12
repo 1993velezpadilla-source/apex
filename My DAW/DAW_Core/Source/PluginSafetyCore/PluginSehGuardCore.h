@@ -35,6 +35,10 @@ SehGuardResult safelyCreatePluginInstance(juce::AudioPluginFormatManager& format
 SehGuardResult safelyCreateEditor(juce::AudioPluginInstance* plugin,
                                    juce::AudioProcessorEditor*& outEditor);
 
+/** Message-thread GUI negotiation; same /EHa boundary as editor creation. */
+bool safelySetEditorScale(juce::AudioProcessorEditor* editor,float scale);
+bool safelySetEditorBounds(juce::Component* editor,juce::Rectangle<int> bounds);
+
 /** Safely call setBusesLayout() on a plugin. */
 SehGuardResult safelySetBusesLayout(juce::AudioPluginInstance* plugin,
                                      const juce::AudioProcessor::BusesLayout& layout);

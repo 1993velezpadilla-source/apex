@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../PluginHostCore/PluginPickerSheet.h"
 #include "../FloatingWindowCore/FloatingWindowBase.h"
 #include "../ClipCore/Clip.h"
 #include "../MidiCore/MidiClip.h"
@@ -2419,56 +2420,15 @@ private:
         if (filteredPlugins_.empty())
             return;
 
-        juce::PopupMenu menu;
-        juce::String currentManufacturer;
-        juce::PopupMenu manufacturerMenu;
-        int itemId = 1;
-
-        auto flushManufacturer = [&]()
-        {
-            if (currentManufacturer.isNotEmpty())
-                menu.addSubMenu(currentManufacturer, manufacturerMenu);
-            manufacturerMenu = juce::PopupMenu();
-        };
-
-        std::stable_sort(filteredPlugins_.begin(), filteredPlugins_.end(),
-            [](const juce::PluginDescription& a, const juce::PluginDescription& b)
-            {
-                const auto am = a.manufacturerName.isNotEmpty() ? a.manufacturerName : juce::String("Other");
-                const auto bm = b.manufacturerName.isNotEmpty() ? b.manufacturerName : juce::String("Other");
-                return am != bm ? am < bm : a.name < b.name;
-            });
-
-        for (const auto& plugin : filteredPlugins_)
-        {
-            auto manufacturer = plugin.manufacturerName.isNotEmpty() ? plugin.manufacturerName : juce::String("Other");
-            if (manufacturer != currentManufacturer)
-            {
-                flushManufacturer();
-                currentManufacturer = manufacturer;
-            }
-
-            manufacturerMenu.addItem(itemId++, plugin.name + "  [" + plugin.pluginFormatName + "]");
-        }
-        flushManufacturer();
-
-        auto options = juce::PopupMenu::Options();
-        if (fxFloatingPanel_ != nullptr && fxFloatingPanel_->isVisible())
-            options = options.withTargetScreenArea(fxFloatingPanel_->getAddButtonScreenBounds());
-        else
-            options = options.withTargetComponent(fxPanelBtn_.get());
-
-        menu.showMenuAsync(options,
-            [this](int result)
-            {
-                if (result <= 0) return;
-                const int index = result - 1;
-                if (index >= 0 && index < (int) filteredPlugins_.size())
-                {
-                    onOpenClipRegionPlugin(*clip_, filteredPlugins_[(size_t) index]);
-                    refreshActivePlugins();
-                }
-            });
+        juce::Array<juce::PluginDescription> catalog;
+        for(const auto& d:filteredPlugins_)catalog.add(d);
+        juce::Component::SafePointer<ClipPropertiesPanel> safe(this);
+        const auto* expectedClip=clip_;
+        DAW::PluginPickerSheet::show(*this,catalog,[safe,expectedClip](const juce::PluginDescription& description){
+            if(!safe||safe->clip_!=expectedClip||!safe->onOpenClipRegionPlugin)return;
+            safe->onOpenClipRegionPlugin(*safe->clip_,description);
+            if(safe)safe->refreshActivePlugins();
+        });
     }
 
     // juce::Slider::Listener
