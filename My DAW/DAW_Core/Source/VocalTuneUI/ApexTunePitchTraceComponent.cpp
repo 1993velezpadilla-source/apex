@@ -624,7 +624,7 @@ void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
                 g.setColour(juce::Colours::white);
                 g.setFont(juce::FontOptions(11.f, juce::Font::bold));
                 const auto label = juce::MidiMessage::getMidiNoteName(
-                    juce::jlimit(0, 127, juce::roundToInt(n.targetMidi)), true, true, 3);
+                    juce::jlimit(0, 127, juce::roundToInt(n.targetMidi)), true, true, 4);
                 g.drawText(label, rect.reduced(7.f, 0.f), juce::Justification::centredLeft, false);
             }
 
