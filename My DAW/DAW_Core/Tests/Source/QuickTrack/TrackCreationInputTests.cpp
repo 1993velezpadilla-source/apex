@@ -3359,6 +3359,7 @@ public:
                                 p.startupPreRollSamples=baseline.requiredStartupPreRollSamples(p.stretchRatio);
                                 if(p.startupPreRollSamples!=candidate.requiredStartupPreRollSamples(p.stretchRatio))++failures;
                                 auto q=p;q.directBuffersForTests=true;q.directBufferProfileForTests=&profile;
+                                q.reuseResetScratchClearForTests=true;
                                 auto run=[&](bool fast)
                                 {
                                     const auto start=juce::Time::getHighResolutionTicks();
@@ -3399,6 +3400,137 @@ public:
     }
 };
 static PlaylistDirectBufferProofTests playlistDirectBufferProofTests;
+
+// V12.22.25: isolate native startup group cost with only reset-clear reuse
+// changed. AB/BA paired epochs are diagnostic, not independent machine runs.
+class PlaylistResetScratchGroupProofTests final : public juce::UnitTest
+{
+public:
+    PlaylistResetScratchGroupProofTests()
+        : juce::UnitTest("playlist.pitch.startup.reset.scratch.groups","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using Core=ClipIndependentPitchCore;
+        using Clock=std::chrono::steady_clock;
+        constexpr int maxLanes=8,epochs=3,pairs=32;
+        for(int rate:{44100,48000})
+            for(int frames:{64,128,256})
+                for(int lanes:{4,8})
+                {
+                    beginTest("Native startup group "+juce::String(rate)+"/"+juce::String(frames)+"/"+juce::String(lanes));
+                    std::array<std::unique_ptr<Core>,maxLanes> baseline{},candidate{};
+                    for(int k=0;k<lanes;++k)
+                    {
+                        baseline[k]=std::make_unique<Core>();candidate[k]=std::make_unique<Core>();
+                        baseline[k]->prepare(rate,512,2);candidate[k]->prepare(rate,512,2);
+                    }
+                    const int length=baseline[0]->maxInputPreRollSamples()+5120;
+                    std::vector<float> left(static_cast<std::size_t>(length)),right(left.size());
+                    for(int j=0;j<length;++j)
+                    {
+                        left[static_cast<std::size_t>(j)]=float(0.17*std::sin(j*0.037));
+                        right[static_cast<std::size_t>(j)]=float(0.13*std::cos(j*0.061));
+                    }
+                    const float* in[]{left.data(),right.data()};
+                    std::array<std::array<std::array<float,256>,2>,maxLanes> oldOut{},newOut{};
+                    std::array<ClipPitchProcessParams,maxLanes> oldParams{},newParams{};
+                    ClipDirectBufferProfileForTests oldProfile{},newProfile{};
+                    int failures=0,compared=0;
+                    auto compare=[&](int k)
+                    {
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                const float a=oldOut[k][ch][j],b=newOut[k][ch][j];
+                                ++compared;
+                                if(!std::isfinite(a)||!std::isfinite(b)||a!=b)++failures;
+                            }
+                        if(baseline[k]->getCurrentPitchFactor()!=candidate[k]->getCurrentPitchFactor()
+                            ||baseline[k]->activeInputLeadSamples()!=candidate[k]->activeInputLeadSamples()
+                            ||baseline[k]->latencySamples()!=candidate[k]->latencySamples())++failures;
+                    };
+                    const auto quantiles=[](std::array<double,pairs>& a)
+                    {
+                        std::sort(a.begin(),a.end());
+                        return std::array<double,2>{a[(95*pairs+99)/100-1],a[(99*pairs+99)/100-1]};
+                    };
+                    for(int epoch=0;epoch<epochs;++epoch)
+                    {
+                        std::array<double,pairs> oldTimes{},newTimes{};
+                        for(int rep=0;rep<pairs;++rep)
+                        {
+                            for(int k=0;k<lanes;++k)
+                            {
+                                baseline[k]->reset();candidate[k]->reset();
+                                ClipPitchProcessParams p;
+                                p.sampleRate=rate;p.channels=2;
+                                p.pitchSemitones=k%2==0?2.0+k:0.0;
+                                p.stretchRatio=k%2==0?1.0:1.15+0.05*k;
+                                p.startupPreRollSamples=baseline[k]->requiredStartupPreRollSamples(p.stretchRatio);
+                                if(p.startupPreRollSamples<=0||p.startupPreRollSamples!=
+                                    candidate[k]->requiredStartupPreRollSamples(p.stretchRatio))++failures;
+                                p.directBuffersForTests=true;
+                                p.directBufferProfileForTests=&oldProfile;
+                                oldParams[k]=p;newParams[k]=p;
+                                newParams[k].reuseResetScratchClearForTests=true;
+                                newParams[k].directBufferProfileForTests=&newProfile;
+                            }
+                            const auto run=[&](bool fast)
+                            {
+                                auto& cores=fast?candidate:baseline;
+                                auto& out=fast?newOut:oldOut;
+                                auto& params=fast?newParams:oldParams;
+                                const auto start=Clock::now();
+                                for(int k=0;k<lanes;++k)
+                                {
+                                    float* dst[]{out[k][0].data(),out[k][1].data()};
+                                    cores[k]->processBlock(in,dst,2,frames,params[k]);
+                                }
+                                return std::chrono::duration<double,std::micro>(Clock::now()-start).count();
+                            };
+                            if((rep+epoch)%2==0){oldTimes[rep]=run(false);newTimes[rep]=run(true);}
+                            else {newTimes[rep]=run(true);oldTimes[rep]=run(false);}
+                            for(int k=0;k<lanes;++k)
+                            {
+                                compare(k);
+                                // In-place steady block exercises buffered fallback after
+                                // a skipped clear. The just-compared inputs are identical.
+                                auto p=oldParams[k],q=newParams[k];
+                                p.startupPreRollSamples=0;q.startupPreRollSamples=0;
+                                float* a[]{oldOut[k][0].data(),oldOut[k][1].data()};
+                                float* b[]{newOut[k][0].data(),newOut[k][1].data()};
+                                const float* ia[]{a[0],a[1]};
+                                const float* ib[]{b[0],b[1]};
+                                baseline[k]->processBlock(ia,a,2,frames,p);
+                                candidate[k]->processBlock(ib,b,2,frames,q);
+                                compare(k);
+                            }
+                        }
+                        const auto a=quantiles(oldTimes),b=quantiles(newTimes);
+                        expect(a[0]>=0.0&&a[0]<=a[1]&&b[0]>=0.0&&b[0]<=b[1]);
+                        logMessage("[PLAYLIST-RESET-SCRATCH-GROUP] rate="+juce::String(rate)
+                            +" block="+juce::String(frames)+" lanes="+juce::String(lanes)
+                            +" epoch="+juce::String(epoch)+" pairs="+juce::String(pairs)
+                            +" baseline_p95_us="+juce::String(a[0],3)+" baseline_p99_us="+juce::String(a[1],3)
+                            +" candidate_p95_us="+juce::String(b[0],3)+" candidate_p99_us="+juce::String(b[1],3));
+                    }
+                    expectEquals(failures,0);
+                    expectEquals(compared,epochs*pairs*lanes*frames*4);
+                    expectEquals(oldProfile.startupClearSkips,0);
+                    expectEquals(newProfile.startupClearSkips,epochs*pairs*lanes);
+                    expect(oldProfile.directCalls>0&&oldProfile.bufferedCalls>0);
+                    expectEquals(oldProfile.directCalls,newProfile.directCalls);
+                    expectEquals(oldProfile.bufferedCalls,newProfile.bufferedCalls);
+                    logMessage("[PLAYLIST-RESET-SCRATCH-PCM] rate="+juce::String(rate)
+                        +" block="+juce::String(frames)+" lanes="+juce::String(lanes)
+                        +" compared="+juce::String(compared)+" skipped="+juce::String(newProfile.startupClearSkips)
+                        +" failures="+juce::String(failures));
+                }
+    }
+};
+static PlaylistResetScratchGroupProofTests playlistResetScratchGroupProofTests;
+
 
 class PlaylistPreparedStartupProofTests final : public juce::UnitTest
 {
