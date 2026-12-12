@@ -98,7 +98,11 @@ def dismiss_known_startup():
     @CALLBACK
     def cb(h,_):
         if not u.IsWindowVisible(h):return True
-        for c in children(h):
+        controls=children(h)
+        audio_prompt=any('not yet selected an audio device' in c['caption'] for c in controls)
+        for c in controls:
+            if audio_prompt and c['caption'].replace('&','')=='No':
+                u.SendMessageW(c['hwnd'],0x00F5,0,0)
             if c['caption'].replace('&','').lower().startswith('still evaluating'):
                 u.SendMessageW(c['hwnd'],0x00F5,0,0)
         return True
