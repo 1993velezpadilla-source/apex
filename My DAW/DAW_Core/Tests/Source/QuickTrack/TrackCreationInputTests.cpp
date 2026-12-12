@@ -13,6 +13,7 @@
 // Deterministic buffers only — no real audio hardware.
 // ===========================================================================
 #include <JuceHeader.h>
+#include "PlaylistRecoveryAdmissionPrototype.h"
 #include "../../../Source/TrackCore/Track.h"
 #include "../../../Source/RoutingCore/RoutingGraph.h"
 #include "../../../Source/AudioEngineCore/AudioEngine.h"
@@ -3358,6 +3359,7 @@ public:
                                 p.startupPreRollSamples=baseline.requiredStartupPreRollSamples(p.stretchRatio);
                                 if(p.startupPreRollSamples!=candidate.requiredStartupPreRollSamples(p.stretchRatio))++failures;
                                 auto q=p;q.directBuffersForTests=true;q.directBufferProfileForTests=&profile;
+                                q.reuseResetScratchClearForTests=true;
                                 auto run=[&](bool fast)
                                 {
                                     const auto start=juce::Time::getHighResolutionTicks();
@@ -3398,6 +3400,139 @@ public:
     }
 };
 static PlaylistDirectBufferProofTests playlistDirectBufferProofTests;
+
+// V12.22.25: isolate native startup group cost with only reset-clear reuse
+// changed. AB/BA paired epochs are diagnostic, not independent machine runs.
+class PlaylistResetScratchGroupProofTests final : public juce::UnitTest
+{
+public:
+    PlaylistResetScratchGroupProofTests()
+        : juce::UnitTest("playlist.pitch.startup.reset.scratch.groups","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using Core=ClipIndependentPitchCore;
+        using Clock=std::chrono::steady_clock;
+        constexpr int maxLanes=8,epochs=3,pairs=32;
+        for(int rate:{44100,48000})
+            for(int frames:{64,128,256})
+                for(int lanes:{4,8})
+                {
+                    beginTest("Native startup group "+juce::String(rate)+"/"+juce::String(frames)+"/"+juce::String(lanes));
+                    std::array<std::unique_ptr<Core>,maxLanes> baseline{},candidate{};
+                    for(int k=0;k<lanes;++k)
+                    {
+                        baseline[k]=std::make_unique<Core>();candidate[k]=std::make_unique<Core>();
+                        baseline[k]->prepare(rate,512,2);candidate[k]->prepare(rate,512,2);
+                    }
+                    const int length=baseline[0]->maxInputPreRollSamples()+5120;
+                    std::vector<float> left(static_cast<std::size_t>(length)),right(left.size());
+                    for(int j=0;j<length;++j)
+                    {
+                        left[static_cast<std::size_t>(j)]=float(0.17*std::sin(j*0.037));
+                        right[static_cast<std::size_t>(j)]=float(0.13*std::cos(j*0.061));
+                    }
+                    const float* in[]{left.data(),right.data()};
+                    std::array<std::array<std::array<float,256>,2>,maxLanes> oldOut{},newOut{};
+                    std::array<ClipPitchProcessParams,maxLanes> oldParams{},newParams{};
+                    ClipDirectBufferProfileForTests oldProfile{},newProfile{};
+                    int failures=0,compared=0;
+                    auto compare=[&](int k)
+                    {
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                const float a=oldOut[k][ch][j],b=newOut[k][ch][j];
+                                ++compared;
+                                if(!std::isfinite(a)||!std::isfinite(b)||a!=b)++failures;
+                            }
+                        if(baseline[k]->getCurrentPitchFactor()!=candidate[k]->getCurrentPitchFactor()
+                            ||baseline[k]->activeInputLeadSamples()!=candidate[k]->activeInputLeadSamples()
+                            ||baseline[k]->latencySamples()!=candidate[k]->latencySamples())++failures;
+                    };
+                    const auto quantiles=[](const auto& samples)
+                    {
+                        auto a=samples;
+                        std::sort(a.begin(),a.end());
+                        const auto n=a.size();
+                        return std::array<double,2>{a[(95*n+99)/100-1],a[(99*n+99)/100-1]};
+                    };
+                    for(int epoch=0;epoch<epochs;++epoch)
+                    {
+                        std::array<double,pairs> oldTimes{},newTimes{};
+                        for(int rep=0;rep<pairs;++rep)
+                        {
+                            for(int k=0;k<lanes;++k)
+                            {
+                                baseline[k]->reset();candidate[k]->reset();
+                                ClipPitchProcessParams p;
+                                p.sampleRate=rate;p.channels=2;
+                                p.pitchSemitones=k%2==0?2.0+k:0.0;
+                                p.stretchRatio=k%2==0?1.0:1.15+0.05*k;
+                                p.startupPreRollSamples=baseline[k]->requiredStartupPreRollSamples(p.stretchRatio);
+                                if(p.startupPreRollSamples<=0||p.startupPreRollSamples!=
+                                    candidate[k]->requiredStartupPreRollSamples(p.stretchRatio))++failures;
+                                p.directBuffersForTests=true;
+                                p.directBufferProfileForTests=&oldProfile;
+                                oldParams[k]=p;newParams[k]=p;
+                                newParams[k].reuseResetScratchClearForTests=true;
+                                newParams[k].directBufferProfileForTests=&newProfile;
+                            }
+                            const auto run=[&](bool fast)
+                            {
+                                auto& cores=fast?candidate:baseline;
+                                auto& out=fast?newOut:oldOut;
+                                auto& params=fast?newParams:oldParams;
+                                const auto start=Clock::now();
+                                for(int k=0;k<lanes;++k)
+                                {
+                                    float* dst[]{out[k][0].data(),out[k][1].data()};
+                                    cores[k]->processBlock(in,dst,2,frames,params[k]);
+                                }
+                                return std::chrono::duration<double,std::micro>(Clock::now()-start).count();
+                            };
+                            if((rep+epoch)%2==0){oldTimes[rep]=run(false);newTimes[rep]=run(true);}
+                            else {newTimes[rep]=run(true);oldTimes[rep]=run(false);}
+                            for(int k=0;k<lanes;++k)
+                            {
+                                compare(k);
+                                // In-place steady block exercises buffered fallback after
+                                // a skipped clear. The just-compared inputs are identical.
+                                auto p=oldParams[k],q=newParams[k];
+                                p.startupPreRollSamples=0;q.startupPreRollSamples=0;
+                                float* a[]{oldOut[k][0].data(),oldOut[k][1].data()};
+                                float* b[]{newOut[k][0].data(),newOut[k][1].data()};
+                                const float* ia[]{a[0],a[1]};
+                                const float* ib[]{b[0],b[1]};
+                                baseline[k]->processBlock(ia,a,2,frames,p);
+                                candidate[k]->processBlock(ib,b,2,frames,q);
+                                compare(k);
+                            }
+                        }
+                        const auto a=quantiles(oldTimes),b=quantiles(newTimes);
+                        expect(a[0]>=0.0&&a[0]<=a[1]&&b[0]>=0.0&&b[0]<=b[1]);
+                        logMessage("[PLAYLIST-RESET-SCRATCH-GROUP] rate="+juce::String(rate)
+                            +" block="+juce::String(frames)+" lanes="+juce::String(lanes)
+                            +" epoch="+juce::String(epoch)+" pairs="+juce::String(pairs)
+                            +" baseline_p95_us="+juce::String(a[0],3)+" baseline_p99_us="+juce::String(a[1],3)
+                            +" candidate_p95_us="+juce::String(b[0],3)+" candidate_p99_us="+juce::String(b[1],3));
+                    }
+                    expectEquals(failures,0);
+                    expectEquals(compared,epochs*pairs*lanes*frames*4);
+                    expectEquals(oldProfile.startupClearSkips,0);
+                    expectEquals(newProfile.startupClearSkips,epochs*pairs*lanes);
+                    expect(oldProfile.directCalls>0&&oldProfile.bufferedCalls>0);
+                    expectEquals(oldProfile.directCalls,newProfile.directCalls);
+                    expectEquals(oldProfile.bufferedCalls,newProfile.bufferedCalls);
+                    logMessage("[PLAYLIST-RESET-SCRATCH-PCM] rate="+juce::String(rate)
+                        +" block="+juce::String(frames)+" lanes="+juce::String(lanes)
+                        +" compared="+juce::String(compared)+" skipped="+juce::String(newProfile.startupClearSkips)
+                        +" failures="+juce::String(failures));
+                }
+    }
+};
+static PlaylistResetScratchGroupProofTests playlistResetScratchGroupProofTests;
+
 
 class PlaylistPreparedStartupProofTests final : public juce::UnitTest
 {
@@ -4770,6 +4905,408 @@ public:
     }
 };
 static PlaylistImmutablePreRollTests playlistImmutablePreRollTests;
+ 
+// Isolated native-core transfer proof: no production callback changes.
+class PlaylistRecoveryNativeStateTests final : public juce::UnitTest
+{
+public:
+    PlaylistRecoveryNativeStateTests()
+        : juce::UnitTest("playlist.recovery.native.state","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using namespace playlist_recovery_prototype;
+        beginTest("Refuse busy worker, render fallback, then admit native core and compare continuation");
+        int compared=0, failures=0;
+        for(double rate:{44100.0,48000.0})
+            for(int frames:{64,128,256})
+                for(double pitch:{-3.0,3.0})
+                {
+                    using Clock=std::chrono::steady_clock;
+                    const auto micros=[](Clock::duration d){return std::chrono::duration<double,std::micro>(d).count();};
+                    double workerUs=0.0;
+                    Admission gate;
+                    const Identity id{1,static_cast<std::uint64_t>(frames),1,1,1,1};
+                    auto live=std::make_unique<ClipIndependentPitchCore>();
+                    auto standby=std::make_unique<ClipIndependentPitchCore>();
+                    ClipIndependentPitchCore reference;
+                    live->prepare(rate,512,2);
+                    standby->prepare(rate,512,2);
+                    reference.prepare(rate,512,2);
+                    ClipPitchProcessParams p;
+                    p.sampleRate=static_cast<int>(rate);p.channels=2;
+                    p.pitchSemitones=pitch;p.stretchRatio=1.0;
+                    const int pre=reference.requiredStartupPreRollSamples(p.stretchRatio);
+                    expect(pre>0);if(pre<=0)return;
+                    p.startupPreRollSamples=pre;
+                    juce::AudioBuffer<float> input(2,pre+4096);
+                    for(int ch=0;ch<2;++ch)
+                        for(int i=0;i<input.getNumSamples();++i)
+                            input.setSample(ch,i,static_cast<float>(0.2*std::sin(i*(ch?0.071:0.043))));
+                    std::array<float,512> refL{},refR{},workerL{},workerR{};
+                    float* refOut[]{refL.data(),refR.data()};
+                    float* workerOut[]{workerL.data(),workerR.data()};
+                    reference.processBlock(input.getArrayOfReadPointers(),refOut,2,frames,p);
+                    std::atomic<bool> started{false}, allow{false};
+                    std::thread worker([&] {
+                        if(!gate.begin())return;
+                        started.store(true,std::memory_order_release);
+                        while(!allow.load(std::memory_order_acquire))std::this_thread::yield();
+                        const auto workerStart=Clock::now();
+                        standby->processBlock(input.getArrayOfReadPointers(),workerOut,2,frames,p);
+                        workerUs=micros(Clock::now()-workerStart);
+                        gate.publish(id);
+                    });
+                    struct JoinOnExit {
+                        std::thread& thread; std::atomic<bool>& allow;
+                        ~JoinOnExit(){allow.store(true,std::memory_order_release);if(thread.joinable())thread.join();}
+                    } joinOnExit{worker,allow};
+                    // Fixture-only coordination. The admission attempt itself is one CAS.
+                    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+                    while(!started.load(std::memory_order_acquire)&&std::chrono::steady_clock::now()<deadline)
+                        std::this_thread::yield();
+                    expect(started.load(std::memory_order_acquire));
+                    if(!started.load(std::memory_order_acquire))return;
+                    expect(!gate.acquire(id));
+                    std::array<float,512> fallbackL{},fallbackR{};
+                    float* fallbackOut[]{fallbackL.data(),fallbackR.data()};
+                    const auto fallbackStart=Clock::now();
+                    live->processBlock(input.getArrayOfReadPointers(),fallbackOut,2,frames,p);
+                    const double fallbackUs=micros(Clock::now()-fallbackStart);
+                    for(int ch=0;ch<2;++ch)
+                        for(int j=0;j<frames;++j)
+                        {
+                            ++compared;
+                            const float x=refOut[ch][j],y=fallbackOut[ch][j];
+                            if(!std::isfinite(x)||!std::isfinite(y)||x!=y)++failures;
+                        }
+                    allow.store(true,std::memory_order_release);
+                    // Simulate later boundary arrival; polling is in the test harness only.
+                    deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+                    bool admitted=false;
+                    do {
+                        admitted=gate.acquire(id);
+                        if(!admitted)std::this_thread::yield();
+                    } while(!admitted&&std::chrono::steady_clock::now()<deadline);
+                    expect(admitted);if(!admitted)return;
+                    auto* prepared=standby.get();
+                    auto* retired=live.get();
+                    const auto swapStart=Clock::now();
+                    live.swap(standby); // Preserve old core; no destruction at handoff.
+                    const double swapUs=micros(Clock::now()-swapStart);
+                    expect(live.get()==prepared && standby.get()==retired);
+                    expect(!gate.acquire(id));expect(!gate.begin());
+                    auto compare=[&] {
+                        for(int ch=0;ch<2;++ch)
+                            for(int j=0;j<frames;++j)
+                            {
+                                const float x=refOut[ch][j], y=workerOut[ch][j];
+                                ++compared;
+                                if(!std::isfinite(x)||!std::isfinite(y)||x!=y)++failures;
+                            }
+                    };
+                    compare();
+                    p.startupPreRollSamples=0;
+                    double continuationMaxUs=0.0;
+                    for(int block=1;block<=8;++block)
+                    {
+                        const float* next[]{input.getReadPointer(0)+pre+block*frames,
+                                            input.getReadPointer(1)+pre+block*frames};
+                        reference.processBlock(next,refOut,2,frames,p);
+                        const auto continuationStart=Clock::now();
+                        live->processBlock(next,workerOut,2,frames,p);
+                        continuationMaxUs=std::max(continuationMaxUs,micros(Clock::now()-continuationStart));
+                        compare();
+                    }
+                    expectEquals(live->activeInputLeadSamples(),reference.activeInputLeadSamples());
+                    expectEquals(live->latencySamples(),reference.latencySamples());
+                    logMessage("[PLAYLIST-RECOVERY-TIMING] rate="+juce::String(rate,0)
+                        +" frames="+juce::String(frames)+" pitch="+juce::String(pitch,1)
+                        +" fallback_us="+juce::String(fallbackUs,3)+" worker_us="+juce::String(workerUs,3)
+                        +" swap_us="+juce::String(swapUs,3)+" continuation_max_us="+juce::String(continuationMaxUs,3)
+                        +" budget_us="+juce::String(1000000.0*frames/rate,3));
+                    gate.release();
+                    expect(!gate.acquire(id));
+                }
+        expectEquals(compared,35840);
+        expectEquals(failures,0);
+        logMessage("[PLAYLIST-RECOVERY-NATIVE] compared="+juce::String(compared)
+                   +" failures="+juce::String(failures));
+    }
+};
+static PlaylistRecoveryNativeStateTests playlistRecoveryNativeStateTests;
+
+class PlaylistRecoveryMultiDSPTests final : public juce::UnitTest
+{
+public:
+    PlaylistRecoveryMultiDSPTests():juce::UnitTest("playlist.recovery.multi.dsp","APEX.Arrangement"){}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using Clock=std::chrono::steady_clock;
+        using Core=ClipIndependentPitchCore;
+        // Coordinator-only dispatch/wait; worker threads survive all scenarios.
+        struct PersistentPreparationPool {
+            std::mutex mutex;
+            std::condition_variable wake,done;
+            std::vector<std::thread> threads;
+            std::function<void(int)> task;
+            unsigned generation=0;
+            int remaining=0,limit=0;
+            bool stopping=false;
+            PersistentPreparationPool(){
+                threads.reserve(8);
+                try {
+                    for(int w=0;w<8;++w)threads.emplace_back([this,w](){
+                        unsigned seen=0;
+                        std::unique_lock<std::mutex> lock(mutex);
+                        for(;;){
+                            wake.wait(lock,[&]{return stopping||generation!=seen;});
+                            if(stopping)return;
+                            seen=generation;
+                            if(w>=limit)continue;
+                            lock.unlock();
+                            task(w);
+                            lock.lock();
+                            if(--remaining==0)done.notify_one();
+                        }
+                    });
+                } catch (...) { shutdown(); throw; }
+            }
+            void shutdown(){
+                {std::lock_guard<std::mutex> lock(mutex);stopping=true;}
+                wake.notify_all();
+                for(auto& t:threads)if(t.joinable())t.join();
+            }
+            ~PersistentPreparationPool(){shutdown();}
+            void launch(int n,std::function<void(int)> work){
+                std::unique_lock<std::mutex> lock(mutex);
+                task=std::move(work);limit=n;remaining=n;++generation;
+                wake.notify_all();
+            }
+            void wait(){
+                std::unique_lock<std::mutex> lock(mutex);
+                done.wait(lock,[&]{return remaining==0;});
+                task={};
+            }
+            void dispatch(int n,std::function<void(int)> work){launch(n,std::move(work));wait();}
+        };
+        const auto poolStart=Clock::now();
+        PersistentPreparationPool pool;
+        const double poolCreationUs=std::chrono::duration<double,std::micro>(Clock::now()-poolStart).count();
+        beginTest("Persistent pool generation isolation and exact worker admission");
+        std::array<std::atomic<int>,8> visits{};
+        int lifecycleJobs=0;
+        for(int generation=0;generation<256;++generation){
+            const int limit=generation%9;
+            for(auto& v:visits)v.store(0,std::memory_order_relaxed);
+            pool.dispatch(limit,[&](int w){visits[static_cast<std::size_t>(w)].fetch_add(1,std::memory_order_relaxed);});
+            for(int w=0;w<8;++w){
+                const int actual=visits[static_cast<std::size_t>(w)].load(std::memory_order_relaxed);
+                expectEquals(actual,w<limit?1:0);
+                lifecycleJobs+=actual;
+            }
+        }
+        expectEquals(lifecycleJobs,1014);
+        beginTest("Zero admission and cooperative stop before pool destruction");
+        for(int cycle=0;cycle<16;++cycle){
+            PersistentPreparationPool temporary;
+            std::atomic<int> entered{0};
+            std::atomic<bool> release{false};
+            temporary.launch(8,[&](int){
+                entered.fetch_add(1,std::memory_order_release);
+                while(!release.load(std::memory_order_acquire))std::this_thread::yield();
+            });
+            const auto deadline=Clock::now()+std::chrono::seconds(5);
+            while(entered.load(std::memory_order_acquire)!=8&&Clock::now()<deadline)
+                std::this_thread::yield();
+            const int observed=entered.load(std::memory_order_acquire);
+            release.store(true,std::memory_order_release);
+            temporary.wait();
+            expectEquals(observed,8);
+            expectEquals(entered.load(),8);
+            temporary.dispatch(0,[&](int){entered.fetch_add(1);});
+            expectEquals(entered.load(),8);
+        }
+        logMessage("[PLAYLIST-RECOVERY-POOL-LIFECYCLE] generations=256 jobs="+juce::String(lifecycleJobs));
+        beginTest("Concurrent native DSP preparation versus sequential fallback and cached continuation");
+        for(double rate:{44100.0,48000.0})
+            for(int frames:{32,64,128,256})
+                for(int count:{1,2,4,8})
+                for(int workerCount:{1,2,4,8})
+                {
+                    ClipPitchProcessParams p;
+                    p.sampleRate=static_cast<int>(rate);p.channels=2;
+                    p.pitchSemitones=3.0;p.stretchRatio=1.0;
+                    std::vector<std::unique_ptr<Core>> live,prepared;
+                    for(int k=0;k<count;++k){
+                        live.push_back(std::make_unique<Core>());
+                        prepared.push_back(std::make_unique<Core>());
+                        live.back()->prepare(rate,512,2);
+                        prepared.back()->prepare(rate,512,2);
+                    }
+                    const int pre=live[0]->requiredStartupPreRollSamples(p.stretchRatio);
+                    expect(pre>0);if(pre<=0)return;
+                    p.startupPreRollSamples=pre;
+                    juce::AudioBuffer<float> input(2,pre+65*frames+4096);
+                    for(int ch=0;ch<2;++ch)
+                        for(int j=0;j<input.getNumSamples();++j)
+                            input.setSample(ch,j,static_cast<float>(0.2*std::sin(j*(ch?0.071:0.043))));
+                    using Stereo=std::array<std::array<float,512>,2>;
+                    std::vector<Stereo> a(count),b(count),cached(count);
+                    auto process=[&](Core& core,Stereo& out,const float* const* in){
+                        float* dst[]{out[0].data(),out[1].data()};
+                        core.processBlock(in,dst,2,frames,p);
+                    };
+                    auto us=[](Clock::duration d){return std::chrono::duration<double,std::micro>(d).count();};
+                    const int activeWorkers=std::min(count,workerCount);
+                    const auto* const* sharedInput=input.getArrayOfReadPointers();
+                    std::vector<double> workerTimes(static_cast<std::size_t>(activeWorkers),0.0);
+                    auto t=Clock::now();
+                    pool.dispatch(activeWorkers,[&](int w){
+                        const auto started=Clock::now();
+                        for(int k=w;k<count;k+=activeWorkers)
+                            process(*prepared[k],cached[k],sharedInput);
+                        workerTimes[static_cast<std::size_t>(w)]=us(Clock::now()-started);
+                    });
+                    const double preparation=us(Clock::now()-t);
+                    double workerTotal=0.0;
+                    for(double elapsed:workerTimes)workerTotal+=elapsed;
+                    t=Clock::now();
+                    for(int k=0;k<count;++k)process(*live[k],a[k],input.getArrayOfReadPointers());
+                    const double fallback=us(Clock::now()-t);
+                    t=Clock::now();
+                    for(int k=0;k<count;++k)
+                        for(int ch=0;ch<2;++ch)
+                            std::copy_n(cached[k][ch].data(),frames,b[k][ch].data());
+                    const double copy=us(Clock::now()-t);
+                    int failures=0,compared=0;
+                    auto compare=[&](){
+                        for(int k=0;k<count;++k)for(int ch=0;ch<2;++ch)for(int j=0;j<frames;++j){
+                            ++compared;
+                            if(!std::isfinite(a[k][ch][j])||a[k][ch][j]!=b[k][ch][j])++failures;
+                        }
+                    };
+                    compare();
+                    p.startupPreRollSamples=0;
+                    double continuation=0;
+                    int deadlineMisses=0;
+                    const double budgetUs=1000000.0*frames/rate;
+                    std::array<double,64> samples{};
+                    int sampleIndex=0;
+                    for(int block=1;block<=64;++block){
+                        const float* next[]{input.getReadPointer(0)+pre+block*frames,input.getReadPointer(1)+pre+block*frames};
+                        for(int k=0;k<count;++k)process(*live[k],a[k],next);
+                        t=Clock::now();
+                        for(int k=0;k<count;++k)process(*prepared[k],b[k],next);
+                        const double elapsed=us(Clock::now()-t);
+                        samples[static_cast<std::size_t>(sampleIndex++)]=elapsed;
+                        continuation=std::max(continuation,elapsed);
+                        if(elapsed>budgetUs)++deadlineMisses;
+                        compare();
+                    }
+                    expectEquals(failures,0);
+                    expectEquals(compared,count*2*frames*65);
+                    // Independent background cores; no shared mutable DSP state.
+                    std::vector<std::unique_ptr<Core>> background;
+                    std::vector<Stereo> backgroundOut(activeWorkers);
+                    for(int w=0;w<activeWorkers;++w){
+                        background.push_back(std::make_unique<Core>());
+                        background.back()->prepare(rate,512,2);
+                    }
+                    auto backgroundParams=p;
+                    backgroundParams.startupPreRollSamples=pre;
+                    for(int w=0;w<activeWorkers;++w){
+                        float* dst[]{backgroundOut[w][0].data(),backgroundOut[w][1].data()};
+                        background[w]->processBlock(sharedInput,dst,2,frames,backgroundParams);
+                    }
+                    backgroundParams.startupPreRollSamples=0;
+                    const float* bgInput[]{input.getReadPointer(0)+pre+frames,input.getReadPointer(1)+pre+frames};
+                    std::atomic<bool> stop{false};
+                    std::atomic<int> ready{0};
+                    std::atomic<int> admissionLimit{activeWorkers};
+                    int admissionChanges=0, quietBlocks=0;
+                    std::vector<unsigned long long> jobs(activeWorkers,0);
+                    pool.launch(activeWorkers,[&](int w){
+                        float* dst[]{backgroundOut[w][0].data(),backgroundOut[w][1].data()};
+                        ready.fetch_add(1,std::memory_order_release);
+                        while(!stop.load(std::memory_order_acquire)){
+                            if(w>=admissionLimit.load(std::memory_order_acquire)){
+                                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                                continue;
+                            }
+                            background[w]->processBlock(bgInput,dst,2,frames,backgroundParams);
+                            ++jobs[w];
+                        }
+                    });
+                    while(ready.load(std::memory_order_acquire)!=activeWorkers)std::this_thread::yield();
+                    std::array<double,64> loadedSamples{};
+                    int loadedMisses=0;
+                    for(int block=0;block<64;++block){
+                        const float* next[]{input.getReadPointer(0)+pre+block*frames,input.getReadPointer(1)+pre+block*frames};
+                        for(int k=0;k<count;++k)process(*live[k],a[k],next);
+                        const auto started=Clock::now();
+                        for(int k=0;k<count;++k)process(*prepared[k],b[k],next);
+                        const double elapsed=us(Clock::now()-started);
+                        loadedSamples[static_cast<std::size_t>(block)]=elapsed;
+                        if(elapsed>budgetUs)++loadedMisses;
+                        const int limit=admissionLimit.load(std::memory_order_relaxed);
+                        if(elapsed>budgetUs*0.8){
+                            quietBlocks=0;
+                            if(limit>0){admissionLimit.store(limit-1,std::memory_order_release);++admissionChanges;}
+                        } else if(elapsed<budgetUs*0.5){
+                            if(++quietBlocks>=8){
+                                quietBlocks=0;
+                                if(limit<activeWorkers){admissionLimit.store(limit+1,std::memory_order_release);++admissionChanges;}
+                            }
+                        } else quietBlocks=0;
+                        compare();
+                    }
+                    stop.store(true,std::memory_order_release);
+                    pool.wait();
+                    unsigned long long completedJobs=0;
+                    for(auto n:jobs)completedJobs+=n;
+                    expectEquals(failures,0);
+                    expectEquals(compared,count*2*frames*129);
+                    std::sort(loadedSamples.begin(),loadedSamples.end());
+                    logMessage("[PLAYLIST-RECOVERY-CONTENTION] rate="+juce::String(rate,0)
+                        +" frames="+juce::String(frames)+" count="+juce::String(count)
+                        +" workers="+juce::String(activeWorkers)
+                        +" background_blocks="+juce::String(static_cast<juce::int64>(completedJobs))
+                        +" loaded_p50_us="+juce::String(loadedSamples[31],3)
+                        +" loaded_p95_us="+juce::String(loadedSamples[60],3)
+                        +" loaded_p99_us="+juce::String(loadedSamples[63],3)
+                        +" admission_limit="+juce::String(admissionLimit.load())
+                        +" admission_changes="+juce::String(admissionChanges)
+                        +" loaded_deadline_misses="+juce::String(loadedMisses)
+                        +" budget_us="+juce::String(budgetUs,3)
+                        +" compared="+juce::String(compared)+" failures="+juce::String(failures));
+
+                    std::sort(samples.begin(),samples.end());
+                    logMessage("[PLAYLIST-RECOVERY-MULTI] rate="+juce::String(rate,0)
+                        +" frames="+juce::String(frames)+" count="+juce::String(count)
+                        +" workers="+juce::String(activeWorkers)
+                        +" requested_workers="+juce::String(workerCount)
+                        +" pool_creation_us="+juce::String(poolCreationUs,3)
+                        +" worker_total_us="+juce::String(workerTotal,3)
+                        +" preparation_us="+juce::String(preparation,3)
+                        +" fallback_us="+juce::String(fallback,3)+" cached_copy_us="+juce::String(copy,3)
+                        +" continuation_max_us="+juce::String(continuation,3)
+                        +" continuation_p50_us="+juce::String(samples[31],3)
+                        +" continuation_p95_us="+juce::String(samples[60],3)
+                        +" continuation_p99_us="+juce::String(samples[63],3)
+                        +" deadline_misses="+juce::String(deadlineMisses)
+                        +" continuation_samples="+juce::String(sampleIndex)
+                        +" fallback_over_budget="+juce::String(fallback>budgetUs?1:0)
+                        +" cached_copy_over_budget="+juce::String(copy>budgetUs?1:0)
+                        +" budget_us="+juce::String(budgetUs,3)
+                        +" compared="+juce::String(compared)+" failures="+juce::String(failures));
+                }
+    }
+};
+static PlaylistRecoveryMultiDSPTests playlistRecoveryMultiDSPTests;
+
+
 
 // End-to-end isolated pipeline using the native cache/input plan, worker
 // admission and fixed ownership pool. The test thread coordinates edits;
@@ -7870,7 +8407,7 @@ public:
                 const int activeCount=mode==0?4:8;
                 std::vector<float> reference(static_cast<std::size_t>(callbacks*frames*2));
                 // Routes 4/5 repeat forced single/all-lane refusal with native DSP candidates.
-                for(int route=0;route<6;++route)
+                for(int route=0;route<8;++route)
                 {
                     EngineHarness h(rate);
                     std::array<AudioClip*,maxActive> active{};
@@ -7987,6 +8524,8 @@ public:
                     int compared=0,failures=0,startups=0,submitted=0;
                     int directHits=0,directRejects=0,missed=0,readyCount=0,boundaryOverruns=0,overruns=0;
                     int budgetDeferred=0,expired=0,observed=0;
+                    int admissionWindows=0,admissionCandidates=0,admissionSkipped=0;
+                    int sortedWindows=0,expiredSortBypasses=0;
                     int forced=0,forcedReady=0,naturalMisses=0,forcedBlocks=0;
                     int forcedOwnerOverruns=0,forcedAbsoluteMisses=0;
                     int nativeDirect=0,nativeBuffered=0,forcedNativeDirect=0,forcedStartups=0;
@@ -8000,6 +8539,7 @@ public:
                     int ownerOverruns=0,absoluteMisses=0,boundaryAbsoluteMisses=0,steadyAbsoluteMisses=0;
                     int consecutiveMisses=0,maxConsecutiveMisses=0;
                     std::vector<double> ownerTimes(static_cast<std::size_t>(callbacks),0.0);
+                    std::vector<double> schedulerTimes(static_cast<std::size_t>(callbacks),0.0);
                     const double budgetUs=frames*1.0e6/rate;
                     const auto period=std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(double(frames)/rate));
                     const auto paceStart=Clock::now();
@@ -8028,7 +8568,7 @@ public:
                                    lane.complete.load(std::memory_order_acquire)==gen&&lane.prepared;
                                 // Inject a refusal at the owner admission boundary.
                                 // Never mutate a worker-owned payload or wait for it.
-                                const bool withhold=forcedBoundary&&(route==3||route==5||k==pool.used-1);
+                                const bool withhold=forcedBoundary&&(route==3||route==5||route==7||k==pool.used-1);
                                 if(withhold){++forced;++missed;if(ready)++forcedReady;}
                                 else if(ready){t.armed=true;++readyCount;}
                                 else {++missed;++naturalMisses;}
@@ -8062,6 +8602,8 @@ public:
                         if(route)
                         {
                             std::array<double,Pool::maxCapacity> committed{};
+                            std::array<std::size_t,Pool::maxCapacity> order{};
+                            std::size_t orderCount=0;
                             for(std::size_t k=0;k<pool.used;++k)
                             {
                                 auto& lane=workers.lanes[k];
@@ -8075,14 +8617,44 @@ public:
                                     maxEstimate=std::max(maxEstimate,estimate[k]);
                                 }
                                 if(done!=old)committed[k%static_cast<std::size_t>(workerCount)]+=estimate[k];
+                                // Only the owner changes request; an already-issued
+                                // generation cannot become eligible again in this window.
+                                // Keep pending in-flight lanes: their completion can race
+                                // with this scan and is still acquired at admission.
+                                if(route<6||old<gen+1)order[orderCount++]=k;
                             }
                             if(gen+1<loops)
                             {
                                 const auto due=next+period*(blocksPerLoop-i%blocksPerLoop);
                                 const double window=std::chrono::duration<double,std::micro>(due-Clock::now()).count();
                                 const double reserve=budgetUs+250.0;
-                                for(std::size_t k=0;k<pool.used;++k)
+                                // V12.22.23: shortest estimated cost first, restricted
+                                // to not-yet-issued lanes. Fixed partition, admission
+                                // budget and acquire/release publication are unchanged.
+                                ++admissionWindows;
+                                admissionCandidates+=int(orderCount);
+                                admissionSkipped+=int(pool.used-orderCount);
+                                // V12.22.24: sorting cannot improve an already
+                                // expired admission window. Keep the same readiness,
+                                // ticket checks and expiry accounting in the scan below.
+                                if(route>=6&&orderCount>1)
                                 {
+                                    if(window<=reserve)++expiredSortBypasses;
+                                    else
+                                    {
+                                        ++sortedWindows;
+                                        for(std::size_t j=1;j<orderCount;++j)
+                                        {
+                                            const auto lane=order[j];auto pos=j;
+                                            while(pos>0&&estimate[lane]<estimate[order[pos-1]])
+                                            {order[pos]=order[pos-1];--pos;}
+                                            order[pos]=lane;
+                                        }
+                                    }
+                                }
+                                for(std::size_t index=0;index<orderCount;++index)
+                                {
+                                    const auto k=order[index];
                                     auto& lane=workers.lanes[k];
                                     auto& t=pool.tickets[k];
                                     const int old=lane.request.load(std::memory_order_relaxed);
@@ -8106,6 +8678,7 @@ public:
                         const double ownerUs=std::chrono::duration<double,std::micro>(finished-started).count();
                         const double schedulerUs=std::chrono::duration<double,std::micro>(finished-schedulerStart).count();
                         ownerTimes[static_cast<std::size_t>(i)]=ownerUs;
+                        schedulerTimes[static_cast<std::size_t>(i)]=schedulerUs;
                         ownerMaxUs=std::max(ownerMaxUs,ownerUs);
                         schedulerMaxUs=std::max(schedulerMaxUs,schedulerUs);
                         if(ownerUs>budgetUs)++ownerOverruns;
@@ -8147,7 +8720,48 @@ public:
                     const double periodUs=std::chrono::duration<double,std::micro>(period).count();
                     expect(period>Clock::duration::zero());
                     expect(elapsedPacedUs+1.0>=periodUs*callbacks);
+                    // V12.22.22: three disjoint eight-loop measurement epochs,
+                    // with identical callback counts across routes. Sort only
+                    // after the paced callback loop; no new callback work.
+                    constexpr int epochs=3;
+                    static_assert(loops%epochs==0,"complete loop epochs");
+                    const int epochSamples=callbacks/epochs;
+                    // Attribute the owner tail to forced recovery versus all other
+                    // callbacks, and the scheduler separately. Allocate and sort
+                    // only after the paced loop; no extra clock read in the callback.
+                    std::vector<double> forcedOwnerTimes,nonforcedOwnerTimes;
+                    forcedOwnerTimes.reserve(static_cast<std::size_t>(forcedBlocks));
+                    nonforcedOwnerTimes.reserve(static_cast<std::size_t>(callbacks-forcedBlocks));
+                    for(int i=0;i<callbacks;++i)
+                    {
+                        const int gen=i/blocksPerLoop;
+                        const bool isForced=i%blocksPerLoop==0&&gen>0&&route>=2&&gen%2==0;
+                        (isForced?forcedOwnerTimes:nonforcedOwnerTimes).push_back(ownerTimes[static_cast<std::size_t>(i)]);
+                    }
+                    const auto quantiles=[](std::vector<double>& times)
+                    {
+                        if(times.empty())return std::array<double,2>{0.0,0.0};
+                        std::sort(times.begin(),times.end());
+                        const auto count=times.size();
+                        return std::array<double,2>{times[(95*count+99)/100-1],times[(99*count+99)/100-1]};
+                    };
+                    const auto forcedOwnerQ=quantiles(forcedOwnerTimes);
+                    const auto nonforcedOwnerQ=quantiles(nonforcedOwnerTimes);
+                    std::array<double,epochs> epochP95{},epochP99{},schedulerEpochP95{},schedulerEpochP99{};
+                    for(int e=0;e<epochs;++e)
+                    {
+                        auto first=ownerTimes.begin()+e*epochSamples;
+                        std::sort(first,first+epochSamples);
+                        epochP95[static_cast<std::size_t>(e)]=first[(95*epochSamples+99)/100-1];
+                        epochP99[static_cast<std::size_t>(e)]=first[(99*epochSamples+99)/100-1];
+                        auto schedulerFirst=schedulerTimes.begin()+e*epochSamples;
+                        std::sort(schedulerFirst,schedulerFirst+epochSamples);
+                        schedulerEpochP95[static_cast<std::size_t>(e)]=schedulerFirst[(95*epochSamples+99)/100-1];
+                        schedulerEpochP99[static_cast<std::size_t>(e)]=schedulerFirst[(99*epochSamples+99)/100-1];
+                    }
+                    const auto schedulerQ=quantiles(schedulerTimes);
                     std::sort(ownerTimes.begin(),ownerTimes.end());
+                    const double ownerP95=ownerTimes[static_cast<std::size_t>((95*callbacks+99)/100-1)];
                     const double ownerP99=ownerTimes[static_cast<std::size_t>((99*callbacks+99)/100-1)];
                     // Drain only after the last measured callback. This is
                     // not a readiness gate on the playback path.
@@ -8178,11 +8792,26 @@ public:
                     expectEquals(failures,0);expect(peak>1.0e-5f&&peak<1.0f);
                     expectEquals(boundaryAbsoluteMisses+steadyAbsoluteMisses,absoluteMisses);
                     expect(ownerOverruns>=overruns&&absoluteMisses>=ownerOverruns);
-                    expect(ownerP99<=ownerMaxUs&&maxConsecutiveMisses<=absoluteMisses);
+                    expect(ownerP95>=0.0&&ownerP95<=ownerP99&&ownerP99<=ownerMaxUs&&maxConsecutiveMisses<=absoluteMisses);
+                    for(int e=0;e<epochs;++e)
+                        expect(epochP95[e]>=0.0&&epochP95[e]<=epochP99[e]&&epochP99[e]<=ownerMaxUs);
                     expectEquals(int(pool.used),route?activeCount:0);
                     expectEquals(duplicates,route?activeCount:0);expectEquals(overflow,0);
                     expectEquals(captures,route?activeCount:0);
                     expectEquals(jobs,submitted);
+                    expectEquals(admissionWindows,route?(loops-1)*blocksPerLoop:0);
+                    expectEquals(admissionCandidates+admissionSkipped,admissionWindows*int(pool.used));
+                    expect(admissionCandidates>=submitted);
+                    if(route<6)expectEquals(admissionSkipped,0);
+                    expect(sortedWindows>=0&&expiredSortBypasses>=0&&sortedWindows+expiredSortBypasses<=admissionWindows);
+                    if(route<6)expectEquals(sortedWindows+expiredSortBypasses,0);
+                    expectEquals(int(forcedOwnerTimes.size()),forcedBlocks);
+                    expectEquals(int(nonforcedOwnerTimes.size())+int(forcedOwnerTimes.size()),callbacks);
+                    expect(forcedOwnerQ[0]>=0.0&&forcedOwnerQ[0]<=forcedOwnerQ[1]&&forcedOwnerQ[1]<=forcedOwnerMaxUs);
+                    expect(nonforcedOwnerQ[0]>=0.0&&nonforcedOwnerQ[0]<=nonforcedOwnerQ[1]&&nonforcedOwnerQ[1]<=ownerMaxUs);
+                    expect(schedulerQ[0]>=0.0&&schedulerQ[0]<=schedulerQ[1]&&schedulerQ[1]<=schedulerMaxUs);
+                    for(int e=0;e<epochs;++e)
+                        expect(schedulerEpochP95[e]>=0.0&&schedulerEpochP95[e]<=schedulerEpochP99[e]&&schedulerEpochP99[e]<=schedulerMaxUs);
                     expect(submitted<=int(pool.used)*(loops-1));
                     expectEquals(prepareFailures,0);
                     expect(observed<=jobs);expect(expired<=int(pool.used)*(loops-1));
@@ -8191,7 +8820,7 @@ public:
                     expectEquals(readyCount,hits+rejected);
                     expectEquals(readyCount+missed,route?activeCount*(loops-1):0);
                     expectEquals(forcedBlocks,route>=2?11:0);
-                    expectEquals(forced,(route==2||route==4)?11:(route==3||route==5)?11*activeCount:0);
+                    expectEquals(forced,(route==2||route==4||route==6)?11:(route==3||route==5||route==7)?11*activeCount:0);
                     expect(forcedStartups>=forced);
                     if(optimizeNative){expect(nativeDirect>0);expect(forcedNativeDirect>0);}
                     else {expectEquals(nativeDirect,0);expectEquals(nativeBuffered,0);}
@@ -8243,7 +8872,27 @@ public:
                         +" forced_owner_overruns="+juce::String(forcedOwnerOverruns)
                         +" forced_absolute_misses="+juce::String(forcedAbsoluteMisses)
                         +" forced_owner_max_us="+juce::String(forcedOwnerMaxUs,3)
-                        +" owner_p99_us="+juce::String(ownerP99,3)+" absolute_misses="+juce::String(absoluteMisses)
+                        +" admission_windows="+juce::String(admissionWindows)
+                        +" admission_candidates="+juce::String(admissionCandidates)
+                        +" admission_skipped="+juce::String(admissionSkipped)
+                        +" sorted_windows="+juce::String(sortedWindows)
+                        +" expired_sort_bypasses="+juce::String(expiredSortBypasses)
+                        +" scheduler_p95_us="+juce::String(schedulerQ[0],3)
+                        +" scheduler_p99_us="+juce::String(schedulerQ[1],3)
+                        +" scheduler_max_us="+juce::String(schedulerMaxUs,3)
+                        +" scheduler_epoch0_p95_us="+juce::String(schedulerEpochP95[0],3)+" scheduler_epoch0_p99_us="+juce::String(schedulerEpochP99[0],3)
+                        +" scheduler_epoch1_p95_us="+juce::String(schedulerEpochP95[1],3)+" scheduler_epoch1_p99_us="+juce::String(schedulerEpochP99[1],3)
+                        +" scheduler_epoch2_p95_us="+juce::String(schedulerEpochP95[2],3)+" scheduler_epoch2_p99_us="+juce::String(schedulerEpochP99[2],3)
+                        +" forced_owner_p95_us="+juce::String(forcedOwnerQ[0],3)+" forced_owner_p99_us="+juce::String(forcedOwnerQ[1],3)
+                        +" nonforced_owner_p95_us="+juce::String(nonforcedOwnerQ[0],3)+" nonforced_owner_p99_us="+juce::String(nonforcedOwnerQ[1],3)
+                        +" owner_p95_us="+juce::String(ownerP95,3)
+                        +" owner_p99_us="+juce::String(ownerP99,3)
+                        +" owner_max_us="+juce::String(ownerMaxUs,3)
+                        +" epoch_samples="+juce::String(epochSamples)
+                        +" epoch0_p95_us="+juce::String(epochP95[0],3)+" epoch0_p99_us="+juce::String(epochP99[0],3)
+                        +" epoch1_p95_us="+juce::String(epochP95[1],3)+" epoch1_p99_us="+juce::String(epochP99[1],3)
+                        +" epoch2_p95_us="+juce::String(epochP95[2],3)+" epoch2_p99_us="+juce::String(epochP99[2],3)
+                        +" absolute_misses="+juce::String(absoluteMisses)
                         +" compared="+juce::String(compared)+" max_delta="+juce::String(maxDelta,9)
                         +" failures="+juce::String(failures));
                 }

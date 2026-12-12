@@ -12,7 +12,7 @@ param(
 
     [string] $ResultsJson,
 
-    [ValidateRange(1, 240)]
+    [ValidateRange(1, 300)]
     [int] $RunnerTimeoutMinutes = 90
 )
 
