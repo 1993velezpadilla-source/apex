@@ -66,7 +66,7 @@ public:
         auto readouts=title.removeFromTop(24);
         text(g,juce::String(detector_,1)+" dB",readouts.removeFromLeft(readouts.getWidth()/2),12,juce::Colour(0xff62dddc));
         text(g,"GR "+juce::String(reduction_,1)+" dB",readouts,12,violet(),juce::Justification::centredRight);
-        for(int db=0;db>=-80;db-=20){
+        for(int db=0;db>=-80;db-=getHeight()<150?40:20){
             const float y=yForDb((float)db);
             g.setColour(juce::Colour(0xff30283e));g.drawLine(plot.getX(),y,plot.getRight(),y,.6f);
             text(g,juce::String(db),{8,juce::roundToInt(y)-7,26,14},9,muted());
@@ -121,9 +121,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
 public:
     explicit Editor(Processor& p):juce::AudioProcessorEditor(&p),processor_(p),history_(p) {
         setOpaque(true);setLookAndFeel(&skin_);
-        addAndMakeVisible(viewport_);viewport_.setViewedComponent(&content_,false);
-        viewport_.setScrollBarsShown(true,false);viewport_.setScrollBarThickness(10);
-        viewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::nonHover);
+        addAndMakeVisible(content_);
         content_.addAndMakeVisible(history_);
         for(int i=0;i<9;++i){
             auto& knob=knobs_[(size_t)i];
@@ -174,28 +172,38 @@ public:
     const juce::String getPresetCaption() const {return preset_.getButtonText();}
     void paint(juce::Graphics& g) override {g.fillAll(juce::Colour(0xff0b0a12));}
     void resized() override {
-        viewport_.setBounds(getLocalBounds());
-        int h=juce::jmax(getHeight(),getWidth()<600?650:310);
-        int w=getWidth()-(h>getHeight()?10:0);
-        if(w<600){h=juce::jmax(getHeight(),650);w=getWidth()-(h>getHeight()?10:0);}
-        content_.setBounds(0,0,w,h);
+        const int w=getWidth(),h=getHeight();
+        content_.setBounds(getLocalBounds());
         const bool narrow=w<600,shortView=!narrow && h<480;
-        headerHeight_=shortView?38:52;
-        const int margin=12,presetY=headerHeight_+6;
-        previous_.setBounds(margin,presetY,44,40);next_.setBounds(w-margin-44,presetY,44,40);
-        preset_.setBounds(margin+50,presetY,w-2*margin-100,40);
-        const int top=presetY+48;
+        const bool compact=h<620;
+        headerHeight_=shortView?32:(compact?38:52);
+        const int margin=compact?8:12;
+        const int presetHeight=h<400?34:40;
+        const int presetY=headerHeight_+4;
+        previous_.setBounds(margin,presetY,44,presetHeight);
+        next_.setBounds(w-margin-44,presetY,44,presetHeight);
+        preset_.setBounds(margin+50,presetY,w-2*margin-100,presetHeight);
+        const int top=presetY+presetHeight+8;
+        const int available=juce::jmax(1,h-top-margin);
         juce::Rectangle<int> controls;
         int columns=3;
         if(shortView){
-            const int plotW=juce::jlimit(210,340,w/3);
-            history_.setBounds(margin,top,plotW,h-top-margin);
-            controls={margin+plotW+12,top,w-plotW-3*margin,h-top-margin};
+            const int plotW=juce::jlimit(190,340,w/3);
+            history_.setBounds(margin,top,plotW,available);
+            controls={margin+plotW+8,top,w-plotW-2*margin-8,available};
         }else{
             columns=w>=900?9:3;
-            const int controlHeight=columns==9?145:juce::jmax(300,(h-top)*3/5);
-            history_.setBounds(margin,top,w-margin*2,h-top-controlHeight-20);
-            controls={margin,history_.getBottom()+10,w-margin*2,controlHeight};
+            const int gap=8;
+            // Fit the actual host height. The graph yields space before the
+            // control grid; no virtual canvas, scrollbar or translated origin.
+            const int minimumRow=compact?80:102;
+            const int preferredGraph=juce::roundToInt(available*.32f);
+            const int graphHeight=columns==9?juce::jmax(60,available-145-gap)
+                :juce::jlimit(juce::jmin(90,available/4),220,
+                    juce::jmin(preferredGraph,juce::jmax(1,available-3*minimumRow-gap)));
+            history_.setBounds(margin,top,w-margin*2,graphHeight);
+            controls={margin,history_.getBottom()+gap,w-margin*2,
+                juce::jmax(1,h-margin-history_.getBottom()-gap)};
         }
         const int rows=(9+columns-1)/columns;
         for(int i=0;i<9;++i){
@@ -204,9 +212,11 @@ public:
             const int right=controls.getX()+controls.getWidth()*(col+1)/columns;
             const int y=controls.getY()+controls.getHeight()*row/rows;
             const int bottom=controls.getY()+controls.getHeight()*(row+1)/rows;
-            knobs_[(size_t)i].setBounds(x+2,y+20,right-x-4,bottom-y-22);
-            knobs_[(size_t)i].setTextBoxStyle(shortView?juce::Slider::TextBoxRight:juce::Slider::TextBoxBelow,false,
-                shortView?juce::jmin(70,(right-x)/2):juce::jmin(100,right-x-6),24);
+            const bool sideValue=shortView || bottom-y<88;
+            const int labelHeight=bottom-y<70?14:20;
+            knobs_[(size_t)i].setBounds(x+2,y+labelHeight,right-x-4,juce::jmax(1,bottom-y-labelHeight-2));
+            knobs_[(size_t)i].setTextBoxStyle(sideValue?juce::Slider::TextBoxRight:juce::Slider::TextBoxBelow,false,
+                sideValue?juce::jmin(70,(right-x)/2):juce::jmin(100,right-x-6),22);
         }
         content_.repaint();
     }
@@ -236,7 +246,6 @@ private:
     inline static constexpr const char* labels_[9]={"THRESHOLD","RANGE","RATIO","ATTACK","HOLD","RELEASE","HYSTERESIS","DETECTOR HP","DETECTOR LP"};
     Processor& processor_;
     APEX::SpaceUI::LookAndFeel skin_;
-    juce::Viewport viewport_;
     Content content_{*this};
     History history_;
     std::array<juce::Slider,9> knobs_;

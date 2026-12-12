@@ -19,26 +19,30 @@ public:
         editor->setVisible(true);
         expect(editor->getHistory().isPresentationActive(),"visible editor owns presentation updates");
         const std::pair<int,int> sizes[]={{393,715},{360,640},{320,590},{740,300},{852,340},
-            {1080,620},{1400,900},{700,700},{300,260},{600,260},{605,260},{610,260},{1000,480}};
+            {1080,620},{1400,900},{700,700},{300,260},{600,260},{605,260},{610,260},{1000,480},{357,575},{357,590},{393,590},{360,520},{320,420}};
         for(auto size:sizes){
             editor->setSize(size.first,size.second);
             const auto caption=juce::String(size.first)+"x"+juce::String(size.second);
             auto& content=editor->getContent();
             expect(!content.isTransformed(),"no shrunken desktop canvas at "+caption);
-            expect(content.getWidth()<=size.first && content.getWidth()>=size.first-10,"fills width at "+caption);
-            expect(content.getHeight()>=size.second,"fills height or scrolls at "+caption);
+            expectEquals(content.getWidth(),size.first,"native width with no scrollbar at "+caption);
+            expectEquals(content.getHeight(),size.second,"all content fits the host height at "+caption);
+            expect(content.getBounds()==editor->getLocalBounds(),"content starts at the visible origin at "+caption);
+            for(auto* child:editor->getChildren())expect(dynamic_cast<juce::Viewport*>(child)==nullptr,"no scrolling container");
             expect(content.getLocalBounds().contains(editor->getHistory().getBounds()),"history contained at "+caption);
-            expect(editor->getHistory().getHeight()>=100,"readable history at "+caption);
+            expect(editor->getHistory().getHeight()>=40,"history stays visible at "+caption);
             for(int i=0;i<9;++i){
                 auto* knob=editor->getControl(i);
                 expect(knob!=nullptr,"control exists");
                 if(knob==nullptr)continue;
                 expect(knob->getSliderStyle()==juce::Slider::RotaryHorizontalVerticalDrag,"rotary gesture");
-                expect(knob->getWidth()>=65 && knob->getHeight()>=42,"usable control at "+caption);
+                expect(knob->getWidth()>=65 && knob->getHeight()>0,"control remains visible at "+caption);
+                if(size.second>=400 || size.first>=600 && size.second>=300)
+                    expect(knob->getHeight()>=42,"usable control in the supported phone layout at "+caption);
                 expect(content.getLocalBounds().contains(knob->getBounds()),"control contained at "+caption);
                 expect(!knob->getBounds().intersects(editor->getHistory().getBounds()),"control outside graph");
                 for(int j=i+1;j<9;++j)expect(!knob->getBounds().intersects(editor->getControl(j)->getBounds()),"independent control regions");
-                if(content.getHeight()==editor->getHeight()){
+                {
                     const auto point=editor->getLocalPoint(knob,knob->getLocalBounds().getCentre());
                     auto* hit=editor->getComponentAt(point);
                     expect(hit==knob || knob->isParentOf(hit),"real hierarchy routes the control at "+caption);
