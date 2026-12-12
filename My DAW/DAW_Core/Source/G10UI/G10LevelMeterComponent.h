@@ -136,7 +136,9 @@ public:
 private:
     void paint (juce::Graphics& g) override
     {
-        const auto b = getLocalBounds().toFloat().reduced (0.5f);
+        g.addTransform (juce::AffineTransform::scale (getWidth() / (float) kMeterW,
+                                                      getHeight() / (float) kMeterH));
+        const auto b = juce::Rectangle<float> (0, 0, (float) kMeterW, (float) kMeterH).reduced (0.5f);
 
         // ---- Premium dark chassis ------------------------------------------
         g.setColour (juce::Colour (0xE0060609));

@@ -15,7 +15,7 @@ class G10Parameter;
 // Binding: the fader drags G10Parameter via the JUCE canonical API
 // (setValue(normalized)), so every change flows through the standard
 // parameter pipeline (automation, undo, host state). The eye handle moves
-// from kFaderTop (+12 dB) to kFaderBottom (-12 dB); 0 dB sits at kFaderZero.
+// across the current track height; relative dragging avoids a touch-down jump.
 // ============================================================================
 
 class G10BandFaderComponent final : public juce::Component
@@ -50,11 +50,14 @@ public:
 
 private:
     float yForDb (float db) const noexcept;
-    float dbForY (float y) const noexcept;
 
     G10Parameter* param_;
     const int bandIndex_;
     G10EyeHandleComponent eye_;
+    juce::Label gainLabel_;
+    float dragStartDb_ = 0.0f;
+    float trackTop() const noexcept;
+    float trackBottom() const noexcept;
     bool dragging_ = false;
     bool gestureActive_ = false;
     int lastDragY_ = 0;
