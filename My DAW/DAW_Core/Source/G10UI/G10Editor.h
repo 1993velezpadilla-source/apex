@@ -12,24 +12,10 @@ namespace G10 {
 class G10Processor;
 
 // ============================================================================
-// G10Editor — the native APEX G10 plugin editor (1000x612 logical design).
-//
-// Layout (scaled 0.625 from the approved 1600x980 HTML blueprint):
-//   header (logo/title) -> analyzer -> 10 band faders -> control strip.
-//
-// RESIZE PARTICIPATION (host contract, JUCE 8.0.12):
-//   The OUTER editor is host-resizable (isResizable() == true) within
-//   explicit min/max limits and accepts ANY host-negotiated aspect ratio —
-//   the external host's plugin area is never forced to 1000:612. The
-//   1000:612 design aspect is preserved ONLY on the internal Content child
-//   via a uniform min-fit scale transform (rendering AND mouse hit-testing
-//   scale together; JUCE maps input through the inverse transform), centered
-//   inside the editor. The editor itself never carries a transform — JUCE
-//   owns the editor-level hostScaleTransform (see
-//   AudioProcessorEditor::editorResized and setScaleFactor). The editor's
-//   paint fills the complete background with the G10 shell gradient, so all
-//   leftover letterbox space belongs to G10, never to the host (no white or
-//   unpainted host gaps).
+// G10Editor — responsive native graphic EQ. The viewport fills the host;
+// controls reflow into two rows of five bands on narrow/tall surfaces and a
+// single row on wide surfaces. No editor/content transform shrinks touch
+// targets. A short host can scroll vertically without stealing fader drags.
 //
 // Scheduler contract: ONE editor-level Timer drives the analyzer MEASUREMENT
 // (~30 Hz FFT) and the eye-blink DECISIONS. The visual PRESENTATION of both
@@ -58,16 +44,15 @@ public:
     ~G10Editor() override;
 
     // ---- Resize participation (host contract) ------------------------------
-    static constexpr int kMinEditorW = 500;
-    static constexpr int kMinEditorH = 306;
-    static constexpr int kMaxEditorW = 2000;
-    static constexpr int kMaxEditorH = 1224;
+    static constexpr int kMinEditorW = 300;
+    static constexpr int kMinEditorH = 260;
+    static constexpr int kMaxEditorW = 2400;
+    static constexpr int kMaxEditorH = 2000;
 
-    /** The uniform scale currently applied to the logical 1000x612 content. */
+    /** Responsive content uses native logical pixels; retained for host probes. */
     float getContentScale() const noexcept { return contentScale_; }
 
-    /** The transformed content child (logical design space). Defined in the
-        .cpp after Content is complete. */
+    /** Responsive content child, in native editor coordinates. */
     juce::Component* getContent() noexcept;
 
     /** The interactive Mini Clean EQ surface (owned by this editor). */
@@ -107,13 +92,16 @@ private:
     void stopScheduler();
     void updateBlinkScheduler();
     void refreshAllFromParameters();
-    /** Paints the header/separators/identity in the logical 1000x612 space
-        (called by the transformed content child). */
+    void layoutContent();
+    /** Paints identity and separators in the current content bounds. */
     void paintContent (juce::Graphics&);
 
     G10Processor& processor_;
 
+    juce::Viewport viewport_;
     std::unique_ptr<Content> content_;
+    int headerHeight_ = 62;
+    int stripTop_ = 507;
     float contentScale_ = 1.0f;
 
     G10SpectrumAnalyzerComponent analyzer_;

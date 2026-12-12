@@ -20,12 +20,8 @@ constexpr int kBlinkIntervalMs[10] {
 }
 
 // ============================================================================
-// Content — the transformed child that owns the logical 1000x612 UI.
-// It carries the uniform scale transform so the editor itself never needs one
-// (JUCE owns the editor-level host scale transform — see
-// AudioProcessorEditor::editorResized / setScaleFactor). Rendering AND mouse
-// hit-testing scale together because JUCE maps input through the inverse
-// transform.
+// Content owns the responsive controls. A viewport only scrolls if a host
+// offers less vertical space than usable controls require.
 // ============================================================================
 
 class G10Editor::Content final : public juce::Component
@@ -46,23 +42,16 @@ G10Editor::G10Editor (G10Processor& processor)
       processor_ (processor),
       content_ (std::make_unique<Content> (*this))
 {
-    addAndMakeVisible (content_.get());
-
-    // Host resize participation: the OUTER editor is host-resizable within
-    // sensible min/max limits and accepts ANY host-negotiated aspect ratio —
-    // the external host's plugin area must never be forced to 1000:612 (real
-    // REAPER UX: the area fills whatever size the user chooses). The 1000:612
-    // design aspect is preserved ONLY on the internal transformed Content
-    // child (uniform min-fit scale, centered); the editor's own paint fills
-    // the complete background with the G10 shell, so leftover letterbox space
-    // belongs to G10, never to the host.
-    setSize (G10Layout::kWidth, G10Layout::kHeight);
+    addAndMakeVisible (viewport_);
+    viewport_.setViewedComponent (content_.get(), false);
+    viewport_.setScrollBarsShown (true, false);
+    viewport_.setScrollBarThickness (10);
+    viewport_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
     setResizable (true, false);
     setResizeLimits (kMinEditorW, kMinEditorH, kMaxEditorW, kMaxEditorH);
 
     // ---- Analyzer -----------------------------------------------------------
     content_->addAndMakeVisible (analyzer_);
-    analyzer_.setBounds (G10Layout::analyzer());
     analyzer_.setFifo (processor.getAnalyzerFifo());
     analyzer_.setSampleRate (processor.getSampleRate());
 
@@ -70,6 +59,7 @@ G10Editor::G10Editor (G10Processor& processor)
     // The surface is parameter-agnostic; the model binds it to the canonical
     // G10Parameter objects through the host-automation gesture pipeline.
     eqSurface_ = std::make_unique<ApexInteractiveEQSurface>();
+    eqSurface_->setViewportIgnoreDragFlag (true);
     {
         using Surface = ApexInteractiveEQSurface;
         using MiniEq = G10MiniEqCore;
@@ -201,41 +191,21 @@ G10Editor::G10Editor (G10Processor& processor)
         faders_[b] = std::make_unique<G10BandFaderComponent> (
             processor.getG10Parameter (kBand31 + b), b);
         content_->addAndMakeVisible (*faders_[b]);
-        faders_[b]->setBounds (G10Layout::bandCenterX (b) - 46, G10Layout::kFaderTop - 34,
-                               92, G10Layout::kGainTextY + 16 - (G10Layout::kFaderTop - 34));
+
     }
 
     // ---- Control strip ---------------------------------------------------------
-    // A tighter, intentional cluster around BYPASS (symmetric 5-slot grid,
-    // preparing for HPF / LPF later). Slots at logical centres 200 / 350 /
-    // 500 / 650 / 800; only INPUT / BYPASS / OUTPUT are active today.
     inputKnob_ = std::make_unique<G10RotaryKnobComponent> (
         processor.getG10Parameter (kInput), "INPUT");
     outputKnob_ = std::make_unique<G10RotaryKnobComponent> (
         processor.getG10Parameter (kOutput), "OUTPUT");
     content_->addAndMakeVisible (*inputKnob_);
     content_->addAndMakeVisible (*outputKnob_);
-    inputKnob_->setBounds (145, G10Layout::kStripTop, 110, G10Layout::kStripBottom - G10Layout::kStripTop);
-    outputKnob_->setBounds (745, G10Layout::kStripTop, 110,
-                            G10Layout::kStripBottom - G10Layout::kStripTop);
-
-    // ---- Compact vertical level meters (INPUT left / OUTPUT right) ---------
-    // Symmetric around the BYPASS centre, beside the knobs with breathing
-    // room (7 px), clear of the analyzer / fader column / BYPASS.  The
-    // instrument-style body (48x92) aligns to the strip top and extends a
-    // little below the knob row; the fader column above blocks upward
-    // extension, so the meters read as tall gain-staging instruments.
+    // Meters and knobs share the responsive footer, outside the fader lanes.
     inputMeter_ = std::make_unique<G10LevelMeterComponent>();
     outputMeter_ = std::make_unique<G10LevelMeterComponent>();
     content_->addAndMakeVisible (*inputMeter_);
     content_->addAndMakeVisible (*outputMeter_);
-    inputMeter_->setBounds (90, G10Layout::kStripTop,
-                            G10LevelMeterComponent::kMeterW,
-                            G10LevelMeterComponent::kMeterH);
-    outputMeter_->setBounds (862, G10Layout::kStripTop,
-                             G10LevelMeterComponent::kMeterW,
-                             G10LevelMeterComponent::kMeterH);
-
     // Toggle: BYPASS only (native button, parameter-driven). ANALOG and
     // QUALITY are canonical/internal and have no GUI controls.
     auto makeToggleButton = [this] (juce::TextButton& b, const juce::String& label)
@@ -248,10 +218,6 @@ G10Editor::G10Editor (G10Processor& processor)
         content_->addAndMakeVisible (b);
     };
     makeToggleButton (bypassButton_, "BYPASS");
-
-    const int stripY = G10Layout::kStripTop + 14;
-    const int stripH = 34;
-    bypassButton_.setBounds (455, stripY, 90, stripH);
 
     // Bind the bypass toggle to its parameter (canonical setValue path with
     // host gesture semantics: begin -> notify -> end, balanced).
@@ -272,6 +238,7 @@ G10Editor::G10Editor (G10Processor& processor)
     for (int b = 0; b < 10; ++b)
         blinkNextMs_[b] = kFirstBlinkMs[b];
 
+    setSize (G10Layout::kWidth, G10Layout::kHeight);
     refreshAllFromParameters();
     startSchedulerIfVisible();
 }
@@ -445,8 +412,7 @@ void G10Editor::refreshAllFromParameters()
 
 void G10Editor::paint (juce::Graphics& g)
 {
-    // Letterbox shell: the full (possibly scaled) editor bounds get the shell
-    // gradient so the area around the scaled content matches the design.
+    // Paint the complete native editor, including a short host's scroll area.
     const juce::Rectangle<int> bounds = getLocalBounds();
     juce::ColourGradient shell = juce::ColourGradient::vertical (
         G10Colors::shellInner(), G10Colors::shellOuter(), bounds.toFloat());
@@ -456,72 +422,94 @@ void G10Editor::paint (juce::Graphics& g)
 
 void G10Editor::paintContent (juce::Graphics& g)
 {
-    // All geometry is in the logical 1000x612 space; the content child's
-    // uniform transform scales it to the current editor size.
-    constexpr int kLogicalWidth = G10Layout::kWidth;
-
-    // Header: logo mark + title + subtitle.
+    const int w = content_->getWidth();
+    const bool compact = headerHeight_ < 50;
+    g.setColour (G10Colors::ctlAccent());
+    g.fillEllipse (16.0f, compact ? 10.0f : 19.0f, 10.0f, 10.0f);
+    g.setFont (G10Fonts::title().withHeight (compact ? 19.0f : 24.0f));
+    g.setColour (G10Colors::textPrimary());
+    g.drawText ("G10", 36, compact ? 3 : 8, 80, 28, juce::Justification::centredLeft);
+    if (! compact)
     {
-        g.setColour (G10Colors::ctlAccent());
-        g.fillEllipse (juce::Rectangle<float> (27.0f, 21.0f, 18.0f, 18.0f));
-
-        g.setFont (G10Fonts::title());
-        g.setColour (G10Colors::textPrimary());
-        g.drawText ("G10", juce::Rectangle<float> (70.0f, 26.0f, 120.0f, 30.0f),
-                    juce::Justification::centredLeft);
-
-        g.setFont (G10Fonts::subtitle());
+        g.setFont (G10Fonts::subtitle().withHeight (10.0f));
         g.setColour (G10Colors::textSecondary());
-        g.drawText ("APEX GRAPHIC EQUALIZER", juce::Rectangle<float> (70.0f, 50.0f, 300.0f, 12.0f),
-                    juce::Justification::centredLeft);
+        g.drawText ("APEX GRAPHIC EQUALIZER", 37, 36, 230, 16, juce::Justification::centredLeft);
+    }
+    if (w > 700)
+    {
+        g.setFont (G10Fonts::micro().withHeight (10.0f));
+        g.setColour (G10Colors::textSecondary());
+        g.drawText ("10-BAND ANALOG EQ  /  POST-EQ", w - 390, compact ? 8 : 27,
+                    230, 16, juce::Justification::centredRight);
+    }
+    APEX::Branding::EvoEyeStamp::paint (g,
+        { (float) w - 130.0f, 2.0f, 114.0f, (float) headerHeight_ - 4.0f });
+    g.setColour (G10Colors::panelLine());
+    g.drawHorizontalLine (headerHeight_, 12.0f, (float) w - 12.0f);
+    g.drawHorizontalLine (stripTop_ - 4, 12.0f, (float) w - 12.0f);
+}
 
-        g.setFont (G10Fonts::micro());
-        g.setColour (G10Colors::textDim());
-        g.drawText ("10-BAND ANALOG-STYLE EQ  |  POST-EQ ANALYZER",
-                    juce::Rectangle<float> (600.0f, 38.0f, 248.0f, 12.0f),
-                    juce::Justification::centredRight);
-        APEX::Branding::EvoEyeStamp::paint(g, {860.0f, 9.0f, 127.0f, 46.0f});
+void G10Editor::layoutContent()
+{
+    const int w = content_->getWidth();
+    const int h = content_->getHeight();
+    const bool stacked = w < 600;
+    const bool shortView = ! stacked && h < 480;
+    const int margin = w < 600 ? 10 : 24;
+    headerHeight_ = shortView ? 32 : (stacked ? 54 : 62);
+    const int footerHeight = shortView ? 74 : 102;
+    stripTop_ = h - footerHeight;
+    const int analyzerHeight = stacked ? juce::jlimit (128, 230, h / 4)
+        : juce::jlimit (shortView ? 64 : 100, shortView ? 120 : 360,
+            juce::roundToInt ((h - headerHeight_ - footerHeight) * (shortView ? 0.38f : 0.48f)));
+    analyzer_.setBounds (margin, headerHeight_ + 6, w - margin * 2, analyzerHeight);
+    analyzer_.setScaleHint (w < 600 ? 0.7f : 1.0f);
+
+    const int rows = stacked ? 2 : 1;
+    const int columns = stacked ? 5 : 10;
+    const int top = analyzer_.getBottom() + 8;
+    const int rowHeight = (stripTop_ - top - 6) / rows;
+    const int bandWidth = w - margin * 2;
+    for (int b = 0; b < 10; ++b)
+    {
+        if (faders_[b] == nullptr) continue;
+        const int col = b % columns;
+        const int left = margin + bandWidth * col / columns;
+        const int right = margin + bandWidth * (col + 1) / columns;
+        faders_[b]->setBounds (left, top + (b / columns) * rowHeight, right - left, rowHeight);
     }
 
-    // Panel separators.
-    g.setColour (G10Colors::panelLine());
-    g.drawHorizontalLine (G10Layout::headerBottom, 0.0f, (float) kLogicalWidth);
-    g.drawHorizontalLine (G10Layout::kStripTop - 8, 0.0f, (float) kLogicalWidth);
-
-    // Passive identity label (NOT interactive): the APEX color circuit is
-    // canonical — always active, no user control.
-    g.setFont (G10Fonts::micro());
-    g.setColour (G10Colors::textDim());
-    g.drawText ("DISCRETE \xE2\x80\xA2 IRON",
-                juce::Rectangle<float> (400.0f, G10Layout::kStripTop + 52.0f, 200.0f, 12.0f),
-                juce::Justification::centred);
+    const int meterWidth = w < 360 ? 30 : (w < 600 ? 34 : 48);
+    const int meterHeight = footerHeight - 10;
+    const int knobWidth = w < 360 ? 60 : (w < 600 ? 66 : 90);
+    inputMeter_->setBounds (margin, stripTop_ + 3, meterWidth, meterHeight);
+    inputKnob_->setBounds (margin + meterWidth + 6, stripTop_ + 3, knobWidth, meterHeight);
+    outputMeter_->setBounds (w - margin - meterWidth, stripTop_ + 3, meterWidth, meterHeight);
+    outputKnob_->setBounds (w - margin - meterWidth - 6 - knobWidth, stripTop_ + 3,
+                            knobWidth, meterHeight);
+    const int bypassWidth = juce::jmin (100, w - 2 * (margin + meterWidth + knobWidth + 10));
+    bypassButton_.setBounds ((w - bypassWidth) / 2, stripTop_ + (footerHeight - 42) / 2,
+                              bypassWidth, 42);
+    content_->repaint();
 }
 
 void G10Editor::resized()
 {
-    if (content_ == nullptr)
-        return;
-
-    // Uniform min-fit scale around the logical 1000x612 design space.
-    // The Content child keeps its LOGICAL bounds; only the transform scales —
-    // this prevents the double-scale bug where scaled bounds × transform
-    // squared produces a larger final area than the editor and overflows the
-    // visible plugin viewport in DPI-scaled hosts. JUCE's getLocalArea and
-    // hit-testing correctly account for the transform, so rendering, host
-    // size negotiation, and mouse coordinates all agree.
-    const float scale = juce::jmin (getWidth()  / (float) G10Layout::kWidth,
-                                    getHeight() / (float) G10Layout::kHeight);
-    const int renderedW = juce::jmax (1, juce::roundToInt (G10Layout::kWidth  * scale));
-    const int renderedH = juce::jmax (1, juce::roundToInt (G10Layout::kHeight * scale));
-
-    content_->setTransform (juce::AffineTransform::scale (scale));
-    content_->setBounds ((getWidth()  - renderedW) / 2,
-                         (getHeight() - renderedH) / 2,
-                         G10Layout::kWidth, G10Layout::kHeight);
-
-    contentScale_ = scale;
-    // Responsive analyzer axis-label density (reduced set at small scales).
-    analyzer_.setScaleHint (scale);
+    if (content_ == nullptr || inputMeter_ == nullptr) return;
+    viewport_.setBounds (getLocalBounds());
+    const bool stacked = getWidth() < 600;
+    int h = juce::jmax (getHeight(), stacked ? 590 : 300);
+    int w = getWidth() - (h > getHeight() ? viewport_.getScrollBarThickness() : 0);
+    // A scrollbar can move a host just below the five-column breakpoint.
+    // Resolve that width before choosing the minimum height for its rows.
+    if (w < 600)
+    {
+        h = juce::jmax (getHeight(), 590);
+        w = getWidth() - (h > getHeight() ? viewport_.getScrollBarThickness() : 0);
+    }
+    content_->setBounds (0, 0, juce::jmax (1, w), h);
+    contentScale_ = 1.0f;
+    layoutContent();
 }
 
 } // namespace G10

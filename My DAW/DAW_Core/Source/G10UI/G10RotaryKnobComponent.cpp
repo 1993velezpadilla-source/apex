@@ -32,6 +32,7 @@ G10RotaryKnobComponent::G10RotaryKnobComponent (G10Parameter* param, const juce:
     : param_ (param), label_ (label)
 {
     jassert (param != nullptr);
+    setViewportIgnoreDragFlag (true);
     setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     refreshFromParameter();
 }
@@ -64,14 +65,14 @@ void G10RotaryKnobComponent::paint (juce::Graphics& g)
 {
     const juce::Rectangle<float> bounds = getLocalBounds().toFloat();
     const float cx = bounds.getCentreX();
-    const float cy = 35.0f;
-    const float bodyRadius = 18.5f;
-    const float arcRadius = 20.0f;
+    const float cy = bounds.getHeight() * 0.5f;
+    const float bodyRadius = juce::jlimit (16.0f, 25.0f, (bounds.getHeight() - 38.0f) * 0.5f);
+    const float arcRadius = bodyRadius + 2.0f;
 
     // ---- Label (always visible, above the body) ---------------------------
     g.setFont (G10Fonts::ctl());
     g.setColour (G10Colors::textSecondary());
-    g.drawText (label_, juce::Rectangle<float> (0.0f, 0.0f, bounds.getWidth(), 11.0f),
+    g.drawText (label_, juce::Rectangle<float> (0.0f, 0.0f, bounds.getWidth(), 16.0f),
                 juce::Justification::centred);
 
     // ---- Body ---------------------------------------------------------------
@@ -136,7 +137,7 @@ void G10RotaryKnobComponent::paint (juce::Graphics& g)
         g.setColour (G10Colors::textPrimary());
         const float db = param_ != nullptr ? param_->getUnitsValue() : 0.0f;
         const juce::String text = (db > 0.0f ? "+" : "") + juce::String (db, 1) + " dB";
-        g.drawText (text, juce::Rectangle<float> (0.0f, 59.0f, bounds.getWidth(), 14.0f),
+        g.drawText (text, juce::Rectangle<float> (0.0f, bounds.getHeight() - 18.0f, bounds.getWidth(), 18.0f),
                     juce::Justification::centred);
     }
 }

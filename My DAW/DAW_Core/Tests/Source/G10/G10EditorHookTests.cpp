@@ -14,8 +14,7 @@
 //   - createEditor() returns a real, destroyable editor
 //   - all 15 production parameters remain accessible
 //   - the analyzer FIFO gate: pushes ONLY while an editor is active
-//   - the resize contract: host-resizable at a fixed 1000:612 aspect with
-//     uniform proportional content scaling (rendering + hit-testing)
+//   - responsive portrait/landscape layout, native hit targets and host resizing
 //   - PluginEditorResizePolicy classification for resizable/fixed editors
 // ============================================================================
 
@@ -181,11 +180,8 @@ public:
             surface->refresh();
             expect (surface->getWidth() > 0 && surface->getHeight() > 0,
                     "surface sized at " + juce::String (size.first) + "x" + juce::String (size.second));
-             // Surface local bounds are in the content coordinate space
-             // (logical 1000 x 612); the transform handles visual scaling.
-             // Verify the surface fits within the logical blueprint.
-             expect (surface->getBounds().getWidth() <= 1000
-                     && surface->getBounds().getHeight() <= 612,
+             expect (surface->getWidth() <= editor->getWidth()
+                     && surface->getHeight() <= editor->getHeight(),
                      "surface within logical content at " + juce::String (size.first)
                      + "x" + juce::String (size.second));
         }
@@ -282,189 +278,92 @@ public:
 
     void testResizeContract()
     {
-        beginTest ("Resize contract and proportional scaling");
-
+        beginTest ("Responsive layout, usable targets and stable band values");
         G10Processor proc;
         std::unique_ptr<juce::AudioProcessorEditor> editor (proc.createEditor());
-        expect (editor != nullptr, "editor creates");
-        if (editor == nullptr)
-            return;
-
-        // JUCE 8.0.12 components start INVISIBLE (componentFlags are zero-
-        // initialized); real hosts show the editor before use. Mirror that
-        // here so visibility-gated paths (getComponentAt) behave like a host.
+        auto* g10 = dynamic_cast<G10Editor*> (editor.get());
+        expect (g10 != nullptr, "real G10 editor exists");
+        if (g10 == nullptr) return;
         editor->setVisible (true);
-
-        // Participation: host-resizable with explicit min/max limits. The
-        // OUTER editor must NOT enforce a fixed aspect ratio — the external
-        // host's plugin area uses whatever size the user chooses; only the
-        // INTERNAL content keeps the 1000:612 design aspect (proven below).
-        expect (editor->isResizable(), "editor advertises host resize capability");
+        expect (editor->isResizable(), "host can resize the native editor");
         auto* constrainer = editor->getConstrainer();
-        expect (constrainer != nullptr, "editor has a bounds constrainer");
+        expect (constrainer != nullptr, "host resize constraints exist");
         if (constrainer != nullptr)
         {
-            expectWithinAbsoluteError ((float) constrainer->getFixedAspectRatio(),
-                                       0.0f, 1.0e-6f,
-                                       "outer editor enforces no fixed aspect ratio");
-            expectEquals (constrainer->getMinimumWidth(), 500, "minimum width");
-            expectEquals (constrainer->getMinimumHeight(), 306, "minimum height");
-            expectEquals (constrainer->getMaximumWidth(), 2000, "maximum width");
-            expectEquals (constrainer->getMaximumHeight(), 1224, "maximum height");
+            expectEquals (constrainer->getMinimumWidth(), 300, "phone-width editor permitted");
+            expectWithinAbsoluteError ((float) constrainer->getFixedAspectRatio(), 0.0f, 1.0e-6f,
+                                       "rotation does not impose a desktop aspect");
         }
-
-        auto* g10 = dynamic_cast<G10Editor*> (editor.get());
-        expect (g10 != nullptr, "editor is a G10Editor");
-        if (g10 == nullptr)
-            return;
-
-        // Reference size: unity scale.
-        expectEquals (editor->getWidth(), 1000, "reference width");
-        expectEquals (editor->getHeight(), 612, "reference height");
-        expectWithinAbsoluteError (g10->getContentScale(), 1.0f, 1.0e-6f, "reference scale 1.0");
-
-        // Larger proportional (1.5x).
-        editor->setSize (1500, 918);
-        expectWithinAbsoluteError (g10->getContentScale(), 1.5f, 1.0e-3f, "1.5x proportional scale");
-
-        // Smaller proportional (0.8x).
-        editor->setSize (800, 490);
-        expectWithinAbsoluteError (g10->getContentScale(), 0.8f, 1.0e-3f, "0.8x proportional scale");
-
-        // Non-proportional host areas: the OUTER editor accepts the requested
-        // dimensions unchanged (no aspect correction), the INTERNAL content
-        // keeps 1000:612 via uniform min-fit scale, centered (letterbox).
-        // 1400x900: wider than the design aspect.
-        editor->setSize (1400, 900);
-        expectEquals (editor->getWidth(), 1400, "outer editor keeps host width 1400");
-        expectEquals (editor->getHeight(), 900, "outer editor keeps host height 900");
+        auto* gain = proc.getG10Parameter (APEX::G10::kBand31 + 3);
+        gain->setValueNotifyingHost (gain->getValueForText ("4.5"));
+        const std::pair<int,int> sizes[] {
+            {393,715}, {360,640}, {320,590}, {740,300}, {852,340},
+            {1000,612}, {1400,900}, {700,700}, {1500,918}, {300,260}, {600,260}, {605,260}, {600,300}, {610,260}
+        };
+        for (const auto& size : sizes)
         {
-            const float fitScale = juce::jmin (1400.0f / 1000.0f, 900.0f / 612.0f);
-            expectWithinAbsoluteError (g10->getContentScale(), fitScale, 1.0e-3f,
-                                       "letterbox uses the min-fit uniform scale");
+            editor->setSize (size.first, size.second);
             auto* content = g10->getContent();
-            expect (content != nullptr, "content child exists");
-            if (content != nullptr)
+            expect (content != nullptr, "responsive content exists");
+            if (content == nullptr) continue;
+            expect (! content->isTransformed(), "controls use native hit targets");
+            expect (content->getWidth() <= size.first && content->getWidth() >= size.first - 12,
+                    "content uses the available width");
+            expect (content->getHeight() >= size.second, "tall portrait has no letterbox");
+            const bool stacked = content->getWidth() < 600;
+            auto* first = g10->getBandFader (0);
+            auto* sixth = g10->getBandFader (5);
+            expect (stacked ? sixth->getY() > first->getY() : sixth->getY() == first->getY(),
+                    "bands reflow for the offered width");
+            for (int band = 0; band < 10; ++band)
             {
-                // Content logical bounds are always 1000x612; the RENDERED
-                // size (1000*fitScale x 612*fitScale) determines centering.
-                expectEquals (content->getWidth(), 1000, "content logical width is always 1000");
-                expectEquals (content->getHeight(), 612, "content logical height is always 612");
-                const int renderedW = juce::roundToInt (1000.0f * fitScale);
-                const int renderedH = juce::roundToInt (612.0f * fitScale);
-                expectEquals (content->getX(), (1400 - renderedW) / 2, "content centered horizontally");
-                expectEquals (content->getY(), (900 - renderedH) / 2, "content centered vertically");
+                auto* fader = g10->getBandFader (band);
+                expect (content->getLocalBounds().contains (fader->getBounds()), "fader remains contained");
+                expect (fader->getWidth() >= 44 && fader->getHeight() >= 96, "usable band touch target");
+                expect (! fader->getBounds().intersects (g10->getInputMeter()->getBounds()),
+                        "faders stay clear of footer");
+                for (int other = band + 1; other < 10; ++other)
+                    expect (! fader->getBounds().intersects (g10->getBandFader (other)->getBounds()),
+                            "adjacent bands have independent hit regions");
             }
+            expectWithinAbsoluteError (gain->getUnitsValue(), 4.5f, 0.001f, "rotation preserves gain");
         }
-        // 1000x900: taller than the design aspect (vertical letterbox).
-        editor->setSize (1000, 900);
-        expectEquals (editor->getWidth(), 1000, "outer editor keeps 1000 wide");
-        expectEquals (editor->getHeight(), 900, "outer editor keeps 900 tall");
+        editor->setSize (393,715);
+        auto* fader = g10->getBandFader (3);
+        auto* input = juce::Desktop::getInstance().getMouseSource (0);
+        if (input != nullptr)
         {
-            const float fitScale = juce::jmin (1000.0f / 1000.0f, 900.0f / 612.0f);
-            expectWithinAbsoluteError (g10->getContentScale(), fitScale, 1.0e-3f,
-                                       "tall area uses the min-fit uniform scale");
-            auto* content = g10->getContent();
-            if (content != nullptr)
+            const auto start = juce::Point<float> (fader->getWidth() * 0.5f, 65.0f);
+            auto event = [&] (juce::Point<float> pos, int clicks)
             {
-                const int renderedW = juce::roundToInt (1000.0f * fitScale);
-                const int renderedH = juce::roundToInt (612.0f * fitScale);
-                expectEquals (content->getX(), (1000 - renderedW) / 2, "tall area content centered horizontally");
-                expectEquals (content->getY(), (900 - renderedH) / 2, "tall area content centered vertically");
-            }
-        }
-        // 700x700: square host area.
-        editor->setSize (700, 700);
-        expectEquals (editor->getWidth(), 700, "outer editor keeps square width");
-        expectEquals (editor->getHeight(), 700, "outer editor keeps square height");
-        {
-            const float fitScale = juce::jmin (700.0f / 1000.0f, 700.0f / 612.0f);
-            expectWithinAbsoluteError (g10->getContentScale(), fitScale, 1.0e-3f,
-                                       "square area uses the min-fit uniform scale");
-            auto* content = g10->getContent();
-            if (content != nullptr)
-            {
-                const int renderedW = juce::roundToInt (1000.0f * fitScale);
-                const int renderedH = juce::roundToInt (612.0f * fitScale);
-                expectEquals (content->getX(), (700 - renderedW) / 2, "square area content centered horizontally");
-                expectEquals (content->getY(), (700 - renderedH) / 2, "square area content centered vertically");
-            }
-        }
-
-        // Minimum and maximum sizes.
-        editor->setSize (500, 306);
-        expectWithinAbsoluteError (g10->getContentScale(), 0.5f, 1.0e-3f, "minimum size scale 0.5");
-        editor->setSize (2000, 1224);
-        expectWithinAbsoluteError (g10->getContentScale(), 2.0f, 1.0e-3f, "maximum size scale 2.0");
-
-        // Hit-testing through the transform at a NON-PROPORTIONAL size
-        // (1400x700): the editor-local point for a logical control is
-        // computed with the uniform min-fit scale and the centered letterbox
-        // offset; it must resolve into the content child.
-        editor->setSize (1400, 700);
-        {
-            const float fitScale = juce::jmin (1400.0f / 1000.0f, 700.0f / 612.0f);
-            const int renderedW = juce::roundToInt (1000.0f * fitScale);
-            const int renderedH = juce::roundToInt (612.0f * fitScale);
-            auto* content = g10->getContent();
-            expect (content != nullptr, "content child exists");
-            if (content != nullptr)
-            {
-                const int logicalX = 546; // FOCUS fader center
-                const int logicalY = 394; // 0 dB row
-                const int contentX = (editor->getWidth()  - renderedW) / 2;
-                const int contentY = (editor->getHeight() - renderedH) / 2;
-                const auto probePoint = juce::Point<int> (
-                    contentX + juce::roundToInt (logicalX * fitScale),
-                    contentY + juce::roundToInt (logicalY * fitScale));
-                auto* hit = editor->getComponentAt (probePoint);
-                bool hitInsideContent = false;
-                for (auto* c = hit; c != nullptr; c = c->getParentComponent())
-                    if (c == content) { hitInsideContent = true; break; }
-                expect (hitInsideContent,
-                        "non-proportional hit-test resolves into the content child");
-            }
-        }
-        // Proportional 1.5x hit-test (kept for the proportional case).
-
-        // Hit-testing through the transform: at 1.5x, an editor-local point
-        // at logical*1.5 must resolve into the content child (JUCE maps the
-        // point through the inverse transform before hitting children).
-        editor->setSize (1500, 918);
-        auto* content = g10->getContent();
-        expect (content != nullptr, "content child exists");
-        if (content != nullptr)
-        {
-            const int logicalX = 546; // FOCUS fader center
-            const int logicalY = 394; // 0 dB row
-            const auto probePoint = juce::Point<int> (
-                juce::roundToInt (logicalX * 1.5f), juce::roundToInt (logicalY * 1.5f));
-            auto* hit = editor->getComponentAt (probePoint);
-            bool hitInsideContent = false;
-            for (auto* c = hit; c != nullptr; c = c->getParentComponent())
-                if (c == content) { hitInsideContent = true; break; }
-            expect (hitInsideContent,
-                    "scaled hit-test at logical*1.5 resolves into the content child");
-        }
-
-        // Repeated resize stress: scales stay consistent (uniform min-fit,
-        // including non-proportional host areas), no crash.
-        {
-            constexpr int sizes[][2] = {
-                { 1000, 612 }, { 1500, 918 }, { 800, 490 }, { 1200, 734 },
-                { 1000, 900 }, { 1400, 700 }, { 700, 700 }, { 640, 392 },
-                { 1800, 1102 }, { 1000, 612 }
+                return juce::MouseEvent (*input, pos, juce::ModifierKeys::leftButtonModifier,
+                    1.0f, 0, 0, 0, 0, fader, fader, juce::Time::getCurrentTime(),
+                    start, juce::Time::getCurrentTime(), clicks, true);
             };
-            for (int i = 0; i < 20; ++i)
+            fader->mouseDown (event (start, 1));
+            expectWithinAbsoluteError (gain->getUnitsValue(), 4.5f, 0.001f, "touch-down does not jump");
+            fader->mouseDrag (event (start.translated (0,-20), 1));
+            fader->mouseUp (event (start.translated (0,-20), 1));
+            expect (gain->getUnitsValue() > 4.5f, "upward drag raises only its real band parameter");
+            expectWithinAbsoluteError (proc.getG10Parameter (APEX::G10::kBand31 + 2)->getUnitsValue(),
+                                       0.0f, 0.001f, "neighbouring band stays unchanged");
+            fader->mouseDoubleClick (event (start, 2));
+            expectWithinAbsoluteError (gain->getUnitsValue(), 0.0f, 0.001f, "double tap resets to unity");
+            juce::Label* readout = nullptr;
+            for (auto* child : fader->getChildren())
+                if (auto* label = dynamic_cast<juce::Label*> (child)) readout = label;
+            expect (readout != nullptr, "band has an editable gain readout");
+            if (readout != nullptr)
             {
-                const int w = sizes[i % 10][0];
-                const int h = sizes[i % 10][1];
-                editor->setSize (w, h);
-                const float expected = juce::jmin (w / 1000.0f, h / 612.0f);
-                expectWithinAbsoluteError (g10->getContentScale(), expected, 1.0e-3f,
-                                           "stress scale " + juce::String (i));
+                readout->setText ("-3.75", juce::sendNotificationSync);
+                expectWithinAbsoluteError (gain->getUnitsValue(), -3.75f, 0.001f, "typed gain reaches DSP parameter");
+                readout->setText ("99", juce::sendNotificationSync);
+                expectWithinAbsoluteError (gain->getUnitsValue(), 12.0f, 0.001f, "typed gain respects band limit");
+                readout->setText ("invalid", juce::sendNotificationSync);
+                expectWithinAbsoluteError (gain->getUnitsValue(), 12.0f, 0.001f, "invalid entry preserves gain");
+                expectEquals (readout->getText(), juce::String ("+12.0"), "readout returns to the real value");
+                fader->mouseDoubleClick (event (start, 2));
             }
-            expect (editor != nullptr, "editor survives resize stress");
         }
 
         // Analyzer still runs after a resize: the FIFO gate pushes and the
@@ -720,16 +619,19 @@ public:
                 "right axis reserve fits LPF handle");
 
         // ---- Resize preserves routing -----------------------------------------
-        editor->setSize (800, 490);
-        surface->refresh();
-        assertPointRoutesToSurface (emptyGraphPoint, "empty graph after resize to 800x490");
-        assertPointRoutesToSurface (hpfOffPoint, "HPF OFF handle after resize to 800x490");
-        assertPointRoutesToSurface (lpfOffPoint, "LPF OFF handle after resize to 800x490");
-
-        editor->setSize (700, 700);
-        surface->refresh();
-        assertPointRoutesToSurface (emptyGraphPoint, "empty graph after resize to 700x700");
-        assertPointRoutesToSurface (hpfOffPoint, "HPF OFF handle after resize to 700x700");
+        for (auto size : {std::pair<int,int> {800,490}, {700,700}, {393,715}, {852,340}})
+        {
+            editor->setSize (size.first, size.second);
+            surface->refresh();
+            const auto resizedPlot = APEX::ApexEqPlotGeometry::plotBounds (
+                (float) surface->getWidth(), (float) surface->getHeight());
+            const float centreY = surface->gainToY (0.0f);
+            assertPointRoutesToSurface ({surface->freqToX (1000.0f), centreY}, "resized graph");
+            assertPointRoutesToSurface ({resizedPlot.getX() + APEX::ApexEqPlotGeometry::kOffHandleInset,
+                                         centreY}, "resized HPF handle");
+            assertPointRoutesToSurface ({resizedPlot.getRight() - APEX::ApexEqPlotGeometry::kOffHandleInset,
+                                         centreY}, "resized LPF handle");
+        }
     }
 
     // ------------------------------------------------------------------
@@ -2194,34 +2096,16 @@ public:
         const auto inB = inMeter->getBounds();
         const auto outB = outMeter->getBounds();
 
-        // Placement contract (logical Content space): beside the knobs with
-        // breathing room, clear of the BYPASS zone and the fader column, and
-        // contained in the logical editor (the taller instrument body extends
-        // below the knob row — that is the intended design).
-        expect (inB.getRight() <= 143, "input meter left of the INPUT knob");
-        expect (inB.getX() >= 80, "input meter keeps breathing room from the knob");
-        expect (outB.getX() >= 857, "output meter right of the OUTPUT knob");
-        expect (outB.getRight() <= 912, "output meter keeps breathing room from the knob");
-        expect (inB.getY() >= APEX::G10::G10Layout::kStripTop,
-                "input meter does not overlap the fader column above the strip");
-        expect (outB.getY() >= APEX::G10::G10Layout::kStripTop,
-                "output meter does not overlap the fader column above the strip");
-        expect (inB.getBottom() <= 612 && outB.getBottom() <= 612,
-                "meters contained within the logical editor height");
-        expect (inB.getRight() < 455 && outB.getX() > 545,
-                "meters clear the central BYPASS zone");
-        // No overlap with the knobs themselves.
-        expect (! inB.intersects (juce::Rectangle<int> (145, APEX::G10::G10Layout::kStripTop, 110, 74)),
-                "input meter does not overlap the INPUT knob");
-        expect (! outB.intersects (juce::Rectangle<int> (745, APEX::G10::G10Layout::kStripTop, 110, 74)),
-                "output meter does not overlap the OUTPUT knob");
-        // Larger instrument-style dimensions.
-        expect (inB.getWidth() >= 44 && inB.getHeight() >= 88,
-                "input meter enlarged to instrument size ("
-                + juce::String (inB.getWidth()) + "x" + juce::String (inB.getHeight()) + ")");
-        expect (outB.getWidth() >= 44 && outB.getHeight() >= 88,
-                "output meter enlarged to instrument size ("
-                + juce::String (outB.getWidth()) + "x" + juce::String (outB.getHeight()) + ")");
+        expect (g10->getContent()->getLocalBounds().contains (inB), "input meter contained");
+        expect (g10->getContent()->getLocalBounds().contains (outB), "output meter contained");
+        expect (inB.getCentreX() < 500 && outB.getCentreX() > 500, "symmetric gain staging");
+        expect (inB.getWidth() >= 44 && inB.getHeight() >= 88, "desktop input meter readable");
+        expect (outB.getWidth() >= 44 && outB.getHeight() >= 88, "desktop output meter readable");
+        for (int band = 0; band < 10; ++band)
+        {
+            expect (! inB.intersects (g10->getBandFader (band)->getBounds()), "input clear of bands");
+            expect (! outB.intersects (g10->getBandFader (band)->getBounds()), "output clear of bands");
+        }
 
         // ---- Live values: the meters respond to the real signal ------------
         juce::AudioBuffer<float> buffer (2, 512);
@@ -2272,12 +2156,12 @@ public:
             g10->timerCallback();
             const auto b = inMeter->getBounds();
             const auto bo = outMeter->getBounds();
-            expect (b.getX() >= 0 && b.getRight() <= 1000
-                    && b.getY() >= 0 && b.getBottom() <= 612,
+            expect (b.getX() >= 0 && b.getRight() <= g10->getContent()->getWidth()
+                    && b.getY() >= 0 && b.getBottom() <= g10->getContent()->getHeight(),
                     "input meter within logical content at "
                     + juce::String (sz.first) + "x" + juce::String (sz.second));
-            expect (bo.getX() >= 0 && bo.getRight() <= 1000
-                    && bo.getY() >= 0 && bo.getBottom() <= 612,
+            expect (bo.getX() >= 0 && bo.getRight() <= g10->getContent()->getWidth()
+                    && bo.getY() >= 0 && bo.getBottom() <= g10->getContent()->getHeight(),
                     "output meter within logical content at "
                     + juce::String (sz.first) + "x" + juce::String (sz.second));
         }
