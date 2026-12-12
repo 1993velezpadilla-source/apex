@@ -90,9 +90,14 @@ public:
         auto a=visual_.reduced(12,5);
         auto left=a.removeFromLeft(std::min(170,a.getWidth()*2/3));
         if(visual_.getHeight()>=58)text(g,"ECHO TIME",left.removeFromTop(14),9,muted());
-        text(g,juce::String(ms,ms<100?1:0)+" ms",left.removeFromTop(30),visual_.getHeight()<58?19.f:25.f);
+        text(g,juce::String(ms,1)+" ms",left.removeFromTop(30),visual_.getHeight()<58?19.f:25.f);
         if(left.getHeight()>=14)
-            text(g,juce::String(processor_.getHostTempoForDisplay(),1)+" BPM",left.withHeight(14),10,muted());
+        {
+            const auto source=processor_.getParameterAt(SyncMode).getUnits();
+            const double bpm=source==2?processor_.getParameterAt(ManualBpm).getUnits()
+                                      :processor_.getHostTempoForDisplay();
+            text(g,source==0?juce::String("Free time"):juce::String(bpm,1)+" BPM",left.withHeight(14),10,muted());
+        }
         // Parameter illustration. It carries no live audio or artificial motion.
         const float feedback=std::min(.98f,processor_.getParameterAt(Feedback).getUnits()/100.f);
         const float base=visual_.getBottom()-10.f;
@@ -244,6 +249,12 @@ private:
         readout_.setVisible(false);
         readout_.setText(p.getName(128).toUpperCase()+": "+value,
                          juce::dontSendNotification);
+        // Update choices immediately after a dial or tap changes the source.
+        // Leave the live dial ranges alone until their captured gesture ends.
+        sync_.setSelectedId(int(processor_.getParameterAt(SyncMode).getUnits())+1,juce::dontSendNotification);
+        note_.setSelectedId(int(processor_.getParameterAt(Note).getUnits())+1,juce::dontSendNotification);
+        colour_.setSelectedId(int(processor_.getParameterAt(Analog).getUnits())+1,juce::dontSendNotification);
+        repaint(visual_);
         hideReadoutAfter_=juce::Time::getMillisecondCounterHiRes()+1600.0;
     }
     void syncFromParameters()
@@ -317,11 +328,12 @@ private:
     {
         const auto ms=processor_.getEffectiveDelayMsForDisplay();
         const auto feedback=processor_.getParameterAt(Feedback).getUnits();
-        const auto bpm=processor_.getHostTempoForDisplay();
+        const auto source=processor_.getParameterAt(SyncMode).getUnits();
+        const auto bpm=source==2?processor_.getParameterAt(ManualBpm).getUnits():processor_.getHostTempoForDisplay();
         syncFromParameters();
-        if(ms!=lastDisplayMs_ || feedback!=lastDisplayFeedback_ || bpm!=lastDisplayBpm_)
+        if(ms!=lastDisplayMs_ || feedback!=lastDisplayFeedback_ || bpm!=lastDisplayBpm_ || source!=lastDisplaySource_)
         {
-            lastDisplayMs_=ms;lastDisplayFeedback_=feedback;lastDisplayBpm_=bpm;
+            lastDisplayMs_=ms;lastDisplayFeedback_=feedback;lastDisplayBpm_=bpm;lastDisplaySource_=source;
             repaint(visual_);
         }
         if(juce::Time::getMillisecondCounterHiRes()>hideReadoutAfter_)
@@ -342,7 +354,7 @@ private:
     juce::TextButton tap_;
     juce::Label readout_;
     juce::Rectangle<int> visual_,bank_;
-    double lastDisplayMs_=-1,lastDisplayFeedback_=-1,lastDisplayBpm_=-1;
+    double lastDisplayMs_=-1,lastDisplayFeedback_=-1,lastDisplayBpm_=-1,lastDisplaySource_=-1;
     bool updating_=false;
     double lastTap_=0,hideReadoutAfter_=0;
 };

@@ -36,6 +36,16 @@ inline bool writeSpaceEditorFrames(const juce::File& folder)
             const float expected=param.getValueForText(juce::String(slider->getValue(),6));
             if(std::abs(param.getValue()-expected)>.001f)return false;
         }
+        if(!reverb)
+            for(auto* child:editor->getChildren())
+                if(auto* choice=dynamic_cast<Choice*>(child))
+                {
+                    int id=choice->getName()=="Timing source"?APEX::Delay::SyncMode
+                        :choice->getName()=="Note division"?APEX::Delay::Note:APEX::Delay::Analog;
+                    const auto expected=int(std::lround(processor->getParameters()[id]->getValue()
+                        *(id==APEX::Delay::SyncMode?2:id==APEX::Delay::Note?12:4)))+1;
+                    if(choice->getSelectedId()!=expected)return false;
+                }
         juce::MemoryBlock before;
         processor->getStateInformation(before);
         for(const auto size:{juce::Point<int>{320,568},{350,680},{740,300},{740,306},{740,340},{900,450},{1000,600},{1280,720}})
