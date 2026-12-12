@@ -193,7 +193,7 @@ public:
                             // graph. No random decoration qualifies as audio.
                             auto active=c3Editor->createComponentSnapshot(c3Editor->getLocalBounds());
                             int changedTimelinePixels=0;
-                            const auto liveLayout=APEX::PrecisionC3::UI::Layout::make(1068,740,false);
+                            const auto liveLayout=APEX::PrecisionC3::UI::Layout::make(1080,740,false);
                             for(int y=liveLayout.plot.y;y<liveLayout.plot.bottom();y+=3)
                                 for(int x=liveLayout.plot.x;x<liveLayout.plot.x+liveLayout.plot.w;x+=3)
                                     if(dormant.getPixelAt(x,y)!=active.getPixelAt(x,y))
@@ -276,7 +276,7 @@ public:
                                     // Green segments must originate from the
                                     // production JUCE paint() and DSP history.
                                     int greenPixels=0;
-                                    const auto layout=APEX::PrecisionC3::UI::Layout::make(width-12,height,false);
+                                    const auto layout=APEX::PrecisionC3::UI::Layout::make(width,height,false);
                                     for(int y=layout.plot.y;y<std::min(image.getHeight(),layout.plot.bottom());++y)
                                         for(int x=layout.plot.x;x<std::min(image.getWidth(),layout.plot.x+layout.plot.w);++x)
                                         {

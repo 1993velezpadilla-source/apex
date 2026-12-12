@@ -10,12 +10,12 @@ struct Box
     int bottom() const { return y+h; }
 };
 
-// Logical pixels, shared by mouse/touch, Windows/Android. Never scale a
-// landscape bitmap into a portrait window; retain control sizes and reflow.
+// Fit the usable host area, in logical pixels. Primary controls have bounded
+// sizes; neither a short landscape phone nor a large PC grows giant knobs.
 struct Layout
 {
-    bool portrait=false;
-    int width=0,height=0,columns=8;
+    bool portrait=false,showScope=true,showPrimary=true;
+    int width=0,height=0,columns=8,knobDiameter=48;
     Box brand,preset,scope,plot,meters,voicing,sidechain,eq,footer,secondary;
     std::array<Box,4> toolbar{},mini{},utility{};
     std::array<Box,8> cards{};
@@ -26,92 +26,106 @@ struct Layout
     {
         Layout l;
         l.width=std::max(300,width);
-        l.portrait=width<700 || height>width*1.15f;
-        l.columns=l.portrait ? 2 : (width<960 ? 4 : 8);
-        const int pad=l.portrait?10:16, gap=8;
-        const int w=l.width-2*pad;
-        const int header=l.portrait?96:82;
-        const int cardH=l.portrait?68:164;
-        const int rows=8/l.columns;
-        const int primary=rows*cardH+(rows-1)*gap;
-        const int voice=l.portrait?64:74;
-        const int extra=details?(l.portrait?136:58):0;
-        const int scH=sc ? (l.portrait?328:244):0;
-        const int footer=l.portrait?104:66;
-        const int fixed=header+primary+voice+extra+scH+footer+76;
-        const int graphH=std::max(l.portrait?206:230,height-fixed);
-        l.brand={pad,8,w,30};
-        l.preset={pad,46,l.portrait?w-140:w/2,36};
+        l.portrait=height>width;
+        l.columns=l.portrait?2:8;
+        const int pad=8,gap=4,w=l.width-2*pad;
+        const int header=l.portrait?64:40;
+        const int cardH=l.portrait?52:(height<500?90:104);
+        const int primary=l.portrait?4*cardH+3*gap:cardH;
+        const int voice=l.portrait?42:36;
+        const int footer=l.portrait?44:40;
+        const int disclosure=l.portrait?28:0;
+        const int fixed=header+primary+voice+footer+disclosure+4*gap+pad;
+        const int minVisual=l.portrait?120:62;
+        const bool advanced=sc||details;
+        int visualH=std::max(minVisual,height-fixed);
+        // On short hosts an advanced page uses the visual/control workspace.
+        // Its disclosure buttons and quality settings remain in place.
+        l.showPrimary=!(advanced && visualH<208);
+        if(!l.showPrimary) visualH+=primary+gap;
+        l.showScope=!advanced;
+        l.knobDiameter=l.portrait?40:(height<500?40:56);
+        l.brand={pad,4,l.portrait?w-116:160,24};
+        const int toolsW=l.portrait?112:216;
         for(int i=0;i<4;++i)
-            l.toolbar[i]={l.portrait ? l.width-pad-132+(i%2)*68
-                                    : l.width-pad-280+i*70,
-                          l.portrait ? (i<2?8:46):46,64,32};
+            l.toolbar[i]={l.width-pad-toolsW+(l.portrait?(i%2)*58:i*55),
+                          l.portrait?(i<2?4:34):6,l.portrait?54:50,26};
+        l.preset=l.portrait?Box{pad,34,w-120,26}
+                          :Box{pad+168,6,std::max(80,w-168-toolsW-8),26};
         int y=header;
-        l.scope={pad,y,w,graphH};
-        const int meterW=l.portrait?54:78;
-        l.plot={pad+12,y+30,w-meterW-28,graphH-54};
-        l.meters={l.width-pad-meterW,y+8,meterW-6,graphH-16};
-        y+=graphH+gap;
+        const Box visual{pad,y,w,visualH};
+        l.scope=visual;
+        const int meterW=l.portrait?46:62;
+        l.plot={pad+10,y+24,w-meterW-24,visualH-42};
+        l.meters={l.width-pad-meterW,y+4,meterW-4,visualH-8};
+        if(sc)
+        {
+            l.sidechain=visual;
+            const int half=(w-24)/2;
+            l.trigger={pad+8,y+16,half,26};
+            l.domain={pad+16+half,y+16,half,26};
+            const int filterH=l.portrait?72:36;
+            l.eq={pad+12,y+66,w-24,std::max(32,visualH-66-filterH-20)};
+            const int by=l.eq.bottom()+20;
+            const int col=(w-16)/4;
+            if(l.portrait)
+            {
+                const int c=(w-20)/2;
+                l.utility[0]={pad+8,by,c,32};l.utility[1]={pad+12+c,by,c,32};
+                l.utility[2]={pad+8,by+36,c,32};l.q={pad+12+c,by+36,c,32};
+            }
+            else
+            {
+                for(int i=0;i<3;++i)l.utility[i]={pad+8+i*col,by,col-4,32};
+                l.q={pad+8+3*col,by,col-4,32};
+            }
+        }
+        if(details&&!sc)
+        {
+            l.secondary=visual;
+            const int cols=l.portrait?2:4;
+            const int cw=(w-24)/cols;
+            const int rowH=std::min(64,(visualH-48)/(l.portrait?2:1));
+            for(int i=0;i<4;++i)
+                l.mini[i]={pad+8+(i%cols)*cw,y+18+(i/cols)*rowH,cw-4,rowH-4};
+            const int by=y+visualH-32;
+            const int cw4=(w-24)/4;
+            l.routing={pad+8,by,2*cw4-4,26};
+            l.automatic[2]={pad+8+2*cw4,by,2*cw4-4,26};
+        }
+        y+=visualH+gap;
         const int cell=(w-(l.columns-1)*gap)/l.columns;
         for(int i=0;i<8;++i)
             l.cards[i]={pad+(i%l.columns)*(cell+gap),y+(i/l.columns)*(cardH+gap),cell,cardH};
-        y+=primary+gap;
-        l.secondary={pad,y,w,extra};
-        const int miniCols=l.portrait?2:4;
-        for(int i=0;i<4;++i)
-            l.mini[i]={pad+8+(i%miniCols)*(w/miniCols),y+(i/miniCols)*46,
-                       w/miniCols-16,44};
-        y+=extra+gap;
+        if(l.showPrimary)y+=primary+gap;
         l.voicing={pad,y,w,voice};
         if(l.portrait)
         {
-            l.style={pad+8,y+22,w/2-12,34};
-            l.character={pad+w/2+4,y+22,w/2-12,34};
-            l.routing={pad+8,l.secondary.y+96,w/2-12,32};
-            l.automatic[2]={pad+w/2+4,l.secondary.y+96,w/2-12,32};
+            l.style={pad+6,y+14,w/2-10,24};
+            l.character={pad+w/2+4,y+14,w/2-10,24};
+            y+=voice+gap;
+            l.scToggle={pad,y,w/2-2,26};l.detailsToggle={pad+w/2+2,y,w/2-2,26};
+            y+=disclosure+gap;
         }
         else
         {
-            const int col=(w-32)/4;
-            l.style={pad+8,y+28,col,34};
-            l.character={pad+16+col,y+28,col,34};
-            l.routing={pad+24+2*col,y+28,col,34};
-            l.automatic[2]={pad+32+3*col,y+28,col,34};
+            const int col=(w-20)/6;
+            l.style={pad+4,y+12,col-4,22};l.character={pad+4+col,y+12,col-4,22};
+            if(!details) {l.routing={pad+4+2*col,y+12,col-4,22};l.automatic[2]={pad+4+3*col,y+12,col-4,22};}
+            l.scToggle={pad+4+4*col,y+6,col-4,28};l.detailsToggle={pad+4+5*col,y+6,col-4,28};
+            y+=voice+gap;
         }
-        y+=voice+gap;
-        l.scToggle={pad,y,w/2-4,36};
-        l.detailsToggle={pad+w/2+4,y,w/2-4,36};
-        y+=44;
-        if(sc)
-        {
-            l.sidechain={pad,y,w,scH-gap};
-            l.trigger={pad+10,y+24,w/2-16,34};
-            l.domain={pad+w/2+6,y+24,w/2-16,34};
-            l.eq={pad+16,y+84,w-32,l.portrait?114:76};
-            const int by=l.eq.bottom()+24;
-            for(int i=0;i<3;++i)
-                l.utility[i]={pad+8+i*(w/3),by,w/3-16,48};
-            l.q={pad+10,by+54,w-20,40};
-            // Desktop has room for Q next to the three detector filters.
-            if(!l.portrait)
-            {
-                for(int i=0;i<3;++i) l.utility[i]={pad+8+i*(w/4),by,w/4-16,48};
-                l.q={pad+8+3*(w/4),by,w/4-16,48};
-            }
-            y+=scH;
-        }
-        l.footer={pad,y,w,footer-8};
-        const int settingsWidth=l.portrait?w-16:w-80;
+        l.footer={pad,y,w,footer};
+        const int settingsW=w-52;
         for(int i=0;i<3;++i)
-            l.settings[i]={pad+8+i*(settingsWidth/3),y+24,settingsWidth/3-8,34};
-        l.bypass={l.width-pad-64,y+(l.portrait?64:24),56,34};
-        l.height=std::max(height,y+footer);
-        // AUTO buttons live inside their associated parameter card.
+            l.settings[i]={pad+4+i*(settingsW/3),y+14,settingsW/3-4,24};
+        l.bypass={l.width-pad-44,y+14,40,24};
+        l.height=std::max(height,y+footer+pad);
         for(int i=0;i<2;++i)
         {
             const auto c=l.cards[i==0?0:3];
-            l.automatic[i]=l.portrait ? Box{c.x+c.w-50,c.y+46,44,18}
-                                          : Box{c.x+8,c.y+4,c.w-16,22};
+            l.automatic[i]=l.portrait?Box{c.x+c.w-38,c.y+31,34,18}
+                                       :Box{c.x+4,c.y+2,c.w-8,16};
         }
         return l;
     }

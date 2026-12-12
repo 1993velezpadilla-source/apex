@@ -1,33 +1,40 @@
 #include "../../Source/CompressorCore/PrecisionCLayout.h"
+#ifdef NDEBUG
+#undef NDEBUG // This standalone regression must retain checks in Release.
+#endif
 #include <cassert>
 #include <cstdio>
 using APEX::PrecisionC3::UI::Layout;
 int main()
 {
     int cases=0;
-    for(int w:{320,360,390,540,700,740,820,960,1120,1600,2400})
-    for(int h:{360,450,660,740,820,1180,1600})
-    for(bool sc:{false,true}) for(bool details:{false,true})
+    // Usable client areas, after OS/host chrome; includes the Pixel front screen
+    // in both orientations. A large scroll canvas is explicitly a failure.
+    for(auto size:std::array<std::array<int,2>,12>{{{320,560},{350,600},{350,680},{390,740},
+             {620,300},{700,320},{740,340},{820,400},{1080,700},{1120,820},{820,1180},{1920,1080}}})
+    for(int state=0;state<3;++state)
     {
+        const int w=size[0],h=size[1];const bool sc=state==1,details=state==2;
         const auto l=Layout::make(w,h,sc,details);
-        const auto fits=[&](auto b){assert(b.w>0&&b.h>0&&b.x>=0&&b.y>=0&&b.x+b.w<=l.width&&b.bottom()<=l.height);};
-        fits(l.scope);fits(l.plot);fits(l.meters);fits(l.voicing);fits(l.footer);
-        fits(l.style);fits(l.character);fits(l.scToggle);fits(l.detailsToggle);fits(l.bypass);
-        for(auto b:l.cards) {fits(b);assert(b.w>=130||!l.portrait);assert(b.h>=68);}
-        for(auto b:l.settings) fits(b);
-        assert(l.cards[0].y>=l.scope.bottom());
-        assert(l.voicing.y>=l.cards[7].bottom());
-        assert(l.plot.h>=152);
-        if(sc) {fits(l.sidechain);fits(l.eq);fits(l.q);for(auto b:l.utility) if(b.w)fits(b);}
-        if(details) {for(auto b:l.mini)fits(b);fits(l.routing);fits(l.automatic[2]);}
-        const auto closed=Layout::make(w,h,false,details);
-        assert(closed.scope.h>=l.scope.h);
+        assert(l.width==w&&l.height==h);
+        const auto fits=[&](auto b){assert(b.w>0&&b.h>0&&b.x>=0&&b.y>=0&&b.x+b.w<=w&&b.bottom()<=h);};
+        fits(l.voicing);fits(l.footer);fits(l.style);fits(l.character);
+        fits(l.scToggle);fits(l.detailsToggle);fits(l.bypass);
+        for(auto b:l.settings)fits(b);
+        assert(l.knobDiameter<=56&&l.knobDiameter>=40);
+        if(l.showPrimary)for(auto b:l.cards)fits(b);
+        if(!sc&&!details)
+        {
+            fits(l.scope);fits(l.plot);fits(l.meters);assert(l.showPrimary);
+            assert(l.plot.h>=28);
+            assert(l.portrait?l.columns==2:l.columns==8);
+        }
+        if(sc){fits(l.sidechain);fits(l.eq);fits(l.trigger);fits(l.domain);fits(l.q);for(int i=0;i<3;++i)fits(l.utility[i]);}
+        if(details){fits(l.secondary);for(auto b:l.mini)fits(b);fits(l.routing);fits(l.automatic[2]);}
         ++cases;
     }
-    // Plenty of room in a normal desktop host: no letterboxing or scroll.
-    auto desktop=Layout::make(1108,820,false);
-    assert(!desktop.portrait&&desktop.height==820&&desktop.scope.h>300);
-    auto phone=Layout::make(378,820,false);
-    assert(phone.portrait&&phone.scope.h>=206&&phone.cards[0].h==68);
-    std::printf("PRECISION_C_LAYOUT_PASS cases=%d (portrait, landscape, touch targets, expanded/collapsed, narrow PC)\n",cases);
+    assert(Layout::make(740,340,false).cards[7].y==Layout::make(740,340,false).cards[0].y);
+    assert(Layout::make(350,680,false).plot.h>=200);
+    assert(Layout::make(1080,700,false).plot.h>=350);
+    std::printf("PRECISION_C_LAYOUT_PASS cases=%d no_scroll=true knob_cap=56 (actual portrait/landscape host sizes and all panel states)\n",cases);
 }
