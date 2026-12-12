@@ -199,6 +199,9 @@ jobs:
           $report = Get-Content (Join-Path $source 'report.txt') -Raw
           if ($report -notmatch 'PRECISION_C_GUI_PASS') { throw 'Missing native GUI results.' }
           Write-Host $report
+          $dest = Join-Path $PWD 'evidence/precision-c-gui'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Copy-Item (Join-Path $source '*') -Destination $dest -Force
           @(
             'APEX Precision C responsive GUI preview'
             "Commit: $env:GITHUB_SHA"
@@ -211,7 +214,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: APEX-Precision-C-GUI-Frames-${{ github.sha }}
-          path: ${{ runner.temp }}/apex-precision-c-gui/*
+          path: My DAW/DAW_Core/evidence/precision-c-gui/*
           if-no-files-found: error
           retention-days: 14
       - name: Publish Precision C Windows preview

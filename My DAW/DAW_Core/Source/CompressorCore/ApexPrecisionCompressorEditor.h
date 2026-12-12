@@ -58,6 +58,18 @@ public:
         juce::ignoreUnused(s);
     }
 
+    juce::Slider::SliderLayout getSliderLayout(juce::Slider& s) override
+    {
+        auto layout=juce::LookAndFeel_V4::getSliderLayout(s);
+        if(s.getTextBoxPosition()==juce::Slider::TextBoxRight
+            && s.getSliderStyle()==juce::Slider::RotaryVerticalDrag)
+        {
+            layout.textBoxBounds.setY(6);
+            layout.textBoxBounds.setHeight(24);
+        }
+        return layout;
+    }
+
     void drawLinearSlider(juce::Graphics& g,int x,int y,int width,int height,
                           float sliderPos,float,float,
                           juce::Slider::SliderStyle,
@@ -572,7 +584,7 @@ public:
         {
             const auto c=layout_.cards[i];panel(g,c);
             const auto r=box(c);
-            text(g,names[i],layout_.portrait?r.withTrimmedLeft(61).withTrimmedTop(34).withHeight(16)
+            text(g,names[i],layout_.portrait?r.withTrimmedLeft(61).withTrimmedTop(34).withHeight(12)
                        :r.withTrimmedTop(c.h-20).withHeight(16).reduced(8,0),layout_.portrait?10.5f:11.0f);
         }
         constexpr std::array<const char*,4> small{{"RANGE","HOLD","DRIVE","INPUT"}};
@@ -648,11 +660,13 @@ public:
     void mouseWheelMove(const juce::MouseEvent& event,
                         const juce::MouseWheelDetails& wheel) override
     {
-        if(!sidechainOpen_||wheel.deltaY==0.0f)return;
+        if(!sidechainOpen_||wheel.deltaY==0.0f)
+        { viewport_.mouseWheelMove(event.getEventRelativeTo(&viewport_),wheel);return; }
         const float x=event.position.x;
         const float y=event.position.y;
         const int picked=closestDetectorNode(x,y,21.0f);
-        if(picked<SC1Freq||picked>SC4Freq)return;
+        if(picked<SC1Freq||picked>SC4Freq)
+        { viewport_.mouseWheelMove(event.getEventRelativeTo(&viewport_),wheel);return; }
         const int qIndex=picked+2;
         auto& param=processor_.getC3Parameter(qIndex);
         rememberUndo();
