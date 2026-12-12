@@ -14,7 +14,7 @@ namespace apex { namespace vocaltune {
 
 namespace
 {
-    constexpr int kToolbarHeight = 56;
+    constexpr int kToolbarHeight = 76;
     constexpr int kPianoWidth    = 80;
 }
 
@@ -30,6 +30,23 @@ ApexTuneEditorComponent::ApexTuneEditorComponent()
     addAndMakeVisible (*pianoGrid_);
     addAndMakeVisible (*pitchTrace_);
 
+    setLookAndFeel(&skin_);
+    for (auto* button : {&split_, &glue_, &undo_, &zoomOut_, &zoomIn_, &controls_, &done_})
+        addAndMakeVisible(*button);
+    split_.onClick = [this] { pitchTrace_->splitSelectedNotes(); };
+    glue_.onClick = [this] { pitchTrace_->mergeSelectedNotes(); };
+    undo_.onClick = [this] { undo(); };
+    zoomOut_.setTitle("Zoom out");
+    zoomIn_.setTitle("Zoom in");
+    zoomIn_.onClick = [this] { pitchTrace_->zoomTime(0.65f); };
+    zoomOut_.onClick = [this] { pitchTrace_->zoomTime(1.0f / 0.65f); };
+    controls_.onClick = [this] { controlsExpanded_ = !controlsExpanded_; resized(); };
+    done_.onClick = [this]
+    {
+        if (auto* dialog = findParentComponentOfClass<juce::DialogWindow>())
+            dialog->setVisible(false);
+    };
+    pitchTrace_->onMidiRangeChanged = [this](int lo, int hi) { pianoGrid_->setMidiRange(lo, hi); };
     wireToolbar();
 
     pitchTrace_->onNoteEditStarted = [this]
@@ -53,7 +70,7 @@ ApexTuneEditorComponent::ApexTuneEditorComponent()
 }
 
 // -----------------------------------------------------------------------------
-ApexTuneEditorComponent::~ApexTuneEditorComponent() = default;
+ApexTuneEditorComponent::~ApexTuneEditorComponent() { setLookAndFeel(nullptr); }
 
 void ApexTuneEditorComponent::setTransportPositionProvider (std::function<int64_t()> provider)
 {
@@ -74,6 +91,22 @@ void ApexTuneEditorComponent::setClipState (ApexTuneClipState* state)
 
     if (state_ != nullptr && pitchTrace_ != nullptr)
         pitchTrace_->setScaleInfo (state_->scaleRoot, state_->scaleType);
+    if (state_ != nullptr)
+    {
+        int lo = 127, hi = 0;
+        for (const auto& note : state_->notes)
+            if (note.voiced && std::isfinite(note.targetMidi))
+            {
+                lo = std::min(lo, (int) std::floor(note.targetMidi));
+                hi = std::max(hi, (int) std::ceil(note.targetMidi));
+            }
+        if (hi >= lo)
+        {
+            const int range = juce::jlimit(12, 127, hi - lo + 6);
+            lo = juce::jlimit(0, 127 - range, (hi + lo - range) / 2);
+            pitchTrace_->setMidiRange(lo, lo + range);
+        }
+    }
     syncToolbarFromState();
 
     repaint();
@@ -375,7 +408,15 @@ void ApexTuneEditorComponent::timerCallback()
 // -----------------------------------------------------------------------------
 void ApexTuneEditorComponent::paint (juce::Graphics& g)
 {
-    g.fillAll (Col::VocalTune::background());
+    g.fillAll(Col::VocalTune::background());
+    auto header = getLocalBounds().removeFromTop(46);
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff291a36), header.getTopLeft().toFloat(),
+                                           Col::VocalTune::toolbarBg(), header.getTopRight().toFloat(), false));
+    g.fillRect(header);
+    auto brand = header.reduced(10, 0).withRight(split_.getX() - 2);
+    if (brand.getWidth() > 130)
+        APEX::SpaceUI::text(g, "APEX", brand.removeFromLeft(54), 17, APEX::SpaceUI::accent());
+    APEX::SpaceUI::text(g, "Vocal Tune", brand, 15);
 
     if (state_ == nullptr)
     {
@@ -394,11 +435,25 @@ void ApexTuneEditorComponent::resized()
 
     auto area = getLocalBounds();
 
-    if (toolbar_ != nullptr)
-        toolbar_->setBounds (area.removeFromTop (kToolbarHeight));
+    auto actions = area.removeFromTop(46).reduced(4, 1);
+    const bool compact = getWidth() < 880 || getHeight() < 460;
+    const int unit = juce::jlimit(36, 60, (getWidth() - 80) / 8);
+    auto place = [&](juce::Button& button, int width)
+    {
+        button.setBounds(actions.removeFromRight(width).reduced(1));
+    };
+    place(done_, unit);
+    controls_.setVisible(compact);
+    if (compact) place(controls_, unit + 16);
+    place(zoomIn_, unit); place(zoomOut_, unit);
+    place(undo_, unit); place(glue_, unit); place(split_, unit);
+    const bool showControls = !compact || controlsExpanded_;
+    controls_.setToggleState(showControls, juce::dontSendNotification);
+    toolbar_->setVisible(showControls);
+    if (showControls) toolbar_->setBounds(area.removeFromTop(kToolbarHeight));
 
     if (pianoGrid_ != nullptr)
-        pianoGrid_->setBounds (area.removeFromLeft (kPianoWidth));
+        pianoGrid_->setBounds (area.removeFromLeft (compact ? 50 : kPianoWidth));
 
     if (pitchTrace_ != nullptr)
         pitchTrace_->setBounds (area);

@@ -112,6 +112,7 @@ public:
 
     std::function<void(PluginInstanceCore* slot, const TrackID& trackId, int slotIndex)> onPluginEditorOpened;
 
+    std::function<void(const TrackID&)> onOpenVocalTune;
     std::function<void()> onCloseRequested;
     std::function<void()> onDetachToggleRequested;
     std::function<bool()> isSlimeAttached;
@@ -1575,6 +1576,13 @@ private:
         const auto expectedSlot=capturedSlot>=0&&chain_->getSlot(capturedSlot)
             ?chain_->getSlot(capturedSlot)->getPluginInstanceId():juce::String();
         juce::Component::SafePointer<MixerPluginSidePanel> safePanel(this);
+        std::function<void()> openVocal;
+        if (capturedSlot < 0 && onOpenVocalTune)
+            openVocal = [safePanel, expectedTrack]
+            {
+                if (safePanel && safePanel->track_ && safePanel->track_->getID() == expectedTrack)
+                    safePanel->onOpenVocalTune(expectedTrack);
+            };
         PluginPickerSheet::show(*this,list,
             [safePanel,expectedChain,expectedTrack,expectedSlot,capturedSlot,requestedMode,
              preserveCurrentMode](const juce::PluginDescription& description)
@@ -1631,7 +1639,7 @@ private:
                     juce::AlertWindow::showMessageBoxAsync(
                         juce::MessageBoxIconType::WarningIcon,
                         "Plugin Load Error", error);
-            });
+            }, std::move(openVocal));
     }
 
     // ── Add Button ──────────────────────────────────────────────────────

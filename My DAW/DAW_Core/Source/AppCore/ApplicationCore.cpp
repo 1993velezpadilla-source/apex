@@ -2,6 +2,7 @@
 #include "PlaylistCallbackSafetyCore.h"
 #include "ApplicationCore.h"
 #include "../UICore/CrashRecoveryDialogComponent.h"
+#include "../PluginHostCore/AndroidPluginFullscreen.h"
 #include "../VocalTuneCore/IApexTuneEngineAdapter.h"
 #include "../VocalTuneCore/ApexTuneIntegrationCore.h"
 #include "../PluginScanCore/PluginScanAuditLogCore.h"
@@ -122,9 +123,18 @@ namespace
             opts.dialogTitle = title;
             opts.dialogBackgroundColour = juce::Colours::black;
             opts.escapeKeyTriggersCloseButton = true;
+           #if JUCE_ANDROID
+            opts.useNativeTitleBar = false;
+            auto* dialog = opts.create();
+            dialog->setTitleBarHeight(0);
+            auto orientation = std::make_shared<AndroidPluginFullscreen>();
+            dialog->enterModalState(true, juce::ModalCallbackFunction::create([orientation](int) {}), true);
+            orientation->toggle(*dialog);
+           #else
             opts.useNativeTitleBar = true;
             opts.resizable = true;
             opts.launchAsync();
+           #endif
         }
 
         void markProjectDirty() override

@@ -25,6 +25,8 @@ public:
     /** Fired when user double-clicks a plugin to add it. */
     std::function<void(const juce::PluginDescription&)> onPluginSelected;
 
+    std::function<void()> onOpenVocalTune;
+
     /** Fired only by the explicit context-menu sandbox action. */
     std::function<void(const juce::PluginDescription&)> onPluginSelectedSandboxed;
 
@@ -109,6 +111,7 @@ private:
         bool isHeader = false;
         juce::String text;
         juce::PluginDescription desc;
+        bool clipEditor = false;
     };
     std::vector<RowData> rows_;
     juce::OwnedArray<juce::Component> rowWidgets_;
@@ -132,6 +135,13 @@ private:
 
         auto& known = scanner_.getKnownPlugins();
         const auto& list = known.getTypes();
+
+        const juce::String editorName = "APEX Vocal Tune";
+        if (filter.isEmpty() || editorName.containsIgnoreCase(filter))
+        {
+            rows_.push_back({true, "Clip editors", {}});
+            rows_.push_back({false, editorName, {}, true});
+        }
 
         // Group by manufacturer
         juce::StringArray manufacturers;
@@ -203,6 +213,7 @@ private:
                 + " manufacturer=\"" + row.desc.manufacturerName + "\""
                 + " format=\"" + row.desc.pluginFormatName + "\"");
 
+        if (row.clipEditor) { if (onOpenVocalTune) onOpenVocalTune(); return; }
         if (onPluginSelected)
             onPluginSelected(row.desc);
     }
@@ -218,6 +229,7 @@ private:
 
         selectedRowIndex_ = rowIndex;
         listContent_.repaint();
+        if (row.clipEditor) { activateRow(rowIndex); return; }
         const auto description = row.desc;
 
         juce::PopupMenu menu;
