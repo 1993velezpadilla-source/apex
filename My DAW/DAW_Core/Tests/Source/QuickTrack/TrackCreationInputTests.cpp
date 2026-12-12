@@ -8391,6 +8391,7 @@ public:
                     int directHits=0,directRejects=0,missed=0,readyCount=0,boundaryOverruns=0,overruns=0;
                     int budgetDeferred=0,expired=0,observed=0;
                     int admissionWindows=0,admissionCandidates=0,admissionSkipped=0;
+                    int sortedWindows=0,expiredSortBypasses=0;
                     int forced=0,forcedReady=0,naturalMisses=0,forcedBlocks=0;
                     int forcedOwnerOverruns=0,forcedAbsoluteMisses=0;
                     int nativeDirect=0,nativeBuffered=0,forcedNativeDirect=0,forcedStartups=0;
@@ -8404,6 +8405,7 @@ public:
                     int ownerOverruns=0,absoluteMisses=0,boundaryAbsoluteMisses=0,steadyAbsoluteMisses=0;
                     int consecutiveMisses=0,maxConsecutiveMisses=0;
                     std::vector<double> ownerTimes(static_cast<std::size_t>(callbacks),0.0);
+                    std::vector<double> schedulerTimes(static_cast<std::size_t>(callbacks),0.0);
                     const double budgetUs=frames*1.0e6/rate;
                     const auto period=std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(double(frames)/rate));
                     const auto paceStart=Clock::now();
@@ -8498,14 +8500,24 @@ public:
                                 ++admissionWindows;
                                 admissionCandidates+=int(orderCount);
                                 admissionSkipped+=int(pool.used-orderCount);
-                                if(route>=6)
-                                    for(std::size_t j=1;j<orderCount;++j)
+                                // V12.22.24: sorting cannot improve an already
+                                // expired admission window. Keep the same readiness,
+                                // ticket checks and expiry accounting in the scan below.
+                                if(route>=6&&orderCount>1)
+                                {
+                                    if(window<=reserve)++expiredSortBypasses;
+                                    else
                                     {
-                                        const auto lane=order[j];auto pos=j;
-                                        while(pos>0&&estimate[lane]<estimate[order[pos-1]])
-                                        {order[pos]=order[pos-1];--pos;}
-                                        order[pos]=lane;
+                                        ++sortedWindows;
+                                        for(std::size_t j=1;j<orderCount;++j)
+                                        {
+                                            const auto lane=order[j];auto pos=j;
+                                            while(pos>0&&estimate[lane]<estimate[order[pos-1]])
+                                            {order[pos]=order[pos-1];--pos;}
+                                            order[pos]=lane;
+                                        }
                                     }
+                                }
                                 for(std::size_t index=0;index<orderCount;++index)
                                 {
                                     const auto k=order[index];
@@ -8532,6 +8544,7 @@ public:
                         const double ownerUs=std::chrono::duration<double,std::micro>(finished-started).count();
                         const double schedulerUs=std::chrono::duration<double,std::micro>(finished-schedulerStart).count();
                         ownerTimes[static_cast<std::size_t>(i)]=ownerUs;
+                        schedulerTimes[static_cast<std::size_t>(i)]=schedulerUs;
                         ownerMaxUs=std::max(ownerMaxUs,ownerUs);
                         schedulerMaxUs=std::max(schedulerMaxUs,schedulerUs);
                         if(ownerUs>budgetUs)++ownerOverruns;
@@ -8579,14 +8592,40 @@ public:
                     constexpr int epochs=3;
                     static_assert(loops%epochs==0,"complete loop epochs");
                     const int epochSamples=callbacks/epochs;
-                    std::array<double,epochs> epochP95{},epochP99{};
+                    // Attribute the owner tail to forced recovery versus all other
+                    // callbacks, and the scheduler separately. Allocate and sort
+                    // only after the paced loop; no extra clock read in the callback.
+                    std::vector<double> forcedOwnerTimes,nonforcedOwnerTimes;
+                    forcedOwnerTimes.reserve(static_cast<std::size_t>(forcedBlocks));
+                    nonforcedOwnerTimes.reserve(static_cast<std::size_t>(callbacks-forcedBlocks));
+                    for(int i=0;i<callbacks;++i)
+                    {
+                        const int gen=i/blocksPerLoop;
+                        const bool isForced=i%blocksPerLoop==0&&gen>0&&route>=2&&gen%2==0;
+                        (isForced?forcedOwnerTimes:nonforcedOwnerTimes).push_back(ownerTimes[static_cast<std::size_t>(i)]);
+                    }
+                    const auto quantiles=[](std::vector<double>& times)
+                    {
+                        if(times.empty())return std::array<double,2>{0.0,0.0};
+                        std::sort(times.begin(),times.end());
+                        const auto count=times.size();
+                        return std::array<double,2>{times[(95*count+99)/100-1],times[(99*count+99)/100-1]};
+                    };
+                    const auto forcedOwnerQ=quantiles(forcedOwnerTimes);
+                    const auto nonforcedOwnerQ=quantiles(nonforcedOwnerTimes);
+                    std::array<double,epochs> epochP95{},epochP99{},schedulerEpochP95{},schedulerEpochP99{};
                     for(int e=0;e<epochs;++e)
                     {
                         auto first=ownerTimes.begin()+e*epochSamples;
                         std::sort(first,first+epochSamples);
                         epochP95[static_cast<std::size_t>(e)]=first[(95*epochSamples+99)/100-1];
                         epochP99[static_cast<std::size_t>(e)]=first[(99*epochSamples+99)/100-1];
+                        auto schedulerFirst=schedulerTimes.begin()+e*epochSamples;
+                        std::sort(schedulerFirst,schedulerFirst+epochSamples);
+                        schedulerEpochP95[static_cast<std::size_t>(e)]=schedulerFirst[(95*epochSamples+99)/100-1];
+                        schedulerEpochP99[static_cast<std::size_t>(e)]=schedulerFirst[(99*epochSamples+99)/100-1];
                     }
+                    const auto schedulerQ=quantiles(schedulerTimes);
                     std::sort(ownerTimes.begin(),ownerTimes.end());
                     const double ownerP95=ownerTimes[static_cast<std::size_t>((95*callbacks+99)/100-1)];
                     const double ownerP99=ownerTimes[static_cast<std::size_t>((99*callbacks+99)/100-1)];
@@ -8630,6 +8669,15 @@ public:
                     expectEquals(admissionCandidates+admissionSkipped,admissionWindows*int(pool.used));
                     expect(admissionCandidates>=submitted);
                     if(route<6)expectEquals(admissionSkipped,0);
+                    expect(sortedWindows>=0&&expiredSortBypasses>=0&&sortedWindows+expiredSortBypasses<=admissionWindows);
+                    if(route<6)expectEquals(sortedWindows+expiredSortBypasses,0);
+                    expectEquals(int(forcedOwnerTimes.size()),forcedBlocks);
+                    expectEquals(int(nonforcedOwnerTimes.size())+int(forcedOwnerTimes.size()),callbacks);
+                    expect(forcedOwnerQ[0]>=0.0&&forcedOwnerQ[0]<=forcedOwnerQ[1]&&forcedOwnerQ[1]<=forcedOwnerMaxUs);
+                    expect(nonforcedOwnerQ[0]>=0.0&&nonforcedOwnerQ[0]<=nonforcedOwnerQ[1]&&nonforcedOwnerQ[1]<=ownerMaxUs);
+                    expect(schedulerQ[0]>=0.0&&schedulerQ[0]<=schedulerQ[1]&&schedulerQ[1]<=schedulerMaxUs);
+                    for(int e=0;e<epochs;++e)
+                        expect(schedulerEpochP95[e]>=0.0&&schedulerEpochP95[e]<=schedulerEpochP99[e]&&schedulerEpochP99[e]<=schedulerMaxUs);
                     expect(submitted<=int(pool.used)*(loops-1));
                     expectEquals(prepareFailures,0);
                     expect(observed<=jobs);expect(expired<=int(pool.used)*(loops-1));
@@ -8693,7 +8741,16 @@ public:
                         +" admission_windows="+juce::String(admissionWindows)
                         +" admission_candidates="+juce::String(admissionCandidates)
                         +" admission_skipped="+juce::String(admissionSkipped)
+                        +" sorted_windows="+juce::String(sortedWindows)
+                        +" expired_sort_bypasses="+juce::String(expiredSortBypasses)
+                        +" scheduler_p95_us="+juce::String(schedulerQ[0],3)
+                        +" scheduler_p99_us="+juce::String(schedulerQ[1],3)
                         +" scheduler_max_us="+juce::String(schedulerMaxUs,3)
+                        +" scheduler_epoch0_p95_us="+juce::String(schedulerEpochP95[0],3)+" scheduler_epoch0_p99_us="+juce::String(schedulerEpochP99[0],3)
+                        +" scheduler_epoch1_p95_us="+juce::String(schedulerEpochP95[1],3)+" scheduler_epoch1_p99_us="+juce::String(schedulerEpochP99[1],3)
+                        +" scheduler_epoch2_p95_us="+juce::String(schedulerEpochP95[2],3)+" scheduler_epoch2_p99_us="+juce::String(schedulerEpochP99[2],3)
+                        +" forced_owner_p95_us="+juce::String(forcedOwnerQ[0],3)+" forced_owner_p99_us="+juce::String(forcedOwnerQ[1],3)
+                        +" nonforced_owner_p95_us="+juce::String(nonforcedOwnerQ[0],3)+" nonforced_owner_p99_us="+juce::String(nonforcedOwnerQ[1],3)
                         +" owner_p95_us="+juce::String(ownerP95,3)
                         +" owner_p99_us="+juce::String(ownerP99,3)
                         +" owner_max_us="+juce::String(ownerMaxUs,3)
