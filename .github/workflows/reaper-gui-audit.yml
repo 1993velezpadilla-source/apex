@@ -1,0 +1,30 @@
+name: REAPER portable real GUI resize audit
+on:
+  push:
+    branches: [research/reaper-gui-audit-20261212]
+    paths: [tools/reaper-gui-audit/**, .github/workflows/reaper-gui-audit.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install requests pillow
+      - name: Audit supplied portable with native ReaComp ReaEQ and external VST3
+        run: python tools/reaper-gui-audit/audit.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: REAPER-real-GUI-resize-audit
+          path: evidence/reaper-gui-audit/
+          if-no-files-found: warn
+          retention-days: 14
