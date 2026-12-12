@@ -3310,6 +3310,16 @@ MainComponent::MainComponent()
 
     mixerWindow_ = std::make_unique<DAW::MixerWindow>();
     mixerWindow_->setPhonePresentation(usesPhoneMixerPresentation());
+    mixerPanel_->onOpenTrackMenu = [this](const DAW::TrackID& id, juce::Component& anchor)
+    {
+        return trackList_ != nullptr && trackList_->openMixerTrackMenu(id, anchor);
+    };
+    mixerWindow_->onFitPhoneMixer = [this](int width, int height)
+    {
+        const bool portrait = getHeight() >= getWidth();
+        mixerPanel_->fitToViewport(portrait, width,
+            portrait ? height : height - mixerViewport_.getScrollBarThickness());
+    };
     mixerWindow_->setContent(&mixerViewport_);
     mixerWindow_->setVisible(true);
     addChildComponent(mixerWindow_.get());
@@ -3508,7 +3518,10 @@ MainComponent::MainComponent()
         // MixerPanel::rebuildStrips() is the content-width authority.  Only
         // update the height here; never replace the Master-aware width with a
         // normal-strip-only estimate.
-        mixerPanel_->setSize(mixerPanel_->getWidth(), mixerArea.getHeight());
+        if (usesPhoneMixerPresentation())
+            mixerPanel_->fitToViewport(getHeight() >= getWidth(), mixerArea.getWidth(), mixerArea.getHeight());
+        else
+            mixerPanel_->setSize(mixerPanel_->getWidth(), mixerArea.getHeight());
         if (trackListW_ > 0 && trackListWindow_ && trackListWindow_->isVisible()
             && !trackListWindow_->isMaximized())
             trackListWindow_->setBounds(b.removeFromLeft(trackListW_));
@@ -7170,6 +7183,12 @@ void MainComponent::scrollMixerViewportToTrack(const DAW::TrackID& trackId)
     if (mixerPanel_ == nullptr)
         return;
 
+    if (mixerPanel_->isQuickMix())
+    {
+        mixerPanel_->scrollToTrack(trackId);
+        return;
+    }
+
     // Reveal the target strip in the mixer viewport — but ONLY when it is not
     // already fully visible. Minimal scroll delta; never re-centers (that
     // would cause unnecessary motion and oscillation during repeated
@@ -9386,7 +9405,10 @@ void MainComponent::resized()
 
         mixerViewport_.setBounds(mixerArea);
         // MixerPanel::rebuildStrips() owns the Master-aware content width.
-        mixerPanel_->setSize(mixerPanel_->getWidth(), mixerArea.getHeight());
+        if (usesPhoneMixerPresentation())
+            mixerPanel_->fitToViewport(getHeight() >= getWidth(), mixerArea.getWidth(), mixerArea.getHeight());
+        else
+            mixerPanel_->setSize(mixerPanel_->getWidth(), mixerArea.getHeight());
     }
 
     // Dedicated PLAYLISTS work area occupies real workspace height instead
@@ -9451,6 +9473,8 @@ void MainComponent::resized()
         }
         else if (!mixerWindowPlaced_)
             setDefaultMixerWindowBounds();
+        if (phoneLayout && mixerWindow_->onFitPhoneMixer)
+            mixerWindow_->onFitPhoneMixer(mixerViewport_.getWidth(), mixerViewport_.getHeight());
     }
 
     if (playlistPanel_ && playlistPanel_->getParentComponent() == this)

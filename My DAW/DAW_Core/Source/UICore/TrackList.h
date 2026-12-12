@@ -353,6 +353,12 @@ public:
     std::function<void(const TrackID&)> onMultiColorRequested;
 
     bool isMasterRow() const { return track_.isMaster(); }
+    void openMixerTrackMenu(juce::Component& anchor)
+    {
+        contextScreenPoint_ = anchor.getScreenBounds().getCentre();
+        showContextMenu(&anchor);
+    }
+
     void setCompactPhoneRow(bool compact)
     {
         if (compactPhoneRow_ == compact) return;
@@ -1645,7 +1651,7 @@ private:
             {}, "Playlists");
     }
 
-    void showContextMenu()
+    void showContextMenu(juce::Component* anchor = nullptr)
     {
         juce::PopupMenu menu;
         juce::Component::SafePointer<TrackRow> safeThis(this);
@@ -1843,7 +1849,7 @@ private:
             menu.addItem(del);
         }
 
-        ApexRadialContextMenu::show(std::move(menu), this,
+        ApexRadialContextMenu::show(std::move(menu), anchor != nullptr ? anchor : this,
             contextScreenPoint_.isOrigin() ? getScreenBounds().getCentre() : contextScreenPoint_);
     }
 
@@ -3227,6 +3233,17 @@ public:
         dragHover_ = false;
         setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::NormalCursor));
         repaint();
+    }
+
+    bool openMixerTrackMenu(const TrackID& id, juce::Component& anchor)
+    {
+        for (auto* row : trackRows_)
+            if (row != nullptr && row->getTrackID() == id)
+            {
+                row->openMixerTrackMenu(anchor);
+                return true;
+            }
+        return false;
     }
 
     void repaintTrackRow(const TrackID& id)
