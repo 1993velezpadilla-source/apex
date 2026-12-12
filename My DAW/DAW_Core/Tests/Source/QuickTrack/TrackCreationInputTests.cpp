@@ -3450,10 +3450,12 @@ public:
                             ||baseline[k]->activeInputLeadSamples()!=candidate[k]->activeInputLeadSamples()
                             ||baseline[k]->latencySamples()!=candidate[k]->latencySamples())++failures;
                     };
-                    const auto quantiles=[](std::array<double,pairs>& a)
+                    const auto quantiles=[](const auto& samples)
                     {
+                        auto a=samples;
                         std::sort(a.begin(),a.end());
-                        return std::array<double,2>{a[(95*pairs+99)/100-1],a[(99*pairs+99)/100-1]};
+                        const auto n=a.size();
+                        return std::array<double,2>{a[(95*n+99)/100-1],a[(99*n+99)/100-1]};
                     };
                     for(int epoch=0;epoch<epochs;++epoch)
                     {
