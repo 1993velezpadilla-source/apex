@@ -116,11 +116,10 @@ public:
             .withInput("Input", juce::AudioChannelSet::stereo(), true)
             .withOutput("Output", juce::AudioChannelSet::stereo(), true))
     {
-        // Factory candidate based on Stage 116 nominal control positions and
-        // measured +14.5 dB makeup. Vocal ABX qualification is still pending.
-        // Keep the existing host parameter IDs and normalized ranges intact.
+        // Silver factory capture 001: PR display 25, Gain display 30,
+        // +5.6101 dB RMS at 1 kHz, -20 dBFS peak (48 kHz / 512).
         add(PeakReduction, "opto.peak", "Peak Reduction", 0, 100, 25);
-        add(Gain, "opto.gain", "Gain (dB)", 0, 29, 14.5f);
+        add(Gain, "opto.gain", "Gain (dB)", 0, 29, 5.58f);
         add(Mix, "opto.mix", "Parallel Mix", 0, 100, 100);
         add(Emphasis, "opto.emphasis", "Sidechain Emphasis", 0, 100, 100);
         add(ColorDrive, "opto.drive", "Color Drive", 0.25f, 4.0f, 1.0f);

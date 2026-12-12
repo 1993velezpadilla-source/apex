@@ -812,47 +812,53 @@ public:
         expect(processor->isBusesLayoutSupported(stereoLayout));
         expectEquals(base->getParameters().size(),(int)ParameterCount);
 
-        beginTest("Silver-style fresh instance uses integrated Color and nominal makeup");
+        beginTest("Fresh Opto instance matches measured Silver factory output");
         {
             OptoProcessor fresh;
             using namespace APEX::Compressor;
             expectWithinAbsoluteError(fresh.getParameterAt(PeakReduction).getUnits(),25.f,.001f);
-            expectWithinAbsoluteError(fresh.getParameterAt(Gain).getUnits(),14.5f,.001f);
+            expectWithinAbsoluteError(fresh.getParameterAt(Gain).getUnits(),5.58f,.001f);
             expectWithinAbsoluteError(fresh.getParameterAt(Mix).getUnits(),100.f,.001f);
             expectWithinAbsoluteError(fresh.getParameterAt(ColorEnabled).getUnits(),1.f,.001f);
             expectWithinAbsoluteError(fresh.getParameterAt(Bypass).getUnits(),0.f,.001f);
-            fresh.prepareToPlay(48000,128);
-            juce::AudioBuffer<float> input(2,128);
+            constexpr int rate = 48000, blockSize = 512;
+            fresh.prepareToPlay(rate, blockSize);
+            juce::AudioBuffer<float> input(2, blockSize);
             juce::MidiBuffer events;
-            double inEnergy=0.0,outEnergy=0.0;
-            for(int block=0;block<300;++block)
+            double inEnergy = 0.0, outEnergy = 0.0;
+            const int latency = fresh.getLatencySamples();
+            for (int start = 0; start < 4 * rate + latency; start += blockSize)
             {
-                for(int n=0;n<128;++n)
+                for (int i = 0; i < blockSize; ++i)
                 {
-                    const auto x=.01f*std::sin(float((block*128+n)*6.283185307179586*1000.0/48000.0));
-                    input.setSample(0,n,x); input.setSample(1,n,x);
-                    if(block>=250) inEnergy+=double(x)*x;
+                    const int frame = start + i;
+                    const float x = float(0.1 * std::sin(juce::MathConstants<double>::twoPi
+                                                        * 1000.0 * frame / rate));
+                    input.setSample(0, i, x);
+                    input.setSample(1, i, x);
+                    if (frame >= 3 * rate && frame < 4 * rate) inEnergy += double(x) * x;
                 }
-                fresh.processBlock(input,events);
-                if(block>=250) for(int n=0;n<128;++n)
+                fresh.processBlock(input, events);
+                for (int i = 0; i < blockSize; ++i)
                 {
-                    const double y=input.getSample(0,n);
-                    outEnergy+=y*y;
+                    const int frame = start + i - latency;
+                    const double y = input.getSample(0, i);
+                    if (frame >= 3 * rate && frame < 4 * rate) outEnergy += y * y;
                 }
             }
-            expectWithinAbsoluteError(10.0*std::log10(outEnergy/inEnergy),14.5,0.5,
-                                      "Factory gain matches quiet measured reference");
+            expectWithinAbsoluteError(10.0 * std::log10(outEnergy / inEnergy), 5.610055, 0.05,
+                                      "Fresh insert RMS boost matches Silver capture 001");
             fresh.releaseResources();
-            // Old projects explicitly saved with clean/low-gain settings must recall unchanged.
+            // Old projects explicitly saved with the previous factory gain must recall it.
             fresh.getParameterAt(ColorEnabled).setValue(0.f);
-            fresh.getParameterAt(Gain).setValue(0.f);
+            fresh.getParameterAt(Gain).setValue(0.5f);
             fresh.getParameterAt(PeakReduction).setValue(0.f);
             juce::MemoryBlock legacy;
             fresh.getStateInformation(legacy);
             OptoProcessor reopened;
             reopened.setStateInformation(legacy.getData(),int(legacy.getSize()));
             expectWithinAbsoluteError(reopened.getParameterAt(ColorEnabled).getUnits(),0.f,.001f);
-            expectWithinAbsoluteError(reopened.getParameterAt(Gain).getUnits(),0.f,.001f);
+            expectWithinAbsoluteError(reopened.getParameterAt(Gain).getUnits(),14.5f,.001f);
             expectWithinAbsoluteError(reopened.getParameterAt(PeakReduction).getUnits(),0.f,.001f);
         }
 
