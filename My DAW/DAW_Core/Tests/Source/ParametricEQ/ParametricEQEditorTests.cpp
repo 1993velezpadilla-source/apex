@@ -856,15 +856,11 @@ private:
                     expect (mainHud.contains (bounds),
                         "every VISIBLE responsive HUD control must fit"
                         " after closing DYNAMIC EQ");
-            if (size.x < 460)
-                expect (buttons[2].isEmpty() && buttons[3].isEmpty()
-                        && buttons[7].isEmpty(),
-                    "narrow portrait must keep slope, placement, DYN hidden"
-                    " after reopening the regular HUD");
-            else if (size.x < 670)
-                expect (buttons[3].isEmpty() && buttons[7].isEmpty(),
-                    "phone landscape/480 width must not resurrect placement"
-                    " and DYN controls at stale desktop coordinates");
+            if (size.x < 670)
+                expect (buttons[2].isEmpty() && buttons[3].isEmpty(),
+                    "Compact secondary actions stay in the flat band picker");
+            expect (buttons[7].getWidth() >= 44 && buttons[7].getHeight() >= 44,
+                "Band dynamics stays directly accessible with a finger at every size");
         }
 
         editor->setSize (1280, 720);
@@ -983,8 +979,10 @@ private:
         editor->injectGraphPointerForTesting (p0, 0);
         editor->injectGraphPointerForTesting (
             { p0.x + 60.0f, p0.y - 25.0f }, 1);
+        expect (! editor->primaryHudVisibleForTesting(), "Dragging clears the graph workspace");
         editor->injectGraphPointerForTesting (
             { p0.x + 60.0f, p0.y - 25.0f }, 2);
+        expect (editor->primaryHudVisibleForTesting(), "Releasing restores the inspector");
         const auto freq0 = processor->getParametricEQParameter (
             parameterIndex (0, BandParameterOffset::Frequency))->getUnitsValue();
         const auto freq1 = processor->getParametricEQParameter (

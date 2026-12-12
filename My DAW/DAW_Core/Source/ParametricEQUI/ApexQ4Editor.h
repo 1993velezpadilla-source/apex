@@ -5,6 +5,7 @@
 // toolbars or preset widgets. All DSP, IDs and serialized state stay APEX-owned.
 #include "../ParametricEQCore/ParametricEQProcessor.h"
 #include "../PluginHostCore/ApexEvoEyeStamp.h"
+#include "../UICore/ApexSelectionSheet.h"
 #include <array>
 #include <cmath>
 #include <optional>
@@ -176,6 +177,13 @@ public:
         // All values go to the existing APEX canonical hosted parameters,
         // preserving automation, project serialization and DSP behavior.
         attach (dynToggle_, "DYN ON");
+        attach (dynAuto_, "Auto");
+        dynAuto_.setTooltip ("Automatic threshold for this band");
+        dynAuto_.onClick = [this] {
+            if (selected_ < 0) return;
+            toggleParameter (dynamicAutoThresholdParameterIndex (selected_));
+            sync();
+        };
         attach (dynSpectral_, "SPECTRAL");
         attach (dynFilter_, "BAND DETECTOR");
         attach (dynClose_, "CLOSE");
@@ -256,6 +264,7 @@ public:
         shape_.onClick = [this] { showShapeMenu(); };
         slope_.onClick = [this] { showSlopeMenu(); };
         placement_.onClick = [this] { showPlacementMenu(); };
+        dynamic_.setTooltip ("Edit band dynamics");
         dynamic_.onClick = [this] { setDynamicExpanded (! dynamicExpanded_); };
         advanced_.onClick = [this] { showAdvancedMenu(); };
         closeBand_.onClick = [this] { select (-1); };
@@ -314,7 +323,9 @@ public:
         const bool phone = w < 670;
         const bool narrow = w < 460;
         const int foot = narrow ? 84 : (h < 390 ? 40 : 44);
+        const auto previousGraph = graph_;
         graph_ = { 0, 42, w, std::max (140, h - 42 - foot) };
+        spectrumGeometryDirty_ |= graph_ != previousGraph;
         const int b = 32;
         undo_.setBounds (w > 620 ? 222 : 137, 5, b, b);
         redo_.setBounds (w > 620 ? 256 : 169, 5, b, b);
@@ -530,46 +541,22 @@ public:
                 controlWidth, controlHeight };
         }
         const int px = panel_.getX(), py = panel_.getY();
-        if (narrow)
+        auto commands = juce::Rectangle<int> (px + 4, py + 5, controlWidth - 8, 44);
+        bandPower_.setBounds (commands.removeFromLeft (44));
+        closeBand_.setBounds (commands.removeFromRight (44));
+        advanced_.setBounds (commands.removeFromRight (44));
+        dynamic_.setBounds (commands.removeFromRight (phone ? 44 : 52));
+        soloHold_.setBounds (commands.removeFromRight (44));
+        if (! phone)
         {
-            // 320px portrait: prioritized touch gestures, other features in MORE.
-            bandPower_.setBounds (px + 3, py + 5, 44, 40);
-            shape_.setBounds (px + 49, py + 5, 90, 40);
-            soloHold_.setBounds (px + 141, py + 5, 62, 40);
-            advanced_.setBounds (px + 205, py + 5, 56, 40);
-            closeBand_.setBounds (px + 263, py + 5, 34, 40);
-            slope_.setVisible (false);
-            placement_.setVisible (false);
-            dynamic_.setVisible (false);
+            placement_.setBounds (commands.removeFromRight (66));
+            slope_.setBounds (commands.removeFromRight (70));
         }
-        else if (phone)
-        {
-            bandPower_.setBounds (px + 5, py + 5, 39, 36);
-            shape_.setBounds (px + 46, py + 5, 90, 36);
-            slope_.setBounds (px + 138, py + 5, 80, 36);
-            soloHold_.setBounds (px + 220, py + 5, 56, 36);
-            advanced_.setBounds (px + 278, py + 5, 65, 36);
-            closeBand_.setBounds (px + 345, py + 5, 37, 36);
-            placement_.setVisible (false);
-            dynamic_.setVisible (false);
-        }
-        else
-        {
-            // 450px desktop: one 30px header row, no floating widget overlap.
-            bandPower_.setBounds (px + 7, py + 7, 28, 30);
-            shape_.setBounds (px + 37, py + 7, 88, 30);
-            slope_.setBounds (px + 127, py + 7, 87, 30);
-            placement_.setBounds (px + 216, py + 7, 70, 30);
-            dynamic_.setBounds (px + 288, py + 7, 44, 30);
-            soloHold_.setBounds (px + 334, py + 7, 46, 30);
-            advanced_.setBounds (px + 382, py + 7, 33, 30);
-            closeBand_.setBounds (px + 417, py + 7, 26, 30);
-            dynamic_.setVisible (selected_ >= 0);
-        }
-        const int sliderY = py + (narrow ? 49 : 43);
+        shape_.setBounds (commands);
+        const int sliderY = commands.getBottom();
         const int sliderSpace = controlWidth - 18;
         const int cw = sliderSpace / 3;
-        const int sliderHeight = controlHeight - (narrow ? 53 : 47);
+        const int sliderHeight = panel_.getBottom() - sliderY - 3;
         freq_.setBounds (px + 9, sliderY, cw, sliderHeight);
         gain_.setBounds (px + 9 + cw, sliderY, cw, sliderHeight);
         q_.setBounds (px + 9 + 2 * cw, sliderY,
@@ -581,11 +568,11 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const auto full = getLocalBounds();
+        // The analyser is drawn behind the translucent band inspector.
         g.fillAll (juce::Colour (0xff17161b));
         g.setGradientFill (juce::ColourGradient (
-            juce::Colour (0xff28232c), 0.0f, 0.0f,
-            juce::Colour (0xff111115), 0.0f,
+            juce::Colour (0xff1d252e), 0.0f, 0.0f,
+            juce::Colour (0xff0d1118), 0.0f,
             static_cast<float> (getHeight()), false));
         g.fillRect (graph_);
 
@@ -597,7 +584,7 @@ public:
         for (double hz : marks)
         {
             const int x = hzToX (hz);
-            g.setColour (juce::Colour (0xff39333d).withAlpha (0.60f));
+            g.setColour (juce::Colour (0xff47515e).withAlpha (0.60f));
             g.drawVerticalLine (x, static_cast<float> (graph_.getY()),
                                static_cast<float> (graph_.getBottom()));
             g.setColour (juce::Colour (0xff89818b));
@@ -612,7 +599,7 @@ public:
             const float db = tick * rangeDb_ / 4.0f;
             const int y = dbToY (db);
             g.setColour (tick == 0 ? juce::Colour (0xff666067)
-                                    : juce::Colour (0xff38333d));
+                                    : juce::Colour (0xff333e4a));
             g.drawHorizontalLine (y, 0.0f,
                                   static_cast<float> (getWidth()));
             g.setColour (juce::Colour (0xff948b96));
@@ -628,17 +615,13 @@ public:
             if (! settings.enabled || settings.bypassed)
                 continue;
             const auto colour = bandColour (band);
-            juce::Path area (bandCurves_[static_cast<std::size_t> (band)]);
-            area.lineTo (graph_.getRight(), dbToY (0));
-            area.lineTo (graph_.getX(), dbToY (0));
-            area.closeSubPath();
             g.setColour (colour.withAlpha (0.07f));
-            g.fillPath (area);
+            g.fillPath (bandFills_[static_cast<std::size_t> (band)]);
             g.setColour (colour.withAlpha (0.34f));
             g.strokePath (bandCurves_[static_cast<std::size_t> (band)],
                           juce::PathStrokeType (1.2f));
         }
-        g.setColour (juce::Colour (0xfff6c53e).withAlpha (0.19f));
+        g.setColour (juce::Colour (0xffe8ddca).withAlpha (0.19f));
         g.strokePath (response_, juce::PathStrokeType (5.0f,
             juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.setColour (responseCurveColour());
@@ -763,7 +746,7 @@ public:
                 // obscuring gain/Q values. Use a responsive measured-data tag
                 // without cutting off the audio-derived dynamic gain number.
                 const auto tag = selectedTagBounds (band);
-                g.setColour (juce::Colour (0xff25212c));
+                g.setColour (juce::Colour (0xf0242b36));
                 g.fillRoundedRectangle (tag.toFloat(), 5.0f);
                 g.setColour (juce::Colours::white);
                 g.drawFittedText (label, tag.reduced (4, 1),
@@ -795,7 +778,7 @@ public:
         // Optional expanded dynamics, only while explicitly requested.
         // Never occupies permanent graph height or changes filter response
         // coordinates. The four editable rows bind directly to the DSP.
-        if (dynamicExpanded_ && selected_ >= 0)
+        if (! graphDragging_ && dynamicExpanded_ && selected_ >= 0)
         {
             const bool unified = isWideUnifiedDynamics()
                 && ! unifiedDynamicBounds_.isEmpty();
@@ -806,13 +789,13 @@ public:
                 background.toFloat().translated (0, 3),
                 unified ? 14.0f : 9.0f);
             g.setGradientFill (juce::ColourGradient (
-                juce::Colour (0xff39313e),
+                juce::Colour (0xe1323c49),
                 background.getX(), background.getY(),
-                juce::Colour (0xff211d28),
+                juce::Colour (0xda1d2430),
                 background.getX(), background.getBottom(), false));
             g.fillRoundedRectangle (background.toFloat(),
                                     unified ? 14.0f : 9.0f);
-            g.setColour (juce::Colour (0xff8b728f).withAlpha (0.75f));
+            g.setColour (juce::Colour (0xff8297a9).withAlpha (0.75f));
             g.drawRoundedRectangle (
                 background.toFloat().reduced (0.5f),
                 unified ? 14.0f : 9.0f, 1.0f);
@@ -856,17 +839,17 @@ public:
         }
 
         // Small unobtrusive header — *not* the old Prism blue toolbar.
-        g.setColour (juce::Colour (0xff201d24));
+        g.setColour (juce::Colour (0xff161c25));
         g.fillRect (0, 0, getWidth(), 42);
         g.setColour (juce::Colour (0xff464048));
         g.drawHorizontalLine (41, 0.0f, static_cast<float> (getWidth()));
-        g.setColour (juce::Colour (0xfff6cf69));
+        g.setColour (juce::Colour (0xffd8c4f3));
         g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
         g.drawFittedText ("APEX", 12, 6, 87, 29,
                           juce::Justification::centredLeft, 1);
         g.setColour (juce::Colour (0xffdbd7dc));
         g.setFont (juce::FontOptions (13.5f));
-        g.drawFittedText ("EQ", 94, 9, 43, 25,
+        g.drawFittedText ("Prism EQ", 76, 9, 80, 25,
                           juce::Justification::centredLeft, 1);
         // The SAME unanimated eye rendered by the APEX boot-up screen.
         // No invented replacement logo and no bitmap copy.
@@ -876,27 +859,27 @@ public:
         // In narrow portraits and low-height landscape host windows there
         // isn't space for BOTH editing cards at once. Show the requested
         // dynamics controls alone and restore FREQ/GAIN/Q when closed.
-        if (selected_ >= 0 && ! hideBandHudForDynamics()
+        if (! graphDragging_ && selected_ >= 0 && ! hideBandHudForDynamics()
             && ! isWideUnifiedDynamics())
         {
             g.setColour (juce::Colours::black.withAlpha (0.26f));
             g.fillRoundedRectangle (panel_.toFloat().translated (0, 4), 12.0f);
             g.setGradientFill (juce::ColourGradient (
-                juce::Colour (0xff37303c), panel_.getX(), panel_.getY(),
-                juce::Colour (0xff211c27), panel_.getX(), panel_.getBottom(),
+                juce::Colour (0xdf35414c), panel_.getX(), panel_.getY(),
+                juce::Colour (0xd51e2530), panel_.getX(), panel_.getBottom(),
                 false));
             g.fillRoundedRectangle (panel_.toFloat(), 11.0f);
-            g.setColour (juce::Colour (0xff73677c).withAlpha (0.7f));
+            g.setColour (juce::Colour (0xff90a2b4).withAlpha (0.7f));
             g.drawRoundedRectangle (panel_.toFloat().reduced (0.5f), 11.0f, 0.8f);
             g.setColour (bandColour (selected_));
             g.fillRoundedRectangle (static_cast<float> (panel_.getX() + 11),
-                static_cast<float> (panel_.getY() + 40),
+                static_cast<float> (panel_.getY() + 3),
                 static_cast<float> (panel_.getWidth() - 22), 1.5f, 1.0f);
         }
 
         const int footerY = getHeight()
             - (getWidth() < 460 ? 84 : (getHeight() < 390 ? 40 : 44));
-        g.setColour (juce::Colour (0xff211d26));
+        g.setColour (juce::Colour (0xff161c25));
         g.fillRect (0, footerY, getWidth(), getHeight() - footerY);
         g.setColour (juce::Colour (0xff4d424d));
         g.drawHorizontalLine (footerY, 0.0f,
@@ -909,10 +892,7 @@ public:
         touchPendingBand_ = -1;
         rangeDragBand_ = -1;
         hover_.reset();
-        if (! graph_.contains (e.getPosition())
-            || (selected_ >= 0 && panel_.contains (e.getPosition()))
-            || (isWideUnifiedDynamics()
-                && unifiedDynamicBounds_.contains (e.getPosition())))
+        if (! graph_.contains (e.getPosition()) || inspectorContains (e.getPosition()))
             return;
         dragBand_ = hitBand (e.position);
         // Keep the keyboard command target on the graph. Do not steal it
@@ -945,7 +925,7 @@ public:
             }
             const auto ringCentre = nodePoint (dragBand_).toFloat();
             const auto radius = e.position.getDistanceFrom (ringCentre);
-            if (radius >= 13.0f && radius <= 24.0f
+            if (! e.source.isTouch() && radius >= 13.0f && radius <= 24.0f
                 && param (dynamicParameterIndex (
                     dragBand_, DynamicBandOffset::Enable))->getBool())
             {
@@ -1010,7 +990,7 @@ public:
     void mouseMove (const juce::MouseEvent& e) override
     {
         if (graph_.contains (e.getPosition())
-            && (selected_ < 0 || ! panel_.contains (e.getPosition()))
+            && ! inspectorContains (e.getPosition())
             && hitBand (e.position) < 0)
             hover_ = e.position;
         else
@@ -1037,6 +1017,16 @@ public:
             // band remains linked. Do not toggle membership on swipe.
             select (band, true);
             beginNodeGesture (band, origin);
+        }
+        const bool movingNode = dragBand_ >= 0
+            && e.position.getDistanceFrom (dragOrigin_) >= 4.0f;
+        const bool movingRange = rangeDragBand_ >= 0
+            && std::abs (e.position.y - rangeDragOriginY_) >= 4.0f;
+        if (! graphDragging_ && (movingNode || movingRange))
+        {
+            graphDragging_ = true;
+            setSelectedVisible (false);
+            setDynamicControlsVisible (false);
         }
         if (rangeDragBand_ >= 0)
         {
@@ -1117,6 +1107,7 @@ public:
             rangeDragBand_ = -1;
             commitHistory();
         }
+        graphDragging_ = false;
         pendingCurveCreate_ = false;
         if (dragBand_ >= 0) finishGestures();
         dragBand_ = -1;
@@ -1131,10 +1122,7 @@ public:
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
         if (touchMultiSelectMode_) return; // mode is tap-to-link, not add
-        if (! graph_.contains (e.getPosition())
-            || (selected_ >= 0 && panel_.contains (e.getPosition()))
-            || (isWideUnifiedDynamics()
-                && unifiedDynamicBounds_.contains (e.getPosition())))
+        if (! graph_.contains (e.getPosition()) || inspectorContains (e.getPosition()))
             return;
         pendingCurveCreate_ = false;
         const int band = hitBand (e.position);
@@ -1544,20 +1532,22 @@ private:
                        juce::Colour (0xffefca65));
             setColour (juce::Slider::textBoxTextColourId, juce::Colours::white);
             setColour (juce::Slider::textBoxBackgroundColourId,
-                       juce::Colour (0xff27232c));
+                       juce::Colour (0x18101621));
             setColour (juce::Slider::textBoxOutlineColourId,
-                       juce::Colour (0xff544b58));
+                       juce::Colour (0x40798391));
             setColour (juce::PopupMenu::backgroundColourId,
                        juce::Colour (0xff252029));
             setColour (juce::PopupMenu::textColourId, juce::Colours::white);
         }
-        void drawButtonBackground (juce::Graphics& g, juce::Button&,
+        void drawButtonBackground (juce::Graphics& g, juce::Button& button,
                                    const juce::Colour&, bool over, bool down) override
         {
-            auto area = g.getClipBounds().toFloat();
-            g.setColour (juce::Colour (down ? 0xff504052
-                                   : over ? 0xff3c3342 : 0xff2d2733));
-            g.fillRoundedRectangle (area.reduced (1), 5.0f);
+            auto area = button.getLocalBounds().toFloat().reduced (2.0f);
+            g.setColour (juce::Colour (down ? 0xea48576a
+                                      : over ? 0xca394554 : 0x66323e4a));
+            g.fillRoundedRectangle (area, 8.0f);
+            g.setColour (juce::Colour (down ? 0xa0a3bfcc : 0x425f7284));
+            g.drawRoundedRectangle (area.reduced (0.5f), 8.0f, 1.0f);
         }
         void drawButtonText (juce::Graphics& g, juce::TextButton& b,
                              bool, bool) override
@@ -1582,7 +1572,7 @@ private:
                                  start, end, true);
             arc.addCentredArc (cx, cy, radius, radius, 0,
                                start, start + value * (end - start), true);
-            g.setColour (juce::Colour (0xff56505f));
+            g.setColour (juce::Colour (0xff566370));
             g.strokePath (track, juce::PathStrokeType (3.0f));
             // PASS 13: matching the selected band colour across the node
             // and its three interactive controls makes the active filter
@@ -1592,7 +1582,7 @@ private:
                 juce::Slider::rotarySliderFillColourId));
             g.strokePath (arc, juce::PathStrokeType (3.1f));
             const float angle = start + value * (end - start);
-            g.setColour (juce::Colour (0xff292531));
+            g.setColour (juce::Colour (0xff202732));
             g.fillEllipse (cx - radius + 5, cy - radius + 5,
                            (radius - 5) * 2, (radius - 5) * 2);
             g.setColour (juce::Colour (0xfff1eaf2));
@@ -1635,7 +1625,7 @@ private:
                                 cx, cy, outer - 3.0f, outer - 3.0f, 0.0f,
                                 start, start + meteredRatio * (end - start),
                                 true);
-                            g.setColour (juce::Colour (0xfff4ce55));
+                            g.setColour (juce::Colour (0xffede2cc));
                             g.strokePath (measuredStroke,
                                           juce::PathStrokeType (2.5f));
                         }
@@ -1672,7 +1662,7 @@ private:
     }
     static juce::Colour responseCurveColour() noexcept
     {
-        return juce::Colour (0xfff4ce55);
+        return juce::Colour (0xffede2cc);
     }
     juce::Rectangle<int> spectrumLegendBounds() const noexcept
     {
@@ -1716,8 +1706,8 @@ private:
     static juce::Colour bandColour (int index)
     {
         constexpr std::array<juce::uint32, 10> hex {{
-            0xffd87ed5, 0xff59c5e5, 0xffedc24a, 0xff70c883, 0xffe88664,
-            0xff8377e3, 0xff79d2a6, 0xffef89aa, 0xffa7d86a, 0xffddaa72
+            0xffbda4ed, 0xff82d1c6, 0xffe3b9a1, 0xffa7bce8, 0xffdb9fae,
+            0xffa9b69b, 0xff96c9e2, 0xffcda4c8, 0xffcbc196, 0xffc1b0e1
         }};
         return juce::Colour (hex[static_cast<std::size_t> (index % 10)]);
     }
@@ -1916,9 +1906,9 @@ private:
     }
     void setDynamicControlsVisible (bool visible)
     {
-        const std::array<juce::Component*, 5> buttons {{
+        const std::array<juce::Component*, 6> buttons {{
             &dynToggle_, &dynSpectral_, &dynFilter_, &dynClose_,
-            &dynClear_
+            &dynClear_, &dynAuto_
         }};
         for (auto* widget : buttons)
             widget->setVisible (visible);
@@ -1942,13 +1932,13 @@ private:
     }
     void layoutDynamicControls()
     {
-        const bool visible = dynamicExpanded_ && selected_ >= 0;
+        const bool visible = ! graphDragging_ && dynamicExpanded_ && selected_ >= 0;
         unifiedDynamicBounds_ = {};
         setDynamicControlsVisible (visible);
         // Must run on both OPEN and CLOSE. Otherwise the mobile FREQ/GAIN/Q
         // controls remained hidden after closing the Dynamics overlay.
         const bool compactDynamics = hideBandHudForDynamics();
-        setSelectedVisible (selected_ >= 0 && ! compactDynamics);
+        setSelectedVisible (! graphDragging_ && selected_ >= 0 && ! compactDynamics);
         if (! visible) return;
         if (isWideUnifiedDynamics())
         {
@@ -2094,9 +2084,11 @@ private:
         // squeezing a sub-44px button over the live threshold readout.
         dynClear_.setBounds (px + 128, py + 5, 69, 31);
         dynClear_.setVisible (pw >= 330);
-        dynToggle_.setBounds (px + 9, py + 38, 72, 35);
-        dynSpectral_.setBounds (px + 84, py + 38, 89, 35);
-        dynFilter_.setBounds (px + 176, py + 38, pw - 185, 35);
+        auto modes = juce::Rectangle<int> (px + 4, py + 36, pw - 8, 44);
+        dynToggle_.setBounds (modes.removeFromLeft (pw < 290 ? 52 : 64));
+        dynAuto_.setBounds (modes.removeFromLeft (48));
+        dynSpectral_.setBounds (modes.removeFromLeft (pw < 290 ? 68 : 82));
+        dynFilter_.setBounds (modes);
         const int rowTop = py + 81;
         const int rowHeight = std::max (24,
             (dynamicPanel_.getHeight() - 88) / 4);
@@ -2111,10 +2103,17 @@ private:
         // These controls must remain accessible when the main band HUD
         // occupies another part of the graph.
         for (auto* widget : { &dynClose_, &dynToggle_,
-                              &dynSpectral_, &dynFilter_, &dynClear_ })
+                              &dynSpectral_, &dynFilter_, &dynClear_, &dynAuto_ })
             if (widget->isVisible()) widget->toFront (false);
         for (auto& slider : dynamicSliders_)
             slider.toFront (false);
+    }
+    bool inspectorContains (juce::Point<int> point) const noexcept
+    {
+        if (selected_ < 0 || graphDragging_) return false;
+        if (! hideBandHudForDynamics() && panel_.contains (point)) return true;
+        return dynamicExpanded_ && (isWideUnifiedDynamics()
+            ? unifiedDynamicBounds_ : dynamicPanel_).contains (point);
     }
     bool hideBandHudForDynamics() const noexcept
     {
@@ -2140,9 +2139,7 @@ private:
         if (visible && getWidth() < 670)
         {
             placement_.setVisible (false);
-            dynamic_.setVisible (false);
-            if (getWidth() < 460)
-                slope_.setVisible (false);
+            slope_.setVisible (false);
         }
     }
     int selectedCount() const noexcept
@@ -2178,6 +2175,11 @@ private:
         for (juce::Slider* dial : std::array<juce::Slider*, 3> {{
                  &freq_, static_cast<juce::Slider*> (&gain_), &q_ }})
             dial->setColour (juce::Slider::rotarySliderFillColourId, dialInk);
+        for (auto& slider : dynamicSliders_)
+        {
+            slider.setColour (juce::Slider::trackColourId, dialInk.withAlpha (0.72f));
+            slider.setColour (juce::Slider::thumbColourId, dialInk);
+        }
         setSelectedVisible (selected_ >= 0);
         if (selected_ < 0)
             dynamicExpanded_ = false;
@@ -2363,7 +2365,9 @@ private:
                 && (lastDynamicActiveMask_ & (1u << selected_)) != 0;
             gain_.measuredDb = dynamicGainDbDisplay_[
                 static_cast<std::size_t> (selected_)];
-            dynamic_.setButtonText (isDynamic ? "DYN EDIT" : "DYN");
+            dynamic_.setButtonText (isDynamic ? "Dyn •" : "Dyn");
+            const bool automatic = param (dynamicAutoThresholdParameterIndex (selected_))->getBool();
+            dynAuto_.setButtonText (automatic ? "Auto ✓" : "Auto");
             dynToggle_.setButtonText (isDynamic ? "DYN ON" : "DYN OFF");
             dynSpectral_.setButtonText (
                 param (spectralBandParameterIndex (selected_))->getBool()
@@ -2543,6 +2547,8 @@ private:
     }
     int hitBand (juce::Point<float> pt) const
     {
+        int closest = -1;
+        float bestDistance = std::numeric_limits<float>::max();
         for (int b = kMaxBands - 1; b >= 0; --b)
         {
             if (! param (parameterIndex (b, BandParameterOffset::Enabled))->getBool())
@@ -2553,10 +2559,15 @@ private:
             const bool dynamic = param (dynamicParameterIndex (
                 b, DynamicBandOffset::Enable))->getBool();
             const float radius = dynamic ? 24.0f : 22.0f;
-            if (pt.getDistanceFrom (nodePoint (b).toFloat()) <= radius)
-                return b;
+            const float distance = pt.getDistanceFrom (nodePoint (b).toFloat());
+            if (distance <= radius && (distance < bestDistance
+                || (distance == bestDistance && b == selected_)))
+            {
+                closest = b;
+                bestDistance = distance;
+            }
         }
-        return -1;
+        return closest;
     }
     BandSettings settingsForBand (int band) const
     {
@@ -2583,8 +2594,14 @@ private:
         const auto rate = std::max (8000.0, processor_.getSampleRate());
         const auto mode = param (kDesignModeParameter)->getBool()
             ? DesignMode::AnalogMatched : DesignMode::Realtime;
+        std::array<CascadeCoefficients, kMaxBands> filters;
         for (int i = 0; i < kMaxBands; ++i)
-            cachedBands_[static_cast<std::size_t> (i)] = settingsForBand (i);
+        {
+            auto& band = cachedBands_[static_cast<std::size_t> (i)];
+            band = settingsForBand (i);
+            if (band.enabled && ! band.bypassed && ! isCutShape (band.shape))
+                filters[i] = FilterDesigner::designBand (band, rate, mode);
+        }
 
         for (int i = 0; i < count; ++i)
         {
@@ -2596,8 +2613,9 @@ private:
             {
                 const auto& s = cachedBands_[static_cast<std::size_t> (b)];
                 if (! s.enabled || s.bypassed) continue;
-                const double amp = std::abs (ResponseCore::bandResponse (
-                    s, mode, rate, hz));
+                const double amp = std::abs (isCutShape (s.shape)
+                    ? ResponseCore::bandResponse (s, mode, rate, hz)
+                    : filters[b].response (hz, rate));
                 const double db = 20.0 * std::log10 (std::max (1.0e-8, amp));
                 result += db;
                 auto& path = bandCurves_[static_cast<std::size_t> (b)];
@@ -2606,6 +2624,15 @@ private:
             }
             if (i == 0) response_.startNewSubPath (x, dbToY (result));
             else response_.lineTo (x, dbToY (result));
+        }
+        for (int band = 0; band < kMaxBands; ++band)
+        {
+            auto& fill = bandFills_[static_cast<std::size_t> (band)];
+            fill = bandCurves_[static_cast<std::size_t> (band)];
+            if (fill.isEmpty()) continue;
+            fill.lineTo (graph_.getRight(), dbToY (0));
+            fill.lineTo (graph_.getX(), dbToY (0));
+            fill.closeSubPath();
         }
         curveDirty_ = false;
     }
@@ -2669,15 +2696,45 @@ private:
     void drawSpectrum (juce::Graphics& g)
     {
         if (! spectrumReady_) return;
+        if (spectrumGeometryDirty_)
+        {
+            rebuildSpectrumPaths();
+            spectrumGeometryDirty_ = false;
+        }
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            if (! spectrumShown_[mode]) continue;
+            const auto ink = spectrumTraceColour (mode);
+            g.setColour (ink.withAlpha (mode == 0 ? 0.045f : 0.085f));
+            g.fillPath (spectrumFills_[mode]);
+            g.setColour (ink.withAlpha (mode == 0 ? 0.52f : 0.79f));
+            g.strokePath (spectrumPaths_[mode], juce::PathStrokeType (mode == 0 ? 1.0f : 1.45f));
+            g.setColour (ink.withAlpha (mode == 0 ? 0.33f : 0.60f));
+            g.strokePath (spectrumPeaks_[mode], juce::PathStrokeType (1.0f));
+        }
+        if (analyzerFrozen_)
+        {
+            g.setColour (juce::Colour (0xffe6c474).withAlpha (0.85f));
+            g.setFont (juce::FontOptions (11.0f));
+            g.drawText ("FFT FROZEN", graph_.getX() + 16,
+                        graph_.getY() + 8, 105, 20,
+                        juce::Justification::centredLeft);
+        }
+    }
+
+    void rebuildSpectrumPaths()
+    {
+        for (auto* paths : { &spectrumPaths_, &spectrumFills_, &spectrumPeaks_ })
+            for (auto& path : *paths) path.clear();
         const auto measuredDomain = measuredSpectrumDomainX();
         const float firstMeasuredX = measuredDomain.getStart();
         const float lastMeasuredX = measuredDomain.getEnd();
         if (lastMeasuredX <= firstMeasuredX) return;
-        const int count = Analysis::SpectrumAnalyzerCore::kSpectrumBins;
+
         for (int mode = 0; mode < 2; ++mode)
         {
             if (! spectrumShown_[mode]) continue;
-            juce::Path spectrum;
+            auto& spectrum = spectrumPaths_[mode];
             bool begun = false;
             const float bottom = static_cast<float> (graph_.getBottom() - 25);
             const int points = std::clamp (getWidth() / 2, 160, 950);
@@ -2716,21 +2773,16 @@ private:
             // audio from the warmer gold EQ transfer curve at a glance.
             // Muted lilac PRE and teal POST remain distinguishable even
             // under dense harmonic audio without claiming synthetic data.
-            juce::Path fill (spectrum);
+            auto& fill = spectrumFills_[mode];
+            fill = spectrum;
             fill.lineTo (lastDrawnX, bottom);
             fill.lineTo (firstDrawnX, bottom);
             fill.closeSubPath();
-            const auto ink = spectrumTraceColour (mode);
-            g.setColour (ink.withAlpha (mode == 0 ? 0.045f : 0.085f));
-            g.fillPath (fill);
-            g.setColour (ink.withAlpha (mode == 0 ? 0.52f : 0.79f));
-            g.strokePath (spectrum, juce::PathStrokeType (
-                mode == 0 ? 1.0f : 1.45f));
             // Peak hold visualizes bin-wise maxima of REAL worker FFT frames.
             // It never invents sound or infers peaks from the EQ response.
             if (peakHoldEnabled_ && heldPeakReady_[static_cast<std::size_t> (mode)])
             {
-                juce::Path peakPath, dashed;
+                juce::Path peakPath;
                 bool first = true;
                 for (int sample = 0; sample <= points; ++sample)
                 {
@@ -2752,24 +2804,14 @@ private:
                 {
                     constexpr float dash[] = { 3.0f, 4.0f };
                     juce::PathStrokeType (1.0f).createDashedStroke (
-                        dashed, peakPath, dash, 2);
-                    g.setColour (ink.withAlpha (mode == 0 ? 0.33f : 0.60f));
-                    g.strokePath (dashed, juce::PathStrokeType (1.0f));
+                        spectrumPeaks_[mode], peakPath, dash, 2);
                 }
             }
         }
-        if (analyzerFrozen_)
-        {
-            g.setColour (juce::Colour (0xffe6c474).withAlpha (0.85f));
-            g.setFont (juce::FontOptions (11.0f));
-            g.drawText ("FFT FROZEN", graph_.getX() + 16,
-                        graph_.getY() + 8, 105, 20,
-                        juce::Justification::centredLeft);
-        }
     }
-
     void clearHeldPeaks() noexcept
     {
+        spectrumGeometryDirty_ = true;
         for (auto& bins : heldPeaks_) bins.fill (-120.0f);
         heldPeakReady_.fill (false);
     }
@@ -2803,6 +2845,30 @@ private:
         syncAnalyzerText();
         repaint();
     }
+    void presentChoices (const juce::PopupMenu& model, const juce::String& title,
+                         DAW::UI::ApexSelectionSheet::Completion commit)
+    {
+        std::vector<DAW::UI::ApexSelectionSheet::Choice> rows;
+        juce::String section;
+        juce::PopupMenu::MenuItemIterator items (model);
+        while (items.next())
+        {
+            const auto& item = items.getItem();
+            if (item.isSectionHeader) section = item.text;
+            else if (item.isSeparator) section.clear();
+            else if (item.isEnabled && item.itemID > 0)
+                rows.push_back ({item.itemID, item.text, item.isTicked
+                    ? (section.isEmpty() ? juce::String ("Selected") : section + " · Selected")
+                    : section, false});
+        }
+        juce::Component::SafePointer<ApexQ4Editor> owner (this);
+        DAW::UI::ApexSelectionSheet::show (*this, title, std::move (rows),
+            [owner, band = selected_, commit = std::move (commit)] (int id)
+            {
+                if (id > 0 && owner != nullptr && owner->selected_ == band)
+                    commit (id);
+            });
+    }
     void showAnalyzerMenu()
     {
         juce::PopupMenu menu;
@@ -2832,8 +2898,7 @@ private:
         menu.addItem (23, "Clear held peaks", peakHoldEnabled_
                       && (heldPeakReady_[0] || heldPeakReady_[1]));
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&analyzer_), [safe] (int id)
+        presentChoices (menu, "Spectrum analyser", [safe] (int id)
         {
             if (auto* editor = safe.getComponent())
             {
@@ -2859,6 +2924,7 @@ private:
                     editor->spectrumSmoothingOctaves_ =
                         id == 11 ? 1.0 / 36.0
                           : id == 12 ? 1.0 / 18.0 : 1.0 / 9.0;
+                editor->spectrumGeometryDirty_ = true;
                 editor->repaint();
             }
         });
@@ -2886,8 +2952,7 @@ private:
                 param (parameterIndex (selected_, BandParameterOffset::Shape))
                     ->getChoiceIndex() == i);
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&shape_), [safe] (int id)
+        presentChoices (menu, "Filter shape", [safe] (int id)
         {
             if (auto* e = safe.getComponent(); e != nullptr && id > 0)
             {
@@ -2906,8 +2971,7 @@ private:
         for (int i = 0; i < 10; ++i)
             menu.addItem (i + 1, juce::String (slopes[i]) + " dB/oct");
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&slope_), [safe] (int id)
+        presentChoices (menu, "Filter slope", [safe] (int id)
         {
             if (auto* e = safe.getComponent(); e != nullptr && id > 0)
             {
@@ -2927,8 +2991,7 @@ private:
             menu.addItem (i + 1, channelPlacementName (
                 static_cast<ChannelPlacement> (i)));
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&placement_), [safe] (int id)
+        presentChoices (menu, "Channel placement", [safe] (int id)
         {
             if (auto* e = safe.getComponent(); e != nullptr && id > 0)
             {
@@ -2988,8 +3051,7 @@ private:
         menu.addSeparator();
         menu.addItem (5, "Clear selected band's dynamics");
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&dynFilter_), [safe] (int id)
+        presentChoices (menu, "Dynamics detector", [safe] (int id)
         {
             if (auto* e = safe.getComponent(); e && e->selected_ >= 0)
             {
@@ -3016,7 +3078,6 @@ private:
         juce::PopupMenu menu;
         menu.addItem (1, "Toggle Dynamic EQ");
         menu.addItem (2, "Toggle Spectral Dynamics");
-        menu.addItem (3, "Solo: use HOLD control on band strip", false);
         menu.addItem (4, "Reset selected band");
         menu.addItem (5, "Delete band");
         menu.addSeparator();
@@ -3026,11 +3087,6 @@ private:
         menu.addItem (14, "AUTO dynamic threshold (signal-adaptive)",
                       true, param (dynamicAutoThresholdParameterIndex (
                           selected_))->getBool());
-        menu.addSectionHeader ("KEYBOARD — WHEN CANVAS HAS FOCUS");
-        menu.addItem (31, "Arrow keys: freq (semi) / gain (dB)", false);
-        menu.addItem (32, "Shift+arrows: fine adjustments", false);
-        menu.addItem (33, "Delete: remove selected / linked bands", false);
-        menu.addItem (34, "Ctrl+Z / Ctrl+Y: undo / redo", false);
         menu.addSeparator();
         menu.addItem (10, "Touch multi-select (tap to link bands)", true,
                       touchMultiSelectMode_);
@@ -3040,8 +3096,7 @@ private:
         menu.addItem (7, "Channel placement...");
         menu.addItem (8, "Filter shape...");
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&advanced_), [safe] (int id)
+        presentChoices (menu, "Band options", [safe] (int id)
         {
             if (auto* e = safe.getComponent(); e != nullptr && e->selected_ >= 0)
             {
@@ -3103,8 +3158,7 @@ private:
         }
         menu.addItem (4, "Add new EQ band");
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (this), [safe, band] (int id)
+        presentChoices (menu, "Graph actions", [safe, band] (int id)
         {
             if (auto* e = safe.getComponent(); e != nullptr)
             {
@@ -3185,8 +3239,7 @@ private:
         menu.addItem (2, "Swap A/B", hasCopy_);
         menu.addItem (3, "Reset to flat");
         juce::Component::SafePointer<ApexQ4Editor> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
-            .withTargetComponent (&preset_), [safe] (int id)
+        presentChoices (menu, "EQ settings", [safe] (int id)
         {
             if (auto* e = safe.getComponent())
             {
@@ -3233,6 +3286,7 @@ private:
             if (capture.discontinuous()
                 || std::abs (capture.binHz() - spectrumBinHz_) > 0.01f)
                 clearHeldPeaks();
+            spectrumGeometryDirty_ = true;
             spectrumIndex_ = capture.index();
             spectrumBinHz_ = std::max (0.1f, capture.binHz());
             spectrumShown_[0] = capture.preActive() && capture.preDb() != nullptr;
@@ -3290,8 +3344,9 @@ private:
     std::array<juce::Slider, 4> dynamicSliders_ {};
     std::array<juce::Label, 4> dynamicNames_ {};
     juce::TextButton dynToggle_, dynSpectral_, dynFilter_, dynClose_,
-                     dynClear_;
+                     dynClear_, dynAuto_;
     bool dynamicExpanded_ = false;
+    bool graphDragging_ = false;
     std::array<float, kMaxBands> dynamicGainDbDisplay_ {};
     std::uint32_t lastDynamicActiveMask_ = 0;
     bool dynamicMeterValid_ = false;
@@ -3319,13 +3374,15 @@ private:
     juce::Point<float> dragOrigin_;
     float dragStartHz_ = 1000.0f, dragStartGain_ = 0.0f;
     juce::Path response_;
-    std::array<juce::Path, kMaxBands> bandCurves_ {};
+    std::array<juce::Path, kMaxBands> bandCurves_ {}, bandFills_ {};
     std::array<BandSettings, kMaxBands> cachedBands_ {};
     std::array<std::array<float, Analysis::SpectrumAnalyzerCore::kSpectrumBins>, 2>
         spectrum_ {};
     std::array<bool, 2> spectrumShown_ {{ false, false }};
     float spectrumBinHz_ = 11.71875f;
     int spectrumIndex_ = -1;
+    bool spectrumGeometryDirty_ = true;
+    std::array<juce::Path, 2> spectrumPaths_, spectrumFills_, spectrumPeaks_;
     bool spectrumReady_ = false;
     bool analyzerFrozen_ = false;
     bool peakHoldEnabled_ = false;
