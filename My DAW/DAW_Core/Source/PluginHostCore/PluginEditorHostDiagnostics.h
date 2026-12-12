@@ -40,6 +40,8 @@ inline bool writePluginHostDiagnosticFrames(const juce::File& folder)
             const auto visual=probe->getBoundsInParent();
             if(visual.getX()<0||visual.getY()<0)return false;
             if(mode<2&&(visual.getWidth()>host->getWidth()||visual.getHeight()>host->getHeight()-34))return false;
+            if(mode<2&&(std::abs(visual.getCentreX()-host->getWidth()/2)>2
+                        ||std::abs(visual.getCentreY()-(host->getHeight()-34)/2)>2))return false;
             if(mode==2)
             {
                 auto* surface=probe->getParentComponent();

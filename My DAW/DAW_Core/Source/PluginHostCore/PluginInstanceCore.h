@@ -760,8 +760,13 @@ public:
                 const int contentW=juce::jmax(area.getWidth(),visual.getWidth());
                 const int contentH=juce::jmax(area.getHeight(),visual.getHeight());
                 editorSurface_.setSize(contentW,contentH);
-                editor_->setTopLeftPosition(juce::jmax(0,(area.getWidth()-visual.getWidth())/2),
-                                           juce::jmax(0,(area.getHeight()-visual.getHeight())/2));
+                const auto visualOrigin=juce::Point<float>(
+                    (float)juce::jmax(0,(area.getWidth()-visual.getWidth())/2),
+                    (float)juce::jmax(0,(area.getHeight()-visual.getHeight())/2));
+                // Component bounds are in pre-transform coordinates. Center
+                // the rendered surface, including JUCE's host-scale transform.
+                const auto origin=visualOrigin.transformedBy(editor_->getTransform().inverted());
+                editor_->setTopLeftPosition(juce::roundToInt(origin.x),juce::roundToInt(origin.y));
                 // A vendor that declines scaling remains fully reachable via
                 // the viewport. No controls are stranded at negative offsets.
             }
