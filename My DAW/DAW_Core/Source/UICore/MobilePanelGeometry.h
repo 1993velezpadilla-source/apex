@@ -7,6 +7,26 @@ namespace DAW::mobile
 {
 struct PanelBounds { int x, y, width, height; };
 
+struct QuickMixRow
+{
+    static constexpr int height = 96;
+    PanelBounds name, value, clip, mute, solo, menu, pan, meter, fader;
+};
+
+// All positions are local to one channel. The clip has a larger touch area
+// than its painted LED, independent of the gain readout.
+constexpr QuickMixRow quickMixRow(int width) noexcept
+{
+    if (width < 160) return {};
+    const int right = width - 8;
+    const int levelX = width < 280 ? 104 : 132;
+    const int levelW = right - levelX - 6;
+    return {{12, 3, right - 102, 26}, {right - 88, 5, 60, 21},
+            {right - 26, 0, 30, 32}, {10, 30, 30, 30}, {42, 30, 30, 30},
+            {10, 61, 62, 32}, {73, 31, levelX - 75, 53},
+            {levelX, 51, levelW, 12}, {levelX, 64, levelW, 29}};
+}
+
 // Logic-style touch blade: aim freely in X, then lock the cut position
 // on a downward swipe. Release commits only a completed downward stroke.
 struct TouchBladeGesture

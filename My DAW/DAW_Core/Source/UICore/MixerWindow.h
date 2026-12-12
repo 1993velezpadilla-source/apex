@@ -33,6 +33,7 @@ std::function<void()> onBubblegumClicked;
     std::function<void()> onSettingsClicked;
     std::function<void()> onDockRequested;
     std::function<void()> onResetSizeClicked;
+    std::function<void(int, int)> onFitPhoneMixer;
 
     // Toolbar IDs are public so the responsive layout can be tested without
     // constructing a native window.  The order is also the priority order:
@@ -238,6 +239,11 @@ protected:
             {
                 if (auto* panel = vp->getViewedComponent())
                 {
+                    if (phonePresentation_ && onFitPhoneMixer)
+                    {
+                        onFitPhoneMixer(ca.getWidth(), ca.getHeight());
+                        return;
+                    }
                     int sbH  = vp->getScrollBarThickness();
                     int panH = juce::jmax(1, ca.getHeight() - sbH);
                     int panW = panel->getWidth();

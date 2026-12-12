@@ -5215,7 +5215,7 @@ private:
                             }
                             if(activeProfile)
                             {
-                                const auto elapsed=juce::Time::getHighResolutionTicks()-pitchStart;
+                                const std::int64_t elapsed=juce::Time::getHighResolutionTicks()-pitchStart;
                                 ++activeProfile->independentCalls;
                                 if(activeProfile->nativeDiscovery)
                                     activeProfile->nativeDiscovery->record(clip,pitchParams.startupPreRollSamples,count);
@@ -5465,7 +5465,7 @@ private:
                         dspCore.renderClipSegment(req);
                         if(activeProfile)
                         {
-                            const auto elapsed=juce::Time::getHighResolutionTicks()-fallbackStart;
+                            const std::int64_t elapsed=juce::Time::getHighResolutionTicks()-fallbackStart;
                             ++activeProfile->fallbackCalls;
                             activeProfile->fallbackTicks+=elapsed;
                             activeProfile->fallbackMaxTicks=std::max(activeProfile->fallbackMaxTicks,elapsed);
