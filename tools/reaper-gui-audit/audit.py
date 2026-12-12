@@ -121,11 +121,17 @@ try:
         matches=re.findall(r'(?:0x|: )([0-9a-fA-F]+)',s['handle']);assert matches,s['handle']
         h=int(matches[-1],16);native=rect(h)
         for label,w,hh in [('native',native[2],native[3]),('large',1000,700),('medium',700,420),('phone_landscape',620,300),('phone_portrait',340,620)]:
-            u.SetWindowPos(h,0,40,40,w,hh,0x0040);time.sleep(.5)
+            u.SetWindowPos(h,0,40,40,0,0,0x0041) # move only; actual resize is a border drag
+            u.SetForegroundWindow(W.HWND(h));time.sleep(.2)
+            before=rect(h);sx=before[0]+before[2]-2;sy=before[1]+before[3]-2
+            u.SetCursorPos(sx,sy);u.mouse_event(0x0002,0,0,0,0)
+            for step in range(1,9):
+                u.SetCursorPos(int(sx+(w-before[2])*step/8),int(sy+(hh-before[3])*step/8));time.sleep(.05)
+            u.mouse_event(0x0004,0,0,0,0);time.sleep(.5)
             b=rect(h);cs=children(h)
             # Screen capture of real GUI. Only FX windows, no user config/license.
             ImageGrab.grab(bbox=(b[0],b[1],b[0]+b[2],b[1]+b[3])).save(OUT/f'{index}-{label}.png')
-            report['cases'].append({'fx':s['name'],'case':label,'requested':[w,hh],'actual_window':b,'client':rect(h,True),'visible_children':cs})
+            report['cases'].append({'fx':s['name'],'case':label,'method':'interactive-border-drag','requested':[w,hh],'actual_window':b,'client':rect(h,True),'visible_children':cs})
         command.write_text('next')
     (OUT/'measurements.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
     print(json.dumps({'status':'REAPER_REAL_GUI_CAPTURED','version':report['reaper_version'],'fx_count':3,'resize_cases':len(report['cases']),'source_zip_sha256':source_sha}))

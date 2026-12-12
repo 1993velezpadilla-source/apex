@@ -4,6 +4,9 @@ on:
     branches: [research/reaper-gui-audit-20261212]
     paths: [tools/reaper-gui-audit/**, .github/workflows/reaper-gui-audit.yml]
   workflow_dispatch:
+concurrency:
+  group: reaper-gui-reference
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
