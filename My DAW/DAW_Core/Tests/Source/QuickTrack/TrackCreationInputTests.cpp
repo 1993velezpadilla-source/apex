@@ -8390,6 +8390,7 @@ public:
                     int compared=0,failures=0,startups=0,submitted=0;
                     int directHits=0,directRejects=0,missed=0,readyCount=0,boundaryOverruns=0,overruns=0;
                     int budgetDeferred=0,expired=0,observed=0;
+                    int admissionWindows=0,admissionCandidates=0,admissionSkipped=0;
                     int forced=0,forcedReady=0,naturalMisses=0,forcedBlocks=0;
                     int forcedOwnerOverruns=0,forcedAbsoluteMisses=0;
                     int nativeDirect=0,nativeBuffered=0,forcedNativeDirect=0,forcedStartups=0;
@@ -8465,6 +8466,8 @@ public:
                         if(route)
                         {
                             std::array<double,Pool::maxCapacity> committed{};
+                            std::array<std::size_t,Pool::maxCapacity> order{};
+                            std::size_t orderCount=0;
                             for(std::size_t k=0;k<pool.used;++k)
                             {
                                 auto& lane=workers.lanes[k];
@@ -8478,25 +8481,32 @@ public:
                                     maxEstimate=std::max(maxEstimate,estimate[k]);
                                 }
                                 if(done!=old)committed[k%static_cast<std::size_t>(workerCount)]+=estimate[k];
+                                // Only the owner changes request; an already-issued
+                                // generation cannot become eligible again in this window.
+                                // Keep pending in-flight lanes: their completion can race
+                                // with this scan and is still acquired at admission.
+                                if(route<6||old<gen+1)order[orderCount++]=k;
                             }
                             if(gen+1<loops)
                             {
                                 const auto due=next+period*(blocksPerLoop-i%blocksPerLoop);
                                 const double window=std::chrono::duration<double,std::micro>(due-Clock::now()).count();
                                 const double reserve=budgetUs+250.0;
-                                // V12.22.20: optional shortest estimated cost first,
-                                // within each fixed worker partition and common deadline.
-                                std::array<std::size_t,Pool::maxCapacity> order{};
-                                for(std::size_t k=0;k<pool.used;++k)order[k]=k;
+                                // V12.22.23: shortest estimated cost first, restricted
+                                // to not-yet-issued lanes. Fixed partition, admission
+                                // budget and acquire/release publication are unchanged.
+                                ++admissionWindows;
+                                admissionCandidates+=int(orderCount);
+                                admissionSkipped+=int(pool.used-orderCount);
                                 if(route>=6)
-                                    for(std::size_t j=1;j<pool.used;++j)
+                                    for(std::size_t j=1;j<orderCount;++j)
                                     {
                                         const auto lane=order[j];auto pos=j;
                                         while(pos>0&&estimate[lane]<estimate[order[pos-1]])
                                         {order[pos]=order[pos-1];--pos;}
                                         order[pos]=lane;
                                     }
-                                for(std::size_t index=0;index<pool.used;++index)
+                                for(std::size_t index=0;index<orderCount;++index)
                                 {
                                     const auto k=order[index];
                                     auto& lane=workers.lanes[k];
@@ -8616,6 +8626,10 @@ public:
                     expectEquals(duplicates,route?activeCount:0);expectEquals(overflow,0);
                     expectEquals(captures,route?activeCount:0);
                     expectEquals(jobs,submitted);
+                    expectEquals(admissionWindows,route?(loops-1)*blocksPerLoop:0);
+                    expectEquals(admissionCandidates+admissionSkipped,admissionWindows*int(pool.used));
+                    expect(admissionCandidates>=submitted);
+                    if(route<6)expectEquals(admissionSkipped,0);
                     expect(submitted<=int(pool.used)*(loops-1));
                     expectEquals(prepareFailures,0);
                     expect(observed<=jobs);expect(expired<=int(pool.used)*(loops-1));
@@ -8676,6 +8690,10 @@ public:
                         +" forced_owner_overruns="+juce::String(forcedOwnerOverruns)
                         +" forced_absolute_misses="+juce::String(forcedAbsoluteMisses)
                         +" forced_owner_max_us="+juce::String(forcedOwnerMaxUs,3)
+                        +" admission_windows="+juce::String(admissionWindows)
+                        +" admission_candidates="+juce::String(admissionCandidates)
+                        +" admission_skipped="+juce::String(admissionSkipped)
+                        +" scheduler_max_us="+juce::String(schedulerMaxUs,3)
                         +" owner_p95_us="+juce::String(ownerP95,3)
                         +" owner_p99_us="+juce::String(ownerP99,3)
                         +" owner_max_us="+juce::String(ownerMaxUs,3)
