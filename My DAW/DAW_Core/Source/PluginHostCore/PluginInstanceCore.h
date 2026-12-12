@@ -1,4 +1,5 @@
 #pragma once
+#include "AndroidPluginFullscreen.h"
 #include <JuceHeader.h>
 #include "PluginWindowScaleStore.h"
 #include "PluginEditorFitCore.h"
@@ -187,6 +188,9 @@ public:
 
         void minimiseButtonPressed() override
         {
+           #if JUCE_ANDROID
+            mobileFullscreen_.leave (*this);
+           #endif
             minimiseRequestedByUser_ = true;
             juce::Logger::writeToLog("[PluginEditorWindow] minimiseButtonPressed");
             setVisible(false);
@@ -240,6 +244,10 @@ public:
 
         void maximiseButtonPressed() override
         {
+           #if JUCE_ANDROID
+            mobileFullscreen_.toggle (*this);
+            return;
+           #endif
             if (!maximized_)
             {
                 restoreBounds_ = getBounds();
@@ -371,6 +379,9 @@ public:
 
         void clampToScreen()
         {
+           #if JUCE_ANDROID
+            if (isFullScreen()) return;
+           #endif
             auto displays = juce::Desktop::getInstance().getDisplays();
             auto* display = displays.getDisplayForPoint(getBounds().getCentre());
             if (display == nullptr)
@@ -1008,6 +1019,9 @@ public:
         int nativeEditorW_ = 0;
         int nativeEditorH_ = 0;
         bool editorIsResizable_ = false;
+        #if JUCE_ANDROID
+        DAW::AndroidPluginFullscreen mobileFullscreen_;
+       #endif
         bool maximized_ = false;
         bool closeRequestedByUser_ = false;
         bool minimiseRequestedByUser_ = false;

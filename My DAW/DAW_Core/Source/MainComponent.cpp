@@ -1,3 +1,4 @@
+#include "PluginHostCore/AndroidPluginFullscreen.h"
 #include "MainComponent.h"
 #include "StartupProgressCore.h"
 #include "KeyBindingCore/GlobalTransportSpaceHook.h"
@@ -818,6 +819,9 @@ namespace
 
         void minimiseButtonPressed() override
         {
+           #if JUCE_ANDROID
+            mobileFullscreen_.leave (*this);
+           #endif
             minimiseRequestedByUser_ = true;
             setVisible(false);
             if (onMinimizeRequested) onMinimizeRequested();
@@ -887,6 +891,10 @@ namespace
 
         void maximiseButtonPressed() override
         {
+           #if JUCE_ANDROID
+            mobileFullscreen_.toggle (*this);
+            return;
+           #endif
             if (!maximized_)
             {
                 restoreBounds_ = getBounds();
@@ -915,6 +923,9 @@ namespace
         DAW::TransportController& transport_;
         juce::Component::SafePointer<juce::Component> ownerComponent_;
         juce::Rectangle<int> restoreBounds_;
+        #if JUCE_ANDROID
+        DAW::AndroidPluginFullscreen mobileFullscreen_;
+       #endif
         bool maximized_ = false;
         bool closeRequestedByUser_    = false;
         bool minimiseRequestedByUser_ = false;

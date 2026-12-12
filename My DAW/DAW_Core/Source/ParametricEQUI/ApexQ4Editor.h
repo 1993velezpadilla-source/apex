@@ -1,6 +1,7 @@
 #pragma once
 // APEX Prism EQ native editor, shared by desktop and touch hosts.
 #include "PrismPresets.h"
+#include "PrismSpectrumProjection.h"
 #include "../ParametricEQCore/ParametricEQProcessor.h"
 #include "../PluginHostCore/ApexEvoEyeStamp.h"
 #include "../UICore/ApexSelectionSheet.h"
@@ -82,7 +83,11 @@ public:
 
     static float dialRadius (int height)
     {
+       #if JUCE_ANDROID
+        return std::clamp ((height - 14) * 0.5f, 9.0f, 25.0f);
+       #else
         return std::clamp ((height - 14) * 0.5f, 14.0f, 25.0f);
+       #endif
     }
     bool isOnRangeRing (juce::Point<float> at) const noexcept
     {
@@ -340,7 +345,7 @@ public:
         history_[0] = capture();
         historyCount_ = 1;
         historyPosition_ = 0;
-        startTimerHz (30);
+        startTimerHz (60);
     }
 
     ~ApexQ4Editor() override
@@ -374,7 +379,6 @@ public:
         const int foot = narrow ? 84 : (h < 390 ? 40 : 44);
         const auto previousGraph = graph_;
         graph_ = { 0, 42, w, std::max (140, h - 42 - foot) };
-        spectrumGeometryDirty_ |= graph_ != previousGraph;
         const int b = 32;
         undo_.setBounds (w > 620 ? 180 : 137, 1, 46, 40);
         redo_.setBounds (w > 620 ? 226 : 169, 1, 46, 40);
@@ -416,6 +420,14 @@ public:
             globalBypass_.setBounds (rail);
         }
 
+       #if JUCE_ANDROID
+        layoutPhoneInspector (w, h - foot);
+        spectrumGeometryDirty_ |= graph_ != previousGraph;
+        curveDirty_ = true;
+        return;
+       #endif
+
+        spectrumGeometryDirty_ |= graph_ != previousGraph;
         // Context controls are genuinely floating OVER the frequency display,
         // directly beneath the selected EQ nodes: NO permanent bottom sheet.
         // The canvas does not shrink when switching bands.
@@ -495,6 +507,9 @@ public:
                                 BandParameterOffset::Enabled))->getBool())
                         continue;
                     const auto point = nodePoint (band);
+                    // On a narrow desktop window the touch margins may overlap
+                    // every candidate. Keep the actual node available to tap.
+                    if (candidate.contains (point)) penalty += 1000000.0f;
                     if (candidate.expanded (24).contains (point))
                         penalty += band == selected_ ? 500000.0f : 250000.0f;
                     if (band == selected_)
@@ -614,6 +629,63 @@ public:
         curveDirty_ = true;
     }
 
+   #if JUCE_ANDROID
+    void layoutPhoneInspector (int width, int bottom)
+    {
+        const bool show = selected_ >= 0;
+        setSelectedVisible (show && ! dynamicExpanded_);
+        setDynamicControlsVisible (show && dynamicExpanded_);
+        unifiedDynamicBounds_ = {};
+        panel_ = dynamicPanel_ = {};
+        const bool wide = width >= 600 && width > getHeight();
+        const int bandHeight = largeBandControls_ ? (wide ? 76 : 120) : (wide ? 60 : 100);
+        const int height = dynamicExpanded_ ? (wide ? 114 : 218) : bandHeight;
+        const int top = std::max (graph_.getY() + 48, bottom - height);
+        graph_.setBottom (top);
+        juce::Rectangle<int> dock (0, top, width, std::max (0, bottom - top));
+        auto body = dock.reduced (4, 2);
+        if (! dynamicExpanded_)
+        {
+            panel_ = dock;
+            auto commands = wide ? body.removeFromLeft (std::min (width / 2, 440))
+                                 : body.removeFromTop (largeBandControls_ ? 48 : 44);
+            bandPower_.setBounds (commands.removeFromLeft (40));
+            closeBand_.setBounds (commands.removeFromRight (40));
+            advanced_.setBounds (commands.removeFromRight (44));
+            dynamic_.setBounds (commands.removeFromRight (58));
+            soloHold_.setBounds (commands.removeFromRight (44));
+            // Shape, slope and placement remain available from MORE.
+            placement_.setVisible (false);
+            slope_.setVisible (false);
+            shape_.setBounds (commands);
+            const int cell = body.getWidth() / 3;
+            freq_.setBounds (body.removeFromLeft (cell));
+            gain_.setBounds (body.removeFromLeft (cell));
+            q_.setBounds (body);
+            return;
+        }
+        dynamicPanel_ = dock;
+        auto modes = body.removeFromTop (wide ? 34 : 40);
+        dynClose_.setBounds (modes.removeFromRight (50));
+        dynClear_.setVisible (wide);
+        if (wide) dynClear_.setBounds (modes.removeFromRight (55));
+        dynToggle_.setBounds (modes.removeFromLeft (59));
+        dynAuto_.setBounds (modes.removeFromLeft (51));
+        dynSpectral_.setBounds (modes.removeFromLeft (72));
+        dynFilter_.setBounds (modes);
+        const int columns = wide ? 2 : 1;
+        const int rows = 4 / columns;
+        for (int i = 0; i < 4; ++i)
+        {
+            auto row = juce::Rectangle<int> (body.getX() + (i % columns) * body.getWidth() / columns,
+                body.getY() + (i / columns) * body.getHeight() / rows,
+                body.getWidth() / columns, body.getHeight() / rows);
+            dynamicNames_[i].setBounds (row.removeFromLeft (76));
+            dynamicSliders_[i].setBounds (row);
+        }
+    }
+   #endif
+
     void drawRangePreview (juce::Graphics& g)
     {
         if (selected_ < 0) return;
@@ -634,11 +706,11 @@ public:
             const auto endFilter = FilterDesigner::designBand (limit, rate, mode);
             const auto startFilter = FilterDesigner::designBand (band, rate, mode);
             rangePreview_.clear();
-            constexpr int points = 192;
+            const int points = responseSampleCount_ - 1;
             for (int i = 0; i <= 2 * points + 1; ++i)
             {
                 const bool reverse = i > points;
-                const float x = getWidth() * (reverse ? 2 * points + 1 - i : i) / float (points);
+                const float x = responseXs_[reverse ? 2 * points + 1 - i : i];
                 const double magnitude = std::abs ((reverse ? startFilter : endFilter).response (xToHz (x), rate));
                 const float y = dbToY (20 * std::log10 (std::max (magnitude, 1.0e-8)));
                 if (i == 0) rangePreview_.startNewSubPath (x, y);
@@ -669,7 +741,8 @@ public:
         g.setGradientFill (juce::ColourGradient (ink.withAlpha (0.7f), bounds.getTopLeft(),
             juce::Colour (0x555b4286), bounds.getBottomRight(), false));
         g.drawRoundedRectangle (bounds.reduced (0.6f), 18, 1.1f);
-        if (bandPower_.isVisible() && panel.contains (panel_))
+        if (bandPower_.isVisible() && panel.contains (panel_)
+            && gain_.getY() >= bandPower_.getBottom())
         {
             g.setColour (juce::Colour (0x268c79bb));
             g.drawHorizontalLine (panel_.getY() + 42, panel_.getX() + 13.0f, panel_.getRight() - 13.0f);
@@ -894,7 +967,7 @@ public:
         // Optional expanded dynamics, only while explicitly requested.
         // Never occupies permanent graph height or changes filter response
         // coordinates. The four editable rows bind directly to the DSP.
-        if (! graphDragging_ && dynamicExpanded_ && selected_ >= 0)
+        if (dynToggle_.isVisible() && selected_ >= 0)
         {
             const bool unified = isWideUnifiedDynamics()
                 && ! unifiedDynamicBounds_.isEmpty();
@@ -917,6 +990,7 @@ public:
                     static_cast<float> (panel_.getWidth() - 20),
                     2.0f, 1.0f);
             }
+           #if ! JUCE_ANDROID
             g.setColour (juce::Colour (0xffcba6ff));
             g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
             g.drawText ("DYNAMIC EQ", dynamicPanel_.getX() + 10,
@@ -938,6 +1012,7 @@ public:
             g.drawFittedText (readout, dynamicPanel_.getRight() - 133,
                 dynamicPanel_.getY() + 6, 75, 22,
                 juce::Justification::centredRight, 1);
+           #endif
         }
 
         // Small unobtrusive header — *not* the old Prism blue toolbar.
@@ -961,11 +1036,21 @@ public:
         // In narrow portraits and low-height landscape host windows there
         // isn't space for BOTH editing cards at once. Show the requested
         // dynamics controls alone and restore FREQ/GAIN/Q when closed.
-        if (! graphDragging_ && selected_ >= 0 && ! hideBandHudForDynamics()
-            && ! isWideUnifiedDynamics())
+        if (bandPower_.isVisible() && selected_ >= 0 && ! isWideUnifiedDynamics())
         {
             drawSurface (g, panel_);
         }
+
+       #if JUCE_ANDROID
+        if (selected_ < 0)
+        {
+            g.setColour (juce::Colour (0xff14121d));
+            g.fillRect (panel_);
+            g.setColour (juce::Colour (0xffc5bdcd));
+            g.drawFittedText ("Select a band or double-tap to add one", panel_.reduced (8, 0),
+                              juce::Justification::centred, 1);
+        }
+       #endif
 
         const int footerY = getHeight()
             - (getWidth() < 460 ? 84 : (getHeight() < 390 ? 40 : 44));
@@ -1053,6 +1138,13 @@ public:
 
         const bool forceCreate = e.mods.isCtrlDown()
                               || e.mods.isCommandDown();
+        if (e.source.isTouch() && ! forceCreate)
+        {
+           #if ! JUCE_ANDROID
+            if (! touchMultiSelectMode_ && selected_ >= 0) select (-1);
+           #endif
+            return; // JUCE dispatches mouseDoubleClick separately.
+        }
         // Blank-canvas touch is intentionally inert in LINK mode. Otherwise
         // an accidental touch while grouping inserts a new EQ band.
         if (touchMultiSelectMode_ && ! forceCreate)
@@ -1096,6 +1188,15 @@ public:
         repaint();
     }
 
+    void beginGraphDrag()
+    {
+        graphDragging_ = true;
+       #if ! JUCE_ANDROID
+        setSelectedVisible (false);
+        setDynamicControlsVisible (false);
+       #endif
+    }
+
     void mouseDrag (const juce::MouseEvent& e) override
     {
         if (e.source.getIndex() != graphSource_) return;
@@ -1117,9 +1218,7 @@ public:
             && std::abs (e.position.y - rangeDragOriginY_) >= 4.0f;
         if (! graphDragging_ && (movingNode || movingRange))
         {
-            graphDragging_ = true;
-            setSelectedVisible (false);
-            setDynamicControlsVisible (false);
+            beginGraphDrag();
         }
         if (rangeDragBand_ >= 0)
         {
@@ -1142,9 +1241,7 @@ public:
             if (selected_ < 0) return;
             beginNodeGesture (selected_, pendingOrigin_);
             createdDuringGesture_ = true;
-            graphDragging_ = true;
-            setSelectedVisible (false);
-            setDynamicControlsVisible (false);
+            beginGraphDrag();
         }
         if (dragBand_ < 0) return;
         auto pt = e.position;
@@ -1161,7 +1258,9 @@ public:
             else pt.x = dragOrigin_.x;
         }
         const float newHz = static_cast<float> (xToHz (pt.x));
-        const float newGain = static_cast<float> (yToDb (pt.y));
+        const float newGain = std::clamp (dragStartGain_
+            + (dragOrigin_.y - pt.y) * 2.0f * rangeDb_ / std::max (1, graph_.getHeight() - 56),
+            -rangeDb_, rangeDb_);
         const double frequencyRatio = newHz
             / std::max (20.0f, dragStartHz_);
         const float gainDelta = newGain - dragStartGain_;
@@ -1181,6 +1280,15 @@ public:
                 groupStartGain_[static_cast<std::size_t> (band)]
                     + gainDelta);
         }
+       #if JUCE_ANDROID
+        if (selected_ >= 0)
+        {
+            freq_.setValue (param (parameterIndex (selected_, BandParameterOffset::Frequency))->getValue(),
+                            juce::dontSendNotification);
+            gain_.setValue (param (parameterIndex (selected_, BandParameterOffset::Gain))->getValue(),
+                            juce::dontSendNotification);
+        }
+       #endif
         curveDirty_ = true;
         repaint();
     }
@@ -1211,15 +1319,18 @@ public:
         dragBand_ = -1;
         createdDuringGesture_ = false;
         sync();
-        // Do not shift graph geometry during the pointer drag; only move
-        // the contextual HUD AFTER all grouped gestures are balanced.
+       #if ! JUCE_ANDROID
+        // The floating desktop inspector follows the node when the gesture ends.
         resized();
+       #endif
         repaint();
     }
 
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
-        if (touchMultiSelectMode_) return; // mode is tap-to-link, not add
+        if (touchMultiSelectMode_ || dragBand_ >= 0 || rangeDragBand_ >= 0
+            || gainRingGestureBand_ >= 0 || e.mouseWasDraggedSinceMouseDown()) return;
+        if (e.source.isTouch() && e.getNumberOfClicks() != 2) return;
         if (! graph_.contains (e.getPosition()) || inspectorContains (e.getPosition()))
             return;
         pendingCurveCreate_ = false;
@@ -1230,7 +1341,7 @@ public:
             return;
         }
         createBand (e.position, e.mods.isAltDown(),
-                    e.mods.isAltDown() && e.mods.isShiftDown());
+                    e.mods.isAltDown() && e.mods.isShiftDown(), e.source.isTouch());
     }
 
     void mouseWheelMove (const juce::MouseEvent& event,
@@ -1737,13 +1848,18 @@ private:
         }
         // Keep full-size touch geometry. Short hosts use one baseline for
         // the parameter and its editable value, below the entire rotary arc.
+       #if JUCE_ANDROID
+        static constexpr int minInlineDialWidth = 96;
+       #else
+        static constexpr int minInlineDialWidth = 118;
+       #endif
         juce::Slider::SliderLayout getSliderLayout (juce::Slider& slider) override
         {
             auto layout = juce::LookAndFeel_V4::getSliderLayout (slider);
             if (slider.getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag
-                && layout.sliderBounds.getHeight() < 64 && slider.getWidth() >= 118)
+                && layout.sliderBounds.getHeight() < 64 && slider.getWidth() >= minInlineDialWidth)
             {
-                const int width = slider.getTitle() == "Q" ? 66 : 86;
+                const int width = std::min (slider.getWidth() - 32, slider.getTitle() == "Q" ? 66 : 86);
                 layout.textBoxBounds.setWidth (width);
                 layout.textBoxBounds.setX ((slider.getWidth() - width + 32) / 2);
             }
@@ -1795,7 +1911,7 @@ private:
             }
             g.setFont (juce::FontOptions (10.f,juce::Font::bold));
             g.setColour (ink.brighter (.25f));
-            if (h < 64 && w >= 118)
+            if (h < 64 && w >= minInlineDialWidth)
             {
                 const auto valueBounds = getSliderLayout (slider).textBoxBounds;
                 g.drawText (slider.getTitle(), valueBounds.getX()-32, valueBounds.getY(),
@@ -2105,8 +2221,12 @@ private:
     }
     bool isWideUnifiedDynamics() const noexcept
     {
+       #if JUCE_ANDROID
+        return false;
+       #else
         return dynamicExpanded_ && selected_ >= 0
             && getWidth() >= 1280 && graph_.getHeight() >= 460;
+       #endif
     }
     void layoutDynamicControls()
     {
@@ -2298,9 +2418,13 @@ private:
         // The selected strip is 450px wide while the dynamics card is at
         // least 260px wide. At <=300px host height, keeping BOTH overlays
         // visible cannot be reliably collision-free across band positions.
+       #if JUCE_ANDROID
+        return dynamicExpanded_ && selected_ >= 0;
+       #else
         return dynamicExpanded_ && selected_ >= 0
             && (getWidth() < 460
                 || (getWidth() >= 720 && graph_.getHeight() < 260));
+       #endif
     }
     void setSelectedVisible (bool visible)
     {
@@ -2545,6 +2669,8 @@ private:
                 ? juce::String (gain_.rangeDb > 0 ? "+" : "") + juce::String (gain_.rangeDb + 0.0f, 1) + " dB"
                 : "Dyn");
             const bool automatic = param (dynamicAutoThresholdParameterIndex (selected_))->getBool();
+            dynamicSliders_[0].setEnabled (! automatic);
+            dynamicNames_[0].setText (automatic ? "THR AUTO" : "THRESHOLD", juce::dontSendNotification);
             dynAuto_.setButtonText (automatic ? "Auto on" : "Auto");
             dynToggle_.setButtonText (isDynamic ? "DYN ON" : "DYN OFF");
             dynSpectral_.setButtonText (
@@ -2623,7 +2749,7 @@ private:
         return std::abs (at.y - dbToY (gainDb)) <= 16.0f;
     }
     void createBand (juce::Point<float> pt, bool dynamic = false,
-                     bool spectral = false)
+                     bool spectral = false, bool bell = false)
     {
         int slot = -1;
         for (int i = 0; i < kMaxBands; ++i)
@@ -2651,7 +2777,8 @@ private:
         // The centre remains a Bell until the user chooses another shape.
         const float ratio = std::clamp (pt.x
             / static_cast<float> (std::max (1, getWidth())), 0.0f, 1.0f);
-        const auto shape = ratio < 0.045f ? FilterShape::LowCut
+        const auto shape = bell ? FilterShape::Bell
+                         : ratio < 0.045f ? FilterShape::LowCut
                          : ratio > 0.955f ? FilterShape::HighCut
                          : ratio < 0.17f ? FilterShape::LowShelf
                          : ratio > 0.83f ? FilterShape::HighShelf
@@ -2784,10 +2911,24 @@ private:
                 filters[i] = FilterDesigner::designBand (band, rate, mode);
         }
 
+        // Sample the exact centre and shoulders of every narrow peak as
+        // well as the uniform grid. The composite uses identical abscissae.
+        auto& xs = responseXs_;
+        int samples = 0;
         for (int i = 0; i < count; ++i)
+            xs[samples++] = getWidth() * float (i) / float (count - 1);
+        for (const auto& band : cachedBands_)
         {
-            const float x = getWidth() * static_cast<float> (i)
-                                      / static_cast<float> (count - 1);
+            if (! band.enabled || band.bypassed) continue;
+            for (double offset : { -1.0, -0.5, 0.0, 0.5, 1.0 })
+                xs[samples++] = hzToX (band.frequencyHz * std::exp (
+                    offset / std::max (0.1, double (band.q))));
+        }
+        std::sort (xs.begin(), xs.begin() + samples);
+        responseSampleCount_ = samples;
+        for (int i = 0; i < samples; ++i)
+        {
+            const float x = xs[i];
             const double hz = xToHz (x);
             double result = 0.0;
             for (int b = 0; b < kMaxBands; ++b)
@@ -2912,13 +3053,22 @@ private:
         const float lastMeasuredX = measuredDomain.getEnd();
         if (lastMeasuredX <= firstMeasuredX) return;
 
+        projection_.configure (getWidth(), spectrumBinHz_,
+            Analysis::SpectrumAnalyzerCore::kSpectrumBins, spectrumSmoothingOctaves_);
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        const float blend = float (-std::expm1 (-std::clamp (now - lastSpectrumPaintMs_, 0.0, 200.0) / 30.0));
+        lastSpectrumPaintMs_ = now;
+        spectrumMoving_ = false;
         for (int mode = 0; mode < 2; ++mode)
         {
             if (! spectrumShown_[mode]) continue;
+            auto& animated = spectrumDisplay_[mode];
+            const bool snap = resetSpectrumMotion_ || animated.size() != size_t (projection_.size());
+            animated.resize (size_t (projection_.size()));
             auto& spectrum = spectrumPaths_[mode];
             bool begun = false;
             const float bottom = static_cast<float> (graph_.getBottom() - 25);
-            const int points = std::clamp (getWidth() / 2, 160, 950);
+            const int points = projection_.size() - 1;
             float firstDrawnX = firstMeasuredX, lastDrawnX = firstMeasuredX;
             for (int sample = 0; sample <= points; ++sample)
             {
@@ -2927,16 +3077,15 @@ private:
                 // The previous implementation sampled the full 30 kHz EQ
                 // canvas, then closed the spectrum fill at 30 kHz, creating
                 // a large fabricated triangular area above Nyquist.
-                const float x = firstMeasuredX
-                    + (lastMeasuredX - firstMeasuredX)
-                       * static_cast<float> (sample)
-                       / static_cast<float> (points);
-                const double hz = xToHz (x);
-                if (hz < 20.0) continue;
-                // Log-frequency power integration of ACTUAL FFT bins.
-                // Raw PRE/POST values remain untouched and testable.
-                const float db = displayedSpectrumDb (mode, hz);
-                if (! std::isfinite (db)) continue;
+                const float x = projection_.x (sample);
+                const float target = projection_.db (sample, spectrumPower_[mode].data());
+                float& db = animated[size_t (sample)];
+                if (snap || std::abs (target - db) < 0.075f) db = target;
+                else if (! analyzerFrozen_)
+                {
+                    db += (target - db) * blend;
+                    spectrumMoving_ = true;
+                }
                 const float y = bottom
                     - (std::clamp (db, -108.0f, -8.0f) + 108.0f)
                       * (graph_.getHeight() - 49) / 100.0f;
@@ -2967,14 +3116,8 @@ private:
                 bool first = true;
                 for (int sample = 0; sample <= points; ++sample)
                 {
-                    const float x = firstMeasuredX
-                        + (lastMeasuredX - firstMeasuredX)
-                           * static_cast<float> (sample)
-                           / static_cast<float> (points);
-                    const double hz = xToHz (x);
-                    if (hz < 20.0) continue;
-                    const float db = displayedSpectrumDb (mode, hz, true);
-                    if (! std::isfinite (db)) continue;
+                    const float x = projection_.x (sample);
+                    const float db = projection_.db (sample, peakPower_[mode].data());
                     const float y = bottom
                         - (std::clamp (db, -108.0f, -8.0f) + 108.0f)
                           * (graph_.getHeight() - 49) / 100.0f;
@@ -2989,6 +3132,7 @@ private:
                 }
             }
         }
+        resetSpectrumMotion_ = false;
     }
     void clearHeldPeaks() noexcept
     {
@@ -3006,7 +3150,10 @@ private:
             const auto& bins = spectrum_[static_cast<std::size_t> (mode)];
             for (std::size_t i = 0; i < bins.size(); ++i)
                 if (std::isfinite (bins[i]))
+                {
                     held[i] = std::max (held[i], bins[i]);
+                    peakPower_[mode][i] = std::pow (10.0f, held[i] * 0.1f);
+                }
             heldPeakReady_[static_cast<std::size_t> (mode)] = true;
         }
     }
@@ -3262,6 +3409,9 @@ private:
         menu.addItem (4, "Reset selected band");
         menu.addItem (5, "Delete band");
         menu.addSeparator();
+       #if JUCE_ANDROID
+        menu.addItem (15, "Large band controls", true, largeBandControls_);
+       #endif
         menu.addItem (9, "Open dynamic EQ controls...");
         menu.addItem (12, "Dynamic trigger / sidechain...");
         menu.addItem (13, "Clear selected band's dynamics");
@@ -3302,6 +3452,13 @@ private:
                     e->select (-1);
                     e->commitHistory();
                 }
+               #if JUCE_ANDROID
+                else if (id == 15)
+                {
+                    e->largeBandControls_ = ! e->largeBandControls_;
+                    e->resized();
+                }
+               #endif
                 else if (id == 9)
                     e->setDynamicExpanded (true);
                 else if (id == 12)
@@ -3531,7 +3688,11 @@ private:
           {
             if (capture.discontinuous()
                 || std::abs (capture.binHz() - spectrumBinHz_) > 0.01f)
+            {
                 clearHeldPeaks();
+                resetSpectrumMotion_ = true;
+            }
+            if (! spectrumReady_) resetSpectrumMotion_ = true;
             spectrumGeometryDirty_ = true;
             spectrumIndex_ = capture.index();
             spectrumBinHz_ = std::max (0.1f, capture.binHz());
@@ -3546,9 +3707,14 @@ private:
                     Analysis::SpectrumAnalyzerCore::kSpectrumBins,
                     spectrum_[1].begin());
             spectrumReady_ = spectrumShown_[0] || spectrumShown_[1];
+            for (int mode = 0; mode < 2; ++mode)
+                if (spectrumShown_[mode])
+                    std::transform (spectrum_[mode].begin(), spectrum_[mode].end(),
+                        spectrumPower_[mode].begin(), [] (float db) { return std::pow (10.0f, db * 0.1f); });
             collectMeasuredPeaks();
           }
         }
+        spectrumGeometryDirty_ |= spectrumMoving_ && ! analyzerFrozen_;
         bool changed = false;
         for (int b = 0; b < kMaxBands; ++b)
         {
@@ -3561,7 +3727,7 @@ private:
                 changed = true;
         }
         if (changed) curveDirty_ = true;
-        if (dragBand_ < 0) sync();
+        if (dragBand_ < 0 && (++controlTick_ % 3 == 0 || changed)) sync();
         // Refresh measured response without polling audio-owned state
         // from the GUI paint path. The visuals are never synthetic.
         if (selected_ >= 0)
@@ -3573,7 +3739,7 @@ private:
             gain_.repaint();
         }
         syncAnalyzerText();
-        repaint (graph_);
+        if (curveDirty_ || (spectrumReady_ && spectrumGeometryDirty_) || selected_ >= 0) repaint (graph_);
     }
 
     Processor& processor_;
@@ -3594,6 +3760,9 @@ private:
     bool dynamicExpanded_ = false;
     int graphSource_ = -1;
     bool graphDragging_ = false;
+   #if JUCE_ANDROID
+    bool largeBandControls_ = false;
+   #endif
     std::array<float, kMaxBands> dynamicGainDbDisplay_ {};
     std::uint32_t lastDynamicActiveMask_ = 0;
     bool dynamicMeterValid_ = false;
@@ -3620,6 +3789,8 @@ private:
     bool syncing_ = false, curveDirty_ = true;
     juce::Point<float> dragOrigin_;
     float dragStartHz_ = 1000.0f, dragStartGain_ = 0.0f;
+    std::array<float, 510 + 5 * kMaxBands> responseXs_ {};
+    int responseSampleCount_ = 0;
     juce::Path response_, rangePreview_;
     int previewBand_ = -1;
     float previewRange_ = 0;
@@ -3628,6 +3799,12 @@ private:
     std::array<std::array<float, Analysis::SpectrumAnalyzerCore::kSpectrumBins>, 2>
         spectrum_ {};
     std::array<bool, 2> spectrumShown_ {{ false, false }};
+    PrismSpectrumProjection projection_;
+    decltype (spectrum_) spectrumPower_ {}, peakPower_ {};
+    std::array<std::vector<float>, 2> spectrumDisplay_;
+    double lastSpectrumPaintMs_ = 0;
+    unsigned controlTick_ = 0;
+    bool spectrumMoving_ = false, resetSpectrumMotion_ = true;
     float spectrumBinHz_ = 11.71875f;
     int spectrumIndex_ = -1;
     bool spectrumGeometryDirty_ = true;
