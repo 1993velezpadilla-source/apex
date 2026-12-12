@@ -170,6 +170,8 @@ jobs:
           python3 Android/scripts/test_oboe_processing_buffers.py third_party/JUCE
           g++ -std=c++17 -O2 -Wall -Wextra -Werror Android/Tests/ApexOboeInputContinuityTests.cpp -o /tmp/apex-oboe-continuity
           /tmp/apex-oboe-continuity
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror "My DAW/DAW_Core/Tests/Standalone/PrecisionCLayoutTests.cpp" -o /tmp/apex-precision-c-layout
+          /tmp/apex-precision-c-layout
           g++ -std=c++17 -O2 -Wall -Wextra -Werror "My DAW/DAW_Core/Tests/Standalone/FxPanelInteractionTests.cpp" -o /tmp/apex-fx-panel-tests
           /tmp/apex-fx-panel-tests
           python3 -m unittest discover -s Android/scripts/tests -p test_gradle_repositories.py

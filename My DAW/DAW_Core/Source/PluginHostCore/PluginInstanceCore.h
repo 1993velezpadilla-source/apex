@@ -619,6 +619,23 @@ public:
                     setupModeButton(writeButton_, AutomationWriteMode::Write, "Write");
                     setupModeButton(touchButton_, AutomationWriteMode::Touch, "Touch");
                     setupModeButton(latchButton_, AutomationWriteMode::Latch, "Latch");
+                    readButton_.onClick=[this] {
+                        if(!compactPrecision()) {
+                            if(owner_.onSetAutomationMode) owner_.onSetAutomationMode(AutomationWriteMode::Read);
+                            updateModeButtons(AutomationWriteMode::Read);return;
+                        }
+                        juce::PopupMenu menu;
+                        menu.addItem(1,"Read");menu.addItem(2,"Write");
+                        menu.addItem(3,"Touch");menu.addItem(4,"Latch");
+                        juce::Component::SafePointer<SafeEditorHost> safe(this);
+                        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&readButton_),[safe](int choice) {
+                            if(!safe || choice<1 || choice>4) return;
+                            const std::array<AutomationWriteMode,4> modes{{AutomationWriteMode::Read,AutomationWriteMode::Write,AutomationWriteMode::Touch,AutomationWriteMode::Latch}};
+                            const auto mode=modes[(std::size_t)choice-1];
+                            if(safe->owner_.onSetAutomationMode) safe->owner_.onSetAutomationMode(mode);
+                            safe->updateModeButtons(mode);
+                        });
+                    };
 
                     addAndMakeVisible(lastTouchedLabel_);
                     lastTouchedLabel_.setJustificationType(juce::Justification::centredLeft);
@@ -737,7 +754,8 @@ public:
 
                 // ── Plugin name — left side, light weight ──
                 auto textArea = header.reduced(14.0f, 0);
-                textArea.removeFromRight(194.0f); // reserve gear + minimize + fullscreen + close area
+                if(compactPrecision()) textArea.setWidth(0);
+                else textArea.setRight(juce::jmax(textArea.getX(),(float)mixControl_.getX()-10.0f));
                 g.setFont(juce::Font(10.5f, juce::Font::plain));
 
                 // Shadow pass
@@ -779,6 +797,21 @@ public:
                     }
                 }
 
+                const bool compact=compactPrecision();
+                writeButton_.setVisible(!compact);touchButton_.setVisible(!compact);
+                latchButton_.setVisible(!compact);lastTouchedLabel_.setVisible(!compact);
+                if(compact)
+                {
+                    closeButton_.setBounds(header.removeFromRight(32).reduced(2,3));
+                    fsButton_.setBounds(header.removeFromRight(32).reduced(2,3));
+                    minButton_.setBounds(header.removeFromRight(32).reduced(2,3));
+                    gearButton_.setBounds(header.removeFromRight(38).reduced(2,3));
+                    mixControl_.setBounds(header.removeFromLeft(64).reduced(1,3));
+                    bypassButton_.setBounds(header.removeFromLeft(54).reduced(2,3));
+                    readButton_.setBounds(header.removeFromLeft(56).reduced(2,3));
+                }
+                else
+                {
                 // Close button — rightmost
                 auto closeArea = header.removeFromRight(28).reduced(5, 5);
                 closeButton_.setBounds(closeArea);
@@ -803,6 +836,9 @@ public:
                 touchButton_.setBounds(automationArea.removeFromLeft(50).reduced(2, 0));
                 latchButton_.setBounds(automationArea.removeFromLeft(50).reduced(2, 0));
                 lastTouchedLabel_.setBounds(automationArea.reduced(4, 0));
+
+                }
+                updateModeButtons(owner_.onGetAutomationMode?owner_.onGetAutomationMode():AutomationWriteMode::Read);
 
                 if (editorResizable_)
                 {
@@ -912,8 +948,16 @@ public:
                 addAndMakeVisible(button);
             }
 
+            bool compactPrecision() const
+            { return getWidth()<700 && owner_.getName().containsIgnoreCase("Precision C"); }
             void updateModeButtons(AutomationWriteMode mode)
             {
+                if(compactPrecision())
+                {
+                    readButton_.setText(mode==AutomationWriteMode::Write?"Write":mode==AutomationWriteMode::Touch?"Touch":mode==AutomationWriteMode::Latch?"Latch":"Read");
+                    readButton_.setToggleState(true,juce::dontSendNotification);return;
+                }
+                readButton_.setText("Read");
                 readButton_.setToggleState(mode == AutomationWriteMode::Read, juce::dontSendNotification);
                 writeButton_.setToggleState(mode == AutomationWriteMode::Write, juce::dontSendNotification);
                 touchButton_.setToggleState(mode == AutomationWriteMode::Touch, juce::dontSendNotification);

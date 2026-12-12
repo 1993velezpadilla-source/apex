@@ -54,6 +54,7 @@ namespace DAW
 #endif
 #include "Benchmark/TimelineBenchmarkController.h"
 #include "ThemeCore/ApexPrimitives.h"
+#include "CompressorCore/ApexPrecisionCompressorProcessor.h"
 #include "Automation/AutomationLaneStoreCore.h"
 #include "Automation/AutomationModeStateCore.h"
 #include "Automation/AutomationParameterKeyCore.h"
@@ -934,6 +935,14 @@ public:
         }
 
 #endif
+
+        if (processArguments.contains("--apex-ci-precision-c-frames"))
+        {
+            const auto outputDir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getChildFile("apex-precision-c-gui");
+            setApplicationReturnValue(APEX::PrecisionC3::Editor::writeDiagnosticFrames(outputDir)?0:1);
+            quit();return;
+        }
 
         // Deterministic QA snapshot of THE ACTUAL PROCEDURAL BOOT DRAWER.
         // Independent of plugin scans/project/audio, so screenshot comparison

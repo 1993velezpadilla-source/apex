@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include "PrecisionCLayout.h"
 
 namespace APEX::PrecisionC3
 {
@@ -106,22 +107,35 @@ public:
 
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer
 {
+    class Canvas final : public juce::Component
+    {
+    public:
+        explicit Canvas(Editor& owner) : owner_(owner) { setOpaque(true); }
+        void paint(juce::Graphics& g) override { owner_.paintSurface(g); }
+        void mouseDown(const juce::MouseEvent& e) override { owner_.mouseDown(e); }
+        void mouseDrag(const juce::MouseEvent& e) override { owner_.mouseDrag(e); }
+        void mouseUp(const juce::MouseEvent& e) override { owner_.mouseUp(e); }
+        void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& w) override
+        { owner_.mouseWheelMove(e,w); }
+    private:
+        Editor& owner_;
+    };
 public:
     explicit Editor(Processor& processor)
         : juce::AudioProcessorEditor(&processor), processor_(processor)
     {
         setOpaque(true);
         setLookAndFeel(&lookAndFeel_);
-        for (int i=0;i<6;++i)
+        for (int i=0;i<(int)kKnobParams.size();++i)
         {
             const int idx=kKnobParams[static_cast<std::size_t>(i)];
             auto& knob=knobs_[static_cast<std::size_t>(i)];
-            setupSlider(knob,idx,i<4);
+            setupSlider(knob,idx,true);
         }
-        for(int i=0;i<4;++i)
+        for(int i=0;i<(int)kMiniParams.size();++i)
             setupSlider(minis_[static_cast<std::size_t>(i)],
                         kMiniParams[static_cast<std::size_t>(i)],false,true);
-        for(int i=0;i<5;++i)
+        for(int i=0;i<(int)kUtilityParams.size();++i)
             setupSlider(utilities_[static_cast<std::size_t>(i)],
                         kUtilityParams[static_cast<std::size_t>(i)],false,true);
 
@@ -142,11 +156,11 @@ public:
         for(int i=0;i<14;++i)
             style_.addItem(kStyleNames[static_cast<std::size_t>(i)],i+1);
         style_.onChange=[this] { setDiscrete(Style,style_.getSelectedId()-1); };
-        addAndMakeVisible(style_);
+        canvas_.addAndMakeVisible(style_);
         constexpr std::array<const char*,4> characters {"Off","Tube","Diode","Bright"};
         for (int i=0;i<4;++i) character_.addItem(characters[i],i+1);
         character_.onChange=[this] { setDiscrete(Character,character_.getSelectedId()-1); };
-        addAndMakeVisible(character_);
+        canvas_.addAndMakeVisible(character_);
 
         triggerSource_.addItem("Internal",1);
         triggerSource_.addItem("External",2);
@@ -154,7 +168,7 @@ public:
         triggerSource_.onChange=[this] {
             setDiscrete(ExternalSidechain,triggerSource_.getSelectedId()-1);
         };
-        addAndMakeVisible(triggerSource_);
+        canvas_.addAndMakeVisible(triggerSource_);
 
         constexpr std::array<const char*,6> aheadChoices {
             "Off","1 ms","2 ms","5 ms","10 ms","20 ms"
@@ -165,7 +179,7 @@ public:
         lookahead_.onChange=[this] {
             setDiscrete(LookaheadMode,lookahead_.getSelectedId()-1);
         };
-        addAndMakeVisible(lookahead_);
+        canvas_.addAndMakeVisible(lookahead_);
 
         oversampling_.addItem("Off",1);
         oversampling_.addItem("2x",2);
@@ -173,7 +187,7 @@ public:
         oversampling_.onChange=[this] {
             setDiscrete(Oversampling2x,oversampling_.getSelectedId()-1);
         };
-        addAndMakeVisible(oversampling_);
+        canvas_.addAndMakeVisible(oversampling_);
         cleanTiming_.setName("CLEAN TIMING");
         cleanTiming_.addItem("Legacy",1);
         cleanTiming_.addItem("Refined",2);
@@ -181,7 +195,7 @@ public:
         cleanTiming_.onChange=[this] {
             setDiscrete(CleanTimingRefined,cleanTiming_.getSelectedId()-1);
         };
-        addAndMakeVisible(cleanTiming_);
+        canvas_.addAndMakeVisible(cleanTiming_);
         vocalCurve_.setName("VOCAL CURVE");
         vocalCurve_.addItem("Legacy",1);
         vocalCurve_.addItem("Refined",2);
@@ -189,7 +203,7 @@ public:
         vocalCurve_.onChange=[this] {
             setDiscrete(VocalCurveRefined,vocalCurve_.getSelectedId()-1);
         };
-        addAndMakeVisible(vocalCurve_);
+        canvas_.addAndMakeVisible(vocalCurve_);
 
         charPrePost_.setName("C3 CHARACTER ROUTING");
         charPrePost_.setTooltip("Route original character saturation before or after compression");
@@ -201,7 +215,7 @@ public:
             p.endChangeGesture();
             updateCharacterRouting();
         };
-        addAndMakeVisible(charPrePost_);
+        canvas_.addAndMakeVisible(charPrePost_);
 
         constexpr std::array<const char*,4> buttonNames {
             "AUTO THRESHOLD","AUTO RELEASE","AUTO GAIN","BYPASS"
@@ -219,43 +233,50 @@ public:
                 p.endChangeGesture();
                 refreshToggleColours();
             };
-            addAndMakeVisible(b);
+            canvas_.addAndMakeVisible(b);
         }
 
         scToggle_.setName("C3 SIDECHAIN PANEL");
-        scToggle_.setButtonText("SIDE CHAIN   ^");
+        scToggle_.setButtonText("SIDE CHAIN   +");
         scToggle_.setTooltip("Open/close detector EQ. Right-click for"
                              " TRUE L/R or Mid/Side stereo processing."); 
         scToggle_.addMouseListener(this,false);
         scToggle_.onClick=[this] {
             sidechainOpen_=!sidechainOpen_;
-            scToggle_.setButtonText(sidechainOpen_ ? "SIDE CHAIN   ^" : "SIDE CHAIN   v");
+            scToggle_.setButtonText(sidechainOpen_ ? "SIDE CHAIN   -" : "SIDE CHAIN   +");
             resized(); repaint();
         };
-        addAndMakeVisible(scToggle_);
-        sidechainOpen_=true;
+        canvas_.addAndMakeVisible(scToggle_);
+        sidechainOpen_=false;
+        detailsToggle_.setButtonText("DETAILS   +");
+        detailsToggle_.onClick=[this] {
+            detailsOpen_=!detailsOpen_;
+            detailsToggle_.setButtonText(detailsOpen_?"DETAILS   -":"DETAILS   +");
+            resized();
+        };
+        canvas_.addAndMakeVisible(detailsToggle_);
 
         aB_.setName("C3 A/B");
         aB_.setButtonText("A / B    A");
         aB_.setTooltip("Switch between two editable compressor snapshots");
         aB_.onClick=[this] { swapAB(); };
-        addAndMakeVisible(aB_);
+        canvas_.addAndMakeVisible(aB_);
         copy_.setName("C3 COPY");
         copy_.setButtonText("COPY");
         copy_.setTooltip("Copy current A/B state into the other slot");
         copy_.onClick=[this] { snapshots_[1-activeSnapshot_]=snapshot(); };
-        addAndMakeVisible(copy_);
+        canvas_.addAndMakeVisible(copy_);
         undo_.setName("C3 UNDO");
         undo_.setButtonText("UNDO");
         undo_.setTooltip("Undo the most recent panel parameter gesture");
         undo_.onClick=[this] { if(hasUndo_) { auto now=snapshot(); apply(undoState_);
             redoState_=now;hasRedo_=true;hasUndo_=false; } };
-        addAndMakeVisible(undo_);
+        canvas_.addAndMakeVisible(undo_);
         redo_.setName("C3 REDO");
         redo_.setButtonText("REDO");
         redo_.onClick=[this] { if(hasRedo_) { undoState_=snapshot();apply(redoState_);
             hasUndo_=true;hasRedo_=false; } };
-        addAndMakeVisible(redo_);
+        canvas_.addAndMakeVisible(redo_);
 
         preset_.addItem("Default",1);
         preset_.addItem("Vocal Control",2);
@@ -370,122 +391,202 @@ public:
         preset_.addItem("Vocals/Total Control (adapted)",111);
         preset_.addItem("Vocals/Upfront (adapted)",112);
         preset_.onChange=[this] { loadPreset(preset_.getSelectedId()); };
-        addAndMakeVisible(preset_);
+        canvas_.addAndMakeVisible(preset_);
         preset_.setSelectedId(1,juce::dontSendNotification);
 
+        domain_.addItem("L/R stereo",1);
+        domain_.addItem("Mid / Side",2);
+        domain_.setName("Stereo compression domain");
+        domain_.onChange=[this] { setDiscrete(StereoMode,domain_.getSelectedId()-1); };
+        canvas_.addAndMakeVisible(domain_);
+        eqQ_.setName("Selected detector band Q");
+        eqQ_.setSliderStyle(juce::Slider::LinearHorizontal);
+        eqQ_.setRange(0.15,18.0,0.01);
+        eqQ_.setSkewFactorFromMidPoint(1.0);
+        eqQ_.setTextBoxStyle(juce::Slider::TextBoxRight,false,52,24);
+        eqQ_.setViewportIgnoreDragFlag(true);
+        eqQ_.onDragStart=[this] {
+            rememberUndo(); qGesture_=SC1Q+3*selectedBell_;
+            processor_.getC3Parameter(qGesture_).beginChangeGesture();
+        };
+        eqQ_.onValueChange=[this] {
+            auto& p=processor_.getC3Parameter(qGesture_>=0?qGesture_:SC1Q+3*selectedBell_);
+            p.setValueNotifyingHost(p.toNormalised((float)eqQ_.getValue()));
+        };
+        eqQ_.onDragEnd=[this] {
+            if(qGesture_>=0) processor_.getC3Parameter(qGesture_).endChangeGesture();
+            qGesture_=-1;
+        };
+        canvas_.addAndMakeVisible(eqQ_);
+        viewport_.setViewedComponent(&canvas_,false);
+        viewport_.setScrollBarsShown(true,false);
+        viewport_.setScrollBarThickness(12);
+        viewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::nonHover);
+        addAndMakeVisible(viewport_);
         snapshots_[0]=snapshot();
         snapshots_[1]=snapshots_[0];
         syncControls();
         setResizable(true,true);
-        setResizeLimits(780,534,1880,1288);
-        getConstrainer()->setFixedAspectRatio(1080.0/740.0);
-        setSize(1080,740);
+        setResizeLimits(320,360,2400,1800);
+        setSize(1120,820);
         startTimerHz(30);
+    }
+
+    // Explicit offline QA entrypoint: renders the real JUCE editor, without
+    // opening an audio device, scanning plugins or loading a user's session.
+    static bool writeDiagnosticFrames(const juce::File& folder)
+    {
+        if(folder.createDirectory().failed()) return false;
+        Processor processor;
+        processor.setRateAndBufferSizeDetails(48000.0,256);
+        processor.prepareToPlay(48000.0,256);
+        juce::AudioBuffer<float> audio(2,256);juce::MidiBuffer midi;
+        for(int block=0;block<110;++block)
+        {
+            for(int ch=0;ch<2;++ch) for(int i=0;i<256;++i)
+                audio.setSample(ch,i,0.55f*std::sin((float)(block*256+i)*0.0576f));
+            processor.processBlock(audio,midi);
+        }
+        Editor editor(processor);
+        const auto before=editor.snapshot();
+        const std::array<juce::Point<int>,4> sizes{{{1120,820},{390,820},{740,450},{820,1180}}};
+        const std::array<const char*,4> names{{"desktop","portrait","landscape-small","desktop-narrow"}};
+        juce::String report;
+        for(std::size_t n=0;n<sizes.size();++n) for(int state=0;state<3;++state)
+        {
+            editor.sidechainOpen_=state==1; editor.detailsOpen_=state==2;
+            editor.scToggle_.setButtonText(state==1?"SIDE CHAIN   -":"SIDE CHAIN   +");
+            editor.detailsToggle_.setButtonText(state==2?"DETAILS   -":"DETAILS   +");
+            editor.setSize(sizes[n].x,sizes[n].y);editor.resized();
+            if(before!=editor.snapshot()) return false;
+            for(int i=0;i<editor.canvas_.getNumChildComponents();++i)
+            {
+                auto* c=editor.canvas_.getChildComponent(i);
+                if(c->isVisible()&&!editor.canvas_.getLocalBounds().contains(c->getBounds())) return false;
+            }
+            const juce::String stem=juce::String(names[n])+(state==0?"-closed":state==1?"-sidechain":"-details");
+            for(int tail=0;tail<2;++tail)
+            {
+                editor.viewport_.setViewPosition(0,tail?editor.canvas_.getHeight():0);
+                auto image=editor.createComponentSnapshot(editor.getLocalBounds(),true,1.0f);
+                juce::FileOutputStream stream(folder.getChildFile(stem+(tail?"-bottom.png":".png")));
+                if(!stream.openedOk()||!juce::PNGImageFormat().writeImageToStream(image,stream)) return false;
+            }
+            report<<stem<<" viewport="<<editor.getWidth()<<"x"<<editor.getHeight()
+                  <<" canvas="<<editor.canvas_.getWidth()<<"x"<<editor.canvas_.getHeight()
+                  <<" graph="<<editor.layout_.plot.w<<"x"<<editor.layout_.plot.h<<"\n";
+        }
+        // These are real hosted parameters; resizing/collapsing never writes DSP state.
+        report<<"PRECISION_C_GUI_PASS layouts=12 snapshots=24 state_preserved=true\n";
+        processor.releaseResources();
+        return folder.getChildFile("report.txt").replaceWithText(report);
     }
 
     ~Editor() override
     {
         stopTimer();
+        endEqGesture();
+        if(qGesture_>=0) processor_.getC3Parameter(qGesture_).endChangeGesture();
+        viewport_.setViewedComponent(nullptr,false);
         setLookAndFeel(nullptr);
     }
 
-    void paint(juce::Graphics& g) override
-    {
-        g.fillAll(juce::Colour(0xff161518));
-        juce::Graphics::ScopedSaveState state(g);
-        const float sc=scale();
-        g.addTransform(juce::AffineTransform::scale(sc).translated(
-            (getWidth()-1080.0f*sc)*0.5f,
-            (getHeight()-740.0f*sc)*0.5f));
+    void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff090a10)); }
 
-        // Full-bleed graphite surface, NO disconnected rounded control panels.
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colour(0xff343035),540.0f,0.0f,
-            juce::Colour(0xff19191d),540.0f,730.0f,false));
-        g.fillRect(0,0,1080,740);
-        g.setColour(juce::Colour(0xff111116)); g.fillRect(0,0,1080,50);
-        g.setColour(juce::Colour(0xff403c3e)); g.drawHorizontalLine(50,0,1080);
-
-        g.setColour(juce::Colour(0xffe7ba58));
-        g.setFont(juce::Font(juce::FontOptions(28.0f,juce::Font::bold)));
-        g.drawText("APEX",21,7,115,36,juce::Justification::centredLeft);
-        APEX::Branding::EvoEyeStamp::paint(g,{18.0f,35.0f,30.0f,14.0f});
-        g.setColour(juce::Colour(0xffe2d0a0));
-        g.setFont(juce::Font(juce::FontOptions(24.0f,juce::Font::bold)));
-        g.drawText("Precision C",129,8,220,34,juce::Justification::centredLeft);
-        g.setColour(juce::Colour(0xff787177));
-        g.setFont(juce::Font(juce::FontOptions(10.0f)));
-        g.drawText("BUBBLEGUM ENGINE",54,39,188,12,juce::Justification::left);
-
-        paintScope(g);
-        paintKnobLabels(g);
-        paintMiniLabels(g);
-        paintMeter(g);
-        if(sidechainOpen_) paintSidechain(g);
-        else
-        {
-            g.setColour(juce::Colour(0xff1a191d));
-            g.fillRect(0,519,1080,185);
-            g.setColour(juce::Colour(0xff615a59));
-            g.setFont(juce::Font(juce::FontOptions(13.0f)));
-            g.drawText("Detector controls hidden. Dynamics processing remains active.",
-                       175,605,760,26,juce::Justification::centred);
-        }
-        paintFooter(g);
-    }
-
+    static juce::Rectangle<int> box(UI::Box b) { return {b.x,b.y,b.w,b.h}; }
     void resized() override
     {
-        const std::array<juce::Rectangle<int>,6> mainBounds {{
-            {77,315,106,106},{251,315,106,106},{578,315,106,106},
-            {752,315,106,106},{926,325,65,69},{926,407,65,69}
-        }};
-        for(int i=0;i<6;++i)
+        viewport_.setBounds(getLocalBounds());
+        layout_=UI::Layout::make(std::max(300,getWidth()-12),getHeight(),sidechainOpen_,detailsOpen_);
+        canvas_.setSize(layout_.width,layout_.height);
+        viewport_.setViewPosition(0,viewport_.getViewPositionY());
+        const bool portrait=layout_.portrait;
+        for(std::size_t i=0;i<knobs_.size();++i)
         {
-            const auto& b=mainBounds[static_cast<std::size_t>(i)];
-            knobs_[static_cast<std::size_t>(i)].setBounds(rect(b.getX(),b.getY(),b.getWidth(),b.getHeight()));
+            auto c=box(layout_.cards[i]);
+            auto& k=knobs_[i];
+            k.setTextBoxStyle(portrait?juce::Slider::TextBoxRight:juce::Slider::TextBoxBelow,
+                              false,portrait?std::max(68,c.getWidth()-62):c.getWidth()-8,24);
+            k.setBounds(portrait?c.reduced(4).withHeight(56):c.reduced(6).withTrimmedTop(20).withTrimmedBottom(18));
         }
-        const std::array<juce::Rectangle<int>,4> miniBounds {{
-            {72,442,122,30},{241,442,122,30},{580,442,122,30},{749,442,122,30}
-        }};
-        for(int i=0;i<4;++i)
+        for(std::size_t i=0;i<minis_.size();++i)
         {
-            const auto& b=miniBounds[static_cast<std::size_t>(i)];
-            minis_[static_cast<std::size_t>(i)].setBounds(rect(b.getX(),b.getY(),b.getWidth(),b.getHeight()));
+            minis_[i].setBounds(box(layout_.mini[i]).withTrimmedTop(18));
+            minis_[i].setVisible(detailsOpen_);
         }
-        toggles_[0].setBounds(rect(76,296,123,21));
-        toggles_[1].setBounds(rect(753,296,128,21));
-        toggles_[2].setBounds(rect(906,300,95,21));
-        toggles_[3].setBounds(rect(980,708,93,25));
+        utilities_[3].setBounds(box(layout_.mini[3]).withTrimmedTop(18));
+        utilities_[3].setVisible(detailsOpen_);
+        charPrePost_.setVisible(!portrait||detailsOpen_);
+        toggles_[2].setVisible(!portrait||detailsOpen_);
+        for(int i=0;i<3;++i)
+        {
+            utilities_[i].setBounds(box(layout_.utility[i]).withTrimmedTop(18));
+            utilities_[i].setVisible(sidechainOpen_);
+            toggles_[i].setBounds(box(layout_.automatic[i]));
+        }
+        toggles_[0].setButtonText(portrait?"AUTO":"AUTO THR");
+        toggles_[1].setButtonText(portrait?"AUTO":"AUTO REL");
+        toggles_[3].setBounds(box(layout_.bypass));
+        toggles_[3].setButtonText("BYP");
+        style_.setBounds(box(layout_.style)); character_.setBounds(box(layout_.character));
+        charPrePost_.setBounds(box(layout_.routing));
+        scToggle_.setBounds(box(layout_.scToggle));
+        detailsToggle_.setBounds(box(layout_.detailsToggle));
+        triggerSource_.setBounds(box(layout_.trigger)); triggerSource_.setVisible(sidechainOpen_);
+        domain_.setBounds(box(layout_.domain)); domain_.setVisible(sidechainOpen_);
+        eqQ_.setBounds(box(layout_.q).withTrimmedTop(18)); eqQ_.setVisible(sidechainOpen_);
+        preset_.setBounds(box(layout_.preset));
+        std::array<juce::TextButton*,4> toolbar{{&undo_,&redo_,&aB_,&copy_}};
+        for(int i=0;i<4;++i) toolbar[i]->setBounds(box(layout_.toolbar[i]));
+        cleanTiming_.setBounds(box(layout_.settings[0])); vocalCurve_.setBounds(box(layout_.settings[0]));
+        oversampling_.setBounds(box(layout_.settings[1])); lookahead_.setBounds(box(layout_.settings[2]));
+        curvesDirty_=true;
+        canvas_.repaint();
+    }
 
-        scToggle_.setBounds(rect(447,489,189,25));
-        for(int i=0;i<5;++i)
+    void panel(juce::Graphics& g,UI::Box b)
+    {
+        auto r=box(b).toFloat();
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff191a25),r.getTopLeft(),
+                          juce::Colour(0xff0c0e16),r.getBottomLeft(),false));
+        g.fillRoundedRectangle(r,9.0f);
+        g.setColour(juce::Colour(0xff30303e));g.drawRoundedRectangle(r,9.0f,1.0f);
+    }
+    void text(juce::Graphics& g,const juce::String& t,juce::Rectangle<int> r,
+              float size=12.0f,juce::Colour colour=juce::Colour(0xffb9bac5))
+    {
+        g.setFont(juce::Font(juce::FontOptions(size)));
+        g.setColour(colour);g.drawText(t,r,juce::Justification::centredLeft,true);
+    }
+    void paintSurface(juce::Graphics& g)
+    {
+        g.fillAll(juce::Colour(0xff090a10));
+        text(g,"APEX",box(layout_.brand).withWidth(53),18,juce::Colour(0xffff2691));
+        text(g,"Precision C",box(layout_.brand).withTrimmedLeft(59).withWidth(142),
+             layout_.portrait?17.0f:21.0f,juce::Colour(0xfff2f1f6));
+        if(snapshot()!=paintState_ || lastSampleRate_!=processor_.getSampleRate())
+        { paintState_=snapshot();lastSampleRate_=processor_.getSampleRate();curvesDirty_=true; }
+        paintScope(g);paintMeter(g);
+        constexpr std::array<const char*,8> names{{"THRESHOLD","RATIO","ATTACK","RELEASE","KNEE","WET GAIN","DRY GAIN","OUTPUT"}};
+        for(std::size_t i=0;i<knobs_.size();++i)
         {
-            const std::array<juce::Rectangle<int>,5> utilityBounds {{
-                {27,598,115,27},{27,656,115,27},{186,673,183,20},
-                {749,673,121,20},{887,673,119,20}
-            }};
-            const auto& b=utilityBounds[static_cast<std::size_t>(i)];
-            utilities_[static_cast<std::size_t>(i)].setBounds(
-                rect(b.getX(),b.getY(),b.getWidth(),b.getHeight()));
-            utilities_[static_cast<std::size_t>(i)].setVisible(sidechainOpen_||i>=3);
+            const auto c=layout_.cards[i];panel(g,c);
+            const auto r=box(c);
+            text(g,names[i],layout_.portrait?r.withTrimmedLeft(61).withTrimmedTop(34).withHeight(16)
+                       :r.withTrimmedTop(c.h-20).withHeight(16).reduced(8,0),layout_.portrait?10.5f:11.0f);
         }
-        style_.setBounds(rect(407,365,128,30));
-        triggerSource_.setBounds(rect(16,542,125,28));
-        triggerSource_.setVisible(sidechainOpen_);
-        // Style and Character belong to the center Dynamics control cluster,
-        // not inside the detector EQ. Both remain usable if SC is collapsed.
-        character_.setBounds(rect(407,420,128,29));
-        charPrePost_.setBounds(rect(407,455,128,26));
-        aB_.setBounds(rect(455,9,91,29));
-        copy_.setBounds(rect(551,9,59,29));
-        undo_.setBounds(rect(349,9,58,29));
-        redo_.setBounds(rect(409,9,45,29));
-        preset_.setBounds(rect(639,9,253,29));
-        lookahead_.setBounds(rect(541,707,111,27));
-        oversampling_.setBounds(rect(344,707,96,27));
-        cleanTiming_.setBounds(rect(114,707,110,27));
-        vocalCurve_.setBounds(rect(114,707,110,27));
+        constexpr std::array<const char*,4> small{{"RANGE","HOLD","DRIVE","INPUT"}};
+        if(detailsOpen_) for(int i=0;i<4;++i)
+        {
+            const auto value=processor_.getC3Parameter(i<3?kMiniParams[i]:Input).getUnits();
+            text(g,juce::String(small[i])+"  "+juce::String(value,1),box(layout_.mini[i]).withHeight(18),11.5f);
+        }
+        panel(g,layout_.voicing);
+        text(g,"STYLE",box(layout_.style).translated(0,-20).withHeight(18),10.5f);
+        text(g,"CHARACTER",box(layout_.character).translated(0,-20).withHeight(18),10.5f);
+        if(sidechainOpen_) paintSidechain(g);
+        paintFooter(g);
+        if(curvesDirty_) { /* Paths rebuild lazily in paintScope/Sidechain. */ curvesDirty_=false; }
     }
 
     void mouseDown(const juce::MouseEvent& event) override
@@ -511,14 +612,15 @@ public:
             return;
         }
         if(!sidechainOpen_)return;
-        const float x=(event.position.x-shiftX())/scale();
-        const float y=(event.position.y-shiftY())/scale();
-        if(y<539.0f||y>640.0f||x<173.0f||x>1010.0f) return;
+        const float x=event.position.x;
+        const float y=event.position.y;
+        if(!box(layout_.eq).expanded(10).toFloat().contains(x,y)) return;
         // Adversarial constraint: clicking an empty EQ region MUST NOT
         // unexpectedly move an arbitrary HP/LP point. Select an actual node.
         const int picked=closestDetectorNode(x,y,22.0f);
         if(picked<0)return;
         activeEqNode_=picked;
+        canvas_.setViewportIgnoreDragFlag(true);
         rememberUndo();
         processor_.getC3Parameter(activeEqNode_).beginChangeGesture();
         if(activeEqNode_>=SC1Freq && activeEqNode_<=SC4Freq)
@@ -528,11 +630,13 @@ public:
     void mouseDrag(const juce::MouseEvent& event) override
     {
         if(activeEqNode_<0)return;
-        dragEqNode((event.position.x-shiftX())/scale(),
-                   (event.position.y-shiftY())/scale());
+        dragEqNode(event.position.x,
+                   event.position.y);
     }
-    void mouseUp(const juce::MouseEvent&) override
+    void mouseUp(const juce::MouseEvent&) override { endEqGesture(); }
+    void endEqGesture()
     {
+        canvas_.setViewportIgnoreDragFlag(false);
         if(activeEqNode_>=0)
         {
             processor_.getC3Parameter(activeEqNode_).endChangeGesture();
@@ -545,8 +649,8 @@ public:
                         const juce::MouseWheelDetails& wheel) override
     {
         if(!sidechainOpen_||wheel.deltaY==0.0f)return;
-        const float x=(event.position.x-shiftX())/scale();
-        const float y=(event.position.y-shiftY())/scale();
+        const float x=event.position.x;
+        const float y=event.position.y;
         const int picked=closestDetectorNode(x,y,21.0f);
         if(picked<SC1Freq||picked>SC4Freq)return;
         const int qIndex=picked+2;
@@ -559,36 +663,23 @@ public:
         param.setValueNotifyingHost(param.toNormalised(next));
         param.endChangeGesture();
         selectedBell_=(picked-SC1Freq)/3;
-        repaint(rect(155,519,851,183));
+        curvesDirty_=true;canvas_.repaint(box(layout_.sidechain));
     }
 
 private:
-    static constexpr std::array<int,6> kKnobParams {{
-        Threshold,Ratio,Attack,Release,Wet,DryGainDb
+    static constexpr std::array<int,8> kKnobParams {{
+        Threshold,Ratio,Attack,Release,Knee,Wet,DryGainDb,Output
     }};
-    static constexpr std::array<int,4> kMiniParams {{
-        Knee,Range,Hold,Drive
+    static constexpr std::array<int,3> kMiniParams {{
+        Range,Hold,Drive
     }};
-    static constexpr std::array<int,5> kUtilityParams {{
-        StereoLink,SidechainHP,SidechainLP,Input,Output
+    static constexpr std::array<int,4> kUtilityParams {{
+        StereoLink,SidechainHP,SidechainLP,Input
     }};
     static constexpr std::array<int,4> kToggleParams {{
         AutoThreshold,AutoRelease,AutoGain,Bypass
     }};
 
-    float scale() const noexcept
-    {
-        return std::min(getWidth()/1080.0f,getHeight()/740.0f);
-    }
-    float shiftX() const noexcept {return (getWidth()-1080.0f*scale())*0.5f;}
-    float shiftY() const noexcept {return (getHeight()-740.0f*scale())*0.5f;}
-    juce::Rectangle<int> rect(int x,int y,int width,int height) const
-    {
-        return {juce::roundToInt(shiftX()+x*scale()),
-                juce::roundToInt(shiftY()+y*scale()),
-                juce::jmax(1,juce::roundToInt(width*scale())),
-                juce::jmax(1,juce::roundToInt(height*scale()))};
-    }
     void setupSlider(juce::Slider& slider,int index,bool main,bool linear=false)
     {
         auto& p=processor_.getC3Parameter(index);
@@ -630,13 +721,15 @@ private:
         {
             slider.setTextBoxStyle(juce::Slider::TextBoxBelow,false,92,20);
             slider.setColour(juce::Slider::textBoxBackgroundColourId,
-                             juce::Colour(0xff262326));
+                             juce::Colours::transparentBlack);
             slider.setColour(juce::Slider::textBoxOutlineColourId,
                              juce::Colours::transparentBlack);
             slider.setColour(juce::Slider::textBoxTextColourId,
-                             juce::Colour(0xfff3d685));
+                             juce::Colour(0xffffd36a));
         }
         else slider.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
+        slider.setViewportIgnoreDragFlag(true);
+        slider.setMouseDragSensitivity(linear?180:220);
         slider.setValue(p.getUnits(),juce::dontSendNotification);
         slider.setDoubleClickReturnValue(true,p.fromNormalised(p.getDefaultValue()));
         slider.onDragStart=[this,index] {
@@ -648,231 +741,106 @@ private:
             target.setValueNotifyingHost(target.toNormalised((float)slider.getValue()));
         };
         slider.onDragEnd=[this,index] { processor_.getC3Parameter(index).endChangeGesture(); };
-        addAndMakeVisible(slider);
+        canvas_.addAndMakeVisible(slider);
     }
 
     void paintScope(juce::Graphics& g)
     {
-        // Main production-style level history, display at 50..490 with
-        // current controls floating on the graph (as in manual p.6).
-        const float top=53.0f,bottom=304.0f,left=20.0f,right=1007.0f;
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colour(0xff29272c),left,top,
-            juce::Colour(0xff1c1b20),left,bottom,false));
-        g.fillRect(left,top,right-left,437.0f);
-        g.setColour(juce::Colour(0xff3c383c));
-        for(int db=0;db>=-60;db-=6)
+        panel(g,layout_.scope);
+        text(g,layout_.portrait?"LIVE  /  INPUT + OUTPUT":"LIVE DSP  /  INPUT + OUTPUT  /  RED: DOWN  GREEN: UP",
+             box(layout_.scope).reduced(12,4).withHeight(20),10.0f);
+        const auto r=box(layout_.plot).toFloat();
+        const float left=r.getX(),right=r.getRight(),top=r.getY(),bottom=r.getBottom();
+        g.setColour(juce::Colour(0xff292b38));
+        for(int i=0;i<=10;++i)
         {
-            float y=top+(0-db)/66.0f*(bottom-top);
+            const float y=top+r.getHeight()*i/10.0f;
             g.drawHorizontalLine(juce::roundToInt(y),left,right);
-            g.setColour(juce::Colour(0xff797277));
-            g.setFont(juce::Font(juce::FontOptions(10.0f)));
-            g.drawText(juce::String(db),984,juce::roundToInt(y)-8,23,16,
-                       juce::Justification::centredRight);
-            g.setColour(juce::Colour(0xff38343a));
+            g.drawVerticalLine(juce::roundToInt(left+r.getWidth()*i/10.0f),top,bottom);
+            text(g,juce::String(-6*i),{(int)right-26,(int)y-7,24,14},9.0f);
+            g.setColour(juce::Colour(0xff292b38));
         }
-        for(int i=1;i<=9;++i)
-            g.drawVerticalLine((int)(left+i*(right-left)/10),top,bottom);
-
-        // Underlay is based on actual DSP processed level history, not noise
-        // waveforms invented for visual decoration.
-        const auto count=processor_.meterHistoryCount();
-        const auto frames=std::min<std::uint32_t>(
-            count,(std::uint32_t)Processor::kMeterHistoryLength);
-        juce::Path inPath,outPath,attenuationPath,boostPath;
-        float lastX_=0.0f,lastAction_=0.0f;
-        if(frames>1)
+        if(curvesDirty_ || transfer_.isEmpty())
         {
-            for(std::uint32_t i=0;i<frames;++i)
+            Parameters p;
+            p.thresholdDb=processor_.getC3Parameter(Threshold).getUnits();
+            p.ratio=processor_.getC3Parameter(Ratio).getUnits();
+            p.kneeDb=processor_.getC3Parameter(Knee).getUnits();
+            p.rangeDb=processor_.getC3Parameter(Range).getUnits();
+            p.style=(int)std::lround(processor_.getC3Parameter(Style).getUnits());
+            transfer_.clear();
+            for(int i=0;i<=160;++i)
             {
-                float in=-120.0f,out=-120.0f,gr=0.0f;
-                processor_.meterHistoryFrame(count-frames+i,in,out,gr);
-                const float x=left+(right-left)*i/(float)(frames-1);
-                const auto levelY=[top,bottom](float db) {
-                    return juce::jlimit(top,bottom,
-                        top+(0.0f-db)/66.0f*(bottom-top));
-                };
-                const float iy=levelY(in),oy=levelY(out);
-                // Signed gain-computer output: +dB reduction goes DOWN
-                // (red); -dB reduction represents Upward BOOST (green).
-                // Both are live DSP values, not a decorative waveform.
-                // Zero must sit far enough from BOTH scope boundaries for
-                // +36 dB attenuation and -24 dB upward boost. V15 used
-                // y=125; -20 dB upward action was painted near y=73,
-                // outside the screenshot's valid history inspection ROI.
-                constexpr float actionZero=185.0f;
-                const float gy=actionZero
-                    +juce::jlimit(-24.0f,36.0f,gr)*2.6f;
-                if(i==0)
-                {
-                    inPath.startNewSubPath(x,iy);
-                    outPath.startNewSubPath(x,oy);
-                }
-                else
-                {
-                    inPath.lineTo(x,iy);
-                    outPath.lineTo(x,oy);
-                    if(std::abs(lastAction_)>0.025f || std::abs(gr)>0.025f)
-                    {
-                        const float lastY=actionZero
-                            +juce::jlimit(-24.0f,36.0f,lastAction_)*2.6f;
-                        const bool crossed=(lastAction_<0.0f&&gr>0.0f)
-                            || (lastAction_>0.0f&&gr<0.0f);
-                        if(crossed)
-                        {
-                            const float t=std::abs(lastAction_)
-                                /(std::abs(lastAction_)+std::abs(gr));
-                            const float atZero=lastX_+(x-lastX_)*t;
-                            auto& before=lastAction_>0.0f
-                                ? attenuationPath : boostPath;
-                            auto& after=gr>0.0f ? attenuationPath : boostPath;
-                            before.startNewSubPath(lastX_,lastY);
-                            before.lineTo(atZero,actionZero);
-                            after.startNewSubPath(atZero,actionZero);
-                            after.lineTo(x,gy);
-                        }
-                        else
-                        {
-                            auto& path=(lastAction_>=0.0f&&gr>=0.0f)
-                                ? attenuationPath : boostPath;
-                            path.startNewSubPath(lastX_,lastY);
-                            path.lineTo(x,gy);
-                        }
-                    }
-                }
-                lastX_=x;
-                lastAction_=gr;
+                const float db=-60.0f+60.0f*i/160.0f;
+                const float out=db-(float)precisionStaticReductionDb(db,p.thresholdDb,p);
+                const float x=left+r.getWidth()*i/160.0f;
+                const float y=bottom-(out+60.0f)*r.getHeight()/60.0f;
+                if(i==0) transfer_.startNewSubPath(x,y); else transfer_.lineTo(x,y);
             }
-            g.setColour(juce::Colour(0xff66666b).withAlpha(0.55f));
-            g.strokePath(inPath,juce::PathStrokeType(1.4f));
-            g.setColour(juce::Colour(0xffc4c2c2).withAlpha(0.87f));
-            g.strokePath(outPath,juce::PathStrokeType(1.65f));
-            g.setColour(juce::Colour(0xfff07171));
-            g.strokePath(attenuationPath,juce::PathStrokeType(2.0f));
-            g.setColour(juce::Colour(0xff77d6ab));
-            g.strokePath(boostPath,juce::PathStrokeType(2.0f));
         }
-        g.setColour(juce::Colour(0xff878188));
-        g.setFont(juce::Font(juce::FontOptions(10.0f)));
-        g.drawText("LIVE DSP   /   INPUT + OUTPUT   /   RED: DOWN   GREEN: UP",34,62,610,18,
-                   juce::Justification::left);
-
-        // V13: render the EXACT static gain-computer transfer expression
-        // shared with actual DSP. Upward/TTM (approximate broadband), Vocal,
-        // Vari-Mu and soft-knee styles must not draw a generic false curve.
-        // Envelope history and Auto Threshold are dynamic, not depicted.
-        Parameters graphParams;
-        graphParams.thresholdDb=processor_.getC3Parameter(Threshold).getUnits();
-        graphParams.ratio=processor_.getC3Parameter(Ratio).getUnits();
-        graphParams.kneeDb=processor_.getC3Parameter(Knee).getUnits();
-        graphParams.rangeDb=processor_.getC3Parameter(Range).getUnits();
-        graphParams.style=static_cast<int>(std::lround(
-            processor_.getC3Parameter(Style).getUnits()));
-        juce::Path transfer;
-        for(int i=0;i<=120;++i)
+        juce::Graphics::ScopedSaveState clip(g);
+        g.reduceClipRegion(r.toNearestInt());
+        const auto count=processor_.meterHistoryCount();
+        const auto frames=std::min<std::uint32_t>(count,(std::uint32_t)Processor::kMeterHistoryLength);
+        juce::Path inPath,outPath,down,up;
+        const float zero=top+r.getHeight()*0.4f;
+        float lastX=left,lastGr=0;
+        for(std::uint32_t i=0;i<frames;++i)
         {
-            const float db=-60.0f+60.0f*i/120.0f;
-            const double reduce=precisionStaticReductionDb(
-                db,graphParams.thresholdDb,graphParams);
-            const float x=28.0f+(520.0f*i/120.0f);
-            const float y=bottom-(db-static_cast<float>(reduce)+60.0f)/60.0f*208.0f;
-            if(i==0)transfer.startNewSubPath(x,y);
-            else transfer.lineTo(x,y);
+            float in=-120,out=-120,gr=0;processor_.meterHistoryFrame(count-frames+i,in,out,gr);
+            const float x=left+r.getWidth()*i/(float)std::max(1u,frames-1);
+            const auto ly=[&](float db) {return juce::jlimit(top,bottom,bottom-(db+60.0f)*r.getHeight()/60.0f);};
+            if(i==0){inPath.startNewSubPath(x,ly(in));outPath.startNewSubPath(x,ly(out));}
+            else
+            {
+                inPath.lineTo(x,ly(in));outPath.lineTo(x,ly(out));
+                auto actionY=[&](float db){return zero+juce::jlimit(-24.0f,36.0f,db)*r.getHeight()/66.0f;};
+                if(std::abs(lastGr)>0.025f||std::abs(gr)>0.025f)
+                {
+                    if((lastGr<0 && gr>0)||(lastGr>0 && gr<0))
+                    {
+                        const float at=lastX+(x-lastX)*std::abs(lastGr)/(std::abs(lastGr)+std::abs(gr));
+                        auto& before=lastGr>0?down:up;auto& after=gr>0?down:up;
+                        before.startNewSubPath(lastX,actionY(lastGr));before.lineTo(at,zero);
+                        after.startNewSubPath(at,zero);after.lineTo(x,actionY(gr));
+                    }
+                    else {auto& path=(lastGr>=0&&gr>=0)?down:up;path.startNewSubPath(lastX,actionY(lastGr));path.lineTo(x,actionY(gr));}
+                }
+            }
+            lastX=x;lastGr=gr;
         }
-        g.setColour(juce::Colour(0xffd0d74c).withAlpha(0.78f));
-        g.strokePath(transfer,juce::PathStrokeType(1.7f));
-
-        // Main control floor: one integrated surface, not a bank of cards.
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colour(0x00201f23),20,306,
-            juce::Colour(0xee201e23),20,490,false));
-        g.fillRect(20,303,987,187);
-        g.setColour(juce::Colour(0xff3d3639));
-        g.drawHorizontalLine(485,20,1078);
+        g.setColour(juce::Colour(0xff777b8b).withAlpha(0.45f));g.strokePath(inPath,juce::PathStrokeType(1.0f));
+        g.setColour(juce::Colour(0xffc8ccd8).withAlpha(0.72f));g.strokePath(outPath,juce::PathStrokeType(1.2f));
+        g.setColour(juce::Colour(0xffff6689));g.strokePath(down,juce::PathStrokeType(1.6f));
+        g.setColour(juce::Colour(0xff76dab0));g.strokePath(up,juce::PathStrokeType(1.6f));
+        g.setColour(juce::Colour(0xffffd15c));g.strokePath(transfer_,juce::PathStrokeType(2.2f));
     }
-
-    void paintKnobLabels(juce::Graphics& g)
-    {
-        g.setColour(juce::Colour(0xffd6cbc0));
-        g.setFont(juce::Font(juce::FontOptions(12.0f)));
-        constexpr std::array<const char*,4> labels {{
-            "THRESHOLD","RATIO","ATTACK","RELEASE"
-        }};
-        constexpr std::array<int,4> x {{68,242,569,746}};
-        for(int i=0;i<4;++i)
-            g.drawText(labels[static_cast<std::size_t>(i)],x[static_cast<std::size_t>(i)],
-                       422,125,17,juce::Justification::centred);
-        g.setFont(juce::Font(juce::FontOptions(11.0f)));
-        g.drawText("STYLE",409,337,123,18,juce::Justification::centred);
-        g.drawText("WET GAIN",910,394,91,16,juce::Justification::centred);
-        g.drawText("DRY GAIN",913,473,95,16,juce::Justification::centred);
-        g.setColour(juce::Colour(0xffe3c16a));
-        g.setFont(juce::Font(juce::FontOptions(10.0f)));
-        g.drawText("CHARACTER",416,403,113,14,juce::Justification::centred);
-    }
-
-    void paintMiniLabels(juce::Graphics& g)
-    {
-        g.setColour(juce::Colour(0xffa6a0a0));
-        g.setFont(juce::Font(juce::FontOptions(11.0f)));
-        constexpr std::array<const char*,4> labels {{
-            "KNEE","RANGE","HOLD","DRIVE"
-        }};
-        constexpr std::array<int,4> xs {{73,243,582,752}};
-        for(int i=0;i<4;++i)
-        {
-            const int p=kMiniParams[static_cast<std::size_t>(i)];
-            const float val=processor_.getC3Parameter(p).getUnits();
-            g.drawText(labels[static_cast<std::size_t>(i)]+
-                       juce::String("   ")+juce::String(val,1),
-                       xs[static_cast<std::size_t>(i)],475,125,15,
-                       juce::Justification::centred);
-        }
-    }
-
     void paintMeter(juce::Graphics& g)
     {
-        g.setColour(juce::Colour(0xff151418));g.fillRect(1010,51,70,438);
-        const float output=processor_.outputLevel();
-        const float signedAction=processor_.signedGainAction();
-        const float level=juce::jlimit(0.0f,1.0f,(output+66.0f)/72.0f);
-        const float reduction=juce::jlimit(0.0f,1.0f,std::abs(signedAction)/30.0f);
-        g.setColour(juce::Colour(0xff4e494c));
-        g.fillRect(1022,84,11,350);g.fillRect(1048,84,11,350);
-        g.setColour(juce::Colour(0xffa5ac50));
-        g.fillRect(1048.0f,84+350*(1-level),11.0f,350*level);
-        // Center-zero meter: downward attenuation climbs in RED, upward
-        // gain action fills below center in GREEN. In bypass this value
-        // follows the DSP's smoothed wet activation back toward zero.
-        constexpr float actionCenter=259.0f;
-        const float actionExtent=175.0f*reduction;
-        g.setColour(signedAction>=0.0f ? juce::Colour(0xffe77470)
-                                       : juce::Colour(0xff77d6ab));
-        g.fillRect(1022.0f,signedAction>=0.0f
-            ? actionCenter-actionExtent : actionCenter,11.0f,actionExtent);
-        g.setColour(juce::Colour(0xff8f878a));
-        g.drawHorizontalLine(static_cast<int>(actionCenter),1020,1035);
-        g.setColour(juce::Colour(0xffbcb2b3));
-        g.setFont(juce::Font(juce::FontOptions(10.0f)));
-        g.drawText(signedAction < -0.05f ? "UP" : "GR",1018,62,22,17,
-                   juce::Justification::centred);
-        g.drawText("OUT",1042,62,30,17,juce::Justification::centred);
-        g.drawText(juce::String(signedAction < -0.05f ? "+" : "-")
-                   +juce::String(std::abs(signedAction),1),
-                   1010,444,36,18,juce::Justification::centred);
-        g.drawText(juce::String(output,1),1044,444,32,18,juce::Justification::centred);
-        g.drawText("dB",1032,462,22,16,juce::Justification::centred);
+        auto r=box(layout_.meters);
+        const float output=processor_.outputLevel(),action=processor_.signedGainAction();
+        const float top=(float)r.getY()+24,bottom=(float)r.getBottom()-28,h=bottom-top;
+        const int col=r.getWidth()/2;
+        text(g,action<-.05f?"UP":"GR",{r.getX(),r.getY(),col,20},10);
+        text(g,"OUT",{r.getX()+col,r.getY(),col,20},10);
+        const int barW=layout_.portrait?8:12;
+        const float gx=(float)r.getX()+col*0.25f,ox=gx+col;
+        g.setColour(juce::Colour(0xff30323e));
+        g.fillRect(gx,top,(float)barW,h);g.fillRect(ox,top,(float)barW,h);
+        const float level=juce::jlimit(0.0f,1.0f,(output+66)/72);
+        g.setColour(juce::Colour(0xffffce54));g.fillRect(ox,bottom-h*level,(float)barW,h*level);
+        const float extent=h*.5f*juce::jlimit(0.0f,1.0f,std::abs(action)/30);
+        g.setColour(action>=0?juce::Colour(0xffff2995):juce::Colour(0xff76dab0));
+        g.fillRect(gx,action>=0?top+h*.5f-extent:top+h*.5f,(float)barW,extent);
+        g.setColour(juce::Colour(0xffa1a4b2));g.drawHorizontalLine((int)(top+h*.5f),gx-2,gx+barW+2);
+        text(g,juce::String(action<-.05f?"+":"-")+juce::String(std::abs(action),1),
+             {r.getX(),r.getBottom()-24,col,18},9);
+        text(g,output < -99 ? "-inf":juce::String(output,1),{r.getX()+col,r.getBottom()-24,col,18},9);
     }
-
-    static float freqX(float frequency)
-    {
-        const float f=juce::jlimit(20.0f,20000.0f,frequency);
-        return 178.0f+826.0f*(std::log(f/20.0f)/std::log(1000.0f));
-    }
-    static float freqAtX(float x)
-    {
-        return 20.0f*std::pow(1000.0f,juce::jlimit(0.0f,1.0f,(x-178)/826.0f));
-    }
+    float freqX(float f) const
+    { return layout_.eq.x+layout_.eq.w*(std::log(juce::jlimit(20.0f,20000.0f,f)/20.0f)/std::log(1000.0f)); }
+    float freqAtX(float x) const
+    { return 20.0f*std::pow(1000.0f,juce::jlimit(0.0f,1.0f,(x-layout_.eq.x)/layout_.eq.w)); }
     // Complex z^-1 frequency response matches the *actual* RBJ detector
     // coefficients and existing one-pole HP/LP stages. GUI cannot substitute
     // an invented decorative EQ shape for these six real DSP filters.
@@ -921,15 +889,13 @@ private:
     }
     float nodeY(int index) const
     {
-        const float middle=589.0f;
-        if(index>=SC1Freq&&index<=SC4Freq)
-            return juce::jlimit(539.0f,639.0f,
-                middle-processor_.getC3Parameter(index+1).getUnits()*2.6f);
-        const float f=index==SidechainHP
-            ? std::max(20.0f,processor_.getC3Parameter(index).getUnits())
-            : processor_.getC3Parameter(index).getUnits();
-        return juce::jlimit(539.0f,639.0f,
-            middle-detectorDbAt(f)*2.8f);
+        const auto r=box(layout_.eq).toFloat();
+        const float middle=r.getCentreY();
+        const float db=(index>=SC1Freq&&index<=SC4Freq)
+            ? processor_.getC3Parameter(index+1).getUnits()
+            : detectorDbAt(index==SidechainHP?std::max(20.0f,processor_.getC3Parameter(index).getUnits())
+                                                :processor_.getC3Parameter(index).getUnits());
+        return juce::jlimit(r.getY(),r.getBottom(),middle-db*r.getHeight()/40.0f);
     }
     int closestDetectorNode(float x,float y,float radius) const
     {
@@ -963,142 +929,73 @@ private:
             const int band=(activeEqNode_-SC1Freq)/3;
             selectedBell_=band;
             const float db=juce::jlimit(-18.0f,18.0f,
-                (589.0f-y)/2.6f);
+                (layout_.eq.y+layout_.eq.h*.5f-y)*40.0f/layout_.eq.h);
             auto& gain=processor_.getC3Parameter(activeEqNode_+1);
             gain.setValueNotifyingHost(gain.toNormalised(db));
         }
         else
         {
-            for(int i=0;i<5;++i)
+            for(int i=0;i<(int)kUtilityParams.size();++i)
                 if(kUtilityParams[static_cast<std::size_t>(i)]==activeEqNode_)
                     utilities_[static_cast<std::size_t>(i)].setValue(
                         f,juce::dontSendNotification);
         }
-        repaint(rect(155,519,851,184));
+        curvesDirty_=true;canvas_.repaint(box(layout_.sidechain));
     }
 
     void paintSidechain(juce::Graphics& g)
     {
-        g.setColour(juce::Colour(0xff151419));g.fillRect(0,519,1080,184);
-        g.setColour(juce::Colour(0xff4c474c));g.drawHorizontalLine(518,0,1080);
-        g.drawVerticalLine(154,525,692);
-        g.setColour(juce::Colour(0xff9b9291));
-        g.setFont(juce::Font(juce::FontOptions(11.0f)));
-        g.drawText("TRIGGER INPUT",20,521,130,17,juce::Justification::centred);
-        g.drawText("STEREO LINK",20,575,130,18,juce::Justification::centred);
-        g.drawText("HP FREQUENCY",20,631,130,17,juce::Justification::centred);
-        // Controls sit BELOW the EQ frequency axis, never on top of the
-        // response curve. These were overlapping the plot in V4 evidence.
-        g.drawText("LOW PASS   " + juce::String(
-            processor_.getC3Parameter(SidechainLP).getUnits(),0) + " Hz",
-            185,653,185,17,juce::Justification::centred);
-        g.drawText("INPUT   " + juce::String(
-            processor_.getC3Parameter(Input).getUnits(),1) + " dB",
-            747,653,126,17,juce::Justification::centred);
-        g.drawText("OUTPUT   " + juce::String(
-            processor_.getC3Parameter(Output).getUnits(),1) + " dB",
-            884,653,124,17,juce::Justification::centred);
-
-        const float top=539.0f,bottom=639.0f;
-        g.setColour(juce::Colour(0xff343037));
-        for(int i=0;i<=5;++i)
-            g.drawHorizontalLine((int)(top+i*(bottom-top)/5),178,1005);
-        constexpr std::array<float,4> freqs {{100.0f,1000.0f,10000.0f,20000.0f}};
-        for(auto f:freqs)
+        panel(g,layout_.sidechain);
+        text(g,"TRIGGER",box(layout_.trigger).translated(0,-20).withHeight(18),10);
+        text(g,"STEREO DOMAIN",box(layout_.domain).translated(0,-20).withHeight(18),10);
+        const auto r=box(layout_.eq).toFloat();
+        text(g,"DETECTOR EQ",{(int)r.getX(),(int)r.getY()-22,(int)r.getWidth(),18},10);
+        g.setColour(juce::Colour(0xff30323e));
+        for(int i=0;i<=4;++i) g.drawHorizontalLine((int)(r.getY()+r.getHeight()*i/4),r.getX(),r.getRight());
+        for(float f:{100.0f,1000.0f,10000.0f})
         {
-            float x=freqX(f);
-            g.drawVerticalLine((int)x,top,bottom);
-            g.setFont(juce::Font(juce::FontOptions(9.0f)));
-            g.setColour(juce::Colour(0xff777074));
-            g.drawText(juce::String((int)f)+" Hz",(int)x-35,641,70,15,
-                       juce::Justification::centred);
-            g.setColour(juce::Colour(0xff343037));
+            const int x=(int)freqX(f);g.setColour(juce::Colour(0xff30323e));
+            g.drawVerticalLine(x,r.getY(),r.getBottom());
+            text(g,f>=1000?juce::String(f/1000,0)+"k":juce::String(f,0),{x-15,(int)r.getBottom()+2,36,16},9);
         }
-        // Zero dB is the true center line. Gain boosts extend above it
-        // and cuts below it. All six filters affect the live detector.
-        constexpr float baseline=589.0f;
-        g.setColour(juce::Colour(0xff565054));
-        g.drawHorizontalLine((int)baseline,178,1005);
-        juce::Path response;
-        for(int i=0;i<=260;++i)
+        if(curvesDirty_ || detectorPath_.isEmpty())
         {
-            const float x=178.0f+i*826.0f/260.0f;
-            const float f=freqAtX(x);
-            const float db=detectorDbAt(f);
-            const float y=juce::jlimit(top,bottom,baseline-db*2.6f);
-            if(i==0)response.startNewSubPath(x,y);
-            else response.lineTo(x,y);
+            detectorPath_.clear();
+            for(int i=0;i<=180;++i)
+            {
+                const float x=r.getX()+r.getWidth()*i/180.0f;
+                const float y=juce::jlimit(r.getY(),r.getBottom(),r.getCentreY()-detectorDbAt(freqAtX(x))*r.getHeight()/40.0f);
+                if(i==0) detectorPath_.startNewSubPath(x,y);else detectorPath_.lineTo(x,y);
+            }
         }
-        g.setColour(juce::Colour(0xfff4bc4c));
-        g.strokePath(response,juce::PathStrokeType(2.6f));
-
-        // Genuine draggable high-pass, four parametric bells and low-pass.
-        // Unlike a decorative Pro-Q clone, every circle is tied to real DSP.
-        constexpr std::array<int,6> nodeParams {{
-            SidechainHP,SC1Freq,SC2Freq,SC3Freq,SC4Freq,SidechainLP
-        }};
-        const std::array<juce::Colour,6> nodeColors {{
-            juce::Colour(0xffd87983),juce::Colour(0xff71c884),
-            juce::Colour(0xff65bed5),juce::Colour(0xffda83ce),
-            juce::Colour(0xffe8ba60),juce::Colour(0xff8c9af0)
-        }};
+        g.setColour(juce::Colour(0xffffcd57));g.strokePath(detectorPath_,juce::PathStrokeType(1.8f));
+        constexpr std::array<int,6> params{{SidechainHP,SC1Freq,SC2Freq,SC3Freq,SC4Freq,SidechainLP}};
+        constexpr std::array<juce::uint32,6> colours{{0xffff7da9,0xff79da97,0xff65cbe9,0xffd690ed,0xffffce65,0xff9395ef}};
         for(int i=0;i<6;++i)
         {
-            const int idx=nodeParams[static_cast<std::size_t>(i)];
-            float f=processor_.getC3Parameter(idx).getUnits();
-            if(idx==SidechainHP&&f<=0.0f)f=20.0f;
-            const float x=freqX(f), y=nodeY(idx);
-            const bool selected=i>=1&&i<=4&&(i-1)==selectedBell_;
-            const float r=selected ? 8.5f : 7.0f;
-            g.setColour(juce::Colour(0xff111116));
-            g.fillEllipse(x-r-2,y-r-2,2*(r+2),2*(r+2));
-            g.setColour(nodeColors[static_cast<std::size_t>(i)]);
-            g.fillEllipse(x-r,y-r,2*r,2*r);
-            g.setColour(juce::Colour(0xff19191d));
-            g.setFont(juce::Font(juce::FontOptions(10.0f,juce::Font::bold)));
-            g.drawText(i==0 ? "H" : i==5 ? "L" : juce::String(i),
-                (int)(x-r),(int)(y-r), (int)(2*r),(int)(2*r),
-                juce::Justification::centred);
+            const float x=freqX(processor_.getC3Parameter(params[i]).getUnits()),y=nodeY(params[i]);
+            const float radius=(i-1)==selectedBell_?8.5f:7;
+            g.setColour(juce::Colour(colours[i]));g.fillEllipse(x-radius,y-radius,radius*2,radius*2);
+            text(g,i==0?"H":i==5?"L":juce::String(i),{(int)x-4,(int)y-7,12,14},10,juce::Colour(0xff11121a));
         }
-        const int selected=SC1Freq+3*selectedBell_;
-        const auto freq=processor_.getC3Parameter(selected).getUnits();
-        const auto gain=processor_.getC3Parameter(selected+1).getUnits();
-        const auto q=processor_.getC3Parameter(selected+2).getUnits();
-        g.setColour(juce::Colour(0xffc5b9a9));
-        g.setFont(juce::Font(juce::FontOptions(10.0f)));
-        g.setFont(juce::Font(juce::FontOptions(12.0f)));
-        g.drawText("DETECTOR EQ   |   DRAG: FREQUENCY + GAIN   |   WHEEL: Q",
-                   170,520,610,20,juce::Justification::centredLeft);
-        g.drawText("BAND "+juce::String(selectedBell_+1)+"   "
-                   +juce::String(freq,0)+" Hz    "
-                   +juce::String(gain,1)+" dB    Q "
-                   +juce::String(q,2),
-                   397,674,340,20,juce::Justification::centred);
-        const bool wantsExternal=processor_.getC3Parameter(ExternalSidechain).getUnits()>0.5f;
-        g.setColour(wantsExternal
-            ? (processor_.externalSidechainRouted()
-                ? juce::Colour(0xff99daab) : juce::Colour(0xffffa369))
-            : juce::Colour(0xffb0a3a6));
-        g.setFont(juce::Font(juce::FontOptions(11.0f)));
-        g.drawText(wantsExternal
-            ? (processor_.externalSidechainRouted() ? "EXT ROUTED" : "EXT NOT ROUTED")
-            : "INTERNAL",
-            795,522,208,18,juce::Justification::centredRight);
+        constexpr std::array<const char*,3> labels{{"LINK %","HIGH PASS Hz","LOW PASS Hz"}};
+        for(int i=0;i<3;++i)
+            text(g,juce::String(labels[i])+" "+juce::String(processor_.getC3Parameter(kUtilityParams[i]).getUnits(),0),
+                 box(layout_.utility[i]).withHeight(18),10);
+        text(g,"BAND "+juce::String(selectedBell_+1)+" Q",box(layout_.q).withHeight(18),10);
+        if(processor_.getC3Parameter(ExternalSidechain).getUnits()>0.5f)
+            text(g,processor_.externalSidechainRouted()?"EXT ROUTED":"EXT NOT ROUTED",
+                 {layout_.eq.x+layout_.eq.w-116,layout_.eq.y-22,116,18},10,juce::Colour(0xffffbb64));
     }
-
     void paintFooter(juce::Graphics& g)
     {
-        g.setColour(juce::Colour(0xff111014)); g.fillRect(0,703,1080,37);
-        g.setColour(juce::Colour(0xff3b353b));g.drawHorizontalLine(703,0,1080);
-        g.setFont(juce::Font(juce::FontOptions(12.0f)));
-        g.setColour(juce::Colour(0xffa59aa0));
-        g.drawText(processor_.getC3Parameter(Style).getUnits()==10.f?"VOCAL CURVE":"CLEAN TIMING",16,710,98,21,juce::Justification::left);
-        g.drawText("OVERSAMPLING",232,710,111,21,juce::Justification::left);
-        g.drawText("LOOKAHEAD",453,710,87,21,juce::Justification::left);
-        g.drawText(processor_.isLatencyModePendingStop()
-            ? "STOP TO APPLY LATENCY CHANGE"
-            : "PRECISION  /  APEX NATIVE",
-            654,710,236,21,juce::Justification::right);
+        panel(g,layout_.footer);
+        constexpr std::array<const char*,3> labels{{"CLEAN TIMING","OVERSAMPLE","LOOKAHEAD"}};
+        for(int i=0;i<3;++i)
+            text(g,i==0&&processor_.getC3Parameter(Style).getUnits()==10.f?"VOCAL CURVE":labels[i],
+                 box(layout_.settings[i]).translated(0,-20).withHeight(18),layout_.portrait?9.0f:10.0f);
+        if(processor_.isLatencyModePendingStop())
+            text(g,"STOP TO APPLY LATENCY CHANGE",box(layout_.footer).withHeight(15),9,juce::Colour(0xffffb75a));
     }
 
     void setDiscrete(int idx,int value)
@@ -1280,7 +1177,7 @@ private:
     void updateCharacterRouting()
     {
         const bool pre=processor_.getC3Parameter(CharacterPre).getUnits() >= 0.5f;
-        charPrePost_.setButtonText(pre ? "CHARACTER   PRE" : "CHARACTER   POST");
+        charPrePost_.setButtonText(pre ? "CHARACTER PRE" : "CHARACTER POST");
         charPrePost_.setColour(juce::TextButton::buttonColourId,
             pre ? juce::Colour(0xff564425) : juce::Colour(0xff302a30));
         charPrePost_.setColour(juce::TextButton::textColourOffId,
@@ -1288,15 +1185,15 @@ private:
     }
     void syncControls()
     {
-        for(int i=0;i<6;++i)
+        for(int i=0;i<(int)knobs_.size();++i)
             knobs_[static_cast<std::size_t>(i)].setValue(
                 processor_.getC3Parameter(kKnobParams[static_cast<std::size_t>(i)]).getUnits(),
                 juce::dontSendNotification);
-        for(int i=0;i<4;++i)
+        for(int i=0;i<(int)minis_.size();++i)
             minis_[static_cast<std::size_t>(i)].setValue(
                 processor_.getC3Parameter(kMiniParams[static_cast<std::size_t>(i)]).getUnits(),
                 juce::dontSendNotification);
-        for(int i=0;i<5;++i)
+        for(int i=0;i<(int)utilities_.size();++i)
             utilities_[static_cast<std::size_t>(i)].setValue(
                 processor_.getC3Parameter(kUtilityParams[static_cast<std::size_t>(i)]).getUnits(),
                 juce::dontSendNotification);
@@ -1322,22 +1219,30 @@ private:
         const bool vocalStyle=processor_.getC3Parameter(Style).getUnits()==10.f;
         cleanTiming_.setVisible(!vocalStyle);
         vocalCurve_.setVisible(vocalStyle);
+        domain_.setSelectedId(1+(int)std::lround(processor_.getC3Parameter(StereoMode).getUnits()),juce::dontSendNotification);
+        eqQ_.setValue(processor_.getC3Parameter(SC1Q+3*selectedBell_).getUnits(),juce::dontSendNotification);
+        curvesDirty_=true;
         refreshToggleColours();
         updateCharacterRouting();
     }
     void timerCallback() override
     {
-        for(int i=0;i<6;++i)
+        if(!isShowing()) return;
+        const auto next=snapshot();
+        const bool changed=next!=paintState_ || lastSampleRate_!=processor_.getSampleRate();
+        if(changed) { paintState_=next;lastSampleRate_=processor_.getSampleRate();curvesDirty_=true; }
+
+        for(int i=0;i<(int)knobs_.size();++i)
             if(!knobs_[static_cast<std::size_t>(i)].isMouseButtonDown())
                 knobs_[static_cast<std::size_t>(i)].setValue(
                     processor_.getC3Parameter(kKnobParams[static_cast<std::size_t>(i)]).getUnits(),
                     juce::dontSendNotification);
-        for(int i=0;i<4;++i)
+        for(int i=0;i<(int)minis_.size();++i)
             if(!minis_[static_cast<std::size_t>(i)].isMouseButtonDown())
                 minis_[static_cast<std::size_t>(i)].setValue(
                     processor_.getC3Parameter(kMiniParams[static_cast<std::size_t>(i)]).getUnits(),
                     juce::dontSendNotification);
-        for(int i=0;i<5;++i)
+        for(int i=0;i<(int)utilities_.size();++i)
             if(!utilities_[static_cast<std::size_t>(i)].isMouseButtonDown())
                 utilities_[static_cast<std::size_t>(i)].setValue(
                     processor_.getC3Parameter(kUtilityParams[static_cast<std::size_t>(i)]).getUnits(),
@@ -1364,24 +1269,36 @@ private:
         const bool vocalStyle=processor_.getC3Parameter(Style).getUnits()==10.f;
         cleanTiming_.setVisible(!vocalStyle);
         vocalCurve_.setVisible(vocalStyle);
-        refreshToggleColours();
-        updateCharacterRouting();
-        repaint();
+        domain_.setSelectedId(1+(int)std::lround(processor_.getC3Parameter(StereoMode).getUnits()),juce::dontSendNotification);
+        if(!eqQ_.isMouseButtonDown()) eqQ_.setValue(processor_.getC3Parameter(SC1Q+3*selectedBell_).getUnits(),juce::dontSendNotification);
+        refreshToggleColours(); updateCharacterRouting();
+        if(changed) canvas_.repaint();
+        else canvas_.repaint(box(layout_.scope));
     }
 
     Processor& processor_;
     PrecisionLookAndFeel lookAndFeel_;
-    std::array<juce::Slider,6> knobs_{};
-    std::array<juce::Slider,4> minis_{};
-    std::array<juce::Slider,5> utilities_{};
+    Canvas canvas_{*this};
+    juce::Viewport viewport_;
+    UI::Layout layout_;
+    juce::Path transfer_,detectorPath_;
+    bool curvesDirty_=true;
+    double lastSampleRate_=0;
+    Snapshot paintState_{};
+    int qGesture_=-1;
+    juce::Slider eqQ_;
+    juce::ComboBox domain_;
+    std::array<juce::Slider,8> knobs_{};
+    std::array<juce::Slider,3> minis_{};
+    std::array<juce::Slider,4> utilities_{};
     std::array<juce::TextButton,4> toggles_{};
-    juce::TextButton scToggle_,aB_,copy_,undo_,redo_,charPrePost_;
+    juce::TextButton detailsToggle_,scToggle_,aB_,copy_,undo_,redo_,charPrePost_;
     juce::ComboBox style_,character_,preset_,triggerSource_,lookahead_,oversampling_,cleanTiming_,vocalCurve_;
     std::array<Snapshot,2> snapshots_{};
     Snapshot undoState_{},redoState_{};
     bool hasUndo_=false,hasRedo_=false;
     int activeSnapshot_=0,activeEqNode_=-1,selectedBell_=1;
-    bool sidechainOpen_=true;
+    bool sidechainOpen_=false,detailsOpen_=false;
 };
 
 inline juce::AudioProcessorEditor* Processor::createEditor()

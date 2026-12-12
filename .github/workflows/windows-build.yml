@@ -180,6 +180,52 @@ jobs:
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/FX-PREVIEW.txt
           if-no-files-found: error
           retention-days: 14
+      - name: Verify and render responsive Precision C GUI
+        if: contains(github.ref_name, 'precision-c-gui')
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake -S Tests/FxPanelProbe -B Builds/FxPanelProbe -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'GUI probe configuration failed.' }
+          cmake --build Builds/FxPanelProbe --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'GUI probe compilation failed.' }
+          & .\Builds\FxPanelProbe\Release\ApexPrecisionCLayoutTests.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Precision layout regression failed.' }
+          $source = Join-Path $env:TEMP 'apex-precision-c-gui'
+          if (Test-Path $source) { Remove-Item -LiteralPath $source -Recurse -Force }
+          $exe = '.\Builds\VisualStudio2026\x64\Release\App\DAW_Core.exe'
+          $proc = Start-Process -FilePath $exe -ArgumentList '--apex-ci-precision-c-frames' -PassThru
+          if (-not $proc.WaitForExit(90000)) { Stop-Process -Id $proc.Id -Force; throw 'Precision GUI render timed out.' }
+          if ($proc.ExitCode -ne 0) { throw "Precision GUI render failed ($($proc.ExitCode))" }
+          $report = Get-Content (Join-Path $source 'report.txt') -Raw
+          if ($report -notmatch 'PRECISION_C_GUI_PASS') { throw 'Missing native GUI results.' }
+          Write-Host $report
+          @(
+            'APEX Precision C responsive GUI preview'
+            "Commit: $env:GITHUB_SHA"
+            $report
+            'The complete suite and project persistence smoke run separately below.'
+            'Extract the entire ZIP; keep ApexImportOpus.dll and codec-licenses with DAW_Core.exe.'
+          ) | Set-Content -Encoding UTF8 Builds/VisualStudio2026/x64/Release/App/PRECISION-C-PREVIEW.txt
+      - name: Publish actual Precision C GUI frames
+        if: contains(github.ref_name, 'precision-c-gui')
+        uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Precision-C-GUI-Frames-${{ github.sha }}
+          path: ${{ runner.temp }}/apex-precision-c-gui/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish Precision C Windows preview
+        if: contains(github.ref_name, 'precision-c-gui')
+        uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Precision-C-Windows-x64-PREVIEW-${{ github.sha }}
+          path: |
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/DAW_Core.exe
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/ApexImportOpus.dll
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/codec-licenses/*.txt
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/PRECISION-C-PREVIEW.txt
+          if-no-files-found: error
+          retention-days: 14
       - name: Run complete test suite
         run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
       - name: Smoke real APEX GUI and project automation persistence
