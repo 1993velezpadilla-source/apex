@@ -30,7 +30,34 @@ bool writePrismEditorFrames (const juce::File& directory)
     std::unique_ptr<juce::AudioProcessorEditor> base (processor->createEditor());
     auto* editor = dynamic_cast<ApexQ4Editor*> (base.get());
     if (editor == nullptr) return false;
+    const auto initialHz = processor->getParametricEQParameter (
+        parameterIndex (0, BandParameterOffset::Frequency))->getUnitsValue();
+    for (int i = 0; i < static_cast<int> (std::size (PrismPresets::bank)); ++i)
+    {
+        editor->loadPresetForTesting (i);
+        int count = 0;
+        for (const auto& band : PrismPresets::bank[i].bands)
+        {
+            if (band.hz == 0) break;
+            const auto hz = processor->getParametricEQParameter (
+                parameterIndex (count, BandParameterOffset::Frequency))->getUnitsValue();
+            const auto range = processor->getParametricEQParameter (
+                dynamicParameterIndex (count, DynamicBandOffset::Range))->getUnitsValue();
+            if (std::abs (hz - band.hz) > .2f || std::abs (range + band.rangeDb) > .02f) return false;
+            ++count;
+        }
+        if (editor->activeBandsForTesting() != count) return false;
+        editor->undoForTesting();
+        if (editor->activeBandsForTesting() != 2 || std::abs (initialHz - processor->getParametricEQParameter (
+                parameterIndex (0, BandParameterOffset::Frequency))->getUnitsValue()) > .02f) return false;
+    }
     editor->selectBandForTesting (0);
+    editor->dragGainRangeForTesting (-3.0f);
+    if (std::abs (editor->gainRingRangeForTesting() + 3.0f) > .02f
+        || std::abs (initialHz - processor->getParametricEQParameter (
+            parameterIndex (0, BandParameterOffset::Frequency))->getUnitsValue()) > .02f
+        || std::abs (4.5f - processor->getParametricEQParameter (
+            parameterIndex (0, BandParameterOffset::Gain))->getUnitsValue()) > .02f) return false;
     juce::PNGImageFormat png;
     for (auto size : { juce::Point<int> {350, 680}, {740, 340}, {1080, 700} })
     {
