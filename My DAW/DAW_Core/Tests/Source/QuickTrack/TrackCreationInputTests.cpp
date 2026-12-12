@@ -3653,6 +3653,170 @@ public:
 };
 static PlaylistPreparedStartupProofTests playlistPreparedStartupProofTests;
 
+// V12.22.26: isolate exact native seek preparation for groups, without
+// publishing a core to the live graph. Both arms use identical DSP flags.
+// Report callback, preparation and their combined cost; reset is excluded
+// equally from both arms. Epoch and pooled tails are diagnostic only.
+class PlaylistPreparedStartupGroupProofTests final : public juce::UnitTest
+{
+public:
+    PlaylistPreparedStartupGroupProofTests()
+        : juce::UnitTest("playlist.pitch.startup.prepared.groups","APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        using Core=ClipIndependentPitchCore;
+        using Clock=std::chrono::steady_clock;
+        constexpr int frames=128, maxLanes=8, epochs=3, pairs=48, total=epochs*pairs;
+        const auto quantiles=[](const auto& samples)
+        {
+            auto sorted=samples;
+            std::sort(sorted.begin(),sorted.end());
+            const auto n=sorted.size();
+            return std::array<double,2>{sorted[(95*n+99)/100-1],sorted[(99*n+99)/100-1]};
+        };
+        for(int rate:{44100,48000})
+            for(int lanes:{4,8})
+            {
+                beginTest("Prepared native group "+juce::String(rate)+"/128/"+juce::String(lanes));
+                std::array<std::unique_ptr<Core>,maxLanes> oldCores{},newCores{};
+                for(int k=0;k<lanes;++k)
+                {
+                    oldCores[k]=std::make_unique<Core>();newCores[k]=std::make_unique<Core>();
+                    oldCores[k]->prepare(rate,512,2);newCores[k]->prepare(rate,512,2);
+                }
+                const auto length=static_cast<std::size_t>(oldCores[0]->maxInputPreRollSamples()+5120);
+                std::vector<float> left(length),right(length);
+                for(std::size_t j=0;j<length;++j)
+                {
+                    left[j]=float(0.19*std::sin(double(j)*0.037));
+                    right[j]=float(0.11*std::cos(double(j)*0.061));
+                }
+                std::array<std::array<std::array<float,frames>,2>,maxLanes> oldOut{},newOut{};
+                std::array<std::array<float,frames>,maxLanes> ramps{};
+                std::array<ClipPitchProcessParams,maxLanes> params{};
+                std::array<int,maxLanes> leads{};
+                std::array<double,total> inlinePool{},callbackPool{},preparePool{},combinedPool{};
+                int failures=0,compared=0,prepared=0;
+                const auto compare=[&](int k)
+                {
+                    for(int ch=0;ch<2;++ch)
+                        for(int j=0;j<frames;++j)
+                        {
+                            const float a=oldOut[k][ch][j],b=newOut[k][ch][j];
+                            ++compared;
+                            if(!std::isfinite(a)||!std::isfinite(b)||a!=b)++failures;
+                        }
+                    if(oldCores[k]->activeInputLeadSamples()!=newCores[k]->activeInputLeadSamples()
+                       ||oldCores[k]->latencySamples()!=newCores[k]->latencySamples()
+                       ||oldCores[k]->getCurrentPitchFactor()!=newCores[k]->getCurrentPitchFactor())++failures;
+                };
+                const auto report=[&](int epoch,const auto& a,const auto& b,const auto& c,const auto& d)
+                {
+                    const auto qa=quantiles(a),qb=quantiles(b),qc=quantiles(c),qd=quantiles(d);
+                    expect(qa[0]>=0.0&&qa[0]<=qa[1]&&qb[0]>=0.0&&qb[0]<=qb[1]
+                        &&qc[0]>=0.0&&qc[0]<=qc[1]&&qd[0]>=0.0&&qd[0]<=qd[1]);
+                    logMessage("[PLAYLIST-PREPARED-GROUP] rate="+juce::String(rate)
+                        +" block=128 lanes="+juce::String(lanes)+" epoch="+juce::String(epoch)
+                        +" pairs="+juce::String(static_cast<int>(a.size()))
+                        +" inline_p95_us="+juce::String(qa[0],3)+" inline_p99_us="+juce::String(qa[1],3)
+                        +" callback_p95_us="+juce::String(qb[0],3)+" callback_p99_us="+juce::String(qb[1],3)
+                        +" prep_p95_us="+juce::String(qc[0],3)+" prep_p99_us="+juce::String(qc[1],3)
+                        +" combined_p95_us="+juce::String(qd[0],3)+" combined_p99_us="+juce::String(qd[1],3));
+                };
+                for(int epoch=0;epoch<epochs;++epoch)
+                {
+                    std::array<double,pairs> inlineTimes{},callbackTimes{},prepareTimes{},combinedTimes{};
+                    for(int rep=0;rep<pairs;++rep)
+                    {
+                        const int index=epoch*pairs+rep;
+                        const int offset=(index*17)%128;
+                        const float* input[]{left.data()+offset,right.data()+offset};
+                        for(int k=0;k<lanes;++k)
+                        {
+                            oldCores[k]->reset();newCores[k]->reset();
+                            ClipPitchProcessParams p;
+                            p.sampleRate=rate;p.channels=2;
+                            p.pitchSemitones=(k%4==1)?0.0:((index%2==0)?3.0:-2.0);
+                            p.stretchRatio=(k%4==1||k%4==2)?1.25:1.0;
+                            if(k%4==3)
+                            {
+                                for(int j=0;j<frames;++j)ramps[k][j]=float(p.pitchSemitones)+0.01f*j;
+                                p.pitchRampData=ramps[k].data();p.pitchRampLength=frames;
+                            }
+                            p.directBuffersForTests=true;
+                            p.reuseResetScratchClearForTests=true;
+                            p.startupPreRollSamples=oldCores[k]->requiredStartupPreRollSamples(p.stretchRatio);
+                            if(p.startupPreRollSamples<=0||p.startupPreRollSamples!=
+                                newCores[k]->requiredStartupPreRollSamples(p.stretchRatio))++failures;
+                            params[k]=p;
+                        }
+                        const auto inlineRun=[&]()
+                        {
+                            const auto start=Clock::now();
+                            for(int k=0;k<lanes;++k)
+                            {
+                                float* dst[]{oldOut[k][0].data(),oldOut[k][1].data()};
+                                oldCores[k]->processBlock(input,dst,2,frames,params[k]);
+                            }
+                            return std::chrono::duration<double,std::micro>(Clock::now()-start).count();
+                        };
+                        const auto preparedRun=[&]()
+                        {
+                            const auto start=Clock::now();
+                            for(int k=0;k<lanes;++k)
+                                leads[k]=newCores[k]->prepareStartupSeekForTests(input,2,params[k]);
+                            const auto afterPrep=Clock::now();
+                            for(int k=0;k<lanes;++k)
+                            {
+                                const float* src[]{input[0]+leads[k],input[1]+leads[k]};
+                                float* dst[]{newOut[k][0].data(),newOut[k][1].data()};
+                                newCores[k]->processBlock(src,dst,2,frames,params[k]);
+                            }
+                            const auto end=Clock::now();
+                            prepareTimes[rep]=std::chrono::duration<double,std::micro>(afterPrep-start).count();
+                            callbackTimes[rep]=std::chrono::duration<double,std::micro>(end-afterPrep).count();
+                            combinedTimes[rep]=std::chrono::duration<double,std::micro>(end-start).count();
+                        };
+                        if((rep+epoch)%2==0){inlineTimes[rep]=inlineRun();preparedRun();}
+                        else {preparedRun();inlineTimes[rep]=inlineRun();}
+                        for(int k=0;k<lanes;++k)
+                        {
+                            if(leads[k]!=params[k].startupPreRollSamples||leads[k]<=0)++failures;
+                            else ++prepared;
+                            if(newCores[k]->prepareStartupSeekForTests(input,2,params[k])!=0)++failures;
+                            compare(k);
+                            // Compare the next block too: preparation must preserve
+                            // state, not just the first returned PCM block.
+                            auto p=params[k];p.startupPreRollSamples=0;
+                            const int advance=static_cast<int>(std::llround(double(frames)/p.stretchRatio));
+                            const float* next[]{input[0]+leads[k]+advance,input[1]+leads[k]+advance};
+                            float* a[]{oldOut[k][0].data(),oldOut[k][1].data()};
+                            float* b[]{newOut[k][0].data(),newOut[k][1].data()};
+                            oldCores[k]->processBlock(next,a,2,frames,p);
+                            newCores[k]->processBlock(next,b,2,frames,p);
+                            compare(k);
+                        }
+                        inlinePool[index]=inlineTimes[rep];callbackPool[index]=callbackTimes[rep];
+                        preparePool[index]=prepareTimes[rep];combinedPool[index]=combinedTimes[rep];
+                    }
+                    report(epoch,inlineTimes,callbackTimes,prepareTimes,combinedTimes);
+                }
+                // 144 observations per arm: pooled nearest-rank P99 is not
+                // the maximum, unlike the smaller per-epoch estimate.
+                report(-1,inlinePool,callbackPool,preparePool,combinedPool);
+                expectEquals(failures,0);
+                expectEquals(prepared,total*lanes);
+                expectEquals(compared,total*lanes*frames*4);
+                logMessage("[PLAYLIST-PREPARED-GROUP-PCM] rate="+juce::String(rate)
+                    +" block=128 lanes="+juce::String(lanes)+" compared="+juce::String(compared)
+                    +" prepared="+juce::String(prepared)+" failures="+juce::String(failures));
+            }
+    }
+};
+static PlaylistPreparedStartupGroupProofTests playlistPreparedStartupGroupProofTests;
+
+
 // Isolated, serial model of predictive loop preparation. This does not
 // publish a live core or claim to model worker scheduling.
 class PlaylistPredictiveLoopProofTests final : public juce::UnitTest
