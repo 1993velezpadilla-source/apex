@@ -69,7 +69,11 @@ bool writePrismEditorFrames (const juce::File& directory)
             const auto graph = editor->graphBoundsForTesting();
             const auto panel = dynamics ? editor->dynamicPanelBoundsForTesting()
                                         : editor->panelBoundsForTesting();
+           #if JUCE_ANDROID
+            if (graph.intersects (panel) || ! editor->getLocalBounds().contains (panel)) return false;
+           #else
             if (! graph.contains (panel)) return false;
+           #endif
             if (! dynamics)
             {
                 const auto controls = editor->contextualHeaderBoundsForTesting();
@@ -85,9 +89,15 @@ bool writePrismEditorFrames (const juce::File& directory)
         editor->expandDynamicForTesting (false);
         const auto point = editor->nodeHitAreaForTesting (0).getCentre().toFloat();
         const auto target = point.translated (18.0f, 8.0f);
+        const auto graphBeforeDrag = editor->graphBoundsForTesting();
         editor->injectGraphPointerForTesting (point, 0);
         editor->injectGraphPointerForTesting (target, 1);
+        if (editor->graphBoundsForTesting() != graphBeforeDrag) return false;
+       #if JUCE_ANDROID
+        if (! editor->primaryHudVisibleForTesting()) return false;
+       #else
         if (editor->primaryHudVisibleForTesting()) return false;
+       #endif
         editor->injectGraphPointerForTesting (target, 2);
         if (! editor->primaryHudVisibleForTesting()) return false;
     }

@@ -83,7 +83,11 @@ public:
 
     static float dialRadius (int height)
     {
+       #if JUCE_ANDROID
+        return std::clamp ((height - 14) * 0.5f, 9.0f, 25.0f);
+       #else
         return std::clamp ((height - 14) * 0.5f, 14.0f, 25.0f);
+       #endif
     }
     bool isOnRangeRing (juce::Point<float> at) const noexcept
     {
@@ -628,15 +632,14 @@ public:
    #if JUCE_ANDROID
     void layoutPhoneInspector (int width, int bottom)
     {
-        const bool show = selected_ >= 0 && ! graphDragging_;
+        const bool show = selected_ >= 0;
         setSelectedVisible (show && ! dynamicExpanded_);
         setDynamicControlsVisible (show && dynamicExpanded_);
         unifiedDynamicBounds_ = {};
         panel_ = dynamicPanel_ = {};
-        if (selected_ < 0) return;
-
         const bool wide = width >= 600 && width > getHeight();
-        const int height = dynamicExpanded_ ? (wide ? 114 : 218) : (wide ? 68 : 106);
+        const int bandHeight = largeBandControls_ ? (wide ? 76 : 120) : (wide ? 60 : 100);
+        const int height = dynamicExpanded_ ? (wide ? 114 : 218) : bandHeight;
         const int top = std::max (graph_.getY() + 48, bottom - height);
         graph_.setBottom (top);
         juce::Rectangle<int> dock (0, top, width, std::max (0, bottom - top));
@@ -645,7 +648,7 @@ public:
         {
             panel_ = dock;
             auto commands = wide ? body.removeFromLeft (std::min (width / 2, 440))
-                                 : body.removeFromTop (40);
+                                 : body.removeFromTop (largeBandControls_ ? 48 : 44);
             bandPower_.setBounds (commands.removeFromLeft (40));
             closeBand_.setBounds (commands.removeFromRight (40));
             advanced_.setBounds (commands.removeFromRight (44));
@@ -964,7 +967,7 @@ public:
         // Optional expanded dynamics, only while explicitly requested.
         // Never occupies permanent graph height or changes filter response
         // coordinates. The four editable rows bind directly to the DSP.
-        if (! graphDragging_ && dynamicExpanded_ && selected_ >= 0)
+        if (dynToggle_.isVisible() && selected_ >= 0)
         {
             const bool unified = isWideUnifiedDynamics()
                 && ! unifiedDynamicBounds_.isEmpty();
@@ -1033,11 +1036,21 @@ public:
         // In narrow portraits and low-height landscape host windows there
         // isn't space for BOTH editing cards at once. Show the requested
         // dynamics controls alone and restore FREQ/GAIN/Q when closed.
-        if (! graphDragging_ && selected_ >= 0 && ! hideBandHudForDynamics()
-            && ! isWideUnifiedDynamics())
+        if (bandPower_.isVisible() && selected_ >= 0 && ! isWideUnifiedDynamics())
         {
             drawSurface (g, panel_);
         }
+
+       #if JUCE_ANDROID
+        if (selected_ < 0)
+        {
+            g.setColour (juce::Colour (0xff14121d));
+            g.fillRect (panel_);
+            g.setColour (juce::Colour (0xffc5bdcd));
+            g.drawFittedText ("Select a band or double-tap to add one", panel_.reduced (8, 0),
+                              juce::Justification::centred, 1);
+        }
+       #endif
 
         const int footerY = getHeight()
             - (getWidth() < 460 ? 84 : (getHeight() < 390 ? 40 : 44));
@@ -1127,7 +1140,9 @@ public:
                               || e.mods.isCommandDown();
         if (e.source.isTouch() && ! forceCreate)
         {
+           #if ! JUCE_ANDROID
             if (! touchMultiSelectMode_ && selected_ >= 0) select (-1);
+           #endif
             return; // JUCE dispatches mouseDoubleClick separately.
         }
         // Blank-canvas touch is intentionally inert in LINK mode. Otherwise
@@ -1173,6 +1188,15 @@ public:
         repaint();
     }
 
+    void beginGraphDrag()
+    {
+        graphDragging_ = true;
+       #if ! JUCE_ANDROID
+        setSelectedVisible (false);
+        setDynamicControlsVisible (false);
+       #endif
+    }
+
     void mouseDrag (const juce::MouseEvent& e) override
     {
         if (e.source.getIndex() != graphSource_) return;
@@ -1194,9 +1218,7 @@ public:
             && std::abs (e.position.y - rangeDragOriginY_) >= 4.0f;
         if (! graphDragging_ && (movingNode || movingRange))
         {
-            graphDragging_ = true;
-            setSelectedVisible (false);
-            setDynamicControlsVisible (false);
+            beginGraphDrag();
         }
         if (rangeDragBand_ >= 0)
         {
@@ -1219,9 +1241,7 @@ public:
             if (selected_ < 0) return;
             beginNodeGesture (selected_, pendingOrigin_);
             createdDuringGesture_ = true;
-            graphDragging_ = true;
-            setSelectedVisible (false);
-            setDynamicControlsVisible (false);
+            beginGraphDrag();
         }
         if (dragBand_ < 0) return;
         auto pt = e.position;
@@ -1260,6 +1280,15 @@ public:
                 groupStartGain_[static_cast<std::size_t> (band)]
                     + gainDelta);
         }
+       #if JUCE_ANDROID
+        if (selected_ >= 0)
+        {
+            freq_.setValue (param (parameterIndex (selected_, BandParameterOffset::Frequency))->getValue(),
+                            juce::dontSendNotification);
+            gain_.setValue (param (parameterIndex (selected_, BandParameterOffset::Gain))->getValue(),
+                            juce::dontSendNotification);
+        }
+       #endif
         curveDirty_ = true;
         repaint();
     }
@@ -1290,15 +1319,17 @@ public:
         dragBand_ = -1;
         createdDuringGesture_ = false;
         sync();
-        // Do not shift graph geometry during the pointer drag; only move
-        // the contextual HUD AFTER all grouped gestures are balanced.
+       #if ! JUCE_ANDROID
+        // The floating desktop inspector follows the node when the gesture ends.
         resized();
+       #endif
         repaint();
     }
 
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
-        if (touchMultiSelectMode_ || e.mouseWasDraggedSinceMouseDown()) return;
+        if (touchMultiSelectMode_ || dragBand_ >= 0 || rangeDragBand_ >= 0
+            || gainRingGestureBand_ >= 0 || e.mouseWasDraggedSinceMouseDown()) return;
         if (e.source.isTouch() && e.getNumberOfClicks() != 2) return;
         if (! graph_.contains (e.getPosition()) || inspectorContains (e.getPosition()))
             return;
@@ -1817,13 +1848,18 @@ private:
         }
         // Keep full-size touch geometry. Short hosts use one baseline for
         // the parameter and its editable value, below the entire rotary arc.
+       #if JUCE_ANDROID
+        static constexpr int minInlineDialWidth = 96;
+       #else
+        static constexpr int minInlineDialWidth = 118;
+       #endif
         juce::Slider::SliderLayout getSliderLayout (juce::Slider& slider) override
         {
             auto layout = juce::LookAndFeel_V4::getSliderLayout (slider);
             if (slider.getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag
-                && layout.sliderBounds.getHeight() < 64 && slider.getWidth() >= 118)
+                && layout.sliderBounds.getHeight() < 64 && slider.getWidth() >= minInlineDialWidth)
             {
-                const int width = slider.getTitle() == "Q" ? 66 : 86;
+                const int width = std::min (slider.getWidth() - 32, slider.getTitle() == "Q" ? 66 : 86);
                 layout.textBoxBounds.setWidth (width);
                 layout.textBoxBounds.setX ((slider.getWidth() - width + 32) / 2);
             }
@@ -1875,7 +1911,7 @@ private:
             }
             g.setFont (juce::FontOptions (10.f,juce::Font::bold));
             g.setColour (ink.brighter (.25f));
-            if (h < 64 && w >= 118)
+            if (h < 64 && w >= minInlineDialWidth)
             {
                 const auto valueBounds = getSliderLayout (slider).textBoxBounds;
                 g.drawText (slider.getTitle(), valueBounds.getX()-32, valueBounds.getY(),
@@ -3373,6 +3409,9 @@ private:
         menu.addItem (4, "Reset selected band");
         menu.addItem (5, "Delete band");
         menu.addSeparator();
+       #if JUCE_ANDROID
+        menu.addItem (15, "Large band controls", true, largeBandControls_);
+       #endif
         menu.addItem (9, "Open dynamic EQ controls...");
         menu.addItem (12, "Dynamic trigger / sidechain...");
         menu.addItem (13, "Clear selected band's dynamics");
@@ -3413,6 +3452,13 @@ private:
                     e->select (-1);
                     e->commitHistory();
                 }
+               #if JUCE_ANDROID
+                else if (id == 15)
+                {
+                    e->largeBandControls_ = ! e->largeBandControls_;
+                    e->resized();
+                }
+               #endif
                 else if (id == 9)
                     e->setDynamicExpanded (true);
                 else if (id == 12)
@@ -3714,6 +3760,9 @@ private:
     bool dynamicExpanded_ = false;
     int graphSource_ = -1;
     bool graphDragging_ = false;
+   #if JUCE_ANDROID
+    bool largeBandControls_ = false;
+   #endif
     std::array<float, kMaxBands> dynamicGainDbDisplay_ {};
     std::uint32_t lastDynamicActiveMask_ = 0;
     bool dynamicMeterValid_ = false;
