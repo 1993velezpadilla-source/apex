@@ -101,6 +101,8 @@ def dismiss_known_startup():
         controls=children(h)
         audio_prompt=any('not yet selected an audio device' in c['caption'] for c in controls)
         for c in controls:
+            if title(h)=='Error opening devices' and c['caption'].replace('&','')=='Close':
+                u.SendMessageW(c['hwnd'],0x00F5,0,0)
             if audio_prompt and c['caption'].replace('&','')=='No':
                 u.SendMessageW(c['hwnd'],0x00F5,0,0)
             if c['caption'].replace('&','').lower().startswith('still evaluating'):
@@ -134,10 +136,11 @@ try:
         assert s.get('index')==index,'REAPER script did not expose a real floating FX window'
         report['reaper_version']=s['version']
         matches=re.findall(r'(?:0x|: )([0-9a-fA-F]+)',s['handle']);assert matches,s['handle']
+        dismiss_known_startup();time.sleep(.5)
         h=int(matches[-1],16);native=rect(h)
-        for label,w,hh in [('native',native[2],native[3]),('large',1000,700),('medium',700,420),('phone_landscape',620,300),('phone_portrait',340,620)]:
-            u.SetWindowPos(h,0,40,40,0,0,0x0041) # move only; actual resize is a border drag
-            u.SetForegroundWindow(W.HWND(h));time.sleep(.2)
+        for label,w,hh in [('native',native[2],native[3]),('large',900,650),('medium',700,420),('phone_landscape',620,300),('phone_portrait',340,620)]:
+            u.SetWindowPos(h,0,8,8,0,0,0x0041) # move only; actual resize is a border drag
+            dismiss_known_startup();u.SetForegroundWindow(W.HWND(h));time.sleep(.2)
             before=rect(h);sx=before[0]+before[2]-2;sy=before[1]+before[3]-2
             u.SetCursorPos(sx,sy);u.mouse_event(0x0002,0,0,0,0)
             for step in range(1,9):
@@ -147,6 +150,7 @@ try:
             # Screen capture of real GUI. Only FX windows, no user config/license.
             ImageGrab.grab(bbox=(b[0],b[1],b[0]+b[2],b[1]+b[3])).save(OUT/f'{index}-{label}.png')
             report['cases'].append({'fx':s['name'],'case':label,'method':'interactive-border-drag','requested':[w,hh],'actual_window':b,'client':rect(h,True),'visible_children':cs})
+        assert len({tuple(c['actual_window'][2:]) for c in report['cases'] if c['fx']==s['name']})>1,'No effective resize observed'
         command.write_text('next')
     (OUT/'measurements.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
     print(json.dumps({'status':'REAPER_REAL_GUI_CAPTURED','version':report['reaper_version'],'fx_count':3,'resize_cases':len(report['cases']),'source_zip_sha256':source_sha}))
