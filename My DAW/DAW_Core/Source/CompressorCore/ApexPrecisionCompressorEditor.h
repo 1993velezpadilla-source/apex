@@ -128,7 +128,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer
         void mouseDrag(const juce::MouseEvent& e) override { owner_.mouseDrag(e); }
         void mouseUp(const juce::MouseEvent& e) override { owner_.mouseUp(e); }
         void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& w) override
-        { owner_.mouseWheelMove(e,w); }
+        { if(!owner_.handleDetectorWheel(e,w)) juce::Component::mouseWheelMove(e,w); }
     private:
         Editor& owner_;
     };
@@ -657,16 +657,14 @@ public:
             activeEqNode_=-1;
         }
     }
-    void mouseWheelMove(const juce::MouseEvent& event,
-                        const juce::MouseWheelDetails& wheel) override
+    bool handleDetectorWheel(const juce::MouseEvent& event,
+                             const juce::MouseWheelDetails& wheel)
     {
-        if(!sidechainOpen_||wheel.deltaY==0.0f)
-        { viewport_.mouseWheelMove(event.getEventRelativeTo(&viewport_),wheel);return; }
+        if(!sidechainOpen_||wheel.deltaY==0.0f) return false;
         const float x=event.position.x;
         const float y=event.position.y;
         const int picked=closestDetectorNode(x,y,21.0f);
-        if(picked<SC1Freq||picked>SC4Freq)
-        { viewport_.mouseWheelMove(event.getEventRelativeTo(&viewport_),wheel);return; }
+        if(picked<SC1Freq||picked>SC4Freq) return false;
         const int qIndex=picked+2;
         auto& param=processor_.getC3Parameter(qIndex);
         rememberUndo();
@@ -678,6 +676,7 @@ public:
         param.endChangeGesture();
         selectedBell_=(picked-SC1Freq)/3;
         curvesDirty_=true;canvas_.repaint(box(layout_.sidechain));
+        return true;
     }
 
 private:
