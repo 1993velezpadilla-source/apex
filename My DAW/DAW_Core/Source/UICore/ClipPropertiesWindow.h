@@ -568,7 +568,7 @@ private:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (pointer_ && *pointer_ != e.source && created_) { created_ = false; return; }
+        if (cancelMultiTouchEdit(e)) return;
         if (pointer_ || !automationEnabled_ || !automationManager_ || !clip_
             || selectedAutomationParameterId_.isEmpty() || automationTrackId_.isEmpty())
             return;
@@ -653,7 +653,7 @@ private:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (!pointer_ || *pointer_ != e.source || grabbedPointTime_ < 0)
+        if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source || grabbedPointTime_ < 0)
             return;
         const auto delta = e.position - e.mouseDownPosition;
         const float slop = ApexPointerPolicy::shouldKineticPan(e) ? 5.f : 1.f;
@@ -666,7 +666,7 @@ private:
 
     void mouseUp(const juce::MouseEvent& e) override
     {
-        if (!pointer_ || *pointer_ != e.source)
+        if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source)
             return;
         if (created_)
         {
@@ -690,6 +690,23 @@ private:
             if (onAutomationEdited) onAutomationEdited();
         }
         repaint();
+    }
+
+    bool cancelMultiTouchEdit(const juce::MouseEvent& e)
+    {
+        if (!ApexPointerPolicy::isMultiTouchEdit(e, pointer_)) return false;
+        if (pointer_)
+        {
+            if (dragged_ && beforePointEdit_.isValid() && automationManager_)
+                AutomationUIHelper(*automationManager_).restoreLaneState(
+                    automationTrackId_, selectedAutomationParameterId_, beforePointEdit_);
+            beforePointEdit_ = {};
+            pointer_.reset();
+            created_ = dragged_ = false;
+            grabbedPointTime_ = -1;
+            repaint();
+        }
+        return true;
     }
 
     void capturePointEdit()

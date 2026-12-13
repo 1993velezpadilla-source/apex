@@ -125,6 +125,7 @@ jobs:
             "My DAW/DAW_Core/DAW_Core_AndroidFull.jucer"
           test -f "My DAW/DAW_Core/Builds/AndroidFull/gradlew"
           python3 Android/scripts/pin_full_exporter_ndk.py
+          python3 Android/scripts/configure_gradle_repositories.py
           python3 Android/scripts/configure_android_frame_tiles.py
           # Configure the generated Java activity and manifest.
           # Android 15/16 WindowInsetsController hides the real status/nav

@@ -378,7 +378,7 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (pointer_) return;
+        if (cancelMultiTouchEdit(e) || pointer_) return;
         if (!e.mods.isPopupMenu()) pointer_ = e.source;
         pointMoved_ = false;
         insertOnTap_ = false;
@@ -502,7 +502,7 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (!pointer_ || *pointer_ != e.source) return;
+        if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source) return;
         if (e.getDistanceFromDragStart() >= 5)
         {
             insertOnTap_ = false;
@@ -547,7 +547,7 @@ public:
 
     void mouseUp(const juce::MouseEvent& e) override
     {
-        if (!pointer_ || *pointer_ != e.source) return;
+        if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source) return;
         pointer_.reset();
         if (eraseOnTap_)
         {
@@ -924,6 +924,29 @@ private:
     size_t tensionDragSegmentIndex_ = 0;
     int tensionDragStartY_ = 0;
     float tensionDragStartValue_ = 0.0f;
+    bool cancelMultiTouchEdit(const juce::MouseEvent& e)
+    {
+        if (!ApexPointerPolicy::isMultiTouchEdit(e, pointer_)) return false;
+        if (!pointer_) return true;
+        if (pointMoved_ && pointDragBeforeState_.isValid())
+        {
+            helper_.restoreLaneState(trackId_, parameterId_, pointDragBeforeState_);
+            syncApexLaneFromCoreLane();
+        }
+        if (tensionDragActive_)
+        {
+            helper_.setSegmentTension(trackId_, parameterId_, (int)tensionDragSegmentIndex_, tensionDragStartValue_);
+            syncApexLaneFromCoreLane();
+        }
+        pointer_.reset();
+        pointDragBeforeState_ = freehandBeforeState_ = {};
+        freehandStroke_.clear();
+        pointMoved_ = pointDragActive_ = tensionDragActive_ = freehandDrawing_ = false;
+        insertOnTap_ = eraseOnTap_ = false;
+        invalidateCurvePath();
+        repaint();
+        return true;
+    }
     std::optional<juce::MouseInputSource> pointer_;
     bool drawTool_ = false, eraseTool_ = false;
     bool eraseOnTap_ = false;
