@@ -16,8 +16,7 @@ constexpr bool quickMixControlsFit()
     for (int width = 160; width <= 800; ++width)
     {
         const int header = quickMixTrackWidth(width);
-        if (header < 1 || header >= width || width - header > 120) return false;
-        if (width >= 220 && header < 160) return false;
+        if (header != width) return false;
         const auto r = quickMixRow(width);
         for (auto b : {r.name, r.value, r.clip, r.mute, r.solo, r.pan, r.menu, r.fader, r.meter})
             if (!inside(b, width, QuickMixRow::height) || b.width <= 0 || b.height <= 0)
@@ -31,6 +30,7 @@ constexpr bool quickMixControlsFit()
     return true;
 }
 static_assert(quickMixControlsFit());
+static_assert(DAW::mobile::quickMixTrackWidth(0) == 0);
 
 #include "../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueRenderPlan.h"
 

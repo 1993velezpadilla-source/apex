@@ -478,6 +478,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         quickMix_ = enabled;
         for (auto* child : getChildren())
             child->setBounds({});
+        panKnob_.externalLabel = enabled;
         panKnob_.setViewportIgnoreDragFlag(enabled);
         meter_.setHorizontal(enabled);
         clipIndicator_.compact = enabled;
@@ -1112,6 +1113,69 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         }
     }
 
+    void showQuickMixMenu()
+    {
+        juce::Component::SafePointer<MixerStrip> safe(this);
+        auto action = [safe](auto fn)
+        {
+            return [safe, fn]
+            {
+                if (safe != nullptr && safe->listenersAttached_) fn(*safe);
+            };
+        };
+
+        juce::PopupMenu menu;
+        if (!track_.isMaster())
+        {
+            menu.addItem("Record Arm", bool(onArmToggled), track_.isArmed(), action([](MixerStrip& s)
+            {
+                s.onArmToggled(!s.track_.isArmed());
+            }));
+            menu.addItem("Input Trim", action([](MixerStrip& s) { s.inputBtn_.onClick(); }));
+        }
+
+        juce::PopupMenu modes;
+        using Mode = apex::automation::AutomationMode;
+        const auto liveMode = volumeParameter_
+            ? apex::automation::AutomationModeState::getInstance().getMode(volumeParameter_->getID())
+            : currentAutoMode_;
+        auto addMode = [&](const char* name, Mode mode)
+        {
+            modes.addItem(name, true, mode == liveMode, action([mode](MixerStrip& s)
+            {
+                s.setAutomationModeForTrack(mode);
+            }));
+        };
+        addMode("Off", Mode::Off);
+        addMode("Read", Mode::Read);
+        addMode("Touch", Mode::Touch);
+        addMode("Latch", Mode::Latch);
+        addMode("Write", Mode::Write);
+        addMode("Trim", Mode::Trim);
+        menu.addSubMenu("Automation", modes);
+        menu.addItem("Invert Polarity", true, track_.isPolarityInverted(), action([](MixerStrip& s)
+        {
+            s.track_.setPolarityInverted(!s.track_.isPolarityInverted());
+        }));
+        if (!track_.isMaster())
+        {
+            menu.addItem("Send Pre/Post", bool(onPreFaderToggleRequested), false,
+                         action([](MixerStrip& s) { s.preFaderBtn_.onClick(); }));
+            if (onQuickSendToggleRequested)
+                menu.addItem("Quick Send", action([](MixerStrip& s) { s.onQuickSendToggleRequested(s.track_.getID()); }));
+        }
+        if (onTrackLensRequested)
+            menu.addItem("Track Lens", action([](MixerStrip& s) { s.onTrackLensRequested(s.track_.getID()); }));
+        if (BeatMakingFeaturePolicy::kPianoRollEnabled && onPianoRollRequested)
+            menu.addItem("Piano Roll", action([](MixerStrip& s) { s.onPianoRollRequested(); }));
+        menu.addItem("Track Options", action([](MixerStrip& s)
+        {
+            if (s.onOpenTrackMenu && s.onOpenTrackMenu(s.track_.getID(), s.quickMenu_)) return;
+            s.showStripContextMenu();
+        }));
+        ApexRadialContextMenu::show(std::move(menu), &quickMenu_, stripContextScreenPoint_);
+    }
+
     void showStripContextMenu()
     {
         juce::Component::SafePointer<MixerStrip> safeThis(this);
@@ -1419,6 +1483,11 @@ private:
         g.setFont(13.0f);
         g.drawText(db <= faderRange_.getMinDb() ? juce::String("-inf dB") : juce::String(db, 1) + " dB",
                    value, juce::Justification::centred);
+        const auto pan = quickBounds(row.pan);
+        g.setColour(juce::Colour(0xffceccd6));
+        g.setFont(juce::Font(10.0f, juce::Font::bold));
+        g.drawText("PAN", pan.getX(), pan.getBottom() + 2, pan.getWidth(), 12,
+                   juce::Justification::centred);
         const auto lane = quickBounds(row.fader).toFloat();
         const auto rail = lane.withSizeKeepingCentre(lane.getWidth(), 5);
         const float norm = faderRange_.dbToNorm(db);
@@ -1604,6 +1673,7 @@ private:
     // ── Pan knob (vertical drag) ─────────────────────────────────────────
     struct PanKnob : public juce::Component
     {
+        bool externalLabel = false;
         float value = 0.0f;  // -1..+1
         int   dragStartY_ = 0;
         float dragStartVal_ = 0.0f;
@@ -1632,6 +1702,7 @@ private:
                 g.setColour(juce::Colours::white);
                 g.drawLine(c.x, c.y, lx, ly, 1.5f);
 
+                if (externalLabel) return;
                 g.setColour(t.colors.text.withAlpha(0.6f));
                 g.setFont(juce::Font(6.0f));
                 g.drawText("PAN", getLocalBounds(), juce::Justification::centredBottom, false);
@@ -1698,6 +1769,7 @@ private:
             }
 
             // "PAN" label
+            if (externalLabel) return;
             g.setColour(juce::Colours::white.withAlpha(0.42f));
             g.setFont(juce::Font(5.8f));
             g.drawText("PAN", getLocalBounds(), juce::Justification::centredBottom, false);
@@ -2987,8 +3059,7 @@ inputBtn_.onClick = [this]
         {
             stripContextScreenPoint_ = quickMenu_.getScreenBounds().getCentre();
             notifySelectionForInteraction({});
-            if (onOpenTrackMenu && onOpenTrackMenu(track_.getID(), quickMenu_)) return;
-            showStripContextMenu();
+            showQuickMixMenu();
         };
         addChildComponent(quickMenu_);
 

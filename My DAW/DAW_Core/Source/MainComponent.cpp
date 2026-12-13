@@ -9571,7 +9571,7 @@ void MainComponent::resized()
     // Dedicated PLAYLISTS work area occupies real workspace height instead
     // of covering existing tracks in a floating modal-ish rectangle.
     juce::Rectangle<int> playlistDock;
-    if (playlistPanel_ && playlistPanel_->isVisible()
+    if (!inlineMixOpen_ && playlistPanel_ && playlistPanel_->isVisible()
         && playlistPanel_->getParentComponent() == this
         && timelineWindow_ && timelineWindow_->isVisible()
         && content.getHeight() >= 380)
@@ -9582,7 +9582,8 @@ void MainComponent::resized()
         playlistDock = content.removeFromBottom(dockHeight);
     }
 
-    if (trackListWindow_ && trackListWindow_->isVisible() && trackListW_ > 0 && !trackListWindow_->isMaximized())
+    if (trackListWindow_ && trackListWindow_->isVisible() && trackListW_ > 0
+        && (inlineMixOpen_ || !trackListWindow_->isMaximized()))
     {
         // Android and iPhone share the compact Track List policy. iPad and
         // desktop keep the original user-selected width and Matrix workspace.
@@ -9636,7 +9637,9 @@ void MainComponent::resized()
 
     if (playlistPanel_ && playlistPanel_->getParentComponent() == this)
     {
-        if (!playlistDock.isEmpty())
+        if (inlineMixOpen_)
+            playlistPanel_->setBounds({});
+        else if (!playlistDock.isEmpty())
         {
             // In the normal left-TrackList arrangement, take labels occupy
             // 161px of its space; the take waveform plot starts exactly at

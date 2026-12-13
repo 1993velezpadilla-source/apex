@@ -7,12 +7,10 @@ namespace DAW::mobile
 {
 struct PanelBounds { int x, y, width, height; };
 
-// Keep part of each waveform visible while expanding its own track header.
+// Inline mixer rows occupy the whole arranger workspace in portrait.
 constexpr int quickMixTrackWidth(int available) noexcept
 {
-    if (available < 1) return 0;
-    const int wave = available / 4;
-    return available - (wave > 120 ? 120 : wave);
+    return available > 0 ? available : 0;
 }
 
 struct QuickMixRow
@@ -31,7 +29,7 @@ constexpr QuickMixRow quickMixRow(int width) noexcept
     const int levelW = right - levelX - 6;
     return {{12, 3, right - 102, 26}, {right - 88, 5, 60, 21},
             {right - 26, 0, 30, 32}, {10, 30, 30, 30}, {42, 30, 30, 30},
-            {10, 61, 62, 32}, {73, 31, levelX - 75, 53},
+            {10, 61, 62, 32}, {73, 28, levelX - 75, 53},
             {levelX, 51, levelW, 12}, {levelX, 64, levelW, 29}};
 }
 
