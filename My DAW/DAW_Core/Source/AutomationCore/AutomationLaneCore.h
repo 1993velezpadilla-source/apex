@@ -186,7 +186,10 @@ public:
     void removeAutomationPoint(int index)
     {
         if (index >= 0 && index < (int)points.size())
+        {
             points.erase(points.begin() + index);
+            rebuildLegacyPointMirror();
+        }
     }
 
     void setCurveToNext(int index, AutomationCurveType curve)
@@ -317,7 +320,10 @@ public:
         });
 
         if (points.size() < 2)
+        {
+            rebuildLegacyPointMirror();
             return;
+        }
 
         size_t write = 0;
         for (size_t read = 1; read < points.size(); ++read)

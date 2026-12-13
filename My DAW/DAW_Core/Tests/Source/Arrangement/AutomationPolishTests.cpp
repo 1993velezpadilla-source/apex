@@ -5,6 +5,7 @@
 #include "../../../Source/Automation/AutomationLaneStoreCore.h"
 #include "../../../Source/Automation/AutomationParameterKeyCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/AutomationUndoRedoCore.h"
+#include "../../../Source/UICore/ClipPropertiesWindow.h"
 #include <cmath>
 #include <vector>
 
@@ -61,6 +62,10 @@ public:
         DAW::UndoManager undoManager;
         undoManager.clear();
 
+        beginTest("Clip preview gestures select visible dots in two dimensions and preserve preset shapes");
+        testPreviewPointGestures();
+        undoManager.clear();
+
         beginTest("A.interpolation-deterministic-and-bounded");
         testInterpolation();
         undoManager.clear();
@@ -99,6 +104,72 @@ public:
     }
 
 private:
+    void testPreviewPointGestures()
+    {
+        for (auto size : { juce::Point<int>(300, 180), juce::Point<int>(640, 112),
+                           juce::Point<int>(840, 280) })
+        {
+            DAW::AutomationManagerCore manager;
+            DAW::AudioClip clip("automation-test-clip", "Automation");
+            clip.setStartPosition(1000);
+            clip.setLength(1000);
+            const DAW::TrackID track("automation-test-track");
+            const auto parameter = DAW::AutomationLaneCore::makeClipTapeStopParameterId(clip.getID());
+            auto& lane = manager.getOrCreateLane(track, parameter);
+            lane.addPoint(900, 0.5f); // outside the clip, near its left edge
+            lane.addPoint({ 1500, 0.5f, DAW::AutomationCurveType::TapeBrake, 0.4f });
+            lane.addPoint(1900, 1.f);
+
+            DAW::CPWWavePreview preview;
+            preview.setSize(size.x, size.y);
+            preview.setClip(&clip, nullptr, 48000);
+            preview.setAutomationOverlay(&manager, track, clip.getID(), true, parameter, "Tape Stop");
+            juce::Component& surface = preview;
+            const auto input = juce::Desktop::getInstance().getMainMouseSource();
+            const auto now = juce::Time::getCurrentTime();
+            auto event = [&](juce::Point<float> pos, juce::Point<float> down)
+            {
+                return juce::MouseEvent(input, pos, juce::ModifierKeys::leftButtonModifier,
+                    1, 0, 0, 0, 0, &surface, &surface, now, down, now, 1, pos != down);
+            };
+            const auto before = lane.points;
+            juce::Point<float> near(size.x * 0.5f + 4.f, size.y * 0.5f + 2.f);
+            surface.mouseDown(event(near, near));
+            surface.mouseUp(event(near, near));
+            expect(pointsEqual(before, lane.points), "tapping inside the grab radius must not move the point");
+
+            const auto outside = near.translated((float)size.x, -15.f);
+            surface.mouseDown(event(near, near));
+            surface.mouseDrag(event(outside, near));
+            surface.mouseUp(event(outside, near));
+            expectEquals((int)lane.points.size(), 3);
+            expect(lane.points[1].timeSamples == 1899);
+            expect(lane.points[1].curveToNext == DAW::AutomationCurveType::TapeBrake);
+            expectWithinAbsoluteError(lane.points[1].tensionToNext, 0.4f, 1.e-6f);
+            DAW::UndoManager history;
+            history.undo();
+            expect(pointsEqual(before, lane.points), "one undo must restore the exact preset");
+
+            juce::Point<float> edge(8.f, size.y * 0.5f);
+            surface.mouseDown(event(edge, edge));
+            surface.mouseUp(event(edge, edge));
+            expectEquals((int)lane.points.size(), 4);
+            expect(lane.points.front().timeSamples == 900 && lane.points[1].timeSamples == 1000);
+            history.undo();
+            expect(pointsEqual(before, lane.points));
+            history.clear();
+        }
+
+        DAW::AutomationPointHit touch(100.f, 100.f, true);
+        touch.consider(0, 82.f, 100.f);
+        touch.consider(1, 100.f, 88.f);
+        touch.consider(2, 100.f, 145.f);
+        expectEquals(touch.nearest, 1);
+        DAW::AutomationPointHit mouse(100.f, 100.f, false);
+        mouse.consider(0, 100.f, 88.f);
+        expectEquals(mouse.nearest, -1);
+    }
+
     void testInterpolation()
     {
         DAW::AutomationManagerCore automation;
@@ -545,7 +616,7 @@ private:
         }
 
         // Deterministic replacement + dedupe on the RT lane representation.
-        apex::automation::AutomationLane rtLane(apex::automation::ParameterID("dense-test"));
+        apex::automation::AutomationLane rtLane(apex::automation::AutomationParameterKeyRegistry::getInstance().getOrCreateID("dense-test"));
         apex::automation::AutomationLane::PointVector rtPoints;
         rtPoints.reserve((size_t)count);
         for (int i = 0; i < count; ++i)

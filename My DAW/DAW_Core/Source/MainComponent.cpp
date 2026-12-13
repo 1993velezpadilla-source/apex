@@ -3204,6 +3204,18 @@ MainComponent::MainComponent()
     stepSequencerWindow_->getStepSequencer().setDrumSampler(drumSamplerEngine_.get());
 
     clipPropertiesWindow_ = std::make_unique<DAW::ClipPropertiesWindow>();
+    clipPropertiesWindow_->getPanel().onResizeRequest = [this](int width, int height)
+    {
+        if (!usesPhoneMixerPresentation())
+        {
+            clipPropertiesWindow_->setSize(width, height);
+            return;
+        }
+        const auto fit = DAW::mobile::fitPhoneClipProperties(getWidth(), getHeight(), phoneChromeBottom(),
+            transportBar_ ? transportBar_->getHeight() : 0);
+        if (fit.window.width > 0 && fit.window.height > 0)
+            clipPropertiesWindow_->setBounds(fit.window.x, fit.window.y, fit.window.width, fit.window.height);
+    };
     // Clip Properties SOLO is a view of the same transient clip audition
     // authority as the S button on the arrangement header. It never toggles
     // track Solo or overwrites the stored clip Mute state.

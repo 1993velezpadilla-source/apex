@@ -4,6 +4,7 @@
 #include "../../../Source/TrackCore/TrackPlaylistCompCore.h"
 #include "ArrangementViewCore.h"
 #include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
+#include "../../../Source/UICore/AutomationPointVisual.h"
 #include "../../../Source/CommandCore/GeneralCommands.h"
 #include "TouchNavigationMath.h"
 #include "ArrangementHorizontalRingCore.h"
@@ -2033,8 +2034,7 @@ namespace ArrangementEditor
                 path.lineTo(x, y);
             }
 
-            g.setColour(colour.withAlpha(0.95f));
-            g.fillEllipse(x - 3.0f, y - 3.0f, 6.0f, 6.0f);
+            DAW::drawAutomationPoint(g, x, y, colour);
         }
 
         if (!started)
@@ -2115,13 +2115,8 @@ namespace ArrangementEditor
             g.setColour(colour.withAlpha(0.95f));
             g.strokePath(path, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-            g.setColour(juce::Colours::black.withAlpha(0.65f));
             for (auto p : visiblePoints)
-                g.fillEllipse(p.x - 4.0f, p.y - 4.0f, 8.0f, 8.0f);
-
-            g.setColour(colour.brighter(0.35f));
-            for (auto p : visiblePoints)
-                g.drawEllipse(p.x - 3.5f, p.y - 3.5f, 7.0f, 7.0f, 1.5f);
+                DAW::drawAutomationPoint(g, p.x, p.y, colour.brighter(0.35f));
         }
     }
 
@@ -6425,6 +6420,7 @@ namespace ArrangementEditor
                 m_automationManager->addPoint(trackId, param, first, 0.0f);
                 m_automationManager->addPoint(trackId, param, start, 0.0f);
                 m_automationManager->addPoint(trackId, param, last, 1.0f);
+                showAutomationLane(trackId, param);
             }
             repaint();
         };
@@ -7512,7 +7508,8 @@ namespace ArrangementEditor
 
         const juce::String engineClipId = mapped->second;
         return containerIt->second->hasLane(DAW::AutomationLaneCore::makeClipPitchParameterId(engineClipId))
-            || containerIt->second->hasLane(DAW::AutomationLaneCore::makeClipStretchParameterId(engineClipId));
+            || containerIt->second->hasLane(DAW::AutomationLaneCore::makeClipStretchParameterId(engineClipId))
+            || containerIt->second->hasLane(DAW::AutomationLaneCore::makeClipTapeStopParameterId(engineClipId));
     }
 
     void ArrangementViewCore::setPresetCurveVisible(const ArrangementClipModel* clip, bool visible)
@@ -7553,6 +7550,7 @@ namespace ArrangementEditor
 
         applyToLane(DAW::AutomationLaneCore::makeClipPitchParameterId(engineClipId));
         applyToLane(DAW::AutomationLaneCore::makeClipStretchParameterId(engineClipId));
+        applyToLane(DAW::AutomationLaneCore::makeClipTapeStopParameterId(engineClipId));
     }
 
     void ArrangementViewCore::togglePresetCurveVisibility(const ArrangementClipModel* clip)
