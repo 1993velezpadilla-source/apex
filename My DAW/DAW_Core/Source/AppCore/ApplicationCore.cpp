@@ -45,6 +45,43 @@ namespace
         file.appendText(line, false, false, "\n");
     }
 
+   #if JUCE_ANDROID
+    class MobileTuneOverlay final : public juce::Component
+    {
+    public:
+        explicit MobileTuneOverlay(std::unique_ptr<juce::Component> content)
+            : editor(std::move(content))
+        {
+            setAlwaysOnTop(true);
+            setOpaque(true);
+            addAndMakeVisible(*editor);
+            addAndMakeVisible(close);
+        }
+        void present(juce::Component& root)
+        {
+            root.addAndMakeVisible(*this);
+            parentSizeChanged();
+            orientation.acquireLandscape();
+            toFront(true);
+        }
+        void parentSizeChanged() override
+        {
+            if (auto* root = getParentComponent()) setBounds(root->getLocalBounds());
+        }
+        void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff10101a)); }
+        void resized() override
+        {
+            auto area = getLocalBounds();
+            close.setBounds(area.removeFromTop(34).removeFromRight(84));
+            editor->setBounds(area);
+        }
+        juce::TextButton close{"Close"};
+    private:
+        AndroidPluginFullscreen orientation;
+        std::unique_ptr<juce::Component> editor;
+    };
+   #endif
+
     class ApplicationCoreVocalTuneAdapter final : public apex::vocaltune::IApexTuneEngineAdapter
     {
     public:
@@ -119,19 +156,19 @@ namespace
         void showEditorWindow(std::unique_ptr<juce::Component> editor,
                               const juce::String& title) override
         {
+           #if JUCE_ANDROID
+            auto* window = dynamic_cast<juce::ResizableWindow*>(juce::Desktop::getInstance().getKioskModeComponent());
+            auto* root = window ? window->getContentComponent() : nullptr;
+            if (!root) { showError(title, "The APEX window is unavailable."); return; }
+            mobileEditor_ = std::make_unique<MobileTuneOverlay>(std::move(editor));
+            mobileEditor_->close.onClick = [this] { mobileEditor_.reset(); };
+            mobileEditor_->present(*root);
+           #else
             juce::DialogWindow::LaunchOptions opts;
             opts.content.setOwned(editor.release());
             opts.dialogTitle = title;
             opts.dialogBackgroundColour = juce::Colours::black;
             opts.escapeKeyTriggersCloseButton = true;
-           #if JUCE_ANDROID
-            opts.useNativeTitleBar = false;
-            auto* dialog = opts.create();
-            dialog->setTitleBarHeight(0);
-            auto orientation = std::make_shared<AndroidPluginFullscreen>();
-            dialog->enterModalState(true, juce::ModalCallbackFunction::create([orientation](int) {}), true);
-            orientation->toggle(*dialog);
-           #else
             opts.useNativeTitleBar = true;
             opts.resizable = true;
             opts.launchAsync();
@@ -154,6 +191,9 @@ namespace
         }
 
     private:
+       #if JUCE_ANDROID
+        std::unique_ptr<MobileTuneOverlay> mobileEditor_;
+       #endif
         ApplicationCore& owner_;
     };
 }
@@ -442,8 +482,8 @@ void ApplicationCore::shutdown()
     }
 
     // Shutdown in reverse order of initialization
+    vocalTuneEngineAdapter_.reset(); // closes the active editor while its session callbacks are valid
     vocalTuneIntegration_.reset();
-    vocalTuneEngineAdapter_.reset();
     audioEngine_.setVocalTuneIntegration(nullptr);
     vocalTuneThreadPool_.removeAllJobs(true, 5000);
     releaseAllPluginChainsForShutdown();

@@ -103,7 +103,7 @@ public:
         {
             const std::vector<juce::String> expectedTracks
             {
-                "Intro", "Hook / Coro", "Verso / Verse", "Adlibs", "Doubles",
+                "Instrumental / Beat", "Intro", "Hook / Coro", "Verso / Verse", "Adlibs", "Doubles",
                 "Harmonies", "Vocal FX", "Reverb", "Delay", "Pitch",
                 "Modulation", "Character", "Stereo", "Untitled"
             };
@@ -112,7 +112,7 @@ public:
                 "Vocal Bus", "Doubles Bus", "Adlibs Bus", "FX Bus", "Music Bus",
                 "Mix Bus", "Untitled Bus"
             };
-            expectEquals((int) QuickWorkflowRoleCatalog::trackRoles().size(), 14);
+            expectEquals((int) QuickWorkflowRoleCatalog::trackRoles().size(), 15);
             expectEquals((int) QuickWorkflowRoleCatalog::busRoles().size(), 7);
             for (size_t i = 0; i < expectedTracks.size(); ++i)
                 expectEquals(juce::String(QuickWorkflowRoleCatalog::trackRoles()[i].displayName), expectedTracks[i]);
@@ -122,7 +122,7 @@ public:
             const juce::String forbidden[] =
             {
                 "Drums", "Percs", "Kick", "Snare", "Hi-Hat", "808", "Sampler",
-                "Pattern", "Sequencer", "Drum Bus", "Beat Bus", "Instrumental / Beat"
+                "Pattern", "Sequencer", "Drum Bus", "Beat Bus"
             };
             for (const auto* item : QuickWorkflowRoleCatalog::allRoles())
                 for (const auto& name : forbidden)

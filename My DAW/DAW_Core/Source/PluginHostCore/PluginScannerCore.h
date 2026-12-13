@@ -50,6 +50,7 @@ public:
         seedNativePrecisionGateEntry();
         seedNativeTuneLiveEntry();
         seedNativePreampEntry();
+        seedNativeDeEsserEntry();
         browserFeed_.rebuildFromCache(cache_, knownPlugins_);
 
         PluginScanAuditLogCore::appendStartupTrace(
@@ -291,6 +292,7 @@ private:
         seedNativePrecisionGateEntry();
         seedNativeTuneLiveEntry();
         seedNativePreampEntry();
+        seedNativeDeEsserEntry();
 
         coordinator_.startScan(
             [progressCb](const PluginScanHostCoordinatorCore::ScanProgress& p)
@@ -387,6 +389,14 @@ private:
     void seedNativeReverieEntry()
     {
         APEX::Reverie::Processor prototype;
+        juce::PluginDescription description;
+        prototype.fillInPluginDescription(description);
+        cache_.cacheFromDescription(description);
+    }
+
+    void seedNativeDeEsserEntry()
+    {
+        APEX::DeEsser::Processor prototype;
         juce::PluginDescription description;
         prototype.fillInPluginDescription(description);
         cache_.cacheFromDescription(description);

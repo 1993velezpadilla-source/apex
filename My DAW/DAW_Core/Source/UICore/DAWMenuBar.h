@@ -72,6 +72,11 @@ public:
                              {"Reset Project...", nullptr} } }
         };
         addChildComponent(projectButton_);
+        addChildComponent(notepadButton_);
+        notepadButton_.onClick = [this] {
+            for (const auto& item : menus_.front().items)
+                if (item.label == "Songwriter Notepad" && item.action) { item.action(); return; }
+        };
         addChildComponent(settingsButton_);
         projectButton_.onClick = [this] { showPhoneMenu("Project"); };
         settingsButton_.onClick = [this] { showPhoneMenu("Settings"); };
@@ -84,6 +89,7 @@ public:
         if (phoneMode_ == phone) return;
         phoneMode_ = phone;
         projectButton_.setVisible(phone);
+        notepadButton_.setVisible(phone);
         settingsButton_.setVisible(phone);
         resized();
     }
@@ -259,9 +265,11 @@ public:
             for (auto& rect : menuRects_)
                 rect = {};
             auto row = getLocalBounds().reduced(6, 0);
-            const int slot = juce::jlimit(0, 104, (row.getWidth() - 70) / 2);
+            row.removeFromLeft(68);
+            const int slot = juce::jlimit(0, 96, row.getWidth() / 3);
             settingsButton_.setBounds(row.removeFromRight(slot));
-            projectButton_.setBounds(row.removeFromRight(slot));
+            notepadButton_.setBounds(row.removeFromRight(slot));
+            projectButton_.setBounds(row.removeFromLeft(slot));
         }
         brandSigil_.clear();  // geometry depends on height; rebuild on next paint
         repaint();
@@ -358,7 +366,7 @@ public:
      *  interactive — they act as the draggable caption region. */
     bool isInteractiveAt(juce::Point<int> p) const noexcept
     {
-        if (phoneMode_) return projectButton_.getBounds().contains(p) || settingsButton_.getBounds().contains(p);
+        if (phoneMode_) return projectButton_.getBounds().contains(p) || notepadButton_.getBounds().contains(p) || settingsButton_.getBounds().contains(p);
         if (findWindowControlAt(p) != WindowControlId::None)
             return true;
         for (const auto& r : menuRects_)
@@ -385,7 +393,8 @@ private:
         const auto& a = Theme::getInstance().apex;
         g.fillAll(a.color.deepestB);
         g.setColour(a.color.magenta);
-        g.setFont(juce::Font(juce::FontOptions(19.f, juce::Font::bold)));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xffffc8eb), 0, 8, a.color.magenta, 0, 33, false));
+        g.setFont(juce::Font(juce::FontOptions(21.f, juce::Font::bold | juce::Font::italic)).withExtraKerningFactor(.045f));
         g.drawText("APEX", getLocalBounds().reduced(10,0), juce::Justification::centredLeft);
         g.setColour(a.color.borderSoftB);
         g.fillRect(0, getHeight()-1, getWidth(), 1);
@@ -403,6 +412,13 @@ private:
             g.fillRoundedRectangle(b, 10.f);
             g.setColour(a.color.borderSoftA);
             g.drawRoundedRectangle(b.reduced(.5f), 10.f, 1.f);
+            if (b.getWidth() < 80.f || getName() == "Notepad")
+            {
+                g.setColour(a.color.textPrimary);
+                g.setFont(juce::Font(juce::FontOptions(13.f)));
+                g.drawFittedText(getName(), b.toNearestInt(), juce::Justification::centred, 1);
+                return;
+            }
             const auto c = b.removeFromLeft(juce::jmin(32.f,b.getWidth())).getCentre();
             const float x=c.x, y=c.y;
             g.setColour(a.color.textSecondary);
@@ -428,7 +444,7 @@ private:
             g.drawFittedText(getName(), b.toNearestInt().withTrimmedRight(4), juce::Justification::centredLeft,1);
         }
     };
-    HeaderButton projectButton_{"Project"}, settingsButton_{"Settings"};
+    HeaderButton projectButton_{"Project"}, settingsButton_{"Settings"}, notepadButton_{"Notepad"};
 
     void showPhoneMenu(const juce::String& page)
     {

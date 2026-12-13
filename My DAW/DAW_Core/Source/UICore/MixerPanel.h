@@ -1164,8 +1164,10 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
             }));
             menu.addItem("Send Pre/Post", bool(onPreFaderToggleRequested), false,
                          action([](MixerStrip& s) { s.preFaderBtn_.onClick(); }));
+           #if !JUCE_ANDROID && !JUCE_IOS
             if (onQuickSendToggleRequested)
                 menu.addItem("Quick Send", action([](MixerStrip& s) { s.onQuickSendToggleRequested(s.track_.getID()); }));
+           #endif
         }
         if (onTrackLensRequested)
             menu.addItem("Track Lens", action([](MixerStrip& s) { s.onTrackLensRequested(s.track_.getID()); }));

@@ -1308,9 +1308,11 @@ MainComponent::MainComponent()
             addChildComponent(*songwriter_);
         }
         auto area = getLocalBounds().reduced(8).withTrimmedTop(52).withTrimmedBottom(64);
-        songwriter_->setBounds(area.removeFromTop(juce::jmin(350, area.getHeight()))
-                                   .removeFromRight(juce::jmin(460, area.getWidth())));
+        songwriter_->setPhonePresentation(usesPhoneMixerPresentation());
         songwriter_->restoreIfMinimized();
+        if (usesPhoneMixerPresentation()) songwriter_->setBounds(getLocalBounds());
+        else songwriter_->setBounds(area.removeFromTop(juce::jmin(350, area.getHeight()))
+                                   .removeFromRight(juce::jmin(460, area.getWidth())));
         songwriter_->setVisible(true);
         songwriter_->toFront(false);
     });
@@ -6703,6 +6705,10 @@ bool MainComponent::deleteTrackOrFolder(const DAW::TrackID& trackId)
 
 void MainComponent::toggleQuickSendMode(const DAW::TrackID& sourceId)
 {
+   #if JUCE_ANDROID || JUCE_IOS
+    juce::ignoreUnused(sourceId);
+    return;
+   #endif
     if (sourceId.isEmpty())
         return;
 
@@ -7528,6 +7534,8 @@ void MainComponent::openQuickWorkflow(DAW::QuickWorkflowTab tab,
 
     juce::Component::SafePointer<MainComponent> safeThis(this);
     auto popup = std::make_unique<DAW::QuickWorkflowPopup>(*quickWorkflow_, effectiveSource);
+    popup->setSize(juce::jmin(popup->getWidth(), juce::jmax(1, getWidth() - 40)),
+                   juce::jmin(popup->getHeight(), juce::jmax(1, getHeight() - 58)));
     popup->onApply = [safeThis](DAW::QuickWorkflowTab workflowTab,
                                 std::vector<DAW::QuickWorkflowRequest> requests)
     {
@@ -7589,7 +7597,7 @@ void MainComponent::openQuickWorkflow(DAW::QuickWorkflowTab tab,
             self->resized();
         }
     };
-    juce::CallOutBox::launchAsynchronously(std::move(popup), anchor, nullptr);
+    juce::CallOutBox::launchAsynchronously(std::move(popup), getLocalArea(nullptr, anchor), this);
 }
 
 bool MainComponent::copyPluginBetweenTracks(const DAW::TrackID& srcTrack,
@@ -9541,7 +9549,9 @@ void MainComponent::resized()
     if (songwriter_ && songwriter_->isVisible())
     {
         const auto safe = getLocalBounds().reduced(8).withTrimmedTop(52).withTrimmedBottom(64);
-        if (!safe.isEmpty()) songwriter_->setBounds(songwriter_->getBounds().constrainedWithin(safe));
+        if (songwriter_->isPhoneBubble()) songwriter_->setBounds(songwriter_->getBounds().constrainedWithin(getLocalBounds()));
+        else if (usesPhoneMixerPresentation() && !songwriter_->isMinimized()) songwriter_->setBounds(getLocalBounds());
+        else if (!safe.isEmpty()) songwriter_->setBounds(songwriter_->getBounds().constrainedWithin(safe));
     }
     // ── One authoritative inner content rectangle ─────────────────────────
     // The top-level window shell (see MainWindow in Main.cpp) insets this
@@ -9598,8 +9608,8 @@ void MainComponent::resized()
     {
         // On regular phones, menus and the clock share the same 44-unit row.
         // Narrow split windows keep a separate readout row to preserve tap targets.
-        if (getWidth() >= 600)
-            landscapeReadouts = menuRow.removeFromRight(juce::jlimit(254, 360, getWidth() * 42 / 100));
+        if (getWidth() >= 640)
+            landscapeReadouts = menuRow.withTrimmedLeft(174).withTrimmedRight(202);
         else
             landscapeReadouts = area.removeFromTop(44);
     }

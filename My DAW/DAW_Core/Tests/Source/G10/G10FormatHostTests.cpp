@@ -248,8 +248,9 @@ public:
                     ++apexNativeCount;
             expect (scanner.getCache().hasCachedEntry ("APEX::PrecisionG"), "scanner seeded Precision G");
             expect (scanner.getCache().hasCachedEntry ("APEX::Preamp"), "scanner seeded native Preamp");
-            expectEquals (apexNativeCount, 10,
-                          "ten visible native effects");
+            expect(scanner.getCache().hasCachedEntry("APEX::DeEsser"));
+            expectEquals (apexNativeCount, 11,
+                          "eleven visible native effects");
             expect (scanner.getCache().getCount() >= 10, "other cached entries preserved");
         }
     }

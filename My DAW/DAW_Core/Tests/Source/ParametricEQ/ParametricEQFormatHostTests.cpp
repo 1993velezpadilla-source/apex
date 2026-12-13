@@ -99,9 +99,9 @@ private:
 
         juce::OwnedArray<juce::PluginDescription> descriptions;
         format->findAllTypesForFile (descriptions, Processor::kFileOrIdentifier);
-        expectEquals (descriptions.size(), 10,
+        expectEquals (descriptions.size(), 11,
                       "G10/EQ/Opto/Precision C/Limiter/Precision G/Delay/Reverie/Tune Live/Preamp visible; C4 hidden");
-        if (descriptions.size() == 10)
+        if (descriptions.size() == 11)
         {
             expectEquals (descriptions[0]->fileOrIdentifier,
                           juce::String ("APEX::G10"));
@@ -121,6 +121,10 @@ private:
             expectEquals (descriptions[8]->fileOrIdentifier,
                           juce::String (apex::v3::native::Processor::identifier));
             expectEquals (descriptions[9]->fileOrIdentifier, juce::String ("APEX::Preamp"));
+            expectEquals(descriptions[10]->fileOrIdentifier, juce::String("APEX::DeEsser"));
+            juce::String deEsserError;
+            auto deEsser = formats.getManager().createPluginInstance(*descriptions[10], 48000, 128, deEsserError);
+            expect(dynamic_cast<APEX::DeEsser::Processor*>(deEsser.get()) != nullptr, deEsserError);
             juce::String preampError;
             auto preamp = formats.getManager().createPluginInstance (*descriptions[9], 48000.0, 128, preampError);
             expect (preamp != nullptr, "native Preamp factory creation: " + preampError);

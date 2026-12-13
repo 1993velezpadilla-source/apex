@@ -11,7 +11,7 @@
 
 namespace ArrangementEditor
 {
-    class ArrangementRulerCore : public juce::Component
+    class ArrangementRulerCore : public juce::Component, private juce::Timer
     {
     public:
         ArrangementRulerCore(const TimelineZoomController& zoom);
@@ -47,6 +47,8 @@ namespace ArrangementEditor
         bool m_draggingLoop = false;
         juce::Point<int> m_dragStart;
 
+        void timerCallback() override;
+        void showRangeMenu();
         void drawGrid(juce::Graphics& g);
         void drawPlayhead(juce::Graphics& g);
         void drawLoopRegion(juce::Graphics& g);

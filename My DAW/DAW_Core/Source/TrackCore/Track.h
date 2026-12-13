@@ -152,7 +152,7 @@ public:
         notifyPropertyChanged();
     }
 
-    bool isMonitoring() const { return monitoring_.load(std::memory_order_relaxed); }
+    bool isMonitoring() const { return monitoringState_.isMonitoring(); }
     void setMonitoring(bool shouldBeMonitoring);
     
     // Level
@@ -387,7 +387,6 @@ private:
     TrackPolarityCore::TransitionState polarityTransition_;
     std::atomic<bool> armed_{false};
     std::atomic<int> recordMode_ { (int) TrackRecordMode::Dry };
-    std::atomic<bool> monitoring_{false};
     std::atomic<float> volume_{1.0f}; // 0.0 to ~+6 dB
     std::atomic<apex::automation::ParameterID> nativeVolumeAutomationID_ { apex::automation::kInvalidParameterID };
     std::atomic<apex::automation::ParameterID> nativePanAutomationID_ { apex::automation::kInvalidParameterID };

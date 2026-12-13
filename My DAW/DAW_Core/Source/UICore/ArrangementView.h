@@ -116,7 +116,13 @@ public:
         {
             const double rate = juce::jmax(1.0, core_->m_engineSampleRate);
             const auto first = (SamplePosition)std::llround(start * rate);
-            transport_.setLoopRange(first, juce::jmax(first + 1, (SamplePosition)std::llround(end * rate)));
+            rangeJustEdited_ = end > start;
+            if (end <= start)
+            {
+                transport_.setLooping(false);
+                transport_.setLoopRange(0, 0);
+            }
+            else transport_.setLoopRange(first, juce::jmax(first + 1, (SamplePosition)std::llround(end * rate)));
             if (onLoopRangeEdited) onLoopRangeEdited();
         };
         core_->onPlayheadMoved = [this](double timeSeconds)
@@ -1588,7 +1594,11 @@ void trackPropertyChanged(Track* track) override
             const double sr = juce::jmax(1.0, core_->m_engineSampleRate);
             const double playheadSeconds = (double)transport_.getPosition() / sr;
             const auto loop = transport_.getLoopRange();
-            core_->displayLoopRange(loop.first / sr, loop.second / sr);
+            const bool looping = transport_.isLooping();
+            if (looping) rangeJustEdited_ = false;
+            const bool highlight = looping || rangeJustEdited_;
+            core_->displayLoopRange(highlight ? loop.first / sr : -1.0,
+                                    highlight ? loop.second / sr : -1.0);
             core_->setPlayheadPosition(playheadSeconds);
             // Stereo peaks are published atomically by the real master audio
             // thread. Sample on the UI thread only: never allocate/lock or
@@ -2030,6 +2040,7 @@ void trackPropertyChanged(Track* track) override
     ApplicationState& state_;
     MarkerManager& markers_;
     TransportController& transport_;
+    bool rangeJustEdited_ = false;
     AudioFileManager* audioFiles_ = nullptr;
     AutomationManagerCore* automation_ = nullptr;
 

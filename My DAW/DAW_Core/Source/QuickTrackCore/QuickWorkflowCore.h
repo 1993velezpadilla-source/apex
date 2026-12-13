@@ -66,6 +66,7 @@ public:
     {
         static const std::vector<QuickTrackRole> roles =
         {
+            { "instrumental_beat", "Instrumental / Beat", "quick_tracks", QuickTrackKind::NormalTrack, "music_bus", "" },
             { "intro",     "Intro",       "quick_tracks", QuickTrackKind::NormalTrack, "vocal_bus",  "" },
             { "hook_coro", "Hook / Coro", "quick_tracks", QuickTrackKind::NormalTrack, "vocal_bus",  "" },
             { "verse",     "Verso / Verse", "quick_tracks", QuickTrackKind::NormalTrack, "vocal_bus",  "" },

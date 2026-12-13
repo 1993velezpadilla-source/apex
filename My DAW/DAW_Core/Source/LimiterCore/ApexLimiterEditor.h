@@ -135,7 +135,11 @@ public:
         for(int b=0;b<2;++b) banks_[static_cast<size_t>(b)]=snapshot();
         updateBankButtons();
         setResizable(true,true);
+        #if JUCE_ANDROID || JUCE_IOS
+        setResizeLimits(280,240,1840,1440);
+       #else
         setResizeLimits(820,520,1840,1080);
+       #endif
         setSize(1060,640);
         startTimerHz(30);
     }
@@ -163,6 +167,11 @@ public:
 
     void paint(juce::Graphics& g) override
     {
+        if (usesTouchLayout())
+        {
+            paintTouchLayout(g);
+            return;
+        }
         const int w=getWidth(),h=getHeight();
         const auto chart=chartBounds().toFloat();
         const auto meter=meterBounds().toFloat();
@@ -376,6 +385,11 @@ public:
 
     void resized() override
     {
+        if (usesTouchLayout())
+        {
+            layoutTouchControls();
+            return;
+        }
         const auto chart=chartBounds();
         const auto advance=advancedBounds();
         const int x=advance.getX(),y=advance.getY(),c=columnWidth();
@@ -419,6 +433,75 @@ public:
     }
 
 private:
+    bool usesTouchLayout() const noexcept { return getWidth() < 820 || getHeight() < 520; }
+
+    juce::Rectangle<int> touchPlot() const
+    {
+        auto area = getLocalBounds().reduced(6);
+        area.removeFromTop(32);
+        return area.removeFromTop(getHeight() > getWidth() ? getHeight()/4 : getHeight()/5);
+    }
+
+    void paintTouchLayout(juce::Graphics& g)
+    {
+        g.fillAll(juce::Colour(0xff131722));
+        label(g,"BUBBLEGUM LIMITER",8,3,getWidth()/2,27,14,0xfff393c4,true);
+        const auto plot = touchPlot().toFloat();
+        g.setColour(juce::Colour(0xff252938));
+        g.fillRoundedRectangle(plot,5);
+        const auto trace = [&](bool reduction)
+        {
+            juce::Path line;
+            for (int i=0; i<128; ++i)
+            {
+                const auto frame=processor_.displayFrame(127-i);
+                const float level = reduction ? frame.reduction / 24.f : -toDb(frame.output) / 60.f;
+                const float x = plot.getX() + plot.getWidth()*i/127.f;
+                const float y = plot.getY() + plot.getHeight()*juce::jlimit(0.f,1.f,level);
+                if (i==0) line.startNewSubPath(x,y); else line.lineTo(x,y);
+            }
+            g.setColour(juce::Colour(reduction ? 0xfff65393 : 0xff72a5cc));
+            g.strokePath(line,juce::PathStrokeType(1.5f));
+        };
+        trace(false);
+        trace(true);
+        label(g,"Output  "+juce::String(toDb(processor_.meterOutput()),1)+" dB    GR  "
+            +juce::String(processor_.meterReduction(),1)+" dB",plot.getX()+6,plot.getY()+1,
+            plot.getWidth()-12,17,11,0xfff6e4ef,true);
+        for (auto* control : {&gain_,&ceiling_,&lookahead_,&attack_,&release_,&link_,&releaseLink_})
+            label(g,control->getName(),control->getX(),control->getY()-13,
+                  control->getWidth(),13,10,0xffc8c5d4,true);
+        for (auto pair : {std::make_pair(&style_,"STYLE"), {&detector_,"ISP DETECTOR"},
+                          {&audioOs_,"AUDIO OS"},{&bits_,"BITS"},{&dither_,"DITHER"}})
+            label(g,pair.second,pair.first->getX(),pair.first->getY()-13,pair.first->getWidth(),13,10,0xffc8c5d4,true);
+    }
+
+    void layoutTouchControls()
+    {
+        auto area = getLocalBounds().reduced(5);
+        auto top = area.removeFromTop(28);
+        bypass_.setBounds(top.removeFromRight(76));
+        resetMeter_.setBounds(top.removeFromRight(50));
+        area = area.withTop(touchPlot().getBottom()+2);
+        auto switches = area.removeFromBottom(30);
+        juce::Component* buttons[] = {&bankA_, &bankB_, &copy_, &tp_, &unity_, &audition_, &dc_};
+        const int buttonWidth = switches.getWidth()/7;
+        for (auto* button : buttons) { button->setVisible(true); button->setBounds(switches.removeFromLeft(buttonWidth)); }
+        advanced_.setBounds({});
+        juce::Component* controls[] = {&gain_,&ceiling_,&style_,&lookahead_,&attack_,&release_,
+            &link_,&releaseLink_,&dither_,&bits_,&detector_,&audioOs_};
+        const int columns = getWidth()>getHeight() ? 6 : 3;
+        const int rows=12/columns;
+        for (int i=0;i<12;++i)
+        {
+            const auto box=juce::Rectangle<int>(area.getX()+area.getWidth()*(i%columns)/columns,
+                area.getY()+area.getHeight()*(i/columns)/rows,area.getWidth()/columns,area.getHeight()/rows);
+            controls[i]->setBounds(box.reduced(2).withTrimmedTop(13));
+        }
+        ceiling_.setSliderStyle(juce::Slider::LinearHorizontal);
+        ceiling_.setTextBoxStyle(juce::Slider::TextBoxBelow,false,60,16);
+    }
+
     using Snapshot=std::array<float,Count>;
     static float toDb(float value) noexcept
     {

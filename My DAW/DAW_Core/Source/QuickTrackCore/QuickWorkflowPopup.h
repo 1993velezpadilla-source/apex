@@ -254,7 +254,7 @@ public:
 
         g.setColour(a.color.textPrimary);
         g.setFont(Theme::getInstance().fonts.bold.withHeight(12.0f));
-        g.drawText(role_.displayName, 46, 0, juce::jmax(40, getWidth() - 230), getHeight(),
+        g.drawText(role_.displayName, 46, 0, juce::jmax(1, minusButton_.getX() - 48), getHeight(),
                    juce::Justification::centredLeft);
 
         g.setColour(a.color.textPrimary);
@@ -286,7 +286,8 @@ public:
         const int right = getWidth() - 6;
         colorButton_.setBounds(8, y, 28, h);
 
-        createButton_.setBounds(right - 76, y, 76, h);
+        const int createWidth = getWidth() < 370 ? 48 : 68;
+        createButton_.setBounds(right - createWidth, y, createWidth, h);
         trashButton_.setBounds(createButton_.getX() - 30, y, 28, h);
         plusButton_.setBounds(trashButton_.getX() - 30, y, 28, h);
         countBounds_ = juce::Rectangle<int>(plusButton_.getX() - 28, 0, 28, getHeight());
@@ -493,7 +494,7 @@ private:
                 lastSection = section;
                 y += kSectionH;
             }
-            card->setBounds(kPad, y, juce::jmax(280, getWidth() - 2 * kPad), kCardH);
+            card->setBounds(kPad, y, juce::jmax(1, getWidth() - 2 * kPad), kCardH);
             y += kCardH + kGap;
         }
         setSize(juce::jmax(1, getWidth()), juce::jmax(1, y + kPad));
@@ -834,8 +835,8 @@ public:
     std::function<void()> onCloseRequested;
     std::function<void()> onColorPickerRequested;
 
-    static constexpr int kWidth = 540;
-    static constexpr int kHeight = 620;
+    static constexpr int kWidth = 440;
+    static constexpr int kHeight = 450;
 
     void paint(juce::Graphics& g) override
     {

@@ -1088,7 +1088,7 @@ public:
         // A full Windows-grade MainComponent may do expensive startup work.
         // Returning from initialise() lets the Android activity render the
         // boot surface BEFORE touching that real original DAW component.
-        juce::Timer::callAfterDelay (350, [this]
+        juce::Timer::callAfterDelay (1450, [this]
         {
             if (mainWindow == nullptr)
                 return;

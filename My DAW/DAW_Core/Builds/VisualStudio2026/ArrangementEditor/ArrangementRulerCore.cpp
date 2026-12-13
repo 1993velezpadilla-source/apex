@@ -284,6 +284,26 @@ namespace ArrangementEditor
         g.drawRect(loopRect, 1.f);
     }
 
+    void ArrangementRulerCore::showRangeMenu()
+    {
+        juce::PopupMenu menu;
+        menu.addItem(1, "Remove loop range");
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+            [safe = juce::Component::SafePointer<ArrangementRulerCore>(this)](int result)
+            {
+                if (result == 1 && safe && safe->onLoopRegionChanged)
+                    safe->onLoopRegionChanged(0.0, 0.0);
+            });
+    }
+
+    void ArrangementRulerCore::timerCallback()
+    {
+        stopTimer();
+        if (m_cancelled || m_draggingLoop || m_pointer < 0) return;
+        m_pointer = -1;
+        showRangeMenu();
+    }
+
     void ArrangementRulerCore::mouseDown(const juce::MouseEvent& e)
     {
         if (m_pointer >= 0)
@@ -294,7 +314,10 @@ namespace ArrangementEditor
             repaint();
             return;
         }
-        if (e.mods.isPopupMenu()) return;
+        const auto time = xToTime(e.x);
+        const bool inside = m_loopEnd > m_loopStart && time >= m_loopStart && time <= m_loopEnd;
+        if (e.mods.isPopupMenu()) { if (inside) showRangeMenu(); return; }
+        if (inside && e.source.isTouch()) startTimer(520);
         m_pointer = e.source.getIndex();
         m_cancelled = m_draggingLoop = false;
         m_savedStart = m_loopStart;
@@ -328,6 +351,7 @@ namespace ArrangementEditor
     void ArrangementRulerCore::mouseUp(const juce::MouseEvent& e)
     {
         if (m_pointer != e.source.getIndex()) return;
+        stopTimer();
         mouseDrag(e);
         m_pointer = -1;
         if (!m_cancelled && m_draggingLoop && m_loopEnd > m_loopStart)

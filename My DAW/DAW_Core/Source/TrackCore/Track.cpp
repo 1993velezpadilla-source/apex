@@ -94,13 +94,14 @@ void Track::setPolarityInverted(bool inverted)
 
 void Track::setArmed(bool shouldBeArmed)
 {
-    armed_.store(shouldBeArmed, std::memory_order_relaxed);
+    const bool wasArmed = armed_.exchange(shouldBeArmed, std::memory_order_relaxed);
+    if (shouldBeArmed && !wasArmed)
+        monitoringState_.setMode(InputMonitorMode::On);
     notifyPropertyChanged();
 }
 
 void Track::setMonitoring(bool shouldBeMonitoring)
 {
-    monitoring_.store(shouldBeMonitoring, std::memory_order_relaxed);
     monitoringState_.setMode(shouldBeMonitoring ? InputMonitorMode::On : InputMonitorMode::Off);
     notifyPropertyChanged();
 }
@@ -174,7 +175,7 @@ juce::ValueTree Track::getState() const
     state.setProperty("polarityInverted", isPolarityInverted(), nullptr);
     state.setProperty(IDs::ARMED, armed_.load(std::memory_order_relaxed), nullptr);
     state.setProperty("recordMode", recordMode_.load(std::memory_order_relaxed), nullptr);
-    state.setProperty(IDs::MONITORING, monitoring_.load(std::memory_order_relaxed), nullptr);
+    state.setProperty(IDs::MONITORING, isMonitoring(), nullptr);
     state.setProperty(IDs::VOLUME, volume_.load(std::memory_order_relaxed), nullptr);
     state.setProperty(IDs::PAN, pan_.load(std::memory_order_relaxed), nullptr);
     state.setProperty(IDs::AUTOMATION_VISIBLE, automationVisible_.load(std::memory_order_relaxed), nullptr);
@@ -266,7 +267,6 @@ void Track::restoreState(const juce::ValueTree& state)
     recordMode_.store(savedRecordMode == (int) TrackRecordMode::PostFader
         ? (int) TrackRecordMode::PostFader : (int) TrackRecordMode::Dry,
         std::memory_order_relaxed);
-    monitoring_.store((bool)state.getProperty(IDs::MONITORING, false), std::memory_order_relaxed);
     volume_.store((float)state.getProperty(IDs::VOLUME, 1.0f), std::memory_order_relaxed);
     pan_.store((float)state.getProperty(IDs::PAN, 0.0f), std::memory_order_relaxed);
     automationVisible_.store((bool)state.getProperty(IDs::AUTOMATION_VISIBLE, false), std::memory_order_relaxed);
@@ -307,10 +307,11 @@ void Track::restoreState(const juce::ValueTree& state)
     if (isMaster_)
         polarityInverted_.store(false, std::memory_order_relaxed);
 
-    if (state.hasProperty("inputMonitorMode"))
-        monitoringState_.setMode((InputMonitorMode)(int) state.getProperty("inputMonitorMode", (int) InputMonitorMode::Off));
-    else if (monitoring_.load(std::memory_order_relaxed))
-        monitoringState_.setMode(InputMonitorMode::On);
+    const bool oldMonitorButton = (bool) state.getProperty(IDs::MONITORING, false);
+    const auto mode = (InputMonitorMode)(int) state.getProperty("inputMonitorMode",
+        (int)(oldMonitorButton ? InputMonitorMode::On : InputMonitorMode::Off));
+    const bool enabled = mode == InputMonitorMode::On || (mode == InputMonitorMode::Auto && isArmed());
+    monitoringState_.setMode(enabled ? InputMonitorMode::On : InputMonitorMode::Off);
     if (state.hasProperty("inputTrimDb"))
         inputTrim_.setTargetGainDb((float) state.getProperty("inputTrimDb", 0.0f));
     inputMeter_.setVuReferenceDb((float) state.getProperty("trimVuReferenceDb", -18.0f));

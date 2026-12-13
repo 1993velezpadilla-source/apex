@@ -18,16 +18,22 @@ public:
         }
         else
         {
-            auto& desktop = juce::Desktop::getInstance();
-            if (users++ == 0)
-            {
-                previous = desktop.getOrientationsEnabled();
-                desktop.setOrientationsEnabled (juce::Desktop::rotatedClockwise
-                                              | juce::Desktop::rotatedAntiClockwise);
-            }
-            active = true;
+            acquireLandscape();
             window.setFullScreen (true);
         }
+    }
+
+    void acquireLandscape()
+    {
+        if (active) return;
+        auto& desktop = juce::Desktop::getInstance();
+        if (users++ == 0)
+        {
+            previous = desktop.getOrientationsEnabled();
+            desktop.setOrientationsEnabled (juce::Desktop::rotatedClockwise
+                                  | juce::Desktop::rotatedAntiClockwise);
+        }
+        active = true;
     }
 
     void leave (juce::ResizableWindow& window)

@@ -23,9 +23,7 @@ enum class InputMonitorMode
  */
 struct TrackMonitoringStateModel
 {
-    // Auto = professional default (Logic/Cubase/Pro Tools behaviour):
-    // arming a track lets you hear yourself immediately; disarming goes silent.
-    std::atomic<int>  monitorMode   { (int)InputMonitorMode::Auto };
+    std::atomic<int>  monitorMode   { (int)InputMonitorMode::Off };
     std::atomic<bool> inputFxActive { false };
 
     InputMonitorMode getMode() const noexcept
