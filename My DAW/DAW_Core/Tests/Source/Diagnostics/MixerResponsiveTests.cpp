@@ -1665,7 +1665,7 @@ public:
             visual.setSize(horizontal ? 100 : 12, horizontal ? 12 : 100);
             visual.setLevels(0.75f, 0.0f);
             visual.tick();
-            juce::Image pixels(juce::Image::ARGB, visual.getWidth(), visual.getHeight(), true);
+            juce::Image pixels(juce::Image::ARGB, visual.getWidth(), visual.getHeight(), true, juce::SoftwareImageType{});
             juce::Graphics graphics(pixels);
             visual.paint(graphics);
             const auto leftSample = horizontal ? pixels.getPixelAt(1, 2) : pixels.getPixelAt(4, 94);
@@ -1692,14 +1692,15 @@ public:
                     visual.setSize(horizontal ? 500 : 12, horizontal ? 12 : 500);
                     visual.setLevel(juce::Decibels::decibelsToGain(db));
                     visual.tick();
-                    juce::Image pixels(juce::Image::ARGB, visual.getWidth(), visual.getHeight(), true);
+                    juce::Image pixels(juce::Image::ARGB, visual.getWidth(), visual.getHeight(), true, juce::SoftwareImageType{});
                     juce::Graphics graphics(pixels);
                     visual.paint(graphics);
                     int cyan = 0, amber = 0, red = 0;
+                    const juce::Image::BitmapData bitmap(pixels, juce::Image::BitmapData::readOnly);
                     for (int y = 0; y < pixels.getHeight(); ++y)
                         for (int x = 0; x < pixels.getWidth(); ++x)
                         {
-                            const auto rgb = pixels.getPixelAt(x, y).getARGB();
+                            const auto rgb = bitmap.getPixelColour(x, y).getARGB();
                             if (rgb == 0xff22e7ee) ++cyan;
                             if (rgb == 0xffffbf47) ++amber;
                             if (rgb == 0xffff3b30) ++red;
