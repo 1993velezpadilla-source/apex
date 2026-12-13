@@ -3829,197 +3829,202 @@ public:
         : juce::UnitTest("playlist.pitch.startup.prepared.group.admission.timing","APEX.Arrangement") {}
     void runTest() override
     {
+        using Core=ArrangementEditor::ClipIndependentPitchCore;
+        for(int rate:{44100,48000}){
+            {PlaylistReusableGroupProof<Core,4> group;exercise(group,rate);}
+            {PlaylistReusableGroupProof<Core,8> group;exercise(group,rate);}
+        }
+    }
+
+private:
+    // Explicit member template: array extents must not depend on captured
+    // locals in nested generic lambdas (MSVC C2975).
+    template<std::size_t lanes>
+    void exercise(PlaylistReusableGroupProof<ArrangementEditor::ClipIndependentPitchCore,lanes>& group,int rate)
+    {
         using namespace ArrangementEditor;
         using Core=ClipIndependentPitchCore;
+        using Group=PlaylistReusableGroupProof<Core,lanes>;
+        using Bank=typename Group::Bank;
+        using Keys=typename Group::Keys;
+        using Result=typename Group::Result;
         using Clock=std::chrono::steady_clock;
-        constexpr int frames=128, epochs=3, pairs=40, total=epochs*pairs;
+        static constexpr int frames=128, epochs=3, pairs=40, total=epochs*pairs;
         const auto us=[](auto a,auto b){return std::chrono::duration<double,std::micro>(b-a).count();};
         const auto tail=[](const auto& a){
             auto sorted=a;std::sort(sorted.begin(),sorted.end());
             const auto n=sorted.size();
             return std::array<double,2>{sorted[(95*n+99)/100-1],sorted[(99*n+99)/100-1]};
         };
-        const auto exercise=[&](auto& group,int rate)
+        beginTest("Native prepared group admission "+juce::String(rate)+"/128/"+juce::String(int(lanes)));
+        Bank oracle{},live{};
+        for(std::size_t k=0;k<lanes;++k)
         {
-            using Group=std::decay_t<decltype(group)>;
-            using Bank=typename Group::Bank;
-            using Keys=typename Group::Keys;
-            using Result=typename Group::Result;
-            constexpr auto lanes=std::tuple_size<Bank>::value;
-            beginTest("Native prepared group admission "+juce::String(rate)+"/128/"+juce::String(int(lanes)));
-            Bank oracle{},live{};
+            oracle[k]=std::make_unique<Core>();live[k]=std::make_unique<Core>();
+            auto& candidate=group.setupCandidate(k);candidate=std::make_unique<Core>();
+            for(auto* c:{oracle[k].get(),live[k].get(),candidate.get()})c->prepare(rate,512,2);
+        }
+        const auto length=std::size_t(oracle[0]->maxInputPreRollSamples()+5120);
+        std::vector<float> left(length),right(length);
+        for(std::size_t j=0;j<length;++j){
+            left[j]=float(0.19*std::sin(double(j)*0.037));
+            right[j]=float(0.11*std::cos(double(j)*0.061));
+        }
+        std::array<std::array<std::array<float,frames>,2>,lanes> a{},b{};
+        std::array<std::array<float,frames>,lanes> ramps{};
+        std::array<ClipPitchProcessParams,lanes> params{};
+        std::array<int,lanes> leads{};
+        std::array<double,total> baseline{},callback{},preparation{},combined{},commit{};
+        int failures=0,compared=0,accepted=0,swaps=0;
+        const auto compare=[&](std::size_t k){
+            for(int ch=0;ch<2;++ch)for(int j=0;j<frames;++j){
+                ++compared;
+                if(!std::isfinite(a[k][ch][j])||!std::isfinite(b[k][ch][j])||a[k][ch][j]!=b[k][ch][j])++failures;
+            }
+            if(oracle[k]->activeInputLeadSamples()!=live[k]->activeInputLeadSamples()
+               ||oracle[k]->latencySamples()!=live[k]->latencySamples()
+               ||oracle[k]->getCurrentPitchFactor()!=live[k]->getCurrentPitchFactor())++failures;
+        };
+        const auto valid=[&](std::size_t k,const Core& c) noexcept {
+            return c.activeInputLeadSamples()==leads[k]&&leads[k]>0
+                &&c.requiredStartupPreRollSamples(params[k].stretchRatio)==0;
+        };
+        for(int i=0;i<total;++i)
+        {
+            const auto gen=std::uint64_t(i+1);
+            const auto offset=(i*17)%128;
+            const float* input[]{left.data()+offset,right.data()+offset};
+            Keys keys{};
+            std::array<Core*,lanes> previous{},candidate{};
             for(std::size_t k=0;k<lanes;++k)
             {
-                oracle[k]=std::make_unique<Core>();live[k]=std::make_unique<Core>();
-                auto& candidate=group.setupCandidate(k);candidate=std::make_unique<Core>();
-                for(auto* c:{oracle[k].get(),live[k].get(),candidate.get()})c->prepare(rate,512,2);
-            }
-            const auto length=std::size_t(oracle[0]->maxInputPreRollSamples()+5120);
-            std::vector<float> left(length),right(length);
-            for(std::size_t j=0;j<length;++j){
-                left[j]=float(0.19*std::sin(double(j)*0.037));
-                right[j]=float(0.11*std::cos(double(j)*0.061));
-            }
-            std::array<std::array<std::array<float,frames>,2>,lanes> a{},b{};
-            std::array<std::array<float,frames>,lanes> ramps{};
-            std::array<ClipPitchProcessParams,lanes> params{};
-            std::array<int,lanes> leads{};
-            std::array<double,total> baseline{},callback{},preparation{},combined{},commit{};
-            int failures=0,compared=0,accepted=0,swaps=0;
-            const auto compare=[&](std::size_t k){
-                for(int ch=0;ch<2;++ch)for(int j=0;j<frames;++j){
-                    ++compared;
-                    if(!std::isfinite(a[k][ch][j])||!std::isfinite(b[k][ch][j])||a[k][ch][j]!=b[k][ch][j])++failures;
+                previous[k]=live[k].get();oracle[k]->reset();
+                ClipPitchProcessParams p;
+                p.sampleRate=rate;p.channels=2;
+                p.pitchSemitones=k%4==1?0.0:(i%2==0?3.0:-2.0);
+                p.stretchRatio=k%4==1||k%4==2?1.25:1.0;
+                if(k%4==3){
+                    for(int j=0;j<frames;++j)ramps[k][j]=float(p.pitchSemitones)+0.01f*j;
+                    p.pitchRampData=ramps[k].data();p.pitchRampLength=frames;
                 }
-                if(oracle[k]->activeInputLeadSamples()!=live[k]->activeInputLeadSamples()
-                   ||oracle[k]->latencySamples()!=live[k]->latencySamples()
-                   ||oracle[k]->getCurrentPitchFactor()!=live[k]->getCurrentPitchFactor())++failures;
-            };
-            const auto valid=[&](std::size_t k,const Core& c) noexcept {
-                return c.activeInputLeadSamples()==leads[k]&&leads[k]>0
-                    &&c.requiredStartupPreRollSamples(params[k].stretchRatio)==0;
-            };
-            for(int i=0;i<total;++i)
-            {
-                const auto gen=std::uint64_t(i+1);
-                const auto offset=(i*17)%128;
-                const float* input[]{left.data()+offset,right.data()+offset};
-                Keys keys{};
-                std::array<Core*,lanes> previous{},candidate{};
-                for(std::size_t k=0;k<lanes;++k)
-                {
-                    previous[k]=live[k].get();oracle[k]->reset();
-                    ClipPitchProcessParams p;
-                    p.sampleRate=rate;p.channels=2;
-                    p.pitchSemitones=k%4==1?0.0:(i%2==0?3.0:-2.0);
-                    p.stretchRatio=k%4==1||k%4==2?1.25:1.0;
-                    if(k%4==3){
-                        for(int j=0;j<frames;++j)ramps[k][j]=float(p.pitchSemitones)+0.01f*j;
-                        p.pitchRampData=ramps[k].data();p.pitchRampLength=frames;
-                    }
-                    p.directBuffersForTests=true;p.reuseResetScratchClearForTests=true;
-                    p.startupPreRollSamples=oracle[k]->requiredStartupPreRollSamples(p.stretchRatio);
-                    if(p.startupPreRollSamples<=0){expect(false);return;}
-                    params[k]=p;keys[k]={gen,k+1,1,gen,gen,offset};
-                }
-                const auto conventional=[&](){
-                    const auto start=Clock::now();
-                    for(std::size_t k=0;k<lanes;++k){
-                        float* dst[]{a[k][0].data(),a[k][1].data()};
-                        oracle[k]->processBlock(input,dst,2,frames,params[k]);
-                    }
-                    baseline[i]=us(start,Clock::now());
-                };
-                const auto prepared=[&](){
-                    const auto admissionStart=Clock::now();
-                    if(!group.begin(gen))return false;
-                    if(gen>1&&group.tryBegin(0,gen-1)!=nullptr)return false;
-                    for(std::size_t k=0;k<lanes;++k){
-                        candidate[k]=group.tryBegin(k,gen);
-                        if(!candidate[k])return false;
-                    }
-                    const auto admissionEnd=Clock::now();
-                    for(auto* c:candidate)c->reset(); // excluded equally
-                    const auto prepStart=Clock::now();
-                    for(std::size_t k=0;k<lanes;++k){
-                        leads[k]=candidate[k]->prepareStartupSeekForTests(input,2,params[k]);
-                        const bool ok=leads[k]==params[k].startupPreRollSamples&&leads[k]>0;
-                        group.finish(k,gen,keys[k],ok);
-                        if(!ok)return false;
-                    }
-                    const auto boundary=Clock::now();
-                    if(group.tryCommit(live,keys,valid)!=Result::Accepted)return false;
-                    const auto afterCommit=Clock::now();
-                    for(std::size_t k=0;k<lanes;++k){
-                        const float* src[]{input[0]+leads[k],input[1]+leads[k]};
-                        float* dst[]{b[k][0].data(),b[k][1].data()};
-                        live[k]->processBlock(src,dst,2,frames,params[k]);
-                    }
-                    const auto end=Clock::now();
-                    commit[i]=us(boundary,afterCommit);
-                    callback[i]=us(boundary,end);
-                    preparation[i]=us(admissionStart,admissionEnd)+us(prepStart,boundary);
-                    combined[i]=preparation[i]+callback[i];
-                    return true;
-                };
-                if((i+i/pairs)%2==0){conventional();if(!prepared()){expect(false);return;}}
-                else {if(!prepared()){expect(false);return;}conventional();}
-                ++accepted;
-                if(!group.drained()||group.tryCommit(live,keys,valid)!=Result::Spent)++failures;
-                for(std::size_t k=0;k<lanes;++k)
-                {
-                    if(live[k].get()!=candidate[k]||live[k].get()==previous[k])++failures;
-                    else ++swaps;
-                    compare(k);
-                    auto p=params[k];p.startupPreRollSamples=0;
-                    const int advance=int(std::llround(double(frames)/p.stretchRatio));
-                    const float* next[]{input[0]+leads[k]+advance,input[1]+leads[k]+advance};
-                    float* ao[]{a[k][0].data(),a[k][1].data()};
-                    float* bo[]{b[k][0].data(),b[k][1].data()};
-                    oracle[k]->processBlock(next,ao,2,frames,p);
-                    live[k]->processBlock(next,bo,2,frames,p);
-                    compare(k);
-                }
+                p.directBuffersForTests=true;p.reuseResetScratchClearForTests=true;
+                p.startupPreRollSamples=oracle[k]->requiredStartupPreRollSamples(p.stretchRatio);
+                if(p.startupPreRollSamples<=0){expect(false);return;}
+                params[k]=p;keys[k]={gen,k+1,1,gen,gen,offset};
             }
-            // Explicit rejected generations: no owner bank mutation.
-            // The prior reusable-group suite exercises real worker cancellation.
-            int rejected=0;
-            for(int route=0;route<2;++route){
-                const auto gen=std::uint64_t(total+route+1);
-                Keys keys{};std::array<Core*,lanes> previous{};
+            const auto conventional=[&](){
+                const auto start=Clock::now();
                 for(std::size_t k=0;k<lanes;++k){
-                    keys[k]={gen,k+1,1,gen,gen,0};previous[k]=live[k].get();
+                    float* dst[]{a[k][0].data(),a[k][1].data()};
+                    oracle[k]->processBlock(input,dst,2,frames,params[k]);
                 }
-                if(!group.begin(gen)){expect(false);return;}
-                const float* input[]{left.data(),right.data()};
+                baseline[i]=us(start,Clock::now());
+            };
+            const auto prepared=[&](){
+                const auto admissionStart=Clock::now();
+                if(!group.begin(gen))return false;
+                if(gen>1&&group.tryBegin(0,gen-1)!=nullptr)return false;
                 for(std::size_t k=0;k<lanes;++k){
-                    if(route==0&&k==lanes-1)break;
-                    auto* c=group.tryBegin(k,gen);if(!c){expect(false);return;}
-                    c->reset();
-                    leads[k]=c->prepareStartupSeekForTests(input,2,params[k]);
-                    auto key=keys[k];if(route==1&&k==lanes-1)++key.parameterRevision;
+                    candidate[k]=group.tryBegin(k,gen);
+                    if(!candidate[k])return false;
+                }
+                const auto admissionEnd=Clock::now();
+                for(auto* c:candidate)c->reset(); // excluded equally
+                const auto prepStart=Clock::now();
+                for(std::size_t k=0;k<lanes;++k){
+                    leads[k]=candidate[k]->prepareStartupSeekForTests(input,2,params[k]);
                     const bool ok=leads[k]==params[k].startupPreRollSamples&&leads[k]>0;
-                    group.finish(k,gen,key,ok);
-                    if(!ok){expect(false);return;}
+                    group.finish(k,gen,keys[k],ok);
+                    if(!ok)return false;
                 }
-                const auto expected=route==0?Result::Missing:Result::Invalid;
-                if(group.tryCommit(live,keys,valid)==expected)++rejected;else ++failures;
-                if(!group.drained()||group.tryCommit(live,keys,valid)!=Result::Spent)++failures;
-                for(std::size_t k=0;k<lanes;++k)if(previous[k]!=live[k].get())++failures;
-            }
-            const auto report=[&](int epoch,const auto& aa,const auto& bb,const auto& cc,const auto& dd,const auto& ee){
-                const auto x=tail(aa),y=tail(bb),z=tail(cc),w=tail(dd),v=tail(ee);
-                expect(x[0]>=0&&x[0]<=x[1]&&y[0]>=0&&y[0]<=y[1]&&z[0]>=0&&z[0]<=z[1]
-                    &&w[0]>=0&&w[0]<=w[1]&&v[0]>=0&&v[0]<=v[1]);
-                logMessage("[PLAYLIST-PREPARED-GROUP-ADMISSION] rate="+juce::String(rate)
-                    +" block=128 lanes="+juce::String(int(lanes))+" epoch="+juce::String(epoch)
-                    +" pairs="+juce::String(int(aa.size()))
-                    +" inline_p95_us="+juce::String(x[0],3)+" inline_p99_us="+juce::String(x[1],3)
-                    +" callback_p95_us="+juce::String(y[0],3)+" callback_p99_us="+juce::String(y[1],3)
-                    +" prep_p95_us="+juce::String(z[0],3)+" prep_p99_us="+juce::String(z[1],3)
-                    +" combined_p95_us="+juce::String(w[0],3)+" combined_p99_us="+juce::String(w[1],3)
-                    +" commit_p95_us="+juce::String(v[0],3)+" commit_p99_us="+juce::String(v[1],3));
+                const auto boundary=Clock::now();
+                if(group.tryCommit(live,keys,valid)!=Result::Accepted)return false;
+                const auto afterCommit=Clock::now();
+                for(std::size_t k=0;k<lanes;++k){
+                    const float* src[]{input[0]+leads[k],input[1]+leads[k]};
+                    float* dst[]{b[k][0].data(),b[k][1].data()};
+                    live[k]->processBlock(src,dst,2,frames,params[k]);
+                }
+                const auto end=Clock::now();
+                commit[i]=us(boundary,afterCommit);
+                callback[i]=us(boundary,end);
+                preparation[i]=us(admissionStart,admissionEnd)+us(prepStart,boundary);
+                combined[i]=preparation[i]+callback[i];
+                return true;
             };
-            for(int epoch=0;epoch<epochs;++epoch){
-                std::array<double,pairs> aa{},bb{},cc{},dd{},ee{};
-                for(int j=0;j<pairs;++j){
-                    const int i=epoch*pairs+j;
-                    aa[j]=baseline[i];bb[j]=callback[i];cc[j]=preparation[i];dd[j]=combined[i];ee[j]=commit[i];
-                }
-                report(epoch,aa,bb,cc,dd,ee);
+            if((i+i/pairs)%2==0){conventional();if(!prepared()){expect(false);return;}}
+            else {if(!prepared()){expect(false);return;}conventional();}
+            ++accepted;
+            if(!group.drained()||group.tryCommit(live,keys,valid)!=Result::Spent)++failures;
+            for(std::size_t k=0;k<lanes;++k)
+            {
+                if(live[k].get()!=candidate[k]||live[k].get()==previous[k])++failures;
+                else ++swaps;
+                compare(k);
+                auto p=params[k];p.startupPreRollSamples=0;
+                const int advance=int(std::llround(double(frames)/p.stretchRatio));
+                const float* next[]{input[0]+leads[k]+advance,input[1]+leads[k]+advance};
+                float* ao[]{a[k][0].data(),a[k][1].data()};
+                float* bo[]{b[k][0].data(),b[k][1].data()};
+                oracle[k]->processBlock(next,ao,2,frames,p);
+                live[k]->processBlock(next,bo,2,frames,p);
+                compare(k);
             }
-            report(-1,baseline,callback,preparation,combined,commit);
-            expectEquals(accepted,total);expectEquals(swaps,total*int(lanes));
-            expectEquals(compared,total*int(lanes)*frames*4);expectEquals(rejected,2);expectEquals(failures,0);
-            logMessage("[PLAYLIST-PREPARED-GROUP-ADMISSION-PCM] rate="+juce::String(rate)
-                +" block=128 lanes="+juce::String(int(lanes))+" accepted="+juce::String(accepted)
-                +" swaps="+juce::String(swaps)+" rejected="+juce::String(rejected)
-                +" compared="+juce::String(compared)+" failures="+juce::String(failures));
-        };
-        for(int rate:{44100,48000}){
-            {PlaylistReusableGroupProof<Core,4> group;exercise(group,rate);}
-            {PlaylistReusableGroupProof<Core,8> group;exercise(group,rate);}
         }
+        // Explicit rejected generations: no owner bank mutation.
+        // The prior reusable-group suite exercises real worker cancellation.
+        int rejected=0;
+        for(int route=0;route<2;++route){
+            const auto gen=std::uint64_t(total+route+1);
+            Keys keys{};std::array<Core*,lanes> previous{};
+            for(std::size_t k=0;k<lanes;++k){
+                keys[k]={gen,k+1,1,gen,gen,0};previous[k]=live[k].get();
+            }
+            if(!group.begin(gen)){expect(false);return;}
+            const float* input[]{left.data(),right.data()};
+            for(std::size_t k=0;k<lanes;++k){
+                if(route==0&&k==lanes-1)break;
+                auto* c=group.tryBegin(k,gen);if(!c){expect(false);return;}
+                c->reset();
+                leads[k]=c->prepareStartupSeekForTests(input,2,params[k]);
+                auto key=keys[k];if(route==1&&k==lanes-1)++key.parameterRevision;
+                const bool ok=leads[k]==params[k].startupPreRollSamples&&leads[k]>0;
+                group.finish(k,gen,key,ok);
+                if(!ok){expect(false);return;}
+            }
+            const auto expected=route==0?Result::Missing:Result::Invalid;
+            if(group.tryCommit(live,keys,valid)==expected)++rejected;else ++failures;
+            if(!group.drained()||group.tryCommit(live,keys,valid)!=Result::Spent)++failures;
+            for(std::size_t k=0;k<lanes;++k)if(previous[k]!=live[k].get())++failures;
+        }
+        const auto report=[&](int epoch,const auto& aa,const auto& bb,const auto& cc,const auto& dd,const auto& ee){
+            const auto x=tail(aa),y=tail(bb),z=tail(cc),w=tail(dd),v=tail(ee);
+            expect(x[0]>=0&&x[0]<=x[1]&&y[0]>=0&&y[0]<=y[1]&&z[0]>=0&&z[0]<=z[1]
+                &&w[0]>=0&&w[0]<=w[1]&&v[0]>=0&&v[0]<=v[1]);
+            logMessage("[PLAYLIST-PREPARED-GROUP-ADMISSION] rate="+juce::String(rate)
+                +" block=128 lanes="+juce::String(int(lanes))+" epoch="+juce::String(epoch)
+                +" pairs="+juce::String(int(aa.size()))
+                +" inline_p95_us="+juce::String(x[0],3)+" inline_p99_us="+juce::String(x[1],3)
+                +" callback_p95_us="+juce::String(y[0],3)+" callback_p99_us="+juce::String(y[1],3)
+                +" prep_p95_us="+juce::String(z[0],3)+" prep_p99_us="+juce::String(z[1],3)
+                +" combined_p95_us="+juce::String(w[0],3)+" combined_p99_us="+juce::String(w[1],3)
+                +" commit_p95_us="+juce::String(v[0],3)+" commit_p99_us="+juce::String(v[1],3));
+        };
+        for(int epoch=0;epoch<epochs;++epoch){
+            std::array<double,pairs> aa{},bb{},cc{},dd{},ee{};
+            for(int j=0;j<pairs;++j){
+                const int i=epoch*pairs+j;
+                aa[j]=baseline[i];bb[j]=callback[i];cc[j]=preparation[i];dd[j]=combined[i];ee[j]=commit[i];
+            }
+            report(epoch,aa,bb,cc,dd,ee);
+        }
+        report(-1,baseline,callback,preparation,combined,commit);
+        expectEquals(accepted,total);expectEquals(swaps,total*int(lanes));
+        expectEquals(compared,total*int(lanes)*frames*4);expectEquals(rejected,2);expectEquals(failures,0);
+        logMessage("[PLAYLIST-PREPARED-GROUP-ADMISSION-PCM] rate="+juce::String(rate)
+            +" block=128 lanes="+juce::String(int(lanes))+" accepted="+juce::String(accepted)
+            +" swaps="+juce::String(swaps)+" rejected="+juce::String(rejected)
+            +" compared="+juce::String(compared)+" failures="+juce::String(failures));
     }
 };
 static PlaylistPreparedGroupAdmissionTimingTests playlistPreparedGroupAdmissionTimingTests;
