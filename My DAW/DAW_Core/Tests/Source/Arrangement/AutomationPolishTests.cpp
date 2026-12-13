@@ -6,6 +6,7 @@
 #include "../../../Source/Automation/AutomationParameterKeyCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/AutomationUndoRedoCore.h"
 #include "../../../Source/UICore/ClipPropertiesWindow.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/AutomationLaneComponent.h"
 #include <cmath>
 #include <vector>
 
@@ -65,6 +66,33 @@ public:
         beginTest("Clip preview gestures select visible dots in two dimensions and preserve preset shapes");
         testPreviewPointGestures();
         undoManager.clear();
+
+        beginTest("Draw and Eraser edit the automation overlay with a single click");
+        {
+            DAW::AutomationManagerCore manager;
+            DAW::AutomationUIHelper helper(manager);
+            const DAW::TrackID track("preset-track");
+            const auto parameter = DAW::AutomationLaneCore::makeClipPitchParameterId("preset-clip");
+            DAW::AutomationLaneComponent overlay(helper, track, parameter);
+            overlay.setSize(320, 80);
+            overlay.setSamplesPerPixel(10);
+            const auto now = juce::Time::getCurrentTime();
+            const juce::Point<float> click(30.f, 40.f);
+            auto event = juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), click,
+                juce::ModifierKeys::leftButtonModifier, 1, 0, 0, 0, 0, &overlay, &overlay, now, click, now, 1, false);
+            auto& lane = helper.getOrCreateLane(track, parameter);
+            overlay.setPointTools(true, false);
+            overlay.mouseDown(event);
+            overlay.mouseUp(event);
+            expectEquals((int)lane.points.size(), 1);
+            overlay.setPointTools(false, true);
+            overlay.mouseDown(event);
+            overlay.mouseUp(event);
+            expect(lane.points.empty());
+            undoManager.undo();
+            expectEquals((int)lane.points.size(), 1);
+            undoManager.clear();
+        }
 
         beginTest("A.interpolation-deterministic-and-bounded");
         testInterpolation();

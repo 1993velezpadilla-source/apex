@@ -3769,6 +3769,9 @@ namespace ArrangementEditor
     void ArrangementViewCore::activeToolChanged(EditorTool newTool)
     {
         cancelOutstandingClipEdits();
+        for (const auto& entry : m_automationContainers)
+            if (entry.second)
+                entry.second->setPointTools(newTool == EditorTool::Draw, newTool == EditorTool::Eraser);
         DBG("[ArrangementView] Active tool changed to: " << toolName(newTool));
         setMouseCursorForActiveTool();
         repaint();
@@ -10485,6 +10488,8 @@ void ArrangementViewCore::updateAutomationLayout(bool restack)
         container->setBounds(laneBounds.getX(), y, laneBounds.getWidth(), height);
         if (restack)
             container->toFront(false);
+        const auto tool = m_toolState.getActiveTool();
+        container->setPointTools(tool == EditorTool::Draw, tool == EditorTool::Eraser);
         container->setSamplesPerPixel(juce::jmax(1.0, m_engineSampleRate / juce::jmax(1.0, m_zoom.getPixelsPerSecond())));
         container->setZoomLevel(m_zoom.getPixelsPerSecond());
         container->setSampleRate(m_engineSampleRate);

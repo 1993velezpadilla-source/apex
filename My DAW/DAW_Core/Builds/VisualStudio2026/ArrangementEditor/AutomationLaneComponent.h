@@ -51,6 +51,17 @@ public:
 
     ~AutomationLaneComponent() override = default;
 
+    void setPointTools(bool draw, bool erase)
+    {
+        if (drawTool_ != draw || eraseTool_ != erase)
+        {
+            insertOnTap_ = false;
+            eraseOnTap_ = false;
+        }
+        drawTool_ = draw;
+        eraseTool_ = erase;
+    }
+
     using GroupedCurveCallback = std::function<bool(
         const TrackID&, const juce::String&, const std::vector<AutomationPoint>&)>;
     void setGroupedCurveCallback(GroupedCurveCallback callback)
@@ -371,6 +382,7 @@ public:
         if (!e.mods.isPopupMenu()) pointer_ = e.source;
         pointMoved_ = false;
         insertOnTap_ = false;
+        eraseOnTap_ = false;
         grabKeyboardFocus();
 
         auto& laneRef = helper_.getOrCreateLane(trackId_, parameterId_);
@@ -385,6 +397,14 @@ public:
         tensionDragActive_ = false;
 
         const bool canEdit = isDrawingEnabled();
+        if (eraseTool_ && !e.mods.isPopupMenu())
+        {
+            selectedPointIndex_ = nearestPoint(e, *lane);
+            eraseOnTap_ = canEdit && selectedPointIndex_ >= 0;
+            if (eraseOnTap_) eraseTime_ = lane->points[(size_t)selectedPointIndex_].timeSamples;
+            repaint();
+            return;
+        }
         if (freehandArmed_ && !e.mods.isPopupMenu() && canEdit
             && canBulkEditCurve())
         {
@@ -414,6 +434,12 @@ public:
         if (e.mods.isShiftDown() && e.mods.isPopupMenu())
         {
             insertPointAtClickLocation(e);
+            return;
+        }
+
+        if (drawTool_ && canEdit && !e.mods.isPopupMenu())
+        {
+            insertOnTap_ = true;
             return;
         }
 
@@ -474,7 +500,7 @@ public:
             << " target=" << parameterId_
             << " x=" << e.x
             << " y=" << e.y);
-        if (ApexPointerPolicy::shouldKineticPan(e) || e.mods.isPopupMenu()) return;
+        if (drawTool_ || eraseTool_ || ApexPointerPolicy::shouldKineticPan(e) || e.mods.isPopupMenu()) return;
         const auto* lane = helper_.findLane(trackId_, parameterId_);
         if (lane && nearestPoint(e, *lane) >= 0) return;
         insertPointAtClickLocation(e);
@@ -483,7 +509,11 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override
     {
         if (!pointer_ || *pointer_ != e.source) return;
-        if (e.getDistanceFromDragStart() >= 5) insertOnTap_ = false;
+        if (e.getDistanceFromDragStart() >= 5)
+        {
+            insertOnTap_ = false;
+            eraseOnTap_ = false;
+        }
         if (freehandDrawing_)
         {
             appendFreehandPoint(e);
@@ -525,6 +555,16 @@ public:
     {
         if (!pointer_ || *pointer_ != e.source) return;
         pointer_.reset();
+        if (eraseOnTap_)
+        {
+            eraseOnTap_ = false;
+            const auto* lane = helper_.findLane(trackId_, parameterId_);
+            if (isDrawingEnabled() && e.getDistanceFromDragStart() < 5 && lane
+                && selectedPointIndex_ >= 0 && selectedPointIndex_ < (int)lane->points.size()
+                && lane->points[(size_t)selectedPointIndex_].timeSamples == eraseTime_)
+                deleteSelectedPoint();
+            return;
+        }
         if (insertOnTap_)
         {
             insertOnTap_ = false;
@@ -891,6 +931,9 @@ private:
     int tensionDragStartY_ = 0;
     float tensionDragStartValue_ = 0.0f;
     std::optional<juce::MouseInputSource> pointer_;
+    bool drawTool_ = false, eraseTool_ = false;
+    bool eraseOnTap_ = false;
+    int64_t eraseTime_ = -1;
     bool insertOnTap_ = false;
     bool pointMoved_ = false;
     bool pointDragActive_ = false;
