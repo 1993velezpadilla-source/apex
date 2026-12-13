@@ -9502,6 +9502,9 @@ void MainComponent::resized()
         }
     }
 
+    if (inputTrimPanelManager_)
+        inputTrimPanelManager_->setAvailableBounds(area.reduced(8));
+
     if (bubblegumTaskbar_)
         bubblegumTaskbar_->setBounds({});
     if (bubbleTaskbar_)

@@ -11,7 +11,8 @@ namespace DAW {
  *
  * Scale range and tick positions come from FaderRangeCore so they
  * automatically adapt when the user flips the +6/+12 format toggle.
- * Both orientations share the cyan signal palette and dB taper.
+ * Both orientations use cyan below -6 dBFS, amber up to 0 dBFS,
+ * and red above 0 dBFS, independent of the selected fader range.
  */
 class LevelMeter : public juce::Component,
                    public FaderRangeCore::Listener
@@ -308,7 +309,7 @@ public:
             const float dropW = barBounds.getWidth() + 2.0f;
             const float dropH = 3.0f;
             juce::Rectangle<float> droplet(barBounds.getX() - 1.0f, peakY - 1.5f, dropW, dropH);
-            g.setColour((peakGain > 1.0f ? t.colors.ember : signalColour().brighter(0.4f)).withAlpha(dropletPulse));
+            g.setColour(colourForGain(peakGain).brighter(0.4f).withAlpha(dropletPulse));
             g.fillRoundedRectangle(droplet, 1.5f);
         };
 
@@ -341,6 +342,13 @@ public:
 private:
     static juce::Colour signalColour() { return juce::Colour(0xff22e7ee); }
 
+    static juce::Colour colourForGain(float gain)
+    {
+        if (gain > 1.0f) return juce::Colour(0xffff3b30);
+        if (gain >= juce::Decibels::decibelsToGain(-6.0f)) return juce::Colour(0xffffbf47);
+        return signalColour();
+    }
+
     void drawSegments(juce::Graphics& g, juce::Rectangle<float> lane,
                       float gain, FaderRangeCore* core) const
     {
@@ -348,14 +356,25 @@ private:
         const float extent = horizontal_ ? lane.getWidth() : lane.getHeight();
         const float fraction = 1.0f - getYForLevel(gain, {0, 0, 1, 1}, core);
         const float end = extent * juce::jlimit(0.0f, 1.0f, fraction);
+        const float warning = extent * (1.0f - getYForDb(-6.0f, {0, 0, 1, 1}, core));
+        const float overload = extent * (1.0f - getYForDb(0.0f, {0, 0, 1, 1}, core));
+        auto fill = [&](float start, float stop, juce::Colour colour)
+        {
+            if (stop <= start) return;
+            g.setColour(colour);
+            if (horizontal_)
+                g.fillRect(lane.getX() + start, lane.getY(), stop - start, lane.getHeight());
+            else
+                g.fillRect(lane.getX(), lane.getBottom() - stop, lane.getWidth(), stop - start);
+        };
         for (float offset = 0; offset < extent; offset += 5.0f)
         {
-            const float size = juce::jmin(3.0f, extent - offset);
-            g.setColour(offset < end ? signalColour() : juce::Colour(0xff163038));
-            if (horizontal_)
-                g.fillRect(lane.getX() + offset, lane.getY(), size, lane.getHeight());
-            else
-                g.fillRect(lane.getX(), lane.getBottom() - offset - size, lane.getWidth(), size);
+            const float stop = juce::jmin(offset + 3.0f, extent);
+            fill(offset, stop, juce::Colour(0xff163038));
+            const float litEnd = juce::jmin(stop, end);
+            fill(offset, juce::jmin(litEnd, warning), signalColour());
+            fill(juce::jmax(offset, warning), juce::jmin(litEnd, overload), juce::Colour(0xffffbf47));
+            fill(juce::jmax(offset, overload), litEnd, juce::Colour(0xffff3b30));
         }
     }
 

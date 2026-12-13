@@ -27,8 +27,8 @@ constexpr QuickMixRow quickMixRow(int width) noexcept
     const int right = width - 8;
     const int levelX = width < 280 ? 104 : 132;
     const int levelW = right - levelX - 6;
-    return {{12, 3, right - 102, 26}, {right - 88, 5, 60, 21},
-            {right - 26, 0, 30, 32}, {10, 30, 30, 30}, {42, 30, 30, 30},
+    return {{12, 3, right - 126, 26}, {right - 112, 5, 60, 21},
+            {right - 50, 0, 54, 32}, {10, 30, 30, 30}, {42, 30, 30, 30},
             {10, 61, 62, 32}, {73, 28, levelX - 75, 53},
             {levelX, 51, levelW, 12}, {levelX, 64, levelW, 29}};
 }

@@ -77,6 +77,7 @@ public:
         auto it = panels_.find(id);
         if (it != panels_.end() && it->second != nullptr)
         {
+            it->second->fitToAvailableArea(availableArea(), false);
             it->second->restoreFromTaskbar();
             return it->second;
         }
@@ -100,14 +101,27 @@ public:
             panel->setVisible(true);
         }
 
+        panel->fitToAvailableArea(availableArea(), !entry.open);
+        panel->toFront(true);
         panels_[id] = panel;
 
         InputTrimPanelEntryModel m = entry;
+        m.x = panel->getX();
+        m.y = panel->getY();
         m.open      = true;
         m.minimized = false;
         InputTrimPanelStateCore::getGlobalInstance().setEntry(id, m);
 
         return panel;
+    }
+
+    void setAvailableBounds(juce::Rectangle<int> bounds)
+    {
+        if (bounds == availableBounds_) return;
+        availableBounds_ = bounds;
+        for (auto& entry : panels_)
+            if (entry.second != nullptr)
+                entry.second->fitToAvailableArea(availableArea(), false);
     }
 
     /** Close panel for a track if one is open. Idempotent — safe to call
@@ -216,6 +230,16 @@ public:
     }
 
 private:
+    juce::Rectangle<int> availableArea() const
+    {
+        if (!availableBounds_.isEmpty()) return availableBounds_;
+        if (shellHost_ != nullptr) return shellHost_->getLocalBounds().reduced(8);
+        if (auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+            return display->userArea.reduced(8);
+        return {};
+    }
+
+    juce::Rectangle<int> availableBounds_;
     void handleClosed(const TrackID& id, InputTrimFloatingPanel* panel)
     {
         auto it = panels_.find(id);

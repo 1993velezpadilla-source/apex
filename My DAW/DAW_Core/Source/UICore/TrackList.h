@@ -1721,6 +1721,14 @@ private:
 
         // ── Single-track section ───────────────────────────────────────────
 
+        if (!track_.isMaster())
+            menu.addItem("Input Trim", true, false, [safeThis]
+            {
+                if (!safeThis) return;
+                if (safeThis->onOpenInputTrim) safeThis->onOpenInputTrim(safeThis->track_.getID());
+                else InputTrimFloatingPanel::showForTrack(safeThis->track_, safeThis->getTopLevelComponent());
+            });
+
         if (compactPhoneRow_)
         {
             if (track_.getRole() == TrackRole::Audio)

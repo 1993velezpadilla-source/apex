@@ -2037,20 +2037,17 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
             if (meter_ == nullptr || ! meter_->isClipLatched())
                 return;
 
-            const auto b = getLocalBounds().toFloat();
+            const auto b = compact
+                ? getLocalBounds().toFloat().reduced(3.0f, 5.0f).withHeight(21.0f)
+                : getLocalBounds().toFloat();
             g.setColour(juce::Colour(0xFFFF3B30));
-            if (compact)
-            {
-                g.fillRoundedRectangle(b.withSizeKeepingCentre(11.0f, 11.0f), 1.5f);
-                return;
-            }
             g.fillRoundedRectangle(b, 2.0f);
             g.setColour(juce::Colours::black.withAlpha(0.25f));
             g.drawRoundedRectangle(b.reduced(0.5f), 2.0f, 1.0f);
             g.setColour(juce::Colours::white);
             g.setFont(juce::Font(10.0f, juce::Font::bold));
             g.drawText("+" + juce::String(meter_->getClipOverDb(), 1),
-                       getLocalBounds(), juce::Justification::centred);
+                       b, juce::Justification::centred);
         }
 
         void mouseDown(const juce::MouseEvent&) override
