@@ -1,0 +1,97 @@
+"""Verify the release APK on a disposable Android emulator and keep its screenshots."""
+import csv
+import io
+from pathlib import Path
+import subprocess
+import time
+from PIL import Image
+import numpy as np
+
+out = Path("evidence")
+out.mkdir(exist_ok=True)
+def adb(*args):
+    return subprocess.check_output(["adb", *map(str, args)])
+def tap(x, y):
+    adb("shell", "input", "tap", round(x), round(y))
+    time.sleep(1)
+def capture(name):
+    image = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))).convert("RGB")
+    image.save(out / (name + ".png"))
+    return image
+def words(image):
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    proc = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "11", "tsv"],
+                          input=buf.getvalue(), capture_output=True, check=True)
+    rows = csv.DictReader(io.StringIO(proc.stdout.decode()), delimiter="\t")
+    return [(r["text"].strip().lower(), int(r["left"]) + int(r["width"]) / 2,
+             int(r["top"]) + int(r["height"]) / 2) for r in rows if r["text"].strip()]
+def rails(image):
+    data = np.array(image).astype(int)
+    pink = np.max(np.abs(data - [255, 22, 141]), axis=2) < 15
+    # Find the exact pink fill of the new horizontal fader inside the row.
+    # Its left end sits to the right of M/S and pan, inside the track header.
+    count = 0
+    last = -5
+    h, w = pink.shape
+    for y in range(h // 8, h * 9 // 10):
+        indices = np.flatnonzero(np.diff(np.r_[False, pink[y], False]))
+        for x, end in zip(indices[::2], indices[1::2]):
+            if w * .16 < x < w * .60 and end-x > w * .065 and end < w * .82:
+                if y > last+1: count += 1
+                last = y
+                break
+    return count
+if adb("shell", "getprop", "ro.kernel.qemu").strip() != b"1":
+    raise RuntimeError("Requires a disposable emulator")
+abi = adb("shell", "getprop", "ro.product.cpu.abilist").decode().strip()
+print("Emulator ABI list", abi, flush=True)
+if "arm64-v8a" not in abi:
+    raise RuntimeError("This emulator image cannot load the ARM64 APK")
+adb("shell","wm","size","800x1600")
+adb("shell","wm","density","320")
+adb("shell","settings","put","system","accelerometer_rotation","0")
+adb("shell","settings","put","system","user_rotation","0")
+adb("shell","settings","put","secure","immersive_mode_confirmations","confirmed")
+apk = next(Path("release").glob("*.apk"))
+adb("install","-g",apk)
+package = next(s.split(":", 1)[1] for s in adb("shell","pm","list","packages").decode().splitlines()
+               if s.startswith("package:com.xziel.apex."))
+adb("shell","monkey","-p",package,"-c","android.intent.category.LAUNCHER","1")
+for attempt in range(50):
+    image = capture("startup")
+    hits = words(image)
+    project = next(((x,y) for word,x,y in hits if word=="new"), None)
+    if project:
+        tap(*project)
+        time.sleep(2)
+        break
+    if any(word == "mixer" and y > image.height*.90 for word,x,y in hits): break
+    time.sleep(2)
+base = capture("01-arranger")
+w,h = base.size
+compact_master = next(((x,y) for word,x,y in words(base) if word.startswith("master") and x < w*.25), None)
+assert compact_master, "Arranger Master label must be visible before opening Quick Mix"
+tap(w/6,h*.979)
+mixed = capture("02-inline-mixer")
+labels = words(mixed)
+print("inline screen", labels, flush=True)
+assert rails(mixed) > rails(base), "Mixer tap must reveal horizontal faders"
+assert any(word.startswith("master") and x < w*.24 and abs(y-compact_master[1]) < h*.035 for word,x,y in labels), "Master fader must occupy the existing Master lane"
+assert not any(word == "mixer" and h*.13 < y < h*.88 for word,x,y in labels), "Floating Mixer title is visible"
+tap(w/6,h*.979)
+compact = capture("03-compact-again")
+assert rails(compact) == rails(base), "Second Mixer tap must restore compact track headers"
+tap(w/2,h*.979)
+fx = capture("04-fx-with-mixer-closed")
+labels = words(fx)
+print("fx screen", labels, flush=True)
+add = next(((x,y) for word,x,y in labels if word.strip('+.')=="effect"), None)
+assert add, "Independent FX panel must expose Add Effect when mixer is closed"
+tap(*add)
+selector = capture("05-plugin-selector")
+labels = words(selector)
+print("selector screen", labels, flush=True)
+vocab = " ".join(word for word,x,y in labels)
+assert ("search" in vocab or "vendor" in vocab) and ("third" in vocab or "results" in vocab), "Expected searchable FX picker"
+print("PASS: inline mixer, close, independent FX, searchable picker")
