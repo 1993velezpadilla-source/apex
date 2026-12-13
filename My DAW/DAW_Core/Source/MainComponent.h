@@ -386,6 +386,7 @@ private:
     juce::Colour       getBubbleColorForId(const juce::String& id) const;
     void undockMixer();
     bool portraitMixerLayout() const;
+    int phoneChromeBottom() const;
     void setInlineMixOpen(bool open);
     void bindArrangerMixStrips();
     bool inlineMixOpen_ = false;
