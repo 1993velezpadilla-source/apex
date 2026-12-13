@@ -67,10 +67,27 @@ adb("install","-g",apk)
 package = next(s.split(":", 1)[1] for s in adb("shell","pm","list","packages").decode().splitlines()
                if s.startswith("package:com.xziel.apex."))
 activity = adb("shell","cmd","package","resolve-activity","--brief",package).decode().strip().splitlines()[-1]
-adb("shell","am","start","-W","-n",activity)
+def start_app():
+    adb("shell","input","keyevent","KEYCODE_WAKEUP")
+    adb("shell","wm","dismiss-keyguard")
+    print(adb("shell","am","start","-W","-n",activity).decode(), flush=True)
+
+def focus():
+    return [line.strip() for line in adb("shell","dumpsys","window","windows").decode().splitlines()
+            if "mCurrentFocus" in line or "mFocusedApp" in line]
+
+start_app()
 for attempt in range(50):
     image = capture("startup")
     hits = words(image)
+    if attempt in (4,12,24,40):
+        foreground = focus()
+        print("Startup focus", foreground, flush=True)
+        crashes = adb("logcat","-b","crash","-d").decode(errors="replace")
+        if package in crashes:
+            raise RuntimeError(crashes[-5000:])
+        if not any(package in line for line in foreground):
+            start_app()
     project = next(((x,y) for word,x,y in hits if word=="new"), None)
     close_system = next(((x,y) for word,x,y in hits if word == "close"),None)
     if close_system and any(word in ("responding","launcher") for word,x,y in hits):
