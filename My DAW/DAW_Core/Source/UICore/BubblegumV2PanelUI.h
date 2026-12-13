@@ -1904,7 +1904,7 @@ private:
             setInterceptsMouseClicks(true, true);
         }
         void paint(juce::Graphics& g) override { if (owner) owner->paintContent(g, getWidth(), getHeight()); }
-        int finger = -1, scrollY = 0;
+        int finger = -1, scrollY = 0, cardIndex = -1, cardScroll = 0;
         bool moved = false, editing = false, cancelled = false;
         juce::Point<int> screenDown, localDown;
         void mouseDown(const juce::MouseEvent& e) override
@@ -1915,6 +1915,8 @@ private:
             screenDown = e.getScreenPosition();
             localDown = e.getPosition();
             scrollY = owner->viewport_.getViewPositionY();
+            cardIndex = owner->fullScreenMode_ ? owner->fullCardAt(localDown) : -1;
+            if (cardIndex >= 0) cardScroll = owner->fullCards_[(size_t)cardIndex].scrollY;
             moved = editing = cancelled = false;
         }
         void mouseDrag(const juce::MouseEvent& e) override
@@ -1949,6 +1951,14 @@ private:
                 }
             }
             if (editing) owner->contentMouseDrag(e);
+            else if (cardIndex >= 0 && cardIndex < (int)owner->fullCards_.size()
+                     && owner->fullCards_[(size_t)cardIndex].maxScroll > 0)
+            {
+                auto& card = owner->fullCards_[(size_t)cardIndex];
+                card.scrollY = juce::jlimit(0, card.maxScroll, cardScroll - dy);
+                owner->layoutFullCardRows(cardIndex);
+                repaint(card.bounds);
+            }
             else owner->viewport_.setViewPosition(owner->viewport_.getViewPositionX(), scrollY - dy);
         }
         void mouseUp(const juce::MouseEvent& e) override

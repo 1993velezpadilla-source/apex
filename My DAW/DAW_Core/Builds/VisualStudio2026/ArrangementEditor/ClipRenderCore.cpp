@@ -373,7 +373,11 @@ namespace ArrangementEditor
         // The fade band (header bottom â†’ green divider line) is reserved
         // exclusively for fade in/out. The left half grows fade-in, the right
         // half grows fade-out. Edges never steal grabs from this band.
-        if (fadeBandRect().contains(pos))
+        const auto fadeBand = fadeBandRect();
+        const int grip = juce::jmin(direct ? 18 : 10, getWidth() / 4);
+        const bool atEdge = pos.x < grip || pos.x >= getWidth() - grip;
+        if (fadeBand.contains(pos) || (direct && atEdge && pos.y >= fadeBand.getY()
+            && pos.y < juce::jmin(getHeight() / 2, fadeBand.getBottom() + 5)))
         {
             return (pos.x < getWidth() / 2) ? Zone::FadeIn : Zone::FadeOut;
         }
@@ -381,7 +385,6 @@ namespace ArrangementEditor
         // Below the green line: edges do trim / stretch.
         if (direct && pos.y >= fadeBandRect().getBottom())
         {
-            const int grip = juce::jmin(18, getWidth() / 4);
             if (pos.x < grip) return Zone::ResizeLeft;
             if (pos.x >= getWidth() - grip) return Zone::ResizeRight;
         }

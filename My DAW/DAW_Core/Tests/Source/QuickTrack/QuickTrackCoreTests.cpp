@@ -751,6 +751,33 @@ public:
 
     void runTest() override
     {
+        beginTest("Automatic track colours survive XML save and respect manual colours and Quick Track batches");
+        {
+            Harness h(101);
+            std::set<juce::uint32> colours;
+            for (int i=0; i<4; ++i)
+            {
+                auto* track = h.tracks.createTrack("Recording " + juce::String(i+1));
+                colours.insert(track->getColor().getARGB());
+            }
+            expectEquals((int)colours.size(), 4);
+            const juce::Colour manual(0xff315786);
+            h.tracks.getTrack(0)->setColor(manual);
+            const auto* role = QuickTrackRoleCatalog::findById("instrumental_beat");
+            expect(role != nullptr);
+            if (!role) return;
+            auto batch = h.builder.createBatch({ { role, 3 } });
+            expectEquals(batch.count(), 3);
+            const auto beatColour = h.tracks.getTrack(4)->getColor();
+            for (int i=4; i<7; ++i) expect(h.tracks.getTrack(i)->getColor() == beatColour);
+            auto xml = h.tracks.getState().createXml();
+            TrackManager restored;
+            restored.restoreState(juce::ValueTree::fromXml(*xml));
+            expectEquals(restored.getNumTracks(), 7);
+            expect(restored.getTrack(0)->getColor() == manual);
+            for (int i=0; i<7; ++i)
+                expect(restored.getTrack(i)->getColor() == h.tracks.getTrack(i)->getColor());
+        }
         beginTest("SingleRoleCreatesOneTrack");
         {
             Harness h(101);

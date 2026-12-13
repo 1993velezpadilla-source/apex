@@ -6,7 +6,7 @@
 
 namespace DAW {
 
-class StartupPanel : public juce::Component
+class StartupPanel : public juce::Component, private juce::Timer
 {
 public:
     std::function<void()> onNewProject;
@@ -110,8 +110,8 @@ public:
         {
             firstReveal_ = false;
             setAlpha(0.15f);
-            juce::Desktop::getInstance().getAnimator().animateComponent(this, getBounds(), 1.f,
-                                                                         170, false, 0.7, 1.0);
+            revealStart_ = juce::Time::getMillisecondCounterHiRes();
+            startTimerHz(30);
         }
     }
 
@@ -175,8 +175,8 @@ public:
         inner.removeFromTop(18.f);
 
         // Action buttons
-        auto btnArea = inner.removeFromTop(232.f);
-        const int btnH = 40;
+        auto btnArea = inner.removeFromTop(252.f);
+        const int btnH = 44;
         const int btnGap = 8;
 
         auto drawBtn = [&](juce::Rectangle<float> area, const juce::String& label, const juce::String& sub, juce::Colour accent, bool hovered)
@@ -289,8 +289,8 @@ public:
         inner.removeFromTop(14);
         inner.removeFromTop(18);
 
-        auto buttonArea = inner.removeFromTop(232);
-        constexpr int buttonHeight = 40;
+        auto buttonArea = inner.removeFromTop(252);
+        constexpr int buttonHeight = 44;
         constexpr int buttonGap = 8;
         buttonArea.removeFromTop(buttonHeight);
         buttonArea.removeFromTop(buttonGap);
@@ -320,8 +320,9 @@ public:
         }
     }
 
-    void mouseDown(const juce::MouseEvent& e) override
+    void mouseUp(const juce::MouseEvent& e) override
     {
+        if (e.mouseWasDraggedSinceMouseDown() || hitTestButton(e.getMouseDownPosition()) != hitTestButton(e.getPosition())) return;
         int btn = hitTestButton(e.position.toInt());
         if (btn == kCloseBtnIdx) // X close
         {
@@ -365,6 +366,14 @@ public:
 
 private:
     bool firstReveal_ = true;
+    double revealStart_ = 0.0;
+    void timerCallback() override
+    {
+        const float progress = juce::jlimit(0.f, 1.f,
+            (float)((juce::Time::getMillisecondCounterHiRes() - revealStart_) / 170.0));
+        setAlpha(0.15f + 0.85f * progress);
+        if (progress >= 1.f) stopTimer();
+    }
    #if JUCE_ANDROID
     // A true responsive layout driven solely by the *current* JUCE content
     // bounds. Supports landscape phones, unfolded tablets, split screen,

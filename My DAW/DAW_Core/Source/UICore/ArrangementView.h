@@ -117,6 +117,7 @@ public:
             const double rate = juce::jmax(1.0, core_->m_engineSampleRate);
             const auto first = (SamplePosition)std::llround(start * rate);
             transport_.setLoopRange(first, juce::jmax(first + 1, (SamplePosition)std::llround(end * rate)));
+            if (onLoopRangeEdited) onLoopRangeEdited();
         };
         core_->onPlayheadMoved = [this](double timeSeconds)
         {
@@ -890,6 +891,7 @@ trackManager_.addListener(this);
     std::function<void()> onClipSelectionCleared;
     std::function<void(Clip&)> onOpenClipProperties;
     std::function<void(Clip&)> onOpenClipAutomation;
+    std::function<void()> onLoopRangeEdited;
     std::function<void(Clip&)> onClipPropertiesChanged;
     std::function<void(Clip&)> onOpenClipVocalTune;
     std::function<void(Clip&)> onToggleClipVocalTuneBypass;

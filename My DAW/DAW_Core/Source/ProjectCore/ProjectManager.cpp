@@ -1031,7 +1031,12 @@ bool ProjectManager::restoreFromState(const juce::ValueTree& state)
                 const auto start = juce::jmax<SamplePosition>(0, (juce::int64)tv.getProperty("loopStart", 0));
                 const auto end = juce::jmax(start, (SamplePosition)(juce::int64)tv.getProperty("loopEnd", 0));
                 subs_.transport->setLoopRange(start, end);
-                subs_.transport->setLooping((bool)tv.getProperty("looping", false));
+                subs_.transport->setLooping((bool)tv.getProperty("looping", false) && end > start);
+            }
+            else
+            {
+                subs_.transport->setLooping(false);
+                subs_.transport->setLoopRange(0, 0);
             }
         } catch (const std::exception& e) {
             recordFailure("Transport", e.what());

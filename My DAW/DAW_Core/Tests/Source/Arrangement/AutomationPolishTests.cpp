@@ -7,6 +7,8 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/AutomationUndoRedoCore.h"
 #include "../../../Source/UICore/ClipPropertiesWindow.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/AutomationLaneComponent.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementRulerCore.h"
+#include "../../../Source/TransportCore/LoopPlaybackBlock.h"
 #include <cmath>
 #include <vector>
 
@@ -63,6 +65,62 @@ public:
         DAW::UndoManager undoManager;
         undoManager.clear();
 
+        beginTest("Ruler drag, edge adjustment and loop playback across a device block");
+        {
+            ArrangementEditor::TimelineZoomController zoom;
+            zoom.apply({100.0, 64.0});
+            ArrangementEditor::ArrangementRulerCore ruler(zoom);
+            DAW::ApplicationState state;
+            DAW::TransportController transport(state);
+            int selections = 0, seeks = 0;
+            ruler.onLoopRegionChanged = [&](double a, double b)
+            {
+                ++selections;
+                transport.setLoopRange(std::llround(a * 100.0), std::llround(b * 100.0));
+            };
+            ruler.onPlayheadMoved = [&](double) { ++seeks; };
+            auto stroke = [&](int from, int to)
+            {
+                const auto source = juce::Desktop::getInstance().getMainMouseSource();
+                const auto now = juce::Time::getCurrentTime();
+                const juce::Point<float> down((float)from, 12.f);
+                auto event = [&](int x)
+                {
+                    return juce::MouseEvent(source, {(float)x, 12.f}, juce::ModifierKeys::leftButtonModifier,
+                        1, 0, 0, 0, 0, &ruler, &ruler, now, down, now, 1, x != from);
+                };
+                ruler.mouseDown(event(from));
+                ruler.mouseDrag(event(to));
+                ruler.mouseUp(event(to));
+            };
+            stroke(30,30);
+            stroke(10,90);
+            stroke(90,60);
+            expectEquals(seeks,1);
+            expectEquals(selections,2);
+            expect(transport.getLoopRange() == std::make_pair(DAW::SamplePosition(10),DAW::SamplePosition(60)));
+            transport.setPosition(58);
+            transport.play();
+            transport.setLooping(true);
+            std::vector<int64_t> samples;
+            auto render = [&](int offset, int count, int64_t position)
+            {
+                expectEquals(offset, (int)samples.size());
+                for (int i=0; i<count; ++i) samples.push_back(position+i);
+                const auto end = position + count;
+                transport.setPositionFromAudioThread(transport.isLooping() && end == 60 ? 10 : end);
+            };
+            DAW::renderPlaybackBlock(&transport, 105, true, render);
+            expectEquals((int)samples.size(),105);
+            for (int i=0;i<(int)samples.size();++i)
+                expect(samples[(size_t)i] == (i<2 ? 58+i : 10+(i-2)%50));
+            transport.setLooping(false);
+            expect(transport.getLoopRange().first == 10 && transport.getLoopRange().second == 60);
+            samples.clear();
+            transport.setPositionFromAudioThread(58);
+            DAW::renderPlaybackBlock(&transport, 6, true, render);
+            expect(samples == std::vector<int64_t>({58,59,60,61,62,63}));
+        }
         beginTest("Clip preview gestures select visible dots in two dimensions and preserve preset shapes");
         testPreviewPointGestures();
         undoManager.clear();

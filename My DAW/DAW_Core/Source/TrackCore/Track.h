@@ -502,6 +502,7 @@ public:
     void removeListener(Listener* listener);
     
 private:
+    juce::Colour nextTrackColour() const;
     juce::OwnedArray<Track> tracks_;
     std::unique_ptr<Track>  masterTrack_;
     juce::ListenerList<Listener> listeners_;

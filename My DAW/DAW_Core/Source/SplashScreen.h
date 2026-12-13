@@ -943,7 +943,7 @@ private:
                 C(255, 255, 97, 141), C(255, 161, 3, 57));
     }
 
-    static void drawFrame(G& g, float seconds)
+    static void drawFrame(G& g, float seconds, bool launching = false)
     {
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
@@ -951,7 +951,7 @@ private:
         const auto oldTransform = g.Save();
 
         background(g, seconds);
-        const float openness = 1.0f - blink(seconds);
+        const float openness = (1.0f - blink(seconds)) * (launching ? DAW::bootEyeOpening(seconds) : 1.0f);
 
         // Z ORDER CONTRACT:
         // 1. ONLY secondary metal/cheeks are clipped away from the eye.
@@ -1083,7 +1083,7 @@ private:
                 Graphics g(memoryDC);
                 // Coordinates are a responsive virtual vector canvas.
                 g.ScaleTransform(w / 1200.0f, h / 750.0f);
-                drawFrame(g, static_cast<float>((now - start) / 1000.0));
+                drawFrame(g, static_cast<float>((now - start) / 1000.0), true);
             }
             POINT pos = { x, y }, origin = { 0, 0 };
             SIZE dims = { w, h };

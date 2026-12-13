@@ -1,6 +1,7 @@
 #include "../AudioEngineCore/AudioImportFormatsCore.h"
 #include "PlaylistCallbackSafetyCore.h"
 #include "ApplicationCore.h"
+#include "../TransportCore/LoopPlaybackBlock.h"
 #include "../UICore/CrashRecoveryDialogComponent.h"
 #include "../PluginHostCore/AndroidPluginFullscreen.h"
 #include "../VocalTuneCore/IApexTuneEngineAdapter.h"
@@ -1675,7 +1676,7 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
     {
         if (! stageAudit) return;
         const int64_t now = juce::Time::getHighResolutionTicks();
-        callbackStageTelemetry_.stageTicks[stage] = now - stagePrevTicks;
+        callbackStageTelemetry_.stageTicks[stage] += now - stagePrevTicks;
         stagePrevTicks = now;
     };
 
@@ -1822,9 +1823,7 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
         recordShadow();
     }
 
-    const int64_t blockStart = transport_ ? (int64_t) transport_->getPosition() : 0;
-    const bool countInFinished = clickEngine_.processBlock(blockStart, bufferToFill.numSamples);
-    markStage (CallbackStageClick);
+    bool countInFinished = false;
     static bool loggedHardwarePath = false;
     if (!loggedHardwarePath)
     {
@@ -1839,35 +1838,41 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
     markStage (CallbackStageMonitorTrim);
 
     audioEngine_.setPostFaderRecordCaptureEnabled(recordingCallbackScope.shouldCapture());
+    AudioEngine::PlaylistNativeShadowCounters nativeShadow;
     {
-        AudioEngine::PlaylistNativeShadowCounters nativeShadow;
-        // Existing diagnostic opt-in; scope only the single native dispatch.
-        // No QA profile, ticket, worker or production admission override.
-        const AudioEngine::ScopedPlaylistNativeShadow observe(
-            audioEngine_,stageAudit?&nativeShadow:nullptr);
-        audioEngine_.process(bufferToFill);
-        if(stageAudit)
+        const AudioEngine::ScopedPlaylistNativeShadow observe(audioEngine_, stageAudit ? &nativeShadow : nullptr);
+        const bool allowLoop = !recordingCallbackScope.shouldCapture()
+            && !(transport_ && transport_->isRecording()) && !clickEngine_.isCountInActive();
+        renderPlaybackBlock(transport_.get(), bufferToFill.numSamples, allowLoop,
+            [&](int offset, int count, int64_t position)
         {
-            nativeShadowCallbacks_.fetch_add(1,std::memory_order_relaxed);
-            nativeShadowIndependent_.fetch_add(nativeShadow.independentCalls,std::memory_order_relaxed);
-            nativeShadowStartups_.fetch_add(nativeShadow.startupCalls,std::memory_order_relaxed);
-            nativeShadowSamples_.fetch_add(nativeShadow.startupSamples,std::memory_order_relaxed);
-        }
+            const juce::AudioSourceChannelInfo block(bufferToFill.buffer, bufferToFill.startSample + offset, count);
+            if (hasFreshHardwareInput && count != bufferToFill.numSamples)
+                audioEngine_.setLiveInputBufferWindow(&preservedHardwareInput_, preservedSamples,
+                                                      preservedChannels, offset, count);
+            countInFinished |= clickEngine_.processBlock(position, block.numSamples);
+            markStage(CallbackStageClick);
+            audioEngine_.process(block);
+            markStage(CallbackStageEngine);
+            if (block.buffer && block.buffer->getNumChannels() >= 2)
+            {
+                auto* left = block.buffer->getWritePointer(0, block.startSample);
+                auto* right = block.buffer->getWritePointer(1, block.startSample);
+                masterBus_.processBlock(left, right, block.numSamples);
+                markStage(CallbackStageMasterBus);
+                clickEngine_.sumIntoOutput(left, right, block.numSamples,
+                                            audioEngine_.getTransportFadeRamp(block.numSamples));
+                markStage(CallbackStageClickSum);
+            }
+        });
     }
     audioEngine_.setPostFaderRecordCaptureEnabled(false);
-    markStage (CallbackStageEngine);
-
-    if (bufferToFill.buffer && bufferToFill.buffer->getNumChannels() >= 2)
+    if (stageAudit)
     {
-        float* L = bufferToFill.buffer->getWritePointer(0, bufferToFill.startSample);
-        float* R = bufferToFill.buffer->getWritePointer(1, bufferToFill.startSample);
-        const int n = bufferToFill.numSamples;
-
-        masterBus_.processBlock(L, R, n);
-        markStage (CallbackStageMasterBus);
-        // C9: the click joins the engine's transport fade (no hard-cut bursts).
-        clickEngine_.sumIntoOutput(L, R, n, audioEngine_.getTransportFadeRamp(n));
-        markStage (CallbackStageClickSum);
+        nativeShadowCallbacks_.fetch_add(1, std::memory_order_relaxed);
+        nativeShadowIndependent_.fetch_add(nativeShadow.independentCalls, std::memory_order_relaxed);
+        nativeShadowStartups_.fetch_add(nativeShadow.startupCalls, std::memory_order_relaxed);
+        nativeShadowSamples_.fetch_add(nativeShadow.startupSamples, std::memory_order_relaxed);
     }
 
     controlRoom_.processBlock(bufferToFill);

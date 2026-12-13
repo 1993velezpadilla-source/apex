@@ -1411,6 +1411,8 @@ public:
                         // production .dawproj. The earlier startup probe only
                         // tested an empty project and could miss an automation
                         // serialization/restore regression.
+                        const auto lyrics = juce::String::fromUTF8("Coro\nMi canción & <otra voz>\n");
+                        auto& transport = component->getAppCore().getTransport();
                         constexpr auto automationKey =
                             "ci.apex.production.roundtrip.automation";
                         auto& keyRegistry =
@@ -1424,6 +1426,9 @@ public:
                             error = "newProject failed: " + projects.getLastLoadError();
                         else
                         {
+                            projects.setLyrics(lyrics);
+                            transport.setLoopRange(421, 9073);
+                            transport.setLooping(false);
                             const auto id = keyRegistry.getOrCreateID (automationKey);
                             laneStore.getOrCreateLane (id).replacePoints ({
                                 { 0.25, 0.15f, apex::automation::CurveType::Linear, 0.0f },
@@ -1498,12 +1503,17 @@ public:
                                     else if (! projects.newProject())
                                         error = "second newProject failed: "
                                             + projects.getLastLoadError();
+                                    else if (projects.getLyrics().isNotEmpty() || transport.getLoopRange().second != 0)
+                                        error = "new project retained lyrics or loop bounds";
                                     else if (laneStore.findLane (id) != nullptr
                                              || laneStore.findLane (faderID) != nullptr)
                                         error = "newProject retained old song or mixer-fader automation";
                                     else if (! projects.loadFromFile (temporary))
                                         error = "loadFromFile failed: "
                                             + projects.getLastLoadError();
+                                    else if (projects.getLyrics() != lyrics || transport.isLooping()
+                                             || transport.getLoopRange() != std::make_pair(DAW::SamplePosition(421), DAW::SamplePosition(9073)))
+                                        error = "multiline lyrics or disabled loop bounds changed during project reload";
                                     else if (projects.getProjectFile() != temporary
                                              || projects.getProjectName()
                                                  != temporary.getFileNameWithoutExtension())

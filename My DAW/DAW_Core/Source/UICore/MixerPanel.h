@@ -296,7 +296,7 @@ if (&p == volumeParameter_)
     { return suppressForPinch && suppressForPinch(e); }
     int getPreferredWidth() const noexcept
     {
-        return juce::roundToInt((track_.isMaster() ? 170.f : 84.f) * channelWidthScale);
+        return juce::roundToInt((track_.isMaster() ? 170.f : 80.f) * channelWidthScale);
     }
 
     void setBubblegumRole(bool active, BgRole role)
@@ -997,7 +997,7 @@ muteBtn_.setBounds(nextButtonBounds());
         auto faderArea = b.reduced(0, 4);
         faderTrackBounds_ = faderArea.toFloat();
 
-        const int meterW = 6;
+        const int meterW = juce::jlimit(6, 12, faderArea.getWidth() / 8);
         if (faderArea.getWidth() < meterW + 4)
             return;
         const int meterX = juce::jlimit(faderArea.getX() + 2,
@@ -1019,8 +1019,7 @@ muteBtn_.setBounds(nextButtonBounds());
     void mouseDown(const juce::MouseEvent& e) override
     {
         if (blockedByPinch(e)) return;
-        // A different touch may operate another fader, but cannot hijack an
-        // existing channel gesture and corrupt its Undo/automation lifetime.
+        // Keep a fader gesture owned by the finger that grabbed its handle.
         if (draggingFader_ && activeFaderPointerIndex_ >= 0
             && e.source.getIndex() != activeFaderPointerIndex_)
             return;
@@ -1688,8 +1687,10 @@ private:
             g.fillPath(p, transform);
         }
 
-        void mouseDown(const juce::MouseEvent&) override
+        void mouseUp(const juce::MouseEvent& e) override
         {
+            if (e.mouseWasDraggedSinceMouseDown() || !getLocalBounds().contains(e.getPosition())) return;
+            if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->blockedByPinch(e)) return;
             if (onClick) onClick();
         }
     };

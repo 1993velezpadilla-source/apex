@@ -1,5 +1,11 @@
 #pragma once
+#include <algorithm>
 namespace DAW {
+inline float bootEyeOpening(float elapsedSeconds) noexcept
+{
+    const auto t = std::clamp(elapsedSeconds / 0.43f, 0.f, 1.f);
+    return 0.15f + 0.85f * t * (2.f - t);
+}
 template<class Cubic>
 inline void upperBootLid(float open, Cubic curve)
 {

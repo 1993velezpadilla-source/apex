@@ -345,24 +345,26 @@ TrackManager::~TrackManager()
     tracks_.clear();
 }
 
+juce::Colour TrackManager::nextTrackColour() const
+{
+    const auto& palette = trackPalette();
+    const size_t start = (size_t)juce::Random::getSystemRandom().nextInt((int)palette.size());
+    for (size_t i = 0; i < palette.size(); ++i)
+    {
+        const juce::Colour colour(palette[(start + i) % palette.size()]);
+        if (std::none_of(tracks_.begin(), tracks_.end(),
+                [&](const Track* existing) { return existing->getColor() == colour; }))
+            return colour;
+    }
+    return juce::Colour(palette[start]);
+}
+
 Track* TrackManager::createTrack(const juce::String& name, std::optional<juce::Colour> colour)
 {
     auto id = IDGenerator::generateTrackID();
     auto* track = new Track(id, name);
     track->setIndex(tracks_.size());
-    if (!colour)
-    {
-        const auto& palette = trackPalette();
-        const size_t start = (size_t) juce::Random::getSystemRandom().nextInt((int) palette.size());
-        for (size_t i = 0; i < palette.size(); ++i)
-        {
-            colour = juce::Colour(palette[(start + i) % palette.size()]);
-            if (std::none_of(tracks_.begin(), tracks_.end(),
-                [&](const Track* existing) { return existing->getColor() == *colour; }))
-                break;
-        }
-    }
-    track->setColor(*colour);
+    track->setColor(colour ? *colour : nextTrackColour());
 
     // APEX Quick Track Builder: new recording/audio tracks default to MONO
     // hardware input on channel 1 ("Mono 1") so a single microphone records
@@ -419,6 +421,7 @@ Track* TrackManager::createMidiTrack(const juce::String& name)
 {
     auto id = IDGenerator::generateTrackID();
     auto* track = new MidiTrackCore(id, name);
+    track->setColor(nextTrackColour());
     track->setIndex(tracks_.size());
     tracks_.add(track);
 

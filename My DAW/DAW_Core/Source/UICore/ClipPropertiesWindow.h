@@ -568,6 +568,7 @@ private:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        if (pointer_ && *pointer_ != e.source && created_) { created_ = false; return; }
         if (pointer_ || !automationEnabled_ || !automationManager_ || !clip_
             || selectedAutomationParameterId_.isEmpty() || automationTrackId_.isEmpty())
             return;
@@ -589,8 +590,6 @@ private:
         if (created_)
         {
             anchor_ = e.position;
-            capturePointEdit();
-            writeAutomationPoint(e.position);
         }
         else if (const auto* lane = automationManager_->findLane(automationTrackId_, selectedAutomationParameterId_))
         {
@@ -669,7 +668,17 @@ private:
     {
         if (!pointer_ || *pointer_ != e.source)
             return;
-        mouseDrag(e);
+        if (created_)
+        {
+            if (e.mouseWasDraggedSinceMouseDown() || e.getDistanceFromDragStart() >= 5)
+                created_ = false;
+            else
+            {
+                capturePointEdit();
+                writeAutomationPoint(anchor_);
+            }
+        }
+        else mouseDrag(e);
         pointer_.reset();
         if (!created_ && !dragged_ && ApexPointerPolicy::shouldKineticPan(e)
             && e.getLengthOfMousePress() >= 500)

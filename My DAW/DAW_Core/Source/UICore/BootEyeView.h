@@ -16,8 +16,7 @@ public:
     {
         g.fillAll(juce::Colour(0xff0c0a14));
         const float age = float(juce::Time::getMillisecondCounterHiRes() - started);
-        const float t = juce::jlimit(0.f, 1.f, age / 430.f);
-        const float open = 0.15f + 0.85f * t * (2.f - t);
+        const float open = bootEyeOpening(age / 1000.f);
         juce::Path eye;
         eye.startNewSubPath(213, 304);
         auto cubic = [&](float, float, float a, float b, float c, float d, float x, float y)

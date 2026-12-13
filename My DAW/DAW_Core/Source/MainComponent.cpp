@@ -1310,6 +1310,7 @@ MainComponent::MainComponent()
         auto area = getLocalBounds().reduced(8).withTrimmedTop(52).withTrimmedBottom(64);
         songwriter_->setBounds(area.removeFromTop(juce::jmin(350, area.getHeight()))
                                    .removeFromRight(juce::jmin(460, area.getWidth())));
+        songwriter_->restoreIfMinimized();
         songwriter_->setVisible(true);
         songwriter_->toFront(false);
     });
@@ -3023,6 +3024,7 @@ MainComponent::MainComponent()
     };
     // Every quick-V gain edit and menu/popup Normalize goes through the
     // engine clip; refresh the *same* visible Clip Properties knobs/pill.
+    arrangement_->onLoopRangeEdited = [this] { appCore_.markProjectDirty("loop_range"); };
     arrangement_->onClipPropertiesChanged = [this](DAW::Clip& clip)
     {
         if (clipPropertiesWindow_ && clipPropertiesWindow_->isShowingClip(clip.getID()))
@@ -5337,6 +5339,7 @@ MainComponent::MainComponent()
             transport.setLoopRange(start, start + (DAW::SamplePosition)std::llround(sr * 240.0 / juce::jmax(1.0, transport.getTempo())));
         }
         transport.setLooping(!transport.isLooping());
+        appCore_.markProjectDirty("loop_toggle");
     });
     regPlayStop_ = am.scoped(DAW::ActionID::TransportPlayStop, [this]
     {
