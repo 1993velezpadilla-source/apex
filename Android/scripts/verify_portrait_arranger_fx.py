@@ -108,15 +108,27 @@ assert len(row_centres)>=2, "Expected the Master and an audio track fader"
 tap(w*.075, row_centres[1])
 wheel = capture("02b-track-controls")
 print("wheel", words(wheel), flush=True)
-# Navigate the actual wheel with its keyboard path; third action is Automation.
-for key in ("DPAD_RIGHT", "DPAD_RIGHT", "DPAD_RIGHT", "ENTER"):
-    adb("shell","input","keyevent","KEYCODE_"+key)
+def word_position(image, match):
+    return next((x,y) for t,x,y in words(image) if t.strip(".,").lower()==match)
+
+record = word_position(wheel, "record")
+tap(*record)
+assert rails(capture("02b-arm-changed")) == rails(mixed), "Arming must return to the mixer"
+tap(w*.075, row_centres[1])
+armed = capture("02b-arm-state")
+x,y = map(round,record)
+area = (x-85,y-19,x+102,y+19)
+changed = np.any(np.abs(np.asarray(armed.crop(area), dtype=int)
+                     - np.asarray(wheel.crop(area), dtype=int))>40, axis=2)
+assert changed.sum() > 15, "Record Arm must update its wheel selection"
+tap(*word_position(armed, "automation"))
 time.sleep(1)
 modes = capture("02c-automation")
 mode_words = words(modes)
 print("automation", mode_words, flush=True)
 assert any(t.strip(".,") in ("latch", "touch", "write", "read") for t,x,y in mode_words), "Automation mode choices must open from the row"
-tap(w*.97,h*.80)
+tap(*word_position(modes,"write"))
+assert rails(capture("02d-write-selected")) == rails(mixed), "Selecting Write must return to the mixer"
 tap(w/6,h*.979)
 compact = capture("03-compact-again")
 assert rails(compact) == rails(base), "Second Mixer tap must restore compact track headers"
