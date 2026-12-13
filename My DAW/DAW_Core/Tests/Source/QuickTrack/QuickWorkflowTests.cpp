@@ -148,7 +148,16 @@ public:
                 "Vocal Bus", "Doubles Bus", "Adlibs Bus", "FX Bus", "Music Bus",
                 "Mix Bus", "Untitled Bus"
             };
-            expectEquals(popup.getRoleList().getNumCards(), 21,
+            auto* beat=popup.getRoleList().getCardForRoleId("instrumental_beat");
+            auto* intro=popup.getRoleList().getCardForRoleId("intro");
+            expect(beat != nullptr && intro != nullptr,"Beat and Intro must have real Quick Track cards");
+            if(beat && intro)
+            {
+                expectEquals(juce::String(beat->getRole().displayName),juce::String("Instrumental / Beat"));
+                expect(beat->getParentComponent()->getIndexOfChildComponent(beat)
+                    < intro->getParentComponent()->getIndexOfChildComponent(intro),"Instrumental / Beat precedes Intro");
+            }
+            expectEquals(popup.getRoleList().getNumCards(), 22,
                          "Quick Track exposes tracks plus buses");
             for (size_t i = 0; i < expectedBuses.size(); ++i)
             {

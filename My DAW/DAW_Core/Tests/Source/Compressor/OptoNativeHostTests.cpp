@@ -368,13 +368,7 @@ public:
                             beginTest("Precision C3 working editor controls and responsive bounds");
                             auto findControl=[&](const juce::String& name)->juce::Component*
                             {
-                                for(int i=0;i<c3Editor->getNumChildComponents();++i)
-                                {
-                                    auto* child=c3Editor->getChildComponent(i);
-                                    if(child!=nullptr && child->getName()==name)
-                                        return child;
-                                }
-                                return nullptr;
+                                return findNamed(findNamed,*c3Editor,name);
                             };
                             // Critic gate: screenshot V3 exposed 8-digit float garbage
                             // on Threshold, Ratio, Attack, Release. Every main knob
@@ -387,13 +381,7 @@ public:
                                   {"Dry Gain",-100.0}
                                 })
                             {
-                                juce::Slider* control=nullptr;
-                                for(int component=0;component<c3Editor->getNumChildComponents();++component)
-                                {
-                                    auto* child=c3Editor->getChildComponent(component);
-                                    if(child!=nullptr && child->getName()==caseValue.first)
-                                        control=dynamic_cast<juce::Slider*>(child);
-                                }
+                                auto* control=dynamic_cast<juce::Slider*>(findControl(caseValue.first));
                                 expect(control!=nullptr,
                                        juce::String(caseValue.first)+" must be a real JUCE slider");
                                 if(control!=nullptr)
@@ -417,16 +405,16 @@ public:
                             // sizes; a clickable slider inside the response plot
                             // is a layout failure even when audio tests are GREEN.
                             beginTest("Precision C3 V5 detector EQ must have unobstructed graph");
+                            auto* trigger=findControl("C3 TRIGGER SOURCE");
+                            if(scButton && scButton->onClick && trigger && !trigger->isVisible()) scButton->onClick();
+                            expect(trigger && trigger->isVisible(),"Sidechain must be open for the occlusion check");
                             for (const auto size : {juce::Point<int>(1080,740),
                                                      juce::Point<int>(810,555)})
                             {
                                 c3Editor->setSize(size.x,size.y);
-                                const auto scale=size.x/1080.0f;
-                                const juce::Rectangle<int> detectorPlot(
-                                    juce::roundToInt(178.0f*scale),
-                                    juce::roundToInt(539.0f*scale),
-                                    juce::roundToInt(826.0f*scale),
-                                    juce::roundToInt(101.0f*scale));
+                                const auto detector=APEX::PrecisionC3::UI::Layout::make(c3Editor->getWidth(),c3Editor->getHeight(),true).eq;
+                                const juce::Rectangle<int> detectorPlot(detector.x,detector.y,detector.w,detector.h);
+                                expect(!detectorPlot.isEmpty(),"Detector response must have a visible plot");
                                 for(const auto& controlName : {"SC Low-pass","Input","Output",
                                                                 "SC High-pass","Stereo Link"})
                                 {
@@ -460,6 +448,14 @@ public:
                                     if(child!=nullptr && child->isVisible())
                                         expect(c3Editor->getLocalBounds().contains(child->getBounds()),
                                                child->getName()+" must fit viewport");
+                                }
+                                if(viewport && viewport->getViewedComponent())
+                                {
+                                    auto& canvas=*viewport->getViewedComponent();
+                                    for(auto* child : canvas.getChildren())
+                                        if(child->isVisible())
+                                            expect(canvas.getLocalBounds().contains(child->getBounds()),
+                                                   child->getName()+" must fit the scrollable control surface");
                                 }
                             }
 
