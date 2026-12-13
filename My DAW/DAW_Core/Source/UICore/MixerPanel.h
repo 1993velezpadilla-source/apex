@@ -155,7 +155,7 @@ public:
         {
             draggingFader_ = false;
             activeFaderPointerIndex_ = -1;
-            if (volumeParameter_ != nullptr)
+            if (faderAxisLocked_ && volumeParameter_ != nullptr)
                 volumeParameter_->endGesture();
         }
         vu_.clearSource();
@@ -470,13 +470,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     void setQuickMix(bool enabled)
     {
         if (quickMix_ == enabled) return;
-        if (draggingFader_)
-        {
-            syncTrackVolumeFromParameter();
-            setFaderDragging(false);
-            if (volumeParameter_) volumeParameter_->endGesture();
-            commitFaderVolumeGesture();
-        }
+        finishFaderDrag();
         touchBodyScrollActive_ = false;
         touchBodyPointerIndex_ = -1;
         quickMix_ = enabled;
@@ -1036,7 +1030,16 @@ muteBtn_.setBounds(nextButtonBounds());
         {
             if (e.mods.isLeftButtonDown())
             {
-                if (onQuickSendToggleSendRequested)
+                if (e.source.isTouch())
+                {
+                    sendTapPointer_ = e.source.getIndex();
+                    touchBodyScrollActive_ = true;
+                    touchBodyPointerIndex_ = sendTapPointer_;
+                    touchBodyDownScreen_ = e.getScreenPosition();
+                    if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+                        touchBodyScrollStartX_ = vp->getViewPositionX();
+                }
+                else if (onQuickSendToggleSendRequested)
                     onQuickSendToggleSendRequested(track_.getID());
                 return;
             }
@@ -1072,12 +1075,12 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         if (getFaderThumbBounds().contains(e.position))
         {
             dragStartPosition_ = e.getScreenPosition();
-            faderAxisLocked_ = false;
+            faderAxisLocked_ = !isTouch;
             dragStartVolumeDb_     = FaderRangeCore::gainToDb(track_.getVolume());
             dragStartVolumeGain_   = track_.getVolume();
             activeFaderPointerIndex_ = e.source.getIndex();
             setFaderDragging(true);
-            if (volumeParameter_ != nullptr)
+            if (faderAxisLocked_ && volumeParameter_ != nullptr)
             {
                 volumeParameter_->beginGesture();
             }
@@ -1325,7 +1328,6 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
                 const int across = std::abs(quickMix_ ? offset.y : offset.x);
                 if (across >= 6 && across > along)
                 {
-                    if (volumeParameter_) volumeParameter_->endGesture();
                     setFaderDragging(false);
                     activeFaderPointerIndex_ = -1;
                     touchBodyScrollActive_ = true;
@@ -1337,6 +1339,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
                 }
                 if (along < 5) return;
                 faderAxisLocked_ = true;
+                if (volumeParameter_) volumeParameter_->beginGesture();
             }
             const float delta = quickMix_
                 ? offset.x / juce::jmax(1.0f, faderTrackBounds_.getWidth())
@@ -1422,6 +1425,17 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
             && touchBodyPointerIndex_ != e.source.getIndex())
             return;
 
+        if (sendTapPointer_ == e.source.getIndex())
+        {
+            sendTapPointer_ = touchBodyPointerIndex_ = -1;
+            touchBodyScrollActive_ = false;
+            if (quickSendModeActive_ && !quickSendSource_ && !blockedByPinch(e) &&
+                !e.mouseWasDraggedSinceMouseDown() && getLocalBounds().contains(e.getPosition())
+                && onQuickSendToggleSendRequested)
+                onQuickSendToggleSendRequested(track_.getID());
+            return;
+        }
+
         // Guard against this strip being destroyed during the drag-end callback
         // (folder creation/reorder can trigger rebuildStrips() synchronously)
         juce::Component::SafePointer<MixerStrip> safeThis(this);
@@ -1438,19 +1452,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         touchBodyScrollActive_ = false;
         touchBodyPointerIndex_ = -1;
 
-        const bool wasFaderDragging = draggingFader_;
-        if (wasFaderDragging)
-        {
-            // AutomationParameter writes its value immediately, while its
-            // listener notification is delivered by the UI dispatcher. Read
-            // the latest normalized value here so mouse-up always commits the
-            // final canonical Track gain.
-            syncTrackVolumeFromParameter();
-            setFaderDragging(false);
-            if (volumeParameter_ != nullptr)
-                volumeParameter_->endGesture();
-            commitFaderVolumeGesture();
-        }
+        finishFaderDrag();
 
         if (safeThis == nullptr)
             return;
@@ -1551,6 +1553,17 @@ private:
             activeFaderPointerIndex_ = -1;
         if (onFaderDragStateChanged)
             onFaderDragStateChanged(dragging);
+    }
+
+    void finishFaderDrag()
+    {
+        if (!draggingFader_) return;
+        const bool changedByDrag = faderAxisLocked_;
+        setFaderDragging(false);
+        if (!changedByDrag) return;
+        syncTrackVolumeFromParameter();
+        if (volumeParameter_) volumeParameter_->endGesture();
+        commitFaderVolumeGesture();
     }
 
     void syncTrackVolumeFromParameter()
@@ -1702,6 +1715,7 @@ private:
         float value = 0.0f;  // -1..+1
         int   dragStartY_ = 0;
         float dragStartVal_ = 0.0f;
+        bool panGesture_ = false, navigating_ = false;
         std::function<void(float,float)> onChanged;
         std::function<void()> onGestureBegin;
         std::function<void()> onGestureEnd;
@@ -1804,14 +1818,24 @@ private:
         {
             dragStartY_   = e.getScreenPosition().y;
             dragStartVal_ = value;
-            if (onGestureBegin) onGestureBegin();
+            navigating_ = false;
+            panGesture_ = !e.source.isTouch();
+            if (panGesture_ && onGestureBegin) onGestureBegin();
         }
 
         void mouseDrag(const juce::MouseEvent& e) override
         {
             if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->blockedByPinch(e)) return;
-            if (e.source.isTouch() && (std::abs(e.getDistanceFromDragStartY()) < 6
-                || std::abs(e.getDistanceFromDragStartX()) > std::abs(e.getDistanceFromDragStartY()))) return;
+            if (e.source.isTouch() && !panGesture_)
+            {
+                if (e.getDistanceFromDragStart() < 6) return;
+                if (e.getLengthOfMousePress() < 240 ||
+                    std::abs(e.getDistanceFromDragStartX()) > std::abs(e.getDistanceFromDragStartY()))
+                    navigating_ = true;
+                if (navigating_) return;
+                panGesture_ = true;
+                if (onGestureBegin) onGestureBegin();
+            }
             int dy = dragStartY_ - e.getScreenPosition().y;
             float newVal = juce::jlimit(-1.0f, 1.0f,
                 dragStartVal_ + (float)dy / 80.f);
@@ -1833,7 +1857,8 @@ private:
 
         void mouseUp(const juce::MouseEvent&) override
         {
-            if (onGestureEnd) onGestureEnd();
+            if (panGesture_ && onGestureEnd) onGestureEnd();
+            panGesture_ = false;
         }
     };
 
@@ -2078,8 +2103,10 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
                        b, juce::Justification::centred);
         }
 
-        void mouseDown(const juce::MouseEvent&) override
+        void mouseUp(const juce::MouseEvent& e) override
         {
+            if (e.mouseWasDraggedSinceMouseDown() || !getLocalBounds().contains(e.getPosition())) return;
+            if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->blockedByPinch(e)) return;
             if (onClear)
                 onClear();
             else if (meter_ != nullptr)
@@ -2136,6 +2163,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     int   depth_           = 0;
     juce::Point<int> dragStartPosition_;
     juce::Point<int> stripContextScreenPoint_;
+    int sendTapPointer_ = -1;
     bool faderAxisLocked_ = false;
     float dragStartVolumeDb_ = 0.f;
     float dragStartVolumeGain_ = 1.f;

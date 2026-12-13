@@ -1400,7 +1400,14 @@ private:
 
             g.setColour(juce::Colour(0xFFFFE8F4));
             g.setFont(juce::Font(11.5f, juce::Font::bold));
-            g.drawText("SOURCE: " + card.sourceName.toUpperCase(), header.reduced(14.f, 0.f), juce::Justification::centredLeft);
+            g.drawText("SOURCE: " + card.sourceName.toUpperCase(), header.reduced(14.f, 0.f).withHeight(22.f),
+                       juce::Justification::centredLeft);
+            const int right = card.bounds.getRight();
+            const int labelTop = card.rowsBounds.getY() - 18;
+            g.setColour(juce::Colour(0xffb1b2c8));
+            g.setFont(9.0f);
+            g.drawText("Sidechain", right - 107, labelTop, 42, 16, juce::Justification::centred);
+            g.drawText("Sends", right - 65, labelTop, 24, 16, juce::Justification::centred);
 
             g.setColour(juce::Colour(0x40FF4FA3));
             g.fillRect(inner.getX() + 10.f, header.getBottom() - 1.f, inner.getWidth() - 20.f, 1.f);
@@ -1468,6 +1475,9 @@ private:
             juce::String targetName = row.targetIsMaster ? juce::String(juce::CharPointer_UTF8("\xE2\x98\x85")) + " " + row.targetName : row.targetName;
             g.drawText(targetName, juce::Rectangle<float>(kTargetL, rowBounds.getY(), kTargetR - kTargetL, rowBounds.getHeight()), juce::Justification::centredLeft, true);
 
+            g.setColour(juce::Colour(0x0b79adff));
+            g.fillRoundedRectangle(kSCCX - 12.f, rowBounds.getY() + 1.f, 24.f,
+                                   juce::jmax(0.f, rowBounds.getHeight() - 2.f), 4.f);
             const float scDotR = 6.5f;
             auto scDot = juce::Rectangle<float>(kSCCX - scDotR, cy - scDotR, scDotR * 2.f, scDotR * 2.f);
             if (scActived)
