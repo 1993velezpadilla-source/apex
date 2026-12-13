@@ -151,7 +151,7 @@ moved = capture("01c-trim-dragged")
 next_bounds = trim_bounds(moved)
 assert next_bounds != bounds, "Dragging the header must move the Trim panel"
 assert next_bounds[0]>0 and next_bounds[2]<w and next_bounds[3]<h*.91
-adb("shell","settings","put","system","user_rotation","1")
+adb("shell","wm","size","1600x800")
 time.sleep(4)
 landscape = capture("01d-trim-landscape")
 lb = trim_bounds(landscape)
@@ -159,7 +159,7 @@ print("landscape trim bounds",lb,flush=True)
 assert landscape.width>landscape.height and lb[0]>0 and lb[2]<landscape.width
 assert lb[1]>0 and lb[3]<landscape.height
 assert reset_visible(landscape,lb), "Landscape Reset button must be visible"
-adb("shell","settings","put","system","user_rotation","0")
+adb("shell","wm","size","800x1600")
 time.sleep(4)
 portrait_again = capture("01e-trim-portrait-again")
 pb = trim_bounds(portrait_again)
