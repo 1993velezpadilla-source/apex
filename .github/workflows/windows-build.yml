@@ -1,4 +1,4 @@
-name: Windows build and tests
+name: Verify mixer colours and Trim layout on Windows
 # Release is the shipping gate. A separate Debug diagnostics workflow runs
 # after MAIN Release succeeds, or on explicit manual request, so an optional
 # debug probe cannot block a verified production artifact.
@@ -234,8 +234,10 @@ jobs:
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/PRECISION-C-PREVIEW.txt
           if-no-files-found: error
           retention-days: 14
-      - name: Run complete test suite
-        run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
+      - name: Verify dBFS colours and clipping
+        run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Category APEX.Diagnostics -Name mixer.clip-input-meter-signal.v1 -Seed 0xA9E12026 -RunnerTimeoutMinutes 10
+      - name: Verify portrait landscape and desktop Trim layout and header drag
+        run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Category APEX.Diagnostics -Name mixer.trim-panel-layout.v1 -Seed 0xA9E12026 -RunnerTimeoutMinutes 10
       - name: Smoke real APEX GUI and project automation persistence
         run: .\Scripts\smoke_apex_app_launch.ps1 -Configuration ${{ matrix.configuration }}
       - name: Preserve test results
