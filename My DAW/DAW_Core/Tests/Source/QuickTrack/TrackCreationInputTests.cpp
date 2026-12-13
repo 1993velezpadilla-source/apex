@@ -4109,6 +4109,7 @@ private:
             bool stop=false;
             std::uint64_t generation=0;
             unsigned completed=0;
+            bool holdLast=false, lastHeld=false; // controlled late-worker route only
             std::array<std::thread,2> threads{};
             ~WorkerFixture() {
                 { std::lock_guard<std::mutex> guard(mutex); stop=true; }
@@ -4124,17 +4125,27 @@ private:
         for(std::size_t w=0;w<2;++w)workers.threads[w]=std::thread([&,w]{
             std::uint64_t seen=0;
             for(;;) {
+                bool holdThisJob=false;
                 {
                     std::unique_lock<std::mutex> lock(workers.mutex);
                     workers.cv.wait(lock,[&]{return workers.stop||workers.generation!=seen;});
                     if(workers.stop)return;
                     seen=workers.generation;
+                    holdThisJob=workers.holdLast;
                 }
                 bool ok=true;
                 for(std::size_t k=w;k<lanes;k+=2){
                     auto* c=group.tryBegin(k,seen);
                     workerCandidates[k]=c;
                     if(!c){ok=false;continue;}
+                    // V12.22.30: hold a real claimed slot before native work.
+                    // Only this worker waits; the owner must reject without waiting.
+                    if(holdThisJob&&k==lanes-1){
+                        std::unique_lock<std::mutex> lock(workers.mutex);
+                        workers.lastHeld=true;
+                        workers.cv.notify_all();
+                        workers.cv.wait(lock,[&]{return workers.stop||!workers.holdLast;});
+                    }
                     c->reset();
                     leads[k]=c->prepareStartupSeekForTests(jobInput.data(),2,params[k]);
                     const bool laneOK=leads[k]==params[k].startupPreRollSamples&&leads[k]>0;
@@ -4307,6 +4318,136 @@ private:
             +" block=128 lanes="+juce::String(int(lanes))+" accepted="+juce::String(accepted)
             +" swaps="+juce::String(swaps)+" rejected="+juce::String(rejected)
             +" compared="+juce::String(compared)+" failures="+juce::String(failures));
+        if constexpr(preRender){
+            // V12.22.30: real worker still owns the last lane at the boundary.
+            // Deterministic barrier is OUTSIDE the owner measurement. This is
+            // a forced-miss native recovery proof, not a device deadline test.
+            beginTest("V12.22.30 nonwaiting late native group fallback "+juce::String(rate)
+                +"/128/"+juce::String(int(lanes)));
+            const int initialCompared=compared, initialFailures=failures;
+            int missing=0, blockedReuse=0, unchanged=0, drainedLate=0;
+            std::array<double,total> lateAdmission{},lateFallback{},lateOwner{},lateDrain{};
+            for(int i=0;i<total;++i){
+                const auto gen=std::uint64_t(total+3+i);
+                const int offset=(i*23)%128;
+                const float* input[]{left.data()+offset,right.data()+offset};
+                Keys keys{};
+                std::array<Core*,lanes> previous{};
+                for(std::size_t k=0;k<lanes;++k){
+                    previous[k]=live[k].get();
+                    oracle[k]->reset();
+                    params[k].startupPreRollSamples=oracle[k]->requiredStartupPreRollSamples(params[k].stretchRatio);
+                    keys[k]={gen,k+1,1,gen,gen,offset};
+                    if(params[k].startupPreRollSamples<=0){expect(false);return;}
+                }
+                if(!group.begin(gen)){expect(false);return;}
+                {
+                    std::lock_guard<std::mutex> lock(workers.mutex);
+                    jobInput={input[0],input[1]};jobKeys=keys;
+                    workers.completed=0;workers.lastHeld=false;workers.holdLast=true;
+                    workers.generation=gen;
+                }
+                workers.cv.notify_all();
+                {
+                    std::unique_lock<std::mutex> lock(workers.mutex);
+                    if(!workers.cv.wait_for(lock,std::chrono::seconds(30),[&]{
+                        return workers.lastHeld&&workers.completed==1;
+                    })||!workerOK[0]){expect(false);return;}
+                }
+                // Last lane remains Working until after this boundary.
+                // No mutex, sleep, polling, log, allocation or join here.
+                const auto boundary=Clock::now();
+                const auto result=group.tryCommit(live,keys,valid);
+                const auto afterAdmission=Clock::now();
+                lateAdmission[i]=us(boundary,afterAdmission);
+                if(result!=Result::Missing){expect(false);return;}
+                ++missing;
+                if(!group.drained()&&!group.begin(gen+1)
+                    &&group.tryCommit(live,keys,valid)==Result::Spent)++blockedReuse;
+                else ++failures;
+                bool same=true;
+                for(std::size_t k=0;k<lanes;++k)same=same&&previous[k]==live[k].get();
+                if(same)++unchanged;else ++failures;
+                // Execute conventional recovery on the existing live bank
+                // while the late worker is still blocked. No stale PCM copy.
+                // Reset cost is included. The measured sum excludes fixture
+                // assertions and deliberately injected worker-gate latency.
+                const auto fallbackStart=Clock::now();
+                for(std::size_t k=0;k<lanes;++k){
+                    live[k]->reset();
+                    float* dst[]{b[k][0].data(),b[k][1].data()};
+                    live[k]->processBlock(input,dst,2,frames,params[k]);
+                }
+                const auto fallbackEnd=Clock::now();
+                lateFallback[i]=us(fallbackStart,fallbackEnd);
+                lateOwner[i]=lateAdmission[i]+lateFallback[i];
+                // Release and drain outside the owner path. Worker writes
+                // candidate PCM/state only, never the live bank or b[].
+                {
+                    std::lock_guard<std::mutex> lock(workers.mutex);
+                    workers.holdLast=false;
+                }
+                workers.cv.notify_all();
+                // Independent oracle and subsequent-block continuity.
+                for(std::size_t k=0;k<lanes;++k){
+                    float* dst[]{a[k][0].data(),a[k][1].data()};
+                    oracle[k]->processBlock(input,dst,2,frames,params[k]);
+                    compare(k);
+                    auto p=params[k];p.startupPreRollSamples=0;
+                    const int advance=int(std::llround(double(frames)/p.stretchRatio));
+                    const int lead=oracle[k]->activeInputLeadSamples();
+                    const float* next[]{input[0]+lead+advance,input[1]+lead+advance};
+                    float* ao[]{a[k][0].data(),a[k][1].data()};
+                    float* bo[]{b[k][0].data(),b[k][1].data()};
+                    oracle[k]->processBlock(next,ao,2,frames,p);
+                    live[k]->processBlock(next,bo,2,frames,p);
+                    compare(k);
+                }
+                {
+                    std::unique_lock<std::mutex> lock(workers.mutex);
+                    if(!workers.cv.wait_for(lock,std::chrono::seconds(30),[&]{return workers.completed==2;})
+                        ||!workerOK[0]||!workerOK[1]){expect(false);return;}
+                }
+                lateDrain[i]=us(fallbackEnd,Clock::now());
+                if(group.drained()&&group.tryCommit(live,keys,valid)==Result::Spent
+                    &&group.tryBegin(lanes-1,gen)==nullptr)++drainedLate;
+                else ++failures;
+            }
+            const auto lateReport=[&](int epoch,const auto& aa,const auto& ff,const auto& oo,const auto& dd){
+                const auto x=tail(aa),y=tail(ff),z=tail(oo),w=tail(dd);
+                expect(x[0]>=0&&x[0]<=x[1]&&y[0]>=0&&y[0]<=y[1]
+                    &&z[0]>=0&&z[0]<=z[1]&&w[0]>=0&&w[0]<=w[1]);
+                const auto budget=1000000.0*frames/rate;
+                logMessage("[PLAYLIST-NATIVE-LATE-FALLBACK] rate="+juce::String(rate)
+                    +" block=128 lanes="+juce::String(int(lanes))+" epoch="+juce::String(epoch)
+                    +" pairs="+juce::String(int(aa.size()))
+                    +" admission_p95_us="+juce::String(x[0],3)+" admission_p99_us="+juce::String(x[1],3)
+                    +" fallback_p95_us="+juce::String(y[0],3)+" fallback_p99_us="+juce::String(y[1],3)
+                    +" owner_sum_p95_us="+juce::String(z[0],3)+" owner_sum_p99_us="+juce::String(z[1],3)
+                    +" post_fallback_drain_including_oracle_p95_us="+juce::String(w[0],3)
+                    +" post_fallback_drain_including_oracle_p99_us="+juce::String(w[1],3)
+                    +" owner_sum_overruns="+juce::String(int(std::count_if(oo.begin(),oo.end(),[&](double v){return v>budget;}))));
+            };
+            for(int epoch=0;epoch<epochs;++epoch){
+                std::array<double,pairs> aa{},ff{},oo{},dd{};
+                for(int j=0;j<pairs;++j){
+                    const int i=epoch*pairs+j;
+                    aa[j]=lateAdmission[i];ff[j]=lateFallback[i];oo[j]=lateOwner[i];dd[j]=lateDrain[i];
+                }
+                lateReport(epoch,aa,ff,oo,dd);
+            }
+            lateReport(-1,lateAdmission,lateFallback,lateOwner,lateDrain);
+            expectEquals(missing,total);expectEquals(blockedReuse,total);
+            expectEquals(unchanged,total);expectEquals(drainedLate,total);
+            expectEquals(compared-initialCompared,total*int(lanes)*frames*4);
+            expectEquals(failures-initialFailures,0);
+            logMessage("[PLAYLIST-NATIVE-LATE-FALLBACK-PCM] rate="+juce::String(rate)
+                +" block=128 lanes="+juce::String(int(lanes))
+                +" missing="+juce::String(missing)+" blocked_reuse="+juce::String(blockedReuse)
+                +" unchanged="+juce::String(unchanged)+" drained="+juce::String(drainedLate)
+                +" compared="+juce::String(compared-initialCompared)
+                +" failures="+juce::String(failures-initialFailures));
+        }
     }
 };
 static PlaylistParallelPreparedGroupTimingTests playlistParallelPreparedGroupTimingTests;
