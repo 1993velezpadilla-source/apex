@@ -53,20 +53,34 @@ adb("shell","wm","density","320")
 adb("shell","settings","put","system","accelerometer_rotation","0")
 adb("shell","settings","put","system","user_rotation","0")
 adb("shell","settings","put","secure","immersive_mode_confirmations","confirmed")
+# Same cold-boot handling as APEX Android UI Runtime Benchmark. Only the
+# disposable emulator launcher is stopped; keep the APEX process untouched.
+packages = adb("shell","pm","list","packages").decode().splitlines()
+for launcher in ("com.google.android.apps.nexuslauncher","com.android.launcher3"):
+    if "package:" + launcher in packages:
+        adb("shell","am","force-stop",launcher)
+        adb("shell","pm","disable-user","--user","0",launcher)
+adb("shell","input","keyevent","KEYCODE_WAKEUP")
+adb("shell","wm","dismiss-keyguard")
 apk = next(Path("release").glob("*.apk"))
 adb("install","-g",apk)
 package = next(s.split(":", 1)[1] for s in adb("shell","pm","list","packages").decode().splitlines()
                if s.startswith("package:com.xziel.apex."))
-adb("shell","monkey","-p",package,"-c","android.intent.category.LAUNCHER","1")
+activity = adb("shell","cmd","package","resolve-activity","--brief",package).decode().strip().splitlines()[-1]
+adb("shell","am","start","-W","-n",activity)
 for attempt in range(50):
     image = capture("startup")
     hits = words(image)
     project = next(((x,y) for word,x,y in hits if word=="new"), None)
+    close_system = next(((x,y) for word,x,y in hits if word == "close"),None)
+    if close_system and any(word in ("responding","launcher") for word,x,y in hits):
+        tap(*close_system)
+        continue
     if project:
         # Dismiss Welcome with X to retain the production demo session.
         tap(image.width*.895, image.height*.183)
         time.sleep(2)
-        break
+        continue
     if any(word == "mixer" and y > image.height*.90 for word,x,y in hits): break
     time.sleep(2)
 base = capture("01-arranger")
