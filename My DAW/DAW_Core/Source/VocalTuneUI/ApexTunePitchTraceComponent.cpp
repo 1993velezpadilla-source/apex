@@ -686,6 +686,26 @@ void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
 
             paintContour(g, i, n);
 
+            if (selected && (tool_ == Tool::modulation || tool_ == Tool::drift || tool_ == Tool::contour))
+            {
+                const float badgeWidth = 108.f;
+                const float badgeX = juce::jlimit(0.f, juce::jmax(0.f, w - badgeWidth), rect.getCentreX() - badgeWidth * .5f);
+                const float badgeY = rect.getY() >= rulerHeight + 27.f ? rect.getY() - 26.f : rect.getBottom() + 3.f;
+                const juce::Rectangle<float> badge(badgeX, badgeY, badgeWidth, 23.f);
+                g.setColour(juce::Colour(0xff28212f));
+                g.fillRoundedRectangle(badge, 6.f);
+                g.setColour(juce::Colour(0xffffb8e0));
+                g.drawRoundedRectangle(badge, 6.f, 1.f);
+                g.drawLine(badgeX + 11.f, badgeY + 5.f, badgeX + 11.f, badgeY + 18.f, 1.5f);
+                g.drawLine(badgeX + 7.f, badgeY + 9.f, badgeX + 11.f, badgeY + 5.f, 1.5f);
+                g.drawLine(badgeX + 15.f, badgeY + 9.f, badgeX + 11.f, badgeY + 5.f, 1.5f);
+                g.drawLine(badgeX + 7.f, badgeY + 14.f, badgeX + 11.f, badgeY + 18.f, 1.5f);
+                g.drawLine(badgeX + 15.f, badgeY + 14.f, badgeX + 11.f, badgeY + 18.f, 1.5f);
+                const auto label = tool_ == Tool::modulation ? "Vibrato" : tool_ == Tool::drift ? "Drift" : "Curve";
+                g.setFont(juce::Font(juce::FontOptions(11.f)));
+                g.drawText(juce::String(label) + " drag", badge.reduced(21.f, 0.f), juce::Justification::centredLeft);
+            }
+
             // Trim-edge handles: subtle bright lines on left/right edges
             g.setColour (juce::Colours::white.withAlpha (0.35f));
             g.drawVerticalLine ((int) rect.getX(),     rect.getY(), rect.getBottom());
@@ -827,6 +847,16 @@ void ApexTunePitchTraceComponent::paintRuler(juce::Graphics& g)
     g.setColour(juce::Colour(0xff201b2a));
     g.fillRect(0,0,getWidth(),rulerHeight);
     if (!sourceLen_ || sourceSr_ <= 0 || getWidth() <= 0) return;
+    if (sourceAudio_ != nullptr)
+    {
+        g.setColour(Col::VocalTune::waveform().withAlpha(.55f));
+        for (int x = 0; x < getWidth(); x += 2)
+        {
+            const auto peak = peaksBetween(xToSample((float)x), xToSample((float)x + 2.f));
+            g.drawVerticalLine(x, 23.f - 6.f * juce::jlimit(0.f, 1.f, peak.second),
+                                  23.f - 6.f * juce::jlimit(-1.f, 0.f, peak.first));
+        }
+    }
     const auto span = dragMode_ == DragMode::Ruler && rulerStart_ != rulerEnd_
         ? std::make_pair(std::min(rulerStart_,rulerEnd_),std::max(rulerStart_,rulerEnd_)) : loopRange_;
     if (span.second > span.first)
@@ -847,6 +877,17 @@ void ApexTunePitchTraceComponent::paintRuler(juce::Graphics& g)
         g.setColour(juce::Colour(0xff777080)); g.drawVerticalLine(x,rulerHeight-7,rulerHeight);
         g.setColour(juce::Colour(0xffd7cedf));
         g.drawText(juce::String(t,step < .1 ? 2 : step < 1 ? 1 : 0)+"s", x+4,3,68,18,juce::Justification::centredLeft);
+    }
+    if (playheadSample_ >= 0)
+    {
+        const float x = sampleToX(playheadSample_);
+        if (x >= 0.f && x <= getWidth())
+        {
+            g.setColour(Col::VocalTune::playhead());
+            juce::Path marker;
+            marker.addTriangle(x - 6.f, 0.f, x + 6.f, 0.f, x, 9.f);
+            g.fillPath(marker);
+        }
     }
 }
 
