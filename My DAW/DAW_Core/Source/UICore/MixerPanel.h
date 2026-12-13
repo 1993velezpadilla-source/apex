@@ -1153,12 +1153,12 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         addMode("Write", Mode::Write);
         addMode("Trim", Mode::Trim);
         menu.addSubMenu("Automation", modes);
-        menu.addItem("Invert Polarity", true, track_.isPolarityInverted(), action([](MixerStrip& s)
-        {
-            s.track_.setPolarityInverted(!s.track_.isPolarityInverted());
-        }));
         if (!track_.isMaster())
         {
+            menu.addItem("Invert Polarity", true, track_.isPolarityInverted(), action([](MixerStrip& s)
+            {
+                s.track_.setPolarityInverted(!s.track_.isPolarityInverted());
+            }));
             menu.addItem("Send Pre/Post", bool(onPreFaderToggleRequested), false,
                          action([](MixerStrip& s) { s.preFaderBtn_.onClick(); }));
             if (onQuickSendToggleRequested)

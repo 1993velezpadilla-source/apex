@@ -1656,6 +1656,26 @@ public:
             meter.tick();
         expect(!meter.isClipLatched(), "Cleared visual history must not immediately re-arm the clip box");
 
+        beginTest("Both mixer orientations render distinct cyan stereo segments");
+        for (const bool horizontal : {false, true})
+        {
+            DAW::LevelMeter visual;
+            visual.setHorizontal(horizontal);
+            visual.setClipIndicatorVisible(false);
+            visual.setSize(horizontal ? 100 : 12, horizontal ? 12 : 100);
+            visual.setLevels(0.75f, 0.0f);
+            visual.tick();
+            juce::Image pixels(juce::Image::ARGB, visual.getWidth(), visual.getHeight(), true);
+            juce::Graphics graphics(pixels);
+            visual.paint(graphics);
+            const auto leftSample = horizontal ? pixels.getPixelAt(1, 2) : pixels.getPixelAt(4, 94);
+            const auto rightSample = horizontal ? pixels.getPixelAt(1, 8) : pixels.getPixelAt(8, 94);
+            const auto gap = horizontal ? pixels.getPixelAt(4, 2) : pixels.getPixelAt(4, 92);
+            expect(leftSample == juce::Colour(0xff22e7ee), "Active left segment");
+            expect(rightSample == juce::Colour(0xff163038), "Silent right segment");
+            expectEquals(static_cast<int>(gap.getAlpha()), 0, "Gap between segments");
+        }
+
         beginTest("Normal and Master strips both reserve a readable clip box");
         const auto previousGlobalRange = DAW::FaderRangeCore::getGlobalInstance();
         DAW::FaderRangeCore range;
