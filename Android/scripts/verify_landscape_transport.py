@@ -90,6 +90,14 @@ time.sleep(4)
 screen = capture("02-landscape-arranger")
 w,h = screen.size
 assert w > h
+# History controls are mirrored arrows with the same inactive ink. A collapsed
+# window bubble previously painted thousands of grey pixels over the left one.
+for centre in (76,196):
+    history = np.asarray(screen.crop((centre-43,h-85,centre+43,h-14)))[:,:,:3]
+    ink = ((history.max(axis=2)>24)&(history.max(axis=2)<150)).sum()
+    print("Visible history glyph",centre,int(ink),flush=True)
+    assert 160 < ink < 1200, "Undo/Redo must be visible and clear of the floating taskbar"
+
 labels = words(screen)
 print("Landscape labels", labels, flush=True)
 def region_has(labels, text, xmin, ymin, xmax, ymax):

@@ -15,8 +15,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          while ! gh run download 49122575616 -n APEX-Android-Original-Release-Optimized-ARM64-PREVIEW -D release; do
-            if [ "$(gh run view 49122575616 --json status -q .status)" = completed ]; then exit 1; fi
+          while ! gh run download 49124723994 -n APEX-Android-Original-Release-Optimized-ARM64-PREVIEW -D release; do
+            if [ "$(gh run view 49124723994 --json status -q .status)" = completed ]; then exit 1; fi
             sleep 25
           done
       - name: Prepare capture tools
