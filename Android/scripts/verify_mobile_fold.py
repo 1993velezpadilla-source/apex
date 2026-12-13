@@ -19,13 +19,15 @@ def capture(name):
     image.save(out / (name + ".png"))
     return image
 def words(image):
+    if hasattr(image,"ocr_words"): return image.ocr_words
     buf = io.BytesIO()
     image.save(buf, format="PNG")
     proc = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "11", "tsv"],
                           input=buf.getvalue(), capture_output=True, check=True)
     rows = csv.DictReader(io.StringIO(proc.stdout.decode()), delimiter="\t")
-    return [(r["text"].strip().lower(), int(r["left"]) + int(r["width"]) / 2,
+    image.ocr_words = [(r["text"].strip().lower(), int(r["left"]) + int(r["width"]) / 2,
              int(r["top"]) + int(r["height"]) / 2) for r in rows if r["text"].strip()]
+    return image.ocr_words
 if adb("shell", "getprop", "ro.kernel.qemu").strip() != b"1":
     raise RuntimeError("Requires a disposable emulator")
 abi = adb("shell", "getprop", "ro.product.cpu.abilist").decode().strip()
@@ -157,14 +159,15 @@ tap(*delay)
 time.sleep(2)
 
 def editor_controls(image):
-    labels = words(image)
-    print("Editor",labels[:32],flush=True)
-    read=next(((x,y) for t,x,y in labels if t.strip(".,")=="read"),None)
-    if read:
-        return (read[0]+158,read[1]),(read[0]+278,read[1])
-    bypass=next(((x,y) for t,x,y in labels if "bypass" in t),None)
-    assert bypass,"Missing native host controls"
-    return (bypass[0]+272,bypass[1]),(bypass[0]+392,bypass[1])
+    # The host toolbar contains its own X and underscore, independent of
+    # automation mode and of the effect's internal bypass controls.
+    glyph = cv2.imread(str(Path(__file__).with_name("plugin_host_close.png")), cv2.IMREAD_COLOR)
+    frame = cv2.cvtColor(np.array(image),cv2.COLOR_RGB2BGR)
+    score = cv2.matchTemplate(frame,glyph,cv2.TM_CCOEFF_NORMED)
+    _,best,_,(left,top) = cv2.minMaxLoc(score)
+    assert best > .90, f"Expected host close glyph; score {best}"
+    close=(left+glyph.shape[1]/2,top+glyph.shape[0]/2)
+    return (close[0]-120,close[1]),close
 
 editing=capture("11-plugin-editor")
 minimise,close=editor_controls(editing)
