@@ -51,6 +51,9 @@ public:
 
     // Fired when the user explicitly clicks Render/Apply.
     std::function<void ()> onRenderRequested;
+    std::function<void(int64_t)> onSeek;
+    std::function<void(std::pair<int64_t,int64_t>)> onLoop;
+    std::function<std::pair<int64_t,int64_t>()> readLoop;
     std::function<void ()> onPlay, onStop, onReturnToStart, onCloseEditor;
     std::function<void(const ApexTuneNote&, bool restart)> onAudition;
 
@@ -71,13 +74,23 @@ private:
         void paintButton(juce::Graphics&, bool over, bool down) override;
     };
     TransportButton play_{"Play"}, stop_{"Stop"}, start_{"|<"};
-    juce::TextButton tools_{"Tools"}, select_{"Select"}, undo_{"Undo"}, zoomIn_{"T+"}, zoomOut_{"T-"},
+    using Tool = ApexTunePitchTraceComponent::Tool;
+    class ToolButton : public juce::TextButton
+    {
+    public:
+        ToolButton() : juce::TextButton("Pitch") {}
+        Tool active = Tool::pitch;
+        void paintButton(juce::Graphics&,bool,bool) override;
+    } tools_;
+    juce::TextButton select_{"Box"}, all_{"All"}, loop_{"Loop"}, undo_{"Undo"}, zoomIn_{"T+"}, zoomOut_{"T-"},
                      pitchIn_{"P+"}, pitchOut_{"P-"}, controls_{"Controls"}, done_{"Done"};
     void showTools();
+    void showNoteOptions(juce::Point<int>);
+    void applyAction(int);
+    void toggleBox();
     void restoreRecording();
     void setTool(ApexTunePitchTraceComponent::Tool);
     std::vector<ApexTuneNote> originalNotes_;
-    juce::String toolName_;
     bool controlsExpanded_ = false;
     ApexTuneClipState* state_ = nullptr;
 

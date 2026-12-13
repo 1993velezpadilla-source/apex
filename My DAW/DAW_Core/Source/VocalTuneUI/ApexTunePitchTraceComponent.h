@@ -49,6 +49,17 @@ public:
 
     enum class Tool { automatic, pan, pitch, select, cut, modulation, drift, contour };
     void setTool(Tool tool) { tool_ = tool; }
+    void setBoxSelection(bool enabled) { boxSelection_ = enabled; }
+    static constexpr int rulerHeight = 32;
+    bool boxSelection() const { return boxSelection_; }
+    void setTransportLoop(std::pair<int64_t,int64_t> range)
+    {
+        if (loopRange_ != range) { loopRange_ = range; repaint(); }
+    }
+    void toggleLoop();
+    std::function<void(int64_t)> onSeek;
+    std::function<void(std::pair<int64_t,int64_t>)> onLoop;
+    std::function<void(juce::Point<int>)> onNoteOptions;
     bool hasSelectedNotes() const;
     bool isNoteSelected (int noteIndex) const;
     std::vector<int> getSelectedNoteIndices() const;
@@ -107,6 +118,11 @@ private:
     juce::Point<float> marqueeCurrent_;
 
     Tool tool_ = Tool::automatic;
+    bool boxSelection_ = false;
+    std::pair<int64_t,int64_t> loopRange_{};
+    int64_t rulerStart_ = 0, rulerEnd_ = 0;
+    int tappedNote_ = -1;
+    void paintRuler(juce::Graphics&);
     struct NoteContour
     {
         int64_t start = -1, end = -1;
@@ -123,7 +139,7 @@ private:
     int64_t anchorSample_ = 0;
     float anchorOffset_ = 0;
     std::vector<float> initialShape_;
-    enum class DragMode { None, Pan, Shape, Cut, NotePitch, NoteTime, TrimLeft, TrimRight, Marquee, Scrollbar };
+    enum class DragMode { None, Ruler, Pan, Shape, Cut, NotePitch, NoteTime, TrimLeft, TrimRight, Marquee, Scrollbar };
     DragMode  dragMode_      = DragMode::None;
     int       trimNoteIndex_ = -1;
     int64_t   trimOrigStart_ = 0;

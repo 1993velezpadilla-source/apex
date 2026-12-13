@@ -1,5 +1,6 @@
 #pragma once
 #include "../../../Source/VocalTuneCore/ApexTuneAudition.h"
+#include "../../../Source/VocalTuneCore/IApexTuneEngineAdapter.h"
 #include "../../../Source/UICore/SongwriterNotepad.h"
 #include "../../../Source/VocalTuneCore/ApexScaleSnapCore.h"
 #include "../../../Source/VocalTuneCore/ApexPitchCurveCore.h"
@@ -25,19 +26,20 @@ public:
         note.detectedMidi = note.targetMidi = 60;
         note.voiced = true;
         state.notes.push_back(note);
-        trace.setSize(500, 250);
+        const int ruler = ApexTunePitchTraceComponent::rulerHeight;
+        trace.setSize(500, 250 + ruler);
         trace.setClipState(&state);
         trace.setScaleInfo("C", "Minor");
         trace.setMidiRange(48, 72);
         trace.setSourceAudio(audio->data(), (int)audio->size(), 44100);
         std::vector<float> heard;
         trace.onAudition = [&](const ApexTuneNote& n, bool) { heard.push_back(n.targetMidi); };
-        const juce::Point<float> down{150.f, 125.f};
+        const juce::Point<float> down{150.f, 125.f + ruler};
         auto event = [&](float y)
         {
-            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), {down.x, y},
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), {down.x, y+ruler},
                 juce::ModifierKeys::leftButtonModifier, 1.f, 0, 0, 0, 0, &trace, &trace,
-                juce::Time(), down, juce::Time(), 1, y != down.y);
+                juce::Time(), down, juce::Time(), 1, y+ruler != down.y);
         };
         trace.mouseDown(event(125));
         trace.mouseDrag(event(87)); // E natural lies between Eb and F.
@@ -54,7 +56,7 @@ public:
         {
             trace.setMidiRange(48, 72);
             trace.zoomTime(50);
-            const juce::Point<float> centre{250, 125}, initial{60, 30};
+            const juce::Point<float> centre{250, 125.f+ruler}, initial{60, 30};
             expect(!trace.touchDown(1, centre - initial));
             expect(trace.touchDown(4, centre + initial));
             expect(trace.touchDrag(1, centre - initial - spread));
@@ -134,8 +136,31 @@ public:
             expect(std::equal(source.begin() + 36000, source.end(), render.audio.begin() + 36000));
         }
 
+        beginTest("Extreme transposition rejects the original voiced fundamental");
+        sungNotes[0].targetMidi = 84;
+        const auto raised = ApexTuneRenderCore::renderClipMono(source.data(),(int)source.size(),44100.,
+                                                                analysis,sungNotes,protectedTail);
+        expect(raised.success && raised.audio.size() == source.size());
+        if (raised.success && raised.audio.size() == source.size())
+        {
+            auto amplitude = [&](double hz)
+            {
+                double real=0., imag=0.;
+                for (int i=0; i<16384; ++i)
+                {
+                    const double phase=juce::MathConstants<double>::twoPi*i/44100.;
+                    const double sample=raised.audio[(size_t)i+10000] * (.5-.5*std::cos(phase*44100./16384));
+                    real+=sample*std::cos(phase*hz); imag+=sample*std::sin(phase*hz);
+                }
+                return std::hypot(real,imag);
+            };
+            const auto dry = amplitude(midiToHz(60));
+            const auto target = amplitude(midiToHz(84));
+            expect(target > 1. && dry < .01*target,"Original fundamental must be at least 40 dB below the tuned note.");
+        }
+
         beginTest("Paint places the edited contour on its new pitch row");
-        juce::Image canvas(juce::Image::ARGB, 500, 250, true);
+        juce::Image canvas(juce::Image::ARGB, 500, 250+ruler, true);
         { juce::Graphics g(canvas); trace.paint(g); }
         auto traceNear = [&](int y)
         {
@@ -152,7 +177,7 @@ public:
         beginTest("Box select and two-axis pan preserve the edited pitch");
         trace.setTool(Tool::select);
         trace.mouseDown(event(110));
-        auto corner = event(80).withNewPosition(juce::Point<float>{200,80});
+        auto corner = event(80).withNewPosition(juce::Point<float>{200,80.f+ruler});
         trace.mouseDrag(corner);
         trace.mouseUp(corner);
         expect(trace.isNoteSelected(0));
@@ -160,11 +185,43 @@ public:
         const auto beforePan = trace.viewStartFrac_;
         trace.setTool(Tool::pan);
         trace.mouseDown(event(125));
-        trace.mouseDrag(event(175).withNewPosition(juce::Point<float>{100,175}));
+        trace.mouseDrag(event(175).withNewPosition(juce::Point<float>{100,175.f+ruler}));
         trace.mouseUp(event(175));
         expect(trace.lowMidi_ > 48 && trace.viewStartFrac_ > beforePan);
         expectEquals(edited.targetMidi, 63.f);
         trace.setAnalysis(nullptr);
+
+        beginTest("Ruler taps seek, ruler drags loop and box selection preserves the editing tool");
+        trace.setTool(Tool::drift);
+        trace.setBoxSelection(true);
+        trace.selectAllNotes();
+        trace.setBoxSelection(false);
+        expect(trace.tool_ == Tool::drift && trace.hasSelectedNotes());
+        int64_t sought = -1;
+        std::pair<int64_t,int64_t> loop;
+        trace.onSeek = [&](int64_t at) { sought = at; };
+        trace.onLoop = [&](auto range) { loop = range; trace.setTransportLoop(range); };
+        auto rulerEvent = [&](float x, float start)
+        {
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), {x,12},
+                juce::ModifierKeys::leftButtonModifier, 1,0,0,0,0,&trace,&trace,
+                juce::Time(),{start,12},juce::Time(),1,x!=start);
+        };
+        trace.mouseDown(rulerEvent(200,200)); trace.mouseUp(rulerEvent(200,200));
+        expectEquals(sought,trace.xToSample(200));
+        trace.mouseDown(rulerEvent(310,310)); trace.mouseDrag(rulerEvent(70,310)); trace.mouseUp(rulerEvent(70,310));
+        expectEquals(loop.first,trace.xToSample(70)); expectEquals(loop.second,trace.xToSample(310));
+        expectEquals(sought,trace.xToSample(200));
+        trace.toggleLoop(); expect(loop.first == loop.second);
+        expect(trace.tool_ == Tool::drift && trace.hasSelectedNotes());
+        TuneTimeline map{88200, 96000, 3000, 51000, .5, false};
+        for (bool reversed : {false,true})
+        {
+            map.reverse = reversed;
+            for (int64_t offset : {0,12000,40000,95998})
+                expectEquals(map.toProject(map.toSource(map.projectStart+offset)),map.projectStart+offset);
+            expectEquals(map.toProject(map.toSource(map.projectStart+map.length,true),true),map.projectStart+map.length);
+        }
 
         beginTest("Notes bubble keeps its default then remembers a drag and clamps to phone bounds");
         DAW::ProjectManager project;
@@ -235,6 +292,14 @@ public:
             expectEquals(output.getMagnitude(0, rate / 4, rate / 2), 0.f);
             expectEquals(output.getSample(0, 1), 0.f);
             audition.play(audio, 44100, note, true);
+            for (int i=0; i<rate; ++i) output.setSample(0,i,.4f);
+            audition.mix({&output,0,64}, rate);
+            expectEquals(output.getSample(0,0),0.f); // isolated preview replaces the monitored signal
+            output.setSample(0,0,.4f);
+            audition.mix({&output,0,64},rate,true);
+            expectEquals(output.getSample(0,0),.4f); // live transport owns its original mix
+            audition.mix({&output,0,64},rate,false);
+            expectEquals(output.getSample(0,0),.4f); // stopping cannot revive an old preview
             audition.stop(audio);
             output.clear();
             audition.mix({&output, 0, rate}, rate);

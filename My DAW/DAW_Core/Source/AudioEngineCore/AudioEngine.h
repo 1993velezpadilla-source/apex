@@ -4987,7 +4987,7 @@ private:
 
                             for (int ch = 0; ch < maxChans; ++ch)
                             {
-                                auto* src = srcBuf->getReadPointer(juce::jmin(ch, srcChans - 1));
+                                const auto* src = useTunedAudio ? tunedSrc : srcBuf->getReadPointer(juce::jmin(ch, srcChans - 1));
                                 auto* dst = pitchInputBuffer_.getWritePointer(ch);
                                 const auto sourcePositionPlan = SoundEngine::ApexPitchTimeInputPlanCore::makeSourcePositionPlan(
                                     clipReversed,

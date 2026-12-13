@@ -234,7 +234,11 @@ void ApexTuneIntegrationCore::presentEditor (const juce::String& clipId,
     auto& editor = session->getEditor();
     editor.setOriginalNotes(std::move(freshNotes));
     const auto sr = session->getSampleRate();
-    editor.setTransportPositionProvider([this, clipId, sr] { return adapter_.getClipPlayhead(clipId, sr); });
+    const auto samples = (int64_t) session->getMono().size();
+    editor.setTransportPositionProvider([this, clipId, sr, samples] { return adapter_.getClipPlayhead(clipId, sr, samples); });
+    editor.onSeek = [this, clipId, sr, samples](int64_t at) { adapter_.seekInClip(clipId, sr, samples, at); };
+    editor.onLoop = [this, clipId, sr, samples](auto range) { adapter_.loopInClip(clipId, sr, samples, range); };
+    editor.readLoop = [this, clipId, sr, samples] { return adapter_.clipLoop(clipId, sr, samples); };
     editor.onPlay = [this] { adapter_.transportCommand(TuneTransport::play); };
     editor.onStop = [this] { adapter_.transportCommand(TuneTransport::stop); };
     editor.onReturnToStart = [this] { adapter_.transportCommand(TuneTransport::returnToStart); };

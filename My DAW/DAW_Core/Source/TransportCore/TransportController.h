@@ -40,6 +40,11 @@ public:
     
     // Position control
     void setPosition(SamplePosition samples);
+    void seekFromEditor(SamplePosition samples)
+    {
+        userCursorPosition_ = playStartPosition_ = samples;
+        setPosition(samples);
+    }
     void setPositionFromAudioThread(SamplePosition samples) noexcept;
     void setPositionBarBeat(BarBeatPosition barBeat);
     SamplePosition getPosition() const;
