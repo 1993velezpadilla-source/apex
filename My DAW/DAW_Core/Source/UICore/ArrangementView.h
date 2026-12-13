@@ -578,6 +578,49 @@ trackManager_.addListener(this);
         return beginPreparedAudioImport(files, std::move(targetTrackId), insertSample, "Importing audio files...");
     }
 
+   #if JUCE_ANDROID
+    bool queueAndroidAudioURLs(const juce::Array<juce::URL>& urls,
+                               TrackID targetTrackId, SamplePosition insertSample)
+    {
+        if (urls.isEmpty() || androidImportCopyInFlight_ || isImportingDroppedFiles_)
+            return false;
+
+        androidImportCopyInFlight_ = true;
+        importCompletionTicksRemaining_ = 0;
+        importOverlay_.setState("Importing audio...", "Opening selected audio", 0.0);
+        updateImportOverlayBounds();
+        importOverlay_.setVisible(true);
+        importOverlay_.toFront(false);
+
+        juce::Component::SafePointer<ArrangementView> safeThis(this);
+        importThreadPool_.addJob(new AndroidAudioCopyJob(urls,
+            [safeThis](juce::String name, double progress)
+            {
+                if (auto* owner = safeThis.getComponent())
+                    if (owner->androidImportCopyInFlight_)
+                        owner->importOverlay_.setState("Importing audio...", name, progress);
+            },
+            [safeThis, targetTrackId, insertSample](juce::Array<juce::File> files, int failures, juce::String detail)
+            {
+                if (auto* owner = safeThis.getComponent())
+                {
+                    owner->androidImportCopyInFlight_ = false;
+                    if (!files.isEmpty() && owner->queueAudioFilesForImport(files, targetTrackId, insertSample))
+                    {
+                        if (failures > 0)
+                            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                "Audio import", juce::String(failures) + " selected file(s) could not be read.");
+                        return;
+                    }
+                    owner->importOverlay_.setState("Audio import failed", detail.isNotEmpty() ? detail : "File rejected by import queue", 0.0);
+                    owner->importOverlay_.setVisible(true);
+                    owner->importCompletionTicksRemaining_ = 180;
+                }
+            }), true);
+        return true;
+    }
+   #endif
+
     void setSnapMode(SnapMode mode)
     {
         if (core_ == nullptr)
@@ -1005,6 +1048,102 @@ private:
         std::function<void(AudioFileManager::PreparedAudio)> completion_;
     };
 
+   #if JUCE_ANDROID
+    class AndroidAudioCopyJob final : public juce::ThreadPoolJob
+    {
+    public:
+        AndroidAudioCopyJob(juce::Array<juce::URL> urls,
+                            std::function<void(juce::String, double)> progress,
+                            std::function<void(juce::Array<juce::File>, int, juce::String)> completion)
+            : juce::ThreadPoolJob("APEX Android audio import"), urls_(std::move(urls)),
+              progress_(std::move(progress)), completion_(std::move(completion)) {}
+
+        JobStatus runJob() override
+        {
+            juce::Array<juce::File> files;
+            int failures = 0;
+            juce::String detail;
+            auto root = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                            .getChildFile("APEX").getChildFile("ImportedAudio");
+            for (int i = 0; i < urls_.size() && !shouldExit(); ++i)
+            {
+                const auto& url = urls_.getReference(i);
+                if (url.getScheme() == "file")
+                {
+                    auto file = url.getLocalFile();
+                    if (file.existsAsFile() && file.getSize() > 0 && file.isAChildOf(root)) { files.add(file); continue; }
+                }
+                auto document = juce::AndroidDocument::fromDocument(url);
+                auto name = juce::File::createLegalFileName(document.getInfo().getName());
+                if (name.isEmpty())
+                    name = juce::File::createLegalFileName(url.getFileName());
+                auto folder = root.getChildFile(juce::Uuid().toString());
+                if (name.isEmpty() || !folder.createDirectory().wasOk())
+                { detail = name.isEmpty() ? "Provider returned no filename" : "Cannot create import directory"; ++failures; continue; }
+                auto file = folder.getChildFile(name);
+                std::unique_ptr<juce::InputStream> input;
+                // A content URI may map to a filesystem path in JUCE, but
+                // Android scoped storage can still deny access to that path.
+                // Always prefer ContentResolver for content:// documents.
+                if (url.getScheme() == "content")
+                    input = document.createInputStream();
+                if (input == nullptr && url.getScheme() == "file")
+                    input = url.getLocalFile().createInputStream();
+                if (input == nullptr)
+                    input = url.createInputStream(juce::URL::InputStreamOptions(
+                        juce::URL::ParameterHandling::inAddress));
+                bool ok = false;
+                detail = input == nullptr ? "Cannot open " + url.getScheme() + " document" : "Cannot write local audio";
+                if (input != nullptr)
+                {
+                    juce::FileOutputStream output(file);
+                    if (output.openedOk())
+                    {
+                        const auto total = input->getTotalLength();
+                        juce::int64 copied = 0;
+                        char buffer[65536];
+                        auto lastUpdate = juce::Time::getMillisecondCounter();
+                        while (!shouldExit())
+                        {
+                            const int count = input->read(buffer, sizeof(buffer));
+                            if (count <= 0)
+                            {
+                                ok = copied > 0 && (total <= 0 || copied == total);
+                                detail = "Read " + juce::String(copied) + " / " + juce::String(total) + " bytes";
+                                break;
+                            }
+                            if (!output.write(buffer, (size_t) count)) break;
+                            copied += count;
+                            const auto now = juce::Time::getMillisecondCounter();
+                            if (now - lastUpdate >= 50)
+                            {
+                                lastUpdate = now;
+                                const double fraction = total > 0 ? juce::jlimit(0.0, 1.0, (double) copied / total) : 0.0;
+                                const double progress = (i + fraction) / urls_.size();
+                                juce::MessageManager::callAsync([cb = progress_, name, progress]
+                                { cb("Reading " + name, progress); });
+                            }
+                        }
+                        output.flush();
+                        ok = ok && output.getStatus().wasOk();
+                    }
+                }
+                if (ok && !shouldExit()) files.add(file);
+                else { folder.deleteRecursively(); ++failures; }
+            }
+            if (!shouldExit())
+                juce::MessageManager::callAsync([cb = std::move(completion_), files, failures, detail]() mutable
+                { cb(std::move(files), failures, detail); });
+            return jobHasFinished;
+        }
+    private:
+        juce::Array<juce::URL> urls_;
+        std::function<void(juce::String, double)> progress_;
+        std::function<void(juce::Array<juce::File>, int, juce::String)> completion_;
+    };
+    bool androidImportCopyInFlight_ = false;
+   #endif
+
     void beginQueuedFileDropImport(const juce::StringArray& files, int x, int y)
     {
         const auto startTrackId = resolveTargetTrackForFileDrop(y);
@@ -1027,11 +1166,16 @@ private:
                                   SamplePosition insertSample,
                                   juce::String title)
     {
-        if (isImportingDroppedFiles_ || audioFiles_ == nullptr || files.isEmpty())
+        if (isImportingDroppedFiles_ || audioFiles_ == nullptr || files.isEmpty()
+           #if JUCE_ANDROID
+            || androidImportCopyInFlight_
+           #endif
+            )
             return false;
 
         pendingDroppedFileImports_.clear();
         preparedDroppedFileImports_.clear();
+        lastImportDecodeError_.clear();
         pendingDroppedFileImportCursor_ = 0;
         importTotalDroppedFileCount_ = 0;
         importedDroppedFileCount_ = 0;
@@ -1131,7 +1275,10 @@ private:
             if (owner->preparedDroppedFileImports_[index].result.success)
                 ++owner->importedDroppedFileCount_;
             else
+            {
                 ++owner->failedDroppedFileCount_;
+                owner->lastImportDecodeError_ = owner->preparedDroppedFileImports_[index].failureReason;
+            }
             owner->importDecodeInFlight_ = false;
             owner->updateDroppedFileImportOverlay(file.getFileName());
             owner->importOverlay_.toFront(false);
@@ -1195,10 +1342,12 @@ private:
             : "Dropped files loaded";
         importOverlayDetail_ = juce::String(totalImported) + " imported"
             + (totalFailed > 0 ? " - " + juce::String(totalFailed) + " failed" : juce::String());
+        if (totalFailed > 0 && lastImportDecodeError_.isNotEmpty())
+            importOverlayDetail_ = lastImportDecodeError_;
         importOverlay_.setState(importOverlayTitle_, importOverlayDetail_, importOverlayProgress_);
         importOverlay_.setVisible(true);
         importOverlay_.toFront(false);
-        importCompletionTicksRemaining_ = 45;
+        importCompletionTicksRemaining_ = totalFailed > 0 ? 600 : 45;
 
         if (onLaneLayoutChanged)
             onLaneLayoutChanged();
@@ -1909,6 +2058,7 @@ std::unordered_map<juce::String, juce::Uuid> engineClipIdsToArrangementIds_;
     SamplePosition pendingImportStartSample_ = 0;
     uint64_t importGeneration_ = 0;
     size_t pendingDroppedFileImportCursor_ = 0;
+    juce::String lastImportDecodeError_;
     juce::String importOverlayTitle_;
     juce::String importOverlayDetail_;
     double importOverlayProgress_ = 0.0;

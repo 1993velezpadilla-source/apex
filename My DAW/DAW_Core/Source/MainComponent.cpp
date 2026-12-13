@@ -5201,13 +5201,21 @@ MainComponent::MainComponent()
             {
                 if (auto* self = safeThis.getComponent())
                 {
-                    auto files = fc.getResults();
-                    if (files.isEmpty())
-                        return;
                     auto selectedTrackId = self->appCore_.getState().selectedTrackID.getValue().toString();
                     const auto insertPos = self->appCore_.getTransport().getPosition();
-                    if (self->arrangement_ != nullptr)
+                   #if JUCE_ANDROID
+                    auto urls = fc.getURLResults();
+                    if (urls.isEmpty())
+                        return;
+                    if (self->arrangement_ == nullptr
+                        || !self->arrangement_->queueAndroidAudioURLs(urls, selectedTrackId, insertPos))
+                        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                            "Audio import", "Audio import is unavailable or already running.");
+                   #else
+                    auto files = fc.getResults();
+                    if (!files.isEmpty() && self->arrangement_ != nullptr)
                         self->arrangement_->queueAudioFilesForImport(files, selectedTrackId, insertPos);
+                   #endif
                 }
             });
     });

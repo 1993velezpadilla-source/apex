@@ -8,6 +8,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches:
+      - "fix/android-audio-import-progress"
       - "feature/android-port-*"
       - "feature/mobile-portrait-*"
       - "!feature/mobile-portrait-premium-gui-20261130"

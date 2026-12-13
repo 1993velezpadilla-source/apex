@@ -66,6 +66,7 @@ def main() -> int:
     defines.extend([
         "JUCE_ASIO=0",
         "JUCE_PLUGINHOST_VST3=0",
+        "JUCE_USE_MP3AUDIOFORMAT=1",
         "APEX_ENABLE_PLUGIN_SANDBOX=0",
         f"APEX_ANDROID_UI_BENCHMARK={int(args.benchmark_x86)}",
         f"APEX_ANDROID_GPU_ARRANGER={int(gpu_arranger)}",
