@@ -114,7 +114,7 @@ def trim_bounds(image):
     title = next((x,y) for t,x,y in labels if t=="trim" and y<image.height*.55)
     data = np.asarray(image).astype(int)
     bg = np.max(np.abs(data-[24,27,37]),axis=2)<2
-    mask = Image.fromarray(np.uint8(bg)*255)
+    mask = Image.fromarray(np.uint8(bg)*255).copy()
     seed = (round(image.width/2), round(title[1]-30))
     assert bg[seed[1],seed[0]], "Trim header background must be visible"
     ImageDraw.floodfill(mask, seed, 128, border=0)
