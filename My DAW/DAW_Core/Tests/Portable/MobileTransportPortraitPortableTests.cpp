@@ -13,6 +13,24 @@
 } } while (false)
 using DAW::mobile::PortraitTransportBounds;
 using DAW::mobile::portraitTransportLayout;
+constexpr bool landscapeDeckFits()
+{
+    for (int w = 440; w <= 1600; ++w)
+    {
+        const auto d = DAW::mobile::landscapePhoneDeck(w, 48);
+        const PortraitTransportBounds items[]{d.undo, d.redo, d.skip, d.play, d.stop,
+            d.record, d.loop, d.mixer, d.fx, d.sends};
+        int end = 0;
+        for (auto r : items)
+        {
+            if (r.x < end || r.width < 44 || r.width > 60 || r.y != 0 || r.height != 48) return false;
+            end = r.x + r.width;
+        }
+        if (end > w) return false;
+    }
+    return true;
+}
+static_assert(landscapeDeckFits());
 
 constexpr bool inside(PortraitTransportBounds r, int w, int h)
 {

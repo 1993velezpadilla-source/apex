@@ -35,7 +35,7 @@ private:
         }
         beginTest("Clean gain, colour, low cut, tilt and reduced alias foldback");
         constexpr int n=12000;constexpr double sr=48000;
-        auto render=[](Settings s,float amplitude,double frequency){
+        auto render=[sr,n](Settings s,float amplitude,double frequency){
             Engine e;e.prepare(sr,s);std::vector<float> samples(n+4096);
             for(size_t i=0;i<samples.size();++i)samples[i]=amplitude*(float)std::sin(juce::MathConstants<double>::twoPi*frequency*(double)i/sr);
             e.process(samples.data(),nullptr,(int)samples.size());return std::vector<float>(samples.begin()+4096,samples.end());

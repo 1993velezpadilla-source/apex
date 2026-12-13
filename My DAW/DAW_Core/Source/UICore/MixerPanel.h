@@ -28,6 +28,7 @@
 #include "InputTrimFloatingPanel.h"
 #include "ApexPresentationClock.h"
 #include "MixerUiFeaturePolicy.h"
+#include "MobilePanelGeometry.h"
 #include "../TrackCore/TrackReorderCore.h"
 #include "../AnalogVuMeterCore/CompactVuNeedle.h"
 #include "../Bubblegum/BubblegumV2System.h"
@@ -458,6 +459,34 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     std::function<void(bool)>                             onFaderDragStateChanged;
     std::function<void(const TrackID&, bool)>             onFolderToggleRequested;
 
+    std::function<bool(const TrackID&, juce::Component&)> onOpenTrackMenu;
+
+    std::function<void(int)> onScrollArranger;
+
+    void setQuickMix(bool enabled)
+    {
+        if (quickMix_ == enabled) return;
+        if (draggingFader_)
+        {
+            syncTrackVolumeFromParameter();
+            setFaderDragging(false);
+            if (volumeParameter_) volumeParameter_->endGesture();
+            commitFaderVolumeGesture();
+        }
+        touchBodyScrollActive_ = false;
+        touchBodyPointerIndex_ = -1;
+        quickMix_ = enabled;
+        for (auto* child : getChildren())
+            child->setBounds({});
+        panKnob_.externalLabel = enabled;
+        panKnob_.setViewportIgnoreDragFlag(enabled);
+        meter_.setHorizontal(enabled);
+        clipIndicator_.compact = enabled;
+        quickMenu_.setVisible(enabled);
+        resized();
+        repaint();
+    }
+
     void tickMeter()
     {
         float peakLeft = 0.0f, peakRight = 0.0f;
@@ -561,6 +590,12 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
      *  drag path to keep fader response smooth. */
     void repaintFaderRegion()
     {
+        if (quickMix_)
+        {
+            repaint(faderTrackBounds_.toNearestInt());
+            repaint(quickBounds(mobile::quickMixRow(getWidth()).value));
+            return;
+        }
         const auto ft = faderTrackBounds_;
         if (ft.isEmpty())
         {
@@ -574,6 +609,11 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
 
     void paint(juce::Graphics& g) override
     {
+        if (quickMix_)
+        {
+            paintQuickMix(g);
+            return;
+        }
         // Master mode takes a completely different paint path:
         // drip background + header overlay + persistent fader.
         if (track_.isMaster())
@@ -809,7 +849,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     {
         // Master strip uses different fader visuals; suppress the regular
         // fader scale overlay (numeric ticks beside the rail) for master.
-        if (track_.isMaster()) return;
+        if (quickMix_ || track_.isMaster()) return;
 
         paintFaderScaleOverlay(g);
     }
@@ -824,6 +864,20 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
                     + juce::String(_b.getWidth()) + " h=" + juce::String(_b.getHeight()));
                 return;
             }
+        }
+        if (quickMix_)
+        {
+            const auto row = mobile::quickMixRow(getWidth());
+            muteBtn_.setBounds(quickBounds(row.mute));
+            soloBtn_.setBounds(quickBounds(row.solo));
+            panKnob_.setBounds(quickBounds(row.pan));
+            meter_.setBounds(quickBounds(row.meter));
+            quickMenu_.setBounds(quickBounds(row.menu));
+            clipIndicator_.setEnabledForStrip(true);
+            if (clipIndicator_.getParentComponent() == nullptr) addAndMakeVisible(clipIndicator_);
+            clipIndicator_.setBounds(quickBounds(row.clip));
+            faderTrackBounds_ = quickBounds(row.fader).toFloat();
+            return;
         }
         invalidateFaderScaleCache();  // bounds changed — re-bake ticks at new size
         cachedDripBg_ = {};           // master drip bg: re-bake at new size
@@ -1014,10 +1068,11 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         // Mouse keeps its precise original thumb hit-test. Each JUCE touch
         // source is captured by its own strip, allowing simultaneous faders.
         const bool isTouch = e.source.getType() == juce::MouseInputSource::InputSourceType::touch;
-        if (getFaderThumbBounds().contains(e.position)
-            || (isTouch && faderTrackBounds_.contains(e.position)))
+        if (quickMix_ ? faderTrackBounds_.contains(e.position)
+                      : (getFaderThumbBounds().contains(e.position)
+                         || (isTouch && faderTrackBounds_.contains(e.position))))
         {
-            dragStartY_           = e.getScreenPosition().y;
+            dragStartPosition_ = e.getScreenPosition();
             dragStartVolumeDb_     = FaderRangeCore::gainToDb(track_.getVolume());
             dragStartVolumeGain_   = track_.getVolume();
             activeFaderPointerIndex_ = e.source.getIndex();
@@ -1026,6 +1081,13 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
             {
                 volumeParameter_->beginGesture();
             }
+        }
+        else if (quickMix_)
+        {
+            touchBodyScrollActive_ = isTouch;
+            touchBodyPointerIndex_ = e.source.getIndex();
+            touchBodyDownScreen_ = e.getScreenPosition();
+            return;
         }
         else if (!track_.isMaster())
         {
@@ -1049,6 +1111,69 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
                     onBodyDragBegin(track_.getID(), e.getEventRelativeTo(getParentComponent()).getPosition());
             }
         }
+    }
+
+    void showQuickMixMenu()
+    {
+        juce::Component::SafePointer<MixerStrip> safe(this);
+        auto action = [safe](auto fn)
+        {
+            return [safe, fn]
+            {
+                if (safe != nullptr && safe->listenersAttached_) fn(*safe);
+            };
+        };
+
+        juce::PopupMenu menu;
+        if (!track_.isMaster())
+        {
+            menu.addItem("Record Arm", bool(onArmToggled), track_.isArmed(), action([](MixerStrip& s)
+            {
+                s.onArmToggled(!s.track_.isArmed());
+            }));
+            menu.addItem("Input Trim", action([](MixerStrip& s) { s.inputBtn_.onClick(); }));
+        }
+
+        juce::PopupMenu modes;
+        using Mode = apex::automation::AutomationMode;
+        const auto liveMode = volumeParameter_
+            ? apex::automation::AutomationModeState::getInstance().getMode(volumeParameter_->getID())
+            : currentAutoMode_;
+        auto addMode = [&](const char* name, Mode mode)
+        {
+            modes.addItem(name, true, mode == liveMode, action([mode](MixerStrip& s)
+            {
+                s.setAutomationModeForTrack(mode);
+            }));
+        };
+        addMode("Off", Mode::Off);
+        addMode("Read", Mode::Read);
+        addMode("Touch", Mode::Touch);
+        addMode("Latch", Mode::Latch);
+        addMode("Write", Mode::Write);
+        addMode("Trim", Mode::Trim);
+        menu.addSubMenu("Automation", modes);
+        if (!track_.isMaster())
+        {
+            menu.addItem("Invert Polarity", true, track_.isPolarityInverted(), action([](MixerStrip& s)
+            {
+                s.track_.setPolarityInverted(!s.track_.isPolarityInverted());
+            }));
+            menu.addItem("Send Pre/Post", bool(onPreFaderToggleRequested), false,
+                         action([](MixerStrip& s) { s.preFaderBtn_.onClick(); }));
+            if (onQuickSendToggleRequested)
+                menu.addItem("Quick Send", action([](MixerStrip& s) { s.onQuickSendToggleRequested(s.track_.getID()); }));
+        }
+        if (onTrackLensRequested)
+            menu.addItem("Track Lens", action([](MixerStrip& s) { s.onTrackLensRequested(s.track_.getID()); }));
+        if (BeatMakingFeaturePolicy::kPianoRollEnabled && onPianoRollRequested)
+            menu.addItem("Piano Roll", action([](MixerStrip& s) { s.onPianoRollRequested(); }));
+        menu.addItem("Track Options", action([](MixerStrip& s)
+        {
+            if (s.onOpenTrackMenu && s.onOpenTrackMenu(s.track_.getID(), s.quickMenu_)) return;
+            s.showStripContextMenu();
+        }));
+        ApexRadialContextMenu::show(std::move(menu), &quickMenu_, stripContextScreenPoint_);
     }
 
     void showStripContextMenu()
@@ -1138,6 +1263,13 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         if (draggingFader_ && activeFaderPointerIndex_ != e.source.getIndex())
             return;
 
+        if (quickMix_ && touchBodyScrollActive_)
+        {
+            const auto now = e.getScreenPosition();
+            if (onScrollArranger) onScrollArranger(touchBodyDownScreen_.y - now.y);
+            touchBodyDownScreen_ = now;
+            return;
+        }
         if (touchBodyReorderPending_)
         {
             const float travel = e.getScreenPosition().toFloat()
@@ -1185,8 +1317,10 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
 
         if (draggingFader_)
         {
-            int dy = dragStartY_ - e.getScreenPosition().y; // up = positive
-            float delta = (float)dy / faderTrackBounds_.getHeight();
+            const auto offset = e.getScreenPosition() - dragStartPosition_;
+            const float delta = quickMix_
+                ? offset.x / juce::jmax(1.0f, faderTrackBounds_.getWidth())
+                : -offset.y / juce::jmax(1.0f, faderTrackBounds_.getHeight());
             float newNorm = juce::jlimit(0.0f, 1.0f,
                 faderRange_.dbToNorm(dragStartVolumeDb_) + delta);
             float newDb = faderRange_.normToDb(newNorm);
@@ -1217,7 +1351,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         // touch mixer; desktop double-click remains thumb-only.
         const bool touchReset = e.source.getType() == juce::MouseInputSource::InputSourceType::touch
             && faderTrackBounds_.contains(e.position);
-        if (getFaderThumbBounds().contains(e.position) || touchReset)
+        if (quickMix_ ? faderTrackBounds_.contains(e.position) : (getFaderThumbBounds().contains(e.position) || touchReset))
         {
             const float oldGain = track_.getVolume();
             const float resetDb = 0.0f;
@@ -1311,6 +1445,71 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
     }
 
 private:
+    static juce::Rectangle<int> quickBounds(mobile::PanelBounds b)
+    {
+        return { b.x, b.y, b.width, b.height };
+    }
+
+    void paintQuickMix(juce::Graphics& g)
+    {
+        const auto row = mobile::quickMixRow(getWidth());
+        g.fillAll(juce::Colour(0xff09090f));
+        const auto card = getLocalBounds().toFloat().reduced(2);
+        const auto pink = juce::Colour(0xffff168d);
+        const auto accent = track_.isMaster() ? pink : track_.getColor();
+        g.setColour(juce::Colour(0xff101019));
+        g.fillRoundedRectangle(card, 8);
+        g.setColour(track_.isMaster() || selectionVisual_.isSelected() ? pink : juce::Colour(0xff484654));
+        g.drawRoundedRectangle(card, 8, 1);
+        g.setColour(accent);
+        g.fillRoundedRectangle(card.withWidth(5), 2);
+        g.setColour(juce::Colours::white);
+        g.setFont(juce::Font(16.0f, juce::Font::bold));
+        auto name = quickBounds(row.name);
+        if (track_.isMaster() && name.getWidth() > 150)
+        {
+            g.drawText("MASTER", name.removeFromLeft(76), juce::Justification::centredLeft);
+            g.setFont(12.0f);
+            g.drawText("Stereo Out", name, juce::Justification::centredLeft);
+        }
+        else
+            g.drawFittedText(track_.isMaster() ? juce::String("MASTER") : track_.getName(),
+                             name, juce::Justification::centredLeft, 1);
+        const auto db = FaderRangeCore::gainToDb(track_.getVolume());
+        const auto value = quickBounds(row.value);
+        g.setColour(juce::Colour(0xff84818e));
+        g.drawRoundedRectangle(value.toFloat(), 4, 1);
+        g.setColour(juce::Colours::white);
+        g.setFont(13.0f);
+        g.drawText(db <= faderRange_.getMinDb() ? juce::String("-inf dB") : juce::String(db, 1) + " dB",
+                   value, juce::Justification::centred);
+        const auto pan = quickBounds(row.pan);
+        g.setColour(juce::Colour(0xffceccd6));
+        g.setFont(juce::Font(10.0f, juce::Font::bold));
+        g.drawText("PAN", pan.getX(), pan.getBottom() + 2, pan.getWidth(), 12,
+                   juce::Justification::centred);
+        const auto lane = quickBounds(row.fader).toFloat();
+        const auto rail = lane.withSizeKeepingCentre(lane.getWidth(), 5);
+        const float norm = faderRange_.dbToNorm(db);
+        g.setColour(juce::Colour(0xff30303f));
+        g.fillRoundedRectangle(rail, 2);
+        g.setColour(pink);
+        g.fillRoundedRectangle(rail.withWidth(rail.getWidth() * norm), 2);
+        g.setColour(juce::Colours::white);
+        g.fillRoundedRectangle(rail.getX() + rail.getWidth() * norm - 4, rail.getCentreY() - 9, 8, 18, 3);
+        g.setFont(9.0f);
+        int previousRight = -1;
+        for (const int tick : {-48, -36, -24, -18, -12, -6, -3, 0, 3, 6, 12})
+        {
+            if (tick > faderRange_.getMaxDb()) break;
+            const int x = juce::roundToInt(lane.getX() + lane.getWidth() * faderRange_.dbToNorm((float)tick));
+            if (x - 8 < previousRight) continue;
+            g.drawText((tick > 0 ? juce::String("+") : juce::String()) + juce::String(tick),
+                       x - 9, row.meter.y - 16, 18, 14, juce::Justification::centred);
+            previousRight = x + 8;
+        }
+    }
+
     void notifySelectionForInteraction(const juce::ModifierKeys& mods)
     {
         const bool hasModifier = mods.isCtrlDown() || mods.isCommandDown() || mods.isShiftDown();
@@ -1330,6 +1529,7 @@ private:
             return;
 
         draggingFader_ = dragging;
+        setViewportIgnoreDragFlag(quickMix_ && dragging);
         if (!dragging)
             activeFaderPointerIndex_ = -1;
         if (onFaderDragStateChanged)
@@ -1473,6 +1673,7 @@ private:
     // ── Pan knob (vertical drag) ─────────────────────────────────────────
     struct PanKnob : public juce::Component
     {
+        bool externalLabel = false;
         float value = 0.0f;  // -1..+1
         int   dragStartY_ = 0;
         float dragStartVal_ = 0.0f;
@@ -1501,6 +1702,7 @@ private:
                 g.setColour(juce::Colours::white);
                 g.drawLine(c.x, c.y, lx, ly, 1.5f);
 
+                if (externalLabel) return;
                 g.setColour(t.colors.text.withAlpha(0.6f));
                 g.setFont(juce::Font(6.0f));
                 g.drawText("PAN", getLocalBounds(), juce::Justification::centredBottom, false);
@@ -1567,6 +1769,7 @@ private:
             }
 
             // "PAN" label
+            if (externalLabel) return;
             g.setColour(juce::Colours::white.withAlpha(0.42f));
             g.setFont(juce::Font(5.8f));
             g.drawText("PAN", getLocalBounds(), juce::Justification::centredBottom, false);
@@ -1820,6 +2023,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
 
         void setMeter(LevelMeter* meter) { meter_ = meter; }
 
+        bool compact = false;
         std::function<void()> onClear;
 
         void setEnabledForStrip(bool shouldBeEnabled)
@@ -1833,7 +2037,9 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
             if (meter_ == nullptr || ! meter_->isClipLatched())
                 return;
 
-            const auto b = getLocalBounds().toFloat();
+            const auto b = compact
+                ? getLocalBounds().toFloat().reduced(3.0f, 5.0f).withHeight(21.0f)
+                : getLocalBounds().toFloat();
             g.setColour(juce::Colour(0xFFFF3B30));
             g.fillRoundedRectangle(b, 2.0f);
             g.setColour(juce::Colours::black.withAlpha(0.25f));
@@ -1841,7 +2047,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
             g.setColour(juce::Colours::white);
             g.setFont(juce::Font(10.0f, juce::Font::bold));
             g.drawText("+" + juce::String(meter_->getClipOverDb(), 1),
-                       getLocalBounds(), juce::Justification::centred);
+                       b, juce::Justification::centred);
         }
 
         void mouseDown(const juce::MouseEvent&) override
@@ -1877,6 +2083,8 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     };
 
     SmallButton  trackLensBtn_ { "TL", juce::Colour(0xFFE84393) };
+    bool quickMix_ = false;
+    juce::TextButton quickMenu_ { juce::String::fromUTF8("•••") };
     LevelMeter   meter_;
     MixerClipIndicator clipIndicator_;
     CompactVuNeedle vu_;
@@ -1898,7 +2106,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     float folderShimmerProgress_ = -1.0f;
     juce::Colour folderParentColour_ = juce::Colours::transparentBlack;
     int   depth_           = 0;
-    int   dragStartY_      = 0;
+    juce::Point<int> dragStartPosition_;
     juce::Point<int> stripContextScreenPoint_;
     float dragStartVolumeDb_ = 0.f;
     float dragStartVolumeGain_ = 1.f;
@@ -2841,6 +3049,16 @@ inputBtn_.onClick = [this]
                 safeStrip->requestFolderToggle();
         };
         addAndMakeVisible(folderToggleBtn_);
+
+        quickMenu_.setTitle("Track menu");
+        quickMenu_.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+        quickMenu_.onClick = [this]
+        {
+            stripContextScreenPoint_ = quickMenu_.getScreenBounds().getCentre();
+            notifySelectionForInteraction({});
+            showQuickMixMenu();
+        };
+        addChildComponent(quickMenu_);
 
         // Pan knob
         panKnob_.value = track_.getPan();
@@ -3827,8 +4045,12 @@ public:
 
     /** Reposition the master strip to the right edge of the viewport,
      *  keeping it visible regardless of scroll position. */
+    std::function<void()> onStripsRebuilt;
+    bool stripsInArranger = false;
+
     void updateMasterStripPosition()
     {
+        if (stripsInArranger) return;
         if (!masterStrip_)
         {
             layoutNormalStripBounds(-1);
@@ -4636,7 +4858,8 @@ private:
                 continue;
 
             strip->detachFromTrack();
-            removeChildComponent(strip);
+            if (auto* parent = strip->getParentComponent())
+                parent->removeChildComponent(strip);
             stripPtrs_.erase(std::remove(stripPtrs_.begin(), stripPtrs_.end(), strip),
                              stripPtrs_.end());
             if (masterStrip_ == strip)
@@ -5398,6 +5621,7 @@ strip->onQuickSendToggleRequested = [this, track](const TrackID&)
 
         // Wire master engines if already bound (no-op if not yet bound)
         applyMasterEnginesToExistingStrip();
+        if (onStripsRebuilt) onStripsRebuilt();
         updatePresentationDemand();
     }
 

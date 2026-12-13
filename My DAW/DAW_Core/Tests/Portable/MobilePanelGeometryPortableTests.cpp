@@ -10,6 +10,28 @@ constexpr bool inside(DAW::mobile::PanelBounds p, int w, int h)
         && static_cast<long long>(p.x) + p.width <= w
         && static_cast<long long>(p.y) + p.height <= h;
 }
+constexpr bool quickMixControlsFit()
+{
+    using namespace DAW::mobile;
+    for (int width = 160; width <= 800; ++width)
+    {
+        const int header = quickMixTrackWidth(width);
+        if (header != width) return false;
+        const auto r = quickMixRow(width);
+        for (auto b : {r.name, r.value, r.clip, r.mute, r.solo, r.pan, r.menu, r.fader, r.meter})
+            if (!inside(b, width, QuickMixRow::height) || b.width <= 0 || b.height <= 0)
+                return false;
+        if (r.name.x + r.name.width > r.value.x || r.value.x + r.value.width > r.clip.x
+            || r.mute.y + r.mute.height > r.menu.y || r.solo.y + r.solo.height > r.menu.y
+            || r.menu.x + r.menu.width > r.pan.x || r.pan.x + r.pan.width > r.fader.x
+            || r.meter.y + r.meter.height > r.fader.y)
+            return false;
+    }
+    return true;
+}
+static_assert(quickMixControlsFit());
+static_assert(DAW::mobile::quickMixTrackWidth(0) == 0);
+
 #include "../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueRenderPlan.h"
 
 static bool glueRenderRegression()
@@ -1893,6 +1915,9 @@ int main()
     // leaving too little horizontal Arrangement space. Android already had
     // the compact policy; both phones now share the same bounded calculation.
     using DAW::mobile::phoneTrackListWidth;
+    static_assert(phoneTrackListWidth(220, 393, true) == 44);
+    static_assert(phoneTrackListWidth(220, 852, true) == 44);
+    static_assert(phoneTrackListWidth(220, 20, true) == 19);
     static_assert(phoneTrackListWidth(220, 393) == 108);
     static_assert(phoneTrackListWidth(220, 360) == 108);
     static_assert(phoneTrackListWidth(220, 852) == 213);
@@ -3814,6 +3839,9 @@ constexpr bool closeOrbExtremeDimensionsStayBounded = []() constexpr {
 static_assert(closeOrbExtremeDimensionsStayBounded);
 
 // Keep timeline and track-list header reservations identical in both modes.
+static_assert(DAW::mobile::arrangementHeaderHeight(false,true) == 64);
+static_assert(DAW::mobile::arrangementToolbarHeight(false,true) == 44);
+static_assert(DAW::mobile::arrangementRulerHeight(false,true) == 20);
 static_assert(DAW::mobile::arrangementToolbarHeight(false) == 48);
 static_assert(DAW::mobile::arrangementRulerHeight(false) == 32);
 static_assert(DAW::mobile::arrangementHeaderHeight(false) == 80);

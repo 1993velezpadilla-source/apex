@@ -39,6 +39,31 @@ constexpr PremiumPhoneDeck premiumPhoneDeck(int w, int h) noexcept
     return out;
 }
 
+// Phone landscape keeps history at the left, playback in the middle of the
+// remaining band and panel shortcuts at the right. Extra width becomes space
+// between groups instead of stretching icons or their hit regions.
+constexpr PremiumPhoneDeck landscapePhoneDeck(int w, int h) noexcept
+{
+    PremiumPhoneDeck out{};
+    if (w < 440 || h < 44) return out;
+    const int slot = w / 11 < 44 ? 44 : (w / 11 > 60 ? 60 : w / 11);
+    const int inset = (w - 10 * slot) / 2 < 8 ? (w - 10 * slot) / 2 : 8;
+    const auto cell = [&](int x) { return PortraitTransportBounds{x, 0, slot, h}; };
+    out.undo = cell(inset);
+    out.redo = cell(inset + slot);
+    const int nav = w - inset - 3 * slot;
+    out.mixer = cell(nav);
+    out.fx = cell(nav + slot);
+    out.sends = cell(nav + 2 * slot);
+    const int start = (inset + 2 * slot + nav - 5 * slot) / 2;
+    out.skip = cell(start);
+    out.play = cell(start + slot);
+    out.stop = cell(start + 2 * slot);
+    out.record = cell(start + 3 * slot);
+    out.loop = cell(start + 4 * slot);
+    return out;
+}
+
 struct PortraitTransportLayout
 {
     PortraitTransportBounds transport[6]{};

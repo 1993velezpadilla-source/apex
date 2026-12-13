@@ -62,6 +62,19 @@ public:
         // ── Header ───────────────────────────────────────────────
         header_.setTitle("Trim / VU");
         header_.setSubtitle(juce::String(juce::CharPointer_UTF8("pre-FX \xc2\xb7 ch ")) + juce::String(track_.getIndex() + 1));
+        setComponentID("trim.panel");
+        header_.setComponentID("trim.header");
+        header_.onDragStarted = [this](const juce::MouseEvent& e)
+        {
+            toFront(true);
+            dragger_.startDraggingComponent(this, e);
+        };
+        header_.onDragged = [this](const juce::MouseEvent& e)
+        {
+            dragger_.dragComponent(this, e, nullptr);
+            if (!availableBounds_.isEmpty())
+                setBounds(getBounds().constrainedWithin(availableBounds_));
+        };
         header_.onMinimizeClicked = [this] { minimizeFromTaskbar(); };
         header_.onCloseClicked    = [this] { closeFromTaskbar(); };
         addAndMakeVisible(header_);
@@ -209,12 +222,13 @@ public:
         if (parent != nullptr)
         {
             parent->addAndMakeVisible(panel);
-            panel->centreWithSize(panel->getWidth(), panel->getHeight());
+            panel->fitToAvailableArea(parent->getLocalBounds().reduced(8), true);
         }
         else
         {
             panel->addToDesktop(juce::ComponentPeer::windowHasDropShadow);
-            panel->setTopLeftPosition(120, 120);
+            if (auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+                panel->fitToAvailableArea(display->userArea.reduced(8), true);
             panel->setVisible(true);
         }
         return panel;
@@ -274,32 +288,64 @@ public:
         g.drawRoundedRectangle(b, 14.0f, 0.8f);
     }
 
+    void fitToAvailableArea(juce::Rectangle<int> available, bool centre)
+    {
+        if (available.isEmpty()) return;
+        availableBounds_ = available;
+        const bool wide = available.getWidth() >= 560 && available.getWidth() > available.getHeight();
+        const int width = juce::jmin(available.getWidth(), wide ? 620 : 360);
+        const int height = juce::jmin(available.getHeight(), wide ? 360 : 526);
+        auto bounds = getBounds().withSize(width, height);
+        if (centre || !available.contains(bounds))
+            bounds = available.withSizeKeepingCentre(width, height);
+        setBounds(bounds);
+    }
+
     void resized() override
     {
-        const int W = getWidth();
-
-        // Header occupies the top 60 px of the panel.
-        header_.setBounds(0, 0, W, 60);
-
-        // Leave room for L+R / MAX beside the indicator dot.
+        const int width = getWidth();
+        header_.setBounds(0, 0, width, 60);
         const int toggleX = juce::roundToInt(header_.getRightWidgetEdgeX() - 64.0f);
         lrToggle_.setBounds(toggleX, 14, 64, 18);
 
-        // VU meter: 320 wide, 200 tall, 20 px horizontal margin, starts at y=70.
-        vu_.setBounds(20, 70, W - 40, 200);
+        auto content = getLocalBounds().reduced(16, 8);
+        content.removeFromTop(56);
+        const bool wide = width >= 560;
+        help_.setVisible(!wide);
+        if (wide)
+        {
+            auto meter = content.removeFromLeft(content.getWidth() * 53 / 100);
+            vu_.setBounds(meter);
+            content.removeFromLeft(12);
+        }
+        else
+        {
+            help_.setBounds(content.removeFromBottom(32));
+            content.removeFromBottom(4);
+        }
 
-        reference_.setBounds(40, 282, W - 80, 26);
-        const int readoutWidth = (W - 56) / 3;
-        vuCurrentReadout_.setBounds(20, 320, readoutWidth, 42);
-        vuMaxReadout_.setBounds(28 + readoutWidth, 320, readoutWidth, 42);
-        peakMaxReadout_.setBounds(36 + 2 * readoutWidth, 320, readoutWidth, 42);
-        currentReadout_.setBounds(20, 396, 88, 42);
-        resetMeters_.setBounds(W - 110, 398, 90, 30);
-
-        // Knob centred at y=340, 110x110.
-        const int knobSize = 110;
-        knob_.setBounds((W - knobSize) / 2, 378, knobSize, knobSize);
-        help_.setBounds(16, 487, W - 32, 36);
+        auto controls = content.removeFromBottom(juce::jmin(110, content.getHeight() / 3));
+        const int sideWidth = juce::jmin(88, controls.getWidth() / 4);
+        currentReadout_.setBounds(controls.removeFromLeft(sideWidth).withSizeKeepingCentre(sideWidth, 42));
+        resetMeters_.setBounds(controls.removeFromRight(sideWidth).withSizeKeepingCentre(sideWidth, 32));
+        const int knobSize = juce::jmin(110, controls.getWidth(), controls.getHeight());
+        knob_.setBounds(controls.withSizeKeepingCentre(knobSize, knobSize));
+        content.removeFromBottom(12);
+        auto stats = wide ? content.removeFromTop(42) : content.removeFromBottom(42);
+        const int statWidth = (stats.getWidth() - 12) / 3;
+        vuCurrentReadout_.setBounds(stats.removeFromLeft(statWidth));
+        stats.removeFromLeft(6);
+        vuMaxReadout_.setBounds(stats.removeFromLeft(statWidth));
+        stats.removeFromLeft(6);
+        peakMaxReadout_.setBounds(stats);
+        if (wide) content.removeFromTop(10);
+        else content.removeFromBottom(12);
+        reference_.setBounds(wide ? content.removeFromTop(26) : content.removeFromBottom(26));
+        if (!wide)
+        {
+            content.removeFromBottom(12);
+            vu_.setBounds(content);
+        }
     }
 
 private:
@@ -352,6 +398,8 @@ private:
         lrToggle_.repaint();
     }
 
+    juce::ComponentDragger     dragger_;
+    juce::Rectangle<int>        availableBounds_;
     Track&                     track_;
     bool                       detached_ { false };
 

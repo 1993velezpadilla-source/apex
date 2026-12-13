@@ -7,12 +7,12 @@
 namespace DAW {
 
 /**
- * LevelMeter — vertical VU meter with peak hold.
+ * LevelMeter — stereo segmented level meter with peak hold.
  *
  * Scale range and tick positions come from FaderRangeCore so they
  * automatically adapt when the user flips the +6/+12 format toggle.
- * Color thresholds are constant in dB (green→yellow→red), only their
- * pixel positions change.
+ * Both orientations use cyan below -6 dBFS, amber up to 0 dBFS,
+ * and red above 0 dBFS, independent of the selected fader range.
  */
 class LevelMeter : public juce::Component,
                    public FaderRangeCore::Listener
@@ -31,9 +31,15 @@ public:
             c->removeListener(this);
     }
 
-    void faderRangeChanged() override { gradientDirty_ = true; scaleTicksDirty_ = true; repaint(); }
+    void faderRangeChanged() override { scaleTicksDirty_ = true; repaint(); }
 
-    void resized() override { gradientDirty_ = true; scaleTicksDirty_ = true; }
+    void resized() override { scaleTicksDirty_ = true; }
+
+    void setHorizontal(bool horizontal)
+    {
+        horizontal_ = horizontal;
+        repaint();
+    }
 
     void setLevel(float newLevel) { setLevels(newLevel, newLevel); }
     void setLevels(float left, float right)
@@ -181,6 +187,15 @@ public:
 
     void paint(juce::Graphics& g) override
     {
+        if (horizontal_)
+        {
+            auto* range = FaderRangeCore::getGlobalInstance();
+            auto lane = getLocalBounds().toFloat();
+            auto left = lane.removeFromTop(lane.getHeight() * 0.5f);
+            drawSegments(g, left.withTrimmedBottom(1), smoothLevelL_, range);
+            drawSegments(g, lane.withTrimmedBottom(1), smoothLevelR_, range);
+            return;
+        }
         auto& t = Theme::getInstance();
         auto b = getLocalBounds().toFloat().reduced(1.0f);
 
@@ -250,79 +265,10 @@ public:
                                                  meterVisualW,
                                                  meterBounds.getHeight());
 
-        // Meter colours are tied to dBFS, independent of the +6/+12 fader
-        // taper: green below -6 dBFS, yellow from -6 to 0, red above 0.
-        auto colourForDb = [&](float db) -> juce::Colour
-        {
-            if (db >= 0.0f) return t.colors.ember;
-            if (db >= -6.0f) return t.colors.amber;
-            if (db >= -18.0f) return t.colors.jade;
-            return t.colors.moss;
-        };
+        drawSegments(g, leftMeter, smoothLevelL_, core);
+        drawSegments(g, rightMeter, smoothLevelR_, core);
 
-        // Rebuild the liquid-fill gradient if bounds or theme changed.
-        // Keyed on meterBounds + theme colours so it survives resize / theme switch.
-        if (gradientDirty_ || cachedGradientBounds_ != meterBounds
-            || cachedEmber_ != t.colors.ember || cachedMoss_ != t.colors.moss
-            || cachedAmber_ != t.colors.amber || cachedJade_ != t.colors.jade)
-        {
-            const float maxDb = core ? core->getMaxDb() : 6.0f;
-            const float minDb = core ? core->getMinDb() : -96.0f;
-            cachedMeterGradient_ = juce::ColourGradient(
-                colourForDb(maxDb), meterBounds.getCentreX(), meterBounds.getY(),
-                colourForDb(minDb), meterBounds.getCentreX(), meterBounds.getBottom(), false);
-            auto addDbStop = [&](float db, juce::Colour colour)
-            {
-                if (db < minDb || db > maxDb)
-                    return;
-                const float y = getYForDb(db, meterBounds, core);
-                const double position = juce::jlimit(0.0f, 1.0f,
-                    (y - meterBounds.getY()) / juce::jmax(1.0f, meterBounds.getHeight()));
-                cachedMeterGradient_.addColour(position, colour);
-            };
-            addDbStop(0.0f, t.colors.ember);
-            addDbStop(-0.1f, t.colors.amber);
-            addDbStop(-6.0f, t.colors.amber);
-            addDbStop(-18.0f, t.colors.jade);
-            addDbStop(-18.1f, t.colors.moss);
-            cachedGradientBounds_ = meterBounds;
-            cachedEmber_ = t.colors.ember;
-            cachedMoss_  = t.colors.moss;
-            cachedAmber_ = t.colors.amber;
-            cachedJade_ = t.colors.jade;
-            gradientDirty_ = false;
-        }
-
-        // Liquid meter bar: one continuous gradient fill, clipped to current level
-        auto drawLiquidMeterBar = [&](juce::Rectangle<float> barBounds, float smoothLevel)
-        {
-            if (smoothLevel < 0.001f) return;
-
-            const float topY      = getYForLevel(smoothLevel, meterBounds, core);
-            const float barBottom = barBounds.getBottom();
-            if (topY >= barBottom) return;
-
-            const float fillH = barBottom - topY;
-
-            // Use cached gradient — only the x-coordinate needs adjusting per channel
-            auto fill = cachedMeterGradient_;
-            fill.point1.x = barBounds.getCentreX();
-            fill.point2.x = barBounds.getCentreX();
-
-            g.setGradientFill(fill);
-            g.fillRoundedRectangle(barBounds.getX(), topY, barBounds.getWidth(), fillH, 1.0f);
-
-            // Meniscus: 2px brighter band at the top surface of the liquid
-            const float topDb = smoothLevel <= 0.000001f ? -96.0f : 20.0f * std::log10(smoothLevel);
-            const juce::Colour meniscusCol = colourForDb(topDb).brighter(0.35f);
-            g.setColour(meniscusCol);
-            g.fillRect(barBounds.getX(), topY - 1.0f, barBounds.getWidth(), 2.0f);
-        };
-
-        drawLiquidMeterBar(leftMeter,  smoothLevelL_);
-        drawLiquidMeterBar(rightMeter, smoothLevelR_);
-
-        // Idle breathing — silence > ~2 seconds: subtle moss glow from bottom 6% of meter.
+        // Idle breathing — silence > ~2 seconds: subtle cyan glow from bottom 6% of meter.
         // Implemented as two solid-colour fills (no gradient brush) to avoid D2D brush
         // creation on every frame — visually identical at this alpha/height range.
         if (silenceFrames_ > 60)
@@ -332,10 +278,10 @@ public:
             {
                 const float glowH    = meterBounds.getHeight() * 0.06f;
                 const float glowTopY = meterBounds.getBottom() - glowH;
-                g.setColour(t.colors.moss.withAlpha(breath * 0.70f));
+                g.setColour(signalColour().withAlpha(breath * 0.70f));
                 g.fillRect(leftMeter.getX(),  glowTopY + glowH * 0.5f, leftMeter.getWidth(),  glowH * 0.5f);
                 g.fillRect(rightMeter.getX(), glowTopY + glowH * 0.5f, rightMeter.getWidth(), glowH * 0.5f);
-                g.setColour(t.colors.moss.withAlpha(breath * 0.25f));
+                g.setColour(signalColour().withAlpha(breath * 0.25f));
                 g.fillRect(leftMeter.getX(),  glowTopY, leftMeter.getWidth(),  glowH * 0.5f);
                 g.fillRect(rightMeter.getX(), glowTopY, rightMeter.getWidth(), glowH * 0.5f);
             }
@@ -354,14 +300,6 @@ public:
         }
 
         // Peak hold — droplet shape (slightly wider than meter, rounded, zone-matched colour brightened)
-        auto getPeakCol = [&](float gain) -> juce::Colour
-        {
-            const float db = gain <= 0.000001f ? -96.0f : 20.0f * std::log10(gain);
-            // Sample continuous gradient at peak position
-            juce::ignoreUnused(db);
-            return colourForDb(db).brighter(0.4f);
-        };
-
         const float dropletPulse = 0.85f + 0.15f * (0.5f + 0.5f * std::sin(dropletPhase_));
 
         auto drawDroplet = [&](juce::Rectangle<float> barBounds, float peakGain)
@@ -371,7 +309,7 @@ public:
             const float dropW = barBounds.getWidth() + 2.0f;
             const float dropH = 3.0f;
             juce::Rectangle<float> droplet(barBounds.getX() - 1.0f, peakY - 1.5f, dropW, dropH);
-            g.setColour(getPeakCol(peakGain).withAlpha(dropletPulse));
+            g.setColour(colourForGain(peakGain).brighter(0.4f).withAlpha(dropletPulse));
             g.fillRoundedRectangle(droplet, 1.5f);
         };
 
@@ -402,7 +340,43 @@ public:
 
 
 private:
-    static float gainFromDb(float db)  { return std::pow(10.0f, db / 20.0f); }
+    static juce::Colour signalColour() { return juce::Colour(0xff22e7ee); }
+
+    static juce::Colour colourForGain(float gain)
+    {
+        if (gain > 1.0f) return juce::Colour(0xffff3b30);
+        if (gain >= juce::Decibels::decibelsToGain(-6.0f)) return juce::Colour(0xffffbf47);
+        return signalColour();
+    }
+
+    void drawSegments(juce::Graphics& g, juce::Rectangle<float> lane,
+                      float gain, FaderRangeCore* core) const
+    {
+        if (lane.isEmpty()) return;
+        const float extent = horizontal_ ? lane.getWidth() : lane.getHeight();
+        const float fraction = 1.0f - getYForLevel(gain, {0, 0, 1, 1}, core);
+        const float end = extent * juce::jlimit(0.0f, 1.0f, fraction);
+        const float warning = extent * (1.0f - getYForDb(-6.0f, {0, 0, 1, 1}, core));
+        const float overload = extent * (1.0f - getYForDb(0.0f, {0, 0, 1, 1}, core));
+        auto fill = [&](float start, float stop, juce::Colour colour)
+        {
+            if (stop <= start) return;
+            g.setColour(colour);
+            if (horizontal_)
+                g.fillRect(lane.getX() + start, lane.getY(), stop - start, lane.getHeight());
+            else
+                g.fillRect(lane.getX(), lane.getBottom() - stop, lane.getWidth(), stop - start);
+        };
+        for (float offset = 0; offset < extent; offset += 5.0f)
+        {
+            const float stop = juce::jmin(offset + 3.0f, extent);
+            fill(offset, stop, juce::Colour(0xff163038));
+            const float litEnd = juce::jmin(stop, end);
+            fill(offset, juce::jmin(litEnd, warning), signalColour());
+            fill(juce::jmax(offset, warning), juce::jmin(litEnd, overload), juce::Colour(0xffffbf47));
+            fill(juce::jmax(offset, overload), litEnd, juce::Colour(0xffff3b30));
+        }
+    }
 
     /** Map a dB value to a Y pixel using FaderRangeCore taper. */
     static float getYForDb(float db, juce::Rectangle<float> bounds, FaderRangeCore* core)
@@ -420,6 +394,7 @@ private:
     }
 
     float targetLevelL_ = 0.0f, targetLevelR_ = 0.0f;
+    bool horizontal_ = false;
     float smoothLevelL_ = 0.0f, smoothLevelR_ = 0.0f;
     float peakHoldL_    = 0.0f, peakHoldR_    = 0.0f;
     int   peakTimerL_   = 0,    peakTimerR_   = 0;
@@ -437,15 +412,6 @@ private:
     int   silenceFrames_         = 0;
     float idleBreathAlpha_       = 0.0f;
     mutable juce::Rectangle<float> clipBoxBounds_;
-
-    // Cached liquid-fill gradient — rebuilt only when bounds or theme colours change
-    mutable juce::ColourGradient        cachedMeterGradient_;
-    mutable juce::Rectangle<float>      cachedGradientBounds_;
-    mutable juce::Colour                cachedEmber_;
-    mutable juce::Colour                cachedMoss_;
-    mutable juce::Colour                cachedAmber_;
-    mutable juce::Colour                cachedJade_;
-    mutable bool                        gradientDirty_ = true;
 
     // Cached scale tick image — rebuilt only on resize or fader-range change
     mutable juce::Image                 cachedScaleTicks_;

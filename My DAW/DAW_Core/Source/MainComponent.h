@@ -385,6 +385,14 @@ private:
     juce::Component*   getBubbleComponentForId(const juce::String& id) const;
     juce::Colour       getBubbleColorForId(const juce::String& id) const;
     void undockMixer();
+    bool portraitMixerLayout() const;
+    int phoneChromeBottom() const;
+    void setInlineMixOpen(bool open);
+    void bindArrangerMixStrips();
+    bool inlineMixOpen_ = false;
+    bool phoneTrackHeadersFolded_ = false;
+    bool wasPortraitMixer_ = false;
+
     void dockMixer();
     void initializeSafeStartupAudio();
     void prepareForAudioDeviceMutation();
@@ -417,6 +425,7 @@ private:
     bool repairInvalidCurrentAudioDevice();
     void armAsioCallbackVerification(const char* stage);
     void restartZombieAsioDevice();
+    void fitPhoneAudioDevicePanel();
     void showAudioDevicePanel();
     void showBubblegumPanel();
     void hideBubblegumPanel();

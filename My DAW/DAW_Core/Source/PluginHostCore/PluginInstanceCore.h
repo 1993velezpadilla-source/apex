@@ -2332,6 +2332,7 @@ public:
             return isSandboxEditorOpen();
         return editorWindow_ != nullptr && editorWindow_->isVisible();
     }
+    juce::Component* getEditorWindowComponent() const noexcept { return editorWindow_.get(); }
     bool isEditorMinimized() const { return editorWindow_ != nullptr && !editorWindow_->isVisible(); }
     bool isEditorCreated() const
     {

@@ -174,8 +174,11 @@ namespace ArrangementEditor
         const int barStep = GridLodPolicy::barStep(pxPerBar);
         const int labelStep = GridLodPolicy::barLabelStep(pxPerBar);
         const bool drawBeats = !GridLodPolicy::suppressBeats(pxPerBeat);
-        const bool drawSeconds = pxPerBar >= 60.0;
-        constexpr int labelReach = 46;
+        const bool singleLine = getHeight() <= 20;
+        const bool drawSeconds = pxPerBar >= (singleLine ? 84.0 : 60.0);
+        const int labelReach = singleLine ? 84 : 46;
+        const int majorY = singleLine ? getHeight() - 6 : 20;
+        const int beatY = singleLine ? getHeight() - 3 : 24;
         const int firstBar = static_cast<int>(
             xToTime(juce::jmax(0, dirty.getX() - labelReach)) / barDuration);
         const int lastBar = static_cast<int>(xToTime(dirty.getRight()) / barDuration) + 1;
@@ -190,15 +193,15 @@ namespace ArrangementEditor
             if (x >= dirty.getRight())
                 break;
 
-            if (dirty.intersects(juce::Rectangle<int>{ x, 20, 1, getHeight() - 20 }))
+            if (dirty.intersects(juce::Rectangle<int>{ x, majorY, 1, getHeight() - majorY }))
             {
                 g.setColour(fromU32(Col::gridLineMajor));
-                g.drawVerticalLine(x, 20.f, bottom);
+                g.drawVerticalLine(x, (float)majorY, bottom);
             }
 
             if (bar % labelStep == 0)
             {
-                const juce::Rectangle<int> barLabel(x + 2, 4, 40, 14);
+                const juce::Rectangle<int> barLabel(x + 2, singleLine ? 1 : 4, 40, 14);
                 if (dirty.intersects(barLabel))
                 {
                     g.setColour(fromU32(Col::text));
@@ -213,7 +216,7 @@ namespace ArrangementEditor
                     if (!drawn)
                         g.drawText(juce::String(bar + 1), barLabel, juce::Justification::centredLeft);
                 }
-                const juce::Rectangle<int> secondsLabel(x + 2, 18, 44, 12);
+                const juce::Rectangle<int> secondsLabel(x + (singleLine ? 36 : 2), singleLine ? 2 : 18, 44, 12);
                 if (drawSeconds && dirty.intersects(secondsLabel))
                 {
                     g.setColour(fromU32(Col::textDim));
@@ -232,7 +235,7 @@ namespace ArrangementEditor
                 }
             }
 
-            if (!drawBeats || dirty.getBottom() <= 24)
+            if (!drawBeats || dirty.getBottom() <= beatY)
                 continue;
 
             g.setColour(fromU32(Col::gridLine).withAlpha(0.3f));
@@ -240,7 +243,7 @@ namespace ArrangementEditor
             {
                 const int beatX = timeToX(barTime + beat * beatDuration);
                 if (beatX >= dirty.getX() && beatX < dirty.getRight())
-                    g.drawVerticalLine(beatX, 24.f, bottom);
+                    g.drawVerticalLine(beatX, (float)beatY, bottom);
             }
         }
     }

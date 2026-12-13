@@ -2635,9 +2635,10 @@ namespace ArrangementEditor
             onZoomPresented();
     }
 
-    void ArrangementViewCore::setCompactPhoneHeader(bool compact)
+    void ArrangementViewCore::setCompactPhoneHeader(bool compact, bool landscape)
     {
-        if (m_compactPhoneHeader == compact) return;
+        if (m_compactPhoneHeader == compact && m_landscapePhoneHeader == landscape) return;
+        m_landscapePhoneHeader = landscape;
         m_compactPhoneHeader = compact;
         updatePinnedViewportControls(true);
         m_clipVisibilityGuard = {};
@@ -2656,8 +2657,8 @@ namespace ArrangementEditor
         }();
 
         int w = getWidth();
-        const int toolbarH = DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
-        const int rulerH = DAW::mobile::arrangementRulerHeight(m_compactPhoneHeader);
+        const int toolbarH = DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader, m_landscapePhoneHeader);
+        const int rulerH = DAW::mobile::arrangementRulerHeight(m_compactPhoneHeader, m_landscapePhoneHeader);
 
         // This is an explicit occlusion boundary for all scrollable content.
         // It moves with the pinned controls in content coordinates, therefore
@@ -3850,7 +3851,7 @@ namespace ArrangementEditor
 
         // Pinned controls are never lane edit targets, even after vertical scrolling.
         const int stripTop = m_viewportScrollY;
-        const int stripBottom = stripTop + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
+        const int stripBottom = stripTop + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader, m_landscapePhoneHeader);
         if (m_viewOnlyBtnBounds.contains(e.getPosition()))
         {
             toggleViewOnly();
@@ -4135,7 +4136,7 @@ namespace ArrangementEditor
         // below and is still active.
         {
             const int stripTop = m_viewportScrollY;
-            const int stripBottom = m_viewportScrollY + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
+            const int stripBottom = m_viewportScrollY + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader, m_landscapePhoneHeader);
             if (e.getPosition().y >= stripTop && e.getPosition().y < stripBottom
                 && !m_drag.active && !m_drag.pending)
                 return;
@@ -5680,7 +5681,7 @@ namespace ArrangementEditor
 
     int ArrangementViewCore::arrangementContentTop() const
     {
-        return DAW::mobile::arrangementHeaderHeight(m_compactPhoneHeader);
+        return DAW::mobile::arrangementHeaderHeight(m_compactPhoneHeader, m_landscapePhoneHeader);
     }
 
     int ArrangementViewCore::computeClampedDragAnchorX() const
