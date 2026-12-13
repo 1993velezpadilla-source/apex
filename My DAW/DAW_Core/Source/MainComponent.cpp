@@ -1475,6 +1475,11 @@ MainComponent::MainComponent()
     // Track list (headers on left)
     trackList_ = std::make_unique<DAW::TrackList>(appCore_.getTrackManager());
     appendMainStartupTrace("ctor.track-list.created");
+    trackList_->onToggleHeaderWidth = [this]
+    {
+        phoneTrackHeadersFolded_ = !phoneTrackHeadersFolded_;
+        resized();
+    };
     trackList_->onWidthDrag = [this](int deltaX)
     {
         trackListW_ = juce::jlimit(kTrackListMin, kTrackListMax, trackListW_ + deltaX);
@@ -2871,6 +2876,7 @@ MainComponent::MainComponent()
                         },
                         trackId, windowRaw->getName(), "Clip FX - Track: " + trackLabel + "\nClip: " + clipName);
                     bubbleTaskbar_->setWindowMinimized(windowKey, true);
+                    bubbleTaskbar_->rememberPhoneEditor(windowKey, windowRaw);
                 }
             };
             windowRaw->setVisible(true);
@@ -3784,7 +3790,7 @@ MainComponent::MainComponent()
                                                       const DAW::TrackID& trackId, int slotIdx)
     {
         if (!slot || !bubbleTaskbar_) return;
-        auto windowId = "plugin_" + trackId + "_" + juce::String(slotIdx);
+        auto windowId = "plugin_" + slot->getPluginInstanceId();
         auto pluginName = slot->getName();
 
         // Build a descriptive label: "TrackName - PluginName"
@@ -3825,6 +3831,7 @@ MainComponent::MainComponent()
             },
             trackId, slot->getName(), "Track FX - Track: " + trackLabel + "\nSlot: " + juce::String(slotIdx + 1));
             bubbleTaskbar_->setWindowMinimized(windowId, true);
+            bubbleTaskbar_->rememberPhoneEditor(windowId, slot->getEditorWindowComponent());
             bubbleTaskbar_->notifyWindowMinimized(windowId);
         };
         slot->onEditorClosed = [this, windowId]
@@ -4066,7 +4073,7 @@ MainComponent::MainComponent()
                     " plugin=\"" + slot->getName() + "\""
                     + " hasEditor=" + juce::String(slot->hasEditor() ? 1 : 0));
 
-            auto windowId = "plugin_" + selectedId + "_" + juce::String(slotIndex);
+            auto windowId = "plugin_" + slot->getPluginInstanceId();
             auto pluginName = slot->getName();
 
             // Build descriptive label for bubble
@@ -4108,6 +4115,7 @@ MainComponent::MainComponent()
                      + (executionMode == DAW::PluginExecutionMode::Sandboxed
                          ? " (Sandboxed)" : ""));
                 bubbleTaskbar_->setWindowMinimized(windowId, true);
+                bubbleTaskbar_->rememberPhoneEditor(windowId, slot->getEditorWindowComponent());
                 bubbleTaskbar_->notifyWindowMinimized(windowId);
             };
             slot->onEditorClosed = [this, windowId]
@@ -9446,7 +9454,7 @@ void MainComponent::paint(juce::Graphics& g)
     // Starts below the top command/control zone (menu bar + transport).
     if (trackListWindow_ && trackListWindow_->isVisible() && trackListW_ > 0)
     {
-        const int x = trackListW_;
+        const int x = trackListWindow_->getRight();
         const float top = (float)(kMenuH + kTransportH);
         g.setColour(apex.color.deepestB.withAlpha(0.9f));
         g.fillRect((float)x - 2.0f, top, 4.0f, (float)getHeight() - top);
@@ -9502,7 +9510,13 @@ void MainComponent::resized()
         && getWidth() >= 440 && getHeight() >= 204;
     if (arrangement_ && arrangement_->getCore())
         arrangement_->getCore()->setCompactPhoneHeader(compactHeader, landscapeDeck);
-    if (trackList_) trackList_->setCompactPhoneHeader(compactHeader, landscapeDeck);
+    const bool canFoldHeaders = phoneLayout && !inlineMixOpen_;
+    const bool foldedHeaders = canFoldHeaders && phoneTrackHeadersFolded_;
+    if (trackList_)
+    {
+        trackList_->setCompactPhoneHeader(compactHeader, landscapeDeck);
+        trackList_->setHeaderFolding(canFoldHeaders, foldedHeaders);
+    }
     auto menuRow = area.removeFromTop(phoneLayout ? 44 : kMenuH);
     juce::Rectangle<int> landscapeReadouts;
     if (landscapeDeck)
@@ -9544,11 +9558,10 @@ void MainComponent::resized()
         bubblegumTaskbar_->setBounds({});
     if (bubbleTaskbar_)
     {
-        bubbleTaskbar_->setHideWhenEmpty(landscapeDeck);
-        auto bubbleArea = getLocalBounds();
-        if (landscapeDeck)
-            bubbleArea.setBottom(area.getBottom());
-        bubbleTaskbar_->setBounds(bubbleArea);
+        if (phoneLayout)
+            bubbleTaskbar_->setPhoneWorkspace(*this, getLocalBounds().withBottom(area.getBottom()));
+        else
+            bubbleTaskbar_->setBounds(getLocalBounds());
     }
 
     const auto bubbleSize = 54;
@@ -9635,7 +9648,7 @@ void MainComponent::resized()
         const int trackWidth = inlineMixOpen_
             ? DAW::mobile::quickMixTrackWidth(content.getWidth())
             : phoneLayout
-            ? DAW::mobile::phoneTrackListWidth(trackListW_, content.getWidth())
+            ? DAW::mobile::phoneTrackListWidth(trackListW_, content.getWidth(), foldedHeaders)
             : trackListW_;
         trackListWindow_->setBounds(content.removeFromLeft(trackWidth));
     }

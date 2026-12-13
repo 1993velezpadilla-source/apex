@@ -390,6 +390,7 @@ private:
     void setInlineMixOpen(bool open);
     void bindArrangerMixStrips();
     bool inlineMixOpen_ = false;
+    bool phoneTrackHeadersFolded_ = false;
     bool wasPortraitMixer_ = false;
 
     void dockMixer();

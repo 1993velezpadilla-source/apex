@@ -983,11 +983,11 @@ constexpr PanelBounds fitPhonePluginBrowserPlacement(
  *  iPhone and Android use this; iPad/desktop keep their stored track width.
  *  Reserve at least one logical unit for the timeline in tiny split views.
  */
-constexpr int phoneTrackListWidth(int requestedWidth, int workspaceWidth) noexcept
+constexpr int phoneTrackListWidth(int requestedWidth, int workspaceWidth, bool folded=false) noexcept
 {
     if (requestedWidth <= 0 || workspaceWidth <= 1)
         return 0;
-    const int preferred = maxInt(108, workspaceWidth / 4);
+    const int preferred = folded ? 44 : maxInt(108, workspaceWidth / 4);
     return minInt(requestedWidth, minInt(preferred, workspaceWidth - 1));
 }
 

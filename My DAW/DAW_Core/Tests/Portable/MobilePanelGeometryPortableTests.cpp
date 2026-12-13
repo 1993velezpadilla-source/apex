@@ -1915,6 +1915,9 @@ int main()
     // leaving too little horizontal Arrangement space. Android already had
     // the compact policy; both phones now share the same bounded calculation.
     using DAW::mobile::phoneTrackListWidth;
+    static_assert(phoneTrackListWidth(220, 393, true) == 44);
+    static_assert(phoneTrackListWidth(220, 852, true) == 44);
+    static_assert(phoneTrackListWidth(220, 20, true) == 19);
     static_assert(phoneTrackListWidth(220, 393) == 108);
     static_assert(phoneTrackListWidth(220, 360) == 108);
     static_assert(phoneTrackListWidth(220, 852) == 213);
