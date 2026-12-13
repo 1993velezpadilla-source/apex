@@ -962,7 +962,7 @@ public:
             const bool folderReady = outputDir.createDirectory().wasOk();
             const bool open = folderReady && DAWSplashScreen::renderDiagnosticFrame(
                 outputDir.getChildFile("open.png").getFullPathName().toWideCharPointer(),
-                0.0f);
+                0.48f);
             const bool closed = folderReady && DAWSplashScreen::renderDiagnosticFrame(
                 outputDir.getChildFile("closed.png").getFullPathName().toWideCharPointer(),
                 0.69f);
