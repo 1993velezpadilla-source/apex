@@ -3,6 +3,7 @@
 #include "../../../Source/UICore/SongwriterNotepad.h"
 #include "../../../Source/VocalTuneCore/ApexScaleSnapCore.h"
 #include "../../../Source/VocalTuneCore/ApexPitchCurveCore.h"
+#include "../../../Source/VocalTuneCore/ApexTuneRenderCore.h"
 #include "../../../Source/VocalTuneCore/ApexTuneProjectStateCore.h"
 #include "../../../Source/VocalTuneUI/ApexTuneEditorComponent.h"
 
@@ -95,6 +96,43 @@ public:
         const auto frameIndex = (size_t)(anchor / 256);
         expectWithinAbsoluteError(curve[frameIndex].targetMidi, 65.f, .08f);
         expectWithinAbsoluteError(curve[frameIndex].ratio, std::exp2(5.f/12.f), .012f);
+
+        beginTest("An overlapping consonant leaves the voiced part of a syllable editable");
+        auto syllable = edited;
+        syllable.sibilantProtected = true; // Old project had marked the whole note.
+        auto consonant = edited;
+        consonant.startSample = syllable.endSample - 1024;
+        std::vector<ApexTuneNote> syllables{syllable, consonant};
+        ApexSibilantDetectorCore::markOverlappingNotes(syllables, {{consonant.startSample, consonant.endSample, -18.f}});
+        expect(!syllables[0].sibilantProtected);
+        expect(syllables[1].sibilantProtected);
+        const auto withConsonant = ApexPitchCurveCore::buildCurve(analysis, {syllables[0]});
+        expectWithinAbsoluteError(withConsonant[frameIndex].targetMidi, 65.f, .08f);
+        ApexSibilantDetectorCore::markOverlappingNotes(syllables, {});
+        expect(!syllables[1].sibilantProtected);
+
+        beginTest("Rendered vowel moves up an octave while the consonant retains its source samples");
+        auto sung = note;
+        sung.startSample = 0;
+        sung.endSample = 44100;
+        sung.targetMidi = 72;
+        std::vector<float> source(44100);
+        for (int i = 0; i < (int)source.size(); ++i)
+            source[(size_t)i] = .4f * std::sin(juce::MathConstants<double>::twoPi * midiToHz(60) * i / 44100.);
+        std::vector<ApexTuneNote> sungNotes{sung};
+        std::vector<ApexSibilantRegion> protectedTail{{36000, 44100, -12.f}};
+        ApexSibilantDetectorCore::markOverlappingNotes(sungNotes, protectedTail);
+        const auto render = ApexTuneRenderCore::renderClipMono(source.data(), (int)source.size(), 44100.,
+                                                                analysis, sungNotes, protectedTail);
+        expect(render.success && render.audio.size() == source.size());
+        if (render.success && render.audio.size() == source.size())
+        {
+            int crossings = 0;
+            for (int i = 9001; i < 26640; ++i)
+                if (render.audio[(size_t)i-1] <= 0.f && render.audio[(size_t)i] > 0.f) ++crossings;
+            expect(std::abs(crossings / .4 - midiToHz(72)) < 8.);
+            expect(std::equal(source.begin() + 36000, source.end(), render.audio.begin() + 36000));
+        }
 
         beginTest("Paint places the edited contour on its new pitch row");
         juce::Image canvas(juce::Image::ARGB, 500, 250, true);

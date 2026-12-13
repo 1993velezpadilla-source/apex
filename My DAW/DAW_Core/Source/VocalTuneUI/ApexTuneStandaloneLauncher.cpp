@@ -46,6 +46,7 @@ namespace
 
             editor_ = std::make_unique<ApexTuneEditorComponent>();
             editor_->setClipState  (&state_);
+            editor_->setOriginalNotes(state_.notes);
             editor_->setAnalysis   (&analysis_);
             editor_->setSourceAudio (mono_.data(), (int) mono_.size(), sampleRate_);
 

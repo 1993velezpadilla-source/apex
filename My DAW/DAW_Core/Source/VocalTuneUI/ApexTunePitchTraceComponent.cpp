@@ -254,7 +254,7 @@ bool ApexTunePitchTraceComponent::mergeSelectedNotes()
                 merged.targetMidi = editPitch((merged.targetMidi + next.targetMidi) * 0.5f);
                 merged.detectedMidi = (merged.detectedMidi + next.detectedMidi) * 0.5f;
                 merged.centsOffset = (merged.targetMidi - merged.detectedMidi) * 100.0f;
-                merged.sibilantProtected = merged.sibilantProtected || next.sibilantProtected;
+                merged.sibilantProtected = merged.sibilantProtected && next.sibilantProtected;
                 changed = true;
             }
             mergedNotes.push_back (merged);

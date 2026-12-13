@@ -208,6 +208,7 @@ void ApexTuneIntegrationCore::presentEditor (const juce::String& clipId,
         {
             // Existing edits -- preserve them.
             initialState = rec.state;
+            ApexSibilantDetectorCore::markOverlappingNotes(initialState.notes, sibilants);
         }
         else
         {
@@ -551,6 +552,7 @@ void ApexTuneIntegrationCore::scheduleRerenderAfterLoad (const juce::String& cli
                              payload.samples.data(), (int) payload.samples.size(),
                              payload.sampleRate);
         sibilants = ApexSibilantDetectorCore::detect (analysis);
+        ApexSibilantDetectorCore::markOverlappingNotes(notes, sibilants);
 
         auto res = ApexTuneRenderCore::renderClipMono (
                        payload.samples.data(), (int) payload.samples.size(),
