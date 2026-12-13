@@ -37,7 +37,7 @@ def rails(image):
     for y in range(h // 8, h * 9 // 10):
         indices = np.flatnonzero(np.diff(np.r_[False, pink[y], False]))
         for x, end in zip(indices[::2], indices[1::2]):
-            if w * .16 < x < w * .60 and end-x > w * .065 and end < w * .82:
+            if w * .16 < x < w * .60 and end-x > w * .065 and w * .82 < end < w * .98:
                 if y > last+1: count += 1
                 last = y
                 break
@@ -98,6 +98,25 @@ print("inline screen", labels, flush=True)
 assert rails(mixed) >= rails(base) + 2, "Mixer tap must reveal horizontal faders"
 assert any(word.startswith("master") and x < w*.24 and abs(y-compact_master[1]) < h*.035 for word,x,y in labels), "Master fader must occupy the existing Master lane"
 assert not any(word == "mixer" and h*.13 < y < h*.88 for word,x,y in labels), "Floating Mixer title is visible"
+# The overflow button shares the gain rail's centreline on the same track.
+data = np.asarray(mixed).astype(int)
+pink = np.max(np.abs(data - [255,22,141]), axis=2) < 15
+scan = np.flatnonzero(pink[:,round(w*.76)])
+groups = np.split(scan, np.flatnonzero(np.diff(scan)>1)+1)
+row_centres = [float(g.mean()) for g in groups if len(g)>=3 and h*.12<g.mean()<h*.90]
+assert len(row_centres)>=2, "Expected the Master and an audio track fader"
+tap(w*.075, row_centres[1])
+wheel = capture("02b-track-controls")
+print("wheel", words(wheel), flush=True)
+# Navigate the actual wheel with its keyboard path; third action is Automation.
+for key in ("DPAD_RIGHT", "DPAD_RIGHT", "DPAD_RIGHT", "ENTER"):
+    adb("shell","input","keyevent","KEYCODE_"+key)
+time.sleep(1)
+modes = capture("02c-automation")
+mode_words = words(modes)
+print("automation", mode_words, flush=True)
+assert any(t.strip(".,") in ("latch", "touch", "write", "read") for t,x,y in mode_words), "Automation mode choices must open from the row"
+tap(w*.97,h*.80)
 tap(w/6,h*.979)
 compact = capture("03-compact-again")
 assert rails(compact) == rails(base), "Second Mixer tap must restore compact track headers"
