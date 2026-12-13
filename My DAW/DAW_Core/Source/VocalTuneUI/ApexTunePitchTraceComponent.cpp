@@ -135,6 +135,13 @@ void ApexTunePitchTraceComponent::clearSelectedNotes()
     repaint();
 }
 
+float ApexTunePitchTraceComponent::editPitch(float midi) const
+{
+    midi = juce::jlimit(0.f, 127.f, midi);
+    return scaleType_.equalsIgnoreCase("Chromatic") ? midi
+        : ApexScaleSnapCore::snapToScale(midi, scaleRoot_, scaleType_);
+}
+
 bool ApexTunePitchTraceComponent::nudgeSelectedNotes (float deltaMidi, bool fine)
 {
     if (state_ == nullptr) return false;
@@ -147,9 +154,16 @@ bool ApexTunePitchTraceComponent::nudgeSelectedNotes (float deltaMidi, bool fine
     {
         if (idx < 0 || idx >= (int) state_->notes.size()) continue;
         auto& note = state_->notes[(size_t) idx];
-        const float newTarget = juce::jlimit ((float) lowMidi_, (float) highMidi_, note.targetMidi + scaled);
+        float newTarget = editPitch(note.targetMidi + scaled);
+        if (!scaleType_.equalsIgnoreCase("Chromatic"))
+        {
+            const float direction = deltaMidi > 0 ? 1.f : -1.f;
+            for (int step = 1; step <= 12 && direction * (newTarget - note.targetMidi) <= 0; ++step)
+                newTarget = editPitch(note.targetMidi + direction * step);
+        }
         if (std::abs (newTarget - note.targetMidi) < 1.0e-4f) continue;
         note.targetMidi = newTarget;
+        if (idx == selectedNoteIndex_ && onAudition) onAudition(note, true);
         note.centsOffset = (note.targetMidi - note.detectedMidi) * 100.0f;
         changed = true;
     }
@@ -232,7 +246,7 @@ bool ApexTunePitchTraceComponent::mergeSelectedNotes()
                     continue;
                 const auto& next = state_->notes[(size_t) j];
                 merged.endSample = juce::jmax (merged.endSample, next.endSample);
-                merged.targetMidi = (merged.targetMidi + next.targetMidi) * 0.5f;
+                merged.targetMidi = editPitch((merged.targetMidi + next.targetMidi) * 0.5f);
                 merged.detectedMidi = (merged.detectedMidi + next.detectedMidi) * 0.5f;
                 merged.centsOffset = (merged.targetMidi - merged.detectedMidi) * 100.0f;
                 merged.sibilantProtected = merged.sibilantProtected || next.sibilantProtected;
@@ -444,6 +458,68 @@ std::pair<float, float> ApexTunePitchTraceComponent::peaksBetween(int64_t start,
         peak.second = std::max(peak.second, waveformBins_[i].second);
     }
     return peak;
+}
+
+void ApexTunePitchTraceComponent::zoomPitch(float factor)
+{
+    const int rows = juce::jlimit(5, 128, juce::roundToInt((highMidi_ - lowMidi_ + 1) * factor));
+    const int lo = juce::jlimit(0, 128 - rows, (lowMidi_ + highMidi_ + 1 - rows) / 2);
+    setMidiRange(lo, lo + rows - 1);
+}
+
+bool ApexTunePitchTraceComponent::touchDown(int id, juce::Point<float> position)
+{
+    touches_[id] = position;
+    if (touches_.size() == 2) beginPinch();
+    return pinchActive_;
+}
+
+bool ApexTunePitchTraceComponent::touchDrag(int id, juce::Point<float> position)
+{
+    if (auto finger = touches_.find(id); finger != touches_.end()) finger->second = position;
+    if (pinchActive_) updatePinch();
+    return pinchActive_;
+}
+
+bool ApexTunePitchTraceComponent::touchUp(int id)
+{
+    touches_.erase(id);
+    if (!pinchActive_) return false;
+    if (touches_.size() == 2) beginPinch();
+    if (touches_.empty()) pinchActive_ = false;
+    return true;
+}
+
+void ApexTunePitchTraceComponent::beginPinch()
+{
+    pinchActive_ = true;
+    dragMode_ = DragMode::None;
+    draggedNoteIndex_ = trimNoteIndex_ = -1;
+    marqueeActive_ = false;
+    const auto a = touches_.begin()->second, b = std::next(touches_.begin())->second;
+    const auto centre = (a + b) * 0.5f;
+    pinchSeparation_ = {std::abs(a.x - b.x), std::abs(a.y - b.y)};
+    pinchSpan_ = viewEndFrac_ - viewStartFrac_;
+    pinchRows_ = highMidi_ - lowMidi_ + 1;
+    pinchAnchor_ = {viewStartFrac_ + pinchSpan_ * centre.x / juce::jmax(1, getWidth()), yToMidi(centre.y)};
+}
+
+void ApexTunePitchTraceComponent::updatePinch()
+{
+    if (touches_.size() != 2) return;
+    const auto a = touches_.begin()->second, b = std::next(touches_.begin())->second;
+    const auto centre = (a + b) * 0.5f;
+    // Near-coincident fingers on one axis must not magnify jitter on that axis.
+    const auto ratio = [](float initial, float current)
+    {
+        return initial < 18.f ? 1.f : initial / juce::jmax(8.f, current);
+    };
+    const float span = juce::jlimit(.02f, 1.f, pinchSpan_ * ratio(pinchSeparation_.x, std::abs(a.x - b.x)));
+    viewStartFrac_ = juce::jlimit(0.f, 1.f - span, pinchAnchor_.x - span * centre.x / juce::jmax(1, getWidth()));
+    viewEndFrac_ = viewStartFrac_ + span;
+    const int rows = juce::jlimit(5, 128, juce::roundToInt(pinchRows_ * ratio(pinchSeparation_.y, std::abs(a.y - b.y))));
+    const int hi = juce::jlimit(rows - 1, 127, juce::roundToInt(pinchAnchor_.y - .5f + centre.y * rows / juce::jmax(1, getHeight())));
+    setMidiRange(hi - rows + 1, hi);
 }
 
 void ApexTunePitchTraceComponent::zoomTime(float factor)
@@ -742,6 +818,7 @@ void ApexTunePitchTraceComponent::mouseDown (const juce::MouseEvent& e)
 {
     if (state_ == nullptr) return;
 
+    if (e.source.isTouch() && touchDown(e.source.getIndex(), e.position)) return;
     const float touchMargin = e.source.isTouch() ? 7.f : 0.f;
     if (getScrollbarThumbBounds().expanded(0.f, touchMargin).contains(e.position)
         || (e.position.y <= 20.f && viewEndFrac_ - viewStartFrac_ < 0.999f))
@@ -798,6 +875,7 @@ void ApexTunePitchTraceComponent::mouseDown (const juce::MouseEvent& e)
     else if (! noteIndexSelected (idx))
         selectSingleNote (idx);
 
+    if (dragMode_ == DragMode::NotePitch && onAudition) onAudition(state_->notes[(size_t) idx], true);
     draggedNoteIndex_      = idx;
     dragStartTargetMidi_   = state_->notes[(size_t) idx].targetMidi;
     dragStartMouseMidi_    = yToMidi (e.position.y);
@@ -821,6 +899,7 @@ void ApexTunePitchTraceComponent::mouseDown (const juce::MouseEvent& e)
 // -----------------------------------------------------------------------------
 void ApexTunePitchTraceComponent::mouseDrag (const juce::MouseEvent& e)
 {
+    if (e.source.isTouch() && touchDrag(e.source.getIndex(), e.position)) return;
     if (dragMode_ == DragMode::Scrollbar)
     {
         const float visible = scrollbarDragStartViewEnd_ - scrollbarDragStartViewStart_;
@@ -914,9 +993,8 @@ void ApexTunePitchTraceComponent::mouseDrag (const juce::MouseEvent& e)
         const float startTarget = i < dragStartTargetMidis_.size()
             ? dragStartTargetMidis_[i]
             : note.targetMidi;
-        const float newTarget = juce::jlimit ((float) lowMidi_,
-                                              (float) highMidi_,
-                                              startTarget + scaledDelta);
+        if (!dragUndoStarted_ && std::abs(e.position.y - e.mouseDownPosition.y) < 2.f) continue;
+        const float newTarget = editPitch(startTarget + scaledDelta);
 
         if (std::abs (newTarget - note.targetMidi) < 1.0e-4f) continue;
 
@@ -926,6 +1004,7 @@ void ApexTunePitchTraceComponent::mouseDrag (const juce::MouseEvent& e)
             dragUndoStarted_ = true;
         }
         note.targetMidi  = newTarget;
+        if (idx == draggedNoteIndex_ && onAudition) onAudition(note, false);
         note.centsOffset = (note.targetMidi - note.detectedMidi) * 100.0f;
         changed = true;
     }
@@ -935,8 +1014,9 @@ void ApexTunePitchTraceComponent::mouseDrag (const juce::MouseEvent& e)
 }
 
 // -----------------------------------------------------------------------------
-void ApexTunePitchTraceComponent::mouseUp (const juce::MouseEvent&)
+void ApexTunePitchTraceComponent::mouseUp (const juce::MouseEvent& e)
 {
+    if (e.source.isTouch() && touchUp(e.source.getIndex())) return;
     if (dragMode_ == DragMode::Marquee || marqueeActive_)
     {
         marqueeActive_ = false;
@@ -956,6 +1036,7 @@ void ApexTunePitchTraceComponent::mouseUp (const juce::MouseEvent&)
 // -----------------------------------------------------------------------------
 void ApexTunePitchTraceComponent::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (pinchActive_) return;
     if (state_ == nullptr) return;
 
     const int idx = findNoteAt (e.position);

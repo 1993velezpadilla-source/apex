@@ -21,6 +21,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <map>
 #include "../VocalTuneCore/ApexTuneTypes.h"
 
 namespace apex { namespace vocaltune {
@@ -39,6 +40,8 @@ public:
     // ---- View configuration ------------------------------------------------
     std::function<void(int, int)> onMidiRangeChanged;
     void zoomTime(float factor);
+    void zoomPitch(float factor);
+    std::function<void(const ApexTuneNote&, bool restart)> onAudition;
     void setMidiRange   (int lowMidi, int highMidi);
     void setScaleInfo   (const juce::String& scaleRoot, const juce::String& scaleType);
     void setPlayheadSample (int64_t sample);
@@ -112,6 +115,19 @@ private:
     float     timeDragStartX_ = 0.0f;
 
     int findEdgeAt (juce::Point<float> p, bool& isLeft) const;
+
+    std::map<int, juce::Point<float>> touches_;
+    bool pinchActive_ = false;
+    juce::Point<float> pinchSeparation_, pinchAnchor_;
+    float pinchSpan_ = 1.0f;
+    int pinchRows_ = 0;
+    friend class VocalTuneInteractionTests;
+    bool touchDown(int id, juce::Point<float> position);
+    bool touchDrag(int id, juce::Point<float> position);
+    bool touchUp(int id);
+    void beginPinch();
+    void updatePinch();
+    float editPitch(float midi) const;
 
     float viewStartFrac_ = 0.0f;
     float viewEndFrac_   = 1.0f;

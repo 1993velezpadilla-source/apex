@@ -31,20 +31,30 @@ ApexTuneEditorComponent::ApexTuneEditorComponent()
     addAndMakeVisible (*pitchTrace_);
 
     setLookAndFeel(&skin_);
-    for (auto* button : {&split_, &glue_, &undo_, &zoomOut_, &zoomIn_, &controls_, &done_})
+    for (auto* button : {&split_, &glue_, &undo_, &zoomOut_, &zoomIn_, &pitchOut_, &pitchIn_, &start_, &play_, &stop_, &controls_, &done_})
         addAndMakeVisible(*button);
     split_.onClick = [this] { pitchTrace_->splitSelectedNotes(); };
     glue_.onClick = [this] { pitchTrace_->mergeSelectedNotes(); };
     undo_.onClick = [this] { undo(); };
-    zoomOut_.setTitle("Zoom out");
-    zoomIn_.setTitle("Zoom in");
+    zoomOut_.setTitle("Zoom out in time");
+    zoomIn_.setTitle("Zoom in on time");
+    pitchOut_.setTitle("Zoom out in pitch");
+    pitchIn_.setTitle("Zoom in on pitch");
+    start_.setTitle("Return to project start");
+    pitchIn_.onClick = [this] { pitchTrace_->zoomPitch(.75f); };
+    pitchOut_.onClick = [this] { pitchTrace_->zoomPitch(1.f / .75f); };
+    start_.onClick = [this] { if (onReturnToStart) onReturnToStart(); };
+    play_.onClick = [this] { if (onPlay) onPlay(); };
+    stop_.onClick = [this] { if (onStop) onStop(); };
+    pitchTrace_->onAudition = [this](const ApexTuneNote& note, bool restart) { if (onAudition) onAudition(note, restart); };
     zoomIn_.onClick = [this] { pitchTrace_->zoomTime(0.65f); };
     zoomOut_.onClick = [this] { pitchTrace_->zoomTime(1.0f / 0.65f); };
     controls_.onClick = [this] { controlsExpanded_ = !controlsExpanded_; resized(); };
     done_.onClick = [this]
     {
-        if (auto* dialog = findParentComponentOfClass<juce::DialogWindow>())
-            dialog->setVisible(false);
+        if (onCloseEditor) onCloseEditor();
+        else if (auto* dialog = findParentComponentOfClass<juce::DialogWindow>())
+            dialog->closeButtonPressed();
     };
     pitchTrace_->onMidiRangeChanged = [this](int lo, int hi) { pianoGrid_->setMidiRange(lo, hi); };
     wireToolbar();
@@ -413,7 +423,7 @@ void ApexTuneEditorComponent::paint (juce::Graphics& g)
     g.setGradientFill(juce::ColourGradient(juce::Colour(0xff291a36), header.getTopLeft().toFloat(),
                                            Col::VocalTune::toolbarBg(), header.getTopRight().toFloat(), false));
     g.fillRect(header);
-    auto brand = header.reduced(10, 0).withRight(split_.getX() - 2);
+    auto brand = header.reduced(10, 0).withRight(start_.getX() - 2);
     if (brand.getWidth() > 130)
         APEX::SpaceUI::text(g, "APEX", brand.removeFromLeft(54), 17, APEX::SpaceUI::accent());
     APEX::SpaceUI::text(g, "Vocal Tune", brand, 15);
@@ -437,7 +447,11 @@ void ApexTuneEditorComponent::resized()
 
     auto actions = area.removeFromTop(46).reduced(4, 1);
     const bool compact = getWidth() < 880 || getHeight() < 460;
-    const int unit = juce::jlimit(36, 60, (getWidth() - 80) / 8);
+    const bool twoRows = getWidth() < 660;
+    const int unit = twoRows ? juce::jmin(58, (getWidth() - 24) / 7)
+                             : juce::jmin(60, (getWidth() - 104) / 12);
+    auto transportRow = actions;
+    if (twoRows) actions = area.removeFromTop(40).reduced(4, 0);
     auto place = [&](juce::Button& button, int width)
     {
         button.setBounds(actions.removeFromRight(width).reduced(1));
@@ -445,8 +459,11 @@ void ApexTuneEditorComponent::resized()
     place(done_, unit);
     controls_.setVisible(compact);
     if (compact) place(controls_, unit + 16);
+    place(pitchIn_, unit); place(pitchOut_, unit);
     place(zoomIn_, unit); place(zoomOut_, unit);
+    if (twoRows) actions = transportRow;
     place(undo_, unit); place(glue_, unit); place(split_, unit);
+    place(stop_, unit); place(play_, unit); place(start_, unit);
     const bool showControls = !compact || controlsExpanded_;
     controls_.setToggleState(showControls, juce::dontSendNotification);
     toolbar_->setVisible(showControls);

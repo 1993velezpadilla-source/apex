@@ -68,6 +68,7 @@ float ApexScaleSnapCore::snapToScale (float midiIn,
                                       const juce::String& scaleRoot,
                                       const juce::String& scaleType)
 {
+    midiIn = juce::jlimit(0.f, 127.f, midiIn);
     // Chromatic / unknown -> nearest semitone.
     const auto degrees = degreesForScale (scaleType);
     if (degrees.empty()) return (float) std::lround (midiIn);
@@ -86,6 +87,7 @@ float ApexScaleSnapCore::snapToScale (float midiIn,
         for (int d : degrees)
         {
             const int candidate = oct * 12 + ((rootPc + d) % 12);
+            if (candidate < 0 || candidate > 127) continue;
             const float dist    = std::abs ((float) candidate - midiIn);
             if (dist < bestDist) { bestDist = dist; bestMidi = (float) candidate; }
         }

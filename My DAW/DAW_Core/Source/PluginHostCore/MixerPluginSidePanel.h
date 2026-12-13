@@ -166,6 +166,9 @@ public:
             }
         };
         addAndMakeVisible(viewport_);
+        addChildComponent(tuneButton_);
+        tuneButton_.setTitle("Edit clip in Vocal Tune");
+        tuneButton_.onClick = [this] { if (track_ && onOpenVocalTune) onOpenVocalTune(track_->getID()); };
     }
 
     ~MixerPluginSidePanel() override
@@ -690,6 +693,7 @@ private:
     ApexLivingSeal livingSeal_;
     bool           sealWasVisible_ = false;
     juce::OwnedArray<juce::Component> slotWidgets_;
+    juce::TextButton tuneButton_{"Vocal Tune"};
     juce::Component* addBtn_ = nullptr;
 
     struct SlotVisualState
@@ -1021,11 +1025,15 @@ private:
 
     void positionAddButton()
     {
+        tuneButton_.setVisible(addBtn_ && track_ && !track_->isMaster());
         if (!addBtn_) return;
         auto b = getLocalBounds();
         b.removeFromTop(getViewportTop());
         auto bottomArea = b.removeFromBottom(kAddBtnH + 24);
-        addBtn_->setBounds(bottomArea.reduced(30, 4));
+        auto buttons = bottomArea.reduced(30, 4);
+        if (tuneButton_.isVisible())
+            tuneButton_.setBounds(buttons.removeFromLeft(buttons.getWidth() / 2).reduced(2));
+        addBtn_->setBounds(buttons);
     }
 
     void timerCallback() override

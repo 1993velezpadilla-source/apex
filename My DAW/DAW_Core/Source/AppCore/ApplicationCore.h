@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <algorithm>
+#include "../VocalTuneCore/ApexTuneAudition.h"
 #include "../StateCore/ApplicationState.h"
 #include "../TransportCore/TransportController.h"
 #include "../TrackCore/Track.h"
@@ -76,6 +77,7 @@ public:
     // Initialization
     void initialize();
     void shutdown();
+    apex::vocaltune::ApexTuneAudition& tuneAudition() noexcept { return tuneAudition_; }
     void queueVocalTuneBackgroundJob(std::function<void()> job);
 
     // Subsystem access (read-only getters)
@@ -556,6 +558,7 @@ private:
     int pluginChainPublicationBatchDepth_ = 0;
     FaderRangeCore faderRangeCore_;
     TrackPeakMeterManagerCore trackPeakMeterManager_;
+    apex::vocaltune::ApexTuneAudition tuneAudition_;
     double currentSampleRate_{0.0};
     int currentBlockSize_{0};
     std::atomic<int> hardwareInputChannelCount_ { 0 };

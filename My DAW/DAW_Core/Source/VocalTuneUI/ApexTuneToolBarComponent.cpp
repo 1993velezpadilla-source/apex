@@ -85,6 +85,7 @@ void ApexTuneToolBarComponent::styleRotary (juce::Slider& s,
     s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 60, 16);
     s.setRange (min, max, 0.0);
+    s.setNumDecimalPlacesToDisplay(2);
     s.setValue (def, juce::dontSendNotification);
     s.setTextValueSuffix (suffix);
 

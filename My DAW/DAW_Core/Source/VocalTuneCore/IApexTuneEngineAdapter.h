@@ -35,6 +35,9 @@ namespace apex { namespace vocaltune {
 //  Mono audio buffer handed from APEX to the VocalTune pipeline.
 //  Empty `samples` indicates a load failure.
 // -----------------------------------------------------------------------------
+enum class TuneTransport { play, stop, returnToStart };
+struct ApexTuneNote;
+
 struct ApexTuneAudioPayload
 {
     std::vector<float> samples;       // mono, -1..+1
@@ -104,6 +107,12 @@ public:
     //  Current transport/playhead sample position for editor display. Returning
     //  a negative value hides the editor playhead.
     // -------------------------------------------------------------------------
+    virtual void closeForShutdown() {}
+    virtual void transportCommand(TuneTransport) {}
+    virtual void audition(const std::shared_ptr<const std::vector<float>>&, double,
+                          const ApexTuneNote&, bool) {}
+    virtual void endAudition(const std::shared_ptr<const std::vector<float>>&) {}
+    virtual int64_t getClipPlayhead(const juce::String&, double) const { return getTransportSamplePosition(); }
     virtual int64_t getTransportSamplePosition() const { return -1; }
 };
 

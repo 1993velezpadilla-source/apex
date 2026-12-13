@@ -5,6 +5,7 @@
 #include "../UICore/CrashRecoveryDialogComponent.h"
 #include "../PluginHostCore/AndroidPluginFullscreen.h"
 #include "../VocalTuneCore/IApexTuneEngineAdapter.h"
+#include "../VocalTuneUI/ApexTuneEditorComponent.h"
 #include "../VocalTuneCore/ApexTuneIntegrationCore.h"
 #include "../PluginScanCore/PluginScanAuditLogCore.h"
 #include "../Automation/AutomationLaneStoreCore.h"
@@ -55,7 +56,7 @@ namespace
             setAlwaysOnTop(true);
             setOpaque(true);
             addAndMakeVisible(*editor);
-            addAndMakeVisible(close);
+
         }
         void present(juce::Component& root)
         {
@@ -71,11 +72,9 @@ namespace
         void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff10101a)); }
         void resized() override
         {
-            auto area = getLocalBounds();
-            close.setBounds(area.removeFromTop(34).removeFromRight(84));
-            editor->setBounds(area);
+            editor->setBounds(getLocalBounds());
         }
-        juce::TextButton close{"Close"};
+
     private:
         AndroidPluginFullscreen orientation;
         std::unique_ptr<juce::Component> editor;
@@ -145,12 +144,15 @@ namespace
 
         void scheduleBackgroundJob(std::function<void()> job) override
         {
-            owner_.queueVocalTuneBackgroundJob(std::move(job));
+            if (accepting_->load()) owner_.queueVocalTuneBackgroundJob(std::move(job));
         }
 
         void postToMessageThread(std::function<void()> task) override
         {
-            juce::MessageManager::callAsync(std::move(task));
+            juce::MessageManager::callAsync([accepting = accepting_, fn = std::move(task)]
+            {
+                if (accepting->load()) fn();
+            });
         }
 
         void showEditorWindow(std::unique_ptr<juce::Component> editor,
@@ -160,8 +162,9 @@ namespace
             auto* window = dynamic_cast<juce::ResizableWindow*>(juce::Desktop::getInstance().getKioskModeComponent());
             auto* root = window ? window->getContentComponent() : nullptr;
             if (!root) { showError(title, "The APEX window is unavailable."); return; }
+            if (auto* tune = dynamic_cast<apex::vocaltune::ApexTuneEditorComponent*>(editor->getChildComponent(0)))
+                tune->onCloseEditor = [this] { mobileEditor_.reset(); };
             mobileEditor_ = std::make_unique<MobileTuneOverlay>(std::move(editor));
-            mobileEditor_->close.onClick = [this] { mobileEditor_.reset(); };
             mobileEditor_->present(*root);
            #else
             juce::DialogWindow::LaunchOptions opts;
@@ -171,7 +174,20 @@ namespace
             opts.escapeKeyTriggersCloseButton = true;
             opts.useNativeTitleBar = true;
             opts.resizable = true;
-            opts.launchAsync();
+            desktopEditors_.erase(std::remove_if(desktopEditors_.begin(), desktopEditors_.end(),
+                [](const auto& window) { return window == nullptr; }), desktopEditors_.end());
+            desktopEditors_.emplace_back(opts.launchAsync());
+           #endif
+        }
+
+        void closeForShutdown() override
+        {
+            accepting_->store(false);
+           #if JUCE_ANDROID
+            mobileEditor_.reset();
+           #else
+            for (auto& window : desktopEditors_) delete window.getComponent();
+            desktopEditors_.clear();
            #endif
         }
 
@@ -185,6 +201,40 @@ namespace
             juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, title, message);
         }
 
+        void transportCommand(apex::vocaltune::TuneTransport command) override
+        {
+            using Command = apex::vocaltune::TuneTransport;
+            auto& transport = owner_.getTransport();
+            owner_.tuneAudition().stop();
+            switch (command)
+            {
+                case Command::play: if (!transport.isPlaying()) transport.play(); break;
+                case Command::stop: transport.stop(); break;
+                case Command::returnToStart: transport.returnToZero(); break;
+            }
+        }
+
+        void audition(const apex::vocaltune::ApexTuneAudition::Source& source, double rate,
+                      const apex::vocaltune::ApexTuneNote& note, bool restart) override
+        {
+            owner_.tuneAudition().play(source, rate, note, restart);
+        }
+
+        void endAudition(const apex::vocaltune::ApexTuneAudition::Source& source) override
+        {
+            owner_.tuneAudition().stop(source);
+        }
+
+        int64_t getClipPlayhead(const juce::String& id, double sourceRate) const override
+        {
+            const auto* clip = dynamic_cast<AudioClip*>(owner_.getClipManager().getClip(id));
+            const auto rate = owner_.getCurrentSampleRate();
+            if (!clip || rate <= 0) return -1;
+            const auto relative = getTransportSamplePosition() - clip->getStartPosition();
+            if (relative < 0 || relative >= clip->getProcessedTimelineLength()) return -1;
+            return clip->getSourceStartSample() + std::llround(relative * sourceRate / (rate * juce::jmax(.01f, clip->getTimeStretch())));
+        }
+
         int64_t getTransportSamplePosition() const override
         {
             return (int64_t) owner_.getTransport().getPosition();
@@ -193,7 +243,10 @@ namespace
     private:
        #if JUCE_ANDROID
         std::unique_ptr<MobileTuneOverlay> mobileEditor_;
+       #else
+        std::vector<juce::Component::SafePointer<juce::DialogWindow>> desktopEditors_;
        #endif
+        const std::shared_ptr<std::atomic<bool>> accepting_ = std::make_shared<std::atomic<bool>>(true);
         ApplicationCore& owner_;
     };
 }
@@ -482,10 +535,11 @@ void ApplicationCore::shutdown()
     }
 
     // Shutdown in reverse order of initialization
-    vocalTuneEngineAdapter_.reset(); // closes the active editor while its session callbacks are valid
-    vocalTuneIntegration_.reset();
+    if (vocalTuneEngineAdapter_) vocalTuneEngineAdapter_->closeForShutdown();
+    vocalTuneThreadPool_.removeAllJobs(true, -1);
     audioEngine_.setVocalTuneIntegration(nullptr);
-    vocalTuneThreadPool_.removeAllJobs(true, 5000);
+    vocalTuneIntegration_.reset();
+    vocalTuneEngineAdapter_.reset();
     releaseAllPluginChainsForShutdown();
     gamepadMapper_.reset();
     gamepadManager_.reset();
@@ -1915,6 +1969,7 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
         nativeShadowSamples_.fetch_add(nativeShadow.startupSamples, std::memory_order_relaxed);
     }
 
+    tuneAudition_.mix(bufferToFill, currentSampleRate_);
     controlRoom_.processBlock(bufferToFill);
     markStage (CallbackStageControlRoom);
 

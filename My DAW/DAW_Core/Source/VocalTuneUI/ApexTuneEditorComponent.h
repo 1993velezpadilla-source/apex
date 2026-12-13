@@ -49,6 +49,8 @@ public:
 
     // Fired when the user explicitly clicks Render/Apply.
     std::function<void ()> onRenderRequested;
+    std::function<void ()> onPlay, onStop, onReturnToStart, onCloseEditor;
+    std::function<void(const ApexTuneNote&, bool restart)> onAudition;
 
     // Fired when the user toggles Bypass.
     std::function<void (bool)> onBypassChanged;
@@ -60,7 +62,8 @@ public:
 
 private:
     APEX::SpaceUI::LookAndFeel skin_;
-    juce::TextButton split_{"Split"}, glue_{"Glue"}, undo_{"Undo"}, zoomIn_{"+"}, zoomOut_{"-"},
+    juce::TextButton split_{"Split"}, glue_{"Glue"}, undo_{"Undo"}, zoomIn_{"T+"}, zoomOut_{"T-"},
+                     pitchIn_{"P+"}, pitchOut_{"P-"}, play_{"Play"}, stop_{"Stop"}, start_{"|<"},
                      controls_{"Controls"}, done_{"Done"};
     bool controlsExpanded_ = false;
     ApexTuneClipState* state_ = nullptr;

@@ -227,10 +227,16 @@ void ApexTuneIntegrationCore::presentEditor (const juce::String& clipId,
         std::move (analysis), std::move (sibilants),
         std::move (initialState));
 
-    session->getEditor().setTransportPositionProvider ([this]
+    auto& editor = session->getEditor();
+    const auto sr = session->getSampleRate();
+    editor.setTransportPositionProvider([this, clipId, sr] { return adapter_.getClipPlayhead(clipId, sr); });
+    editor.onPlay = [this] { adapter_.transportCommand(TuneTransport::play); };
+    editor.onStop = [this] { adapter_.transportCommand(TuneTransport::stop); };
+    editor.onReturnToStart = [this] { adapter_.transportCommand(TuneTransport::returnToStart); };
+    editor.onAudition = [this, mono = session->getMonoPtr(), sr](const ApexTuneNote& note, bool restart)
     {
-        return adapter_.getTransportSamplePosition();
-    });
+        adapter_.audition(mono, sr, note, restart);
+    };
 
     attachSessionCallbacks (*session);
 
@@ -661,6 +667,7 @@ void ApexTuneIntegrationCore::handleSessionBypassChanged (ApexTuneSessionCore& s
 
 void ApexTuneIntegrationCore::handleSessionClosed (ApexTuneSessionCore& session)
 {
+    adapter_.endAudition(session.getMonoPtr());
     std::lock_guard<std::mutex> lock (recordsMutex_);
     auto* rec = findRecord (session.getClipId());
     if (rec != nullptr && rec->activeSession==&session)

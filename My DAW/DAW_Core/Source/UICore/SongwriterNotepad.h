@@ -49,7 +49,39 @@ public:
     void load(const ProjectManager& project) { editor_.setText(project.getLyrics(), false); }
 private:
     bool phone_ = false, bubble_ = false;
-    juce::TextButton close_{"Close"}, minimize_{"Minimize"}, restore_{"Notes"};
+    juce::TextButton close_{"Close"}, minimize_{"Minimize"};
+    class BubbleButton final : public juce::TextButton
+    {
+    public:
+        BubbleButton() : juce::TextButton("Notes") {}
+        juce::Point<int> savedPosition{8, 48};
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            dragging_ = false;
+            origin_ = getParentComponent()->getPosition();
+            down_ = e.getScreenPosition();
+            juce::TextButton::mouseDown(e);
+        }
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            auto* panel = getParentComponent();
+            if (!panel || !panel->getParentComponent()) return;
+            const auto delta = e.getScreenPosition() - down_;
+            dragging_ |= delta.getDistanceFromOrigin() > 5;
+            if (!dragging_) return;
+            panel->setBounds(panel->getBounds().withPosition(origin_ + delta)
+                             .constrainedWithin(panel->getParentComponent()->getLocalBounds()));
+            savedPosition = panel->getPosition();
+        }
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            if (dragging_) { setState(juce::Button::buttonNormal); return; }
+            juce::TextButton::mouseUp(e);
+        }
+    private:
+        bool dragging_ = false;
+        juce::Point<int> down_, origin_;
+    } restore_;
     void setBubble(bool bubble)
     {
         bubble_ = bubble;
@@ -58,7 +90,7 @@ private:
         restore_.setVisible(phone_ && bubble);
         editor_.setVisible(!bubble);
         if (phone_ && getParentComponent())
-            setBounds(bubble ? juce::Rectangle<int>(8,48,56,48) : getParentComponent()->getLocalBounds());
+            setBounds(bubble ? juce::Rectangle<int>(56,48).withPosition(restore_.savedPosition).constrainedWithin(getParentComponent()->getLocalBounds()) : getParentComponent()->getLocalBounds());
         layoutContent();
         repaint();
     }
