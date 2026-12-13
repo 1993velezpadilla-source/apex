@@ -2872,7 +2872,7 @@ public:
 
         void resized() override
         {
-            if (compact_) addBtn_.setBounds(juce::jmax(0, getWidth() - 44), 0, juce::jmin(44, getWidth()), getHeight());
+            if (compact_) addBtn_.setBounds(juce::jmax(0, getWidth() - 44), (getHeight()-44)/2, juce::jmin(44, getWidth()), 44);
             else addBtn_.setBounds(getWidth() - 44, 10, 34, 28);
         }
 
@@ -2916,16 +2916,17 @@ public:
         headerBar_.setClipEditInfo(info);
     }
 
-    void setCompactPhoneHeader(bool compact)
+    void setCompactPhoneHeader(bool compact, bool landscape=false)
     {
-        if (compactPhoneHeader_ == compact) return;
+        if (compactPhoneHeader_ == compact && landscapePhoneHeader_ == landscape) return;
+        landscapePhoneHeader_ = landscape;
         compactPhoneHeader_ = compact;
-        headerBar_.setCompact(compact);
+        headerBar_.setCompact(compact || landscape);
         for (auto* row : trackRows_) if (row) row->setCompactPhoneRow(compact);
         resized();
         repaint();
     }
-    int arrangementHeaderHeight() const noexcept { return mobile::arrangementHeaderHeight(compactPhoneHeader_); }
+    int arrangementHeaderHeight() const noexcept { return mobile::arrangementHeaderHeight(compactPhoneHeader_, landscapePhoneHeader_); }
 
     void setScrollOffset(int y)
     {
@@ -3585,6 +3586,7 @@ private:
     HeightZoomPaint heightZoomPaint_ { *this };
     bool directHeightZoomPaint_ = true;
     bool compactPhoneHeader_ = false;
+    bool landscapePhoneHeader_ = false;
     TrackListHeaderBar headerBar_;   // pinned overlay with the real TRACKS "+"
     int  dragStartX_ = -1;
     bool dragHover_  = false;

@@ -3836,6 +3836,9 @@ constexpr bool closeOrbExtremeDimensionsStayBounded = []() constexpr {
 static_assert(closeOrbExtremeDimensionsStayBounded);
 
 // Keep timeline and track-list header reservations identical in both modes.
+static_assert(DAW::mobile::arrangementHeaderHeight(false,true) == 64);
+static_assert(DAW::mobile::arrangementToolbarHeight(false,true) == 44);
+static_assert(DAW::mobile::arrangementRulerHeight(false,true) == 20);
 static_assert(DAW::mobile::arrangementToolbarHeight(false) == 48);
 static_assert(DAW::mobile::arrangementRulerHeight(false) == 32);
 static_assert(DAW::mobile::arrangementHeaderHeight(false) == 80);

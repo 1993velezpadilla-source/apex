@@ -8172,6 +8172,21 @@ void MainComponent::restartZombieAsioDevice()
     });
 }
 
+void MainComponent::fitPhoneAudioDevicePanel()
+{
+    if (!stagedAudioDevicePanel_ || !stagedAudioDevicePanel_->isVisible()) return;
+    const auto available = getLocalBounds().reduced(8);
+    if (available.isEmpty()) return;
+    const int width = juce::jlimit(340, 460, available.getWidth());
+    constexpr int height = 352;
+    const auto scale = juce::jmin(1.f, available.getWidth() / (float)width,
+                                 available.getHeight() / (float)height);
+    stagedAudioDevicePanel_->setBounds(0, 0, width, height);
+    auto centre = available.toFloat().getCentre();
+    stagedAudioDevicePanel_->setTransform(juce::AffineTransform::scale(scale).translated(
+        centre.x - width * scale * .5f, centre.y - height * scale * .5f));
+}
+
 void MainComponent::showAudioDevicePanel()
 {
     if constexpr (kUseLegacyDevicePanel)
@@ -8311,7 +8326,8 @@ void MainComponent::showAudioDevicePanel()
 
         if (vis)
         {
-            stagedAudioDevicePanel_->setBounds(getWidth() / 2 - 230, 100, 460, 330);
+            if (usesPhoneMixerPresentation()) fitPhoneAudioDevicePanel();
+            else stagedAudioDevicePanel_->setBounds(getWidth() / 2 - 230, 100, 460, 330);
             stagedAudioDevicePanel_->toFront(true);
         }
     }
@@ -9465,6 +9481,7 @@ void MainComponent::resized()
     // Desktop and iPad keep their original layout. Phone transport stays at
     // the bottom for thumb reach and leaves the Arrangement dominant.
     const bool phoneLayout = usesPhoneMixerPresentation();
+    if (phoneLayout) fitPhoneAudioDevicePanel();
     if (phoneLayout && mixerWindow_ && trackList_ && mixerPanel_
         && wasPortraitMixer_ != portraitMixerLayout())
     {
@@ -9481,11 +9498,12 @@ void MainComponent::resized()
     const bool compactHeader = phoneLayout && getHeight() >= getWidth()
         && getHeight() >= 254 && getWidth() >= 220
         && !DAW::BeatMakingFeaturePolicy::kPianoRollEnabled;
-    if (arrangement_ && arrangement_->getCore()) arrangement_->getCore()->setCompactPhoneHeader(compactHeader);
-    if (trackList_) trackList_->setCompactPhoneHeader(compactHeader);
     const bool landscapeDeck = phoneLayout && getWidth() > getHeight()
         && getWidth() >= 440 && getHeight() >= 204;
-    auto menuRow = area.removeFromTop(phoneLayout ? (landscapeDeck ? 44 : 50) : kMenuH);
+    if (arrangement_ && arrangement_->getCore())
+        arrangement_->getCore()->setCompactPhoneHeader(compactHeader, landscapeDeck);
+    if (trackList_) trackList_->setCompactPhoneHeader(compactHeader, landscapeDeck);
+    auto menuRow = area.removeFromTop(phoneLayout ? 44 : kMenuH);
     juce::Rectangle<int> landscapeReadouts;
     if (landscapeDeck)
     {

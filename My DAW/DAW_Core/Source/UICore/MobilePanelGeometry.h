@@ -230,11 +230,11 @@ static_assert(!smartToolsAutoClose(true,false,false,false));
 
 // The existing Tools panel and viewport never depend on hint visibility.
 // Shared by the arranger, track list and viewport extent calculations.
-constexpr int arrangementToolbarHeight(bool compact) noexcept { return compact ? 0 : 48; }
-constexpr int arrangementRulerHeight(bool compact) noexcept { return compact ? 44 : 32; }
-constexpr int arrangementHeaderHeight(bool compact) noexcept
+constexpr int arrangementToolbarHeight(bool compact, bool landscape=false) noexcept { return compact ? 0 : landscape ? 44 : 48; }
+constexpr int arrangementRulerHeight(bool compact, bool landscape=false) noexcept { return compact ? 44 : landscape ? 20 : 32; }
+constexpr int arrangementHeaderHeight(bool compact, bool landscape=false) noexcept
 {
-    return arrangementToolbarHeight(compact) + arrangementRulerHeight(compact);
+    return arrangementToolbarHeight(compact, landscape) + arrangementRulerHeight(compact, landscape);
 }
 
 // Physical lane positions and hit tests must share the same header origin.

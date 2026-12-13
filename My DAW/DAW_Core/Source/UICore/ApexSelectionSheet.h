@@ -17,14 +17,14 @@ public:
 
     static void show(juce::Component& anchor,juce::String title,
                      std::vector<Choice> choices,Completion completion,
-                     int selected=0,bool pluginFilters=false)
+                     int selected=0,bool pluginFilters=false,bool actionMenu=false)
     {
         auto* root=anchor.getTopLevelComponent();
         if(auto* window=dynamic_cast<juce::ResizableWindow*>(root))
             if(auto* content=window->getContentComponent())root=content;
         if(root==nullptr)return;
         auto* sheet=new ApexSelectionSheet(std::move(title),std::move(choices),
-                                            std::move(completion),selected,pluginFilters);
+                                            std::move(completion),selected,pluginFilters,actionMenu);
         sheet->anchor_=&anchor;
        #if JUCE_WINDOWS
         // Native plugin HWND children draw above JUCE siblings. A temporary
@@ -62,6 +62,7 @@ public:
         g.setColour(juce::Colour(0xffff379c));
         g.setFont(juce::Font(juce::FontOptions(17.0f,juce::Font::bold)));
         g.drawText(title_,surface_.reduced(16,8).removeFromTop(30),juce::Justification::centredLeft);
+        if (actionMenu_) return;
         g.setFont(juce::Font(juce::FontOptions(11.0f)));
         g.setColour(juce::Colour(0xff969aaf));
         g.drawText(juce::String(visible_.size())+" results  /  tap to select",
@@ -74,20 +75,22 @@ public:
     }
     void resized() override
     {
-        surface_=juce::Rectangle<int>(std::max(1,std::min(620,getWidth()-16)),
-                                      std::max(1,std::min(560,getHeight()-16)))
+        const int preferredHeight = actionMenu_ ? 64 + 48 * static_cast<int>(choices_.size()) : 560;
+        surface_=juce::Rectangle<int>(std::max(1,std::min(actionMenu_ ? 320 : 620,getWidth()-16)),
+                                      std::max(1,std::min(preferredHeight,getHeight()-16)))
                     .withCentre(getLocalBounds().getCentre());
         auto a=surface_.reduced(12,10);
-        auto header=a.removeFromTop(36);close_.setBounds(header.removeFromRight(32));
-        search_.setBounds(a.removeFromTop(34).reduced(2,2));a.removeFromTop(4);
+        auto header=a.removeFromTop(actionMenu_ ? 44 : 36);close_.setBounds(header.removeFromRight(actionMenu_ ? 52 : 32));
+        if (!actionMenu_) { search_.setBounds(a.removeFromTop(34).reduced(2,2));a.removeFromTop(4); }
         if(filters_)
         {
             auto chips=a.removeFromTop(30);const int cw=chips.getWidth()/3;
             for(int i=0;i<3;++i)filtersButtons_[i].setBounds(chips.removeFromLeft(cw).reduced(2));
             a.removeFromTop(4);
         }
-        a.removeFromBottom(22);list_.setBounds(a);
-        list_.setRowHeight(44);
+        if (!actionMenu_) a.removeFromBottom(22);
+        list_.setBounds(a);
+        list_.setRowHeight(actionMenu_ ? 48 : 44);
     }
 
     // QA uses this production renderer, not a screenshot painted from a mock.
@@ -126,8 +129,8 @@ private:
         juce::Font getTextButtonFont(juce::TextButton&,int) override
         {return juce::Font(juce::FontOptions(12.0f));}
     } look_;
-    ApexSelectionSheet(juce::String title,std::vector<Choice> choices,Completion completion,int selected,bool filters)
-        :title_(std::move(title)),choices_(std::move(choices)),completion_(std::move(completion)),selected_(selected),filters_(filters)
+    ApexSelectionSheet(juce::String title,std::vector<Choice> choices,Completion completion,int selected,bool filters,bool actionMenu=false)
+        :title_(std::move(title)),choices_(std::move(choices)),completion_(std::move(completion)),selected_(selected),filters_(filters),actionMenu_(actionMenu)
     {
         setWantsKeyboardFocus(true);setLookAndFeel(&look_);
         search_.setTextToShowWhenEmpty("Search name, vendor or format",juce::Colour(0xff898ea4));
@@ -139,8 +142,8 @@ private:
         search_.onTextChange=[this]{rebuild();};
         search_.onEscapeKey=[this]{finish(0);};
         search_.onReturnKey=[this]{activate(std::max(0,list_.getSelectedRow()));};
-        addAndMakeVisible(search_);
-        close_.setButtonText("X");close_.onClick=[this]{finish(0);};addAndMakeVisible(close_);
+        addChildComponent(search_);search_.setVisible(!actionMenu_);
+        close_.setButtonText(actionMenu_ ? "Close" : "X");close_.onClick=[this]{finish(0);};addAndMakeVisible(close_);
         constexpr std::array<const char*,3> names{{"ALL","APEX","THIRD-PARTY"}};
         for(int i=0;i<3;++i)
         {
@@ -203,7 +206,7 @@ private:
         });
     }
     juce::String title_;std::vector<Choice> choices_;std::vector<int> visible_;Completion completion_;
-    int selected_=0,filter_=0;bool filters_=false,finishing_=false;
+    int selected_=0,filter_=0;bool filters_=false,actionMenu_=false,finishing_=false;
     juce::Component::SafePointer<juce::Component> anchor_;
     juce::Rectangle<int> surface_;
     juce::TextEditor search_;juce::TextButton close_;

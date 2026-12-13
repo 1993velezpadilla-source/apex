@@ -424,6 +424,7 @@ private:
     bool repairInvalidCurrentAudioDevice();
     void armAsioCallbackVerification(const char* stage);
     void restartZombieAsioDevice();
+    void fitPhoneAudioDevicePanel();
     void showAudioDevicePanel();
     void showBubblegumPanel();
     void hideBubblegumPanel();
