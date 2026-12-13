@@ -3326,8 +3326,10 @@ MainComponent::MainComponent()
 
     mixerWindow_ = std::make_unique<DAW::MixerWindow>();
     mixerWindow_->setPhonePresentation(usesPhoneMixerPresentation());
+    mixerPanel_->onStripsRebuilt = [this] { if (inlineMixOpen_) bindArrangerMixStrips(); };
+    trackList_->onRowsRebuilt = [this] { if (inlineMixOpen_) bindArrangerMixStrips(); };
     mixerWindow_->setContent(&mixerViewport_);
-    mixerWindow_->setVisible(true);
+    mixerWindow_->setVisible(!usesPhoneMixerPresentation());
     addChildComponent(mixerWindow_.get());
     mixerWindow_->addComponentListener(this);
 
@@ -4245,6 +4247,12 @@ MainComponent::MainComponent()
     transportBar_->onQuickAccessFxBrowser = quickAccessFxBrowser;
     transportBar_->onOpenFloatingMixer = [this]
     {
+        if (portraitMixerLayout())
+        {
+            setInlineMixOpen(!inlineMixOpen_);
+            resized();
+            return;
+        }
         if (!mixerWindow_) return;
         mixerWindow_->restoreIfMinimized();
         mixerWindow_->setVisible(true);
@@ -4569,6 +4577,7 @@ MainComponent::MainComponent()
     mixerBubble_->setInterceptsMouseClicks(true, true);
     mixerBubble_->onClicked = [this]
     {
+        if (portraitMixerLayout()) { setInlineMixOpen(true); resized(); return; }
             if (!mixerDocked_)
         {
             mixerWindow_->setVisible(true);
@@ -4601,7 +4610,7 @@ MainComponent::MainComponent()
     };
 
    #if JUCE_ANDROID || JUCE_IOS
-    // Phones start on Arrangement with a floating Mixer, never a dock.
+    // Phones start on Arrangement. The Mixer launcher expands portrait track headers.
     // iPad keeps its desktop mixer and Matrix presentation.
     if (usesPhoneMixerPresentation())
     {
@@ -4724,7 +4733,7 @@ MainComponent::MainComponent()
             + " mixerDocked=" + juce::String(mixerDocked_ ? 1 : 0));
 
         // Ensure mixer is visible
-        if (!mixerWindow_->isVisible() && !mixerDocked_)
+        if (!portraitMixerLayout() && !mixerWindow_->isVisible() && !mixerDocked_)
         {
             DBG("[MainComponent::orbClicked] opening mixer window");
             mixerWindow_->setVisible(true);
@@ -5494,6 +5503,12 @@ MainComponent::MainComponent()
 
     regViewMixer_ = am.scoped(DAW::ActionID::ViewToggleMixer, [this]
     {
+        if (portraitMixerLayout())
+        {
+            setInlineMixOpen(!inlineMixOpen_);
+            resized();
+            return;
+        }
         if (mixerDocked_)
         {
             const bool showMixer = !mixerViewport_.isVisible();
@@ -5519,6 +5534,7 @@ MainComponent::MainComponent()
     {
         bool vis = trackListWindow_ && trackListWindow_->isVisible();
         if (trackListWindow_) trackListWindow_->setVisible(!vis);
+        if (vis && inlineMixOpen_) setInlineMixOpen(false);
         if (!vis) trackListW_ = 220; else trackListW_ = 0;
         resized();
     });
@@ -6631,7 +6647,12 @@ void MainComponent::toggleQuickSendMode(const DAW::TrackID& sourceId)
     // can also be driven from the mixer side (parity with the timeline).
     if (quickSendMode_.isActive())
     {
-        if (!mixerDocked_ && mixerWindow_ != nullptr)
+        if (portraitMixerLayout())
+        {
+            setInlineMixOpen(true);
+            resized();
+        }
+        else if (!mixerDocked_ && mixerWindow_ != nullptr)
         {
             if (!mixerWindow_->isVisible())
                 mixerWindow_->setVisible(true);
@@ -7164,8 +7185,69 @@ void MainComponent::refreshBubblegumOffscreenState()
         sidechainActiveStates);
 }
 
+bool MainComponent::portraitMixerLayout() const
+{
+    return usesPhoneMixerPresentation() && getWidth() > 0 && getHeight() >= getWidth();
+}
+
+void MainComponent::setInlineMixOpen(bool open)
+{
+    if (!trackList_ || !mixerPanel_ || !mixerWindow_) return;
+    mixerWindow_->setVisible(false);
+    if (mixerBubble_) mixerBubble_->setVisible(false);
+    if (open && trackListWindow_)
+    {
+        trackListWindow_->restoreIfMinimized();
+        trackListWindow_->setVisible(true);
+        if (trackListW_ <= 0) trackListW_ = 220;
+    }
+    if (inlineMixOpen_ == open) return;
+    inlineMixOpen_ = open;
+    bindArrangerMixStrips();
+}
+
+void MainComponent::bindArrangerMixStrips()
+{
+    // Each strip stays owned by MixerPanel. The arranger supplies its screen
+    // position and presentation clock while its real TrackRow hosts it.
+    mixerPanel_->stripsInArranger = inlineMixOpen_;
+    std::unordered_map<DAW::TrackID, DAW::MixerStrip*> strips;
+    for (auto* strip : mixerPanel_->getStrips())
+        strips.emplace(strip->getTrack().getID(), strip);
+    for (auto* row : trackList_->getTrackRows())
+    {
+        const auto found = strips.find(row->getTrackID());
+        if (!inlineMixOpen_ || found == strips.end()) { row->setInlineMixer(nullptr); continue; }
+        auto* strip = found->second;
+        strips.erase(found);
+        strip->onOpenTrackMenu = [this](const DAW::TrackID& id, juce::Component& anchor)
+        {
+            return trackList_->openMixerTrackMenu(id, anchor);
+        };
+        strip->onScrollArranger = [this](int dy)
+        {
+            if (trackList_->onReorderAutoScroll) trackList_->onReorderAutoScroll(dy);
+        };
+        strip->setQuickMix(true);
+        row->setInlineMixer(strip, [weak = juce::Component::SafePointer<DAW::MixerStrip>(strip)]
+        {
+            if (weak != nullptr) weak->tickMeter();
+        });
+    }
+    for (const auto& entry : strips)
+    {
+        auto* strip = entry.second;
+        strip->setTransform({});
+        strip->setQuickMix(false);
+        mixerPanel_->addAndMakeVisible(strip);
+    }
+    if (!inlineMixOpen_) mixerPanel_->resized();
+    trackList_->resized();
+}
+
 bool MainComponent::isMixerOpen() const noexcept
 {
+    if (portraitMixerLayout()) return inlineMixOpen_;
     return mixerDocked_ ? mixerViewport_.isVisible()
                         : (mixerWindow_ != nullptr && mixerWindow_->isVisible());
 }
@@ -7610,6 +7692,7 @@ void MainComponent::setupBubblePhysics()
 
 void MainComponent::undockMixer()
 {
+    if (portraitMixerLayout()) { setInlineMixOpen(true); resized(); return; }
     mixerDocked_ = false;
     mixerPanel_->setDockedState(false);
     // Re-attach the viewport to the window (dockMixer reparents it back to MainComponent)
@@ -7631,6 +7714,7 @@ void MainComponent::undockMixer()
 void MainComponent::dockMixer()
 {
    #if JUCE_ANDROID || JUCE_IOS
+    if (portraitMixerLayout()) { setInlineMixOpen(true); resized(); return; }
     // Android/iPhone only: do not reparent the floating mixer into a dock.
     // iPad still follows the desktop docking path below.
     if (usesPhoneMixerPresentation())
@@ -8292,6 +8376,8 @@ void MainComponent::enableAndroidGpuPresentation()
 
 MainComponent::~MainComponent()
 {
+    if (trackList_) trackList_->onRowsRebuilt = {};
+    if (mixerPanel_) mixerPanel_->onStripsRebuilt = {};
    #if JUCE_ANDROID && defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
     androidGpuContext_.detach();
    #endif
@@ -9373,6 +9459,19 @@ void MainComponent::resized()
     // Desktop and iPad keep their original layout. Phone transport stays at
     // the bottom for thumb reach and leaves the Arrangement dominant.
     const bool phoneLayout = usesPhoneMixerPresentation();
+    if (phoneLayout && mixerWindow_ && trackList_ && mixerPanel_
+        && wasPortraitMixer_ != portraitMixerLayout())
+    {
+        wasPortraitMixer_ = portraitMixerLayout();
+        const bool open = inlineMixOpen_ || mixerWindow_->isVisible();
+        setInlineMixOpen(wasPortraitMixer_ && open);
+        if (!wasPortraitMixer_ && open)
+        {
+            mixerWindow_->restoreIfMinimized();
+            mixerWindow_->setVisible(true);
+            mixerWindow_->toFront(false);
+        }
+    }
     const bool compactHeader = phoneLayout && getHeight() >= getWidth()
         && getHeight() >= 254 && getWidth() >= 220
         && !DAW::BeatMakingFeaturePolicy::kPianoRollEnabled;
@@ -9488,7 +9587,9 @@ void MainComponent::resized()
         // Android and iPhone share the compact Track List policy. iPad and
         // desktop keep the original user-selected width and Matrix workspace.
         // A tiny split-screen viewport still reserves a sliver for Arrangement.
-        const int trackWidth = phoneLayout
+        const int trackWidth = inlineMixOpen_
+            ? DAW::mobile::quickMixTrackWidth(content.getWidth())
+            : phoneLayout
             ? DAW::mobile::phoneTrackListWidth(trackListW_, content.getWidth())
             : trackListW_;
         trackListWindow_->setBounds(content.removeFromLeft(trackWidth));
@@ -9499,7 +9600,7 @@ void MainComponent::resized()
 
     updateTimelineViewportContentBounds();
 
-    if (mixerWindow_ && !mixerDocked_)
+    if (mixerWindow_ && !mixerDocked_ && !portraitMixerLayout())
     {
         if (phoneLayout)
         {

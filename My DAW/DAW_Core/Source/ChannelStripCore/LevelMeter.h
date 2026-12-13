@@ -35,6 +35,12 @@ public:
 
     void resized() override { gradientDirty_ = true; scaleTicksDirty_ = true; }
 
+    void setHorizontal(bool horizontal)
+    {
+        horizontal_ = horizontal;
+        repaint();
+    }
+
     void setLevel(float newLevel) { setLevels(newLevel, newLevel); }
     void setLevels(float left, float right)
     {
@@ -181,6 +187,25 @@ public:
 
     void paint(juce::Graphics& g) override
     {
+        if (horizontal_)
+        {
+            auto* range = FaderRangeCore::getGlobalInstance();
+            if (range == nullptr) return;
+            const auto lane = getLocalBounds().toFloat();
+            const float half = lane.getHeight() * 0.5f;
+            auto drawChannel = [&](float gain, float y)
+            {
+                const float end = range->dbToNorm(FaderRangeCore::gainToDb(gain)) * lane.getWidth();
+                for (float x = 0; x + 2 <= lane.getWidth(); x += 5)
+                {
+                    g.setColour(x < end ? juce::Colour(0xff22e7ee) : juce::Colour(0xff163038));
+                    g.fillRect(x, y, 3.0f, half - 1.0f);
+                }
+            };
+            drawChannel(smoothLevelL_, 0.0f);
+            drawChannel(smoothLevelR_, half);
+            return;
+        }
         auto& t = Theme::getInstance();
         auto b = getLocalBounds().toFloat().reduced(1.0f);
 
@@ -420,6 +445,7 @@ private:
     }
 
     float targetLevelL_ = 0.0f, targetLevelR_ = 0.0f;
+    bool horizontal_ = false;
     float smoothLevelL_ = 0.0f, smoothLevelR_ = 0.0f;
     float peakHoldL_    = 0.0f, peakHoldR_    = 0.0f;
     int   peakTimerL_   = 0,    peakTimerR_   = 0;

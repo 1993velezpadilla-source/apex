@@ -385,6 +385,12 @@ private:
     juce::Component*   getBubbleComponentForId(const juce::String& id) const;
     juce::Colour       getBubbleColorForId(const juce::String& id) const;
     void undockMixer();
+    bool portraitMixerLayout() const;
+    void setInlineMixOpen(bool open);
+    void bindArrangerMixStrips();
+    bool inlineMixOpen_ = false;
+    bool wasPortraitMixer_ = false;
+
     void dockMixer();
     void initializeSafeStartupAudio();
     void prepareForAudioDeviceMutation();

@@ -10,6 +10,28 @@ constexpr bool inside(DAW::mobile::PanelBounds p, int w, int h)
         && static_cast<long long>(p.x) + p.width <= w
         && static_cast<long long>(p.y) + p.height <= h;
 }
+constexpr bool quickMixControlsFit()
+{
+    using namespace DAW::mobile;
+    for (int width = 160; width <= 800; ++width)
+    {
+        const int header = quickMixTrackWidth(width);
+        if (header < 1 || header >= width || width - header > 120) return false;
+        if (width >= 220 && header < 160) return false;
+        const auto r = quickMixRow(width);
+        for (auto b : {r.name, r.value, r.clip, r.mute, r.solo, r.pan, r.menu, r.fader, r.meter})
+            if (!inside(b, width, QuickMixRow::height) || b.width <= 0 || b.height <= 0)
+                return false;
+        if (r.name.x + r.name.width > r.value.x || r.value.x + r.value.width > r.clip.x
+            || r.mute.y + r.mute.height > r.menu.y || r.solo.y + r.solo.height > r.menu.y
+            || r.menu.x + r.menu.width > r.pan.x || r.pan.x + r.pan.width > r.fader.x
+            || r.meter.y + r.meter.height > r.fader.y)
+            return false;
+    }
+    return true;
+}
+static_assert(quickMixControlsFit());
+
 #include "../../Builds/VisualStudio2026/ArrangementEditor/ClipGlueRenderPlan.h"
 
 static bool glueRenderRegression()

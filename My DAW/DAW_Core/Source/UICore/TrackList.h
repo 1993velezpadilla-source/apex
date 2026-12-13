@@ -353,6 +353,12 @@ public:
     std::function<void(const TrackID&)> onMultiColorRequested;
 
     bool isMasterRow() const { return track_.isMaster(); }
+    void openMixerTrackMenu(juce::Component& anchor)
+    {
+        contextScreenPoint_ = anchor.getScreenBounds().getCentre();
+        showContextMenu(&anchor);
+    }
+
     void setCompactPhoneRow(bool compact)
     {
         if (compactPhoneRow_ == compact) return;
@@ -363,8 +369,21 @@ public:
         repaint();
     }
 
+    void setInlineMixer(juce::Component* strip, std::function<void()> meterTick = {})
+    {
+        if (inlineMixer_.getComponent() == strip) return;
+        if (inlineMixer_ != nullptr && inlineMixer_->getParentComponent() == this)
+            removeChildComponent(inlineMixer_.getComponent());
+        inlineMixer_ = strip;
+        inlineMeterTick_ = std::move(meterTick);
+        if (strip != nullptr) addAndMakeVisible(strip);
+        resized();
+        repaint();
+    }
+
     bool needsPresentationTick() const
     {
+        if (inlineMixer_ != nullptr) return true;
         return track_.isMaster()
             || selectionVisual_.needsAnimationTick()
             || (!automationBounds_.isEmpty() && hasTrackAutomation());
@@ -377,6 +396,11 @@ public:
         if (!isShowing())
             return;
 
+        if (inlineMixer_ != nullptr && inlineMeterTick_)
+        {
+            inlineMeterTick_();
+            return;
+        }
         const float dt = (float) juce::jlimit(0.0, 0.25, deltaSeconds);
 
         if (selectionVisual_.needsAnimationTick())
@@ -844,6 +868,13 @@ public:
     
     void resized() override
     {
+        if (inlineMixer_ != nullptr)
+        {
+            const float scale = juce::jmin(1.0f, getPrimaryHeight() / (float)mobile::QuickMixRow::height);
+            inlineMixer_->setTransform(juce::AffineTransform::scale(scale));
+            const int h = juce::roundToInt(getPrimaryHeight() / scale);
+            inlineMixer_->setBounds(0, 0, juce::roundToInt(getWidth() / scale), h);
+        }
         auto bounds = getLocalBounds().toFloat().withHeight((float)getPrimaryHeight());
         if (indentLevel_ > 0 && !track_.isMaster())
             bounds.removeFromLeft((float)(indentLevel_ * kIndentStepPx));
@@ -1645,7 +1676,7 @@ private:
             {}, "Playlists");
     }
 
-    void showContextMenu()
+    void showContextMenu(juce::Component* anchor = nullptr)
     {
         juce::PopupMenu menu;
         juce::Component::SafePointer<TrackRow> safeThis(this);
@@ -1843,7 +1874,7 @@ private:
             menu.addItem(del);
         }
 
-        ApexRadialContextMenu::show(std::move(menu), this,
+        ApexRadialContextMenu::show(std::move(menu), anchor != nullptr ? anchor : this,
             contextScreenPoint_.isOrigin() ? getScreenBounds().getCentre() : contextScreenPoint_);
     }
 
@@ -2137,6 +2168,8 @@ public:
 
     juce::Rectangle<float> pianoRollBounds_, muteBounds_, soloBounds_, monitorBounds_, armBounds_, trimBounds_;
     juce::Rectangle<float> preFaderBounds_;
+    juce::Component::SafePointer<juce::Component> inlineMixer_;
+    std::function<void()> inlineMeterTick_;
     bool compactPhoneRow_ = false;
     TrackPlaylistTouchTap takeTouchTap_;
     juce::ValueTree takeTouchManifest_;
@@ -3229,6 +3262,20 @@ public:
         repaint();
     }
 
+    const juce::OwnedArray<TrackRow>& getTrackRows() const { return trackRows_; }
+    std::function<void()> onRowsRebuilt;
+
+    bool openMixerTrackMenu(const TrackID& id, juce::Component& anchor)
+    {
+        for (auto* row : trackRows_)
+            if (row != nullptr && row->getTrackID() == id)
+            {
+                row->openMixerTrackMenu(anchor);
+                return true;
+            }
+        return false;
+    }
+
     void repaintTrackRow(const TrackID& id)
     {
         for (auto* row : trackRows_)
@@ -4172,7 +4219,7 @@ private:
     // above freshly-added rows so a scrolled row can never intercept the
     // Quick Track Builder click.
     headerBar_.toFront(false);
-
+    if (onRowsRebuilt) onRowsRebuilt();
     resized();
 }
     

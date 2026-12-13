@@ -515,6 +515,41 @@ public:
     }
 };
 
+// Row hosting must survive an arranger resize, virtual take expansion and a
+// mixer-strip rebuild without giving the row ownership of the strip.
+class InlineMixerRowTests final : public juce::UnitTest
+{
+public:
+    InlineMixerRowTests() : juce::UnitTest("mixer.arranger-inline-row", "APEX.Diagnostics") {}
+    void runTest() override
+    {
+        beginTest("A track hosts its strip in the primary lane and releases it on close");
+        DAW::Track track("inline-test", "Drums");
+        DAW::TrackRow row(track);
+        juce::Component strip;
+        row.setBounds(0, 80, 290, 80);
+        row.setInlineMixer(&strip);
+        expect(strip.getParentComponent() == &row);
+        expectEquals(row.getLocalArea(&strip, strip.getLocalBounds()).getBottom(), 80);
+        row.setPlaylistExtraHeight(64);
+        row.setSize(260, 144);
+        const auto rect = row.getLocalArea(&strip, strip.getLocalBounds());
+        expect(std::abs(rect.getWidth() - 260) <= 1);
+        expectEquals(rect.getBottom(), 80);
+        row.setInlineMixer(nullptr);
+        expect(strip.getParentComponent() == nullptr);
+
+        beginTest("A replacement strip can bind after the old component is destroyed");
+        {
+            juce::Component retired;
+            row.setInlineMixer(&retired);
+        }
+        row.setInlineMixer(&strip);
+        expect(strip.getParentComponent() == &row);
+        row.setInlineMixer(nullptr);
+    }
+};
+static InlineMixerRowTests inlineMixerRowTests;
 static MixerDefaultWidthTests mixerDefaultWidthTests;
 static MixerHeaderLayoutTests mixerHeaderLayoutTests;
 static MixerSafeViewportTests mixerSafeViewportTests;
