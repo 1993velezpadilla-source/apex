@@ -4038,15 +4038,17 @@ public:
     {
         using Core=ArrangementEditor::ClipIndependentPitchCore;
         for(int rate:{44100,48000}){
-            {PlaylistReusableGroupProof<Core,4> group;exercise(group,rate);}
-            {PlaylistReusableGroupProof<Core,8> group;exercise(group,rate);}
+            {PlaylistReusableGroupProof<Core,4> group;exercise<false>(group,rate);}
+            {PlaylistReusableGroupProof<Core,8> group;exercise<false>(group,rate);}
+            {PlaylistReusableGroupProof<Core,4> group;exercise<true>(group,rate);}
+            {PlaylistReusableGroupProof<Core,8> group;exercise<true>(group,rate);}
         }
     }
 
 private:
     // Explicit member template: array extents must not depend on captured
     // locals in nested generic lambdas (MSVC C2975).
-    template<std::size_t lanes>
+    template<bool preRender,std::size_t lanes>
     void exercise(PlaylistReusableGroupProof<ArrangementEditor::ClipIndependentPitchCore,lanes>& group,int rate)
     {
         using namespace ArrangementEditor;
@@ -4063,7 +4065,8 @@ private:
             const auto n=sorted.size();
             return std::array<double,2>{sorted[(95*n+99)/100-1],sorted[(99*n+99)/100-1]};
         };
-        beginTest("Two persistent native preparation workers "+juce::String(rate)+"/128/"+juce::String(int(lanes)));
+        beginTest(juce::String(preRender?"V12.22.29 native first-block pre-render":"Two persistent native preparation workers")
+            +" "+juce::String(rate)+"/128/"+juce::String(int(lanes)));
         Bank oracle{},live{};
         for(std::size_t k=0;k<lanes;++k)
         {
@@ -4077,7 +4080,7 @@ private:
             left[j]=float(0.19*std::sin(double(j)*0.037));
             right[j]=float(0.11*std::cos(double(j)*0.061));
         }
-        std::array<std::array<std::array<float,frames>,2>,lanes> a{},b{};
+        std::array<std::array<std::array<float,frames>,2>,lanes> a{},b{},workerPcm{};
         std::array<std::array<float,frames>,lanes> ramps{};
         std::array<ClipPitchProcessParams,lanes> params{};
         std::array<int,lanes> leads{};
@@ -4135,6 +4138,16 @@ private:
                     c->reset();
                     leads[k]=c->prepareStartupSeekForTests(jobInput.data(),2,params[k]);
                     const bool laneOK=leads[k]==params[k].startupPreRollSamples&&leads[k]>0;
+                    // V12.22.29: render the complete first block on the worker
+                    // before publishing its state. The owner copies only from
+                    // the preallocated PCM bank after whole-group admission.
+                    if constexpr(preRender){
+                        if(laneOK){
+                            const float* src[]{jobInput[0]+leads[k],jobInput[1]+leads[k]};
+                            float* dst[]{workerPcm[k][0].data(),workerPcm[k][1].data()};
+                            c->processBlock(src,dst,2,frames,params[k]);
+                        }
+                    }
                     group.finish(k,seen,jobKeys[k],laneOK);
                     ok=ok&&laneOK;
                 }
@@ -4201,9 +4214,16 @@ private:
                 if(group.tryCommit(live,keys,valid)!=Result::Accepted)return false;
                 const auto afterCommit=Clock::now();
                 for(std::size_t k=0;k<lanes;++k){
-                    const float* src[]{input[0]+leads[k],input[1]+leads[k]};
-                    float* dst[]{b[k][0].data(),b[k][1].data()};
-                    live[k]->processBlock(src,dst,2,frames,params[k]);
+                    if constexpr(preRender){
+                        // The acquire of Ready in tryCommit covers both the
+                        // advanced DSP state and the associated PCM. Workers
+                        // do not touch this bank again until the next dispatch.
+                        b[k]=workerPcm[k];
+                    }else{
+                        const float* src[]{input[0]+leads[k],input[1]+leads[k]};
+                        float* dst[]{b[k][0].data(),b[k][1].data()};
+                        live[k]->processBlock(src,dst,2,frames,params[k]);
+                    }
                 }
                 const auto end=Clock::now();
                 commit[i]=us(boundary,afterCommit);
@@ -4262,7 +4282,7 @@ private:
             const auto x=tail(aa),y=tail(bb),z=tail(cc),w=tail(dd),v=tail(ee);
             expect(x[0]>=0&&x[0]<=x[1]&&y[0]>=0&&y[0]<=y[1]&&z[0]>=0&&z[0]<=z[1]
                 &&w[0]>=0&&w[0]<=w[1]&&v[0]>=0&&v[0]<=v[1]);
-            logMessage("[PLAYLIST-PARALLEL-PREPARED-GROUP] rate="+juce::String(rate)
+            logMessage(juce::String(preRender?"[PLAYLIST-PARALLEL-PRERENDER-GROUP] rate=":"[PLAYLIST-PARALLEL-PREPARED-GROUP] rate=")+juce::String(rate)
                 +" block=128 lanes="+juce::String(int(lanes))+" epoch="+juce::String(epoch)
                 +" pairs="+juce::String(int(aa.size()))+" workers=2"
                 +" callback_overruns="+juce::String(int(std::count_if(bb.begin(),bb.end(),[&](double v){return v>1000000.0*frames/rate;})))
@@ -4283,7 +4303,7 @@ private:
         report(-1,baseline,callback,preparation,combined,commit);
         expectEquals(accepted,total);expectEquals(swaps,total*int(lanes));
         expectEquals(compared,total*int(lanes)*frames*4);expectEquals(rejected,2);expectEquals(failures,0);
-        logMessage("[PLAYLIST-PARALLEL-PREPARED-GROUP-PCM] rate="+juce::String(rate)
+        logMessage(juce::String(preRender?"[PLAYLIST-PARALLEL-PRERENDER-GROUP-PCM] rate=":"[PLAYLIST-PARALLEL-PREPARED-GROUP-PCM] rate=")+juce::String(rate)
             +" block=128 lanes="+juce::String(int(lanes))+" accepted="+juce::String(accepted)
             +" swaps="+juce::String(swaps)+" rejected="+juce::String(rejected)
             +" compared="+juce::String(compared)+" failures="+juce::String(failures));
