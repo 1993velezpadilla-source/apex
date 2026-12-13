@@ -17,6 +17,7 @@ struct ClipStartupSeekProfileForTests {
 
 struct ClipDirectBufferProfileForTests {
     int directCalls=0, bufferedCalls=0;
+    int startupClearSkips=0;
 };
 
 struct ClipPitchProcessParams {
@@ -43,6 +44,8 @@ struct ClipPitchProcessParams {
     // QA-only: reuse an exact consecutive ramp exponent; no quantization.
     bool reuseRepeatedRampFactorForTests = false;
     bool directBuffersForTests = false;
+    // QA only: skip a redundant clear solely after an explicit reset.
+    bool reuseResetScratchClearForTests = false;
     ClipDirectBufferProfileForTests* directBufferProfileForTests = nullptr;
 
     double totalSemitones() const { return pitchSemitones + fineTuneCents / 100.0; }
@@ -85,6 +88,8 @@ public:
             scratchIn_[ch].resize(maxInputSize, 0.0f);
             scratchOut_[ch].resize((size_t)maxBlockSize_, 0.0f);
         }
+        // resize() may retain old data on reprepare.
+        resetScratchIsZero_ = false;
 
         processingActive_  = false;
         bypassTailSamples_ = 0;
@@ -99,6 +104,7 @@ public:
             std::fill(scratchIn_[ch].begin(),  scratchIn_[ch].end(),  0.0f);
             std::fill(scratchOut_[ch].begin(), scratchOut_[ch].end(), 0.0f);
         }
+        resetScratchIsZero_ = true;
         targetFactor_      = 1.0;
         smoothedFactor_    = 1.0;
         currentSemitones_  = 0.0;
@@ -373,11 +379,22 @@ private:
                          const ClipPitchProcessParams& params)
     {
         processingActive_ = true;
-        for (int ch = 0; ch < chans; ++ch)
+        // reset() clears every prepared channel. No scratch is touched between
+        // reset and first non-bypass startup. Consume this proof once.
+        if (params.reuseResetScratchClearForTests && resetScratchIsZero_)
         {
-            std::fill(scratchIn_[ch].begin(), scratchIn_[ch].end(), 0.0f);
-            std::fill(scratchOut_[ch].begin(), scratchOut_[ch].end(), 0.0f);
+            if (auto* profile = params.directBufferProfileForTests)
+                ++profile->startupClearSkips;
         }
+        else
+        {
+            for (int ch = 0; ch < chans; ++ch)
+            {
+                std::fill(scratchIn_[ch].begin(), scratchIn_[ch].end(), 0.0f);
+                std::fill(scratchOut_[ch].begin(), scratchOut_[ch].end(), 0.0f);
+            }
+        }
+        resetScratchIsZero_ = false;
         const int preRollSamples = juce::jlimit(0, maxInputPreRollSamples_,
                                                  params.startupPreRollSamples);
         if (preRollSamples > 0)
@@ -429,6 +446,7 @@ private:
     int    maxInputPreRollSamples_ = 0;
     int    bypassTailSamples_= 0;
     bool   processingActive_ = false;
+    bool   resetScratchIsZero_ = false;
 
     // SignalSmith Stretch — one multi-channel instance keeps stereo grains phase-locked.
     mutable signalsmith::stretch::SignalsmithStretch<float> stereoStretcher_;

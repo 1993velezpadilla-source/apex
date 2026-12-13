@@ -16,8 +16,8 @@ def fixture():
         rows.append(row("PLAYLIST-DIRECT-BUFFERS",rate=r,block=b,channels=c,mode=m,alias=a,callbacks=24,compared=24*b*c,failures=0,direct=24*(1-a),buffered=24*a,baseline_steady_us=10,candidate_steady_us=9))
     for r,b,a,t in itertools.product(RATES,BLOCKS,ACTIVE,(2,3,4)):
         rows.append(row("PLAYLIST-WORKER-CONTENTION",rate=r,block=b,active=a,route=t,callbacks=9216//b,compared=18432,failures=0,max_delta=0,workers=1 if t==3 else 2,backoff=int(t==4),idle=5,scans=10,submitted=a*5,jobs=a*5,ready=a*5,missed=0,owner_max_us=100,owner_p99_us=90,steady_overruns=0,owner_overruns=0,absolute_misses=0))
-    for r,b,a,t in itertools.product(RATES,BLOCKS,ACTIVE,(2,3,4,5)):
-        f=11*(a if t in (3,5) else 1)
+    for r,b,a,t in itertools.product(RATES,BLOCKS,ACTIVE,(2,3,4,5,6,7)):
+        f=11*(a if t in (3,5,7) else 1)
         rows.append(row("PLAYLIST-NATIVE-FALLBACK-OPT",rate=r,block=b,active=a,route=t,callbacks=36864//b,compared=73728,failures=0,max_delta=0,optimized=int(t>=4),forced_blocks=11,forced=f,forced_ready=f,forced_startups=f,native_direct=24 if t>=4 else 0,native_buffered=0,forced_native_direct=12 if t>=4 else 0,forced_owner_overruns=0,forced_absolute_misses=0,absolute_misses=0,forced_owner_max_us=100))
     return "\n".join(rows)
 
@@ -27,7 +27,26 @@ class QualificationTests(unittest.TestCase):
         x=assess(fixture())
         self.assertEqual((x["functional"],x["timing"]),("PASS","PASS"))
         self.assertFalse(x["productionAuthorized"])
-        self.assertEqual(sum(m["cells"] for m in x["matrices"].values()),180)
+        self.assertEqual(sum(m["cells"] for m in x["matrices"].values()),204)
+    def test_cost_ordered_routes_required(self):
+        rows=fixture().splitlines()
+        new=[r for r in rows if r.startswith("[PLAYLIST-NATIVE-FALLBACK-OPT]") and (" route=6 " in r or " route=7 " in r)]
+        self.assertEqual(len(new),24)
+        for route in (6,7):
+            sample=next(r for r in new if f" route={route} " in r)
+            with self.subTest(route=route):
+                self.assertEqual(assess("\n".join(r for r in rows if r != sample))["functional"],"FAIL")
+                self.assertEqual(assess(fixture()+"\n"+sample)["functional"],"FAIL")
+                self.assertEqual(assess(fixture().replace(sample,sample.replace("max_delta=0","max_delta=0.001")))["functional"],"FAIL")
+                self.assertEqual(assess(fixture().replace(sample,sample.replace("forced_native_direct=12","forced_native_direct=0")))["functional"],"FAIL")
+                late=sample.replace("forced_absolute_misses=0 absolute_misses=0","forced_absolute_misses=1 absolute_misses=1")
+                result=assess(fixture().replace(sample,late))
+                self.assertEqual((result["functional"],result["timing"]),("PASS","HOLD"))
+                self.assertFalse(result["productionAuthorized"])
+    def test_cost_ordered_all_lane_witness(self):
+        sample=next(r for r in fixture().splitlines() if r.startswith("[PLAYLIST-NATIVE-FALLBACK-OPT]") and " route=7 " in r)
+        self.assertIn(" forced=44 ",sample)
+        self.assertEqual(assess(fixture().replace(sample,sample.replace(" forced=44 "," forced=11 ")))["functional"],"FAIL")
     def test_missing(self):
         self.assertEqual(assess(fixture().split("\n",1)[1])["functional"],"FAIL")
     def test_duplicate(self):

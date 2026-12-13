@@ -5176,6 +5176,7 @@ private:
                                     pitchParams.reuseConstantPitchFactorForTests=true;
                                     pitchParams.reuseRepeatedRampFactorForTests=true;
                                     pitchParams.directBuffersForTests=true;
+                                    pitchParams.reuseResetScratchClearForTests=true;
                                     pitchParams.directBufferProfileForTests=&activeProfile->nativeBufferProfile;
                                 }
                                 renderCore->processBlock(inPtrs, outPtrs, maxChans, count, pitchParams);
