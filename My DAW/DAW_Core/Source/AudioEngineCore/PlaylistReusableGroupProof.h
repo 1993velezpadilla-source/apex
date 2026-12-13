@@ -72,6 +72,44 @@ public:
         if(spent_)return false;
         spent_=true;abandonQueued();return true;
     }
+    // Research-only independent-lane recovery. Unlike tryCommit, this
+    // explicitly permits a subset of disjoint DSP lanes to transfer.
+    // Never use for dependent lanes or a transaction requiring all-or-none.
+    // Ready is terminal for its worker; acquire covers state and PCM.
+    // Snapshot each lane once, never touch a Working payload, and keep
+    // late claims unavailable for reuse until their terminal publication.
+    template<class Validator>
+    Result tryCommitReadySubset(Bank& live,const Keys& current,
+        std::array<bool,N>& transferred,Validator&& validate) noexcept {
+        transferred.fill(false);
+        if(spent_)return Result::Spent;
+        spent_=true;
+        abandonQueued();
+        std::array<bool,N> ready{};
+        bool any=false;
+        for(std::size_t i=0;i<N;++i) {
+            ready[i]=slots_[i].state.load(std::memory_order_acquire)==tag(generation_,Ready);
+            any=any||ready[i];
+        }
+        // Validate the complete request identity before changing any owner
+        // pointers, then validate only acquired candidate payloads.
+        for(std::size_t i=0;i<N;++i) {
+            if(current[i].generation!=generation_||!current[i].clip||!live[i]
+                ||current[i].epoch!=current[0].epoch||current[i].position!=current[0].position)
+                return Result::Invalid;
+            for(std::size_t j=0;j<i;++j)
+                if(current[j].clip==current[i].clip)return Result::Invalid;
+            if(ready[i]) {
+                const auto& s=slots_[i];
+                if(!s.core||!(s.key==current[i])||!validate(i,*s.core))return Result::Invalid;
+            }
+        }
+        if(!any)return Result::Missing;
+        for(std::size_t i=0;i<N;++i)
+            if(ready[i])live[i].swap(slots_[i].core);
+        transferred=ready;
+        return Result::Accepted;
+    }
     template<class Validator>
     Result tryCommit(Bank& live,const Keys& current,Validator&& validate) noexcept {
         if(spent_)return Result::Spent;

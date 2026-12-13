@@ -4322,13 +4322,18 @@ private:
             // V12.22.30: real worker still owns the last lane at the boundary.
             // Deterministic barrier is OUTSIDE the owner measurement. This is
             // a forced-miss native recovery proof, not a device deadline test.
-            beginTest("V12.22.30 nonwaiting late native group fallback "+juce::String(rate)
+            // Preserve whole-group fallback as the baseline. The subset
+            // route differs only at admission and the work of missing lanes.
+            for(int route=0;route<2;++route){
+            const bool partial=route==1;
+            beginTest(juce::String(partial?"V12.22.31 independent ready-lane recovery":
+                "V12.22.30 nonwaiting late native group fallback")+" "+juce::String(rate)
                 +"/128/"+juce::String(int(lanes)));
             const int initialCompared=compared, initialFailures=failures;
-            int missing=0, blockedReuse=0, unchanged=0, drainedLate=0;
+            int missing=0, blockedReuse=0, ownershipOK=0, drainedLate=0, reused=0, rebuilt=0;
             std::array<double,total> lateAdmission{},lateFallback{},lateOwner{},lateDrain{};
             for(int i=0;i<total;++i){
-                const auto gen=std::uint64_t(total+3+i);
+                const auto gen=std::uint64_t(total+3+route*total+i);
                 const int offset=(i*23)%128;
                 const float* input[]{left.data()+offset,right.data()+offset};
                 Keys keys{};
@@ -4356,31 +4361,44 @@ private:
                 }
                 // Last lane remains Working until after this boundary.
                 // No mutex, sleep, polling, log, allocation or join here.
+                std::array<bool,lanes> transferred{};
                 const auto boundary=Clock::now();
-                const auto result=group.tryCommit(live,keys,valid);
+                const auto result=partial?group.tryCommitReadySubset(live,keys,transferred,valid):
+                    group.tryCommit(live,keys,valid);
                 const auto afterAdmission=Clock::now();
                 lateAdmission[i]=us(boundary,afterAdmission);
-                if(result!=Result::Missing){expect(false);return;}
+                if(result!=(partial?Result::Accepted:Result::Missing)){expect(false);return;}
                 ++missing;
                 if(!group.drained()&&!group.begin(gen+1)
                     &&group.tryCommit(live,keys,valid)==Result::Spent)++blockedReuse;
                 else ++failures;
-                bool same=true;
-                for(std::size_t k=0;k<lanes;++k)same=same&&previous[k]==live[k].get();
-                if(same)++unchanged;else ++failures;
-                // Execute conventional recovery on the existing live bank
-                // while the late worker is still blocked. No stale PCM copy.
+                bool correct=true;
+                for(std::size_t k=0;k<lanes;++k){
+                    const bool expected=partial&&k!=lanes-1;
+                    correct=correct&&transferred[k]==expected
+                        &&live[k].get()==(expected?workerCandidates[k]:previous[k])
+                        &&(!expected||live[k].get()!=previous[k]);
+                }
+                if(correct)++ownershipOK;else {expect(false);return;}
+                // Copy only PCM published with the acquired ready state.
+                // Rebuild missing lanes on the existing live bank while
+                // the late worker is still blocked. No stale PCM copy.
                 // Reset cost is included. The measured sum excludes fixture
                 // assertions and deliberately injected worker-gate latency.
                 const auto fallbackStart=Clock::now();
                 for(std::size_t k=0;k<lanes;++k){
-                    live[k]->reset();
-                    float* dst[]{b[k][0].data(),b[k][1].data()};
-                    live[k]->processBlock(input,dst,2,frames,params[k]);
+                    if(transferred[k]){
+                        b[k]=workerPcm[k];
+                    }else{
+                        live[k]->reset();
+                        float* dst[]{b[k][0].data(),b[k][1].data()};
+                        live[k]->processBlock(input,dst,2,frames,params[k]);
+                    }
                 }
                 const auto fallbackEnd=Clock::now();
                 lateFallback[i]=us(fallbackStart,fallbackEnd);
                 lateOwner[i]=lateAdmission[i]+lateFallback[i];
+                for(bool took:transferred){if(took)++reused;else ++rebuilt;}
                 // Release and drain outside the owner path. Worker writes
                 // candidate PCM/state only, never the live bank or b[].
                 {
@@ -4418,7 +4436,8 @@ private:
                 expect(x[0]>=0&&x[0]<=x[1]&&y[0]>=0&&y[0]<=y[1]
                     &&z[0]>=0&&z[0]<=z[1]&&w[0]>=0&&w[0]<=w[1]);
                 const auto budget=1000000.0*frames/rate;
-                logMessage("[PLAYLIST-NATIVE-LATE-FALLBACK] rate="+juce::String(rate)
+                logMessage(juce::String(partial?"[PLAYLIST-NATIVE-PARTIAL-FALLBACK] rate=":
+                    "[PLAYLIST-NATIVE-LATE-FALLBACK] rate=")+juce::String(rate)
                     +" block=128 lanes="+juce::String(int(lanes))+" epoch="+juce::String(epoch)
                     +" pairs="+juce::String(int(aa.size()))
                     +" admission_p95_us="+juce::String(x[0],3)+" admission_p99_us="+juce::String(x[1],3)
@@ -4438,15 +4457,52 @@ private:
             }
             lateReport(-1,lateAdmission,lateFallback,lateOwner,lateDrain);
             expectEquals(missing,total);expectEquals(blockedReuse,total);
-            expectEquals(unchanged,total);expectEquals(drainedLate,total);
+            expectEquals(ownershipOK,total);expectEquals(drainedLate,total);
+            expectEquals(reused,partial?total*(int(lanes)-1):0);
+            expectEquals(rebuilt,partial?total:total*int(lanes));
             expectEquals(compared-initialCompared,total*int(lanes)*frames*4);
             expectEquals(failures-initialFailures,0);
-            logMessage("[PLAYLIST-NATIVE-LATE-FALLBACK-PCM] rate="+juce::String(rate)
+            logMessage(juce::String(partial?"[PLAYLIST-NATIVE-PARTIAL-FALLBACK-PCM] rate=":
+                "[PLAYLIST-NATIVE-LATE-FALLBACK-PCM] rate=")+juce::String(rate)
                 +" block=128 lanes="+juce::String(int(lanes))
                 +" missing="+juce::String(missing)+" blocked_reuse="+juce::String(blockedReuse)
-                +" unchanged="+juce::String(unchanged)+" drained="+juce::String(drainedLate)
+                +" unchanged="+juce::String(partial?0:ownershipOK)+" drained="+juce::String(drainedLate)
                 +" compared="+juce::String(compared-initialCompared)
-                +" failures="+juce::String(failures-initialFailures));
+                +" failures="+juce::String(failures-initialFailures)
+                +" ownership_ok="+juce::String(ownershipOK)+" reused="+juce::String(reused)
+                +" rebuilt="+juce::String(rebuilt));
+            }
+            // Fail closed on stale ready keys, duplicate request identities,
+            // and empty snapshots. No live bank mutation or late replay.
+            beginTest("V12.22.31 partial admission rejection "+juce::String(rate)
+                +"/128/"+juce::String(int(lanes)));
+            for(int route=0;route<3;++route){
+                const auto gen=std::uint64_t(3*total+3+route);
+                Keys keys{};
+                std::array<Core*,lanes> previous{};
+                std::array<bool,lanes> transferred{};
+                transferred.fill(true);
+                for(std::size_t k=0;k<lanes;++k){
+                    previous[k]=live[k].get();
+                    keys[k]={gen,k+1,1,gen,gen,0};
+                }
+                if(!group.begin(gen)){expect(false);return;}
+                if(route!=2){
+                    auto* c=group.tryBegin(0,gen);
+                    if(!c){expect(false);return;}
+                    auto key=keys[0];
+                    if(route==0)++key.parameterRevision;
+                    group.finish(0,gen,key,true);
+                    if(route==1)keys[1].clip=keys[0].clip;
+                }
+                const auto acceptIdentityOnly=[](std::size_t,const Core&) noexcept{return true;};
+                const auto result=group.tryCommitReadySubset(live,keys,transferred,acceptIdentityOnly);
+                expect(result==(route==2?Result::Missing:Result::Invalid));
+                expect(std::none_of(transferred.begin(),transferred.end(),[](bool v){return v;}));
+                expect(group.drained());
+                expect(group.tryCommitReadySubset(live,keys,transferred,acceptIdentityOnly)==Result::Spent);
+                for(std::size_t k=0;k<lanes;++k)expect(live[k].get()==previous[k]);
+            }
         }
     }
 };
