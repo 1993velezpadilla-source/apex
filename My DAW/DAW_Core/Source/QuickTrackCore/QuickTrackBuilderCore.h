@@ -271,12 +271,11 @@ private:
         // 3) Model creation. Recording tracks get the Mono 1 default inside
         //    TrackManager::createTrack; buses are switched to internal
         //    routing (no hardware input) below.
-        auto* track = tracks_.createTrack(name);
+        auto* track = tracks_.createTrack(name, colour);
         if (track == nullptr)
             return nullptr;
 
         track->setQuickRoleId(juce::String(role.roleId));
-        track->setColor(colour);
 
         if (isBus)
         {

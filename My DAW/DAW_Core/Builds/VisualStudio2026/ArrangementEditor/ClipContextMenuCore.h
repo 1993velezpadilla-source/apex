@@ -185,8 +185,7 @@ public:
             normItem.isTicked  = normalized;
             menu.addItem(normItem);
         }
-        menu.addItem(kIdVoiceCleaner, "Voice Cleaner  |  Noise Reduction",
-                     cb.voiceCleaner != nullptr && !clip->sourcePath.empty());
+
         menu.addSeparator();
 
         // ── Automation ────────────────────────────────────────────────────
@@ -445,10 +444,6 @@ private:
         else if (result == kIdRemoveClipAutomation)
         {
             if (cb.removeClipAutomation) cb.removeClipAutomation(clip);
-        }
-        else if (result == kIdVoiceCleaner)
-        {
-            if (cb.voiceCleaner) cb.voiceCleaner(clip);
         }
         else if (result == kIdNormalize)
         {

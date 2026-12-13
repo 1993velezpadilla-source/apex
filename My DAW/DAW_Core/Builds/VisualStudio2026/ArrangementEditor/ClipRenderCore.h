@@ -247,7 +247,7 @@ namespace ArrangementEditor
         juce::String m_trimTooltipText;
         bool         m_showTrimTooltip = false;
 
-        Zone    hitTestZone(juce::Point<int> pos) const;
+        Zone    hitTestZone(juce::Point<int> pos, bool direct = false) const;
         void    updateCursorForZone(Zone z);
 
         // Geometry helpers (computed from current bounds + name bar)

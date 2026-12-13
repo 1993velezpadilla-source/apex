@@ -1,4 +1,5 @@
 #include "Track.h"
+#include "TrackColours.h"
 #include "../UtilityCore/Types.h"
 #include "../MixerScaleCore/FaderRangeCore.h"
 #include "../Automation/AutomationParameterKeyCore.h"
@@ -344,11 +345,24 @@ TrackManager::~TrackManager()
     tracks_.clear();
 }
 
-Track* TrackManager::createTrack(const juce::String& name)
+Track* TrackManager::createTrack(const juce::String& name, std::optional<juce::Colour> colour)
 {
     auto id = IDGenerator::generateTrackID();
     auto* track = new Track(id, name);
     track->setIndex(tracks_.size());
+    if (!colour)
+    {
+        const auto& palette = trackPalette();
+        const size_t start = (size_t) juce::Random::getSystemRandom().nextInt((int) palette.size());
+        for (size_t i = 0; i < palette.size(); ++i)
+        {
+            colour = juce::Colour(palette[(start + i) % palette.size()]);
+            if (std::none_of(tracks_.begin(), tracks_.end(),
+                [&](const Track* existing) { return existing->getColor() == *colour; }))
+                break;
+        }
+    }
+    track->setColor(*colour);
 
     // APEX Quick Track Builder: new recording/audio tracks default to MONO
     // hardware input on channel 1 ("Mono 1") so a single microphone records

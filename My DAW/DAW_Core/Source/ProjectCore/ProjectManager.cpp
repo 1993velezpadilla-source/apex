@@ -119,6 +119,7 @@ bool ProjectManager::buildState(juce::ValueTree& state,
     state = juce::ValueTree("DAWProject");
     error.clear();
     state.setProperty("version", kCurrentProjectVersion, nullptr);
+    state.setProperty("songwriterLyrics", lyrics_, nullptr);
     state.setProperty("name",    projectName_, nullptr);
     state.setProperty("savedAt", juce::Time::getCurrentTime().toISO8601(true), nullptr);
 
@@ -237,6 +238,9 @@ bool ProjectManager::buildState(juce::ValueTree& state,
         juce::ValueTree tv("Transport");
         tv.setProperty("tempo",    subs_.transport->getTempo(),                  nullptr);
         tv.setProperty("position", (juce::int64)subs_.transport->getPosition(),  nullptr);
+        const auto loop = subs_.transport->getLoopRange();
+        tv.setProperty("loopStart", (juce::int64)loop.first, nullptr);
+        tv.setProperty("loopEnd", (juce::int64)loop.second, nullptr);
         tv.setProperty("looping",  subs_.transport->isLooping(),                 nullptr);
         state.addChild(tv, -1, nullptr);
     }
@@ -362,7 +366,7 @@ bool ProjectManager::newProject()
             if (subs_.tracks)    subs_.tracks->deleteAllTracks();
             if (subs_.clips)     subs_.clips->deleteAllClips();
             if (subs_.markers)   subs_.markers->removeAllMarkers();
-            if (subs_.transport) { subs_.transport->stop(); subs_.transport->setPosition(0); }
+            if (subs_.transport) { subs_.transport->stop(); subs_.transport->setPosition(0); subs_.transport->setLooping(false); subs_.transport->setLoopRange(0, 0); }
             if (subs_.appCore)
             {
                 // Send automation registrations belong to the project being
@@ -393,6 +397,7 @@ bool ProjectManager::newProject()
                 .resetForNewProject();
 
             projectFile_ = juce::File();
+            lyrics_.clear();
             projectName_ = "Untitled";
             dirty_ = false;
             projectStateUsable_ = true;
@@ -1023,6 +1028,9 @@ bool ProjectManager::restoreFromState(const juce::ValueTree& state)
                 subs_.transport->setTempo((double)tv.getProperty("tempo", 120.0));
                 subs_.transport->setPosition(
                     (SamplePosition)(juce::int64)tv.getProperty("position", 0));
+                const auto start = juce::jmax<SamplePosition>(0, (juce::int64)tv.getProperty("loopStart", 0));
+                const auto end = juce::jmax(start, (SamplePosition)(juce::int64)tv.getProperty("loopEnd", 0));
+                subs_.transport->setLoopRange(start, end);
                 subs_.transport->setLooping((bool)tv.getProperty("looping", false));
             }
         } catch (const std::exception& e) {
@@ -1081,6 +1089,12 @@ bool ProjectManager::restoreFromState(const juce::ValueTree& state)
                 subs_.transport->setPosition((SamplePosition) ProjectSampleRateReconcile::scalePosition(
                     (int64_t) subs_.transport->getPosition(), plan.factor));
 
+            if (subs_.transport)
+            {
+                const auto loop = subs_.transport->getLoopRange();
+                subs_.transport->setLoopRange(ProjectSampleRateReconcile::scalePosition(loop.first, plan.factor),
+                                              ProjectSampleRateReconcile::scalePosition(loop.second, plan.factor));
+            }
             if (subs_.markers)
                 for (int i = 0; i < subs_.markers->getNumMarkers(); ++i)
                     if (auto* m = subs_.markers->getMarker(i))
@@ -1152,6 +1166,7 @@ bool ProjectManager::restoreFromState(const juce::ValueTree& state)
         }
     }
 
+    if (restoreSucceeded) lyrics_ = state.getProperty("songwriterLyrics").toString();
     projectStateUsable_ = restoreSucceeded;
     if (!restoreSucceeded)
         juce::Logger::writeToLog("[PROJECT] restore failed after mutation began; realtime audio remains suppressed until recovery succeeds");

@@ -562,7 +562,7 @@ private:
                    area.withTop(area.getY() + 2.0f).withHeight(12.0f), juce::Justification::topRight, false);
         g.setFont(juce::Font(juce::FontOptions{}.withHeight(8.0f)));
         g.setColour(CPW::C(CPW::kTextDim).withAlpha(0.82f));
-        g.drawText("Tap to add   •   Drag to move   •   Hold or right-click to delete", area.withTop(area.getBottom() - 13.f),
+        g.drawText("Double-tap to add   •   Drag to move   •   Hold or right-click to delete", area.withTop(area.getBottom() - 13.f),
                    juce::Justification::bottomLeft, false);
     }
 
@@ -582,6 +582,7 @@ private:
         }
 
         beforePointEdit_ = {};
+        if (grabbedPointTime_ < 0 && e.getNumberOfClicks() != 2) return;
         pointer_ = e.source;
         dragged_ = false;
         created_ = grabbedPointTime_ < 0;

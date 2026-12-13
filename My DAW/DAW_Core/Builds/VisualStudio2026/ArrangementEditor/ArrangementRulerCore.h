@@ -40,7 +40,10 @@ namespace ArrangementEditor
         double m_loopEnd = -1.0;
         int m_scrollOffsetX = 0;
 
-        bool m_draggingPlayhead = false;
+        bool m_cancelled = false;
+        int m_pointer = -1;
+        double m_loopAnchor = 0.0;
+        double m_savedStart = -1.0, m_savedEnd = -1.0;
         bool m_draggingLoop = false;
         juce::Point<int> m_dragStart;
 

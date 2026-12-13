@@ -1299,6 +1299,20 @@ MainComponent::MainComponent()
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleHistory);
     });
+    menuBar_->setMenuAction("File", "Songwriter Notepad", [this]
+    {
+        if (!songwriter_)
+        {
+            songwriter_ = std::make_unique<DAW::SongwriterNotepad>(appCore_.getProjectManager());
+            songwriter_->onLyricsEdited = [this] { appCore_.markProjectDirty("songwriter_lyrics"); };
+            addChildComponent(*songwriter_);
+        }
+        auto area = getLocalBounds().reduced(8).withTrimmedTop(52).withTrimmedBottom(64);
+        songwriter_->setBounds(area.removeFromTop(juce::jmin(350, area.getHeight()))
+                                   .removeFromRight(juce::jmin(460, area.getWidth())));
+        songwriter_->setVisible(true);
+        songwriter_->toFront(false);
+    });
     menuBar_->setMenuAction("File", "New Project", []
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ProjectNew);
@@ -3344,12 +3358,39 @@ MainComponent::MainComponent()
 
     mixerWindow_ = std::make_unique<DAW::MixerWindow>();
     mixerWindow_->setPhonePresentation(usesPhoneMixerPresentation());
+    mixerWidthGesture_.isChannel = [](juce::Component* c)
+    {
+        return c && (dynamic_cast<DAW::MixerStrip*>(c) || c->findParentComponentOfClass<DAW::MixerStrip>());
+    };
+    mixerWidthGesture_.resizeChannels = [this](float scale)
+    {
+        mixerPanel_->sizeChannels(scale);
+        if (inlineMixOpen_) resized();
+    };
+    mixerPanel_->suppressForPinch = [this](const juce::MouseEvent& e)
+        { return mixerWidthGesture_.suppressControl(e); };
+    mixerPanel_->sizeChannels(1.f);
+    addMouseListener(&mixerWidthGesture_, true);
     mixerPanel_->onStripsRebuilt = [this] { if (inlineMixOpen_) bindArrangerMixStrips(); };
     trackList_->onRowsRebuilt = [this] { if (inlineMixOpen_) bindArrangerMixStrips(); };
     mixerWindow_->setContent(&mixerViewport_);
     mixerWindow_->setVisible(!usesPhoneMixerPresentation());
     addChildComponent(mixerWindow_.get());
     mixerWindow_->addComponentListener(this);
+    if (usesPhoneMixerPresentation())
+    {
+        juce::PropertiesFile::Options options;
+        options.applicationName = "APEX Mixer";
+        options.folderName = "APEX";
+        options.filenameSuffix = "settings";
+        options.osxLibrarySubFolder = "Application Support";
+        phoneMixerSettings_ = std::make_unique<juce::PropertiesFile>(options);
+        mixerWindow_->onMaximizeChanged = [this](bool full)
+        {
+            phoneMixerSettings_->setValue("landscapeFullscreen", full);
+            resized();
+        };
+    }
 
     // The mixer scrollbars must never take keyboard focus: a focused ScrollBar
     // consumes arrow keys for scrolling before MainComponent ever sees them.
@@ -5285,6 +5326,18 @@ MainComponent::MainComponent()
             });
     });
 
+    regLoop_ = am.scoped(DAW::ActionID::TransportToggleLoop, [this]
+    {
+        auto& transport = appCore_.getTransport();
+        const auto range = transport.getLoopRange();
+        if (!transport.isLooping() && range.second <= range.first)
+        {
+            const auto start = transport.getPosition();
+            const double sr = juce::jmax(1.0, appCore_.getCurrentSampleRate());
+            transport.setLoopRange(start, start + (DAW::SamplePosition)std::llround(sr * 240.0 / juce::jmax(1.0, transport.getTempo())));
+        }
+        transport.setLooping(!transport.isLooping());
+    });
     regPlayStop_ = am.scoped(DAW::ActionID::TransportPlayStop, [this]
     {
         juce::Logger::writeToLog ("[AUTO-TRANSPORT] MainComponent TransportPlayStop handler called");
@@ -5863,6 +5916,7 @@ void MainComponent::resetCurrentProjectToRawMix()
 
 void MainComponent::projectLoaded()
 {
+    if (songwriter_) songwriter_->load(appCore_.getProjectManager());
     // A playlist panel may refer to clips/tracks from the previous session.
     if (arrangement_) arrangement_->setInlinePlaylistPanel(nullptr, {});
     if (playlistPanel_) playlistPanel_->setVisible(false);
@@ -8418,6 +8472,7 @@ void MainComponent::enableAndroidGpuPresentation()
 
 MainComponent::~MainComponent()
 {
+    removeMouseListener(&mixerWidthGesture_);
     if (trackList_) trackList_->onRowsRebuilt = {};
     if (mixerPanel_) mixerPanel_->onStripsRebuilt = {};
    #if JUCE_ANDROID && defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
@@ -9480,6 +9535,11 @@ void MainComponent::paint(juce::Graphics& g)
 
 void MainComponent::resized()
 {
+    if (songwriter_ && songwriter_->isVisible())
+    {
+        const auto safe = getLocalBounds().reduced(8).withTrimmedTop(52).withTrimmedBottom(64);
+        if (!safe.isEmpty()) songwriter_->setBounds(songwriter_->getBounds().constrainedWithin(safe));
+    }
     // ── One authoritative inner content rectangle ─────────────────────────
     // The top-level window shell (see MainWindow in Main.cpp) insets this
     // component by the shell frame thickness, so every child — including the
@@ -9658,7 +9718,8 @@ void MainComponent::resized()
         // desktop keep the original user-selected width and Matrix workspace.
         // A tiny split-screen viewport still reserves a sliver for Arrangement.
         const int trackWidth = inlineMixOpen_
-            ? DAW::mobile::quickMixTrackWidth(content.getWidth())
+            ? juce::jmin(content.getWidth(), juce::jmax(160, juce::roundToInt(
+                DAW::mobile::quickMixTrackWidth(content.getWidth()) * mixerWidthGesture_.scale)))
             : phoneLayout
             ? DAW::mobile::phoneTrackListWidth(trackListW_, content.getWidth(), foldedHeaders)
             : trackListW_;
@@ -9688,6 +9749,8 @@ void MainComponent::resized()
                     current.getWidth(), current.getHeight() };
                 if (!mixerWindowPlaced_)
                     setDefaultMixerWindowBounds();
+                else if (mixerWindow_->isMaximized())
+                    mixerWindow_->setBounds(fit.safe.x, fit.safe.y, fit.safe.width, fit.safe.height);
                 else if (!DAW::mobile::floatingMixerFits(fit, currentBounds))
                 {
                     // Only an oversized window needs the responsive default.
@@ -9835,6 +9898,12 @@ void MainComponent::setDefaultMixerWindowBounds()
         mixerWindow_->setBounds(fit.window.x, fit.window.y,
                                 fit.window.width, fit.window.height);
         mixerWindowPlaced_ = true;
+        if (phoneMixerSettings_ && phoneMixerSettings_->getBoolValue("landscapeFullscreen",
+                juce::jmin(getWidth(), getHeight()) < 500))
+        {
+            mixerWindow_->applySnapMode(DAW::FloatingWindowBase::SnapMode::Maximized);
+            mixerWindow_->setBounds(fit.safe.x, fit.safe.y, fit.safe.width, fit.safe.height);
+        }
         return;
     }
    #endif

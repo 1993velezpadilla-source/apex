@@ -104,6 +104,17 @@ public:
         repaint();
     }
 
+    void visibilityChanged() override
+    {
+        if (isShowing() && firstReveal_)
+        {
+            firstReveal_ = false;
+            setAlpha(0.15f);
+            juce::Desktop::getInstance().getAnimator().animateComponent(this, getBounds(), 1.f,
+                                                                         170, false, 0.7, 1.0);
+        }
+    }
+
     void dismiss()
     {
         const bool wasVisible = isVisible();
@@ -134,7 +145,7 @@ public:
 
         // X close button (top-right of box)
         auto closeArea = juce::Rectangle<int>(
-            (int)box.getRight() - 32, (int)box.getY() + 4, 28, 28).toFloat();
+            (int)box.getRight() - 48, (int)box.getY() + 4, 44, 40).toFloat();
         bool closeHovered = hoveredBtn_ == kCloseBtnIdx;
         g.setColour(a.color.panelC.withAlpha(closeHovered ? 0.95f : 0.60f));
         g.fillRoundedRectangle(closeArea, 4.f);
@@ -353,6 +364,7 @@ public:
     bool hitTest(int, int) override { return true; }
 
 private:
+    bool firstReveal_ = true;
    #if JUCE_ANDROID
     // A true responsive layout driven solely by the *current* JUCE content
     // bounds. Supports landscape phones, unfolded tablets, split screen,
@@ -394,8 +406,8 @@ private:
         layout.title = {layout.panel.getX() + inset, layout.panel.getY() + 2,
                         juce::jmax(1, layout.panel.getWidth() - inset * 2),
                         titleH};
-        layout.close = {layout.panel.getRight() - inset - 34,
-                        layout.panel.getY() + 5, 32, 32};
+        layout.close = {layout.panel.getRight() - inset - 42,
+                        layout.panel.getY() + 2, 42, 38};
         const int rows = layout.twoColumns ? 3 : 5;
         const int rowY = layout.panel.getY() + titleH + 5;
         const int usableH = juce::jmax(1, layout.panel.getBottom() - rowY - inset);
@@ -466,7 +478,7 @@ private:
             g.setColour(hovered ? a.color.panelC : a.color.panelB);
             g.fillRoundedRectangle(b.toFloat(), 5.0f);
             g.setColour(accents[i].withAlpha(hovered ? 0.96f : 0.72f));
-            g.drawRoundedRectangle(b.toFloat().reduced(0.5f), 5.0f, 1.0f);
+            g.fillRoundedRectangle(b.toFloat().reduced(1.f, 5.f).withWidth(3.f), 1.5f);
             const int textInset = juce::jlimit(5, 12, b.getWidth() / 30);
             if (b.getHeight() >= 39)
             {
@@ -498,7 +510,7 @@ private:
         btnAreas_[kCloseBtnIdx] = layout.close;
         g.setColour(a.color.textPrimary);
         g.setFont(juce::Font(juce::FontOptions(20.0f)));
-        g.drawText("x", layout.close, juce::Justification::centred);
+        g.drawText(juce::String::charToString(0x00d7), layout.close, juce::Justification::centred);
     }
    #endif
 

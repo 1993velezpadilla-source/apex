@@ -112,6 +112,12 @@ public:
         core_->setAudioEngineBridge(&clipManager_, audioFiles_, &trackManager_, 44100.0,
                                     clipRegionPlugins, pluginFormatManager);
         core_->setAutomationManager(automation_);
+        core_->onLoopRangeEdited = [this](double start, double end)
+        {
+            const double rate = juce::jmax(1.0, core_->m_engineSampleRate);
+            const auto first = (SamplePosition)std::llround(start * rate);
+            transport_.setLoopRange(first, juce::jmax(first + 1, (SamplePosition)std::llround(end * rate)));
+        };
         core_->onPlayheadMoved = [this](double timeSeconds)
         {
             const auto samples = (SamplePosition)std::llround(timeSeconds * juce::jmax(1.0, core_->m_engineSampleRate));
@@ -1579,6 +1585,8 @@ void trackPropertyChanged(Track* track) override
             core_->setTempoBpm(transport_.getTempo());
             const double sr = juce::jmax(1.0, core_->m_engineSampleRate);
             const double playheadSeconds = (double)transport_.getPosition() / sr;
+            const auto loop = transport_.getLoopRange();
+            core_->displayLoopRange(loop.first / sr, loop.second / sr);
             core_->setPlayheadPosition(playheadSeconds);
             // Stereo peaks are published atomically by the real master audio
             // thread. Sample on the UI thread only: never allocate/lock or

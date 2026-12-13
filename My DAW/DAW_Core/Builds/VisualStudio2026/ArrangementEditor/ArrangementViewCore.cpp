@@ -694,6 +694,10 @@ namespace ArrangementEditor
         m_propertiesWindow = std::make_unique<ClipPropertiesWindowCore>();
         m_propertiesWindow->setEngineSampleRate (m_engineSampleRate);
 
+        m_ruler.onLoopRegionChanged = [this](double start, double end)
+        {
+            if (onLoopRangeEdited) onLoopRangeEdited(start, end);
+        };
         m_ruler.onPlayheadMoved = [this](double timeSeconds)
         {
             setPlayheadPosition(timeSeconds);
@@ -3898,7 +3902,7 @@ namespace ArrangementEditor
                         const float yTop = (float)getLaneTopForIndex(trackIndex);
                         const auto laneBounds = juce::Rectangle<float>(0.0f, yTop, (float)getWidth(), (float)trackH).reduced(0.0f, 7.0f);
 
-                        if (laneBounds.contains(e.position))
+                        if (laneBounds.contains(e.position) && e.getNumberOfClicks() == 2)
                         {
                             const float normalised = 1.0f - ((e.position.y - laneBounds.getY()) / juce::jmax(1.0f, laneBounds.getHeight()));
                             const double timeSeconds = juce::jmax(0.0, screenXToTime(e.x));
@@ -6540,18 +6544,6 @@ namespace ArrangementEditor
         {
             return c != nullptr && isClipPeakNormalized(c->id);
         };
-
-        // PopupMenu is asynchronous; never dereference its retained raw clip
-        // pointer after the menu has been displayed.
-        const auto voiceCleanerClipId = clip->id;
-        cb.voiceCleaner = !m_voiceCleanerBusy
-            ? std::function<void(ArrangementClipModel*)>(
-                [this, voiceCleanerClipId](ArrangementClipModel*)
-                {
-                    if (auto* stillPresent = m_clipState.findClip(voiceCleanerClipId))
-                        onClipVoiceCleaner(stillPresent);
-                })
-            : std::function<void(ArrangementClipModel*)>{};
 
         ClipContextMenuCore::show(clip, screenPos, cb, fs, this);
     }

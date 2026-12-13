@@ -40,6 +40,7 @@ namespace DAW
 }
 #endif
 #include "SplashScreen.h"
+#include "UICore/BootEyeView.h"
 #include "UICore/ApexPresentationClock.h"
 #include "PluginScanCore/PluginScanWorkerProcessCore.h"
 #include "PluginSecurityCore/HostBuildTrustModeCore.h"
@@ -1823,29 +1824,7 @@ public:
    #if JUCE_ANDROID
     // First visible JUCE frame, not a mock DAW or a replacement GUI.
     // It is replaced by the original MainComponent on the message thread.
-    class AndroidFirstPaint final : public juce::Component
-    {
-    public:
-        AndroidFirstPaint() { setOpaque(true); }
-        void paint(juce::Graphics& g) override
-        {
-            g.fillAll(juce::Colour::fromRGB(10, 12, 20));
-            auto bounds = getLocalBounds().reduced(20);
-            g.setColour(juce::Colour::fromRGB(125, 221, 255));
-            g.setFont(juce::Font(juce::FontOptions(juce::jlimit(24.0f, 44.0f,
-                (float) getWidth() * 0.060f), juce::Font::bold)));
-            g.drawFittedText("APEX  /  ANDROID", bounds.removeFromTop(90),
-                juce::Justification::centred, 1);
-            g.setColour(juce::Colour::fromRGB(212, 220, 233));
-            g.setFont(juce::Font(juce::FontOptions(18.0f)));
-            g.drawFittedText("Starting the original APEX studio...",
-                bounds.removeFromTop(55), juce::Justification::centred, 2);
-            g.setColour(juce::Colour::fromRGB(130, 143, 162));
-            g.setFont(juce::Font(juce::FontOptions(13.0f)));
-            g.drawFittedText("First Android build - please report if this screen remains.",
-                bounds.removeFromTop(45), juce::Justification::centred, 2);
-        }
-    };
+    using AndroidFirstPaint = DAW::BootEyeView;
    #endif
 
     class MainWindow    : public juce::DocumentWindow

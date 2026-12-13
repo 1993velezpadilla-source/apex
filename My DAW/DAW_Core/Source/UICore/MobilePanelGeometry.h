@@ -50,7 +50,7 @@ struct TouchBladeGesture
         {
             if (dy >= 24) armed = true;
             else if (dy <= -24) { cancel(); return; }
-            else aimX = x;
+            else if (dy < 10) aimX = x;
         }
         else if (dy < 12) armed = false;
     }
@@ -610,7 +610,7 @@ constexpr PanelBounds fitBubblegumSends(int viewportW, int viewportH,
     const int margin = minInt(8, minInt(viewportW, viewportH) / 4);
     const int availableW = maxInt(0, viewportW - 2 * margin);
     const int availableH = maxInt(0, viewportH - top - bottom - 2 * margin);
-    const int w = minInt(phone ? 360 : 260, availableW);
+    const int w = minInt(phone ? 306 : 260, availableW);
     const int h = minInt(phone ? 420 : 380, availableH);
     if (w <= 0 || h <= 0)
         return { 0, 0, 0, 0 };

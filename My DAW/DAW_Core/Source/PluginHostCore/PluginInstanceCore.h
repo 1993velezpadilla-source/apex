@@ -118,6 +118,12 @@ public:
                 + " buttons=minimize,maximize,close,settings");
         }
 
+        juce::BorderSize<int> getBorderThickness() const override
+        {
+            return isFullScreen() || isKioskMode() ? juce::BorderSize<int>()
+                                                    : juce::BorderSize<int>(10);
+        }
+
         ~PluginEditorWindow() override
         {
             // ResizableWindow normally deletes owned content from its base

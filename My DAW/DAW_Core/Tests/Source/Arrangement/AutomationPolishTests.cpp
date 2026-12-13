@@ -67,7 +67,7 @@ public:
         testPreviewPointGestures();
         undoManager.clear();
 
-        beginTest("Draw and Eraser edit the automation overlay with a single click");
+        beginTest("Double-click creates a point and a single Eraser click removes it");
         {
             DAW::AutomationManagerCore manager;
             DAW::AutomationUIHelper helper(manager);
@@ -84,6 +84,11 @@ public:
             overlay.setPointTools(true, false);
             overlay.mouseDown(event);
             overlay.mouseUp(event);
+            expect(lane.points.empty());
+            auto twice = juce::MouseEvent(event.source, click, event.mods, 1, 0, 0, 0, 0,
+                &overlay, &overlay, now, click, now, 2, false);
+            overlay.mouseDown(twice);
+            overlay.mouseUp(twice);
             expectEquals((int)lane.points.size(), 1);
             overlay.setPointTools(false, true);
             overlay.mouseDown(event);
@@ -155,10 +160,10 @@ private:
             juce::Component& surface = preview;
             const auto input = juce::Desktop::getInstance().getMainMouseSource();
             const auto now = juce::Time::getCurrentTime();
-            auto event = [&](juce::Point<float> pos, juce::Point<float> down)
+            auto event = [&](juce::Point<float> pos, juce::Point<float> down, int clicks = 1)
             {
                 return juce::MouseEvent(input, pos, juce::ModifierKeys::leftButtonModifier,
-                    1, 0, 0, 0, 0, &surface, &surface, now, down, now, 1, pos != down);
+                    1, 0, 0, 0, 0, &surface, &surface, now, down, now, clicks, pos != down);
             };
             const auto before = lane.points;
             juce::Point<float> near(size.x * 0.5f + 4.f, size.y * 0.5f + 2.f);
@@ -181,6 +186,9 @@ private:
             juce::Point<float> edge(8.f, size.y * 0.5f);
             surface.mouseDown(event(edge, edge));
             surface.mouseUp(event(edge, edge));
+            expect(pointsEqual(before, lane.points));
+            surface.mouseDown(event(edge, edge, 2));
+            surface.mouseUp(event(edge, edge, 2));
             expectEquals((int)lane.points.size(), 4);
             expect(lane.points.front().timeSamples == 900 && lane.points[1].timeSamples == 1000);
             history.undo();

@@ -25,6 +25,7 @@ public:
                              {"Open Project", nullptr, ActionID::ProjectOpen},
                              {"Save Project", nullptr, ActionID::ProjectSave},
                              {"Save As...", nullptr, ActionID::ProjectSaveAs},
+                             {"Songwriter Notepad", nullptr},
                              {"---"}, {"Import Audio...", nullptr, ActionID::ImportFiles},
                              {"---"}, {"Export Audio / Stems...", nullptr} } },
             { "Edit",     { {"Undo", nullptr, ActionID::EditUndo},

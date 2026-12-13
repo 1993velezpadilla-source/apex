@@ -437,9 +437,9 @@ public:
             return;
         }
 
-        if (drawTool_ && canEdit && !e.mods.isPopupMenu())
+        if ((drawTool_ || ApexPointerPolicy::shouldKineticPan(e)) && canEdit && !e.mods.isPopupMenu())
         {
-            insertOnTap_ = true;
+            insertOnTap_ = e.getNumberOfClicks() == 2;
             return;
         }
 
@@ -459,12 +459,6 @@ public:
                     startTensionDrag(i, e);
                 return;
             }
-        }
-
-        if (canEdit && ApexPointerPolicy::shouldKineticPan(e) && !e.mods.isPopupMenu())
-        {
-            insertOnTap_ = true;
-            return;
         }
 
         // Check for segment click

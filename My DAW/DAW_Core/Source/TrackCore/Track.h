@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include <optional>
 #include "../Automation/AutomationTypes.h"
 #include "../UtilityCore/Types.h"
 #include "TrackPolarityCore.h"
@@ -431,7 +432,7 @@ public:
     ~TrackManager();
     
     // Track creation/deletion
-    Track* createTrack(const juce::String& name);
+    Track* createTrack(const juce::String& name, std::optional<juce::Colour> colour = {});
     Track* createMidiTrack(const juce::String& name);
     Track* recreateTrackFromState(const juce::ValueTree& state);
     bool deleteTrack(const TrackID& id);

@@ -5,6 +5,7 @@
 #include <unordered_set>
 #include "AppCore/ApplicationCore.h"
 #include "UICore/DAWMenuBar.h"
+#include "UICore/SongwriterNotepad.h"
 #include "UICore/TransportBar.h"
 #include "UICore/SettingsPanel.h"
 #include "UICore/TrackList.h"
@@ -15,6 +16,7 @@
 #include "QuickTrackCore/QuickWorkflowPopup.h"
 #include "UICore/ArrangementView.h"
 #include "UICore/MixerPanel.h"
+#include "UICore/MixerWidthGesture.h"
 #include "UICore/MixerKeyboardRoutingCore.h"
 #include "UICore/MonitorSectionUI.h"
 #include "UICore/ControlRoomSettingsUI.h"
@@ -238,6 +240,7 @@ private:
     std::unique_ptr<DAW::FloatingPanelChrome>  browserChrome_;
     std::unique_ptr<DAW::PluginScanStartupDialog> scanDialog_;
     std::unique_ptr<DAW::ProjectLoadingOverlay> loadingOverlay_;
+    std::unique_ptr<DAW::SongwriterNotepad> songwriter_;
     std::unique_ptr<DAW::StartupPanel> startupPanel_;
     bool startupPanelMayBeShown_ = true;
     std::unique_ptr<DAW::VirtualCursor>    virtualCursor_;
@@ -331,7 +334,7 @@ private:
     int mixerH_     = 276;  // resizable via drag
 
     // ActionManager RAII registrations — auto-unregister on destruction
-    DAW::ActionManager::ActionRegistration regPlayStop_;
+    DAW::ActionManager::ActionRegistration regLoop_, regPlayStop_;
     DAW::ActionManager::ActionRegistration regRecord_;
     DAW::ActionManager::ActionRegistration regSettings_;
     DAW::ActionManager::ActionRegistration regMixer_;
@@ -389,7 +392,9 @@ private:
     int phoneChromeBottom() const;
     void setInlineMixOpen(bool open);
     void bindArrangerMixStrips();
+    DAW::MixerWidthGesture mixerWidthGesture_;
     bool inlineMixOpen_ = false;
+    std::unique_ptr<juce::PropertiesFile> phoneMixerSettings_;
     bool phoneTrackHeadersFolded_ = false;
     bool wasPortraitMixer_ = false;
 

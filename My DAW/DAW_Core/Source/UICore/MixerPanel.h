@@ -290,9 +290,13 @@ if (&p == volumeParameter_)
      *  Master strips need extra width for the multi-section UI (ceiling,
      *  dither, metering, phase/width). Regular strips use the panel's
      *  standard kStripW. */
+    float channelWidthScale = 1.f;
+    std::function<bool(const juce::MouseEvent&)> suppressForPinch;
+    bool blockedByPinch(const juce::MouseEvent& e) const
+    { return suppressForPinch && suppressForPinch(e); }
     int getPreferredWidth() const noexcept
     {
-        return track_.isMaster() ? 170 : 80;
+        return juce::roundToInt((track_.isMaster() ? 170.f : 84.f) * channelWidthScale);
     }
 
     void setBubblegumRole(bool active, BgRole role)
@@ -1014,6 +1018,7 @@ muteBtn_.setBounds(nextButtonBounds());
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        if (blockedByPinch(e)) return;
         // A different touch may operate another fader, but cannot hijack an
         // existing channel gesture and corrupt its Undo/automation lifetime.
         if (draggingFader_ && activeFaderPointerIndex_ >= 0
@@ -1064,15 +1069,11 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         // click on an existing multi-selected strip is intentionally ignored
         // here so a drag can begin without collapsing the canonical set.
         notifySelectionForInteraction(e.mods);
-        // A finger can grab the whole fader lane, not only the tiny thumb.
-        // Mouse keeps its precise original thumb hit-test. Each JUCE touch
-        // source is captured by its own strip, allowing simultaneous faders.
-        const bool isTouch = e.source.getType() == juce::MouseInputSource::InputSourceType::touch;
-        if (quickMix_ ? faderTrackBounds_.contains(e.position)
-                      : (getFaderThumbBounds().contains(e.position)
-                         || (isTouch && faderTrackBounds_.contains(e.position))))
+        const bool isTouch = e.source.isTouch();
+        if (getFaderThumbBounds().contains(e.position))
         {
             dragStartPosition_ = e.getScreenPosition();
+            faderAxisLocked_ = false;
             dragStartVolumeDb_     = FaderRangeCore::gainToDb(track_.getVolume());
             dragStartVolumeGain_   = track_.getVolume();
             activeFaderPointerIndex_ = e.source.getIndex();
@@ -1257,6 +1258,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if (blockedByPinch(e)) return;
         if ((touchBodyReorderPending_ || touchBodyScrollActive_)
             && touchBodyPointerIndex_ != e.source.getIndex())
             return;
@@ -1318,6 +1320,25 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         if (draggingFader_)
         {
             const auto offset = e.getScreenPosition() - dragStartPosition_;
+            if (e.source.isTouch() && !faderAxisLocked_)
+            {
+                const int along = std::abs(quickMix_ ? offset.x : offset.y);
+                const int across = std::abs(quickMix_ ? offset.y : offset.x);
+                if (across >= 6 && across > along)
+                {
+                    if (volumeParameter_) volumeParameter_->endGesture();
+                    setFaderDragging(false);
+                    activeFaderPointerIndex_ = -1;
+                    touchBodyScrollActive_ = true;
+                    touchBodyPointerIndex_ = e.source.getIndex();
+                    touchBodyDownScreen_ = dragStartPosition_;
+                    if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+                        touchBodyScrollStartX_ = vp->getViewPositionX();
+                    return;
+                }
+                if (along < 5) return;
+                faderAxisLocked_ = true;
+            }
             const float delta = quickMix_
                 ? offset.x / juce::jmax(1.0f, faderTrackBounds_.getWidth())
                 : -offset.y / juce::jmax(1.0f, faderTrackBounds_.getHeight());
@@ -1345,13 +1366,10 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         if (e.mods.isRightButtonDown())
             return;
 
+        if (blockedByPinch(e)) return;
         notifySelectionForInteraction(e.mods);
 
-        // Double-tap anywhere on the fader lane resets it, like a native
-        // touch mixer; desktop double-click remains thumb-only.
-        const bool touchReset = e.source.getType() == juce::MouseInputSource::InputSourceType::touch
-            && faderTrackBounds_.contains(e.position);
-        if (quickMix_ ? faderTrackBounds_.contains(e.position) : (getFaderThumbBounds().contains(e.position) || touchReset))
+        if (!e.source.isTouch() && getFaderThumbBounds().contains(e.position))
         {
             const float oldGain = track_.getVolume();
             const float resetDb = 0.0f;
@@ -1496,7 +1514,7 @@ private:
         g.setColour(pink);
         g.fillRoundedRectangle(rail.withWidth(rail.getWidth() * norm), 2);
         g.setColour(juce::Colours::white);
-        g.fillRoundedRectangle(rail.getX() + rail.getWidth() * norm - 4, rail.getCentreY() - 9, 8, 18, 3);
+        g.fillRoundedRectangle(getFaderThumbBounds(), 3.f);
         g.setFont(9.0f);
         int previousRight = -1;
         for (const int tick : {-48, -36, -24, -18, -12, -6, -3, 0, 3, 6, 12})
@@ -1633,9 +1651,15 @@ private:
                 if (onRightClick) onRightClick(e);
                 return;
             }
+        }
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu() || e.mouseWasDraggedSinceMouseDown()
+                || !getLocalBounds().contains(e.getPosition())) return;
+            if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->blockedByPinch(e)) return;
             active = !active;
-            if (onClick) onClick();
             repaint();
+            if (onClick) onClick();
         }
     };
 
@@ -1784,6 +1808,9 @@ private:
 
         void mouseDrag(const juce::MouseEvent& e) override
         {
+            if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->blockedByPinch(e)) return;
+            if (e.source.isTouch() && (std::abs(e.getDistanceFromDragStartY()) < 6
+                || std::abs(e.getDistanceFromDragStartX()) > std::abs(e.getDistanceFromDragStartY()))) return;
             int dy = dragStartY_ - e.getScreenPosition().y;
             float newVal = juce::jlimit(-1.0f, 1.0f,
                 dragStartVal_ + (float)dy / 80.f);
@@ -2108,6 +2135,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     int   depth_           = 0;
     juce::Point<int> dragStartPosition_;
     juce::Point<int> stripContextScreenPoint_;
+    bool faderAxisLocked_ = false;
     float dragStartVolumeDb_ = 0.f;
     float dragStartVolumeGain_ = 1.f;
 
@@ -2272,8 +2300,10 @@ private:
         const auto ft = faderTrackBounds_;
         const float cx = ft.getCentreX();
         const float norm = faderRange_.dbToNorm(FaderRangeCore::gainToDb(track_.getVolume()));
+        if (quickMix_)
+            return { ft.getX() + ft.getWidth() * norm - 7.f, ft.getCentreY() - 11.f, 14.f, 22.f };
         const float thW = juce::jmin(ft.getWidth() - 4.0f, 34.0f);
-        const float thH = 13.0f;
+        const float thH = 17.0f;
         const float thumbHalfH = thH * 0.5f;
         const float unclampedY = ft.getBottom() - norm * ft.getHeight();
         const float thumbY = juce::jlimit(ft.getY() + thumbHalfH,
@@ -4047,6 +4077,26 @@ public:
      *  keeping it visible regardless of scroll position. */
     std::function<void()> onStripsRebuilt;
     bool stripsInArranger = false;
+    float channelWidthScale = 1.f;
+    std::function<bool(const juce::MouseEvent&)> suppressForPinch;
+    void sizeChannels(float scale)
+    {
+        channelWidthScale = scale;
+        int width = 0;
+        for (auto* strip : stripPtrs_)
+        {
+            strip->channelWidthScale = scale;
+            strip->suppressForPinch = suppressForPinch;
+            width += strip->getPreferredWidth() + kStripGap;
+        }
+        width = juce::jmax(0, width - kStripGap);
+        if (width != getWidth())
+        {
+            setSize(width, getHeight());
+            if (onContentWidthChanged) onContentWidthChanged(width);
+        }
+        else resized();
+    }
 
     void updateMasterStripPosition()
     {
@@ -5604,20 +5654,7 @@ strip->onQuickSendToggleRequested = [this, track](const TrackID&)
             }
         }
 
-        int totalW = 0;
-        for (auto* strip : stripPtrs_)
-            if (strip != nullptr)
-                totalW += strip->getPreferredWidth() + kStripGap;
-        totalW -= kStripGap; // remove gap after last strip
-        if (totalW != getWidth())
-        {
-            setSize(totalW, getHeight());
-            if (onContentWidthChanged) onContentWidthChanged(totalW);
-        }
-        else
-        {
-            resized();
-        }
+        sizeChannels(channelWidthScale);
 
         // Wire master engines if already bound (no-op if not yet bound)
         applyMasterEnginesToExistingStrip();
