@@ -41,6 +41,7 @@ public:
 
     void setPhoneWorkspace(juce::Component& host, juce::Rectangle<int> bounds)
     {
+        if (!phoneWorkspace_) setAlwaysOnTop(true);
         phoneWorkspace_ = &host;
         workspaceBounds_ = bounds;
         if (getParentComponent() == &host)
@@ -479,7 +480,11 @@ public:
         if (dragStart_.x >= 0.f && !isDragging_)
         {
             if (bubbleRect().expanded(4.f).contains(e.position) && getItemCount() > 0)
-            { panelOpen_ = !panelOpen_; repaint(); }
+            {
+                panelOpen_ = !panelOpen_;
+                if (panelOpen_ && phoneWorkspace_) toFront(false);
+                repaint();
+            }
         }
         if (isDragging_ && inMergeZone_ && onMergeTriggered)
             onMergeTriggered(mergeTargetId_);
@@ -544,7 +549,9 @@ private:
         if (!phoneWorkspace_) return;
         const bool occupied = getItemCount() > 0;
         if (!occupied) panelOpen_ = false;
+        const bool appeared = occupied && !isVisible();
         setVisible(occupied);
+        if (appeared) toFront(false);
     }
 
     void returnToWorkspace()
