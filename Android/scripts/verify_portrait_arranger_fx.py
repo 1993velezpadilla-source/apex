@@ -63,7 +63,8 @@ for attempt in range(50):
     hits = words(image)
     project = next(((x,y) for word,x,y in hits if word=="new"), None)
     if project:
-        tap(*project)
+        # Dismiss Welcome with X to retain the production demo session.
+        tap(image.width*.895, image.height*.183)
         time.sleep(2)
         break
     if any(word == "mixer" and y > image.height*.90 for word,x,y in hits): break
@@ -72,23 +73,33 @@ base = capture("01-arranger")
 w,h = base.size
 compact_master = next(((x,y) for word,x,y in words(base) if word.startswith("master") and x < w*.25), None)
 assert compact_master, "Arranger Master label must be visible before opening Quick Mix"
+drums = next(((x,y) for word,x,y in words(base) if word == "drums"), None)
+assert drums, "Need a normal audio track in the launch session"
+tap(*drums)
 tap(w/6,h*.979)
+time.sleep(2)
 mixed = capture("02-inline-mixer")
 labels = words(mixed)
 print("inline screen", labels, flush=True)
-assert rails(mixed) > rails(base), "Mixer tap must reveal horizontal faders"
+assert rails(mixed) >= rails(base) + 2, "Mixer tap must reveal horizontal faders"
 assert any(word.startswith("master") and x < w*.24 and abs(y-compact_master[1]) < h*.035 for word,x,y in labels), "Master fader must occupy the existing Master lane"
 assert not any(word == "mixer" and h*.13 < y < h*.88 for word,x,y in labels), "Floating Mixer title is visible"
 tap(w/6,h*.979)
 compact = capture("03-compact-again")
 assert rails(compact) == rails(base), "Second Mixer tap must restore compact track headers"
+tap(*drums)
 tap(w/2,h*.979)
-fx = capture("04-fx-with-mixer-closed")
-labels = words(fx)
+add = None
+for attempt in range(10):
+    fx = capture("04-fx-with-mixer-closed")
+    labels = words(fx)
+    add = next(((x,y) for word,x,y in labels if word.strip("+.")=="effect"), None)
+    if add: break
+    time.sleep(1)
 print("fx screen", labels, flush=True)
-add = next(((x,y) for word,x,y in labels if word.strip('+.')=="effect"), None)
 assert add, "Independent FX panel must expose Add Effect when mixer is closed"
 tap(*add)
+time.sleep(3)
 selector = capture("05-plugin-selector")
 labels = words(selector)
 print("selector screen", labels, flush=True)
