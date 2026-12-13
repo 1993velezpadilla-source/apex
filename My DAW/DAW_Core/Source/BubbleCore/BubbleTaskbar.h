@@ -33,6 +33,13 @@ public:
     juce::Point<float> getBubbleCenterInParent() const noexcept
     { return { bubbleX_ + kBubbleSize / 2.f, bubbleY_ + kBubbleSize / 2.f }; }
 
+    void setHideWhenEmpty(bool hide)
+    {
+        if (hideWhenEmpty_ == hide) return;
+        hideWhenEmpty_ = hide;
+        setVisible(!hide || getMinimizedCount() > 0);
+    }
+
     // ── Registration ──────────────────────────────────────────────────────
 
     /** Register a plugin editor entry (grouped by track). */
@@ -48,6 +55,7 @@ public:
             [&](const Entry& e) { return e.id == id; }), windows_.end());
         windows_.push_back({ id, title, category, std::move(restoreCallback),
                              std::move(closeCallback), trackId, pluginName, subtitle, false });
+        refreshEmptyState();
         DBG("[BubbleTaskbar] Entry registered id=\"" + id + "\" title=\"" + title
             + "\" category=\"" + category + "\" trackId=\"" + trackId
             + "\" pluginName=\"" + pluginName + "\" subtitle=\"" + subtitle + "\"");
@@ -65,6 +73,7 @@ public:
             [&](const Entry& e) { return e.id == id; }), windows_.end());
         // Clean up empty track groups from expanded state
         cleanEmptyExpanded();
+        refreshEmptyState();
         repaint();
     }
 
@@ -73,6 +82,7 @@ public:
         for (auto& w : windows_)
             if (w.id == id) { w.minimized = isMinimized; break; }
         if (!isMinimized && getMinimizedCount() <= 1) panelOpen_ = false;
+        refreshEmptyState();
         repaint();
     }
 
@@ -474,6 +484,7 @@ private:
 
     std::vector<Entry> windows_;
     std::set<juce::String> expandedTracks_;
+    bool hideWhenEmpty_ = false;
     bool  panelOpen_      = false;
     float bubbleX_        = -1.f;
     float bubbleY_        = -1.f;
@@ -485,6 +496,12 @@ private:
     juce::String        bubbleId_;
 
     // ── Helpers ───────────────────────────────────────────────────────────
+
+    void refreshEmptyState()
+    {
+        if (hideWhenEmpty_)
+            setVisible(getMinimizedCount() > 0);
+    }
 
     void clampBubble()
     {

@@ -9525,7 +9525,13 @@ void MainComponent::resized()
     if (bubblegumTaskbar_)
         bubblegumTaskbar_->setBounds({});
     if (bubbleTaskbar_)
-        bubbleTaskbar_->setBounds(getLocalBounds());
+    {
+        bubbleTaskbar_->setHideWhenEmpty(landscapeDeck);
+        auto bubbleArea = getLocalBounds();
+        if (landscapeDeck)
+            bubbleArea.setBottom(area.getBottom());
+        bubbleTaskbar_->setBounds(bubbleArea);
+    }
 
     const auto bubbleSize = 54;
     const auto timelineBubbleSize = DAW::TimelineBubble::kBubbleSize;
