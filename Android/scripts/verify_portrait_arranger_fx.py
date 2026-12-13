@@ -4,7 +4,7 @@ import io
 from pathlib import Path
 import subprocess
 import time
-from PIL import Image
+from PIL import Image, ImageDraw
 import numpy as np
 
 out = Path("evidence")
@@ -106,6 +106,54 @@ compact_master = next(((x,y) for word,x,y in words(base) if word.startswith("mas
 assert compact_master, "Arranger Master label must be visible before opening Quick Mix"
 drums = next(((x,y) for word,x,y in words(base) if word == "drums"), None)
 assert drums, "Need a normal audio track in the launch session"
+def word_position(image, match):
+    return next((x,y) for t,x,y in words(image) if t.strip(".,").lower()==match)
+
+def trim_bounds(image):
+    labels = words(image)
+    title = next((x,y) for t,x,y in labels if t=="trim" and y<image.height*.55)
+    data = np.asarray(image).astype(int)
+    bg = np.max(np.abs(data-[24,27,37]),axis=2)<2
+    mask = Image.fromarray(np.uint8(bg)*255)
+    seed = (round(image.width/2), round(title[1]-30))
+    assert bg[seed[1],seed[0]], "Trim header background must be visible"
+    ImageDraw.floodfill(mask, seed, 128, border=0)
+    yy,xx = np.nonzero(np.asarray(mask)==128)
+    return (int(xx.min()),int(yy.min()),int(xx.max())+1,int(yy.max())+1)
+
+tap(w*.213,drums[1])
+arranger_menu = capture("01a-arranger-track-menu")
+print("arranger menu", words(arranger_menu), flush=True)
+tap(*word_position(arranger_menu,"trim"))
+time.sleep(1)
+trim = capture("01b-trim-centred")
+bounds = trim_bounds(trim)
+print("portrait trim bounds",bounds, flush=True)
+assert bounds[0]>0 and bounds[2]<w and bounds[1]>h*.10 and bounds[3]<h*.91
+assert abs((bounds[0]+bounds[2])/2-w/2)<12, "New portrait Trim must be centred"
+assert any(t=="reset" for t,x,y in words(trim)), "Reset button must be visible"
+header = word_position(trim,"trim")
+adb("shell","input","swipe",round(header[0]),round(header[1]),round(header[0]+40),round(header[1]+45),600)
+time.sleep(1)
+moved = capture("01c-trim-dragged")
+next_bounds = trim_bounds(moved)
+assert next_bounds != bounds, "Dragging the header must move the Trim panel"
+assert next_bounds[0]>0 and next_bounds[2]<w and next_bounds[3]<h*.91
+adb("shell","settings","put","system","user_rotation","1")
+time.sleep(4)
+landscape = capture("01d-trim-landscape")
+lb = trim_bounds(landscape)
+print("landscape trim bounds",lb,flush=True)
+assert landscape.width>landscape.height and lb[0]>0 and lb[2]<landscape.width
+assert lb[1]>0 and lb[3]<landscape.height
+assert any(t=="reset" for t,x,y in words(landscape)), "Landscape Reset button must be visible"
+adb("shell","settings","put","system","user_rotation","0")
+time.sleep(4)
+portrait_again = capture("01e-trim-portrait-again")
+pb = trim_bounds(portrait_again)
+tap(pb[2]-58,pb[1]+46)
+base = capture("01f-arranger-trim-closed")
+assert not any(t=="vu" for t,x,y in words(base)), "Close must dismiss Trim"
 tap(*drums)
 tap(w/6,h*.979)
 time.sleep(2)
