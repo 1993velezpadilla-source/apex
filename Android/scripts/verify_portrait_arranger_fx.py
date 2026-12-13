@@ -121,6 +121,18 @@ def trim_bounds(image):
     yy,xx = np.nonzero(np.asarray(mask)==128)
     return (int(xx.min()),int(yy.min()),int(xx.max())+1,int(yy.max())+1)
 
+def reset_visible(image, bounds):
+    left,top,right,bottom = bounds
+    crop = image.crop((round(right-(right-left)*.35),round(top+(bottom-top)*.60),right,bottom))
+    crop = crop.resize((crop.width*2,crop.height*2))
+    buf = io.BytesIO()
+    crop.save(buf,format="PNG")
+    result = subprocess.run(["tesseract","stdin","stdout","--psm","6"],
+                            input=buf.getvalue(),capture_output=True,check=True)
+    text = result.stdout.decode().lower()
+    print("Reset button crop OCR",text,flush=True)
+    return "reset" in text
+
 tap(w*.213,drums[1])
 arranger_menu = capture("01a-arranger-track-menu")
 print("arranger menu", words(arranger_menu), flush=True)
@@ -131,7 +143,7 @@ bounds = trim_bounds(trim)
 print("portrait trim bounds",bounds, flush=True)
 assert bounds[0]>0 and bounds[2]<w and bounds[1]>h*.10 and bounds[3]<h*.91
 assert abs((bounds[0]+bounds[2])/2-w/2)<12, "New portrait Trim must be centred"
-assert any(t=="reset" for t,x,y in words(trim)), "Reset button must be visible"
+assert reset_visible(trim,bounds), "Reset button must be visible"
 header = word_position(trim,"trim")
 adb("shell","input","swipe",round(header[0]),round(header[1]),round(header[0]+40),round(header[1]+45),600)
 time.sleep(1)
@@ -146,7 +158,7 @@ lb = trim_bounds(landscape)
 print("landscape trim bounds",lb,flush=True)
 assert landscape.width>landscape.height and lb[0]>0 and lb[2]<landscape.width
 assert lb[1]>0 and lb[3]<landscape.height
-assert any(t=="reset" for t,x,y in words(landscape)), "Landscape Reset button must be visible"
+assert reset_visible(landscape,lb), "Landscape Reset button must be visible"
 adb("shell","settings","put","system","user_rotation","0")
 time.sleep(4)
 portrait_again = capture("01e-trim-portrait-again")
