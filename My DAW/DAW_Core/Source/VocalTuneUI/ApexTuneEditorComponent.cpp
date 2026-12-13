@@ -8,6 +8,10 @@
 
 #include "ApexTuneEditorComponent.h"
 #include "ApexTuneColors.h"
+// Windows RPC headers can define "small" as char before the arranger theme is included.
+#ifdef small
+ #undef small
+#endif
 #include "../UICore/ApexRadialContextMenu.h"
 #include "../VocalTuneCore/ApexScaleSnapCore.h"
 
