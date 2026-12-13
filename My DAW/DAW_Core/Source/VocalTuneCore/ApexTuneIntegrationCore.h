@@ -150,6 +150,9 @@ public:
     // -------------------------------------------------------------------------
     //  Entry point [7]: clip deleted in APEX.
     // -------------------------------------------------------------------------
+    juce::StringArray installedClips() const;
+    void removeEffect(const juce::String& clipId);
+    void toggleEffectBypass(const juce::String& clipId);
     void onClipDeleted (const juce::String& clipId);
 
     // -------------------------------------------------------------------------

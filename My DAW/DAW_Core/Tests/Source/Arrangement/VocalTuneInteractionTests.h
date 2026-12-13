@@ -2,6 +2,8 @@
 #include "../../../Source/VocalTuneCore/ApexTuneAudition.h"
 #include "../../../Source/UICore/SongwriterNotepad.h"
 #include "../../../Source/VocalTuneCore/ApexScaleSnapCore.h"
+#include "../../../Source/VocalTuneCore/ApexPitchCurveCore.h"
+#include "../../../Source/VocalTuneCore/ApexTuneProjectStateCore.h"
 #include "../../../Source/VocalTuneUI/ApexTuneEditorComponent.h"
 
 namespace apex { namespace vocaltune {
@@ -65,6 +67,66 @@ public:
             expect(!trace.pinchActive_);
             expectEquals(state.notes.front().targetMidi, 63.f);
         }
+
+        beginTest("Pitch curve edits move one part of the syllable, survive project reload and affect the DSP curve");
+        using Tool = ApexTunePitchTraceComponent::Tool;
+        trace.zoomTime(80);
+        trace.setMidiRange(48, 72);
+        trace.setTool(Tool::contour);
+        trace.mouseDown(event(95));
+        trace.mouseDrag(event(75));
+        trace.mouseUp(event(75));
+        const auto anchor = trace.xToSample(150);
+        auto& edited = state.notes.front();
+        expectWithinAbsoluteError(edited.contourOffsetAt(anchor), 2.f, .001f);
+        expectEquals(edited.targetMidi, 63.f);
+        expectEquals(edited.contourOffsetAt(edited.startSample), 0.f);
+        ApexTuneClipState loaded;
+        expect(ApexTuneProjectStateCore::fromXmlString(ApexTuneProjectStateCore::toXmlString(state), loaded));
+        expect(loaded.notes.size() == 1 && loaded.notes.front().pitchAnchors == edited.pitchAnchors);
+        ApexTuneAnalysis analysis;
+        analysis.sampleRate = 44100;
+        analysis.hopSamples = 256;
+        analysis.numSourceSamples = 44100;
+        analysis.frames.resize(173);
+        for (auto& frame : analysis.frames) { frame.voiced = true; frame.f0Hz = midiToHz(60); }
+        trace.setAnalysis(&analysis);
+        const auto curve = ApexPitchCurveCore::buildCurve(analysis, state.notes);
+        const auto frameIndex = (size_t)(anchor / 256);
+        expectWithinAbsoluteError(curve[frameIndex].targetMidi, 65.f, .08f);
+        expectWithinAbsoluteError(curve[frameIndex].ratio, std::exp2(5.f/12.f), .012f);
+
+        beginTest("Paint places the edited contour on its new pitch row");
+        juce::Image canvas(juce::Image::ARGB, 500, 250, true);
+        { juce::Graphics g(canvas); trace.paint(g); }
+        auto traceNear = [&](int y)
+        {
+            for (int row = y-2; row <= y+2; ++row)
+            {
+                const auto pixel = canvas.getPixelAt(150,row);
+                if (pixel.getGreen() > 180 && pixel.getBlue() > 165 && pixel.getGreen() > pixel.getRed()+25) return true;
+            }
+            return false;
+        };
+        expect(traceNear(juce::roundToInt(trace.midiToY(65))));
+        expect(!traceNear(juce::roundToInt(trace.midiToY(60))));
+
+        beginTest("Box select and two-axis pan preserve the edited pitch");
+        trace.setTool(Tool::select);
+        trace.mouseDown(event(110));
+        auto corner = event(80).withNewPosition(juce::Point<float>{200,80});
+        trace.mouseDrag(corner);
+        trace.mouseUp(corner);
+        expect(trace.isNoteSelected(0));
+        trace.zoomTime(.5f);
+        const auto beforePan = trace.viewStartFrac_;
+        trace.setTool(Tool::pan);
+        trace.mouseDown(event(125));
+        trace.mouseDrag(event(175).withNewPosition(juce::Point<float>{100,175}));
+        trace.mouseUp(event(175));
+        expect(trace.lowMidi_ > 48 && trace.viewStartFrac_ > beforePan);
+        expectEquals(edited.targetMidi, 63.f);
+        trace.setAnalysis(nullptr);
 
         beginTest("Notes bubble keeps its default then remembers a drag and clamps to phone bounds");
         DAW::ProjectManager project;
@@ -147,6 +209,9 @@ public:
         editor.onStop = [&]{ ++stop; };
         editor.onReturnToStart = [&]{ ++rewind; };
         editor.onCloseEditor = [&]{ ++done; };
+        for (auto* child : editor.getChildren())
+            if (auto* b = dynamic_cast<juce::TextButton*>(child); b && b->getButtonText() == "Controls")
+                b->onClick();
         for (auto size : {juce::Point<int>{580, 280}, juce::Point<int>{740, 380}, juce::Point<int>{960, 480}})
         {
             editor.setSize(size.x, size.y);

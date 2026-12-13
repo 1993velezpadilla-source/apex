@@ -47,6 +47,8 @@ public:
     void setPlayheadSample (int64_t sample);
     void setRenderInProgress (bool inProgress);
 
+    enum class Tool { automatic, pan, pitch, select, cut, modulation, drift, contour };
+    void setTool(Tool tool) { tool_ = tool; }
     bool hasSelectedNotes() const;
     bool isNoteSelected (int noteIndex) const;
     std::vector<int> getSelectedNoteIndices() const;
@@ -104,7 +106,24 @@ private:
     juce::Point<float> marqueeStart_;
     juce::Point<float> marqueeCurrent_;
 
-    enum class DragMode { None, NotePitch, NoteTime, TrimLeft, TrimRight, Marquee, Scrollbar };
+    Tool tool_ = Tool::automatic;
+    struct NoteContour
+    {
+        int64_t start = -1, end = -1;
+        float median = 0;
+        std::vector<float> drift;
+    };
+    std::vector<NoteContour> contours_;
+    void paintContour(juce::Graphics&, size_t, const ApexTuneNote&);
+    void beginPan(juce::Point<float>);
+    void panTo(juce::Point<float>);
+    juce::Point<float> panOrigin_;
+    float panStart_ = 0;
+    int panLow_ = 0;
+    int64_t anchorSample_ = 0;
+    float anchorOffset_ = 0;
+    std::vector<float> initialShape_;
+    enum class DragMode { None, Pan, Shape, Cut, NotePitch, NoteTime, TrimLeft, TrimRight, Marquee, Scrollbar };
     DragMode  dragMode_      = DragMode::None;
     int       trimNoteIndex_ = -1;
     int64_t   trimOrigStart_ = 0;

@@ -58,6 +58,11 @@ public:
     // ---- juce::Component ---------------------------------------------------
     void paint   (juce::Graphics&) override;
     void resized() override;
+    juce::Rectangle<int> zoomArea() const
+    {
+        return getLocalBounds().reduced(6, 2).removeFromBottom(36)
+            .removeFromRight(juce::jlimit(152, 224, getWidth()/3));
+    }
 
 private:
     void sliderValueChanged (juce::Slider*) override;
@@ -87,7 +92,7 @@ private:
     juce::TextButton   renderButton_ { "Render" };
     juce::ToggleButton bypassButton_ { "Bypass" };
 
-    void styleRotary (juce::Slider& s, double min, double max, double def, juce::String suffix);
+    void styleParameter (juce::Slider& s, double min, double max, double def, juce::String suffix);
     void styleLabel  (juce::Label& l, const juce::String& text, juce::Component& attachTo);
     void styleCombo  (juce::ComboBox& box);
 

@@ -12,6 +12,8 @@
 #include "../CommandCore/GeneralCommands.h"
 #include "../UICore/SlimeSidePanel.h"
 #include "PluginPickerSheet.h"
+#include "../UICore/ClipFxFloatingPanel.h"
+#include "../VocalTuneCore/ApexTuneIntegrationCore.h"
 
 namespace DAW {
 
@@ -113,6 +115,8 @@ public:
     std::function<void(PluginInstanceCore* slot, const TrackID& trackId, int slotIndex)> onPluginEditorOpened;
 
     std::function<void(const TrackID&)> onOpenVocalTune;
+    apex::vocaltune::ApexTuneIntegrationCore* tuneIntegration = nullptr;
+    std::function<juce::String(const TrackID&, const ClipID&)> tuneClipLabel;
     std::function<void()> onCloseRequested;
     std::function<void()> onDetachToggleRequested;
     std::function<bool()> isSlimeAttached;
@@ -166,9 +170,6 @@ public:
             }
         };
         addAndMakeVisible(viewport_);
-        addChildComponent(tuneButton_);
-        tuneButton_.setTitle("Edit clip in Vocal Tune");
-        tuneButton_.onClick = [this] { if (track_ && onOpenVocalTune) onOpenVocalTune(track_->getID()); };
     }
 
     ~MixerPluginSidePanel() override
@@ -665,7 +666,7 @@ public:
         {
             juce::Graphics::ScopedSaveState clip(g);
             g.reduceClipRegion(viewport_.getBounds());
-            const int indicatorY = viewport_.getY() + 4 + reorderDropIndex_ * kSlotHeight - viewport_.getViewPositionY();
+            const int indicatorY = viewport_.getY() + 4 + (tuneRows_.size() + reorderDropIndex_) * kSlotHeight - viewport_.getViewPositionY();
             g.setColour(a.color.magenta);
             g.fillRect(viewport_.getX() + 4, indicatorY - 1, viewport_.getWidth() - 8, 2);
         }
@@ -693,7 +694,8 @@ private:
     ApexLivingSeal livingSeal_;
     bool           sealWasVisible_ = false;
     juce::OwnedArray<juce::Component> slotWidgets_;
-    juce::TextButton tuneButton_{"Vocal Tune"};
+    juce::OwnedArray<ClipFxPluginRow> tuneRows_;
+    juce::uint32 lastTuneRefresh_ = 0;
     juce::Component* addBtn_ = nullptr;
 
     struct SlotVisualState
@@ -898,7 +900,7 @@ private:
 
     int insertionAt(int panelY) const
     {
-        return fxpanel::insertionIndex(panelY, viewport_.getY(), viewport_.getViewPositionY(),
+        return fxpanel::insertionIndex(panelY - tuneRows_.size()*kSlotHeight, viewport_.getY(), viewport_.getViewPositionY(),
                                        chain_ ? chain_->getNumSlots() : 0, kSlotHeight);
     }
 
@@ -986,6 +988,7 @@ private:
 
     void rebuildSlots()
     {
+        tuneRows_.clear();
         slotWidgets_.clear();
         content_.removeAllChildren();
         if (addBtn_) { removeChildComponent(addBtn_); delete addBtn_; addBtn_ = nullptr; }
@@ -995,6 +998,7 @@ private:
 
         if (!chain_) { layoutContent(); positionAddButton(); repaint(); return; }
 
+        refreshTuneRows();
         int count = chain_->getNumSlots();
         for (int i = 0; i < count; ++i)
         {
@@ -1010,10 +1014,46 @@ private:
         repaint();
     }
 
+    void refreshTuneRows()
+    {
+        if (!track_ || !chain_ || !tuneIntegration || !tuneClipLabel) return;
+        int count = 0;
+        for (const auto& id : tuneIntegration->installedClips())
+        {
+            const auto label = tuneClipLabel(track_->getID(), id);
+            if (label.isEmpty()) continue;
+            auto* row = count < tuneRows_.size() ? tuneRows_[count] : nullptr;
+            ++count;
+            if (!row)
+            {
+                row = tuneRows_.add(new ClipFxPluginRow);
+                content_.addAndMakeVisible(row);
+            }
+            const bool bypass = tuneIntegration->isBypassedForClip(id);
+            if (row->instanceId == id && row->manufacturer == label && row->bypassed == bypass) continue;
+            row->instanceId = id;
+            row->name = "Vocal Tune";
+            row->format = "Clip";
+            row->manufacturer = label;
+            row->bypassed = bypass;
+            row->onOpen = [this, id] { tuneIntegration->openEditorForClip(id); };
+            row->onToggleBypass = [this, id] { tuneIntegration->toggleEffectBypass(id); };
+            row->onRemove = [this, id] { tuneIntegration->removeEffect(id); };
+            row->repaint();
+        }
+        while (tuneRows_.size() > count) tuneRows_.removeLast();
+        layoutContent();
+    }
+
     void layoutContent()
     {
         const int width = fxpanel::listWidth(viewport_.getWidth(), viewport_.getScrollBarThickness());
         int y = 4;
+        for (auto* row : tuneRows_)
+        {
+            row->setBounds(0, y, juce::jmax(0, width - 4), kSlotHeight);
+            y += kSlotHeight;
+        }
         for (auto* w : slotWidgets_)
         {
             w->setBounds(0, y, juce::jmax(0, width - 4), kSlotHeight);
@@ -1025,15 +1065,11 @@ private:
 
     void positionAddButton()
     {
-        tuneButton_.setVisible(addBtn_ && track_ && !track_->isMaster());
         if (!addBtn_) return;
         auto b = getLocalBounds();
         b.removeFromTop(getViewportTop());
         auto bottomArea = b.removeFromBottom(kAddBtnH + 24);
-        auto buttons = bottomArea.reduced(30, 4);
-        if (tuneButton_.isVisible())
-            tuneButton_.setBounds(buttons.removeFromLeft(buttons.getWidth() / 2).reduced(2));
-        addBtn_->setBounds(buttons);
+        addBtn_->setBounds(bottomArea.reduced(30, 4));
     }
 
     void timerCallback() override
@@ -1044,6 +1080,8 @@ private:
             return;
         }
 
+        const auto now = juce::Time::getMillisecondCounter();
+        if (now - lastTuneRefresh_ >= 350) { lastTuneRefresh_ = now; refreshTuneRows(); }
         advanceDragAutoScroll();
 
         // Drive the Living Seal timeline from the existing 60 Hz poll.
@@ -1063,8 +1101,8 @@ private:
         }
 
         const auto viewArea = viewport_.getViewArea();
-        const int viewTop = viewArea.getY();
-        const int viewBottom = viewArea.getBottom();
+        const int viewTop = viewArea.getY() - tuneRows_.size()*kSlotHeight;
+        const int viewBottom = viewArea.getBottom() - tuneRows_.size()*kSlotHeight;
         const int visibleStart = juce::jlimit(0, juce::jmax(0, currentSlotCount - 1), viewTop / kSlotHeight);
         const int visibleEnd = juce::jlimit(0, juce::jmax(0, currentSlotCount - 1), juce::jmax(0, (viewBottom - 1) / kSlotHeight));
 
@@ -1561,7 +1599,7 @@ private:
             "MixerPluginSidePanel::showPluginBrowserForSlot");
         auto& known = scanner_.getKnownPlugins();
         const auto& list = known.getTypes();
-        if (list.isEmpty())
+        if (list.isEmpty() && !(capturedSlot < 0 && track_ && !track_->isMaster() && onOpenVocalTune))
         {
             PluginScanAuditLogCore::appendLine(
                 "plugin_ui_flow.log",
@@ -1585,7 +1623,7 @@ private:
             ?chain_->getSlot(capturedSlot)->getPluginInstanceId():juce::String();
         juce::Component::SafePointer<MixerPluginSidePanel> safePanel(this);
         std::function<void()> openVocal;
-        if (capturedSlot < 0 && onOpenVocalTune)
+        if (capturedSlot < 0 && track_ && !track_->isMaster() && onOpenVocalTune)
             openVocal = [safePanel, expectedTrack]
             {
                 if (safePanel && safePanel->track_ && safePanel->track_->getID() == expectedTrack)

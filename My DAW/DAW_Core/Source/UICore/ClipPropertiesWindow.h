@@ -1,4 +1,5 @@
 #pragma once
+#include "../VocalTuneCore/ApexTuneIntegrationCore.h"
 #include <JuceHeader.h>
 #include "../PluginHostCore/PluginPickerSheet.h"
 #include "../FloatingWindowCore/FloatingWindowBase.h"
@@ -885,6 +886,7 @@ class ClipPropertiesPanel : public juce::Component,
 {
 public:
     // Callbacks set by MainComponent
+    apex::vocaltune::ApexTuneIntegrationCore* tuneIntegration = nullptr;
     std::function<void(const ClipID&)> onOpenVocalTune;
     std::function<void(MidiClip&)>                                   onOpenPianoRoll;
     std::function<void(Clip&, const juce::PluginDescription&)>       onOpenClipRegionPlugin;
@@ -1078,11 +1080,13 @@ public:
         fxFloatingPanel_->onAddPluginClicked = [this] { showAddPluginMenu(); };
         fxFloatingPanel_->onOpenPlugin = [this](const juce::String& instanceId)
         {
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->openEditorForClip(clip_->getID()); return; }
             if (clip_ && onOpenActiveClipRegionPlugin)
                 onOpenActiveClipRegionPlugin(*clip_, instanceId);
         };
         fxFloatingPanel_->onToggleBypass = [this](const juce::String& instanceId)
         {
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->toggleEffectBypass(clip_->getID()); return; }
             if (!clip_ || !clipRegionPluginCore_) return;
             if (auto* entry = clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId))
             {
@@ -1093,6 +1097,7 @@ public:
         };
         fxFloatingPanel_->onRemovePlugin = [this](const juce::String& instanceId)
         {
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->removeEffect(clip_->getID()); return; }
             if (!clip_ || !clipRegionPluginCore_) return;
             if (clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId) == nullptr)
                 return;
@@ -1106,6 +1111,12 @@ public:
             if (!clip_ || !clipRegionPluginCore_)
                 return;
 
+            if (!activePlugins_.empty() && activePlugins_.front().instanceId == tuneRowId_)
+            {
+                if (fromIndex == 0 || toIndex == 0) return;
+                --fromIndex;
+                --toIndex;
+            }
             if (clipRegionPluginCore_->moveEntry(clip_->getID(), fromIndex, toIndex))
             {
                 if (onClipFxChanged) onClipFxChanged();
@@ -1411,10 +1422,12 @@ private:
         activeListModel_.rows = &activePlugins_;
         activeListModel_.onOpen = [this](const juce::String& instanceId)
         {
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->openEditorForClip(clip_->getID()); return; }
             if (clip_ && onOpenActiveClipRegionPlugin) onOpenActiveClipRegionPlugin(*clip_, instanceId);
         };
         activeListModel_.onToggleBypass = [this](const juce::String& instanceId)
         {
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->toggleEffectBypass(clip_->getID()); return; }
             if (!clip_ || !clipRegionPluginCore_) return;
             if (auto* entry = clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId))
             {
@@ -1425,6 +1438,7 @@ private:
         };
         activeListModel_.onRemove = [this](const juce::String& instanceId)
         {
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->removeEffect(clip_->getID()); return; }
             if (!clip_ || !clipRegionPluginCore_) return;
             if (clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId) == nullptr)
                 return;
@@ -1576,11 +1590,21 @@ private:
         repaint();
     }
 
+    static constexpr const char* tuneRowId_ = "apex.vocal-tune.clip";
+    int tuneRowState_ = -1;
+    int currentTuneState() const
+    {
+        if (!clip_ || !tuneIntegration || !tuneIntegration->hasEditingState(clip_->getID())) return -1;
+        return tuneIntegration->isBypassedForClip(clip_->getID()) ? 0 : 1;
+    }
     void refreshActivePlugins()
     {
         activePlugins_.clear();
         if (clip_ != nullptr && clipRegionPluginCore_ != nullptr)
             activePlugins_ = clipRegionPluginCore_->getEntriesForClip(clip_->getID());
+        tuneRowState_ = currentTuneState();
+        if (tuneRowState_ >= 0)
+            activePlugins_.insert(activePlugins_.begin(), {tuneRowId_, "Vocal Tune", "APEX", "Clip", tuneRowState_ == 0});
         fxPanelBtn_->active = !activePlugins_.empty();
 
         // Update floating panel
@@ -1595,6 +1619,7 @@ private:
     void timerCallback() override
     {
         updateRefreshTimerRate();
+        if (isShowing() && tuneRowState_ != currentTuneState()) refreshActivePlugins();
 
         // Update FX panel position if it's visible (follows window movement)
         if (fxFloatingPanel_ && fxFloatingPanel_->isVisible())
@@ -2477,8 +2502,7 @@ private:
         if (!clip_ || !knownPlugins_ || !onOpenClipRegionPlugin) return;
 
         rebuildPluginList();
-        if (filteredPlugins_.empty())
-            return;
+        if (filteredPlugins_.empty() && !onOpenVocalTune) return;
 
         juce::Array<juce::PluginDescription> catalog;
         for(const auto& d:filteredPlugins_)catalog.add(d);

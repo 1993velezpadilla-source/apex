@@ -32,7 +32,9 @@ public:
     ~ApexTuneEditorComponent() override;
 
     // ---- State / data injection (editor does NOT own these) ----------------
+    void closeEditor();
     void setClipState   (ApexTuneClipState* state);
+    void setOriginalNotes(std::vector<ApexTuneNote> notes) { originalNotes_ = std::move(notes); }
     void setAnalysis    (const ApexTuneAnalysis* analysis);
     void setSourceAudio (const float* mono, int numSamples, double sampleRate);
     void setTransportPositionProvider (std::function<int64_t()> provider);
@@ -62,9 +64,20 @@ public:
 
 private:
     APEX::SpaceUI::LookAndFeel skin_;
-    juce::TextButton split_{"Split"}, glue_{"Glue"}, undo_{"Undo"}, zoomIn_{"T+"}, zoomOut_{"T-"},
-                     pitchIn_{"P+"}, pitchOut_{"P-"}, play_{"Play"}, stop_{"Stop"}, start_{"|<"},
-                     controls_{"Controls"}, done_{"Done"};
+    class TransportButton : public juce::TextButton
+    {
+    public:
+        using juce::TextButton::TextButton;
+        void paintButton(juce::Graphics&, bool over, bool down) override;
+    };
+    TransportButton play_{"Play"}, stop_{"Stop"}, start_{"|<"};
+    juce::TextButton tools_{"Tools"}, select_{"Select"}, undo_{"Undo"}, zoomIn_{"T+"}, zoomOut_{"T-"},
+                     pitchIn_{"P+"}, pitchOut_{"P-"}, controls_{"Controls"}, done_{"Done"};
+    void showTools();
+    void restoreRecording();
+    void setTool(ApexTunePitchTraceComponent::Tool);
+    std::vector<ApexTuneNote> originalNotes_;
+    juce::String toolName_;
     bool controlsExpanded_ = false;
     ApexTuneClipState* state_ = nullptr;
 
@@ -87,7 +100,7 @@ private:
     void syncChildStateViews();
     void markGestureUndoStarted();
     void markGestureUndoEnded();
-    void notifyModified();
+    void notifyModified(bool original = false);
     void timerCallback() override;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ApexTuneEditorComponent)

@@ -2801,6 +2801,7 @@ MainComponent::MainComponent()
         // "Automate This Clip" (onOpenClipAutomation), which wires the same
         // callbacks and calls activateAutomationMode() itself.
 
+        clipPropertiesWindow_->getPanel().tuneIntegration = appCore_.getVocalTuneIntegrationPtr();
         clipPropertiesWindow_->getPanel().onOpenVocalTune = [this](const DAW::ClipID& id)
         {
             if (auto* integration = appCore_.getVocalTuneIntegrationPtr())
@@ -3530,6 +3531,13 @@ MainComponent::MainComponent()
 
     pluginSidePanel_ = std::make_unique<DAW::MixerPluginSidePanel>(appCore_.getPluginScanner());
     appendMainStartupTrace("ctor.plugin-side-panel.created");
+    pluginSidePanel_->tuneIntegration = appCore_.getVocalTuneIntegrationPtr();
+    pluginSidePanel_->tuneClipLabel = [this](const DAW::TrackID& track, const DAW::ClipID& id) -> juce::String
+    {
+        const auto* clip = appCore_.getClipManager().getClip(id);
+        if (!clip || clip->getTrackID() != track) return {};
+        return clip->getName().isNotEmpty() ? clip->getName() : "Audio clip";
+    };
     pluginSidePanel_->onOpenVocalTune = [this](const DAW::TrackID& track) { chooseVocalTuneClip(track); };
     pluginSidePanel_->setTrackManager(&appCore_.getTrackManager());
 

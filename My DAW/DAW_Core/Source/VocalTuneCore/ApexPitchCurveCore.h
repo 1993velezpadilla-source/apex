@@ -70,6 +70,14 @@ public:
         bool  voiced      = false; // false = pass-through region
     };
 
+    static float editedMidi(const ApexTuneNote& note, float detected, float drift, int64_t sample)
+    {
+        if (note.sibilantProtected || !note.voiced) return detected;
+        const float variation = detected - note.detectedMidi - drift;
+        const float target = note.targetMidi + drift * note.driftAmount + variation * note.modulationAmount + note.contourOffsetAt(sample);
+        return detected + note.correctionAmount * (target - detected);
+    }
+
     // Build the full curve for a clip.
     //   analysis    YIN frames + sample rate + hop.
     //   notes       Edited notes (with targetMidi etc.).

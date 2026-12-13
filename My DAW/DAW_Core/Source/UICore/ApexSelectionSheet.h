@@ -17,11 +17,13 @@ public:
 
     static void show(juce::Component& anchor,juce::String title,
                      std::vector<Choice> choices,Completion completion,
-                     int selected=0,bool pluginFilters=false,bool actionMenu=false)
+                     int selected=0,bool pluginFilters=false,bool actionMenu=false,juce::Component* overlayParent=nullptr)
     {
         auto* root=anchor.getTopLevelComponent();
         if(auto* window=dynamic_cast<juce::ResizableWindow*>(root))
             if(auto* content=window->getContentComponent())root=content;
+        // Fullscreen editors can themselves be always-on-top siblings of the main view.
+        if (overlayParent) root = overlayParent;
         if(root==nullptr)return;
         auto* sheet=new ApexSelectionSheet(std::move(title),std::move(choices),
                                             std::move(completion),selected,pluginFilters,actionMenu);

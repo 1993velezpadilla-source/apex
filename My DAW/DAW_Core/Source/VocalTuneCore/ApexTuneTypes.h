@@ -11,6 +11,7 @@
 
 #include <JuceHeader.h>
 #include <vector>
+#include <map>
 #include <cmath>
 #include <cstdint>
 
@@ -61,6 +62,26 @@ struct ApexTuneNote
 
     bool voiced            = true;
     bool sibilantProtected = false;
+    // Anchors use source samples so splits and clip trims retain their pitch contour.
+    std::map<int64_t, float> pitchAnchors;
+    float contourOffsetAt(int64_t sample) const
+    {
+        const auto right = pitchAnchors.lower_bound(sample);
+        if (right == pitchAnchors.end()) return 0;
+        if (right->first == sample) return right->second;
+        if (right == pitchAnchors.begin()) return 0;
+        const auto left = std::prev(right);
+        const float t = (float)((double)(sample-left->first) / (right->first-left->first));
+        return left->second + t * (right->second - left->second);
+    }
+    void splitContour(ApexTuneNote& right, int64_t cut)
+    {
+        if (pitchAnchors.empty()) return;
+        const float value = contourOffsetAt(cut);
+        pitchAnchors.erase(pitchAnchors.upper_bound(cut), pitchAnchors.end());
+        right.pitchAnchors.erase(right.pitchAnchors.begin(), right.pitchAnchors.lower_bound(cut));
+        pitchAnchors[cut] = right.pitchAnchors[cut] = value;
+    }
 };
 
 // -----------------------------------------------------------------------------
@@ -76,6 +97,7 @@ struct ApexTuneClipState
     juce::String scaleRoot = "C";
     juce::String scaleType = "Chromatic";
 
+    bool useOriginalAudio = false; // Keep native source channels after restoring the original take.
     bool analyzed         = false;
     int  analysisVersion  = 0;  // bumped only on re-analyze (invalidates analysis cache)
     int  renderVersion    = 0;  // bumped on any note edit (invalidates render cache)
