@@ -8,4 +8,4 @@ target_sources(ApexMeterCheck PRIVATE main.cpp "${apex_source}/ThemeCore/Theme.c
 target_include_directories(ApexMeterCheck PRIVATE "${apex_source}")
 target_compile_features(ApexMeterCheck PRIVATE cxx_std_17)
 target_compile_definitions(ApexMeterCheck PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
-target_link_libraries(ApexMeterCheck PRIVATE juce::juce_gui_basics)
+target_link_libraries(ApexMeterCheck PRIVATE juce::juce_gui_basics juce::juce_audio_basics)
