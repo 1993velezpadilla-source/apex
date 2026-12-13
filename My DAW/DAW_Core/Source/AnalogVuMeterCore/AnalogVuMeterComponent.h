@@ -103,8 +103,18 @@ public:
 
     void paint(juce::Graphics& g) override
     {
+        const auto bounds = getLocalBounds().toFloat();
+        if (bounds.getWidth() < 4.0f || bounds.getHeight() < 4.0f) return;
+
+        // The dial renderers use fixed radii in a 320 x 200 design canvas.
+        // Fit the whole dial uniformly so narrow or short panels retain every tick and label.
         const auto faceBounds = getFaceBounds();
-        if (faceBounds.getWidth() < 4.0f || faceBounds.getHeight() < 4.0f) return;
+        const float scale = juce::jmin(bounds.getWidth() / faceBounds.getWidth(),
+                                      bounds.getHeight() / faceBounds.getHeight());
+        juce::Graphics::ScopedSaveState saved(g);
+        g.addTransform(juce::AffineTransform::scale(scale).translated(
+            (bounds.getWidth() - faceBounds.getWidth() * scale) * 0.5f,
+            (bounds.getHeight() - faceBounds.getHeight() * scale) * 0.5f));
 
         const auto pivot = juce::Point<float>(
             faceBounds.getCentreX(),
@@ -137,7 +147,7 @@ private:
 
     juce::Rectangle<float> getFaceBounds() const
     {
-        return getLocalBounds().toFloat();
+        return {0.0f, 0.0f, 320.0f, 200.0f};
     }
 
     InputMeterCore*               source_ { nullptr };
