@@ -166,11 +166,12 @@ public:
         integratedLufs_.store(-120.0f,std::memory_order_relaxed);
         loudnessRange_.store(0.0f,std::memory_order_relaxed);
         gainReduction_.store(0,std::memory_order_relaxed);
-        peakOutput_.store(0,std::memory_order_relaxed);
+        for(auto& peak : peakOutput_) peak.store(0,std::memory_order_relaxed);
         peakInput_.store(0,std::memory_order_relaxed);
         // Fixed time-base (~100 history frames/second), independent of host
         // buffer size. Reinitialised outside the audio callback.
         displayFrameSamples_=juce::jlimit(64,8192,juce::roundToInt(rate/100.0));
+        displayFrameSeconds_.store(static_cast<float>(displayFrameSamples_/rate),std::memory_order_relaxed);
         displaySamplesCollected_=0;
         displayFrameInput_=displayFrameOutput_=displayFrameReduction_=0.0f;
         displayCursor_.store(0,std::memory_order_relaxed);
@@ -195,23 +196,24 @@ public:
         // boundaries. This produces one real peak/reduction history frame every
         // ~10 ms at 44.1/48/96 kHz, whether the host uses 64, 128, 1024 or
         // irregular block sizes. No allocation or lock on the audio thread.
-        float blockInput=0.0f,blockOutput=0.0f,blockReduction=0.0f;
+        float blockInput=0.0f,blockReduction=0.0f;
+        std::array<float,2> blockOutput{};
         const int total=buffer.getNumSamples();
         for (int base=0;base<total;)
         {
             const int chunk=juce::jmin(total-base,displayFrameSamples_-displaySamplesCollected_);
-            float input=0.0f,output=0.0f,reduction=0.0f;
+            float input=0.0f,reduction=0.0f;
             auto* left=buffer.getWritePointer(0,base);
             auto* right=buffer.getNumChannels()>1
                   ?buffer.getWritePointer(1,base):nullptr;
-            if(activeOversampling_.load(std::memory_order_relaxed)==1)
+            const bool nativeRate = activeOversampling_.load(std::memory_order_relaxed)==1;
+            if(nativeRate)
             {
                 // Preserve the native 1x DSP topology. The 8x FIR TP
                 // quality setting now optionally includes a small ISP
                 // allowance (effectiveSettings), not a certified TP guard.
                 core_.process(left,right,chunk);
                 input=static_cast<float>(core_.inputPeak());
-                output=static_cast<float>(core_.outputPeak());
                 reduction=static_cast<float>(core_.blockReductionMaxDb());
             }
             else
@@ -229,17 +231,17 @@ public:
                 // bypassed audio never traverses the OS antialias filters.
                 finishHostRate(left,right,chunk,hostSettings);
                 blendDelayedDry(left,right,chunk,dryStart,hostSettings.bypass);
-                for(int i=0;i<chunk;++i)
-                {
-                    output=juce::jmax(output,std::abs(left[i]));
-                    if(right)output=juce::jmax(output,std::abs(right[i]));
-                }
             }
             blockInput=juce::jmax(blockInput,input);
-            blockOutput=juce::jmax(blockOutput,output);
+            const auto outputLeft = nativeRate ? static_cast<float>(core_.outputPeak(0))
+                                               : buffer.getMagnitude(0,base,chunk);
+            const auto outputRight = right==nullptr ? 0.0f
+                : nativeRate ? static_cast<float>(core_.outputPeak(1)) : buffer.getMagnitude(1,base,chunk);
+            blockOutput[0]=juce::jmax(blockOutput[0],outputLeft);
+            blockOutput[1]=juce::jmax(blockOutput[1],outputRight);
             blockReduction=juce::jmax(blockReduction,reduction);
             displayFrameInput_=juce::jmax(displayFrameInput_,input);
-            displayFrameOutput_=juce::jmax(displayFrameOutput_,output);
+            displayFrameOutput_=juce::jmax(displayFrameOutput_,outputLeft,outputRight);
             displayFrameReduction_=juce::jmax(displayFrameReduction_,reduction);
             base+=chunk;
             displaySamplesCollected_+=chunk;
@@ -287,7 +289,8 @@ public:
         shortTermLufs_.store(combine(lufsLeft_.getShortTermLufs(),lufsRight_.getShortTermLufs()),
                               std::memory_order_relaxed);
         gainReduction_.store(blockReduction,std::memory_order_relaxed);
-        peakOutput_.store(blockOutput,std::memory_order_relaxed);
+        for(size_t ch=0;ch<blockOutput.size();++ch)
+            peakOutput_[ch].store(blockOutput[ch],std::memory_order_relaxed);
         peakInput_.store(blockInput,std::memory_order_relaxed);
     }
     int activeAudioOversampling() const noexcept
@@ -304,16 +307,18 @@ public:
     float meterIntegratedLufs() const noexcept { return integratedLufs_.load(std::memory_order_relaxed); }
     float meterLoudnessRange() const noexcept { return loudnessRange_.load(std::memory_order_relaxed); }
     float meterInput() const noexcept { return peakInput_.load(std::memory_order_relaxed); }
-    float meterOutput() const noexcept { return peakOutput_.load(std::memory_order_relaxed); }
+    float meterOutput(size_t channel) const noexcept { return peakOutput_[channel].load(std::memory_order_relaxed); }
+    float meterOutput() const noexcept { return juce::jmax(meterOutput(0),meterOutput(1)); }
+    float displayFrameSeconds() const noexcept { return displayFrameSeconds_.load(std::memory_order_relaxed); }
     static constexpr size_t kDisplayHistory=512;
     uint32_t displayFramesPublished() const noexcept
     {
         return displayCursor_.load(std::memory_order_acquire);
     }
     struct DisplayFrame { float input=0.0f,output=0.0f,reduction=0.0f; };
-    DisplayFrame displayFrame(size_t age) const noexcept
+    DisplayFrame displayFrame(size_t age) const noexcept { return displayFrame(age,displayFramesPublished()); }
+    DisplayFrame displayFrame(size_t age,uint32_t end) const noexcept
     {
-        const auto end=displayCursor_.load(std::memory_order_acquire);
         if (age>=kDisplayHistory || age>=end) return {};
         const auto slot=static_cast<size_t>((end-1-static_cast<uint32_t>(age))%kDisplayHistory);
         return {displayInput_[slot].load(std::memory_order_relaxed),
@@ -556,7 +561,9 @@ private:
     DAW::LufsMeterCore lufsLeft_,lufsRight_;
     std::atomic<float> momentaryLufs_{-120},shortTermLufs_{-120};
     std::atomic<float> integratedLufs_{-120},loudnessRange_{0};
-    std::atomic<float> gainReduction_{0},peakInput_{0},peakOutput_{0};
+    std::atomic<float> gainReduction_{0},peakInput_{0};
+    std::array<std::atomic<float>,2> peakOutput_{{0.0f,0.0f}};
+    std::atomic<float> displayFrameSeconds_{0.01f};
     std::array<std::atomic<float>,kDisplayHistory> displayInput_{};
     std::array<std::atomic<float>,kDisplayHistory> displayOutput_{};
     std::array<std::atomic<float>,kDisplayHistory> displayReduction_{};

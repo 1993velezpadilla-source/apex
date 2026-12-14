@@ -114,19 +114,21 @@ ApexTuneAnalysis ApexPitchDetectionCore::analyzeOffline (const float* mono,
     result.sampleRate      = sampleRate;
     result.numSourceSamples = numSamples;
 
-    if (mono == nullptr || numSamples < p.frameSize || sampleRate <= 0.0)
+    if (mono == nullptr || numSamples < p.frameSize || p.frameSize < 4 || p.hopSamples <= 0 || sampleRate <= 0.0)
         return result;
 
     const int tauMin = juce::jmax (2,                (int) std::floor (sampleRate / p.maxHz));
     const int tauMax = juce::jmin (p.frameSize / 2,  (int) std::ceil  (sampleRate / p.minHz));
     if (tauMin >= tauMax) return result;
 
-    const int numFrames = (numSamples - p.frameSize) / p.hopSamples + 1;
+    // Timestamp each observation at its hop, including the final partial hop.
+    // At either clip edge reuse the closest complete analysis window.
+    const int numFrames = 1 + (numSamples - 1) / p.hopSamples;
     result.frames.reserve ((size_t) numFrames);
 
     for (int i = 0; i < numFrames; ++i)
     {
-        const int    start = i * p.hopSamples;
+        const int    start = juce::jlimit (0, numSamples - p.frameSize, i * p.hopSamples - p.frameSize / 2);
         const float* frame = mono + start;
 
         // -- Frame RMS in dBFS ------------------------------------------------

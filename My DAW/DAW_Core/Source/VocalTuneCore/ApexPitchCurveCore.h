@@ -8,7 +8,7 @@
 //
 //  Threading: pure offline. Called from the render worker, never the audio
 //             thread. Output curve is then consumed sample-by-sample by
-//             SignalSmith Stretch in ApexTuneRenderCore (Phase 4).
+//             the Evo pitch shifter in ApexTuneRenderCore.
 //
 //  Math model -- the key piece. Per voiced sample inside a note:
 //
@@ -31,11 +31,11 @@
 //                            targetMidi   + preservedOffset(t),
 //                            correctionAmount)
 //
-//      Pitch ratio (what SignalSmith consumes):
+//      Pitch ratio (applied by the shifter):
 //          ratio(t) = 2 ^ ((tgtMidi(t) - detectedMidi_at_t) / 12)
 //                   = midiToHz(tgtMidi(t)) / detectedF0(t)
 //
-//  Unvoiced / outside-any-note samples get ratio = 1.0 (pass-through dry).
+//  A missed pitch observation inside a note keeps the manual edit.
 //
 //  Output curve is sampled at a "control rate" (e.g., 1 value per N audio
 //  samples, default N = hopSamples from analysis). The renderer linearly
@@ -67,12 +67,13 @@ public:
     {
         float ratio       = 1.0f;  // multiply source F0 by this
         float targetMidi  = 0.0f;  // for diagnostics / UI overlay
-        bool  voiced      = false; // false = pass-through region
+        bool  voiced      = false; // valid pitch observation
+        float periodHz    = 0.0f; // source period guide, also present on untracked note frames
     };
 
     static float editedMidi(const ApexTuneNote& note, float detected, float drift, int64_t sample)
     {
-        if (note.sibilantProtected || !note.voiced) return detected;
+        if (!note.voiced) return detected;
         const float variation = detected - note.detectedMidi - drift;
         const float target = note.targetMidi + drift * note.driftAmount + variation * note.modulationAmount + note.contourOffsetAt(sample);
         return detected + note.correctionAmount * (target - detected);

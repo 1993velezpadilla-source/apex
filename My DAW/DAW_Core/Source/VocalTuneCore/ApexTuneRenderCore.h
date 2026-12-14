@@ -1,24 +1,6 @@
-// =============================================================================
-//  ApexTuneRenderCore.h
-//  Renders tuned audio from source + analysis + notes via SignalSmith Stretch.
-//
-//  Drop-in: Source/VocalTuneCore/ApexTuneRenderCore.h
-//  Depends on: ApexTuneTypes.h, ApexSibilantDetectorCore.h, JUCE.
-//              .cpp also depends on ApexPitchCurveCore, ApexFormantCore,
-//              and SignalSmith Stretch.
-//  Touches:    nothing else in the APEX codebase.
-//
-//  Threading: offline only. Call from a background worker. Allocates freely.
-//             NEVER call from the audio thread. The returned audio buffer is
-//             then either cached and read by the audio thread, or written
-//             directly to disk during export.
-//
-//  Output: mono float buffer, sample-aligned with the input (same length,
-//          same sample rate). Voiced regions are SignalSmith-stretched per
-//          the pitch curve; sibilant regions are crossfaded to the dry
-//          source; per-note gainDb is applied via the gain curve.
-// =============================================================================
-
+// Offline clip renderer. The Evo pitch shifter follows the graphical note
+// curve. Formant shaping and note gain operate on its sample-aligned output.
+// Playback and export read the resulting mono buffer.
 #pragma once
 
 #include "ApexTuneTypes.h"
@@ -32,7 +14,6 @@ public:
     struct Params
     {
         int   processingBlockSize = 512;    // samples per SignalSmith call
-        float sibilantFadeMs      = 20.0f;  // raised-cosine ramp at sibilant edges
         bool  preserveFormants    = true;   // drive SignalSmith formant control
     };
 
@@ -50,7 +31,7 @@ public:
     //   sampleRate    Source sample rate.
     //   analysis      YIN analysis (frames + hop + sample rate).
     //   notes         Edited notes (targetMidi, knobs, etc.).
-    //   sibilants     Sibilant/breath regions to pass through dry.
+    //   sibilants     Candidate unpitched regions used to identify articulation between edits.
     //   params        Tunables.
     //
     // Returns Result with audio buffer + success flag.

@@ -1445,6 +1445,89 @@ public:
 
 static TrackCreationInputTests trackCreationInputTests;
 
+class VocalTunePlaybackSourceTests final : public juce::UnitTest
+{
+public:
+    VocalTunePlaybackSourceTests()
+        : juce::UnitTest("vocaltune.playback.single.source", "APEX.Arrangement") {}
+
+    void runTest() override
+    {
+        beginTest("The real playback callback replaces the original clip with the committed tune");
+        constexpr int samples = 8192;
+        const auto file = writeStereoWav(.25f, .25f, samples, "vocal_tune_source");
+        struct FileCleanup
+        {
+            juce::File file;
+            ~FileCleanup() { file.getParentDirectory().deleteRecursively(); }
+        } cleanup{file};
+        expect(file.existsAsFile());
+        if (!file.existsAsFile()) return;
+
+        EngineHarness h;
+        auto* track = h.addTrack("Tuned vocal");
+        auto* clip = h.clips.createAudioClip("Original voice", file);
+        expect(track != nullptr && clip != nullptr);
+        if (!track || !clip) return;
+        const auto loaded = h.audioFiles.loadForClip(clip->getID(), file, true);
+        expect(loaded.success);
+        if (!loaded.success) return;
+        clip->setTrackID(track->getID());
+        clip->setPlaylistId("main");
+        clip->setPlaylistAudible(true);
+        clip->setStartPosition(0);
+        clip->setLength(samples);
+        clip->setSourceStartSample(0);
+        clip->setSourceEndSample(samples);
+
+        struct Adapter final : apex::vocaltune::IApexTuneEngineAdapter
+        {
+            apex::vocaltune::ApexTuneAudioPayload loadClipMonoAudio(const juce::String&) override { return {}; }
+            void scheduleBackgroundJob(std::function<void()>) override {}
+            void postToMessageThread(std::function<void()>) override {}
+            void showEditorWindow(std::unique_ptr<juce::Component>, const juce::String&) override {}
+            void markProjectDirty() override {}
+            void showError(const juce::String&, const juce::String&) override {}
+        } adapter;
+        apex::vocaltune::ApexTuneIntegrationCore tune(adapter);
+        apex::vocaltune::ApexTuneIntegrationCore::EditSnapshot snapshot;
+        snapshot.state.clipId = clip->getID();
+        snapshot.state.analyzed = true;
+        snapshot.state.renderVersion = 1;
+        apex::vocaltune::ApexTuneNote note;
+        note.startSample = 0;
+        note.endSample = samples;
+        note.voiced = true;
+        snapshot.state.notes.push_back(note);
+        snapshot.render = {std::make_shared<const std::vector<float>>(samples, -.25f), 44100.0};
+        snapshot.cachedRenderVersion = 1;
+        h.engine.setVocalTuneIntegration(&tune);
+
+        juce::AudioBuffer<float> output(2, 512);
+        tune.restoreClipState(clip->getID(), snapshot.state);
+        h.transport.play();
+        for (int block = 0; block < 6; ++block) h.processInto(output);
+        expect(std::abs(output.getSample(0, 256)) < .01f,
+            "An edited vocal awaiting its render must not play the original voice");
+
+        expect(tune.restoreEditSnapshot(clip->getID(), snapshot));
+        for (int block = 0; block < 6; ++block) h.processInto(output);
+        const float tuned = output.getSample(0, 256);
+        expect(tuned < -.1f, "The committed tune replaces the positive original in actual playback");
+
+        tune.setBypassedForClip(clip->getID(), true);
+        h.transport.seekFromEditor(0);
+        for (int block = 0; block < 6; ++block) h.processInto(output);
+        const float original = output.getSample(0, 256);
+        expect(original > .1f, "Bypass restores the original source");
+        expectWithinAbsoluteError(tuned, -original, .02f,
+            "A remaining dry contribution must not weaken the committed tuned source");
+        h.transport.stop();
+        h.engine.setVocalTuneIntegration(nullptr);
+    }
+};
+static VocalTunePlaybackSourceTests vocalTunePlaybackSourceTests;
+
 // Separate arrangement category so the focused playlist CI exercises the
 // production routing callback, not merely the detached shadow renderer.
 class PlaylistLiveCallbackProofTests final : public juce::UnitTest

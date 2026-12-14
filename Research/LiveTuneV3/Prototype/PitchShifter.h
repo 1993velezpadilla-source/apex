@@ -9,8 +9,9 @@ enum class TransportProfile { Standard25ms, Experimental20ms };
 // No heap allocations. Caller serializes configuration and audio processing.
 // Optional per-sample research observation of the interpolation tap centers.
 struct DelayObservation { double primary=0, secondary=0, secondaryWeight=0; };
-class PitchShifter {
-    static constexpr int capacity=8192;
+template<int maxRate>
+class PitchShifterAtRate {
+    static constexpr int capacity=8192 * ((maxRate + 95999) / 96000);
     std::array<float,capacity> history{};
     int write=0, nominal=0, fadePos=0, fadeLength=0, filled=0;
     bool localAlignment=true;
@@ -75,10 +76,10 @@ class PitchShifter {
     }
 public:
     // Research A/B selection, fixed at construction; default remains aligned.
-    PitchShifter() noexcept = default;
-    explicit PitchShifter(bool align) noexcept : localAlignment(align) {}
+    PitchShifterAtRate() noexcept = default;
+    explicit PitchShifterAtRate(bool align) noexcept : localAlignment(align) {}
     bool prepare(double rate,TransportProfile profile=TransportProfile::Standard25ms) noexcept {
-        if(!std::isfinite(rate)||rate<8000||rate>96000) return false;
+        if(!std::isfinite(rate)||rate<8000||rate>maxRate) return false;
         if(profile!=TransportProfile::Standard25ms&&profile!=TransportProfile::Experimental20ms)return false;
         sr=rate; nominal=int(std::round(sr*(profile==TransportProfile::Standard25ms?.025:.020)));
         delay=other=nominal; period=sr/220;
@@ -127,6 +128,7 @@ public:
         return std::isfinite(y)?float(std::clamp(y,-double(std::numeric_limits<float>::max()),double(std::numeric_limits<float>::max()))):0;
     }
 };
+using PitchShifter = PitchShifterAtRate<96000>;
 class VocalCorrectionPrototype {
     CorrectionController controller;
     PitchShifter shifter;

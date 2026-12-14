@@ -143,6 +143,14 @@ public:
         displayed_ = actual;
     }
 
+    // A relative drag on the clip zoom tool doubles the time scale per 96
+    // logical pixels. Use the press scale so event coalescing cannot compound it.
+    static double clipDragScale(double pressScale, int verticalTravel) noexcept
+    {
+        return std::clamp(pressScale * std::exp2(std::clamp(-verticalTravel / 96., -12., 12.)),
+                          minPixelsPerSecond, maxPixelsPerSecond);
+    }
+
     static double wheelFactor(double delta) noexcept
     {
         return std::isfinite(delta) ? std::pow(1.2, 2.0 * std::clamp(delta, -20.0, 20.0)) : 1.0;
