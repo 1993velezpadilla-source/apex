@@ -4439,7 +4439,7 @@ private:
 
             // Edits without a committed render are pending. A dry fallback
             // would play the original voice while the user expects the tune.
-            if (tuned.renderRequired && !useTunedAudio) continue;
+            if (tuned.renderRequired && !useTunedAudio) return;
 
             if (useTunedAudio || (srcBuf != nullptr && srcBuf->getNumSamples() > 0))
             {
