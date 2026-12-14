@@ -2530,6 +2530,10 @@ private:
                 if (safe && safe->clip_ && safe->clip_->getID() == id)
                     safe->openClipVocalTune();
             };
+        // The floating panel is always-on-top. Hide it immediately before the
+        // modal picker opens so neither it nor its cable covers the first result.
+        hideFxFloatingPanel();
+        if (fxFloatingPanel_) fxFloatingPanel_->setVisible(false);
         DAW::PluginPickerSheet::show(*this,catalog,[safe,expectedClip](const juce::PluginDescription& description){
             if(!safe||safe->clip_!=expectedClip||!safe->onOpenClipRegionPlugin)return;
             safe->onOpenClipRegionPlugin(*safe->clip_,description);
