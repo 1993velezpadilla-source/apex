@@ -616,6 +616,59 @@ public:
             adapter.host.reset();
         }
 
+        beginTest("One track piano roll spans intro, silence and reversed trimmed outro, with independent edits");
+        {
+            constexpr int rate=8000;
+            const TuneTrackClip intro{"intro","Intro",0,8}, outro{"outro","Outro",108.4,9.5};
+            ApexTuneTrackView view({intro,outro},"intro");
+            view.setSize(1000,480); view.setVisible(true);
+            auto makeTake=[&](const TuneTrackClip& take, float midi,int64_t start,int64_t end) {
+                ApexTuneClipState clip; ApexTuneNote n;
+                n.startSample=start; n.endSample=end; n.voiced=true; n.detectedMidi=n.targetMidi=midi;
+                clip.notes={n};
+                return std::make_unique<ApexTuneSessionCore>(take.id,juce::File{},std::vector<float>(rate*14),rate,
+                    ApexTuneAnalysis{},std::vector<ApexSibilantRegion>{},clip);
+            };
+            view.received(1,makeTake(outro,65,rate*4,rate*8),
+                          {867200,76000,rate*2,rate*11+rate/2,1.,true});
+            view.received(0,makeTake(intro,60,rate,rate*6),{0,64000,0,64000,1.,false});
+            auto* a=view.current(); auto* b=view.traceAt(1);
+            const auto bitmap=a->createComponentSnapshot(a->getLocalBounds());
+            const auto introPoint=juce::Point<float>{a->sampleToX(rate*3),a->midiToY(60)};
+            const auto outroPoint=juce::Point<float>{b->sampleToX(rate*6),b->midiToY(65)};
+            expectWithinAbsoluteError(outroPoint.x,(float)((108.4+5.5)/117.9*a->getWidth()),.1f);
+            expectEquals((int)b->xToSample(outroPoint.x),rate*6);
+            const auto gap=bitmap.getPixelAt(a->getWidth()/2,(int)outroPoint.y);
+            expect(bitmap.getPixelAt((int)introPoint.x,(int)introPoint.y)!=gap);
+            expect(bitmap.getPixelAt((int)outroPoint.x,(int)outroPoint.y)!=gap);
+            expect(!a->insideTake(a->getWidth()/2.f) && !b->insideTake(a->getWidth()/2.f));
+            const auto start=view.getLocalPoint(a,outroPoint);
+            expect(view.getComponentAt(start.toInt())==&view);
+            auto eventAt=[&](juce::Point<float> at,juce::Point<float> down) {
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),at,
+                    juce::ModifierKeys::leftButtonModifier,1,0,0,0,0,&view,&view,
+                    juce::Time(),down,juce::Time(),1,at!=down);
+            };
+            view.mouseDown(eventAt(start,start)); view.mouseDrag(eventAt(start.translated(0,-24),start));
+            view.mouseUp(eventAt(start.translated(0,-24),start));
+            expect(view.active==1 && b->viewStartFrac_==0 && b->viewEndFrac_==1);
+            expect(view.slots[1].session->getState().notes[0].targetMidi>65);
+            expectEquals(view.slots[0].session->getState().notes[0].targetMidi,60.f);
+            view.focusClip("outro");
+            expect(b->viewStartFrac_>.90f && b->insideTake(b->getWidth()*.5f));
+            const auto thumb=view.getLocalPoint(b,b->getScrollbarThumbBounds().getCentre());
+            const auto middle=thumb.translated(-b->getWidth()*.46f,0);
+            view.mouseDown(eventAt(thumb,thumb)); view.mouseDrag(eventAt(middle,thumb)); view.mouseUp(eventAt(middle,thumb));
+            const auto gapTime=b->rulerSampleAt(b->getWidth()*.5f);
+            expect(gapTime>rate*45 && gapTime<rate*85 && !b->insideTake(b->getWidth()*.5f));
+            int64_t seek=-1; b->onSeek=[&](int64_t t){ seek=t; };
+            const auto rulerPoint=view.getLocalPoint(b,juce::Point<float>(b->getWidth()*.5f,5.f));
+            view.mouseDown(eventAt(rulerPoint,rulerPoint)); view.mouseUp(eventAt(rulerPoint,rulerPoint));
+            expectEquals(seek,gapTime);
+            view.focusClip("intro"); expect(a->insideTake(a->getWidth()*.5f));
+            expectEquals(view.slots[1].session->getState().notes[0].startSample,(int64_t)rate*4);
+        }
+
         beginTest("A note held at each piano-roll edge keeps moving and stays within the source");
         for (const auto edge : {juce::Point<float>{0,130},{500,130},{250,(float)ruler},{250,273}})
         {

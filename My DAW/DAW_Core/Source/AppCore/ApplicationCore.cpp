@@ -257,21 +257,40 @@ namespace
         void seekInClip(const juce::String& id, double sr, int64_t samples, int64_t at) override
         {
             const auto map = timeline(id,sr,samples);
-            auto& transport = owner_.getTransport();
-            if (!map.length || transport.isRecording()) return;
+            if (map.length) seekProject(map.toProject(at));
+        }
+
+        void seekProject(int64_t at) override
+        {
+            auto& transport=owner_.getTransport();
+            if (transport.isRecording()) return;
             owner_.tuneAudition().stop();
-            transport.seekFromEditor(map.toProject(at));
+            transport.seekFromEditor(at);
         }
 
         void loopInClip(const juce::String& id, double sr, int64_t samples, apex::vocaltune::TuneLoopRange range) override
         {
             const auto map = timeline(id,sr,samples);
-            auto& transport = owner_.getTransport();
-            if (!map.length || transport.isRecording()) return;
-            if (range.first >= range.second) { transport.setLooping(false); return; }
-            auto a = map.toProject(range.first,true), b = map.toProject(range.second,true);
-            if (a > b) std::swap(a,b);
-            if (a == b) return;
+            if (!map.length) return;
+            if (range.first>=range.second) { loopProject({}); return; }
+            auto a=map.toProject(range.first,true), b=map.toProject(range.second,true);
+            if (a!=b) loopProject({std::min(a,b),std::max(a,b)});
+        }
+
+        apex::vocaltune::TuneLoopRange projectLoop() const override
+        {
+            auto& transport=owner_.getTransport();
+            if (!transport.isLooping()) return {};
+            auto [a,b]=transport.getLoopRange();
+            return {a,b};
+        }
+
+        void loopProject(apex::vocaltune::TuneLoopRange range) override
+        {
+            auto& transport=owner_.getTransport();
+            if (transport.isRecording()) return;
+            const auto [a,b]=range;
+            if (a>=b) { transport.setLooping(false); return; }
             transport.setLoopRange(a,b);
             if (transport.getPosition() < a || transport.getPosition() >= b) transport.seekFromEditor(a);
             transport.setLooping(true);

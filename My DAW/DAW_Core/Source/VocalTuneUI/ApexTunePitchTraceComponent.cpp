@@ -292,7 +292,7 @@ bool ApexTunePitchTraceComponent::mergeSelectedNotes()
 // -----------------------------------------------------------------------------
 int ApexTunePitchTraceComponent::findEdgeAt (juce::Point<float> p, bool& isLeft) const
 {
-    if (state_ == nullptr) return -1;
+    if (state_ == nullptr || !insideTake(p.x)) return -1;
     constexpr float kEdgeZone = 7.0f;   // pixels
 
     for (int i = (int) state_->notes.size() - 1; i >= 0; --i)
@@ -353,21 +353,46 @@ float ApexTunePitchTraceComponent::yToMidi (float y) const noexcept
     return topMidi - frac * (topMidi - botMidi);
 }
 
-float ApexTunePitchTraceComponent::sampleToX (int64_t s) const noexcept
+double ApexTunePitchTraceComponent::axisFraction(int64_t source) const noexcept
 {
-    if (sourceLen_ <= 0 || getWidth() <= 0) return 0.0f;
-    const double fullFrac = juce::jlimit (0.0, 1.0, (double) s / (double) sourceLen_);
-    const double visible = juce::jmax (0.001, (double) viewEndFrac_ - (double) viewStartFrac_);
-    const double frac = (fullFrac - (double) viewStartFrac_) / visible;
-    return (float) ((double) getWidth() * frac);
+    if (trackSeconds_ <= 0) return (double)source / juce::jmax(1,sourceLen_);
+    const double offset = rulerMap_.reverse ? rulerMap_.sourceEnd-source : source-rulerMap_.sourceBegin;
+    return (rulerStartSeconds_ + offset / (rulerMap_.sourcePerSample * projectRate())) / trackSeconds_;
 }
 
-int64_t ApexTunePitchTraceComponent::xToSample (float x) const noexcept
+float ApexTunePitchTraceComponent::sampleToX(int64_t source) const noexcept
 {
-    if (sourceLen_ <= 0 || getWidth() <= 0) return 0;
-    const double visible = juce::jmax (0.001, (double) viewEndFrac_ - (double) viewStartFrac_);
-    const double frac = juce::jlimit (0.0, 1.0, (double) viewStartFrac_ + ((double) x / (double) getWidth()) * visible);
-    return (int64_t) (frac * (double) sourceLen_);
+    return (float)((axisFraction(source)-viewStartFrac_) * getWidth()
+                    / std::max(1.e-10, (double)viewEndFrac_-viewStartFrac_));
+}
+
+int64_t ApexTunePitchTraceComponent::xToSample(float x) const noexcept
+{
+    const double frac = viewStartFrac_ + (double)x / juce::jmax(1,getWidth()) * (viewEndFrac_-viewStartFrac_);
+    if (trackSeconds_ <= 0) return (int64_t)(juce::jlimit(0.,1.,frac)*sourceLen_);
+    const double offset = (frac*trackSeconds_-rulerStartSeconds_) * projectRate() * rulerMap_.sourcePerSample;
+    return std::llround(juce::jlimit((double)rulerMap_.sourceBegin,(double)rulerMap_.sourceEnd,
+                        rulerMap_.reverse ? rulerMap_.sourceEnd-offset : rulerMap_.sourceBegin+offset));
+}
+
+bool ApexTunePitchTraceComponent::insideTake(float x) const
+{
+    if (trackSeconds_ <= 0) return true;
+    const double t = (viewStartFrac_ + x / juce::jmax(1,getWidth()) * (viewEndFrac_-viewStartFrac_))*trackSeconds_;
+    return t>=rulerStartSeconds_ && t<=rulerStartSeconds_+rulerDuration_;
+}
+
+int64_t ApexTunePitchTraceComponent::rulerSampleAt(float x) const noexcept
+{
+    if (trackSeconds_ <= 0) return xToSample(x);
+    const double f=viewStartFrac_ + (double)x/juce::jmax(1,getWidth())*(viewEndFrac_-viewStartFrac_);
+    return std::llround(juce::jlimit(0.,1.,f)*trackSeconds_*projectRate());
+}
+
+float ApexTunePitchTraceComponent::rulerSampleX(int64_t pos) const noexcept
+{
+    if (trackSeconds_<=0) return sampleToX(pos);
+    return (float)((pos/(trackSeconds_*projectRate())-viewStartFrac_)*getWidth()/(viewEndFrac_-viewStartFrac_));
 }
 
 juce::Rectangle<float> ApexTunePitchTraceComponent::getScrollbarThumbBounds() const noexcept
@@ -425,9 +450,9 @@ void ApexTunePitchTraceComponent::updateMarqueeSelection (bool additive)
     {
         const auto& n = state_->notes[(size_t) i];
         if (! n.voiced) continue;
-        const juce::Rectangle<float> rect (sampleToX (n.startSample),
+        const juce::Rectangle<float> rect (std::min(sampleToX(n.startSample),sampleToX(n.endSample)),
                                            midiToY ((float) n.targetMidi + 0.5f),
-                                           juce::jmax (1.0f, sampleToX (n.endSample) - sampleToX (n.startSample)),
+                                           juce::jmax (1.0f, std::abs(sampleToX(n.endSample)-sampleToX(n.startSample))),
                                            juce::jmax (1.0f, midiToY ((float) n.targetMidi - 0.5f) - midiToY ((float) n.targetMidi + 0.5f)));
         if (marquee.intersects (rect) && std::find (newSelection.begin(), newSelection.end(), i) == newSelection.end())
             newSelection.push_back (i);
@@ -440,17 +465,17 @@ void ApexTunePitchTraceComponent::updateMarqueeSelection (bool additive)
 // -----------------------------------------------------------------------------
 int ApexTunePitchTraceComponent::findNoteAt (juce::Point<float> p, bool touch) const
 {
-    if (state_ == nullptr) return -1;
+    if (state_ == nullptr || !insideTake(p.x)) return -1;
 
     int nearest = -1;
     float best = 1.f;
     for (int i = (int)state_->notes.size() - 1; i >= 0; --i)
     {
         const auto& n = state_->notes[(size_t)i];
-        if (!n.voiced) continue;
+        if (!n.voiced || (trackSeconds_ > 0 && (n.endSample <= rulerMap_.sourceBegin || n.startSample >= rulerMap_.sourceEnd))) continue;
         const float x1 = sampleToX(n.startSample), x2 = sampleToX(n.endSample);
         const float top = midiToY(n.targetMidi + .5f), bottom = midiToY(n.targetMidi - .5f);
-        const float dx = std::max({x1 - p.x, 0.f, p.x - x2});
+        const float dx = std::max({std::min(x1,x2) - p.x, 0.f, p.x - std::max(x1,x2)});
         const float dy = std::max({top - p.y, 0.f, p.y - bottom});
         if (dx == 0 && dy == 0) return i;
         if (!touch) continue;
@@ -538,7 +563,7 @@ void ApexTunePitchTraceComponent::updatePinch()
     {
         return initial < 18.f ? 1.f : initial / juce::jmax(8.f, current);
     };
-    const float span = juce::jlimit(.02f, 1.f, pinchSpan_ * ratio(pinchSeparation_.x, std::abs(a.x - b.x)));
+    const float span = juce::jlimit(minimumSpan(), 1.f, pinchSpan_ * ratio(pinchSeparation_.x, std::abs(a.x - b.x)));
     viewStartFrac_ = juce::jlimit(0.f, 1.f - span, pinchAnchor_.x - span * centre.x / juce::jmax(1, getWidth()));
     viewEndFrac_ = viewStartFrac_ + span;
     const int rows = juce::jlimit(5, 128, juce::roundToInt(pinchRows_ * ratio(pinchSeparation_.y, std::abs(a.y - b.y))));
@@ -553,11 +578,11 @@ void ApexTunePitchTraceComponent::zoomTime(float factor)
     if (sourceLen_ > 0 && state_ && juce::isPositiveAndBelow(selectedNoteIndex_, (int)state_->notes.size()))
     {
         const auto& note = state_->notes[(size_t)selectedNoteIndex_];
-        const float centre = (float)((note.startSample + (note.endSample - note.startSample) * .5) / sourceLen_);
+        const float centre = (float)axisFraction(note.startSample+(note.endSample-note.startSample)/2);
         if (centre >= viewStartFrac_ && centre <= viewEndFrac_) anchor = centre;
     }
     const float relative = (anchor-viewStartFrac_)/previous;
-    const float span = juce::jlimit(0.02f, 1.f, previous * factor);
+    const float span = juce::jlimit(minimumSpan(), 1.f, previous * factor);
     viewStartFrac_ = juce::jlimit(0.f, 1.f - span, anchor - span * relative);
     viewEndFrac_ = viewStartFrac_ + span;
     repaint();
@@ -611,6 +636,63 @@ void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
     }
 
     // -------------------------------------------------------------------------
+    if (paintOtherTakes_) paintOtherTakes_(g,false);
+    paintNotes(g);
+    paintRuler(g);
+    if (playheadSample_ >= 0 && sourceLen_ > 0)
+    {
+        const float x = rulerSampleX (playheadSample_);
+        if (x >= 0.0f && x <= w)
+        {
+            g.setColour (Col::VocalTune::playhead());
+            g.drawVerticalLine ((int) std::round (x), 0.0f, h);
+        }
+    }
+
+    if (marqueeActive_)
+    {
+        const juce::Rectangle<float> marquee = juce::Rectangle<float>::leftTopRightBottom (
+            juce::jmin (marqueeStart_.x, marqueeCurrent_.x),
+            juce::jmin (marqueeStart_.y, marqueeCurrent_.y),
+            juce::jmax (marqueeStart_.x, marqueeCurrent_.x),
+            juce::jmax (marqueeStart_.y, marqueeCurrent_.y));
+        g.setColour (Col::VocalTune::noteSelectedRing().withAlpha (0.12f));
+        g.fillRect (marquee);
+        g.setColour (Col::VocalTune::noteSelectedRing().withAlpha (0.65f));
+        g.drawRect (marquee, 1.0f);
+    }
+
+    // Visible horizontal scrollbar / zoom locator
+    const auto thumb = getScrollbarThumbBounds();
+    g.setColour (Col::VocalTune::panelDivider().withAlpha (0.45f));
+    g.fillRoundedRectangle (juce::Rectangle<float> (0.0f, thumb.getY(), w, thumb.getHeight()), 3.0f);
+    g.setColour (Col::VocalTune::noteSelectedRing().withAlpha (0.55f));
+    g.fillRoundedRectangle (thumb, 3.0f);
+
+    if (renderInProgress_)
+    {
+        const juce::Rectangle<float> badge (w - 126.0f, 8.0f, 118.0f, 22.0f);
+        g.setColour (Col::VocalTune::toolbarBg().withAlpha (0.88f));
+        g.fillRoundedRectangle (badge, 5.0f);
+        g.setColour (Col::VocalTune::noteSlight());
+        g.drawRoundedRectangle (badge, 5.0f, 1.0f);
+        g.setColour (Col::VocalTune::text());
+        g.setFont (juce::Font (12.0f, juce::Font::plain));
+        g.drawText ("Rendering...", badge, juce::Justification::centred, false);
+    }
+}
+
+// -----------------------------------------------------------------------------
+void ApexTunePitchTraceComponent::paintNotes(juce::Graphics& g)
+{
+    const float w=(float)getWidth(), h=(float)getHeight();
+    juce::Graphics::ScopedSaveState clip(g);
+    if (trackSeconds_>0)
+    {
+        const auto a=sampleToX(rulerMap_.sourceBegin), b=sampleToX(rulerMap_.sourceEnd);
+        if (!g.reduceClipRegion(juce::Rectangle<float>(std::min(a,b),(float)rulerHeight,std::abs(b-a),
+                                                        std::max(0.f,h-rulerHeight)).getSmallestIntegerContainer())) return;
+    }
     // 4. Note blocks (color-coded by detected deviation, sibilant tint,
     //    selected ring).
     // -------------------------------------------------------------------------
@@ -640,10 +722,11 @@ void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
         for (size_t i = 0; i < state_->notes.size(); ++i)
         {
             const auto& n = state_->notes[i];
-            if (! n.voiced || n.endSample < xToSample(0) || n.startSample > xToSample(w)) continue;
+            if (!n.voiced || n.endSample <= std::min(xToSample(0),xToSample(w))
+                || n.startSample >= std::max(xToSample(0),xToSample(w))) continue;
 
-            const float x1   = sampleToX (n.startSample);
-            const float x2   = sampleToX (n.endSample);
+            const float x1 = std::min(sampleToX(n.startSample),sampleToX(n.endSample));
+            const float x2 = std::max(sampleToX(n.startSample),sampleToX(n.endSample));
             const float ytop = midiToY ((float) n.targetMidi + 0.5f);
             const float ybot = midiToY ((float) n.targetMidi - 0.5f);
             const juce::Rectangle<float> rect (x1, ytop,
@@ -671,8 +754,8 @@ void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
                 g.setColour(juce::Colours::white.withAlpha(.27f));
                 for (int x = std::max(0, (int)x1); x < std::min(getWidth(), (int)std::ceil(x2)); x += 2)
                 {
-                    const auto peak = peaksBetween(std::max(n.startSample, xToSample((float)x)),
-                                                   std::min(n.endSample, xToSample((float)x + 2)));
+                    const auto a=xToSample((float)x), b=xToSample((float)x+2);
+                    const auto peak=peaksBetween(std::max(n.startSample,std::min(a,b)),std::min(n.endSample,std::max(a,b)));
                     g.drawVerticalLine(x, centre - radius * juce::jlimit(0.f,1.f,peak.second),
                                           centre - radius * juce::jlimit(-1.f,0.f,peak.first));
                 }
@@ -746,51 +829,8 @@ void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
         }
     }
 
-    paintRuler(g);
-    if (playheadSample_ >= 0 && sourceLen_ > 0)
-    {
-        const float x = sampleToX (playheadSample_);
-        if (x >= 0.0f && x <= w)
-        {
-            g.setColour (Col::VocalTune::playhead());
-            g.drawVerticalLine ((int) std::round (x), 0.0f, h);
-        }
-    }
-
-    if (marqueeActive_)
-    {
-        const juce::Rectangle<float> marquee = juce::Rectangle<float>::leftTopRightBottom (
-            juce::jmin (marqueeStart_.x, marqueeCurrent_.x),
-            juce::jmin (marqueeStart_.y, marqueeCurrent_.y),
-            juce::jmax (marqueeStart_.x, marqueeCurrent_.x),
-            juce::jmax (marqueeStart_.y, marqueeCurrent_.y));
-        g.setColour (Col::VocalTune::noteSelectedRing().withAlpha (0.12f));
-        g.fillRect (marquee);
-        g.setColour (Col::VocalTune::noteSelectedRing().withAlpha (0.65f));
-        g.drawRect (marquee, 1.0f);
-    }
-
-    // Visible horizontal scrollbar / zoom locator
-    const auto thumb = getScrollbarThumbBounds();
-    g.setColour (Col::VocalTune::panelDivider().withAlpha (0.45f));
-    g.fillRoundedRectangle (juce::Rectangle<float> (0.0f, thumb.getY(), w, thumb.getHeight()), 3.0f);
-    g.setColour (Col::VocalTune::noteSelectedRing().withAlpha (0.55f));
-    g.fillRoundedRectangle (thumb, 3.0f);
-
-    if (renderInProgress_)
-    {
-        const juce::Rectangle<float> badge (w - 126.0f, 8.0f, 118.0f, 22.0f);
-        g.setColour (Col::VocalTune::toolbarBg().withAlpha (0.88f));
-        g.fillRoundedRectangle (badge, 5.0f);
-        g.setColour (Col::VocalTune::noteSlight());
-        g.drawRoundedRectangle (badge, 5.0f, 1.0f);
-        g.setColour (Col::VocalTune::text());
-        g.setFont (juce::Font (12.0f, juce::Font::plain));
-        g.drawText ("Rendering...", badge, juce::Justification::centred, false);
-    }
 }
 
-// -----------------------------------------------------------------------------
 void ApexTunePitchTraceComponent::paintContour(juce::Graphics& g, size_t index, const ApexTuneNote& note)
 {
     if (!analysis_ || analysis_->frames.empty() || analysis_->hopSamples <= 0 || analysis_->sampleRate <= 0) return;
@@ -816,8 +856,9 @@ void ApexTunePitchTraceComponent::paintContour(juce::Graphics& g, size_t index, 
             contour.drift[(size_t)(i - first)] = prior;
         }
     }
-    const int left = std::max(first, (int)(xToSample(0) / hop) - 1);
-    const int right = std::min(end, (int)(xToSample((float)getWidth()) / hop) + 2);
+    const auto a=xToSample(0), b=xToSample((float)getWidth());
+    const int left = std::max(first,(int)(std::min(a,b)/hop)-1);
+    const int right = std::min(end,(int)(std::max(a,b)/hop)+2);
     juce::Path path;
     bool connected = false;
     float previousX = -2.f;
@@ -826,7 +867,7 @@ void ApexTunePitchTraceComponent::paintContour(juce::Graphics& g, size_t index, 
         const auto& frame = analysis_->frames[(size_t)i];
         if (!frame.voiced || frame.f0Hz < 30.f) { connected = false; continue; }
         const float x = sampleToX(std::max(note.startSample, (int64_t)i * hop));
-        if (connected && x < previousX + 1.f && i + 1 < right) continue;
+        if (connected && std::abs(x-previousX) < 1.f && i + 1 < right) continue;
         const float y = midiToY(ApexPitchCurveCore::editedMidi(note, hzToMidi(frame.f0Hz), contour.drift[(size_t)(i-first)], (int64_t)i * hop));
         if (connected) path.lineTo(x,y); else path.startNewSubPath(x,y);
         connected = true;
@@ -902,30 +943,40 @@ void ApexTunePitchTraceComponent::resized()
 // -----------------------------------------------------------------------------
 //  Mouse interaction.
 // -----------------------------------------------------------------------------
-void ApexTunePitchTraceComponent::paintRuler(juce::Graphics& g)
+void ApexTunePitchTraceComponent::paintWave(juce::Graphics& g)
 {
-    g.setColour(juce::Colour(0xff201b2a));
-    g.fillRect(0,0,getWidth(),rulerHeight);
-    if (!sourceLen_ || sourceSr_ <= 0 || getWidth() <= 0) return;
     if (sourceAudio_ != nullptr)
     {
         g.setColour(Col::VocalTune::waveform().withAlpha(.55f));
         for (int x = 0; x < getWidth(); x += 2)
         {
-            const auto peak = peaksBetween(xToSample((float)x), xToSample((float)x + 2.f));
+            if (!insideTake((float)x)) continue;
+            const auto a=xToSample((float)x), b=xToSample((float)x+2);
+            const auto peak=peaksBetween(std::min(a,b),std::max(a,b));
             g.drawVerticalLine(x, 23.f - 6.f * juce::jlimit(0.f, 1.f, peak.second),
                                   23.f - 6.f * juce::jlimit(-1.f, 0.f, peak.first));
         }
     }
+}
+
+void ApexTunePitchTraceComponent::paintRuler(juce::Graphics& g)
+{
+    g.setColour(juce::Colour(0xff201b2a));
+    g.fillRect(0,0,getWidth(),rulerHeight);
+    if (!sourceLen_ || sourceSr_ <= 0 || getWidth() <= 0) return;
+    if (paintOtherTakes_) paintOtherTakes_(g,true);
+    paintWave(g);
     const auto span = dragMode_ == DragMode::Ruler && rulerStart_ != rulerEnd_
         ? std::make_pair(std::min(rulerStart_,rulerEnd_),std::max(rulerStart_,rulerEnd_)) : loopRange_;
     if (span.second > span.first)
     {
-        const auto x = sampleToX(span.first), end = sampleToX(span.second);
+        const auto x = rulerSampleX(span.first), end = rulerSampleX(span.second);
         g.setColour(juce::Colour(0xff594366)); g.fillRect(x,0.f,end-x,(float)rulerHeight);
         g.setColour(juce::Colour(0xffdb99dc)); g.fillRect(x,0.f,end-x,2.f);
     }
-    const double start = xToSample(0)/sourceSr_, end = xToSample((float)getWidth())/sourceSr_;
+    const bool track=trackSeconds_>0;
+    const double rate=track ? projectRate() : sourceSr_;
+    const double start=rulerSampleAt(0)/rate, end=rulerSampleAt((float)getWidth())/rate;
     const double nominal = std::max(.001, (end-start)*76.0/getWidth());
     const double decade = std::pow(10.0,std::floor(std::log10(nominal)));
     const double unit = nominal / decade;
@@ -933,17 +984,17 @@ void ApexTunePitchTraceComponent::paintRuler(juce::Graphics& g)
     g.setFont(juce::Font(juce::FontOptions(11.f)));
     for (double t = std::ceil(start/step)*step; t <= end; t += step)
     {
-        const int x = juce::roundToInt(sampleToX(std::llround(t*sourceSr_)));
+        const int x = juce::roundToInt(rulerSampleX(std::llround(t*rate)));
         g.setColour(juce::Colour(0xff777080)); g.drawVerticalLine(x,rulerHeight-7,rulerHeight);
         g.setColour(juce::Colour(0xffd7cedf));
-        const double display = rulerMap_.length > 0
+        const double display = !track && rulerMap_.length > 0
             ? rulerStartSeconds_ + (rulerMap_.toProject(std::llround(t*sourceSr_),true)-rulerMap_.projectStart)
                 * rulerDuration_/rulerMap_.length : t;
         g.drawText(juce::String(display,rulerMap_.length > 0 ? 2 : step < .1 ? 2 : step < 1 ? 1 : 0)+"s", x+4,3,68,18,juce::Justification::centredLeft);
     }
     if (playheadSample_ >= 0)
     {
-        const float x = sampleToX(playheadSample_);
+        const float x = rulerSampleX(playheadSample_);
         if (x >= 0.f && x <= getWidth())
         {
             g.setColour(Col::VocalTune::playhead());
@@ -965,7 +1016,12 @@ void ApexTunePitchTraceComponent::toggleLoop()
             const auto& n = state_->notes[(size_t)index];
             a = std::min(a,n.startSample); b = std::max(b,n.endSample);
         }
-    if (a >= b) { a = xToSample(0); b = xToSample((float)getWidth()); }
+    if (a >= b) { a = rulerSampleAt(0); b = rulerSampleAt((float)getWidth()); }
+    else if (trackSeconds_>0)
+    {
+        a=rulerMap_.toProject(a,true); b=rulerMap_.toProject(b,true);
+        if (a>b) std::swap(a,b);
+    }
     if (a < b) onLoop({a,b});
 }
 
@@ -985,7 +1041,7 @@ void ApexTunePitchTraceComponent::beginPointerEdit(const juce::MouseEvent& e, bo
     if (e.position.y < rulerHeight && sourceLen_ > 0)
     {
         dragMode_ = DragMode::Ruler;
-        rulerStart_ = rulerEnd_ = xToSample(e.position.x);
+        rulerStart_ = rulerEnd_ = rulerSampleAt(e.position.x);
         return;
     }
     const float touchMargin = touch ? 7.f : 0.f;
@@ -1007,7 +1063,7 @@ void ApexTunePitchTraceComponent::beginPointerEdit(const juce::MouseEvent& e, bo
         return;
     }
     if (e.mods.isMiddleButtonDown() || tool_ == Tool::pan || (!boxSelection_ && tool_ != Tool::select
-        && hitNote < 0 && tool_ != Tool::contour))
+        && hitNote < 0 && (tool_ != Tool::contour || !insideTake(e.position.x))))
     {
         beginPan(e.position);
         return;
@@ -1235,7 +1291,7 @@ void ApexTunePitchTraceComponent::dragPointerEdit(const juce::MouseEvent& e, boo
     scrollAtDragEdge(e);
     if (dragMode_ == DragMode::Ruler)
     {
-        if (std::abs(e.position.x-e.mouseDownPosition.x) >= 6.f) rulerEnd_ = xToSample(e.position.x);
+        if (std::abs(e.position.x-e.mouseDownPosition.x) >= 6.f) rulerEnd_ = rulerSampleAt(e.position.x);
         repaint();
         return;
     }
@@ -1538,13 +1594,13 @@ void ApexTunePitchTraceComponent::mouseWheelMove (const juce::MouseEvent& e,
         return;
     }
 
-    const float visible = juce::jlimit (0.02f, 1.0f, viewEndFrac_ - viewStartFrac_);
+    const float visible = juce::jlimit (minimumSpan(), 1.0f, viewEndFrac_ - viewStartFrac_);
     if (std::abs (wheel.deltaY) >= std::abs (wheel.deltaX))
     {
         const float mouseFrac = juce::jlimit (0.0f, 1.0f, e.position.x / (float) juce::jmax (1, getWidth()));
         const float anchor = viewStartFrac_ + mouseFrac * visible;
         const float zoomFactor = wheel.deltaY > 0.0f ? 0.82f : 1.22f;
-        const float newVisible = juce::jlimit (0.02f, 1.0f, visible * zoomFactor);
+        const float newVisible = juce::jlimit (minimumSpan(), 1.0f, visible * zoomFactor);
         viewStartFrac_ = anchor - mouseFrac * newVisible;
         viewEndFrac_ = viewStartFrac_ + newVisible;
     }
@@ -1566,8 +1622,8 @@ void ApexTunePitchTraceComponent::mouseWheelMove (const juce::MouseEvent& e,
         viewStartFrac_ -= over;
         viewEndFrac_ = 1.0f;
     }
-    viewStartFrac_ = juce::jlimit (0.0f, 0.98f, viewStartFrac_);
-    viewEndFrac_ = juce::jlimit (viewStartFrac_ + 0.02f, 1.0f, viewEndFrac_);
+    viewStartFrac_ = juce::jlimit (0.0f, 1.f-minimumSpan(), viewStartFrac_);
+    viewEndFrac_ = juce::jlimit (viewStartFrac_ + minimumSpan(), 1.0f, viewEndFrac_);
     repaint();
 }
 

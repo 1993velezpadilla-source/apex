@@ -70,6 +70,7 @@ public:
     bool keyPressed (const juce::KeyPress& key) override;
 
 private:
+    friend class ApexTuneTrackView;
     APEX::SpaceUI::LookAndFeel skin_;
     class TransportButton : public juce::TextButton
     {

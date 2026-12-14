@@ -170,8 +170,10 @@ void ApexTuneIntegrationCore::openEditorForTrack(const juce::String& trackId, st
                 auto& editor = session->getEditor();
                 editor.onCloseEditor = [safe] { if (safe && safe->dismiss) safe->dismiss(); };
                 map = adapter_.timeline(take.id,session->getSampleRate(),(int64_t)session->getMono().size());
-                if (map.length > 0 && take.durationSeconds > 0)
-                    editor.setProjectTime(map,take.startSeconds,take.durationSeconds);
+                editor.setTransportPositionProvider([this] { return adapter_.getTransportSamplePosition(); });
+                editor.onSeek=[this](int64_t at) { adapter_.seekProject(at); };
+                editor.onLoop=[this](TuneLoopRange range) { adapter_.loopProject(range); };
+                editor.readLoop=[this] { return adapter_.projectLoop(); };
             }
             safe->received(i,std::move(session),map);
         }, [safe] { return safe && safe->acceptsSessions(); });

@@ -131,6 +131,18 @@ private:
     std::pair<int64_t,int64_t> loopRange_{};
     int64_t rulerStart_ = 0, rulerEnd_ = 0;
     int tappedNote_ = -1;
+    friend class ApexTuneTrackView;
+    // View fractions measure the whole arrangement in track mode and the PCM in clip mode.
+    double trackSeconds_ = 0;
+    double axisFraction(int64_t source) const noexcept;
+    int64_t rulerSampleAt(float x) const noexcept;
+    float rulerSampleX(int64_t pos) const noexcept;
+    double projectRate() const { return rulerMap_.length / rulerDuration_; }
+    float minimumSpan() const { return trackSeconds_>0 ? (float)std::min(.02,.12/trackSeconds_) : .02f; }
+    bool insideTake(float x) const;
+    void paintNotes(juce::Graphics&);
+    void paintWave(juce::Graphics&);
+    std::function<void(juce::Graphics&,bool wave)> paintOtherTakes_;
     TuneTimeline rulerMap_;
     double rulerStartSeconds_=0, rulerDuration_=0;
     void paintRuler(juce::Graphics&);

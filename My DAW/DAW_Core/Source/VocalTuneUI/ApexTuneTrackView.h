@@ -56,7 +56,7 @@ public:
     void focusClip(const juce::String& id)
     {
         for (size_t i=0; i<slots.size(); ++i)
-            if (slots[i].take.id == id) { active=i; updateEditor(); revealActive(); return; }
+            if (slots[i].take.id == id) { activate(i,true); return; }
     }
     std::function<void()> dismiss;
     void setNewCount(int count)
@@ -73,8 +73,78 @@ public:
         slot.sourceMap = map;
         slot.session = std::move(session);
         ++finished;
-        if (slot.session) addChildComponent(slot.session->getEditor());
+        if (slot.session)
+        {
+            auto& editor=slot.session->getEditor();
+            auto& trace=*editor.pitchTrace_;
+            if (slot.sourceMap.length <= 0 && slot.take.durationSeconds > 0)
+            {
+                const int64_t n=(int64_t)slot.session->getMono().size();
+                const double sr=slot.session->getSampleRate();
+                const int64_t length=std::max<int64_t>(1,std::llround(slot.take.durationSeconds*sr));
+                slot.sourceMap={std::llround(slot.take.startSeconds*sr),length,0,n,(double)n/length,false};
+            }
+            if (slot.sourceMap.length>0 && slot.take.durationSeconds>0)
+            {
+                trace.setProjectTime(slot.sourceMap,slot.take.startSeconds,slot.take.durationSeconds);
+                trace.trackSeconds_=endSeconds;
+            }
+            trace.viewStartFrac_=0; trace.viewEndFrac_=1;
+            trace.paintOtherTakes_=[this,index](juce::Graphics& g,bool wave) { paintNeighbours(index,g,wave); };
+            // The track receives gestures in the plot, even when the first tap hands
+            // editing to another clip. Buttons, handles in popovers and menus keep their input.
+            trace.setInterceptsMouseClicks(false,false);
+            editor.setInterceptsMouseClicks(false,true);
+            addChildComponent(editor);
+        }
+        if (slots[active].finished && !current())
+        {
+            for (size_t i=0; i<slots.size(); ++i)
+                if (traceAt(i)) { active=i; pendingJump=false; break; }
+        }
         updateEditor();
+        if (pendingJump && index==active && slot.session) jumpToActive();
+        else if (!userNavigated && current()) fitTrackPitch();
+        if (auto* trace=current()) trace->repaint();
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        auto* trace=current();
+        if (!trace) return;
+        auto p=e.getEventRelativeTo(trace).position;
+        if (!trace->getLocalBounds().contains(p.toInt())) return;
+        userNavigated=true;
+        if (trace->touches_.empty() && p.y>=Trace::rulerHeight && p.y<trace->getHeight()-13)
+        {
+            const size_t owner=ownerAt(p,e.source.isTouch());
+            if (owner!=active) activate(owner,false);
+        }
+        if (auto* target=current()) target->mouseDown(e.getEventRelativeTo(target));
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (auto* t=current()) t->mouseDrag(e.getEventRelativeTo(t));
+    }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (auto* t=current()) t->mouseUp(e.getEventRelativeTo(t));
+    }
+    void mouseDoubleClick(const juce::MouseEvent& e) override
+    {
+        if (auto* t=current()) t->mouseDoubleClick(e.getEventRelativeTo(t));
+    }
+    void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel) override
+    {
+        if (auto* t=current()) { userNavigated=true; t->mouseWheelMove(e.getEventRelativeTo(t),wheel); }
+    }
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        if (auto* t=current())
+        {
+            auto* under=traceAt(ownerAt(e.getEventRelativeTo(t).position,false));
+            if (under) { under->mouseMove(e.getEventRelativeTo(t)); setMouseCursor(under->getMouseCursor()); }
+        }
     }
 
     void resized() override
@@ -162,11 +232,125 @@ private:
                 const int d=std::max({0,b.getX()-e.x,e.x-b.getRight()});
                 if (d<distance) { nearest=(int)i; distance=d; }
             }
-            if (nearest>=0) { owner.active=(size_t)nearest; owner.updateEditor(); }
+            if (nearest>=0) owner.activate((size_t)nearest,true);
         }
     private:
         ApexTuneTrackView& owner;
     };
+    using Trace=ApexTunePitchTraceComponent;
+    Trace* traceAt(size_t i) const
+    {
+        return i<slots.size() && slots[i].session ? slots[i].session->getEditor().pitchTrace_.get() : nullptr;
+    }
+    Trace* current() const { return traceAt(active); }
+
+    // Adjacent takes project their own source through the same camera. No audio
+    // or editable note state is concatenated across the silence between clips.
+    static void matchCamera(Trace& target,const Trace& src)
+    {
+        target.setSize(src.getWidth(),src.getHeight());
+        target.viewStartFrac_=src.viewStartFrac_;
+        target.viewEndFrac_=src.viewEndFrac_;
+        if (target.lowMidi_!=src.lowMidi_ || target.highMidi_!=src.highMidi_)
+            target.setMidiRange(src.lowMidi_,src.highMidi_);
+    }
+    void paintNeighbours(size_t index,juce::Graphics& g,bool wave)
+    {
+        auto* camera=traceAt(index);
+        if (!camera || index!=active) return;
+        const auto left=endSeconds*camera->viewStartFrac_, right=endSeconds*camera->viewEndFrac_;
+        for (size_t i=0;i<slots.size();++i)
+        {
+            const auto& take=slots[i].take;
+            if (i==index || take.startSeconds>right || take.startSeconds+take.durationSeconds<left) continue;
+            if (auto* t=traceAt(i))
+            {
+                matchCamera(*t,*camera);
+                if (wave) t->paintWave(g); else t->paintNotes(g);
+            }
+        }
+    }
+    size_t ownerAt(juce::Point<float> p,bool touch)
+    {
+        auto* camera=current();
+        if (!camera) return active;
+        if (camera->findNoteAt(p,touch)>=0) return active;
+        size_t fallback=active;
+        for (size_t i=0;i<slots.size();++i)
+        {
+            auto* t=traceAt(i);
+            if (!t || i==active) continue;
+            const double time=endSeconds*(camera->viewStartFrac_+(double)p.x/juce::jmax(1,camera->getWidth())*
+                                          (camera->viewEndFrac_-camera->viewStartFrac_));
+            if (time<slots[i].take.startSeconds || time>slots[i].take.startSeconds+slots[i].take.durationSeconds) continue;
+            matchCamera(*t,*camera);
+            if (t->findNoteAt(p,touch)>=0) return i;
+            if (!camera->insideTake(p.x)) fallback=i;
+        }
+        return fallback;
+    }
+    void fitTrackPitch()
+    {
+        int low=127,high=0;
+        for (const auto& slot:slots) if (slot.session)
+            for (const auto& n:slot.session->getState().notes)
+                if (n.voiced && n.endSample>slot.sourceMap.sourceBegin && n.startSample<slot.sourceMap.sourceEnd)
+                {
+                    low=std::min(low,(int)std::floor(n.targetMidi));
+                    high=std::max(high,(int)std::ceil(n.targetMidi));
+                }
+        if (low<=high)
+        {
+            const int rows=juce::jlimit(12,127,high-low+6);
+            low=juce::jlimit(0,127-rows,(low+high-rows)/2);
+            current()->setMidiRange(low,low+rows);
+        }
+    }
+    void jumpToActive()
+    {
+        auto* t=current();
+        if (!t || endSeconds<=0) return;
+        const auto& take=slots[active].take;
+        const double span=juce::jlimit((double)t->minimumSpan(),1.,take.durationSeconds*1.05/endSeconds);
+        const double centre=(take.startSeconds+take.durationSeconds*.5)/endSeconds;
+        t->viewStartFrac_=(float)juce::jlimit(0.,1.-span,centre-span*.5);
+        t->viewEndFrac_=(float)(t->viewStartFrac_+span);
+        const auto& notes=slots[active].session->getState().notes;
+        int low=127, high=0;
+        for (const auto& n:notes)
+            if (n.voiced && n.endSample>t->rulerMap_.sourceBegin && n.startSample<t->rulerMap_.sourceEnd)
+            {
+                low=std::min(low,(int)std::floor(n.targetMidi));
+                high=std::max(high,(int)std::ceil(n.targetMidi));
+            }
+        if (low<=high && (low<t->lowMidi_ || high>t->highMidi_))
+        {
+            const int rows=juce::jlimit(12,127,high-low+6);
+            low=juce::jlimit(0,127-rows,(high+low-rows)/2);
+            t->setMidiRange(low,low+rows);
+        }
+        pendingJump=false;
+        t->repaint();
+    }
+    void activate(size_t i,bool jump)
+    {
+        if (i!=active && current() && traceAt(i))
+        {
+            auto& old=slots[active].session->getEditor();
+            auto& next=slots[i].session->getEditor();
+            next.controlsExpanded_=old.controlsExpanded_;
+            next.resized();
+            next.setTool(old.pitchTrace_->tool_);
+            if (next.pitchTrace_->boxSelection()!=old.pitchTrace_->boxSelection()) next.toggleBox();
+            matchCamera(*next.pitchTrace_,*old.pitchTrace_);
+        }
+        active=i;
+        userNavigated=true;
+        pendingJump=jump;
+        updateEditor();
+        if (jump) jumpToActive();
+        revealActive();
+    }
     juce::Rectangle<int> boundsFor(const Slot& s) const
     {
         return {juce::roundToInt(s.take.startSeconds*pixelsPerSecond),17+28*s.lane,
@@ -188,7 +372,7 @@ private:
         repaint();
     }
     std::vector<Slot> slots;
-    bool retired=false;
+    bool retired=false, userNavigated=false, pendingJump=false;
     size_t active=0;
     int lanes=1, finished=0;
     double endSeconds=0, pixelsPerSecond=36;

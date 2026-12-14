@@ -144,6 +144,9 @@ public:
                           const ApexTuneNote&, bool) {}
     virtual void endAudition(const std::shared_ptr<const std::vector<float>>&) {}
     virtual int64_t getClipPlayhead(const juce::String&, double, int64_t) const { return getTransportSamplePosition(); }
+    virtual void seekProject(int64_t) {}
+    virtual void loopProject(TuneLoopRange) {}
+    virtual TuneLoopRange projectLoop() const { return {}; }
     virtual void seekInClip(const juce::String&, double, int64_t, int64_t) {}
     virtual void loopInClip(const juce::String&, double, int64_t, TuneLoopRange) {}
     virtual TuneLoopRange clipLoop(const juce::String&, double, int64_t) const { return {}; }
