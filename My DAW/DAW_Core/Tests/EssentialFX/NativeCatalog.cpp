@@ -1,0 +1,69 @@
+#include "../../Source/PluginHostCore/ApexNativePluginFormat.h"
+#include <iostream>
+#include <stdexcept>
+
+int testEssentialNativeCatalog()
+{
+    using namespace APEX::EssentialFX;
+    int checks=0;
+    auto require=[&](bool good,const char* message){++checks;if(!good)throw std::runtime_error(message);};
+    juce::AudioPluginFormatManager manager;
+    manager.addFormat(std::make_unique<DAW::ApexNativePluginFormat>());
+    auto* format=manager.getFormat(0);
+    require(format!=nullptr,"unified native format missing");
+    require(manager.getNumFormats()==1&&format->getName()=="APEX Native","native format registered more than once");
+    juce::OwnedArray<juce::PluginDescription> catalog;
+    format->findAllTypesForFile(catalog,{});
+    require(catalog.size()==15,"native catalog must expose fifteen effects");
+    const char* legacy[]={"APEX::G10","APEX::ParametricEQ","APEX::Opto2A","APEX::PrecisionC3",
+        "APEX::BubblegumLimiter","APEX::PrecisionG","APEX::BubblegumDelay","APEX::ReverieReverb",
+        "APEX::LiveTuneV3","APEX::Preamp","APEX::DeEsser"};
+    for(int i=0;i<11;++i)require(catalog[i]->fileOrIdentifier==legacy[i],"existing native catalog order changed");
+    for(int i=0;i<catalog.size();++i)for(int j=i+1;j<catalog.size();++j)
+    {
+        require(catalog[i]->fileOrIdentifier!=catalog[j]->fileOrIdentifier,"duplicate native identifier");
+        require(catalog[i]->uniqueId!=catalog[j]->uniqueId,"duplicate native UID");
+    }
+    int index=11;
+    for(auto kind:{Kind::Wide,Kind::Flanger,Kind::DeClick,Kind::Chorus})
+    {
+        const auto& d=*catalog[index++];const auto& expected=profile(kind);
+        require(isDescription(d,kind),"appended native identity mismatch");
+        require(format->fileMightContainThisPluginType(d.fileOrIdentifier),"native identifier rejected");
+        require(format->doesPluginStillExist(d),"native identity not restorable");
+        require(format->getNameOfPluginFromIdentifier(d.fileOrIdentifier)==expected.name,"native name mismatch");
+        juce::String error;
+        auto instance=manager.createPluginInstance(d,48000,128,error);
+        require(instance!=nullptr,"real host manager cannot instantiate essential effect");
+        require(instance->getName()==expected.name,"host manager created wrong effect");
+        instance->prepareToPlay(48000,128);
+        require(instance->getLatencySamples()==(kind==Kind::DeClick?52:0),"host latency contract mismatch");
+        juce::AudioBuffer<float> buffer(2,128);juce::MidiBuffer events;
+        for(int block=0;block<8;++block)
+        {
+            for(int n=0;n<128;++n){const float v=.15f*float(std::sin(2*pi*440*(block*128+n)/48000));buffer.setSample(0,n,v);buffer.setSample(1,n,v);}
+            instance->processBlock(buffer,events);
+            for(int c=0;c<2;++c)for(int n=0;n<128;++n)require(std::isfinite(buffer.getSample(c,n)),"real host produced nonfinite output");
+        }
+        require(buffer.getMagnitude(0,128)>.01f,"real host effect muted valid audio");
+        std::unique_ptr<juce::AudioProcessorEditor> editor(instance->createEditor());
+        require(editor!=nullptr,"real host effect editor missing");
+        editor.reset();
+        juce::MemoryBlock state;instance->getStateInformation(state);
+        auto restored=manager.createPluginInstance(d,48000,128,error);
+        require(restored!=nullptr,"saved native identity did not reopen");
+        restored->setStateInformation(state.getData(),int(state.getSize()));
+        require(restored->getParameters().size()==instance->getParameters().size(),"host state parameter count changed");
+        for(int i=0;i<instance->getParameters().size();++i)
+            require(std::abs(restored->getParameters()[i]->getValue()-instance->getParameters()[i]->getValue())<1e-6f,"host state parameter changed");
+        auto bad=d;bad.uniqueId=0;
+        require(!format->doesPluginStillExist(bad),"foreign UID accepted as native effect");
+        require(manager.createPluginInstance(bad,48000,128,error)==nullptr,"factory accepted mismatched UID");
+        instance->releaseResources();
+    }
+    juce::String error;
+    auto hidden=manager.createPluginInstance(APEX::C4::C4NativePluginFormat::createC4Description(),48000,128,error);
+    require(hidden!=nullptr,"hidden legacy C4 no longer restorable");
+    std::cout<<"Unified native catalog: eleven existing identities preserved, four appended, real host DSP/state/editor PASS\n";
+    return checks;
+}

@@ -1,0 +1,13 @@
+click sr=44100 length=1 residual=2.06773e-08 count=1
+click sr=44100 length=3 residual=6.76205e-08 count=1
+click sr=44100 length=8 residual=3.40345e-07 count=1
+click sr=48000 length=1 residual=1.47488e-08 count=1
+click sr=48000 length=3 residual=4.77778e-08 count=1
+click sr=48000 length=8 residual=2.42365e-07 count=1
+click sr=96000 length=1 residual=9.28596e-10 count=1
+click sr=96000 length=3 residual=2.82664e-09 count=1
+click sr=96000 length=8 residual=1.39466e-08 count=1
+click sr=192000 length=1 residual=5.77538e-11 count=1
+click sr=192000 length=3 residual=1.70466e-10 count=1
+click sr=192000 length=8 residual=7.96232e-10 count=1
+PASS 2829770 behavioral assertions; realtime allocation guard active

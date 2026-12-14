@@ -84,7 +84,7 @@ private:
 
     void testUnifiedFamilyPath()
     {
-        beginTest ("one native format discovers ten visible processors");
+        beginTest ("one native format preserves eleven identities and appends four effects");
         DAW::PluginScanFormatsCore formats;
         int nativeFormatCount = 0;
         for (const auto& name : formats.getRegisteredFormatNames())
@@ -99,9 +99,9 @@ private:
 
         juce::OwnedArray<juce::PluginDescription> descriptions;
         format->findAllTypesForFile (descriptions, Processor::kFileOrIdentifier);
-        expectEquals (descriptions.size(), 11,
-                      "G10/EQ/Opto/Precision C/Limiter/Precision G/Delay/Reverie/Tune Live/Preamp visible; C4 hidden");
-        if (descriptions.size() == 11)
+        expectEquals (descriptions.size(), 15,
+                      "eleven existing processors and four essential effects visible; C4 hidden");
+        if (descriptions.size() == 15)
         {
             expectEquals (descriptions[0]->fileOrIdentifier,
                           juce::String ("APEX::G10"));
@@ -122,6 +122,31 @@ private:
                           juce::String (apex::v3::native::Processor::identifier));
             expectEquals (descriptions[9]->fileOrIdentifier, juce::String ("APEX::Preamp"));
             expectEquals(descriptions[10]->fileOrIdentifier, juce::String("APEX::DeEsser"));
+            int effectIndex = 11;
+            for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
+                              APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
+            {
+                const auto& expected = APEX::EssentialFX::profile(kind);
+                const auto& description = *descriptions[effectIndex++];
+                expectEquals(description.fileOrIdentifier, juce::String(expected.identifier));
+                expectEquals(description.uniqueId, expected.uid);
+                expect(format->doesPluginStillExist(description));
+                juce::String effectError;
+                auto effect = formats.getManager().createPluginInstance(description, 48000, 128, effectError);
+                expect(effect != nullptr, "new effect must instantiate through the real host: " + effectError);
+                if (effect != nullptr)
+                {
+                    expectEquals(effect->getName(), juce::String(expected.name));
+                    effect->prepareToPlay(48000, 128);
+                    expectEquals(effect->getLatencySamples(), kind == APEX::EssentialFX::Kind::DeClick ? 52 : 0);
+                    juce::AudioBuffer<float> silence(2, 128);
+                    juce::MidiBuffer events;
+                    silence.clear();
+                    effect->processBlock(silence, events);
+                    expectEquals(silence.getMagnitude(0, 128), 0.0f);
+                    effect->releaseResources();
+                }
+            }
             juce::String deEsserError;
             auto deEsser = formats.getManager().createPluginInstance(*descriptions[10], 48000, 128, deEsserError);
             expect(dynamic_cast<APEX::DeEsser::Processor*>(deEsser.get()) != nullptr, deEsserError);

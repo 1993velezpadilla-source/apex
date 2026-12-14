@@ -1,0 +1,82 @@
+name: APEX Halo Flux De-click Bloom
+on:
+  push:
+    paths:
+      - 'My DAW/DAW_Core/Source/EssentialFX/**'
+      - 'My DAW/DAW_Core/Source/PluginHostCore/ApexNativePluginFormat.h'
+      - 'My DAW/DAW_Core/Source/PluginHostCore/PluginScannerCore.h'
+      - 'My DAW/DAW_Core/Tests/Source/ParametricEQ/ParametricEQFormatHostTests.cpp'
+      - 'My DAW/DAW_Core/Tests/Source/C4/C4FormatHostTests.cpp'
+      - 'My DAW/DAW_Core/Tests/Source/Delay/DelayNativeHostTests.cpp'
+      - 'My DAW/DAW_Core/Tests/EssentialFX/**'
+      - 'My DAW/DAW_Core/Tests/Standalone/ApexEssentialFXTests.cpp'
+      - '.github/workflows/apex-essential-fx.yml'
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/EssentialFX/**'
+      - 'My DAW/DAW_Core/Source/PluginHostCore/ApexNativePluginFormat.h'
+      - 'My DAW/DAW_Core/Source/PluginHostCore/PluginScannerCore.h'
+      - 'My DAW/DAW_Core/Tests/Source/ParametricEQ/ParametricEQFormatHostTests.cpp'
+      - 'My DAW/DAW_Core/Tests/Source/C4/C4FormatHostTests.cpp'
+      - 'My DAW/DAW_Core/Tests/Source/Delay/DelayNativeHostTests.cpp'
+      - 'My DAW/DAW_Core/Tests/EssentialFX/**'
+      - 'My DAW/DAW_Core/Tests/Standalone/ApexEssentialFXTests.cpp'
+      - '.github/workflows/apex-essential-fx.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: apex-essential-fx-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  dsp-sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run real DSP with allocation guard and sanitizers
+        run: |
+          g++ -std=c++17 -O1 -g -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+            'My DAW/DAW_Core/Tests/Standalone/ApexEssentialFXTests.cpp' -o /tmp/essential-fx-dsp
+          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/essential-fx-dsp
+  native-processors-and-gui:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-latest]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Compile and run the complete DSP matrix with MSVC
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++17 /EHsc /W4 /O2 "My DAW/DAW_Core/Tests/Standalone/ApexEssentialFXTests.cpp" /Fe:essential-dsp.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\essential-dsp.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install Linux GUI build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxrender-dev libxcomposite-dev xvfb
+      - name: Fetch pinned JUCE
+        run: git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+      - name: Configure real processors and GUI probe
+        shell: bash
+        run: cmake -S 'My DAW/DAW_Core/Tests/EssentialFX' -B essential-build -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE" -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build essential-build --config Release --parallel 2
+      - name: Run Linux audio, state, bypass, touch layouts and render frames
+        if: runner.os == 'Linux'
+        run: xvfb-run -a essential-build/ApexEssentialFXProbe_artefacts/Release/ApexEssentialFXProbe essential-frames
+      - name: Run Windows audio, state, bypass, touch layouts and render frames
+        if: runner.os == 'Windows'
+        run: essential-build/ApexEssentialFXProbe_artefacts/Release/ApexEssentialFXProbe.exe essential-frames
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Apex-Essential-FX-Real-GUI-${{ runner.os }}
+          path: essential-frames/*.png
+          if-no-files-found: error

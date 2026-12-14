@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../EssentialFX/ApexEssentialProcessors.h"
 #include "../PluginScanCore/PluginBrowserFeedCore.h"
 #include "../PluginScanCore/PluginScanAuditLogCore.h"
 #include "../PluginScanCore/PluginScanDeadmanCore.h"
@@ -51,6 +52,7 @@ public:
         seedNativeTuneLiveEntry();
         seedNativePreampEntry();
         seedNativeDeEsserEntry();
+        seedEssentialFXEntries();
         browserFeed_.rebuildFromCache(cache_, knownPlugins_);
 
         PluginScanAuditLogCore::appendStartupTrace(
@@ -293,6 +295,7 @@ private:
         seedNativeTuneLiveEntry();
         seedNativePreampEntry();
         seedNativeDeEsserEntry();
+        seedEssentialFXEntries();
 
         coordinator_.startScan(
             [progressCb](const PluginScanHostCoordinatorCore::ScanProgress& p)
@@ -392,6 +395,13 @@ private:
         juce::PluginDescription description;
         prototype.fillInPluginDescription(description);
         cache_.cacheFromDescription(description);
+    }
+
+    void seedEssentialFXEntries()
+    {
+        for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
+                          APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
+            cache_.cacheFromDescription(APEX::EssentialFX::descriptionFor(kind));
     }
 
     void seedNativeDeEsserEntry()
