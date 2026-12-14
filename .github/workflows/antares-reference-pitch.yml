@@ -1,0 +1,46 @@
+name: Antares reference pitch capture
+on:
+  push:
+    branches: [research/antares-pitch-capture-dec14]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pedalboard==0.9.23 numpy soundfile
+      - shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "antares-probe"
+          New-Item -ItemType Directory -Force $dir, evidence | Out-Null
+          try {
+            $page = Invoke-WebRequest 'https://www.mediafire.com/file/jsalbpmb1ajtamh/Auto-Tune_Pro.vst3/file'
+            $match = [regex]::Match($page.Content, 'id="downloadButton"[^>]*href="([^"]+)"|href="([^"]+)"[^>]*id="downloadButton"')
+            if (!$match.Success) { throw 'Download button not found' }
+            $url = [Net.WebUtility]::HtmlDecode(($match.Groups[1].Value + $match.Groups[2].Value))
+            if (!$url.StartsWith('https://')) { throw 'Invalid download URL' }
+            $plugin = Join-Path $dir 'Auto-Tune Pro.vst3'
+            $inner = Join-Path $plugin 'Contents/x86_64-win'
+            New-Item -ItemType Directory -Force $inner | Out-Null
+            $binary = Join-Path $inner 'Auto-Tune Pro.vst3'
+            Invoke-WebRequest $url -OutFile $binary
+            $expected = '38c42d0b4b260fa72e7ed4af58cb9e271cc48c9fc72372463254f040bbbf76f3'
+            if ((Get-FileHash $binary -Algorithm SHA256).Hash -ne $expected) { throw 'Reference SHA differs' }
+            $env:APEX_ANTARES_BINARY = $plugin
+            $p = Start-Process python -ArgumentList '-u','tools/apex-vst3-lab/antares_capture.py' -PassThru -RedirectStandardOutput evidence/host.txt -RedirectStandardError evidence/error.txt
+            if (!$p.WaitForExit(120000)) { $p.Kill(); throw 'VST3 host timed out' }
+            Get-Content evidence/host.txt
+            if ($p.ExitCode -ne 0) { Get-Content evidence/error.txt; throw "Host returned $($p.ExitCode)" }
+          } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: antares-pitch-capture
+          path: evidence/
