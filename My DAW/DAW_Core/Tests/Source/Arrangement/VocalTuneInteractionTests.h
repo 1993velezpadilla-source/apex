@@ -597,6 +597,27 @@ public:
             }
         }
 
+        beginTest("Touch distinguishes a short tap, a stationary long hold and a moved release");
+        {
+            ApexTunePitchTraceComponent t; ApexTuneClipState take;
+            ApexTuneNote n; n.endSample=44100; take.notes={n};
+            t.setSize(500,250+ruler); t.setClipState(&take); t.setSourceAudio(audio->data(),44100,44100);
+            t.setMidiRange(48,72); t.setTool(Tool::pitch);
+            int menus=0;
+            t.onNoteOptions=[&](juce::Point<int>){++menus;};
+            const juce::Point<float> start{250.f,t.midiToY(n.targetMidi)};
+            auto eventAt=[&](int duration, int movement, bool longOrDragged) {
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),start.translated((float)movement,0),
+                    juce::ModifierKeys::leftButtonModifier,1,0,0,0,0,&t,&t,juce::Time(1000+duration),start,juce::Time(1000),1,longOrDragged);
+            };
+            t.beginPointerEdit(eventAt(0,0,false),true); t.endPointerEdit(eventAt(60,0,false),true);
+            expectEquals(menus,0);
+            t.beginPointerEdit(eventAt(0,0,false),true); t.endPointerEdit(eventAt(600,0,true),true);
+            expectEquals(menus,1);
+            t.beginPointerEdit(eventAt(0,0,false),true); t.endPointerEdit(eventAt(600,12,true),true);
+            expectEquals(menus,1);
+        }
+
         beginTest("A local curve handle moves in time and pitch and leaves distant points intact");
         {
             ApexTunePitchTraceComponent t; ApexTuneClipState take;

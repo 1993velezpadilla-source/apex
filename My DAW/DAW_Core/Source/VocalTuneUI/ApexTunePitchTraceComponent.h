@@ -166,6 +166,7 @@ private:
     bool touchDrag(int id, juce::Point<float> position);
     bool touchUp(int id);
     void beginPointerEdit(const juce::MouseEvent&, bool touch);
+    void endPointerEdit(const juce::MouseEvent&, bool touch);
     void dragPointerEdit(const juce::MouseEvent&, bool touch);
     void beginPinch();
     void updatePinch();

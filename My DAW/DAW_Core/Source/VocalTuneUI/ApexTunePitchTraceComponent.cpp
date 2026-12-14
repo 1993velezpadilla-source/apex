@@ -113,10 +113,10 @@ bool ApexTunePitchTraceComponent::allVoicedNotesSelected() const
 {
     if (!state_ || selectedNoteIndices_.empty()) return false;
     const auto count = std::count_if(state_->notes.begin(), state_->notes.end(), [](const auto& n){return n.voiced;});
-    return count > 0 && (size_t)count == selectedNoteIndices_.size()
-        && std::all_of(selectedNoteIndices_.begin(), selectedNoteIndices_.end(), [&](int i) {
-            return juce::isPositiveAndBelow(i, (int)state_->notes.size()) && state_->notes[(size_t)i].voiced;
-        });
+    const auto selectedVoiced = std::count_if(selectedNoteIndices_.begin(), selectedNoteIndices_.end(), [&](int i) {
+        return juce::isPositiveAndBelow(i, (int)state_->notes.size()) && state_->notes[(size_t)i].voiced;
+    });
+    return count > 0 && count == selectedVoiced;
 }
 
 bool ApexTunePitchTraceComponent::isNoteSelected (int noteIndex) const
@@ -1375,6 +1375,11 @@ void ApexTunePitchTraceComponent::dragPointerEdit(const juce::MouseEvent& e, boo
 void ApexTunePitchTraceComponent::mouseUp (const juce::MouseEvent& e)
 {
     if (e.source.isTouch() && touchUp(e.source.getIndex())) return;
+    endPointerEdit(e, e.source.isTouch());
+}
+
+void ApexTunePitchTraceComponent::endPointerEdit(const juce::MouseEvent& e, bool touch)
+{
     if (dragMode_ == DragMode::Ruler)
     {
         if (rulerStart_ != rulerEnd_)
@@ -1387,9 +1392,11 @@ void ApexTunePitchTraceComponent::mouseUp (const juce::MouseEvent& e)
         return;
     }
     const int noteAtRelease = tappedNote_;
-    const bool noteMenu = tappedNote_ >= 0 && !e.mouseWasDraggedSinceMouseDown() && !dragUndoStarted_
-        && dragMode_ != DragMode::Cut && !e.mods.isAnyModifierKeyDown()
-        && (!e.source.isTouch() || e.getLengthOfMousePress() >= 420);
+    const bool optionsPress = touch
+        ? e.getLengthOfMousePress() >= 420 && e.getDistanceFromDragStart() <= 6 && !e.source.hasMovedSignificantlySincePressed()
+        : !e.mouseWasDraggedSinceMouseDown();
+    const bool noteMenu = tappedNote_ >= 0 && optionsPress && !dragUndoStarted_
+        && dragMode_ != DragMode::Cut && !e.mods.isAnyModifierKeyDown();
     if (dragMode_ == DragMode::Cut && state_ && draggedNoteIndex_ >= 0 && !e.mouseWasDraggedSinceMouseDown())
     {
         auto& left = state_->notes[(size_t)draggedNoteIndex_];
