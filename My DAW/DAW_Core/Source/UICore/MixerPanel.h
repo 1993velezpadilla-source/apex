@@ -591,7 +591,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         if (quickMix_)
         {
             repaint(faderTrackBounds_.expanded(12.f, 2.f).toNearestInt());
-            repaint(quickBounds(mobile::quickMixRow(getWidth()).value));
+            repaint(quickBounds(mobile::quickMixRow(getWidth(), getHeight()).value));
             return;
         }
         const auto ft = faderTrackBounds_;
@@ -865,7 +865,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         }
         if (quickMix_)
         {
-            const auto row = mobile::quickMixRow(getWidth());
+            const auto row = mobile::quickMixRow(getWidth(), getHeight());
             muteBtn_.setBounds(quickBounds(row.mute));
             soloBtn_.setBounds(quickBounds(row.solo));
             panKnob_.setBounds(quickBounds(row.pan));
@@ -1482,7 +1482,7 @@ private:
 
     void paintQuickMix(juce::Graphics& g)
     {
-        const auto row = mobile::quickMixRow(getWidth());
+        const auto row = mobile::quickMixRow(getWidth(), getHeight());
         g.fillAll(juce::Colour(0xff09090f));
         const auto card = getLocalBounds().toFloat().reduced(2);
         const auto pink = juce::Colour(0xffff168d);
@@ -1513,11 +1513,9 @@ private:
         g.setFont(13.0f);
         g.drawText(db <= faderRange_.getMinDb() ? juce::String("-inf dB") : juce::String(db, 1) + " dB",
                    value, juce::Justification::centred);
-        const auto pan = quickBounds(row.pan);
         g.setColour(juce::Colour(0xffceccd6));
         g.setFont(juce::Font(10.0f, juce::Font::bold));
-        g.drawText("PAN", pan.getX(), pan.getBottom() + 2, pan.getWidth(), 12,
-                   juce::Justification::centred);
+        g.drawFittedText("PAN", quickBounds(row.panLabel), juce::Justification::centred, 1);
         const auto lane = quickBounds(row.fader).toFloat();
         const auto rail = lane.withSizeKeepingCentre(lane.getWidth(), 5);
         const float norm = faderRange_.dbToNorm(db);
@@ -1535,7 +1533,7 @@ private:
             const int x = juce::roundToInt(lane.getX() + lane.getWidth() * faderRange_.dbToNorm((float)tick));
             if (x - 8 < previousRight) continue;
             g.drawText((tick > 0 ? juce::String("+") : juce::String()) + juce::String(tick),
-                       x - 9, row.meter.y - 16, 18, 14, juce::Justification::centred);
+                       x - 9, row.meterTicks.y, 18, row.meterTicks.height, juce::Justification::centred);
             previousRight = x + 8;
         }
     }

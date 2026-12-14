@@ -896,10 +896,10 @@ public:
     {
         if (inlineMixer_ != nullptr)
         {
-            const float scale = juce::jmin(1.0f, getPrimaryHeight() / (float)mobile::QuickMixRow::height);
-            inlineMixer_->setTransform(juce::AffineTransform::scale(scale));
-            const int h = juce::roundToInt(getPrimaryHeight() / scale);
-            inlineMixer_->setBounds(0, 0, juce::roundToInt(getWidth() / scale), h);
+            const int height = getPrimaryHeight();
+            const int layoutHeight = juce::jmax(height, mobile::QuickMixRow::minimumHeight);
+            inlineMixer_->setTransform(juce::AffineTransform::scale(1.0f, (float)height / layoutHeight));
+            inlineMixer_->setBounds(0, 0, getWidth(), layoutHeight);
         }
         auto bounds = getLocalBounds().toFloat().withHeight((float)getPrimaryHeight());
         if (indentLevel_ > 0 && !track_.isMaster())

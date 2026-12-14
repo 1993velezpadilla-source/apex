@@ -3367,10 +3367,24 @@ MainComponent::MainComponent()
     {
         return c && (dynamic_cast<DAW::MixerStrip*>(c) || c->findParentComponentOfClass<DAW::MixerStrip>());
     };
-    mixerWidthGesture_.resizeChannels = [this](float scale)
+    mixerWidthGesture_.resizeChannels = [this](float scale) { mixerPanel_->sizeChannels(scale); };
+    mixerWidthGesture_.usesPortraitRows = [this] { return inlineMixOpen_ && portraitMixerLayout(); };
+    mixerWidthGesture_.resizePortraitWidth = [this] { resized(); };
+    mixerWidthGesture_.resizePortraitHeight = [this](float ratio, juce::Point<float> screenFocus)
     {
-        mixerPanel_->sizeChannels(scale);
-        if (inlineMixOpen_) resized();
+        if (!inlineMixOpen_ || !arrangement_ || !timelineViewport_) return;
+        auto* core = arrangement_->getCore();
+        if (!core) return;
+
+        // Reuse the arrangement zoom so the mixer, clips, tracks and scroll stay aligned.
+        auto target = core->getZoom().scale();
+        const auto currentHeight = target.laneHeight;
+        const auto minimum = juce::jmin(currentHeight, (double)DAW::mobile::QuickMixRow::minimumHeight);
+        target.laneHeight = juce::jlimit(minimum,
+            (double)ArrangementEditor::TimelineZoomController::maxTrackHeight, currentHeight * ratio);
+        if (target.laneHeight == currentHeight) return;
+        const auto focus = timelineViewport_->getLocalPoint(nullptr, screenFocus);
+        core->zoomTo(target, {0.0, focus.y});
     };
     mixerPanel_->suppressForPinch = [this](const juce::MouseEvent& e)
         { return mixerWidthGesture_.suppressControl(e); };
@@ -7310,6 +7324,7 @@ void MainComponent::setInlineMixOpen(bool open)
         if (trackListW_ <= 0) trackListW_ = 220;
     }
     if (inlineMixOpen_ == open) return;
+    mixerWidthGesture_.cancel();
     inlineMixOpen_ = open;
     bindArrangerMixStrips();
 }
@@ -9765,7 +9780,7 @@ void MainComponent::resized()
         // A tiny split-screen viewport still reserves a sliver for Arrangement.
         const int trackWidth = inlineMixOpen_
             ? juce::jmin(content.getWidth(), juce::jmax(160, juce::roundToInt(
-                DAW::mobile::quickMixTrackWidth(content.getWidth()) * mixerWidthGesture_.scale)))
+                DAW::mobile::quickMixTrackWidth(content.getWidth()) * mixerWidthGesture_.portraitWidthScale())))
             : phoneLayout
             ? DAW::mobile::phoneTrackListWidth(trackListW_, content.getWidth(), foldedHeaders)
             : trackListW_;
