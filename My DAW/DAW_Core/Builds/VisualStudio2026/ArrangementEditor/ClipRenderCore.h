@@ -317,7 +317,6 @@ namespace ArrangementEditor
         void drawBackground(juce::Graphics& g);
         void drawWaveform(juce::Graphics& g);
         void drawFades(juce::Graphics& g);
-        void drawGainLine(juce::Graphics& g);
         void drawMuteOverlay(juce::Graphics& g);
         void drawLockIcon(juce::Graphics& g);
         void drawClipName(juce::Graphics& g);

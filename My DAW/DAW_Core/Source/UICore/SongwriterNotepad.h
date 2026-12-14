@@ -1,110 +1,131 @@
 #pragma once
 #include "../FloatingWindowCore/FloatingWindowBase.h"
 #include "../ProjectCore/ProjectManager.h"
+#include "../PluginHostCore/ApexSpaceLookAndFeel.h"
+#include "NotesAppearance.h"
 
 namespace DAW {
 class SongwriterNotepad final : public FloatingWindowBase
 {
 public:
     explicit SongwriterNotepad(ProjectManager& project)
-        : FloatingWindowBase("Songwriter Notepad")
+        : SongwriterNotepad(project.getLyrics(),[&project](const juce::String& text){project.setLyrics(text);}) {}
+    SongwriterNotepad(const juce::String& initialText,std::function<void(const juce::String&)> write)
+        : FloatingWindowBase("Notes"),write_(std::move(write))
     {
-        setMinimumSize(180, 110);
-        editor_.setMultiLine(true, true);
-        editor_.setReturnKeyStartsNewLine(true);
-        editor_.setScrollbarsShown(true);
-        editor_.setIndents(12, 8);
-        editor_.setFont(juce::Font(juce::FontOptions(19.0f)));
-        editor_.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff151321));
-        editor_.setTextToShowWhenEmpty("Write your lyrics…", juce::Colour(0xffa7a2b7));
-        editor_.onTextChange = [this, &project] { project.setLyrics(editor_.getText()); if (onLyricsEdited) onLyricsEdited(); };
-        onCloseClicked = [this] { setVisible(false); };
-        addChildComponent(close_);
-        addChildComponent(minimize_);
-        addChildComponent(restore_);
-        close_.onClick = [this] { setVisible(false); };
-        minimize_.onClick = [this] { setBubble(true); };
-        restore_.onClick = [this] { setBubble(false); editor_.grabKeyboardFocus(); };
-        addAndMakeVisible(editor_);
-        load(project);
+        setMinimumSize(240,180);setLookAndFeel(&skin_);
+        editor_.setName("NotesText");editor_.setMultiLine(true,true);
+        editor_.setReturnKeyStartsNewLine(true);editor_.setScrollbarsShown(true);
+        editor_.setIndents(18,12);editor_.setFont(juce::FontOptions(17.f));
+        editor_.setColour(juce::TextEditor::backgroundColourId,juce::Colours::transparentBlack);
+        editor_.setColour(juce::TextEditor::outlineColourId,juce::Colours::transparentBlack);
+        editor_.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colours::transparentBlack);
+        editor_.setColour(juce::TextEditor::textColourId,juce::Colour(0xfff1eaf8));
+        editor_.setColour(juce::TextEditor::highlightColourId,juce::Colour(0xff663c8e));
+        editor_.setColour(juce::CaretComponent::caretColourId,juce::Colour(0xffff68ad));
+        // ASCII punctuation stays intact under every exporter/source encoding.
+        editor_.setTextToShowWhenEmpty("Write your lyrics or notes...",juce::Colour(0xff9992aa));
+        editor_.onTextChange=[this]{if(write_)write_(editor_.getText());if(onLyricsEdited)onLyricsEdited();};
+        editor_.setText(initialText,false);
+        close_.setName("NotesClose");minimize_.setName("NotesMinimize");restore_.setName("NotesRestore");
+        close_.setTooltip("Close Notes");minimize_.setTooltip("Minimize to Notes bubble");restore_.setTooltip("Open Notes; drag to move");
+        onCloseClicked=[this]{setVisible(false);};
+        onMinimized=[this]{setBubble(true);};
+        close_.onClick=[this]{setVisible(false);};
+        minimize_.onClick=[this]{setBubble(true);};
+        restore_.onClick=[this]{setBubble(false);editor_.grabKeyboardFocus();};
+        addAndMakeVisible(close_);addAndMakeVisible(minimize_);addChildComponent(restore_);addAndMakeVisible(editor_);
     }
+    ~SongwriterNotepad() override {setLookAndFeel(nullptr);}
     void setPhonePresentation(bool phone)
     {
-        phone_ = phone;
-        setEmbedded(phone);
-        setAlwaysOnTop(phone);
-        setBubble(false);
+        phone_=phone;setAlwaysOnTop(phone);setBubble(false);
     }
-    bool isPhoneBubble() const noexcept { return phone_ && bubble_; }
+    bool isPhoneBubble() const noexcept {return phone_&&bubble_;}
+    bool isNotesBubble() const noexcept {return bubble_;}
+    std::function<void()> onLyricsEdited;
+    void load(const ProjectManager& project){editor_.setText(project.getLyrics(),false);}
     void paint(juce::Graphics& g) override
     {
-        if (!phone_) { FloatingWindowBase::paint(g); return; }
-        if (bubble_) return;
-        g.fillAll(juce::Colour(0xff151321));
-        g.setColour(juce::Colours::white);
-        g.setFont(juce::Font(juce::FontOptions(16.f, juce::Font::bold)));
-        g.drawText("Notepad",12,0,getWidth()-170,48,juce::Justification::centredLeft);
+        if(bubble_)return;
+        if(!phone_)FloatingWindowBase::paint(g);else g.fillAll(juce::Colour(0xff0b0a12));
+        auto area=getContentArea().reduced(8);
+        auto header=area.removeFromTop(48);
+        NotesAppearance::icon(g,{float(header.getX()+4),float(header.getY()+11),22,27},juce::Colour(0xffff82bd));
+        g.setColour(juce::Colour(0xfff1eaf8));g.setFont(juce::FontOptions(phone_?16.f:13.f));
+        g.drawText(phone_?"Notes":"LYRICS & IDEAS",header.withTrimmedLeft(34).withTrimmedRight(102),juce::Justification::centredLeft);
+        area.removeFromTop(4);NotesAppearance::page(g,area);
     }
-    std::function<void()> onLyricsEdited;
-    void load(const ProjectManager& project) { editor_.setText(project.getLyrics(), false); }
+    void resized() override
+    {
+        FloatingWindowBase::resized();
+        if(!phone_&&!bubble_&&!isMinimized()&&getWidth()>100&&getHeight()>100)expandedBounds_=getBounds();
+    }
+    void parentSizeChanged() override
+    {
+        if(auto* parent=getParentComponent())
+        {
+            if(bubble_)setBounds(getBounds().constrainedWithin(parent->getLocalBounds()));
+            else if(phone_)setBounds(parent->getLocalBounds());
+        }
+    }
 private:
-    bool phone_ = false, bubble_ = false;
-    juce::TextButton close_{"Close"}, minimize_{"Minimize"};
+    bool phone_=false,bubble_=false;
+    std::function<void(const juce::String&)> write_;
+    APEX::SpaceUI::LookAndFeel skin_;
+    juce::Rectangle<int> expandedBounds_;
+    juce::TextButton close_{"X"},minimize_{"-"};
     class BubbleButton final : public juce::TextButton
     {
     public:
-        BubbleButton() : juce::TextButton("Notes") {}
-        juce::Point<int> savedPosition{8, 48};
+        BubbleButton():juce::TextButton("Notes"){}
+        juce::Point<int> savedPosition{-1,-1};
+        void paintButton(juce::Graphics& g,bool over,bool down) override {NotesAppearance::bubble(g,getLocalBounds(),over,down);}
         void mouseDown(const juce::MouseEvent& e) override
         {
-            dragging_ = false;
-            origin_ = getParentComponent()->getPosition();
-            down_ = e.getScreenPosition();
-            juce::TextButton::mouseDown(e);
+            dragging_=false;if(auto* parent=getParentComponent())origin_=parent->getPosition();
+            down_=e.getScreenPosition();juce::TextButton::mouseDown(e);
         }
         void mouseDrag(const juce::MouseEvent& e) override
         {
-            auto* panel = getParentComponent();
-            if (!panel || !panel->getParentComponent()) return;
-            const auto delta = e.getScreenPosition() - down_;
-            dragging_ |= delta.getDistanceFromOrigin() > 5;
-            if (!dragging_) return;
-            panel->setBounds(panel->getBounds().withPosition(origin_ + delta)
-                             .constrainedWithin(panel->getParentComponent()->getLocalBounds()));
-            savedPosition = panel->getPosition();
+            auto* panel=getParentComponent();if(!panel||!panel->getParentComponent())return;
+            const auto delta=e.getScreenPosition()-down_;dragging_|=delta.getDistanceFromOrigin()>5;
+            if(!dragging_)return;
+            panel->setBounds(panel->getBounds().withPosition(origin_+delta).constrainedWithin(panel->getParentComponent()->getLocalBounds()));
+            savedPosition=panel->getPosition();
         }
         void mouseUp(const juce::MouseEvent& e) override
         {
-            if (dragging_) { setState(juce::Button::buttonNormal); return; }
+            if(dragging_){setState(juce::Button::buttonNormal);return;}
             juce::TextButton::mouseUp(e);
         }
     private:
-        bool dragging_ = false;
-        juce::Point<int> down_, origin_;
-    } restore_;
+        bool dragging_=false;juce::Point<int> down_,origin_;
+    }restore_;
     void setBubble(bool bubble)
     {
-        bubble_ = bubble;
-        close_.setVisible(phone_ && !bubble);
-        minimize_.setVisible(phone_ && !bubble);
-        restore_.setVisible(phone_ && bubble);
-        editor_.setVisible(!bubble);
-        if (phone_ && getParentComponent())
-            setBounds(bubble ? juce::Rectangle<int>(56,48).withPosition(restore_.savedPosition).constrainedWithin(getParentComponent()->getLocalBounds()) : getParentComponent()->getLocalBounds());
-        layoutContent();
-        repaint();
+        if(bubble&&!bubble_&&!phone_&&!isMinimized())expandedBounds_=getBounds();
+        bubble_=bubble;minimized_=false;setEmbedded(phone_||bubble_);
+        close_.setVisible(!bubble);minimize_.setVisible(!bubble);restore_.setVisible(bubble);editor_.setVisible(!bubble);
+        if(auto* parent=getParentComponent())
+        {
+            if(bubble)
+            {
+                if(restore_.savedPosition.x<0)restore_.savedPosition={juce::jmax(0,parent->getWidth()-76),juce::jmax(0,parent->getHeight()-184)};
+                setBounds(juce::Rectangle<int>(64,64).withPosition(restore_.savedPosition).constrainedWithin(parent->getLocalBounds()));
+            }
+            else if(phone_)setBounds(parent->getLocalBounds());
+            else if(!expandedBounds_.isEmpty())setBounds(expandedBounds_.constrainedWithin(parent->getLocalBounds()));
+        }
+        layoutContent();repaint();
     }
     void layoutContent() override
     {
-        auto area = getContentArea();
-        if (phone_)
-        {
-            restore_.setBounds(getLocalBounds());
-            auto header = area.removeFromTop(48);
-            close_.setBounds(header.removeFromRight(72).reduced(2));
-            minimize_.setBounds(header.removeFromRight(78).reduced(2));
-        }
-        editor_.setBounds(area.reduced(6));
+        if(bubble_){restore_.setBounds(getLocalBounds());return;}
+        auto area=getContentArea().reduced(8);auto header=area.removeFromTop(48);
+        close_.setBounds(header.removeFromRight(44).reduced(0,2));header.removeFromRight(6);
+        minimize_.setBounds(header.removeFromRight(44).reduced(0,2));
+        area.removeFromTop(4);editor_.setBounds(area.reduced(3));
     }
     juce::TextEditor editor_;
 };

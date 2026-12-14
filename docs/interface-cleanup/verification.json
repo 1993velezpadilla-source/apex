@@ -1,0 +1,44 @@
+{
+  "date": "2026-12-14",
+  "base": "257379a273419c9f8fe2e7c364de93b53286b00c",
+  "platform": "Linux x86_64, production JUCE 8.0.12 GUI with desktop and mobile layouts",
+  "interface_assertions": 87,
+  "native_host_and_effect_assertions": 134503,
+  "syntax_checked": [
+    "ClipRenderCore.cpp",
+    "BubblegumV2PanelUI.h",
+    "DAWMenuBar.h"
+  ],
+  "source_sha256_lf_normalized": {
+    "My DAW/DAW_Core/Source/UICore/SongwriterNotepad.h": "4e8a863ad0111e721f0ec74b2a845e35c71d841bd10a5f4e0b20b12c9ffed9f8",
+    "My DAW/DAW_Core/Source/UICore/StartupPanel.h": "ac4550ddae021a5270342078ee49068721ac5ac2c4ead3834a01de94cb259b99",
+    "My DAW/DAW_Core/Source/UICore/NotesAppearance.h": "03540f0d377e1f413f9af6be036747d5240c27f7e250a9a0304d15baf972c699",
+    "My DAW/DAW_Core/Source/UICore/SendTouchGesture.h": "4608b647f5d73dd06a5ece23eca4b04807106223c49906a083795165a491ce11",
+    "My DAW/DAW_Core/Source/UICore/BubblegumV2PanelUI.h": "9a0ea293ce4115d03b55965649075236abf3559abc6051a9ab0b2b2dd4daa38d",
+    "My DAW/DAW_Core/Source/UICore/DAWMenuBar.h": "69f0e28a38e373c45832522fb719820118e23da90b082c5074ca69806d693b10",
+    "My DAW/DAW_Core/Source/EssentialFX/ApexEssentialEditors.h": "b5d2084996c69cb2643a09eeb565ac2bf66f86942d33066b90853454fda2004b",
+    "My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/ClipRenderCore.cpp": "22a0e6dd321fe2baa0eea77b7fa8556988af2aff00aae34b65ecf3ff9bfb8ce0",
+    "My DAW/DAW_Core/Tests/InterfaceCleanup/main.cpp": "ebc538c24b0deb9963be0c599e981f01c3cf936da0aeae7a74084265d9b07ec7"
+  },
+  "frame_sha256": {
+    "docs/interface-cleanup/frames/startup-mobile-320x300.png": "6ea74846840f5dca75b36390ee77e09694d267c5d198b0a7d335c6750f9a2e7c",
+    "docs/interface-cleanup/frames/startup-mobile-360x680.png": "243e10c7811c3750617e96ad877f9ebaa75f41f3e8d26c9b4f54eb367a8c29f1",
+    "docs/interface-cleanup/frames/notes-empty-portrait.png": "6b54a4206ba0810d4407c668fbf51a9ee65c868f701c70148ffff2b5f9b276bd",
+    "docs/interface-cleanup/frames/startup-desktop-1080x650.png": "fc70daf44bf6386e06ae538813b233022ca689e486a30535fcffdcc025215307",
+    "docs/interface-cleanup/frames/notes-desktop.png": "9d8ffa678aa3efe79b7ee966e33a7c597c8580a9e49697a1d62a31072cdd2264",
+    "docs/interface-cleanup/frames/Halo-1080x650.png": "e9207a2e270d33d7d8b2cae764f34c240e3344b038aebfdac19147e4a8a5658e",
+    "docs/interface-cleanup/frames/Halo-740x340.png": "d4c2d22a20f44d3b1331367e74dddbfd18971de3a4c8e643f2a302655740e58a",
+    "docs/interface-cleanup/frames/notes-bubble-mobile.png": "cc395298e4cb67273af7ba276c34641764f4a2547ea9b8791d1da9385d087904",
+    "docs/interface-cleanup/frames/Halo-360x680.png": "c8ff9508695ee9684bfa5f4445e34ea7c20b6b2e68616af3e3107fdf71efa921",
+    "docs/interface-cleanup/frames/notes-empty-desktop.png": "45311e626a5c64e369faa4c5e15e35abc4032d25b79b9aad530f002f1939a1c0",
+    "docs/interface-cleanup/frames/notes-landscape.png": "a1d9917eccdf3505aa750a6224e62713f0be401a426d9688012e2cc694df5c05",
+    "docs/interface-cleanup/frames/notes-portrait.png": "7fd1c93b0520d0ca98e63912b1d03c5a2d960911cb1333f64554f5e32f6ac976",
+    "docs/interface-cleanup/frames/notes-bubble-desktop.png": "cc395298e4cb67273af7ba276c34641764f4a2547ea9b8791d1da9385d087904",
+    "docs/interface-cleanup/frames/startup-mobile-740x340.png": "6e37e2dceaf39bd1147faf629a7f61b6f8f7ca830c438005679ccb14112f6340"
+  },
+  "pending": [
+    "Dedicated Windows CI",
+    "Full Windows EXE/Android APK build and test results",
+    "Physical touch validation on Windows touchscreen and Pixel Fold"
+  ]
+}

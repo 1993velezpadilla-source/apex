@@ -59,7 +59,6 @@ public:
         const float wantedIn=idle<.2f?m.input:0,wantedOut=idle<.2f?m.output:0;
         const auto follow=[dt](float current,float wanted){return current+(wanted-current)*(1-std::exp(-dt/(wanted>current?.018f:.22f)));};
         input=follow(input,wantedIn);output=follow(output,wantedOut);
-        correlation=follow(correlation,idle<.2f?m.correlation:1);side=follow(side,idle<.2f?m.side:0);
         historyIn[historyWrite]=wantedIn;historyOut[historyWrite]=wantedOut;
         repairs[historyWrite]=m.repairs>lastRepairs?float(m.repairs-lastRepairs):0;
         lastRepairs=m.repairs;historyWrite=(historyWrite+1)%historyIn.size();
@@ -170,11 +169,7 @@ private:
         auto badge=juce::Rectangle<int>(int(cx)-47,int(cy)-18,94,36);
         g.setColour(juce::Colour(0xee110e1d));g.fillRoundedRectangle(badge.toFloat(),12);
         text(g,juce::String(dials[0].getValue(),0)+"%",badge,24,juce::Colours::white,juce::Justification::centred);
-        if(a.getHeight()>95) {
-            const float y=a.getBottom()-9;
-            g.setColour(juce::Colour(0xff352840));g.drawLine(a.getX()+8,y,a.getRight()-8,y,3);
-            g.setColour(juce::Colour(0xff70e7dc));g.fillEllipse(cx+correlation*(a.getWidth()*.45f)-3,y-3,6,6);
-        }
+
     }
     void paintModulation(juce::Graphics& g,juce::Rectangle<float> a) {
         using namespace APEX::SpaceUI;
@@ -219,7 +214,7 @@ private:
     juce::TextButton previous,preset,next;juce::ToggleButton bypass,option;
     std::unique_ptr<AP::ButtonAttachment> bypassAttachment,optionAttachment;
     juce::Rectangle<int> plot;int headerHeight=48;bool clockRegistered=false,clockActive=false;
-    float input=0,output=0,correlation=1,side=0,idle=1;uint32_t lastSequence=0;uint64_t lastRepairs=0;
+    float input=0,output=0,idle=1;uint32_t lastSequence=0;uint64_t lastRepairs=0;
     std::array<float,96> historyIn{},historyOut{},repairs{};size_t historyWrite=0;
 };
 template<Kind K> inline juce::AudioProcessorEditor* Processor<K>::createEditor() {return new Editor<K>(*this);}

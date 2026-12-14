@@ -1302,7 +1302,7 @@ MainComponent::MainComponent()
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleHistory);
     });
-    menuBar_->setMenuAction("File", "Songwriter Notepad", [this]
+    menuBar_->setMenuAction("File", "Notes", [this]
     {
         if (!songwriter_)
         {

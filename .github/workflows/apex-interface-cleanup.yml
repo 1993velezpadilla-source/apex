@@ -1,0 +1,61 @@
+name: APEX Notes startup and send touch
+on:
+  push:
+    paths:
+      - 'My DAW/DAW_Core/Source/UICore/SongwriterNotepad.h'
+      - 'My DAW/DAW_Core/Source/UICore/NotesAppearance.h'
+      - 'My DAW/DAW_Core/Source/UICore/StartupPanel.h'
+      - 'My DAW/DAW_Core/Source/UICore/SendTouchGesture.h'
+      - 'My DAW/DAW_Core/Source/UICore/BubblegumV2PanelUI.h'
+      - 'My DAW/DAW_Core/Source/UICore/DAWMenuBar.h'
+      - 'My DAW/DAW_Core/Tests/InterfaceCleanup/**'
+      - '.github/workflows/apex-interface-cleanup.yml'
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/UICore/SongwriterNotepad.h'
+      - 'My DAW/DAW_Core/Source/UICore/NotesAppearance.h'
+      - 'My DAW/DAW_Core/Source/UICore/StartupPanel.h'
+      - 'My DAW/DAW_Core/Source/UICore/SendTouchGesture.h'
+      - 'My DAW/DAW_Core/Source/UICore/BubblegumV2PanelUI.h'
+      - 'My DAW/DAW_Core/Source/UICore/DAWMenuBar.h'
+      - 'My DAW/DAW_Core/Tests/InterfaceCleanup/**'
+      - '.github/workflows/apex-interface-cleanup.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: apex-interface-cleanup-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  native-ui:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-latest]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install Linux GUI dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxrender-dev libxcomposite-dev xvfb
+      - name: Fetch pinned JUCE
+        run: git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+      - name: Configure production Notes and startup probe
+        shell: bash
+        run: cmake -S 'My DAW/DAW_Core/Tests/InterfaceCleanup' -B interface-cleanup-build -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE" -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build interface-cleanup-build --config Release --parallel 2
+      - name: Run Linux lifecycle, action and gesture regressions
+        if: runner.os == 'Linux'
+        run: xvfb-run -a interface-cleanup-build/ApexInterfaceCleanup_artefacts/Release/ApexInterfaceCleanup interface-cleanup-frames
+      - name: Run Windows lifecycle, action and gesture regressions
+        if: runner.os == 'Windows'
+        run: interface-cleanup-build/ApexInterfaceCleanup_artefacts/Release/ApexInterfaceCleanup.exe interface-cleanup-frames
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Apex-Notes-Startup-GUI-${{ runner.os }}
+          path: interface-cleanup-frames/*.png
+          if-no-files-found: error

@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.22)
+project(ApexInterfaceCleanup VERSION 1.0.0 LANGUAGES C CXX)
+add_subdirectory("${JUCE_ROOT}" JUCE)
+juce_add_console_app(ApexInterfaceCleanup PRODUCT_NAME "APEX Interface Cleanup")
+juce_generate_juce_header(ApexInterfaceCleanup)
+target_sources(ApexInterfaceCleanup PRIVATE main.cpp ../../Source/ThemeCore/Theme.cpp)
+target_compile_features(ApexInterfaceCleanup PRIVATE cxx_std_17)
+target_compile_definitions(ApexInterfaceCleanup PRIVATE DONT_SET_USING_JUCE_NAMESPACE=1
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=0)
+target_link_libraries(ApexInterfaceCleanup PRIVATE juce::juce_audio_processors juce::juce_recommended_config_flags)
+if(MSVC)
+    target_compile_options(ApexInterfaceCleanup PRIVATE /bigobj /utf-8)
+endif()
