@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ApexBootProbe LANGUAGES C CXX)
+project(ApexBootProbe VERSION 1.0.0 LANGUAGES C CXX)
 add_subdirectory("${JUCE_ROOT}" JUCE)
 juce_add_console_app(ApexBootProbe PRODUCT_NAME "ApexBootProbe")
 juce_generate_juce_header(ApexBootProbe)
