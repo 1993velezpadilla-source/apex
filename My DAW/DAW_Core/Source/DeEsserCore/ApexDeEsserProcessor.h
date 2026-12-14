@@ -5,6 +5,7 @@
 
 namespace APEX::DeEsser
 {
+class Editor;
 class Processor final : public juce::AudioPluginInstance
 {
 public:
@@ -42,7 +43,34 @@ public:
         release = float(std::exp(-1.0 / (.055 * sampleRate)));
         reset();
     }
-    void reset() override { low.fill(0); envelope = 0; }
+    void reset() override
+    {
+        low.fill(0); envelope = 0;
+        reductionPeak.store(0, std::memory_order_relaxed);
+        blockReduction.store(0, std::memory_order_relaxed);
+    }
+    struct Meter { float reductionDb, blockDb; uint32_t sequence; };
+    // One audio writer, one UI reader. Preserve transients between UI frames.
+    Meter consumeMeter() noexcept
+    {
+        const auto n = sequence.load(std::memory_order_acquire);
+        return { reductionPeak.exchange(0, std::memory_order_relaxed),
+                 blockReduction.load(std::memory_order_relaxed), n };
+    }
+    juce::AudioProcessorValueTreeState& parameters() noexcept { return state; }
+    inline static constexpr const char* ids[] = {"frequency", "threshold", "range"};
+    inline static constexpr const char* presetNames[] = {
+        "APEX Default", "Gentle Vocal", "Lead Vocal", "Strong S", "Airy Vocal"};
+    inline static constexpr float presets[5][3] = {
+        {5200, -25, 8}, {6000, -22, 3}, {5200, -28, 6},
+        {4500, -34, 10}, {8000, -26, 4}};
+    bool modified() const noexcept
+    {
+        const int p = currentProgram.load(std::memory_order_relaxed);
+        return std::abs(frequency->load() - presets[p][0]) > .01f
+            || std::abs(threshold->load() - presets[p][1]) > .01f
+            || std::abs(range->load() - presets[p][2]) > .01f;
+    }
     void releaseResources() override {}
     void processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer&) override
     {
@@ -52,6 +80,7 @@ public:
         const float pole = float(std::exp(-juce::MathConstants<double>::twoPi * crossover / sampleRate));
         const float onset = juce::Decibels::decibelsToGain(threshold->load());
         const float floor = juce::Decibels::decibelsToGain(-range->load());
+        float minimumGain = 1;
         auto samples = audio.getArrayOfWritePointers();
         for (int i = 0; i < audio.getNumSamples(); ++i)
         {
@@ -66,28 +95,56 @@ public:
             const float smoothing = peak > envelope ? attack : release;
             envelope = peak + smoothing * (envelope - peak);
             const float gain = envelope > onset ? std::max(floor, onset / envelope) : 1.f;
+            minimumGain = std::min(minimumGain, gain);
             for (int ch = 0; ch < channels; ++ch)
                 samples[ch][i] += (gain - 1.f) * high[ch];
         }
+        const float db = -juce::Decibels::gainToDecibels(minimumGain);
+        float previous = reductionPeak.load(std::memory_order_relaxed);
+        // Single bounded CAS. Failure can only be the UI consuming/resetting
+        // this value; publish this block's peak after that reset.
+        if (db > previous && !reductionPeak.compare_exchange_strong(
+                previous, db, std::memory_order_relaxed))
+            reductionPeak.store(db, std::memory_order_relaxed);
+        blockReduction.store(db, std::memory_order_relaxed);
+        sequence.fetch_add(1, std::memory_order_release);
     }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0; }
     bool hasEditor() const override { return true; }
-    juce::AudioProcessorEditor* createEditor() override { return new juce::GenericAudioProcessorEditor(*this); }
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram(int) override {}
-    const juce::String getProgramName(int) override { return "Default"; }
+    juce::AudioProcessorEditor* createEditor() override;
+    int getNumPrograms() override { return 5; }
+    int getCurrentProgram() override { return currentProgram.load(std::memory_order_relaxed); }
+    void setCurrentProgram(int p) override
+    {
+        if (p < 0 || p >= getNumPrograms()) return;
+        for (int i = 0; i < 3; ++i)
+            if (auto* parameter = state.getParameter(ids[i]))
+                parameter->setValueNotifyingHost(parameter->convertTo0to1(presets[p][i]));
+        currentProgram.store(p, std::memory_order_relaxed);
+    }
+    const juce::String getProgramName(int p) override
+    {
+        return p >= 0 && p < getNumPrograms() ? presetNames[p] : juce::String();
+    }
     void changeProgramName(int, const juce::String&) override {}
     void getStateInformation(juce::MemoryBlock& data) override
     {
-        if (auto xml = state.copyState().createXml()) copyXmlToBinary(*xml, data);
+        auto saved = state.copyState();
+        saved.setProperty("program", getCurrentProgram(), nullptr);
+        if (auto xml = saved.createXml()) copyXmlToBinary(*xml, data);
     }
     void setStateInformation(const void* data, int size) override
     {
         if (auto xml = getXmlFromBinary(data, size))
-            if (xml->hasTagName(state.state.getType())) state.replaceState(juce::ValueTree::fromXml(*xml));
+            if (xml->hasTagName(state.state.getType()))
+            {
+                auto saved = juce::ValueTree::fromXml(*xml);
+                currentProgram.store(juce::jlimit(0, 4, int(saved.getProperty("program", 0))),
+                                     std::memory_order_relaxed);
+                state.replaceState(saved);
+            }
     }
 
 private:
@@ -103,6 +160,10 @@ private:
         add("range", "Maximum reduction (dB)", 0, 18, 8);
         return p;
     }
+    static_assert(std::atomic<float>::is_always_lock_free);
+    std::atomic<float> reductionPeak{0}, blockReduction{0};
+    std::atomic<uint32_t> sequence{0};
+    std::atomic<int> currentProgram{0};
     Params state;
     std::atomic<float>* frequency = state.getRawParameterValue("frequency");
     std::atomic<float>* threshold = state.getRawParameterValue("threshold");
@@ -112,3 +173,5 @@ private:
     float attack = 0, release = 0, envelope = 0;
 };
 }
+
+#include "../DeEsserUI/ApexDeEsserEditor.h"

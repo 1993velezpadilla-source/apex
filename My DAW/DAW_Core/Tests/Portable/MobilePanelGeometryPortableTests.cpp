@@ -209,6 +209,26 @@ static bool groupMoveBoundaryRegression()
 
 int main()
 {
+    using Pinch = DAW::mobile::PortraitMixerPinch;
+    Pinch pinch;
+    pinch.begin(80.f, 18.f);
+    const auto width = pinch.move(64.f, 20.f);
+    const auto stillWidth = pinch.move(80.f, 65.f);
+    if (width.axis != Pinch::Axis::width || std::abs(width.ratio - 0.8f) > 0.001f
+        || stillWidth.axis != Pinch::Axis::width || stillWidth.ratio != 1.25f) return 93;
+    pinch.begin(20.f, 80.f);
+    const auto height = pinch.move(20.f, 100.f);
+    const auto stillHeight = pinch.move(60.f, 75.f);
+    if (height.axis != Pinch::Axis::height || height.ratio != 1.25f
+        || stillHeight.axis != Pinch::Axis::height || stillHeight.ratio != 0.75f) return 94;
+    for (const auto size : {64, 80, 96, 160, 360})
+    {
+        const auto standard = DAW::mobile::quickMixRow(360);
+        const auto row = DAW::mobile::quickMixRow(360, size);
+        if (!inside(row.panLabel, 360, size) || !inside(row.fader, 360, size)
+            || row.fader.width != standard.fader.width || row.fader.x != standard.fader.x
+            || row.meter.y + row.meter.height > row.fader.y) return 95;
+    }
     // Radial wheel uses elapsed time, not frame count. Irregular timer
     // delivery must still reach the same final opacity without overshoot.
     using Radial = DAW::ApexRadialGeometry;

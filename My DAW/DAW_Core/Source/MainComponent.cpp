@@ -814,6 +814,9 @@ namespace
         void closeButtonPressed() override
         {
             closeRequestedByUser_ = true;
+           #if JUCE_ANDROID
+            mobileFullscreen_.leave(*this);
+           #endif
             if (onCloseRequested) onCloseRequested();
         }
 
@@ -3367,10 +3370,24 @@ MainComponent::MainComponent()
     {
         return c && (dynamic_cast<DAW::MixerStrip*>(c) || c->findParentComponentOfClass<DAW::MixerStrip>());
     };
-    mixerWidthGesture_.resizeChannels = [this](float scale)
+    mixerWidthGesture_.resizeChannels = [this](float scale) { mixerPanel_->sizeChannels(scale); };
+    mixerWidthGesture_.usesPortraitRows = [this] { return inlineMixOpen_ && portraitMixerLayout(); };
+    mixerWidthGesture_.resizePortraitWidth = [this] { resized(); };
+    mixerWidthGesture_.resizePortraitHeight = [this](float ratio, juce::Point<float> screenFocus)
     {
-        mixerPanel_->sizeChannels(scale);
-        if (inlineMixOpen_) resized();
+        if (!inlineMixOpen_ || !arrangement_ || !timelineViewport_) return;
+        auto* core = arrangement_->getCore();
+        if (!core) return;
+
+        // Reuse the arrangement zoom so the mixer, clips, tracks and scroll stay aligned.
+        auto target = core->getZoom().scale();
+        const auto currentHeight = target.laneHeight;
+        const auto minimum = juce::jmin(currentHeight, (double)DAW::mobile::QuickMixRow::minimumHeight);
+        target.laneHeight = juce::jlimit(minimum,
+            (double)ArrangementEditor::TimelineZoomController::maxTrackHeight, currentHeight * ratio);
+        if (target.laneHeight == currentHeight) return;
+        const auto focus = timelineViewport_->getLocalPoint(nullptr, screenFocus);
+        core->zoomTo(target, {0.0, focus.y});
     };
     mixerPanel_->suppressForPinch = [this](const juce::MouseEvent& e)
         { return mixerWidthGesture_.suppressControl(e); };
@@ -3390,12 +3407,18 @@ MainComponent::MainComponent()
         options.filenameSuffix = "settings";
         options.osxLibrarySubFolder = "Application Support";
         phoneMixerSettings_ = std::make_unique<juce::PropertiesFile>(options);
-        mixerWindow_->onMaximizeChanged = [this](bool full)
-        {
-            phoneMixerSettings_->setValue("landscapeFullscreen", full);
-            resized();
-        };
     }
+    mixerWindow_->onMaximizeChanged = [this](bool full)
+    {
+        if (phoneMixerSettings_) phoneMixerSettings_->setValue("landscapeFullscreen", full);
+        resized();
+    };
+    transportBar_->onRestoreMixer = [this]
+    {
+        if (!mixerWindow_ || !mixerWindow_->isMaximized()) return;
+        mixerWindow_->applySnapMode(DAW::FloatingWindowBase::SnapMode::None);
+        mixerWindow_->onMaximizeChanged(false);
+    };
 
     // The mixer scrollbars must never take keyboard focus: a focused ScrollBar
     // consumes arrow keys for scrolling before MainComponent ever sees them.
@@ -3417,7 +3440,7 @@ MainComponent::MainComponent()
         // A drag can end outside the activity without any orientation change.
         // Re-run phone layout once on release so the Mixer header/close button
         // cannot remain stranded beyond the visible safe area.
-        if (usesPhoneMixerPresentation())
+        if (usesPhoneMixerPresentation() || mixerWindow_->isMaximized())
             resized();
         cableOverlay_.notifyMotionFinished();
         refreshBubblegumOffscreenState();
@@ -4320,20 +4343,15 @@ MainComponent::MainComponent()
     transportBar_->onQuickAccessFxBrowser = quickAccessFxBrowser;
     transportBar_->onOpenFloatingMixer = [this]
     {
-        if (portraitMixerLayout())
+        if (!portraitMixerLayout() && mixerWindow_ && mixerWindow_->isVisible()
+            && mixerWindow_->isEmbedded() && mixerWindow_->isMaximized())
         {
-            setInlineMixOpen(!inlineMixOpen_);
-            resized();
+            // The fullscreen deck explicitly labels this action Restore.
+            transportBar_->onRestoreMixer();
             return;
         }
-        if (!mixerWindow_) return;
-        mixerWindow_->restoreIfMinimized();
-        mixerWindow_->setVisible(true);
-        mixerWindow_->toFront(false);
-        if (mixerBubble_) mixerBubble_->setVisible(false);
-        // A restored desktop-sized Mixer may exceed a phone's safe area.
-        // Refit only through the existing responsive layout after opening.
-        if (usesPhoneMixerPresentation()) resized();
+        // The phone deck and View > Mixer must use the same open/close path.
+        DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleMixer);
     };
     transportBar_->onOpenBubblegumSends = [this]
     {
@@ -7299,6 +7317,7 @@ void MainComponent::setInlineMixOpen(bool open)
         if (trackListW_ <= 0) trackListW_ = 220;
     }
     if (inlineMixOpen_ == open) return;
+    mixerWidthGesture_.cancel();
     inlineMixOpen_ = open;
     bindArrangerMixStrips();
 }
@@ -7716,6 +7735,15 @@ void MainComponent::scrollBarMoved(juce::ScrollBar* scrollBar, double /*newRange
         return;
 
     resized();
+}
+
+void MainComponent::componentVisibilityChanged(juce::Component& component)
+{
+    if (&component == mixerWindow_.get() && (mixerWindow_->isEmbedded() || mixerWindow_->isMaximized()))
+        juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)]
+        {
+            if (safe) safe->resized();
+        });
 }
 
 void MainComponent::componentMovedOrResized(juce::Component& component, bool wasMoved, bool wasResized)
@@ -9610,6 +9638,10 @@ void MainComponent::resized()
         trackList_->setCompactPhoneHeader(compactHeader, landscapeDeck);
         trackList_->setHeaderFolding(canFoldHeaders, foldedHeaders);
     }
+    const bool immersiveMixer = (landscapeDeck || !phoneLayout) && mixerWindow_ && mixerWindow_->isVisible()
+        && !mixerDocked_ && mixerWindow_->isMaximized();
+    if (mixerWindow_ && mixerWindow_->isEmbedded() != immersiveMixer)
+        mixerWindow_->setEmbedded(immersiveMixer);
     auto menuRow = area.removeFromTop(phoneLayout ? 44 : kMenuH);
     juce::Rectangle<int> landscapeReadouts;
     if (landscapeDeck)
@@ -9622,7 +9654,8 @@ void MainComponent::resized()
             landscapeReadouts = area.removeFromTop(44);
     }
     if (menuBar_)
-        menuBar_->setBounds(menuRow);
+        menuBar_->setBounds(immersiveMixer ? juce::Rectangle<int>() : menuRow);
+    if (immersiveMixer) area = getLocalBounds();
 
     if (transportBar_)
     {
@@ -9631,15 +9664,15 @@ void MainComponent::resized()
             const bool portrait = getHeight() >= getWidth();
             const bool premiumPortrait = portrait && area.getHeight() >= 204 && area.getWidth() >= 220;
             transportBar_->setPremiumPhoneHeader(*this,
-                premiumPortrait ? area.removeFromTop(44) : landscapeReadouts, landscapeDeck);
-            const int wanted = landscapeDeck ? 48 : premiumPortrait ? 88 : (portrait ? 144 : 96);
+                premiumPortrait ? area.removeFromTop(44) : landscapeReadouts, landscapeDeck, immersiveMixer);
+            const int wanted = landscapeDeck ? (DAW::mobile::stackedMixerTransport(getWidth(), immersiveMixer) ? 88 : 48) : premiumPortrait ? 88 : (portrait ? 144 : 96);
             const int available = juce::jmax(0, area.getHeight() - 72);
             const int actual = juce::jmin(wanted, available);
             transportBar_->setBounds(area.removeFromBottom(actual));
         }
         else
         {
-            transportBar_->setPremiumPhoneHeader(*this, {});
+            transportBar_->setPremiumPhoneHeader(*this, {}, false, immersiveMixer);
             transportBar_->setBounds(area.removeFromTop(kTransportH));
         }
     }
@@ -9740,7 +9773,7 @@ void MainComponent::resized()
         // A tiny split-screen viewport still reserves a sliver for Arrangement.
         const int trackWidth = inlineMixOpen_
             ? juce::jmin(content.getWidth(), juce::jmax(160, juce::roundToInt(
-                DAW::mobile::quickMixTrackWidth(content.getWidth()) * mixerWidthGesture_.scale)))
+                DAW::mobile::quickMixTrackWidth(content.getWidth()) * mixerWidthGesture_.portraitWidthScale())))
             : phoneLayout
             ? DAW::mobile::phoneTrackListWidth(trackListW_, content.getWidth(), foldedHeaders)
             : trackListW_;
@@ -9764,11 +9797,15 @@ void MainComponent::resized()
                 transportBar_ ? transportBar_->getHeight() : 0);
             if (fit.safe.width > 0 && fit.safe.height > 0)
             {
+                mixerWindow_->setResizeLimitsArea({fit.safe.x, fit.safe.y, fit.safe.width, fit.safe.height});
+                mixerWindow_->setMinimumSize(fit.minimumWidth, fit.minimumHeight);
                 const auto current = mixerWindow_->getBounds();
                 const DAW::mobile::PanelBounds currentBounds{
                     current.getX(), current.getY(),
                     current.getWidth(), current.getHeight() };
-                if (!mixerWindowPlaced_)
+                if (immersiveMixer)
+                    mixerWindow_->setBounds(area);
+                else if (!mixerWindowPlaced_)
                     setDefaultMixerWindowBounds();
                 else if (mixerWindow_->isMaximized())
                     mixerWindow_->setBounds(fit.safe.x, fit.safe.y, fit.safe.width, fit.safe.height);
@@ -9784,6 +9821,8 @@ void MainComponent::resized()
                 }
             }
         }
+        else if (immersiveMixer)
+            mixerWindow_->setBounds(area);
         else if (!mixerWindowPlaced_)
             setDefaultMixerWindowBounds();
     }
@@ -9920,7 +9959,7 @@ void MainComponent::setDefaultMixerWindowBounds()
                                 fit.window.width, fit.window.height);
         mixerWindowPlaced_ = true;
         if (phoneMixerSettings_ && phoneMixerSettings_->getBoolValue("landscapeFullscreen",
-                juce::jmin(getWidth(), getHeight()) < 500))
+                false))
         {
             mixerWindow_->applySnapMode(DAW::FloatingWindowBase::SnapMode::Maximized);
             mixerWindow_->setBounds(fit.safe.x, fit.safe.y, fit.safe.width, fit.safe.height);
@@ -10001,6 +10040,7 @@ void MainComponent::updateTimelineViewportContentBounds()
     if (!arrangement_)
         return;
 
+    DAW::SamplePosition lastClipEnd = 0;
     double projectLengthSeconds = 30.0;
     // Use the same timebase as the clips, including before audio starts.
     const auto sampleRate = arrangement_->getEngineSampleRate();
@@ -10009,9 +10049,12 @@ void MainComponent::updateTimelineViewportContentBounds()
         if (clip == nullptr)
             continue;
 
+        lastClipEnd = juce::jmax(lastClipEnd, clip->getEndPosition());
         const double clipEndSeconds = (double)clip->getEndPosition() / sampleRate;
         projectLengthSeconds = juce::jmax(projectLengthSeconds, clipEndSeconds + 2.0);
     }
+
+    if (transportBar_) transportBar_->arrangementEnd = lastClipEnd;
 
     // The timeline must never clamp at the last clip: the playhead and the
     // loop-region end also deserve scroll room, otherwise scrubbing/looping
