@@ -159,17 +159,18 @@ namespace
 
     for (const auto& r : sibilants)
     {
-        const int s = juce::jlimit (0, numSamples - 1, (int) r.startSample);
-        const int e = juce::jlimit (0, numSamples - 1, (int) (r.endSample - 1));
-        if (e < s) continue;
+        const int s = (int) juce::jlimit<int64_t> (0, numSamples, r.startSample);
+        const int end = (int) juce::jlimit<int64_t> (0, numSamples, r.endSample);
+        if (end <= s) continue;
 
-        // Inside region: dry (0.0).
-        for (int i = s; i <= e; ++i) mix[(size_t) i] = 0.0f;
-
-        // Ramp in (1 -> 0) before s.
-        writeRaisedCosineRamp (mix, s - fadeSamples, fadeSamples, 1.0f, 0.0f);
-        // Ramp out (0 -> 1) after e.
-        writeRaisedCosineRamp (mix, e + 1,           fadeSamples, 0.0f, 1.0f);
+        // Keep the original signal inside the consonant. Extending either
+        // crossfade into the edited vowel reintroduces its original pitch.
+        const int ramp = juce::jmin (fadeSamples, (end - s) / 2);
+        std::fill (mix.begin() + s, mix.begin() + end, 0.0f);
+        if (s > 0)
+            writeRaisedCosineRamp (mix, s, ramp, 1.0f, 0.0f);
+        if (end < numSamples)
+            writeRaisedCosineRamp (mix, end - ramp, ramp, 0.0f, 1.0f);
     }
 
     return mix;

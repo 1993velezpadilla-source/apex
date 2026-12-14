@@ -36,6 +36,8 @@ ApexSibilantDetectorCore::detect (const ApexTuneAnalysis& a, const Params& p)
             ApexSibilantRegion r;
             r.startSample = (int64_t) runStart * (int64_t) a.hopSamples;
             r.endSample   = (int64_t) (endFrame + 1) * (int64_t) a.hopSamples;
+            if (a.numSourceSamples > 0)
+                r.endSample = std::min<int64_t> (r.endSample, a.numSourceSamples);
             r.energyDb    = peakEnergy;
             regions.push_back (r);
         }
@@ -76,7 +78,7 @@ ApexSibilantDetectorCore::detect (const ApexTuneAnalysis& a, const Params& p)
             }
         }
     }
-    closeRun (N - 1);
+    closeRun (N - 1 - voicedRun);
 
     return regions;
 }

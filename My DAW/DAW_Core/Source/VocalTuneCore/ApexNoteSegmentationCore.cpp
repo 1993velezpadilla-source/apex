@@ -175,6 +175,7 @@ std::vector<ApexTuneNote> ApexNoteSegmentationCore::segment (const ApexTuneAnaly
         n.noteId       = "n_" + juce::String (noteIndex++);
         n.startSample  = (int64_t) s.firstFrame * (int64_t) a.hopSamples;
         n.endSample    = (int64_t) (s.lastFrame + 1) * (int64_t) a.hopSamples;
+        if (a.numSourceSamples > 0) n.endSample = std::min<int64_t> (n.endSample, a.numSourceSamples);
         n.detectedMidi = weightedMedianMidi (midis, weights);
         n.targetMidi   = n.detectedMidi;            // no correction yet
         n.centsOffset  = 0.0f;

@@ -689,7 +689,12 @@ void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
             if (selected && (tool_ == Tool::modulation || tool_ == Tool::drift || tool_ == Tool::contour))
             {
                 const float badgeWidth = 108.f;
-                const float badgeX = juce::jlimit(0.f, juce::jmax(0.f, w - badgeWidth), rect.getCentreX() - badgeWidth * .5f);
+                // Keep the drag hint beside the note when there is space for it.
+                const float right = rect.getRight() + 4.f;
+                const float left = rect.getX() - badgeWidth - 4.f;
+                const float preferredX = right + badgeWidth <= w ? right
+                                       : left >= 0.f ? left : rect.getCentreX() - badgeWidth * .5f;
+                const float badgeX = juce::jlimit(0.f, juce::jmax(0.f, w - badgeWidth), preferredX);
                 const float badgeY = rect.getY() >= rulerHeight + 27.f ? rect.getY() - 26.f : rect.getBottom() + 3.f;
                 const juce::Rectangle<float> badge(badgeX, badgeY, badgeWidth, 23.f);
                 g.setColour(juce::Colour(0xff28212f));

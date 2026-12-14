@@ -5,6 +5,8 @@
 #include "../../../Source/VocalTuneCore/ApexScaleSnapCore.h"
 #include "../../../Source/VocalTuneCore/ApexPitchCurveCore.h"
 #include "../../../Source/VocalTuneCore/ApexTuneRenderCore.h"
+#include "../../../Source/VocalTuneCore/ApexNoteSegmentationCore.h"
+#include "../../../Source/VocalTuneCore/ApexPitchDetectionCore.h"
 #include "../../../Source/VocalTuneCore/ApexTuneProjectStateCore.h"
 #include "../../../Source/VocalTuneUI/ApexTuneEditorComponent.h"
 
@@ -133,7 +135,61 @@ public:
             for (int i = 9001; i < 26640; ++i)
                 if (render.audio[(size_t)i-1] <= 0.f && render.audio[(size_t)i] > 0.f) ++crossings;
             expect(std::abs(crossings / .4 - midiToHz(72)) < 8.);
-            expect(std::equal(source.begin() + 36000, source.end(), render.audio.begin() + 36000));
+            // After the 20 ms entry crossfade the consonant stays dry through EOF.
+            constexpr int dryStart = 36000 + 882;
+            expect(std::equal(source.begin() + dryStart, source.end(), render.audio.begin() + dryStart));
+        }
+
+        beginTest("Detected vowel stays transposed before a consonant and through the last partial hop");
+        for (const int rate : {44100, 48000})
+        {
+            constexpr double originalHz = 310.;
+            const double editedHz = originalHz * std::exp2(7. / 12.);
+            std::vector<float> clip(rate + 13);
+            juce::Random noise(17);
+            for (int i = 0; i < (int)clip.size(); ++i)
+            {
+                const double phase = juce::MathConstants<double>::twoPi * originalHz * i / rate;
+                clip[(size_t)i] = (i >= rate * .4 && i < rate * .55)
+                    ? .2f * (2.f * noise.nextFloat() - 1.f)
+                    : (float)(.32 * std::sin(phase) + .12 * std::sin(2. * phase) + .1 * std::sin(3. * phase));
+            }
+            const auto detected = ApexPitchDetectionCore::analyzeOffline(clip.data(), (int)clip.size(), rate);
+            auto segments = ApexNoteSegmentationCore::segment(detected);
+            const auto regions = ApexSibilantDetectorCore::detect(detected);
+            expectEquals((int)segments.size(), 2);
+            expectEquals((int)regions.size(), 1);
+            if (segments.size() != 2 || regions.size() != 1) continue;
+            expectEquals(segments.back().endSample, (int64_t)clip.size());
+            ApexSibilantDetectorCore::markOverlappingNotes(segments, regions);
+            for (auto& segment : segments) segment.targetMidi = segment.detectedMidi + 7.f;
+            const auto result = ApexTuneRenderCore::renderClipMono(clip.data(), (int)clip.size(), rate,
+                                                                    detected, segments, regions);
+            expect(result.success && result.audio.size() == clip.size());
+            if (!result.success || result.audio.size() != clip.size()) continue;
+            const int middle = (int)(.47 * rate);
+            expect(std::equal(clip.begin() + middle, clip.begin() + middle + 256, result.audio.begin() + middle));
+            for (const double startSeconds : {.355, .965})
+            {
+                const int start = (int)(startSeconds * rate);
+                const int count = (int)(.024 * rate);
+                const auto amplitude = [&](double hz)
+                {
+                    double re = 0., im = 0.;
+                    for (int i = 0; i < count; ++i)
+                    {
+                        const double w = .5 - .5 * std::cos(juce::MathConstants<double>::twoPi * i / (count - 1));
+                        const double angle = juce::MathConstants<double>::twoPi * hz * i / rate;
+                        const double sample = w * result.audio[(size_t)(start + i)];
+                        re += sample * std::cos(angle);
+                        im += sample * std::sin(angle);
+                    }
+                    return 4. * std::hypot(re, im) / count;
+                };
+                const double target = amplitude(editedHz);
+                expect(target > .07);
+                expect(amplitude(originalHz) < .20 * target);
+            }
         }
 
         beginTest("Extreme transposition rejects the original voiced fundamental");
