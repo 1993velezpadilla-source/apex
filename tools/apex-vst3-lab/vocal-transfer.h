@@ -84,6 +84,14 @@ int capture(juce::AudioPluginInstance& plugin)
     drag(hwnd,498,407,0); poll(500);
     auto empty=screenshot(hwnd,w,h,"evidence/empty.png");
     juce::AudioBuffer<float> audio(2,block); juce::MidiBuffer midi;
+    std::vector<float> phrase;
+    if (const auto* input=std::getenv("APEX_VOCAL_FIXTURE"))
+    {
+        std::ifstream file(input,std::ios::binary);
+        phrase.resize(length);
+        file.read((char*)phrase.data(),length*sizeof(float));
+        if (!file) return 6;
+    }
     auto render=[&](bool transfer, const char* path) {
         std::ofstream out(path,std::ios::binary);
         clock.running=true;
@@ -92,6 +100,7 @@ int capture(juce::AudioPluginInstance& plugin)
             for(int i=0;i<block;++i) {
                 double t=(pos+i)/(double)rate, phase=juce::MathConstants<double>::twoPi*hz*t;
                 float s=(t>=.25 && t<=2.6) ? (float)(.3*sin(phase)+.12*sin(2*phase)+.04*sin(3*phase)) : 0.f;
+                if (!phrase.empty() && pos+i<length) s=phrase[(size_t)(pos+i)];
                 for(int ch=0;ch<2;++ch) audio.setSample(ch,i,s);
             }
             plugin.processBlock(audio,midi);
@@ -105,6 +114,7 @@ int capture(juce::AudioPluginInstance& plugin)
     drag(hwnd,223,26,0); screenshot(hwnd,w,h,"evidence/armed.png");
     render(true,"evidence/transfer.f32"); poll(9000);
     auto notes=screenshot(hwnd,w,h,"evidence/notes.png");
+    render(false,"evidence/neutral.f32");
     int bestX=0,bestY=0; double score=0;
     for(int x=95;x<310;x+=8) for(int y=112;y<475;++y) {
         double diff=0;

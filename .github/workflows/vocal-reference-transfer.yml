@@ -31,6 +31,11 @@ jobs:
             if ((Get-FileHash $binary -Algorithm SHA256).Hash -ne $expected) { throw 'Reference SHA differs' }
             $exe = (Get-ChildItem build-host -Recurse -Filter ApexVst3Lab.exe | Select-Object -First 1).FullName
             $env:APEX_VOCAL_TRANSFER = '1'
+            $fixture = Join-Path $env:RUNNER_TEMP 'vocadito_1.wav'
+            Invoke-WebRequest 'https://raw.githubusercontent.com/mir-dataset-loaders/mirdata/3bc47877df5dd749c99231cd0ce7073d08b81fe2/tests/resources/mir_datasets/vocadito/Audio/vocadito_1.wav' -OutFile $fixture
+            $env:APEX_VOCAL_FIXTURE = Join-Path $env:RUNNER_TEMP 'phrase.f32'
+            python -m pip install numpy scipy
+            python tools/apex-vst3-lab/prepare_sung_fixture.py $fixture $env:APEX_VOCAL_FIXTURE
             & $exe --probe $plugin 2>&1 | Tee-Object evidence/probe.txt
             if ($LASTEXITCODE -ne 0) { throw "Interactive capture returned $LASTEXITCODE" }
           } finally {
