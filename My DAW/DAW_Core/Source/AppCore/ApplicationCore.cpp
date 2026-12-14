@@ -62,7 +62,7 @@ namespace
         {
             root.addAndMakeVisible(*this);
             parentSizeChanged();
-            orientation.acquireLandscape();
+            orientation.acquireLandscape(true);
             toFront(true);
         }
         void parentSizeChanged() override

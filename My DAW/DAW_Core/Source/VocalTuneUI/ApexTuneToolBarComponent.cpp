@@ -7,6 +7,7 @@
 
 #include "ApexTuneToolBarComponent.h"
 #include "ApexTuneColors.h"
+#include "../VocalTuneCore/ApexScaleSnapCore.h"
 
 namespace apex { namespace vocaltune {
 
@@ -19,7 +20,7 @@ void ApexTuneToolBarComponent::ScaleChoice::showPopup()
     const bool roots = getNumItems() == 12;
     const int columns = roots ? 4 : 3;
     const int rows = (getNumItems() + columns - 1) / columns;
-    const int w = juce::jmin(roots ? 204 : 342, editor->getWidth() - 30) / columns;
+    const int w = juce::jmin(roots ? 332 : 342, editor->getWidth() - 30) / columns;
     const int h = juce::jlimit(22, 36, (editor->getHeight() - 52) / rows);
     class Grid final : public juce::Component
     {
@@ -65,7 +66,7 @@ ApexTuneToolBarComponent::ApexTuneToolBarComponent()
     styleCombo (rootBox_);
     styleCombo (scaleBox_);
 
-    static const char* roots[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+    static const char* roots[] = { "C / B#", "C# / Db", "D", "D# / Eb", "E / Fb", "F / E#", "F# / Gb", "G", "G# / Ab", "A", "A# / Bb", "B / Cb" };
     for (int i = 0; i < 12; ++i)
         rootBox_.addItem (roots[i], i + 1);
 
@@ -75,7 +76,7 @@ ApexTuneToolBarComponent::ApexTuneToolBarComponent()
     for (int i = 0; i < 13; ++i)
         scaleBox_.addItem (scales[i], i + 1);
 
-    rootBox_.setText ("C", juce::dontSendNotification);
+    rootBox_.setSelectedId (1, juce::dontSendNotification);
     scaleBox_.setText ("Chromatic", juce::dontSendNotification);
     rootBox_.addListener (this);
     scaleBox_.addListener (this);
@@ -247,7 +248,7 @@ void ApexTuneToolBarComponent::resized()
     scaleLabel_.setVisible(false);
     rootBox_.setTitle("Scale root");
     scaleBox_.setTitle("Pitch scale");
-    rootBox_.setBounds(lower.removeFromLeft(juce::jmin(72,lower.getWidth()/3)).reduced(2,1));
+    rootBox_.setBounds(lower.removeFromLeft(juce::jmin(104,lower.getWidth()/3)).reduced(2,1));
     scaleBox_.setBounds(lower.removeFromLeft(juce::jmin(138, lower.getWidth())).reduced(2,1));
 }
 
@@ -312,7 +313,9 @@ void ApexTuneToolBarComponent::setScale (const juce::String& root,
                                          const juce::String& type,
                                          juce::NotificationType nt)
 {
-    rootBox_.setText (root, nt);
+    const int pitchClass = ApexScaleSnapCore::pitchClassFromRoot(root);
+    if (pitchClass >= 0) rootBox_.setSelectedId(pitchClass + 1, nt);
+    else rootBox_.setText(root, nt);
     scaleBox_.setText (type, nt);
 }
 
