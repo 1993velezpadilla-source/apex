@@ -128,6 +128,7 @@ namespace ArrangementEditor
 
     void ArrangementRulerCore::setLoopRegion(double startTime, double endTime)
     {
+        if (m_pointer >= 0 || (startTime == m_loopStart && endTime == m_loopEnd)) return;
         m_loopStart = startTime;
         m_loopEnd = endTime;
         repaint();
@@ -174,8 +175,11 @@ namespace ArrangementEditor
         const int barStep = GridLodPolicy::barStep(pxPerBar);
         const int labelStep = GridLodPolicy::barLabelStep(pxPerBar);
         const bool drawBeats = !GridLodPolicy::suppressBeats(pxPerBeat);
-        const bool drawSeconds = pxPerBar >= 60.0;
-        constexpr int labelReach = 46;
+        const bool singleLine = getHeight() <= 20;
+        const bool drawSeconds = pxPerBar >= (singleLine ? 84.0 : 60.0);
+        const int labelReach = singleLine ? 84 : 46;
+        const int majorY = singleLine ? getHeight() - 6 : 20;
+        const int beatY = singleLine ? getHeight() - 3 : 24;
         const int firstBar = static_cast<int>(
             xToTime(juce::jmax(0, dirty.getX() - labelReach)) / barDuration);
         const int lastBar = static_cast<int>(xToTime(dirty.getRight()) / barDuration) + 1;
@@ -190,15 +194,15 @@ namespace ArrangementEditor
             if (x >= dirty.getRight())
                 break;
 
-            if (dirty.intersects(juce::Rectangle<int>{ x, 20, 1, getHeight() - 20 }))
+            if (dirty.intersects(juce::Rectangle<int>{ x, majorY, 1, getHeight() - majorY }))
             {
                 g.setColour(fromU32(Col::gridLineMajor));
-                g.drawVerticalLine(x, 20.f, bottom);
+                g.drawVerticalLine(x, (float)majorY, bottom);
             }
 
             if (bar % labelStep == 0)
             {
-                const juce::Rectangle<int> barLabel(x + 2, 4, 40, 14);
+                const juce::Rectangle<int> barLabel(x + 2, singleLine ? 1 : 4, 40, 14);
                 if (dirty.intersects(barLabel))
                 {
                     g.setColour(fromU32(Col::text));
@@ -213,7 +217,7 @@ namespace ArrangementEditor
                     if (!drawn)
                         g.drawText(juce::String(bar + 1), barLabel, juce::Justification::centredLeft);
                 }
-                const juce::Rectangle<int> secondsLabel(x + 2, 18, 44, 12);
+                const juce::Rectangle<int> secondsLabel(x + (singleLine ? 36 : 2), singleLine ? 2 : 18, 44, 12);
                 if (drawSeconds && dirty.intersects(secondsLabel))
                 {
                     g.setColour(fromU32(Col::textDim));
@@ -232,7 +236,7 @@ namespace ArrangementEditor
                 }
             }
 
-            if (!drawBeats || dirty.getBottom() <= 24)
+            if (!drawBeats || dirty.getBottom() <= beatY)
                 continue;
 
             g.setColour(fromU32(Col::gridLine).withAlpha(0.3f));
@@ -240,7 +244,7 @@ namespace ArrangementEditor
             {
                 const int beatX = timeToX(barTime + beat * beatDuration);
                 if (beatX >= dirty.getX() && beatX < dirty.getRight())
-                    g.drawVerticalLine(beatX, 24.f, bottom);
+                    g.drawVerticalLine(beatX, (float)beatY, bottom);
             }
         }
     }
@@ -280,61 +284,89 @@ namespace ArrangementEditor
         g.drawRect(loopRect, 1.f);
     }
 
+    void ArrangementRulerCore::showRangeMenu()
+    {
+        juce::PopupMenu menu;
+        menu.addItem(1, "Remove loop range");
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+            [safe = juce::Component::SafePointer<ArrangementRulerCore>(this)](int result)
+            {
+                if (result == 1 && safe && safe->onLoopRegionChanged)
+                    safe->onLoopRegionChanged(0.0, 0.0);
+            });
+    }
+
+    void ArrangementRulerCore::timerCallback()
+    {
+        stopTimer();
+        if (m_cancelled || m_draggingLoop || m_pointer < 0) return;
+        m_pointer = -1;
+        showRangeMenu();
+    }
+
     void ArrangementRulerCore::mouseDown(const juce::MouseEvent& e)
     {
+        if (m_pointer >= 0)
+        {
+            m_cancelled = true;
+            m_loopStart = m_savedStart;
+            m_loopEnd = m_savedEnd;
+            repaint();
+            return;
+        }
+        const auto time = xToTime(e.x);
+        const bool inside = m_loopEnd > m_loopStart && time >= m_loopStart && time <= m_loopEnd;
+        if (e.mods.isPopupMenu()) { if (inside) showRangeMenu(); return; }
+        if (inside && e.source.isTouch()) startTimer(520);
+        m_pointer = e.source.getIndex();
+        m_cancelled = m_draggingLoop = false;
+        m_savedStart = m_loopStart;
+        m_savedEnd = m_loopEnd;
         m_dragStart = e.getPosition();
-
-        if (e.mods.isShiftDown())
+        m_loopAnchor = juce::jmax(0.0, xToTime(e.x));
+        if (m_loopEnd > m_loopStart && m_loopStart >= 0.0)
         {
-            // Start loop region drag
-            m_draggingLoop = true;
-            m_loopStart = xToTime(e.x);
-            m_loopEnd = m_loopStart;
+            const int d1 = std::abs(e.x - timeToX(m_loopStart));
+            const int d2 = std::abs(e.x - timeToX(m_loopEnd));
+            const int hit = e.source.isTouch() ? 14 : 7;
+            if (juce::jmin(d1, d2) <= hit)
+                m_loopAnchor = d1 <= d2 ? m_loopEnd : m_loopStart;
         }
-        else
-        {
-            // Move playhead
-            m_draggingPlayhead = true;
-            double time = xToTime(e.x);
-            m_playheadTime = juce::jmax(0.0, time);
-
-            if (onPlayheadMoved)
-                onPlayheadMoved(m_playheadTime);
-        }
-
-        repaint();
     }
 
     void ArrangementRulerCore::mouseDrag(const juce::MouseEvent& e)
     {
-        if (m_draggingLoop)
-        {
-            m_loopEnd = xToTime(e.x);
-            if (m_loopEnd < m_loopStart)
-                std::swap(m_loopStart, m_loopEnd);
-        }
-        else if (m_draggingPlayhead)
-        {
-            double time = xToTime(e.x);
-            m_playheadTime = juce::jmax(0.0, time);
-
-            if (onPlayheadMoved)
-                onPlayheadMoved(m_playheadTime);
-        }
-
+        if (m_pointer != e.source.getIndex() || m_cancelled) return;
+        const auto delta = e.getPosition() - m_dragStart;
+        if (!m_draggingLoop && std::abs(delta.y) > 8 && std::abs(delta.y) > std::abs(delta.x))
+        { m_cancelled = true; return; }
+        if (!m_draggingLoop && std::abs(delta.x) < (e.source.isTouch() ? 6 : 3)) return;
+        m_draggingLoop = true;
+        const auto current = juce::jmax(0.0, xToTime(e.x));
+        m_loopStart = juce::jmin(current, m_loopAnchor);
+        m_loopEnd = juce::jmax(current, m_loopAnchor);
         repaint();
     }
 
-    void ArrangementRulerCore::mouseUp(const juce::MouseEvent&)
+    void ArrangementRulerCore::mouseUp(const juce::MouseEvent& e)
     {
-        if (m_draggingLoop)
+        if (m_pointer != e.source.getIndex()) return;
+        stopTimer();
+        mouseDrag(e);
+        m_pointer = -1;
+        if (!m_cancelled && m_draggingLoop && m_loopEnd > m_loopStart)
         {
-            if (onLoopRegionChanged && m_loopEnd > m_loopStart)
-                onLoopRegionChanged(m_loopStart, m_loopEnd);
+            if (onLoopRegionChanged) onLoopRegionChanged(m_loopStart, m_loopEnd);
         }
-
-        m_draggingPlayhead = false;
+        else
+        {
+            m_loopStart = m_savedStart;
+            m_loopEnd = m_savedEnd;
+            if (!m_cancelled && !m_draggingLoop && onPlayheadMoved)
+                onPlayheadMoved(juce::jmax(0.0, xToTime(e.x)));
+        }
         m_draggingLoop = false;
+        repaint();
     }
 
     double ArrangementRulerCore::xToTime(int x) const

@@ -97,8 +97,8 @@ public:
             expect(editor!=nullptr);
             if(editor)
             {
-                expectEquals(editor->getWidth(),1260);
-                expectEquals(editor->getHeight(),700);
+                expectEquals(editor->getWidth(),1000);
+                expectEquals(editor->getHeight(),600);
                 expect(editor->getNumChildComponents()>=23);
                 int rotaries=0;
                 juce::Array<juce::Rectangle<int>> rotaryBounds;

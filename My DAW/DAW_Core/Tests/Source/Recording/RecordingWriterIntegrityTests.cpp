@@ -66,6 +66,23 @@ private:
 
     void testFifoNotDurable()
     {
+        beginTest("Arm enables the Monitor button once and preserves a manual mute across save/load");
+        {
+            DAW::Track voice("test-voice", "Voice");
+            expect(!voice.isArmed() && !voice.isMonitoring());
+            voice.setArmed(true);
+            expect(voice.isArmed() && voice.isMonitoring());
+            voice.setMonitoring(false);
+            voice.setArmed(true);
+            expect(voice.isArmed() && !voice.isMonitoring());
+            DAW::Track restored("test-voice", "Voice");
+            restored.restoreState(voice.getState());
+            expect(restored.isArmed() && !restored.isMonitoring());
+            restored.setArmed(false);
+            restored.setArmed(true);
+            expect(restored.isMonitoring());
+        }
+
         beginTest ("recording.writer.fifo-not-durable.v1");
 
         auto state = std::make_shared<ScriptedWriterState>();

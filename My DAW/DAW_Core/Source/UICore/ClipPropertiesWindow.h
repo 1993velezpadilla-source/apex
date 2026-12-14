@@ -1,5 +1,7 @@
 #pragma once
+#include "../VocalTuneCore/ApexTuneIntegrationCore.h"
 #include <JuceHeader.h>
+#include "../PluginHostCore/PluginPickerSheet.h"
 #include "../FloatingWindowCore/FloatingWindowBase.h"
 #include "../ClipCore/Clip.h"
 #include "../MidiCore/MidiClip.h"
@@ -12,6 +14,10 @@
 #include "ClipFxFloatingPanel.h"
 #include "../../Builds/VisualStudio2026/ArrangementEditor/ClipAutomationPanel.h"
 #include "CursorThemeCore.h"
+#include "ApexPointerPolicy.h"
+#include "AutomationPointVisual.h"
+#include "../../Builds/VisualStudio2026/ArrangementEditor/AutomationUndoRedoCore.h"
+#include "../AutomationCore/AutomationPointHit.h"
 
 namespace DAW {
 
@@ -312,7 +318,7 @@ public:
     }
 
     void setClip(Clip* c, AudioFileManager* afm, double sr)
-    { clip_ = c; afm_ = afm; sr_ = sr; repaint(); }
+    { if (clip_ != c) pointer_.reset(); clip_ = c; afm_ = afm; sr_ = sr; repaint(); }
 
     void setAutomationOverlay(AutomationManagerCore* manager,
                               const TrackID& trackId,
@@ -321,6 +327,10 @@ public:
                               const juce::String& selectedParameterId = {},
                               const juce::String& selectedDisplayName = {})
     {
+        if (manager != automationManager_ || trackId != automationTrackId_ || clipId != automationClipId_
+            || selectedParameterId != selectedAutomationParameterId_ || !enabled)
+            pointer_.reset();
+        setViewportIgnoreDragFlag(enabled && selectedParameterId.isNotEmpty());
         automationManager_ = manager;
         automationTrackId_ = trackId;
         automationClipId_ = clipId;
@@ -411,7 +421,7 @@ private:
             return juce::jlimit(0.0f, 1.0f, (value + 1.0f) * 0.5f);
 
         if (parameterId == AutomationLaneCore::trackTapeStopParameterId)
-            return juce::jlimit(0.0f, 1.0f, value);
+            return juce::jlimit(0.0f, 1.0f, 1.f - value);
 
         if (parameterId.startsWith("clip.") && parameterId.endsWith(AutomationLaneCore::clipPitchSuffix))
             return juce::jlimit(0.0f, 1.0f, (value + 36.0f) / 72.0f);
@@ -446,7 +456,7 @@ private:
             return n * 2.0f - 1.0f;
 
         if (parameterId == AutomationLaneCore::trackTapeStopParameterId)
-            return n;
+            return 1.f - n;
 
         if (parameterId.startsWith("clip.") && parameterId.endsWith(AutomationLaneCore::clipPitchSuffix))
             return n * 72.0f - 36.0f;
@@ -514,7 +524,7 @@ private:
                 const float norm = normaliseAutomationForDisplay(lane.parameterId, point.value);
                 const float x = area.getX() + t * area.getWidth();
                 const float y = area.getBottom() - norm * area.getHeight();
-                g.fillEllipse(x - 3.f, y - 3.f, 6.f, 6.f);
+                drawAutomationPoint(g, x, y, colour, pointer_ && point.timeSamples == grabbedPointTime_);
             }
         }
     }
@@ -553,17 +563,19 @@ private:
                    area.withTop(area.getY() + 2.0f).withHeight(12.0f), juce::Justification::topRight, false);
         g.setFont(juce::Font(juce::FontOptions{}.withHeight(8.0f)));
         g.setColour(CPW::C(CPW::kTextDim).withAlpha(0.82f));
-        g.drawText("draw points directly on the waveform", area.withBottom(area.getBottom() - 2.0f).withHeight(12.0f),
+        g.drawText("Double-tap to add   •   Drag to move   •   Hold or right-click to delete", area.withTop(area.getBottom() - 13.f),
                    juce::Justification::bottomLeft, false);
     }
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        // Grab an existing dot when the gesture starts on one; otherwise draw
-        // a new dot. Mirrors the timeline lane behaviour.
-        grabbedPointTime_ = findAutomationPointTimeAt(e.position);
+        if (cancelMultiTouchEdit(e)) return;
+        if (pointer_ || !automationEnabled_ || !automationManager_ || !clip_
+            || selectedAutomationParameterId_.isEmpty() || automationTrackId_.isEmpty())
+            return;
 
-        // Right-click on a dot: per-dot actions (delete / reset to default).
+        const bool finger = ApexPointerPolicy::shouldKineticPan(e);
+        grabbedPointTime_ = findAutomationPointTimeAt(e.position, finger);
         if (e.mods.isPopupMenu())
         {
             if (grabbedPointTime_ >= 0)
@@ -571,17 +583,22 @@ private:
             return;
         }
 
-        if (grabbedPointTime_ < 0)
-            writeAutomationPoint(e.position);
-    }
-
-    /** Native-unit default for a clip automation parameter. */
-    static float defaultAutomationValueFor(const juce::String& parameterId,
-                                           const juce::String& clipId)
-    {
-        if (parameterId == DAW::AutomationLaneCore::makeClipStretchParameterId(clipId))  return 1.0f;
-        if (parameterId == DAW::AutomationLaneCore::makeClipGainParameterId(clipId))     return 1.0f;
-        return 0.0f;   // pitch (semitones), pan (-1..1), tape stop (0..1)
+        beforePointEdit_ = {};
+        if (grabbedPointTime_ < 0 && e.getNumberOfClicks() != 2) return;
+        pointer_ = e.source;
+        dragged_ = false;
+        created_ = grabbedPointTime_ < 0;
+        if (created_)
+        {
+            anchor_ = e.position;
+        }
+        else if (const auto* lane = automationManager_->findLane(automationTrackId_, selectedAutomationParameterId_))
+        {
+            const auto i = indexAtTime(*lane, grabbedPointTime_);
+            if (i >= 0)
+                anchor_ = pointPosition(lane->points[(size_t)i]);
+        }
+        repaint();
     }
 
     void showDotMenu()
@@ -598,10 +615,11 @@ private:
 
         juce::Component::SafePointer<CPWWavePreview> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
-            [safe, pointTime](int result)
+            [safe, pointTime, track = automationTrackId_, parameter = selectedAutomationParameterId_, clipId = automationClipId_](int result)
             {
                 auto* self = safe.getComponent();
-                if (self == nullptr || result <= 0)
+                if (self == nullptr || result <= 0 || !self->automationEnabled_ || self->automationClipId_ != clipId
+                    || self->automationTrackId_ != track || self->selectedAutomationParameterId_ != parameter)
                     return;
 
                 auto* manager = self->automationManager_;
@@ -613,12 +631,11 @@ private:
                 if (lane == nullptr)
                     return;
 
-                int index = -1;
-                for (int i = 0; i < (int) lane->points.size(); ++i)
-                    if (lane->points[(size_t) i].timeSamples == pointTime) { index = i; break; }
+                const auto index = indexAtTime(*lane, pointTime);
                 if (index < 0)
                     return;
 
+                self->capturePointEdit();
                 if (result == 1)
                 {
                     manager->removePoint(self->automationTrackId_,
@@ -626,13 +643,10 @@ private:
                 }
                 else
                 {
-                    manager->addOrReplacePoint(
-                        self->automationTrackId_, self->selectedAutomationParameterId_,
-                        pointTime,
-                        defaultAutomationValueFor(self->selectedAutomationParameterId_,
-                                                  self->automationClipId_));
+                    manager->resetPointValue(track, parameter, index);
                 }
 
+                self->finishPointEdit(result == 1 ? "Delete Point" : "Reset Point");
                 if (self->onAutomationEdited) self->onAutomationEdited();
                 self->repaint();
             });
@@ -640,82 +654,137 @@ private:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        // Only a grabbed dot moves. Drawing mode never adds a dot on every
-        // mouse move — that left a trail of unwanted dots.
-        if (grabbedPointTime_ >= 0)
-            moveGrabbedPoint(e.position);
+        if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source || grabbedPointTime_ < 0)
+            return;
+        const auto delta = e.position - e.mouseDownPosition;
+        const float slop = ApexPointerPolicy::shouldKineticPan(e) ? 5.f : 1.f;
+        if (!dragged_ && delta.getDistanceFromOrigin() < slop)
+            return;
+        if (!dragged_ && !created_) capturePointEdit();
+        dragged_ = true;
+        moveGrabbedPoint(anchor_ + delta);
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
-        if (grabbedPointTime_ >= 0)
+        if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source)
+            return;
+        if (created_)
         {
-            moveGrabbedPoint(e.position);
-            grabbedPointTime_ = -1;
+            if (e.mouseWasDraggedSinceMouseDown() || e.getDistanceFromDragStart() >= 5)
+                created_ = false;
+            else
+            {
+                capturePointEdit();
+                writeAutomationPoint(anchor_);
+            }
         }
+        else mouseDrag(e);
+        pointer_.reset();
+        if (!created_ && !dragged_ && ApexPointerPolicy::shouldKineticPan(e)
+            && e.getLengthOfMousePress() >= 500)
+            showDotMenu();
+        grabbedPointTime_ = -1;
+        if (created_ || dragged_)
+        {
+            finishPointEdit(created_ ? "Add Point" : "Move Point");
+            if (onAutomationEdited) onAutomationEdited();
+        }
+        repaint();
     }
 
-    int64_t findAutomationPointTimeAt(juce::Point<float> pos) const
+    bool cancelMultiTouchEdit(const juce::MouseEvent& e)
     {
-        if (!automationEnabled_ || automationManager_ == nullptr || clip_ == nullptr
-            || automationTrackId_.isEmpty() || selectedAutomationParameterId_.isEmpty())
-            return -1;
-
-        const auto* lane = automationManager_->findLane(automationTrackId_, selectedAutomationParameterId_);
-        if (lane == nullptr || lane->points.empty())
-            return -1;
-
-        const auto area = getLocalBounds().toFloat().reduced(8.f, 10.f);
-        const auto length = juce::jmax((SamplePosition) 1, clip_->getLength());
-        const int64_t clipStart = (int64_t) clip_->getStartPosition();
-
-        int64_t bestTime = -1;
-        float bestDist = 10.0f;   // grab radius in pixels
-        for (const auto& p : lane->points)
+        if (!ApexPointerPolicy::isMultiTouchEdit(e, pointer_)) return false;
+        if (pointer_)
         {
-            const float xNorm = juce::jlimit(0.0f, 1.0f,
-                (float) ((double) (p.timeSamples - clipStart) / (double) length));
-            const float x = area.getX() + xNorm * area.getWidth();
-            const float d = std::abs(x - pos.x);
-            if (d < bestDist) { bestDist = d; bestTime = p.timeSamples; }
+            if (dragged_ && beforePointEdit_.isValid() && automationManager_)
+                AutomationUIHelper(*automationManager_).restoreLaneState(
+                    automationTrackId_, selectedAutomationParameterId_, beforePointEdit_);
+            beforePointEdit_ = {};
+            pointer_.reset();
+            created_ = dragged_ = false;
+            grabbedPointTime_ = -1;
+            repaint();
         }
-        return bestTime;
+        return true;
+    }
+
+    void capturePointEdit()
+    {
+        beforePointEdit_ = automationManager_->getOrCreateLane(automationTrackId_, selectedAutomationParameterId_).getState();
+    }
+
+    void finishPointEdit(const juce::String& description)
+    {
+        const auto* lane = automationManager_->findLane(automationTrackId_, selectedAutomationParameterId_);
+        if (lane && beforePointEdit_.isValid())
+        {
+            const auto after = lane->getState();
+            if (!after.isEquivalentTo(beforePointEdit_))
+                UndoManager{}.doAction(std::make_unique<MovePointAction>(
+                    AutomationUIHelper(*automationManager_), automationTrackId_, selectedAutomationParameterId_,
+                    beforePointEdit_, after, description));
+        }
+        beforePointEdit_ = {};
+    }
+
+    juce::ValueTree beforePointEdit_;
+
+    static int indexAtTime(const AutomationLaneCore& lane, int64_t time)
+    {
+        const auto it = std::lower_bound(lane.points.begin(), lane.points.end(), time,
+            [](const AutomationPoint& p, int64_t t) { return p.timeSamples < t; });
+        return it != lane.points.end() && it->timeSamples == time ? (int)(it - lane.points.begin()) : -1;
+    }
+
+    juce::Point<float> pointPosition(const AutomationPoint& p) const
+    {
+        const auto area = getLocalBounds().toFloat().reduced(8.f, 10.f);
+        const auto t = (double)(p.timeSamples - clip_->getStartPosition()) / juce::jmax<SamplePosition>(1, clip_->getLength());
+        return { area.getX() + (float)t * area.getWidth(),
+                 area.getBottom() - normaliseAutomationForDisplay(selectedAutomationParameterId_, p.value) * area.getHeight() };
+    }
+
+    int64_t findAutomationPointTimeAt(juce::Point<float> pos, bool finger) const
+    {
+        const auto* lane = automationManager_->findLane(automationTrackId_, selectedAutomationParameterId_);
+        if (!lane) return -1;
+        AutomationPointHit hit(pos.x, pos.y, finger);
+        const auto start = clip_->getStartPosition(), end = start + clip_->getLength();
+        for (size_t i = 0; i < lane->points.size(); ++i)
+        {
+            const auto& p = lane->points[i];
+            if (p.timeSamples < start) continue;
+            if (p.timeSamples > end) break;
+            const auto centre = pointPosition(p);
+            hit.consider((int)i, centre.x, centre.y);
+        }
+        return hit.nearest < 0 ? -1 : lane->points[(size_t)hit.nearest].timeSamples;
     }
 
     void moveGrabbedPoint(juce::Point<float> pos)
     {
-        if (grabbedPointTime_ < 0 || automationManager_ == nullptr || clip_ == nullptr)
-            return;
-
+        const auto* lane = automationManager_->findLane(automationTrackId_, selectedAutomationParameterId_);
+        if (!lane) return;
+        const int index = indexAtTime(*lane, grabbedPointTime_);
+        if (index < 0) return;
         const auto area = getLocalBounds().toFloat().reduced(8.f, 10.f);
-        pos.x = juce::jlimit(area.getX(), area.getRight(), pos.x);
-        pos.y = juce::jlimit(area.getY(), area.getBottom(), pos.y);
-
-        const float xNorm = juce::jlimit(0.0f, 1.0f, (pos.x - area.getX()) / juce::jmax(1.0f, area.getWidth()));
-        const float yNorm = juce::jlimit(0.0f, 1.0f, 1.0f - ((pos.y - area.getY()) / juce::jmax(1.0f, area.getHeight())));
-        const auto time = clip_->getStartPosition() + (SamplePosition)std::llround((double)clip_->getLength() * xNorm);
-        const float value = automationValueFromDisplay(selectedAutomationParameterId_, yNorm);
-
-        // Remove the grabbed dot at its old time, then re-add it at the new
-        // position — the drag moves ONE dot instead of drawing a new one.
-        if (const auto* lane = automationManager_->findLane(automationTrackId_, selectedAutomationParameterId_))
-        {
-            for (int i = 0; i < (int) lane->points.size(); ++i)
-            {
-                if (lane->points[(size_t) i].timeSamples == grabbedPointTime_)
-                {
-                    automationManager_->removePoint(automationTrackId_, selectedAutomationParameterId_, i);
-                    break;
-                }
-            }
-        }
-
-        automationManager_->addOrReplacePoint(automationTrackId_, selectedAutomationParameterId_, (int64_t) time, value);
-        grabbedPointTime_ = (int64_t) time;
-        if (onAutomationEdited) onAutomationEdited();
+        const auto fraction = juce::jlimit(0.f, 1.f, (pos.x - area.getX()) / juce::jmax(1.f, area.getWidth()));
+        const auto start = clip_->getStartPosition(), length = clip_->getLength();
+        const auto time = automationDragTime(lane->points, index, start + std::llround(length * (double)fraction),
+                                             start, start + length);
+        const auto value = automationValueFromDisplay(selectedAutomationParameterId_,
+            (area.getBottom() - pos.y) / juce::jmax(1.f, area.getHeight()));
+        if (time == grabbedPointTime_ && value == lane->points[(size_t)index].value) return;
+        automationManager_->movePoint(automationTrackId_, selectedAutomationParameterId_, index, time, value);
+        grabbedPointTime_ = time;
         repaint();
     }
 
+    std::optional<juce::MouseInputSource> pointer_;
+    juce::Point<float> anchor_;
+    bool dragged_ = false, created_ = false;
     int64_t grabbedPointTime_ = -1;
 
     void writeAutomationPoint(juce::Point<float> pos)
@@ -737,7 +806,7 @@ private:
         lane.setVisible(true);
         lane.setEnabled(true);
         automationManager_->addOrReplacePoint(automationTrackId_, selectedAutomationParameterId_, (int64_t)time, value);
-        if (onAutomationEdited) onAutomationEdited();
+        grabbedPointTime_ = time;
         repaint();
     }
 
@@ -817,6 +886,8 @@ class ClipPropertiesPanel : public juce::Component,
 {
 public:
     // Callbacks set by MainComponent
+    apex::vocaltune::ApexTuneIntegrationCore* tuneIntegration = nullptr;
+    std::function<void(const ClipID&)> onOpenVocalTune;
     std::function<void(MidiClip&)>                                   onOpenPianoRoll;
     std::function<void(Clip&, const juce::PluginDescription&)>       onOpenClipRegionPlugin;
     std::function<void(Clip&, const juce::String&)>                  onOpenActiveClipRegionPlugin;
@@ -1009,11 +1080,13 @@ public:
         fxFloatingPanel_->onAddPluginClicked = [this] { showAddPluginMenu(); };
         fxFloatingPanel_->onOpenPlugin = [this](const juce::String& instanceId)
         {
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->openEditorForClip(clip_->getID()); return; }
             if (clip_ && onOpenActiveClipRegionPlugin)
                 onOpenActiveClipRegionPlugin(*clip_, instanceId);
         };
         fxFloatingPanel_->onToggleBypass = [this](const juce::String& instanceId)
         {
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->toggleEffectBypass(clip_->getID()); return; }
             if (!clip_ || !clipRegionPluginCore_) return;
             if (auto* entry = clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId))
             {
@@ -1024,6 +1097,7 @@ public:
         };
         fxFloatingPanel_->onRemovePlugin = [this](const juce::String& instanceId)
         {
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->removeEffect(clip_->getID()); return; }
             if (!clip_ || !clipRegionPluginCore_) return;
             if (clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId) == nullptr)
                 return;
@@ -1037,6 +1111,12 @@ public:
             if (!clip_ || !clipRegionPluginCore_)
                 return;
 
+            if (!activePlugins_.empty() && activePlugins_.front().instanceId == tuneRowId_)
+            {
+                if (fromIndex == 0 || toIndex == 0) return;
+                --fromIndex;
+                --toIndex;
+            }
             if (clipRegionPluginCore_->moveEntry(clip_->getID(), fromIndex, toIndex))
             {
                 if (onClipFxChanged) onClipFxChanged();
@@ -1147,7 +1227,7 @@ public:
         area.removeFromTop(5); sep1_.setBounds(area.removeFromTop(1)); area.removeFromTop(6);
 
         // ── Knobs up top ─────────────────────────────────────────────────────
-        const int kH = 66;
+        const int kH = automationMode_ ? juce::jlimit(0, 66, area.getHeight() - 150) : 66;
         auto kRow = area.removeFromTop(kH);
         const int gap = 4;
         const int curveW = 26;
@@ -1179,32 +1259,24 @@ public:
         area.removeFromTop(4); sep2_.setBounds(area.removeFromTop(1)); area.removeFromTop(7);
 
         // ── Action bar ────────────────────────────────────────────────────────
-        auto bar = area.removeFromTop(24);
-        // Colour swatch (small square pill showing clip colour)
-        colourBtn_->setBounds(bar.removeFromLeft(22).reduced(0, 1));
-        bar.removeFromLeft(5);
-        fxPanelBtn_->setBounds(bar.removeFromLeft(34).reduced(0, 1));
-        bar.removeFromLeft(5);
-        waveBtn_->setBounds(bar.removeFromLeft(46).reduced(0, 1));
-        bar.removeFromLeft(5);
-        normalizeBtn_->setBounds(bar.removeFromLeft(72).reduced(0, 1));
-        bar.removeFromLeft(5);
-        reverseBtn_->setBounds(bar.removeFromLeft(60).reduced(0, 1));
-        bar.removeFromLeft(5);
-        if (automateBtn_ && automateBtn_->isVisible())
+        const int rowHeight = getWidth() < 520 ? 30 : 26;
+        auto bar = area.removeFromTop(rowHeight);
+        auto placeButton = [&](juce::Component* button, int width)
         {
-            automateBtn_->setBounds(bar.removeFromLeft(64).reduced(0, 1));
-        if (autoVisBtn_ && autoVisBtn_->isVisible())
-            autoVisBtn_->setBounds(bar.removeFromLeft(64).reduced(0, 1));
-            bar.removeFromLeft(5);
-        }
-        if (automationBypassBtn_ && automationBypassBtn_->isVisible())
-        {
-            automationBypassBtn_->setBounds(bar.removeFromLeft(72).reduced(0, 1));
-            bar.removeFromLeft(5);
-        }
-        if (pianoBtn_->isVisible())
-            pianoBtn_->setBounds(bar.removeFromLeft(76).reduced(0, 1));
+            if (!button || !button->isVisible()) return;
+            if (bar.getWidth() < width) bar = area.removeFromTop(rowHeight);
+            button->setBounds(bar.removeFromLeft(width).reduced(0, 1));
+            bar.removeFromLeft(4);
+        };
+        placeButton(colourBtn_.get(), 24);
+        placeButton(fxPanelBtn_.get(), 34);
+        placeButton(waveBtn_.get(), 46);
+        placeButton(normalizeBtn_.get(), 72);
+        placeButton(reverseBtn_.get(), 60);
+        placeButton(automateBtn_.get(), 72);
+        placeButton(autoVisBtn_.get(), 64);
+        placeButton(automationBypassBtn_.get(), 72);
+        placeButton(pianoBtn_.get(), 76);
         area.removeFromTop((waveformVisible_ || automationMode_) ? 8 : 0);
 
         // ── Waveform / Automation at the bottom ───────────────────────────────
@@ -1350,10 +1422,12 @@ private:
         activeListModel_.rows = &activePlugins_;
         activeListModel_.onOpen = [this](const juce::String& instanceId)
         {
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->openEditorForClip(clip_->getID()); return; }
             if (clip_ && onOpenActiveClipRegionPlugin) onOpenActiveClipRegionPlugin(*clip_, instanceId);
         };
         activeListModel_.onToggleBypass = [this](const juce::String& instanceId)
         {
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->toggleEffectBypass(clip_->getID()); return; }
             if (!clip_ || !clipRegionPluginCore_) return;
             if (auto* entry = clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId))
             {
@@ -1364,6 +1438,7 @@ private:
         };
         activeListModel_.onRemove = [this](const juce::String& instanceId)
         {
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->removeEffect(clip_->getID()); return; }
             if (!clip_ || !clipRegionPluginCore_) return;
             if (clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId) == nullptr)
                 return;
@@ -1515,11 +1590,21 @@ private:
         repaint();
     }
 
+    static constexpr const char* tuneRowId_ = "apex.vocal-tune.clip";
+    int tuneRowState_ = -1;
+    int currentTuneState() const
+    {
+        if (!clip_ || !tuneIntegration || !tuneIntegration->hasEditingState(clip_->getID())) return -1;
+        return tuneIntegration->isBypassedForClip(clip_->getID()) ? 0 : 1;
+    }
     void refreshActivePlugins()
     {
         activePlugins_.clear();
         if (clip_ != nullptr && clipRegionPluginCore_ != nullptr)
             activePlugins_ = clipRegionPluginCore_->getEntriesForClip(clip_->getID());
+        tuneRowState_ = currentTuneState();
+        if (tuneRowState_ >= 0)
+            activePlugins_.insert(activePlugins_.begin(), {tuneRowId_, "Vocal Tune", "APEX", "Clip", tuneRowState_ == 0});
         fxPanelBtn_->active = !activePlugins_.empty();
 
         // Update floating panel
@@ -1534,6 +1619,7 @@ private:
     void timerCallback() override
     {
         updateRefreshTimerRate();
+        if (isShowing() && tuneRowState_ != currentTuneState()) refreshActivePlugins();
 
         // Update FX panel position if it's visible (follows window movement)
         if (fxFloatingPanel_ && fxFloatingPanel_->isVisible())
@@ -2416,59 +2502,24 @@ private:
         if (!clip_ || !knownPlugins_ || !onOpenClipRegionPlugin) return;
 
         rebuildPluginList();
-        if (filteredPlugins_.empty())
-            return;
+        if (filteredPlugins_.empty() && !onOpenVocalTune) return;
 
-        juce::PopupMenu menu;
-        juce::String currentManufacturer;
-        juce::PopupMenu manufacturerMenu;
-        int itemId = 1;
-
-        auto flushManufacturer = [&]()
-        {
-            if (currentManufacturer.isNotEmpty())
-                menu.addSubMenu(currentManufacturer, manufacturerMenu);
-            manufacturerMenu = juce::PopupMenu();
-        };
-
-        std::stable_sort(filteredPlugins_.begin(), filteredPlugins_.end(),
-            [](const juce::PluginDescription& a, const juce::PluginDescription& b)
+        juce::Array<juce::PluginDescription> catalog;
+        for(const auto& d:filteredPlugins_)catalog.add(d);
+        juce::Component::SafePointer<ClipPropertiesPanel> safe(this);
+        const auto* expectedClip=clip_;
+        std::function<void()> openVocal;
+        if (dynamic_cast<AudioClip*>(clip_) && onOpenVocalTune)
+            openVocal = [safe, id = clip_->getID()]
             {
-                const auto am = a.manufacturerName.isNotEmpty() ? a.manufacturerName : juce::String("Other");
-                const auto bm = b.manufacturerName.isNotEmpty() ? b.manufacturerName : juce::String("Other");
-                return am != bm ? am < bm : a.name < b.name;
-            });
-
-        for (const auto& plugin : filteredPlugins_)
-        {
-            auto manufacturer = plugin.manufacturerName.isNotEmpty() ? plugin.manufacturerName : juce::String("Other");
-            if (manufacturer != currentManufacturer)
-            {
-                flushManufacturer();
-                currentManufacturer = manufacturer;
-            }
-
-            manufacturerMenu.addItem(itemId++, plugin.name + "  [" + plugin.pluginFormatName + "]");
-        }
-        flushManufacturer();
-
-        auto options = juce::PopupMenu::Options();
-        if (fxFloatingPanel_ != nullptr && fxFloatingPanel_->isVisible())
-            options = options.withTargetScreenArea(fxFloatingPanel_->getAddButtonScreenBounds());
-        else
-            options = options.withTargetComponent(fxPanelBtn_.get());
-
-        menu.showMenuAsync(options,
-            [this](int result)
-            {
-                if (result <= 0) return;
-                const int index = result - 1;
-                if (index >= 0 && index < (int) filteredPlugins_.size())
-                {
-                    onOpenClipRegionPlugin(*clip_, filteredPlugins_[(size_t) index]);
-                    refreshActivePlugins();
-                }
-            });
+                if (safe && safe->clip_ && safe->clip_->getID() == id)
+                    safe->onOpenVocalTune(id);
+            };
+        DAW::PluginPickerSheet::show(*this,catalog,[safe,expectedClip](const juce::PluginDescription& description){
+            if(!safe||safe->clip_!=expectedClip||!safe->onOpenClipRegionPlugin)return;
+            safe->onOpenClipRegionPlugin(*safe->clip_,description);
+            if(safe)safe->refreshActivePlugins();
+        }, std::move(openVocal));
     }
 
     // juce::Slider::Listener

@@ -300,16 +300,15 @@ public:
 
     void resized() override
     {
-        const int ctrlH = 28;
-        const int ctrlY = (getHeight() - ctrlH) / 2;
-        const int right = getWidth() - 6;
-        swatchBtn_.setBounds(6, ctrlY, 28, ctrlH);
-        nameBtn_.setBounds(swatchBtn_.getRight() + 4, 0, juce::jmax(60, right - 200 - (swatchBtn_.getRight() + 4)), getHeight());
-        checkBtn_.setBounds(right - 28, ctrlY, 28, ctrlH);
-        clearBtn_.setBounds(checkBtn_.getX() - 30, ctrlY, 28, ctrlH);
-        plusBtn_.setBounds(clearBtn_.getX() - 30, ctrlY, 28, ctrlH);
-        countRect_ = juce::Rectangle<int>(plusBtn_.getX() - 26, 0, 26, getHeight());
-        minusBtn_.setBounds(countRect_.getX() - 28, ctrlY, 28, ctrlH);
+        auto row = getLocalBounds().reduced(4, 1);
+        const int side = juce::jlimit(24, 38, juce::jmin(row.getHeight(), row.getWidth() / 9));
+        swatchBtn_.setBounds(row.removeFromLeft(side));
+        checkBtn_.setBounds(row.removeFromRight(side));
+        clearBtn_.setBounds(row.removeFromRight(side));
+        plusBtn_.setBounds(row.removeFromRight(side));
+        countRect_ = row.removeFromRight(24);
+        minusBtn_.setBounds(row.removeFromRight(side));
+        nameBtn_.setBounds(row.reduced(3, 0));
     }
 
     void paint(juce::Graphics& g) override
@@ -893,7 +892,7 @@ public:
 
             g.setColour(a.color.textPrimary);
             g.setFont(theme.fonts.bold);
-            g.drawText("QUICK TRACK BUILDER", 48, 10, getWidth() - 100, 20, juce::Justification::centredLeft);
+            g.drawText("Quick Track", 48, 10, getWidth() - 100, 20, juce::Justification::centredLeft);
             g.setColour(a.color.textMuted);
             g.setFont(theme.fonts.small);
             g.drawText("tap a role to create it instantly", 48, 29, getWidth() - 100, 16,
@@ -902,7 +901,7 @@ public:
 
         void resized() override
         {
-            closeBtn_.setBounds(getWidth() - 40, 9, 30, 30);
+            closeBtn_.setBounds(getWidth() - 46, 3, 42, 42);
         }
 
         class CloseButton final : public juce::Button

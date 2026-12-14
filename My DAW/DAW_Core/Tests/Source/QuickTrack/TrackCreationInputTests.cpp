@@ -28,6 +28,7 @@
 #include <unordered_map>
 #include "../../../Source/AudioEngineCore/AudioFileManager.h"
 #include "../../../Source/TransportCore/TransportController.h"
+#include "../../../Source/TransportCore/LoopPlaybackBlock.h"
 #include "../../../Source/StateCore/ApplicationState.h"
 #include "../../../Source/QuickTrackCore/QuickTrackRoles.h"
 #include "../../../Source/QuickTrackCore/QuickTrackColorSystem.h"
@@ -1081,6 +1082,63 @@ juce::File writeStereoWav(float leftLevel, float rightLevel, int numSamples, con
     file.replaceWithData(block.getData(), block.getSize());
     return file;
 }
+
+class RulerLoopAudioTests final : public juce::UnitTest
+{
+public:
+    RulerLoopAudioTests() : juce::UnitTest("ruler.loop.audio.output", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Device callback crossing an unaligned loop matches three native renders sample for sample");
+        const auto file = writeStereoWav(0.25f, 0.6f, 16384, "ruler_loop_audio", true);
+        struct Cleanup
+        {
+            juce::File directory;
+            ~Cleanup() { directory.deleteRecursively(); }
+        } cleanup { file.getParentDirectory() };
+        EngineHarness actual, reference;
+        for (auto* h : { &actual, &reference })
+        {
+            auto* track = h->addTrack("Loop playback");
+            auto* clip = h->clips.createAudioClip("Source", file);
+            expect(track && clip);
+            if (!track || !clip) return;
+            const auto loaded = h->audioFiles.loadForClip(clip->getID(), file, true);
+            expect(loaded.success);
+            if (!loaded.success) return;
+            clip->setTrackID(track->getID());
+            clip->setPlaylistId("main");
+            clip->setPlaylistAudible(true);
+            clip->setLength(16384);
+            clip->setSourceEndSample(16384);
+            h->transport.play();
+            h->processBlocks(4);
+            h->transport.setLoopRange(2000, 2217);
+            h->transport.setLooping(true);
+        }
+        juce::AudioBuffer<float> output(2, 530), expected(2, 530);
+        for (auto* buffer : { &output, &expected })
+            for (int ch=0; ch<2; ++ch)
+                juce::FloatVectorOperations::fill(buffer->getWritePointer(ch), -0.875f, 530);
+        renderPlaybackBlock(&actual.transport, 512, true, [&](int offset, int count, int64_t)
+        {
+            actual.engine.process({ &output, 9 + offset, count });
+        });
+        // Cursor starts at 2048. There are 169 frames to the first end, then a full
+        // 217-frame cycle and a final 126 frames. Preserve both outside sentinels.
+        reference.engine.process({ &expected, 9, 169 });
+        reference.engine.process({ &expected, 178, 217 });
+        reference.engine.process({ &expected, 395, 126 });
+        expect(actual.transport.getPosition() == 2126);
+        for (int ch=0; ch<2; ++ch)
+        {
+            expect(output.getMagnitude(ch, 9, 512) > 0.005f);
+            for (int i=0; i<530; ++i)
+                expectWithinAbsoluteError(output.getSample(ch, i), expected.getSample(ch, i), 1.e-6f);
+        }
+    }
+};
+static RulerLoopAudioTests rulerLoopAudioTests;
 
 class TrackCreationInputTests final : public juce::UnitTest
 {

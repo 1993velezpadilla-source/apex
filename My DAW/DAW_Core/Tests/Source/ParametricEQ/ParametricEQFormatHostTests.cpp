@@ -84,7 +84,7 @@ private:
 
     void testUnifiedFamilyPath()
     {
-        beginTest ("one native format discovers nine visible processors");
+        beginTest ("one native format discovers ten visible processors");
         DAW::PluginScanFormatsCore formats;
         int nativeFormatCount = 0;
         for (const auto& name : formats.getRegisteredFormatNames())
@@ -99,9 +99,9 @@ private:
 
         juce::OwnedArray<juce::PluginDescription> descriptions;
         format->findAllTypesForFile (descriptions, Processor::kFileOrIdentifier);
-        expectEquals (descriptions.size(), 9,
-                      "G10/EQ/Opto/Precision C/Limiter/Precision G/Delay/Reverie/Tune Live visible; C4 hidden");
-        if (descriptions.size() == 9)
+        expectEquals (descriptions.size(), 11,
+                      "G10/EQ/Opto/Precision C/Limiter/Precision G/Delay/Reverie/Tune Live/Preamp visible; C4 hidden");
+        if (descriptions.size() == 11)
         {
             expectEquals (descriptions[0]->fileOrIdentifier,
                           juce::String ("APEX::G10"));
@@ -120,6 +120,15 @@ private:
                           juce::String ("APEX::ReverieReverb"));
             expectEquals (descriptions[8]->fileOrIdentifier,
                           juce::String (apex::v3::native::Processor::identifier));
+            expectEquals (descriptions[9]->fileOrIdentifier, juce::String ("APEX::Preamp"));
+            expectEquals(descriptions[10]->fileOrIdentifier, juce::String("APEX::DeEsser"));
+            juce::String deEsserError;
+            auto deEsser = formats.getManager().createPluginInstance(*descriptions[10], 48000, 128, deEsserError);
+            expect(dynamic_cast<APEX::DeEsser::Processor*>(deEsser.get()) != nullptr, deEsserError);
+            juce::String preampError;
+            auto preamp = formats.getManager().createPluginInstance (*descriptions[9], 48000.0, 128, preampError);
+            expect (preamp != nullptr, "native Preamp factory creation: " + preampError);
+            expect (dynamic_cast<APEX::Preamp::Processor*> (preamp.get()) != nullptr, "factory returns native Preamp processor");
         }
         for (const auto* desc : descriptions)
             expect (desc->fileOrIdentifier != "APEX::C4", "unfinished C4 remains hidden");

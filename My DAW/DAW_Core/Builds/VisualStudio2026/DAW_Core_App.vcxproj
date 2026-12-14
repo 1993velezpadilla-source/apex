@@ -156,6 +156,7 @@
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="..\..\Source\AudioEngineCore\AudioImportFormatsCore.cpp"/>
     <ClCompile Include="..\..\Source\AppCore\ApplicationCore.cpp"/>
     <ClCompile Include="..\..\Source\StateCore\ApplicationState.cpp"/>
     <ClCompile Include="..\..\Source\TransportCore\TransportController.cpp"/>

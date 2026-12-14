@@ -241,7 +241,7 @@ public:
             closeBtnPressed_ = false;
         }
         auto b = getLocalBounds().reduced(2); // inset for shadow
-        b.removeFromTop(kHeaderH);
+        b.removeFromTop(kHeaderH + (fullScreenMode_ ? 0 : 20));
         viewport_.setBounds(b);
         updateContentSize();
     }
@@ -391,6 +391,17 @@ public:
         g.drawText(srcLabel, header.reduced(14.f, 0.f).withTrimmedTop(22.f).removeFromTop(18.f),
                    juce::Justification::centredLeft);
 
+        if (!fullScreenMode_)
+        {
+            const int w = content_.getWidth();
+            g.setColour(juce::Colour(0xffb1b2c8));
+            g.setFont(10.0f);
+            g.drawText("Sidechain", viewport_.getX() + (int) scCX(w) - 25, kHeaderH + 2,
+                       50, 18, juce::Justification::centred);
+            g.drawText("Sends", viewport_.getX() + (int) knobCX(w) - 18, kHeaderH + 2,
+                       36, 18, juce::Justification::centred);
+        }
+
         // Separator
         g.setColour(juce::Colour(0x40FF4FA3));
         g.fillRect(inner.getX() + 10.f, (float)kHeaderH - 1.f + 2.f, inner.getWidth() - 20.f, 1.f);
@@ -474,6 +485,10 @@ public:
                 g.setColour(juce::Colours::white.withAlpha(0.012f));
                 g.fillRect(rowBounds);
             }
+
+            g.setColour(juce::Colour(0x0d72a8ff));
+            g.fillRoundedRectangle(kSCCX - kSCW * 0.5f - 2.f, rowY + 2.f,
+                                   kSCW + 4.f, rowHeight() - 4.f, 5.f);
 
             // ── 1. TRACK NAME ───────────────────────────────────────────
             {
@@ -1067,7 +1082,7 @@ private:
     // ── Layout helpers (must match paintContent) ─────────────────────────
     float trashCX(int width) const noexcept { return (float)width - (phonePresentation_ ? 26.f : 14.f); }
     float knobCX(int width)  const noexcept { return trashCX(width) - (phonePresentation_ ? 50.f : 30.f); }
-    float scCX(int width)    const noexcept { return knobCX(width) - (phonePresentation_ ? 50.f : 30.f); }
+    float scCX(int width)    const noexcept { return knobCX(width) - (phonePresentation_ ? 50.f : 45.f); }
 
     bool isDotHit(juce::Point<int> pt, int row, int /*w*/) const noexcept
     {
@@ -1385,7 +1400,14 @@ private:
 
             g.setColour(juce::Colour(0xFFFFE8F4));
             g.setFont(juce::Font(11.5f, juce::Font::bold));
-            g.drawText("SOURCE: " + card.sourceName.toUpperCase(), header.reduced(14.f, 0.f), juce::Justification::centredLeft);
+            g.drawText("SOURCE: " + card.sourceName.toUpperCase(), header.reduced(14.f, 0.f).withHeight(22.f),
+                       juce::Justification::centredLeft);
+            const int right = card.bounds.getRight();
+            const int labelTop = card.rowsBounds.getY() - 18;
+            g.setColour(juce::Colour(0xffb1b2c8));
+            g.setFont(9.0f);
+            g.drawText("Sidechain", right - 107, labelTop, 42, 16, juce::Justification::centred);
+            g.drawText("Sends", right - 65, labelTop, 24, 16, juce::Justification::centred);
 
             g.setColour(juce::Colour(0x40FF4FA3));
             g.fillRect(inner.getX() + 10.f, header.getBottom() - 1.f, inner.getWidth() - 20.f, 1.f);
@@ -1453,6 +1475,9 @@ private:
             juce::String targetName = row.targetIsMaster ? juce::String(juce::CharPointer_UTF8("\xE2\x98\x85")) + " " + row.targetName : row.targetName;
             g.drawText(targetName, juce::Rectangle<float>(kTargetL, rowBounds.getY(), kTargetR - kTargetL, rowBounds.getHeight()), juce::Justification::centredLeft, true);
 
+            g.setColour(juce::Colour(0x0b79adff));
+            g.fillRoundedRectangle(kSCCX - 12.f, rowBounds.getY() + 1.f, 24.f,
+                                   juce::jmax(0.f, rowBounds.getHeight() - 2.f), 4.f);
             const float scDotR = 6.5f;
             auto scDot = juce::Rectangle<float>(kSCCX - scDotR, cy - scDotR, scDotR * 2.f, scDotR * 2.f);
             if (scActived)
@@ -1885,12 +1910,84 @@ private:
         BubblegumV2PanelUI* owner = nullptr;
         explicit ContentArea(BubblegumV2PanelUI* o) : owner(o)
         {
+            setViewportIgnoreDragFlag(true);
             setInterceptsMouseClicks(true, true);
         }
         void paint(juce::Graphics& g) override { if (owner) owner->paintContent(g, getWidth(), getHeight()); }
-        void mouseDown(const juce::MouseEvent& e) override { if (owner) owner->contentMouseDown(e); }
-        void mouseDrag(const juce::MouseEvent& e) override { if (owner) owner->contentMouseDrag(e); }
-        void mouseUp(const juce::MouseEvent& e) override { if (owner) owner->contentMouseUp(e); }
+        int finger = -1, scrollY = 0, cardIndex = -1, cardScroll = 0;
+        bool moved = false, editing = false, cancelled = false;
+        juce::Point<int> screenDown, localDown;
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (!e.source.isTouch()) { owner->contentMouseDown(e); return; }
+            if (finger != -1) { cancelled = true; return; }
+            finger = e.source.getIndex();
+            screenDown = e.getScreenPosition();
+            localDown = e.getPosition();
+            scrollY = owner->viewport_.getViewPositionY();
+            cardIndex = owner->fullScreenMode_ ? owner->fullCardAt(localDown) : -1;
+            if (cardIndex >= 0) cardScroll = owner->fullCards_[(size_t)cardIndex].scrollY;
+            moved = editing = cancelled = false;
+        }
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            if (!e.source.isTouch()) { owner->contentMouseDrag(e); return; }
+            if (finger != e.source.getIndex() || cancelled) return;
+            const int dy = e.getScreenPosition().y - screenDown.y;
+            if (!moved)
+            {
+                if (e.getScreenPosition().getDistanceFrom(screenDown) < 7) return;
+                moved = true;
+                if (owner->bgV2_ && e.getLengthOfMousePress() >= 280)
+                {
+                    if (owner->fullScreenMode_)
+                    {
+                        const int i = owner->fullRowAt(localDown);
+                        if (i >= 0 && i < (int)owner->fullRows_.size())
+                        {
+                            const auto& row = owner->fullRows_[(size_t)i];
+                            editing = owner->isFullKnobHit(localDown, i, getWidth())
+                                && owner->bgV2_->isSendActiveFromTo(row.sourceId, row.targetId);
+                        }
+                    }
+                    else
+                    {
+                        const int row = localDown.y / owner->rowHeight();
+                        editing = row >= 0 && row < (int)owner->targets_.size()
+                            && owner->isKnobHit(localDown, row, getWidth())
+                            && owner->bgV2_->isSendActive(owner->targets_[(size_t)row]);
+                    }
+                    if (editing) owner->contentMouseDown(e.withNewPosition(localDown));
+                }
+            }
+            if (editing) owner->contentMouseDrag(e);
+            else if (cardIndex >= 0 && cardIndex < (int)owner->fullCards_.size()
+                     && owner->fullCards_[(size_t)cardIndex].maxScroll > 0)
+            {
+                auto& card = owner->fullCards_[(size_t)cardIndex];
+                card.scrollY = juce::jlimit(0, card.maxScroll, cardScroll - dy);
+                owner->layoutFullCardRows(cardIndex);
+                repaint(card.bounds);
+            }
+            else owner->viewport_.setViewPosition(owner->viewport_.getViewPositionX(), scrollY - dy);
+        }
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            if (!e.source.isTouch()) { owner->contentMouseUp(e); return; }
+            if (finger != e.source.getIndex()) return;
+            finger = -1;
+            if (editing)
+            {
+                owner->dotClickRow_ = owner->fullDotClickRow_ = -1;
+                owner->contentMouseUp(e);
+            }
+            else if (!cancelled && !moved && !e.mouseWasDraggedSinceMouseDown()
+                     && e.getScreenPosition().getDistanceFrom(screenDown) < 7)
+            {
+                owner->contentMouseDown(e.withNewPosition(localDown));
+                owner->contentMouseUp(e.withNewPosition(localDown));
+            }
+        }
         void mouseMove(const juce::MouseEvent& e) override { if (owner) owner->contentMouseMove(e); }
         void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override { if (owner) owner->contentMouseWheelMove(e, wheel); }
         void mouseExit(const juce::MouseEvent&) override { if (owner) owner->contentMouseExit(); }

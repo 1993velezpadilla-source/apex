@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "VocalTuneInteractionTests.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementUndoCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementViewCore.h"
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"

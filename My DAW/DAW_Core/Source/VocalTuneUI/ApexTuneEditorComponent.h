@@ -17,6 +17,7 @@
 
 #include <JuceHeader.h>
 #include "../VocalTuneCore/ApexTuneTypes.h"
+#include "../PluginHostCore/ApexSpaceLookAndFeel.h"
 #include "ApexTuneToolBarComponent.h"
 #include "ApexTunePianoGridComponent.h"
 #include "ApexTunePitchTraceComponent.h"
@@ -31,7 +32,9 @@ public:
     ~ApexTuneEditorComponent() override;
 
     // ---- State / data injection (editor does NOT own these) ----------------
+    void closeEditor();
     void setClipState   (ApexTuneClipState* state);
+    void setOriginalNotes(std::vector<ApexTuneNote> notes) { originalNotes_ = std::move(notes); }
     void setAnalysis    (const ApexTuneAnalysis* analysis);
     void setSourceAudio (const float* mono, int numSamples, double sampleRate);
     void setTransportPositionProvider (std::function<int64_t()> provider);
@@ -48,6 +51,8 @@ public:
 
     // Fired when the user explicitly clicks Render/Apply.
     std::function<void ()> onRenderRequested;
+    std::function<void ()> onPlay, onStop, onReturnToStart, onCloseEditor;
+    std::function<void(const ApexTuneNote&, bool restart)> onAudition;
 
     // Fired when the user toggles Bypass.
     std::function<void (bool)> onBypassChanged;
@@ -58,6 +63,22 @@ public:
     bool keyPressed (const juce::KeyPress& key) override;
 
 private:
+    APEX::SpaceUI::LookAndFeel skin_;
+    class TransportButton : public juce::TextButton
+    {
+    public:
+        using juce::TextButton::TextButton;
+        void paintButton(juce::Graphics&, bool over, bool down) override;
+    };
+    TransportButton play_{"Play"}, stop_{"Stop"}, start_{"|<"};
+    juce::TextButton tools_{"Tools"}, select_{"Select"}, undo_{"Undo"}, zoomIn_{"T+"}, zoomOut_{"T-"},
+                     pitchIn_{"P+"}, pitchOut_{"P-"}, controls_{"Controls"}, done_{"Done"};
+    void showTools();
+    void restoreRecording();
+    void setTool(ApexTunePitchTraceComponent::Tool);
+    std::vector<ApexTuneNote> originalNotes_;
+    juce::String toolName_;
+    bool controlsExpanded_ = false;
     ApexTuneClipState* state_ = nullptr;
 
     std::unique_ptr<ApexTuneToolBarComponent>    toolbar_;
@@ -79,7 +100,7 @@ private:
     void syncChildStateViews();
     void markGestureUndoStarted();
     void markGestureUndoEnded();
-    void notifyModified();
+    void notifyModified(bool original = false);
     void timerCallback() override;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ApexTuneEditorComponent)

@@ -1,7 +1,11 @@
+#include "../AudioEngineCore/AudioImportFormatsCore.h"
 #include "PlaylistCallbackSafetyCore.h"
 #include "ApplicationCore.h"
+#include "../TransportCore/LoopPlaybackBlock.h"
 #include "../UICore/CrashRecoveryDialogComponent.h"
+#include "../PluginHostCore/AndroidPluginFullscreen.h"
 #include "../VocalTuneCore/IApexTuneEngineAdapter.h"
+#include "../VocalTuneUI/ApexTuneEditorComponent.h"
 #include "../VocalTuneCore/ApexTuneIntegrationCore.h"
 #include "../PluginScanCore/PluginScanAuditLogCore.h"
 #include "../Automation/AutomationLaneStoreCore.h"
@@ -42,6 +46,41 @@ namespace
         file.appendText(line, false, false, "\n");
     }
 
+   #if JUCE_ANDROID
+    class MobileTuneOverlay final : public juce::Component
+    {
+    public:
+        explicit MobileTuneOverlay(std::unique_ptr<juce::Component> content)
+            : editor(std::move(content))
+        {
+            setAlwaysOnTop(true);
+            setOpaque(true);
+            addAndMakeVisible(*editor);
+
+        }
+        void present(juce::Component& root)
+        {
+            root.addAndMakeVisible(*this);
+            parentSizeChanged();
+            orientation.acquireLandscape();
+            toFront(true);
+        }
+        void parentSizeChanged() override
+        {
+            if (auto* root = getParentComponent()) setBounds(root->getLocalBounds());
+        }
+        void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff10101a)); }
+        void resized() override
+        {
+            editor->setBounds(getLocalBounds());
+        }
+
+    private:
+        AndroidPluginFullscreen orientation;
+        std::unique_ptr<juce::Component> editor;
+    };
+   #endif
+
     class ApplicationCoreVocalTuneAdapter final : public apex::vocaltune::IApexTuneEngineAdapter
     {
     public:
@@ -68,7 +107,7 @@ namespace
                 return payload;
 
             juce::AudioFormatManager formatManager;
-            formatManager.registerBasicFormats();
+            DAW::AudioImport::registerFormats(formatManager);
 
             std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(sourceFile));
             if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels <= 0
@@ -105,17 +144,29 @@ namespace
 
         void scheduleBackgroundJob(std::function<void()> job) override
         {
-            owner_.queueVocalTuneBackgroundJob(std::move(job));
+            if (accepting_->load()) owner_.queueVocalTuneBackgroundJob(std::move(job));
         }
 
         void postToMessageThread(std::function<void()> task) override
         {
-            juce::MessageManager::callAsync(std::move(task));
+            juce::MessageManager::callAsync([accepting = accepting_, fn = std::move(task)]
+            {
+                if (accepting->load()) fn();
+            });
         }
 
         void showEditorWindow(std::unique_ptr<juce::Component> editor,
                               const juce::String& title) override
         {
+           #if JUCE_ANDROID
+            auto* window = dynamic_cast<juce::ResizableWindow*>(juce::Desktop::getInstance().getKioskModeComponent());
+            auto* root = window ? window->getContentComponent() : nullptr;
+            if (!root) { showError(title, "The APEX window is unavailable."); return; }
+            if (auto* tune = dynamic_cast<apex::vocaltune::ApexTuneEditorComponent*>(editor->getChildComponent(0)))
+                tune->onCloseEditor = [this] { mobileEditor_.reset(); };
+            mobileEditor_ = std::make_unique<MobileTuneOverlay>(std::move(editor));
+            mobileEditor_->present(*root);
+           #else
             juce::DialogWindow::LaunchOptions opts;
             opts.content.setOwned(editor.release());
             opts.dialogTitle = title;
@@ -123,7 +174,21 @@ namespace
             opts.escapeKeyTriggersCloseButton = true;
             opts.useNativeTitleBar = true;
             opts.resizable = true;
-            opts.launchAsync();
+            desktopEditors_.erase(std::remove_if(desktopEditors_.begin(), desktopEditors_.end(),
+                [](const auto& window) { return window == nullptr; }), desktopEditors_.end());
+            desktopEditors_.emplace_back(opts.launchAsync());
+           #endif
+        }
+
+        void closeForShutdown() override
+        {
+            accepting_->store(false);
+           #if JUCE_ANDROID
+            mobileEditor_.reset();
+           #else
+            for (auto& window : desktopEditors_) delete window.getComponent();
+            desktopEditors_.clear();
+           #endif
         }
 
         void markProjectDirty() override
@@ -136,12 +201,52 @@ namespace
             juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, title, message);
         }
 
+        void transportCommand(apex::vocaltune::TuneTransport command) override
+        {
+            using Command = apex::vocaltune::TuneTransport;
+            auto& transport = owner_.getTransport();
+            owner_.tuneAudition().stop();
+            switch (command)
+            {
+                case Command::play: if (!transport.isPlaying()) transport.play(); break;
+                case Command::stop: transport.stop(); break;
+                case Command::returnToStart: transport.returnToZero(); break;
+            }
+        }
+
+        void audition(const apex::vocaltune::ApexTuneAudition::Source& source, double rate,
+                      const apex::vocaltune::ApexTuneNote& note, bool restart) override
+        {
+            owner_.tuneAudition().play(source, rate, note, restart);
+        }
+
+        void endAudition(const apex::vocaltune::ApexTuneAudition::Source& source) override
+        {
+            owner_.tuneAudition().stop(source);
+        }
+
+        int64_t getClipPlayhead(const juce::String& id, double sourceRate) const override
+        {
+            const auto* clip = dynamic_cast<AudioClip*>(owner_.getClipManager().getClip(id));
+            const auto rate = owner_.getCurrentSampleRate();
+            if (!clip || rate <= 0) return -1;
+            const auto relative = getTransportSamplePosition() - clip->getStartPosition();
+            if (relative < 0 || relative >= clip->getProcessedTimelineLength()) return -1;
+            return clip->getSourceStartSample() + std::llround(relative * sourceRate / (rate * juce::jmax(.01f, clip->getTimeStretch())));
+        }
+
         int64_t getTransportSamplePosition() const override
         {
             return (int64_t) owner_.getTransport().getPosition();
         }
 
     private:
+       #if JUCE_ANDROID
+        std::unique_ptr<MobileTuneOverlay> mobileEditor_;
+       #else
+        std::vector<juce::Component::SafePointer<juce::DialogWindow>> desktopEditors_;
+       #endif
+        const std::shared_ptr<std::atomic<bool>> accepting_ = std::make_shared<std::atomic<bool>>(true);
         ApplicationCore& owner_;
     };
 }
@@ -430,10 +535,11 @@ void ApplicationCore::shutdown()
     }
 
     // Shutdown in reverse order of initialization
+    if (vocalTuneEngineAdapter_) vocalTuneEngineAdapter_->closeForShutdown();
+    vocalTuneThreadPool_.removeAllJobs(true, -1);
+    audioEngine_.setVocalTuneIntegration(nullptr);
     vocalTuneIntegration_.reset();
     vocalTuneEngineAdapter_.reset();
-    audioEngine_.setVocalTuneIntegration(nullptr);
-    vocalTuneThreadPool_.removeAllJobs(true, 5000);
     releaseAllPluginChainsForShutdown();
     gamepadMapper_.reset();
     gamepadManager_.reset();
@@ -1664,7 +1770,7 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
     {
         if (! stageAudit) return;
         const int64_t now = juce::Time::getHighResolutionTicks();
-        callbackStageTelemetry_.stageTicks[stage] = now - stagePrevTicks;
+        callbackStageTelemetry_.stageTicks[stage] += now - stagePrevTicks;
         stagePrevTicks = now;
     };
 
@@ -1811,9 +1917,7 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
         recordShadow();
     }
 
-    const int64_t blockStart = transport_ ? (int64_t) transport_->getPosition() : 0;
-    const bool countInFinished = clickEngine_.processBlock(blockStart, bufferToFill.numSamples);
-    markStage (CallbackStageClick);
+    bool countInFinished = false;
     static bool loggedHardwarePath = false;
     if (!loggedHardwarePath)
     {
@@ -1828,37 +1932,44 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
     markStage (CallbackStageMonitorTrim);
 
     audioEngine_.setPostFaderRecordCaptureEnabled(recordingCallbackScope.shouldCapture());
+    AudioEngine::PlaylistNativeShadowCounters nativeShadow;
     {
-        AudioEngine::PlaylistNativeShadowCounters nativeShadow;
-        // Existing diagnostic opt-in; scope only the single native dispatch.
-        // No QA profile, ticket, worker or production admission override.
-        const AudioEngine::ScopedPlaylistNativeShadow observe(
-            audioEngine_,stageAudit?&nativeShadow:nullptr);
-        audioEngine_.process(bufferToFill);
-        if(stageAudit)
+        const AudioEngine::ScopedPlaylistNativeShadow observe(audioEngine_, stageAudit ? &nativeShadow : nullptr);
+        const bool allowLoop = !recordingCallbackScope.shouldCapture()
+            && !(transport_ && transport_->isRecording()) && !clickEngine_.isCountInActive();
+        renderPlaybackBlock(transport_.get(), bufferToFill.numSamples, allowLoop,
+            [&](int offset, int count, int64_t position)
         {
-            nativeShadowCallbacks_.fetch_add(1,std::memory_order_relaxed);
-            nativeShadowIndependent_.fetch_add(nativeShadow.independentCalls,std::memory_order_relaxed);
-            nativeShadowStartups_.fetch_add(nativeShadow.startupCalls,std::memory_order_relaxed);
-            nativeShadowSamples_.fetch_add(nativeShadow.startupSamples,std::memory_order_relaxed);
-        }
+            const juce::AudioSourceChannelInfo block(bufferToFill.buffer, bufferToFill.startSample + offset, count);
+            if (hasFreshHardwareInput && count != bufferToFill.numSamples)
+                audioEngine_.setLiveInputBufferWindow(&preservedHardwareInput_, preservedSamples,
+                                                      preservedChannels, offset, count);
+            countInFinished |= clickEngine_.processBlock(position, block.numSamples);
+            markStage(CallbackStageClick);
+            audioEngine_.process(block);
+            markStage(CallbackStageEngine);
+            if (block.buffer && block.buffer->getNumChannels() >= 2)
+            {
+                auto* left = block.buffer->getWritePointer(0, block.startSample);
+                auto* right = block.buffer->getWritePointer(1, block.startSample);
+                masterBus_.processBlock(left, right, block.numSamples);
+                markStage(CallbackStageMasterBus);
+                clickEngine_.sumIntoOutput(left, right, block.numSamples,
+                                            audioEngine_.getTransportFadeRamp(block.numSamples));
+                markStage(CallbackStageClickSum);
+            }
+        });
     }
     audioEngine_.setPostFaderRecordCaptureEnabled(false);
-    markStage (CallbackStageEngine);
-
-    if (bufferToFill.buffer && bufferToFill.buffer->getNumChannels() >= 2)
+    if (stageAudit)
     {
-        float* L = bufferToFill.buffer->getWritePointer(0, bufferToFill.startSample);
-        float* R = bufferToFill.buffer->getWritePointer(1, bufferToFill.startSample);
-        const int n = bufferToFill.numSamples;
-
-        masterBus_.processBlock(L, R, n);
-        markStage (CallbackStageMasterBus);
-        // C9: the click joins the engine's transport fade (no hard-cut bursts).
-        clickEngine_.sumIntoOutput(L, R, n, audioEngine_.getTransportFadeRamp(n));
-        markStage (CallbackStageClickSum);
+        nativeShadowCallbacks_.fetch_add(1, std::memory_order_relaxed);
+        nativeShadowIndependent_.fetch_add(nativeShadow.independentCalls, std::memory_order_relaxed);
+        nativeShadowStartups_.fetch_add(nativeShadow.startupCalls, std::memory_order_relaxed);
+        nativeShadowSamples_.fetch_add(nativeShadow.startupSamples, std::memory_order_relaxed);
     }
 
+    tuneAudition_.mix(bufferToFill, currentSampleRate_);
     controlRoom_.processBlock(bufferToFill);
     markStage (CallbackStageControlRoom);
 

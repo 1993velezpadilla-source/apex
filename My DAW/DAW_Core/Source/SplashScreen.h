@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "StartupProgressCore.h"
+#include "BootEyeContour.h"
 
 #if JUCE_WINDOWS
 // This header is now consumed by JUCE DSP/GUI translation units. Win32's
@@ -337,23 +338,14 @@ private:
     // At a full blink both edges converge to one subtle chevron-shaped seam.
     static void appendUpperLid(Gdiplus::GraphicsPath& path, float open)
     {
-        // Squinted, threatening upper lash follows UNDER the forged brow.
-        // Previous controls (y=125/161) protruded above the metal as two
-        // rounded "McDonald's" arcs in OPEN. Keep the closed geometry exact.
-        const float frownY = 317.0f - 34.0f * open;
-        path.AddBezier(P(213,304), P(331,304 - 94*open),
-                       P(468,304 - 60*open), P(600,frownY));
-        path.AddBezier(P(600,frownY), P(732,304 - 60*open),
-                       P(869,304 - 94*open), P(987,304));
+        DAW::upperBootLid(open, [&](float x, float y, float a, float b, float c, float d, float ex, float ey)
+        { path.AddBezier(P(x,y), P(a,b), P(c,d), P(ex,ey)); });
     }
 
     static void appendLowerLid(Gdiplus::GraphicsPath& path, float open)
     {
-        const float innerY = 317.0f + 125.0f * open;
-        path.AddBezier(P(987,304), P(868,304 + 155*open),
-                       P(734,304 + 142*open), P(600,innerY));
-        path.AddBezier(P(600,innerY), P(466,304 + 142*open),
-                       P(332,304 + 155*open), P(213,304));
+        DAW::lowerBootLid(open, [&](float x, float y, float a, float b, float c, float d, float ex, float ey)
+        { path.AddBezier(P(x,y), P(a,b), P(c,d), P(ex,ey)); });
     }
 
     static void makeEyeContour(Gdiplus::GraphicsPath& path, float openness)
@@ -959,7 +951,7 @@ private:
         const auto oldTransform = g.Save();
 
         background(g, seconds);
-        const float openness = 1.0f - blink(seconds);
+        const float openness = (1.0f - blink(seconds)) * DAW::bootEyeOpening(seconds);
 
         // Z ORDER CONTRACT:
         // 1. ONLY secondary metal/cheeks are clipped away from the eye.

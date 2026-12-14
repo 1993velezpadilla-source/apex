@@ -6,6 +6,27 @@
 #include "PluginSehGuardCore.h"
 
 namespace DAW {
+bool safelySetEditorScale(juce::AudioProcessorEditor* editor,float scale)
+{
+    if(editor==nullptr)return false;
+    try { editor->setScaleFactor(scale);return true; } catch(...) { return false; }
+}
+bool safelySetEditorBounds(juce::Component* editor,juce::Rectangle<int> bounds)
+{
+    if(editor==nullptr)return false;
+    try
+    {
+        // VST3 constrainers may call the vendor's checkSizeConstraint(). Keep
+        // negotiation inside the same SEH boundary as the resulting resize.
+        if(auto* audio=dynamic_cast<juce::AudioProcessorEditor*>(editor))
+            if(auto* constrainer=audio->getConstrainer())
+                constrainer->checkBounds(bounds,audio->getBounds(),
+                    {0,0,100000,100000},false,false,true,true);
+        editor->setBounds(bounds.withPosition(0,0));return true;
+    }
+    catch(...) { return false; }
+}
+
 
 // ═══════════════════════════════════════════════════════════════════════════
 // createEditor — SEH guarded via /EHa catch(...)

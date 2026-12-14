@@ -88,13 +88,12 @@ void ApexSibilantDetectorCore::markOverlappingNotes
 {
     for (auto& n : notes)
     {
-        for (const auto& r : regions)
-        {
-            // Half-open overlap test.
-            const bool overlaps = (n.startSample < r.endSample)
-                               && (r.startSample < n.endSample);
-            if (overlaps) { n.sibilantProtected = true; break; }
-        }
+        // detect() emits sorted, disjoint ranges. A consonant touching one end
+        // of a syllable stays dry via the sample mix curve in the renderer.
+        const auto r = std::lower_bound(regions.begin(), regions.end(), n.startSample,
+            [](const ApexSibilantRegion& region, int64_t start) { return region.endSample <= start; });
+        n.sibilantProtected = n.endSample > n.startSample && r != regions.end()
+                           && r->startSample <= n.startSample && n.endSample <= r->endSample;
     }
 }
 

@@ -123,19 +123,7 @@ ApexPitchCurveCore::buildCurve (const ApexTuneAnalysis& a,
                 continue;
             }
 
-            const float driftPart      = drift[(size_t) i];
-            const float modulationPart = offset[(size_t) i] - driftPart;
-
-            const float preservedOffset = driftPart      * note.driftAmount
-                                        + modulationPart * note.modulationAmount;
-
-            // Base target = lerp between "leave alone" and "snap to target".
-            // At correctionAmount=0: target = detected (no tuning).
-            // At correctionAmount=1: target = note.targetMidi + preserved variation.
-            const float fullyCorrected = note.targetMidi + preservedOffset;
-            const float natural        = detMidi[(size_t) i];                // pure detected
-            const float tgtMidi        = natural
-                                       + (fullyCorrected - natural) * note.correctionAmount;
+            const float tgtMidi = editedMidi(note, detMidi[(size_t)i], drift[(size_t)i], (int64_t)outIdx * p.controlHopSamples);
 
             // Compute ratio. Guard with detected F0 in Hz (not MIDI) for accuracy.
             const float detHz = rawF0Hz[(size_t) i];

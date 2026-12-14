@@ -32,7 +32,7 @@ int wmain(int argc, wchar_t** argv)
     const auto open = (dir / L"open.png").wstring();
     const auto closed = (dir / L"closed.png").wstring();
     const auto repeated = (dir / L"blink_after_5_cycles.png").wstring();
-    const bool a = DAWSplashScreen::renderDiagnosticFrame(open.c_str(), 0.0f);
+    const bool a = DAWSplashScreen::renderDiagnosticFrame(open.c_str(), 0.48f);
     const bool b = DAWSplashScreen::renderDiagnosticFrame(closed.c_str(), 0.69f);
     const bool c = DAWSplashScreen::renderDiagnosticFrame(
         repeated.c_str(), static_cast<float>(0.69 + 5.0 * blinkPeriod));

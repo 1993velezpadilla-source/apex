@@ -227,6 +227,12 @@ public:
     /**
      * Set samples-per-pixel for all lanes (zoom level).
      */
+    void setPointTools(bool draw, bool erase)
+    {
+        for (const auto& entry : lanes_)
+            entry.second->setPointTools(draw, erase);
+    }
+
     void setSamplesPerPixel(double samples)
     {
         for (auto& [paramId, lane] : lanes_)

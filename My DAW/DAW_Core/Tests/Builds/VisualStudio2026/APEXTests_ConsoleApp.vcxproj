@@ -148,6 +148,7 @@
     <Lib/>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="..\..\..\Source\AudioEngineCore\AudioImportFormatsCore.cpp"/>
     <ClCompile Include="..\..\Source\Smoke\RunnerSmokeTests.cpp"/>
     <ClCompile Include="..\..\Source\Arrangement\ClipSplitCoreTests.cpp"/>
     <ClCompile Include="..\..\Source\Arrangement\ClipCrossfadeCoreTests.cpp"/>
@@ -260,6 +261,8 @@
     <ClCompile Include="..\..\Source\G10\G10CpuGateTests.cpp"/>
     <ClCompile Include="..\..\Source\G10\G10AnalogTests.cpp"/>
     <ClCompile Include="..\..\Source\G10\G10EditorHookTests.cpp"/>
+    <ClCompile Include="..\..\Source\Gate\PrecisionGateEditorTests.cpp"/>
+    <ClCompile Include="..\..\Source\Preamp\PreampTests.cpp"/>
     <ClCompile Include="..\..\..\Source\G10Core\G10Processor.cpp"/>
     <ClCompile Include="..\..\Source\G10\G10AnalyzerTests.cpp"/>
     <ClCompile Include="..\..\..\Source\G10UI\G10EyeHandleComponent.cpp"/>

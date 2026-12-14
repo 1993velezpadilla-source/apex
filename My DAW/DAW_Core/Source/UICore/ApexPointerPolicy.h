@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include <optional>
 
 namespace DAW
 {
@@ -28,6 +29,13 @@ struct ApexPointerPolicy
     static bool shouldKineticPan(const juce::MouseEvent& e) noexcept
     {
         return kind(e) == Kind::Finger;
+    }
+
+    static bool isMultiTouchEdit(const juce::MouseEvent& e,
+                                 const std::optional<juce::MouseInputSource>& owner) noexcept
+    {
+        return e.source.isTouch() && ((owner && owner->isTouch() && *owner != e.source)
+            || juce::Desktop::getInstance().getNumDraggingMouseSources() > 1);
     }
 
     struct StylusSample

@@ -304,7 +304,7 @@ namespace ArrangementEditor
         void stopTouchMomentumOnClipPress() noexcept;
         void finishUnselectedClipTouchPan() noexcept;
         ArrangementToolbarCore& getToolbar() { return m_toolbar; }
-        void setCompactPhoneHeader(bool compact);
+        void setCompactPhoneHeader(bool compact, bool landscape=false);
         bool isCompactPhoneHeader() const noexcept { return m_compactPhoneHeader; }
         bool isHorizontalLocked() const noexcept { return m_lockHorizontal; }
         bool isViewOnly() const noexcept { return m_viewOnlyMode; }
@@ -483,6 +483,8 @@ namespace ArrangementEditor
         std::function<void(DAW::MidiClip&)> onEngineMidiClipDoubleClicked;
         std::function<void()> onOpenPianoRollRequested;
         std::function<void(double)> onPlayheadMoved;
+        std::function<void(double, double)> onLoopRangeEdited;
+        void displayLoopRange(double start, double end) { m_ruler.setLoopRegion(start, end); }
 
         // Test-only control-plane seam. Returning true requests a failure at
         // the named Split transaction stage; production leaves it unset.
@@ -519,6 +521,7 @@ namespace ArrangementEditor
         // UI components
         // -----------------------------------------------------------------------
         bool m_compactPhoneHeader = false;
+        bool m_landscapePhoneHeader = false;
         ArrangementToolbarCore   m_toolbar;      // NEW: Visible tool buttons
         ArrangementRulerCore     m_ruler;
         HeaderClipGuard          m_headerClipGuard;

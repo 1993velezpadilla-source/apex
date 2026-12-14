@@ -4,6 +4,7 @@
               companyName="Apex" companyCopyright="Apex" useAppConfig="0" addUsingNamespaceToJuceHeader="0"
               jucerFormatVersion="1" defines="JUCE_ENABLE_ALLOCATION_HOOKS=1 JUCE_STRICT_REFCOUNTEDPOINTER=1 APEX_ENABLE_TEST_HOOKS=1 APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1 APEX_PDC_V2_PRODUCTION_CANDIDATE=1 APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC=1 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=1">
   <MAINGROUP id="ApexTestsMG" name="APEXTests">
+    <FILE id="AUDIO_IMPORT_FORMATS_CPP" name="AudioImportFormatsCore.cpp" compile="1" resource="0" file="../Source/AudioEngineCore/AudioImportFormatsCore.cpp"/>
     <GROUP id="{A1A1A1A1-0000-0000-0000-000000000001}" name="Source">
       <GROUP id="{A1A1A1A1-0000-0000-0000-0000000000F2}" name="PDC V2">
         <FILE id="PDC2_MAIN_JUCE1" name="PdcV2MainlineJuceTests.cpp" compile="1" resource="0"
@@ -275,6 +276,9 @@
               file="Source/G10/G10FormatHostTests.cpp"/>
         <FILE id="G10_CPP4" name="G10RtAllocationTests.cpp" compile="1" resource="0"
               file="Source/G10/G10RtAllocationTests.cpp"/>
+        <FILE id="PREAMP_TEST" name="PreampTests.cpp" compile="1" resource="0" file="Source/Preamp/PreampTests.cpp"/>
+        <FILE id="GATE_GUI_TEST" name="PrecisionGateEditorTests.cpp" compile="1" resource="0"
+              file="Source/Gate/PrecisionGateEditorTests.cpp"/>
         <FILE id="G10_CPP5" name="G10CpuGateTests.cpp" compile="1" resource="0"
               file="Source/G10/G10CpuGateTests.cpp"/>
         <FILE id="G10_CPP6" name="G10AnalogTests.cpp" compile="1" resource="0"

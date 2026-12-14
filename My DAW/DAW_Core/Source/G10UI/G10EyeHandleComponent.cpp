@@ -88,7 +88,10 @@ void G10EyeHandleComponent::onPresentationTick (double)
 
 void G10EyeHandleComponent::paint (juce::Graphics& g)
 {
-    const juce::Rectangle<float> bounds = getLocalBounds().toFloat();
+    const float scale = juce::jmin (getWidth() / 24.0f, getHeight() / 24.0f);
+    g.addTransform (juce::AffineTransform::scale (scale).translated (
+        (getWidth() - 24.0f * scale) * 0.5f, (getHeight() - 24.0f * scale) * 0.5f));
+    const juce::Rectangle<float> bounds (0.0f, 0.0f, 24.0f, 24.0f);
     const juce::Point<float> c = bounds.getCentre();
 
     const juce::Colour core = G10Colors::bandCore (bandIndex_);

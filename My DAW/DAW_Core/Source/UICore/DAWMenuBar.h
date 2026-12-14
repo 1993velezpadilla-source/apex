@@ -6,6 +6,7 @@
 #include "../ActionCore/ActionID.h"
 #include "../KeyBindingCore/KeyBindingManager.h"
 #include "ApexContextMenuStyle.h"
+#include "ApexSelectionSheet.h"
 
 namespace DAW {
 
@@ -24,6 +25,7 @@ public:
                              {"Open Project", nullptr, ActionID::ProjectOpen},
                              {"Save Project", nullptr, ActionID::ProjectSave},
                              {"Save As...", nullptr, ActionID::ProjectSaveAs},
+                             {"Songwriter Notepad", nullptr},
                              {"---"}, {"Import Audio...", nullptr, ActionID::ImportFiles},
                              {"---"}, {"Export Audio / Stems...", nullptr} } },
             { "Edit",     { {"Undo", nullptr, ActionID::EditUndo},
@@ -69,6 +71,15 @@ public:
                              {"Project Settings", nullptr},
                              {"Reset Project...", nullptr} } }
         };
+        addChildComponent(projectButton_);
+        addChildComponent(notepadButton_);
+        notepadButton_.onClick = [this] {
+            for (const auto& item : menus_.front().items)
+                if (item.label == "Songwriter Notepad" && item.action) { item.action(); return; }
+        };
+        addChildComponent(settingsButton_);
+        projectButton_.onClick = [this] { showPhoneMenu("Project"); };
+        settingsButton_.onClick = [this] { showPhoneMenu("Settings"); };
     }
 
     // Phone-only compact touch header. Keep all desktop/iPad menus, window
@@ -77,6 +88,9 @@ public:
     {
         if (phoneMode_ == phone) return;
         phoneMode_ = phone;
+        projectButton_.setVisible(phone);
+        notepadButton_.setVisible(phone);
+        settingsButton_.setVisible(phone);
         resized();
     }
 
@@ -250,20 +264,12 @@ public:
         {
             for (auto& rect : menuRects_)
                 rect = {};
-            // 90 logical units preserve APEX branding. At 320dp, the five
-            // 44+ touch targets remain on screen without horizontal scrolling.
-            // Clip operations continue through the existing context menu.
-            const bool showClipMenu = getWidth() >= 435;
-            const int menuCount = showClipMenu ? 6 : 5;
-            const int firstX = juce::jmin(90, juce::jmax(0, getWidth() / 4));
-            const int gap = 2;
-            const int available = juce::jmax(0, getWidth() - firstX - 5);
-            const int cellW = juce::jmax(0, (available - gap * (menuCount - 1)) / menuCount);
-            const int indices[6] = { 0, 1, 2, 3, 5, 4 };
-            for (int i = 0; i < menuCount; ++i)
-                menuRects_[(size_t)indices[i]] = {
-                    firstX + i * (cellW + gap), 0, cellW, getHeight()
-                };
+            auto row = getLocalBounds().reduced(6, 0);
+            row.removeFromLeft(68);
+            const int slot = juce::jlimit(0, 96, row.getWidth() / 3);
+            settingsButton_.setBounds(row.removeFromRight(slot));
+            notepadButton_.setBounds(row.removeFromRight(slot));
+            projectButton_.setBounds(row.removeFromLeft(slot));
         }
         brandSigil_.clear();  // geometry depends on height; rebuild on next paint
         repaint();
@@ -360,6 +366,7 @@ public:
      *  interactive — they act as the draggable caption region. */
     bool isInteractiveAt(juce::Point<int> p) const noexcept
     {
+        if (phoneMode_) return projectButton_.getBounds().contains(p) || notepadButton_.getBounds().contains(p) || settingsButton_.getBounds().contains(p);
         if (findWindowControlAt(p) != WindowControlId::None)
             return true;
         for (const auto& r : menuRects_)
@@ -384,43 +391,87 @@ private:
     void paintPhoneHeader(juce::Graphics& g)
     {
         const auto& a = Theme::getInstance().apex;
-        const auto bounds = getLocalBounds().toFloat();
-        // No desktop menus across the screen, minimize/maximize or close.
-        // This header is 50dp on phones and uses the existing File/Edit/etc.
-        // popup logic, so project actions remain functional.
-        juce::ColourGradient background(
-            a.color.deepestB, 0.0f, 0.0f,
-            a.color.violet.darker(0.70f), (float)getWidth(), (float)getHeight(), false);
-        background.addColour(0.57, a.color.deepestA);
-        g.setGradientFill(background);
-        g.fillRect(bounds);
-
-        g.setColour(a.color.cyan.withAlpha(0.32f));
-        g.fillRect(0, 0, juce::jmin(3, getWidth()), getHeight());
+        g.fillAll(a.color.deepestB);
         g.setColour(a.color.magenta);
-        g.setFont(juce::Font(20.0f, juce::Font::bold));
-        g.drawText("APEX", juce::Rectangle<int>(9, 1, 78, juce::jmax(0, getHeight()-2)),
-                   juce::Justification::centredLeft);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xffffc8eb), 0, 8, a.color.magenta, 0, 33, false));
+        g.setFont(juce::Font(juce::FontOptions(21.f, juce::Font::bold | juce::Font::italic)).withExtraKerningFactor(.045f));
+        g.drawText("APEX", getLocalBounds().reduced(10,0), juce::Justification::centredLeft);
+        g.setColour(a.color.borderSoftB);
+        g.fillRect(0, getHeight()-1, getWidth(), 1);
+    }
 
-        for (int i = 0; i < (int)menus_.size(); ++i)
+    class HeaderButton final : public juce::Button
+    {
+    public:
+        explicit HeaderButton(const char* title) : juce::Button(title) {}
+        void paintButton(juce::Graphics& g, bool over, bool down) override
         {
-            const auto rect = menuRects_[(size_t)i];
-            if (rect.isEmpty()) continue;
-            const auto chip = rect.reduced(1, 4).toFloat();
-            const bool active = openMenu_ == i || hoveredMenu_ == i;
-            g.setColour(active ? a.color.violet.withAlpha(0.60f)
-                               : a.color.panelB.withAlpha(0.67f));
-            g.fillRoundedRectangle(chip, 8.0f);
-            g.setColour(active ? a.color.magenta : a.color.borderSoftA);
-            g.drawRoundedRectangle(chip, 8.0f, 1.0f);
+            const auto& a = Theme::getInstance().apex;
+            auto b = getLocalBounds().toFloat().reduced(3.f, 5.f);
+            g.setColour(down || over ? a.color.panelC : a.color.panelB);
+            g.fillRoundedRectangle(b, 10.f);
+            g.setColour(a.color.borderSoftA);
+            g.drawRoundedRectangle(b.reduced(.5f), 10.f, 1.f);
+            if (b.getWidth() < 80.f || getName() == "Notepad")
+            {
+                g.setColour(a.color.textPrimary);
+                g.setFont(juce::Font(juce::FontOptions(13.f)));
+                g.drawFittedText(getName(), b.toNearestInt(), juce::Justification::centred, 1);
+                return;
+            }
+            const auto c = b.removeFromLeft(juce::jmin(32.f,b.getWidth())).getCentre();
+            const float x=c.x, y=c.y;
+            g.setColour(a.color.textSecondary);
+            if (getName() == "Project")
+            {
+                juce::Path folder;
+                folder.startNewSubPath(x-7,y-5); folder.lineTo(x-2,y-5);
+                folder.lineTo(x,y-3); folder.lineTo(x+7,y-3);
+                folder.lineTo(x+7,y+5); folder.lineTo(x-7,y+5); folder.closeSubPath();
+                g.strokePath(folder,juce::PathStrokeType(1.5f));
+            }
+            else
+            {
+                for (int i=0;i<2;++i)
+                {
+                    const float lineY=y-3.f+i*6.f;
+                    g.drawLine(x-7,lineY,x+7,lineY,1.5f);
+                    g.fillEllipse(x+(i==0?-4.f:1.f),lineY-2.4f,4.8f,4.8f);
+                }
+            }
             g.setColour(a.color.textPrimary);
-            g.setFont(juce::Font(juce::jmin(14.0f, rect.getWidth() / 3.6f)));
-            g.drawText(menus_[(size_t)i].title,
-                       rect.reduced(1, 2), juce::Justification::centred, true);
+            g.setFont(juce::Font(juce::FontOptions(13.f)));
+            g.drawFittedText(getName(), b.toNearestInt().withTrimmedRight(4), juce::Justification::centredLeft,1);
         }
+    };
+    HeaderButton projectButton_{"Project"}, settingsButton_{"Settings"}, notepadButton_{"Notepad"};
 
-        g.setColour(a.color.magenta.withAlpha(0.85f));
-        g.fillRect(0, juce::jmax(0, getHeight()-2), getWidth(), 2);
+    void showPhoneMenu(const juce::String& page)
+    {
+        const bool project = page == "Project";
+        const auto& menu = menus_[project ? 0 : 5];
+        std::vector<UI::ApexSelectionSheet::Choice> entries;
+        std::vector<std::function<void()>> commands;
+        juce::Component::SafePointer<DAWMenuBar> safe(this);
+        for (const auto& item : menu.items)
+        {
+            auto action = item.action;
+            if (page == "Settings" && item.label == "Project Settings")
+                action = [safe] { if (safe) safe->showPhoneMenu("Project Settings"); };
+            if (!action || (!project && (page == "Settings"
+                    ? item.label != "Audio Device..." && item.label != "Project Settings"
+                    : item.label != "Reset Project...")))
+                continue;
+
+            commands.push_back(std::move(action));
+            entries.push_back({static_cast<int>(commands.size()), item.label.replace("...", ""), {}, false});
+        }
+        UI::ApexSelectionSheet::show(*this,page,std::move(entries),
+            [safe,commands=std::move(commands)](int id)
+            {
+                if (safe && id > 0 && id <= static_cast<int>(commands.size()))
+                    commands[static_cast<size_t>(id-1)]();
+            },0,false,true);
     }
 
     bool phoneMode_ = false;

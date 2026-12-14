@@ -6,7 +6,7 @@
 
 namespace DAW {
 
-class BubbleTaskbar : public juce::Component
+class BubbleTaskbar : public juce::Component, private juce::ComponentListener
 #if JUCE_ANDROID && defined(JUCE_APEX_ANDROID_OVERLAY_PAINT_BOUNDS)
                     , public juce::ApexAndroidOverlayPaintBounds
 #endif
@@ -33,6 +33,41 @@ public:
     juce::Point<float> getBubbleCenterInParent() const noexcept
     { return { bubbleX_ + kBubbleSize / 2.f, bubbleY_ + kBubbleSize / 2.f }; }
 
+    ~BubbleTaskbar() override
+    {
+        for (auto& entry : windows_)
+            if (entry.editor) entry.editor->removeComponentListener(this);
+    }
+
+    void setPhoneWorkspace(juce::Component& host, juce::Rectangle<int> bounds)
+    {
+        if (!phoneWorkspace_) setAlwaysOnTop(true);
+        phoneWorkspace_ = &host;
+        workspaceBounds_ = bounds;
+        if (getParentComponent() == &host)
+            setBounds(bounds);
+        refreshEmptyState();
+    }
+
+    // Start tracking an editor only after its first explicit minimize. Its
+    // peer can change visibility from the FX chain or the taskbar itself.
+    void rememberPhoneEditor(const juce::String& id, juce::Component* editor)
+    {
+        if (!phoneWorkspace_ || !editor) return;
+        for (auto& entry : windows_)
+            if (entry.id == id)
+            {
+                if (entry.editor != editor)
+                {
+                    if (entry.editor) entry.editor->removeComponentListener(this);
+                    entry.editor = editor;
+                    editor->addComponentListener(this);
+                }
+                refreshEmptyState();
+                return;
+            }
+    }
+
     // ── Registration ──────────────────────────────────────────────────────
 
     /** Register a plugin editor entry (grouped by track). */
@@ -44,10 +79,17 @@ public:
                         const juce::String& pluginName = {},
                         const juce::String& subtitle = {})
     {
-        windows_.erase(std::remove_if(windows_.begin(), windows_.end(),
-            [&](const Entry& e) { return e.id == id; }), windows_.end());
-        windows_.push_back({ id, title, category, std::move(restoreCallback),
-                             std::move(closeCallback), trackId, pluginName, subtitle, false });
+        auto existing = std::find_if(windows_.begin(),windows_.end(),[&](const Entry& e){ return e.id == id; });
+        Entry entry{ id, title, category, std::move(restoreCallback), std::move(closeCallback),
+                     trackId, pluginName, subtitle };
+        if (existing == windows_.end()) windows_.push_back(std::move(entry));
+        else
+        {
+            entry.editor = existing->editor;
+            entry.minimized = existing->minimized;
+            *existing = std::move(entry);
+        }
+        refreshEmptyState();
         DBG("[BubbleTaskbar] Entry registered id=\"" + id + "\" title=\"" + title
             + "\" category=\"" + category + "\" trackId=\"" + trackId
             + "\" pluginName=\"" + pluginName + "\" subtitle=\"" + subtitle + "\"");
@@ -61,10 +103,17 @@ public:
 
     void unregisterWindow(const juce::String& id)
     {
+        for (auto& entry : windows_)
+            if (entry.id == id && entry.editor)
+            {
+                entry.editor->removeComponentListener(this);
+                if (getParentComponent() == entry.editor.getComponent()) returnToWorkspace();
+            }
         windows_.erase(std::remove_if(windows_.begin(), windows_.end(),
             [&](const Entry& e) { return e.id == id; }), windows_.end());
         // Clean up empty track groups from expanded state
         cleanEmptyExpanded();
+        refreshEmptyState();
         repaint();
     }
 
@@ -72,7 +121,8 @@ public:
     {
         for (auto& w : windows_)
             if (w.id == id) { w.minimized = isMinimized; break; }
-        if (!isMinimized && getMinimizedCount() <= 1) panelOpen_ = false;
+        if (!isMinimized && getItemCount() <= 1) panelOpen_ = false;
+        refreshEmptyState();
         repaint();
     }
 
@@ -97,10 +147,10 @@ public:
         // interacted with it, so it doesn't stay open forever.
         }
 
-    int getMinimizedCount() const
+    int getItemCount() const
     {
         int n = 0;
-        for (auto& w : windows_) if (w.minimized) ++n;
+        for (auto& w : windows_) if (w.listed()) ++n;
         return n;
     }
 
@@ -131,7 +181,7 @@ public:
             return;
 
         auto& t = Theme::getInstance();
-        const int mc = getMinimizedCount();
+        const int mc = getItemCount();
         if (orbDirty)
         {
            #if JUCE_ANDROID
@@ -195,7 +245,7 @@ public:
         auto header  = content.removeFromTop((float) kHeaderH);
         g.setColour(t.colors.text);
         g.setFont(t.fonts.bold);
-        g.drawText("MINIMIZED WINDOWS", header, juce::Justification::centredLeft);
+        g.drawText(phoneWorkspace_ ? "WINDOWS" : "MINIMIZED WINDOWS", header, juce::Justification::centredLeft);
         g.setColour(t.colors.textSecondary);
         g.setFont(t.fonts.small);
         g.drawText(juce::String(mc) + " item(s)", header, juce::Justification::centredRight);
@@ -429,8 +479,12 @@ public:
     {
         if (dragStart_.x >= 0.f && !isDragging_)
         {
-            if (bubbleRect().expanded(4.f).contains(e.position) && getMinimizedCount() > 0)
-            { panelOpen_ = !panelOpen_; repaint(); }
+            if (bubbleRect().expanded(4.f).contains(e.position) && getItemCount() > 0)
+            {
+                panelOpen_ = !panelOpen_;
+                if (panelOpen_ && phoneWorkspace_) toFront(false);
+                repaint();
+            }
         }
         if (isDragging_ && inMergeZone_ && onMergeTriggered)
             onMergeTriggered(mergeTargetId_);
@@ -449,7 +503,7 @@ public:
     {
         auto pt = juce::Point<float>((float)x, (float)y);
         if (bubbleRect().expanded(4.f).contains(pt)) return true;
-        if (panelOpen_ && getMinimizedCount() > 0 && panelRect().contains(pt)) return true;
+        if (panelOpen_ && getItemCount() > 0 && panelRect().contains(pt)) return true;
         return false;
     }
 
@@ -463,6 +517,8 @@ private:
         juce::String pluginName;   // short plugin name for grouped display
         juce::String subtitle;
         bool minimized = false;
+        juce::Component::SafePointer<juce::Component> editor;
+        bool listed() const noexcept { return minimized || editor != nullptr; }
     };
 
     struct TrackGroup
@@ -474,6 +530,8 @@ private:
 
     std::vector<Entry> windows_;
     std::set<juce::String> expandedTracks_;
+    juce::Component::SafePointer<juce::Component> phoneWorkspace_;
+    juce::Rectangle<int> workspaceBounds_;
     bool  panelOpen_      = false;
     float bubbleX_        = -1.f;
     float bubbleY_        = -1.f;
@@ -485,6 +543,70 @@ private:
     juce::String        bubbleId_;
 
     // ── Helpers ───────────────────────────────────────────────────────────
+
+    void refreshEmptyState()
+    {
+        if (!phoneWorkspace_) return;
+        const bool occupied = getItemCount() > 0;
+        if (!occupied) panelOpen_ = false;
+        const bool appeared = occupied && !isVisible();
+        setVisible(occupied);
+        if (appeared) toFront(false);
+    }
+
+    void returnToWorkspace()
+    {
+        if (!phoneWorkspace_) return;
+        // If another retained editor is still visible behind the one leaving,
+        // keep the switcher on that peer.
+        auto* departing = getParentComponent();
+        auto& desktop = juce::Desktop::getInstance();
+        for (int i = desktop.getNumComponents(); --i >= 0;)
+        {
+            auto* candidate = desktop.getComponent(i);
+            if (candidate == departing || !candidate->isShowing()) continue;
+            for (const auto& entry : windows_)
+                if (entry.editor.getComponent() == candidate)
+                {
+                    componentBroughtToFront(*candidate);
+                    return;
+                }
+        }
+        phoneWorkspace_->addChildComponent(this);
+        setBounds(workspaceBounds_);
+        toFront(false);
+    }
+
+    void componentVisibilityChanged(juce::Component& editor) override
+    {
+        if (editor.isVisible()) componentBroughtToFront(editor);
+        else if (getParentComponent() == &editor) returnToWorkspace();
+    }
+
+    void componentBroughtToFront(juce::Component& editor) override
+    {
+        if (!phoneWorkspace_ || !editor.isShowing()) return;
+        editor.addChildComponent(this);
+        setBounds(editor.getLocalBounds());
+        toFront(false);
+    }
+
+    void componentMovedOrResized(juce::Component& editor, bool, bool resized) override
+    {
+        if (resized && getParentComponent() == &editor) setBounds(editor.getLocalBounds());
+    }
+
+    void componentBeingDeleted(juce::Component& editor) override
+    {
+        if (getParentComponent() == &editor) returnToWorkspace();
+        for (auto& entry : windows_)
+            if (entry.editor.getComponent() == &editor)
+            {
+                const auto id = entry.id;
+                unregisterWindow(id);
+                return;
+            }
+    }
 
     void clampBubble()
     {
@@ -502,12 +624,13 @@ private:
 
     juce::Rectangle<float> panelRect() const
     {
-        float ph = (float) juce::jmin(kPanelMaxH - 8, getPanelHeight());
+        const float width = (float)juce::jlimit(1,kPanelW,getWidth()-8);
+        const float ph = (float)juce::jmax(1,juce::jmin(kPanelMaxH-8,getPanelHeight(),getHeight()-8));
         float px = bubbleX_ + kBubbleSize + 8.f;
-        if (px + kPanelW > (float)getWidth()) px = bubbleX_ - kPanelW - 8.f;
-        float py = bubbleY_ + kBubbleSize * 0.5f - ph * 0.5f;
-        py = juce::jlimit(4.f, (float)juce::jmax(1, getHeight()) - ph - 4.f, py);
-        return juce::Rectangle<float>(px, py, (float)kPanelW, ph);
+        if (px + width > getWidth()) px = bubbleX_ - width - 8.f;
+        px = juce::jlimit(4.f,juce::jmax(4.f,getWidth()-width-4.f),px);
+        const float py = juce::jlimit(4.f,juce::jmax(4.f,getHeight()-ph-4.f),bubbleY_+(kBubbleSize-ph)*.5f);
+        return {px,py,width,ph};
     }
 
     int getPanelHeight() const
@@ -541,7 +664,7 @@ private:
     {
         std::vector<Entry*> result;
         for (auto& w : windows_)
-            if (w.minimized && w.category == cat) result.push_back(const_cast<Entry*>(&w));
+            if (w.listed() && w.category == cat) result.push_back(const_cast<Entry*>(&w));
         return result;
     }
 
@@ -551,7 +674,7 @@ private:
         std::vector<Entry*> result;
         for (auto& w : windows_)
         {
-            if (!w.minimized) continue;
+            if (!w.listed()) continue;
             bool excluded = false;
             for (auto& c : cats) if (w.category == c) { excluded = true; break; }
             if (!excluded) result.push_back(const_cast<Entry*>(&w));
@@ -565,7 +688,7 @@ private:
         std::vector<TrackGroup> groups;
         for (auto& w : windows_)
         {
-            if (!w.minimized || w.category != "Plugins") continue;
+            if (!w.listed() || w.category != "Plugins") continue;
             // Find or create group
             TrackGroup* grp = nullptr;
             for (auto& g : groups)
@@ -683,14 +806,15 @@ private:
             auto closeFn = entry->close;
             if (closeFn) closeFn();
             unregisterWindow(closeId);
-            if (getMinimizedCount() == 0) panelOpen_ = false;
+            if (getItemCount() == 0) panelOpen_ = false;
             repaint();
             return true;
         }
 
         // Body click = restore
         DBG("[BubbleTaskbar] Restore clicked for \"" + entry->title + "\" id=\"" + entry->id + "\"");
-        if (entry->restore) entry->restore();
+        auto restore = entry->restore;
+        if (restore) restore();
         panelOpen_ = false;
         repaint();
         return true;

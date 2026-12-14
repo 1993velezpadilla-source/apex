@@ -11,6 +11,99 @@
 namespace APEX::ParametricEQ
 {
 
+bool writePrismEditorFrames (const juce::File& directory)
+{
+    if (! directory.createDirectory().wasOk()) return false;
+    auto processor = std::make_unique<Processor>();
+    processor->prepareToPlay (48000.0, 256);
+    auto set = [&] (int id, float value) {
+        auto* parameter = processor->getParametricEQParameter (id);
+        parameter->setValueNotifyingHost (parameter->toNormalised (value));
+    };
+    for (int band = 0; band < 2; ++band)
+    {
+        set (parameterIndex (band, BandParameterOffset::Enabled), 1.0f);
+        set (parameterIndex (band, BandParameterOffset::Shape), static_cast<float> (FilterShape::Bell));
+        set (parameterIndex (band, BandParameterOffset::Frequency), band == 0 ? 330.0f : 3100.0f);
+        set (parameterIndex (band, BandParameterOffset::Gain), band == 0 ? 4.5f : -3.0f);
+    }
+    std::unique_ptr<juce::AudioProcessorEditor> base (processor->createEditor());
+    auto* editor = dynamic_cast<ApexQ4Editor*> (base.get());
+    if (editor == nullptr) return false;
+    const auto initialHz = processor->getParametricEQParameter (
+        parameterIndex (0, BandParameterOffset::Frequency))->getUnitsValue();
+    for (int i = 0; i < static_cast<int> (std::size (PrismPresets::bank)); ++i)
+    {
+        editor->loadPresetForTesting (i);
+        int count = 0;
+        for (const auto& band : PrismPresets::bank[i].bands)
+        {
+            if (band.hz == 0) break;
+            const auto hz = processor->getParametricEQParameter (
+                parameterIndex (count, BandParameterOffset::Frequency))->getUnitsValue();
+            const auto range = processor->getParametricEQParameter (
+                dynamicParameterIndex (count, DynamicBandOffset::Range))->getUnitsValue();
+            if (std::abs (hz - band.hz) > .2f || std::abs (range + band.rangeDb) > .02f) return false;
+            ++count;
+        }
+        if (editor->activeBandsForTesting() != count) return false;
+        editor->undoForTesting();
+        if (editor->activeBandsForTesting() != 2 || std::abs (initialHz - processor->getParametricEQParameter (
+                parameterIndex (0, BandParameterOffset::Frequency))->getUnitsValue()) > .02f) return false;
+    }
+    editor->selectBandForTesting (0);
+    editor->setSize (350, 680);
+    if (! editor->exerciseRangeButtonForTesting()) return false;
+    if (std::abs (editor->gainRingRangeForTesting() + 3.0f) > .02f
+        || std::abs (initialHz - processor->getParametricEQParameter (
+            parameterIndex (0, BandParameterOffset::Frequency))->getUnitsValue()) > .02f
+        || std::abs (4.5f - processor->getParametricEQParameter (
+            parameterIndex (0, BandParameterOffset::Gain))->getUnitsValue()) > .02f) return false;
+    juce::PNGImageFormat png;
+    for (auto size : { juce::Point<int> {350, 680}, {740, 340}, {1080, 700} })
+    {
+        editor->setSize (size.x, size.y);
+        for (bool dynamics : {false, true})
+        {
+            editor->expandDynamicForTesting (dynamics);
+            const auto graph = editor->graphBoundsForTesting();
+            const auto panel = dynamics ? editor->dynamicPanelBoundsForTesting()
+                                        : editor->panelBoundsForTesting();
+           #if JUCE_ANDROID
+            if (graph.intersects (panel) || ! editor->getLocalBounds().contains (panel)) return false;
+           #else
+            if (! graph.contains (panel)) return false;
+           #endif
+            if (! dynamics)
+            {
+                const auto controls = editor->contextualHeaderBoundsForTesting();
+                if (controls.back().getWidth() < 44 || controls.back().getHeight() < 44)
+                    return false;
+            }
+            auto image = editor->createComponentSnapshot (editor->getLocalBounds());
+            const auto name = "prism-" + juce::String (size.x)
+                + (dynamics ? "-dynamics.png" : "-band.png");
+            auto stream = directory.getChildFile (name).createOutputStream();
+            if (! stream || ! png.writeImageToStream (image, *stream)) return false;
+        }
+        editor->expandDynamicForTesting (false);
+        const auto point = editor->nodeHitAreaForTesting (0).getCentre().toFloat();
+        const auto target = point.translated (18.0f, 8.0f);
+        const auto graphBeforeDrag = editor->graphBoundsForTesting();
+        editor->injectGraphPointerForTesting (point, 0);
+        editor->injectGraphPointerForTesting (target, 1);
+        if (editor->graphBoundsForTesting() != graphBeforeDrag) return false;
+       #if JUCE_ANDROID
+        if (! editor->primaryHudVisibleForTesting()) return false;
+       #else
+        if (editor->primaryHudVisibleForTesting()) return false;
+       #endif
+        editor->injectGraphPointerForTesting (target, 2);
+        if (! editor->primaryHudVisibleForTesting()) return false;
+    }
+    return true;
+}
+
 class Processor::KernelWorker final : public juce::Thread
 {
 public:

@@ -28,9 +28,9 @@ namespace DAW {
  *                   snaps back safely when the plugin cannot scale. The host
  *                   therefore never forces bounds the plugin rejected.
  *
- *   3. fallback   — scaling is known-unsafe for this editor: center it at its
- *                   native size and clamp the window so it can never clip the
- *                   editor. This is the fallback, not the desired default.
+ *   3. fallback   — scaling is rejected or known-unsafe: retain the native
+ *                   surface in a viewport with nonnegative placement. Controls
+ *                   stay reachable at small window sizes by mouse or touch.
  *
  * The floating window itself stays resizable in every mode; only the EDITOR
  * placement follows the policy.

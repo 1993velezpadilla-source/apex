@@ -583,13 +583,15 @@ private:
             count = 0;
             return;
         }
-        const int keep = std::max (0, count - kFftSize);
+        // Slide the newest Hann window by at least a quarter-window per measurement.
+        constexpr int keep = kFftSize * 3 / 4;
+        const int first = count - keep;
         for (int sample = 0; sample < keep; ++sample)
         {
             accumulatorLeft[static_cast<std::size_t> (sample)]
-                = accumulatorLeft[static_cast<std::size_t> (kFftSize + sample)];
+                = accumulatorLeft[static_cast<std::size_t> (first + sample)];
             accumulatorRight[static_cast<std::size_t> (sample)]
-                = accumulatorRight[static_cast<std::size_t> (kFftSize + sample)];
+                = accumulatorRight[static_cast<std::size_t> (first + sample)];
         }
         count = keep;
     }

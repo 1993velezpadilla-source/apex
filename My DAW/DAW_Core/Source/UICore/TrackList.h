@@ -353,6 +353,21 @@ public:
     std::function<void(const TrackID&)> onMultiColorRequested;
 
     bool isMasterRow() const { return track_.isMaster(); }
+    void openMixerTrackMenu(juce::Component& anchor)
+    {
+        contextScreenPoint_ = anchor.getScreenBounds().getCentre();
+        showContextMenu(&anchor);
+    }
+
+    void setFoldedTrackNumber(int number)
+    {
+        if (foldedNumber_ == number) return;
+        foldedNumber_ = number;
+        phoneRowTap_.invalidate();
+        phoneRowTracking_ = false;
+        repaint();
+    }
+
     void setCompactPhoneRow(bool compact)
     {
         if (compactPhoneRow_ == compact) return;
@@ -363,8 +378,21 @@ public:
         repaint();
     }
 
+    void setInlineMixer(juce::Component* strip, std::function<void()> meterTick = {})
+    {
+        if (inlineMixer_.getComponent() == strip) return;
+        if (inlineMixer_ != nullptr && inlineMixer_->getParentComponent() == this)
+            removeChildComponent(inlineMixer_.getComponent());
+        inlineMixer_ = strip;
+        inlineMeterTick_ = std::move(meterTick);
+        if (strip != nullptr) addAndMakeVisible(strip);
+        resized();
+        repaint();
+    }
+
     bool needsPresentationTick() const
     {
+        if (inlineMixer_ != nullptr) return true;
         return track_.isMaster()
             || selectionVisual_.needsAnimationTick()
             || (!automationBounds_.isEmpty() && hasTrackAutomation());
@@ -377,6 +405,11 @@ public:
         if (!isShowing())
             return;
 
+        if (inlineMixer_ != nullptr && inlineMeterTick_)
+        {
+            inlineMeterTick_();
+            return;
+        }
         const float dt = (float) juce::jlimit(0.0, 0.25, deltaSeconds);
 
         if (selectionVisual_.needsAnimationTick())
@@ -445,6 +478,23 @@ public:
     void paint(juce::Graphics& g) override
     {
         const int primaryHeight = getPrimaryHeight();
+        if (foldedNumber_ >= 0)
+        {
+            const auto& c = Theme::getInstance().apex.color;
+            const auto tint = track_.isMaster() ? c.magenta : track_.getColor();
+            const auto lane = getLocalBounds().withHeight(primaryHeight);
+            g.fillAll(c.deepestB);
+            g.setColour(selected_ ? c.panelC : c.panelA);
+            g.fillRect(lane.reduced(0,1));
+            g.setColour(tint);
+            g.fillRect(lane.withWidth(3));
+            g.setColour(selected_ ? c.textPrimary : c.textSecondary);
+            g.setFont(juce::Font(juce::FontOptions(13.f, juce::Font::bold)));
+            g.drawText(track_.isMaster() ? juce::String("M") : juce::String(foldedNumber_), lane,
+                       juce::Justification::centred);
+            if (selected_) { g.setColour(c.magenta); g.drawRect(lane, 1); }
+            return;
+        }
         // Real mixer/track controls cannot extend over virtual take rows.
         g.saveState();
         g.reduceClipRegion(0, 0, getWidth(), primaryHeight);
@@ -844,6 +894,13 @@ public:
     
     void resized() override
     {
+        if (inlineMixer_ != nullptr)
+        {
+            const float scale = juce::jmin(1.0f, getPrimaryHeight() / (float)mobile::QuickMixRow::height);
+            inlineMixer_->setTransform(juce::AffineTransform::scale(scale));
+            const int h = juce::roundToInt(getPrimaryHeight() / scale);
+            inlineMixer_->setBounds(0, 0, juce::roundToInt(getWidth() / scale), h);
+        }
         auto bounds = getLocalBounds().toFloat().withHeight((float)getPrimaryHeight());
         if (indentLevel_ > 0 && !track_.isMaster())
             bounds.removeFromLeft((float)(indentLevel_ * kIndentStepPx));
@@ -985,6 +1042,13 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        if (foldedNumber_ >= 0)
+        {
+            if (!phoneRowTracking_) phoneRowLastScreen_ = e.getScreenPosition();
+            phoneRowTracking_ = true;
+            phoneRowTap_.begin(phoneControlAt(e.position), e.source.getIndex());
+            return;
+        }
         if(ApexPointerPolicy::isDirect(e))
         {
             juce::String lane;
@@ -1328,7 +1392,7 @@ public:
             takeTouchLastScreen_=now;
             return;
         }
-        if (phoneRowTracking_ && ApexPointerPolicy::isDirect(e))
+        if (phoneRowTracking_ && (foldedNumber_ >= 0 || ApexPointerPolicy::isDirect(e)))
         {
             phoneRowTap_.move(e.source.getIndex(), e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
             const auto now = e.getScreenPosition();
@@ -1395,7 +1459,7 @@ public:
                 handleTrackPress(e);
             return;
         }
-        if (phoneRowTracking_ && ApexPointerPolicy::isDirect(e))
+        if (phoneRowTracking_ && (foldedNumber_ >= 0 || ApexPointerPolicy::isDirect(e)))
         {
             const int control = phoneControlAt(e.position);
             const bool activate = phoneRowTap_.release(e.source.getIndex(), control,
@@ -1421,7 +1485,7 @@ public:
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
-        if (e.y >= getPrimaryHeight()) return;
+        if (foldedNumber_ >= 0 || e.y >= getPrimaryHeight()) return;
         // Double-click on name area — always renames this single track only.
         // Multi-track bulk rename is in the right-click context menu.
         auto nameArea = getLocalBounds().toFloat();
@@ -1645,7 +1709,7 @@ private:
             {}, "Playlists");
     }
 
-    void showContextMenu()
+    void showContextMenu(juce::Component* anchor = nullptr)
     {
         juce::PopupMenu menu;
         juce::Component::SafePointer<TrackRow> safeThis(this);
@@ -1689,6 +1753,14 @@ private:
         }
 
         // ── Single-track section ───────────────────────────────────────────
+
+        if (!track_.isMaster())
+            menu.addItem("Input Trim", true, false, [safeThis]
+            {
+                if (!safeThis) return;
+                if (safeThis->onOpenInputTrim) safeThis->onOpenInputTrim(safeThis->track_.getID());
+                else InputTrimFloatingPanel::showForTrack(safeThis->track_, safeThis->getTopLevelComponent());
+            });
 
         if (compactPhoneRow_)
         {
@@ -1843,7 +1915,7 @@ private:
             menu.addItem(del);
         }
 
-        ApexRadialContextMenu::show(std::move(menu), this,
+        ApexRadialContextMenu::show(std::move(menu), anchor != nullptr ? anchor : this,
             contextScreenPoint_.isOrigin() ? getScreenBounds().getCentre() : contextScreenPoint_);
     }
 
@@ -2137,6 +2209,9 @@ public:
 
     juce::Rectangle<float> pianoRollBounds_, muteBounds_, soloBounds_, monitorBounds_, armBounds_, trimBounds_;
     juce::Rectangle<float> preFaderBounds_;
+    juce::Component::SafePointer<juce::Component> inlineMixer_;
+    std::function<void()> inlineMeterTick_;
+    int foldedNumber_ = -1;
     bool compactPhoneRow_ = false;
     TrackPlaylistTouchTap takeTouchTap_;
     juce::ValueTree takeTouchManifest_;
@@ -2148,6 +2223,7 @@ public:
     juce::Rectangle<float> phoneMenuBounds_;
     int phoneControlAt(juce::Point<float> p) const noexcept
     {
+        if (foldedNumber_ >= 0) return getLocalBounds().toFloat().contains(p) ? 5 : 0;
         if (phoneMenuBounds_.contains(p)) return 1;
         if (muteBounds_.contains(p)) return 2;
         if (soloBounds_.contains(p)) return 3;
@@ -2169,6 +2245,7 @@ public:
             case 3:
                 if (onToggleSolo) onToggleSolo(track_.getID()); else track_.setSoloed(!track_.isSoloed());
                 break;
+            case 5: notifySelectionForInteraction(mods); break;
             case 4:
                 if (onToggleArm) onToggleArm(track_.getID()); else track_.setArmed(!track_.isArmed());
                 break;
@@ -2783,6 +2860,9 @@ public:
         TrackListHeaderBar()
         {
             addAndMakeVisible(addBtn_);
+            addChildComponent(foldButton_);
+            foldButton_.setAlpha(0.f); // Drawing shares the header with the live clip-edit readout.
+            foldButton_.setButtonText("Collapse track headers");
             addBtn_.onClick = [this]
             {
                 if (onQuickAdd)
@@ -2794,6 +2874,26 @@ public:
         {
             auto& theme = Theme::getInstance();
             auto& a = theme.apex;
+            if (foldButton_.isVisible())
+            {
+                g.fillAll(a.color.deepestA);
+                auto b = foldButton_.getBounds().toFloat();
+                if (!folded_ && b.getWidth() >= 56.f)
+                {
+                    g.setColour(a.color.textPrimary);
+                    g.setFont(theme.fonts.bold.withHeight(11.f));
+                    g.drawFittedText(clipEditInfo_.isEmpty() ? "TRACKS" : clipEditInfo_,
+                        b.withTrimmedRight(16).reduced(3,0).toNearestInt(), juce::Justification::centred,2);
+                    b = b.removeFromRight(16.f);
+                }
+                const auto p = b.getCentre();
+                const float dx = folded_ ? 3.f : -3.f;
+                g.setColour(a.color.textSecondary);
+                juce::Path arrow;
+                arrow.startNewSubPath(p.x-dx,p.y-5); arrow.lineTo(p.x+dx,p.y); arrow.lineTo(p.x-dx,p.y+5);
+                g.strokePath(arrow,juce::PathStrokeType(1.8f));
+                return;
+            }
             if (compact_)
             {
                 g.fillAll(a.color.deepestA);
@@ -2831,7 +2931,14 @@ public:
 
         void resized() override
         {
-            if (compact_) addBtn_.setBounds(juce::jmax(0, getWidth() - 44), 0, juce::jmin(44, getWidth()), getHeight());
+            if (foldButton_.isVisible())
+            {
+                auto b = getLocalBounds();
+                addBtn_.setBounds(folded_ ? juce::Rectangle<int>() : b.removeFromRight(juce::jmin(44,b.getWidth()/2)));
+                foldButton_.setBounds(b);
+                return;
+            }
+            if (compact_) addBtn_.setBounds(juce::jmax(0, getWidth() - 44), (getHeight()-44)/2, juce::jmin(44, getWidth()), 44);
             else addBtn_.setBounds(getWidth() - 44, 10, 34, 28);
         }
 
@@ -2851,6 +2958,18 @@ public:
             resized();
             repaint();
         }
+        void setFolding(bool available,bool folded)
+        {
+            if (foldButton_.isVisible() == available && folded_ == folded) return;
+            folded_ = folded;
+            foldButton_.setVisible(available);
+            foldButton_.setButtonText(folded ? "Expand track headers" : "Collapse track headers");
+            addBtn_.setVisible(!folded);
+            resized();
+            repaint();
+        }
+        bool folded_ = false;
+        juce::TextButton foldButton_;
         std::function<void()> onQuickAdd;
         QuickAddButton addBtn_;
     private:
@@ -2858,6 +2977,16 @@ public:
         juce::String clipEditInfo_;
     };
 
+    std::function<void()> onToggleHeaderWidth;
+    void setHeaderFolding(bool available,bool folded)
+    {
+        headerBar_.setFolding(available,folded);
+        if (foldedHeaders_ == folded) return;
+        foldedHeaders_ = folded;
+        int index = 0;
+        for (auto* row : trackRows_)
+            row->setFoldedTrackNumber(folded ? (row->isMasterRow() ? 0 : ++index) : -1);
+    }
     std::function<void(int deltaX)> onWidthDrag;  // callback for resize
     std::function<void(const TrackID&, const juce::ModifierKeys&)> onTrackSelectedWithModifiers;
 
@@ -2875,16 +3004,17 @@ public:
         headerBar_.setClipEditInfo(info);
     }
 
-    void setCompactPhoneHeader(bool compact)
+    void setCompactPhoneHeader(bool compact, bool landscape=false)
     {
-        if (compactPhoneHeader_ == compact) return;
+        if (compactPhoneHeader_ == compact && landscapePhoneHeader_ == landscape) return;
+        landscapePhoneHeader_ = landscape;
         compactPhoneHeader_ = compact;
-        headerBar_.setCompact(compact);
+        headerBar_.setCompact(compact || landscape);
         for (auto* row : trackRows_) if (row) row->setCompactPhoneRow(compact);
         resized();
         repaint();
     }
-    int arrangementHeaderHeight() const noexcept { return mobile::arrangementHeaderHeight(compactPhoneHeader_); }
+    int arrangementHeaderHeight() const noexcept { return mobile::arrangementHeaderHeight(compactPhoneHeader_, landscapePhoneHeader_); }
 
     void setScrollOffset(int y)
     {
@@ -2937,6 +3067,7 @@ public:
         trackManager_.addListener(this);
         ApexPresentationClock::instance().addReceiver(this);
         addAndMakeVisible(headerBar_);
+        headerBar_.foldButton_.onClick = [this] { if (onToggleHeaderWidth) onToggleHeaderWidth(); };
         headerBar_.onQuickAdd = [this]
         {
             if (onQuickAddTrackRequested)
@@ -3227,6 +3358,20 @@ public:
         dragHover_ = false;
         setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::NormalCursor));
         repaint();
+    }
+
+    const juce::OwnedArray<TrackRow>& getTrackRows() const { return trackRows_; }
+    std::function<void()> onRowsRebuilt;
+
+    bool openMixerTrackMenu(const TrackID& id, juce::Component& anchor)
+    {
+        for (auto* row : trackRows_)
+            if (row != nullptr && row->getTrackID() == id)
+            {
+                row->openMixerTrackMenu(anchor);
+                return true;
+            }
+        return false;
     }
 
     void repaintTrackRow(const TrackID& id)
@@ -3529,7 +3674,9 @@ private:
     juce::OwnedArray<TrackRow> trackRows_;
     HeightZoomPaint heightZoomPaint_ { *this };
     bool directHeightZoomPaint_ = true;
+    bool foldedHeaders_ = false;
     bool compactPhoneHeader_ = false;
+    bool landscapePhoneHeader_ = false;
     TrackListHeaderBar headerBar_;   // pinned overlay with the real TRACKS "+"
     int  dragStartX_ = -1;
     bool dragHover_  = false;
@@ -3810,6 +3957,8 @@ private:
         if (trackManager_.hasMasterTrack())
         {
             auto* masterRow = new TrackRow(*trackManager_.getMasterTrack());
+            masterRow->setFoldedTrackNumber(foldedHeaders_ ? 0 : -1);
+            masterRow->onPhoneRowScroll = [this](int dy) { return onReorderAutoScroll && onReorderAutoScroll(dy); };
             masterRow->setDesiredHeight(108);
             masterRow->setSelected(selectedTrackIds_.count(masterRow->getTrackID()) > 0);
             masterRow->onPresentationDemandChanged = [this]
@@ -3901,6 +4050,7 @@ private:
             {
                 const int visibleRowIndex = trackRows_.size() - (trackManager_.hasMasterTrack() ? 1 : 0);
                 auto* row = new TrackRow(*track);
+                row->setFoldedTrackNumber(foldedHeaders_ ? visibleRowIndex + 1 : -1);
                 row->setCompactPhoneRow(compactPhoneHeader_);
                 row->onPhoneRowScroll = [this](int dy) { return onReorderAutoScroll && onReorderAutoScroll(dy); };
                 row->setSelected(selectedTrackIds_.count(row->getTrackID()) > 0);
@@ -4172,7 +4322,7 @@ private:
     // above freshly-added rows so a scrolled row can never intercept the
     // Quick Track Builder click.
     headerBar_.toFront(false);
-
+    if (onRowsRebuilt) onRowsRebuilt();
     resized();
 }
     

@@ -10,27 +10,18 @@
 
 namespace apex { namespace vocaltune {
 
-namespace
-{
-    constexpr int kRotaryWidth   = 80;
-    constexpr int kButtonWidth   = 72;
-    constexpr int kLabelHeight   = 14;
-    constexpr int kEdgePadding   = 8;
-    constexpr int kControlGap    = 6;
-}
-
 // -----------------------------------------------------------------------------
 ApexTuneToolBarComponent::ApexTuneToolBarComponent()
 {
-    styleRotary (correctionSlider_, 0.0,   1.0,  1.0,   {});
-    styleRotary (driftSlider_,      0.0,   1.0,  1.0,   {});
-    styleRotary (modulationSlider_, 0.0,   1.0,  1.0,   {});
-    styleRotary (formantSlider_,   -12.0, 12.0,  0.0,   " st");
-    styleRotary (gainSlider_,      -24.0, 12.0,  0.0,   " dB");
+    styleParameter (correctionSlider_, 0.0,   1.0,  1.0,   {});
+    styleParameter (driftSlider_,      0.0,   1.0,  1.0,   {});
+    styleParameter (modulationSlider_, 0.0,   1.0,  1.0,   {});
+    styleParameter (formantSlider_,   -12.0, 12.0,  0.0,   " st");
+    styleParameter (gainSlider_,      -24.0, 12.0,  0.0,   " dB");
 
     styleLabel (correctionLabel_, "Correction", correctionSlider_);
     styleLabel (driftLabel_,      "Drift",      driftSlider_);
-    styleLabel (modulationLabel_, "Modulation", modulationSlider_);
+    styleLabel (modulationLabel_, "Vibrato", modulationSlider_);
     styleLabel (formantLabel_,    "Formant",    formantSlider_);
     styleLabel (gainLabel_,       "Gain",       gainSlider_);
     styleLabel (rootLabel_,       "Root",       rootBox_);
@@ -78,19 +69,21 @@ ApexTuneToolBarComponent::ApexTuneToolBarComponent()
 ApexTuneToolBarComponent::~ApexTuneToolBarComponent() = default;
 
 // -----------------------------------------------------------------------------
-void ApexTuneToolBarComponent::styleRotary (juce::Slider& s,
+void ApexTuneToolBarComponent::styleParameter (juce::Slider& s,
                                             double min, double max, double def,
                                             juce::String suffix)
 {
     addAndMakeVisible (s);
-    s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 60, 16);
+    s.setSliderStyle (juce::Slider::LinearHorizontal);
+    s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 22);
     s.setRange (min, max, 0.0);
+    s.setNumDecimalPlacesToDisplay(2);
+    s.setDoubleClickReturnValue(true, def);
     s.setValue (def, juce::dontSendNotification);
     s.setTextValueSuffix (suffix);
 
-    s.setColour (juce::Slider::rotarySliderFillColourId,    Col::VocalTune::noteInTune());
-    s.setColour (juce::Slider::rotarySliderOutlineColourId, Col::VocalTune::panelDivider());
+    s.setColour (juce::Slider::trackColourId,    Col::VocalTune::noteInTune());
+    s.setColour (juce::Slider::backgroundColourId, Col::VocalTune::panelDivider());
     s.setColour (juce::Slider::thumbColourId,               Col::VocalTune::text());
     s.setColour (juce::Slider::textBoxTextColourId,         Col::VocalTune::text());
     s.setColour (juce::Slider::textBoxOutlineColourId,      juce::Colours::transparentBlack);
@@ -136,51 +129,30 @@ void ApexTuneToolBarComponent::resized()
 {
     if (getWidth() <= 0 || getHeight() <= 0) return;
 
-    auto area = getLocalBounds().reduced (kEdgePadding, 4);
-
-    // ---- Buttons on the right ----------------------------------------------
-    auto right = area.removeFromRight (kButtonWidth * 3 + kControlGap * 2);
-    auto bypassArea = right.removeFromRight (kButtonWidth);
-    right.removeFromRight (kControlGap);
-    auto renderArea = right.removeFromRight (kButtonWidth);
-    right.removeFromRight (kControlGap);
-    auto snapArea   = right;
-
-    snapButton_  .setBounds (snapArea  .reduced (0, 6));
-    renderButton_.setBounds (renderArea.reduced (0, 6));
-    bypassButton_.setBounds (bypassArea.reduced (0, 6));
-
-    // ---- Rotaries on the left ----------------------------------------------
-    auto layoutRotary = [&] (juce::Slider& s, juce::Label& l)
+    auto area = getLocalBounds().reduced(6,2);
+    auto lower = area.removeFromBottom(36);
+    auto parameters = area.reduced(1,0);
+    const int width = parameters.getWidth()/5;
+    auto place = [&](juce::Slider& slider, juce::Label& label)
     {
-        if (area.getWidth() < kRotaryWidth) return;
-
-        auto cell = area.removeFromLeft (kRotaryWidth);
-        area.removeFromLeft (kControlGap);
-
-        auto labelArea = cell.removeFromTop (kLabelHeight);
-        l.setBounds (labelArea);
-        s.setBounds (cell);
+        auto bounds = parameters.removeFromLeft(width).reduced(2,0);
+        label.setBounds(bounds.removeFromTop(16));
+        slider.setBounds(bounds);
     };
+    place(correctionSlider_, correctionLabel_); place(driftSlider_, driftLabel_);
+    place(modulationSlider_, modulationLabel_); place(formantSlider_, formantLabel_); place(gainSlider_, gainLabel_);
 
-    layoutRotary (correctionSlider_, correctionLabel_);
-    layoutRotary (driftSlider_,      driftLabel_);
-    layoutRotary (modulationSlider_, modulationLabel_);
-    layoutRotary (formantSlider_,    formantLabel_);
-    layoutRotary (gainSlider_,       gainLabel_);
-
-    auto layoutCombo = [&] (juce::ComboBox& box, juce::Label& l, int width)
-    {
-        if (area.getWidth() < width) return;
-        auto cell = area.removeFromLeft (width);
-        area.removeFromLeft (kControlGap);
-        auto labelArea = cell.removeFromTop (kLabelHeight);
-        l.setBounds (labelArea);
-        box.setBounds (cell.reduced (0, 8));
-    };
-
-    layoutCombo (rootBox_,  rootLabel_,  58);
-    layoutCombo (scaleBox_, scaleLabel_, 128);
+    lower.removeFromRight(zoomArea().getWidth());
+    const int actionWidth = juce::jmin(76, lower.getWidth()/6);
+    bypassButton_.setBounds(lower.removeFromRight(actionWidth + 5));
+    renderButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
+    snapButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
+    rootLabel_.setVisible(false);
+    scaleLabel_.setVisible(false);
+    rootBox_.setTitle("Scale root");
+    scaleBox_.setTitle("Pitch scale");
+    rootBox_.setBounds(lower.removeFromLeft(juce::jmin(72,lower.getWidth()/3)).reduced(2,1));
+    scaleBox_.setBounds(lower.reduced(2,1));
 }
 
 // -----------------------------------------------------------------------------

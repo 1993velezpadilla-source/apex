@@ -7,6 +7,32 @@ namespace DAW::mobile
 {
 struct PanelBounds { int x, y, width, height; };
 
+// Inline mixer rows occupy the whole arranger workspace in portrait.
+constexpr int quickMixTrackWidth(int available) noexcept
+{
+    return available > 0 ? available : 0;
+}
+
+struct QuickMixRow
+{
+    static constexpr int height = 96;
+    PanelBounds name, value, clip, mute, solo, menu, pan, meter, fader;
+};
+
+// All positions are local to one channel. The clip has a larger touch area
+// than its painted LED, independent of the gain readout.
+constexpr QuickMixRow quickMixRow(int width) noexcept
+{
+    if (width < 160) return {};
+    const int right = width - 8;
+    const int levelX = width < 280 ? 104 : 132;
+    const int levelW = right - levelX - 6;
+    return {{12, 3, right - 126, 26}, {right - 112, 5, 60, 21},
+            {right - 50, 0, 54, 32}, {10, 30, 30, 30}, {42, 30, 30, 30},
+            {10, 61, 62, 32}, {73, 28, levelX - 75, 53},
+            {levelX, 51, levelW, 12}, {levelX, 64, levelW, 29}};
+}
+
 // Logic-style touch blade: aim freely in X, then lock the cut position
 // on a downward swipe. Release commits only a completed downward stroke.
 struct TouchBladeGesture
@@ -24,7 +50,7 @@ struct TouchBladeGesture
         {
             if (dy >= 24) armed = true;
             else if (dy <= -24) { cancel(); return; }
-            else aimX = x;
+            else if (dy < 10) aimX = x;
         }
         else if (dy < 12) armed = false;
     }
@@ -204,11 +230,11 @@ static_assert(!smartToolsAutoClose(true,false,false,false));
 
 // The existing Tools panel and viewport never depend on hint visibility.
 // Shared by the arranger, track list and viewport extent calculations.
-constexpr int arrangementToolbarHeight(bool compact) noexcept { return compact ? 0 : 48; }
-constexpr int arrangementRulerHeight(bool compact) noexcept { return compact ? 44 : 32; }
-constexpr int arrangementHeaderHeight(bool compact) noexcept
+constexpr int arrangementToolbarHeight(bool compact, bool landscape=false) noexcept { return compact ? 0 : landscape ? 44 : 48; }
+constexpr int arrangementRulerHeight(bool compact, bool landscape=false) noexcept { return compact ? 44 : landscape ? 20 : 32; }
+constexpr int arrangementHeaderHeight(bool compact, bool landscape=false) noexcept
 {
-    return arrangementToolbarHeight(compact) + arrangementRulerHeight(compact);
+    return arrangementToolbarHeight(compact, landscape) + arrangementRulerHeight(compact, landscape);
 }
 
 // Physical lane positions and hit tests must share the same header origin.
@@ -584,7 +610,7 @@ constexpr PanelBounds fitBubblegumSends(int viewportW, int viewportH,
     const int margin = minInt(8, minInt(viewportW, viewportH) / 4);
     const int availableW = maxInt(0, viewportW - 2 * margin);
     const int availableH = maxInt(0, viewportH - top - bottom - 2 * margin);
-    const int w = minInt(phone ? 360 : 260, availableW);
+    const int w = minInt(phone ? 306 : 260, availableW);
     const int h = minInt(phone ? 420 : 380, availableH);
     if (w <= 0 || h <= 0)
         return { 0, 0, 0, 0 };
@@ -957,11 +983,11 @@ constexpr PanelBounds fitPhonePluginBrowserPlacement(
  *  iPhone and Android use this; iPad/desktop keep their stored track width.
  *  Reserve at least one logical unit for the timeline in tiny split views.
  */
-constexpr int phoneTrackListWidth(int requestedWidth, int workspaceWidth) noexcept
+constexpr int phoneTrackListWidth(int requestedWidth, int workspaceWidth, bool folded=false) noexcept
 {
     if (requestedWidth <= 0 || workspaceWidth <= 1)
         return 0;
-    const int preferred = maxInt(108, workspaceWidth / 4);
+    const int preferred = folded ? 44 : maxInt(108, workspaceWidth / 4);
     return minInt(requestedWidth, minInt(preferred, workspaceWidth - 1));
 }
 

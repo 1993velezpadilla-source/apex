@@ -66,6 +66,11 @@ public:
     juce::File   getCurrentProjectFile() const { return projectFile_; }
     bool         isDirty() const               { return dirty_; }
     bool         isUserDirty() const noexcept  { return dirty_; }
+    const juce::String& getLyrics() const noexcept { return lyrics_; }
+    void setLyrics(const juce::String& lyrics)
+    {
+        if (lyrics_ != lyrics) { lyrics_ = lyrics; markDirty(); }
+    }
     void         markDirty()                   { dirty_ = true; }
 
     /** Optional message-thread-only augmentation for one manual-save snapshot.
@@ -336,6 +341,7 @@ private:
     Subsystems   subs_;
     juce::File   projectFile_;
     ProjectUpgradeReport lastUpgradeReport_;
+    juce::String lyrics_;
     juce::String projectName_       = "Untitled";
     bool         dirty_             = false;
     bool         autosaveEnabled_   = true;

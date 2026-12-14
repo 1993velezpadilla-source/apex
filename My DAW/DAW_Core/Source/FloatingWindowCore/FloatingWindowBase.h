@@ -21,7 +21,7 @@ public:
     static constexpr int kBtnSize  = 12;
     static constexpr int kBtnGap   = 8;
     static constexpr int kBtnPadL  = 14;
-    static constexpr int kResZone  = 6;  // Standard Windows edge resize size
+    static constexpr int kResZone  = 10;  // Standard Windows edge resize size
     static constexpr int kMinW     = 200;
     static constexpr int kMinH     = 120;
     // Margin between the shell frame and the usable content. The outer frame
@@ -55,6 +55,7 @@ public:
         setOpaque(false);
         setBufferedToImage(true);
         constrainer_.setMinimumSize(kMinW, kMinH);
+        constrainer_.setMinimumOnscreenAmounts(0x10000, 0x10000, 0x10000, 0x10000);
         
         border_ = std::make_unique<juce::ResizableBorderComponent>(this, &constrainer_);
         border_->setBorderThickness(juce::BorderSize<int>(kResZone));
@@ -97,6 +98,7 @@ public:
                                            .withTrimmedTop(kTitleH - kFrameInset);
     }
 
+    std::function<void(bool)> onMaximizeChanged;
     std::function<void()> onCloseClicked;
     std::function<void()> onMinimized;
     std::function<void()> onRestored;
@@ -430,7 +432,11 @@ private:
         if (!minimized_ && onRestored)  onRestored();
     }
 
-    void toggleMaximize() { applySnapMode(maximized_ ? SnapMode::None : SnapMode::Maximized); }
+    void toggleMaximize()
+    {
+        applySnapMode(maximized_ ? SnapMode::None : SnapMode::Maximized);
+        if (onMaximizeChanged) onMaximizeChanged(maximized_);
+    }
 
     void restoreFromSnap()
     {

@@ -64,6 +64,8 @@ public:
         return getMinimizeButtonBounds().getX() - config_.buttonGap;
     }
 
+    std::function<void(const juce::MouseEvent&)> onDragStarted;
+    std::function<void(const juce::MouseEvent&)> onDragged;
     std::function<void()> onMinimizeClicked;
     std::function<void()> onCloseClicked;
 
@@ -107,6 +109,7 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        if (dragPointer_ != -1) return;
         if (getCloseButtonBounds().contains(e.position))
         {
             if (onCloseClicked) onCloseClicked();
@@ -117,9 +120,27 @@ public:
             if (onMinimizeClicked) onMinimizeClicked();
             return;
         }
+
+        dragPointer_ = pointerToken(e);
+        if (onDragStarted) onDragStarted(e);
+    }
+
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (dragPointer_ == pointerToken(e) && onDragged) onDragged(e);
+    }
+
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (dragPointer_ == pointerToken(e)) dragPointer_ = -1;
     }
 
 private:
+    static int pointerToken(const juce::MouseEvent& e) noexcept
+    {
+        return e.source.getIndex() * 4 + static_cast<int>(e.source.getType());
+    }
+    int dragPointer_ = -1;
     enum class HoveredButton { None, Minimize, Close };
 
     juce::Rectangle<float> getCloseButtonBounds() const

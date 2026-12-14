@@ -54,7 +54,7 @@ ApexTuneSessionCore::ApexTuneSessionCore (juce::String                    clipId
 // -----------------------------------------------------------------------------
 ApexTuneSessionCore::~ApexTuneSessionCore()
 {
-    stopTimer();
+    if (isTimerRunning()) timerCallback(); // Publish edits even when Done precedes the debounce.
 
     // Detach the editor from our buffers before destroying anything else.
     if (editor_ != nullptr)

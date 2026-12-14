@@ -248,8 +248,9 @@ public:
     }
 
     // The header is a sibling of the bottom deck, never an overlay on the arranger.
-    void setPremiumPhoneHeader(juce::Component& parent, juce::Rectangle<int> bounds)
+    void setPremiumPhoneHeader(juce::Component& parent, juce::Rectangle<int> bounds, bool landscape = false)
     {
+        landscapePhone_ = landscape;
         if (bounds.isEmpty())
         {
             premiumPhone_ = false;
@@ -277,7 +278,7 @@ public:
         phoneHeader_.repaint();
     }
 
-    int premiumPhoneHeaderHeight() const noexcept { return premiumPhone_ ? phoneHeader_.getHeight() : 0; }
+    int phoneHeaderBottom() const noexcept { return premiumPhone_ ? phoneHeader_.getBottom() : 0; }
 
     /** Fired when the user picks a new project key. Wired from MainComponent. */
     std::function<void(const juce::String&)> onProjectKeyChanged;
@@ -415,7 +416,10 @@ public:
             if (premiumPhone_)
             {
                 g.setColour(a.color.borderSoftB);
-                g.fillRect(0, getHeight() / 2, getWidth(), 1);
+                if (landscapePhone_)
+                    g.fillRect(0, 0, getWidth(), 1);
+                else
+                    g.fillRect(0, getHeight() / 2, getWidth(), 1);
                 const auto nav = [&](juce::Rectangle<int> bounds, const juce::String& name, phoneui::Glyph glyph)
                 {
                     if (bounds.isEmpty()) return;
@@ -766,7 +770,7 @@ public:
         if (premiumPhone_)
         {
             updatePhoneHistoryState();
-            if (phoneActiveTool) phoneTools_.setActiveToolLabel(phoneActiveTool());
+            if (phoneActiveTool) phoneTools_.setActiveToolLabel(landscapePhone_ ? "Transport" : phoneActiveTool());
             if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible() && ++phoneToolsRefreshTick_ >= 12)
             { phoneToolsRefreshTick_ = 0; phoneToolsOverlay_->refreshLabels(); }
         }
@@ -1054,7 +1058,7 @@ private:
     class PhoneToolsOverlay final : public juce::Component
     {
     public:
-        explicit PhoneToolsOverlay(bool pinned, std::function<void(bool)> onPinChanged)
+        explicit PhoneToolsOverlay(bool pinned, bool startOnTransport, std::function<void(bool)> onPinChanged)
             : pinned_(pinned), onPinChanged_(std::move(onPinChanged))
         {
             addAndMakeVisible(edit_);
@@ -1083,7 +1087,7 @@ private:
             edit_.onCommand = [this](bool keepOpen)
             { if (mobile::smartToolsAutoClose(true,pinned_,keepOpen,true)) setVisible(false); };
             transport_.onCommand = [](bool) {};
-            showTransport(false);
+            showTransport(startOnTransport);
         }
         void visibilityChanged() override
         {
@@ -1193,7 +1197,7 @@ private:
         if (clickStrip_) clickStrip_->setVisible(false);
         for (auto* btn : buttons_)
             if (btn) { btn->setFlatPhoneStyle(true); btn->setVisible(false); btn->setBounds({}); }
-        const auto deck = mobile::premiumPhoneDeck(w, h);
+        const auto deck = landscapePhone_ ? mobile::landscapePhoneDeck(w, h) : mobile::premiumPhoneDeck(w, h);
         const auto rect = [](mobile::PortraitTransportBounds r) { return juce::Rectangle<int>(r.x, r.y, r.width, r.height); };
         const auto place = [&](TransportButton* button, mobile::PortraitTransportBounds r)
         {
@@ -1229,7 +1233,7 @@ private:
         auto* parent = phoneHeader_.getParentComponent();
         if (!parent) return;
         const juce::Component::SafePointer<TransportBar> pinOwner(this);
-        auto overlay = std::make_unique<PhoneToolsOverlay>(phoneToolsPinned_, [pinOwner](bool pinned)
+        auto overlay = std::make_unique<PhoneToolsOverlay>(phoneToolsPinned_, landscapePhone_, [pinOwner](bool pinned)
         { if (pinOwner) pinOwner->phoneToolsPinned_ = pinned; });
         auto* edit = &overlay->editPage();
         auto* transport = &overlay->transportPage();
@@ -1405,6 +1409,7 @@ private:
     std::unique_ptr<ClickToolbarStrip> clickStrip_;
     bool phoneLayout_ = false;
     bool premiumPhone_ = false;
+    bool landscapePhone_ = false;
     ClickStateModel* clickState_ = nullptr;
     PhoneHeader phoneHeader_;
     phoneui::ToolButton phoneTools_;

@@ -1,0 +1,272 @@
+#pragma once
+#include "../../../Source/VocalTuneCore/ApexTuneAudition.h"
+#include "../../../Source/UICore/SongwriterNotepad.h"
+#include "../../../Source/VocalTuneCore/ApexScaleSnapCore.h"
+#include "../../../Source/VocalTuneCore/ApexPitchCurveCore.h"
+#include "../../../Source/VocalTuneCore/ApexTuneRenderCore.h"
+#include "../../../Source/VocalTuneCore/ApexTuneProjectStateCore.h"
+#include "../../../Source/VocalTuneUI/ApexTuneEditorComponent.h"
+
+namespace apex { namespace vocaltune {
+
+class VocalTuneInteractionTests final : public juce::UnitTest
+{
+public:
+    VocalTuneInteractionTests() : UnitTest("vocaltune.clip.interaction", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        beginTest("Dragging and nudging a recorded note respect C minor and audition the edited note");
+        ApexTunePitchTraceComponent trace;
+        ApexTuneClipState state;
+        auto audio = std::make_shared<std::vector<float>>(44100, 0.f);
+        ApexTuneNote note;
+        note.startSample = 4410;
+        note.endSample = 22050;
+        note.detectedMidi = note.targetMidi = 60;
+        note.voiced = true;
+        state.notes.push_back(note);
+        trace.setSize(500, 250);
+        trace.setClipState(&state);
+        trace.setScaleInfo("C", "Minor");
+        trace.setMidiRange(48, 72);
+        trace.setSourceAudio(audio->data(), (int)audio->size(), 44100);
+        std::vector<float> heard;
+        trace.onAudition = [&](const ApexTuneNote& n, bool) { heard.push_back(n.targetMidi); };
+        const juce::Point<float> down{150.f, 125.f};
+        auto event = [&](float y)
+        {
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), {down.x, y},
+                juce::ModifierKeys::leftButtonModifier, 1.f, 0, 0, 0, 0, &trace, &trace,
+                juce::Time(), down, juce::Time(), 1, y != down.y);
+        };
+        trace.mouseDown(event(125));
+        trace.mouseDrag(event(87)); // E natural lies between Eb and F.
+        trace.mouseUp(event(87));
+        expectEquals(state.notes.front().targetMidi, 63.f);
+        expect(heard == std::vector<float>({60.f, 63.f}));
+        expect(trace.nudgeSelectedNotes(1.f, false));
+        expectEquals(state.notes.front().targetMidi, 65.f);
+        expect(trace.nudgeSelectedNotes(-1.f, false));
+        expectEquals(state.notes.front().targetMidi, 63.f);
+
+        beginTest("Two fingers zoom one axis or both and remaining finger cannot edit a note");
+        for (auto spread : {juce::Point<float>{80,0}, juce::Point<float>{0,40}, juce::Point<float>{80,40}})
+        {
+            trace.setMidiRange(48, 72);
+            trace.zoomTime(50);
+            const juce::Point<float> centre{250, 125}, initial{60, 30};
+            expect(!trace.touchDown(1, centre - initial));
+            expect(trace.touchDown(4, centre + initial));
+            expect(trace.touchDrag(1, centre - initial - spread));
+            expect(trace.touchDrag(4, centre + initial + spread));
+            expect((trace.viewEndFrac_ - trace.viewStartFrac_ < .99f) == (spread.x > 0));
+            expect((trace.highMidi_ - trace.lowMidi_ < 24) == (spread.y > 0));
+            expectWithinAbsoluteError(trace.yToMidi(centre.y), 60.f, .51f);
+            expect(trace.touchUp(4));
+            expect(trace.touchDrag(1, centre));
+            expect(trace.touchUp(1));
+            expect(!trace.pinchActive_);
+            expectEquals(state.notes.front().targetMidi, 63.f);
+        }
+
+        beginTest("Pitch curve edits move one part of the syllable, survive project reload and affect the DSP curve");
+        using Tool = ApexTunePitchTraceComponent::Tool;
+        trace.zoomTime(80);
+        trace.setMidiRange(48, 72);
+        trace.setTool(Tool::contour);
+        trace.mouseDown(event(95));
+        trace.mouseDrag(event(75));
+        trace.mouseUp(event(75));
+        const auto anchor = trace.xToSample(150);
+        auto& edited = state.notes.front();
+        expectWithinAbsoluteError(edited.contourOffsetAt(anchor), 2.f, .001f);
+        expectEquals(edited.targetMidi, 63.f);
+        expectEquals(edited.contourOffsetAt(edited.startSample), 0.f);
+        ApexTuneClipState loaded;
+        expect(ApexTuneProjectStateCore::fromXmlString(ApexTuneProjectStateCore::toXmlString(state), loaded));
+        expect(loaded.notes.size() == 1 && loaded.notes.front().pitchAnchors == edited.pitchAnchors);
+        ApexTuneAnalysis analysis;
+        analysis.sampleRate = 44100;
+        analysis.hopSamples = 256;
+        analysis.numSourceSamples = 44100;
+        analysis.frames.resize(173);
+        for (auto& frame : analysis.frames) { frame.voiced = true; frame.f0Hz = midiToHz(60); }
+        trace.setAnalysis(&analysis);
+        const auto curve = ApexPitchCurveCore::buildCurve(analysis, state.notes);
+        const auto frameIndex = (size_t)(anchor / 256);
+        expectWithinAbsoluteError(curve[frameIndex].targetMidi, 65.f, .08f);
+        expectWithinAbsoluteError(curve[frameIndex].ratio, std::exp2(5.f/12.f), .012f);
+
+        beginTest("An overlapping consonant leaves the voiced part of a syllable editable");
+        auto syllable = edited;
+        syllable.sibilantProtected = true; // Old project had marked the whole note.
+        auto consonant = edited;
+        consonant.startSample = syllable.endSample - 1024;
+        std::vector<ApexTuneNote> syllables{syllable, consonant};
+        ApexSibilantDetectorCore::markOverlappingNotes(syllables, {{consonant.startSample, consonant.endSample, -18.f}});
+        expect(!syllables[0].sibilantProtected);
+        expect(syllables[1].sibilantProtected);
+        const auto withConsonant = ApexPitchCurveCore::buildCurve(analysis, {syllables[0]});
+        expectWithinAbsoluteError(withConsonant[frameIndex].targetMidi, 65.f, .08f);
+        ApexSibilantDetectorCore::markOverlappingNotes(syllables, {});
+        expect(!syllables[1].sibilantProtected);
+
+        beginTest("Rendered vowel moves up an octave while the consonant retains its source samples");
+        auto sung = note;
+        sung.startSample = 0;
+        sung.endSample = 44100;
+        sung.targetMidi = 72;
+        std::vector<float> source(44100);
+        for (int i = 0; i < (int)source.size(); ++i)
+            source[(size_t)i] = .4f * std::sin(juce::MathConstants<double>::twoPi * midiToHz(60) * i / 44100.);
+        std::vector<ApexTuneNote> sungNotes{sung};
+        std::vector<ApexSibilantRegion> protectedTail{{36000, 44100, -12.f}};
+        ApexSibilantDetectorCore::markOverlappingNotes(sungNotes, protectedTail);
+        const auto render = ApexTuneRenderCore::renderClipMono(source.data(), (int)source.size(), 44100.,
+                                                                analysis, sungNotes, protectedTail);
+        expect(render.success && render.audio.size() == source.size());
+        if (render.success && render.audio.size() == source.size())
+        {
+            int crossings = 0;
+            for (int i = 9001; i < 26640; ++i)
+                if (render.audio[(size_t)i-1] <= 0.f && render.audio[(size_t)i] > 0.f) ++crossings;
+            expect(std::abs(crossings / .4 - midiToHz(72)) < 8.);
+            expect(std::equal(source.begin() + 36000, source.end(), render.audio.begin() + 36000));
+        }
+
+        beginTest("Paint places the edited contour on its new pitch row");
+        juce::Image canvas(juce::Image::ARGB, 500, 250, true);
+        { juce::Graphics g(canvas); trace.paint(g); }
+        auto traceNear = [&](int y)
+        {
+            for (int row = y-2; row <= y+2; ++row)
+            {
+                const auto pixel = canvas.getPixelAt(150,row);
+                if (pixel.getGreen() > 180 && pixel.getBlue() > 165 && pixel.getGreen() > pixel.getRed()+25) return true;
+            }
+            return false;
+        };
+        expect(traceNear(juce::roundToInt(trace.midiToY(65))));
+        expect(!traceNear(juce::roundToInt(trace.midiToY(60))));
+
+        beginTest("Box select and two-axis pan preserve the edited pitch");
+        trace.setTool(Tool::select);
+        trace.mouseDown(event(110));
+        auto corner = event(80).withNewPosition(juce::Point<float>{200,80});
+        trace.mouseDrag(corner);
+        trace.mouseUp(corner);
+        expect(trace.isNoteSelected(0));
+        trace.zoomTime(.5f);
+        const auto beforePan = trace.viewStartFrac_;
+        trace.setTool(Tool::pan);
+        trace.mouseDown(event(125));
+        trace.mouseDrag(event(175).withNewPosition(juce::Point<float>{100,175}));
+        trace.mouseUp(event(175));
+        expect(trace.lowMidi_ > 48 && trace.viewStartFrac_ > beforePan);
+        expectEquals(edited.targetMidi, 63.f);
+        trace.setAnalysis(nullptr);
+
+        beginTest("Notes bubble keeps its default then remembers a drag and clamps to phone bounds");
+        DAW::ProjectManager project;
+        DAW::SongwriterNotepad notes(project);
+        juce::Component phone;
+        phone.setSize(390, 720);
+        phone.addAndMakeVisible(notes);
+        notes.setPhonePresentation(true);
+        juce::TextButton *minimise = nullptr, *bubble = nullptr;
+        for (auto* child : notes.getChildren())
+            if (auto* button = dynamic_cast<juce::TextButton*>(child))
+            {
+                if (button->getButtonText() == "Minimize") minimise = button;
+                if (button->getButtonText() == "Notes") bubble = button;
+            }
+        expect(minimise && bubble);
+        if (minimise && bubble)
+        {
+            minimise->onClick();
+            expect(notes.isPhoneBubble() && notes.getPosition() == juce::Point<int>(8, 48));
+            auto pointer = [&](juce::Point<float> at)
+            {
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at,
+                    juce::ModifierKeys::leftButtonModifier, 1, 0, 0, 0, 0, bubble, bubble,
+                    juce::Time(), {20,20}, juce::Time(), 1, at.x != 20);
+            };
+            juce::Component& bubbleSurface = *bubble;
+            bubbleSurface.mouseDown(pointer({20,20}));
+            bubbleSurface.mouseDrag(pointer({640,890}));
+            bubbleSurface.mouseUp(pointer({20,20}));
+            const auto moved = notes.getBounds();
+            expect(notes.isPhoneBubble() && phone.getLocalBounds().contains(moved));
+            expect(moved.getBottomRight() == phone.getLocalBounds().getBottomRight());
+            bubble->onClick();
+            expect(!notes.isPhoneBubble() && notes.getBounds() == phone.getLocalBounds());
+            minimise->onClick();
+            expect(notes.getBounds() == moved);
+        }
+
+        beginTest("Transposed scales keep MIDI edge notes inside the valid range");
+        for (auto root : {"C", "F#", "Bb"})
+            for (auto scale : {"Minor", "MajorPentatonic", "Blues", "Locrian"})
+                for (float pitch : {0.f, 1.f, 126.f, 127.f})
+                {
+                    const auto target = (int)ApexScaleSnapCore::snapToScale(pitch, root, scale);
+                    const auto degrees = ApexScaleSnapCore::degreesForScale(scale);
+                    const auto pc = (target + 12 - ApexScaleSnapCore::pitchClassFromRoot(root)) % 12;
+                    expect(target >= 0 && target <= 127 && std::find(degrees.begin(), degrees.end(), pc) != degrees.end());
+                }
+
+        beginTest("Preview plays only the recorded segment at the destination pitch and device rate");
+        for (int i = (int)note.startSample; i < note.endSample; ++i)
+            (*audio)[(size_t)i] = .3f * (float)std::sin(juce::MathConstants<double>::twoPi * 220 * i / 44100.);
+        note.targetMidi = note.detectedMidi + 12;
+        for (int rate : {44100, 48000})
+        {
+            ApexTuneAudition audition;
+            juce::AudioBuffer<float> output(2, rate + 4);
+            output.clear();
+            audition.play(audio, 44100, note, true);
+            audition.mix({&output, 2, rate}, rate);
+            int crossings = 0;
+            for (int i = 3; i < rate; ++i)
+                if (output.getSample(0, i - 1) < 0 && output.getSample(0, i) >= 0) ++crossings;
+            // 400 ms at 220 Hz played an octave up lasts 200 ms at 440 Hz.
+            expect(std::abs(crossings - 88) <= 1);
+            expect(output.getMagnitude(1, rate / 10, rate / 20) > .25f);
+            expectEquals(output.getMagnitude(0, rate / 4, rate / 2), 0.f);
+            expectEquals(output.getSample(0, 1), 0.f);
+            audition.play(audio, 44100, note, true);
+            audition.stop(audio);
+            output.clear();
+            audition.mix({&output, 0, rate}, rate);
+            expectEquals(output.getMagnitude(0, 0, rate), 0.f);
+        }
+        beginTest("Transport, pitch and time zoom controls fit compact landscape and desktop");
+        ApexTuneEditorComponent editor;
+        int play = 0, stop = 0, rewind = 0, done = 0;
+        editor.onPlay = [&]{ ++play; };
+        editor.onStop = [&]{ ++stop; };
+        editor.onReturnToStart = [&]{ ++rewind; };
+        editor.onCloseEditor = [&]{ ++done; };
+        for (auto* child : editor.getChildren())
+            if (auto* b = dynamic_cast<juce::TextButton*>(child); b && b->getButtonText() == "Controls")
+                b->onClick();
+        for (auto size : {juce::Point<int>{580, 280}, juce::Point<int>{740, 380}, juce::Point<int>{960, 480}})
+        {
+            editor.setSize(size.x, size.y);
+            int controls = 0;
+            for (auto* child : editor.getChildren())
+                if (auto* button = dynamic_cast<juce::TextButton*>(child))
+                {
+                    if (!button->isVisible()) continue;
+                    expect(editor.getLocalBounds().contains(button->getBounds()) && button->getWidth() >= 36);
+                    auto label = button->getButtonText();
+                    if (label == "Play" || label == "Stop" || label == "|<" || label == "Done") button->onClick();
+                    if (label == "T+" || label == "T-" || label == "P+" || label == "P-") ++controls;
+                }
+            expectEquals(controls, 4);
+        }
+        expect(play == 3 && stop == 3 && rewind == 3 && done == 3);
+    }
+};
+static VocalTuneInteractionTests vocalTuneInteractionTests;
+}}

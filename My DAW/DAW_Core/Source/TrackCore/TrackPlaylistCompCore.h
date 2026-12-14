@@ -1,4 +1,5 @@
 #pragma once
+#include "../AudioEngineCore/AudioImportFormatsCore.h"
 
 #include "Track.h"
 #include "../ClipCore/Clip.h"
@@ -299,7 +300,7 @@ private:
     double readSourceRate(const juce::File& file) const
     {
         juce::AudioFormatManager formats;
-        formats.registerBasicFormats();
+        DAW::AudioImport::registerFormats(formats);
         auto reader = std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(file));
         return reader != nullptr && reader->sampleRate > 0 ? reader->sampleRate : rate_;
     }

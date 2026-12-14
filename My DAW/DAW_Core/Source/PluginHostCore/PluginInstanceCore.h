@@ -1,6 +1,9 @@
 #pragma once
+#include "AndroidPluginFullscreen.h"
 #include <JuceHeader.h>
 #include "PluginWindowScaleStore.h"
+#include "PluginEditorFitCore.h"
+#include "../UICore/ApexSelectionSheet.h"
 #include "../KeyBindingCore/KeyBindingManager.h"
 #include "../AutomationCore/PluginAutomationGestureCore.h"
 #include "../PluginSafetyCore/PluginSehGuardCore.h"
@@ -76,7 +79,7 @@ public:
         static constexpr int kSafeReaddPhase = 5;
         static constexpr int kTitleBarH  = 32;
         static constexpr int kHostHeaderH = 34;
-        static constexpr int kMinWindowW = 220;
+        static constexpr int kMinWindowW = 320;
         static constexpr int kMinWindowH = 120;
         static constexpr int kMaxSafeW   = 3200;
         static constexpr int kMaxSafeH   = 1800;
@@ -113,6 +116,12 @@ public:
             juce::Logger::writeToLog("[PluginEditorWindow] ctor success windowValid=1 nativeTitleBar=1 phase="
                 + juce::String(kSafeReaddPhase)
                 + " buttons=minimize,maximize,close,settings");
+        }
+
+        juce::BorderSize<int> getBorderThickness() const override
+        {
+            return isFullScreen() || isKioskMode() ? juce::BorderSize<int>()
+                                                    : juce::BorderSize<int>(10);
         }
 
         ~PluginEditorWindow() override
@@ -185,6 +194,9 @@ public:
 
         void minimiseButtonPressed() override
         {
+           #if JUCE_ANDROID
+            mobileFullscreen_.leave (*this);
+           #endif
             minimiseRequestedByUser_ = true;
             juce::Logger::writeToLog("[PluginEditorWindow] minimiseButtonPressed");
             setVisible(false);
@@ -238,6 +250,10 @@ public:
 
         void maximiseButtonPressed() override
         {
+           #if JUCE_ANDROID
+            mobileFullscreen_.toggle (*this);
+            return;
+           #endif
             if (!maximized_)
             {
                 restoreBounds_ = getBounds();
@@ -281,7 +297,7 @@ public:
         void setEditorIsResizable(bool r)
         {
             editorIsResizable_ = r;
-            setResizable(r, false);
+            setResizable(true, false);
             setResizeLimits(kMinWindowW, kMinWindowH, kMaxSafeW, kMaxSafeH);
             if (host_ != nullptr)
                 host_->setEditorResizable(editorIsResizable_);
@@ -340,92 +356,16 @@ public:
         {
             juce::Logger::writeToLog("[PluginEditorWindow] settingsButtonClicked pluginKey=\"" + pluginKey_ + "\"");
 
-            auto& store = PluginWindowScaleStore::getInstance();
-            bool hasOverride = pluginKey_.isNotEmpty() && store.hasPluginScale(pluginKey_);
-
-            juce::PopupMenu menu;
-
-            // ── Scale Mode submenu ──
-            juce::PopupMenu modeMenu;
-            modeMenu.addItem(10, "Universal (all plugins)", true, !hasOverride);
-            modeMenu.addItem(11, "This Plugin Only", pluginKey_.isNotEmpty(), hasOverride);
-            if (hasOverride)
-            {
-                modeMenu.addSeparator();
-                modeMenu.addItem(12, "Clear Plugin Override");
-            }
-            menu.addSubMenu("Scale Mode", modeMenu);
-
-            // ── Window Scale submenu ──
-            juce::PopupMenu scaleMenu;
-            for (int i = 0; i < kNumPresets; ++i)
-            {
-                bool isCurrent = std::abs(currentScale_ - kPresets[i]) < 0.01f;
-                scaleMenu.addItem(100 + i, kPresetLabels[i], true, isCurrent);
-            }
-            scaleMenu.addSeparator();
-            scaleMenu.addItem(200, "Reset to Default (100%)");
-            scaleMenu.addItem(201, "Fit to Screen");
-            menu.addSubMenu("Window Scale", scaleMenu);
-
-            juce::Logger::writeToLog("[PluginEditorWindow] settingsMenuOpened yes hasOverride="
-                + juce::String(hasOverride ? 1 : 0)
-                + " currentScale=" + juce::String((int)(currentScale_ * 100)) + "%");
-
-            juce::PopupMenu::Options opts;
-            opts = opts.withTargetComponent(host_ != nullptr ? host_->getSettingsButton() : this);
-            juce::Component::SafePointer<PluginEditorWindow> safeWin(this);
-            menu.showMenuAsync(opts, [safeWin](int result)
-            {
-                if (!safeWin) return;
-                juce::Logger::writeToLog("[PluginEditorWindow] settingsMenuResult=" + juce::String(result));
-                auto& store = PluginWindowScaleStore::getInstance();
-
-                if (result == 10)
-                {
-                    // Switch to universal: clear per-plugin override
-                    if (safeWin->pluginKey_.isNotEmpty()) store.clearPluginScale(safeWin->pluginKey_);
-                    safeWin->applyScalePreset(store.getUniversalScale());
-                    juce::Logger::writeToLog("[PluginEditorWindow] scaleModeSelected=Universal applied=" + juce::String((int)(store.getUniversalScale() * 100)) + "%");
-                }
-                else if (result == 11)
-                {
-                    // Switch to per-plugin: save current scale as plugin override
-                    if (safeWin->pluginKey_.isNotEmpty()) store.setPluginScale(safeWin->pluginKey_, safeWin->currentScale_);
-                    juce::Logger::writeToLog("[PluginEditorWindow] scaleModeSelected=PerPlugin saved=" + juce::String((int)(safeWin->currentScale_ * 100)) + "%");
-                }
-                else if (result == 12)
-                {
-                    // Clear per-plugin override, revert to universal
-                    if (safeWin->pluginKey_.isNotEmpty()) store.clearPluginScale(safeWin->pluginKey_);
-                    safeWin->applyScalePreset(store.getUniversalScale());
-                    juce::Logger::writeToLog("[PluginEditorWindow] scaleOverrideCleared revertedTo=" + juce::String((int)(store.getUniversalScale() * 100)) + "%");
-                }
-                else if (result >= 100 && result < 100 + kNumPresets)
-                {
-                    float scale = kPresets[result - 100];
-                    safeWin->applyScalePreset(scale);
-                    // Persist to whichever mode is active
-                    if (safeWin->pluginKey_.isNotEmpty() && store.hasPluginScale(safeWin->pluginKey_))
-                        store.setPluginScale(safeWin->pluginKey_, scale);
-                    else
-                        store.setUniversalScale(scale);
-                    juce::Logger::writeToLog("[PluginEditorWindow] scalePresetSelected=" + juce::String((int)(scale * 100)) + "%");
-                }
-                else if (result == 200)
-                {
-                    safeWin->applyScalePreset(1.0f);
-                    if (safeWin->pluginKey_.isNotEmpty() && store.hasPluginScale(safeWin->pluginKey_))
-                        store.setPluginScale(safeWin->pluginKey_, 1.0f);
-                    else
-                        store.setUniversalScale(1.0f);
-                    juce::Logger::writeToLog("[PluginEditorWindow] scalePresetSelected=ResetDefault 100%");
-                }
-                else if (result == 201)
-                {
-                    safeWin->fitToScreen();
-                    juce::Logger::writeToLog("[PluginEditorWindow] scalePresetSelected=FitToScreen bounds=" + safeWin->getBounds().toString());
-                }
+            std::vector<UI::ApexSelectionSheet::Choice> choices{{201,"Fit to screen","Automatically use the available display",true},
+                {200,"Default size","Restore the plugin's preferred size",true}};
+            for(int i=0;i<kNumPresets;++i)choices.push_back({100+i,kPresetLabels[i],"Window size",true});
+            juce::Component::SafePointer<PluginEditorWindow> safe(this);
+            UI::ApexSelectionSheet::show(*this,"PLUGIN WINDOW",std::move(choices),[safe](int result){
+                if(!safe)return;
+                if(result==201){safe->fitToScreen();return;}
+                const float scale=result==200?1.0f:kPresets[juce::jlimit(0,kNumPresets-1,result-100)];
+                safe->applyScalePreset(scale);
+                if(safe->pluginKey_.isNotEmpty())PluginWindowScaleStore::getInstance().setPluginScale(safe->pluginKey_,scale);
             });
         }
 
@@ -445,6 +385,9 @@ public:
 
         void clampToScreen()
         {
+           #if JUCE_ANDROID
+            if (isFullScreen()) return;
+           #endif
             auto displays = juce::Desktop::getInstance().getDisplays();
             auto* display = displays.getDisplayForPoint(getBounds().getCentre());
             if (display == nullptr)
@@ -565,7 +508,7 @@ public:
 
             void mouseUp(const juce::MouseEvent& e) override
             {
-                if (getLocalBounds().toFloat().contains(e.position) && onClick)
+                if (!e.mouseWasDraggedSinceMouseDown() && getLocalBounds().toFloat().contains(e.position) && onClick)
                     onClick();
             }
 
@@ -619,13 +562,32 @@ public:
                     setupModeButton(writeButton_, AutomationWriteMode::Write, "Write");
                     setupModeButton(touchButton_, AutomationWriteMode::Touch, "Touch");
                     setupModeButton(latchButton_, AutomationWriteMode::Latch, "Latch");
+                    readButton_.onClick=[this] {
+                        std::vector<UI::ApexSelectionSheet::Choice> modes{{1,"Read",{},true},{2,"Write",{},true},{3,"Touch",{},true},{4,"Latch",{},true}};
+                        juce::Component::SafePointer<SafeEditorHost> safe(this);
+                        UI::ApexSelectionSheet::show(*this,"AUTOMATION",std::move(modes),[safe](int choice){
+                            if(!safe||choice<1||choice>4)return;
+                            const std::array<AutomationWriteMode,4> values{{AutomationWriteMode::Read,AutomationWriteMode::Write,AutomationWriteMode::Touch,AutomationWriteMode::Latch}};
+                            const auto mode=values[(std::size_t)choice-1];
+                            if(safe->owner_.onSetAutomationMode)safe->owner_.onSetAutomationMode(mode);
+                            safe->updateModeButtons(mode);
+                        });
+                    };
 
                     addAndMakeVisible(lastTouchedLabel_);
                     lastTouchedLabel_.setJustificationType(juce::Justification::centredLeft);
                     lastTouchedLabel_.setColour(juce::Label::textColourId, juce::Colour(0xCCFFFFFF));
                     lastTouchedLabel_.setFont(juce::Font(10.0f, juce::Font::plain));
 
-                    addAndMakeVisible(editor_.get());
+                    editorViewport_.setViewedComponent(&editorSurface_,false);
+                    editorViewport_.setScrollBarsShown(true,true);
+                    editorViewport_.setScrollBarThickness(7);
+                    editorViewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::nonHover);
+                    addAndMakeVisible(editorViewport_);
+                    editorSurface_.addAndMakeVisible(editor_.get());
+                    editorSurface_.onResize=[this]{
+                        if(!fitting_&&editor_){nativeEditorW_=editor_->getWidth();nativeEditorH_=editor_->getHeight();resized();}
+                    };
                     startTimerHz(60);   // 60 Hz — smooth host header UI polling
             }
 
@@ -650,7 +612,7 @@ public:
                 // DocumentWindow/peer (HWND) teardown completes.
                 if (editor_)
                 {
-                    removeChildComponent(editor_.get());
+                    if(auto* parent=editor_->getParentComponent())parent->removeChildComponent(editor_.get());
                     owner_.adoptEditorForDeferredDestruction(std::move(editor_));
                 }
             }
@@ -664,7 +626,7 @@ public:
             {
                 stopTimer();
                 if (editor_)
-                    removeChildComponent(editor_.get());
+                    if(auto* parent=editor_->getParentComponent())parent->removeChildComponent(editor_.get());
                 return std::move(editor_);
             }
 
@@ -737,7 +699,8 @@ public:
 
                 // ── Plugin name — left side, light weight ──
                 auto textArea = header.reduced(14.0f, 0);
-                textArea.removeFromRight(194.0f); // reserve gear + minimize + fullscreen + close area
+                if(getWidth()<500) textArea.setWidth(0);
+                else textArea.setRight(juce::jmax(textArea.getX(),(float)mixControl_.getX()-10.0f));
                 g.setFont(juce::Font(10.5f, juce::Font::plain));
 
                 // Shadow pass
@@ -770,52 +733,57 @@ public:
                 auto header = area.removeFromTop(kHostHeaderH);
 
                 auto editorArea = area;
-                if (editor_->isOnDesktop())
+                if(!editor_)return;
+
+                writeButton_.setVisible(false);touchButton_.setVisible(false);
+                latchButton_.setVisible(false);lastTouchedLabel_.setVisible(false);
+                closeButton_.setBounds(header.removeFromRight(30).reduced(2,3));
+                fsButton_.setBounds(header.removeFromRight(30).reduced(2,3));
+                minButton_.setBounds(header.removeFromRight(30).reduced(2,3));
+                gearButton_.setBounds(header.removeFromRight(34).reduced(2,3));
+                auto controls=header.removeFromRight(178);
+                mixControl_.setBounds(controls.removeFromLeft(64).reduced(1,3));
+                bypassButton_.setBounds(controls.removeFromLeft(54).reduced(2,3));
+                readButton_.setBounds(controls.removeFromLeft(60).reduced(2,3));
+                updateModeButtons(owner_.onGetAutomationMode?owner_.onGetAutomationMode():AutomationWriteMode::Read);
+                fitEditor(editorArea);
+            }
+
+            void fitEditor(juce::Rectangle<int> area)
+            {
+                if(!editor_||area.isEmpty()||fitting_)return;
+                const juce::ScopedValueSetter<bool> guard(fitting_,true);
+                editorViewport_.setBounds(area);
+                auto* audio=dynamic_cast<juce::AudioProcessorEditor*>(editor_.get());
+                if(nativeEditorW_<=0||nativeEditorH_<=0){nativeEditorW_=editor_->getWidth();nativeEditorH_=editor_->getHeight();}
+                if(editorResizable_)
                 {
-                    if (auto* peer = editor_->getPeer())
-                    {
-                        auto screenBounds = localAreaToGlobal(editorArea);
-                        peer->setBounds(screenBounds, false);
-                    }
+                    if(audio&&lastScale_!=1.0f){safelySetEditorScale(audio,1.0f);lastScale_=1.0f;}
+                    auto requested=juce::Rectangle<int>(0,0,area.getWidth(),area.getHeight());
+                    safelySetEditorBounds(editor_.get(),requested.withPosition(0,0));
                 }
-
-                // Close button — rightmost
-                auto closeArea = header.removeFromRight(28).reduced(5, 5);
-                closeButton_.setBounds(closeArea);
-
-                // Fullscreen button — left of close
-                auto fsArea = header.removeFromRight(34).reduced(6, 5);
-                fsButton_.setBounds(fsArea);
-
-                // Minimize button — left of fullscreen
-                auto minArea = header.removeFromRight(34).reduced(6, 5);
-                minButton_.setBounds(minArea);
-
-                // Gear button — left of minimize
-                auto gearArea = header.removeFromRight(90).reduced(6, 5);
-                gearButton_.setBounds(gearArea);
-
-                auto automationArea = header.removeFromRight(396).reduced(4, 5);
-                mixControl_.setBounds(automationArea.removeFromLeft(66));
-                bypassButton_.setBounds(automationArea.removeFromLeft(58).reduced(3, 0));
-                readButton_.setBounds(automationArea.removeFromLeft(42).reduced(2, 0));
-                writeButton_.setBounds(automationArea.removeFromLeft(48).reduced(2, 0));
-                touchButton_.setBounds(automationArea.removeFromLeft(50).reduced(2, 0));
-                latchButton_.setBounds(automationArea.removeFromLeft(50).reduced(2, 0));
-                lastTouchedLabel_.setBounds(automationArea.reduced(4, 0));
-
-                if (editorResizable_)
+                const auto logicalW=editorResizable_?editor_->getWidth():nativeEditorW_;
+                const auto logicalH=editorResizable_?editor_->getHeight():nativeEditorH_;
+                const float wanted=editorResizable_&&logicalW<=area.getWidth()&&logicalH<=area.getHeight()
+                    ?1.0f:editorfit::scaleFor(area.getWidth(),area.getHeight(),logicalW,logicalH);
+                if(audio&&std::abs(wanted-lastScale_)>.005f&&!scaleRejected_)
                 {
-                    editor_->setBounds(editorArea);
-                    return;
+                    if(!safelySetEditorScale(audio,wanted))scaleRejected_=true;
+                    else lastScale_=wanted;
                 }
-
-                auto editorBounds = juce::Rectangle<int>(nativeEditorW_, nativeEditorH_);
-                if (editorBounds.isEmpty())
-                    editorBounds = editorArea;
-                editorBounds.setPosition(editorArea.getCentreX() - editorBounds.getWidth() / 2,
-                                         editorArea.getCentreY() - editorBounds.getHeight() / 2);
-                editor_->setBounds(editorBounds);
+                const auto visual=editor_->getBoundsInParent();
+                const int contentW=juce::jmax(area.getWidth(),visual.getWidth());
+                const int contentH=juce::jmax(area.getHeight(),visual.getHeight());
+                editorSurface_.setSize(contentW,contentH);
+                const auto visualOrigin=juce::Point<float>(
+                    (float)juce::jmax(0,(area.getWidth()-visual.getWidth())/2),
+                    (float)juce::jmax(0,(area.getHeight()-visual.getHeight())/2));
+                // Component bounds are in pre-transform coordinates. Center
+                // the rendered surface, including JUCE's host-scale transform.
+                const auto origin=visualOrigin.transformedBy(editor_->getTransform().inverted());
+                editor_->setTopLeftPosition(juce::roundToInt(origin.x),juce::roundToInt(origin.y));
+                // A vendor that declines scaling remains fully reachable via
+                // the viewport. No controls are stranded at negative offsets.
             }
 
         private:
@@ -844,7 +812,7 @@ public:
 
                 void mouseUp(const juce::MouseEvent& e) override
                 {
-                    if (getLocalBounds().toFloat().contains(e.position) && onClick)
+                    if (!e.mouseWasDraggedSinceMouseDown() && getLocalBounds().toFloat().contains(e.position) && onClick)
                         onClick();
                 }
                 void mouseEnter(const juce::MouseEvent&) override { repaint(); }
@@ -914,10 +882,8 @@ public:
 
             void updateModeButtons(AutomationWriteMode mode)
             {
-                readButton_.setToggleState(mode == AutomationWriteMode::Read, juce::dontSendNotification);
-                writeButton_.setToggleState(mode == AutomationWriteMode::Write, juce::dontSendNotification);
-                touchButton_.setToggleState(mode == AutomationWriteMode::Touch, juce::dontSendNotification);
-                latchButton_.setToggleState(mode == AutomationWriteMode::Latch, juce::dontSendNotification);
+                readButton_.setText(mode==AutomationWriteMode::Write?"Write":mode==AutomationWriteMode::Touch?"Touch":mode==AutomationWriteMode::Latch?"Latch":"Read");
+                readButton_.setToggleState(true,juce::dontSendNotification);
             }
 
             // ── Minimize pill button ─────────────────────────────────────
@@ -944,7 +910,7 @@ public:
                 }
 
                 void mouseUp(const juce::MouseEvent& e) override
-                { if (getLocalBounds().toFloat().contains(e.position) && onClick) onClick(); }
+                { if (!e.mouseWasDraggedSinceMouseDown() && getLocalBounds().toFloat().contains(e.position) && onClick) onClick(); }
                 void mouseEnter(const juce::MouseEvent&) override { repaint(); }
                 void mouseExit (const juce::MouseEvent&) override { repaint(); }
             };
@@ -973,7 +939,7 @@ public:
                 }
 
                 void mouseUp(const juce::MouseEvent& e) override
-                { if (getLocalBounds().toFloat().contains(e.position) && onClick) onClick(); }
+                { if (!e.mouseWasDraggedSinceMouseDown() && getLocalBounds().toFloat().contains(e.position) && onClick) onClick(); }
                 void mouseEnter(const juce::MouseEvent&) override { repaint(); }
                 void mouseExit (const juce::MouseEvent&) override { repaint(); }
             };
@@ -1020,11 +986,21 @@ public:
                 }
 
                 void mouseUp(const juce::MouseEvent& e) override
-                { if (getLocalBounds().toFloat().contains(e.position) && onClick) onClick(); }
+                { if (!e.mouseWasDraggedSinceMouseDown() && getLocalBounds().toFloat().contains(e.position) && onClick) onClick(); }
                 void mouseEnter(const juce::MouseEvent&) override { repaint(); }
                 void mouseExit (const juce::MouseEvent&) override { repaint(); }
             };
 
+            class EditorSurface final : public juce::Component
+            {
+            public:
+                std::function<void()> onResize;
+                void childBoundsChanged(juce::Component*) override {if(onResize)onResize();}
+            };
+            EditorSurface editorSurface_;
+            juce::Viewport editorViewport_;
+            bool fitting_=false,scaleRejected_=false;
+            float lastScale_=1.0f;
             PluginEditorWindow& owner_;
             GearButton      gearButton_;
             MinimizeButton  minButton_;
@@ -1049,6 +1025,9 @@ public:
         int nativeEditorW_ = 0;
         int nativeEditorH_ = 0;
         bool editorIsResizable_ = false;
+        #if JUCE_ANDROID
+        DAW::AndroidPluginFullscreen mobileFullscreen_;
+       #endif
         bool maximized_ = false;
         bool closeRequestedByUser_ = false;
         bool minimiseRequestedByUser_ = false;
@@ -2278,10 +2257,8 @@ public:
                 "pluginResizable=" + juce::String(pluginResizable ? 1 : 0)
                 + " pluginKeyValid=" + juce::String(pluginKey.isNotEmpty() ? 1 : 0));
 
-        constexpr float safeOpenScale = 1.0f;
-        logOpen("persistedState_ignored", "savedScaleIgnored=1 openScale=100%");
-        window->applyScalePreset(safeOpenScale);
-        logOpen("scale_apply_success", "scale=100%");
+        window->applyScalePreset(savedScale);
+        logOpen("scale_apply_success", "autoFit=1 persistedWindowSizeApplied=1");
 
         // Ensure window is on-screen BEFORE making visible
         logOpen("pre_show", "clampToScreen_start=1");
@@ -2361,6 +2338,7 @@ public:
             return isSandboxEditorOpen();
         return editorWindow_ != nullptr && editorWindow_->isVisible();
     }
+    juce::Component* getEditorWindowComponent() const noexcept { return editorWindow_.get(); }
     bool isEditorMinimized() const { return editorWindow_ != nullptr && !editorWindow_->isVisible(); }
     bool isEditorCreated() const
     {

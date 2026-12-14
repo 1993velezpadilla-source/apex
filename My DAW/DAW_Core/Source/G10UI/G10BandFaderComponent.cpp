@@ -7,15 +7,6 @@ namespace G10 {
 
 namespace
 {
-// The editor places each fader column at editor y = kFaderTop - 34, so the
-// component's local origin corresponds to that editor y. All fader geometry
-// below is translated into LOCAL coordinates (local = editor - kFaderColumnTop).
-constexpr int kFaderColumnTop  = G10Layout::kFaderTop - 34;   // editor y of the column top
-constexpr int kLocalFaderTop   = G10Layout::kFaderTop - kFaderColumnTop;    // +12 dB
-constexpr int kLocalFaderZero  = G10Layout::kFaderZero - kFaderColumnTop;   //  0 dB
-constexpr int kLocalFaderBottom = G10Layout::kFaderBottom - kFaderColumnTop; // -12 dB
-constexpr int kLocalGainTextY  = G10Layout::kGainTextY - kFaderColumnTop;   // gain label
-
 // One conventional wheel notch moves 0.1 dB; Shift moves 0.025 dB. Convert
 // those product-unit increments into normalized space so the real hosted
 // parameter remains the only authority.
@@ -43,7 +34,28 @@ G10BandFaderComponent::G10BandFaderComponent (G10Parameter* param, int bandIndex
     jassert (param != nullptr);
     jassert (bandIndex >= 0 && bandIndex < kNumBands);
 
+    setViewportIgnoreDragFlag (true);
     addAndMakeVisible (eye_);
+    addAndMakeVisible (gainLabel_);
+    gainLabel_.setJustificationType (juce::Justification::centred);
+    gainLabel_.setFont (G10Fonts::gain());
+    gainLabel_.setEditable (false, true, false);
+    gainLabel_.setKeyboardType (juce::TextInputTarget::decimalKeyboard);
+    gainLabel_.setColour (juce::Label::textColourId, G10Colors::textPrimary());
+    gainLabel_.setColour (juce::Label::outlineWhenEditingColourId, G10Colors::bandHalo (bandIndex));
+    gainLabel_.onTextChange = [this]
+    {
+        if (param_ == nullptr) return;
+        const auto text = gainLabel_.getText().trim();
+        if (text.containsAnyOf ("0123456789"))
+        {
+            const float db = juce::jlimit (kBandMinDb, kBandMaxDb, text.getFloatValue());
+            param_->beginChangeGesture();
+            param_->setValueNotifyingHost ((db - kBandMinDb) / (kBandMaxDb - kBandMinDb));
+            param_->endChangeGesture();
+        }
+        refreshFromParameter();
+    };
     setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
 }
 
@@ -55,16 +67,16 @@ G10BandFaderComponent::~G10BandFaderComponent()
         param_->endChangeGesture();
 }
 
-float G10BandFaderComponent::yForDb (float db) const noexcept
+float G10BandFaderComponent::trackTop() const noexcept { return getHeight() < 125 ? 46.0f : 49.0f; }
+float G10BandFaderComponent::trackBottom() const noexcept
 {
-    const float t = (db - kBandMinDb) / (kBandMaxDb - kBandMinDb); // 0..1, +12=1
-    return (float) kLocalFaderBottom - t * (float) (kLocalFaderBottom - kLocalFaderTop);
+    return juce::jmax (trackTop() + 16.0f, (float) getHeight() - (getHeight() < 125 ? 37.0f : 43.0f));
 }
 
-float G10BandFaderComponent::dbForY (float y) const noexcept
+float G10BandFaderComponent::yForDb (float db) const noexcept
 {
-    const float t = (y - (float) kLocalFaderTop) / (float) (kLocalFaderBottom - kLocalFaderTop);
-    return kBandMaxDb - t * (kBandMaxDb - kBandMinDb);
+    const float t = (db - kBandMinDb) / (kBandMaxDb - kBandMinDb);
+    return trackBottom() - t * (trackBottom() - trackTop());
 }
 
 void G10BandFaderComponent::refreshFromParameter()
@@ -75,15 +87,18 @@ void G10BandFaderComponent::refreshFromParameter()
     const float db = param_->getUnitsValue();
     const float y = yForDb (db);
 
-    const int eyeW = 24;
-    const int eyeH = 24;
+    const int eyeW = juce::jmin (40, getWidth() - 8);
+    const int eyeH = getHeight() < 125 ? 24 : 32;
     eye_.setBounds (getWidth() / 2 - eyeW / 2, (int) y - eyeH / 2, eyeW, eyeH);
+    if (! gainLabel_.isBeingEdited())
+        gainLabel_.setText ((db > 0.0f ? "+" : "") + juce::String (db, 1), juce::dontSendNotification);
 
     repaint();
 }
 
 void G10BandFaderComponent::resized()
 {
+    gainLabel_.setBounds (1, getHeight() - 25, getWidth() - 2, 24);
     refreshFromParameter();
 }
 
@@ -91,12 +106,19 @@ void G10BandFaderComponent::paint (juce::Graphics& g)
 {
     const int w = getWidth();
     const int x = w / 2;
+    g.setColour (G10Colors::panel().withAlpha (dragging_ ? 0.95f : 0.6f));
+    g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2.0f, 1.0f), 7.0f);
+    if (dragging_)
+    {
+        g.setColour (G10Colors::bandHalo (bandIndex_).withAlpha (0.38f));
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (2.5f, 1.5f), 7.0f, 1.0f);
+    }
 
     // ---- Track (2px, fino) ---------------------------------------------------
     {
         juce::Path track;
-        track.addRoundedRectangle ((float) x - 1.0f, (float) kLocalFaderTop,
-                                   2.0f, (float) (kLocalFaderBottom - kLocalFaderTop),
+        track.addRoundedRectangle ((float) x - 1.0f, trackTop(),
+                                   2.0f, (trackBottom() - trackTop()),
                                    1.0f, 1.0f);
         g.setColour (G10Colors::ctlTrack());
         g.fillPath (track);
@@ -125,14 +147,14 @@ void G10BandFaderComponent::paint (juce::Graphics& g)
             g.drawHorizontalLine ((int) y, (float) x - 8.0f, (float) x + 8.0f);
         }
 
-        g.setFont (G10Fonts::db());
-        g.setColour (G10Colors::textDim());
-        g.drawText ("+12", juce::Rectangle<int> (0, kLocalFaderTop - 12, w, 10),
-                    juce::Justification::centred);
-        g.drawText ("0",   juce::Rectangle<int> (0, kLocalFaderZero - 10, w, 10),
-                    juce::Justification::centred);
-        g.drawText ("-12", juce::Rectangle<int> (0, kLocalFaderBottom - 12, w, 10),
-                    juce::Justification::centred);
+        // Small ticks carry the scale without colliding with the band names.
+        if (getWidth() >= 85 && (bandIndex_ == 0 || bandIndex_ == 5))
+        {
+            g.setFont (G10Fonts::db());
+            g.setColour (G10Colors::textSecondary());
+            g.drawText ("+12", 4, (int) trackTop() - 5, 20, 12, juce::Justification::centredLeft);
+            g.drawText ("-12", 4, (int) trackBottom() - 5, 20, 12, juce::Justification::centredLeft);
+        }
     }
 
     // ---- Frequency + musical name + gain ------------------------------------
@@ -144,21 +166,13 @@ void G10BandFaderComponent::paint (juce::Graphics& g)
         g.setFont (G10Fonts::freq());
         g.setColour (core.getPerceivedBrightness() > 0.6f ? core : halo);
         g.drawText (info.frequencyLabel,
-                    juce::Rectangle<int> (0, kLocalFaderTop - 28, w, 14),
+                    juce::Rectangle<int> (0, 5, w, 14),
                     juce::Justification::centred);
 
         g.setFont (G10Fonts::bandName());
         g.setColour (G10Colors::textSecondary());
         g.drawText (info.musicalName,
-                    juce::Rectangle<int> (0, kLocalFaderTop - 13, w, 11),
-                    juce::Justification::centred);
-
-        g.setFont (G10Fonts::gain());
-        g.setColour (dragging_ ? core : G10Colors::textSecondary());
-        const float db = param_ != nullptr ? param_->getUnitsValue() : 0.0f;
-        const juce::String gainText = juce::String (db, db > 9.0f ? 0 : 1) + " dB";
-        g.drawText (gainText,
-                    juce::Rectangle<int> (0, kLocalGainTextY, w, 14),
+                    juce::Rectangle<int> (0, 21, w, 11),
                     juce::Justification::centred);
     }
 }
@@ -177,6 +191,7 @@ void G10BandFaderComponent::mouseDown (const juce::MouseEvent& e)
     // the value is first adopted in mouseDrag when the pointer moves.
     dragging_ = true;
     lastDragY_ = e.getPosition().y;
+    dragStartDb_ = param_ != nullptr ? param_->getUnitsValue() : 0.0f;
     refreshFromParameter();
 }
 
@@ -197,8 +212,15 @@ void G10BandFaderComponent::mouseDrag (const juce::MouseEvent& e)
         gestureActive_ = true;
     }
 
-    const float db = juce::jlimit (kBandMinDb, kBandMaxDb, dbForY ((float) e.getPosition().y));
+    // Relative motion prevents a jump when a finger lands beside the eye.
+    // Keep precision useful even in a short landscape host.
+    const float travel = juce::jmax (120.0f, trackBottom() - trackTop());
+    const float sensitivity = (kBandMaxDb - kBandMinDb) / travel
+                              * (e.mods.isShiftDown() ? 0.25f : 1.0f);
+    const float db = juce::jlimit (kBandMinDb, kBandMaxDb,
+        dragStartDb_ + (float) (lastDragY_ - e.getPosition().y) * sensitivity);
     param_->setValueNotifyingHost ((db - kBandMinDb) / (kBandMaxDb - kBandMinDb));
+    dragStartDb_ = db;
     lastDragY_ = e.getPosition().y;
     refreshFromParameter();
 }

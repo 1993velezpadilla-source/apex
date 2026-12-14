@@ -13,12 +13,25 @@ on:
       - "!feature/mobile-portrait-premium-gui-20261130"
     paths:
       - "Android/scripts/generate_full_exporter.py"
+      - "Android/scripts/run_native_audio_import_probe.py"
+      - "My DAW/DAW_Core/Scripts/create_audio_import_fixtures.py"
+      - "My DAW/DAW_Core/Scripts/test_audio_import_formats.py"
+      - "My DAW/DAW_Core/Tests/AudioImportProbe/**"
+      - "My DAW/DAW_Core/Tests/AudioImportFormatProbe.cpp"
       - "Android/scripts/enable_oboe_low_buffer_requests.py"
+      - "My DAW/DAW_Core/Dependencies/AudioImportCodecs/**"
+      - "My DAW/DAW_Core/Scripts/build_audio_import_codecs.py"
+      - "Android/scripts/fix_mp3_frame_lengths.py"
+      - "Android/scripts/test_oboe_processing_buffers.py"
+      - "Android/Tests/OboeProcessingBufferTests.cpp"
+      - "Android/Tests/OboeOutputQueueTests.cpp"
       - "Android/Source/ApexOboeInputContinuity.h"
       - "Android/Tests/ApexOboeInputContinuityTests.cpp"
       - "Android/scripts/enable_immersive_fullscreen.py"
       - "Android/scripts/configure_android_frame_tiles.py"
       - "Android/scripts/pin_full_exporter_ndk.py"
+      - "Android/scripts/configure_gradle_repositories.py"
+      - "Android/scripts/tests/test_gradle_repositories.py"
       - "Android/Source/ApexAndroidFrameTiles.h"
       - "Android/Source/ApexAndroidCanvasGraphics.h"
       - ".github/workflows/apex-android-full-shell-release.yml"
@@ -31,7 +44,66 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  native-audio-import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install native import probe tools
+        run: |
+          sudo apt-get update -o Acquire::Retries=1
+          sudo apt-get install -y --no-install-recommends cmake ninja-build ffmpeg
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264"
+      - name: Build the same audio readers for Android x86_64
+        shell: bash
+        run: |
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+          python3 Android/scripts/fix_mp3_frame_lengths.py third_party/JUCE
+          ndk="$ANDROID_HOME/ndk/26.3.11579264"
+          python3 "My DAW/DAW_Core/Scripts/build_audio_import_codecs.py" \
+            --build "$RUNNER_TEMP/apex-probe-opus" --output native-audio/bin \
+            --android-ndk "$ndk" --abi x86_64
+          cmake -S "My DAW/DAW_Core/Tests/AudioImportProbe" -B native-audio/build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
+          cmake --build native-audio/build --target ApexAudioImportProbe --parallel 2
+          python3 "My DAW/DAW_Core/Scripts/create_audio_import_fixtures.py" \
+            --output native-audio/fixtures --platform android --long
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Decode real MP3, WAV, WhatsApp Opus and AAC inside Android
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: python3 Android/scripts/run_native_audio_import_probe.py --binary native-audio/build/ApexAudioImportProbe --codecs-dir native-audio/bin --fixtures native-audio/fixtures --log native-audio/results.txt
+      - name: Preserve native Android decoder results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Android-Native-Audio-Import-${{ github.sha }}
+          path: native-audio/results.txt
+          if-no-files-found: warn
+
   original-apex-release-preview:
+    needs: native-audio-import
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/mobile-portrait-premium-gui-20261130') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 95
@@ -56,7 +128,7 @@ jobs:
           fi
           sudo apt-get "${apt_options[@]}" update
           sudo apt-get "${apt_options[@]}" install -y --no-install-recommends \
-            git ninja-build cmake pkg-config xvfb \
+            git ninja-build cmake pkg-config xvfb ffmpeg \
             libasound2-dev libjack-jackd2-dev \
             libfreetype-dev libfontconfig1-dev \
             libx11-dev libxcomposite-dev libxcursor-dev \
@@ -94,8 +166,19 @@ jobs:
           git clone --quiet --depth 1 --branch 8.0.12 \
             https://github.com/juce-framework/JUCE.git third_party/JUCE
           python3 Android/scripts/enable_oboe_low_buffer_requests.py third_party/JUCE
+          python3 Android/scripts/fix_mp3_frame_lengths.py third_party/JUCE
+          python3 Android/scripts/test_oboe_processing_buffers.py third_party/JUCE
           g++ -std=c++17 -O2 -Wall -Wextra -Werror Android/Tests/ApexOboeInputContinuityTests.cpp -o /tmp/apex-oboe-continuity
           /tmp/apex-oboe-continuity
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror "My DAW/DAW_Core/Tests/Standalone/PrecisionCLayoutTests.cpp" -o /tmp/apex-precision-c-layout
+          /tmp/apex-precision-c-layout
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror "My DAW/DAW_Core/Tests/Standalone/FxPanelInteractionTests.cpp" -o /tmp/apex-fx-panel-tests
+          /tmp/apex-fx-panel-tests
+          python3 -m unittest discover -s Android/scripts/tests -p test_gradle_repositories.py
+
+      - name: Verify MP3 decoding before building the APK
+        shell: bash
+        run: python3 Android/scripts/test_mp3_decode.py third_party/JUCE
 
       - name: Restore pinned JUCE Projucer cache
         id: projucer-cache
@@ -134,6 +217,7 @@ jobs:
             "My DAW/DAW_Core/DAW_Core_AndroidFull.jucer"
           test -f "My DAW/DAW_Core/Builds/AndroidFull/gradlew"
           python3 Android/scripts/pin_full_exporter_ndk.py
+          python3 Android/scripts/configure_gradle_repositories.py
           python3 Android/scripts/configure_android_frame_tiles.py
           # Configure the generated Java activity and manifest.
           # Android 15/16 WindowInsetsController hides the real status/nav
@@ -159,6 +243,17 @@ jobs:
             grep -q "com.xziel.apex.fulltest.ApexImmersiveActivity" "$MANIFEST"
             test -s "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/java/com/xziel/apex/fulltest/ApexImmersiveActivity.java"
           fi
+
+      - name: Build and package the pinned Opus import decoder
+        shell: bash
+        run: |
+          python3 "My DAW/DAW_Core/Scripts/build_audio_import_codecs.py" \
+            --build "$RUNNER_TEMP/apex-opus-arm64-v8a" \
+            --output "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/jniLibs/arm64-v8a" \
+            --android-ndk "$ANDROID_NDK_HOME" --abi arm64-v8a
+          mkdir -p "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/assets/codec-licenses"
+          cp "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/jniLibs/arm64-v8a/codec-licenses/"*.txt \
+            "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/assets/codec-licenses/"
 
       - name: Create disposable Android Debug signing key
         shell: bash
@@ -248,6 +343,7 @@ jobs:
             "$tools/apksigner" verify --verbose "$output"
             entries="$(unzip -Z1 "$output")"
             grep -qx 'lib/arm64-v8a/libjuce_jni.so' <<< "$entries"
+            grep -qx 'lib/arm64-v8a/libApexImportOpus.so' <<< "$entries"
             grep -qx 'classes.dex' <<< "$entries"
             rm -f "$unsigned" "$aligned"
             echo "Validated release-optimized ORIGINAL APEX: $output"

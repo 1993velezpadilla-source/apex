@@ -96,11 +96,11 @@ struct G10Fonts
     static juce::Font title()    { return juce::Font ("Inter", 24.0f, juce::Font::FontStyleFlags::bold); }
     static juce::Font subtitle() { return juce::Font ("Inter", 8.5f,  juce::Font::FontStyleFlags::plain); }
     static juce::Font micro()    { return juce::Font ("Inter", 7.5f,  juce::Font::FontStyleFlags::plain); }
-    static juce::Font freq()     { return juce::Font ("Inter", 11.0f, juce::Font::FontStyleFlags::bold); }
+    static juce::Font freq()     { return juce::Font ("Inter", 13.0f, juce::Font::FontStyleFlags::bold); }
     static juce::Font bandName() { return juce::Font ("Inter", 8.0f,  juce::Font::FontStyleFlags::bold); }
     static juce::Font db()       { return juce::Font ("Inter", 8.0f,  juce::Font::FontStyleFlags::plain); }
-    static juce::Font gain()     { return juce::Font ("Inter", 9.0f,  juce::Font::FontStyleFlags::bold); }
-    static juce::Font ctl()      { return juce::Font ("Inter", 10.0f, juce::Font::FontStyleFlags::bold); }
+    static juce::Font gain()     { return juce::Font ("Inter", 12.0f,  juce::Font::FontStyleFlags::bold); }
+    static juce::Font ctl()      { return juce::Font ("Inter", 12.0f, juce::Font::FontStyleFlags::bold); }
     static juce::Font ctls()     { return juce::Font ("Inter", 8.0f,  juce::Font::FontStyleFlags::plain); }
 };
 

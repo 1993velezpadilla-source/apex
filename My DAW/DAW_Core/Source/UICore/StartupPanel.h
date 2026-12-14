@@ -6,7 +6,7 @@
 
 namespace DAW {
 
-class StartupPanel : public juce::Component
+class StartupPanel : public juce::Component, private juce::Timer
 {
 public:
     std::function<void()> onNewProject;
@@ -104,6 +104,17 @@ public:
         repaint();
     }
 
+    void visibilityChanged() override
+    {
+        if (isShowing() && firstReveal_)
+        {
+            firstReveal_ = false;
+            setAlpha(0.15f);
+            revealStart_ = juce::Time::getMillisecondCounterHiRes();
+            startTimerHz(30);
+        }
+    }
+
     void dismiss()
     {
         const bool wasVisible = isVisible();
@@ -134,7 +145,7 @@ public:
 
         // X close button (top-right of box)
         auto closeArea = juce::Rectangle<int>(
-            (int)box.getRight() - 32, (int)box.getY() + 4, 28, 28).toFloat();
+            (int)box.getRight() - 48, (int)box.getY() + 4, 44, 40).toFloat();
         bool closeHovered = hoveredBtn_ == kCloseBtnIdx;
         g.setColour(a.color.panelC.withAlpha(closeHovered ? 0.95f : 0.60f));
         g.fillRoundedRectangle(closeArea, 4.f);
@@ -164,8 +175,8 @@ public:
         inner.removeFromTop(18.f);
 
         // Action buttons
-        auto btnArea = inner.removeFromTop(232.f);
-        const int btnH = 40;
+        auto btnArea = inner.removeFromTop(252.f);
+        const int btnH = 44;
         const int btnGap = 8;
 
         auto drawBtn = [&](juce::Rectangle<float> area, const juce::String& label, const juce::String& sub, juce::Colour accent, bool hovered)
@@ -278,8 +289,8 @@ public:
         inner.removeFromTop(14);
         inner.removeFromTop(18);
 
-        auto buttonArea = inner.removeFromTop(232);
-        constexpr int buttonHeight = 40;
+        auto buttonArea = inner.removeFromTop(252);
+        constexpr int buttonHeight = 44;
         constexpr int buttonGap = 8;
         buttonArea.removeFromTop(buttonHeight);
         buttonArea.removeFromTop(buttonGap);
@@ -309,8 +320,9 @@ public:
         }
     }
 
-    void mouseDown(const juce::MouseEvent& e) override
+    void mouseUp(const juce::MouseEvent& e) override
     {
+        if (e.mouseWasDraggedSinceMouseDown() || hitTestButton(e.getMouseDownPosition()) != hitTestButton(e.getPosition())) return;
         int btn = hitTestButton(e.position.toInt());
         if (btn == kCloseBtnIdx) // X close
         {
@@ -353,6 +365,15 @@ public:
     bool hitTest(int, int) override { return true; }
 
 private:
+    bool firstReveal_ = true;
+    double revealStart_ = 0.0;
+    void timerCallback() override
+    {
+        const float progress = juce::jlimit(0.f, 1.f,
+            (float)((juce::Time::getMillisecondCounterHiRes() - revealStart_) / 170.0));
+        setAlpha(0.15f + 0.85f * progress);
+        if (progress >= 1.f) stopTimer();
+    }
    #if JUCE_ANDROID
     // A true responsive layout driven solely by the *current* JUCE content
     // bounds. Supports landscape phones, unfolded tablets, split screen,
@@ -394,8 +415,8 @@ private:
         layout.title = {layout.panel.getX() + inset, layout.panel.getY() + 2,
                         juce::jmax(1, layout.panel.getWidth() - inset * 2),
                         titleH};
-        layout.close = {layout.panel.getRight() - inset - 34,
-                        layout.panel.getY() + 5, 32, 32};
+        layout.close = {layout.panel.getRight() - inset - 42,
+                        layout.panel.getY() + 2, 42, 38};
         const int rows = layout.twoColumns ? 3 : 5;
         const int rowY = layout.panel.getY() + titleH + 5;
         const int usableH = juce::jmax(1, layout.panel.getBottom() - rowY - inset);
@@ -466,7 +487,7 @@ private:
             g.setColour(hovered ? a.color.panelC : a.color.panelB);
             g.fillRoundedRectangle(b.toFloat(), 5.0f);
             g.setColour(accents[i].withAlpha(hovered ? 0.96f : 0.72f));
-            g.drawRoundedRectangle(b.toFloat().reduced(0.5f), 5.0f, 1.0f);
+            g.fillRoundedRectangle(b.toFloat().reduced(1.f, 5.f).withWidth(3.f), 1.5f);
             const int textInset = juce::jlimit(5, 12, b.getWidth() / 30);
             if (b.getHeight() >= 39)
             {
@@ -498,7 +519,7 @@ private:
         btnAreas_[kCloseBtnIdx] = layout.close;
         g.setColour(a.color.textPrimary);
         g.setFont(juce::Font(juce::FontOptions(20.0f)));
-        g.drawText("x", layout.close, juce::Justification::centred);
+        g.drawText(juce::String::charToString(0x00d7), layout.close, juce::Justification::centred);
     }
    #endif
 

@@ -5,6 +5,7 @@
 #include <unordered_set>
 #include "AppCore/ApplicationCore.h"
 #include "UICore/DAWMenuBar.h"
+#include "UICore/SongwriterNotepad.h"
 #include "UICore/TransportBar.h"
 #include "UICore/SettingsPanel.h"
 #include "UICore/TrackList.h"
@@ -15,6 +16,7 @@
 #include "QuickTrackCore/QuickWorkflowPopup.h"
 #include "UICore/ArrangementView.h"
 #include "UICore/MixerPanel.h"
+#include "UICore/MixerWidthGesture.h"
 #include "UICore/MixerKeyboardRoutingCore.h"
 #include "UICore/MonitorSectionUI.h"
 #include "UICore/ControlRoomSettingsUI.h"
@@ -238,6 +240,7 @@ private:
     std::unique_ptr<DAW::FloatingPanelChrome>  browserChrome_;
     std::unique_ptr<DAW::PluginScanStartupDialog> scanDialog_;
     std::unique_ptr<DAW::ProjectLoadingOverlay> loadingOverlay_;
+    std::unique_ptr<DAW::SongwriterNotepad> songwriter_;
     std::unique_ptr<DAW::StartupPanel> startupPanel_;
     bool startupPanelMayBeShown_ = true;
     std::unique_ptr<DAW::VirtualCursor>    virtualCursor_;
@@ -331,7 +334,7 @@ private:
     int mixerH_     = 276;  // resizable via drag
 
     // ActionManager RAII registrations — auto-unregister on destruction
-    DAW::ActionManager::ActionRegistration regPlayStop_;
+    DAW::ActionManager::ActionRegistration regLoop_, regPlayStop_;
     DAW::ActionManager::ActionRegistration regRecord_;
     DAW::ActionManager::ActionRegistration regSettings_;
     DAW::ActionManager::ActionRegistration regMixer_;
@@ -385,6 +388,16 @@ private:
     juce::Component*   getBubbleComponentForId(const juce::String& id) const;
     juce::Colour       getBubbleColorForId(const juce::String& id) const;
     void undockMixer();
+    bool portraitMixerLayout() const;
+    int phoneChromeBottom() const;
+    void setInlineMixOpen(bool open);
+    void bindArrangerMixStrips();
+    DAW::MixerWidthGesture mixerWidthGesture_;
+    bool inlineMixOpen_ = false;
+    std::unique_ptr<juce::PropertiesFile> phoneMixerSettings_;
+    bool phoneTrackHeadersFolded_ = false;
+    bool wasPortraitMixer_ = false;
+
     void dockMixer();
     void initializeSafeStartupAudio();
     void prepareForAudioDeviceMutation();
@@ -417,11 +430,13 @@ private:
     bool repairInvalidCurrentAudioDevice();
     void armAsioCallbackVerification(const char* stage);
     void restartZombieAsioDevice();
+    void fitPhoneAudioDevicePanel();
     void showAudioDevicePanel();
     void showBubblegumPanel();
     void hideBubblegumPanel();
     void openPianoRollForClip(DAW::MidiClip& clip);
     void openVocalTuneForSelectedClip();
+    void chooseVocalTuneClip(const DAW::TrackID& track);
     void showExportAudioDialog();
     void startAudioExport(DAW::ExportSettings settings, const juce::File& displayDestination);
     void showRecordOverwriteConfirmDialog(const std::vector<DAW::RecordArmSafetyCore::OverwriteWarning>& warnings);

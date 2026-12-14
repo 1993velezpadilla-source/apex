@@ -362,7 +362,7 @@ namespace ArrangementEditor
         return headerButtonRect(1);
     }
 
-    ClipRenderCore::Zone ClipRenderCore::hitTestZone(juce::Point<int> pos) const
+    ClipRenderCore::Zone ClipRenderCore::hitTestZone(juce::Point<int> pos, bool direct) const
     {
         if (!m_model) return Zone::None;
 
@@ -373,12 +373,21 @@ namespace ArrangementEditor
         // The fade band (header bottom â†’ green divider line) is reserved
         // exclusively for fade in/out. The left half grows fade-in, the right
         // half grows fade-out. Edges never steal grabs from this band.
-        if (fadeBandRect().contains(pos))
+        const auto fadeBand = fadeBandRect();
+        const int grip = juce::jmin(direct ? 18 : 10, getWidth() / 4);
+        const bool atEdge = pos.x < grip || pos.x >= getWidth() - grip;
+        if (fadeBand.contains(pos) || (direct && atEdge && pos.y >= fadeBand.getY()
+            && pos.y < juce::jmin(getHeight() / 2, fadeBand.getBottom() + 5)))
         {
             return (pos.x < getWidth() / 2) ? Zone::FadeIn : Zone::FadeOut;
         }
 
         // Below the green line: edges do trim / stretch.
+        if (direct && pos.y >= fadeBandRect().getBottom())
+        {
+            if (pos.x < grip) return Zone::ResizeLeft;
+            if (pos.x >= getWidth() - grip) return Zone::ResizeRight;
+        }
         if (leftEdgeRect().contains(pos))      return Zone::ResizeLeft;
         if (rightEdgeRect().contains(pos))     return Zone::ResizeRight;
         return Zone::None;
@@ -402,7 +411,7 @@ namespace ArrangementEditor
     void ClipRenderCore::mouseEnter(const juce::MouseEvent& e)
     {
         m_hovered = true;
-        m_hoveredZone = hitTestZone(e.getPosition());
+        m_hoveredZone = hitTestZone(e.getPosition(), e.source.isTouch());
         updateCursorForZone(m_hoveredZone);
         repaint();
     }
@@ -417,7 +426,7 @@ namespace ArrangementEditor
 
     void ClipRenderCore::mouseMove(const juce::MouseEvent& e)
     {
-        const Zone z = hitTestZone(e.getPosition());
+        const Zone z = hitTestZone(e.getPosition(), e.source.isTouch());
         if (z != m_hoveredZone)
         {
             m_hoveredZone = z;
@@ -490,7 +499,7 @@ namespace ArrangementEditor
             return;
         }
 
-        const Zone z = hitTestZone(e.getPosition());
+        const Zone z = hitTestZone(e.getPosition(), e.source.isTouch());
 
         // Explicit tools take precedence over the Select tool's first-tap
         // selection and edge handles. Destructive touch edits wait for release.
@@ -737,6 +746,8 @@ namespace ArrangementEditor
         // origin and oscillate â€” producing visible jitter. Screen coordinates are
         // immune to the component being repositioned mid-drag.
         const double dxPx    = (double)e.getScreenPosition().x - m_dragStartX;
+        if (e.source.isTouch() && !m_gainDragActive && m_lastEditDeltaSeconds == 0.0
+            && std::abs(dxPx) < 4.0) return;
         const double dxSecs  = dxPx / pps;
         m_lastEditDeltaSeconds = dxSecs;
 
@@ -975,7 +986,7 @@ namespace ArrangementEditor
             if (view && !s_viewOnlyMode.load(std::memory_order_relaxed)
                 && e.source.getIndex() == m_headerTouchSource
                 && view->getTouchGestureEpoch() == m_headerTouchEpoch
-                && !e.mouseWasDraggedSinceMouseDown() && hitTestZone(e.getPosition()) == zone)
+                && !e.mouseWasDraggedSinceMouseDown() && hitTestZone(e.getPosition(), e.source.isTouch()) == zone)
             {
                 if (zone == Zone::VolumeBtn && onVolumeButtonClicked) onVolumeButtonClicked();
                 else if (zone == Zone::MuteBtn && onMuteButtonClicked) onMuteButtonClicked();

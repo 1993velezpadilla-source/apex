@@ -17,6 +17,7 @@
 #include "../DelayCore/ApexBubblegumDelayProcessor.h"
 #include "../ReverieCore/ApexReverieProcessor.h"
 #include "../GateCore/ApexPrecisionGateProcessor.h"
+#include "../PreampCore/ApexPreampProcessor.h"
 
 namespace DAW {
 
@@ -48,6 +49,8 @@ public:
         seedNativeReverieEntry();
         seedNativePrecisionGateEntry();
         seedNativeTuneLiveEntry();
+        seedNativePreampEntry();
+        seedNativeDeEsserEntry();
         browserFeed_.rebuildFromCache(cache_, knownPlugins_);
 
         PluginScanAuditLogCore::appendStartupTrace(
@@ -288,6 +291,8 @@ private:
         seedNativeReverieEntry();
         seedNativePrecisionGateEntry();
         seedNativeTuneLiveEntry();
+        seedNativePreampEntry();
+        seedNativeDeEsserEntry();
 
         coordinator_.startScan(
             [progressCb](const PluginScanHostCoordinatorCore::ScanProgress& p)
@@ -384,6 +389,22 @@ private:
     void seedNativeReverieEntry()
     {
         APEX::Reverie::Processor prototype;
+        juce::PluginDescription description;
+        prototype.fillInPluginDescription(description);
+        cache_.cacheFromDescription(description);
+    }
+
+    void seedNativeDeEsserEntry()
+    {
+        APEX::DeEsser::Processor prototype;
+        juce::PluginDescription description;
+        prototype.fillInPluginDescription(description);
+        cache_.cacheFromDescription(description);
+    }
+
+    void seedNativePreampEntry()
+    {
+        APEX::Preamp::Processor prototype;
         juce::PluginDescription description;
         prototype.fillInPluginDescription(description);
         cache_.cacheFromDescription(description);

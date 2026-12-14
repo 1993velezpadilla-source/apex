@@ -346,8 +346,8 @@ namespace DAW
                                                                 full.getBottom() - visibleH,
                                                                 full.getWidth() + 12.0f,
                                                                 visibleH + 1.0f).toNearestInt());
-                    g.setOpacity (prom);
                     g.setGradientFill (spineGradient_);
+                    g.setOpacity (prom);
                     g.fillPath (spineLocal_);
                     g.setOpacity (1.0f);
                 }
@@ -419,8 +419,8 @@ namespace DAW
                     float scale = 0.6f + 0.4f * p;
                     if (getPhase() == Phase::Idle)
                         scale = 1.0f + 0.035f * std::sin (juce::MathConstants<float>::twoPi * tt / 5.6f);
-                    g.setOpacity (prom);
                     g.setGradientFill (nexusGradient_);
+                    g.setOpacity (prom);
                     g.fillPath (nexusLocal_, juce::AffineTransform::scale (
                         scale, scale, nexusAnchor_.x, nexusAnchor_.y));
                     g.setOpacity (1.0f);
@@ -445,6 +445,7 @@ namespace DAW
                         iris.point1 += gaze * 0.45f;
                         iris.point2 += gaze * 0.45f;
                         g.setGradientFill (iris);
+                        g.setOpacity (prom);
                         g.fillPath (eyeLocal_);
                     }
 
@@ -465,6 +466,7 @@ namespace DAW
                     }
                     const auto pb = pupilLocal_.getBounds();
                     g.setGradientFill (pupilGradient_);
+                    g.setOpacity (prom);
                     g.fillPath (pupilLocal_, juce::AffineTransform::translation (pupilGaze.x, pupilGaze.y)
                         .followedBy (juce::AffineTransform::scale (
                             pupilScaleX, 1.0f, pb.getCentreX() + pupilGaze.x, pb.getCentreY())));

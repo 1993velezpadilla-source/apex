@@ -70,6 +70,14 @@ foreach ($output in @($outputs.Exe, $outputs.Pdb)) {
     Write-Host "[build] SHA-256 $hash  $output"
 }
 
+$codecBuild = Join-Path (Split-Path -Parent $PSScriptRoot) 'Dependencies/AudioImportCodecs/build/windows-x64'
+$codecOutput = Split-Path -Parent $outputs.Exe
+& python (Join-Path $PSScriptRoot 'build_audio_import_codecs.py') --build $codecBuild --output $codecOutput
+if ($LASTEXITCODE -ne 0) { throw 'Opus import decoder build or packaging failed.' }
+if (-not (Test-Path -LiteralPath (Join-Path $codecOutput 'ApexImportOpus.dll'))) {
+    throw 'Packaged Windows application is missing its Opus import decoder.'
+}
+
 $signature = Get-AuthenticodeSignature -FilePath $outputs.Exe
 Write-Host "[build] Authenticode $($signature.Status)  $($outputs.Exe)"
 

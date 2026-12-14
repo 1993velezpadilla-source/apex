@@ -21,6 +21,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <map>
 #include "../VocalTuneCore/ApexTuneTypes.h"
 
 namespace apex { namespace vocaltune {
@@ -37,11 +38,17 @@ public:
     void setSourceAudio (const float* mono, int numSamples, double sampleRate);
 
     // ---- View configuration ------------------------------------------------
+    std::function<void(int, int)> onMidiRangeChanged;
+    void zoomTime(float factor);
+    void zoomPitch(float factor);
+    std::function<void(const ApexTuneNote&, bool restart)> onAudition;
     void setMidiRange   (int lowMidi, int highMidi);
     void setScaleInfo   (const juce::String& scaleRoot, const juce::String& scaleType);
     void setPlayheadSample (int64_t sample);
     void setRenderInProgress (bool inProgress);
 
+    enum class Tool { automatic, pan, pitch, select, cut, modulation, drift, contour };
+    void setTool(Tool tool) { tool_ = tool; }
     bool hasSelectedNotes() const;
     bool isNoteSelected (int noteIndex) const;
     std::vector<int> getSelectedNoteIndices() const;
@@ -79,6 +86,8 @@ private:
     int                      sourceLen_   = 0;
     double                   sourceSr_    = 0.0;
 
+    std::vector<std::pair<float, float>> waveformBins_;
+    std::pair<float, float> peaksBetween(int64_t start, int64_t end) const;
     int lowMidi_   = 36;
     int highMidi_  = 84;
 
@@ -97,7 +106,24 @@ private:
     juce::Point<float> marqueeStart_;
     juce::Point<float> marqueeCurrent_;
 
-    enum class DragMode { None, NotePitch, NoteTime, TrimLeft, TrimRight, Marquee, Scrollbar };
+    Tool tool_ = Tool::automatic;
+    struct NoteContour
+    {
+        int64_t start = -1, end = -1;
+        float median = 0;
+        std::vector<float> drift;
+    };
+    std::vector<NoteContour> contours_;
+    void paintContour(juce::Graphics&, size_t, const ApexTuneNote&);
+    void beginPan(juce::Point<float>);
+    void panTo(juce::Point<float>);
+    juce::Point<float> panOrigin_;
+    float panStart_ = 0;
+    int panLow_ = 0;
+    int64_t anchorSample_ = 0;
+    float anchorOffset_ = 0;
+    std::vector<float> initialShape_;
+    enum class DragMode { None, Pan, Shape, Cut, NotePitch, NoteTime, TrimLeft, TrimRight, Marquee, Scrollbar };
     DragMode  dragMode_      = DragMode::None;
     int       trimNoteIndex_ = -1;
     int64_t   trimOrigStart_ = 0;
@@ -108,6 +134,19 @@ private:
     float     timeDragStartX_ = 0.0f;
 
     int findEdgeAt (juce::Point<float> p, bool& isLeft) const;
+
+    std::map<int, juce::Point<float>> touches_;
+    bool pinchActive_ = false;
+    juce::Point<float> pinchSeparation_, pinchAnchor_;
+    float pinchSpan_ = 1.0f;
+    int pinchRows_ = 0;
+    friend class VocalTuneInteractionTests;
+    bool touchDown(int id, juce::Point<float> position);
+    bool touchDrag(int id, juce::Point<float> position);
+    bool touchUp(int id);
+    void beginPinch();
+    void updatePinch();
+    float editPitch(float midi) const;
 
     float viewStartFrac_ = 0.0f;
     float viewEndFrac_   = 1.0f;

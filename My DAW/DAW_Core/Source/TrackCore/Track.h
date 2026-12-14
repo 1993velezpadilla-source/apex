@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include <optional>
 #include "../Automation/AutomationTypes.h"
 #include "../UtilityCore/Types.h"
 #include "TrackPolarityCore.h"
@@ -151,7 +152,7 @@ public:
         notifyPropertyChanged();
     }
 
-    bool isMonitoring() const { return monitoring_.load(std::memory_order_relaxed); }
+    bool isMonitoring() const { return monitoringState_.isMonitoring(); }
     void setMonitoring(bool shouldBeMonitoring);
     
     // Level
@@ -386,7 +387,6 @@ private:
     TrackPolarityCore::TransitionState polarityTransition_;
     std::atomic<bool> armed_{false};
     std::atomic<int> recordMode_ { (int) TrackRecordMode::Dry };
-    std::atomic<bool> monitoring_{false};
     std::atomic<float> volume_{1.0f}; // 0.0 to ~+6 dB
     std::atomic<apex::automation::ParameterID> nativeVolumeAutomationID_ { apex::automation::kInvalidParameterID };
     std::atomic<apex::automation::ParameterID> nativePanAutomationID_ { apex::automation::kInvalidParameterID };
@@ -431,7 +431,7 @@ public:
     ~TrackManager();
     
     // Track creation/deletion
-    Track* createTrack(const juce::String& name);
+    Track* createTrack(const juce::String& name, std::optional<juce::Colour> colour = {});
     Track* createMidiTrack(const juce::String& name);
     Track* recreateTrackFromState(const juce::ValueTree& state);
     bool deleteTrack(const TrackID& id);
@@ -501,6 +501,7 @@ public:
     void removeListener(Listener* listener);
     
 private:
+    juce::Colour nextTrackColour() const;
     juce::OwnedArray<Track> tracks_;
     std::unique_ptr<Track>  masterTrack_;
     juce::ListenerList<Listener> listeners_;

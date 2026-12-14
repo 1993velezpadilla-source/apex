@@ -285,12 +285,13 @@ public:
             const bool valid = activeDevice != nullptr && activeDevice->isOpen()
                 && activeType == r.typeName
                 && std::abs(activeDevice->getCurrentSampleRate() - r.sampleRate) < 0.01
+                && activeDevice->getCurrentBufferSizeSamples() == r.bufferSize
                 && (resolvedInput.isEmpty() || !activeDevice->getActiveInputChannels().isZero());
             if (!valid)
             {
                 dm_.setCurrentAudioDeviceType(oldType, true);
                 const auto restoreError = dm_.setAudioDeviceSetup(oldSetup, true);
-                return "Oboe could not open the requested sample rate/input. "
+                return "Oboe could not open the requested sample rate, processing buffer or input. "
                     + (restoreError.isEmpty() ? juce::String("Previous setup restored.") : "Restore failed: " + restoreError);
             }
         }

@@ -6,6 +6,9 @@
 #include "../../../Source/Automation/AutomationLaneStoreCore.h"
 #include "../../../Source/Automation/AutomationTransportStateCore.h"
 #include "AutomationUndoRedoCore.h"
+#include "../../../Source/UICore/ApexPointerPolicy.h"
+#include "../../../Source/UICore/AutomationPointVisual.h"
+#include "../../../Source/AutomationCore/AutomationPointHit.h"
 #include "../../../Source/AutomationCore/AutomationLaneCurveClipboardCore.h"
 #include "../../../Source/AutomationCore/AutomationMusicalLfoCore.h"
 #include "../../../Source/AutomationCore/AutomationFreehandStrokeCore.h"
@@ -39,6 +42,7 @@ public:
           samplesPerPixel_(100.0), zoomLevel_(1.0),
           sampleRate_(44100.0), tempoBpm_(120.0)
     {
+        setViewportIgnoreDragFlag(true);
         setWantsKeyboardFocus(true);
         setInterceptsMouseClicks(true, true);
         // Listen to automation lane changes
@@ -46,6 +50,17 @@ public:
     }
 
     ~AutomationLaneComponent() override = default;
+
+    void setPointTools(bool draw, bool erase)
+    {
+        if (drawTool_ != draw || eraseTool_ != erase)
+        {
+            insertOnTap_ = false;
+            eraseOnTap_ = false;
+        }
+        drawTool_ = draw;
+        eraseTool_ = erase;
+    }
 
     using GroupedCurveCallback = std::function<bool(
         const TrackID&, const juce::String&, const std::vector<AutomationPoint>&)>;
@@ -363,6 +378,11 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        if (cancelMultiTouchEdit(e) || pointer_) return;
+        if (!e.mods.isPopupMenu()) pointer_ = e.source;
+        pointMoved_ = false;
+        insertOnTap_ = false;
+        eraseOnTap_ = false;
         grabKeyboardFocus();
 
         auto& laneRef = helper_.getOrCreateLane(trackId_, parameterId_);
@@ -377,6 +397,14 @@ public:
         tensionDragActive_ = false;
 
         const bool canEdit = isDrawingEnabled();
+        if (eraseTool_ && !e.mods.isPopupMenu())
+        {
+            selectedPointIndex_ = nearestPoint(e, *lane);
+            eraseOnTap_ = canEdit && selectedPointIndex_ >= 0;
+            if (eraseOnTap_) eraseTime_ = lane->points[(size_t)selectedPointIndex_].timeSamples;
+            repaint();
+            return;
+        }
         if (freehandArmed_ && !e.mods.isPopupMenu() && canEdit
             && canBulkEditCurve())
         {
@@ -390,31 +418,28 @@ public:
         }
 
         // Check for point click (highest priority)
-        for (size_t i = 0; i < lane->points.size(); ++i)
+        const int nearest = nearestPoint(e, *lane);
+        if (nearest >= 0)
         {
-            if (isClickOnPoint(e, lane->points[i]))
-            {
-                selectedPointIndex_ = (int)i;
-                if (e.mods.isPopupMenu())  // Right-click
-                {
-                    DBG("[AUTO-RECOVERY] lane rightClick hit=point");
-                    showPointContextMenu(e, i);
-                }
-                else if (canEdit)
-                {
-                    startPointDrag(i, e);
-                }
-
-                invalidateCurvePath();
-                repaint();
-                return;
-            }
+            selectedPointIndex_ = nearest;
+            if (e.mods.isPopupMenu())
+                showPointContextMenu(e, (size_t)nearest);
+            else if (canEdit)
+                startPointDrag((size_t)nearest, e);
+            repaint();
+            return;
         }
 
         // Check for Shift+RightClick point insertion
         if (e.mods.isShiftDown() && e.mods.isPopupMenu())
         {
             insertPointAtClickLocation(e);
+            return;
+        }
+
+        if ((drawTool_ || ApexPointerPolicy::shouldKineticPan(e)) && canEdit && !e.mods.isPopupMenu())
+        {
+            insertOnTap_ = e.getNumberOfClicks() == 2;
             return;
         }
 
@@ -469,11 +494,20 @@ public:
             << " target=" << parameterId_
             << " x=" << e.x
             << " y=" << e.y);
+        if (drawTool_ || eraseTool_ || ApexPointerPolicy::shouldKineticPan(e) || e.mods.isPopupMenu()) return;
+        const auto* lane = helper_.findLane(trackId_, parameterId_);
+        if (lane && nearestPoint(e, *lane) >= 0) return;
         insertPointAtClickLocation(e);
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source) return;
+        if (e.getDistanceFromDragStart() >= 5)
+        {
+            insertOnTap_ = false;
+            eraseOnTap_ = false;
+        }
         if (freehandDrawing_)
         {
             appendFreehandPoint(e);
@@ -513,6 +547,24 @@ public:
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source) return;
+        pointer_.reset();
+        if (eraseOnTap_)
+        {
+            eraseOnTap_ = false;
+            const auto* lane = helper_.findLane(trackId_, parameterId_);
+            if (isDrawingEnabled() && e.getDistanceFromDragStart() < 5 && lane
+                && selectedPointIndex_ >= 0 && selectedPointIndex_ < (int)lane->points.size()
+                && lane->points[(size_t)selectedPointIndex_].timeSamples == eraseTime_)
+                deleteSelectedPoint();
+            return;
+        }
+        if (insertOnTap_)
+        {
+            insertOnTap_ = false;
+            if (e.getDistanceFromDragStart() < 5) insertPointAtClickLocation(e);
+            return;
+        }
         if (freehandDrawing_)
         {
             appendFreehandPoint(e);
@@ -547,7 +599,16 @@ public:
 
         if (pointDragActive_)
         {
+            dragSelectedPoint(e);
             pointDragActive_ = false;
+
+            if (!pointMoved_)
+            {
+                pointDragBeforeState_ = {};
+                if (ApexPointerPolicy::shouldKineticPan(e) && e.getLengthOfMousePress() >= 500)
+                    showPointContextMenu(e, (size_t)selectedPointIndex_);
+                return;
+            }
 
             // Record undo for the point move if it actually changed
             if (selectedPointIndex_ >= 0)
@@ -708,35 +769,13 @@ private:
         const auto& points = lane->points;
 
         auto bounds = getLocalBounds().toFloat();
-        bool firstPoint = true;
-
-        // Draw curve segments between each pair of points
-        for (size_t i = 0; i < points.size(); ++i)
+        newPath->startNewSubPath(timeSamplesToX(points.front().timeSamples, bounds),
+                                 valueToY(points.front().value, bounds));
+        for (size_t i = 1; i < points.size(); ++i)
         {
-            const auto& pointA = points[i];
-            float x = timeSamplesToX(pointA.timeSamples, bounds);
-            float y = valueToY(pointA.value, bounds);
-
-            if (firstPoint)
-            {
-                newPath->startNewSubPath(x, y);
-                firstPoint = false;
-            }
-            else if (i < points.size() - 1)
-            {
-                // Get curve type and tension from previous point
-                const auto& prevPoint = points[i - 1];
-                const auto curveType = prevPoint.curveToNext;
-                const float tension = prevPoint.tensionToNext;
-
-                // Draw curved segment to current point
-                drawCurveSegment(*newPath, prevPoint, pointA, curveType, tension, bounds);
-            }
-            else
-            {
-                // Last point - just line to it
-                newPath->lineTo(x, y);
-            }
+            const auto& previous = points[i - 1];
+            drawCurveSegment(*newPath, previous, points[i], previous.curveToNext,
+                             previous.tensionToNext, bounds);
         }
 
         curvePath_ = std::move(newPath);
@@ -793,8 +832,8 @@ private:
             // Clamp to bounds
             if (x >= bounds.getX() && x <= bounds.getRight())
             {
-                g.setColour((int)i == selectedPointIndex_ ? juce::Colours::yellow : juce::Colours::cyan.brighter(0.5f));
-                g.drawEllipse(x - 3.5f, y - 3.5f, 7.0f, 7.0f, 1.5f);
+                const bool selected = (int)i == selectedPointIndex_;
+                drawAutomationPoint(g, x, y, selected ? juce::Colours::yellow : juce::Colours::cyan, selected);
             }
         }
     }
@@ -885,6 +924,35 @@ private:
     size_t tensionDragSegmentIndex_ = 0;
     int tensionDragStartY_ = 0;
     float tensionDragStartValue_ = 0.0f;
+    bool cancelMultiTouchEdit(const juce::MouseEvent& e)
+    {
+        if (!ApexPointerPolicy::isMultiTouchEdit(e, pointer_)) return false;
+        if (!pointer_) return true;
+        if (pointMoved_ && pointDragBeforeState_.isValid())
+        {
+            helper_.restoreLaneState(trackId_, parameterId_, pointDragBeforeState_);
+            syncApexLaneFromCoreLane();
+        }
+        if (tensionDragActive_)
+        {
+            helper_.setSegmentTension(trackId_, parameterId_, (int)tensionDragSegmentIndex_, tensionDragStartValue_);
+            syncApexLaneFromCoreLane();
+        }
+        pointer_.reset();
+        pointDragBeforeState_ = freehandBeforeState_ = {};
+        freehandStroke_.clear();
+        pointMoved_ = pointDragActive_ = tensionDragActive_ = freehandDrawing_ = false;
+        insertOnTap_ = eraseOnTap_ = false;
+        invalidateCurvePath();
+        repaint();
+        return true;
+    }
+    std::optional<juce::MouseInputSource> pointer_;
+    bool drawTool_ = false, eraseTool_ = false;
+    bool eraseOnTap_ = false;
+    int64_t eraseTime_ = -1;
+    bool insertOnTap_ = false;
+    bool pointMoved_ = false;
     bool pointDragActive_ = false;
     int selectedPointIndex_ = -1;
     int64_t pointDragMinTime_ = 0;
@@ -919,20 +987,16 @@ private:
             freehandStroke_.back() = point; // always retain newest endpoint
     }
 
-    bool isClickOnPoint(const juce::MouseEvent& e, const AutomationPoint& point)
+    int nearestPoint(const juce::MouseEvent& e, const AutomationLaneCore& lane) const
     {
-        return isPointAt((float)e.x, (float)e.y, point);
-    }
-
-    bool isPointAt(float clickX, float clickY, const AutomationPoint& point)
-    {
-        auto bounds = getLocalBounds().toFloat();
-        float x = bounds.getX() + (float)point.timeSamples / samplesPerPixel_;
-        float y = valueToY(point.value, bounds);
-
-        float clickRadius = 5.0f;  // pixels
-        return clickX >= x - clickRadius && clickX <= x + clickRadius &&
-               clickY >= y - clickRadius && clickY <= y + clickRadius;
+        const auto bounds = getLocalBounds().toFloat();
+        AutomationPointHit hit(e.position.x, e.position.y, ApexPointerPolicy::shouldKineticPan(e));
+        for (size_t i = 0; i < lane.points.size(); ++i)
+        {
+            const auto& p = lane.points[i];
+            hit.consider((int)i, timeSamplesToX(p.timeSamples, bounds), valueToY(p.value, bounds));
+        }
+        return hit.nearest;
     }
 
     bool isClickOnTensionHandle(const juce::MouseEvent& e, 
@@ -1039,8 +1103,18 @@ private:
         if (selectedPointIndex_ < 0)
             return;
 
-        const auto time = juce::jlimit(pointDragMinTime_, pointDragMaxTime_, xToTimeSamples((float)e.x));
-        const auto value = yToValue((float)e.y);
+        const auto delta = e.position - e.mouseDownPosition;
+        if (!pointMoved_ && delta.getDistanceFromOrigin() < (ApexPointerPolicy::shouldKineticPan(e) ? 5.f : 1.f))
+            return;
+        const auto* lane = helper_.findLane(trackId_, parameterId_);
+        if (!lane || selectedPointIndex_ >= (int)lane->points.size()) return;
+        const auto& p = lane->points[(size_t)selectedPointIndex_];
+        const auto bounds = getLocalBounds().toFloat();
+        const auto time = juce::jlimit(pointDragMinTime_, pointDragMaxTime_,
+            pointDragOldTime_ + (int64_t)std::llround(delta.x * samplesPerPixel_));
+        const auto value = yToValue(valueToY(pointDragOldValue_, bounds) + delta.y);
+        if (time == p.timeSamples && value == p.value) return;
+        pointMoved_ = true;
 
         helper_.movePoint(trackId_, parameterId_, selectedPointIndex_, time, value);
         syncApexLaneFromCoreLane();
@@ -1224,6 +1298,7 @@ private:
         // Show menu
         menu.showMenuAsync(
             juce::PopupMenu::Options()
+                .withDeletionCheck(*this)
                 .withTargetComponent(this)
                 .withTargetScreenArea(juce::Rectangle<int>::leftTopRightBottom(
                     e.getScreenX(), e.getScreenY(), e.getScreenX() + 1, e.getScreenY() + 1)),
@@ -1464,7 +1539,7 @@ private:
                     lane.points = std::move(transformed);
                     lane.sortAndResolveDuplicates();
                     undoManager_.doAction(std::make_unique<MovePointAction>(
-                        helper_, trackId_, parameterId_, before, lane.getState()));
+                        helper_, trackId_, parameterId_, before, lane.getState(), "Add Point"));
                     syncApexLaneFromCoreLane();
                     helper_.publishSnapshot();
                     selectedPointIndex_ = -1;
@@ -1504,7 +1579,7 @@ private:
                 lane.points = std::move(blended);
                 lane.sortAndResolveDuplicates();
                 undoManager_.doAction(std::make_unique<MovePointAction>(
-                    helper_, trackId_, parameterId_, before, lane.getState()));
+                    helper_, trackId_, parameterId_, before, lane.getState(), "Add Point"));
                 syncApexLaneFromCoreLane();
                 helper_.publishSnapshot();
                 selectedPointIndex_ = -1;
@@ -1666,37 +1741,15 @@ private:
         const auto timeSamples = xToTimeSamples((float)e.x);
         const auto value = yToValue((float)e.y);
 
-        // Check if there's already a point at this exact time (replace vs insert)
-        const bool isReplace = [this, timeSamples]() {
-            if (auto* lane = helper_.findLane(trackId_, parameterId_))
-            {
-                for (const auto& pt : lane->points)
-                    if (pt.timeSamples == timeSamples)
-                        return true;
-            }
-            return false;
-        }();
-
+        auto& lane = helper_.getOrCreateLane(trackId_, parameterId_);
+        const auto before = lane.getState();
         helper_.addOrReplacePoint(trackId_, parameterId_, timeSamples, value);
+        const auto it = std::lower_bound(lane.points.begin(), lane.points.end(), timeSamples,
+            [](const AutomationPoint& p, int64_t sample) { return p.timeSamples < sample; });
+        selectedPointIndex_ = (int)(it - lane.points.begin());
+        undoManager_.doAction(std::make_unique<MovePointAction>(
+            helper_, trackId_, parameterId_, before, lane.getState(), "Add Point"));
         syncApexLaneFromCoreLane();
-
-        if (auto* lane = helper_.findLane(trackId_, parameterId_))
-        {
-            selectedPointIndex_ = -1;
-            for (size_t i = 0; i < lane->points.size(); ++i)
-                if (lane->points[i].timeSamples == timeSamples)
-                    selectedPointIndex_ = (int)i;
-
-            // Push an undo action for this point insertion (full point,
-            // preserving curve/tension for exact redo).
-            if (selectedPointIndex_ >= 0)
-            {
-                auto action = std::make_unique<InsertPointAction>(
-                    helper_, trackId_, parameterId_, lane->points[(size_t)selectedPointIndex_]);
-
-                undoManager_.doAction(std::move(action));
-            }
-        }
 
         DBG("[AUTO-RECOVERY] insertPoint target=" << parameterId_
             << " time=" << (juce::int64)timeSamples
@@ -1823,7 +1876,7 @@ private:
 
     float yToValue(float y) const noexcept
     {
-        const auto bounds = getLocalBounds().toFloat();
+        const auto bounds = pointValueBounds(getLocalBounds().toFloat());
         const auto normalised = juce::jlimit(0.0f, 1.0f, 1.0f - ((y - bounds.getY()) / juce::jmax(1.0f, bounds.getHeight())));
 
         if (parameterId_ == AutomationLaneCore::trackPanParameterId)
@@ -1868,7 +1921,13 @@ private:
 
     float valueToY(float value, juce::Rectangle<float> bounds) const noexcept
     {
+        bounds = pointValueBounds(bounds);
         return bounds.getBottom() - valueToNormalised(value) * bounds.getHeight();
+    }
+
+    static juce::Rectangle<float> pointValueBounds(juce::Rectangle<float> bounds)
+    {
+        return bounds.reduced(0.f, juce::jmin(7.f, bounds.getHeight() * 0.18f));
     }
 
     static std::vector<AutomationCurveType> getAllCurveTypes()

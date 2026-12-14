@@ -40,6 +40,7 @@ namespace DAW
 }
 #endif
 #include "SplashScreen.h"
+#include "UICore/BootEyeView.h"
 #include "UICore/ApexPresentationClock.h"
 #include "PluginScanCore/PluginScanWorkerProcessCore.h"
 #include "PluginSecurityCore/HostBuildTrustModeCore.h"
@@ -54,6 +55,11 @@ namespace DAW
 #endif
 #include "Benchmark/TimelineBenchmarkController.h"
 #include "ThemeCore/ApexPrimitives.h"
+#include "CompressorCore/ApexPrecisionCompressorProcessor.h"
+#include "PluginHostCore/PluginEditorHostDiagnostics.h"
+#include "PluginHostCore/ApexSpaceEditorDiagnostics.h"
+namespace APEX::ParametricEQ { bool writePrismEditorFrames (const juce::File&); }
+
 #include "Automation/AutomationLaneStoreCore.h"
 #include "Automation/AutomationModeStateCore.h"
 #include "Automation/AutomationParameterKeyCore.h"
@@ -935,6 +941,17 @@ public:
 
 #endif
 
+        if (processArguments.contains("--apex-ci-precision-c-frames"))
+        {
+            const auto outputDir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getChildFile("apex-precision-c-gui");
+            setApplicationReturnValue(APEX::PrecisionC3::Editor::writeDiagnosticFrames(outputDir)
+                && DAW::writePluginHostDiagnosticFrames(outputDir)
+                && APEX::ParametricEQ::writePrismEditorFrames(outputDir)
+                && APEX::SpaceUI::writeSpaceEditorFrames(outputDir)?0:1);
+            quit();return;
+        }
+
         // Deterministic QA snapshot of THE ACTUAL PROCEDURAL BOOT DRAWER.
         // Independent of plugin scans/project/audio, so screenshot comparison
         // never changes production boot timing or requires an existing GUI.
@@ -945,7 +962,7 @@ public:
             const bool folderReady = outputDir.createDirectory().wasOk();
             const bool open = folderReady && DAWSplashScreen::renderDiagnosticFrame(
                 outputDir.getChildFile("open.png").getFullPathName().toWideCharPointer(),
-                0.0f);
+                0.48f);
             const bool closed = folderReady && DAWSplashScreen::renderDiagnosticFrame(
                 outputDir.getChildFile("closed.png").getFullPathName().toWideCharPointer(),
                 0.69f);
@@ -1071,7 +1088,7 @@ public:
         // A full Windows-grade MainComponent may do expensive startup work.
         // Returning from initialise() lets the Android activity render the
         // boot surface BEFORE touching that real original DAW component.
-        juce::Timer::callAfterDelay (350, [this]
+        juce::Timer::callAfterDelay (1450, [this]
         {
             if (mainWindow == nullptr)
                 return;
@@ -1394,6 +1411,8 @@ public:
                         // production .dawproj. The earlier startup probe only
                         // tested an empty project and could miss an automation
                         // serialization/restore regression.
+                        const auto lyrics = juce::String::fromUTF8("Coro\nMi canción & <otra voz>\n");
+                        auto& transport = component->getAppCore().getTransport();
                         constexpr auto automationKey =
                             "ci.apex.production.roundtrip.automation";
                         auto& keyRegistry =
@@ -1407,6 +1426,9 @@ public:
                             error = "newProject failed: " + projects.getLastLoadError();
                         else
                         {
+                            projects.setLyrics(lyrics);
+                            transport.setLoopRange(421, 9073);
+                            transport.setLooping(false);
                             const auto id = keyRegistry.getOrCreateID (automationKey);
                             laneStore.getOrCreateLane (id).replacePoints ({
                                 { 0.25, 0.15f, apex::automation::CurveType::Linear, 0.0f },
@@ -1481,12 +1503,17 @@ public:
                                     else if (! projects.newProject())
                                         error = "second newProject failed: "
                                             + projects.getLastLoadError();
+                                    else if (projects.getLyrics().isNotEmpty() || transport.getLoopRange().second != 0)
+                                        error = "new project retained lyrics or loop bounds";
                                     else if (laneStore.findLane (id) != nullptr
                                              || laneStore.findLane (faderID) != nullptr)
                                         error = "newProject retained old song or mixer-fader automation";
                                     else if (! projects.loadFromFile (temporary))
                                         error = "loadFromFile failed: "
                                             + projects.getLastLoadError();
+                                    else if (projects.getLyrics() != lyrics || transport.isLooping()
+                                             || transport.getLoopRange() != std::make_pair(DAW::SamplePosition(421), DAW::SamplePosition(9073)))
+                                        error = "multiline lyrics or disabled loop bounds changed during project reload";
                                     else if (projects.getProjectFile() != temporary
                                              || projects.getProjectName()
                                                  != temporary.getFileNameWithoutExtension())
@@ -1807,29 +1834,7 @@ public:
    #if JUCE_ANDROID
     // First visible JUCE frame, not a mock DAW or a replacement GUI.
     // It is replaced by the original MainComponent on the message thread.
-    class AndroidFirstPaint final : public juce::Component
-    {
-    public:
-        AndroidFirstPaint() { setOpaque(true); }
-        void paint(juce::Graphics& g) override
-        {
-            g.fillAll(juce::Colour::fromRGB(10, 12, 20));
-            auto bounds = getLocalBounds().reduced(20);
-            g.setColour(juce::Colour::fromRGB(125, 221, 255));
-            g.setFont(juce::Font(juce::FontOptions(juce::jlimit(24.0f, 44.0f,
-                (float) getWidth() * 0.060f), juce::Font::bold)));
-            g.drawFittedText("APEX  /  ANDROID", bounds.removeFromTop(90),
-                juce::Justification::centred, 1);
-            g.setColour(juce::Colour::fromRGB(212, 220, 233));
-            g.setFont(juce::Font(juce::FontOptions(18.0f)));
-            g.drawFittedText("Starting the original APEX studio...",
-                bounds.removeFromTop(55), juce::Justification::centred, 2);
-            g.setColour(juce::Colour::fromRGB(130, 143, 162));
-            g.setFont(juce::Font(juce::FontOptions(13.0f)));
-            g.drawFittedText("First Android build - please report if this screen remains.",
-                bounds.removeFromTop(45), juce::Justification::centred, 2);
-        }
-    };
+    using AndroidFirstPaint = DAW::BootEyeView;
    #endif
 
     class MainWindow    : public juce::DocumentWindow

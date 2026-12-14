@@ -8,6 +8,8 @@
 #include "../CompressorCore/ApexPrecisionCompressorProcessor.h"
 #include "../LimiterCore/ApexLimiterProcessor.h"
 #include "../GateCore/ApexPrecisionGateProcessor.h"
+#include "../DeEsserCore/ApexDeEsserProcessor.h"
+#include "../PreampCore/ApexPreampProcessor.h"
 #include "../DelayCore/ApexBubblegumDelayProcessor.h"
 #include "../ReverieCore/ApexReverieProcessor.h"
 #include "../TuneLiveCore/ApexTuneLiveProcessor.h"
@@ -99,6 +101,14 @@ public:
         apex::v3::native::Processor evo6Prototype;
         evo6Prototype.fillInPluginDescription(evo6);
         results.add(new juce::PluginDescription(evo6));
+        juce::PluginDescription preamp;
+        APEX::Preamp::Processor preampPrototype;
+        preampPrototype.fillInPluginDescription(preamp);
+        results.add(new juce::PluginDescription(preamp));
+        juce::PluginDescription deEsser;
+        APEX::DeEsser::Processor deEsserPrototype;
+        deEsserPrototype.fillInPluginDescription(deEsser);
+        results.add(new juce::PluginDescription(deEsser));
     }
 
     /** The manager matches on getName() AND this predicate; accept every
@@ -113,6 +123,8 @@ public:
             || fileOrIdentifier == APEX::PrecisionC3::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::Limiter::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::Gate::Processor::kFileOrIdentifier
+            || fileOrIdentifier == APEX::Preamp::Processor::kFileOrIdentifier
+            || fileOrIdentifier == APEX::DeEsser::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::Delay::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier
             || fileOrIdentifier == APEX::TuneLive::Processor::kFileOrIdentifier
@@ -134,6 +146,10 @@ public:
             return APEX::PrecisionC3::Processor::kPluginName;
         if (fileOrIdentifier == APEX::Limiter::Processor::kFileOrIdentifier)
             return APEX::Limiter::Processor::kPluginName;
+        if (fileOrIdentifier == APEX::Preamp::Processor::kFileOrIdentifier)
+            return APEX::Preamp::Processor::kPluginName;
+        if (fileOrIdentifier == APEX::DeEsser::Processor::kFileOrIdentifier)
+            return APEX::DeEsser::Processor::kPluginName;
         if (fileOrIdentifier == APEX::Gate::Processor::kFileOrIdentifier)
             return APEX::Gate::Processor::kPluginName;
         if (fileOrIdentifier == APEX::Delay::Processor::kFileOrIdentifier)
@@ -175,6 +191,8 @@ public:
             || (desc.uniqueId == APEX::Reverie::Processor::kUniqueId
                 && desc.pluginFormatName.equalsIgnoreCase(kFormatName)
                 && desc.fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier)
+            || (desc.uniqueId == APEX::Preamp::Processor::kUniqueId && desc.pluginFormatName.equalsIgnoreCase(kFormatName) && desc.fileOrIdentifier == APEX::Preamp::Processor::kFileOrIdentifier)
+            || (desc.uniqueId == APEX::DeEsser::Processor::kUniqueId && desc.pluginFormatName.equalsIgnoreCase(kFormatName) && desc.fileOrIdentifier == APEX::DeEsser::Processor::kFileOrIdentifier)
             || isTuneLiveDescription (desc) || isEvo6Description(desc);
     }
 
@@ -228,6 +246,10 @@ protected:
                 && description.pluginFormatName.equalsIgnoreCase(kFormatName)
                 && description.fileOrIdentifier == APEX::Limiter::Processor::kFileOrIdentifier)
                 instance = std::make_unique<APEX::Limiter::Processor>();
+            else if (description.uniqueId == APEX::Preamp::Processor::kUniqueId && description.pluginFormatName.equalsIgnoreCase(kFormatName) && description.fileOrIdentifier == APEX::Preamp::Processor::kFileOrIdentifier)
+                instance = std::make_unique<APEX::Preamp::Processor>();
+            else if (description.uniqueId == APEX::DeEsser::Processor::kUniqueId && description.pluginFormatName.equalsIgnoreCase(kFormatName) && description.fileOrIdentifier == APEX::DeEsser::Processor::kFileOrIdentifier)
+                instance = std::make_unique<APEX::DeEsser::Processor>();
             else if (description.uniqueId == APEX::Gate::Processor::kUniqueId && description.pluginFormatName.equalsIgnoreCase(kFormatName) && description.fileOrIdentifier == APEX::Gate::Processor::kFileOrIdentifier)
                 instance = std::make_unique<APEX::Gate::Processor>();
             else if (description.uniqueId == APEX::Delay::Processor::kUniqueId

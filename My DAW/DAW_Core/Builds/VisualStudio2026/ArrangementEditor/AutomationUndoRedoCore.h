@@ -147,13 +147,15 @@ private:
 class MovePointAction : public AutomationAction
 {
 public:
-    MovePointAction(AutomationUIHelper& helper,
+    MovePointAction(AutomationUIHelper helper,
                     const TrackID& trackId,
                     const juce::String& parameterId,
                     const juce::ValueTree& beforeState,
-                    const juce::ValueTree& afterState)
+                    const juce::ValueTree& afterState,
+                    juce::String description = "Move Point")
         : helper_(helper), trackId_(trackId), parameterId_(parameterId),
-          beforeState_(beforeState.createCopy()), afterState_(afterState.createCopy())
+          beforeState_(beforeState.createCopy()), afterState_(afterState.createCopy()),
+          description_(std::move(description))
     {
     }
 
@@ -169,15 +171,16 @@ public:
 
     juce::String getDescription() const override
     {
-        return "Move Point";
+        return description_;
     }
 
 private:
-    AutomationUIHelper& helper_;
+    AutomationUIHelper helper_;
     TrackID trackId_;
     juce::String parameterId_;
     juce::ValueTree beforeState_;
     juce::ValueTree afterState_;
+    juce::String description_;
 };
 
 /**

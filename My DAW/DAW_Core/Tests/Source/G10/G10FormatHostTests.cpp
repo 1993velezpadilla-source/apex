@@ -247,9 +247,11 @@ public:
                 if (c.format.equalsIgnoreCase ("APEX Native"))
                     ++apexNativeCount;
             expect (scanner.getCache().hasCachedEntry ("APEX::PrecisionG"), "scanner seeded Precision G");
-            expectEquals (apexNativeCount, 9,
-                          "nine visible native effects");
-            expect (scanner.getCache().getCount() >= 9, "other cached entries preserved");
+            expect (scanner.getCache().hasCachedEntry ("APEX::Preamp"), "scanner seeded native Preamp");
+            expect(scanner.getCache().hasCachedEntry("APEX::DeEsser"));
+            expectEquals (apexNativeCount, 11,
+                          "eleven visible native effects");
+            expect (scanner.getCache().getCount() >= 10, "other cached entries preserved");
         }
     }
 

@@ -515,6 +515,41 @@ public:
     }
 };
 
+// Row hosting must survive an arranger resize, virtual take expansion and a
+// mixer-strip rebuild without giving the row ownership of the strip.
+class InlineMixerRowTests final : public juce::UnitTest
+{
+public:
+    InlineMixerRowTests() : juce::UnitTest("mixer.arranger-inline-row", "APEX.Diagnostics") {}
+    void runTest() override
+    {
+        beginTest("A track hosts its strip in the primary lane and releases it on close");
+        DAW::Track track("inline-test", "Drums");
+        DAW::TrackRow row(track);
+        juce::Component strip;
+        row.setBounds(0, 80, 290, 80);
+        row.setInlineMixer(&strip);
+        expect(strip.getParentComponent() == &row);
+        expectEquals(row.getLocalArea(&strip, strip.getLocalBounds()).getBottom(), 80);
+        row.setPlaylistExtraHeight(64);
+        row.setSize(260, 144);
+        const auto rect = row.getLocalArea(&strip, strip.getLocalBounds());
+        expect(std::abs(rect.getWidth() - 260) <= 1);
+        expectEquals(rect.getBottom(), 80);
+        row.setInlineMixer(nullptr);
+        expect(strip.getParentComponent() == nullptr);
+
+        beginTest("A replacement strip can bind after the old component is destroyed");
+        {
+            juce::Component retired;
+            row.setInlineMixer(&retired);
+        }
+        row.setInlineMixer(&strip);
+        expect(strip.getParentComponent() == &row);
+        row.setInlineMixer(nullptr);
+    }
+};
+static InlineMixerRowTests inlineMixerRowTests;
 static MixerDefaultWidthTests mixerDefaultWidthTests;
 static MixerHeaderLayoutTests mixerHeaderLayoutTests;
 static MixerSafeViewportTests mixerSafeViewportTests;
@@ -1621,6 +1656,62 @@ public:
             meter.tick();
         expect(!meter.isClipLatched(), "Cleared visual history must not immediately re-arm the clip box");
 
+        beginTest("Both mixer orientations render distinct cyan stereo segments");
+        for (const bool horizontal : {false, true})
+        {
+            DAW::LevelMeter visual;
+            visual.setHorizontal(horizontal);
+            visual.setClipIndicatorVisible(false);
+            visual.setSize(horizontal ? 100 : 12, horizontal ? 12 : 100);
+            visual.setLevels(0.75f, 0.0f);
+            visual.tick();
+            juce::Image pixels(juce::Image::ARGB, visual.getWidth(), visual.getHeight(), true, juce::SoftwareImageType{});
+            juce::Graphics graphics(pixels);
+            visual.paint(graphics);
+            const auto leftSample = horizontal ? pixels.getPixelAt(1, 2) : pixels.getPixelAt(4, 94);
+            const auto rightSample = horizontal ? pixels.getPixelAt(1, 8) : pixels.getPixelAt(8, 94);
+            const auto gap = horizontal ? pixels.getPixelAt(4, 2) : pixels.getPixelAt(4, 92);
+            expect(leftSample == juce::Colour(0xff22e7ee), "Active left segment");
+            expect(rightSample == juce::Colour(0xff163038), "Silent right segment");
+            expectEquals(static_cast<int>(gap.getAlpha()), 0, "Gap between segments");
+        }
+
+        beginTest("Meter warning and overload colours follow dBFS in both layouts and ranges");
+        auto* priorRange = DAW::FaderRangeCore::getGlobalInstance();
+        DAW::FaderRangeCore coloursRange;
+        DAW::FaderRangeCore::setGlobalInstance(&coloursRange);
+        for (const auto format : {DAW::FaderRangeCore::Range::Plus6, DAW::FaderRangeCore::Range::Plus12})
+        {
+            coloursRange.setRange(format);
+            for (const bool horizontal : {false, true})
+                for (const float db : {-12.0f, -3.0f, 0.0f, 3.0f})
+                {
+                    DAW::LevelMeter visual;
+                    visual.setHorizontal(horizontal);
+                    visual.setClipIndicatorVisible(false);
+                    visual.setSize(horizontal ? 500 : 12, horizontal ? 12 : 500);
+                    visual.setLevel(juce::Decibels::decibelsToGain(db));
+                    visual.tick();
+                    juce::Image pixels(juce::Image::ARGB, visual.getWidth(), visual.getHeight(), true, juce::SoftwareImageType{});
+                    juce::Graphics graphics(pixels);
+                    visual.paint(graphics);
+                    int cyan = 0, amber = 0, red = 0;
+                    const juce::Image::BitmapData bitmap(pixels, juce::Image::BitmapData::readOnly);
+                    for (int y = 0; y < pixels.getHeight(); ++y)
+                        for (int x = 0; x < pixels.getWidth(); ++x)
+                        {
+                            const auto rgb = bitmap.getPixelColour(x, y).getARGB();
+                            if (rgb == 0xff22e7ee) ++cyan;
+                            if (rgb == 0xffffbf47) ++amber;
+                            if (rgb == 0xffff3b30) ++red;
+                        }
+                    expect(cyan > 0);
+                    expect((amber > 0) == (db > -6.0f));
+                    expect((red > 0) == (db > 0.0f), "Only over-zero signal lights red segments");
+                }
+        }
+        DAW::FaderRangeCore::setGlobalInstance(priorRange);
+
         beginTest("Normal and Master strips both reserve a readable clip box");
         const auto previousGlobalRange = DAW::FaderRangeCore::getGlobalInstance();
         DAW::FaderRangeCore range;
@@ -1954,3 +2045,53 @@ public:
 };
 
 static TrimClassicVuTests trimClassicVuTests;
+
+class MixerTrimPanelLayoutTests final : public juce::UnitTest
+{
+public:
+    MixerTrimPanelLayoutTests() : juce::UnitTest("mixer.trim-panel-layout.v1", "APEX.Diagnostics") {}
+    void runTest() override
+    {
+        DAW::Track track("trim-layout", "Trim layout");
+        juce::Component host;
+        host.setSize(1280, 960);
+        DAW::InputTrimFloatingPanel panel(track);
+        host.addAndMakeVisible(panel);
+        for (const auto workspace : {juce::Rectangle<int>(8, 102, 384, 602),
+                                     juce::Rectangle<int>(8, 58, 784, 238),
+                                     juce::Rectangle<int>(8, 88, 1264, 850)})
+        {
+            beginTest("Trim fits and centres in " + workspace.toString());
+            panel.fitToAvailableArea(workspace, true);
+            expect(workspace.contains(panel.getBounds()));
+            expect(panel.getBounds().getCentre() == workspace.getCentre());
+            for (auto* child : panel.getChildren())
+                if (child->isVisible())
+                    expect(panel.getLocalBounds().contains(child->getBounds()), "Trim control stays inside the panel");
+        }
+
+        beginTest("Header drag moves the panel and keeps it in the workspace");
+        const juce::Rectangle<int> workspace(8, 88, 1264, 850);
+        panel.fitToAvailableArea(workspace, true);
+        auto* header = panel.findChildWithID("trim.header");
+        expect(header != nullptr);
+        auto* source = juce::Desktop::getInstance().getMouseSource(0);
+        if (header && source)
+        {
+            auto event = [&](juce::Point<float> position)
+            {
+                return juce::MouseEvent(*source, position, juce::ModifierKeys::leftButtonModifier,
+                                       1.0f, 0.0f, 0.0f, 0.0f, 0.0f, header, header,
+                                       juce::Time::getCurrentTime(), {24, 20},
+                                       juce::Time::getCurrentTime(), 1, true);
+            };
+            const auto before = panel.getPosition();
+            header->mouseDown(event({24, 20}));
+            header->mouseDrag(event({54, 40}));
+            header->mouseUp(event({54, 40}));
+            expect(panel.getPosition() == before + juce::Point<int>(30, 20));
+            expect(workspace.contains(panel.getBounds()));
+        }
+    }
+};
+static MixerTrimPanelLayoutTests mixerTrimPanelLayoutTests;

@@ -46,10 +46,19 @@ public:
             return;
         }
 
+        if (property_ == Property::Armed && !hasExecuted_)
+            if (auto* track = trackManager_.getTrack(trackId_))
+                oldMonitoring_ = track->isMonitoring();
         apply(newValue_);
         hasExecuted_ = true;
     }
-    void undo() override { apply(oldValue_); }
+    void undo() override
+    {
+        apply(oldValue_);
+        if (property_ == Property::Armed)
+            if (auto* track = trackManager_.getTrack(trackId_))
+                track->setMonitoring(oldMonitoring_);
+    }
 
 private:
     void apply(const juce::var& value)
@@ -79,6 +88,7 @@ private:
     juce::String description_;
     bool alreadyApplied_ = false;
     bool hasExecuted_ = false;
+    bool oldMonitoring_ = false;
 };
 
 class ExclusiveTrackMuteCommand : public Command

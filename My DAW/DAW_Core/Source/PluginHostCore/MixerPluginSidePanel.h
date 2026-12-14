@@ -11,6 +11,9 @@
 #include "../CommandCore/CommandManager.h"
 #include "../CommandCore/GeneralCommands.h"
 #include "../UICore/SlimeSidePanel.h"
+#include "PluginPickerSheet.h"
+#include "../UICore/ClipFxFloatingPanel.h"
+#include "../VocalTuneCore/ApexTuneIntegrationCore.h"
 
 namespace DAW {
 
@@ -43,6 +46,12 @@ public:
     using juce::Viewport::Viewport;
 
     std::function<void(const juce::MouseWheelDetails&)> onWheel;
+
+    void visibleAreaChanged(const juce::Rectangle<int>& area) override
+    {
+        if (area.getX() != 0)
+            setViewPosition(0, area.getY());
+    }
 
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
@@ -105,9 +114,14 @@ public:
 
     std::function<void(PluginInstanceCore* slot, const TrackID& trackId, int slotIndex)> onPluginEditorOpened;
 
+    std::function<void(const TrackID&)> onOpenVocalTune;
+    apex::vocaltune::ApexTuneIntegrationCore* tuneIntegration = nullptr;
+    std::function<juce::String(const TrackID&, const ClipID&)> tuneClipLabel;
     std::function<void()> onCloseRequested;
     std::function<void()> onDetachToggleRequested;
     std::function<bool()> isSlimeAttached;
+    std::function<bool()> isSlimePinned;
+    void setPhonePresentation(bool phone) { phonePresentation_ = phone; repaint(); }
 
     std::function<void(int slotIndex, const juce::ModifierKeys&)> onSlotClickedWithModifiers;
 
@@ -137,11 +151,9 @@ public:
             juce::Colour(0xFF40E0A0).withAlpha(0.18f));
         viewport_.setRepaintsOnMouseActivity(false);
 
-        // Watermark mode: the Living Seal is attenuated to a subtle premium
-        // watermark so plugin names, cards, bypass/active controls, Mix values
-        // and buttons always stay the visual priority. Main structural shapes
-        // land ~8-15%, secondary particles/lines ~4-10% (see ApexLivingSeal).
-        livingSeal_.setProminence(0.12f);
+        // All forged glyph strokes use the same prominence as the central
+        // spine and eye. Occupied cards still mask the decoration below.
+        livingSeal_.setProminence(1.0f);
         viewport_.onWheel = [this](const juce::MouseWheelDetails& wheel)
         {
             auto* viewed = viewport_.getViewedComponent();
@@ -239,18 +251,19 @@ public:
 
     void itemDragEnter(const juce::DragAndDropTarget::SourceDetails& details) override
     {
-        updateReorderIndicator(details);
+        trackReorderDrag(details);
         repaint();
     }
 
     void itemDragMove(const juce::DragAndDropTarget::SourceDetails& details) override
     {
-        updateReorderIndicator(details);
+        trackReorderDrag(details);
         repaint();
     }
 
     void itemDragExit(const juce::DragAndDropTarget::SourceDetails&) override
     {
+        dragAutoScrollActive_ = false;
         reorderDropIndex_ = -1;
         isCrossTrackDrag_ = false;
         repaint();
@@ -258,6 +271,7 @@ public:
 
     void itemDropped(const juce::DragAndDropTarget::SourceDetails& details) override
     {
+        dragAutoScrollActive_ = false;
         reorderDropIndex_ = -1;
         isCrossTrackDrag_ = false;
 
@@ -270,8 +284,10 @@ public:
         if (srcTrackId == track_->getID())
         {
             if (!chain_) return;
-            int targetSlot = juce::jlimit(0, juce::jmax(0, chain_->getNumSlots() - 1),
-                                          (int)(details.localPosition.y - kHeaderH) / kSlotHeight);
+            const int count = chain_->getNumSlots();
+            if (srcSlot < 0 || srcSlot >= count) return;
+            const int insertion = insertionAt(details.localPosition.y);
+            const int targetSlot = fxpanel::moveDestination(srcSlot, insertion, count);
             if (targetSlot != srcSlot)
             {
                 requestSlotMove(srcSlot, targetSlot);
@@ -296,10 +312,11 @@ public:
 
         // Compact action group: [detach][close] — right side
         headerArea.removeFromRight(90); // push left so buttons sit inside the curved panel
-        auto actionArea = headerArea.removeFromRight(34);
+        auto actionArea = headerArea.removeFromRight(phonePresentation_ ? 76 : 34);
 
         // Close button — 16 px hit area, compact X icon
-        closeBtnBounds_ = actionArea.removeFromRight(16).withSizeKeepingCentre(16, 16);
+        const int actionSize = phonePresentation_ ? 36 : 16;
+        closeBtnBounds_ = actionArea.removeFromRight(actionSize).withSizeKeepingCentre(actionSize, actionSize);
         {
             auto cb = closeBtnBounds_.toFloat();
             if (closeHovered_)
@@ -317,7 +334,7 @@ public:
         }
 
         // Detach button — matching 16 px
-        detachBtnBounds_ = actionArea.removeFromRight(16).withSizeKeepingCentre(16, 16);
+        detachBtnBounds_ = actionArea.removeFromRight(actionSize).withSizeKeepingCentre(actionSize, actionSize);
         {
             bool attached = isSlimeAttached ? isSlimeAttached() : true;
             auto db = detachBtnBounds_.toFloat();
@@ -330,7 +347,17 @@ public:
             g.setColour(juce::Colours::white.withAlpha(detachHovered_ ? 0.85f : 0.45f));
             float s = 3.5f;
             juce::Path ap;
-            if (attached)
+            if (phonePresentation_)
+            {
+                const bool pinned = isSlimePinned && isSlimePinned();
+                g.setColour(pinned ? t.apex.color.magenta : juce::Colours::white.withAlpha(0.65f));
+                ap.startNewSubPath(cx - 4, cy - 5); ap.lineTo(cx + 4, cy - 5);
+                ap.startNewSubPath(cx - 2, cy - 5); ap.lineTo(cx - 2, cy + 1);
+                ap.lineTo(cx - 4, cy + 3); ap.lineTo(cx + 4, cy + 3);
+                ap.lineTo(cx + 2, cy + 1); ap.lineTo(cx + 2, cy - 5);
+                ap.startNewSubPath(cx, cy + 3); ap.lineTo(cx, cy + 8);
+            }
+            else if (attached)
             {
                 ap.startNewSubPath(cx - s, cy + s);
                 ap.lineTo(cx + s, cy - s);
@@ -572,7 +599,13 @@ public:
         if (draggingHeader_ && isSlimeAttached && !isSlimeAttached())
         {
             if (auto* slime = findParentComponentOfClass<SlimeSidePanel>())
-                slime->getDragger().dragComponent(slime, e, nullptr);
+            {
+                if (e.getDistanceFromDragStart() >= 8)
+                {
+                    slime->getDragger().dragComponent(slime, e, nullptr);
+                    slime->constrainToPlacementArea();
+                }
+            }
             return;
         }
         if (!draggingHeaderMix_ || chain_ == nullptr) return;
@@ -631,9 +664,11 @@ public:
 
         if (reorderDropIndex_ >= 0 && !isCrossTrackDrag_)
         {
-            int indicatorY = getViewportTop() + reorderDropIndex_ * kSlotHeight - viewport_.getViewPositionY();
+            juce::Graphics::ScopedSaveState clip(g);
+            g.reduceClipRegion(viewport_.getBounds());
+            const int indicatorY = viewport_.getY() + 4 + (tuneRows_.size() + reorderDropIndex_) * kSlotHeight - viewport_.getViewPositionY();
             g.setColour(a.color.magenta);
-            g.fillRect(8, indicatorY - 1, getWidth() - 16, 2);
+            g.fillRect(viewport_.getX() + 4, indicatorY - 1, viewport_.getWidth() - 8, 2);
         }
 
         if (isCrossTrackDrag_)
@@ -659,6 +694,8 @@ private:
     ApexLivingSeal livingSeal_;
     bool           sealWasVisible_ = false;
     juce::OwnedArray<juce::Component> slotWidgets_;
+    juce::OwnedArray<ClipFxPluginRow> tuneRows_;
+    juce::uint32 lastTuneRefresh_ = 0;
     juce::Component* addBtn_ = nullptr;
 
     struct SlotVisualState
@@ -690,11 +727,15 @@ private:
     int dragSlot_          = -1;
     int reorderDropIndex_  = -1;
     bool isCrossTrackDrag_ = false;
+    bool dragAutoScrollActive_ = false;
+    juce::Point<int> dragPointer_;
+    juce::String dragDescription_;
     int lastObservedSlotCount_ = -1;
     bool draggingHeaderMix_ = false;
     bool draggingHeader_ = false;
     bool closeHovered_ = false;
     bool detachHovered_ = false;
+    bool phonePresentation_ = false;
 
     juce::Rectangle<int> closeBtnBounds_;
     juce::Rectangle<int> detachBtnBounds_;
@@ -857,29 +898,51 @@ private:
         repaint(getLocalBounds().removeFromTop(getViewportTop()));
     }
 
-    void updateReorderIndicator(const juce::DragAndDropTarget::SourceDetails& details)
+    int insertionAt(int panelY) const
     {
-        auto parts = juce::StringArray::fromTokens(details.description.toString(), ":", "");
+        return fxpanel::insertionIndex(panelY - tuneRows_.size()*kSlotHeight, viewport_.getY(), viewport_.getViewPositionY(),
+                                       chain_ ? chain_->getNumSlots() : 0, kSlotHeight);
+    }
+
+    void trackReorderDrag(const juce::DragAndDropTarget::SourceDetails& details)
+    {
+        dragPointer_ = details.localPosition;
+        dragDescription_ = details.description.toString();
+        dragAutoScrollActive_ = true;
+        updateReorderIndicator();
+    }
+
+    void updateReorderIndicator()
+    {
+        auto parts = juce::StringArray::fromTokens(dragDescription_, ":", "");
         if (parts.size() < 3 || !track_ || !chain_)
         {
             reorderDropIndex_ = -1;
             isCrossTrackDrag_ = false;
             return;
         }
-        auto srcTrackId = parts[1];
+        isCrossTrackDrag_ = parts[1] != track_->getID();
+        reorderDropIndex_ = isCrossTrackDrag_ ? -1 : insertionAt(dragPointer_.y);
+    }
 
-        if (srcTrackId == track_->getID())
+    void advanceDragAutoScroll()
+    {
+        if (!dragAutoScrollActive_) return;
+        if (!isDragAndDropActive())
         {
-            isCrossTrackDrag_ = false;
-            int slot = juce::jlimit(0, chain_->getNumSlots(),
-                                    (int)(details.localPosition.y - kHeaderH + viewport_.getViewPositionY()) / kSlotHeight);
-            reorderDropIndex_ = slot;
-        }
-        else
-        {
-            isCrossTrackDrag_ = true;
+            dragAutoScrollActive_ = false;
             reorderDropIndex_ = -1;
+            isCrossTrackDrag_ = false;
+            repaint(viewport_.getBounds());
+            return;
         }
+        const int step = fxpanel::edgeScrollStep(dragPointer_.y - viewport_.getY(), viewport_.getHeight());
+        const int before = viewport_.getViewPositionY();
+        const int after = juce::jlimit(0, juce::jmax(0, content_.getHeight() - viewport_.getHeight()), before + step);
+        if (after == before) return;
+        viewport_.setViewPosition(0, after);
+        updateReorderIndicator(); // held pointer is converted through the new scroll position
+        repaint(viewport_.getBounds());
     }
 
     void toggleSlotEditor(int slotIndex)
@@ -925,6 +988,7 @@ private:
 
     void rebuildSlots()
     {
+        tuneRows_.clear();
         slotWidgets_.clear();
         content_.removeAllChildren();
         if (addBtn_) { removeChildComponent(addBtn_); delete addBtn_; addBtn_ = nullptr; }
@@ -934,6 +998,7 @@ private:
 
         if (!chain_) { layoutContent(); positionAddButton(); repaint(); return; }
 
+        refreshTuneRows();
         int count = chain_->getNumSlots();
         for (int i = 0; i < count; ++i)
         {
@@ -949,15 +1014,53 @@ private:
         repaint();
     }
 
+    void refreshTuneRows()
+    {
+        if (!track_ || !chain_ || !tuneIntegration || !tuneClipLabel) return;
+        int count = 0;
+        for (const auto& id : tuneIntegration->installedClips())
+        {
+            const auto label = tuneClipLabel(track_->getID(), id);
+            if (label.isEmpty()) continue;
+            auto* row = count < tuneRows_.size() ? tuneRows_[count] : nullptr;
+            ++count;
+            if (!row)
+            {
+                row = tuneRows_.add(new ClipFxPluginRow);
+                content_.addAndMakeVisible(row);
+            }
+            const bool bypass = tuneIntegration->isBypassedForClip(id);
+            if (row->instanceId == id && row->manufacturer == label && row->bypassed == bypass) continue;
+            row->instanceId = id;
+            row->name = "Vocal Tune";
+            row->format = "Clip";
+            row->manufacturer = label;
+            row->bypassed = bypass;
+            row->onOpen = [this, id] { tuneIntegration->openEditorForClip(id); };
+            row->onToggleBypass = [this, id] { tuneIntegration->toggleEffectBypass(id); };
+            row->onRemove = [this, id] { tuneIntegration->removeEffect(id); };
+            row->repaint();
+        }
+        while (tuneRows_.size() > count) tuneRows_.removeLast();
+        layoutContent();
+    }
+
     void layoutContent()
     {
+        const int width = fxpanel::listWidth(viewport_.getWidth(), viewport_.getScrollBarThickness());
         int y = 4;
-        for (auto* w : slotWidgets_)
+        for (auto* row : tuneRows_)
         {
-            w->setBounds(0, y, viewport_.getWidth() - 4, kSlotHeight);
+            row->setBounds(0, y, juce::jmax(0, width - 4), kSlotHeight);
             y += kSlotHeight;
         }
-        content_.setSize(viewport_.getWidth(), juce::jmax(y, viewport_.getHeight()));
+        for (auto* w : slotWidgets_)
+        {
+            w->setBounds(0, y, juce::jmax(0, width - 4), kSlotHeight);
+            y += kSlotHeight;
+        }
+        content_.setSize(width, juce::jmax(y, viewport_.getHeight()));
+        viewport_.setViewPosition(0, viewport_.getViewPositionY());
     }
 
     void positionAddButton()
@@ -977,6 +1080,10 @@ private:
             return;
         }
 
+        const auto now = juce::Time::getMillisecondCounter();
+        if (now - lastTuneRefresh_ >= 350) { lastTuneRefresh_ = now; refreshTuneRows(); }
+        advanceDragAutoScroll();
+
         // Drive the Living Seal timeline from the existing 60 Hz poll.
         // Repaint is clipped to the seal's body area, not the whole panel.
         if (livingSeal_.needsRepaint())
@@ -994,8 +1101,8 @@ private:
         }
 
         const auto viewArea = viewport_.getViewArea();
-        const int viewTop = viewArea.getY();
-        const int viewBottom = viewArea.getBottom();
+        const int viewTop = viewArea.getY() - tuneRows_.size()*kSlotHeight;
+        const int viewBottom = viewArea.getBottom() - tuneRows_.size()*kSlotHeight;
         const int visibleStart = juce::jlimit(0, juce::jmax(0, currentSlotCount - 1), viewTop / kSlotHeight);
         const int visibleEnd = juce::jlimit(0, juce::jmax(0, currentSlotCount - 1), juce::jmax(0, (viewBottom - 1) / kSlotHeight));
 
@@ -1040,7 +1147,12 @@ private:
         if (sealVisible)
             startTimerHz(60);
         else
+        {
+            dragAutoScrollActive_ = false;
+            reorderDropIndex_ = -1;
+            isCrossTrackDrag_ = false;
             stopTimer();
+        }
     }
 
     // ── Slot Widget ─────────────────────────────────────────────────────
@@ -1110,11 +1222,12 @@ private:
 
             const float cy = b.getCentreY();
 
-            // Slot number — visible
-            g.setFont(juce::Font(9.5f, juce::Font::bold));
+            // Identical two-column grip for mouse and touch on every platform.
             g.setColour(a.color.textMuted);
-            g.drawText(juce::String(index_ + 1).paddedLeft('0', 2),
-                       b.removeFromLeft(18).toFloat(), juce::Justification::centred);
+            auto grip = b.removeFromLeft(18);
+            for (int row = -1; row <= 1; ++row)
+                for (int column = 0; column < 2; ++column)
+                    g.fillEllipse((float)grip.getX() + 5.0f + column * 4.0f, cy + row * 4.0f - 0.8f, 1.6f, 1.6f);
 
             // Bypass dot — small
             g.setColour(bypassed ? juce::Colour(0xFFFF9500)
@@ -1156,8 +1269,7 @@ private:
             const float wet = chain->getSlotMix(index_);
             paintSlotMixKnob(g, knobRect.toFloat(), wet, a.color.violet);
 
-            // Delete X — on hover
-            if (hovered_)
+            // Delete X is always visible, including touch devices without hover.
             {
                 auto xHit = xArea.reduced(1, 8);
                 g.setColour(juce::Colour(0xFFEF4444).withAlpha(0.40f));
@@ -1180,6 +1292,18 @@ private:
             if (!chain || !chain->hasPlugin(index_)) return;
 
             dragMode_ = DragMode::None;
+            clickedForToggle_ = false;
+            dragStarted_ = false;
+            touchInput_ = e.source.isTouch();
+            touchStartView_ = owner_.viewport_.getViewPositionY();
+            touchGesture_.begin(targetAt(e.position.toInt()));
+            const auto target = touchGesture_.target();
+            setViewportIgnoreDragFlag(touchInput_ && (target == fxpanel::Target::Handle || target == fxpanel::Target::Mix));
+            if (touchInput_)
+            {
+                dragStartMix_ = chain->getSlotMix(index_);
+                return; // actions commit on release, after swipe/tap arbitration
+            }
 
             // Right side layout constants (must match paint)
             const int scrollTrackW = 4;
@@ -1245,6 +1369,34 @@ private:
 
         void mouseUp(const juce::MouseEvent& e) override
         {
+            setViewportIgnoreDragFlag(false);
+            if (touchInput_)
+            {
+                touchInput_ = false;
+                if (!touchGesture_.canTap() || e.getDistanceFromDragStart() >= 8) return;
+                const auto target = touchGesture_.target();
+                if (targetAt(e.position.toInt()) != target) return;
+                auto* chain = owner_.chain_;
+                if (!chain || !chain->hasPlugin(index_)) return;
+                if (target == fxpanel::Target::Remove)
+                {
+                    if (owner_.onPluginChainEditRequested)
+                        owner_.onPluginChainEditRequested(*chain, [chain, this] { chain->removePlugin(index_); }, "Remove Plugin");
+                    else chain->removePlugin(index_);
+                    owner_.rebuildSlots();
+                    return;
+                }
+                if (target == fxpanel::Target::Bypass)
+                {
+                    chain->setSlotBypassed(index_, !chain->getSlot(index_)->isBypassed());
+                    repaint();
+                    return;
+                }
+                if (target == fxpanel::Target::Mix) return;
+                if (owner_.onSlotClickedWithModifiers) owner_.onSlotClickedWithModifiers(index_, e.mods);
+                owner_.toggleSlotEditor(index_);
+                return;
+            }
             if (dragMode_ != DragMode::None)
             {
                 dragMode_ = DragMode::None;
@@ -1260,6 +1412,31 @@ private:
         void mouseDrag(const juce::MouseEvent& e) override
         {
             auto* chain = owner_.chain_;
+            if (touchInput_)
+            {
+                const auto delta = e.getOffsetFromDragStart();
+                const auto motion = touchGesture_.update((float)delta.x, (float)delta.y, e.getLengthOfMousePress());
+                if (motion == fxpanel::Motion::Pending) return;
+                if (motion == fxpanel::Motion::Scroll)
+                {
+                    // The normal row uses JUCE's inertial touch viewport.
+                    // Grips/Mix suppress it so their vertical swipes scroll here.
+                    const auto target = touchGesture_.target();
+                    if (target == fxpanel::Target::Handle || target == fxpanel::Target::Mix)
+                        owner_.viewport_.setViewPosition(0, juce::jlimit(0,
+                            juce::jmax(0, owner_.content_.getHeight() - owner_.viewport_.getHeight()), touchStartView_ - delta.y));
+                    return;
+                }
+                if (motion == fxpanel::Motion::Mix)
+                {
+                    if (chain && chain->hasPlugin(index_))
+                    {
+                        chain->setSlotMix(index_, juce::jlimit(0.0f, 1.0f, dragStartMix_ + (float)delta.x / 180.0f));
+                        repaint();
+                    }
+                    return;
+                }
+            }
             if (dragMode_ != DragMode::None)
             {
                 if (!chain || !chain->hasPlugin(index_)) return;
@@ -1271,7 +1448,7 @@ private:
                 return;
             }
 
-            if (e.getDistanceFromDragStart() < 8) return;
+            if (dragStarted_ || e.getDistanceFromDragStart() < 8) return;
             if (!chain || !chain->hasPlugin(index_)) return;
             if (!owner_.track_) return;
 
@@ -1294,6 +1471,8 @@ private:
                 gg.setFont(juce::Font(10.f, juce::Font::bold));
                 gg.drawText(pluginName, 8, 0, ghostW - 16, ghostH, juce::Justification::centredLeft, true);
             }
+            dragStarted_ = true;
+            clickedForToggle_ = false;
             owner_.startDragging(dragDesc, this, juce::ScaledImage(ghost), true);
         }
 
@@ -1305,6 +1484,21 @@ private:
         }
 
     private:
+        fxpanel::Target targetAt(juce::Point<int> point) const
+        {
+            auto right = getLocalBounds().removeFromRight(90);
+            right.removeFromRight(34);
+            if (right.removeFromRight(14).reduced(1, 8).contains(point)) return fxpanel::Target::Remove;
+            right.removeFromRight(6);
+            if (right.removeFromRight(32).contains(point)) return fxpanel::Target::Mix;
+            if (point.x >= 18 && point.x < 32) return fxpanel::Target::Bypass;
+            if (point.x < 18) return fxpanel::Target::Handle;
+            return fxpanel::Target::Body;
+        }
+        bool touchInput_ = false;
+        bool dragStarted_ = false;
+        int touchStartView_ = 0;
+        fxpanel::TouchGesture touchGesture_;
         MixerPluginSidePanel& owner_;
         int  index_;
         bool hovered_ = false;
@@ -1405,7 +1599,7 @@ private:
             "MixerPluginSidePanel::showPluginBrowserForSlot");
         auto& known = scanner_.getKnownPlugins();
         const auto& list = known.getTypes();
-        if (list.isEmpty())
+        if (list.isEmpty() && !(capturedSlot < 0 && track_ && !track_->isMaster() && onOpenVocalTune))
         {
             PluginScanAuditLogCore::appendLine(
                 "plugin_ui_flow.log",
@@ -1423,49 +1617,37 @@ private:
             return;
         }
 
-        struct PluginOption
-        {
-            juce::PluginDescription description;
-        };
-        std::vector<PluginOption> options;
-        juce::PopupMenu menu;
-        juce::StringArray manufacturers;
-        for (auto& description : list)
-            manufacturers.addIfNotAlreadyThere(description.manufacturerName);
-        manufacturers.sort(true);
-
-        int itemId = 1;
-        for (auto& manufacturer : manufacturers)
-        {
-            juce::PopupMenu subMenu;
-            for (auto& description : list)
-            {
-                if (description.manufacturerName != manufacturer)
-                    continue;
-                subMenu.addItem(itemId++,
-                                description.name + "  [" + description.pluginFormatName + "]");
-                options.push_back({ description });
-            }
-            menu.addSubMenu(manufacturer, subMenu);
-        }
-
+        const auto* expectedChain=chain_;
+        const auto expectedTrack=track_?track_->getID():TrackID();
+        const auto expectedSlot=capturedSlot>=0&&chain_->getSlot(capturedSlot)
+            ?chain_->getSlot(capturedSlot)->getPluginInstanceId():juce::String();
         juce::Component::SafePointer<MixerPluginSidePanel> safePanel(this);
-        menu.showMenuAsync(
-            juce::PopupMenu::Options().withTargetComponent(this),
-            [safePanel, options, capturedSlot, requestedMode,
-             preserveCurrentMode](int result)
+        std::function<void()> openVocal;
+        if (capturedSlot < 0 && track_ && !track_->isMaster() && onOpenVocalTune)
+            openVocal = [safePanel, expectedTrack]
             {
-                if (!safePanel || result < 1 || result > static_cast<int>(options.size()))
-                    return;
-
-                auto* chain = safePanel->chain_;
-                if (!chain)
-                    return;
-
+                if (safePanel && safePanel->track_ && safePanel->track_->getID() == expectedTrack)
+                    safePanel->onOpenVocalTune(expectedTrack);
+            };
+        PluginPickerSheet::show(*this,list,
+            [safePanel,expectedChain,expectedTrack,expectedSlot,capturedSlot,requestedMode,
+             preserveCurrentMode](const juce::PluginDescription& description)
+            {
+                if(!safePanel||safePanel->chain_!=expectedChain||!safePanel->track_
+                   ||safePanel->track_->getID()!=expectedTrack)return;
+                auto* chain=safePanel->chain_;
+                int targetSlot=capturedSlot;
+                if(expectedSlot.isNotEmpty())
+                {
+                    targetSlot=-1;
+                    for(int i=0;i<chain->getNumSlots();++i)
+                        if(auto* slot=chain->getSlot(i);slot&&slot->getPluginInstanceId()==expectedSlot){targetSlot=i;break;}
+                    if(targetSlot<0)return;
+                }
                 PluginInsertOptions insertOptions;
                 insertOptions.executionMode = requestedMode;
                 if (preserveCurrentMode)
-                    if (auto* current = chain->getSlot(capturedSlot))
+                    if (auto* current = chain->getSlot(targetSlot))
                         insertOptions.executionMode = current->getExecutionMode();
 
                 juce::String error;
@@ -1478,21 +1660,21 @@ private:
                         PluginHostingProductPolicyCore::kSandboxDisabledMessage);
                     return;
                 }
-                const auto& option = options[static_cast<std::size_t>(result - 1)];
                 int slotIndex = -1;
-                if (capturedSlot >= 0)
+                if (targetSlot >= 0)
                 {
-                    if (chain->loadPlugin(capturedSlot, option.description, insertOptions,
+                    if (chain->loadPlugin(targetSlot, description, insertOptions,
                                           safePanel->scanner_.getFormatManager(), error))
-                        slotIndex = capturedSlot;
+                        slotIndex = targetSlot;
                 }
                 else
                 {
                     slotIndex = chain->appendPlugin(
-                        option.description, insertOptions,
+                        description, insertOptions,
                         safePanel->scanner_.getFormatManager(), error);
                 }
 
+                if(!safePanel||safePanel->chain_!=expectedChain)return;
                 safePanel->rebuildSlots();
                 if (slotIndex >= 0)
                     if (auto* loaded = chain->getSlot(slotIndex); loaded != nullptr
@@ -1503,7 +1685,7 @@ private:
                     juce::AlertWindow::showMessageBoxAsync(
                         juce::MessageBoxIconType::WarningIcon,
                         "Plugin Load Error", error);
-            });
+            }, std::move(openVocal));
     }
 
     // ── Add Button ──────────────────────────────────────────────────────
@@ -1533,9 +1715,9 @@ private:
         void mouseEnter(const juce::MouseEvent&) override { hovered_ = true;  repaint(); }
         void mouseExit (const juce::MouseEvent&) override { hovered_ = false; repaint(); }
 
-        void mouseDown(const juce::MouseEvent&) override
+        void mouseUp(const juce::MouseEvent& e) override
         {
-            showPluginBrowser();
+            if(!e.mouseWasDraggedSinceMouseDown()&&getLocalBounds().toFloat().contains(e.position))showPluginBrowser();
         }
 
     private:
@@ -1543,112 +1725,8 @@ private:
         bool hovered_ = false;
 
         void showPluginBrowser()
-        {
-            if (!owner_.chain_)
-            {
-                juce::AlertWindow::showMessageBoxAsync(
-                    juce::MessageBoxIconType::InfoIcon, "No Track Selected",
-                    "Select a track first to add effects.");
-                return;
-            }
+        { owner_.showPluginBrowserForSlot(-1,PluginExecutionMode::InProcess,false); }
 
-            auto finalVisibleCount = owner_.scanner_.ensureBrowserVisibleDataReady("MixerPluginSidePanel::AddButton::showPluginBrowser");
-            auto& known = owner_.scanner_.getKnownPlugins();
-            const auto& list = known.getTypes();
-            if (list.isEmpty())
-            {
-                PluginScanAuditLogCore::appendLine(
-                    "plugin_ui_flow.log",
-                    "MixerPluginSidePanel::AddButton::showPluginBrowser noPluginsPopup"
-                        " scannerId=0x" + juce::String::toHexString((juce::int64) reinterpret_cast<uintptr_t>(&owner_.scanner_))
-                        + " cacheCount=" + juce::String(owner_.scanner_.getCache().getCount())
-                        + " knownCount=" + juce::String(owner_.scanner_.getKnownPlugins().getNumTypes())
-                        + " browserFeedCount=" + juce::String(finalVisibleCount)
-                        + " panelItemCount=unavailable"
-                        + " scanRunning=" + juce::String(owner_.scanner_.isScanning() ? 1 : 0));
-                juce::AlertWindow::showMessageBoxAsync(
-                    juce::MessageBoxIconType::InfoIcon, "No Plugins",
-                    "No plugins found. Go to Settings to scan for plugins.");
-                return;
-            }
-
-            juce::PopupMenu menu;
-            juce::StringArray manufacturers;
-            for (auto& d : list)
-                manufacturers.addIfNotAlreadyThere(d.manufacturerName);
-            manufacturers.sort(true);
-
-            int itemId = 1;
-            struct AddOption
-            {
-                juce::PluginDescription description;
-                PluginExecutionMode executionMode = PluginExecutionMode::InProcess;
-            };
-            std::vector<AddOption> orderedOptions;
-
-            for (auto& mfr : manufacturers)
-            {
-                juce::PopupMenu sub;
-                for (auto& d : list)
-                {
-                    if (d.manufacturerName == mfr)
-                    {
-                        juce::PopupMenu actions;
-                        actions.addItem(itemId++, "Load");
-                        orderedOptions.push_back({ d, PluginExecutionMode::InProcess });
-                        if (PluginHostingProductPolicyCore::kSandboxUserFeatureEnabled)
-                        {
-                            actions.addItem(itemId++, "Load Sandboxed");
-                            orderedOptions.push_back({ d, PluginExecutionMode::Sandboxed });
-                        }
-                        sub.addSubMenu(d.name + "  [" + d.pluginFormatName + "]", actions);
-                    }
-                }
-                menu.addSubMenu(mfr, sub);
-            }
-
-            juce::Component::SafePointer<MixerPluginSidePanel> safePanel(&owner_);
-            menu.showMenuAsync(
-                juce::PopupMenu::Options().withTargetComponent(this),
-                [safePanel, orderedOptions](int result)
-                {
-                    if (!safePanel) return;
-                    if (result < 1 || result > (int)orderedOptions.size()) return;
-                    const auto& option = orderedOptions[(size_t)result - 1];
-                    juce::String err;
-                    if (safePanel->chain_)
-                    {
-                        PluginInsertOptions insertOptions;
-                        insertOptions.executionMode = option.executionMode;
-                        if (insertOptions.executionMode == PluginExecutionMode::Sandboxed
-                            && ! PluginHostingProductPolicyCore::kSandboxUserFeatureEnabled)
-                        {
-                            juce::AlertWindow::showMessageBoxAsync(
-                                juce::MessageBoxIconType::WarningIcon,
-                                "Plugin Hosting Unavailable",
-                                PluginHostingProductPolicyCore::kSandboxDisabledMessage);
-                            return;
-                        }
-                        int slotIndex = safePanel->chain_->appendPlugin(
-                            option.description, insertOptions,
-                            safePanel->scanner_.getFormatManager(), err);
-                        safePanel->rebuildSlots();
-
-                        if (slotIndex >= 0 && safePanel)
-                            safePanel->openSlotEditor(slotIndex);
-                    }
-                    else
-                    {
-                        juce::AlertWindow::showMessageBoxAsync(
-                            juce::MessageBoxIconType::InfoIcon, "No Track Selected",
-                            "Select a track first to add effects.");
-                        return;
-                    }
-                    if (err.isNotEmpty())
-                        juce::AlertWindow::showMessageBoxAsync(
-                            juce::MessageBoxIconType::WarningIcon, "Error", err);
-                });
-        }
     };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MixerPluginSidePanel)

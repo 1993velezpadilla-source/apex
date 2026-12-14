@@ -31,8 +31,8 @@ if (-not (Test-Path -LiteralPath $testExe -PathType Leaf)) {
 # All three suites are existing REAL APEX host tests. New TuneLive assertions:
 #  - scanner cache/browser fourth intrinsic plugin
 #  - actual track PluginChain insert -> AudioPluginFormatManager
-#  - all 11 ID-based automation bindings, linked wet audio, DAW track state
-#  - exact 40ms PDC, independent reopen, existing G10/C4/EQ compatibility.
+#  - all eight Evo 6 ID-based automation bindings, linked wet audio, DAW track state
+#  - exact 25ms Evo 6 PDC at 48kHz, independent reopen, existing G10/C4/EQ compatibility.
 # No VST3 test fixture is referenced by any of these focused suites.
 $names = @('G10.Format.Host','C4.FormatHost','ParametricEQ.FormatHost')
 foreach ($name in $names) {

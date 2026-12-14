@@ -216,6 +216,7 @@
               file="Source/ProjectCore/AutosavePublicationAuthority.h"/>
       </GROUP>
       <GROUP id="{A1A1A1A1-0000-0000-0000-000000000016}" name="AudioEngineCore">
+        <FILE id="AUDIO_IMPORT_FORMATS_CPP" name="AudioImportFormatsCore.cpp" compile="1" resource="0" file="Source/AudioEngineCore/AudioImportFormatsCore.cpp"/>
         <FILE id="AE_H001" name="AudioEngine.h" compile="0" resource="0"
               file="Source/AudioEngineCore/AudioEngine.h"/>
       </GROUP>

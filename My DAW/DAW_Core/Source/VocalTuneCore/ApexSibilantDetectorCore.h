@@ -18,8 +18,7 @@
 //
 //   We emit ApexSibilantRegion ranges that the render core will use to
 //   blend rendered audio with dry source audio (raised-cosine crossfades).
-//   We also mark any *voiced* notes that fall partially inside a sibilant
-//   region with sibilantProtected = true so they pass through too.
+//   Only notes fully inside a detected consonant are protected as a whole.
 // =============================================================================
 
 #pragma once
@@ -55,9 +54,7 @@ public:
         return detect(analysis, Params{});
     }
 
-    // Mark voiced notes that overlap any sibilant region.
-    // After this call, those notes have sibilantProtected = true and the
-    // render core will pass them through dry.
+    // Refresh whole-note protection from the time-ordered regions returned by detect().
     static void markOverlappingNotes (std::vector<ApexTuneNote>& notes,
                                       const std::vector<ApexSibilantRegion>& regions);
 };

@@ -104,6 +104,13 @@ namespace
         t.setProperty (propGainDb,       (double) n.gainDb,                         nullptr);
         t.setProperty (propVoiced,       n.voiced,                                  nullptr);
         t.setProperty (propSibilantProt, n.sibilantProtected,                       nullptr);
+        for (const auto& [sample, semitones] : n.pitchAnchors)
+        {
+            juce::ValueTree anchor("PitchAnchor");
+            anchor.setProperty("sample", (juce::int64)sample, nullptr);
+            anchor.setProperty("semitones", semitones, nullptr);
+            t.appendChild(anchor, nullptr);
+        }
         return t;
     }
 
@@ -127,6 +134,15 @@ namespace
         out.voiced            = readBool   (t, propVoiced,       defaults.voiced);
         out.sibilantProtected = readBool   (t, propSibilantProt, defaults.sibilantProtected);
 
+        for (const auto& anchor : t)
+        {
+            if (!anchor.hasType("PitchAnchor")) continue;
+            const auto sample = readInt64(anchor, "sample", -1);
+            const auto amount = readFloat(anchor, "semitones", 0);
+            if (sample >= 0 && std::isfinite(amount))
+                out.pitchAnchors[sample] = juce::jlimit(-12.f, 12.f, amount);
+        }
+
         // Sanity: endSample must be >= startSample. If not, mark unvoiced/zero-length.
         if (out.endSample < out.startSample) out.endSample = out.startSample;
 
@@ -144,6 +160,7 @@ juce::ValueTree ApexTuneProjectStateCore::toValueTree (const ApexTuneClipState& 
     tree.setProperty (propSourceFile,    state.sourceFile.getFullPathName(),    nullptr);
     tree.setProperty (propScaleRoot,     state.scaleRoot,                       nullptr);
     tree.setProperty (propScaleType,     state.scaleType,                       nullptr);
+    tree.setProperty ("useOriginalAudio", state.useOriginalAudio, nullptr);
     tree.setProperty (propAnalyzed,      state.analyzed,                        nullptr);
     tree.setProperty (propAnalysisVer,   state.analysisVersion,                 nullptr);
     tree.setProperty (propRenderVer,     state.renderVersion,                   nullptr);
@@ -185,6 +202,7 @@ bool ApexTuneProjectStateCore::fromValueTree (const juce::ValueTree& tree,
 
     out.scaleRoot       = readString (tree, propScaleRoot,   defaults.scaleRoot);
     out.scaleType       = readString (tree, propScaleType,   defaults.scaleType);
+    out.useOriginalAudio = readBool(tree, "useOriginalAudio", false);
     out.analyzed        = readBool   (tree, propAnalyzed,    defaults.analyzed);
     out.analysisVersion = readInt    (tree, propAnalysisVer, defaults.analysisVersion);
     out.renderVersion   = readInt    (tree, propRenderVer,   defaults.renderVersion);

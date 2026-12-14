@@ -4,6 +4,7 @@
 #include "../../../Source/TrackCore/TrackPlaylistCompCore.h"
 #include "ArrangementViewCore.h"
 #include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
+#include "../../../Source/UICore/AutomationPointVisual.h"
 #include "../../../Source/CommandCore/GeneralCommands.h"
 #include "TouchNavigationMath.h"
 #include "ArrangementHorizontalRingCore.h"
@@ -693,6 +694,10 @@ namespace ArrangementEditor
         m_propertiesWindow = std::make_unique<ClipPropertiesWindowCore>();
         m_propertiesWindow->setEngineSampleRate (m_engineSampleRate);
 
+        m_ruler.onLoopRegionChanged = [this](double start, double end)
+        {
+            if (onLoopRangeEdited) onLoopRangeEdited(start, end);
+        };
         m_ruler.onPlayheadMoved = [this](double timeSeconds)
         {
             setPlayheadPosition(timeSeconds);
@@ -2033,8 +2038,7 @@ namespace ArrangementEditor
                 path.lineTo(x, y);
             }
 
-            g.setColour(colour.withAlpha(0.95f));
-            g.fillEllipse(x - 3.0f, y - 3.0f, 6.0f, 6.0f);
+            DAW::drawAutomationPoint(g, x, y, colour);
         }
 
         if (!started)
@@ -2115,13 +2119,8 @@ namespace ArrangementEditor
             g.setColour(colour.withAlpha(0.95f));
             g.strokePath(path, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-            g.setColour(juce::Colours::black.withAlpha(0.65f));
             for (auto p : visiblePoints)
-                g.fillEllipse(p.x - 4.0f, p.y - 4.0f, 8.0f, 8.0f);
-
-            g.setColour(colour.brighter(0.35f));
-            for (auto p : visiblePoints)
-                g.drawEllipse(p.x - 3.5f, p.y - 3.5f, 7.0f, 7.0f, 1.5f);
+                DAW::drawAutomationPoint(g, p.x, p.y, colour.brighter(0.35f));
         }
     }
 
@@ -2635,9 +2634,10 @@ namespace ArrangementEditor
             onZoomPresented();
     }
 
-    void ArrangementViewCore::setCompactPhoneHeader(bool compact)
+    void ArrangementViewCore::setCompactPhoneHeader(bool compact, bool landscape)
     {
-        if (m_compactPhoneHeader == compact) return;
+        if (m_compactPhoneHeader == compact && m_landscapePhoneHeader == landscape) return;
+        m_landscapePhoneHeader = landscape;
         m_compactPhoneHeader = compact;
         updatePinnedViewportControls(true);
         m_clipVisibilityGuard = {};
@@ -2656,8 +2656,8 @@ namespace ArrangementEditor
         }();
 
         int w = getWidth();
-        const int toolbarH = DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
-        const int rulerH = DAW::mobile::arrangementRulerHeight(m_compactPhoneHeader);
+        const int toolbarH = DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader, m_landscapePhoneHeader);
+        const int rulerH = DAW::mobile::arrangementRulerHeight(m_compactPhoneHeader, m_landscapePhoneHeader);
 
         // This is an explicit occlusion boundary for all scrollable content.
         // It moves with the pinned controls in content coordinates, therefore
@@ -3773,6 +3773,9 @@ namespace ArrangementEditor
     void ArrangementViewCore::activeToolChanged(EditorTool newTool)
     {
         cancelOutstandingClipEdits();
+        for (const auto& entry : m_automationContainers)
+            if (entry.second)
+                entry.second->setPointTools(newTool == EditorTool::Draw, newTool == EditorTool::Eraser);
         DBG("[ArrangementView] Active tool changed to: " << toolName(newTool));
         setMouseCursorForActiveTool();
         repaint();
@@ -3850,7 +3853,7 @@ namespace ArrangementEditor
 
         // Pinned controls are never lane edit targets, even after vertical scrolling.
         const int stripTop = m_viewportScrollY;
-        const int stripBottom = stripTop + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
+        const int stripBottom = stripTop + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader, m_landscapePhoneHeader);
         if (m_viewOnlyBtnBounds.contains(e.getPosition()))
         {
             toggleViewOnly();
@@ -3899,7 +3902,7 @@ namespace ArrangementEditor
                         const float yTop = (float)getLaneTopForIndex(trackIndex);
                         const auto laneBounds = juce::Rectangle<float>(0.0f, yTop, (float)getWidth(), (float)trackH).reduced(0.0f, 7.0f);
 
-                        if (laneBounds.contains(e.position))
+                        if (laneBounds.contains(e.position) && e.getNumberOfClicks() == 2)
                         {
                             const float normalised = 1.0f - ((e.position.y - laneBounds.getY()) / juce::jmax(1.0f, laneBounds.getHeight()));
                             const double timeSeconds = juce::jmax(0.0, screenXToTime(e.x));
@@ -4135,7 +4138,7 @@ namespace ArrangementEditor
         // below and is still active.
         {
             const int stripTop = m_viewportScrollY;
-            const int stripBottom = m_viewportScrollY + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader);
+            const int stripBottom = m_viewportScrollY + DAW::mobile::arrangementToolbarHeight(m_compactPhoneHeader, m_landscapePhoneHeader);
             if (e.getPosition().y >= stripTop && e.getPosition().y < stripBottom
                 && !m_drag.active && !m_drag.pending)
                 return;
@@ -5680,7 +5683,7 @@ namespace ArrangementEditor
 
     int ArrangementViewCore::arrangementContentTop() const
     {
-        return DAW::mobile::arrangementHeaderHeight(m_compactPhoneHeader);
+        return DAW::mobile::arrangementHeaderHeight(m_compactPhoneHeader, m_landscapePhoneHeader);
     }
 
     int ArrangementViewCore::computeClampedDragAnchorX() const
@@ -6424,6 +6427,7 @@ namespace ArrangementEditor
                 m_automationManager->addPoint(trackId, param, first, 0.0f);
                 m_automationManager->addPoint(trackId, param, start, 0.0f);
                 m_automationManager->addPoint(trackId, param, last, 1.0f);
+                showAutomationLane(trackId, param);
             }
             repaint();
         };
@@ -6540,18 +6544,6 @@ namespace ArrangementEditor
         {
             return c != nullptr && isClipPeakNormalized(c->id);
         };
-
-        // PopupMenu is asynchronous; never dereference its retained raw clip
-        // pointer after the menu has been displayed.
-        const auto voiceCleanerClipId = clip->id;
-        cb.voiceCleaner = !m_voiceCleanerBusy
-            ? std::function<void(ArrangementClipModel*)>(
-                [this, voiceCleanerClipId](ArrangementClipModel*)
-                {
-                    if (auto* stillPresent = m_clipState.findClip(voiceCleanerClipId))
-                        onClipVoiceCleaner(stillPresent);
-                })
-            : std::function<void(ArrangementClipModel*)>{};
 
         ClipContextMenuCore::show(clip, screenPos, cb, fs, this);
     }
@@ -7511,7 +7503,8 @@ namespace ArrangementEditor
 
         const juce::String engineClipId = mapped->second;
         return containerIt->second->hasLane(DAW::AutomationLaneCore::makeClipPitchParameterId(engineClipId))
-            || containerIt->second->hasLane(DAW::AutomationLaneCore::makeClipStretchParameterId(engineClipId));
+            || containerIt->second->hasLane(DAW::AutomationLaneCore::makeClipStretchParameterId(engineClipId))
+            || containerIt->second->hasLane(DAW::AutomationLaneCore::makeClipTapeStopParameterId(engineClipId));
     }
 
     void ArrangementViewCore::setPresetCurveVisible(const ArrangementClipModel* clip, bool visible)
@@ -7552,6 +7545,7 @@ namespace ArrangementEditor
 
         applyToLane(DAW::AutomationLaneCore::makeClipPitchParameterId(engineClipId));
         applyToLane(DAW::AutomationLaneCore::makeClipStretchParameterId(engineClipId));
+        applyToLane(DAW::AutomationLaneCore::makeClipTapeStopParameterId(engineClipId));
     }
 
     void ArrangementViewCore::togglePresetCurveVisibility(const ArrangementClipModel* clip)
@@ -10486,6 +10480,8 @@ void ArrangementViewCore::updateAutomationLayout(bool restack)
         container->setBounds(laneBounds.getX(), y, laneBounds.getWidth(), height);
         if (restack)
             container->toFront(false);
+        const auto tool = m_toolState.getActiveTool();
+        container->setPointTools(tool == EditorTool::Draw, tool == EditorTool::Eraser);
         container->setSamplesPerPixel(juce::jmax(1.0, m_engineSampleRate / juce::jmax(1.0, m_zoom.getPixelsPerSecond())));
         container->setZoomLevel(m_zoom.getPixelsPerSecond());
         container->setSampleRate(m_engineSampleRate);
