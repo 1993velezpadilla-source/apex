@@ -11,6 +11,39 @@
 namespace apex { namespace vocaltune {
 
 // -----------------------------------------------------------------------------
+void ApexTuneToolBarComponent::ScaleChoice::showPopup()
+{
+    auto* parent = findParentComponentOfClass<ApexTuneToolBarComponent>();
+    if (!parent || !parent->getParentComponent()) return;
+    auto* editor = parent->getParentComponent();
+    const bool roots = getNumItems() == 12;
+    const int columns = roots ? 4 : 3;
+    const int rows = (getNumItems() + columns - 1) / columns;
+    const int w = juce::jmin(roots ? 204 : 342, editor->getWidth() - 30) / columns;
+    const int h = juce::jlimit(22, 36, (editor->getHeight() - 52) / rows);
+    class Grid final : public juce::Component
+    {
+    public:
+        juce::OwnedArray<juce::TextButton> cells;
+    };
+    auto grid = std::make_unique<Grid>();
+    grid->setSize(columns*w, rows*h);
+    for (int i = 0; i < getNumItems(); ++i)
+    {
+        const int id = getItemId(i);
+        const auto label = getItemText(i).replace("Pentatonic", " pent.").replace("Minor", " minor").trim();
+        auto* cell = grid->cells.add(new juce::TextButton(roots || getItemText(i)=="Minor" ? getItemText(i) : label));
+        cell->setColour(juce::TextButton::buttonColourId, juce::Colour(id == getSelectedId() ? 0xff754867 : 0xff33273f));
+        cell->setBounds((i%columns)*w+1,(i/columns)*h+1,w-2,h-2);
+        cell->onClick = [safe=juce::Component::SafePointer<ScaleChoice>(this), cell, id] {
+            if (auto* box = cell->findParentComponentOfClass<juce::CallOutBox>()) box->dismiss();
+            if (safe) safe->setSelectedId(id, juce::sendNotificationSync);
+        };
+        grid->addAndMakeVisible(cell);
+    }
+    juce::CallOutBox::launchAsynchronously(std::move(grid), editor->getLocalArea(this, getLocalBounds()), editor);
+}
+
 ApexTuneToolBarComponent::ApexTuneToolBarComponent()
 {
     styleParameter (correctionSlider_, 0.0,   1.0,  1.0,   {});
@@ -213,7 +246,7 @@ void ApexTuneToolBarComponent::resized()
     rootBox_.setTitle("Scale root");
     scaleBox_.setTitle("Pitch scale");
     rootBox_.setBounds(lower.removeFromLeft(juce::jmin(72,lower.getWidth()/3)).reduced(2,1));
-    scaleBox_.setBounds(lower.reduced(2,1));
+    scaleBox_.setBounds(lower.removeFromLeft(juce::jmin(138, lower.getWidth())).reduced(2,1));
 }
 
 // -----------------------------------------------------------------------------

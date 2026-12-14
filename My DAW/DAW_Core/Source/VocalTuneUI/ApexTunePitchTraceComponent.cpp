@@ -936,7 +936,10 @@ void ApexTunePitchTraceComponent::paintRuler(juce::Graphics& g)
         const int x = juce::roundToInt(sampleToX(std::llround(t*sourceSr_)));
         g.setColour(juce::Colour(0xff777080)); g.drawVerticalLine(x,rulerHeight-7,rulerHeight);
         g.setColour(juce::Colour(0xffd7cedf));
-        g.drawText(juce::String(t,step < .1 ? 2 : step < 1 ? 1 : 0)+"s", x+4,3,68,18,juce::Justification::centredLeft);
+        const double display = rulerMap_.length > 0
+            ? rulerStartSeconds_ + (rulerMap_.toProject(std::llround(t*sourceSr_),true)-rulerMap_.projectStart)
+                * rulerDuration_/rulerMap_.length : t;
+        g.drawText(juce::String(display,rulerMap_.length > 0 ? 2 : step < .1 ? 2 : step < 1 ? 1 : 0)+"s", x+4,3,68,18,juce::Justification::centredLeft);
     }
     if (playheadSample_ >= 0)
     {
@@ -976,6 +979,8 @@ void ApexTunePitchTraceComponent::mouseDown (const juce::MouseEvent& e)
 
 void ApexTunePitchTraceComponent::beginPointerEdit(const juce::MouseEvent& e, bool touch)
 {
+    editStartSample_ = xToSample(e.position.x);
+    lastEdgeStep_ = 0;
     tappedNote_ = pendingTouchTrim_ = -1;
     if (e.position.y < rulerHeight && sourceLen_ > 0)
     {
@@ -1163,7 +1168,7 @@ void ApexTunePitchTraceComponent::beginPointerEdit(const juce::MouseEvent& e, bo
             dragStartNoteStarts_.push_back (state_->notes[(size_t) selected].startSample);
             dragStartNoteEnds_.push_back (state_->notes[(size_t) selected].endSample);
         }
-    timeDragStartX_ = e.position.x;
+
 
     if (onNoteSelected) onNoteSelected (selectedNoteIndex_);
     repaint();
@@ -1174,6 +1179,35 @@ void ApexTunePitchTraceComponent::mouseDrag (const juce::MouseEvent& e)
 {
     if (e.source.isTouch() && touchDrag(e.source.getIndex(), e.position)) return;
     dragPointerEdit(e, e.source.isTouch());
+}
+
+void ApexTunePitchTraceComponent::scrollAtDragEdge(const juce::MouseEvent& e)
+{
+    if (pinchActive_ || e.getDistanceFromDragStart() < 5) return;
+    const bool pitch = dragMode_ == DragMode::NotePitch;
+    const bool time = dragMode_ == DragMode::NoteTime || dragMode_ == DragMode::TrimLeft || dragMode_ == DragMode::TrimRight;
+    if (!pitch && !time) return;
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (now - lastEdgeStep_ < 48.) return;
+    const auto edge = [](float pos, float begin, float end) {
+        const float margin = juce::jmin(30.f, (end-begin)*.16f);
+        if (margin <= 0) return 0.f;
+        return juce::jlimit(-1.f,1.f,(pos-begin-margin)/margin)
+             * (pos < begin+margin ? 1.f : 0.f)
+             + juce::jlimit(0.f,1.f,(pos-end+margin)/margin);
+    };
+    const float x = edge(e.position.x, 0, (float)getWidth());
+    const float y = edge(e.position.y, (float)rulerHeight, (float)getHeight()-8);
+    if (x == 0 && y == 0) return;
+    lastEdgeStep_ = now;
+    beginDragAutoRepeat(50);
+    const float span = viewEndFrac_ - viewStartFrac_;
+    viewStartFrac_ = juce::jlimit(0.f, juce::jmax(0.f,1.f-span), viewStartFrac_ + span*.032f*x);
+    viewEndFrac_ = viewStartFrac_ + span;
+    const int rows = highMidi_ - lowMidi_ + 1;
+    const int low = juce::jlimit(0,128-rows,lowMidi_ + (y<0 ? 1 : y>0 ? -1 : 0));
+    if (low != lowMidi_) setMidiRange(low, low+rows-1);
+    repaint();
 }
 
 void ApexTunePitchTraceComponent::dragPointerEdit(const juce::MouseEvent& e, bool touch)
@@ -1192,6 +1226,13 @@ void ApexTunePitchTraceComponent::dragPointerEdit(const juce::MouseEvent& e, boo
         }
         pendingTouchTrim_ = -1;
     }
+    if (touch && dragMode_ == DragMode::NotePitch && !dragUndoStarted_)
+    {
+        const auto travel = e.position - e.mouseDownPosition;
+        if (std::abs(travel.x) >= 8 && std::abs(travel.x) > 1.5f * std::abs(travel.y))
+            dragMode_ = DragMode::NoteTime;
+    }
+    scrollAtDragEdge(e);
     if (dragMode_ == DragMode::Ruler)
     {
         if (std::abs(e.position.x-e.mouseDownPosition.x) >= 6.f) rulerEnd_ = xToSample(e.position.x);
@@ -1263,7 +1304,7 @@ void ApexTunePitchTraceComponent::dragPointerEdit(const juce::MouseEvent& e, boo
         if (state_ == nullptr || trimNoteIndex_ < 0 || trimNoteIndex_ >= (int) state_->notes.size()) return;
         auto& note = state_->notes[(size_t) trimNoteIndex_];
         const float dx = e.position.x - trimStartX_;
-        const int64_t deltaSamples = xToSample (std::max (0.0f, trimStartX_ + dx)) - xToSample (trimStartX_);
+        const int64_t deltaSamples = xToSample (std::max (0.0f, trimStartX_ + dx)) - editStartSample_;
 
         if (dragMode_ == DragMode::TrimLeft)
         {
@@ -1301,7 +1342,7 @@ void ApexTunePitchTraceComponent::dragPointerEdit(const juce::MouseEvent& e, boo
     if (dragMode_ == DragMode::NoteTime)
     {
         bool changed = false;
-        const int64_t deltaSamples = xToSample (e.position.x) - xToSample (timeDragStartX_);
+        const int64_t deltaSamples = xToSample (e.position.x) - editStartSample_;
         if (selectedNoteIndices_.empty()) selectSingleNote (draggedNoteIndex_);
         for (size_t i = 0; i < selectedNoteIndices_.size(); ++i)
         {

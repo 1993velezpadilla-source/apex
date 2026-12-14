@@ -33,6 +33,10 @@ public:
 
     // ---- State / data injection (editor does NOT own these) ----------------
     void closeEditor();
+    void setProjectTime(const TuneTimeline& map,double start,double length)
+    {
+        pitchTrace_->setProjectTime(map,start,length);
+    }
     void setClipState   (ApexTuneClipState* state);
     void setOriginalNotes(std::vector<ApexTuneNote> notes) { originalNotes_ = std::move(notes); }
     void setAnalysis    (const ApexTuneAnalysis* analysis);

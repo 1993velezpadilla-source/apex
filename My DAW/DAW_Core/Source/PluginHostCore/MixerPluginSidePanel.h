@@ -1036,7 +1036,7 @@ private:
             row->format = "Clip";
             row->manufacturer = label;
             row->bypassed = bypass;
-            row->onOpen = [this, id] { tuneIntegration->openEditorForClip(id); };
+            row->onOpen = [this] { if (track_ && onOpenVocalTune) onOpenVocalTune(track_->getID()); };
             row->onToggleBypass = [this, id] { tuneIntegration->toggleEffectBypass(id); };
             row->onRemove = [this, id] { tuneIntegration->removeEffect(id); };
             row->repaint();

@@ -93,8 +93,12 @@ private:
     juce::Label  rootLabel_;
     juce::Label  scaleLabel_;
 
-    juce::ComboBox rootBox_;
-    juce::ComboBox scaleBox_;
+    class ScaleChoice : public juce::ComboBox
+    {
+    public:
+        void showPopup() override;
+    };
+    ScaleChoice rootBox_, scaleBox_;
 
     juce::TextButton   snapButton_   { "Snap" };
     juce::TextButton   renderButton_ { "Render" };

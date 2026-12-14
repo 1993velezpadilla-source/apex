@@ -6038,31 +6038,21 @@ void MainComponent::syncFolderCollapseState()
 void MainComponent::chooseVocalTuneClip(const DAW::TrackID& track)
 {
     const auto selected = appCore_.getState().selectedClipID.getValue().toString();
-    juce::StringArray ids;
-    std::vector<DAW::UI::ApexSelectionSheet::Choice> choices;
+    std::vector<apex::vocaltune::TuneTrackClip> takes;
+    const double rate = appCore_.getCurrentSampleRate();
+    if (rate <= 0) return;
     for (auto* clip : appCore_.getClipManager().getClipsOnTrack(track))
-    {
-        if (dynamic_cast<DAW::AudioClip*>(clip) == nullptr) continue;
-        if (clip->getID() == selected) { openVocalTuneForSelectedClip(); return; }
-        ids.add(clip->getID());
-        choices.push_back({ids.size(), clip->getName(), static_cast<DAW::AudioClip*>(clip)->getSourceFile().getFileName(), true});
-    }
-    if (ids.isEmpty())
+        if (auto* audio = dynamic_cast<DAW::AudioClip*>(clip))
+            takes.push_back({audio->getID(), audio->getName(), audio->getStartPosition()/rate,
+                             audio->getProcessedTimelineLength()/rate});
+    if (takes.empty())
     {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
-            "APEX Vocal Tune", "Select a track with a recorded or imported vocal clip.");
+            "APEX Vocal Tune", "Record or import a vocal clip on this track.");
         return;
     }
-    auto open = [safe = juce::Component::SafePointer<MainComponent>(this), ids, track](int id)
-    {
-        if (!safe || id < 1 || id > ids.size()) return;
-        auto* clip = safe->appCore_.getClipManager().getClip(ids[id - 1]);
-        if (!clip || clip->getTrackID() != track) return;
-        safe->appCore_.getState().selectedClipID.setValue(clip->getID());
-        safe->openVocalTuneForSelectedClip();
-    };
-    if (ids.size() == 1) open(1);
-    else DAW::UI::ApexSelectionSheet::show(*this, "Choose vocal clip", std::move(choices), std::move(open));
+    if (auto* integration = appCore_.getVocalTuneIntegrationPtr())
+        integration->openEditorForTrack(track, std::move(takes), selected);
 }
 
 void MainComponent::openVocalTuneForSelectedClip()

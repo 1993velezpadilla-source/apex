@@ -79,6 +79,7 @@ public:
     //  one editor opens.
     // -------------------------------------------------------------------------
     void openEditorForClip (const juce::String& clipId);
+    void openEditorForTrack(const juce::String& trackId, std::vector<TuneTrackClip>, const juce::String& selected);
 
     // -------------------------------------------------------------------------
     //  Entry point [3]: playback / export wants the clip's audio.
@@ -165,6 +166,10 @@ private:
         std::uint64_t generation = 0;
         std::uint64_t renderTicket = 0;
         bool analysisPending = false;
+        std::function<bool()> pendingEditorWanted; // read and written on message thread
+        std::shared_ptr<const ApexTuneAnalysis> detected;
+        juce::File detectedFile;
+        int64_t detectedSize = 0, detectedTime = 0;
         std::shared_ptr<const std::vector<float>> tunedAudio;   // last render output (shared ownership)
         double              tunedSampleRate = 0.0;
         int                 cachedRenderVersion = -1;
@@ -208,8 +213,10 @@ private:
     ClipRecord* findRecord         (const juce::String& clipId);
     const ClipRecord* findRecord   (const juce::String& clipId) const;
 
-    void runAnalysisJob   (const juce::String& clipId);
-    void presentEditor    (const juce::String& clipId,
+    using SessionReady = std::function<void(std::unique_ptr<ApexTuneSessionCore>)>;
+    std::unordered_map<juce::String, juce::Component::SafePointer<juce::Component>> trackWindows_;
+    void runAnalysisJob(const juce::String& clipId, SessionReady ready = {}, std::function<bool()> wanted = {});
+    std::unique_ptr<ApexTuneSessionCore> makeSession(const juce::String& clipId,
                            ApexTuneAudioPayload payload,
                            ApexTuneAnalysis     analysis,
                            std::vector<ApexTuneNote>        notes,

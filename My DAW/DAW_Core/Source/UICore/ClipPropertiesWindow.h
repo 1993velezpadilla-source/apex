@@ -1080,7 +1080,7 @@ public:
         fxFloatingPanel_->onAddPluginClicked = [this] { showAddPluginMenu(); };
         fxFloatingPanel_->onOpenPlugin = [this](const juce::String& instanceId)
         {
-            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->openEditorForClip(clip_->getID()); return; }
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { openClipVocalTune(); return; }
             if (clip_ && onOpenActiveClipRegionPlugin)
                 onOpenActiveClipRegionPlugin(*clip_, instanceId);
         };
@@ -1422,7 +1422,7 @@ private:
         activeListModel_.rows = &activePlugins_;
         activeListModel_.onOpen = [this](const juce::String& instanceId)
         {
-            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->openEditorForClip(clip_->getID()); return; }
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { openClipVocalTune(); return; }
             if (clip_ && onOpenActiveClipRegionPlugin) onOpenActiveClipRegionPlugin(*clip_, instanceId);
         };
         activeListModel_.onToggleBypass = [this](const juce::String& instanceId)
@@ -1778,6 +1778,15 @@ private:
         }
     }
 
+    void openClipVocalTune()
+    {
+        if (!clip_) return;
+        hideFxFloatingPanel();
+        if (fxFloatingPanel_) fxFloatingPanel_->setVisible(false);
+        if (onOpenVocalTune) onOpenVocalTune(clip_->getID());
+        else if (tuneIntegration) tuneIntegration->openEditorForClip(clip_->getID());
+    }
+
     void hideFxFloatingPanel()
     {
         if (fxFloatingPanel_)
@@ -1852,7 +1861,13 @@ private:
         auto animatedPanelPos = juce::Point<int>((int) std::round(fxPanelSpringPos_.x),
                                                 (int) std::round(fxPanelSpringPos_.y));
 
-        fxFloatingPanel_->setTopLeftPosition(animatedPanelPos);
+        auto available = topLevel->getLocalBounds().reduced(4);
+        if (auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect(btnBounds))
+            available = available.getIntersection(topLevel->getLocalArea(nullptr, display->userArea));
+        if (available.isEmpty()) return;
+        auto fitted = fxFloatingPanel_->getBounds().withPosition(animatedPanelPos).constrainedWithin(available);
+        fxFloatingPanel_->setBounds(fitted);
+        animatedPanelPos = fitted.getPosition();
         if (fxCableOverlay_)
         {
             fxCableOverlay_->setBounds(topLevel->getLocalBounds());
@@ -2513,7 +2528,7 @@ private:
             openVocal = [safe, id = clip_->getID()]
             {
                 if (safe && safe->clip_ && safe->clip_->getID() == id)
-                    safe->onOpenVocalTune(id);
+                    safe->openClipVocalTune();
             };
         DAW::PluginPickerSheet::show(*this,catalog,[safe,expectedClip](const juce::PluginDescription& description){
             if(!safe||safe->clip_!=expectedClip||!safe->onOpenClipRegionPlugin)return;

@@ -57,6 +57,12 @@ struct TuneTimeline
 };
 using TuneLoopRange = std::pair<int64_t, int64_t>;
 
+struct TuneTrackClip
+{
+    juce::String id, name;
+    double startSeconds = 0, durationSeconds = 0;
+};
+
 struct ApexTuneAudioPayload
 {
     std::vector<float> samples;       // mono, -1..+1
@@ -127,6 +133,12 @@ public:
     //  a negative value hides the editor playhead.
     // -------------------------------------------------------------------------
     virtual void closeForShutdown() {}
+    virtual void dismissEditor(juce::Component& child)
+    {
+        if (auto* window = child.findParentComponentOfClass<juce::DialogWindow>()) window->closeButtonPressed();
+    }
+    virtual TuneTimeline timeline(const juce::String&, double, int64_t) const { return {}; }
+
     virtual void transportCommand(TuneTransport) {}
     virtual void audition(const std::shared_ptr<const std::vector<float>>&, double,
                           const ApexTuneNote&, bool) {}

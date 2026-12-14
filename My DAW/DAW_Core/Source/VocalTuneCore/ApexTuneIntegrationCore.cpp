@@ -7,6 +7,7 @@
 
 #include "ApexTuneIntegrationCore.h"
 #include "ApexTuneSessionCore.h"
+#include "../VocalTuneUI/ApexTuneTrackView.h"
 
 #include "ApexPitchDetectionCore.h"
 #include "ApexNoteSegmentationCore.h"
@@ -113,11 +114,17 @@ ApexTuneIntegrationCore::findRecord (const juce::String& clipId) const
 // -----------------------------------------------------------------------------
 void ApexTuneIntegrationCore::openEditorForClip (const juce::String& clipId)
 {
-    // If a session is already open for this clip, ignore (idempotent).
+    juce::Component::SafePointer<ApexTuneEditorComponent> active;
     {
-        std::lock_guard<std::mutex> lock (recordsMutex_);
-        auto* rec = findRecord (clipId);
-        if (rec != nullptr && (rec->activeSession != nullptr || rec->analysisPending)) return;
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        if (auto* rec=findRecord(clipId))
+            if (rec->activeSession) active=&rec->activeSession->getEditor();
+    }
+    if (active)
+    {
+        if (auto* track=active->findParentComponentOfClass<ApexTuneTrackView>()) track->focusClip(clipId);
+        active->getTopLevelComponent()->toFront(true);
+        return;
     }
 
     // Schedule analysis on a worker; presentEditor() runs on the message
@@ -126,67 +133,133 @@ void ApexTuneIntegrationCore::openEditorForClip (const juce::String& clipId)
 }
 
 // -----------------------------------------------------------------------------
-void ApexTuneIntegrationCore::runAnalysisJob (const juce::String& clipId)
+void ApexTuneIntegrationCore::openEditorForTrack(const juce::String& trackId, std::vector<TuneTrackClip> takes,
+                                                  const juce::String& selected)
 {
-    std::uint64_t generation;
+    if (takes.empty()) return;
+    auto& existing = trackWindows_[trackId];
+    if (existing)
+    {
+        existing->getTopLevelComponent()->toFront(true);
+        if (auto* track=dynamic_cast<ApexTuneTrackView*>(existing.getComponent())) track->focusClip(selected);
+        return;
+    }
+    std::stable_sort(takes.begin(), takes.end(), [](const auto& a, const auto& b) { return a.startSeconds < b.startSeconds; });
+    auto view = std::make_unique<ApexTuneTrackView>(takes, selected);
+    juce::Component::SafePointer<ApexTuneTrackView> safe(view.get());
+    int newCount=0;
+    for (const auto& take : takes) if (!hasEditingState(take.id)) ++newCount;
+    view->setNewCount(newCount);
+    existing = view.get();
+    view->dismiss = [this,safe] { if (safe) adapter_.dismissEditor(*safe); };
+    adapter_.showEditorWindow(std::move(view), "Vocal Tune");
+    for (size_t i=0; safe && i<takes.size(); ++i)
+    {
+        const auto take = takes[i];
+        runAnalysisJob(take.id, [this,safe,i,take](std::unique_ptr<ApexTuneSessionCore> session) {
+            if (!safe) return;
+            TuneTimeline map;
+            if (session)
+            {
+                auto& editor = session->getEditor();
+                editor.onCloseEditor = [safe] { if (safe && safe->dismiss) safe->dismiss(); };
+                map = adapter_.timeline(take.id,session->getSampleRate(),(int64_t)session->getMono().size());
+                if (map.length > 0 && take.durationSeconds > 0)
+                    editor.setProjectTime(map,take.startSeconds,take.durationSeconds);
+            }
+            safe->received(i,std::move(session),map);
+        }, [safe] { return safe != nullptr; });
+    }
+}
+
+void ApexTuneIntegrationCore::runAnalysisJob(const juce::String& clipId, SessionReady ready, std::function<bool()> wanted)
+{
+    std::uint64_t generation = 0;
     {
         std::lock_guard<std::mutex> lock(recordsMutex_);
         auto& rec=getOrCreateRecord(clipId);
-        if(rec.analysisPending || rec.activeSession) return;
-        rec.analysisPending=true;
-        generation=rec.generation;
-    }
-    adapter_.scheduleBackgroundJob ([this, clipId, generation]
-    {
-        // ---- Worker thread -----------------------------------------------
-        auto payload = adapter_.loadClipMonoAudio (clipId);
-        if (payload.samples.empty() || payload.sampleRate <= 0.0)
+        if (rec.analysisPending && rec.pendingEditorWanted && !rec.pendingEditorWanted())
         {
-            adapter_.postToMessageThread ([this, clipId, generation]
-            {
-                {
-                    std::lock_guard<std::mutex> lock(recordsMutex_);
-                    auto* rec=findRecord(clipId);
-                    if(!rec || rec->generation!=generation || !rec->analysisPending) return;
-                    rec->analysisPending=false;
-                }
-                adapter_.showError ("Vocal Tune",
-                                    "Could not load audio for clip " + clipId);
-            });
-            return;
+            rec.generation=nextGeneration_++;
+            rec.analysisPending=false;
         }
-
-        auto analysis  = ApexPitchDetectionCore::analyzeOffline
-                            (payload.samples.data(), (int) payload.samples.size(),
-                             payload.sampleRate);
+        if (!rec.analysisPending && !rec.activeSession)
+        {
+            rec.analysisPending=true;
+            rec.pendingEditorWanted=wanted;
+            generation=rec.generation;
+        }
+    }
+    if (!generation) { if (ready) ready(nullptr); return; }
+    adapter_.scheduleBackgroundJob ([this, clipId, generation, ready, wanted]
+    {
+        auto payload = adapter_.loadClipMonoAudio(clipId);
+        const bool valid = !payload.samples.empty() && payload.sampleRate > 0;
+        const auto fileSize = payload.sourceFile.getSize();
+        const auto modified = payload.sourceFile.getLastModificationTime().toMilliseconds();
+        std::shared_ptr<const ApexTuneAnalysis> cached;
+        {
+            std::lock_guard<std::mutex> lock(recordsMutex_);
+            if (auto* rec=findRecord(clipId))
+                if (rec->generation==generation && rec->detectedFile==payload.sourceFile
+                    && rec->detectedSize==fileSize && rec->detectedTime==modified)
+                    cached=rec->detected;
+        }
+        ApexTuneAnalysis analysis;
+        if (valid)
+        {
+            analysis = cached ? *cached : ApexPitchDetectionCore::analyzeOffline(
+                payload.samples.data(), (int)payload.samples.size(), payload.sampleRate);
+            if (!cached) cached = std::make_shared<const ApexTuneAnalysis>(analysis);
+        }
         auto notes     = ApexNoteSegmentationCore::segment (analysis);
         auto sibilants = ApexSibilantDetectorCore::detect (analysis);
         ApexSibilantDetectorCore::markOverlappingNotes (notes, sibilants);
 
         // Hand results back to message thread by-value (moved into the lambda).
         adapter_.postToMessageThread (
-            [this, clipId, generation,
+            [this, clipId, generation, ready, wanted, valid, fileSize, modified, cached,
              payload  = std::move (payload),
              analysis = std::move (analysis),
              notes    = std::move (notes),
              sibilants = std::move (sibilants)] () mutable
             {
+                bool current = false;
                 {
                     std::lock_guard<std::mutex> lock(recordsMutex_);
                     auto* rec=findRecord(clipId);
-                    if(!rec || rec->generation!=generation || !rec->analysisPending) return;
-                    rec->analysisPending=false;
+                    if (rec && rec->generation==generation && rec->analysisPending)
+                    {
+                        current=true;
+                        rec->analysisPending=false;
+                        rec->pendingEditorWanted={};
+                        if (valid)
+                        {
+                            rec->detected=cached;
+                            rec->detectedFile=payload.sourceFile;
+                            rec->detectedSize=fileSize;
+                            rec->detectedTime=modified;
+                        }
+                    }
                 }
-                presentEditor (clipId, std::move (payload),
-                               std::move (analysis),
-                               std::move (notes),
-                               std::move (sibilants));
+                if (wanted && !wanted()) return;
+                if (!current || !valid)
+                {
+                    if (ready) ready(nullptr);
+                    else if (current) adapter_.showError("Vocal Tune","Could not load audio for clip "+clipId);
+                    return;
+                }
+                auto title = "Vocal Tune - " + payload.sourceFile.getFileName();
+                auto session = makeSession(clipId, std::move(payload), std::move(analysis),
+                                           std::move(notes), std::move(sibilants));
+                if (ready) ready(std::move(session));
+                else adapter_.showEditorWindow(std::make_unique<SessionHost>(std::move(session)),title);
             });
     });
 }
 
 // -----------------------------------------------------------------------------
-void ApexTuneIntegrationCore::presentEditor (const juce::String& clipId,
+std::unique_ptr<ApexTuneSessionCore> ApexTuneIntegrationCore::makeSession (const juce::String& clipId,
                                              ApexTuneAudioPayload payload,
                                              ApexTuneAnalysis analysis,
                                              std::vector<ApexTuneNote> freshNotes,
@@ -266,9 +339,7 @@ void ApexTuneIntegrationCore::presentEditor (const juce::String& clipId,
     }
 
     if (newEffect) adapter_.markProjectDirty();
-    auto host = std::make_unique<SessionHost> (std::move (session));
-    adapter_.showEditorWindow (std::move (host),
-                               "Vocal Tune - " + payload.sourceFile.getFileName());
+    return session;
 }
 
 // -----------------------------------------------------------------------------

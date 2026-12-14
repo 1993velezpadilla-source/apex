@@ -1,6 +1,7 @@
 #pragma once
 #include "../../../Source/VocalTuneCore/ApexTuneAudition.h"
-#include "../../../Source/VocalTuneCore/IApexTuneEngineAdapter.h"
+#include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
+#include "../../../Source/VocalTuneUI/ApexTuneTrackView.h"
 #include "../../../Source/UICore/SongwriterNotepad.h"
 #include "../../../Source/VocalTuneCore/ApexScaleSnapCore.h"
 #include "../../../Source/VocalTuneCore/ApexPitchCurveCore.h"
@@ -554,6 +555,83 @@ public:
             audition.mix({&output, 0, rate}, rate);
             expectEquals(output.getMagnitude(0, 0, rate), 0.f);
         }
+        beginTest("Reopen a track with a later take and keep the edited intro and its project position");
+        {
+            struct Adapter final : IApexTuneEngineAdapter
+            {
+                std::unique_ptr<juce::Component> host;
+                std::vector<std::function<void()>> workers,messages;
+                int errors=0;
+                ApexTuneAudioPayload loadClipMonoAudio(const juce::String& id) override
+                {
+                    ApexTuneAudioPayload p;
+                    p.sampleRate=48000;
+                    p.samples.resize(24000);
+                    for (size_t i=0;i<p.samples.size();++i)
+                        p.samples[i]=.25f*(float)std::sin(i*(id=="intro" ? 220. : 330.)*juce::MathConstants<double>::twoPi/48000.);
+                    return p;
+                }
+                TuneTimeline timeline(const juce::String& id,double,int64_t n) const override
+                { return {id=="intro" ? 0 : 1440000,n,0,n,1.,false}; }
+                void scheduleBackgroundJob(std::function<void()> j) override { workers.push_back(std::move(j)); }
+                void postToMessageThread(std::function<void()> j) override { messages.push_back(std::move(j)); }
+                void showEditorWindow(std::unique_ptr<juce::Component> c,const juce::String&) override { host=std::move(c); }
+                void markProjectDirty() override {}
+                void showError(const juce::String&,const juce::String&) override { ++errors; }
+                void drain() { for(auto& j:workers) j(); workers.clear(); for(auto& j:messages) j(); messages.clear(); }
+            } adapter;
+            ApexTuneIntegrationCore engine(adapter);
+            const TuneTrackClip intro{"intro","Intro",0,.5}, outro{"outro","Outro",30,.5};
+            ApexTuneClipState prior;
+            prior.analyzed=true; prior.notes={note}; prior.notes[0].targetMidi=74;
+            engine.restoreClipState("intro",prior);
+            engine.openEditorForTrack("track",{intro},"intro"); adapter.drain();
+            adapter.host.reset();
+            engine.openEditorForTrack("track",{outro,intro},"intro");
+            // Close during scanning, immediately reopen, then deliver both batches.
+            adapter.host.reset();
+            engine.openEditorForTrack("track",{outro,intro},"intro"); adapter.drain();
+            auto* view=dynamic_cast<ApexTuneTrackView*>(adapter.host.get());
+            expect(view!=nullptr && engine.installedClips().size()==2 && adapter.errors==0);
+            expect(engine.getClipState("intro") && engine.getClipState("intro")->notes[0].targetMidi==74.f);
+            expect(engine.getClipState("outro") && !engine.getClipState("outro")->notes.empty());
+            if (view)
+            {
+                view->setSize(640,320);
+                view->focusClip("outro");
+                expect(view->viewport.getViewPositionX()>0 && view->active==1);
+                expectEquals(view->slots[1].sourceMap.projectStart,(int64_t)1440000);
+                expect(view->slots[1].session && view->slots[1].session->getEditor().isVisible());
+                view->focusClip("intro");
+                expectEquals(view->viewport.getViewPositionX(),0);
+            }
+            adapter.host.reset();
+            engine.openEditorForClip("outro"); adapter.drain();
+            expect(adapter.host && dynamic_cast<ApexTuneTrackView*>(adapter.host.get())==nullptr);
+            adapter.host.reset();
+        }
+
+        beginTest("A note held at each piano-roll edge keeps moving and stays within the source");
+        for (const auto edge : {juce::Point<float>{0,130},{500,130},{250,(float)ruler},{250,273}})
+        {
+            ApexTunePitchTraceComponent t; ApexTuneClipState take;
+            auto n=note; n.startSample=18000; n.endSample=24000; n.targetMidi=60; take.notes={n};
+            t.setSize(500,250+ruler); t.setClipState(&take); t.setSourceAudio(audio->data(),44100,44100);
+            t.setMidiRange(48,72); t.viewStartFrac_=.25f; t.viewEndFrac_=.75f; t.setTool(Tool::pitch);
+            const juce::Point<float> start{t.sampleToX(21000),t.midiToY(60)};
+            auto at=[&](juce::Point<float> p) {
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),p,
+                    juce::ModifierKeys::leftButtonModifier,1,0,0,0,0,&t,&t,juce::Time(),start,juce::Time(),1,p!=start);
+            };
+            t.beginPointerEdit(at(start),true);
+            for (int tick=0;tick<3;++tick) { t.lastEdgeStep_=0; t.dragPointerEdit(at(edge),true); }
+            if (edge.x==0) expect(t.viewStartFrac_<.22f && take.notes[0].startSample<n.startSample);
+            if (edge.x==500) expect(t.viewStartFrac_>.28f && take.notes[0].startSample>n.startSample);
+            if (edge.y==ruler) expect(t.lowMidi_>49 && take.notes[0].targetMidi>72);
+            if (edge.y==273) expect(t.lowMidi_<47 && take.notes[0].targetMidi<48);
+            t.endPointerEdit(at(edge),true);
+        }
+
         beginTest("Touch can acquire short notes and exact hits win over the neighbouring touch margin");
         {
             ApexTuneClipState take;

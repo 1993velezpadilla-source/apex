@@ -19,6 +19,7 @@
 // =============================================================================
 
 #pragma once
+#include "../VocalTuneCore/IApexTuneEngineAdapter.h"
 
 #include <JuceHeader.h>
 #include <map>
@@ -39,6 +40,13 @@ public:
 
     // ---- View configuration ------------------------------------------------
     std::function<void(int, int)> onMidiRangeChanged;
+    void setProjectTime(const TuneTimeline& map,double start,double length)
+    {
+        rulerMap_=map; rulerStartSeconds_=start; rulerDuration_=length;
+        viewStartFrac_=juce::jlimit(0.f,1.f,(float)((double)map.sourceBegin/juce::jmax(1,sourceLen_)));
+        viewEndFrac_=juce::jlimit(viewStartFrac_,1.f,(float)((double)map.sourceEnd/juce::jmax(1,sourceLen_)));
+        repaint();
+    }
     void zoomTime(float factor);
     void zoomPitch(float factor);
     std::function<void(const ApexTuneNote&, bool restart)> onAudition;
@@ -123,6 +131,8 @@ private:
     std::pair<int64_t,int64_t> loopRange_{};
     int64_t rulerStart_ = 0, rulerEnd_ = 0;
     int tappedNote_ = -1;
+    TuneTimeline rulerMap_;
+    double rulerStartSeconds_=0, rulerDuration_=0;
     void paintRuler(juce::Graphics&);
     struct NoteContour
     {
@@ -152,7 +162,9 @@ private:
     float     trimStartX_    = 0.0f;
     std::vector<int64_t> dragStartNoteStarts_;
     std::vector<int64_t> dragStartNoteEnds_;
-    float     timeDragStartX_ = 0.0f;
+    int64_t editStartSample_ = 0;
+    double lastEdgeStep_ = 0;
+    void scrollAtDragEdge(const juce::MouseEvent&);
 
     int findEdgeAt (juce::Point<float> p, bool& isLeft) const;
 

@@ -180,6 +180,15 @@ namespace
            #endif
         }
 
+        void dismissEditor(juce::Component& child) override
+        {
+           #if JUCE_ANDROID
+            if (mobileEditor_ && mobileEditor_->isParentOf(&child)) mobileEditor_.reset();
+           #else
+            IApexTuneEngineAdapter::dismissEditor(child);
+           #endif
+        }
+
         void closeForShutdown() override
         {
             accepting_->store(false);
@@ -226,7 +235,7 @@ namespace
             owner_.tuneAudition().stop(source);
         }
 
-        apex::vocaltune::TuneTimeline timeline(const juce::String& id, double sr, int64_t samples) const
+        apex::vocaltune::TuneTimeline timeline(const juce::String& id, double sr, int64_t samples) const override
         {
             const auto* clip = dynamic_cast<AudioClip*>(owner_.getClipManager().getClip(id));
             const auto deviceRate = owner_.getCurrentSampleRate();
