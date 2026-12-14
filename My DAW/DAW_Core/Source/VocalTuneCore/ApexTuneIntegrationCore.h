@@ -105,6 +105,7 @@ public:
         // A committed render exists even when bypass selects dry playback.
         // Used only for stable initial clip gain, never to select PCM.
         bool hasRenderedSource = false;
+        bool renderRequired = false;
         bool valid() const noexcept { return audio && !audio->empty() && sampleRate > 0.0; }
     };
     TunedAudioRead readTunedAudio (const juce::String& clipId) const noexcept;
@@ -194,6 +195,7 @@ private:
         std::shared_ptr<const std::vector<float>> tunedAudio;   // shared ownership — never dangles
         double tunedSampleRate = 0.0;
         bool bypassed = false;
+        bool renderRequired = false;
     };
     struct AudioSnapshot
     {

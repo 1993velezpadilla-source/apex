@@ -1501,11 +1501,16 @@ public:
         snapshot.state.notes.push_back(note);
         snapshot.render = {std::make_shared<const std::vector<float>>(samples, -.25f), 44100.0};
         snapshot.cachedRenderVersion = 1;
-        expect(tune.restoreEditSnapshot(clip->getID(), snapshot));
         h.engine.setVocalTuneIntegration(&tune);
 
         juce::AudioBuffer<float> output(2, 512);
+        tune.restoreClipState(clip->getID(), snapshot.state);
         h.transport.play();
+        for (int block = 0; block < 6; ++block) h.processInto(output);
+        expect(std::abs(output.getSample(0, 256)) < .01f,
+            "An edited vocal awaiting its render must not play the original voice");
+
+        expect(tune.restoreEditSnapshot(clip->getID(), snapshot));
         for (int block = 0; block < 6; ++block) h.processInto(output);
         const float tuned = output.getSample(0, 256);
         expect(tuned < -.1f, "The committed tune replaces the positive original in actual playback");

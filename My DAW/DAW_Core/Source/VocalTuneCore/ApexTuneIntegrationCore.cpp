@@ -305,12 +305,20 @@ void ApexTuneIntegrationCore::renderForSession (ApexTuneSessionCore& session)
 
             if (! res.success)
             {
-                adapter_.postToMessageThread ([this, clipId, generation, ticket]
+                adapter_.postToMessageThread ([this, clipId, generation, ticket, error = res.errorMessage]
                 {
-                    std::lock_guard<std::mutex> lock (recordsMutex_);
-                    if (auto* rec = findRecord (clipId))
-                        if (rec->generation==generation && rec->renderTicket==ticket && rec->activeSession != nullptr)
-                            rec->activeSession->getEditor().setRenderInProgress (false);
+                    bool current = false;
+                    {
+                        std::lock_guard<std::mutex> lock (recordsMutex_);
+                        if (auto* rec = findRecord (clipId))
+                            if (rec->generation==generation && rec->renderTicket==ticket)
+                            {
+                                current = true;
+                                if (rec->activeSession != nullptr)
+                                    rec->activeSession->getEditor().setRenderInProgress (false);
+                            }
+                    }
+                    if (current) adapter_.showError ("Vocal Tune", "Pitch render failed: " + error);
                 });
                 return;
             }
@@ -351,11 +359,16 @@ ApexTuneIntegrationCore::readTunedAudio (const juce::String& clipId) const noexc
     auto it=published->clips.find(clipId);
     if(it==published->clips.end()) return {};
     TunedAudioRead result{it->second.tunedAudio,it->second.tunedSampleRate};
-    if (!result.valid()) return {};
+    result.renderRequired = it->second.renderRequired;
+    if (!result.valid()) return result;
     result.hasRenderedSource = true;
     // Bypass still selects the dry source, but does not reintroduce the
     // artificial per-fragment gain attack on a committed tuned source.
-    if (it->second.bypassed) return {nullptr, 0.0, true};
+    if (it->second.bypassed)
+    {
+        result.audio.reset();
+        result.sampleRate = 0.0;
+    }
     return result;
 }
 
@@ -473,6 +486,7 @@ void ApexTuneIntegrationCore::publishAudioSnapshot()
         cs.tunedAudio       = (rec.tunedAudio == nullptr || rec.tunedAudio->empty()) ? nullptr : rec.tunedAudio;
         cs.tunedSampleRate  = rec.tunedSampleRate;
         cs.bypassed         = rec.bypassed || rec.state.useOriginalAudio;
+        cs.renderRequired   = rec.state.analyzed && !cs.bypassed && !rec.state.notes.empty();
         snap->clips[id] = cs;
     }
     // Publish with a release store — the audio thread acquires lock-free.
