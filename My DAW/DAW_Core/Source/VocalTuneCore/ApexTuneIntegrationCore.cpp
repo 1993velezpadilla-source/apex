@@ -550,8 +550,25 @@ void ApexTuneIntegrationCore::scheduleRerenderAfterLoad (const juce::String& cli
 
     adapter_.scheduleBackgroundJob ([this, clipId, generation, ticket]
     {
+        auto reportFailure = [this, clipId, generation, ticket](juce::String message)
+        {
+            adapter_.postToMessageThread([this, clipId, generation, ticket, message = std::move(message)]
+            {
+                bool current = false;
+                {
+                    std::lock_guard<std::mutex> lock(recordsMutex_);
+                    if (auto* rec = findRecord(clipId))
+                        current = rec->generation == generation && rec->renderTicket == ticket;
+                }
+                if (current) adapter_.showError("Vocal Tune", message);
+            });
+        };
         auto payload = adapter_.loadClipMonoAudio (clipId);
-        if (payload.samples.empty() || payload.sampleRate <= 0.0) return;
+        if (payload.samples.empty() || payload.sampleRate <= 0.0)
+        {
+            reportFailure("Could not load the vocal audio for pitch rendering.");
+            return;
+        }
 
         // Re-use the restored notes (not fresh analysis) so the render exactly
         // matches the user's last edit session.
@@ -576,7 +593,11 @@ void ApexTuneIntegrationCore::scheduleRerenderAfterLoad (const juce::String& cli
                        payload.samples.data(), (int) payload.samples.size(),
                        payload.sampleRate, analysis, notes, sibilants);
 
-        if (! res.success) return;
+        if (! res.success)
+        {
+            reportFailure("Pitch render failed: " + res.errorMessage);
+            return;
+        }
 
         {
             std::lock_guard<std::mutex> lock (recordsMutex_);
