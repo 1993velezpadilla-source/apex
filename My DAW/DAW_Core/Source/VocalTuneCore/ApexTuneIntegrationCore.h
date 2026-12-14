@@ -82,19 +82,12 @@ public:
 
     // -------------------------------------------------------------------------
     //  Entry point [3]: playback / export wants the clip's audio.
-    //  Returns:
-    //   - pointer to a tuned mono buffer if (a) the clip has been analyzed,
-    //     (b) the bypass flag is OFF, and (c) a render cache hit exists for
-    //     the current renderVersion.
-    //   - nullptr in every other case (caller uses the original clip audio).
-    //
-    //  Thread-safe: callable from the audio thread. Internally takes a
-    //  short lock; never allocates. The returned pointer is valid until the
-    //  next call to render or until the clip state is removed.
+    //  A missing tuned buffer can mean bypass (play dry) or an edited clip
+    //  awaiting its first render (do not play dry). Use readTunedAudio() to
+    //  distinguish these states. Both accessors read a published snapshot
+    //  without a mutex on the audio thread.
     // -------------------------------------------------------------------------
-    //  Audio thread: returns the tuned render for a clip, or nullptr when
-    //  unavailable/bypassed. Lock-free (published snapshot) and the returned
-    //  shared_ptr keeps the audio alive for the duration of the block.
+    //  The shared_ptr keeps the tuned PCM alive for the duration of the block.
     std::shared_ptr<const std::vector<float>> getTunedAudioForClip (const juce::String& clipId) const noexcept;
 
     // The audio and its sample rate MUST come from the same published version.

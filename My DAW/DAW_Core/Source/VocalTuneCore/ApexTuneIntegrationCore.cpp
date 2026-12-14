@@ -708,9 +708,12 @@ void ApexTuneIntegrationCore::handleSessionStateModified (ApexTuneSessionCore& s
         rec.lastAvailabilityReason = {};
     }
 
+    // Publish the edit immediately so the audio callback sees that a render
+    // is required even before the deferred worker has produced its first PCM.
+    publishAudioSnapshot();
+
     if (session.getState().useOriginalAudio)
     {
-        publishAudioSnapshot();
         session.getEditor().setRenderInProgress(false);
     }
     else session.requestDeferredRender();
