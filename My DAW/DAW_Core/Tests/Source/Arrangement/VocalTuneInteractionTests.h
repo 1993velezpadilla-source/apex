@@ -144,7 +144,6 @@ public:
         for (const int rate : {44100, 48000})
         {
             constexpr double originalHz = 310.;
-            const double editedHz = originalHz * std::exp2(7. / 12.);
             std::vector<float> clip(rate + 13);
             juce::Random noise(17);
             for (int i = 0; i < (int)clip.size(); ++i)
@@ -162,33 +161,37 @@ public:
             if (segments.size() != 2 || regions.size() != 1) continue;
             expectEquals(segments.back().endSample, (int64_t)clip.size());
             ApexSibilantDetectorCore::markOverlappingNotes(segments, regions);
-            for (auto& segment : segments) segment.targetMidi = segment.detectedMidi + 7.f;
-            const auto result = ApexTuneRenderCore::renderClipMono(clip.data(), (int)clip.size(), rate,
-                                                                    detected, segments, regions);
-            expect(result.success && result.audio.size() == clip.size());
-            if (!result.success || result.audio.size() != clip.size()) continue;
-            const int middle = (int)(.47 * rate);
-            expect(std::equal(clip.begin() + middle, clip.begin() + middle + 256, result.audio.begin() + middle));
-            for (const double startSeconds : {.355, .965})
+            for (const float semitones : {7.f, -7.f})
             {
-                const int start = (int)(startSeconds * rate);
-                const int count = (int)(.024 * rate);
-                const auto amplitude = [&](double hz)
+                const double editedHz = originalHz * std::exp2(semitones / 12.);
+                for (auto& segment : segments) segment.targetMidi = segment.detectedMidi + semitones;
+                const auto result = ApexTuneRenderCore::renderClipMono(clip.data(), (int)clip.size(), rate,
+                                                                        detected, segments, regions);
+                expect(result.success && result.audio.size() == clip.size());
+                if (!result.success || result.audio.size() != clip.size()) continue;
+                const int middle = (int)(.47 * rate);
+                expect(std::equal(clip.begin() + middle, clip.begin() + middle + 256, result.audio.begin() + middle));
+                for (const double startSeconds : {.355, .378, .565, .965})
                 {
-                    double re = 0., im = 0.;
-                    for (int i = 0; i < count; ++i)
+                    const int start = (int)(startSeconds * rate);
+                    const int count = (int)(.021 * rate);
+                    const auto amplitude = [&](double hz)
                     {
-                        const double w = .5 - .5 * std::cos(juce::MathConstants<double>::twoPi * i / (count - 1));
-                        const double angle = juce::MathConstants<double>::twoPi * hz * i / rate;
-                        const double sample = w * result.audio[(size_t)(start + i)];
-                        re += sample * std::cos(angle);
-                        im += sample * std::sin(angle);
-                    }
-                    return 4. * std::hypot(re, im) / count;
-                };
-                const double target = amplitude(editedHz);
-                expect(target > .07);
-                expect(amplitude(originalHz) < .20 * target);
+                        double re = 0., im = 0.;
+                        for (int i = 0; i < count; ++i)
+                        {
+                            const double w = .5 - .5 * std::cos(juce::MathConstants<double>::twoPi * i / (count - 1));
+                            const double angle = juce::MathConstants<double>::twoPi * hz * i / rate;
+                            const double sample = w * result.audio[(size_t)(start + i)];
+                            re += sample * std::cos(angle);
+                            im += sample * std::sin(angle);
+                        }
+                        return 4. * std::hypot(re, im) / count;
+                    };
+                    const double target = amplitude(editedHz);
+                    expect(target > .07);
+                    expect(amplitude(originalHz) < .20 * target);
+                }
             }
         }
 

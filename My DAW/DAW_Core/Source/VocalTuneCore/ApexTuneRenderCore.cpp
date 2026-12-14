@@ -208,7 +208,26 @@ ApexTuneRenderCore::renderClipMono (const float*                            sour
     // -------------------------------------------------------------------------
     ApexPitchCurveCore::Params pitchP;
     pitchP.controlHopSamples = analysis.hopSamples;
-    const auto pitchCurve   = ApexPitchCurveCore::buildCurve (analysis, notes, pitchP);
+    auto pitchCurve = ApexPitchCurveCore::buildCurve (analysis, notes, pitchP);
+    // A windowed shifter also uses nearby control points. Returning to unison
+    // inside a protected consonant can bring back the vowel's original F0
+    // before the dry consonant starts or after the next vowel begins.
+    const int pointCount = (int) pitchCurve.size();
+    for (const auto& region : sibilants)
+    {
+        const int first = (int) juce::jlimit<int64_t> (0, pointCount, region.startSample / analysis.hopSamples);
+        const int end = (int) juce::jlimit<int64_t> (0, pointCount,
+            region.endSample > 0 ? 1 + (region.endSample - 1) / analysis.hopSamples : 0);
+        if (end <= first) continue;
+        const bool leftVoiced = first > 0 && pitchCurve[(size_t)first - 1].voiced;
+        const bool rightVoiced = end < pointCount && pitchCurve[(size_t)end].voiced;
+        if (!leftVoiced && !rightVoiced) continue;
+        const float left = pitchCurve[(size_t)(leftVoiced ? first - 1 : end)].ratio;
+        const float right = rightVoiced ? pitchCurve[(size_t)end].ratio : left;
+        for (int i = first; i < end; ++i)
+            if (!pitchCurve[(size_t)i].voiced)
+                pitchCurve[(size_t)i].ratio = juce::jmap ((float)(i - first + 1) / (end - first + 1), left, right);
+    }
 
     ApexFormantCore::Params formantP;
     formantP.controlHopSamples = analysis.hopSamples;
