@@ -159,6 +159,49 @@ public:
             expect(target > 1. && dry < .01*target,"Original fundamental must be at least 40 dB below the tuned note.");
         }
 
+        beginTest("Full-wet nearby correction rejects the original voice frequency");
+        constexpr int voiceSamples = 88200;
+        constexpr double sourceHz = 252.0;
+        const double targetHz = midiToHz(60);
+        std::vector<float> nearbySource(voiceSamples);
+        for (int i = 0; i < voiceSamples; ++i)
+            nearbySource[(size_t)i] = .3f * std::sin(juce::MathConstants<double>::twoPi * sourceHz * i / 44100.);
+        ApexTuneAnalysis nearbyAnalysis;
+        nearbyAnalysis.sampleRate = 44100;
+        nearbyAnalysis.hopSamples = 256;
+        nearbyAnalysis.numSourceSamples = voiceSamples;
+        nearbyAnalysis.frames.resize((voiceSamples + 255) / 256);
+        for (auto& frame : nearbyAnalysis.frames) { frame.voiced = true; frame.f0Hz = (float)sourceHz; }
+        ApexTuneNote nearbyNote;
+        nearbyNote.startSample = 0;
+        nearbyNote.endSample = voiceSamples;
+        nearbyNote.detectedMidi = hzToMidi((float)sourceHz);
+        nearbyNote.targetMidi = 60;
+        const auto nearby = ApexTuneRenderCore::renderClipMono(nearbySource.data(), voiceSamples, 44100.,
+                                                                nearbyAnalysis, {nearbyNote}, {});
+        expect(nearby.success && nearby.audio.size() == nearbySource.size());
+        if (nearby.success && nearby.audio.size() == nearbySource.size())
+        {
+            auto tone = [&](double hz)
+            {
+                double real = 0., imag = 0., weight = 0.;
+                const int start = 22050, count = voiceSamples - start;
+                for (int i = 0; i < count; ++i)
+                {
+                    const double window = .5 - .5 * std::cos(juce::MathConstants<double>::twoPi * i / (count - 1));
+                    const double phase = juce::MathConstants<double>::twoPi * hz * (start + i) / 44100.;
+                    const double sample = nearby.audio[(size_t)(start + i)] * window;
+                    real += sample * std::cos(phase);
+                    imag += sample * std::sin(phase);
+                    weight += window;
+                }
+                return 2. * std::hypot(real, imag) / weight;
+            };
+            const double sourceLevel = tone(sourceHz), targetLevel = tone(targetHz);
+            expect(targetLevel > .1 && sourceLevel < .25 * targetLevel,
+                "Nearby correction must retain the tuned voice without an audible original fundamental");
+        }
+
         beginTest("Paint places the edited contour on its new pitch row");
         juce::Image canvas(juce::Image::ARGB, 500, 250+ruler, true);
         { juce::Graphics g(canvas); trace.paint(g); }
