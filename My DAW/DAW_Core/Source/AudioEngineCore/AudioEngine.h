@@ -4437,6 +4437,10 @@ private:
             const bool useTunedAudio = tuned.valid();
             const float* tunedSrc = useTunedAudio ? tunedAudio->data() : nullptr;
 
+            // Edits without a committed render are pending. A dry fallback
+            // would play the original voice while the user expects the tune.
+            if (tuned.renderRequired && !useTunedAudio) return;
+
             if (useTunedAudio || (srcBuf != nullptr && srcBuf->getNumSamples() > 0))
             {
                 int srcTotal = useTunedAudio ? (int)tunedAudio->size() : srcBuf->getNumSamples();
@@ -4987,7 +4991,7 @@ private:
 
                             for (int ch = 0; ch < maxChans; ++ch)
                             {
-                                auto* src = srcBuf->getReadPointer(juce::jmin(ch, srcChans - 1));
+                                const auto* src = useTunedAudio ? tunedSrc : srcBuf->getReadPointer(juce::jmin(ch, srcChans - 1));
                                 auto* dst = pitchInputBuffer_.getWritePointer(ch);
                                 const auto sourcePositionPlan = SoundEngine::ApexPitchTimeInputPlanCore::makeSourcePositionPlan(
                                     clipReversed,

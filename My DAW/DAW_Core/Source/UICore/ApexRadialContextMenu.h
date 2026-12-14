@@ -37,10 +37,10 @@ public:
 
     static void show(juce::PopupMenu menu, juce::Component* target,
                      juce::Point<int> globalScreenPos, Completion completion = {},
-                     juce::String rootTitle = "APEX")
+                     juce::String rootTitle = "APEX", juce::Component* wheelHost = nullptr)
     {
-        auto* top = target != nullptr ? target->getTopLevelComponent() : nullptr;
-        if (ApexContextMenuStyle::get().getMode() == ApexContextMenuStyle::Mode::Classic
+        auto* top = wheelHost ? wheelHost : (target != nullptr ? target->getTopLevelComponent() : nullptr);
+        if ((!wheelHost && ApexContextMenuStyle::get().getMode() == ApexContextMenuStyle::Mode::Classic)
             || top == nullptr || hasUnsupportedItems(menu))
         {
             auto options = juce::PopupMenu::Options()
@@ -213,6 +213,8 @@ public:
                     for (int dot=-1;dot<=1;++dot)
                         g.fillEllipse(pos.x+dot*5.f-1.5f,pos.y-15.f,3.f,3.f);
                 }
+                else if (item->image != nullptr)
+                    item->image->drawWithin(g,iconBounds,juce::RectanglePlacement::centred,enabled ? 1.f : .4f);
                 else phoneui::drawGlyph(g,glyph,iconBounds,ink);
             }
             g.setColour(ink);

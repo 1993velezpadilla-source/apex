@@ -596,6 +596,28 @@ public:
                 expect(editor->getLocalBounds().contains(knobs),"controls inside host window");
             }
         }
+        for (const auto size : {juce::Point<int>{320,300},juce::Point<int>{390,760},
+                                juce::Point<int>{740,300},juce::Point<int>{820,360}})
+        {
+            editor->setSize(size.x,size.y);
+            if (visual)
+            {
+                const auto plot = visual->getGraphRegionForTest();
+                const auto meters = visual->getMeterRegionForTest();
+                const auto controls = visual->getAdvancedRegionForTest();
+                const bool portrait = size.x<size.y || size.x<560;
+                expect(!plot.isEmpty() && !meters.isEmpty() && !controls.isEmpty(),
+                       "Both phone orientations keep the history, stereo meters, and controls");
+                expect(!plot.intersects(meters) && !controls.intersects(plot) && !controls.intersects(meters),
+                       "Phone history, meters and controls have disjoint bounds");
+                expect(portrait ? controls.getY()>plot.getBottom() : controls.getX()>=meters.getRight(),
+                       "Portrait stacks controls and landscape puts them to the right");
+            }
+        }
+        expect(processor.meterOutput(0)>processor.meterOutput(1) && processor.meterOutput(1)>0.0f,
+               "Independent L/R meters follow the processed channels");
+        expectWithinAbsoluteError(processor.displayFrameSeconds(),0.01f,0.000001f,
+                                  "History labels follow the processor's actual frame time");
         capture(1060,640,"01_APEX_Bubblegum_Limiter_REAL_1060x640.png");
         capture(820,520,"02_APEX_Bubblegum_Limiter_REAL_820x520.png");
         capture(1440,800,"03_APEX_Bubblegum_Limiter_REAL_1440x800.png");
@@ -624,6 +646,13 @@ public:
             processor.processBlock(block,midi);
         }
         juce::MessageManager::getInstance()->runDispatchLoopUntil(75);
+        for (auto* child : editor->getChildren())
+            if (auto* button = dynamic_cast<juce::TextButton*>(child); button && button->getButtonText()=="SETUP")
+            {
+                button->triggerClick();
+                break;
+            }
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(35);
         capture(1060,640,"04_APEX_Bubblegum_Limiter_REAL_32x_1060x640.png");
         processor.releaseResources();
     }

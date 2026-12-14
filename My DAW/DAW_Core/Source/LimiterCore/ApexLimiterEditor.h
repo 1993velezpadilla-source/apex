@@ -19,45 +19,138 @@ class LimiterLookAndFeel final : public juce::LookAndFeel_V4
 public:
     LimiterLookAndFeel()
     {
-        setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff252a38));
-        setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff414756));
-        setColour(juce::ComboBox::textColourId,juce::Colour(0xffe3e7f2));
-        setColour(juce::TextButton::buttonColourId,juce::Colour(0xff282e3b));
-        setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff95527d));
-        setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdee1eb));
-        setColour(juce::TextButton::textColourOnId,juce::Colours::white);
-        setColour(juce::PopupMenu::backgroundColourId,juce::Colour(0xff1f2530));
-        setColour(juce::PopupMenu::textColourId,juce::Colour(0xffe5e8f0));
+        setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff141419));
+        setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff44404b));
+        setColour(juce::ComboBox::textColourId,juce::Colour(0xfff1edf3));
+        setColour(juce::TextButton::buttonColourId,juce::Colour(0xff242129));
+        setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff502a5b));
+        setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe7e2eb));
+        setColour(juce::TextButton::textColourOnId,juce::Colour(0xfff4b6fd));
+        setColour(juce::PopupMenu::backgroundColourId,juce::Colour(0xff1c1b21));
+        setColour(juce::PopupMenu::textColourId,juce::Colour(0xfff1edf3));
     }
-    void drawRotarySlider(juce::Graphics& g,int x,int y,int width,int height,
-                          float position,float start,float end,juce::Slider&) override
+
+    juce::Label* createSliderTextBox(juce::Slider& slider) override
     {
-        const float size=static_cast<float>(juce::jmin(width,height));
-        const float radius=size*0.35f;
-        const float cx=x+width*0.5f;
-        const float cy=y+height*0.42f;
-        g.setColour(juce::Colour(0xff121722));
-        g.fillEllipse(cx-radius-4,cy-radius-4,2*(radius+4),2*(radius+4));
-        g.setColour(juce::Colour(0xff3d475b));
-        g.fillEllipse(cx-radius,cy-radius,2*radius,2*radius);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff9ea8c4),
-            cx-radius,cy-radius,juce::Colour(0xff4e5972),cx+radius,cy+radius,false));
-        g.fillEllipse(cx-radius+4,cy-radius+4,2*(radius-4),2*(radius-4));
-        juce::Path rail, active;
-        const float arcRadius=radius+3;
-        rail.addCentredArc(cx,cy,arcRadius,arcRadius,0,start,end,true);
-        active.addCentredArc(cx,cy,arcRadius,arcRadius,0,start,
-                             start+position*(end-start),true);
-        g.setColour(juce::Colour(0xff171d2a));
-        g.strokePath(rail,juce::PathStrokeType(4.5f));
-        g.setColour(juce::Colour(0xfff078b1));
-        g.strokePath(active,juce::PathStrokeType(3.1f));
-        const float angle=start+position*(end-start);
-        const float tipX=cx+std::sin(angle)*radius*0.68f;
-        const float tipY=cy-std::cos(angle)*radius*0.68f;
-        g.setColour(juce::Colour(0xfff4f2f7));
-        g.drawLine(cx,cy,tipX,tipY,2.7f);
-        g.fillEllipse(cx-2,cy-2,4,4);
+        auto* value = LookAndFeel_V4::createSliderTextBox(slider);
+        const bool primary = slider.getName()=="GAIN" || slider.getName()=="OUTPUT";
+        value->setFont(juce::Font(juce::FontOptions(primary && slider.getTextBoxHeight()>=23 ? 18.0f : 11.0f,
+                                                  primary ? juce::Font::bold : juce::Font::plain)));
+        return value;
+    }
+
+    juce::Slider::SliderLayout getSliderLayout(juce::Slider& slider) override
+    {
+        auto layout = LookAndFeel_V4::getSliderLayout(slider);
+        if ((bool)slider.getProperties().getWithDefault("centreValue",false))
+        {
+            layout.sliderBounds = slider.getLocalBounds();
+            layout.textBoxBounds = layout.sliderBounds.withSizeKeepingCentre(
+                juce::jmin(slider.getWidth(),102),slider.getTextBoxHeight());
+        }
+        return layout;
+    }
+
+    void drawToggleButton(juce::Graphics& g,juce::ToggleButton& button,bool hover,bool down) override
+    {
+        const auto r = button.getLocalBounds().toFloat();
+        const auto bright = juce::Colour(0xffe381f5);
+        const auto dim = juce::Colour(0xffb4aebc);
+        const bool active = button.getToggleState();
+        const auto text = button.getButtonText();
+        g.setColour(active || hover || down ? bright : dim);
+        if (text=="BYPASS")
+        {
+            g.setColour(active ? dim : bright);
+            const auto c = r.getCentre();
+            juce::Path arc;
+            arc.addCentredArc(c.x,c.y,8,8,0,0.64f,juce::MathConstants<float>::twoPi-0.64f,true);
+            g.strokePath(arc,juce::PathStrokeType(1.6f));
+            g.drawLine(c.x,c.y-10,c.x,c.y-2,1.6f);
+            return;
+        }
+        g.setFont(juce::Font(juce::FontOptions(10.5f)));
+        if (text=="AUTO")
+        {
+            const auto pill = r.reduced(2,5);
+            if (active)
+            {
+                g.setColour(juce::Colour(0xff4b2657));
+                g.fillRoundedRectangle(pill,10);
+                g.setColour(bright);
+            }
+            g.drawRoundedRectangle(pill,10,1);
+            g.drawText(text,r,juce::Justification::centred);
+            return;
+        }
+        const auto dot = juce::Rectangle<float>{r.getX()+6,r.getCentreY()-4,8,8};
+        if (active) g.fillEllipse(dot);
+        else g.drawEllipse(dot,1);
+        g.drawText(text,r.withTrimmedLeft(19),juce::Justification::centredLeft);
+    }
+
+    void drawButtonText(juce::Graphics& g,juce::TextButton& button,bool hover,bool down) override
+    {
+        if (button.getButtonText()!="COPY")
+        {
+            LookAndFeel_V4::drawButtonText(g,button,hover,down);
+            return;
+        }
+        const auto icon = button.getLocalBounds().toFloat().withSizeKeepingCentre(15,15);
+        g.setColour(juce::Colour(0xfff1edf3));
+        g.drawRoundedRectangle(icon.withSize(11,11),2,1.2f);
+        g.drawRoundedRectangle(icon.translated(4,4).withSize(11,11),2,1.2f);
+    }
+
+    void drawLinearSlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float min,float max,
+                          juce::Slider::SliderStyle style,juce::Slider& slider) override
+    {
+        if (style!=juce::Slider::LinearVertical)
+        {
+            LookAndFeel_V4::drawLinearSlider(g,x,y,w,h,pos,min,max,style,slider);
+            return;
+        }
+        const float rail = x+w*0.72f, bottom = (float)(y+h);
+        g.setColour(juce::Colour(0xff0f0e14));
+        g.fillRoundedRectangle(rail-4,(float)y,8,(float)h,4);
+        g.setColour(juce::Colour(0xff44404b));
+        g.drawRoundedRectangle(rail-4,(float)y,8,(float)h,4,1);
+        g.setColour(juce::Colour(0xffe381f5));
+        g.fillRoundedRectangle(rail-1.5f,pos,3,juce::jmax(0.0f,bottom-pos),1.5f);
+        g.setColour(juce::Colour(0xffefc3f7));
+        g.fillEllipse(rail-7,pos-7,14,14);
+        g.setColour(juce::Colour(0xffb4aebc));
+        g.setFont(juce::Font(juce::FontOptions(11.0f)));
+        for (int tick=0;tick<=30;tick+=6)
+            g.drawText((tick==0 ? "" : "+")+juce::String(tick),x,juce::roundToInt(slider.getPositionOfValue(tick))-7,
+                       juce::roundToInt(rail)-x-11,14,juce::Justification::centredRight);
+    }
+
+    void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,
+                          float position,float start,float end,juce::Slider& slider) override
+    {
+        if ((bool)slider.getProperties().getWithDefault("readoutOnly",false) || juce::jmin(w,h)<12) return;
+        const float radius = juce::jmin(w,h)*0.5f-5.0f;
+        const float cx = x+w*0.5f, cy = y+h*0.5f;
+        const float angle = start+position*(end-start);
+        const auto face = juce::Rectangle<float>(radius*2,radius*2).withCentre({cx,cy});
+        g.setColour(juce::Colours::black.withAlpha(0.48f));
+        g.fillEllipse(face.expanded(2).translated(0,2));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff303037),cx,face.getY(),
+                                               juce::Colour(0xff121216),cx,face.getBottom(),false));
+        g.fillEllipse(face);
+        juce::Path rail,active;
+        rail.addCentredArc(cx,cy,radius,radius,0,start,end,true);
+        active.addCentredArc(cx,cy,radius,radius,0,start,angle,true);
+        const float thickness = radius>30 ? 3.5f : 2.0f;
+        g.setColour(juce::Colour(0xff403843));
+        g.strokePath(rail,juce::PathStrokeType(thickness));
+        g.setColour(juce::Colour(0xffe381f5));
+        g.strokePath(active,juce::PathStrokeType(thickness));
+        g.setColour(juce::Colour(0xfff1edf3));
+        const juce::Point<float> direction{std::sin(angle),-std::cos(angle)};
+        const juce::Point<float> centre{cx,cy};
+        g.drawLine({centre+direction*(radius*0.75f),centre+direction*(radius-1)},2);
     }
 };
 
@@ -73,11 +166,37 @@ public:
         setup(lookahead_,Lookahead,"LOOKAHEAD",0.1,20,0.1,false);
         setup(attack_,Attack,"ATTACK",0.01,1000,0.01,false);
         setup(release_,Release,"RELEASE",10,3000,1,false);
-        release_.setTooltip("Right-click RELEASE to enable/disable real"
-                            " signal-adaptive Auto Release (host-automatable).");
-        release_.addMouseListener(this,false);
-        setup(link_,ChannelLink,"TRANSIENT LINK",0,100,1,false);
+        release_.setTooltip("Manual release time. AUTO enables signal-adaptive release.");
+        setup(link_,ChannelLink,"LINK",0,100,1,false);
         setup(releaseLink_,ChannelLinkRelease,"RELEASE LINK",0,100,1,false);
+
+        gain_.textFromValueFunction = [](double db) {
+            const int decimals = std::abs(db*10-std::round(db*10))>0.001 ? 2 : 1;
+            return (db>0 ? "+" : "")+juce::String(db,decimals);
+        };
+        ceiling_.textFromValueFunction = [](double db) {
+            return juce::String(db,std::abs(db*10-std::round(db*10))>0.001 ? 2 : 1);
+        };
+        gain_.setTextValueSuffix(" dB");
+        ceiling_.setTextValueSuffix(" dB");
+        lookahead_.setTextValueSuffix(" ms");
+        attack_.setTextValueSuffix(" ms");
+        release_.setTextValueSuffix(" ms");
+        link_.setTextValueSuffix(" %");
+        releaseLink_.setTextValueSuffix(" %");
+        attack_.setSkewFactorFromMidPoint(10.0);
+        release_.setSkewFactorFromMidPoint(250.0);
+
+        preset_.setName("Factory presets");
+        preset_.addItemList({"Factory Default","Modern Vocal Master","Punchy Mix Bus","Clean Peak Control"},1);
+        preset_.setTextWhenNothingSelected("Custom");
+        preset_.onChange = [this] { applyPreset(preset_.getSelectedId()); };
+        addAndMakeVisible(preset_);
+        configureButton(previousPreset_,"<",[this] {
+            const int current = preset_.getSelectedId();
+            applyPreset(current<=1 ? 4 : current-1);
+        });
+        previousPreset_.setTooltip("Previous factory preset.");
 
         style_.addItemList({"Transparent","Punchy","Dynamic","Allround",
                             "Aggressive","Modern","Bus","Safe"},1);
@@ -116,6 +235,9 @@ public:
         setupToggle(unity_,UnityGain,"UNITY","Audition with gain-compensation.");
         setupToggle(audition_,Audition,"DELTA","Listen to the difference signal.");
         setupToggle(dc_,DcFilter,"DC","High-pass DC-offset filter.");
+        setupToggle(autoRelease_,AutoRelease,"AUTO","Signal-adaptive release.");
+        copy_.setTooltip("Copy the current settings to the other A/B bank.");
+        resetMeter_.setTooltip("Reset L/R peak holds.");
 
         configureButton(bankA_,"A",[this]{ switchBank(0); });
         configureButton(bankB_,"B",[this]{ switchBank(1); });
@@ -124,10 +246,10 @@ public:
             updateBankButtons();
         });
         configureButton(resetMeter_,"RESET",[this]{
-            heldInput_=heldOutput_=heldReduction_=0;
+            heldOutput_.fill(0.0f);
             repaint();
         });
-        configureButton(advanced_,"ADVANCED",[this]{
+        configureButton(advanced_,"SETUP",[this]{
             expanded_=!expanded_;
             resized();
             repaint();
@@ -135,12 +257,9 @@ public:
         for(int b=0;b<2;++b) banks_[static_cast<size_t>(b)]=snapshot();
         updateBankButtons();
         setResizable(true,true);
-        #if JUCE_ANDROID || JUCE_IOS
-        setResizeLimits(280,240,1840,1440);
-       #else
-        setResizeLimits(820,520,1840,1080);
-       #endif
-        setSize(1060,640);
+        setResizeLimits(320,300,1840,1440);
+        setSize(isMobile() ? 390 : 1060,isMobile() ? 680 : 640);
+        reflectPreset();
         startTimerHz(30);
     }
     ~Editor() override
@@ -149,396 +268,453 @@ public:
         setLookAndFeel(nullptr);
     }
 
-    juce::Rectangle<int> getGraphRegionForTest() const noexcept { return chartBounds(); }
-    juce::Rectangle<int> getMeterRegionForTest() const noexcept { return meterBounds(); }
-    juce::Rectangle<int> getAdvancedRegionForTest() const noexcept { return advancedBounds(); }
-    // Exact pixels occupied by live peak values and the GR/LUFS summary.
-    // Used by Windows JUCE capture tests to prevent label overlap at 820px.
-    juce::Rectangle<int> getPeakReadoutRegionForTest() const noexcept
+    juce::Rectangle<int> getGraphRegionForTest() const noexcept { return plot_; }
+    juce::Rectangle<int> getMeterRegionForTest() const noexcept { return meters_; }
+    juce::Rectangle<int> getAdvancedRegionForTest() const noexcept { return controls_; }
+    juce::Rectangle<int> getPeakReadoutRegionForTest() const noexcept { return meterBars_; }
+    juce::Rectangle<int> getLoudnessReadoutRegionForTest() const noexcept { return loudness_; }
+
+    void resized() override
     {
-        const auto m=meterBounds();
-        return {m.getX()+17,m.getBottom()-111,m.getWidth()-20,18};
-    }
-    juce::Rectangle<int> getLoudnessReadoutRegionForTest() const noexcept
-    {
-        const auto m=meterBounds();
-        return {m.getX()+6,m.getBottom()-80,m.getWidth()-10,80};
+        using juce::Slider;
+        const int w = getWidth(), h = getHeight();
+        portrait_ = w < 560 || (w <= h && (isMobile() || w < 700));
+        desktop_ = !portrait_ && !isMobile() && h >= 440 && w >= 700;
+        const bool compact = h < (portrait_ ? 480 : 355);
+        const int gap = compact ? 5 : 8;
+        auto area = getLocalBounds().reduced(compact ? 6 : 10);
+        header_ = area.removeFromTop(desktop_ ? 45 : 38);
+        auto tools = header_;
+        bypass_.setBounds(tools.removeFromRight(42));
+        if (portrait_) tools = area.removeFromTop(compact ? 32 : 42);
+        else tools = tools.removeFromRight(juce::jlimit(245, 460, w/2));
+        copy_.setBounds(tools.removeFromRight(40));
+        bankB_.setBounds(tools.removeFromRight(39));
+        bankA_.setBounds(tools.removeFromRight(39));
+        previousPreset_.setBounds(tools.removeFromLeft(33));
+        preset_.setBounds(tools.reduced(3,4));
+        area.removeFromTop(gap);
+
+        footer_ = area.removeFromBottom(compact ? 32 : 41);
+        auto footer = footer_.reduced(4,0);
+        advanced_.setBounds(footer.removeFromRight(56));
+        advanced_.setButtonText(expanded_ ? "DONE" : "SETUP");
+        advanced_.setToggleState(expanded_,juce::dontSendNotification);
+        const int switchWidth = portrait_ ? footer.getWidth()/3 : 69;
+        for (auto* toggle : {&tp_, &unity_, &audition_})
+            toggle->setBounds(footer.removeFromLeft(switchWidth));
+
+        const bool quickQuality = !portrait_ && !expanded_ && footer.getWidth() >= 166;
+        detector_.setVisible(expanded_ || quickQuality);
+        dither_.setVisible(expanded_ || quickQuality);
+        if (quickQuality)
+        {
+            detector_.setBounds(footer.removeFromLeft(60).reduced(2,4));
+            dither_.setBounds(footer.removeFromRight(64).reduced(1,4));
+        }
+
+        for (auto* c : std::array<juce::Component*,5>{&style_,&lookahead_,&attack_,&release_,&autoRelease_})
+            c->setVisible(!expanded_);
+        for (auto* c : std::array<juce::Component*,5>{&releaseLink_,&audioOs_,&bits_,&dc_,&resetMeter_})
+            c->setVisible(expanded_);
+        link_.setVisible(desktop_ || expanded_);
+        area.removeFromBottom(gap);
+        loudness_ = {};
+        styleCaption_ = {};
+        ceiling_.getProperties().set("readoutOnly",desktop_);
+        if (desktop_)
+        {
+            controls_ = area.removeFromBottom(expanded_ ? 104 : 83);
+            area.removeFromBottom(gap);
+            auto gain = area.removeFromLeft(juce::jlimit(91,135,w/9));
+            area.removeFromLeft(gap);
+            auto output = area.removeFromRight(juce::jlimit(105,148,w/8));
+            area.removeFromRight(gap);
+            layoutSlider(gain_,gain.reduced(5,4),Slider::LinearVertical,Slider::TextBoxAbove,26);
+            layoutSlider(ceiling_,output.removeFromTop(54),Slider::RotaryHorizontalVerticalDrag,Slider::TextBoxBelow,26,true);
+            meters_ = output;
+            loudness_ = meters_.withTrimmedTop(juce::jmax(0,meters_.getHeight()-46)).reduced(3,1);
+        }
+        else if (portrait_)
+        {
+            const int shape = compact ? juce::jlimit(52,100,h/5) : juce::jlimit(100,156,h/5);
+            controls_ = area.removeFromBottom(expanded_ ? juce::jmax(75,shape) : shape);
+            auto primary = area.removeFromBottom(compact ? juce::jlimit(49,90,h/5) : juce::jlimit(86,154,h*18/100));
+            layoutPrimary(primary);
+            area.removeFromBottom(gap);
+            meters_ = area.removeFromRight(compact ? 45 : 53);
+        }
+        else
+        {
+            auto side = area.removeFromRight(juce::jlimit(215,420,w*34/100));
+            area.removeFromRight(gap);
+            layoutPrimary(side.removeFromTop(juce::jlimit(57,143,side.getHeight()*43/100)));
+            controls_ = side;
+            meters_ = area.removeFromRight(51);
+        }
+
+        plot_ = area;
+        const auto trace = traceBounds();
+        meterBars_ = meters_.withTop(juce::jlimit(meters_.getY(),meters_.getBottom(),juce::roundToInt(trace.getY())))
+            .withBottom(desktop_ ? loudness_.getY()-3
+                : juce::jlimit(meters_.getY(),meters_.getBottom(),juce::roundToInt(trace.getBottom())));
+        if (expanded_) layoutSetup();
+        else layoutShape(compact);
     }
 
     void paint(juce::Graphics& g) override
     {
-        if (usesTouchLayout())
+        const auto r = getLocalBounds().toFloat().reduced(0.5f);
+        g.fillAll(juce::Colour(0xff141417));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff222125),0,0,
+                                               juce::Colour(0xff121216),0,r.getBottom(),false));
+        g.fillRoundedRectangle(r,9);
+        g.setColour(juce::Colour(0xff56525b));
+        g.drawRoundedRectangle(r,9,1);
+        paintTitle(g);
+        g.setColour(juce::Colour(0xff45414b));
+        g.drawHorizontalLine(header_.getBottom(),8,r.getRight()-8);
+        g.drawHorizontalLine(footer_.getY()-3,8,r.getRight()-8);
+
+        const auto panel = desktop_ ? plot_ : plot_.getUnion(meters_);
+        g.setColour(juce::Colour(0xff0f1015));
+        g.fillRoundedRectangle(panel.toFloat(),8);
+        g.setColour(juce::Colour(0xff35313d));
+        g.drawRoundedRectangle(panel.toFloat(),8,1);
+        paintPlot(g);
+        paintMeters(g);
+        for (auto* slider : {&gain_,&ceiling_,&lookahead_,&attack_,&release_,&link_,&releaseLink_})
+            if (slider->isVisible()) caption(g,slider->getName(),*slider,slider==&gain_ || slider==&ceiling_);
+        draw(g,"STYLE",styleCaption_.toFloat(),10,muted);
+        if (expanded_)
         {
-            paintTouchLayout(g);
-            return;
+            caption(g,"ISP DETECTOR",detector_);
+            caption(g,processor_.audioOversamplingChangePending() ? "OS RESTART" : "AUDIO OS",audioOs_);
+            caption(g,"DITHER",dither_);
+            caption(g,"BITS",bits_);
         }
-        const int w=getWidth(),h=getHeight();
-        const auto chart=chartBounds().toFloat();
-        const auto meter=meterBounds().toFloat();
-        const auto advance=advancedBounds().toFloat();
-        g.fillAll(juce::Colour(0xff131722));
-        g.setColour(juce::Colour(0xff20232c));
-        g.fillRect(0,0,w,56);
-        g.setColour(juce::Colour(0xff2e313d));
-        g.drawLine(0,55,(float)w,55,1.0f);
-        g.setColour(juce::Colour(0xfff164a8));
-        g.fillRoundedRectangle(19,16,5,25,2.0f);
-        label(g,"APEX",31,10,95,29,23,0xfff2eef3,true);
-        label(g,"/ BUBBLEGUM LIMITER",118,12,270,26,19,0xffe474a8,true);
-        label(g,"NATIVE MASTERING",31,36,230,15,10,0xff8c95a9,false);
-        label(g,"DITHER",w-323,3,87,18,9,0xffabb5c8,true);
-        label(g,"A/B",w-262,13,41,30,12,0xff9fa9b9,true);
-
-        // Pro-L-like information hierarchy: gain rail at left, full-height
-        // scrolling INPUT / OUTPUT / GR history, metering stack at right,
-        // the optional advanced controls underneath, and utility footer.
-        g.setColour(juce::Colour(0xff1d2230));
-        g.fillRoundedRectangle(chart,5);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff272a36),chart.getX(),chart.getY(),
-                         juce::Colour(0xff565d72),chart.getX(),chart.getBottom(),false));
-        g.fillRoundedRectangle(chart.reduced(2),3);
-        g.setColour(juce::Colour(0xff68718a).withAlpha(0.33f));
-        g.drawRoundedRectangle(chart,5,0.7f);
-
-        for(int row=0;row<=6;++row)
-        {
-            const float yy=chart.getY()+2+row*(chart.getHeight()-4)/6.0f;
-            g.setColour(juce::Colour(0xffd3dae9).withAlpha(row==0?0.23f:0.14f));
-            g.drawHorizontalLine(juce::roundToInt(yy),chart.getX()+3,chart.getRight()-3);
-            const int db=-row*6;
-            label(g,juce::String(db)+" dB",chart.getRight()-52,yy+2,48,15,10,0xffd3d6e2,false);
-        }
-        for(int col=1;col<10;++col)
-        {
-            const float xx=chart.getX()+col*chart.getWidth()/10.0f;
-            g.setColour(juce::Colours::white.withAlpha(0.07f));
-            g.drawVerticalLine(juce::roundToInt(xx),chart.getY()+4,chart.getBottom()-4);
-        }
-
-        // LIVE history from the audio callback, not a fabricated waveform.
-        // Overlaid pale-blue input, blue output, magenta gain reduction.
-        const size_t steps=juce::jmin(static_cast<int>(Processor::kDisplayHistory),
-                                      juce::jmax(1,juce::roundToInt(chart.getWidth())));
-        // Two truthful *envelope curves*, not hundreds of bottom-anchored
-        // opaque bars. Adjacent block peaks are joined with JUCE paths and
-        // reduction is drawn separately along the top. All samples are from
-        // processBlock()'s atomic telemetry.
-        juce::Path inputCurve,outputCurve,gainReduction;
-        bool started=false;
-        for(size_t i=0;i<steps;++i)
-        {
-            const auto frame=processor_.displayFrame(steps-i-1);
-            const float x=chart.getX()+(static_cast<float>(i)/(steps-1))*(chart.getWidth()-1);
-            auto levelY=[&](float peak)
-            {
-                const float db=20.0f*std::log10(juce::jmax(1.0e-6f,peak));
-                const float fraction=juce::jlimit(0.0f,1.0f,(db+42.0f)/48.0f);
-                return chart.getBottom()-4-fraction*(chart.getHeight()-10);
-            };
-            if(frame.input<=0.00001f) { started=false; continue; }
-            const float inY=levelY(frame.input);
-            const float outY=levelY(frame.output);
-            const float redY=chart.getY()+4+
-                juce::jlimit(0.0f,1.0f,frame.reduction/18.0f)*(chart.getHeight()*0.23f);
-            if(!started)
-            {
-                inputCurve.startNewSubPath(x,inY);
-                outputCurve.startNewSubPath(x,outY);
-                gainReduction.startNewSubPath(x,redY);
-                started=true;
-            }
-            else
-            {
-                inputCurve.lineTo(x,inY);
-                outputCurve.lineTo(x,outY);
-                gainReduction.lineTo(x,redY);
-            }
-        }
-        g.setColour(juce::Colour(0xffb7c9e9).withAlpha(0.90f));
-        g.strokePath(inputCurve,juce::PathStrokeType(1.7f));
-        g.setColour(juce::Colour(0xff72a5cc).withAlpha(0.95f));
-        g.strokePath(outputCurve,juce::PathStrokeType(2.0f));
-        g.setColour(juce::Colour(0xfff65393));
-        g.strokePath(gainReduction,juce::PathStrokeType(1.8f));
-        label(g,"INPUT / OUTPUT / GAIN REDUCTION",chart.getX()+11,chart.getY()+7,
-              chart.getWidth()-85,16,10,0xffe3e0ea,true);
-        label(g,"Recent DSP history",chart.getX()+11,chart.getBottom()-24,
-              chart.getWidth()-105,17,10,0xffd0c5ce,false);
-
-        // The gain slider is deliberately outside the graph and labelled.
-        label(g,"GAIN",25,64,66,19,13,0xffdce3ec,true);
-        const float inGain=param(Gain).units();
-        label(g,"+"+juce::String(inGain,2)+" dB",16,chart.getBottom()-22,
-              78,20,12,0xffeeb2d2,true);
-
-        // Output and gain-reduction meters, separate visible numeric scale.
-        const float peakIn=processor_.meterInput();
-        const float peakOut=processor_.meterOutput();
-        const float reduction=processor_.meterReduction();
-        const float dbIn=toDb(peakIn),dbOut=toDb(peakOut);
-        heldInput_=juce::jmax(heldInput_,peakIn);
-        heldOutput_=juce::jmax(heldOutput_,peakOut);
-        heldReduction_=juce::jmax(heldReduction_,reduction);
-        g.setColour(juce::Colour(0xff222634));
-        g.fillRoundedRectangle(meter,5);
-        label(g,"PEAK METER",meter.getX()+10,meter.getY()+7,meter.getWidth()-12,18,
-              11,0xffced4e3,true);
-        label(g,"INPUT",meter.getX()+10,meter.getY()+31,60,16,10,0xffafb9d4,true);
-        label(g,"OUTPUT",meter.getX()+76,meter.getY()+31,61,16,10,0xffafb9d4,true);
-        // Reserve separate rows for peak numbers, then GR/M/S/I/LRA.
-        // Earlier versions placed peak numbers at precisely the GR baseline
-        // and overprinted them at every supported window size.
-        const float barTop=meter.getY()+78,barBottom=meter.getBottom()-114;
-        const float barHeight=juce::jmax(25.0f,barBottom-barTop);
-        const float barW=23.0f;
-        for(int k=0;k<2;++k)
-        {
-            const float px=meter.getX()+32+k*65;
-            g.setColour(juce::Colour(0xff111520));
-            g.fillRoundedRectangle(px,barTop,barW,barHeight,2);
-            const float value=k==0?dbIn:dbOut;
-            const float fraction=juce::jlimit(0.0f,1.0f,(value+48.0f)/48.0f);
-            const float y=barTop+barHeight*(1-fraction);
-            g.setGradientFill(juce::ColourGradient(
-                juce::Colour(k==0?0xffef869f:0xffd7d9f4),px,y,
-                juce::Colour(k==0?0xffb54870:0xff818eaf),px,barBottom,false));
-            g.fillRoundedRectangle(px,y,barW,barHeight*fraction,2);
-            // A peak-hold marker is independent of the moving live meter.
-            // RESET clears both held peaks; the next live frame then starts
-            // tracking a new peak rather than leaving a decorative button.
-            const float held=k==0?heldInput_:heldOutput_;
-            if(held>0.0f)
-            {
-                const float heldFraction=juce::jlimit(0.0f,1.0f,(toDb(held)+48.0f)/48.0f);
-                const float heldY=barTop+barHeight*(1.0f-heldFraction);
-                g.setColour(juce::Colour(k==0?0xfff9c0d3:0xfff3f4fe));
-                g.drawLine(px-2.0f,heldY,px+barW+2.0f,heldY,2.0f);
-            }
-            label(g,juce::String(value,1),px-10,barBottom+3,47,18,11,0xffe8e5f1,true);
-        }
-        // Five truthful level/loudness summaries fit without covering the
-        // lower advanced controls even at the touch-safe 820x520 minimum.
-        const float lineStep=16.0f;
-        const float topLine=meter.getBottom()-80.0f;
-        g.setColour(juce::Colour(0xff697084).withAlpha(0.40f));
-        g.drawLine(meter.getX()+9,topLine-8,meter.getRight()-9,topLine-8,0.75f);
-        label(g,"GR",meter.getX()+8,topLine,30,15,10,0xffe799ad,true);
-        label(g,juce::String(reduction,1)+" dB",
-              meter.getX()+41,topLine,104,15,12,0xfff68f9c,true);
-        label(g,"M",meter.getX()+8,topLine+lineStep,22,15,10,0xffd4d2e4,true);
-        label(g,juce::String(processor_.meterMomentaryLufs(),1)+" LUFS",
-              meter.getX()+32,topLine+lineStep,112,15,11,0xffc1cae7,true);
-        label(g,"S",meter.getX()+8,topLine+2*lineStep,22,15,10,0xffd4d2e4,true);
-        label(g,juce::String(processor_.meterShortTermLufs(),1)+" LUFS",
-              meter.getX()+32,topLine+2*lineStep,112,15,11,0xffd2dfec,true);
-        label(g,"I",meter.getX()+8,topLine+3*lineStep,22,15,10,0xffd4d2e4,true);
-        label(g,juce::String(processor_.meterIntegratedLufs(),1)+" LUFS",
-              meter.getX()+32,topLine+3*lineStep,112,15,11,0xffe7dce6,true);
-        label(g,"LRA",meter.getX()+8,topLine+4*lineStep,28,15,10,0xffd4d2e4,true);
-        label(g,juce::String(processor_.meterLoudnessRange(),1)+" LU",
-              meter.getX()+41,topLine+4*lineStep,100,15,11,0xffe7dce6,true);
-
-        g.setColour(juce::Colour(0xff23252c));
-        g.fillRoundedRectangle(advance,5);
-        g.setColour(juce::Colour(0xff3b3e49));
-        g.drawRoundedRectangle(advance,5,0.7f);
-        label(g,"STYLE",advance.getX()+16,advance.getY()+11,121,16,
-              11,0xffadb4c3,true);
-        label(g,"LOOKAHEAD",advance.getX()+164,advance.getY()+11,110,16,
-              10,0xffc0c8d8,true);
-        label(g,"ATTACK",advance.getX()+164+columnWidth(),advance.getY()+11,110,16,
-              10,0xffc0c8d8,true);
-        label(g,"RELEASE",advance.getX()+164+2*columnWidth(),advance.getY()+11,110,16,
-              10,0xffc0c8d8,true);
-        label(g,"TRANSIENT LINK",advance.getX()+164+3*columnWidth(),advance.getY()+11,
-              columnWidth(),16,10,0xffc0c8d8,true);
-        label(g,"RELEASE LINK",advance.getX()+164+4*columnWidth(),advance.getY()+11,
-              columnWidth(),16,10,0xffc0c8d8,true);
-        label(g,"APEX / eight styles",advance.getX()+15,advance.getBottom()-23,
-              143,16,10,0xff8b98a9,false);
-
-        // Keep footer independent of the advanced knobs and level meters.
-        const int footerY=h-37;
-        g.setColour(juce::Colour(0xff1d2029));
-        g.fillRect(0,footerY,w,37);
-        g.setColour(juce::Colour(0xff3f4554));
-        g.drawLine(0,(float)footerY,(float)w,(float)footerY,1);
-        label(g,"Powered by Bubblegum Engine",13,footerY+7,176,19,
-              10,0xffb3a2b1,false);
-        label(g,"ISP DETECTOR",w-302,footerY+8,93,19,10,0xffb9bdc9,true);
-        label(g,"OS",w-145,footerY+8,35,19,10,0xffb9bdc9,true);
-        // The ceiling readout is already attached to the top-right slider.
-        // Duplicating it here covers the detector selector at 820px wide.
-        const auto osFactor=processor_.activeAudioOversampling();
-        juce::String osStatus="AUDIO OS "+juce::String(osFactor)+"x EXPERIMENTAL";
-        if(processor_.audioOversamplingChangePending())
-            osStatus+="  |  restart audio engine to apply";
-        else if(osFactor>=16)
-            osStatus+="  |  HIGH CPU: live dropout risk  |  TP not certified";
-        else if(osFactor>1)
-            osStatus+="  |  post-OS dither  |  TP not certified";
-        else
-            osStatus+="  |  TP not certified";
-        label(g,osStatus,chart.getX()+13,advance.getY()-19,chart.getWidth()-10,15,
-              10,0xffddbac2,false);
-    }
-
-    void resized() override
-    {
-        if (usesTouchLayout())
-        {
-            layoutTouchControls();
-            return;
-        }
-        const auto chart=chartBounds();
-        const auto advance=advancedBounds();
-        const int x=advance.getX(),y=advance.getY(),c=columnWidth();
-        gain_.setBounds(17,chart.getY()+24,74,chart.getHeight()-32);
-        // Output ceiling has its own clearly visible large numeric control:
-        // place above the right meter where it cannot cover the graph.
-        ceiling_.setBounds(getWidth()-166,54,152,27);
-        ceiling_.setSliderStyle(juce::Slider::LinearHorizontal);
-        ceiling_.setTextBoxStyle(juce::Slider::TextBoxRight,false,58,25);
-
-        const int comboW=juce::jmin(137,c+14);
-        style_.setBounds(x+14,y+34,comboW,30);
-        const int dialY=y+28;
-        auto dial=[&](juce::Slider& slider,int col) {
-            slider.setBounds(x+160+c*col,dialY,c-6,88);
-        };
-        dial(lookahead_,0);dial(attack_,1);dial(release_,2);
-        dial(link_,3);dial(releaseLink_,4);
-
-        const int footerY=getHeight()-37;
-        detector_.setBounds(getWidth()-206,footerY+4,53,27);
-        audioOs_.setBounds(getWidth()-104,footerY+4,85,27);
-        dither_.setBounds(getWidth()-326,22,94,26);
-        bits_.setBounds(getWidth()-354,footerY+4,46,27);
-        tp_.setBounds(195,footerY+3,59,29);
-        unity_.setBounds(256,footerY+3,74,29);
-        audition_.setBounds(333,footerY+3,73,29);
-        dc_.setBounds(408,footerY+3,52,29);
-        bypass_.setBounds(getWidth()-423,8,93,35);
-        bankA_.setBounds(getWidth()-215,12,27,26);
-        bankB_.setBounds(getWidth()-185,12,27,26);
-        copy_.setBounds(getWidth()-153,12,53,26);
-        resetMeter_.setBounds(getWidth()-95,12,79,26);
-        advanced_.setBounds(x+18,y+73,132,28);
-        advanced_.setButtonText(expanded_?"COMPACT":"ADVANCED");
-        const bool showAdvanced=expanded_;
-        // Core mastering controls are always displayed; ADVANCED is a local
-        // reveal that exposes the detailed DC and delta switches in the footer.
-        dc_.setVisible(showAdvanced);
-        audition_.setVisible(showAdvanced);
+        else if (dither_.isVisible())
+            draw(g,"DITHER",dither_.getBounds().translated(-42,0).withWidth(40).toFloat(),9,muted);
     }
 
 private:
-    bool usesTouchLayout() const noexcept { return getWidth() < 820 || getHeight() < 520; }
+    using Snapshot = std::array<float,Count>;
+    static constexpr juce::uint32 ink = 0xfff1edf3, muted = 0xffb4aebc, accent = 0xffe381f5;
+    static constexpr juce::uint32 blue = 0xff8dd4ff, inputBlue = 0xff4185bc, yellow = 0xfff2d26b;
+    static constexpr std::array<int,11> ticks{0,-3,-6,-9,-12,-15,-18,-24,-30,-36,-48};
 
-    juce::Rectangle<int> touchPlot() const
+    static bool isMobile() noexcept
     {
-        auto area = getLocalBounds().reduced(6);
-        area.removeFromTop(32);
-        return area.removeFromTop(getHeight() > getWidth() ? getHeight()/4 : getHeight()/5);
+#if JUCE_ANDROID || JUCE_IOS
+        return true;
+#else
+        return false;
+#endif
+    }
+    static void draw(juce::Graphics& g,const juce::String& text,juce::Rectangle<float> r,
+                     float size,juce::uint32 colour,juce::Justification align = juce::Justification::centredLeft,
+                     bool bold = false)
+    {
+        if (r.isEmpty()) return;
+        g.setColour(juce::Colour(colour));
+        g.setFont(juce::Font(juce::FontOptions(size,bold ? juce::Font::bold : juce::Font::plain)));
+        g.drawFittedText(text,r.toNearestInt(),align,1,0.7f);
     }
 
-    void paintTouchLayout(juce::Graphics& g)
+    void layoutSlider(juce::Slider& slider, juce::Rectangle<int> cell, juce::Slider::SliderStyle style,
+                      juce::Slider::TextEntryBoxPosition pos, int textHeight, bool centred = false)
     {
-        g.fillAll(juce::Colour(0xff131722));
-        label(g,"BUBBLEGUM LIMITER",8,3,getWidth()/2,27,14,0xfff393c4,true);
-        const auto plot = touchPlot().toFloat();
-        g.setColour(juce::Colour(0xff252938));
-        g.fillRoundedRectangle(plot,5);
-        const auto trace = [&](bool reduction)
-        {
-            juce::Path line;
-            for (int i=0; i<128; ++i)
-            {
-                const auto frame=processor_.displayFrame(127-i);
-                const float level = reduction ? frame.reduction / 24.f : -toDb(frame.output) / 60.f;
-                const float x = plot.getX() + plot.getWidth()*i/127.f;
-                const float y = plot.getY() + plot.getHeight()*juce::jlimit(0.f,1.f,level);
-                if (i==0) line.startNewSubPath(x,y); else line.lineTo(x,y);
-            }
-            g.setColour(juce::Colour(reduction ? 0xfff65393 : 0xff72a5cc));
-            g.strokePath(line,juce::PathStrokeType(1.5f));
-        };
-        trace(false);
-        trace(true);
-        label(g,"Output  "+juce::String(toDb(processor_.meterOutput()),1)+" dB    GR  "
-            +juce::String(processor_.meterReduction(),1)+" dB",plot.getX()+6,plot.getY()+1,
-            plot.getWidth()-12,17,11,0xfff6e4ef,true);
-        for (auto* control : {&gain_,&ceiling_,&lookahead_,&attack_,&release_,&link_,&releaseLink_})
-            label(g,control->getName(),control->getX(),control->getY()-13,
-                  control->getWidth(),13,10,0xffc8c5d4,true);
-        for (auto pair : {std::make_pair(&style_,"STYLE"), {&detector_,"ISP DETECTOR"},
-                          {&audioOs_,"AUDIO OS"},{&bits_,"BITS"},{&dither_,"DITHER"}})
-            label(g,pair.second,pair.first->getX(),pair.first->getY()-13,pair.first->getWidth(),13,10,0xffc8c5d4,true);
+        cell.removeFromTop(15);
+        slider.setSliderStyle(style);
+        slider.getProperties().set("centreValue",centred);
+        const int textWidth = juce::jmin(104,pos==juce::Slider::TextBoxRight ? cell.getWidth()/2 : cell.getWidth());
+        slider.setTextBoxStyle(pos,false,textWidth,juce::jmin(textHeight,cell.getHeight()));
+        slider.setBounds(cell);
     }
 
-    void layoutTouchControls()
+    void layoutPrimary(juce::Rectangle<int> area)
     {
-        auto area = getLocalBounds().reduced(5);
-        auto top = area.removeFromTop(28);
-        bypass_.setBounds(top.removeFromRight(76));
-        resetMeter_.setBounds(top.removeFromRight(50));
-        area = area.withTop(touchPlot().getBottom()+2);
-        auto switches = area.removeFromBottom(30);
-        juce::Component* buttons[] = {&bankA_, &bankB_, &copy_, &tp_, &unity_, &audition_, &dc_};
-        const int buttonWidth = switches.getWidth()/7;
-        for (auto* button : buttons) { button->setVisible(true); button->setBounds(switches.removeFromLeft(buttonWidth)); }
-        advanced_.setBounds({});
-        juce::Component* controls[] = {&gain_,&ceiling_,&style_,&lookahead_,&attack_,&release_,
-            &link_,&releaseLink_,&dither_,&bits_,&detector_,&audioOs_};
-        const int columns = getWidth()>getHeight() ? 6 : 3;
-        const int rows=12/columns;
-        for (int i=0;i<12;++i)
+        using juce::Slider;
+        auto left = area.removeFromLeft(area.getWidth()/2);
+        layoutSlider(gain_,left,Slider::RotaryHorizontalVerticalDrag,Slider::TextBoxBelow,25,true);
+        layoutSlider(ceiling_,area,Slider::RotaryHorizontalVerticalDrag,Slider::TextBoxBelow,25,true);
+    }
+
+    void layoutShape(bool compact)
+    {
+        using juce::Slider;
+        auto row = controls_;
+        if (desktop_)
         {
-            const auto box=juce::Rectangle<int>(area.getX()+area.getWidth()*(i%columns)/columns,
-                area.getY()+area.getHeight()*(i/columns)/rows,area.getWidth()/columns,area.getHeight()/rows);
-            controls[i]->setBounds(box.reduced(2).withTrimmedTop(13));
+            auto style = row.removeFromLeft(row.getWidth()/5).reduced(7,3);
+            styleCaption_ = style.removeFromTop(17);
+            style_.setBounds(style.removeFromTop(37));
+            layoutSlider(link_,row.removeFromRight(row.getWidth()/4).reduced(2,3),
+                         Slider::RotaryHorizontalVerticalDrag,Slider::TextBoxRight,22);
         }
-        ceiling_.setSliderStyle(juce::Slider::LinearHorizontal);
-        ceiling_.setTextBoxStyle(juce::Slider::TextBoxBelow,false,60,16);
+        else
+        {
+            auto style = row.removeFromTop(compact ? 24 : 33).reduced(3,0);
+            styleCaption_ = style.removeFromLeft(47);
+            style_.setBounds(style.reduced(0,1));
+        }
+        auto autoCell = row.removeFromRight(desktop_ ? 59 : 45);
+        autoRelease_.setBounds(autoCell.withSizeKeepingCentre(autoCell.getWidth(),juce::jmin(34,row.getHeight())));
+        const int width = row.getWidth()/3;
+        for (auto* slider : {&lookahead_,&attack_,&release_})
+            layoutSlider(*slider,row.removeFromLeft(width),Slider::RotaryHorizontalVerticalDrag,
+                         desktop_ ? Slider::TextBoxRight : Slider::TextBoxBelow,compact ? 13 : 22);
     }
 
-    using Snapshot=std::array<float,Count>;
+    void layoutSetup()
+    {
+        using juce::Slider;
+        const std::array<juce::Component*,8> items{&detector_,&audioOs_,&dither_,&bits_,&link_,&releaseLink_,&dc_,&resetMeter_};
+        const int columns = controls_.getWidth() >= 620 ? 8 : 4;
+        const int rows = 8/columns;
+        for (int i=0;i<(int)items.size();++i)
+        {
+            const int col = i%columns, row = i/columns;
+            const auto at = controls_.getTopLeft();
+            auto cell = juce::Rectangle<int>::leftTopRightBottom(
+                at.x+controls_.getWidth()*col/columns,at.y+controls_.getHeight()*row/rows,
+                at.x+controls_.getWidth()*(col+1)/columns,at.y+controls_.getHeight()*(row+1)/rows).reduced(2,0);
+            if (i==4 || i==5)
+                layoutSlider(*static_cast<Slider*>(items[i]),cell,Slider::RotaryHorizontalVerticalDrag,Slider::TextBoxBelow,15);
+            else
+            {
+                if (i<4) cell.removeFromTop(14);
+                items[i]->setBounds(cell.withSizeKeepingCentre(cell.getWidth(),juce::jmin(34,cell.getHeight())));
+            }
+        }
+    }
+
+    void caption(juce::Graphics& g,const juce::String& text,const juce::Component& c,bool primary = false)
+    {
+        draw(g,text,c.getBounds().translated(0,-15).withHeight(15).toFloat(),primary ? 12.0f : 10.0f,
+             primary ? ink : muted,juce::Justification::centred,primary);
+    }
+
+    void paintTitle(juce::Graphics& g)
+    {
+        const float x = header_.getX()+7.0f, y = header_.getCentreY()-10.0f;
+        juce::Path mark;
+        mark.startNewSubPath(x,y+20);
+        mark.lineTo(x+11,y);
+        mark.lineTo(x+22,y+20);
+        mark.lineTo(x+16,y+20);
+        mark.lineTo(x+11,y+11);
+        mark.lineTo(x+6,y+20);
+        mark.closeSubPath();
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xffef99fc),x,y,juce::Colour(0xff8540ae),x+16,y+20,false));
+        g.fillPath(mark);
+        const float right = (float)(portrait_ ? bypass_.getX() : previousPreset_.getX());
+        auto title = header_.toFloat().withLeft(x+29).withRight(right-4);
+        draw(g,"A P E X",title.removeFromLeft(juce::jmin(64.0f,title.getWidth())),16,ink,juce::Justification::centredLeft,true);
+        draw(g,"L I M I T E R",title,15,ink);
+    }
+
+    juce::Rectangle<float> traceBounds() const
+    {
+        auto trace = plot_.toFloat().reduced(7,0);
+        trace.removeFromLeft(26);
+        trace.removeFromTop(plot_.getHeight()>115 ? 35.0f : 20.0f);
+        trace.removeFromBottom(plot_.getHeight()>105 ? 19.0f : 12.0f);
+        return trace;
+    }
+
     static float toDb(float value) noexcept
     {
         return 20.0f*std::log10(juce::jmax(1.0e-8f,value));
     }
-    static void label(juce::Graphics& g,const juce::String& s,float x,float y,
-                      float w,float h,float font,juce::uint32 colour,bool bold)
+
+    static float levelY(juce::Rectangle<float> r, float db)
     {
-        g.setColour(juce::Colour(colour));
-        g.setFont(juce::Font(juce::FontOptions(font,
-                     bold?juce::Font::bold:juce::Font::plain)));
-        g.drawText(s,juce::Rectangle<float>(x,y,w,h),
-                   juce::Justification::centredLeft,true);
+        for (size_t i=1;i<ticks.size();++i)
+            if (db>=ticks[i])
+                return r.getY()+r.getHeight()*((i-1)+(ticks[i-1]-juce::jmin(0.0f,db))
+                    /static_cast<float>(ticks[i-1]-ticks[i]))/(ticks.size()-1);
+        return r.getBottom();
     }
-    juce::Rectangle<int> advancedBounds() const noexcept
+
+    void paintPlot(juce::Graphics& g)
     {
-        return {106,getHeight()-177,getWidth()-116,139};
+        const auto trace = traceBounds();
+        if (trace.isEmpty()) return;
+        for (size_t i=0;i<ticks.size();++i)
+        {
+            if (trace.getHeight()<160 && i%2!=0) continue;
+            const auto y = levelY(trace,(float)ticks[i]);
+            g.setColour(juce::Colour(0xff282b34));
+            g.drawHorizontalLine(juce::roundToInt(y),trace.getX(),trace.getRight());
+            draw(g,juce::String(ticks[i]),{trace.getX()-28,y-6,23,12},9,muted,juce::Justification::centredRight);
+        }
+        const auto end = processor_.displayFramesPublished();
+        const int steps = trace.getWidth()>440 ? 5 : 2;
+        const float seconds = (Processor::kDisplayHistory-1)*processor_.displayFrameSeconds();
+        for (int i=0;i<=steps;++i)
+        {
+            const float x = trace.getX()+trace.getWidth()*i/steps;
+            g.setColour(juce::Colour(0xff282b34));
+            g.drawVerticalLine(juce::roundToInt(x),trace.getY(),trace.getBottom());
+            const auto age = seconds*(1.0f-static_cast<float>(i)/steps);
+            draw(g,i==steps ? juce::String("0 s") : "-"+juce::String(age,1)+" s",
+                 {juce::jlimit(trace.getX(),juce::jmax(trace.getX(),trace.getRight()-30),x-15),trace.getBottom()+1,30,11},
+                 8.5f,muted,juce::Justification::centred);
+        }
+        {
+            juce::Graphics::ScopedSaveState clip(g);
+            g.reduceClipRegion(trace.toNearestInt().expanded(1));
+            juce::Path input,output,reduction;
+            input.startNewSubPath(trace.getBottomLeft());
+            output.startNewSubPath(trace.getBottomLeft());
+            constexpr int count = (int)Processor::kDisplayHistory;
+            for (int i=0;i<count;++i)
+            {
+                const auto frame = processor_.displayFrame(count-i-1,end);
+                const float x = trace.getX()+i*trace.getWidth()/(count-1);
+                input.lineTo(x,levelY(trace,toDb(frame.input)));
+                output.lineTo(x,levelY(trace,toDb(frame.output)));
+                const float y = levelY(trace,-frame.reduction);
+                if (i==0) reduction.startNewSubPath(x,y);
+                else reduction.lineTo(x,y);
+            }
+            for (auto* path : {&input,&output})
+            {
+                path->lineTo(trace.getBottomRight());
+                path->closeSubPath();
+                const bool wet = path==&output;
+                g.setGradientFill(juce::ColourGradient(juce::Colour(wet ? blue : inputBlue),0,trace.getY(),
+                    juce::Colour(wet ? 0xff214372 : 0xff1e2a48).withAlpha(0.55f),0,trace.getBottom(),false));
+                g.fillPath(*path);
+            }
+            const float ceiling = levelY(trace,(float)ceiling_.getValue());
+            g.setColour(juce::Colour(yellow));
+            g.drawLine(trace.getX(),ceiling,trace.getRight(),ceiling,1.2f);
+            g.setColour(juce::Colour(0xfff567dc));
+            g.strokePath(reduction,juce::PathStrokeType(1.15f));
+        }
+
+        auto bar = plot_.toFloat().reduced(7,0).withHeight(trace.getY()-plot_.getY());
+        auto ceiling = bar.removeFromRight(bar.getWidth()>260 ? 104.0f : 67.0f);
+        g.setColour(juce::Colour(yellow));
+        g.fillRoundedRectangle(ceiling.getX(),ceiling.getCentreY()-1,12,2,1);
+        draw(g,(ceiling.getWidth()>100 ? "CEILING  " : "")+juce::String(ceiling_.getValue(),1)+" dB",
+             ceiling.withTrimmedLeft(16),9.5f,ink);
+        if (bar.getWidth()>290)
+        {
+            const auto legend = [&](const char* text,juce::uint32 colour,float width)
+            {
+                auto label = bar.removeFromLeft(width);
+                g.setColour(juce::Colour(colour));
+                g.fillRoundedRectangle(label.getX(),label.getCentreY()-2,8,4,1);
+                draw(g,text,label.withTrimmedLeft(11),9.5f,muted);
+            };
+            legend("INPUT",inputBlue,53);
+            legend("OUTPUT",blue,59);
+            legend("GAIN REDUCTION",accent,102);
+        }
+        auto badge = bar.removeFromLeft(juce::jmin(104.0f,bar.getWidth()));
+        badge = badge.withSizeKeepingCentre(badge.getWidth(),juce::jmin(22.0f,badge.getHeight()));
+        g.setColour(juce::Colour(0xff261727));
+        g.fillRoundedRectangle(badge,5);
+        g.setColour(juce::Colour(0xff5d3561));
+        g.drawRoundedRectangle(badge,5,1);
+        draw(g,"GR  "+juce::String(processor_.meterReduction(),1)+" dB",badge,11,accent,juce::Justification::centred,true);
     }
-    juce::Rectangle<int> chartBounds() const noexcept
+
+    void paintMeters(juce::Graphics& g)
     {
-        return {106,87,getWidth()-283,getHeight()-287};
+        if (meterBars_.isEmpty()) return;
+        auto strip = meterBars_.toFloat().reduced(3,0);
+        auto scale = desktop_ ? strip.removeFromRight(21) : juce::Rectangle<float>{};
+        const float width = strip.getWidth()/2;
+        for (size_t ch=0;ch<displayOutput_.size();++ch)
+        {
+            const auto bar = strip.removeFromLeft(width).reduced(desktop_ ? 4.0f : 2.0f,0);
+            draw(g,ch==0 ? "L" : "R",bar.translated(0,-14).withHeight(13),10,muted,juce::Justification::centred);
+            g.setColour(juce::Colour(0xff0a0b0f));
+            g.fillRoundedRectangle(bar,2);
+            g.setColour(juce::Colour(0xff33313d));
+            g.drawRoundedRectangle(bar,2,1);
+            const auto fill = bar.withTop(levelY(bar,toDb(displayOutput_[ch])));
+            g.setGradientFill(juce::ColourGradient(juce::Colour(blue),0,bar.getY(),
+                                                   juce::Colour(0xff346ea5),0,bar.getBottom(),false));
+            if (!fill.isEmpty()) g.fillRect(fill.reduced(1,0));
+            if (heldOutput_[ch]>0.004f)
+            {
+                g.setColour(juce::Colour(yellow));
+                g.fillRect(bar.getX()+1,levelY(bar,toDb(heldOutput_[ch])),bar.getWidth()-2,2.0f);
+            }
+        }
+        if (!desktop_) return;
+        for (size_t i=0;i<ticks.size();++i)
+        {
+            if (scale.getHeight()<170 && i%2!=0) continue;
+            draw(g,juce::String(ticks[i]),scale.withY(levelY(scale,(float)ticks[i])-5).withHeight(10),
+                 9,muted,juce::Justification::centredRight);
+        }
+        const auto r = loudness_.toFloat();
+        g.setColour(juce::Colour(0xff19191f));
+        g.fillRoundedRectangle(r,5);
+        g.setColour(juce::Colour(0xff44404b));
+        g.drawRoundedRectangle(r,5,1);
+        const float lufs = processor_.meterIntegratedLufs();
+        draw(g,(lufs<=-119 ? juce::String("--") : juce::String(lufs,1))+" LUFS",
+             r.withHeight(25),14,ink,juce::Justification::centred,true);
+        draw(g,"LRA  "+juce::String(processor_.meterLoudnessRange(),1),r.withTrimmedTop(23),
+             10,muted,juce::Justification::centred);
     }
-    juce::Rectangle<int> meterBounds() const noexcept
+
+    Snapshot factoryPreset(int id)
     {
-        return {getWidth()-166,88,153,getHeight()-277};
+        Snapshot state{};
+        for (int i=0;i<Count;++i) state[(size_t)i] = param(i).getDefaultValue();
+        if (id==2) state[Gain] = param(Gain).toNormal(6.0f);
+        if (id==3)
+        {
+            state[LimitingStyle] = param(LimitingStyle).toNormal(1.0f);
+            state[Gain] = param(Gain).toNormal(3.0f);
+            state[Release] = param(Release).toNormal(90.0f);
+        }
+        if (id==4)
+        {
+            state[LimitingStyle] = param(LimitingStyle).toNormal(0.0f);
+            state[Gain] = param(Gain).toNormal(1.5f);
+            state[AutoRelease] = 1.0f;
+        }
+        return state;
     }
-    int columnWidth() const noexcept
+
+    void applyPreset(int id)
     {
-        return juce::jmax(80,(advancedBounds().getWidth()-172)/5);
+        if (id<1 || id>4) return;
+        preset_.setSelectedId(id,juce::dontSendNotification);
+        recall(factoryPreset(id));
     }
+
+    void reflectPreset()
+    {
+        const auto current = snapshot();
+        for (int id=1;id<=4;++id)
+            if (current==factoryPreset(id))
+            {
+                preset_.setSelectedId(id,juce::dontSendNotification);
+                return;
+            }
+        preset_.setSelectedId(0,juce::dontSendNotification);
+    }
+
     LimiterHostedParameter& param(int i) noexcept { return processor_.getLimiterParameter(i); }
 
     void setup(juce::Slider& slider,int index,const juce::String& name,
                double low,double high,double interval,bool vertical)
     {
         slider.setName(name);
-        slider.setTooltip(name+" (double-click value to type)");
+        slider.setTooltip(name+" (drag to adjust, or tap the value to type)");
+        slider.setScrollWheelEnabled(false);
+        slider.setMouseDragSensitivity(180);
+        slider.setDoubleClickReturnValue(true,param(index).toUnits(param(index).getDefaultValue()));
         slider.setSliderStyle(vertical?juce::Slider::LinearVertical
                                       :juce::Slider::RotaryHorizontalVerticalDrag);
         slider.setTextBoxStyle(juce::Slider::TextBoxBelow,false,73,23);
@@ -547,8 +723,8 @@ private:
         slider.setColour(juce::Slider::trackColourId,juce::Colour(0xffed70ac));
         slider.setColour(juce::Slider::backgroundColourId,juce::Colour(0xff373e51));
         slider.setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xfff6eff5));
-        slider.setColour(juce::Slider::textBoxBackgroundColourId,juce::Colour(0xff2c303d));
-        slider.setColour(juce::Slider::textBoxOutlineColourId,juce::Colour(0xff505467));
+        slider.setColour(juce::Slider::textBoxBackgroundColourId,juce::Colours::transparentBlack);
+        slider.setColour(juce::Slider::textBoxOutlineColourId,juce::Colours::transparentBlack);
         slider.setValue(param(index).units(),juce::dontSendNotification);
         slider.onDragStart=[this,index]{param(index).beginChangeGesture();};
         slider.onValueChange=[this,index,&slider]{
@@ -616,27 +792,14 @@ private:
         p.setValueNotifyingHost(p.toNormal(static_cast<float>(value)));
         p.endChangeGesture();
     }
-    void mouseDown(const juce::MouseEvent& e) override
-    {
-        if(e.eventComponent!=&release_ || !e.mods.isPopupMenu())
-            return;
-        juce::PopupMenu menu;
-        menu.addItem(1,"Adaptive AUTO Release",true,
-            param(AutoRelease).units()>0.5f);
-        juce::Component::SafePointer<Editor> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options()
-            .withTargetComponent(&release_),[safe](int id)
-        {
-            if(auto* editor=safe.getComponent();editor && id==1)
-                editor->selectParameter(AutoRelease,
-                    editor->param(AutoRelease).units()>0.5f ? 0.0 : 1.0);
-        });
-    }
     void timerCallback() override
     {
         auto reflect=[this](juce::Slider& slider,int i){
-            if(!slider.isMouseButtonDown())
-                slider.setValue(param(i).units(),juce::dontSendNotification);
+            if (slider.isMouseButtonDown()) return;
+            for (auto* child : slider.getChildren())
+                if (auto* label = dynamic_cast<juce::Label*>(child); label && label->isBeingEdited())
+                    return;
+            slider.setValue(param(i).units(),juce::dontSendNotification);
         };
         reflect(gain_,Gain);reflect(ceiling_,Ceiling);
         reflect(lookahead_,Lookahead);reflect(attack_,Attack);
@@ -658,19 +821,28 @@ private:
         reflectToggle(tp_,TruePeak);reflectToggle(bypass_,Bypass);
         reflectToggle(unity_,UnityGain);reflectToggle(audition_,Audition);
         reflectToggle(dc_,DcFilter);
+        reflectToggle(autoRelease_,AutoRelease);
+        reflectPreset();
+        for (size_t ch=0;ch<displayOutput_.size();++ch)
+        {
+            const auto peak = processor_.meterOutput(ch);
+            displayOutput_[ch] = juce::jmax(peak,displayOutput_[ch]*0.91f);
+            heldOutput_[ch] = juce::jmax(heldOutput_[ch],peak);
+        }
         repaint();
     }
 
     Processor& processor_;
     LimiterLookAndFeel skin_;
     juce::Slider gain_,ceiling_,lookahead_,attack_,release_,link_,releaseLink_;
-    juce::ComboBox style_,detector_,audioOs_,dither_,bits_;
-    juce::ToggleButton tp_,bypass_,unity_,audition_,dc_;
-    juce::TextButton bankA_,bankB_,copy_,resetMeter_,advanced_;
+    juce::ComboBox style_,detector_,audioOs_,dither_,bits_,preset_;
+    juce::ToggleButton tp_,bypass_,unity_,audition_,dc_,autoRelease_;
+    juce::TextButton bankA_,bankB_,copy_,resetMeter_,advanced_,previousPreset_;
     std::array<Snapshot,2> banks_{};
     int activeBank_=0;
-    bool expanded_=true;
-    float heldInput_=0,heldOutput_=0,heldReduction_=0;
+    bool expanded_=false, portrait_=false, desktop_=false;
+    juce::Rectangle<int> header_,footer_,plot_,meters_,meterBars_,loudness_,controls_,styleCaption_;
+    std::array<float,2> displayOutput_{},heldOutput_{};
 };
 
 inline juce::AudioProcessorEditor* Processor::createEditor(){return new Editor(*this);}

@@ -37,6 +37,31 @@ namespace apex { namespace vocaltune {
 // -----------------------------------------------------------------------------
 enum class TuneTransport { play, stop, returnToStart };
 struct ApexTuneNote;
+struct TuneTimeline
+{
+    int64_t projectStart = 0, length = 0, sourceBegin = 0, sourceEnd = 0;
+    double sourcePerSample = 1.;
+    bool reverse = false;
+    int64_t toProject(int64_t source, bool boundary = false) const
+    {
+        const auto offset = reverse ? sourceEnd - source - (boundary ? 0 : 1) : source - sourceBegin;
+        return projectStart + juce::jlimit<int64_t>(0, length - (boundary ? 0 : 1),
+                                                   std::llround(offset / sourcePerSample));
+    }
+    int64_t toSource(int64_t project, bool boundary = false) const
+    {
+        const auto offset = std::llround((project-projectStart) * sourcePerSample);
+        return juce::jlimit<int64_t>(sourceBegin, sourceEnd - (boundary ? 0 : 1),
+            reverse ? sourceEnd - offset - (boundary ? 0 : 1) : sourceBegin + offset);
+    }
+};
+using TuneLoopRange = std::pair<int64_t, int64_t>;
+
+struct TuneTrackClip
+{
+    juce::String id, name;
+    double startSeconds = 0, durationSeconds = 0;
+};
 
 struct ApexTuneAudioPayload
 {
@@ -108,11 +133,23 @@ public:
     //  a negative value hides the editor playhead.
     // -------------------------------------------------------------------------
     virtual void closeForShutdown() {}
+    virtual void dismissEditor(juce::Component& child)
+    {
+        if (auto* window = child.findParentComponentOfClass<juce::DialogWindow>()) window->closeButtonPressed();
+    }
+    virtual TuneTimeline timeline(const juce::String&, double, int64_t) const { return {}; }
+
     virtual void transportCommand(TuneTransport) {}
     virtual void audition(const std::shared_ptr<const std::vector<float>>&, double,
                           const ApexTuneNote&, bool) {}
     virtual void endAudition(const std::shared_ptr<const std::vector<float>>&) {}
-    virtual int64_t getClipPlayhead(const juce::String&, double) const { return getTransportSamplePosition(); }
+    virtual int64_t getClipPlayhead(const juce::String&, double, int64_t) const { return getTransportSamplePosition(); }
+    virtual void seekProject(int64_t) {}
+    virtual void loopProject(TuneLoopRange) {}
+    virtual TuneLoopRange projectLoop() const { return {}; }
+    virtual void seekInClip(const juce::String&, double, int64_t, int64_t) {}
+    virtual void loopInClip(const juce::String&, double, int64_t, TuneLoopRange) {}
+    virtual TuneLoopRange clipLoop(const juce::String&, double, int64_t) const { return {}; }
     virtual int64_t getTransportSamplePosition() const { return -1; }
 };
 

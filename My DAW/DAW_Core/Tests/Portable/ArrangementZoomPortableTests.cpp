@@ -59,6 +59,13 @@ namespace juce
 
 int main()
 {
+    using Camera = ArrangementEditor::TimelineZoomController;
+    assert(Camera::clipDragScale(120., 0) == 120.);
+    assert(Camera::clipDragScale(120., -96) == 240.);
+    assert(Camera::clipDragScale(120., 96) == 60.);
+    assert(Camera::clipDragScale(Camera::maxPixelsPerSecond, -500) == Camera::maxPixelsPerSecond);
+    assert(Camera::clipDragScale(Camera::minPixelsPerSecond, 500) == Camera::minPixelsPerSecond);
+
     using Zoom = ArrangementEditor::TimelineZoomController;
     Zoom camera;
     const auto nan = std::numeric_limits<double>::quiet_NaN();

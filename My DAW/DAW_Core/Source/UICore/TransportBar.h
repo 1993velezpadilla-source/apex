@@ -248,9 +248,21 @@ public:
     }
 
     // The header is a sibling of the bottom deck, never an overlay on the arranger.
-    void setPremiumPhoneHeader(juce::Component& parent, juce::Rectangle<int> bounds, bool landscape = false)
+    void setPremiumPhoneHeader(juce::Component& parent, juce::Rectangle<int> bounds, bool landscape = false, bool fullscreen = false)
     {
         landscapePhone_ = landscape;
+        mixerFullscreen_ = fullscreen;
+        const bool upperHistory = landscape && !fullscreen;
+        juce::Component& historyParent = upperHistory ? parent : *this;
+        for (auto* button : {&undoBtn_, &redoBtn_})
+            if (button->getParentComponent() != &historyParent)
+                historyParent.addChildComponent(*button);
+        if (upperHistory)
+        {
+            auto slots = juce::Rectangle<int>(parent.getWidth() - 84, bounds.getBottom(), 84, 44);
+            undoBtn_.setBounds(slots.removeFromLeft(42));
+            redoBtn_.setBounds(slots);
+        }
         if (bounds.isEmpty())
         {
             premiumPhone_ = false;
@@ -262,6 +274,7 @@ public:
             tempo_.setCompactPhoneStyle(false);
             projectKey_.setCompactPhoneStyle(false);
             tempo_.setShowLabel(false);
+            if (!phoneLayout_) resized();
             return;
         }
         premiumPhone_ = true;
@@ -274,11 +287,13 @@ public:
         if (phoneTools_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(phoneTools_);
         if (phoneToolsOverlay_ && (phoneHeader_.getBounds() != bounds || phoneToolsParentBounds_ != parent.getLocalBounds())) phoneToolsOverlay_->setVisible(false);
         phoneHeader_.setBounds(bounds);
+        phoneHeader_.setVisible(!fullscreen);
         layoutPremiumHeader();
+        layoutPremiumDeck();
         phoneHeader_.repaint();
     }
 
-    int phoneHeaderBottom() const noexcept { return premiumPhone_ ? phoneHeader_.getBottom() : 0; }
+    int phoneHeaderBottom() const noexcept { return premiumPhone_ && phoneHeader_.isVisible() ? phoneHeader_.getBottom() : 0; }
 
     /** Fired when the user picks a new project key. Wired from MainComponent. */
     std::function<void(const juce::String&)> onProjectKeyChanged;
@@ -287,6 +302,14 @@ public:
      *  sample position into seconds for the playhead clock. Wired from
      *  MainComponent; falls back to 44100 when unset. */
     std::function<double()> sampleRateProvider;
+    std::function<void()> onRestoreMixer;
+    SamplePosition arrangementEnd = 0;
+    SamplePosition songPositionEnd() const
+    {
+        const auto end = juce::jmax(arrangementEnd, transport_.getLoopRange().second);
+        const auto fallback = (SamplePosition)(30.0 * (sampleRateProvider ? sampleRateProvider() : 44100.0));
+        return juce::jmax((SamplePosition)1, end > 0 ? end : fallback, transport_.getPosition());
+    }
 
     /** Programmatically set the displayed project key (no callback fired). */
     void setProjectKeyText(const juce::String& keyText)
@@ -366,6 +389,23 @@ public:
         redoBtn_.tooltipText = "Redo";
         undoBtn_.onClick = []{ if (CommandManager::getInstance().canUndo()) ActionManager::getInstance().dispatch(ActionID::EditUndo); };
         redoBtn_.onClick = []{ if (CommandManager::getInstance().canRedo()) ActionManager::getInstance().dispatch(ActionID::EditRedo); };
+        restoreMixer_.onClick = [this] { if (onRestoreMixer) onRestoreMixer(); };
+        addChildComponent(restoreMixer_);
+        position_.setName("Song position");
+        position_.setTooltip("Song position");
+        position_.setSliderStyle(juce::Slider::LinearHorizontal);
+        position_.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        position_.setRange(0.0, 1.0);
+        position_.setColour(juce::Slider::trackColourId, juce::Colour(0xffff168d));
+        position_.onDragStart = [this] { dragEnd_ = songPositionEnd(); };
+        position_.onDragEnd = [this] { dragEnd_ = 0; };
+        position_.onValueChange = [this]
+        {
+            if (transport_.isRecording()) return;
+            const auto end = dragEnd_ > 0 ? dragEnd_ : songPositionEnd();
+            transport_.setPosition((SamplePosition)std::llround(position_.getValue() * (double)end));
+        };
+        addChildComponent(position_);
         addChildComponent(undoBtn_);
         addChildComponent(redoBtn_);
         phoneTools_.setButtonText("Tools");
@@ -429,7 +469,7 @@ public:
                     g.setFont(juce::Font(juce::FontOptions(10.f)));
                     g.drawText(name, r, juce::Justification::centred);
                 };
-                nav(mobileMixerBounds_, "Mixer", phoneui::Glyph::Mixer);
+                nav(mobileMixerBounds_, mixerFullscreen_ ? "Restore" : "Mixer", phoneui::Glyph::Mixer);
                 nav(fxBtnBounds_, "FX", phoneui::Glyph::Fx);
                 nav(mobileSendsBounds_, "Sends", phoneui::Glyph::Sends);
             }
@@ -489,6 +529,8 @@ public:
             layoutPremiumDeck();
             return;
         }
+        restoreMixer_.setVisible(false);
+        position_.setVisible(false);
         undoBtn_.setVisible(false);
         redoBtn_.setVisible(false);
         for (auto* btn : buttons_) if (btn) btn->setFlatPhoneStyle(false);
@@ -660,6 +702,10 @@ public:
         brBtnBounds_ = b.removeFromLeft(26).reduced(0, 3);
         b.removeFromLeft(6);
         automArmBtn_.setBounds(b.removeFromLeft(50).reduced(0, 3));
+        restoreMixer_.setVisible(mixerFullscreen_);
+        if (mixerFullscreen_) restoreMixer_.setBounds(b.removeFromRight(64).reduced(1, 3));
+        position_.setBounds(b.removeFromRight(juce::jmin(260, b.getWidth())).reduced(4, 0));
+        position_.setVisible(position_.getWidth() >= 36);
     }
 
     void mouseDown(const juce::MouseEvent& e) override
@@ -773,6 +819,13 @@ public:
             if (phoneActiveTool) phoneTools_.setActiveToolLabel(landscapePhone_ ? "Transport" : phoneActiveTool());
             if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible() && ++phoneToolsRefreshTick_ >= 12)
             { phoneToolsRefreshTick_ = 0; phoneToolsOverlay_->refreshLabels(); }
+        }
+        if (position_.isVisible())
+        {
+            position_.setEnabled(!transport_.isRecording());
+            if (dragEnd_ == 0)
+                position_.setValue((double)transport_.getPosition() / (double)songPositionEnd(),
+                                   juce::dontSendNotification);
         }
         if (playBtn_)  playBtn_->setActive(transport_.isPlaying());
         if (recBtn_)   recBtn_->setActive(transport_.isRecording());
@@ -1179,6 +1232,7 @@ private:
 
     void layoutPremiumDeck()
     {
+        restoreMixer_.setVisible(false);
         const int w = getWidth(), h = getHeight();
         if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible())
         {
@@ -1197,7 +1251,7 @@ private:
         if (clickStrip_) clickStrip_->setVisible(false);
         for (auto* btn : buttons_)
             if (btn) { btn->setFlatPhoneStyle(true); btn->setVisible(false); btn->setBounds({}); }
-        const auto deck = landscapePhone_ ? mobile::landscapePhoneDeck(w, h) : mobile::premiumPhoneDeck(w, h);
+        const auto deck = landscapePhone_ ? mobile::landscapePhoneDeck(w, h, mixerFullscreen_) : mobile::premiumPhoneDeck(w, h);
         const auto rect = [](mobile::PortraitTransportBounds r) { return juce::Rectangle<int>(r.x, r.y, r.width, r.height); };
         const auto place = [&](TransportButton* button, mobile::PortraitTransportBounds r)
         {
@@ -1205,8 +1259,18 @@ private:
             button->setBounds(rect(r));
             button->setVisible(r.width > 0 && r.height > 0);
         };
-        place(&undoBtn_, deck.undo);
-        place(&redoBtn_, deck.redo);
+        if (landscapePhone_ && !mixerFullscreen_)
+        {
+            undoBtn_.setVisible(true);
+            redoBtn_.setVisible(true);
+        }
+        else
+        {
+            place(&undoBtn_, deck.undo);
+            place(&redoBtn_, deck.redo);
+        }
+        position_.setBounds(rect(deck.position));
+        position_.setVisible(!position_.getBounds().isEmpty());
         if (buttons_.size() >= 6)
         {
             place(buttons_[0], deck.skip);
@@ -1410,6 +1474,10 @@ private:
     bool phoneLayout_ = false;
     bool premiumPhone_ = false;
     bool landscapePhone_ = false;
+    bool mixerFullscreen_ = false;
+    juce::TextButton restoreMixer_{"Restore"};
+    juce::Slider position_;
+    SamplePosition dragEnd_ = 0;
     ClickStateModel* clickState_ = nullptr;
     PhoneHeader phoneHeader_;
     phoneui::ToolButton phoneTools_;

@@ -64,6 +64,8 @@ public:
 
     ~FloatingWindowBase() override = default;
 
+    void setResizeLimitsArea(juce::Rectangle<int> area) { constrainer_.area = area; }
+
     // ── Embedded mode ─────────────────────────────────────────────────────────
     void setEmbedded(bool e)
     {
@@ -284,7 +286,7 @@ public:
             return;
         }
 
-        if (e.y <= kTitleH)
+        if (e.y <= dragHeaderHeight_)
         {
             if (maximized_)
             {
@@ -315,7 +317,7 @@ public:
 
         dragger_.dragComponent(this, e, &constrainer_);
 
-        updateSnapPreview(e.getScreenPosition());
+        if (snapOnDrag_) updateSnapPreview(e.getScreenPosition());
     }
 
     void mouseUp(const juce::MouseEvent&) override
@@ -384,6 +386,9 @@ public:
 
 protected:
     virtual void layoutContent() = 0;
+    int dragHeaderHeight_ = kTitleH;
+    bool snapOnDrag_ = true;
+    void setResizeGripWidth(int width) { border_->setBorderThickness(juce::BorderSize<int>(width)); }
 
     juce::String title_;
     bool embedded_  = false;
@@ -406,7 +411,16 @@ private:
 
     bool hideTrafficLights_ = false;
     bool useOpaqueBackdrop_ = false;
-    juce::ComponentBoundsConstrainer constrainer_;
+    struct WindowConstrainer : juce::ComponentBoundsConstrainer
+    {
+        juce::Rectangle<int> area;
+        void checkBounds(juce::Rectangle<int>& bounds, const juce::Rectangle<int>& previous,
+                         const juce::Rectangle<int>& limits, bool top, bool left, bool bottom, bool right) override
+        {
+            ComponentBoundsConstrainer::checkBounds(bounds, previous, area.isEmpty() ? limits : area,
+                                                    top, left, bottom, right);
+        }
+    } constrainer_;
     std::unique_ptr<juce::ResizableBorderComponent> border_;
     juce::ComponentDragger dragger_;
 
