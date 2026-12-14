@@ -1,4 +1,7 @@
 import os
+import ctypes
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -6,7 +9,24 @@ import soundfile as sf
 from pedalboard import load_plugin
 
 destination = Path('evidence')
-plugin = load_plugin(os.environ['APEX_ANTARES_BINARY'])
+bundle = Path(os.environ['APEX_ANTARES_BINARY'])
+module = bundle/'Contents'/'x86_64-win'/bundle.name
+if '--loader' in sys.argv:
+    try:
+        native = ctypes.WinDLL(str(module))
+        print('Windows loaded module; exported GetPluginFactory:', hasattr(native,'GetPluginFactory'), flush=True)
+    except OSError as error:
+        print('Windows LoadLibrary error:', error, 'code', error.winerror, flush=True)
+    sys.exit(0)
+subprocess.run([sys.executable,__file__,'--loader'],timeout=25,check=False)
+for candidate in (module, bundle):
+    try:
+        plugin = load_plugin(str(candidate))
+        break
+    except ImportError as error:
+        print(f'{candidate}: {error}', flush=True)
+else:
+    raise RuntimeError('Neither the vendor module nor its VST3 bundle exposed a loadable instance')
 print('Loaded', plugin, flush=True)
 params = plugin.parameters
 (destination/'parameters.txt').write_text('\n'.join(f'{k}: {p}' for k,p in params.items()),encoding='utf-8')
