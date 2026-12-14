@@ -184,6 +184,32 @@ std::vector<ApexTuneNote> ApexNoteSegmentationCore::segment (const ApexTuneAnaly
         notes.push_back (n);
     }
 
+    // Rapidly sliding pitched frames can form several candidates shorter than
+    // the minimum note length. Give the contiguous voiced tails to the nearest
+    // retained note so dragging a syllable also moves its entry and release.
+    if (notes.empty()) return notes;
+    const int64_t sourceEnd = a.numSourceSamples > 0 ? a.numSourceSamples : (int64_t)N * a.hopSamples;
+    for (size_t i = 0; i <= notes.size(); ++i)
+    {
+        auto* left = i > 0 ? &notes[i - 1] : nullptr;
+        auto* right = i < notes.size() ? &notes[i] : nullptr;
+        const int begin = left ? (int)((left->endSample + a.hopSamples - 1) / a.hopSamples) : 0;
+        const int end = right ? (int)(right->startSample / a.hopSamples) : N;
+        if (begin >= end) continue;
+
+        int leftEnd = begin, rightStart = end;
+        if (left)
+            while (leftEnd < end && !std::isnan(smoothMidi[(size_t)leftEnd])) ++leftEnd;
+        if (right)
+            while (rightStart > begin && !std::isnan(smoothMidi[(size_t)rightStart - 1])) --rightStart;
+        if (leftEnd > rightStart)
+            leftEnd = rightStart = begin + (end - begin) / 2;
+        if (left && leftEnd > begin)
+            left->endSample = std::min<int64_t>((int64_t)leftEnd * a.hopSamples, sourceEnd);
+        if (right && rightStart < end)
+            right->startSample = (int64_t)rightStart * a.hopSamples;
+    }
+
     return notes;
 }
 

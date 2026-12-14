@@ -140,6 +140,71 @@ public:
             expect(std::equal(source.begin() + dryStart, source.end(), render.audio.begin() + dryStart));
         }
 
+        beginTest("A pitch-tracker dropout in one sustained note cannot reintroduce its original pitch");
+        for (const int rate : {44100, 48000})
+        {
+            ApexTuneAnalysis take;
+            take.sampleRate = rate;
+            take.numSourceSamples = rate;
+            take.hopSamples = 256;
+            constexpr float sourceHz = 240.f;
+            take.frames.assign((size_t)((rate + 255) / 256), {sourceHz, 1.f, true, -12.f});
+            const int gap = (int)take.frames.size() / 2;
+            auto interrupted = take;
+            for (int i = gap - 2; i <= gap + 2; ++i) interrupted.frames[(size_t)i] = {};
+            std::vector<float> vowel((size_t)rate);
+            for (int i = 0; i < rate; ++i)
+            {
+                const double phase = juce::MathConstants<double>::twoPi * sourceHz * i / rate;
+                vowel[(size_t)i] = (float)(.4 * std::sin(phase) + .14 * std::sin(2. * phase));
+            }
+            ApexTuneNote held;
+            held.detectedMidi = hzToMidi(sourceHz);
+            held.endSample = rate;
+            ApexTuneRenderCore::Params params;
+            params.preserveFormants = false;
+            for (float shift : {-17.f, 17.f})
+            {
+                held.targetMidi = held.detectedMidi + shift;
+                const auto intact = ApexTuneRenderCore::renderClipMono(vowel.data(), rate, rate, take, {held}, {}, params);
+                const auto dropout = ApexTuneRenderCore::renderClipMono(vowel.data(), rate, rate, interrupted, {held}, {}, params);
+                expect(intact.success && dropout.success && intact.audio.size() == vowel.size() && dropout.audio.size() == vowel.size());
+                if (intact.audio.size() != vowel.size() || dropout.audio.size() != vowel.size()) continue;
+                double error = 0., power = 0.;
+                for (int i = gap * 256 - rate / 10; i < gap * 256 + rate / 10; ++i)
+                {
+                    const double delta = dropout.audio[(size_t)i] - intact.audio[(size_t)i];
+                    error += delta * delta;
+                    power += (double)intact.audio[(size_t)i] * intact.audio[(size_t)i];
+                }
+                expect(power > 1. && error < 1.e-6 * power);
+            }
+        }
+
+        beginTest("A voiced glide belongs to its adjacent notes, and a pause stays outside both notes");
+        {
+            ApexTuneAnalysis glide;
+            glide.sampleRate = 48000;
+            glide.hopSamples = 256;
+            glide.numSourceSamples = 80 * glide.hopSamples;
+            for (int i = 0; i < 80; ++i)
+            {
+                const float midi = i < 30 ? 60.f : i < 38 ? 60.f + (i - 29) * .75f : 67.f;
+                glide.frames.push_back({midiToHz(midi), 1.f, true, -12.f});
+            }
+            const auto joined = ApexNoteSegmentationCore::segment(glide);
+            expect(joined.size() == 2);
+            if (joined.size() == 2) expect(joined[0].endSample == joined[1].startSample);
+            for (int i = 29; i < 40; ++i) glide.frames[(size_t)i] = {};
+            const auto separated = ApexNoteSegmentationCore::segment(glide);
+            expect(separated.size() == 2);
+            if (separated.size() == 2)
+            {
+                expect(separated[0].endSample <= 29 * glide.hopSamples);
+                expect(separated[1].startSample >= 40 * glide.hopSamples);
+            }
+        }
+
         beginTest("Detected vowel stays transposed before a consonant and through the last partial hop");
         for (const int rate : {44100, 48000})
         {

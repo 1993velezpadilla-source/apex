@@ -116,7 +116,7 @@ ApexPitchCurveCore::buildCurve (const ApexTuneAnalysis& a,
 
             if (! valid[(size_t) i])
             {
-                // Voiced frame missing inside a note -- pass through to avoid artifacts.
+                // Keep the frame unvoiced. Bounded gaps inherit the edit below.
                 out[(size_t) outIdx].ratio      = 1.0f;
                 out[(size_t) outIdx].targetMidi = 0.0f;
                 out[(size_t) outIdx].voiced     = false;
@@ -134,6 +134,23 @@ ApexPitchCurveCore::buildCurve (const ApexTuneAnalysis& a,
             out[(size_t) outIdx].ratio      = ratio;
             out[(size_t) outIdx].targetMidi = tgtMidi;
             out[(size_t) outIdx].voiced     = true;
+        }
+
+        // An untracked frame between two measurements still belongs to this
+        // note. A jump to unison here leaves both pitches in the FFT window.
+        int previous = -1;
+        for (int i = 0; i < len; ++i)
+        {
+            if (!valid[(size_t)i]) continue;
+            if (previous >= 0 && i > previous + 1)
+            {
+                const float left = out[(size_t)(firstPt + previous)].ratio;
+                const float right = out[(size_t)(firstPt + i)].ratio;
+                for (int k = previous + 1; k < i; ++k)
+                    out[(size_t)(firstPt + k)].ratio = juce::jmap (
+                        (float)(k - previous) / (float)(i - previous), left, right);
+            }
+            previous = i;
         }
     }
 
