@@ -814,6 +814,9 @@ namespace
         void closeButtonPressed() override
         {
             closeRequestedByUser_ = true;
+           #if JUCE_ANDROID
+            mobileFullscreen_.leave(*this);
+           #endif
             if (onCloseRequested) onCloseRequested();
         }
 
@@ -4340,25 +4343,15 @@ MainComponent::MainComponent()
     transportBar_->onQuickAccessFxBrowser = quickAccessFxBrowser;
     transportBar_->onOpenFloatingMixer = [this]
     {
-        if (portraitMixerLayout())
+        if (!portraitMixerLayout() && mixerWindow_ && mixerWindow_->isVisible()
+            && mixerWindow_->isEmbedded() && mixerWindow_->isMaximized())
         {
-            setInlineMixOpen(!inlineMixOpen_);
-            resized();
-            return;
-        }
-        if (!mixerWindow_) return;
-        if (mixerWindow_->isVisible() && mixerWindow_->isEmbedded() && mixerWindow_->isMaximized())
-        {
+            // The fullscreen deck explicitly labels this action Restore.
             transportBar_->onRestoreMixer();
             return;
         }
-        mixerWindow_->restoreIfMinimized();
-        mixerWindow_->setVisible(true);
-        mixerWindow_->toFront(false);
-        if (mixerBubble_) mixerBubble_->setVisible(false);
-        // A restored desktop-sized Mixer may exceed a phone's safe area.
-        // Refit only through the existing responsive layout after opening.
-        if (usesPhoneMixerPresentation()) resized();
+        // The phone deck and View > Mixer must use the same open/close path.
+        DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleMixer);
     };
     transportBar_->onOpenBubblegumSends = [this]
     {

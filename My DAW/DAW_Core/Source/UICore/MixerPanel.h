@@ -2350,7 +2350,10 @@ private:
         const float cx = ft.getCentreX();
         const float norm = faderRange_.dbToNorm(FaderRangeCore::gainToDb(track_.getVolume()));
         if (quickMix_)
-            return { ft.getX() + ft.getWidth() * norm - 10.f, ft.getCentreY() - 13.f, 20.f, 26.f };
+        {
+            // The visible cap is smaller; mouseDown retains its 48x48 touch target.
+            return { ft.getX() + ft.getWidth() * norm - 8.f, ft.getCentreY() - 10.f, 16.f, 20.f };
+        }
         const float thW = juce::jmin(ft.getWidth() - 4.0f, 34.0f * faderScale());
         const float thH = juce::jmin(ft.getHeight(), 17.f * faderScale());
         const float thumbHalfH = thH * 0.5f;
