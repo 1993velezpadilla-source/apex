@@ -137,14 +137,20 @@ void ApexTuneIntegrationCore::openEditorForTrack(const juce::String& trackId, st
                                                   const juce::String& selected)
 {
     if (takes.empty()) return;
+    std::stable_sort(takes.begin(), takes.end(), [](const auto& a, const auto& b) { return a.startSeconds < b.startSeconds; });
     auto& existing = trackWindows_[trackId];
     if (existing)
     {
-        existing->getTopLevelComponent()->toFront(true);
-        if (auto* track=dynamic_cast<ApexTuneTrackView*>(existing.getComponent())) track->focusClip(selected);
-        return;
+        auto* track=dynamic_cast<ApexTuneTrackView*>(existing.getComponent());
+        if (track && track->matches(takes))
+        {
+            existing->getTopLevelComponent()->toFront(true);
+            track->focusClip(selected);
+            return;
+        }
+        if (track) track->releaseSessions();
+        adapter_.dismissEditor(*existing);
     }
-    std::stable_sort(takes.begin(), takes.end(), [](const auto& a, const auto& b) { return a.startSeconds < b.startSeconds; });
     auto view = std::make_unique<ApexTuneTrackView>(takes, selected);
     juce::Component::SafePointer<ApexTuneTrackView> safe(view.get());
     int newCount=0;
@@ -157,7 +163,7 @@ void ApexTuneIntegrationCore::openEditorForTrack(const juce::String& trackId, st
     {
         const auto take = takes[i];
         runAnalysisJob(take.id, [this,safe,i,take](std::unique_ptr<ApexTuneSessionCore> session) {
-            if (!safe) return;
+            if (!safe || !safe->acceptsSessions()) return;
             TuneTimeline map;
             if (session)
             {
@@ -168,19 +174,18 @@ void ApexTuneIntegrationCore::openEditorForTrack(const juce::String& trackId, st
                     editor.setProjectTime(map,take.startSeconds,take.durationSeconds);
             }
             safe->received(i,std::move(session),map);
-        }, [safe] { return safe != nullptr; });
+        }, [safe] { return safe && safe->acceptsSessions(); });
     }
 }
 
 void ApexTuneIntegrationCore::runAnalysisJob(const juce::String& clipId, SessionReady ready, std::function<bool()> wanted)
 {
-    std::uint64_t generation = 0;
+    std::uint64_t generation = 0, ticket = 0;
     {
         std::lock_guard<std::mutex> lock(recordsMutex_);
         auto& rec=getOrCreateRecord(clipId);
         if (rec.analysisPending && rec.pendingEditorWanted && !rec.pendingEditorWanted())
         {
-            rec.generation=nextGeneration_++;
             rec.analysisPending=false;
         }
         if (!rec.analysisPending && !rec.activeSession)
@@ -188,10 +193,11 @@ void ApexTuneIntegrationCore::runAnalysisJob(const juce::String& clipId, Session
             rec.analysisPending=true;
             rec.pendingEditorWanted=wanted;
             generation=rec.generation;
+            ticket=++rec.analysisTicket;
         }
     }
     if (!generation) { if (ready) ready(nullptr); return; }
-    adapter_.scheduleBackgroundJob ([this, clipId, generation, ready, wanted]
+    adapter_.scheduleBackgroundJob ([this, clipId, generation, ticket, ready, wanted]
     {
         auto payload = adapter_.loadClipMonoAudio(clipId);
         const bool valid = !payload.samples.empty() && payload.sampleRate > 0;
@@ -218,7 +224,7 @@ void ApexTuneIntegrationCore::runAnalysisJob(const juce::String& clipId, Session
 
         // Hand results back to message thread by-value (moved into the lambda).
         adapter_.postToMessageThread (
-            [this, clipId, generation, ready, wanted, valid, fileSize, modified, cached,
+            [this, clipId, generation, ticket, ready, wanted, valid, fileSize, modified, cached,
              payload  = std::move (payload),
              analysis = std::move (analysis),
              notes    = std::move (notes),
@@ -228,7 +234,7 @@ void ApexTuneIntegrationCore::runAnalysisJob(const juce::String& clipId, Session
                 {
                     std::lock_guard<std::mutex> lock(recordsMutex_);
                     auto* rec=findRecord(clipId);
-                    if (rec && rec->generation==generation && rec->analysisPending)
+                    if (rec && rec->generation==generation && rec->analysisTicket==ticket && rec->analysisPending)
                     {
                         current=true;
                         rec->analysisPending=false;

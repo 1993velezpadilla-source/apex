@@ -605,6 +605,11 @@ public:
                 view->focusClip("intro");
                 expectEquals(view->viewport.getViewPositionX(),0);
             }
+            const TuneTrackClip overdub{"overdub","Overdub",60,.5};
+            engine.openEditorForTrack("track",{overdub,intro,outro},"overdub"); adapter.drain();
+            view=dynamic_cast<ApexTuneTrackView*>(adapter.host.get());
+            expect(view && view->slots.size()==3 && view->active==2);
+            expect(engine.getClipState("overdub") && engine.getClipState("intro")->notes[0].targetMidi==74.f);
             adapter.host.reset();
             engine.openEditorForClip("outro"); adapter.drain();
             expect(adapter.host && dynamic_cast<ApexTuneTrackView*>(adapter.host.get())==nullptr);

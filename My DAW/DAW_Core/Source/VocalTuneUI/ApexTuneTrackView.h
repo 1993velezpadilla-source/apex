@@ -39,6 +39,20 @@ public:
         revealActive();
     }
 
+    bool matches(const std::vector<TuneTrackClip>& takes) const
+    {
+        if (slots.size()!=takes.size()) return false;
+        for (size_t i=0;i<takes.size();++i)
+        {
+            const auto& a=slots[i].take;
+            const auto& b=takes[i];
+            if (a.id!=b.id || a.name!=b.name || a.startSeconds!=b.startSeconds || a.durationSeconds!=b.durationSeconds)
+                return false;
+        }
+        return true;
+    }
+    bool acceptsSessions() const { return !retired; }
+    void releaseSessions() { retired=true; slots.clear(); }
     void focusClip(const juce::String& id)
     {
         for (size_t i=0; i<slots.size(); ++i)
@@ -174,6 +188,7 @@ private:
         repaint();
     }
     std::vector<Slot> slots;
+    bool retired=false;
     size_t active=0;
     int lanes=1, finished=0;
     double endSeconds=0, pixelsPerSecond=36;

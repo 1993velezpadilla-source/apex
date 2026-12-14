@@ -24,16 +24,18 @@ void ApexTuneToolBarComponent::ScaleChoice::showPopup()
     class Grid final : public juce::Component
     {
     public:
-        juce::OwnedArray<juce::TextButton> cells;
+        juce::OwnedArray<juce::ToggleButton> cells;
     };
     auto grid = std::make_unique<Grid>();
     grid->setSize(columns*w, rows*h);
     for (int i = 0; i < getNumItems(); ++i)
     {
         const int id = getItemId(i);
-        const auto label = getItemText(i).replace("Pentatonic", " pent.").replace("Minor", " minor").trim();
-        auto* cell = grid->cells.add(new juce::TextButton(roots || getItemText(i)=="Minor" ? getItemText(i) : label));
-        cell->setColour(juce::TextButton::buttonColourId, juce::Colour(id == getSelectedId() ? 0xff754867 : 0xff33273f));
+        const auto label = getItemText(i).replace("Pentatonic", " pent.").replace("HarmonicMinor", "Harmonic minor")
+                                         .replace("MelodicMinor", "Melodic minor");
+        auto* cell = grid->cells.add(new juce::ToggleButton(label));
+        cell->setClickingTogglesState(false);
+        cell->setToggleState(id==getSelectedId(),juce::dontSendNotification);
         cell->setBounds((i%columns)*w+1,(i/columns)*h+1,w-2,h-2);
         cell->onClick = [safe=juce::Component::SafePointer<ScaleChoice>(this), cell, id] {
             if (auto* box = cell->findParentComponentOfClass<juce::CallOutBox>()) box->dismiss();

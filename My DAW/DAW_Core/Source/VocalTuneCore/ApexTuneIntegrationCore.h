@@ -165,6 +165,7 @@ private:
         ApexTuneClipState   state;
         std::uint64_t generation = 0;
         std::uint64_t renderTicket = 0;
+        std::uint64_t analysisTicket = 0;
         bool analysisPending = false;
         std::function<bool()> pendingEditorWanted; // read and written on message thread
         std::shared_ptr<const ApexTuneAnalysis> detected;
