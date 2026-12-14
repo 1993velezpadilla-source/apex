@@ -82,8 +82,15 @@ private:
         Tool active = Tool::pitch;
         void paintButton(juce::Graphics&,bool,bool) override;
     } tools_;
-    juce::TextButton select_{"Box"}, all_{"All"}, loop_{"Loop"}, undo_{"Undo"}, zoomIn_{"T+"}, zoomOut_{"T-"},
-                     pitchIn_{"P+"}, pitchOut_{"P-"}, controls_{"Controls"}, done_{"Done"};
+    class ModeButton : public juce::TextButton
+    {
+    public:
+        using juce::TextButton::TextButton;
+        void paintButton(juce::Graphics&, bool, bool) override;
+    };
+    ModeButton select_{"Box"}, all_{"All"}, loop_{"Loop"}, controls_{"Controls"};
+    juce::TextButton undo_{"Undo"}, zoomIn_{"T+"}, zoomOut_{"T-"},
+                     pitchIn_{"P+"}, pitchOut_{"P-"}, done_{"Done"};
     void showTools();
     void showNoteOptions(juce::Point<int>);
     void applyAction(int);

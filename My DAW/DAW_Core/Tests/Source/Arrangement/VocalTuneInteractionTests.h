@@ -554,6 +554,123 @@ public:
             audition.mix({&output, 0, rate}, rate);
             expectEquals(output.getMagnitude(0, 0, rate), 0.f);
         }
+        beginTest("Touch can acquire short notes and exact hits win over the neighbouring touch margin");
+        {
+            ApexTuneClipState take;
+            ApexTuneNote a, b;
+            a.startSample=10000; a.endSample=10400;
+            b.startSample=10600; b.endSample=11100;
+            a.targetMidi=b.targetMidi=60;
+            take.notes={a,b};
+            ApexTunePitchTraceComponent t;
+            t.setSize(500,250+ruler); t.setClipState(&take); t.setSourceAudio(audio->data(),44100,44100);
+            t.setMidiRange(48,72);
+            const float y=t.midiToY(60);
+            expectEquals(t.findNoteAt({t.sampleToX(9920),y+7},true),0);
+            expectEquals(t.findNoteAt({t.sampleToX(10800),y},true),1);
+            expectEquals(t.findNoteAt({t.sampleToX(9920),y+7},false),-1);
+            expectEquals(t.findNoteAt({t.sampleToX(9920),y+40},true),-1);
+        }
+
+        beginTest("The same short-note touch target supports vertical pitch and horizontal edge trim");
+        {
+            ApexTunePitchTraceComponent t; ApexTuneClipState take;
+            ApexTuneNote n; n.startSample=9000; n.endSample=10000; take.notes={n};
+            t.setSize(500,250+ruler); t.setClipState(&take); t.setSourceAudio(audio->data(),44100,44100);
+            t.setMidiRange(48,72); t.setTool(Tool::pitch);
+            for (const bool trim : {false,true})
+            {
+                const juce::Point<float> start{t.sampleToX(n.startSample)+1.f,t.midiToY(take.notes[0].targetMidi)};
+                auto eventAt=[&](juce::Point<float> at) {
+                    return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),at,
+                        juce::ModifierKeys::leftButtonModifier,1,0,0,0,0,&t,&t,juce::Time(),start,juce::Time(),1,at!=start);
+                };
+                const auto pitch=take.notes[0].targetMidi;
+                t.beginPointerEdit(eventAt(start),true);
+                t.dragPointerEdit(eventAt(start.translated(1,-1)),true);
+                expectEquals(take.notes[0].targetMidi,pitch);
+                auto end=trim ? start.translated(-8,1) : start.translated(1,-20);
+                t.dragPointerEdit(eventAt(end),true); t.mouseUp(eventAt(end));
+                expectEquals(take.notes[0].endSample,n.endSample);
+                if (trim) { expect(take.notes[0].startSample<n.startSample); expectEquals(take.notes[0].targetMidi,pitch); }
+                else { expectEquals(take.notes[0].startSample,n.startSample); expectWithinAbsoluteError(take.notes[0].targetMidi,pitch+2.f,.02f); }
+            }
+        }
+
+        beginTest("A local curve handle moves in time and pitch and leaves distant points intact");
+        {
+            ApexTunePitchTraceComponent t; ApexTuneClipState take;
+            ApexTuneNote n; n.endSample=44100; take.notes={n};
+            t.setSize(500,250+ruler); t.setClipState(&take); t.setSourceAudio(audio->data(),44100,44100);
+            t.setMidiRange(48,72); t.setTool(Tool::contour);
+            const juce::Point<float> start{250.f,t.midiToY(60)};
+            auto eventAt=[&](juce::Point<float> at) {
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),at,
+                    juce::ModifierKeys::leftButtonModifier,1,0,0,0,0,&t,&t,juce::Time(),start,juce::Time(),1,at!=start);
+            };
+            int history=0; t.onNoteEditStarted=[&]{++history;};
+            t.beginPointerEdit(eventAt(start),true);
+            t.dragPointerEdit(eventAt(start.translated(0,-16)),true);
+            const auto first=t.anchorSample_;
+            t.dragPointerEdit(eventAt(start.translated(18,-20)),true);
+            const auto last=t.anchorSample_;
+            t.mouseUp(eventAt(start.translated(18,-20)));
+            expect(last>first && take.notes[0].pitchAnchors.count(first)==0);
+            expectWithinAbsoluteError(take.notes[0].contourOffsetAt(last),2.f,.02f);
+            expectEquals(take.notes[0].contourOffsetAt(1000),0.f);
+            expectEquals(take.notes[0].contourOffsetAt(43000),0.f);
+            expectEquals(history,1);
+        }
+
+        beginTest("Graphical vibrato and drift can strengthen or flatten a note with one undo gesture");
+        for (auto tool : {Tool::modulation,Tool::drift})
+        {
+            ApexTunePitchTraceComponent t; ApexTuneClipState take; take.notes={note};
+            take.notes.front().targetMidi = take.notes.front().detectedMidi = 60;
+            t.setSize(500,250+ruler); t.setClipState(&take); t.setSourceAudio(audio->data(),44100,44100);
+            t.setMidiRange(48,72); t.setTool(tool);
+            const juce::Point<float> start{150.f,t.midiToY(60)};
+            auto gesture=[&](juce::Point<float> pos) {
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),pos,
+                    juce::ModifierKeys::leftButtonModifier,1,0,0,0,0,&t,&t,juce::Time(),start,juce::Time(),1,pos!=start);
+            };
+            int undoCount=0; t.onNoteEditStarted=[&]{++undoCount;};
+            t.mouseDown(gesture(start)); t.mouseDrag(gesture(start.translated(0,-45)));
+            auto& amount=tool==Tool::modulation ? take.notes[0].modulationAmount : take.notes[0].driftAmount;
+            expectWithinAbsoluteError(amount,1.5f,.02f);
+            t.mouseDrag(gesture(start.translated(0,45))); t.mouseUp(gesture(start.translated(0,45)));
+            expectWithinAbsoluteError(amount,.5f,.02f);
+            expectEquals(undoCount,1);
+        }
+
+        beginTest("Box, All and Controls reflect their own state and the current selection");
+        {
+            ApexTuneClipState take; take.notes={note,note};
+            ApexTuneEditorComponent ed; ed.setClipState(&take);
+            juce::TextButton *box=nullptr,*all=nullptr,*panel=nullptr;
+            ApexTunePitchTraceComponent* t=nullptr;
+            for (auto* child:ed.getChildren())
+            {
+                if (auto* traceChild=dynamic_cast<ApexTunePitchTraceComponent*>(child)) t=traceChild;
+                if (auto* button=dynamic_cast<juce::TextButton*>(child))
+                {
+                    if(button->getButtonText()=="Box") box=button;
+                    if(button->getButtonText()=="All") all=button;
+                    if(button->getButtonText()=="Controls") panel=button;
+                }
+            }
+            expect(box && all && panel && t);
+            if (box && all && panel && t)
+            {
+                box->onClick(); all->onClick(); panel->onClick();
+                expect(box->getToggleState() && all->getToggleState() && panel->getToggleState());
+                t->selectSingleNote(1); t->onNoteSelected(1);
+                expect(box->getToggleState() && !all->getToggleState());
+                all->onClick(); all->onClick(); panel->onClick(); box->onClick();
+                expect(!t->hasSelectedNotes() && !all->getToggleState() && !box->getToggleState() && !panel->getToggleState());
+            }
+        }
+
         beginTest("Transport, pitch and time zoom controls fit compact landscape and desktop");
         ApexTuneEditorComponent editor;
         int play = 0, stop = 0, rewind = 0, done = 0;

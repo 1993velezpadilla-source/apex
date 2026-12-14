@@ -246,6 +246,17 @@ namespace ArrangementEditor
         // Drag status is now painted in the pinned ruler by ArrangementViewCore.
         // Never cover waveform pixels with the opaque trim/fade information.
 
+        const float zoomGuide = m_zoomGuideFraction.load(std::memory_order_relaxed);
+        if (zoomGuide >= 0.f)
+        {
+            const int x = juce::roundToInt(zoomGuide * (getWidth()-1));
+            const float top = (float)clipHeaderHeight();
+            g.setColour(juce::Colour(0xfff4bbdf));
+            g.drawVerticalLine(x, top, (float)getHeight());
+            juce::Path tip;
+            tip.addTriangle(x-4.f, top, x+4.f, top, (float)x, top+5.f);
+            g.fillPath(tip);
+        }
         const int bladeX = m_bladePreviewX.load(std::memory_order_relaxed);
         if (bladeX >= 0)
         {
@@ -441,6 +452,7 @@ namespace ArrangementEditor
         const bool visibleGesture = editing || m_toolTapPending || m_headerTouchPending
             || m_touchMenuPending || m_showTrimTooltip || m_activeZone != Zone::None;
         m_cancelledPointerEdit = true;
+        m_zoomGuideFraction.store(-1.f, std::memory_order_relaxed);
         m_toolTapPending = false;
         m_toolTapCancelled = true;
         m_touchBlade.cancel();
@@ -540,6 +552,13 @@ namespace ArrangementEditor
                     m_toolTapEpoch = view->getTouchGestureEpoch();
                     m_toolTapMode = (int)tool;
                     m_toolTapScreen = e.getScreenPosition();
+                    if (tool == EditorTool::Zoom)
+                    {
+                        m_zoomPressScale = view->getZoom().getPixelsPerSecond();
+                        m_zoomGuideFraction.store(juce::jlimit(0.f, 1.f, e.position.x / juce::jmax(1, getWidth()-1)),
+                                                  std::memory_order_relaxed);
+                        repaint();
+                    }
                     return;
                 }
                 view->mouseDown(e.getEventRelativeTo(view));
@@ -701,6 +720,23 @@ namespace ArrangementEditor
                         && view->getTouchGestureEpoch() == m_toolTapEpoch
                         && view->getToolState().getActiveTool() == EditorTool::TimeScrub)
                         view->mouseDrag(e.getEventRelativeTo(view));
+                return;
+            }
+            if (m_toolTapMode == (int)EditorTool::Zoom)
+            {
+                const int travel = e.getScreenY() - m_toolTapScreen.y;
+                if (!m_toolTapCancelled && std::abs(travel) < 6) return;
+                m_toolTapCancelled = true; // release must not also perform a tap zoom
+                auto* view = findParentComponentOfClass<ArrangementViewCore>();
+                auto* viewport = findParentComponentOfClass<juce::Viewport>();
+                if (view && viewport && view->getTouchGestureEpoch() == m_toolTapEpoch
+                    && view->getToolState().getActiveTool() == EditorTool::Zoom && !s_viewOnlyMode.load())
+                {
+                    auto scale = view->getZoom().scale();
+                    scale.pixelsPerSecond = TimelineZoomController::clipDragScale(m_zoomPressScale, travel);
+                    const auto focus = viewport->getLocalPoint(nullptr, m_toolTapScreen);
+                    view->zoomTo(scale, {(double)focus.x, (double)focus.y}, true);
+                }
                 return;
             }
             if (!TouchNavigationMath::withinTapSlop(m_toolTapScreen.x,m_toolTapScreen.y,
@@ -943,6 +979,7 @@ namespace ArrangementEditor
         if (m_toolTapPending)
         {
             m_toolTapPending = false;
+            if (m_zoomGuideFraction.exchange(-1.f, std::memory_order_relaxed) >= 0.f) repaint();
             if (m_toolTapMode == (int)EditorTool::Split && m_touchBlade.active)
             {
                 const int aim = m_touchBlade.aimX;

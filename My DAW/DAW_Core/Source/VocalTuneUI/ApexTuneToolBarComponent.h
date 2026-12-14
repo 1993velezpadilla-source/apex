@@ -52,6 +52,7 @@ public:
     void setScale (const juce::String& root, const juce::String& type,
                    juce::NotificationType nt = juce::dontSendNotification);
 
+    void setMixedValues(const std::array<bool, 5>&);
     void setBypassed (bool b);
     bool isBypassed() const;
 
@@ -71,6 +72,13 @@ private:
     void buttonClicked      (juce::Button*) override;
     void comboBoxChanged    (juce::ComboBox*) override;
 
+    class ParameterSkin : public juce::LookAndFeel_V4
+    {
+    public:
+        juce::Slider::SliderLayout getSliderLayout(juce::Slider&) override;
+        void drawLinearSlider(juce::Graphics&, int, int, int, int, float, float, float,
+                              juce::Slider::SliderStyle, juce::Slider&) override;
+    } parameterSkin_;
     juce::Slider correctionSlider_;
     juce::Slider driftSlider_;
     juce::Slider modulationSlider_;

@@ -69,7 +69,7 @@ namespace
         item.image = std::move(icon);
         menu.addItem(std::move(item));
     }
-    constexpr int kToolbarHeight = 82;
+    constexpr int kToolbarHeight = 100;
     constexpr int kPianoWidth    = 80;
 }
 
@@ -91,7 +91,10 @@ ApexTuneEditorComponent::ApexTuneEditorComponent()
         addAndMakeVisible(*button);
     tools_.onClick = [this] { showTools(); };
     select_.onClick = [this] { toggleBox(); };
-    all_.onClick = [this] { pitchTrace_->selectAllNotes(); };
+    all_.onClick = [this] {
+        if (pitchTrace_->allVoicedNotesSelected()) pitchTrace_->clearSelectedNotes();
+        else pitchTrace_->selectAllNotes();
+    };
     loop_.onClick = [this] { pitchTrace_->toggleLoop(); };
     all_.setTitle("Select all notes");
     select_.setTitle("Box selection");
@@ -165,6 +168,20 @@ void ApexTuneEditorComponent::ToolButton::paintButton(juce::Graphics& g,bool ove
     g.setColour(juce::Colour(0xffffb8e0)); g.fillPath(path,path.getTransformToScaleToFit(icon,true));
     g.setFont(juce::Font(juce::FontOptions(12.f)));
     g.drawFittedText(getButtonText(),r.toNearestInt().reduced(1),juce::Justification::centred,1);
+}
+
+void ApexTuneEditorComponent::ModeButton::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    if (!getToggleState()) { juce::TextButton::paintButton(g, over, down); return; }
+    auto face = getLocalBounds().toFloat().reduced(1, 2);
+    const auto accent = juce::Colour(0xffffacd6);
+    g.setColour(juce::Colour(down ? 0xff754967 : 0xff57344f));
+    g.fillRoundedRectangle(face, 9.f);
+    g.setColour(accent);
+    g.drawRoundedRectangle(face, 9.f, hasKeyboardFocus(false) ? 2.f : 1.3f);
+    g.fillRoundedRectangle(face.getCentreX() - 7, face.getBottom() - 5, 14.f, 2.f, 1.f);
+    APEX::SpaceUI::text(g, getButtonText(), getLocalBounds().reduced(3, 0), 12.f,
+                        juce::Colours::white, juce::Justification::centred);
 }
 
 void ApexTuneEditorComponent::toggleBox()
@@ -478,8 +495,10 @@ bool ApexTuneEditorComponent::redo()
 
 void ApexTuneEditorComponent::syncToolbarFromState()
 {
-    if (state_ == nullptr || toolbar_ == nullptr)
-        return;
+    all_.setEnabled(state_ != nullptr && std::any_of(state_->notes.begin(), state_->notes.end(),
+                                                        [](const auto& n){ return n.voiced; }));
+    all_.setToggleState(pitchTrace_->allVoicedNotesSelected(), juce::dontSendNotification);
+    if (state_ == nullptr || toolbar_ == nullptr) return;
 
     const auto selected = pitchTrace_->getSelectedNoteIndex();
     pianoGrid_->setHighlightedMidi(selected >= 0 && selected < (int)state_->notes.size()
@@ -524,6 +543,7 @@ void ApexTuneEditorComponent::syncToolbarFromState()
     for (const auto* note : notesToInspect)
         if (note->gainDb != first.gainDb) sameGain = false;
     if (sameGain)  toolbar_->setGainValue (first.gainDb);
+    toolbar_->setMixedValues({!sameCorr, !sameDrift, !sameMod, !sameForm, !sameGain});
 }
 
 void ApexTuneEditorComponent::syncChildStateViews()

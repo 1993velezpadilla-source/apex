@@ -61,6 +61,7 @@ public:
     std::function<void(std::pair<int64_t,int64_t>)> onLoop;
     std::function<void(juce::Point<int>)> onNoteOptions;
     bool hasSelectedNotes() const;
+    bool allVoicedNotesSelected() const;
     bool isNoteSelected (int noteIndex) const;
     std::vector<int> getSelectedNoteIndices() const;
     void selectAllNotes();
@@ -138,6 +139,10 @@ private:
     int panLow_ = 0;
     int64_t anchorSample_ = 0;
     float anchorOffset_ = 0;
+    int64_t anchorStart_ = 0, anchorMin_ = 0, anchorMax_ = 0;
+    bool anchorExists_ = false;
+    int pendingTouchTrim_ = -1;
+    bool pendingLeft_ = false;
     std::vector<float> initialShape_;
     enum class DragMode { None, Ruler, Pan, Shape, Cut, NotePitch, NoteTime, TrimLeft, TrimRight, Marquee, Scrollbar };
     DragMode  dragMode_      = DragMode::None;
@@ -160,6 +165,8 @@ private:
     bool touchDown(int id, juce::Point<float> position);
     bool touchDrag(int id, juce::Point<float> position);
     bool touchUp(int id);
+    void beginPointerEdit(const juce::MouseEvent&, bool touch);
+    void dragPointerEdit(const juce::MouseEvent&, bool touch);
     void beginPinch();
     void updatePinch();
     float editPitch(float midi) const;
@@ -180,7 +187,8 @@ private:
     juce::Rectangle<float> getScrollbarThumbBounds() const noexcept;
 
     // Returns index of note under (x,y), or -1.
-    int findNoteAt (juce::Point<float> p) const;
+    int findNoteAt (juce::Point<float> p, bool touch = false) const;
+    float contourY(size_t index, int64_t sample) const;
     void selectSingleNote (int noteIndex);
     void toggleNoteSelection (int noteIndex);
     void clearSelection();

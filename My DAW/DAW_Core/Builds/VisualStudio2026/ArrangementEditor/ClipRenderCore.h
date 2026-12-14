@@ -305,6 +305,8 @@ namespace ArrangementEditor
         int m_toolTapMode = -1;
         std::uint64_t m_toolTapEpoch = 0;
         juce::Point<int> m_toolTapScreen;
+        double m_zoomPressScale = 0.0;
+        std::atomic<float> m_zoomGuideFraction {-1.f};
         bool m_headerTouchPending = false;
         int m_headerTouchSource = -1;
         std::uint64_t m_headerTouchEpoch = 0;
