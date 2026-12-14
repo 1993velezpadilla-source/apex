@@ -1910,6 +1910,11 @@ public:
 
             setVisible (true);
 
+           #if JUCE_ANDROID || JUCE_IOS
+            // Re-evaluate the content border after the native peer is available.
+            resized();
+           #endif
+
            #if JUCE_ANDROID
             // setFullScreen(true) alone only fills the Android display and
             // explicitly DOES NOT hide the OS status/navigation bars (JUCE
@@ -2036,10 +2041,24 @@ public:
          *  right — is ever overlapped, clipped or covered by the frame. */
         juce::BorderSize<int> getContentComponentBorder() const override
         {
-           #if JUCE_ANDROID
-            // Touchscreen has no desktop resize frame. Fill the whole
-            // native portrait activity instead of reserving 24/8/8/24 pixels
-            // for decorative desktop window chrome.
+           #if JUCE_ANDROID || JUCE_IOS
+            // Use the active window in logical coordinates, not physical pixels
+            // or a device-model-specific canvas. Keep interactive content clear
+            // of cutouts and system UI while retaining the existing DAW layout.
+            const auto window = getScreenBounds();
+            if (window.isEmpty())
+                return juce::BorderSize<int>(0);
+            if (const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect(window))
+            {
+                const auto safe = display->safeAreaInsets.subtractedFrom(display->userArea)
+                                    .getIntersection(window);
+                if (!safe.isEmpty())
+                    return juce::BorderSize<int>(safe.getY() - window.getY(),
+                                                 safe.getX() - window.getX(),
+                                                 window.getBottom() - safe.getBottom(),
+                                                 window.getRight() - safe.getRight());
+            }
+            // The native peer may not have published its metrics during startup.
             return juce::BorderSize<int>(0);
            #else
             return juce::BorderSize<int>(kFrameInset);
