@@ -1,0 +1,5 @@
+APEX Halo Wide: native factory, presets, state, DSP, bypass, seven touch layouts PASS
+APEX Flux Flanger: native factory, presets, state, DSP, bypass, seven touch layouts PASS
+APEX De-click: native factory, presets, state, DSP, bypass, seven touch layouts PASS
+APEX Bloom Chorus: native factory, presets, state, DSP, bypass, seven touch layouts PASS
+PASS 126009 JUCE processor/editor assertions; frames=<checkout>/.build/essential/frames

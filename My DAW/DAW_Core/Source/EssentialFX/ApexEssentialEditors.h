@@ -68,7 +68,7 @@ public:
     void resized() override {
         const int w=getWidth(),h=getHeight(),margin=10;
         const bool portrait=w<600,shortView=!portrait&&h<470;
-        headerHeight=shortView?36:48;
+        headerHeight=h<470?36:48;
         previous.setBounds(margin,headerHeight+4,44,44);next.setBounds(w-margin-44,headerHeight+4,44,44);
         preset.setBounds(margin+50,headerHeight+4,w-2*margin-100,44);
         bypass.setBounds(w-margin-110,h-margin-44,110,44);
@@ -77,7 +77,12 @@ public:
         juce::Rectangle<int> grid;
         const int controls=profile(K).controls;
         int columns=portrait?(controls==3?3:2):(shortView?3:controls);
-        if(shortView) {
+        if(portrait&&available<360)columns=3;
+        if(portrait&&available<196) {
+            // A very short floating host keeps the actual controls touchable;
+            // the visualisation returns as soon as enough height is available.
+            plot={margin,top,w-2*margin,0};grid={margin,top,w-2*margin,available};
+        } else if(shortView) {
             const int plotWidth=juce::jlimit(190,360,w*36/100);
             plot={margin,top,plotWidth,available};grid={plot.getRight()+8,top,w-margin-8-plot.getRight(),available};
         } else {
@@ -102,6 +107,7 @@ public:
         using namespace APEX::SpaceUI;
         g.fillAll(juce::Colour(0xff0b0a12));header(g,{0,0,getWidth(),headerHeight},profile(K).title);
         for(int i=0;i<profile(K).controls;++i)dialLabel(g,dials[size_t(i)],profile(K).control[size_t(i)].name);
+        if(plot.isEmpty())return;
         surface(g,plot);
         auto a=plot.reduced(14,10);
         text(g,profile(K).subtitle,a.removeFromTop(16),10,muted());

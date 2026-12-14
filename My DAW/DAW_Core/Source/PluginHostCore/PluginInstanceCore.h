@@ -188,6 +188,9 @@ public:
         void closeButtonPressed() override
         {
             closeRequestedByUser_ = true;
+           #if JUCE_ANDROID
+            mobileFullscreen_.leave(*this);
+           #endif
             juce::Logger::writeToLog("[PluginEditorWindow] closeButtonPressed");
             if (onCloseRequested) onCloseRequested();
         }

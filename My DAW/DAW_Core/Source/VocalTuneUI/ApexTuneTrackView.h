@@ -1,0 +1,384 @@
+#pragma once
+#include "../VocalTuneCore/ApexTuneSessionCore.h"
+#include "../VocalTuneCore/IApexTuneEngineAdapter.h"
+
+namespace apex::vocaltune
+{
+// The arrangement strip uses project time. Each detail editor owns the source
+// coordinates, undo history and render for exactly one clip.
+class ApexTuneTrackView final : public juce::Component
+{
+public:
+    ApexTuneTrackView(const std::vector<TuneTrackClip>& takes, const juce::String& selected)
+        : strip(*this)
+    {
+        std::vector<double> laneEnds;
+        for (const auto& take : takes)
+        {
+            size_t lane = 0;
+            while (lane < laneEnds.size() && laneEnds[lane] > take.startSeconds) ++lane;
+            if (lane == laneEnds.size()) laneEnds.emplace_back();
+            laneEnds[lane] = take.startSeconds + take.durationSeconds;
+            endSeconds = std::max(endSeconds, laneEnds[lane]);
+            if (take.id == selected) active = slots.size();
+            slots.push_back({take,(int)lane,false,{}});
+        }
+        lanes = (int)laneEnds.size();
+        viewport.setViewedComponent(&strip,false);
+        viewport.setScrollBarsShown(true,true);
+        viewport.setScrollBarThickness(8);
+        viewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::all);
+        addAndMakeVisible(viewport);
+        close.setButtonText("Done");
+        close.onClick = [this] { if (dismiss) dismiss(); };
+        addAndMakeVisible(close);
+        status.setJustificationType(juce::Justification::centred);
+        status.setColour(juce::Label::textColourId,juce::Colour(0xffffb5dc));
+        addAndMakeVisible(status);
+        setSize(960,480);
+        revealActive();
+    }
+
+    bool matches(const std::vector<TuneTrackClip>& takes) const
+    {
+        if (slots.size()!=takes.size()) return false;
+        for (size_t i=0;i<takes.size();++i)
+        {
+            const auto& a=slots[i].take;
+            const auto& b=takes[i];
+            if (a.id!=b.id || a.name!=b.name || a.startSeconds!=b.startSeconds || a.durationSeconds!=b.durationSeconds)
+                return false;
+        }
+        return true;
+    }
+    bool acceptsSessions() const { return !retired; }
+    void releaseSessions() { retired=true; slots.clear(); }
+    void focusClip(const juce::String& id)
+    {
+        for (size_t i=0; i<slots.size(); ++i)
+            if (slots[i].take.id == id) { activate(i,true); return; }
+    }
+    std::function<void()> dismiss;
+    void setNewCount(int count)
+    {
+        status.setText(count>0 ? "Scanning "+juce::String(count)+(count==1 ? " new clip" : " new clips")
+                               : "Loading clips", juce::dontSendNotification);
+    }
+
+
+    void received(size_t index, std::unique_ptr<ApexTuneSessionCore> session, const TuneTimeline& map)
+    {
+        auto& slot = slots.at(index);
+        slot.finished = true;
+        slot.sourceMap = map;
+        slot.session = std::move(session);
+        ++finished;
+        if (slot.session)
+        {
+            auto& editor=slot.session->getEditor();
+            auto& trace=*editor.pitchTrace_;
+            if (slot.sourceMap.length <= 0 && slot.take.durationSeconds > 0)
+            {
+                const int64_t n=(int64_t)slot.session->getMono().size();
+                const double sr=slot.session->getSampleRate();
+                const int64_t length=std::max<int64_t>(1,std::llround(slot.take.durationSeconds*sr));
+                slot.sourceMap={std::llround(slot.take.startSeconds*sr),length,0,n,(double)n/length,false};
+            }
+            if (slot.sourceMap.length>0 && slot.take.durationSeconds>0)
+            {
+                trace.setProjectTime(slot.sourceMap,slot.take.startSeconds,slot.take.durationSeconds);
+                trace.trackSeconds_=endSeconds;
+            }
+            trace.viewStartFrac_=0; trace.viewEndFrac_=1;
+            trace.paintOtherTakes_=[this,index](juce::Graphics& g,bool wave) { paintNeighbours(index,g,wave); };
+            // The track receives gestures in the plot, even when the first tap hands
+            // editing to another clip. Buttons, handles in popovers and menus keep their input.
+            trace.setInterceptsMouseClicks(false,false);
+            editor.setInterceptsMouseClicks(false,true);
+            addChildComponent(editor);
+        }
+        if (slots[active].finished && !current())
+        {
+            for (size_t i=0; i<slots.size(); ++i)
+                if (traceAt(i)) { active=i; pendingJump=false; break; }
+        }
+        updateEditor();
+        if (pendingJump && index==active && slot.session) jumpToActive();
+        else if (!userNavigated && current()) fitTrackPitch();
+        if (auto* trace=current()) trace->repaint();
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        auto* trace=current();
+        if (!trace) return;
+        auto p=e.getEventRelativeTo(trace).position;
+        if (!trace->getLocalBounds().contains(p.toInt())) return;
+        userNavigated=true;
+        if (trace->touches_.empty() && p.y>=Trace::rulerHeight && p.y<trace->getHeight()-13)
+        {
+            const size_t owner=ownerAt(p,e.source.isTouch());
+            if (owner!=active) activate(owner,false);
+        }
+        if (auto* target=current()) target->mouseDown(e.getEventRelativeTo(target));
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (auto* t=current()) t->mouseDrag(e.getEventRelativeTo(t));
+    }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (auto* t=current()) t->mouseUp(e.getEventRelativeTo(t));
+    }
+    void mouseDoubleClick(const juce::MouseEvent& e) override
+    {
+        if (auto* t=current()) t->mouseDoubleClick(e.getEventRelativeTo(t));
+    }
+    void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel) override
+    {
+        if (auto* t=current()) { userNavigated=true; t->mouseWheelMove(e.getEventRelativeTo(t),wheel); }
+    }
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        if (auto* t=current())
+        {
+            auto* under=traceAt(ownerAt(e.getEventRelativeTo(t).position,false));
+            if (under) { under->mouseMove(e.getEventRelativeTo(t)); setMouseCursor(under->getMouseCursor()); }
+        }
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds();
+        auto bar = area.removeFromTop(std::min(94,28 + 28*lanes));
+        if (close.isVisible()) close.setBounds(bar.removeFromRight(56).reduced(2,4));
+        if (finished<(int)slots.size()) status.setBounds(bar.removeFromRight(118));
+        viewport.setBounds(bar);
+        pixelsPerSecond = std::min(36., 8000000. / std::max(1.,endSeconds));
+        strip.setSize(std::max(bar.getWidth()-8,(int)std::ceil(endSeconds*pixelsPerSecond)+14),
+                      17+28*lanes);
+        if (active < slots.size() && slots[active].session)
+            slots[active].session->getEditor().setBounds(area);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(juce::Colour(0xff15101e));
+        if (slots.empty() || slots[active].session) return;
+        auto& slot=slots[active];
+        auto info = slot.finished ? "Clip unavailable: " : "Scanning vocal clip: ";
+        g.setColour(juce::Colour(0xffe7d9ee));
+        g.drawFittedText(info + slot.take.name,getLocalBounds().reduced(12),juce::Justification::centred,2);
+    }
+
+private:
+    friend class VocalTuneInteractionTests;
+    struct Slot
+    {
+        TuneTrackClip take;
+        int lane;
+        bool finished;
+        std::unique_ptr<ApexTuneSessionCore> session;
+        TuneTimeline sourceMap;
+    };
+    class Strip final : public juce::Component
+    {
+    public:
+        explicit Strip(ApexTuneTrackView& v) : owner(v) {}
+        void paint(juce::Graphics& g) override
+        {
+            const auto clip=g.getClipBounds();
+            g.fillAll(juce::Colour(0xff21182b));
+            const int tick = std::max(1,(int)std::ceil(70./owner.pixelsPerSecond));
+            const double interval = tick*owner.pixelsPerSecond;
+            g.setColour(juce::Colour(0xffbfb1c9));
+            g.setFont(juce::Font(juce::FontOptions(11.f)));
+            for (int i=(int)(clip.getX()/interval); i*interval<clip.getRight(); ++i)
+                g.drawText(juce::String(i*tick)+"s",(int)(i*interval)+3,0,65,16,juce::Justification::centredLeft);
+            for (size_t i=0;i<owner.slots.size();++i)
+            {
+                const auto& s=owner.slots[i];
+                auto b=owner.boundsFor(s);
+                if (!b.intersects(clip)) continue;
+                g.setColour(juce::Colour(i==owner.active ? 0xff854e78 : 0xff453650));
+                g.fillRoundedRectangle(b.toFloat(),4);
+                g.setColour(juce::Colour(i==owner.active ? 0xffffb5dc : 0xffc7b9d1));
+                const auto label = s.finished ? (s.session ? s.take.name : "Unavailable") : "Scanning: "+s.take.name;
+                g.drawText(label,b.reduced(4,0).withTrimmedBottom(4),juce::Justification::centredLeft,true);
+                if (s.session && s.sourceMap.length > 0)
+                {
+                    const auto& map=s.sourceMap;
+                    for (const auto& note : s.session->getState().notes)
+                    {
+                        if (!note.voiced || note.endSample<=map.sourceBegin || note.startSample>=map.sourceEnd) continue;
+                        const auto x=[&](int64_t at) {
+                            return b.getX()+b.getWidth()*((map.toProject(at,true)-map.projectStart)/(double)map.length);
+                        };
+                        const float y=b.getBottom()-2.f-juce::jlimit(0.f,5.f,(note.targetMidi-48.f)*.2f);
+                        g.drawLine((float)x(note.startSample),y,(float)x(note.endSample),y,1.f);
+                    }
+                }
+            }
+        }
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            if (e.mouseWasDraggedSinceMouseDown() || e.getDistanceFromDragStart()>5) return;
+            int nearest=-1;
+            int distance=9;
+            for (size_t i=0;i<owner.slots.size();++i)
+            {
+                const auto b=owner.boundsFor(owner.slots[i]);
+                if (e.y<b.getY() || e.y>=b.getBottom()) continue;
+                const int d=std::max({0,b.getX()-e.x,e.x-b.getRight()});
+                if (d<distance) { nearest=(int)i; distance=d; }
+            }
+            if (nearest>=0) owner.activate((size_t)nearest,true);
+        }
+    private:
+        ApexTuneTrackView& owner;
+    };
+    using Trace=ApexTunePitchTraceComponent;
+    Trace* traceAt(size_t i) const
+    {
+        return i<slots.size() && slots[i].session ? slots[i].session->getEditor().pitchTrace_.get() : nullptr;
+    }
+    Trace* current() const { return traceAt(active); }
+
+    // Adjacent takes project their own source through the same camera. No audio
+    // or editable note state is concatenated across the silence between clips.
+    static void matchCamera(Trace& target,const Trace& src)
+    {
+        target.setSize(src.getWidth(),src.getHeight());
+        target.viewStartFrac_=src.viewStartFrac_;
+        target.viewEndFrac_=src.viewEndFrac_;
+        if (target.lowMidi_!=src.lowMidi_ || target.highMidi_!=src.highMidi_)
+            target.setMidiRange(src.lowMidi_,src.highMidi_);
+    }
+    void paintNeighbours(size_t index,juce::Graphics& g,bool wave)
+    {
+        auto* camera=traceAt(index);
+        if (!camera || index!=active) return;
+        const auto left=endSeconds*camera->viewStartFrac_, right=endSeconds*camera->viewEndFrac_;
+        for (size_t i=0;i<slots.size();++i)
+        {
+            const auto& take=slots[i].take;
+            if (i==index || take.startSeconds>right || take.startSeconds+take.durationSeconds<left) continue;
+            if (auto* t=traceAt(i))
+            {
+                matchCamera(*t,*camera);
+                if (wave) t->paintWave(g); else t->paintNotes(g);
+            }
+        }
+    }
+    size_t ownerAt(juce::Point<float> p,bool touch)
+    {
+        auto* camera=current();
+        if (!camera) return active;
+        if (camera->findNoteAt(p,touch)>=0) return active;
+        size_t fallback=active;
+        for (size_t i=0;i<slots.size();++i)
+        {
+            auto* t=traceAt(i);
+            if (!t || i==active) continue;
+            const double time=endSeconds*(camera->viewStartFrac_+(double)p.x/juce::jmax(1,camera->getWidth())*
+                                          (camera->viewEndFrac_-camera->viewStartFrac_));
+            if (time<slots[i].take.startSeconds || time>slots[i].take.startSeconds+slots[i].take.durationSeconds) continue;
+            matchCamera(*t,*camera);
+            if (t->findNoteAt(p,touch)>=0) return i;
+            if (!camera->insideTake(p.x)) fallback=i;
+        }
+        return fallback;
+    }
+    void fitTrackPitch()
+    {
+        int low=127,high=0;
+        for (const auto& slot:slots) if (slot.session)
+            for (const auto& n:slot.session->getState().notes)
+                if (n.voiced && n.endSample>slot.sourceMap.sourceBegin && n.startSample<slot.sourceMap.sourceEnd)
+                {
+                    low=std::min(low,(int)std::floor(n.targetMidi));
+                    high=std::max(high,(int)std::ceil(n.targetMidi));
+                }
+        if (low<=high)
+        {
+            const int rows=juce::jlimit(12,127,high-low+6);
+            low=juce::jlimit(0,127-rows,(low+high-rows)/2);
+            current()->setMidiRange(low,low+rows);
+        }
+    }
+    void jumpToActive()
+    {
+        auto* t=current();
+        if (!t || endSeconds<=0) return;
+        const auto& take=slots[active].take;
+        const double span=juce::jlimit((double)t->minimumSpan(),1.,take.durationSeconds*1.05/endSeconds);
+        const double centre=(take.startSeconds+take.durationSeconds*.5)/endSeconds;
+        t->viewStartFrac_=(float)juce::jlimit(0.,1.-span,centre-span*.5);
+        t->viewEndFrac_=(float)(t->viewStartFrac_+span);
+        const auto& notes=slots[active].session->getState().notes;
+        int low=127, high=0;
+        for (const auto& n:notes)
+            if (n.voiced && n.endSample>t->rulerMap_.sourceBegin && n.startSample<t->rulerMap_.sourceEnd)
+            {
+                low=std::min(low,(int)std::floor(n.targetMidi));
+                high=std::max(high,(int)std::ceil(n.targetMidi));
+            }
+        if (low<=high && (low<t->lowMidi_ || high>t->highMidi_))
+        {
+            const int rows=juce::jlimit(12,127,high-low+6);
+            low=juce::jlimit(0,127-rows,(high+low-rows)/2);
+            t->setMidiRange(low,low+rows);
+        }
+        pendingJump=false;
+        t->repaint();
+    }
+    void activate(size_t i,bool jump)
+    {
+        if (i!=active && current() && traceAt(i))
+        {
+            auto& old=slots[active].session->getEditor();
+            auto& next=slots[i].session->getEditor();
+            next.controlsExpanded_=old.controlsExpanded_;
+            next.resized();
+            next.setTool(old.pitchTrace_->tool_);
+            if (next.pitchTrace_->boxSelection()!=old.pitchTrace_->boxSelection()) next.toggleBox();
+            matchCamera(*next.pitchTrace_,*old.pitchTrace_);
+        }
+        active=i;
+        userNavigated=true;
+        pendingJump=jump;
+        updateEditor();
+        if (jump) jumpToActive();
+        revealActive();
+    }
+    juce::Rectangle<int> boundsFor(const Slot& s) const
+    {
+        return {juce::roundToInt(s.take.startSeconds*pixelsPerSecond),17+28*s.lane,
+                std::max(2,juce::roundToInt(s.take.durationSeconds*pixelsPerSecond)),26};
+    }
+    void revealActive()
+    {
+        if (active < slots.size())
+            viewport.setViewPosition(std::max(0,boundsFor(slots[active]).getX()-32),28*slots[active].lane);
+    }
+    void updateEditor()
+    {
+        for (size_t i=0;i<slots.size();++i)
+            if (slots[i].session) slots[i].session->getEditor().setVisible(i==active);
+        status.setVisible(finished<(int)slots.size());
+        close.setVisible(active>=slots.size() || !slots[active].session);
+        resized();
+        strip.repaint();
+        repaint();
+    }
+    std::vector<Slot> slots;
+    bool retired=false, userNavigated=false, pendingJump=false;
+    size_t active=0;
+    int lanes=1, finished=0;
+    double endSeconds=0, pixelsPerSecond=36;
+    Strip strip;
+    juce::Viewport viewport;
+    juce::TextButton close;
+    juce::Label status;
+};
+}

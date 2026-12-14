@@ -180,6 +180,15 @@ namespace
            #endif
         }
 
+        void dismissEditor(juce::Component& child) override
+        {
+           #if JUCE_ANDROID
+            if (mobileEditor_ && mobileEditor_->isParentOf(&child)) mobileEditor_.reset();
+           #else
+            IApexTuneEngineAdapter::dismissEditor(child);
+           #endif
+        }
+
         void closeForShutdown() override
         {
             accepting_->store(false);
@@ -217,7 +226,8 @@ namespace
         void audition(const apex::vocaltune::ApexTuneAudition::Source& source, double rate,
                       const apex::vocaltune::ApexTuneNote& note, bool restart) override
         {
-            owner_.tuneAudition().play(source, rate, note, restart);
+            if (!owner_.getTransport().isPlaying() && !owner_.getTransport().isRecording())
+                owner_.tuneAudition().play(source, rate, note, restart);
         }
 
         void endAudition(const apex::vocaltune::ApexTuneAudition::Source& source) override
@@ -225,14 +235,76 @@ namespace
             owner_.tuneAudition().stop(source);
         }
 
-        int64_t getClipPlayhead(const juce::String& id, double sourceRate) const override
+        apex::vocaltune::TuneTimeline timeline(const juce::String& id, double sr, int64_t samples) const override
         {
             const auto* clip = dynamic_cast<AudioClip*>(owner_.getClipManager().getClip(id));
-            const auto rate = owner_.getCurrentSampleRate();
-            if (!clip || rate <= 0) return -1;
-            const auto relative = getTransportSamplePosition() - clip->getStartPosition();
-            if (relative < 0 || relative >= clip->getProcessedTimelineLength()) return -1;
-            return clip->getSourceStartSample() + std::llround(relative * sourceRate / (rate * juce::jmax(.01f, clip->getTimeStretch())));
+            const auto deviceRate = owner_.getCurrentSampleRate();
+            if (!clip || deviceRate <= 0 || sr <= 0) return {};
+            const auto bounds = SoundEngine::ApexSourceReadContractCore::makeSourceBounds(
+                clip->getSourceOffset(), clip->getSourceStartSample(), clip->getSourceEndSample(), samples);
+            if (!bounds.valid) return {};
+            return {clip->getStartPosition(), clip->getProcessedTimelineLength(), bounds.sourceStartBound,
+                    bounds.sourceEndBound, sr / (deviceRate * juce::jmax(.01f, clip->getTimeStretch())), clip->isReversed()};
+        }
+
+        int64_t getClipPlayhead(const juce::String& id, double sr, int64_t samples) const override
+        {
+            const auto map = timeline(id,sr,samples);
+            const auto p = getTransportSamplePosition();
+            return p >= map.projectStart && p < map.projectStart + map.length ? map.toSource(p) : -1;
+        }
+
+        void seekInClip(const juce::String& id, double sr, int64_t samples, int64_t at) override
+        {
+            const auto map = timeline(id,sr,samples);
+            if (map.length) seekProject(map.toProject(at));
+        }
+
+        void seekProject(int64_t at) override
+        {
+            auto& transport=owner_.getTransport();
+            if (transport.isRecording()) return;
+            owner_.tuneAudition().stop();
+            transport.seekFromEditor(at);
+        }
+
+        void loopInClip(const juce::String& id, double sr, int64_t samples, apex::vocaltune::TuneLoopRange range) override
+        {
+            const auto map = timeline(id,sr,samples);
+            if (!map.length) return;
+            if (range.first>=range.second) { loopProject({}); return; }
+            auto a=map.toProject(range.first,true), b=map.toProject(range.second,true);
+            if (a!=b) loopProject({std::min(a,b),std::max(a,b)});
+        }
+
+        apex::vocaltune::TuneLoopRange projectLoop() const override
+        {
+            auto& transport=owner_.getTransport();
+            if (!transport.isLooping()) return {};
+            auto [a,b]=transport.getLoopRange();
+            return {a,b};
+        }
+
+        void loopProject(apex::vocaltune::TuneLoopRange range) override
+        {
+            auto& transport=owner_.getTransport();
+            if (transport.isRecording()) return;
+            const auto [a,b]=range;
+            if (a>=b) { transport.setLooping(false); return; }
+            transport.setLoopRange(a,b);
+            if (transport.getPosition() < a || transport.getPosition() >= b) transport.seekFromEditor(a);
+            transport.setLooping(true);
+        }
+
+        apex::vocaltune::TuneLoopRange clipLoop(const juce::String& id, double sr, int64_t samples) const override
+        {
+            auto& transport = owner_.getTransport();
+            const auto map = timeline(id,sr,samples);
+            if (!transport.isLooping() || !map.length) return {};
+            auto [a,b] = transport.getLoopRange();
+            if (a >= b || a < map.projectStart || b > map.projectStart + map.length) return {};
+            auto start = map.toSource(a,true), end = map.toSource(b,true);
+            return {std::min(start,end),std::max(start,end)};
         }
 
         int64_t getTransportSamplePosition() const override
@@ -1969,7 +2041,8 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
         nativeShadowSamples_.fetch_add(nativeShadow.startupSamples, std::memory_order_relaxed);
     }
 
-    tuneAudition_.mix(bufferToFill, currentSampleRate_);
+    tuneAudition_.mix(bufferToFill, currentSampleRate_,
+                      transport_ && (transport_->isPlaying() || transport_->isRecording()));
     controlRoom_.processBlock(bufferToFill);
     markStage (CallbackStageControlRoom);
 

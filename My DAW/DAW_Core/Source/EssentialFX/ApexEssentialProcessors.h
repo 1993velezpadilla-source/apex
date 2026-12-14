@@ -128,77 +128,132 @@ public:
         return optionRaw && optionRaw->load()>=.5f;
     }
     void getStateInformation(juce::MemoryBlock& data) override {
-        auto tree=state.copyState();tree.setProperty("program",program.load(std::memory_order_relaxed),nullptr);
-        if(auto xml=tree.createXml())copyXmlToBinary(*xml,data);
+        auto tree=state.copyState();tree.setProperty("program",program.load(std::memory…3684 tokens truncated…:Reverie::Processor::kPluginName;
+        if (fileOrIdentifier == APEX::TuneLive::Processor::kFileOrIdentifier)
+            return APEX::TuneLive::Processor::kPluginName;
+        if (fileOrIdentifier == APEX::TuneLive::Processor::kTrackingIdentifier)
+            return APEX::TuneLive::Processor::kTrackingName;
+        if (fileOrIdentifier == apex::v3::native::Processor::identifier)
+            return "APEX Live Tune V3";
+        return {};
     }
-    void setStateInformation(const void* data,int size) override {
-        if(auto xml=getXmlFromBinary(data,size))if(xml->hasTagName(state.state.getType())) {
-            auto tree=juce::ValueTree::fromXml(*xml);
-            program.store(juce::jlimit(0,3,int(tree.getProperty("program",0))),std::memory_order_relaxed);
-            state.replaceState(tree);
-        }
-    }
-    struct Meter { float input, output, correlation, side; uint64_t repairs; uint32_t sequence; };
-    Meter meter() const noexcept { return {inputPeak.load(),outputPeak.load(),correlation.load(),sideLevel.load(),repairCount.load(),sequence.load()}; }
-private:
-    float read(int i) const noexcept {
-        const auto& c=profile(K).control[size_t(i)];const float v=raw[size_t(i)]->load(std::memory_order_relaxed);
-        return std::isfinite(v)?std::clamp(v,c.lo,c.hi):c.initial;
-    }
-    void clearMeter() noexcept { inputPeak.store(0);outputPeak.store(0);correlation.store(1);sideLevel.store(0);repairCount.store(0);sequence.store(0); }
-    void process(juce::AudioBuffer<float>& b,bool hostBypass) noexcept {
-        juce::ScopedNoDenormals guard;
-        if(!prepared || b.getNumChannels()<1 || b.getNumSamples()==0)return;
-        const int count=profile(K).controls;
-        for(int i=0;i<count;++i)ramps[size_t(i)].set(read(i));
-        enabled.set(hostBypass || bypassRaw->load(std::memory_order_relaxed)>=.5f?0.f:1.f);
-        option.set(optionRaw&&optionRaw->load(std::memory_order_relaxed)>=.5f?1.f:0.f);
-        auto* l=b.getWritePointer(0);auto* r=b.getNumChannels()>1?b.getWritePointer(1):nullptr;
-        const bool monoInput=getTotalNumInputChannels()==1;
-        float inPeak=0,outPeak=0;double ll=0,rr=0,lr=0,ss=0;
-        for(int n=0;n<b.getNumSamples();++n) {
-            const float dryL=finite(l[n]),dryR=monoInput||!r?dryL:finite(r[n]);
-            float left=dryL,right=dryR,refL=dryL,refR=dryR;
-            std::array<float,6> v{};for(int i=0;i<count;++i)v[size_t(i)]=ramps[size_t(i)].next();
-            const float active=enabled.next(),opt=option.next();
-            if constexpr(K==Kind::Wide) {
-                wide.tick(left,right,v[0],v[1],false);
-                const float mid=(left+right)*.5f;left+=opt*(mid-left);right+=opt*(mid-right);
-            } else if constexpr(K==Kind::DeClick) {
-                click.tick(left,right,v[0],v[1],v[2],refL,refR,active>.0001f);
-                left+=opt*((refL-left)-left);right+=opt*((refR-right)-right);
-            } else modulation.tick(left,right,K==Kind::Chorus,v[0],v[1],v[2],v[3],v[4]);
-            const float gain=std::pow(10.f,v[size_t(count-1)]*.05f);
-            left=refL+active*(left*gain-refL);right=refR+active*(right*gain-refR);
-            l[n]=r?left:(left+right)*.5f;if(r)r[n]=right;
-            inPeak=std::max(inPeak,std::max(std::abs(dryL),std::abs(dryR)));
-            outPeak=std::max(outPeak,std::max(std::abs(left),std::abs(right)));
-            ll+=double(left)*left;rr+=double(right)*right;lr+=double(left)*right;
-            ss+=double(left-right)*(left-right)*.25;
-        }
-        for(int c=2;c<b.getNumChannels();++c)b.clear(c,0,b.getNumSamples());
-        inputPeak.store(inPeak,std::memory_order_relaxed);outputPeak.store(outPeak,std::memory_order_relaxed);
-        correlation.store(float(ll*rr>1e-20?std::clamp(lr/std::sqrt(ll*rr),-1.0,1.0):1),std::memory_order_relaxed);
-        sideLevel.store(float(std::sqrt(ss/b.getNumSamples())),std::memory_order_relaxed);
-        if constexpr(K==Kind::DeClick)repairCount.store(click.count(),std::memory_order_relaxed);
-        sequence.fetch_add(1,std::memory_order_relaxed);
-    }
-    AP state; std::array<std::atomic<float>*,6> raw{};
-    std::atomic<float>* bypassRaw=nullptr;std::atomic<float>* optionRaw=nullptr;
-    std::array<Ramp,6> ramps;Ramp enabled,option;bool prepared=false;
-    Widener wide;Modulation modulation;DeClick click;
-    std::atomic<int> program{0};std::atomic<float> inputPeak{0},outputPeak{0},correlation{1},sideLevel{0};
-    std::atomic<uint64_t> repairCount{0};std::atomic<uint32_t> sequence{0};
-};
-} // namespace APEX::EssentialFX
-#include "ApexEssentialEditors.h"
 
-namespace APEX::EssentialFX {
-inline std::unique_ptr<juce::AudioPluginInstance> create(const juce::PluginDescription& d) {
-    if(isDescription(d,Kind::Wide))return std::make_unique<Processor<Kind::Wide>>();
-    if(isDescription(d,Kind::Flanger))return std::make_unique<Processor<Kind::Flanger>>();
-    if(isDescription(d,Kind::DeClick))return std::make_unique<Processor<Kind::DeClick>>();
-    if(isDescription(d,Kind::Chorus))return std::make_unique<Processor<Kind::Chorus>>();
-    return {};
-}
-} // namespace APEX::EssentialFX
+    bool pluginNeedsRescanning (const juce::PluginDescription&) override
+    {
+        return false; // intrinsic; never stale
+    }
+
+    bool doesPluginStillExist (const juce::PluginDescription& desc) override
+    {
+        for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
+                          APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
+            if (APEX::EssentialFX::isDescription(desc, kind)) return true;
+        return APEX::G10::G10NativePluginFormat::isG10Description (desc)
+            || APEX::C4::C4NativePluginFormat::isC4Description (desc)
+            || APEX::ParametricEQ::NativePluginFormat::isDescription (desc)
+            || (desc.uniqueId == APEX::Compressor::OptoProcessor::kUniqueId
+                && desc.pluginFormatName.equalsIgnoreCase(kFormatName)
+                && desc.fileOrIdentifier == APEX::Compressor::OptoProcessor::kFileOrIdentifier)
+            || (desc.uniqueId == APEX::PrecisionC3::Processor::kUniqueId
+                && desc.pluginFormatName.equalsIgnoreCase(kFormatName)
+                && desc.fileOrIdentifier == APEX::PrecisionC3::Processor::kFileOrIdentifier)
+            || (desc.uniqueId == APEX::Limiter::Processor::kUniqueId
+                && desc.pluginFormatName.equalsIgnoreCase(kFormatName)
+                && desc.fileOrIdentifier == APEX::Limiter::Processor::kFileOrIdentifier)
+            || (desc.uniqueId == APEX::Gate::Processor::kUniqueId && desc.pluginFormatName.equalsIgnoreCase(kFormatName) && desc.fileOrIdentifier == APEX::Gate::Processor::kFileOrIdentifier)
+            || (desc.uniqueId == APEX::Delay::Processor::kUniqueId
+                && desc.pluginFormatName.equalsIgnoreCase(kFormatName)
+                && desc.fileOrIdentifier == APEX::Delay::Processor::kFileOrIdentifier)
+            || (desc.uniqueId == APEX::Reverie::Processor::kUniqueId
+                && desc.pluginFormatName.equalsIgnoreCase(kFormatName)
+                && desc.fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier)
+            || (desc.uniqueId == APEX::Preamp::Processor::kUniqueId && desc.pluginFormatName.equalsIgnoreCase(kFormatName) && desc.fileOrIdentifier == APEX::Preamp::Processor::kFileOrIdentifier)
+            || (desc.uniqueId == APEX::DeEsser::Processor::kUniqueId && desc.pluginFormatName.equalsIgnoreCase(kFormatName) && desc.fileOrIdentifier == APEX::DeEsser::Processor::kFileOrIdentifier)
+            || isTuneLiveDescription (desc) || isEvo6Description(desc);
+    }
+
+    bool canScanForPlugins() const override { return false; }
+    bool isTrivialToScan() const override { return true; }
+
+    juce::StringArray searchPathsForPlugins (const juce::FileSearchPath&, bool, bool) override
+    {
+        return {};
+    }
+
+    juce::FileSearchPath getDefaultLocationsToSearch() override
+    {
+        return {};
+    }
+
+    bool requiresUnblockedMessageThreadDuringCreation (const juce::PluginDescription&) const override
+    {
+        return false; // synchronous, message-thread safe
+    }
+
+protected:
+    void createPluginInstance (const juce::PluginDescription& description,
+                               double initialSampleRate,
+                               int initialBufferSize,
+                               PluginCreationCallback callback) override
+    {
+        if (callback == nullptr)
+            return;
+
+        std::unique_ptr<juce::AudioPluginInstance> instance;
+        juce::String error;
+
+        try
+        {
+            if ((instance = APEX::EssentialFX::create(description)) != nullptr) {}
+            else if (APEX::C4::C4NativePluginFormat::isC4Description (description))
+                instance = std::make_unique<APEX::C4::C4Processor>();
+            else if (APEX::G10::G10NativePluginFormat::isG10Description (description))
+                instance = std::make_unique<APEX::G10::G10Processor>();
+            else if (APEX::ParametricEQ::NativePluginFormat::isDescription (description))
+                instance = std::make_unique<APEX::ParametricEQ::Processor>();
+            else if (description.uniqueId == APEX::Compressor::OptoProcessor::kUniqueId
+                && description.pluginFormatName.equalsIgnoreCase(kFormatName)
+                && description.fileOrIdentifier == APEX::Compressor::OptoProcessor::kFileOrIdentifier)
+                instance = std::make_unique<APEX::Compressor::OptoProcessor>();
+            else if (description.uniqueId == APEX::PrecisionC3::Processor::kUniqueId
+                && description.pluginFormatName.equalsIgnoreCase(kFormatName)
+                && description.fileOrIdentifier == APEX::PrecisionC3::Processor::kFileOrIdentifier)
+                instance = std::make_unique<APEX::PrecisionC3::Processor>();
+            else if (description.uniqueId == APEX::Limiter::Processor::kUniqueId
+                && description.pluginFormatName.equalsIgnoreCase(kFormatName)
+                && description.fileOrIdentifier == APEX::Limiter::Processor::kFileOrIdentifier)
+                instance = std::make_unique<APEX::Limiter::Processor>();
+            else if (description.uniqueId == APEX::Preamp::Processor::kUniqueId && description.pluginFormatName.equalsIgnoreCase(kFormatName) && description.fileOrIdentifier == APEX::Preamp::Processor::kFileOrIdentifier)
+                instance = std::make_unique<APEX::Preamp::Processor>();
+            else if (description.uniqueId == APEX::DeEsser::Processor::kUniqueId && description.pluginFormatName.equalsIgnoreCase(kFormatName) && description.fileOrIdentifier == APEX::DeEsser::Processor::kFileOrIdentifier)
+                instance = std::make_unique<APEX::DeEsser::Processor>();
+            else if (description.uniqueId == APEX::Gate::Processor::kUniqueId && description.pluginFormatName.equalsIgnoreCase(kFormatName) && description.fileOrIdentifier == APEX::Gate::Processor::kFileOrIdentifier)
+                instance = std::make_unique<APEX::Gate::Processor>();
+            else if (description.uniqueId == APEX::Delay::Processor::kUniqueId
+                && description.pluginFormatName.equalsIgnoreCase(kFormatName)
+                && description.fileOrIdentifier == APEX::Delay::Processor::kFileOrIdentifier)
+                instance = std::make_unique<APEX::Delay::Processor>();
+            else if (description.uniqueId == APEX::Reverie::Processor::kUniqueId
+                && description.pluginFormatName.equalsIgnoreCase(kFormatName)
+                && description.fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier)
+                instance = std::make_unique<APEX::Reverie::Processor>();
+            else if (isEvo6Description(description) || isTuneLiveDescription(description))
+                instance = std::make_unique<apex::v3::native::Processor>();
+            else
+                error = "Not an APEX native plugin (identifier="
+                    + description.fileOrIdentifier + ").";
+
+            if (instance != nullptr)
+                instance->setRateAndBufferSizeDetails (initialSampleRate, initialBufferSize);
+        }
+        catch (...)
+        {
+            instance.reset();
+            error = "APEX native plugin creation failed.";
+        }
+
+        callback (std::move (instance), error);
+    }
+};
+
+} // namespace DAW

@@ -1014,34 +1014,56 @@ private:
         repaint();
     }
 
+    juce::StringArray tuneClipsOnTrack() const
+    {
+        juce::StringArray clips;
+        if (track_ && tuneIntegration && tuneClipLabel)
+            for (const auto& id : tuneIntegration->installedClips())
+                if (tuneClipLabel(track_->getID(), id).isNotEmpty()) clips.add(id);
+        return clips;
+    }
+
     void refreshTuneRows()
     {
-        if (!track_ || !chain_ || !tuneIntegration || !tuneClipLabel) return;
-        int count = 0;
-        for (const auto& id : tuneIntegration->installedClips())
+        const auto clips = tuneClipsOnTrack();
+        if (clips.isEmpty())
         {
-            const auto label = tuneClipLabel(track_->getID(), id);
-            if (label.isEmpty()) continue;
-            auto* row = count < tuneRows_.size() ? tuneRows_[count] : nullptr;
-            ++count;
-            if (!row)
-            {
-                row = tuneRows_.add(new ClipFxPluginRow);
-                content_.addAndMakeVisible(row);
-            }
-            const bool bypass = tuneIntegration->isBypassedForClip(id);
-            if (row->instanceId == id && row->manufacturer == label && row->bypassed == bypass) continue;
-            row->instanceId = id;
-            row->name = "Vocal Tune";
-            row->format = "Clip";
-            row->manufacturer = label;
-            row->bypassed = bypass;
-            row->onOpen = [this, id] { tuneIntegration->openEditorForClip(id); };
-            row->onToggleBypass = [this, id] { tuneIntegration->toggleEffectBypass(id); };
-            row->onRemove = [this, id] { tuneIntegration->removeEffect(id); };
-            row->repaint();
+            tuneRows_.clear();
+            layoutContent();
+            return;
         }
-        while (tuneRows_.size() > count) tuneRows_.removeLast();
+        if (tuneRows_.isEmpty())
+        {
+            auto* row = tuneRows_.add(new ClipFxPluginRow);
+            content_.addAndMakeVisible(row);
+            row->name = "Vocal Tune";
+            row->format = "Track";
+            row->onOpen = [this] { if (track_ && onOpenVocalTune) onOpenVocalTune(track_->getID()); };
+            row->onToggleBypass = [this]
+            {
+                const auto current = tuneClipsOnTrack();
+                bool allBypassed = !current.isEmpty();
+                for (const auto& id : current)
+                    allBypassed = allBypassed && tuneIntegration->isBypassedForClip(id);
+                for (const auto& id : current)
+                    if (tuneIntegration->isBypassedForClip(id) == allBypassed)
+                        tuneIntegration->toggleEffectBypass(id);
+                refreshTuneRows();
+            };
+            row->onRemove = [this]
+            {
+                const auto current = tuneClipsOnTrack();
+                for (const auto& id : current) tuneIntegration->removeEffect(id);
+                refreshTuneRows();
+            };
+        }
+        auto& row = *tuneRows_[0];
+        row.instanceId = track_->getID();
+        row.manufacturer = juce::String(clips.size()) + (clips.size()==1 ? " clip" : " clips");
+        row.bypassed = true;
+        for (const auto& id : clips)
+            row.bypassed = row.bypassed && tuneIntegration->isBypassedForClip(id);
+        row.repaint();
         layoutContent();
     }
 

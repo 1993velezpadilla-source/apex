@@ -8,6 +8,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches:
+      - "feature/apex-wide-flanger-declick-chorus"
       - "feature/android-port-*"
       - "feature/mobile-portrait-*"
       - "!feature/mobile-portrait-premium-gui-20261130"

@@ -1,6 +1,5 @@
 #pragma once
 #include <JuceHeader.h>
-#include "../EssentialFX/ApexEssentialProcessors.h"
 
 #include "../G10Core/G10NativePluginFormat.h"
 #include "../C4Core/C4NativePluginFormat.h"
@@ -70,9 +69,6 @@ public:
     {
         results.add (new juce::PluginDescription (
             APEX::G10::G10NativePluginFormat::createG10Description()));
-        for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
-                          APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
-            results.add(new juce::PluginDescription(APEX::EssentialFX::descriptionFor(kind)));
         // C4 remains implemented for legacy project recall but is not
         // published to the plugin browser while its redesign is pending.
         results.add (new juce::PluginDescription (
@@ -119,9 +115,6 @@ public:
         intrinsic family identifier (and empty for built descriptions). */
     bool fileMightContainThisPluginType (const juce::String& fileOrIdentifier) override
     {
-        for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
-                          APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
-            if (fileOrIdentifier == APEX::EssentialFX::profile(kind).identifier) return true;
         return fileOrIdentifier.isEmpty()
             || fileOrIdentifier == APEX::G10::G10NativePluginFormat::createG10Description().fileOrIdentifier
             || fileOrIdentifier == APEX::C4::C4NativePluginFormat::createC4Description().fileOrIdentifier
@@ -141,10 +134,6 @@ public:
 
     juce::String getNameOfPluginFromIdentifier (const juce::String& fileOrIdentifier) override
     {
-        for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
-                          APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
-            if (fileOrIdentifier == APEX::EssentialFX::profile(kind).identifier)
-                return APEX::EssentialFX::profile(kind).name;
         if (fileOrIdentifier == APEX::G10::G10NativePluginFormat::createG10Description().fileOrIdentifier)
             return APEX::G10::G10NativePluginFormat::createG10Description().name;
         if (fileOrIdentifier == APEX::C4::C4NativePluginFormat::createC4Description().fileOrIdentifier)
@@ -183,9 +172,6 @@ public:
 
     bool doesPluginStillExist (const juce::PluginDescription& desc) override
     {
-        for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
-                          APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
-            if (APEX::EssentialFX::isDescription(desc, kind)) return true;
         return APEX::G10::G10NativePluginFormat::isG10Description (desc)
             || APEX::C4::C4NativePluginFormat::isC4Description (desc)
             || APEX::ParametricEQ::NativePluginFormat::isDescription (desc)
@@ -242,8 +228,7 @@ protected:
 
         try
         {
-            if ((instance = APEX::EssentialFX::create(description)) != nullptr) {}
-            else if (APEX::C4::C4NativePluginFormat::isC4Description (description))
+            if (APEX::C4::C4NativePluginFormat::isC4Description (description))
                 instance = std::make_unique<APEX::C4::C4Processor>();
             else if (APEX::G10::G10NativePluginFormat::isG10Description (description))
                 instance = std::make_unique<APEX::G10::G10Processor>();

@@ -234,6 +234,15 @@ jobs:
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/PRECISION-C-PREVIEW.txt
           if-no-files-found: error
           retention-days: 14
+      - name: Verify merged Vocal Tune editing and scale behavior
+        run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Name vocaltune.clip.interaction -Seed 0xA9E12026
+      - name: Preserve focused Vocal Tune evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-vocal-tune-focused-${{ github.sha }}
+          path: My DAW/DAW_Core/evidence/runs/
+          if-no-files-found: warn
       - name: Run complete test suite
         run: .\Scripts\run_apex_tests.ps1 -Configuration ${{ matrix.configuration }} -Seed 0xA9E12026
       - name: Smoke real APEX GUI and project automation persistence

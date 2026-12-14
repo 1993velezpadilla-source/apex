@@ -1,6 +1,7 @@
 #pragma once
 #include <limits>
 #include <cstdint>
+#include <cmath>
 
 // JUCE-independent panel sizing logic (owning component logical units).
 namespace DAW::mobile
@@ -16,22 +17,76 @@ constexpr int quickMixTrackWidth(int available) noexcept
 struct QuickMixRow
 {
     static constexpr int height = 96;
-    PanelBounds name, value, clip, mute, solo, menu, pan, meter, fader;
+    static constexpr int minimumHeight = 64;
+    PanelBounds name, value, clip, mute, solo, menu, pan, meter, fader, panLabel, meterTicks;
 };
 
-// All positions are local to one channel. The clip has a larger touch area
-// than its painted LED, independent of the gain readout.
-constexpr QuickMixRow quickMixRow(int width) noexcept
+constexpr QuickMixRow quickMixRow(int width, int height = QuickMixRow::height) noexcept
 {
-    if (width < 160) return {};
+    if (width < 160 || height < QuickMixRow::minimumHeight) return {};
     const int right = width - 8;
     const int levelX = width < 280 ? 104 : 132;
     const int levelW = right - levelX - 6;
-    return {{12, 3, right - 126, 26}, {right - 112, 5, 60, 21},
-            {right - 50, 0, 54, 32}, {10, 30, 30, 30}, {42, 30, 30, 30},
-            {10, 61, 62, 32}, {73, 28, levelX - 75, 53},
-            {levelX, 51, levelW, 12}, {levelX, 64, levelW, 29}};
+    const auto y = [height](int value) constexpr
+    {
+        return static_cast<int>((static_cast<long long>(value) * height + QuickMixRow::height / 2)
+                                / QuickMixRow::height);
+    };
+    const auto box = [y](int x, int top, int w, int bottom) constexpr
+    {
+        return PanelBounds{x, y(top), w, y(bottom) - y(top)};
+    };
+    return {box(12, 3, right - 126, 29), box(right - 112, 5, 60, 26),
+            box(right - 50, 0, 54, 32), box(10, 30, 30, 60), box(42, 30, 30, 60),
+            box(10, 61, 62, 93), box(73, 28, levelX - 75, 81),
+            box(levelX, 51, levelW, 63), box(levelX, 64, levelW, 93),
+            box(73, 83, levelX - 75, 95), box(levelX, 35, levelW, 49)};
 }
+
+// Classify the change in spacing and keep the same axis until release.
+class PortraitMixerPinch
+{
+public:
+    enum class Axis { pending, width, height };
+    struct Step { Axis axis; float ratio; };
+
+    void begin(float x, float y) noexcept
+    {
+        axis_ = Axis::pending;
+        startX_ = x;
+        startY_ = y;
+    }
+
+    Step move(float x, float y) noexcept
+    {
+        if (axis_ == Axis::pending)
+        {
+            const auto dx = separationChange(startX_, x);
+            const auto dy = separationChange(startY_, y);
+            const auto larger = dx > dy ? dx : dy;
+            const auto smaller = dx < dy ? dx : dy;
+            if (larger < 5.0f || (larger < 12.0f && larger < smaller * 1.25f))
+                return {axis_, 1.0f};
+            axis_ = dx >= dy ? Axis::width : Axis::height;
+            previousSpan_ = axis_ == Axis::width ? startX_ : startY_;
+        }
+
+        const auto span = axis_ == Axis::width ? x : y;
+        const auto before = previousSpan_;
+        previousSpan_ = span;
+        const bool usableSpan = before * span > 0.0f && std::abs(before) >= 12.0f && std::abs(span) >= 12.0f;
+        return {axis_, usableSpan ? std::abs(span / before) : 1.0f};
+    }
+
+private:
+    static float separationChange(float before, float after) noexcept
+    {
+        return std::abs(after) < 12.0f ? 0.0f : std::abs(std::abs(after) - std::abs(before));
+    }
+
+    Axis axis_ = Axis::pending;
+    float startX_ = 0.0f, startY_ = 0.0f, previousSpan_ = 0.0f;
+};
 
 // Logic-style touch blade: aim freely in X, then lock the cut position
 // on a downward swipe. Release commits only a completed downward stroke.

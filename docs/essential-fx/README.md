@@ -7,6 +7,27 @@ automation and a smoothed bypass. They are included by the common native
 format and seeded into the browser at startup and before rescans on Windows
 and Android. No external VST installation is required.
 
+## Production GUI captures
+
+These are the real JUCE editors, driven by synthetic audio through the native
+processors, rather than visual mockups.
+
+| Plugin | Desktop layout | Portrait layout | Landscape layout |
+| --- | --- | --- | --- |
+| Halo Wide | [1080x650](frames/Halo-1080x650.png) | [360x680](frames/Halo-360x680.png) | [740x340](frames/Halo-740x340.png) |
+| Flux Flanger | [1080x650](frames/Flux-1080x650.png) | [360x680](frames/Flux-360x680.png) | [740x340](frames/Flux-740x340.png) |
+| De-click | [1080x650](frames/Declick-1080x650.png) | [360x680](frames/Declick-360x680.png) | [740x340](frames/Declick-740x340.png) |
+| Bloom Chorus | [1080x650](frames/Bloom-1080x650.png) | [360x680](frames/Bloom-360x680.png) | [740x340](frames/Bloom-740x340.png) |
+
+Local verification on December 14, 2026: the standalone suite passed
+2,829,770 assertions at four sample rates, including ASan/UBSan with local
+leak detection disabled under the execution tracer. The real-JUCE probe
+passed 126,009 assertions across four processors and seven layouts. The
+full native-format syntax probe also passed after updating the branch with
+the current main. Source/frame hashes and scope are in [verification.json](verification.json);
+raw focused results are retained beside this document. Windows/Android CI
+results and physical device listening/touch checks are separate gates.
+
 | Insert | Processing | Controls |
 | --- | --- | --- |
 | Halo Wide | Cascaded all-pass decorrelation added with opposite polarity to L/R; original mono sum retained | Width, low bypass, output, mono check |
@@ -83,8 +104,9 @@ reset, nonfinite-input guards and an allocation guard around sample processing.
 The real JUCE probe tests native construction and identity rejection, all
 presets and parameter recall, mono/stereo buses, output and meters, fixed
 bypass alignment, varying host blocks and touch layout bounds/overlap. It
-renders the production C++ editors at 360x680, 740x340, 1080x650, 320x580
-and 600x300. CI runs the native probe on Windows/MSVC and Linux, and the
+renders the production C++ editors at 360x680, 740x340, 1080x650, 320x580,
+600x300, 320x300 and 360x400. At the smallest portrait host height the plot
+yields its space to the controls. CI runs the native probe on Windows/MSVC and Linux, and the
 standalone DSP suite under AddressSanitizer/UndefinedBehaviorSanitizer.
 
 These focused checks do not certify a full DAW release or physical Android

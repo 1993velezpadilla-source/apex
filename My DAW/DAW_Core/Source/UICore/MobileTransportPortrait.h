@@ -11,7 +11,7 @@ struct PortraitTransportBounds { int x, y, width, height; };
 struct PremiumPhoneDeck
 {
     PortraitTransportBounds undo{}, redo{}, skip{}, play{}, stop{}, record{}, loop{};
-    PortraitTransportBounds mixer{}, fx{}, sends{};
+    PortraitTransportBounds mixer{}, fx{}, sends{}, position{};
 };
 constexpr PremiumPhoneDeck premiumPhoneDeck(int w, int h) noexcept
 {
@@ -39,28 +39,42 @@ constexpr PremiumPhoneDeck premiumPhoneDeck(int w, int h) noexcept
     return out;
 }
 
-// Phone landscape keeps history at the left, playback in the middle of the
-// remaining band and panel shortcuts at the right. Extra width becomes space
-// between groups instead of stretching icons or their hit regions.
-constexpr PremiumPhoneDeck landscapePhoneDeck(int w, int h) noexcept
+// On narrow fullscreen phones, history and position share a second row.
+constexpr bool stackedMixerTransport(int width, bool fullscreen) noexcept
+{
+    return fullscreen && width < 11 * 44;
+}
+
+constexpr PremiumPhoneDeck landscapePhoneDeck(int w, int h, bool fullscreen = false) noexcept
 {
     PremiumPhoneDeck out{};
     if (w < 440 || h < 44) return out;
-    const int slot = w / 11 < 44 ? 44 : (w / 11 > 60 ? 60 : w / 11);
-    const int inset = (w - 10 * slot) / 2 < 8 ? (w - 10 * slot) / 2 : 8;
-    const auto cell = [&](int x) { return PortraitTransportBounds{x, 0, slot, h}; };
-    out.undo = cell(inset);
-    out.redo = cell(inset + slot);
-    const int nav = w - inset - 3 * slot;
+    const bool stacked = stackedMixerTransport(w, fullscreen);
+    const int row = stacked ? h / 2 : h;
+    const int cells = fullscreen && !stacked ? 11 : 9;
+    const int slot = w / cells > 60 ? 60 : w / cells;
+    const int inset = (w - cells * slot) / 2;
+    const int pad = inset < 6 ? inset : 6;
+    const auto cell = [&](int x) { return PortraitTransportBounds{x, 0, slot, row}; };
+    out.skip = cell(pad);
+    out.play = cell(pad + slot);
+    out.stop = cell(pad + 2 * slot);
+    out.record = cell(pad + 3 * slot);
+    out.loop = cell(pad + 4 * slot);
+    const int nav = w - pad - 3 * slot;
     out.mixer = cell(nav);
     out.fx = cell(nav + slot);
     out.sends = cell(nav + 2 * slot);
-    const int start = (inset + 2 * slot + nav - 5 * slot) / 2;
-    out.skip = cell(start);
-    out.play = cell(start + slot);
-    out.stop = cell(start + 2 * slot);
-    out.record = cell(start + 3 * slot);
-    out.loop = cell(start + 4 * slot);
+    if (fullscreen)
+    {
+        const int x = stacked ? pad : nav - 2 * slot;
+        out.undo = cell(x);
+        out.redo = cell(x + slot);
+        if (stacked) out.undo.y = out.redo.y = row;
+    }
+    const int left = stacked ? pad + 2 * slot : pad + 5 * slot;
+    const int right = stacked ? w - pad : fullscreen ? out.undo.x : nav;
+    out.position = {left, stacked ? row : 0, right - left, row};
     return out;
 }
 

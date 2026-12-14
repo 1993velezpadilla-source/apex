@@ -35,8 +35,13 @@ public:
         source_.reset();
     }
 
-    void mix(const juce::AudioSourceChannelInfo& block, double deviceRate) noexcept
+    void mix(const juce::AudioSourceChannelInfo& block, double deviceRate, bool transportActive = false) noexcept
     {
+        if (transportActive)
+        {
+            active_.store(false);
+            return;
+        }
         if (!active_.load() || !block.buffer || deviceRate <= 0) return;
         const juce::SpinLock::ScopedTryLockType guard(lock_);
         if (!guard.isLocked() || !source_) return;
@@ -50,7 +55,7 @@ public:
             const float envelope = (float)std::min({1.0, (position_ - start_) / fade, (end_ - position_) / fade});
             const float sample = envelope * (first + (next - first) * (float)(position_ - index));
             for (int ch = 0; ch < block.buffer->getNumChannels(); ++ch)
-                block.buffer->addSample(ch, block.startSample + i, sample);
+                block.buffer->setSample(ch, block.startSample + i, sample);
         }
         if (position_ >= end_) active_.store(false);
     }

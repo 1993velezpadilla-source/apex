@@ -45,7 +45,20 @@ template<Kind K> void run(const juce::File& folder) {
     }
     if constexpr(K==Kind::DeClick)require(bypass.meter().repairs==0,"bypassed detector reports repairs");
     Editor<K> editor(p);
-    const std::array<juce::Point<int>,5> sizes{{{360,680},{740,340},{1080,650},{320,580},{600,300}}};
+    // Feed two seconds of actual audio through the production processor and
+    // presentation updates so screenshots show measured activity, not a mock.
+    juce::AudioBuffer<float> preview(2,800);
+    for(int frame=0;frame<120;++frame) {
+        for(int n=0;n<800;++n) {
+            const double time=(frame*800+n)/48000.;
+            const float envelope=.12f+.07f*float(std::sin(2*pi*2.3*time));
+            const float sample=envelope*(float(std::sin(2*pi*220*time))+.3f*float(std::sin(2*pi*440*time)));
+            preview.setSample(0,n,sample);preview.setSample(1,n,sample);
+        }
+        if constexpr(K==Kind::DeClick)if(frame%23==0)preview.addSample(0,300,.8f);
+        p.processBlock(preview,midi);editor.advance(1./60);
+    }
+    const std::array<juce::Point<int>,7> sizes{{{360,680},{740,340},{1080,650},{320,580},{600,300},{320,300},{360,400}}};
     for(const auto size:sizes) {
         editor.setSize(size.x,size.y);
         require(editor.getLocalBounds().contains(editor.plotBounds()),"plot outside editor");
@@ -62,8 +75,9 @@ template<Kind K> void run(const juce::File& folder) {
         editor.advance(.016);
         auto image=editor.createComponentSnapshot(editor.getLocalBounds(),true,1);
         const auto name=juce::String(profile(K).title).removeCharacters("- ")+"-"+juce::String(size.x)+"x"+juce::String(size.y)+".png";
-        juce::FileOutputStream stream(folder.getChildFile(name));
-        require(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"could not write real GUI frame");
+        juce::MemoryOutputStream png;
+        require(juce::PNGImageFormat().writeImageToStream(image,png)
+            && folder.getChildFile(name).replaceWithData(png.getData(),png.getDataSize()),"could not replace real GUI frame");
     }
     // Changing host block size must not reset lookahead or delay histories.
     for(int size:{0,1,17,64,127,512,2048}) {
@@ -80,7 +94,7 @@ template<Kind K> void run(const juce::File& folder) {
     monoBuffer.setSample(0,0,.2f);p.processBlock(monoBuffer,midi);
     for(int n=0;n<64;++n)require(std::isfinite(monoBuffer.getSample(0,n)),"mono processing failed");
     p.releaseResources();
-    std::cout<<profile(K).name<<": native factory, presets, state, DSP, bypass, five touch layouts PASS\n";
+    std::cout<<profile(K).name<<": native factory, presets, state, DSP, bypass, seven touch layouts PASS\n";
 }
 int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;

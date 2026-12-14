@@ -19,6 +19,7 @@
 // =============================================================================
 
 #pragma once
+#include "../VocalTuneCore/IApexTuneEngineAdapter.h"
 
 #include <JuceHeader.h>
 #include <map>
@@ -39,6 +40,13 @@ public:
 
     // ---- View configuration ------------------------------------------------
     std::function<void(int, int)> onMidiRangeChanged;
+    void setProjectTime(const TuneTimeline& map,double start,double length)
+    {
+        rulerMap_=map; rulerStartSeconds_=start; rulerDuration_=length;
+        viewStartFrac_=juce::jlimit(0.f,1.f,(float)((double)map.sourceBegin/juce::jmax(1,sourceLen_)));
+        viewEndFrac_=juce::jlimit(viewStartFrac_,1.f,(float)((double)map.sourceEnd/juce::jmax(1,sourceLen_)));
+        repaint();
+    }
     void zoomTime(float factor);
     void zoomPitch(float factor);
     std::function<void(const ApexTuneNote&, bool restart)> onAudition;
@@ -49,7 +57,19 @@ public:
 
     enum class Tool { automatic, pan, pitch, select, cut, modulation, drift, contour };
     void setTool(Tool tool) { tool_ = tool; }
+    void setBoxSelection(bool enabled) { boxSelection_ = enabled; }
+    static constexpr int rulerHeight = 32;
+    bool boxSelection() const { return boxSelection_; }
+    void setTransportLoop(std::pair<int64_t,int64_t> range)
+    {
+        if (loopRange_ != range) { loopRange_ = range; repaint(); }
+    }
+    void toggleLoop();
+    std::function<void(int64_t)> onSeek;
+    std::function<void(std::pair<int64_t,int64_t>)> onLoop;
+    std::function<void(juce::Point<int>)> onNoteOptions;
     bool hasSelectedNotes() const;
+    bool allVoicedNotesSelected() const;
     bool isNoteSelected (int noteIndex) const;
     std::vector<int> getSelectedNoteIndices() const;
     void selectAllNotes();
@@ -107,6 +127,25 @@ private:
     juce::Point<float> marqueeCurrent_;
 
     Tool tool_ = Tool::automatic;
+    bool boxSelection_ = false;
+    std::pair<int64_t,int64_t> loopRange_{};
+    int64_t rulerStart_ = 0, rulerEnd_ = 0;
+    int tappedNote_ = -1;
+    friend class ApexTuneTrackView;
+    // View fractions measure the whole arrangement in track mode and the PCM in clip mode.
+    double trackSeconds_ = 0;
+    double axisFraction(int64_t source) const noexcept;
+    int64_t rulerSampleAt(float x) const noexcept;
+    float rulerSampleX(int64_t pos) const noexcept;
+    double projectRate() const { return rulerMap_.length / rulerDuration_; }
+    float minimumSpan() const { return trackSeconds_>0 ? (float)std::min(.02,.12/trackSeconds_) : .02f; }
+    bool insideTake(float x) const;
+    void paintNotes(juce::Graphics&);
+    void paintWave(juce::Graphics&);
+    std::function<void(juce::Graphics&,bool wave)> paintOtherTakes_;
+    TuneTimeline rulerMap_;
+    double rulerStartSeconds_=0, rulerDuration_=0;
+    void paintRuler(juce::Graphics&);
     struct NoteContour
     {
         int64_t start = -1, end = -1;
@@ -122,8 +161,12 @@ private:
     int panLow_ = 0;
     int64_t anchorSample_ = 0;
     float anchorOffset_ = 0;
+    int64_t anchorStart_ = 0, anchorMin_ = 0, anchorMax_ = 0;
+    bool anchorExists_ = false;
+    int pendingTouchTrim_ = -1;
+    bool pendingLeft_ = false;
     std::vector<float> initialShape_;
-    enum class DragMode { None, Pan, Shape, Cut, NotePitch, NoteTime, TrimLeft, TrimRight, Marquee, Scrollbar };
+    enum class DragMode { None, Ruler, Pan, Shape, Cut, NotePitch, NoteTime, TrimLeft, TrimRight, Marquee, Scrollbar };
     DragMode  dragMode_      = DragMode::None;
     int       trimNoteIndex_ = -1;
     int64_t   trimOrigStart_ = 0;
@@ -131,7 +174,9 @@ private:
     float     trimStartX_    = 0.0f;
     std::vector<int64_t> dragStartNoteStarts_;
     std::vector<int64_t> dragStartNoteEnds_;
-    float     timeDragStartX_ = 0.0f;
+    int64_t editStartSample_ = 0;
+    double lastEdgeStep_ = 0;
+    void scrollAtDragEdge(const juce::MouseEvent&);
 
     int findEdgeAt (juce::Point<float> p, bool& isLeft) const;
 
@@ -144,6 +189,9 @@ private:
     bool touchDown(int id, juce::Point<float> position);
     bool touchDrag(int id, juce::Point<float> position);
     bool touchUp(int id);
+    void beginPointerEdit(const juce::MouseEvent&, bool touch);
+    void endPointerEdit(const juce::MouseEvent&, bool touch);
+    void dragPointerEdit(const juce::MouseEvent&, bool touch);
     void beginPinch();
     void updatePinch();
     float editPitch(float midi) const;
@@ -164,7 +212,8 @@ private:
     juce::Rectangle<float> getScrollbarThumbBounds() const noexcept;
 
     // Returns index of note under (x,y), or -1.
-    int findNoteAt (juce::Point<float> p) const;
+    int findNoteAt (juce::Point<float> p, bool touch = false) const;
+    float contourY(size_t index, int64_t sample) const;
     void selectSingleNote (int noteIndex);
     void toggleNoteSelection (int noteIndex);
     void clearSelection();

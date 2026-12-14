@@ -13,7 +13,7 @@ namespace
 {
     // Binary file header for analysis cache.
     constexpr juce::uint32 kAnalysisMagic   = 0x41505841; // 'APXA' little-endian
-    constexpr juce::uint32 kAnalysisVersion = 1;
+    constexpr juce::uint32 kAnalysisVersion = 2; // Observations are centered on their hop.
 
     juce::String fnv1a64Hex (const juce::String& text)
     {

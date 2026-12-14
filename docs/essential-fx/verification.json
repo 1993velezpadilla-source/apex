@@ -1,0 +1,74 @@
+{
+  "date": "2026-12-14",
+  "platform": "Linux x86_64; software-rendered JUCE production editors",
+  "compiler": "14.2.0",
+  "juce": "8.0.12",
+  "main_base": "d010cfadc10a65f78a1d3e502d9a5564d4b70fc8",
+  "standalone_assertions": 2829770,
+  "native_assertions": 126009,
+  "sample_rates_hz": [
+    44100,
+    48000,
+    96000,
+    192000
+  ],
+  "native_layouts": [
+    [
+      360,
+      680
+    ],
+    [
+      740,
+      340
+    ],
+    [
+      1080,
+      650
+    ],
+    [
+      320,
+      580
+    ],
+    [
+      600,
+      300
+    ],
+    [
+      320,
+      300
+    ],
+    [
+      360,
+      400
+    ]
+  ],
+  "screenshots": "Production C++ editors, driven by two seconds of synthetic harmonic audio; De-click fixture includes injected short impulses. Twelve representative frames retained.",
+  "sanitizers": "ASan and UBSan passed. LeakSanitizer unavailable locally under ptrace; local ASAN_OPTIONS=detect_leaks=0. CI enables leak detection.",
+  "not_yet_verified": [
+    "Windows native/DAW CI results",
+    "Android ARM64 build result",
+    "physical device touch and audio interface behavior",
+    "listening tests on real vocal recordings"
+  ],
+  "source_sha256_lf_normalized": {
+    "My DAW/DAW_Core/Source/EssentialFX/ApexEssentialProcessors.h": "51b73119bd798b4a4add3805c47fd7d86bc172c833680f2d07d87a9855cd4966",
+    "My DAW/DAW_Core/Source/EssentialFX/ApexEssentialEditors.h": "a8130cd982fe2f15e188ec3325d09c561dd88358238a848e3930678dba155b7f",
+    "My DAW/DAW_Core/Source/EssentialFX/ApexEssentialEngines.h": "452ac0ec7e485a48f43285dcee49d546a91d707df07eb8a53785e9f5c391ed3e",
+    "My DAW/DAW_Core/Tests/Standalone/ApexEssentialFXTests.cpp": "5d9c40dde5a17765d836c594648e990cf62bd5ef3344f47f8813f1be8bdef481",
+    "My DAW/DAW_Core/Tests/EssentialFX/main.cpp": "1998ec86a357a4adb07fc3f0f52acedb286b2bb32954b2edba769710a30014f7"
+  },
+  "frame_sha256": {
+    "docs/essential-fx/frames/Declick-360x680.png": "da7ac122c3aef18ebad9815efe00b7896afe74d43cc278bce3386413ad8c4563",
+    "docs/essential-fx/frames/Flux-1080x650.png": "5dc9fbd9dd801dc969ca7e857d49149981f1bc880c2e57403e5d545ec2fcfa30",
+    "docs/essential-fx/frames/Bloom-740x340.png": "fc6f2f6f3f81804337d64f627bea267611b634f9a4cc91c40b97daabb34b2f2b",
+    "docs/essential-fx/frames/Flux-740x340.png": "02d645750d720bb8d3d75b1b5f1215e1220693c20105e7489aa8431b7426d931",
+    "docs/essential-fx/frames/Halo-1080x650.png": "a1f21fc314df46ade2fa782129bada84c2e390e6e8b3d568549c915ab51586b8",
+    "docs/essential-fx/frames/Halo-740x340.png": "647b76900ff1a547306f32464dd7aa6aa29c449f80a76963ab55f54d593583f7",
+    "docs/essential-fx/frames/Halo-360x680.png": "b7c295dfec4c3cc684820ec5edc364fac1def18763f7740680c99dfd945b68a2",
+    "docs/essential-fx/frames/Flux-360x680.png": "69237ad47242bad5726f12d5764593a77b16b5e6377a4619fb4b080e6206573a",
+    "docs/essential-fx/frames/Bloom-360x680.png": "7791d57ac0831e9c88d0dd0ff405f36b35bb10ae061ca4b8031fc8f5b080540f",
+    "docs/essential-fx/frames/Declick-1080x650.png": "805e14d33954b8ee94ee72e2f28373e4273cbc75e18d9295424be7e05ace5213",
+    "docs/essential-fx/frames/Declick-740x340.png": "681192f17199b40b0f53628cd1a6dcc6ecc9e5534edf3001f6052f9d3c4d938e",
+    "docs/essential-fx/frames/Bloom-1080x650.png": "689e17265539eb21f6fec183d973a51b2978916cb07ac623cee0ed04e0ba2d79"
+  }
+}

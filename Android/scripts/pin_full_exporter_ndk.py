@@ -7,6 +7,7 @@ Only the generated AndroidFull app/build.gradle is modified, never the .jucer.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 
@@ -56,6 +57,14 @@ def main() -> int:
         raise SystemExit(f"Missing generated app Gradle file: {APP_GRADLE}")
     before = APP_GRADLE.read_text(encoding="utf-8")
     after = set_zoom_preview_install_id(pin_ndk_version(before))
+    # This preview uses disposable signing keys. Keep installed sessions
+    # accessible alongside each newly signed Vocal Tune candidate.
+    branch = os.environ.get("GITHUB_HEAD_REF") or os.environ.get("GITHUB_REF_NAME")
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+    if branch == "feature/android-port-vocal-tune-ruler-wheel" and run_id.isdecimal() and attempt.isdecimal():
+        after = after.replace('applicationId "com.xziel.apex.fulltest"',
+                              f'applicationId "com.xziel.apex.vocaltune.r{run_id}a{attempt}"')
     APP_GRADLE.write_text(after, encoding="utf-8")
     assert pin_ndk_version(after) == after, "NDK pin must be idempotent"
     print(f"[APEX-ANDROID] Pinned generated app NDK to {NDK_VERSION}")
