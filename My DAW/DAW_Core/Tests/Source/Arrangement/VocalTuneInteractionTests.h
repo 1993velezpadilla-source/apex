@@ -115,7 +115,7 @@ public:
         ApexSibilantDetectorCore::markOverlappingNotes(syllables, {});
         expect(!syllables[1].sibilantProtected);
 
-        beginTest("Rendered vowel moves up an octave while the consonant retains its source samples");
+        beginTest("A false consonant label on a sustained vowel cannot restore the original voice");
         auto sung = note;
         sung.startSample = 0;
         sung.endSample = 44100;
@@ -135,9 +135,10 @@ public:
             for (int i = 9001; i < 26640; ++i)
                 if (render.audio[(size_t)i-1] <= 0.f && render.audio[(size_t)i] > 0.f) ++crossings;
             expect(std::abs(crossings / .4 - midiToHz(72)) < 8.);
-            // After the 20 ms entry crossfade the consonant stays dry through EOF.
-            constexpr int dryStart = 36000 + 882;
-            expect(std::equal(source.begin() + dryStart, source.end(), render.audio.begin() + dryStart));
+            int tailCrossings = 0;
+            for (int i = 38001; i <= 42410; ++i)
+                if (render.audio[(size_t)i-1] <= 0.f && render.audio[(size_t)i] > 0.f) ++tailCrossings;
+            expect(std::abs(tailCrossings * 10. - midiToHz(72)) < 12.);
         }
 
         beginTest("A pitch-tracker dropout in one sustained note cannot reintroduce its original pitch");
@@ -349,6 +350,62 @@ public:
             const double sourceLevel = tone(sourceHz), targetLevel = tone(targetHz);
             expect(targetLevel > .1 && sourceLevel < .25 * targetLevel,
                 "Nearby correction must retain the tuned voice without an audible original fundamental");
+        }
+
+        beginTest("Whole-phrase edits retain one pitch through three missing note regions");
+        for (const int rate : {44100, 48000, 192000})
+        {
+            constexpr float hz = 219.f;
+            ApexTuneAnalysis phrase;
+            phrase.sampleRate = rate;
+            phrase.hopSamples = 256;
+            phrase.numSourceSamples = rate;
+            phrase.frames.assign((size_t)((rate + 255) / 256), {hz, 1.f, true, -12.f});
+            std::vector<float> recording((size_t)rate);
+            for (int i = 0; i < rate; ++i)
+                recording[(size_t)i] = .35f * (float)std::sin(juce::MathConstants<double>::twoPi * hz * i / rate);
+
+            std::vector<ApexTuneNote> notes(4);
+            std::vector<ApexSibilantRegion> falseConsonants;
+            for (int i = 0; i < 4; ++i)
+            {
+                auto& n = notes[(size_t)i];
+                n.detectedMidi = n.targetMidi = hzToMidi(hz);
+                n.startSample = i * rate / 4;
+                n.endSample = (i + 1) * rate / 4 - (i < 3 ? rate / 12 : 0);
+                if (i == 3) continue;
+                const int end = (i + 1) * rate / 4;
+                falseConsonants.push_back({n.endSample, end, -12.f});
+                for (int j = (int)n.endSample / 256; j < end / 256; ++j)
+                    phrase.frames[(size_t)j] = {};
+            }
+            const auto identity = ApexTuneRenderCore::renderClipMono(recording.data(), rate, rate, phrase, notes, falseConsonants);
+            expect(identity.success && identity.audio == recording);
+            for (float shift : {-17.f, 17.f})
+            {
+                for (auto& n : notes) n.targetMidi = n.detectedMidi + shift;
+                const auto edited = ApexTuneRenderCore::renderClipMono(recording.data(), rate, rate, phrase, notes, falseConsonants);
+                expect(edited.success && edited.audio.size() == recording.size());
+                if (!edited.success || edited.audio.size() != recording.size()) continue;
+                for (const auto& gap : falseConsonants)
+                {
+                    const int start = (int)gap.startSample + rate / 60;
+                    const int length = rate / 20;
+                    const auto level = [&](double frequency) {
+                        double re = 0, im = 0;
+                        for (int i = 0; i < length; ++i)
+                        {
+                            const double angle = juce::MathConstants<double>::twoPi * i;
+                            const double sample = edited.audio[(size_t)(start+i)] * (.5 - .5 * std::cos(angle / length));
+                            re += sample * std::cos(angle * frequency / rate);
+                            im += sample * std::sin(angle * frequency / rate);
+                        }
+                        return 4. * std::hypot(re, im) / length;
+                    };
+                    const auto wet = level(hz * std::exp2(shift / 12.f));
+                    expect(wet > .07 && level(hz) < .035 * wet);
+                }
+            }
         }
 
         beginTest("Paint places the edited contour on its new pitch row");

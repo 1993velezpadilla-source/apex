@@ -69,7 +69,7 @@ ApexPitchCurveCore::buildCurve (const ApexTuneAnalysis& a,
 
     for (const auto& note : notes)
     {
-        if (! note.voiced || note.sibilantProtected) continue;
+        if (! note.voiced) continue;
         if (note.endSample <= note.startSample)      continue;
 
         // Map note sample range to control-point range.
@@ -114,26 +114,18 @@ ApexPitchCurveCore::buildCurve (const ApexTuneAnalysis& a,
             const int outIdx = firstPt + i;
             if (outIdx < 0 || outIdx >= numPoints) continue;
 
-            if (! valid[(size_t) i])
-            {
-                // Keep the frame unvoiced. Bounded gaps inherit the edit below.
-                out[(size_t) outIdx].ratio      = 1.0f;
-                out[(size_t) outIdx].targetMidi = 0.0f;
-                out[(size_t) outIdx].voiced     = false;
-                continue;
-            }
-
             const float tgtMidi = editedMidi(note, detMidi[(size_t)i], drift[(size_t)i], (int64_t)outIdx * p.controlHopSamples);
 
             // Compute ratio. Guard with detected F0 in Hz (not MIDI) for accuracy.
-            const float detHz = rawF0Hz[(size_t) i];
+            const float detHz = valid[(size_t)i] ? rawF0Hz[(size_t)i] : midiToHz(note.detectedMidi);
+            out[(size_t)outIdx].periodHz = detHz;
             const float tgtHz = midiToHz (tgtMidi);
             float ratio = (detHz > p.minDetectedF0Hz) ? (tgtHz / detHz) : 1.0f;
             ratio = juce::jlimit (p.minRatio, p.maxRatio, ratio);
 
             out[(size_t) outIdx].ratio      = ratio;
             out[(size_t) outIdx].targetMidi = tgtMidi;
-            out[(size_t) outIdx].voiced     = true;
+            out[(size_t) outIdx].voiced     = valid[(size_t)i];
         }
 
         // An untracked frame between two measurements still belongs to this
