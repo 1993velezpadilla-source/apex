@@ -155,6 +155,7 @@ public:
 
     bool requestQuitFromWindowClose();
     void scrollBarMoved(juce::ScrollBar*, double) override;
+    void componentVisibilityChanged(juce::Component&) override;
     void componentMovedOrResized(juce::Component&, bool, bool) override;
     void childrenChanged() override;
     void updateSlimeAttachedPosition();
