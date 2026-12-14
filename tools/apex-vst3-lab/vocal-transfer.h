@@ -116,9 +116,26 @@ int capture(juce::AudioPluginInstance& plugin)
     }
     std::cout<<"Detected note candidate x="<<bestX<<" y="<<bestY<<" score="<<score<<std::endl;
     if(score>500) {
-        drag(hwnd,bestX,bestY,-95); screenshot(hwnd,w,h,"evidence/up.png");
+        drag(hwnd,bestX,bestY,-180);
+        const auto up = screenshot(hwnd,w,h,"evidence/up.png");
         render(false,"evidence/up.f32");
-        drag(hwnd,bestX,std::max(86,bestY-95),180); screenshot(hwnd,w,h,"evidence/down.png");
+        // Locate the selected note again because the editor scales drag distance.
+        const int x = bestX + 40;
+        int first = -1, last = -1;
+        for (int y = 85; y < h - 28; ++y)
+        {
+            const auto pixel = up.getPixelAt(x,y);
+            if ((int)pixel.getRed() - pixel.getGreen() > 100)
+            {
+                if (first < 0) first = y;
+                last = y;
+            }
+        }
+        if (first < 0) return 5;
+        const int centre = (first+last)/2;
+        std::cout << "Selected note y=" << centre << std::endl;
+        drag(hwnd,x,centre,std::min(355,565-centre));
+        screenshot(hwnd,w,h,"evidence/down.png");
         render(false,"evidence/down.f32");
     }
     editor.reset(); plugin.releaseResources(); plugin.setPlayHead(nullptr);
