@@ -37,14 +37,13 @@
 
 namespace
 {
-    // Android and iPhone share the phone Mixer policy; iPad, Windows and Mac
-    // retain the original dock/desktop presentation.
+    // All mobile devices use the same orientation-aware presentation:
+    // portrait inline mixer and landscape floating mixer, regardless of model.
+    // Width/height of the actual component select the layout; desktop stays put.
     static bool usesPhoneMixerPresentation()
     {
-       #if JUCE_ANDROID
+       #if JUCE_ANDROID || JUCE_IOS
         return true;
-       #elif JUCE_IOS
-        return !juce::SystemStats::getDeviceDescription().containsIgnoreCase("iPad");
        #else
         return false;
        #endif
@@ -9597,7 +9596,7 @@ void MainComponent::resized()
     if (loadingOverlay_)
         loadingOverlay_->setBounds(getLocalBounds());
 
-    // Desktop and iPad keep their original layout. Phone transport stays at
+    // Desktop keeps its original layout. Mobile transport stays at
     // the bottom for thumb reach and leaves the Arrangement dominant.
     const bool phoneLayout = usesPhoneMixerPresentation();
     if (phoneLayout) fitPhoneAudioDevicePanel();
@@ -9758,8 +9757,8 @@ void MainComponent::resized()
     if (trackListWindow_ && trackListWindow_->isVisible() && trackListW_ > 0
         && (inlineMixOpen_ || !trackListWindow_->isMaximized()))
     {
-        // Android and iPhone share the compact Track List policy. iPad and
-        // desktop keep the original user-selected width and Matrix workspace.
+        // Android and iOS share the mobile Track List policy. Desktop
+        // keeps the original user-selected width and Matrix workspace.
         // A tiny split-screen viewport still reserves a sliver for Arrangement.
         const int trackWidth = inlineMixOpen_
             ? juce::jmin(content.getWidth(), juce::jmax(160, juce::roundToInt(
