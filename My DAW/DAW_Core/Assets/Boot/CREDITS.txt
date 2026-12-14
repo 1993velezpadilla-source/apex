@@ -1,0 +1,13 @@
+APEX approved cinematic startup, wordmark A, six seconds at 24 fps.
+Embedded JPEG frame sequence and 22050 Hz stereo PCM, derived from the
+approved APEX-Boot-Wordmark-A-PC.mp4. Art and animation created for APEX.
+
+Recorded audio excerpts, edited and mixed into the original APEX sound design:
+Jacob's ladder.wav, jensfelger, Freesound 367456
+https://freesound.org/people/jensfelger/sounds/367456/
+Jacob's ladder 2.wav, jensfelger, Freesound 367455
+https://freesound.org/people/jensfelger/sounds/367455/
+Thunder, Close, Fission9, Freesound 505113
+https://freesound.org/people/Fission9/sounds/505113/
+All three recordings are released under CC0 1.0.
+https://creativecommons.org/publicdomain/zero/1.0/

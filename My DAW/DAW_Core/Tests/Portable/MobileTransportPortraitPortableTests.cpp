@@ -17,20 +17,32 @@ constexpr bool landscapeDeckFits()
 {
     for (int w = 440; w <= 1600; ++w)
     {
-        const auto d = DAW::mobile::landscapePhoneDeck(w, 48);
-        const PortraitTransportBounds items[]{d.undo, d.redo, d.skip, d.play, d.stop,
-            d.record, d.loop, d.mixer, d.fx, d.sends};
-        int end = 0;
-        for (auto r : items)
+        for (bool full : {false, true})
         {
-            if (r.x < end || r.width < 44 || r.width > 60 || r.y != 0 || r.height != 48) return false;
-            end = r.x + r.width;
+            const bool stacked = DAW::mobile::stackedMixerTransport(w, full);
+            const int height = stacked ? 88 : 48;
+            const auto d = DAW::mobile::landscapePhoneDeck(w, height, full);
+            const PortraitTransportBounds items[]{d.skip, d.play, d.stop, d.record, d.loop,
+                d.position, d.mixer, d.fx, d.sends, d.undo, d.redo};
+            const int count = full ? 11 : 9;
+            if (!full && (d.undo.width || d.redo.width)) return false;
+            for (int i = 0; i < count; ++i)
+            {
+                const auto r = items[i];
+                if (r.x < 0 || r.y < 0 || r.width < 44 || r.height < 44
+                    || r.x + r.width > w || r.y + r.height > height) return false;
+                for (int j = 0; j < i; ++j)
+                {
+                    const auto t = items[j];
+                    if (r.x < t.x + t.width && t.x < r.x + r.width
+                        && r.y < t.y + t.height && t.y < r.y + r.height) return false;
+                }
+            }
         }
-        if (end > w) return false;
     }
     return true;
 }
-static_assert(landscapeDeckFits());
+static_assert(DAW::mobile::landscapePhoneDeck(768, 48).position.width >= 44);
 
 constexpr bool inside(PortraitTransportBounds r, int w, int h)
 {
@@ -860,6 +872,7 @@ constexpr bool compactWideInsetRecoverySweep();
 
 int main()
 {
+    if (!landscapeDeckFits()) return 1;
     // Keep the full geometry sweep active even when NDEBUG removes assert().
     if (!compactRecoveredWidthHeightGrid()) return 1;
     if (!compactStandardWidthHeightGrid()) return 2;

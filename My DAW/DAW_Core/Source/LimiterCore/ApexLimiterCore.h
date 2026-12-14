@@ -170,7 +170,8 @@ public:
         bypassBlend_ = settings_.bypass ? 0.0 : 1.0;
         reductionMeterDb_ = 0.0;
         blockReductionMaxDb_ = 0.0;
-        peakInput_ = peakOutput_ = 0.0;
+        peakInput_ = 0.0;
+        peakOutput_.fill(0.0);
     }
     void setSettings(Settings p) noexcept { settings_ = Settings::sanitized(p); }
     const Settings& getSettings() const noexcept { return settings_; }
@@ -181,7 +182,8 @@ public:
     // callback segmentation when accumulated on fixed-time display frames.
     double blockReductionMaxDb() const noexcept { return blockReductionMaxDb_; }
     double inputPeak() const noexcept { return peakInput_; }
-    double outputPeak() const noexcept { return peakOutput_; }
+    double outputPeak(size_t channel) const noexcept { return peakOutput_[channel]; }
+    double outputPeak() const noexcept { return std::max(peakOutput_[0],peakOutput_[1]); }
 
     void process(float* left, float* right, int frames) noexcept
     {
@@ -233,7 +235,8 @@ public:
         const bool skipHighRateDryBlend=externalDryBypass_
             || (useHighRateGainTable_ && !settings_.bypass && bypassBlend_==1.0);
 #endif
-        peakInput_ = peakOutput_ = 0.0;
+        peakInput_ = 0.0;
+        peakOutput_.fill(0.0);
         blockReductionMaxDb_ = 0.0;
         for (int i=0; i<frames; ++i, ++index_)
         {
@@ -409,7 +412,7 @@ public:
                 const float result = static_cast<float>(safe(out));
                 if (ch == 0) left[i] = result;
                 else right[i] = result;
-                peakOutput_ = std::max(peakOutput_,std::abs(static_cast<double>(result)));
+                peakOutput_[ch] = std::max(peakOutput_[ch],std::abs(static_cast<double>(result)));
             }
             reductionMeterDb_ = std::max(channel_[0].reduction,
                                         stereo ? channel_[1].reduction : 0.0);
@@ -492,7 +495,8 @@ private:
     Settings settings_;
     double rate_=48000.0, runningGain_=1.0, bypassBlend_=1.0;
     double reductionMeterDb_=0.0, blockReductionMaxDb_=0.0;
-    double peakInput_=0.0, peakOutput_=0.0;
+    double peakInput_=0.0;
+    std::array<double,2> peakOutput_{};
     int delaySamples_=0, lookaheadSamples_=-1;
     int64_t index_=0;
     int writeSlot_=0;

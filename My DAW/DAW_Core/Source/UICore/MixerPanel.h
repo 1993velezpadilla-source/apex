@@ -590,8 +590,8 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     {
         if (quickMix_)
         {
-            repaint(faderTrackBounds_.toNearestInt());
-            repaint(quickBounds(mobile::quickMixRow(getWidth()).value));
+            repaint(faderTrackBounds_.expanded(12.f, 2.f).toNearestInt());
+            repaint(quickBounds(mobile::quickMixRow(getWidth(), getHeight()).value));
             return;
         }
         const auto ft = faderTrackBounds_;
@@ -826,7 +826,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             const juce::String dbText = currentDb <= faderRange_.getMinDb() + 0.1f
                 ? juce::String("-inf")
                 : juce::String(currentDb, 1);
-            auto valuePill = juce::Rectangle<float>(0.0f, 0.0f, 30.0f, 11.0f)
+            auto valuePill = juce::Rectangle<float>(0.0f, 0.0f, 30.f * faderScale(), 11.f * faderScale())
                 .withCentre({ thumbR.getCentreX(), thumbR.getCentreY() });
             valuePill = valuePill.getIntersection(getLocalBounds().toFloat().reduced(2.0f));
 
@@ -835,7 +835,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             g.setColour(juce::Colours::white.withAlpha(0.22f));
             g.drawRoundedRectangle(valuePill, 4.0f, 0.6f);
             g.setColour(juce::Colours::white.withAlpha(0.92f));
-            g.setFont(juce::Font(7.0f, juce::Font::bold));
+            g.setFont(juce::Font(7.f * faderScale(), juce::Font::bold));
             g.drawFittedText(dbText, valuePill.toNearestInt(), juce::Justification::centred, 1, 0.85f);
 
             juce::ignoreUnused(db, thumbY);
@@ -865,7 +865,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         }
         if (quickMix_)
         {
-            const auto row = mobile::quickMixRow(getWidth());
+            const auto row = mobile::quickMixRow(getWidth(), getHeight());
             muteBtn_.setBounds(quickBounds(row.mute));
             soloBtn_.setBounds(quickBounds(row.solo));
             panKnob_.setBounds(quickBounds(row.pan));
@@ -890,7 +890,8 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         b.removeFromTop(4); // color bar
 
         // Track name label area at top (painted by label_)
-        auto titleRow = b.removeFromTop(18);
+        auto titleRow = b.removeFromTop(channelRowHeight(18));
+        label_.setFont(label_.getFont().withHeight((depth_ > 0 ? 11.5f : 13.f) * titleRow.getHeight() / 18.f));
         const int indentPx = juce::jmin(12, depth_ * 4);
         titleRow.removeFromLeft(indentPx);
         if (isFolderBus_)
@@ -907,7 +908,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         label_.setBounds(isFolderBus_ ? juce::Rectangle<int>() : titleRow);
 
 // Mute / Solo / Arm row
-        auto btnRow = b.removeFromTop(18).reduced(4, 1);
+        auto btnRow = b.removeFromTop(channelRowHeight(18)).reduced(4, 1);
         const bool isMaster = track_.isMaster();
         // Keep the Piano Roll slot for the later beat-making update.
         const bool showPiano = BeatMakingFeaturePolicy::kPianoRollEnabled;
@@ -941,7 +942,7 @@ muteBtn_.setBounds(nextButtonBounds());
 
         // Automation mode button — one row below M/S/R, full strip width
         {
-            auto autoRow = b.removeFromTop(24).reduced(4, 1);
+            auto autoRow = b.removeFromTop(channelRowHeight(24)).reduced(4, 1);
             auto polarityCell = autoRow.removeFromRight(
                 juce::jmin(30, juce::jmax(22, autoRow.getWidth() / 3)));
             autoRow.removeFromRight(2);
@@ -965,7 +966,7 @@ muteBtn_.setBounds(nextButtonBounds());
             preFaderBtn_.setBounds({});
         }
 
-        auto panRow = b.removeFromTop(30);
+        auto panRow = b.removeFromTop(channelRowHeight(30));
         auto panArea = panRow.reduced(6, 1);
         auto tlBtnArea = panArea.removeFromRight(12);
         trackLensBtn_.setBounds(tlBtnArea.withSizeKeepingCentre(12, 12));
@@ -991,12 +992,12 @@ muteBtn_.setBounds(nextButtonBounds());
         auto faderArea = b.reduced(0, 4);
         faderTrackBounds_ = faderArea.toFloat();
 
-        const int meterW = juce::jlimit(6, 12, faderArea.getWidth() / 8);
+        const int meterW = juce::jlimit(6, juce::roundToInt(12.f * faderScale()), faderArea.getWidth() / 8);
         if (faderArea.getWidth() < meterW + 4)
             return;
         const int meterX = juce::jlimit(faderArea.getX() + 2,
                                         faderArea.getRight() - meterW - 2,
-                                        faderArea.getCentreX() + faderArea.getWidth() / 6 - meterW / 2);
+                                        faderArea.getRight() - meterW - 2);
         meter_.setBounds(meterX,
                          faderArea.getY(),
                          meterW,
@@ -1072,10 +1073,15 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         // here so a drag can begin without collapsing the canonical set.
         notifySelectionForInteraction(e.mods);
         const bool isTouch = e.source.isTouch();
-        if (getFaderThumbBounds().contains(e.position))
+        const auto cap = getFaderThumbBounds();
+        const auto target = isTouch && !cap.isEmpty()
+            ? cap.withSizeKeepingCentre(juce::jmax(48.f, cap.getWidth()), juce::jmax(48.f, cap.getHeight()))
+            : cap;
+        if (target.contains(e.position))
         {
             dragStartPosition_ = e.getScreenPosition();
             faderAxisLocked_ = !isTouch;
+            quickVerticalDrag_ = false;
             dragStartVolumeDb_     = FaderRangeCore::gainToDb(track_.getVolume());
             dragStartVolumeGain_   = track_.getVolume();
             activeFaderPointerIndex_ = e.source.getIndex();
@@ -1326,9 +1332,12 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
             const auto offset = e.getScreenPosition() - dragStartPosition_;
             if (e.source.isTouch() && !faderAxisLocked_)
             {
-                const int along = std::abs(quickMix_ ? offset.x : offset.y);
-                const int across = std::abs(quickMix_ ? offset.y : offset.x);
-                if (across >= 6 && across > along)
+                if (quickMix_ && std::abs(offset.y) >= 5 && std::abs(offset.y) > std::abs(offset.x))
+                    quickVerticalDrag_ = true;
+                const bool horizontal = quickMix_ && !quickVerticalDrag_;
+                const int along = std::abs(horizontal ? offset.x : offset.y);
+                const int across = std::abs(horizontal ? offset.y : offset.x);
+                if (!quickMix_ && across >= 6 && across > along)
                 {
                     setFaderDragging(false);
                     activeFaderPointerIndex_ = -1;
@@ -1343,9 +1352,9 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
                 faderAxisLocked_ = true;
                 if (volumeParameter_) volumeParameter_->beginGesture();
             }
-            const float delta = quickMix_
-                ? offset.x / juce::jmax(1.0f, faderTrackBounds_.getWidth())
-                : -offset.y / juce::jmax(1.0f, faderTrackBounds_.getHeight());
+            const float travel = quickMix_ ? faderTrackBounds_.getWidth() : faderTrackBounds_.getHeight();
+            const float movement = quickMix_ && !quickVerticalDrag_ ? (float)offset.x : (float)-offset.y;
+            const float delta = movement / juce::jmax(1.0f, travel);
             float newNorm = juce::jlimit(0.0f, 1.0f,
                 faderRange_.dbToNorm(dragStartVolumeDb_) + delta);
             float newDb = faderRange_.normToDb(newNorm);
@@ -1473,7 +1482,7 @@ private:
 
     void paintQuickMix(juce::Graphics& g)
     {
-        const auto row = mobile::quickMixRow(getWidth());
+        const auto row = mobile::quickMixRow(getWidth(), getHeight());
         g.fillAll(juce::Colour(0xff09090f));
         const auto card = getLocalBounds().toFloat().reduced(2);
         const auto pink = juce::Colour(0xffff168d);
@@ -1504,11 +1513,9 @@ private:
         g.setFont(13.0f);
         g.drawText(db <= faderRange_.getMinDb() ? juce::String("-inf dB") : juce::String(db, 1) + " dB",
                    value, juce::Justification::centred);
-        const auto pan = quickBounds(row.pan);
         g.setColour(juce::Colour(0xffceccd6));
         g.setFont(juce::Font(10.0f, juce::Font::bold));
-        g.drawText("PAN", pan.getX(), pan.getBottom() + 2, pan.getWidth(), 12,
-                   juce::Justification::centred);
+        g.drawFittedText("PAN", quickBounds(row.panLabel), juce::Justification::centred, 1);
         const auto lane = quickBounds(row.fader).toFloat();
         const auto rail = lane.withSizeKeepingCentre(lane.getWidth(), 5);
         const float norm = faderRange_.dbToNorm(db);
@@ -1526,7 +1533,7 @@ private:
             const int x = juce::roundToInt(lane.getX() + lane.getWidth() * faderRange_.dbToNorm((float)tick));
             if (x - 8 < previousRight) continue;
             g.drawText((tick > 0 ? juce::String("+") : juce::String()) + juce::String(tick),
-                       x - 9, row.meter.y - 16, 18, 14, juce::Justification::centred);
+                       x - 9, row.meterTicks.y, 18, row.meterTicks.height, juce::Justification::centred);
             previousRight = x + 8;
         }
     }
@@ -1602,12 +1609,13 @@ private:
             auto& t = Theme::getInstance();
             auto b  = getLocalBounds().reduced(1).toFloat();
 
+            const float fontHeight = juce::jlimit(7.5f, 12.f, b.getHeight() * 0.58f);
             if (useLegacyMixerSkin())
             {
                 g.setColour(active ? activeCol : t.colors.backgroundDark);
                 g.fillRoundedRectangle(b, 2.f);
                 g.setColour(active ? juce::Colours::black : t.colors.text.withAlpha(0.7f));
-                g.setFont(juce::Font(7.5f, juce::Font::bold));
+                g.setFont(juce::Font(fontHeight, juce::Font::bold));
                 g.drawText(label, b, juce::Justification::centred, false);
                 g.setColour(t.colors.border.withAlpha(0.4f));
                 g.drawRoundedRectangle(b, 2.f, 0.7f);
@@ -1654,7 +1662,7 @@ private:
 
             g.setColour(active ? juce::Colours::white
                                : Theme::getInstance().apex.color.textSecondary);
-            g.setFont(juce::Font(7.5f, juce::Font::bold));
+            g.setFont(juce::Font(fontHeight, juce::Font::bold));
             g.drawText(label, b, juce::Justification::centred, false);
         }
 
@@ -2141,6 +2149,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
 
     SmallButton  trackLensBtn_ { "TL", juce::Colour(0xFFE84393) };
     bool quickMix_ = false;
+    bool quickVerticalDrag_ = false;
     juce::TextButton quickMenu_ { juce::String::fromUTF8("•••") };
     LevelMeter   meter_;
     MixerClipIndicator clipIndicator_;
@@ -2323,6 +2332,15 @@ public:
       }
 
 private:
+    int channelRowHeight(int nominal) const noexcept
+    {
+        // Reserve vertical travel for the fader in short floating windows.
+        const float scale = juce::jmin(faderScale(), juce::jlimit(1.f, 1.45f, getHeight() / 220.f));
+        return juce::roundToInt(nominal * scale);
+    }
+
+    float faderScale() const noexcept { return juce::jlimit(1.f, 1.65f, channelWidthScale); }
+
     juce::Rectangle<float> getFaderThumbBounds() const
     {
         if (faderTrackBounds_.getHeight() <= 8.0f)
@@ -2332,9 +2350,12 @@ private:
         const float cx = ft.getCentreX();
         const float norm = faderRange_.dbToNorm(FaderRangeCore::gainToDb(track_.getVolume()));
         if (quickMix_)
-            return { ft.getX() + ft.getWidth() * norm - 7.f, ft.getCentreY() - 11.f, 14.f, 22.f };
-        const float thW = juce::jmin(ft.getWidth() - 4.0f, 34.0f);
-        const float thH = 17.0f;
+        {
+            // The visible cap is smaller; mouseDown retains its 48x48 touch target.
+            return { ft.getX() + ft.getWidth() * norm - 8.f, ft.getCentreY() - 10.f, 16.f, 20.f };
+        }
+        const float thW = juce::jmin(ft.getWidth() - 4.0f, 34.0f * faderScale());
+        const float thH = juce::jmin(ft.getHeight(), 17.f * faderScale());
         const float thumbHalfH = thH * 0.5f;
         const float unclampedY = ft.getBottom() - norm * ft.getHeight();
         const float thumbY = juce::jlimit(ft.getY() + thumbHalfH,
@@ -2681,15 +2702,15 @@ private:
         const float tw = 5.0f;
         const float cx = ft.getCentreX();
         const float tickX0  = track_.isMaster() ? cx + tw * 0.5f + 7.f : cx + tw * 0.5f + 2.f;
-        const float tickX1M = tickX0 + (track_.isMaster() ? 14.f : 8.f);
-        const float tickX1m = tickX0 + (track_.isMaster() ? 7.f : 4.f);
+        const float tickX1M = tickX0 + (track_.isMaster() ? 14.f : 8.f) * faderScale();
+        const float tickX1m = tickX0 + (track_.isMaster() ? 7.f : 4.f) * faderScale();
         const float labelX  = tickX1M + 3.f;
         const float labelRight = (float)w - (track_.isMaster() ? 8.f : 4.f);
         const float labelW  = juce::jmax(0.0f, labelRight - labelX);
-        const float fontH = juce::jlimit(7.0f, 9.5f, ft.getHeight() * 0.028f);
+        const float fontH = juce::jlimit(7.0f, 9.5f, ft.getHeight() * 0.028f) * faderScale();
         const float labelH = juce::jmax(10.0f, fontH + 3.0f);
 
-        const auto displayTicks = faderRange_.getDisplayTicks(ft.getHeight());
+        const auto displayTicks = faderRange_.getDisplayTicks(ft.getHeight() / faderScale());
         for (const auto& tick : displayTicks)
         {
             const float yN  = 1.0f - faderRange_.dbToNorm(tick.db);
@@ -3365,8 +3386,8 @@ inputBtn_.onClick = [this]
             ? juce::String("-inf")
             : juce::String(currentDb, 1);
         auto valuePill = juce::Rectangle<float>(0.0f, 0.0f,
-                                                track_.isMaster() ? 34.0f : 30.0f,
-                                                11.0f)
+                                                (track_.isMaster() ? 34.f : 30.f) * faderScale(),
+                                                11.f * faderScale())
             .withCentre({ thumbR.getCentreX(), thumbR.getCentreY() });
         valuePill = valuePill.getIntersection(getLocalBounds().toFloat().reduced(2.0f));
 
@@ -3375,7 +3396,7 @@ inputBtn_.onClick = [this]
         g.setColour(juce::Colours::white.withAlpha(0.22f));
         g.drawRoundedRectangle(valuePill, 4.0f, 0.6f);
         g.setColour(juce::Colours::white.withAlpha(0.92f));
-        g.setFont(juce::Font(7.0f, juce::Font::bold));
+        g.setFont(juce::Font(7.f * faderScale(), juce::Font::bold));
         g.drawFittedText(dbText, valuePill.toNearestInt(), juce::Justification::centred, 1, 0.85f);
     }
 
@@ -3443,7 +3464,7 @@ inputBtn_.onClick = [this]
 
         // Use the full remaining master strip for the main controls now that
         // master special features live in the adjacent utility panel.
-        const int persistentMuteSoloH = 22;
+        const int persistentMuteSoloH = channelRowHeight(22);
         ceilingSection_   ->setVisible(false);
         ditherSection_    ->setVisible(false);
         meteringSection_  ->setVisible(false);
@@ -3470,7 +3491,7 @@ inputBtn_.onClick = [this]
 
         // Automation mode button on master
         {
-            auto autoRow = persistArea.removeFromTop(18).reduced(8, 1);
+            auto autoRow = persistArea.removeFromTop(channelRowHeight(18)).reduced(8, 1);
             autoModeBtn_.setBounds (autoRow);
         }
 
@@ -3491,14 +3512,14 @@ inputBtn_.onClick = [this]
         auto faderArea = persistArea.reduced(8, 4);
 
         // Mini stereo meter on left edge (16 wide for L+R bars)
-        const int miniMeterW = 16;
+        const int miniMeterW = juce::roundToInt(16.f * faderScale());
         meter_.setVisible(true);
         meter_.setBounds(faderArea.removeFromLeft(miniMeterW));
         faderArea.removeFromLeft(6);
 
         // Fader rail: fixed narrow lane like regular strips, with right-side
         // space left empty for the standard dB tick overlay.
-        auto railLane = faderArea.removeFromLeft(52);
+        auto railLane = faderArea.removeFromLeft(juce::roundToInt(52.f * faderScale()));
         faderTrackBounds_ = railLane.toFloat();
     }
 

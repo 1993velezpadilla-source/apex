@@ -1,0 +1,154 @@
+#include "../../Source/DeEsserCore/ApexDeEsserProcessor.h"
+#include <iostream>
+#include <stdexcept>
+
+using APEX::DeEsser::Processor;
+using APEX::DeEsser::Editor;
+namespace {
+int checks = 0;
+void require(bool pass, const char* message)
+{
+    ++checks;
+    if (!pass) throw std::runtime_error(message);
+}
+void set(Processor& p, const char* id, float value)
+{
+    auto* param = p.parameters().getParameter(id);
+    param->setValueNotifyingHost(param->convertTo0to1(value));
+}
+float raw(Processor& p, const char* id) { return p.parameters().getRawParameterValue(id)->load(); }
+void tone(juce::AudioBuffer<float>& audio, double rate, double hz, float amplitude, int64_t offset)
+{
+    for (int ch = 0; ch < audio.getNumChannels(); ++ch)
+        for (int i = 0; i < audio.getNumSamples(); ++i)
+            audio.setSample(ch, i, amplitude * float(std::sin(juce::MathConstants<double>::twoPi * hz * (i + offset) / rate)));
+}
+void dsp()
+{
+    for (double rate : {44100., 48000., 96000.})
+        for (int channels : {1, 2})
+            for (int block : {64, 128, 512, 2048})
+            {
+                Processor p; p.prepareToPlay(rate, block);
+                juce::AudioBuffer<float> audio(channels, block);
+                juce::MidiBuffer midi;
+                // A strong high-frequency burst must show real, capped attenuation.
+                float maximum = 0;
+                for (int n = 0; n < 32; ++n)
+                {
+                    tone(audio, rate, 8500, .8f, int64_t(n) * block);
+                    p.processBlock(audio, midi);
+                    maximum = std::max(maximum, p.consumeMeter().reductionDb);
+                    for (int ch = 0; ch < channels; ++ch)
+                        for (int i = 0; i < block; ++i)
+                            require(std::isfinite(audio.getSample(ch, i)), "Nonfinite audio");
+                }
+                require(maximum > 1 && maximum <= 8.001f, "Real reduction must respect the range cap");
+                // Very quiet audio must remain below threshold.
+                p.reset(); tone(audio, rate, 500, .0001f, 0);
+                p.processBlock(audio, midi);
+                require(p.consumeMeter().reductionDb < .001f, "False reduction on quiet audio");
+                // Range zero must preserve every input sample, including stereo.
+                p.reset(); set(p, "range", 0);
+                tone(audio, rate, 8500, .8f, 0); auto original = audio;
+                p.processBlock(audio, midi);
+                for (int ch = 0; ch < channels; ++ch)
+                    for (int i = 0; i < block; ++i)
+                        require(audio.getSample(ch, i) == original.getSample(ch, i), "Range zero changed audio");
+            }
+    Processor p; p.prepareToPlay(48000, 512);
+    juce::AudioBuffer<float> b(2, 512); juce::MidiBuffer midi;
+    for (int n = 0; n < 32; ++n) { tone(b, 48000, 8500, .8f, n * 512); p.processBlock(b, midi); }
+    // Do not consume the transient until after a long run of silence.
+    for (int n = 0; n < 150; ++n) { b.clear(); p.processBlock(b, midi); }
+    require(p.consumeMeter().reductionDb > 1, "Meter lost a transient between UI frames");
+    require(p.consumeMeter().reductionDb == 0, "Meter peak did not reset on consumption");
+    std::cout << "DSP / measured reduction / 44.1, 48, 96 kHz / mono, stereo / 64-2048: PASS\n";
+}
+void persistence()
+{
+    Processor p;
+    require(p.getParameters().size() == 3, "Changed legacy parameter count");
+    require(raw(p,"frequency") == 5200 && raw(p,"threshold") == -25 && raw(p,"range") == 8, "Changed original defaults");
+    for (int i = 0; i < 5; ++i)
+    {
+        p.setCurrentProgram(i);
+        require(!p.modified(), "Preset incorrectly marked modified");
+        set(p, "threshold", -31.7f);
+        juce::MemoryBlock saved; p.getStateInformation(saved);
+        Processor restored; restored.setStateInformation(saved.getData(), int(saved.getSize()));
+        require(restored.getCurrentProgram() == i, "Lost selected preset on restore");
+        require(std::abs(raw(restored,"threshold") + 31.7f) < .001f, "Lost edited preset value");
+        require(restored.modified(), "Lost modified preset indicator");
+    }
+    // Original projects have no program property. Recall their exact parameter values.
+    auto old = p.parameters().copyState(); old.removeProperty("program", nullptr);
+    auto xml = old.createXml(); juce::MemoryBlock legacy;
+    juce::AudioProcessor::copyXmlToBinary(*xml, legacy);
+    Processor restored; restored.setStateInformation(legacy.getData(), int(legacy.getSize()));
+    require(restored.getCurrentProgram() == 0 && std::abs(raw(restored,"threshold") + 31.7f) < .001f, "Legacy state recall failed");
+    p.setCurrentProgram(-1); p.setCurrentProgram(99);
+    require(p.getCurrentProgram() == 4, "Invalid program changed state");
+    std::cout << "Five presets / edited state / legacy recall: PASS\n";
+}
+void gui(const juce::File& output)
+{
+    Processor p; p.prepareToPlay(48000, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> base(p.createEditor());
+    auto* editor = dynamic_cast<Editor*>(base.get()); require(editor != nullptr, "Generic editor still active");
+    const std::array<juce::Point<int>, 7> sizes = {{{360,640},{390,480},{760,360},{1280,720},{300,320},{600,320},{480,360}}};
+    for (auto size : sizes)
+    {
+        editor->setSize(size.x, size.y);
+        const auto bounds = editor->getLocalBounds();
+        require(bounds.contains(editor->visual().getBounds()), "Visual clipped outside editor");
+        require(bounds.contains(editor->presetButton().getBounds()), "Preset clipped");
+        for (int i = 0; i < 3; ++i)
+        {
+            auto r = editor->control(i).getBounds();
+            require(bounds.contains(r) && r.getWidth() >= 44 && r.getHeight() >= 44, "Control clipped or too small for touch");
+            require(!r.intersects(editor->visual().getBounds()), "Control overlaps visual");
+            require(r.getBottom() + 18 <= editor->getHeight() - 28, "Hint overlaps footer");
+            for (int j = i + 1; j < 3; ++j)
+                require(!r.intersects(editor->control(j).getBounds()), "Controls overlap");
+        }
+        p.setCurrentProgram(0); p.reset();
+        juce::AudioBuffer<float> b(2, 512); juce::MidiBuffer midi;
+        for (int frame = 0; frame < 480; ++frame)
+        {
+            const float amplitude = frame % 95 < 27 ? .7f : .003f;
+            tone(b, 48000, 8500, amplitude, int64_t(frame) * 512);
+            p.processBlock(b,midi); editor->advance(1.0/60);
+        }
+        auto image = editor->createComponentSnapshot(bounds, true);
+        const auto file = output.getChildFile("deesser-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png");
+        require(!file.existsAsFile() || file.deleteFile(), "Cannot replace screenshot");
+        juce::FileOutputStream stream(file); require(stream.openedOk(), "Cannot create screenshot");
+        require(juce::PNGImageFormat().writeImageToStream(image,stream), "Screenshot failed");
+        std::cout << "Actual JUCE pixels / controls " << size.x << "x" << size.y << ": PASS\n";
+    }
+    editor->control(1).setValue(-36, juce::sendNotificationSync);
+    require(std::abs(raw(p,"threshold") + 36) < .001f, "Dial did not reach processor");
+    for (int i=0; i<5; ++i) { editor->choosePreset(i); require(p.getCurrentProgram()==i && !p.modified(), "Preset selection failed"); }
+    // Sparse callbacks: the readout holds between audio blocks instead of blinking to zero.
+    p.setCurrentProgram(0); p.reset();
+    juce::AudioBuffer<float> audio(2,2048); juce::MidiBuffer midi;
+    for (int frame=0;frame<120;++frame) {
+        if (frame%3==0) {tone(audio,48000,8500,.8f,frame*2048);p.processBlock(audio,midi);}
+        editor->advance(1./60);
+    }
+    require(editor->visual().displayedReduction()>7, "Readout flickers with large audio buffers");
+    for (int i=0;i<180;++i)editor->advance(1./60);
+    require(editor->visual().displayedReduction()<.01f, "Stale reduction after playback stopped");
+    std::cout << "Parameter binding / preset selection / sparse callbacks / stopped transport: PASS\n";
+}
+}
+int main(int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    try {
+        auto output=argc>1?juce::File(argv[1]):juce::File::getCurrentWorkingDirectory().getChildFile("deesser-captures");
+        output.createDirectory(); dsp(); persistence(); gui(output);
+        std::cout << checks << " assertions; zero failures\n"; return 0;
+    } catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
+}

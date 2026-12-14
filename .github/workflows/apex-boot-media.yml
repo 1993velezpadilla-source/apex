@@ -1,0 +1,36 @@
+name: APEX approved cinematic boot media
+on:
+  push:
+    paths:
+      - 'My DAW/DAW_Core/Source/UICore/Boot*.h'
+      - 'My DAW/DAW_Core/Source/SplashScreen.h'
+      - 'My DAW/DAW_Core/Tests/BootMediaProbe/**'
+      - '.github/workflows/apex-boot-media.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  embedded-media:
+    strategy:
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+      - run: git clone --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+      - name: Configure actual startup media and component probe
+        shell: bash
+        run: cmake -S "My DAW/DAW_Core/Tests/BootMediaProbe" -B boot-build -DCMAKE_BUILD_TYPE=Release -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
+      - run: cmake --build boot-build --config Release --parallel 2
+      - name: Decode every embedded frame and verify six seconds of stereo audio
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            boot-build/ApexBootProbe_artefacts/Release/ApexBootProbe.exe
+          else
+            boot-build/ApexBootProbe_artefacts/Release/ApexBootProbe
+          fi

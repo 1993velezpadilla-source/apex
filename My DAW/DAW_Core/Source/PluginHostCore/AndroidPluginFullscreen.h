@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "PluginFullscreenOrientation.h"
 
 #if JUCE_ANDROID
 namespace DAW
@@ -9,6 +10,10 @@ namespace DAW
 class AndroidPluginFullscreen
 {
 public:
+    AndroidPluginFullscreen() = default;
+    AndroidPluginFullscreen(const AndroidPluginFullscreen&) = delete;
+    AndroidPluginFullscreen& operator=(const AndroidPluginFullscreen&) = delete;
+
     void toggle (juce::ResizableWindow& window)
     {
         if (active)
@@ -23,24 +28,10 @@ public:
         }
     }
 
-    void acquireLandscape(bool restoreOpeningOrientation = false)
+    void acquireLandscape()
     {
         if (active) return;
-        auto& desktop = juce::Desktop::getInstance();
-        if (users++ == 0)
-        {
-            if (!restoring)
-            {
-                previous = desktop.getOrientationsEnabled();
-                openingOrientation = desktop.getCurrentOrientation();
-            }
-            restoring = false;
-            ++generation;
-            restoreOnExit = false;
-            desktop.setOrientationsEnabled (juce::Desktop::rotatedClockwise
-                                  | juce::Desktop::rotatedAntiClockwise);
-        }
-        restoreOnExit = restoreOnExit || restoreOpeningOrientation;
+        session().acquire();
         active = true;
     }
 
@@ -55,42 +46,40 @@ private:
     {
         if (! active) return;
         active = false;
-        if (--users != 0) return;
-        auto& desktop = juce::Desktop::getInstance();
-        if (restoreOnExit && (previous & openingOrientation) != 0)
-        {
-            restoring = true;
-            const auto token = ++generation;
-            desktop.setOrientationsEnabled(openingOrientation);
-            finishRestore(token, 0);
-        }
-        else desktop.setOrientationsEnabled(previous);
+        session().release();
     }
-    static void finishRestore(unsigned token, int attempts)
+
+    class Session final : private juce::Timer
     {
-        juce::Timer::callAfterDelay(75, [token, attempts]
+    public:
+        void acquire()
         {
-            if (!restoring || users != 0 || token != generation) return;
+            stopTimer();
             auto& desktop = juce::Desktop::getInstance();
-            if (desktop.getOrientationsEnabled() != openingOrientation)
-            {
-                restoring = false;
-                return;
-            }
-            if (desktop.getCurrentOrientation() != openingOrientation && attempts < 30)
-            {
-                finishRestore(token, attempts + 1);
-                return;
-            }
-            restoring = false;
-            desktop.setOrientationsEnabled(previous);
-        });
-    }
+            const auto mask = policy.acquire(desktop.getOrientationsEnabled(),
+                                              desktop.getCurrentOrientation());
+            if (mask != 0) desktop.setOrientationsEnabled(mask);
+        }
+        void release()
+        {
+            const auto mask = policy.release(juce::Time::getMillisecondCounterHiRes());
+            if (mask == 0) return;
+            juce::Desktop::getInstance().setOrientationsEnabled(mask);
+            startTimerHz(30);
+        }
+    private:
+        void timerCallback() override
+        {
+            auto& desktop = juce::Desktop::getInstance();
+            const auto mask = policy.poll(desktop.getCurrentOrientation(),
+                                            juce::Time::getMillisecondCounterHiRes());
+            if (mask != 0) desktop.setOrientationsEnabled(mask);
+            if (!policy.isRestoring()) stopTimer();
+        }
+        PluginFullscreenOrientation policy;
+    };
+    static Session& session() { static Session shared; return shared; }
     bool active = false;
-    inline static bool restoreOnExit = false, restoring = false;
-    inline static unsigned generation = 0;
-    inline static int openingOrientation = juce::Desktop::upright;
-    inline static int users = 0, previous = juce::Desktop::allOrientations;
 };
 }
 #endif

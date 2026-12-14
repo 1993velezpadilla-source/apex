@@ -74,7 +74,8 @@ std::function<void()> onBubblegumClicked;
 
     juce::Rectangle<float> getTitleBarRightZone() const override
     {
-        return computeResponsiveToolbarZone(getWidth());
+        auto zone = computeResponsiveToolbarZone(getWidth());
+        return phonePresentation_ ? zone.translated(0, phoneGrip).withTrimmedRight(phoneGrip - 10.f) : zone;
     }
 
     /** Pure responsive one-row layout used by paint, hit-testing, and tests. */
@@ -187,6 +188,9 @@ std::function<void()> onBubblegumClicked;
     void setPhonePresentation(bool phone) noexcept
     {
         phonePresentation_ = phone;
+        dragHeaderHeight_ = kTitleH + (phone ? phoneGrip : 0);
+        snapOnDrag_ = !phone;
+        setResizeGripWidth(phone ? phoneGrip : kResZone);
         pendingPhoneToolbarTap_.invalidate();
     }
 
@@ -207,24 +211,34 @@ std::function<void()> onBubblegumClicked;
 protected:
     void paint(juce::Graphics& g) override
     {
-        // Retain the original APEX blue/cyan energy over the chrome.
-        // On phones, protect the left traffic lights and right touch toolbar:
-        // painting the energy image over them made the icons harder to see.
-        FloatingWindowBase::paint(g);
-        juce::Graphics::ScopedSaveState saved(g);
-        if (phonePresentation_)
+        if (isEmbedded())
         {
-            constexpr int leftChromeEnd = kBtnPadL + kBtnSize / 2
-                                        + 2 * (kBtnSize + kBtnGap);
-            const auto safe = mobile::phoneMixerHeaderEnergyRegion(
-                getWidth(), leftChromeEnd,
-                juce::roundToInt(getTitleBarRightZone().getX()), kTitleH);
-            g.reduceClipRegion(juce::Rectangle<int>(
-                safe.x, safe.y, safe.width, safe.height));
+            g.fillAll(juce::Colour(0xff0c0c15));
+            return;
         }
-        paintHeaderEnergy(g, juce::Rectangle<float>(0.f, 0.f,
-                                                    (float)getWidth(),
-                                                    (float)kTitleH));
+        if (!phonePresentation_)
+        {
+            FloatingWindowBase::paint(g);
+            return;
+        }
+        g.fillAll(juce::Colour(0xff0c0c15));
+        auto header = getLocalBounds().withTrimmedTop(phoneGrip).withHeight(kTitleH);
+        g.setColour(juce::Colour(0xff21192e));
+        g.fillRect(header);
+        g.setColour(juce::Colour(0xffeae6f4));
+        g.setFont(14.f);
+        g.drawText("MIXER", header, juce::Justification::centred);
+        auto minimize = header.withLeft(phoneGrip).withWidth(32).toFloat().getCentre();
+        g.drawLine(minimize.x - 5, minimize.y, minimize.x + 5, minimize.y, 2.f);
+        auto expand = minimize.translated(36, 0);
+        for (int dx : {-1, 1})
+            for (int dy : {-1, 1})
+            {
+                const auto x = expand.x + 8.f * dx, y = expand.y + 6.f * dy;
+                g.drawLine(x, y, x - dx * 5.f, y, 2.f);
+                g.drawLine(x, y, x, y - dy * 4.f, 2.f);
+            }
+        paintToolbar(g, getTitleBarRightZone());
     }
 
     void layoutContent() override
@@ -232,7 +246,9 @@ protected:
         if (content_) content_->setVisible(!isMinimized());
         if (content_ && !isMinimized())
         {
-            auto ca = getContentArea();
+            auto ca = phonePresentation_ && !isEmbedded()
+                ? getLocalBounds().reduced(phoneGrip).withTrimmedTop(kTitleH)
+                : getContentArea();
             content_->setBounds(ca);
             if (auto* vp = dynamic_cast<juce::Viewport*>(content_))
             {
@@ -333,96 +349,15 @@ private:
     mobile::PhoneChromeTapState pendingPhoneToolbarTap_;
     int phoneLeftChromeButtonAt(juce::Point<float> p) const noexcept
     {
-        return isEmbedded() ? 0 : mobile::phoneMixerLeftChromeButtonAt(
-            p.x, p.y, kBtnPadL, kBtnSize, kBtnGap, kTitleH);
+        if (isEmbedded() || p.y < phoneGrip || p.y >= phoneGrip + kTitleH || p.x < phoneGrip)
+            return 0;
+        if (p.x < phoneGrip + 32) return 1;
+        return p.x < phoneGrip + 72 ? 2 : 0;
     }
     juce::Component* content_ = nullptr;
-    void clampTop() { if (getBounds().getY() < kMinTopY) setTopLeftPosition(getBounds().getX(), kMinTopY); }
+    void clampTop() { if (!isEmbedded() && getBounds().getY() < kMinTopY) setTopLeftPosition(getBounds().getX(), kMinTopY); }
 
-    // ── Cached blue/cyan header energy splash ──────────────────────────────
-    // Built once per size; painted as a single image so the decoration never
-    // allocates or rebuilds geometry inside paint().
-    juce::Image headerEnergyCache_;
-    juce::Path  headerEnergyVeins_;
-
-    void paintHeaderEnergy(juce::Graphics& g, juce::Rectangle<float> bar)
-    {
-        auto& a = Theme::getInstance().apex;
-
-        if (!headerEnergyCache_.isValid()
-            || headerEnergyCache_.getWidth() != getWidth()
-            || headerEnergyCache_.getHeight() != juce::jmax(1, (int)bar.getHeight()))
-        {
-            const int w = juce::jmax(1, getWidth());
-            const int h = juce::jmax(1, (int)bar.getHeight());
-            headerEnergyCache_ = juce::Image(juce::Image::ARGB, w, h, false);
-            juce::Graphics ig(headerEnergyCache_);
-            const auto fb = headerEnergyCache_.getBounds().toFloat();
-            const float hw = fb.getWidth(), hh = fb.getHeight();
-
-            DBG("[APEX-MIXER-HDR] header energy cache rebuilt w=" << w << " h=" << h);
-
-            // Cyan signal bloom entering from the LEFT — smooth multi-stop
-            // falloff for a premium bloom instead of a hard radial.
-            {
-                juce::ColourGradient c(
-                    a.color.cyan.withAlpha(0.30f), hw * 0.12f, hh * 0.45f,
-                    juce::Colours::transparentBlack, hw * 0.42f, hh * 0.55f, true);
-                c.addColour(0.55, a.color.cyan.withAlpha(0.10f));
-                ig.setGradientFill(c);
-                ig.fillRect(fb);
-            }
-            // Deep blue energy bloom from the RIGHT — behind the toolbar zone.
-            {
-                juce::ColourGradient c(
-                    a.color.blueBright.withAlpha(0.26f), hw * 0.90f, hh * 0.40f,
-                    juce::Colours::transparentBlack, hw * 0.62f, hh * 0.55f, true);
-                c.addColour(0.55, a.color.blueBright.withAlpha(0.08f));
-                ig.setGradientFill(c);
-                ig.fillRect(fb);
-            }
-            // Full-width directional wash — the energy travels across the bar.
-            {
-                juce::ColourGradient c(
-                    a.color.cyan.withAlpha(0.08f), 0.f, hh * 0.15f,
-                    a.color.blueBright.withAlpha(0.06f), hw, hh * 0.90f, false);
-                ig.setGradientFill(c);
-                ig.fillRect(fb);
-            }
-            // Magenta creative micro-accent (restrained, APEX creative energy)
-            {
-                juce::ColourGradient c(
-                    a.color.magenta.withAlpha(0.07f), hw * 0.40f, hh * 0.80f,
-                    juce::Colours::transparentBlack, hw * 0.52f, hh * 0.30f, true);
-                ig.setGradientFill(c);
-                ig.fillRect(fb);
-            }
-            // Luminous top edge line — violet transformation travelling into
-            // cyan signal clarity across the header crown.
-            {
-                juce::ColourGradient edge(
-                    a.color.violetBright.withAlpha(0.26f), 0.f, 0.f,
-                    a.color.cyan.withAlpha(0.34f), hw, 0.f, false);
-                edge.addColour(0.5, a.color.blueBright.withAlpha(0.20f));
-                ig.setGradientFill(edge);
-                ig.fillRect(fb.withHeight(1.f));
-            }
-
-            // Refined flowing veins: thin bright core + soft halo (elegant)
-            headerEnergyVeins_.clear();
-            headerEnergyVeins_.startNewSubPath(hw * 0.05f, hh * 0.80f);
-            headerEnergyVeins_.cubicTo(hw * 0.20f, hh * 0.35f, hw * 0.38f, hh * 0.72f, hw * 0.52f, hh * 0.40f);
-            headerEnergyVeins_.startNewSubPath(hw * 0.55f, hh * 0.85f);
-            headerEnergyVeins_.cubicTo(hw * 0.70f, hh * 0.45f, hw * 0.85f, hh * 0.70f, hw * 0.98f, hh * 0.35f);
-
-            ig.setColour(a.color.cyan.withAlpha(0.16f));
-            ig.strokePath(headerEnergyVeins_, juce::PathStrokeType(3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            ig.setColour(a.color.cyan.withAlpha(0.42f));
-            ig.strokePath(headerEnergyVeins_, juce::PathStrokeType(1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        }
-
-        g.drawImageAt(headerEnergyCache_, 0, (int)bar.getY(), false);
-    }
+    static constexpr int phoneGrip = 18;
 
     using Btn = ToolbarButtonLayout;
 
@@ -471,7 +406,7 @@ private:
             const auto clip = mobile::phoneMixerToolbarPaintClip(
                 getWidth(), kTitleH, juce::roundToInt(zone.getX()));
             g.reduceClipRegion(juce::Rectangle<int>(
-                clip.x, clip.y, clip.width, clip.height));
+                clip.x, clip.y + phoneGrip, clip.width, clip.height));
         }
         auto& t    = Theme::getInstance();
         auto mouse = getMouseXYRelative().toFloat();
