@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "MobilePanelGeometry.h"
+#include "SendTouchGesture.h"
 #include "../ThemeCore/Theme.h"
 #include "../Bubblegum/BubblegumV2System.h"
 #include "CursorThemeCore.h"
@@ -19,8 +20,8 @@ public:
     static constexpr int kPanelW    = 260;   // wider to give right-side elements room
     static constexpr int kPanelH    = 380;
     static constexpr int kHeaderH   = 52;
-    static constexpr int kRowH      = 34;
-    static constexpr int kFullRowH  = 26;
+    static constexpr int kRowH      = 48;
+    static constexpr int kFullRowH  = 48;
     static constexpr int kFullSourceHeaderH = 28;
     static constexpr int kFullPanelGap = 10;
     static constexpr float kCircleR = 8.f;   // send-knob radius
@@ -606,7 +607,7 @@ public:
                     {
                         float db = (level <= 0.0001f) ? -60.f : 20.f * std::log10(level);
                         g.setColour(juce::Colours::white.withAlpha(0.8f));
-                        g.setFont(juce::Font(8.f, juce::Font::bold));
+                        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
                         g.drawText(juce::String(db, 1) + " dB",
                                    kKnobCX - 22.f, cy + kRingR + 2.f, 44.f, 10.f,
                                    juce::Justification::centred);
@@ -797,7 +798,7 @@ public:
         }
 
         // Knob hit → create send (if none), toggle active (if exists), or start level drag (if active)
-        if (isKnobHit(e.getPosition(), row, w))
+        if (isKnobHit(e.getPosition(), row, w, e.source.isTouch()))
         {
             if (!hasSend)
             {
@@ -818,6 +819,7 @@ public:
                 dragStartY_     = e.getPosition().y;
                 dragStartLevel_ = bgV2_->getSendLevelTo(tid);
                 dotClickRow_    = row;
+                content_.repaint();
             }
             else
             {
@@ -844,6 +846,7 @@ public:
         if (dragRow_ >= (int)targets_.size()) return;
 
         int deltaY = std::abs(e.getPosition().y - dragStartY_);
+        if (deltaY < 3 && dotClickRow_ >= 0) return;
         if (deltaY >= 3)
             dotClickRow_ = -1; // real drag — cancel toggle
 
@@ -1092,10 +1095,11 @@ private:
         return (dx * dx + dy * dy) <= (kDotR + 4.f) * (kDotR + 4.f);
     }
 
-    bool isKnobHit(juce::Point<int> pt, int row, int width) const noexcept
+    bool isKnobHit(juce::Point<int> pt, int row, int width, bool touch = false) const noexcept
     {
         float cy = (float)(row * rowHeight()) + rowHeight() * 0.5f;
         float cx = knobCX(width);
+        if (touch) return juce::Rectangle<float>(cx-22.f,float(row*rowHeight()),44.f,float(rowHeight())).contains(pt.toFloat());
         float dx = (float)pt.x - cx;
         float dy = (float)pt.y - cy;
         const float radius = phonePresentation_ ? 22.f : (kRingR + 4.f);
@@ -1548,7 +1552,7 @@ private:
             {
                 float db = (level <= 0.0001f) ? -60.f : 20.f * std::log10(level);
                 g.setColour(juce::Colours::white.withAlpha(0.74f));
-                g.setFont(juce::Font(8.f, juce::Font::bold));
+                g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
                 g.drawText(juce::String(db, 1) + " dB", kKnobCX - 22.f, cy + kRingR + 2.f, 44.f, 10.f, juce::Justification::centred);
             }
 
@@ -1575,11 +1579,12 @@ private:
         return std::abs((float)pt.x - cx) <= 15.f && std::abs((float)pt.y - cy) <= 12.f;
     }
 
-    bool isFullKnobHit(juce::Point<int> pt, int row, int /*width*/) const noexcept
+    bool isFullKnobHit(juce::Point<int> pt, int row, int /*width*/, bool touch = false) const noexcept
     {
         auto b = fullRows_[(size_t)row].bounds.toFloat();
         float cy = b.getCentreY();
         float cx = b.getRight() - 26.f - 28.f;
+        if (touch) return juce::Rectangle<float>(cx-22.f,b.getY(),44.f,b.getHeight()).contains(pt.toFloat());
         float dx = (float)pt.x - cx;
         float dy = (float)pt.y - cy;
         return (dx * dx + dy * dy) <= (kRingR + 5.f) * (kRingR + 5.f);
@@ -1655,7 +1660,7 @@ private:
         }
 
         // Knob = create / toggle active / start level drag
-        if (isFullKnobHit(e.getPosition(), rowIndex, w))
+        if (isFullKnobHit(e.getPosition(), rowIndex, w, e.source.isTouch()))
         {
             if (!hasSend)
             {
@@ -1669,6 +1674,7 @@ private:
                 fullDotClickRow_ = rowIndex;
                 fullDragStartY_ = e.getPosition().y;
                 fullDragStartLevel_ = bgV2_->getSendLevelFromTo(row.sourceId, row.targetId);
+                content_.repaint();
             }
             else
             {
@@ -1704,6 +1710,7 @@ private:
         }
 
         if (!bgV2_ || fullDragRow_ < 0 || fullDragRow_ >= (int)fullRows_.size()) return;
+        if (std::abs(e.getPosition().y - fullDragStartY_) < 3 && fullDotClickRow_ >= 0) return;
         if (std::abs(e.getPosition().y - fullDragStartY_) >= 3)
             fullDotClickRow_ = -1;
         const auto& row = fullRows_[(size_t)fullDragRow_];
@@ -1914,75 +1921,67 @@ private:
             setInterceptsMouseClicks(true, true);
         }
         void paint(juce::Graphics& g) override { if (owner) owner->paintContent(g, getWidth(), getHeight()); }
-        int finger = -1, scrollY = 0, cardIndex = -1, cardScroll = 0;
-        bool moved = false, editing = false, cancelled = false;
-        juce::Point<int> screenDown, localDown;
+        int scrollY = 0, cardIndex = -1, cardScroll = 0;
+        SendTouchGesture touch;
+        juce::Point<int> localDown;
+        bool activeLevelAt(juce::Point<int> point) const
+        {
+            if (!owner->bgV2_) return false;
+            if (owner->fullScreenMode_)
+            {
+                const int i=owner->fullRowAt(point);
+                if (i<0 || i>=(int)owner->fullRows_.size()) return false;
+                const auto& row=owner->fullRows_[(size_t)i];
+                return owner->isFullKnobHit(point,i,getWidth(),true)
+                    && !owner->isFullSCHit(point,i,getWidth())
+                    && !owner->isFullTrashHit(point.toFloat(),i,getWidth())
+                    && owner->bgV2_->isSendActiveFromTo(row.sourceId,row.targetId);
+            }
+            const int row=point.y/owner->rowHeight();
+            return row>=0 && row<(int)owner->targets_.size()
+                && owner->isKnobHit(point,row,getWidth(),true)
+                && !owner->isSCBtnHit(point,row,getWidth())
+                && !owner->isNearTrash(point.toFloat(),row,getWidth())
+                && owner->bgV2_->isSendActive(owner->targets_[(size_t)row]);
+        }
         void mouseDown(const juce::MouseEvent& e) override
         {
             if (!e.source.isTouch()) { owner->contentMouseDown(e); return; }
-            if (finger != -1) { cancelled = true; return; }
-            finger = e.source.getIndex();
-            screenDown = e.getScreenPosition();
-            localDown = e.getPosition();
-            scrollY = owner->viewport_.getViewPositionY();
-            cardIndex = owner->fullScreenMode_ ? owner->fullCardAt(localDown) : -1;
-            if (cardIndex >= 0) cardScroll = owner->fullCards_[(size_t)cardIndex].scrollY;
-            moved = editing = cancelled = false;
+            const auto screen=e.getScreenPosition();
+            if (!touch.begin(e.source.getIndex(),screen.x,screen.y,activeLevelAt(e.getPosition()))) return;
+            localDown=e.getPosition();scrollY=owner->viewport_.getViewPositionY();
+            cardIndex=owner->fullScreenMode_?owner->fullCardAt(localDown):-1;
+            if (cardIndex>=0)cardScroll=owner->fullCards_[(size_t)cardIndex].scrollY;
+            if (touch.level())owner->contentMouseDown(e);
         }
         void mouseDrag(const juce::MouseEvent& e) override
         {
             if (!e.source.isTouch()) { owner->contentMouseDrag(e); return; }
-            if (finger != e.source.getIndex() || cancelled) return;
-            const int dy = e.getScreenPosition().y - screenDown.y;
-            if (!moved)
+            const auto screen=e.getScreenPosition();
+            if (!touch.move(e.source.getIndex(),screen.x,screen.y))return;
+            if (touch.level()) {owner->contentMouseDrag(e);return;}
+            if (!touch.moved())return;
+            const int dy=touch.deltaY(screen.y);
+            if (cardIndex>=0 && cardIndex<(int)owner->fullCards_.size()
+                && owner->fullCards_[(size_t)cardIndex].maxScroll>0)
             {
-                if (e.getScreenPosition().getDistanceFrom(screenDown) < 7) return;
-                moved = true;
-                if (owner->bgV2_ && e.getLengthOfMousePress() >= 280)
-                {
-                    if (owner->fullScreenMode_)
-                    {
-                        const int i = owner->fullRowAt(localDown);
-                        if (i >= 0 && i < (int)owner->fullRows_.size())
-                        {
-                            const auto& row = owner->fullRows_[(size_t)i];
-                            editing = owner->isFullKnobHit(localDown, i, getWidth())
-                                && owner->bgV2_->isSendActiveFromTo(row.sourceId, row.targetId);
-                        }
-                    }
-                    else
-                    {
-                        const int row = localDown.y / owner->rowHeight();
-                        editing = row >= 0 && row < (int)owner->targets_.size()
-                            && owner->isKnobHit(localDown, row, getWidth())
-                            && owner->bgV2_->isSendActive(owner->targets_[(size_t)row]);
-                    }
-                    if (editing) owner->contentMouseDown(e.withNewPosition(localDown));
-                }
+                auto& card=owner->fullCards_[(size_t)cardIndex];
+                card.scrollY=juce::jlimit(0,card.maxScroll,cardScroll-dy);
+                owner->layoutFullCardRows(cardIndex);repaint(card.bounds);
             }
-            if (editing) owner->contentMouseDrag(e);
-            else if (cardIndex >= 0 && cardIndex < (int)owner->fullCards_.size()
-                     && owner->fullCards_[(size_t)cardIndex].maxScroll > 0)
-            {
-                auto& card = owner->fullCards_[(size_t)cardIndex];
-                card.scrollY = juce::jlimit(0, card.maxScroll, cardScroll - dy);
-                owner->layoutFullCardRows(cardIndex);
-                repaint(card.bounds);
-            }
-            else owner->viewport_.setViewPosition(owner->viewport_.getViewPositionX(), scrollY - dy);
+            else owner->viewport_.setViewPosition(owner->viewport_.getViewPositionX(),scrollY-dy);
         }
         void mouseUp(const juce::MouseEvent& e) override
         {
-            if (!e.source.isTouch()) { owner->contentMouseUp(e); return; }
-            if (finger != e.source.getIndex()) return;
-            finger = -1;
-            if (editing)
+            if (!e.source.isTouch()) {owner->contentMouseUp(e);return;}
+            const auto screen=e.getScreenPosition();
+            const auto result=touch.release(e.source.getIndex(),screen.x,screen.y);
+            if (result==SendTouchGesture::Release::Level)
             {
-                owner->dotClickRow_ = owner->fullDotClickRow_ = -1;
+                if (touch.moved() || touch.cancelled())owner->dotClickRow_=owner->fullDotClickRow_=-1;
                 owner->contentMouseUp(e);
             }
-            else if (!cancelled && !moved && !e.mouseWasDraggedSinceMouseDown()
-                     && e.getScreenPosition().getDistanceFrom(screenDown) < 7)
+            else if (result==SendTouchGesture::Release::Tap && !e.mouseWasDraggedSinceMouseDown())
             {
                 owner->contentMouseDown(e.withNewPosition(localDown));
                 owner->contentMouseUp(e.withNewPosition(localDown));

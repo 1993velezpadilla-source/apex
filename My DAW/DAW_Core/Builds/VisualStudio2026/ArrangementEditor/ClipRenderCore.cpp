@@ -189,9 +189,7 @@ namespace ArrangementEditor
         if (ArrangementClipLodPolicy::drawFades(getWidth(), getHeight()))
             drawFades(g);
 
-        // Layer 5: Gain line
-        if (ArrangementClipLodPolicy::drawGainLine(getWidth(), getHeight()))
-            drawGainLine(g);
+        // Clip gain is shown by waveform height and the existing gain controls.
 
         // Layer 6: Mute overlay
         if (m_model->muted)
@@ -1427,26 +1425,6 @@ namespace ArrangementEditor
 
         ClipFadeRenderCore::drawFadeIn(g, b, *m_model, m_zoom.getPixelsPerSecond(), fadeCol);
         ClipFadeRenderCore::drawFadeOut(g, b, *m_model, m_zoom.getPixelsPerSecond(), fadeCol);
-    }
-
-    void ClipRenderCore::drawGainLine(juce::Graphics& g)
-    {
-        if (!ArrangementClipLodPolicy::drawGainLine(getWidth(), getHeight()))
-            return;
-
-        if (std::fabsf(m_model->gain - 1.f) < 0.01f)
-            return; // default gain, no line
-
-        auto b = getLocalBounds().toFloat();
-        float normGain = (m_model->gain - ClipGainCore::kMinLinear) /
-                         (ClipGainCore::kMaxLinear - ClipGainCore::kMinLinear);
-        float y = b.getBottom() - normGain * b.getHeight();
-
-        g.setColour(fromU32(Col::accent).withAlpha(0.7f));
-        g.drawHorizontalLine((int)y, b.getX(), b.getRight());
-
-        // Center grab dot
-        g.fillEllipse(b.getCentreX() - 3.f, y - 3.f, 6.f, 6.f);
     }
 
     void ClipRenderCore::drawMuteOverlay(juce::Graphics& g)

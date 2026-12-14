@@ -17,7 +17,12 @@ public:
     std::function<void()> onUpgradeProject;
     std::function<void()> onDismissed;
 
-    StartupPanel()
+   #if JUCE_ANDROID || JUCE_IOS
+    static constexpr bool kDefaultMobileLayout = true;
+   #else
+    static constexpr bool kDefaultMobileLayout = false;
+   #endif
+    explicit StartupPanel(bool mobileLayout = kDefaultMobileLayout) : mobileLayout_(mobileLayout)
     {
         setOpaque(false);
         setAlwaysOnTop(true);
@@ -52,21 +57,9 @@ public:
             if (onRescanPlugins)
                 onRescanPlugins();
         };
-        addAndMakeVisible(rescanPluginsButton_);
+        if (!mobileLayout_) addAndMakeVisible(rescanPluginsButton_);
 
-        upgradeProjectButton_.setButtonText("Upgrade Project");
-        upgradeProjectButton_.setTitle("Upgrade Project");
-        upgradeProjectButton_.setDescription("Repair an old project file so it uses every feature of this version");
-        upgradeProjectButton_.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-        upgradeProjectButton_.setColour(juce::TextButton::buttonOnColourId, juce::Colours::transparentBlack);
-        upgradeProjectButton_.setColour(juce::TextButton::textColourOffId, juce::Colours::transparentBlack);
-        upgradeProjectButton_.setColour(juce::TextButton::textColourOnId, juce::Colours::transparentBlack);
-        upgradeProjectButton_.onClick = [this]
-        {
-            if (onUpgradeProject)
-                onUpgradeProject();
-        };
-        addAndMakeVisible(upgradeProjectButton_);
+
     }
 
     void setProjectName(const juce::String& name)
@@ -129,14 +122,9 @@ public:
         auto& a = t.apex;
         g.fillAll(a.color.deepestA.withAlpha(0.90f));
 
-       #if JUCE_ANDROID
-        // The Windows 540x608 splash dialog extends below a phone's landscape
-        // window. Use the SAME real actions, compacted without clipping.
-        paintAndroidCompact(g);
-        return;
-       #endif
+        if (mobileLayout_) { paintAndroidCompact(g); return; }
 
-        auto box = getLocalBounds().withSizeKeepingCentre(540, 608).toFloat();
+        auto box = getLocalBounds().withSizeKeepingCentre(540, 556).toFloat();
         ApexPrimitives::drawGlow(g, box.reduced(3.0f), true, a.color.violet);
         ApexPrimitives::drawPanel(g, box, ApexPrimitives::PanelDepth::floating, true, a.color.magenta);
         ApexPrimitives::drawSlashFlow(g, slashFlow_, a.color.magenta, a.color.cyan, 0.11f);
@@ -175,7 +163,7 @@ public:
         inner.removeFromTop(18.f);
 
         // Action buttons
-        auto btnArea = inner.removeFromTop(252.f);
+        auto btnArea = inner.removeFromTop(200.f);
         const int btnH = 44;
         const int btnGap = 8;
 
@@ -213,15 +201,12 @@ public:
             rescanSub += "  |  " + juce::String(failureCount_) + " failures";
         drawBtn(rescanBtn, "Rescan Plugins", rescanSub, a.color.blue, hoveredBtn_ == 3);
 
-        btnArea.removeFromTop(btnGap);
-        auto upgradeBtn = btnArea.removeFromTop(btnH).toFloat();
-        drawBtn(upgradeBtn, "Upgrade Project", "Repair an old project for this version", a.color.cyan, hoveredBtn_ == 4);
 
         btnAreas_[0] = newBtn.toNearestInt();
         btnAreas_[1] = openBtn.toNearestInt();
         btnAreas_[2] = audioBtn.toNearestInt();
         btnAreas_[3] = rescanBtn.toNearestInt();
-        btnAreas_[4] = upgradeBtn.toNearestInt();
+        btnAreas_[4] = {};
 
         inner.removeFromTop(16.f);
 
@@ -271,16 +256,16 @@ public:
 
     void resized() override
     {
-       #if JUCE_ANDROID
-        for (int i = 0; i < 5; ++i)
-            btnAreas_[i] = androidButtonBounds(i);
-        btnAreas_[kCloseBtnIdx] = androidCloseBounds();
-        openProjectButton_.setBounds(btnAreas_[1]);
-        rescanPluginsButton_.setBounds(btnAreas_[3]);
-        upgradeProjectButton_.setBounds(btnAreas_[4]);
-        return;
-       #endif
-        auto box = getLocalBounds().withSizeKeepingCentre(540, 608);
+        for (auto& area : btnAreas_) area = {};
+        if (mobileLayout_)
+        {
+            for (int i = 0; i < 3; ++i) btnAreas_[i] = androidButtonBounds(i);
+            btnAreas_[kCloseBtnIdx] = androidCloseBounds();
+            openProjectButton_.setBounds(btnAreas_[1]);
+            rescanPluginsButton_.setBounds({});
+            return;
+        }
+        auto box = getLocalBounds().withSizeKeepingCentre(540, 556);
         auto inner = box.reduced(32);
         slashFlow_ = ApexPrimitives::buildSlashFlowPaths(box.toFloat().reduced(10.0f), 0xA9E12026u, 10);
         inner.removeFromTop(34);
@@ -289,7 +274,7 @@ public:
         inner.removeFromTop(14);
         inner.removeFromTop(18);
 
-        auto buttonArea = inner.removeFromTop(252);
+        auto buttonArea = inner.removeFromTop(200);
         constexpr int buttonHeight = 44;
         constexpr int buttonGap = 8;
         buttonArea.removeFromTop(buttonHeight);
@@ -299,8 +284,6 @@ public:
         buttonArea.removeFromTop(buttonHeight); // Audio Settings
         buttonArea.removeFromTop(buttonGap);
         rescanPluginsButton_.setBounds(buttonArea.removeFromTop(buttonHeight));
-        buttonArea.removeFromTop(buttonGap);
-        upgradeProjectButton_.setBounds(buttonArea.removeFromTop(buttonHeight));
     }
 
     void mouseMove(const juce::MouseEvent& e) override
@@ -342,11 +325,7 @@ public:
         }
         else if (btn == 3) // Rescan plugins
         {
-            if (onRescanPlugins) onRescanPlugins();
-        }
-        else if (btn == 4) // Upgrade Project
-        {
-            if (onUpgradeProject) onUpgradeProject();
+            if (!mobileLayout_ && onRescanPlugins) onRescanPlugins();
         }
         else if (btn >= 5 && btn < 5 + (int)recentFiles_.size())
         {
@@ -363,8 +342,13 @@ public:
     }
 
     bool hitTest(int, int) override { return true; }
+    juce::Rectangle<int> getActionBounds(int action) const noexcept
+    {
+        return action >= 0 && action < 15 ? btnAreas_[action] : juce::Rectangle<int>{};
+    }
 
 private:
+    const bool mobileLayout_;
     bool firstReveal_ = true;
     double revealStart_ = 0.0;
     void timerCallback() override
@@ -374,7 +358,6 @@ private:
         setAlpha(0.15f + 0.85f * progress);
         if (progress >= 1.f) stopTimer();
     }
-   #if JUCE_ANDROID
     // A true responsive layout driven solely by the *current* JUCE content
     // bounds. Supports landscape phones, unfolded tablets, split screen,
     // resizable Android windows and DPI changes without fixed PC dimensions.
@@ -384,7 +367,7 @@ private:
         juce::Rectangle<int> panel;
         juce::Rectangle<int> title;
         juce::Rectangle<int> close;
-        std::array<juce::Rectangle<int>, 5> actions {};
+        std::array<juce::Rectangle<int>, 3> actions {};
         bool twoColumns = false;
     };
 
@@ -405,7 +388,7 @@ private:
         const int targetW = juce::jmin(available.getWidth(),
                                       layout.twoColumns ? 880 : 540);
         const int targetH = juce::jmin(available.getHeight(),
-                                      layout.twoColumns ? 400 : 550);
+                                      layout.twoColumns ? 340 : 460);
         layout.panel = available.withSizeKeepingCentre(juce::jmax(1, targetW),
                                                        juce::jmax(1, targetH));
 
@@ -417,7 +400,7 @@ private:
                         titleH};
         layout.close = {layout.panel.getRight() - inset - 42,
                         layout.panel.getY() + 2, 42, 38};
-        const int rows = layout.twoColumns ? 3 : 5;
+        const int rows = layout.twoColumns ? 2 : 3;
         const int rowY = layout.panel.getY() + titleH + 5;
         const int usableH = juce::jmax(1, layout.panel.getBottom() - rowY - inset);
         const int rowH = juce::jmax(1, (usableH - (rows - 1) * gap) / rows);
@@ -425,13 +408,13 @@ private:
         const int colGap = juce::jlimit(4, 12, actionW / 65);
         const int colW = (actionW - colGap) / 2;
 
-        for (int i = 0; i < 5; ++i)
+        for (int i = 0; i < 3; ++i)
         {
             const int row = layout.twoColumns ? i / 2 : i;
             const int col = layout.twoColumns ? i % 2 : 0;
             // The final action spans the full last row rather than leaving
             // dead space or moving off the bottom of the screen.
-            const bool fullRow = !layout.twoColumns || i == 4;
+            const bool fullRow = !layout.twoColumns || i == 2;
             layout.actions[(size_t) i] = {
                 layout.panel.getX() + inset + (fullRow ? 0 : col * (colW + colGap)),
                 rowY + row * (rowH + gap),
@@ -444,7 +427,7 @@ private:
 
     juce::Rectangle<int> androidButtonBounds(int index) const
     {
-        if (index < 0 || index >= 5)
+        if (index < 0 || index >= 3)
             return {};
         return makeAndroidLayout().actions[(size_t) index];
     }
@@ -471,15 +454,11 @@ private:
                    layout.title.reduced(40, 0),
                    juce::Justification::centred, true);
 
-        const char* labels[] = { "New Project", "Open Project", "Audio Settings",
-                                 "Rescan Plugins", "Upgrade Project" };
-        const char* hints[]  = { "Start a clean studio session", "Browse .dawproj",
-                                 "Select input / output", "Refresh available effects",
-                                 "Repair an older project" };
-        const juce::Colour accents[] = { a.color.magenta, a.color.violet,
-                                         a.color.cyan, a.color.blue, a.color.cyan };
+        const char* labels[] = { "New Project", "Open Project", "Audio Settings" };
+        const char* hints[] = { "Start a clean studio session", "Browse .dawproj", "Select input / output" };
+        const juce::Colour accents[] = { a.color.magenta, a.color.violet, a.color.cyan };
 
-        for (int i = 0; i < 5; ++i)
+        for (int i = 0; i < 3; ++i)
         {
             const auto b = layout.actions[(size_t) i];
             btnAreas_[i] = b;
@@ -521,11 +500,9 @@ private:
         g.setFont(juce::Font(juce::FontOptions(20.0f)));
         g.drawText(juce::String::charToString(0x00d7), layout.close, juce::Justification::centred);
     }
-   #endif
 
     juce::TextButton openProjectButton_;
     juce::TextButton rescanPluginsButton_;
-    juce::TextButton upgradeProjectButton_;
     static constexpr int kCloseBtnIdx = 14;
     juce::String projectName_;
     int pluginCount_ = 0;

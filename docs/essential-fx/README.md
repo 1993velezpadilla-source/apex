@@ -47,7 +47,7 @@ Widening can increase stereo peak level; use Output to leave headroom.
 Flux uses sub-20 ms modulation and feedback for comb filtering. Bloom uses
 longer delays and three voices without the feedback loop. Their graphs are
 labelled modulation/sweep previews of the controls, not audio analysers.
-Input/output levels, Halo correlation indication and the De-click envelope
+Input/output levels and the De-click envelope
 and repair activity come from the processor. Nothing is animated as fake
 audio activity when processing stops.
 

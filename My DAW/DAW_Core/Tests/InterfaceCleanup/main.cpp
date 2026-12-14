@@ -1,0 +1,136 @@
+#include "../../Source/UICore/StartupPanel.h"
+#include "../../Source/UICore/SongwriterNotepad.h"
+#include "../../Source/UICore/SendTouchGesture.h"
+#include "../../Source/UICore/BubblegumV2PanelUI.h"
+#include <iostream>
+#include <stdexcept>
+
+static int checks=0;
+static void require(bool good,const char* message){++checks;if(!good)throw std::runtime_error(message);}
+static juce::Component* childNamed(juce::Component& c,const juce::String& name)
+{
+    if(c.getName()==name)return &c;
+    for(auto* child:c.getChildren())if(auto* found=childNamed(*child,name))return found;
+    return nullptr;
+}
+static void frame(juce::Component& c,const juce::File& folder,const juce::String& name)
+{
+    const auto image=c.createComponentSnapshot(c.getLocalBounds());juce::MemoryOutputStream png;
+    require(juce::PNGImageFormat().writeImageToStream(image,png)&&folder.getChildFile(name+".png").replaceWithData(png.getData(),png.getDataSize()),"GUI frame write failed");
+}
+static juce::MouseEvent eventFor(juce::Component& c,juce::Point<float> point,bool dragged=false)
+{
+    const auto now=juce::Time::getCurrentTime();
+    return {juce::Desktop::getInstance().getMainMouseSource(),point,juce::ModifierKeys::leftButtonModifier,
+        1,0,0,0,0,&c,&c,now,point,now,1,dragged};
+}
+static void startup(const juce::File& folder)
+{
+    for(bool mobile:{false,true})
+    {
+        DAW::StartupPanel panel(mobile);panel.setRecentFiles({});
+        int newCount=0,openCount=0,audioCount=0,rescanCount=0,upgradeCount=0;
+        panel.onNewProject=[&]{++newCount;};panel.onOpenProject=[&]{++openCount;};
+        panel.onAudioSettings=[&]{++audioCount;};panel.onRescanPlugins=[&]{++rescanCount;};panel.onUpgradeProject=[&]{++upgradeCount;};
+        const std::vector<juce::Point<int>> sizes=mobile?std::vector<juce::Point<int>>{{360,680},{740,340},{320,300}}:std::vector<juce::Point<int>>{{1080,650}};
+        for(const auto size:sizes)
+        {
+            panel.setSize(size.x,size.y);
+            frame(panel,folder,juce::String(mobile?"startup-mobile-":"startup-desktop-")+juce::String(size.x)+"x"+juce::String(size.y));
+            for(int i=0;i<3;++i)
+            {
+                const auto bounds=panel.getActionBounds(i);
+                require(bounds.getHeight()>=44&&panel.getLocalBounds().contains(bounds),"startup action clipped or too small");
+                panel.mouseUp(eventFor(panel,bounds.getCentre().toFloat()));
+            }
+            require(panel.getActionBounds(4).isEmpty(),"removed Upgrade Project retained a hit target");
+            require(panel.getActionBounds(3).isEmpty()==mobile,"Rescan Plugins platform visibility incorrect");
+            if(!mobile)panel.mouseUp(eventFor(panel,panel.getActionBounds(3).getCentre().toFloat()));
+            const auto before=newCount;panel.mouseUp(eventFor(panel,panel.getActionBounds(0).getCentre().toFloat(),true));
+            require(newCount==before,"startup action fired after a drag");
+            for(auto* child:panel.getChildren())if(auto* button=dynamic_cast<juce::Button*>(child))
+            {
+                require(button->getButtonText()!="Upgrade Project","Upgrade Project still accessible");
+                require(!mobile||button->getButtonText()!="Rescan Plugins","mobile Rescan Plugins still accessible");
+            }
+        }
+        require(newCount==(int)sizes.size()&&openCount==newCount&&audioCount==newCount,"startup action callbacks broken");
+        require(upgradeCount==0&&rescanCount==(mobile?0:1),"removed startup action fired");
+    }
+}
+static void notes(const juce::File& folder)
+{
+    const juce::String text=juce::String::fromUTF8("Notas: canci\xc3\xb3n\nSecond line - lyrics and ideas");
+    for(bool phone:{false,true})
+    {
+        juce::Component root;root.setSize(phone?360:1080,phone?680:750);
+        juce::String saved;int edits=0;
+        DAW::SongwriterNotepad pad("Initial lyric",[&](const juce::String& s){saved=s;});
+        root.addAndMakeVisible(pad);pad.onLyricsEdited=[&]{++edits;};pad.setPhonePresentation(phone);
+        if(!phone)pad.setBounds(120,80,460,350);
+        auto* editor=dynamic_cast<juce::TextEditor*>(childNamed(pad,"NotesText"));
+        auto* minimize=dynamic_cast<juce::Button*>(childNamed(pad,"NotesMinimize"));
+        auto* restore=dynamic_cast<juce::Button*>(childNamed(pad,"NotesRestore"));
+        auto* close=dynamic_cast<juce::Button*>(childNamed(pad,"NotesClose"));
+        require(editor&&minimize&&restore&&close,"Notes controls missing");
+        require(saved.isEmpty()&&edits==0&&editor->getText()=="Initial lyric","opening Notes rewrote project lyrics");
+        editor->setText({},false);
+        frame(pad,folder,phone?"notes-empty-portrait":"notes-empty-desktop");
+        require(saved.isEmpty()&&edits==0,"empty Notes presentation rewrote lyrics");
+        editor->setText(text,false);editor->onTextChange();
+        require(saved==text&&edits==1,"Notes text bridge changed Unicode or missed dirty notification");
+        const auto expanded=pad.getBounds();
+        frame(pad,folder,phone?"notes-portrait":"notes-desktop");
+        minimize->onClick();
+        require(pad.isNotesBubble()&&pad.getWidth()==64&&pad.getHeight()==64,"Notes did not minimize to a bubble on this platform");
+        require(!editor->isVisible()&&restore->isVisible(),"Notes bubble retained editor hit target");
+        frame(pad,folder,phone?"notes-bubble-mobile":"notes-bubble-desktop");
+        auto* bubbleComponent=static_cast<juce::Component*>(restore);
+        bubbleComponent->mouseDown(eventFor(*restore,{32,24}));
+        bubbleComponent->mouseDrag(eventFor(*restore,{-400,-300},true));
+        bubbleComponent->mouseUp(eventFor(*restore,{-400,-300},true));
+        require(root.getLocalBounds().contains(pad.getBounds())&&pad.isNotesBubble(),"bubble drag escaped the window or accidentally opened Notes");
+        restore->onClick();
+        require(!pad.isNotesBubble()&&editor->isVisible()&&pad.getBounds()==expanded,"Notes restore lost layout");
+        require(editor->getText()==text&&saved==text&&edits==1,"Notes minimize/restore changed text");
+        if(!phone)
+        {
+            const float x=float(DAW::FloatingWindowBase::kBtnPadL+DAW::FloatingWindowBase::kBtnSize+DAW::FloatingWindowBase::kBtnGap+DAW::FloatingWindowBase::kBtnSize/2);
+            pad.mouseDown(eventFor(pad,{x,float(DAW::FloatingWindowBase::kTitleH/2)}));
+            require(pad.isNotesBubble(),"desktop title-bar minimize failed to create Notes bubble");
+            restore->onClick();
+            require(pad.getBounds()==expanded&&editor->getText()==text,"desktop title-bar restore lost bounds or text");
+        }
+        if(phone){root.setSize(740,340);require(pad.getBounds()==root.getLocalBounds(),"Notes failed landscape resize");frame(pad,folder,"notes-landscape");}
+        close->onClick();require(!pad.isVisible()&&saved==text,"closing Notes lost text");
+    }
+}
+static void gestures()
+{
+    using Gesture=DAW::SendTouchGesture;using Release=Gesture::Release;
+    Gesture g;
+    require(g.begin(0,100,100,true)&&g.level(),"active send was not claimed immediately");
+    require(g.move(0,100,95)&&g.level()&&g.moved(),"quick send drag became scroll");
+    require(g.move(0,100,400)&&g.level(),"send drag lost ownership outside initial row");
+    require(g.release(0,100,400)==Release::Level,"send drag did not finish as level edit");
+    require(g.begin(0,20,100,false),"scroll gesture rejected");
+    require(g.move(0,20,125)&&!g.level()&&g.moved(),"row background did not remain scroll");
+    require(g.move(0,20,100)&&g.release(0,20,100)==Release::None,"scroll back to origin accidentally became a tap");
+    require(g.begin(0,100,100,true),"second level gesture rejected");
+    require(!g.begin(1,110,100,true)&&g.cancelled(),"second finger did not cancel toggle eligibility");
+    require(!g.move(0,100,75),"cancelled multi-touch gesture continued editing");
+    require(g.release(1,110,100)==Release::Ignore,"second finger released the first gesture");
+    require(g.release(0,100,100)==Release::Level&&g.cancelled(),"cancelled level did not close its existing gesture");
+    require(g.begin(4,100,100,true)&&g.release(4,101,100)==Release::Level&&!g.moved(),"clean level tap no longer eligible for toggle");
+    require(g.begin(4,20,100,false)&&g.release(4,20,100)==Release::Tap,"inactive send tap failed");
+}
+int main(int argc,char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    try{
+        const auto folder=juce::File::getCurrentWorkingDirectory().getChildFile(argc>1?argv[1]:"interface-cleanup-frames");
+        require(folder.createDirectory().wasOk(),"cannot create frames directory");
+        gestures();startup(folder);notes(folder);
+        std::cout<<"PASS "<<checks<<" Notes desktop/mobile lifecycle, startup actions and immediate send-touch ownership assertions\n";
+    }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
+}

@@ -476,6 +476,18 @@ public:
         beginTest("Notes bubble keeps its default then remembers a drag and clamps to phone bounds");
         DAW::ProjectManager project;
         DAW::SongwriterNotepad notes(project);
+        // The same Notes editor writes into the real project on desktop too.
+        juce::TextEditor* notesEditor = nullptr;
+        for (auto* child : notes.getChildren())
+            if (child->getName() == "NotesText") notesEditor = dynamic_cast<juce::TextEditor*>(child);
+        expect(notesEditor != nullptr);
+        if (notesEditor != nullptr)
+        {
+            notesEditor->setText("Desktop lyrics and session notes", false);
+            notesEditor->onTextChange();
+            expectEquals(project.getLyrics(), juce::String("Desktop lyrics and session notes"));
+            expect(project.isDirty());
+        }
         juce::Component phone;
         phone.setSize(390, 720);
         phone.addAndMakeVisible(notes);
@@ -484,14 +496,16 @@ public:
         for (auto* child : notes.getChildren())
             if (auto* button = dynamic_cast<juce::TextButton*>(child))
             {
-                if (button->getButtonText() == "Minimize") minimise = button;
+                if (button->getName() == "NotesMinimize") minimise = button;
                 if (button->getButtonText() == "Notes") bubble = button;
             }
         expect(minimise && bubble);
         if (minimise && bubble)
         {
             minimise->onClick();
-            expect(notes.isPhoneBubble() && notes.getPosition() == juce::Point<int>(8, 48));
+            expect(notes.isPhoneBubble() && phone.getLocalBounds().contains(notes.getBounds()));
+            expect(notes.getWidth() >= 44 && notes.getHeight() >= 44);
+            expect(notes.getY() > phone.getHeight() / 2, "default Notes bubble leaves the header clear");
             auto pointer = [&](juce::Point<float> at)
             {
                 return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at,

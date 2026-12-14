@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "NotesAppearance.h"
 #include "../ThemeCore/Theme.h"
 #include "../ThemeCore/ApexPrimitives.h"
 #include "../CommandCore/CommandManager.h"
@@ -25,7 +26,7 @@ public:
                              {"Open Project", nullptr, ActionID::ProjectOpen},
                              {"Save Project", nullptr, ActionID::ProjectSave},
                              {"Save As...", nullptr, ActionID::ProjectSaveAs},
-                             {"Songwriter Notepad", nullptr},
+                             {"Notes", nullptr},
                              {"---"}, {"Import Audio...", nullptr, ActionID::ImportFiles},
                              {"---"}, {"Export Audio / Stems...", nullptr} } },
             { "Edit",     { {"Undo", nullptr, ActionID::EditUndo},
@@ -75,7 +76,7 @@ public:
         addChildComponent(notepadButton_);
         notepadButton_.onClick = [this] {
             for (const auto& item : menus_.front().items)
-                if (item.label == "Songwriter Notepad" && item.action) { item.action(); return; }
+                if (item.label == "Notes" && item.action) { item.action(); return; }
         };
         addChildComponent(settingsButton_);
         projectButton_.onClick = [this] { showPhoneMenu("Project"); };
@@ -412,7 +413,7 @@ private:
             g.fillRoundedRectangle(b, 10.f);
             g.setColour(a.color.borderSoftA);
             g.drawRoundedRectangle(b.reduced(.5f), 10.f, 1.f);
-            if (b.getWidth() < 80.f || getName() == "Notepad")
+            if (b.getWidth() < 64.f && getName() != "Notes")
             {
                 g.setColour(a.color.textPrimary);
                 g.setFont(juce::Font(juce::FontOptions(13.f)));
@@ -422,7 +423,11 @@ private:
             const auto c = b.removeFromLeft(juce::jmin(32.f,b.getWidth())).getCentre();
             const float x=c.x, y=c.y;
             g.setColour(a.color.textSecondary);
-            if (getName() == "Project")
+            if (getName() == "Notes")
+            {
+                NotesAppearance::icon(g,{x-9,y-11,18,22},a.color.magenta);
+            }
+            else if (getName() == "Project")
             {
                 juce::Path folder;
                 folder.startNewSubPath(x-7,y-5); folder.lineTo(x-2,y-5);
@@ -440,11 +445,11 @@ private:
                 }
             }
             g.setColour(a.color.textPrimary);
-            g.setFont(juce::Font(juce::FontOptions(13.f)));
+            g.setFont(juce::Font(juce::FontOptions(getName() == "Notes" ? 11.5f : 13.f)));
             g.drawFittedText(getName(), b.toNearestInt().withTrimmedRight(4), juce::Justification::centredLeft,1);
         }
     };
-    HeaderButton projectButton_{"Project"}, settingsButton_{"Settings"}, notepadButton_{"Notepad"};
+    HeaderButton projectButton_{"Project"}, settingsButton_{"Settings"}, notepadButton_{"Notes"};
 
     void showPhoneMenu(const juce::String& page)
     {
