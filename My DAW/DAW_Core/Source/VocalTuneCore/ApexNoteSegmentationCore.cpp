@@ -184,6 +184,49 @@ std::vector<ApexTuneNote> ApexNoteSegmentationCore::segment (const ApexTuneAnaly
         notes.push_back (n);
     }
 
+    // One vowel can cross a rounded semitone boundary while its measured
+    // centre barely moves. Coalesce touching candidates only when the audio
+    // stays voiced and continuous across their boundary.
+    size_t kept = 0;
+    const float samePitch = std::min(0.5f, p.semitoneTolerance);
+    for (size_t first = 0; first < notes.size();)
+    {
+        size_t next = first + 1;
+        while (next < notes.size())
+        {
+            const auto& candidate = notes[next];
+            if (notes[next - 1].endSample != candidate.startSample
+                || std::abs(candidate.detectedMidi - notes[first].detectedMidi) >= samePitch)
+                break;
+            const int boundary = (int)(candidate.startSample / a.hopSamples);
+            const auto& before = a.frames[(size_t)boundary - 1];
+            const auto& after = a.frames[(size_t)boundary];
+            if (!std::isfinite(rawMidi[(size_t)boundary - 1]) || !std::isfinite(rawMidi[(size_t)boundary])
+                || std::abs(rawMidi[(size_t)boundary] - rawMidi[(size_t)boundary - 1]) >= samePitch
+                || std::abs(after.energyDb - before.energyDb) > 6.f)
+                break;
+            ++next;
+        }
+        auto& note = notes[first];
+        if (next > first + 1)
+        {
+            note.endSample = notes[next - 1].endSample;
+            std::vector<float> pitches, confidence;
+            for (int i = (int)(note.startSample / a.hopSamples);
+                 i < N && (int64_t)i * a.hopSamples < note.endSample; ++i)
+            {
+                if (std::isnan(smoothMidi[(size_t)i])) continue;
+                pitches.push_back(smoothMidi[(size_t)i]);
+                confidence.push_back(a.frames[(size_t)i].confidence);
+            }
+            note.targetMidi = note.detectedMidi = weightedMedianMidi(pitches, confidence);
+        }
+        if (kept != first) notes[kept] = std::move(note);
+        ++kept;
+        first = next;
+    }
+    notes.resize(kept);
+
     // Rapidly sliding pitched frames can form several candidates shorter than
     // the minimum note length. Give the contiguous voiced tails to the nearest
     // retained note so dragging a syllable also moves its entry and release.

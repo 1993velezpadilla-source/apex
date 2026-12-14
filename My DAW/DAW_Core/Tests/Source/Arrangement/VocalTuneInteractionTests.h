@@ -205,6 +205,31 @@ public:
             }
         }
 
+        beginTest("Dragging a sustained note edits both sides of a rounded pitch boundary");
+        {
+            ApexTuneAnalysis phrase;
+            phrase.sampleRate = 48000;
+            phrase.hopSamples = 256;
+            phrase.numSourceSamples = 80 * phrase.hopSamples;
+            for (int i = 0; i < 80; ++i)
+                phrase.frames.push_back({midiToHz(i < 40 ? 49.44f : 49.68f), 1.f, true, -16.f});
+            const auto held = ApexNoteSegmentationCore::segment(phrase);
+            expect(held.size() == 1);
+            if (held.size() == 1)
+            {
+                auto edited = held;
+                edited.front().targetMidi += 17.f;
+                const auto control = ApexPitchCurveCore::buildCurve(phrase, edited);
+                const float ratio = std::exp2(17.f / 12.f);
+                expectWithinAbsoluteError(control[20].ratio, ratio, 1.e-4f);
+                expectWithinAbsoluteError(control[60].ratio, ratio, 1.e-4f);
+            }
+            for (int i = 40; i < 80; ++i) phrase.frames[(size_t)i].energyDb = -28.f;
+            expect(ApexNoteSegmentationCore::segment(phrase).size() == 2);
+            for (int i = 40; i < 80; ++i) phrase.frames[(size_t)i] = {midiToHz(50.44f), 1.f, true, -16.f};
+            expect(ApexNoteSegmentationCore::segment(phrase).size() == 2);
+        }
+
         beginTest("Detected vowel stays transposed before a consonant and through the last partial hop");
         for (const int rate : {44100, 48000})
         {
