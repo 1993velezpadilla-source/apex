@@ -82,7 +82,9 @@ if ($header -match 'P\(583,244\)' -or $header -match 'P\(573,254\)' -or
     throw 'Old M-shaped brow or full-eye closed aperture regression.'
 }
 
-# Startup handoff contract: the boot loop must not end after a fixed
+# Startup handoff requires both approved intro completion and UI readiness.
+# The procedural fallback still waits for the actual StartupPanel.
+# The boot loop must not end after a fixed
 # number of seconds. Multiple blinks occur naturally until StartupPanel
 # becomes visible and the JUCE application explicitly calls finish().
 $readinessBegin = $mainCpp.IndexOf('bool startupReady = false;')
@@ -92,7 +94,7 @@ if ($readinessBegin -lt 0 -or $readinessEnd -le $readinessBegin) {
 }
 $handoff = $mainCpp.Substring($readinessBegin, $readinessEnd - $readinessBegin)
 if ($handoff -notmatch 'if \(! startupReady\)\s*\{' -or
-    $handoff -notmatch 'return;\s*\}\s*stopTimer\(\);' -or
+    $handoff -notmatch 'if \(!splashScreen_->introComplete\(\)\) return;\s*stopTimer\(\);' -or
     $handoff -match 'if \(! startupReady && waited' -or
     $handoff -match 'timeout; unblocking application') {
     throw 'Regression: Evo Eye exits by a timer rather than continuing until StartupPanel appears.'

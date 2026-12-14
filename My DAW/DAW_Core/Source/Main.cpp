@@ -1068,14 +1068,13 @@ public:
         // independently of Debug overhead, plugin scan and audio setup.
         startupBootBeginMs_ = juce::Time::getMillisecondCounterHiRes();
 
-        // Evo Eye is DRAWN FROM C++ PATHS, shaders/gradients and live effects.
-        // No runtime bitmap, bundled JPEG/PNG or sidecar image. The splash
-        // renders on an independent Win32 thread while JUCE initializes.
+        // Embedded approved cinematic intro runs on an independent Win32
+        // worker while JUCE initializes. Android owns its startup-only surface.
         DAW::StartupProgressCore::reset();
         splashScreen_ = DAWSplashScreen::launch();
         DAW::StartupProgressCore::reach(4);
         juce::Logger::writeToLog(splashScreen_ != nullptr
-            ? "[EVO EYE] Procedural C++ startup eye launched"
+            ? "[APEX BOOT] Embedded cinematic startup launched"
             : "[EVO EYE] Procedural renderer unavailable; existing StartupPanel still opens");
 
         const auto beforeWindowMs = juce::Time::getMillisecondCounterHiRes();
@@ -1088,7 +1087,7 @@ public:
         // A full Windows-grade MainComponent may do expensive startup work.
         // Returning from initialise() lets the Android activity render the
         // boot surface BEFORE touching that real original DAW component.
-        juce::Timer::callAfterDelay (1450, [this]
+        juce::Timer::callAfterDelay (DAW::BootMedia::durationMs + 100, [this]
         {
             if (mainWindow == nullptr)
                 return;
@@ -1963,6 +1962,8 @@ public:
             // to that preference overwrites Android's real landscape
             // viewport. This caused the startup panel to be centred in an
             // off-screen 1280x800 canvas and clipped on the Pixel Fold.
+            if (auto* boot = dynamic_cast<AndroidFirstPaint*>(getContentComponent()))
+                boot->releaseAudio();
             auto* daw = new MainComponent();
             setContentOwned (daw, false);
             resized(); // JUCE derives owned content bounds from the actual peer
@@ -2363,6 +2364,7 @@ private:
             return;
         }
 
+        if (!splashScreen_->introComplete()) return;
         stopTimer();
         DAW::StartupProgressCore::reach(100);
         juce::Logger::writeToLog(
