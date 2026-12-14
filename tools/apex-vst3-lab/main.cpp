@@ -5,6 +5,9 @@
 #include <string>
 #include <vector>
 #include <map>
+#if JUCE_WINDOWS
+#include "vocal-transfer.h"
+#endif
 
 static std::string lower(std::string s) { for (auto& c : s) c = (char)std::tolower((unsigned char)c); return s; }
 
@@ -112,6 +115,10 @@ int main(int argc, char** argv)
               << " inputs=" << instance->getTotalNumInputChannels()
               << " outputs=" << instance->getTotalNumOutputChannels() << std::endl;
 
+   #if JUCE_WINDOWS
+    if (opt.mode == "probe" && std::getenv("APEX_VOCAL_TRANSFER"))
+        return vocal_capture::capture(*instance);
+   #endif
     if (opt.mode == "probe" || opt.mode == "fixture")
     {
         if (!opt.outDir.empty())

@@ -1,0 +1,43 @@
+name: Vocal reference pitch transfer
+on:
+  push:
+    branches: [research/vocal-reference-transfer-dec14]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S tools/apex-vst3-lab -B build-host -A x64
+      - run: cmake --build build-host --config Release --target ApexVst3Lab --parallel 4
+      - shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "vovious-probe"
+          New-Item -ItemType Directory -Force $dir, evidence | Out-Null
+          try {
+            $page = Invoke-WebRequest 'https://www.mediafire.com/file/u2lne10wrwvtvny/Vovious.vst3/file'
+            $match = [regex]::Match($page.Content, 'id="downloadButton"[^>]*href="([^"]+)"|href="([^"]+)"[^>]*id="downloadButton"')
+            if (!$match.Success) { throw 'Download button not found' }
+            $url = [Net.WebUtility]::HtmlDecode(($match.Groups[1].Value + $match.Groups[2].Value))
+            if (!$url.StartsWith('https://')) { throw 'Invalid download URL' }
+            $plugin = Join-Path $dir 'Vovious.vst3'
+            $inner = Join-Path $plugin 'Contents/x86_64-win'
+            New-Item -ItemType Directory -Force $inner | Out-Null
+            $binary = Join-Path $inner 'Vovious.vst3'
+            Invoke-WebRequest $url -OutFile $binary
+            $expected = 'c20ee0553dc16c00a299c39f3b10421eca630af5c5e64183c83e8aafc2debdb7'
+            if ((Get-FileHash $binary -Algorithm SHA256).Hash -ne $expected) { throw 'Reference SHA differs' }
+            $exe = (Get-ChildItem build-host -Recurse -Filter ApexVst3Lab.exe | Select-Object -First 1).FullName
+            $env:APEX_VOCAL_TRANSFER = '1'
+            & $exe --probe $plugin 2>&1 | Tee-Object evidence/probe.txt
+            if ($LASTEXITCODE -ne 0) { throw "Interactive capture returned $LASTEXITCODE" }
+          } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vocal-reference-transfer
+          path: evidence/
