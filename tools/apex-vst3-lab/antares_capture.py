@@ -47,3 +47,18 @@ for label,norm in [('neutral',.5),('down',.2),('up',.8)]:
     spec = np.abs(np.fft.rfft(z))
     hz = np.argmax(spec[30:650])+30
     print('measured fundamental candidate', hz, 'Hz, RMS',np.sqrt(np.mean(y*y)),flush=True)
+
+
+# A sung phrase retains consonants, glides and changing pitch through the edit.
+# vocadito, Bittner et al., CC BY 4.0, https://doi.org/10.5281/zenodo.5578259.
+from urllib.request import urlretrieve
+fixture = Path(os.environ['RUNNER_TEMP'])/'vocadito_1.wav'
+urlretrieve('https://raw.githubusercontent.com/mir-dataset-loaders/mirdata/3bc47877df5dd749c99231cd0ce7073d08b81fe2/tests/resources/mir_datasets/vocadito/Audio/vocadito_1.wav',fixture)
+singer, sr = sf.read(fixture, dtype='float32', always_2d=True)
+phrase = singer[:7*sr].mean(axis=1)
+stereo = np.stack([phrase,phrase])
+for label, shift in [('down',-11),('up',11)]:
+    params[pitch].raw_value = (shift+12)/24
+    print('sung',label,params[pitch],flush=True)
+    output = plugin.process(stereo, sr, buffer_size=256, reset=True)
+    sf.write(destination/f'voice-{label}.wav',output.T,sr,subtype='FLOAT')
