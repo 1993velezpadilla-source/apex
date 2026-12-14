@@ -3,12 +3,22 @@ on:
   push:
     paths:
       - 'My DAW/DAW_Core/Source/EssentialFX/**'
+      - 'My DAW/DAW_Core/Source/PluginHostCore/ApexNativePluginFormat.h'
+      - 'My DAW/DAW_Core/Source/PluginHostCore/PluginScannerCore.h'
+      - 'My DAW/DAW_Core/Tests/Source/ParametricEQ/ParametricEQFormatHostTests.cpp'
+      - 'My DAW/DAW_Core/Tests/Source/C4/C4FormatHostTests.cpp'
+      - 'My DAW/DAW_Core/Tests/Source/Delay/DelayNativeHostTests.cpp'
       - 'My DAW/DAW_Core/Tests/EssentialFX/**'
       - 'My DAW/DAW_Core/Tests/Standalone/ApexEssentialFXTests.cpp'
       - '.github/workflows/apex-essential-fx.yml'
   pull_request:
     paths:
       - 'My DAW/DAW_Core/Source/EssentialFX/**'
+      - 'My DAW/DAW_Core/Source/PluginHostCore/ApexNativePluginFormat.h'
+      - 'My DAW/DAW_Core/Source/PluginHostCore/PluginScannerCore.h'
+      - 'My DAW/DAW_Core/Tests/Source/ParametricEQ/ParametricEQFormatHostTests.cpp'
+      - 'My DAW/DAW_Core/Tests/Source/C4/C4FormatHostTests.cpp'
+      - 'My DAW/DAW_Core/Tests/Source/Delay/DelayNativeHostTests.cpp'
       - 'My DAW/DAW_Core/Tests/EssentialFX/**'
       - 'My DAW/DAW_Core/Tests/Standalone/ApexEssentialFXTests.cpp'
       - '.github/workflows/apex-essential-fx.yml'
@@ -37,6 +47,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
       - name: Compile and run the complete DSP matrix with MSVC

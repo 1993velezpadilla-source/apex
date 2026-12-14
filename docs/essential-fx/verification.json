@@ -5,7 +5,7 @@
   "juce": "8.0.12",
   "main_base": "d010cfadc10a65f78a1d3e502d9a5564d4b70fc8",
   "standalone_assertions": 2829770,
-  "native_assertions": 126009,
+  "native_assertions": 134503,
   "sample_rates_hz": [
     44100,
     48000,
@@ -45,17 +45,23 @@
   "screenshots": "Production C++ editors, driven by two seconds of synthetic harmonic audio; De-click fixture includes injected short impulses. Twelve representative frames retained.",
   "sanitizers": "ASan and UBSan passed. LeakSanitizer unavailable locally under ptrace; local ASAN_OPTIONS=detect_leaks=0. CI enables leak detection.",
   "not_yet_verified": [
-    "Windows native/DAW CI results",
+    "Expanded catalog probe on Windows",
+    "Full Windows DAW CI result",
     "Android ARM64 build result",
-    "physical device touch and audio interface behavior",
-    "listening tests on real vocal recordings"
+    "Physical device touch and audio interface behavior",
+    "Listening tests on real vocal recordings"
   ],
   "source_sha256_lf_normalized": {
     "My DAW/DAW_Core/Source/EssentialFX/ApexEssentialProcessors.h": "51b73119bd798b4a4add3805c47fd7d86bc172c833680f2d07d87a9855cd4966",
     "My DAW/DAW_Core/Source/EssentialFX/ApexEssentialEditors.h": "a8130cd982fe2f15e188ec3325d09c561dd88358238a848e3930678dba155b7f",
     "My DAW/DAW_Core/Source/EssentialFX/ApexEssentialEngines.h": "452ac0ec7e485a48f43285dcee49d546a91d707df07eb8a53785e9f5c391ed3e",
     "My DAW/DAW_Core/Tests/Standalone/ApexEssentialFXTests.cpp": "5d9c40dde5a17765d836c594648e990cf62bd5ef3344f47f8813f1be8bdef481",
-    "My DAW/DAW_Core/Tests/EssentialFX/main.cpp": "1998ec86a357a4adb07fc3f0f52acedb286b2bb32954b2edba769710a30014f7"
+    "My DAW/DAW_Core/Tests/EssentialFX/main.cpp": "037ac60332623bb38fb66d79c569c12021aeea3c872e9e152f6a28103e5781b5",
+    "My DAW/DAW_Core/Tests/EssentialFX/NativeCatalog.cpp": "ba5b73528ade8dd5f10fb7560f891a38cb6094e51b08c804501eb869b9405ddf",
+    "My DAW/DAW_Core/Source/PluginHostCore/ApexNativePluginFormat.h": "fe1d019f1dd37ac451693460ae19ea9c44baf52d19b6c1aed620b1b5566a6d22",
+    "My DAW/DAW_Core/Tests/Source/ParametricEQ/ParametricEQFormatHostTests.cpp": "be5a37a053ca128efe9b87eb4bc4e6a72ec885aa7bb9c163bcb63243796f1d12",
+    "My DAW/DAW_Core/Tests/Source/C4/C4FormatHostTests.cpp": "3cf22054442914e6b54b4293f54d625170a38c03e683507fb499acf84f8b0601",
+    "My DAW/DAW_Core/Tests/Source/Delay/DelayNativeHostTests.cpp": "fbd4f3758fab230b69354134495b76a0dca49004427f1e16aba3bab5212496bb"
   },
   "frame_sha256": {
     "docs/essential-fx/frames/Declick-360x680.png": "da7ac122c3aef18ebad9815efe00b7896afe74d43cc278bce3386413ad8c4563",
@@ -70,5 +76,15 @@
     "docs/essential-fx/frames/Declick-1080x650.png": "805e14d33954b8ee94ee72e2f28373e4273cbc75e18d9295424be7e05ace5213",
     "docs/essential-fx/frames/Declick-740x340.png": "681192f17199b40b0f53628cd1a6dcc6ecc9e5534edf3001f6052f9d3c4d938e",
     "docs/essential-fx/frames/Bloom-1080x650.png": "689e17265539eb21f6fec183d973a51b2978916cb07ac623cee0ed04e0ba2d79"
+  },
+  "native_catalog_entries": 15,
+  "preserved_catalog_prefix": 11,
+  "ci_evidence": {
+    "tested_commit": "f64735b03e66c0e2341c32e01c3510926969f039",
+    "workflow_run": "https://github.com/1993velezpadilla-source/apex/actions/runs/49369936979",
+    "windows_msvc_dsp_and_editors": "PASS",
+    "linux_dsp_and_editors": "PASS",
+    "address_undefined_and_leak_sanitizers": "PASS",
+    "scope": "Four effects before catalog-order correction; engine and editor DSP/UI sources unchanged by that correction."
   }
 }

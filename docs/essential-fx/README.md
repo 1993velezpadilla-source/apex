@@ -22,11 +22,13 @@ processors, rather than visual mockups.
 Local verification on December 14, 2026: the standalone suite passed
 2,829,770 assertions at four sample rates, including ASan/UBSan with local
 leak detection disabled under the execution tracer. The real-JUCE probe
-passed 126,009 assertions across four processors and seven layouts. The
+passed 134,503 assertions across four processors and seven layouts. The
 full native-format syntax probe also passed after updating the branch with
 the current main. Source/frame hashes and scope are in [verification.json](verification.json);
-raw focused results are retained beside this document. Windows/Android CI
-results and physical device listening/touch checks are separate gates.
+raw focused results are retained beside this document. The four-effect Windows/Linux CI and sanitizers passed on `f64735b0`; the
+expanded native-catalog probe passed locally after preserving the original
+11-entry prefix and appending the four effects. New full Windows/Android
+builds and physical device listening/touch checks remain separate gates.
 
 | Insert | Processing | Controls |
 | --- | --- | --- |
@@ -101,7 +103,11 @@ feedback decay, flanger comb cancellation, short-click error reduction,
 unaltered clean tones/broadband noise/wanted drum attack, long-step rejection,
 reset, nonfinite-input guards and an allocation guard around sample processing.
 
-The real JUCE probe tests native construction and identity rejection, all
+The real JUCE probe instantiates the actual unified host format, preserves
+the original eleven-entry catalog order, checks all fifteen IDs for duplicates,
+opens the four effects through the real manager, tests saved state and editor
+creation, and confirms that hidden legacy C4 still reopens. It also tests
+native construction and identity rejection, all
 presets and parameter recall, mono/stereo buses, output and meters, fixed
 bypass alignment, varying host blocks and touch layout bounds/overlap. It
 renders the production C++ editors at 360x680, 740x340, 1080x650, 320x580,

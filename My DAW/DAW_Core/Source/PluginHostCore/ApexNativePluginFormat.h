@@ -70,9 +70,6 @@ public:
     {
         results.add (new juce::PluginDescription (
             APEX::G10::G10NativePluginFormat::createG10Description()));
-        for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
-                          APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
-            results.add(new juce::PluginDescription(APEX::EssentialFX::descriptionFor(kind)));
         // C4 remains implemented for legacy project recall but is not
         // published to the plugin browser while its redesign is pending.
         results.add (new juce::PluginDescription (
@@ -113,6 +110,10 @@ public:
         APEX::DeEsser::Processor deEsserPrototype;
         deEsserPrototype.fillInPluginDescription(deEsser);
         results.add(new juce::PluginDescription(deEsser));
+        // Append new native identities; preserve the existing catalog order.
+        for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
+                          APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
+            results.add(new juce::PluginDescription(APEX::EssentialFX::descriptionFor(kind)));
     }
 
     /** The manager matches on getName() AND this predicate; accept every
