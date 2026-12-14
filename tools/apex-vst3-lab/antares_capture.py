@@ -6,7 +6,7 @@ import soundfile as sf
 from pedalboard import load_plugin
 
 destination = Path('evidence')
-plugin = load_plugin(os.environ['APEX_ANTARES_BINARY'], timeout=30)
+plugin = load_plugin(os.environ['APEX_ANTARES_BINARY'])
 print('Loaded', plugin, flush=True)
 params = plugin.parameters
 (destination/'parameters.txt').write_text('\n'.join(f'{k}: {p}' for k,p in params.items()),encoding='utf-8')
