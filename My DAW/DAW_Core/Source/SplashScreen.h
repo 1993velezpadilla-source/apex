@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "StartupProgressCore.h"
 #include "BootEyeContour.h"
+#include "UICore/BootMedia.h"
 
 #if JUCE_WINDOWS
 // This header is now consumed by JUCE DSP/GUI translation units. Win32's
@@ -13,6 +14,8 @@
 // Plugin editors include this renderer in translation units which may not
 // have pulled in COM IStream declarations before the Windows GDI+ headers.
 #include <objidl.h>
+#include <mmsystem.h>
+#pragma comment(lib, "winmm.lib")
 #include <gdiplus.h>
 #ifdef min
 #undef min
@@ -28,11 +31,9 @@
 #include <cwchar>
 #pragma comment(lib, "gdiplus.lib")
 
-// APEX Evo Eye / Bubblegum Engine.
-// Entire boot artwork is LIVE PROCEDURAL GDI+ DRAWING, like a native plugin GUI.
-// The supplied picture was only an art-direction reference. NO PNG/JPEG, files,
-// Win32 RCDATA artwork, external web renderer, or pre-baked image is displayed.
-// Win32 owns the animation thread so JUCE's busy startup thread cannot freeze it.
+// Approved APEX cinematic boot. The Win32 worker renders embedded frames
+// independently while JUCE initializes. Procedural diagnostics and fallback
+// remain available if a frame cannot be decoded.
 class DAWSplashScreen final
 {
 public:
@@ -167,6 +168,7 @@ public:
     }
 
     // Hide only AFTER the real StartupPanel is visible. No fixed splash delay.
+    bool introComplete() const noexcept { return introDone_.load(); }
     void finish() { delete this; }
 
     ~DAWSplashScreen()
@@ -1060,7 +1062,13 @@ private:
             return 3;
         }
         HGDIOBJ old = SelectObject(memoryDC, dib);
+        DAW::BootMedia media;
         const ULONGLONG start = GetTickCount64();
+        if (media.valid())
+            PlaySoundW(static_cast<LPCWSTR>(media.sound()), nullptr,
+                       SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+        juce::Image movieFrame;
+        int frameIndex = -1;
         ULONGLONG finishAt = 0;
         bool signalled = false;
 
@@ -1073,6 +1081,13 @@ private:
                 DispatchMessageW(&msg);
             }
             const auto now = GetTickCount64();
+            if (now - start >= DAW::BootMedia::durationMs)
+                introDone_.store(true);
+            if (media.valid())
+            {
+                const auto next = media.frameAt(double(now - start) / 1000.0);
+                if (next != frameIndex) { movieFrame = media.frame(next).convertedToFormat(juce::Image::ARGB); frameIndex = next; }
+            }
             if (! finishAt && WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0)
                 finishAt = now;
             const float fade = ! finishAt ? 1.0f
@@ -1083,7 +1098,16 @@ private:
                 Graphics g(memoryDC);
                 // Coordinates are a responsive virtual vector canvas.
                 g.ScaleTransform(w / 1200.0f, h / 750.0f);
-                drawFrame(g, static_cast<float>((now - start) / 1000.0));
+                if (movieFrame.isValid())
+                {
+                    g.Clear(Color(255, 0, 0, 0));
+                    juce::Image::BitmapData pixels(movieFrame, juce::Image::BitmapData::readOnly);
+                    Bitmap bitmap(movieFrame.getWidth(), movieFrame.getHeight(), pixels.lineStride,
+                                  PixelFormat32bppARGB, pixels.data);
+                    g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+                    g.DrawImage(&bitmap, RectF(206.25f, 150.0f, 787.5f, 450.0f));
+                }
+                else drawFrame(g, static_cast<float>((now - start) / 1000.0));
             }
             POINT pos = { x, y }, origin = { 0, 0 };
             SIZE dims = { w, h };
@@ -1108,6 +1132,7 @@ private:
         DeleteObject(dib);
         DeleteDC(memoryDC);
         ReleaseDC(nullptr, desktop);
+        PlaySoundW(nullptr, nullptr, 0);
         DestroyWindow(hwnd);
         return 0;
     }
@@ -1116,6 +1141,7 @@ private:
     HANDLE stop_ = nullptr;
     HANDLE thread_ = nullptr;
     std::atomic<bool> valid_ { false };
+    std::atomic<bool> introDone_ { false };
 };
 
 #else
@@ -1123,6 +1149,7 @@ class DAWSplashScreen
 {
 public:
     static DAWSplashScreen* launch() { return nullptr; }
+    bool introComplete() const noexcept { return true; }
     static float diagnosticBlinkAmount(double) { return 0.0f; }
     static bool renderDiagnosticFrame(const wchar_t*, float) { return false; }
     void finish() { delete this; }
