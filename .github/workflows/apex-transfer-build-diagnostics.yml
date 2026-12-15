@@ -16,5 +16,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/152277311722/logs" > "$RUNNER_TEMP/windows.log"
-          grep -iE '(fatal error|error C[0-9]{4}|error LNK|##\[error\]|FAILED!!|test failure|unhandled exception|error MSB)' "$RUNNER_TEMP/windows.log" | cut -c1-1000 | tail -40 || true
-          tail -45 "$RUNNER_TEMP/windows.log" | cut -c1-500
+          grep -E -B12 -A5 'error C2628' "$RUNNER_TEMP/windows.log" | cut -c1-1000 | tail -36
