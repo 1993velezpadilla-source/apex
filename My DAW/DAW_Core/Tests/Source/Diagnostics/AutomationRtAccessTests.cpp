@@ -3592,6 +3592,69 @@ public:
 static AutomationNativePanAudioPlaybackTests automationNativePanAudioPlaybackTests;
 
 
+class NativeSwitchAutomationBaselineTests final : public juce::UnitTest
+{
+public:
+    NativeSwitchAutomationBaselineTests()
+        : juce::UnitTest("automation.native-switches-manual-baseline", "APEX.Diagnostics") {}
+
+    void runTest() override
+    {
+        using namespace apex::automation;
+        AutomationParameterRegistry registry;
+        AutomationLaneStore lanes;
+        AutomationModeState modes;
+        AutomationEvaluator evaluator(registry, lanes, modes);
+        ParameterRange range;
+        range.isStepped = true;
+        range.numSteps = 2;
+        range.useManualBeforeFirstPoint = true;
+        const ParameterID muteId = 11, soloId = 12, volumeId = 13, otherId = 14;
+        auto* mute = registry.createParameter(muteId, "Mute", range);
+        auto* solo = registry.createParameter(soloId, "Solo", range);
+        auto* other = registry.createParameter(otherId, "Other track mute", range);
+        registry.createParameter(volumeId, "Volume", {});
+        expect(mute != nullptr && solo != nullptr && other != nullptr);
+        if (!mute || !solo || !other) return;
+        lanes.getOrCreateLane(volumeId).replacePoints({{0, 0.9f}, {4, 0.4f}});
+        const auto play = [&](double ppq, bool expectMute, bool expectSolo)
+        {
+            evaluator.evaluateBlock(ppq, true);
+            expect((mute->getNormalizedValue() >= 0.5f) == expectMute);
+            expect((solo->getNormalizedValue() >= 0.5f) == expectSolo);
+            expect(getNativeTrackMuteRT(muteId, mute->manualSwitchValue(), ppq, true, false,
+                                        registry, lanes, modes) == expectMute);
+            expect(getNativeTrackSoloRT(soloId, solo->manualSwitchValue(), ppq, true, false,
+                                        registry, lanes, modes) == expectSolo);
+            expect(other->getNormalizedValue() == 0.f);
+        };
+        for (const auto mode : {AutomationMode::Write, AutomationMode::Read})
+        {
+            beginTest(mode == AutomationMode::Write ? "Track in Write" : "Track in Read");
+            for (auto id : {muteId, soloId, volumeId, otherId}) modes.setMode(id, mode);
+            for (auto* parameter : {mute, solo, other}) parameter->setValueProgrammatic(0.f);
+            for (auto id : {muteId, soloId}) lanes.removeLane(id);
+            play(0, false, false);
+            play(1, false, false);
+            play(5, false, false);
+            for (auto id : {muteId, soloId})
+                lanes.getOrCreateLane(id).replacePoints({{2, 1.f}, {4, 0.f}});
+            play(0, false, false);
+            play(1.999, false, false);
+            play(2, true, true);
+            play(3.999, true, true);
+            play(4, false, false);
+            play(3, true, true);
+            play(0, false, false);
+            mute->setValueProgrammatic(1.f);
+            play(0, true, false);
+            play(4, false, false);
+            play(0, true, false);
+        }
+    }
+};
+static NativeSwitchAutomationBaselineTests nativeSwitchAutomationBaselineTests;
+
 /** Native mute is discrete and must silence actual DSP independently of UI. */
 class AutomationNativeMuteAudioPlaybackTests final : public juce::UnitTest
 {

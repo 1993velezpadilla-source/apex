@@ -27,6 +27,10 @@ class ImmersiveManifestTests(unittest.TestCase):
             attributes = {} if manifest_package is None else {"package": manifest_package}
             root = ET.Element("manifest", attributes)
             app = ET.SubElement(root, "application")
+            ET.SubElement(app, "provider", {
+                f"{{{ANDROID_NS}}}name": "com.rmsl.juce.JuceSharingContentProvider",
+                f"{{{ANDROID_NS}}}authorities": bundle + ".sharingcontentprovider"})
+
             if extra_activity_first:
                 ET.SubElement(app, "activity", {
                     f"{{{ANDROID_NS}}}name": "com.example.UnrelatedActivity"})
@@ -72,7 +76,10 @@ class ImmersiveManifestTests(unittest.TestCase):
             java = (generated / "app/src/main/java" /
                     bundle.replace(".", "/") / "ApexImmersiveActivity.java")
             if run.returncode == 0:
-                activities = ET.parse(manifest).getroot().findall("./application/activity")
+                root = ET.parse(manifest).getroot()
+                self.assertEqual(root.find("./application/provider").get(f"{{{ANDROID_NS}}}authorities"),
+                                 "${applicationId}.sharingcontentprovider")
+                activities = root.findall("./application/activity")
                 patched = next(a for a in activities
                                if a.get(f"{{{ANDROID_NS}}}name")
                                == bundle + ".ApexImmersiveActivity")
