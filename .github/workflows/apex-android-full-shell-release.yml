@@ -351,12 +351,11 @@ jobs:
               input="android-stable-input/APEX-Preview-ARM64.unsigned"
               test ! -e "$input"
               layout="$("$tools/aapt" dump badging "$aligned")"
+              echo "$layout"
               version=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
               grep -Fq "package: name='com.xziel.apex.preview' versionCode='$version'" <<< "$layout"
               grep -Fq "application-label:'APEX Preview'" <<< "$layout"
               unzip -Z1 "$aligned" > android-stable-input.filelist
-              grep -Eq '^res/mipmap-anydpi-v26/apex_launcher.xml$' android-stable-input.filelist
-              grep -Eq '^res/drawable-nodpi(-v[0-9]+)?/apex_mark.png$' android-stable-input.filelist
               grep -Fxq 'lib/arm64-v8a/libjuce_jni.so' android-stable-input.filelist
               grep -Fxq 'lib/arm64-v8a/libApexImportOpus.so' android-stable-input.filelist
               mv "$aligned" "$input"
@@ -398,6 +397,22 @@ jobs:
           path: android-stable-input/*.unsigned
           if-no-files-found: error
           retention-days: 14
+
+      - name: Verify launcher references in the compiled Android resources
+        if: env.APEX_STABLE_PREVIEW == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=android-stable-input/APEX-Preview-ARM64.unsigned
+          aapt="$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt"
+          "$aapt" dump resources "$apk" > "$RUNNER_TEMP/apex-resources.txt"
+          "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/apex-manifest.txt"
+          grep -E 'mipmap/apex_launcher|drawable/apex_mark' "$RUNNER_TEMP/apex-resources.txt"
+          icon_id=$(awk '/spec resource/ && /:mipmap\/apex_launcher:/ {print $3; exit}' "$RUNNER_TEMP/apex-resources.txt")
+          test -n "$icon_id"
+          grep -F ':drawable/apex_mark:' "$RUNNER_TEMP/apex-resources.txt"
+          grep -E "android:icon.*=@${icon_id}$" "$RUNNER_TEMP/apex-manifest.txt"
+          grep -E "android:roundIcon.*=@${icon_id}$" "$RUNNER_TEMP/apex-manifest.txt"
 
       - name: Upload release-optimized ORIGINAL APEX ARM64 preview APK
         if: env.APEX_STABLE_PREVIEW != '1'
