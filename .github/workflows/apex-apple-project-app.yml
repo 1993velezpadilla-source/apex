@@ -39,6 +39,14 @@ jobs:
           plist=$(find "$app" -maxdepth 2 -name Info.plist | head -1)
           plutil -extract UTExportedTypeDeclarations xml1 -o - "$plist" | grep apexzip
           ditto -c -k --keepParent "$app" APEX-${{ matrix.sdk }}.zip
+      - name: Decode transferred audio using the Apple readers
+        if: matrix.sdk == 'macosx'
+        run: |
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          python3 'My DAW/DAW_Core/Scripts/create_audio_import_fixtures.py' --platform android --output fixtures
+          cmake --build apple-build --config Release --target ApexAppleAudioProbe --parallel 3
+          probe=$(find apple-build -type f -name ApexAppleAudioProbe | head -1)
+          "$probe" "$GITHUB_WORKSPACE/fixtures"
       - uses: actions/upload-artifact@v4
         with:
           name: APEX-Apple-${{ matrix.sdk }}

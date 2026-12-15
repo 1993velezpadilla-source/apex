@@ -5,6 +5,10 @@
 #include <limits>
 #include <vector>
 
+#if defined(APEX_LINKED_OPUSFILE)
+ #include <opusfile.h>
+#endif
+
 #if JUCE_WINDOWS
  #ifndef NOMINMAX
   #define NOMINMAX
@@ -56,6 +60,9 @@ struct Decoded
 
 // The public libopusfile C ABI. The packaged DLL/.so contains the pinned
 // libopusfile, libopus and libogg implementations; no shell process is used.
+#if defined(APEX_LINKED_OPUSFILE)
+using OpusCallbacks = OpusFileCallbacks;
+#else
 struct OpusCallbacks
 {
     int (*read)(void*, unsigned char*, int);
@@ -63,6 +70,7 @@ struct OpusCallbacks
     int64_t (*tell)(void*);
     int (*close)(void*);
 };
+#endif
 
 bool decodeOpus(juce::InputStream& input, Decoded& audio)
 {
@@ -73,6 +81,13 @@ bool decodeOpus(juce::InputStream& input, Decoded& audio)
     if (std::memcmp(signature, "OggS", 4) != 0)
         return false;
 
+   #if defined(APEX_LINKED_OPUSFILE)
+    const auto open = &op_open_callbacks;
+    const auto free = &op_free;
+    const auto channels = &op_channel_count;
+    const auto total = &op_pcm_total;
+    const auto read = &op_read_float;
+   #else
     juce::DynamicLibrary library;
    #if JUCE_WINDOWS
     const auto path = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
@@ -95,6 +110,7 @@ bool decodeOpus(juce::InputStream& input, Decoded& audio)
     const auto read = reinterpret_cast<int (*)(void*, float*, int, int*)>(library.getFunction("op_read_float"));
     if (!open || !free || !channels || !total || !read)
         return false;
+   #endif
     const OpusCallbacks callbacks {
         [](void* stream, unsigned char* destination, int bytes) { return static_cast<juce::InputStream*>(stream)->read(destination, bytes); },
         [](void* stream, int64_t offset, int origin)

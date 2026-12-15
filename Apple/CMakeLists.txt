@@ -10,6 +10,8 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/sou
 string(REPLACE "\n" ";" sources "${sources}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${core}/DAW_Core.jucer")
 add_subdirectory("${JUCE_ROOT}" JUCE)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+add_subdirectory("${core}/Dependencies/AudioImportCodecs" codecs)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/ProjectDocuments.plist" documents)
 juce_add_gui_app(APEX PRODUCT_NAME APEX COMPANY_NAME Xziel BUNDLE_ID com.xziel.apex
     MICROPHONE_PERMISSION_ENABLED TRUE MICROPHONE_PERMISSION_TEXT "APEX uses the microphone to record audio tracks."
@@ -30,4 +32,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
 else()
     target_compile_definitions(APEX PRIVATE JUCE_PLUGINHOST_VST3=1)
 endif()
-target_link_libraries(APEX PRIVATE juce::juce_audio_utils juce::juce_gui_extra juce::juce_recommended_config_flags)
+target_link_libraries(APEX PRIVATE ApexImportOpus juce::juce_audio_utils juce::juce_gui_extra juce::juce_recommended_config_flags)
+
+foreach(dep IN ITEMS opus ogg opusfile)
+    set(license "${CMAKE_CURRENT_BINARY_DIR}/codec-licenses/${dep}.txt")
+    configure_file("${FETCHCONTENT_BASE_DIR}/${dep}-src/COPYING" "${license}" COPYONLY)
+    set_source_files_properties("${license}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources/codec-licenses)
+    target_sources(APEX PRIVATE "${license}")
+endforeach()
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    add_executable(ApexAppleAudioProbe "${core}/Tests/AudioImportFormatProbe.cpp"
+        "${core}/Source/AudioEngineCore/AudioImportFormatsCore.cpp")
+    target_compile_features(ApexAppleAudioProbe PRIVATE cxx_std_17)
+    target_compile_definitions(ApexAppleAudioProbe PRIVATE JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 JUCE_USE_CURL=0)
+    target_link_libraries(ApexAppleAudioProbe PRIVATE ApexImportOpus juce::juce_audio_formats)
+endif()
