@@ -11,11 +11,14 @@ for arch in "$@"; do
     dir="$root/$arch"
     mkdir -p "$dir"
     cd "$dir"
+    # The LAME release's config.sub uses the GNU spelling for ARM64.
+    gnu_arch="$arch"
+    if [[ "$arch" == arm64 ]]; then gnu_arch=aarch64; fi
     target="$arch-apple-ios15.0"
     if [[ "$sdk" == iphonesimulator ]]; then target="$target-simulator"; fi
     if [[ ! -f libmp3lame/.libs/libmp3lame.a ]]; then
         CC="$cc" CFLAGS="-target $target -isysroot $sysroot -O2" \
-            "$src/configure" --host="$arch-apple-darwin" --disable-shared \
+            "$src/configure" --host="$gnu_arch-apple-darwin" --disable-shared \
             --enable-static --disable-decoder --disable-frontend --disable-gtktest --disable-nasm
         make -C libmp3lame -j4
     fi
