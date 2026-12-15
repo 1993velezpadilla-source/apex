@@ -7,6 +7,8 @@ on:
       - 'My DAW/DAW_Core/Source/UICore/ApexMessageDialog.h'
       - 'My DAW/DAW_Core/Source/UICore/CrashRecoveryDialogComponent*'
       - 'My DAW/DAW_Core/Tests/ProjectMobile/**'
+      - 'Android/scripts/enable_document_truncation.py'
+      - 'Android/scripts/tests/test_document_truncation.py'
       - '.github/workflows/apex-mobile-projects.yml'
   pull_request:
     paths:
@@ -15,6 +17,8 @@ on:
       - 'My DAW/DAW_Core/Source/UICore/ApexMessageDialog.h'
       - 'My DAW/DAW_Core/Source/UICore/CrashRecoveryDialogComponent*'
       - 'My DAW/DAW_Core/Tests/ProjectMobile/**'
+      - 'Android/scripts/enable_document_truncation.py'
+      - 'Android/scripts/tests/test_document_truncation.py'
       - '.github/workflows/apex-mobile-projects.yml'
   workflow_dispatch:
 permissions:
@@ -37,6 +41,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxrender-dev libxcomposite-dev xvfb
       - name: Fetch pinned JUCE
         run: git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+      - name: Verify Android provider truncate patch against pinned source
+        run: python Android/scripts/tests/test_document_truncation.py third_party/JUCE
       - name: Configure production archive and GUI probe
         shell: bash
         run: cmake -S 'My DAW/DAW_Core/Tests/ProjectMobile' -B project-mobile-build -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE" -DCMAKE_BUILD_TYPE=Release

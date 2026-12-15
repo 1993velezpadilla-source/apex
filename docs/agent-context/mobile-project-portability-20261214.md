@@ -69,6 +69,14 @@ association and forwards project command-line paths to the same loader. Native
 Android/iPad Files-app association is not added; in-app Open Project uses the native
 selector on those platforms.
 
+Android builds also apply an idempotent, pinned JUCE edit: content-provider output
+uses `ContentResolver.openOutputStream(uri, "wt")`. Android's documented implicit
+`w` mode may leave old trailing bytes on some providers. Explicit truncate matches
+JUCE's existing file-backed AndroidDocument behavior; read-back validation and
+rollback remain required. The edit is limited to the Android JNI overload/call and
+is checked against the pinned source before application. Official API reference:
+https://developer.android.com/reference/android/content/ContentResolver#openOutputStream(android.net.Uri,%20java.lang.String)
+
 ## Verification boundaries
 
 `Tests/ProjectMobile` builds the production archive/document helpers and production
