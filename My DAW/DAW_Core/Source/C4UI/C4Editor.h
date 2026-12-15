@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 
 #include "../C4Core/C4Processor.h"
@@ -1002,7 +1003,7 @@ private:
     C4Knob* outputKnob_ = nullptr;
     juce::TextButton autoGainButton_;
     juce::TextButton bypassButton_;
-    juce::ComboBox spectrumCombo_;
+    ::DAW::UI::ApexChoiceBox spectrumCombo_;
     std::vector<std::unique_ptr<C4BandStrip>> bandStrips_;
     std::unique_ptr<C4BloomSection> bloomSection_;
     std::unique_ptr<C4SpectrumPanel> spectrumPanel_;

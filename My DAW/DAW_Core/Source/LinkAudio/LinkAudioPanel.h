@@ -7,7 +7,7 @@
 namespace DAW {
 class LinkAudioPanel final : public juce::Component, private juce::Timer {
 public:
-    LinkAudioPanel() : progress(progressValue) {
+    LinkAudioPanel() {
         addAndMakeVisible(input);
         addAndMakeVisible(formatChoice);
         formatChoice.setName("Output format");
@@ -15,7 +15,7 @@ public:
         formatChoice.setSelectedId(1,juce::dontSendNotification);
         input.setTextToShowWhenEmpty("Paste a media link",juce::Colours::grey);
         for (auto* b:{&generate,&download,&add,&close}) addAndMakeVisible(b);
-        addAndMakeVisible(status); addChildComponent(progress); progress.setPercentageDisplay(false);
+        addAndMakeVisible(status); addChildComponent(progress);
         status.setJustificationType(juce::Justification::centredLeft);
         close.onClick=[this]{ setVisible(false); };
         generate.onClick=[this]{ begin(); };
@@ -79,14 +79,15 @@ private:
         status.setText("Reading media link",juce::dontSendNotification);
         SafePointer<LinkAudioPanel> safe(this);
         auto task=std::make_shared<Workspace>(LinkAudio::Format(formatChoice.getSelectedId()-1));
-        active=task; telemetry={}; progressValue=0; startTimerHz(5);
+        active=task; telemetry={}; progressValue=0; readingStarted=juce::Time::getMillisecondCounterHiRes();
+        nextTelemetry=0; progress.update(0,true,0); startTimerHz(12);
         workers.addJob([safe,task,link,convert=converter] {
             auto error=convert(link,task->folder,task->format);
             if (error.isEmpty() && !task->nameOutput()) error="The media did not produce an audio file.";
             juce::MessageManager::callAsync([safe,task,error] {
                 if (!safe) return;
                 safe->stopTimer(); safe->active.reset();
-                if (error.isEmpty()) {safe->source=task;safe->progressValue=1.0;}
+                if (error.isEmpty()) {safe->source=task;safe->progressValue=1.0;safe->progress.update(1,false,0);}
                 safe->status.setText(error.isEmpty()?juce::String(LinkAudio::info(task->format).label)+" ready to save.":error,juce::dontSendNotification);
                 safe->refresh(false);
             });
@@ -131,13 +132,43 @@ private:
     juce::TextButton generate{"Generate"},download{"Download"},add{"Add to project"},close{"X"};
     void timerCallback() override {
         if (!active) return;
-        telemetry.update(active->folder);
+        // Animation and file telemetry have independent refresh rates.
+        const auto elapsed=(juce::Time::getMillisecondCounterHiRes()-readingStarted)/1000.;
+        if (elapsed>=nextTelemetry) {
+            telemetry.update(active->folder);
+            nextTelemetry=elapsed+0.25;
+        }
         progressValue=telemetry.value;
-        status.setText(telemetry.status+"  "+juce::String(int(100*progressValue))+"%",juce::dontSendNotification);
+        progress.update(progressValue,telemetry.reading,elapsed);
+        status.setText(telemetry.status+"  "+(telemetry.reading ? juce::String(int(elapsed))+" s"
+                             : juce::String(int(100*progressValue))+"%"),juce::dontSendNotification);
     }
     LinkAudio::ConversionProgress telemetry;
     std::shared_ptr<Workspace> active;
-    double progressValue=0;juce::ProgressBar progress;
+    class ActivityBar final : public juce::Component {
+    public:
+        void update(double value,bool reading,double seconds) {
+            fill=value; waiting=reading; phase=seconds-std::floor(seconds); repaint();
+        }
+        void paint(juce::Graphics& g) override {
+            const auto track=getLocalBounds().toFloat();
+            g.setColour(juce::Colour(0xff29323e));g.fillRoundedRectangle(track,4);
+            if (waiting) {
+                // The extractor does not expose a total while resolving a URL.
+                const float range=track.getWidth()*float(LinkAudio::ConversionProgress::readingShare);
+                const float w=range*0.4f;
+                g.setColour(juce::Colour(0xffc17bf3));
+                g.fillRoundedRectangle(track.withX(float(phase)*(range-w)).withWidth(w),4);
+            } else {
+                g.setColour(juce::Colour(0xffed399d));
+                g.fillRoundedRectangle(track.withWidth(track.getWidth()*float(fill)),4);
+            }
+        }
+    private:
+        bool waiting=false;
+        double phase=0,fill=0;
+    } progress;
+    double progressValue=0,readingStarted=0,nextTelemetry=0;
     juce::URL saved;
     std::shared_ptr<Workspace> source;
     juce::ThreadPool workers{1};

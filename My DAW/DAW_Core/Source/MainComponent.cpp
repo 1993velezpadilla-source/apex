@@ -1,3 +1,4 @@
+#include "UICore/ApexSelectionSheet.h"
 #include "PluginHostCore/AndroidPluginFullscreen.h"
 #include "MainComponent.h"
 #include "LinkAudio/Converter.h"
@@ -4471,7 +4472,7 @@ MainComponent::MainComponent()
             auto& bar = core->getToolbar();
             for (int i = 0; i <= 8; ++i)
                 menu.addItem(i + 1, bar.snapLabel(i), true, i == bar.getSelectedSnapModeIndex());
-            menu.showMenuAsync(juce::PopupMenu::Options(), [core](int id)
+            ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options(), [core](int id)
             {
                 if (core && id > 0) core->getToolbar().chooseSnapMode(id - 1);
             });
@@ -6839,7 +6840,7 @@ void MainComponent::showFolderDropModePopup(const DAW::TrackID& draggedId, const
     menu.addItem(1, "Create New Folder Bus");
     menu.addItem(2, "Convert Destination Track to Folder Bus");
 
-    menu.showMenuAsync(juce::PopupMenu::Options(),
+    ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options(),
         [this, draggedId, targetId](int result)
         {
             if (result == 1)
@@ -7355,7 +7356,7 @@ void MainComponent::handlePreFaderTogglePressed(const DAW::TrackID& sourceId)
             self->refreshBubblegumFeedback();
         });
     }
-    menu.showMenuAsync(juce::PopupMenu::Options().withMinimumWidth(220)
+    ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withMinimumWidth(220)
                            .withTargetScreenArea(juce::Rectangle<int>(juce::Desktop::getMousePosition(), juce::Desktop::getMousePosition())));
 }
 
@@ -7888,45 +7889,36 @@ void MainComponent::openLiveTuneTracks(juce::Component& anchor,int key)
             rows.push_back({t->getID(),t->getName()});
     }
     juce::Component::SafePointer<MainComponent> safe(this);
-    auto panel=std::make_unique<Panel>(rows,[safe,key](juce::StringArray ids,int count) {
-        if (!safe) return;
+    if (!quickWorkflow_) return;
+    auto panel=std::make_unique<Panel>(rows,*quickWorkflow_,
+        [safe,key](juce::StringArray ids,const Panel::Requests& requests) {
+        if (!safe || !safe->quickWorkflow_) return false;
         auto& app=safe->appCore_;
         auto& manager=app.getProjectManager();
         const auto before=manager.buildState();
-        auto& tracks=app.getTrackManager();
-        juce::String error;
-        int completed=0;
+        auto batch=safe->quickWorkflow_->apply(DAW::QuickWorkflowTab::QuickTrack,requests);
+        for (const auto& created:batch.created) ids.addIfNotAlreadyThere(created.trackId);
+        juce::StringArray errors;
+        if (batch.error.isNotEmpty()) errors.add(batch.error);
         for (const auto& id:ids) {
-            if (app.tuneTrack(id,key,error)) ++completed;
-            else if (error.isEmpty()) error="A selected track is no longer available.";
+            juce::String error;
+            if (!app.tuneTrack(id,key,error))
+                errors.addIfNotAlreadyThere(error.isEmpty()?"A selected track is no longer available.":error);
         }
-        int suffix=1;
-        juce::StringArray names;
-        if (count>0)
-            for (int i=0;i<tracks.getNumTracks();++i)
-                if (auto* t=tracks.getTrack(i)) names.add(t->getName());
-        for (int i=0;i<count;++i) {
-            juce::String name;
-            do { name="Vocal "+juce::String(suffix++); } while (names.contains(name,true));
-            auto* t=tracks.createTrack(name);
-            if (!t) {error="Could not create another track.";break;}
-            if (!app.tuneTrack(t->getID(),key,error)) {
-                const auto id=t->getID(); tracks.deleteTrack(id);break;
-            }
-            ++completed;
-        }
-        if (completed>0) {
+        const auto after=manager.buildState();
+        if (!before.isEquivalentTo(after)) {
             DAW::CommandManager::getInstance().execute(std::make_unique<ProjectTopologyStateCommand>(
-                manager,before,manager.buildState(),"Set up Live Tune tracks",true));
+                manager,before,after,"Set up Live Tune tracks",true));
             app.markProjectDirty("live_tune_tracks");
         }
-        DAW::UI::ApexMessageDialog::show(*safe,"Live Tune",juce::String(completed)
-            +(completed==1?" track tuned to ":" tracks tuned to ")+DAW::projectKeyName(key)
-            +(error.isEmpty()?juce::String{}:"\n"+error));
+        if (!errors.isEmpty())
+            DAW::UI::ApexMessageDialog::show(*safe,"Live Tune",errors.joinIntoString("\n"));
+        // Completed creations stay committed, including when an insert reported an error.
+        return !batch.created.empty() || errors.isEmpty();
     });
     auto* root=anchor.getTopLevelComponent();
     if (!root) return;
-    panel->setSize(juce::jlimit(160,370,root->getWidth()-32),juce::jlimit(145,360,root->getHeight()-60));
+    panel->setSize(juce::jlimit(160,480,root->getWidth()-24),juce::jlimit(145,560,root->getHeight()-50));
     auto& popup=juce::CallOutBox::launchAsynchronously(std::move(panel),root->getLocalArea(&anchor,anchor.getLocalBounds()),root);
     popup.setDismissalMouseClicksAreAlwaysConsumed(true);
 }
@@ -11190,7 +11182,7 @@ void MainComponent::showExportAudioDialog()
     menu.addSubMenu("Stems - Tracks + Folder Buses (Pre-Master)", makeFormatMenu(300));
 
     juce::Component::SafePointer<MainComponent> safeThis(this);
-    menu.showMenuAsync(juce::PopupMenu::Options(), [safeThis](int choice)
+    ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options(), [safeThis](int choice)
     {
         auto* self = safeThis.getComponent();
         if (self == nullptr || choice <= 0)

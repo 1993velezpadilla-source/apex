@@ -1,6 +1,7 @@
 // ===========================================================================
 // ArrangementViewCore.cpp
 // ===========================================================================
+#include "../../../Source/UICore/ApexSelectionSheet.h"
 #include "../../../Source/TrackCore/TrackPlaylistCompCore.h"
 #include "ArrangementViewCore.h"
 #include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
@@ -6932,7 +6933,7 @@ namespace ArrangementEditor
             bool rendering = false;
             juce::Label title, focusLabel, status;
             juce::Slider amount;
-            juce::ComboBox focus;
+            ::DAW::UI::ApexChoiceBox focus;
             juce::ToggleButton protect, bypass;
             juce::TextButton apply, cancel;
         };

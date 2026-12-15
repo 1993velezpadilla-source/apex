@@ -1,4 +1,5 @@
 #pragma once
+#include "ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include <array>
 #include "../ThemeCore/Theme.h"
@@ -405,7 +406,7 @@ public:
         contextMenuStyleLabel_->setText("Right-click Menu Style  |  Radial / Classic Windows", juce::dontSendNotification);
         contextMenuStyleLabel_->setColour(juce::Label::textColourId, t.colors.text);
         addContentComponent(contextMenuStyleLabel_.get());
-        contextMenuStyleCombo_ = std::make_unique<juce::ComboBox>();
+        contextMenuStyleCombo_ = std::make_unique<::DAW::UI::ApexChoiceBox>();
         contextMenuStyleCombo_->addItem("APEX Radial Wheel (default)", 1);
         contextMenuStyleCombo_->addItem("Classic Windows / macOS Menu", 2);
         contextMenuStyleCombo_->setSelectedId(
@@ -506,7 +507,7 @@ public:
         };
         addContentComponent(bubblegumAppearancePanel_.get());
 
-        folderDropModeCombo_ = std::make_unique<juce::ComboBox>();
+        folderDropModeCombo_ = std::make_unique<::DAW::UI::ApexChoiceBox>();
         folderDropModeCombo_->addItem("Always convert destination track", 1);
         folderDropModeCombo_->addItem("Create a new folder bus (currently active)", 2);
         folderDropModeCombo_->addItem("Always ask on drop", 3);
@@ -524,7 +525,7 @@ public:
         };
         addContentComponent(autoFadeOnSplitToggle_.get());
 
-        profileCombo_ = std::make_unique<juce::ComboBox>();
+        profileCombo_ = std::make_unique<::DAW::UI::ApexChoiceBox>();
         auto profileNames = KeyBindingManager::getInstance().getProfileNames();
         for (int i = 0; i < profileNames.size(); ++i)
             profileCombo_->addItem(profileNames[i], i + 1);
@@ -555,7 +556,7 @@ public:
         styleActionButton(*shortcutHelpBtn_);
         addContentComponent(shortcutHelpBtn_.get());
 
-        shortcutStyleCombo_ = std::make_unique<juce::ComboBox>();
+        shortcutStyleCombo_ = std::make_unique<::DAW::UI::ApexChoiceBox>();
         shortcutStyleCombo_->addItem("Windows", 1);
         shortcutStyleCombo_->addItem("Apple", 2);
         shortcutStyleCombo_->setSelectedItemIndex(0, juce::dontSendNotification);
@@ -569,7 +570,7 @@ public:
         styleComboBox(*shortcutStyleCombo_);
         addContentComponent(shortcutStyleCombo_.get());
 
-        guiStyleCombo_ = std::make_unique<juce::ComboBox>();
+        guiStyleCombo_ = std::make_unique<::DAW::UI::ApexChoiceBox>();
         guiStyleCombo_->addItem("Windows", 1);
         guiStyleCombo_->addItem("Apple", 2);
         guiStyleCombo_->setSelectedItemIndex(0, juce::dontSendNotification);

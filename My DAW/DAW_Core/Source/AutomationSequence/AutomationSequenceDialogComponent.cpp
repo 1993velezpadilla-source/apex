@@ -2,6 +2,7 @@
 // AutomationSequenceDialogComponent.cpp  — v3 (Playground edition)
 // APEX · Create Sequence  |  Source/AutomationSequence/
 // ============================================================
+#include "../UICore/ApexSelectionSheet.h"
 #include "AutomationSequenceDialogComponent.h"
 #include <random>
 
@@ -855,7 +856,7 @@ void AutomationSequenceDialogComponent::showRandomizeMenu() {
         HistoryCore::clearSeedHistory();
         repaint();   // counter in title updates
     });
-    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(btnRandomize_.get()));
+    ::DAW::UI::showApexMenu(m, juce::PopupMenu::Options().withTargetComponent(btnRandomize_.get()));
 }
 
 void AutomationSequenceDialogComponent::applyRandomizedParams(const SequenceParams& p) {

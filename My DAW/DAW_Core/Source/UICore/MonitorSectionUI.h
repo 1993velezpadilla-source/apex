@@ -1,4 +1,5 @@
 #pragma once
+#include "ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "../ThemeCore/Theme.h"
 #include "../MonitorCore/ControlRoomEngine.h"
@@ -402,7 +403,7 @@ private:
         for (int i = 0; i < 4; ++i)
             menu.addItem(i + 1, labels[i], true, std::abs(current - amounts[i]) < 0.1f);
 
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
             [this, &state](int result)
         {
             const float amounts[] = { -6.f, -12.f, -18.f, -24.f };

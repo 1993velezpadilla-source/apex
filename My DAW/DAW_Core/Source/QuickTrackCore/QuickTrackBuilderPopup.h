@@ -20,6 +20,7 @@
 // QuickTrackBuilderCore / QuickTrackColorSystem / QuickTrackTemplateStore.
 // ===========================================================================
 #pragma once
+#include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include <vector>
 #include <map>
@@ -1069,7 +1070,7 @@ private:
         // leaving a dangling target.
         auto options = juce::PopupMenu::Options().withTargetScreenArea(templateBtnScreenBounds());
         juce::Component::SafePointer<QuickTrackBuilderPopup> safeThis(this);
-        menu.showMenuAsync(options, [safeThis](int result)
+        ::DAW::UI::showApexMenu(menu, options, [safeThis](int result)
         {
             if (safeThis == nullptr)
                 return;

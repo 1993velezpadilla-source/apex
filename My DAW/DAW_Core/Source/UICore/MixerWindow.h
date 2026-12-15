@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "../ThemeCore/Theme.h"
 #include "../FloatingWindowCore/FloatingWindowBase.h"
@@ -651,7 +652,7 @@ case kBG:
             return;
 
         juce::Component::SafePointer<MixerWindow> safeThis(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
                            [safeThis, menuBase](int result)
                            {
                                if (auto* self = safeThis.getComponent())

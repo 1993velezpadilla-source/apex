@@ -2,6 +2,7 @@
 // SelectedTrackPeakBubbleComponent.h  -  TrackLens
 // ===========================================================================
 #pragma once
+#include "ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "../MeteringCore/TrackPeakMeterManagerCore.h"
 #include "../StateCore/ApplicationState.h"
@@ -304,7 +305,7 @@ private:
         juce::PopupMenu m;
         m.addItem(1, "Reset Peak Hold");
         juce::WeakReference<juce::Component> weak(this);
-        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+        ::DAW::UI::showApexMenu(m, juce::PopupMenu::Options().withTargetComponent(this),
                         [weak](int r)
         {
             if (r == 1)

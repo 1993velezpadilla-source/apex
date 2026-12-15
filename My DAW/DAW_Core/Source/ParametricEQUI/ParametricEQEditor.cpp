@@ -1,3 +1,4 @@
+#include "../UICore/ApexSelectionSheet.h"
 #include "ParametricEQEditor.h"
 #include "../ParametricEQCore/ParametricEQSketchCore.h"
 #include "../ParametricEQCore/ParametricEQSpectrumGrabCore.h"
@@ -3196,13 +3197,13 @@ private:
     juce::TextButton enableButton_ { "On" };
     juce::TextButton bypassButton_ { "In Path" };
     juce::TextButton closeButton_ { "X" };
-    juce::ComboBox shapeCombo_;
+    ::DAW::UI::ApexChoiceBox shapeCombo_;
     juce::Slider frequencySlider_;
     juce::Slider gainSlider_;
     juce::Slider qSlider_;
     juce::Slider slopeSlider_;
     juce::Label placementLabel_;
-    juce::ComboBox placementCombo_;
+    ::DAW::UI::ApexChoiceBox placementCombo_;
     std::unique_ptr<HoldButton> auditionButton_;
     std::vector<std::unique_ptr<juce::TextButton>> placementButtons_;
 

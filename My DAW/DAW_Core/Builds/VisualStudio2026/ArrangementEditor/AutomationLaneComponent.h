@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../../Source/UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "../../../Source/AutomationCore/AutomationUIHelper.h"
 #include "../../../Source/AutomationCore/AutomationCurveEvalCore.h"
@@ -1296,7 +1297,7 @@ private:
         addSegmentActions((int)pointIndex, "Next Segment");
 
         // Show menu
-        menu.showMenuAsync(
+        ::DAW::UI::showApexMenu(menu,
             juce::PopupMenu::Options()
                 .withDeletionCheck(*this)
                 .withTargetComponent(this)
@@ -1379,7 +1380,7 @@ private:
         });
 
         // Show menu
-        menu.showMenuAsync(
+        ::DAW::UI::showApexMenu(menu,
             juce::PopupMenu::Options()
                 .withTargetComponent(this)
                 .withTargetScreenArea(juce::Rectangle<int>::leftTopRightBottom(
@@ -1722,7 +1723,7 @@ private:
             menu.addSubMenu("Multi-Track A/B · Session Memory", snapshots);
         }
 
-        menu.showMenuAsync(
+        ::DAW::UI::showApexMenu(menu,
             juce::PopupMenu::Options()
                 .withTargetComponent(this)
                 .withTargetScreenArea(juce::Rectangle<int>::leftTopRightBottom(

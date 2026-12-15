@@ -1,6 +1,7 @@
 // ===========================================================================
 // ArrangementToolbarCore.cpp
 // ===========================================================================
+#include "../../../Source/UICore/ApexSelectionSheet.h"
 #include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
 #include "ArrangementToolbarCore.h"
 
@@ -379,7 +380,7 @@ namespace ArrangementEditor
                     juce::PopupMenu menu;
                     menu.addItem(1,"Touch Split: aim and swipe down",true,m_toolState.useTouchBladeSwipe());
                     menu.addItem(2,"Touch Split: direct tap",true,!m_toolState.useTouchBladeSwipe());
-                    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+                    ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
                         [safe=juce::Component::SafePointer<ArrangementToolbarCore>(this)](int result)
                         { if (safe && result != 0) safe->m_toolState.setTouchBladeSwipe(result == 1); });
                     return;
@@ -501,7 +502,7 @@ namespace ArrangementEditor
         auto options = juce::PopupMenu::Options().withTargetComponent(this)
                                                 .withTargetScreenArea(targetArea);
         juce::Component::SafePointer<ArrangementToolbarCore> safeThis(this);
-        menu.showMenuAsync(options, [safeThis](int result)
+        ::DAW::UI::showApexMenu(menu, options, [safeThis](int result)
         {
             if (safeThis == nullptr || result <= 0)
                 return;

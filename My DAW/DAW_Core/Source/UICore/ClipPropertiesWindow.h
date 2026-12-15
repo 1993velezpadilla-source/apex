@@ -1,4 +1,5 @@
 #pragma once
+#include "ApexSelectionSheet.h"
 #include "../VocalTuneCore/ApexTuneIntegrationCore.h"
 #include <JuceHeader.h>
 #include "../PluginHostCore/PluginPickerSheet.h"
@@ -614,7 +615,7 @@ private:
         menu.addItem(2, "Reset Dot to Default");
 
         juce::Component::SafePointer<CPWWavePreview> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
             [safe, pointTime, track = automationTrackId_, parameter = selectedAutomationParameterId_, clipId = automationClipId_](int result)
             {
                 auto* self = safe.getComponent();
@@ -2154,7 +2155,7 @@ private:
             menu.addItem(1, "Automation not connected", false, false);
             menu.addSeparator();
             menu.addItem(2, "Select a timeline clip again to connect automation", false, false);
-            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(automateBtn_.get()), nullptr);
+            ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(automateBtn_.get()), nullptr);
             return;
         }
 
@@ -2174,7 +2175,7 @@ private:
         menu.addItem(103, "Show Automation Overlay",
                      automationManager_ != nullptr && automationTrackId_.isNotEmpty());
 
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(automateBtn_.get()),
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(automateBtn_.get()),
             [this](int result)
             {
                 if (result == 103)

@@ -1,4 +1,5 @@
 #pragma once
+#include "ApexSelectionSheet.h"
 #include "../StateCore/ProjectKeyName.h"
 #include <JuceHeader.h>
 #include "../ThemeCore/Theme.h"
@@ -216,7 +217,7 @@ public:
 
 private:
     phoneui::KeyLook keyLook_;
-    juce::ComboBox keyBox_;
+    ::DAW::UI::ApexChoiceBox keyBox_;
     bool showLabel_ = true;
     bool compactPhone_ = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ProjectKeyDisplay)

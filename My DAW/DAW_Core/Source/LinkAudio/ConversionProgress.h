@@ -17,7 +17,9 @@ inline juce::String suggestedName(const juce::String& title,Format format) {
     return name+"."+info(format).extension;
 }
 struct ConversionProgress {
+    static constexpr double readingShare=0.12;
     double value=0;
+    bool reading=true;
     juce::var metadata;
     juce::String status;
     double measuredDuration=0;
@@ -25,6 +27,7 @@ struct ConversionProgress {
         if (!metadata.isObject()) metadata=readMetadata(folder);
         auto encoding=folder.getChildFile("encode.progress");
         if (encoding.existsAsFile()) {
+            reading=false;
             double fraction=0;
             auto input=encoding.createInputStream();
             if (input) {
@@ -58,8 +61,9 @@ struct ConversionProgress {
         if (total<=0) total=double(metadata.getProperty("filesize_approx",0));
         auto pct=folder.getChildFile("download.pct").loadFileAsString().trim();
         double fraction=pct.isNotEmpty()?pct.getDoubleValue()/100.:(total>0?partial/total:0.);
-        value=std::max(value,0.72*juce::jlimit(0.,1.,fraction));
-        status=metadata.isObject() || partial>0 || fraction>0 ? "Downloading audio" : "Reading media link";
+        if (metadata.isObject() || partial>0 || pct.isNotEmpty()) reading=false;
+        if (!reading) value=std::max(value,readingShare+(0.72-readingShare)*juce::jlimit(0.,1.,fraction));
+        status=reading ? "Reading media link" : "Downloading audio";
         if (partial>0 && fraction<=0) status+=" ("+juce::File::descriptionOfSizeInBytes(partial)+")";
     }
 };

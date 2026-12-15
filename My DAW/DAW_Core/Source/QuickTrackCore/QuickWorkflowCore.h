@@ -210,59 +210,7 @@ public:
         return false;
     }
 
-    /** Build the variant dropdown for a role. Item ids are sequential
-     *  (1-based) and `idToName` receives the matching display names so the
-     *  caller can map a menu result back to the chain to create. */
-    static void buildVariantMenu(juce::PopupMenu& menu,
-                                 const juce::String& roleId,
-                                 juce::StringArray& idToName)
-    {
-        idToName.clear();
 
-        const auto& catalog = vocalFxVariantCatalog();
-
-        // Entries this role offers; the generic Vocal FX card offers all.
-        std::vector<const FxVariant*> entries;
-        for (const auto& item : catalog)
-            if (juce::String(item.roleId) == roleId)
-                entries.push_back(&item);
-        if (entries.empty() && roleId == "vocal_fx")
-            for (const auto& item : catalog)
-                entries.push_back(&item);
-        if (entries.empty())
-            return;
-
-        juce::StringArray orderedCategories;
-        for (const auto* entry : entries)
-        {
-            const juce::String category(entry->category);
-            if (! orderedCategories.contains(category))
-                orderedCategories.add(category);
-        }
-
-        if (orderedCategories.size() <= 1)
-        {
-            for (const auto* entry : entries)
-            {
-                idToName.add(entry->name);
-                menu.addItem(idToName.size(), entry->name);
-            }
-            return;
-        }
-
-        for (const auto& category : orderedCategories)
-        {
-            juce::PopupMenu sub;
-            for (const auto* entry : entries)
-            {
-                if (juce::String(entry->category) != category)
-                    continue;
-                idToName.add(entry->name);
-                sub.addItem(idToName.size(), entry->name);
-            }
-            menu.addSubMenu(category, sub);
-        }
-    }
 };
 
 class QuickWorkflowCore

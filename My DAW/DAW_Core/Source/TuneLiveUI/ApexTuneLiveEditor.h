@@ -2,6 +2,7 @@
 // APEX native dark editor; included at the END of ApexTuneLiveProcessor.h.
 // Uses hosted JUCE parameter gestures, preserving APEX automation Write/Read.
 // No timers, component mutations or heap work on the audio callback.
+#include "../UICore/ApexSelectionSheet.h"
 #include "../TuneLiveCore/ApexTuneLivePresets.h"
 #include "ApexTuneLiveVisualTheme.h"
 #include <array>
@@ -707,7 +708,7 @@ private:
     std::array<juce::Slider,kKnobParameters.size()> knobs_;
     std::array<juce::Label,kKnobParameters.size()> knobLabels_;
     std::array<juce::TextButton,3> styles_;
-    juce::ComboBox keys_,scales_,ranges_;
+    ::DAW::UI::ApexChoiceBox keys_,scales_,ranges_;
     juce::Slider reference_;
     juce::TextButton advanced_;
     bool advancedOpen_=false;

@@ -1,3 +1,4 @@
+#include "../UICore/ApexSelectionSheet.h"
 #include "MixerFolderInteractionCore.h"
 
 namespace DAW {
@@ -87,7 +88,7 @@ void MixerFolderInteractionCore::showFolderContextMenu(
         menu.addItem(collapseItem);
     }
     
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&targetComponent));
+    ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(&targetComponent));
 }
 
 } // namespace DAW

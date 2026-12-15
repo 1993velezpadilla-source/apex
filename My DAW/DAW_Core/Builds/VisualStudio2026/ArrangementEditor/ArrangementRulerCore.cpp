@@ -1,6 +1,7 @@
 // ===========================================================================
 // ArrangementRulerCore.cpp
 // ===========================================================================
+#include "../../../Source/UICore/ApexSelectionSheet.h"
 #include "ArrangementRulerCore.h"
 #include "../../../Source/DiagnosticsCore/TimelinePaintMetrics.h"
 
@@ -288,7 +289,7 @@ namespace ArrangementEditor
     {
         juce::PopupMenu menu;
         menu.addItem(1, "Remove loop range");
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
             [safe = juce::Component::SafePointer<ArrangementRulerCore>(this)](int result)
             {
                 if (result == 1 && safe && safe->onLoopRegionChanged)

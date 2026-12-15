@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "../ThemeCore/Theme.h"
 #include "../Bubblegum/BubblegumAppearanceSettings.h"
@@ -625,8 +626,8 @@ private:
     ColourButton masterAccentButton_;
     juce::TextButton masterResetButton_;
 
-    juce::ComboBox sendPillMode_;
-    juce::ComboBox sidechainPresetMode_;
+    ::DAW::UI::ApexChoiceBox sendPillMode_;
+    ::DAW::UI::ApexChoiceBox sidechainPresetMode_;
     juce::Slider thicknessSlider_;
     juce::Slider sidechainThicknessSlider_;
     juce::ToggleButton showSendBadgesToggle_;

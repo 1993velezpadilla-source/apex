@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "../ThemeCore/Theme.h"
 #include "../ThemeCore/ApexPrimitives.h"
@@ -1556,7 +1557,7 @@ private:
             menu.addItem(10, "Remove Plugin");
 
             juce::Component::SafePointer<SlotWidget> safeThis(this);
-            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+            ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
                 [safeThis](int r)
                 {
                      if (!safeThis) return;

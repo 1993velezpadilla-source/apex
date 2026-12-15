@@ -10,6 +10,7 @@
 // the loaded SequenceParams.
 // ============================================================
 #pragma once
+#include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "AutomationSequenceTypes.h"
 #include "AutomationSequenceGeneratorCore.h"
@@ -271,7 +272,7 @@ private:
             m.addItem("Apply to All", [o=owner_, name] { o->applyPatternByName(name, true); });
             m.addSeparator();
             m.addItem("Delete", [o=owner_, name] { o->deletePatternByName(name); });
-            m.showMenuAsync(juce::PopupMenu::Options());
+            ::DAW::UI::showApexMenu(m, juce::PopupMenu::Options());
         }
 
         static void drawEmptyPreview(juce::Graphics& g, juce::Rectangle<float> r)

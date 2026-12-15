@@ -635,7 +635,7 @@ public:
             menu.addItem(1,"L/R — independent channels",true,!ms);
             menu.addItem(2,"M/S — true Mid/Side domains",true,ms);
             juce::Component::SafePointer<Editor> safe(this);
-            menu.showMenuAsync(juce::PopupMenu::Options()
+            ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options()
                 .withTargetComponent(&scToggle_),[safe](int id)
             {
                 if(auto* e=safe.getComponent();e && (id==1||id==2))

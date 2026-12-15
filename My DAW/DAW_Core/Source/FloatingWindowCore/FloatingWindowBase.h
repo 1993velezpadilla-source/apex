@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "../ThemeCore/Theme.h"
 #include "../ThemeCore/ApexPrimitives.h"
@@ -488,7 +489,7 @@ private:
         m.addSeparator();
         m.addItem(5, "Maximize");
         if (snapMode_ != SnapMode::None || maximized_) m.addItem(6, "Restore");
-        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+        ::DAW::UI::showApexMenu(m, juce::PopupMenu::Options().withTargetComponent(this),
             [this](int r)
             {
                 switch (r)

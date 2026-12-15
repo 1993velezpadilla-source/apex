@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include <thread>
 #include "../DeviceCore/DeviceSessionCore.h"
@@ -902,12 +903,12 @@ private:
     juce::Label sampleRateLabel_;
     juce::Label bufferLabel_;
 
-    juce::ComboBox backendBox_;
-    juce::ComboBox outputBox_;
-    juce::ComboBox outputChannelsBox_;
-    juce::ComboBox inputBox_;
-    juce::ComboBox sampleRateBox_;
-    juce::ComboBox bufferBox_;
+    ::DAW::UI::ApexChoiceBox backendBox_;
+    ::DAW::UI::ApexChoiceBox outputBox_;
+    ::DAW::UI::ApexChoiceBox outputChannelsBox_;
+    ::DAW::UI::ApexChoiceBox inputBox_;
+    ::DAW::UI::ApexChoiceBox sampleRateBox_;
+    ::DAW::UI::ApexChoiceBox bufferBox_;
 
     juce::TextButton applyButton_;
     juce::TextButton advancedButton_;

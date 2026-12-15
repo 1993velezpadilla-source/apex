@@ -751,7 +751,7 @@ private:
         }
 
         auto rect = menuRects_[menuIdx];
-        pm.showMenuAsync(juce::PopupMenu::Options()
+        ::DAW::UI::showApexMenu(pm, juce::PopupMenu::Options()
                              .withTargetComponent(this)
                              .withTargetScreenArea(localAreaToGlobal(rect)));
         openMenu_ = -1;

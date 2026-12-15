@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "PianoRollComponent.h"
 
@@ -18,15 +19,15 @@ private:
 
     PianoRollComponent* pianoRoll_ = nullptr;
     juce::Label gridLabel_;
-    juce::ComboBox gridCombo_;
+    ::DAW::UI::ApexChoiceBox gridCombo_;
     juce::ToggleButton snapToggle_;
     juce::ToggleButton scaleSnapToggle_;
     juce::Label colorLabel_;
-    juce::ComboBox colorCombo_;
+    ::DAW::UI::ApexChoiceBox colorCombo_;
     juce::Label scaleRootLabel_;
-    juce::ComboBox scaleRootCombo_;
+    ::DAW::UI::ApexChoiceBox scaleRootCombo_;
     juce::Label scaleNameLabel_;
-    juce::ComboBox scaleNameCombo_;
+    ::DAW::UI::ApexChoiceBox scaleNameCombo_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PianoRollToolbarComponent)
 };

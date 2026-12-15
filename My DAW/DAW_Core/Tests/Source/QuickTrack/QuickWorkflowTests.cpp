@@ -250,6 +250,39 @@ public:
             expectEquals(adlibs->getCount(), 0);
         }
 
+        beginTest("QuickTrackVariantQueuesSurviveCollapseAndIndividualCreate");
+        {
+            Harness h;
+            QuickWorkflowPopup popup(h.workflow);
+            auto& list=popup.getRoleList();
+            auto* reverb=list.getCardForRoleId("vocal_reverb");
+            expect(reverb != nullptr);
+            if (!reverb) return;
+            reverb->onExpand();
+            QuickWorkflowRoleCard *plate=nullptr, *hall=nullptr;
+            for (auto* card:list.getCards())
+                if (&card->getRole()==&reverb->getRole()) {
+                    if (card->variantName()=="Plate Reverb") plate=card;
+                    if (card->variantName()=="Hall Reverb") hall=card;
+                }
+            expect(plate && hall);
+            if (!plate || !hall) return;
+            pressButton(plate->getPlusButton());
+            pressButton(plate->getPlusButton());
+            pressButton(plate->getMinusButton());
+            pressButton(hall->getCreateButton());
+            expectEquals(plate->getCount(),1);
+            reverb->onExpand();
+            expect(!plate->isVisible());
+            pressButton(popup.getFooterActionButton());
+            expectEquals(h.tracks.getNumTracks(),2);
+            juce::StringArray names;
+            for (int i=0;i<h.tracks.getNumTracks();++i)
+                names.add(h.tracks.getTrack(i)->getName());
+            expect(names.joinIntoString(" ").contains("Plate Reverb"));
+            expect(names.joinIntoString(" ").contains("Hall Reverb"));
+        }
+
         beginTest("QuickTrackIsCreateOnlyForExistingMatches");
         {
             Harness h;
