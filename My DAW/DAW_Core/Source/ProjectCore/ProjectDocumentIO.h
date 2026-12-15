@@ -27,7 +27,7 @@ struct ProjectDocumentIO final
         return juce::File::createLegalFileName(url.getFileName());
     }
 
-    static bool copy(juce::InputStream& in, juce::OutputStream& out)
+    static bool copy(juce::InputStream& in, juce::OutputStream& out, bool allowEmpty = false)
     {
         const auto length = in.getTotalLength();
         juce::int64 total = 0;
@@ -41,12 +41,14 @@ struct ProjectDocumentIO final
             total += count;
         }
         out.flush();
-        return total > 0 && (length <= 0 || total == length);
+        return (allowEmpty || total > 0) && (length <= 0 || total == length);
     }
 
     static bool equal(juce::InputStream& a, juce::InputStream& b)
     {
         std::array<char, 65536> x, y;
+        const auto expected = a.getTotalLength();
+        juce::int64 total = 0;
         for (;;)
         {
             const int n = a.read(x.data(), (int) x.size());
@@ -59,7 +61,8 @@ struct ProjectDocumentIO final
                 got += count;
             }
             if (!std::equal(x.begin(), x.begin() + n, y.begin())) return false;
-            if (n == 0) return b.read(y.data(), 1) == 0;
+            total += n;
+            if (n == 0) return (expected <= 0 || total == expected) && b.read(y.data(), 1) == 0;
         }
     }
 
@@ -96,13 +99,17 @@ struct ProjectDocumentIO final
         bool hadPrevious = false;
         if (auto previous = read(url))
         {
-            if (previous->getTotalLength() != 0)
-            {
-                juce::FileOutputStream saved(backup.file);
-                if (!saved.openedOk() || !copy(*previous, saved) || saved.getStatus().failed())
-                { error = "Could not preserve the previous document. Save was cancelled."; return false; }
-                hadPrevious = true;
-            }
+            // A provider may report zero/unknown length for nonempty data.
+            // Read the stream before deciding whether a previous version exists.
+            juce::FileOutputStream saved(backup.file);
+            if (!saved.openedOk() || !copy(*previous, saved, true) || saved.getStatus().failed())
+            { error = "Could not preserve the previous document. Save was cancelled."; return false; }
+            hadPrevious = saved.getPosition() > 0;
+        }
+        else if (url.getScheme() == "content")
+        {
+            error = "The provider did not allow a backup of the selected document. Save was cancelled.";
+            return false;
         }
         if (writeAndVerify(source, url)) return true;
         const bool restored = !hadPrevious || writeAndVerify(backup.file, url);

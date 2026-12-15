@@ -13,6 +13,30 @@ static void frame(juce::Component& c,const juce::File& folder,const juce::String
     require(juce::PNGImageFormat().writeImageToStream(c.createComponentSnapshot(c.getLocalBounds()),png)
         && folder.getChildFile(name+".png").replaceWithData(png.getData(),png.getDataSize()),"frame write failed");
 }
+// Provider metadata can be unavailable; EOF must still be checked against
+// a known source length when verifying a completed save.
+static void documentStreams()
+{
+    struct UnknownLength : juce::MemoryInputStream
+    {
+        UnknownLength() : juce::MemoryInputStream("audio",5,false) {}
+        juce::int64 getTotalLength() override { return 0; }
+    } unknown;
+    juce::MemoryOutputStream copied;
+    require(DAW::ProjectDocumentIO::copy(unknown,copied,true) && copied.toString()=="audio", "unknown-size provider skipped backup bytes");
+    juce::MemoryInputStream empty("",0,false);
+    juce::MemoryOutputStream ignored;
+    require(!DAW::ProjectDocumentIO::copy(empty,ignored),"empty project accepted");
+    juce::MemoryInputStream emptyBackup("",0,false);
+    require(DAW::ProjectDocumentIO::copy(emptyBackup,ignored,true),"new empty destination could not be backed up");
+    struct PrematureEOF : juce::MemoryInputStream
+    {
+        PrematureEOF() : juce::MemoryInputStream("audio",5,false) {}
+        int read(void*,int) override { return 0; }
+    } left,right;
+    require(!DAW::ProjectDocumentIO::equal(left,right),"failed source and provider reads falsely passed verification");
+}
+
 static void archive(const juce::File& root)
 {
     const auto original=root.getChildFile("original"); original.createDirectory();
@@ -116,6 +140,6 @@ int main(int argc,char** argv)
     juce::ScopedJuceInitialiser_GUI gui;
     const auto root=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("apex-mobile-test-"+juce::Uuid().toString());root.createDirectory();
     const auto frames=argc>1?juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]):root.getChildFile("frames");frames.createDirectory();
-    try {archive(root);ui(frames);std::cout<<"PASS "<<checks<<" checks\n";root.deleteRecursively();return 0;}
+    try {documentStreams();archive(root);ui(frames);std::cout<<"PASS "<<checks<<" checks\n";root.deleteRecursively();return 0;}
     catch(const std::exception& e){std::cerr<<"FAIL after "<<checks<<": "<<e.what()<<"\n";return 1;}
 }
