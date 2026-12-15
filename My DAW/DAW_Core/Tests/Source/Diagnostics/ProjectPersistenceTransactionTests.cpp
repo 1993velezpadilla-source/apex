@@ -78,9 +78,6 @@ bool ProjectManager::performAutosaveNow()
     return false;
 }
 
-void RecoverySessionCore::updateCurrentProject(const juce::File&, const juce::File&, bool)
-{
-}
 } // namespace DAW
 #endif
 
