@@ -1090,7 +1090,11 @@ public:
             "\"" + executable.getFullPathName() + "\" \"%1\"");
        #endif
        #if !JUCE_ANDROID
-        for (const auto& arg : processArguments)
+        // Shell association passes a positional project path. Values of named
+        // options (such as --benchmark-project) belong to their own command.
+        if (!processArguments.isEmpty())
+        {
+            const auto& arg = processArguments.getReference(0);
             if (!arg.startsWithChar('-') && juce::File::isAbsolutePath(arg))
             {
                 const juce::File project(arg);
@@ -1098,6 +1102,7 @@ public:
                     juce::MessageManager::callAsync([this, project]
                     { if (mainWindow && mainWindow->getMainComponent()) mainWindow->getMainComponent()->openProjectURL(juce::URL(project)); });
             }
+        }
        #endif
        #if JUCE_ANDROID
         apexAndroidBootLog ("03 first-paint window created");
