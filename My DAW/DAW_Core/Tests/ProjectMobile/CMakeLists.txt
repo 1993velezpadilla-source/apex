@@ -14,3 +14,12 @@ target_link_libraries(ApexProjectMobile PRIVATE juce::juce_gui_extra juce::juce_
 if(MSVC)
  target_compile_options(ApexProjectMobile PRIVATE /bigobj /utf-8)
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    juce_add_gui_app(ApexTransferProbe PRODUCT_NAME ApexTransferProbe
+        BUNDLE_ID com.xziel.apex.transferprobe TARGETED_DEVICE_FAMILY "1,2")
+    juce_generate_juce_header(ApexTransferProbe)
+    target_sources(ApexTransferProbe PRIVATE MobileTransfer.cpp)
+    target_compile_features(ApexTransferProbe PRIVATE cxx_std_17)
+    target_compile_definitions(ApexTransferProbe PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(ApexTransferProbe PRIVATE juce::juce_gui_basics juce::juce_data_structures)
+endif()

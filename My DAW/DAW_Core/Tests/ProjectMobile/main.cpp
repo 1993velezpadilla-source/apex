@@ -2,6 +2,7 @@
 #include "../../Source/UICore/ApexMessageDialog.h"
 #include "../../Source/UICore/CrashRecoveryDialogComponent.h"
 #include "../../Source/AutomationSequence/AutomationSequenceDialogComponent.h"
+#include "TransferSession.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -139,6 +140,19 @@ int main(int argc,char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     const auto root=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("apex-mobile-test-"+juce::Uuid().toString());root.createDirectory();
+    if (argc == 4 && juce::String(argv[1]) == "--exchange")
+    {
+        try
+        {
+            const auto cwd = juce::File::getCurrentWorkingDirectory();
+            const auto output = cwd.getChildFile(argv[3]);
+            if (juce::String(argv[2]) == "--create") TransferSession::produce(output);
+            else TransferSession::receive(cwd.getChildFile(argv[2]), output);
+            std::cout << "PASS portable project exchange " << output.getFileName() << std::endl;
+            return 0;
+        }
+        catch (const std::exception& e) { std::cerr << e.what() << std::endl; return 1; }
+    }
     const auto frames=argc>1?juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]):root.getChildFile("frames");frames.createDirectory();
     try {documentStreams();archive(root);ui(frames);std::cout<<"PASS "<<checks<<" checks\n";root.deleteRecursively();return 0;}
     catch(const std::exception& e){std::cerr<<"FAIL after "<<checks<<": "<<e.what()<<"\n";return 1;}

@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, ubuntu-latest]
+        os: [windows-2022, ubuntu-latest, macos-15]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -54,9 +54,138 @@ jobs:
       - name: Run Windows project transfer and GUI regressions
         if: runner.os == 'Windows'
         run: project-mobile-build/ApexProjectMobile_artefacts/Release/ApexProjectMobile.exe project-mobile-frames
+      - name: Run Mac project transfer and GUI regressions
+        if: runner.os == 'macOS'
+        run: project-mobile-build/ApexProjectMobile_artefacts/Release/ApexProjectMobile project-mobile-frames
+      - name: Prepare desktop transfer fixture and reader
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          mkdir -p exchange
+          base=project-mobile-build/ApexProjectMobile_artefacts/Release/ApexProjectMobile
+          if [[ "$RUNNER_OS" == Windows ]]; then base="$base.exe"; fi
+          "$base" --exchange --create "exchange/$RUNNER_OS.apexzip"
+          cp "$base" exchange/
+      - uses: actions/upload-artifact@v4
+        if: runner.os != 'Linux'
+        with:
+          name: exchange-${{ runner.os }}
+          path: exchange/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Apex-Project-Mobile-${{ runner.os }}
           path: project-mobile-frames/*.png
           if-no-files-found: warn
+
+  apple-mobile:
+    needs: project-ui
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: exchange-Windows
+          path: incoming
+      - name: Build universal iPhone and iPad simulator probe
+        run: |
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+          cmake -S 'My DAW/DAW_Core/Tests/ProjectMobile' -B sim -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
+          cmake --build sim --target ApexTransferProbe --config Release --parallel 3 -- -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO
+      - name: Transfer Windows project through both simulators
+        run: |
+          app=$(find sim -name ApexTransferProbe.app -type d | head -1)
+          test -d "$app"
+          mkdir -p returned
+          for family in iPhone iPad; do
+            python3 'My DAW/DAW_Core/Tests/ProjectMobile/run_mobile_exchange.py' "$family" "$app" incoming/Windows.apexzip "returned/$family.apexzip"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exchange-AppleMobile
+          path: returned/*.apexzip
+          if-no-files-found: error
+
+  android-document:
+    needs: project-ui
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: exchange-Windows
+          path: incoming
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/apex-juce-host
+          key: apex-juce-8.0.12-projucer-ubuntu-24-04-v1
+      - name: Build test APK with production project code and patched JUCE
+        run: |
+          sudo apt-get update -o Acquire::Retries=2
+          sudo apt-get install -y cmake ninja-build xvfb libasound2-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxinerama-dev libxrandr-dev libgl1-mesa-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+          python3 Android/scripts/enable_document_truncation.py third_party/JUCE
+          if ! find /tmp/apex-juce-host -name Projucer -type f 2>/dev/null | grep -q .; then
+            cmake -S third_party/JUCE -B /tmp/apex-juce-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DJUCE_BUILD_EXTRAS=ON
+            cmake --build /tmp/apex-juce-host --target Projucer --parallel 3
+          fi
+          generator=$(find /tmp/apex-juce-host -name Projucer -type f | head -1)
+          probe='My DAW/DAW_Core/Tests/ProjectMobile'
+          xvfb-run -a "$generator" --resave "$probe/AndroidTransfer.jucer"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "ndk;26.3.11579264"
+          mkdir -p ~/.android
+          if [[ ! -f ~/.android/debug.keystore ]]; then
+            keytool -genkeypair -storetype JKS -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 10000 -dname "CN=Transfer Probe"
+          fi
+          gradle="$probe/Builds/Android"
+          PYTHONPATH=Android/scripts python3 -c 'import sys; from pathlib import Path; from pin_full_exporter_ndk import pin_ndk_version; p=Path(sys.argv[1]); p.write_text(pin_ndk_version(p.read_text()))' "$gradle/app/build.gradle"
+          PYTHONPATH=Android/scripts python3 -c 'import sys; from pathlib import Path; from configure_gradle_repositories import add_central_mirror; p=Path(sys.argv[1]); p.write_text(add_central_mirror(p.read_text()))' "$gradle/build.gradle"
+          (cd "$gradle" && bash gradlew --no-daemon --max-workers=2 assembleDebug)
+          cp "$gradle"/app/build/outputs/apk/debug/*.apk transfer-probe.apk
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: python3 "My DAW/DAW_Core/Tests/ProjectMobile/run_mobile_exchange.py" Android transfer-probe.apk incoming/Windows.apexzip Android.apexzip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exchange-Android
+          path: Android.apexzip
+          if-no-files-found: error
+
+  desktop-reopen:
+    needs: [apple-mobile, android-document]
+    if: always() && needs.apple-mobile.result != 'cancelled' && needs.android-document.result != 'cancelled'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: exchange-*
+          path: exchange
+      - name: Reopen each foreign package with the native desktop reader
+        shell: bash
+        run: |
+          reader="exchange/exchange-$RUNNER_OS/ApexProjectMobile"
+          if [[ "$RUNNER_OS" == Windows ]]; then reader="$reader.exe"; fi
+          chmod +x "$reader"
+          for sender in Windows macOS Android iPhone iPad; do
+            package=$(find exchange -name "$sender.apexzip")
+            test -f "$package"
+            "$reader" --exchange "$package" "verified-$sender.apexzip"
+          done
