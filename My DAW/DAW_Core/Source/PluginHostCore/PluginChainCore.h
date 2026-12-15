@@ -1881,7 +1881,8 @@ public:
     bool restoreState(const juce::ValueTree& chain,
                       juce::AudioPluginFormatManager& formatManager,
                       juce::String& restoreError,
-                      const PluginLoadRecoveryCore::Attempt* explicitRecoverySkip = nullptr)
+                      const PluginLoadRecoveryCore::Attempt* explicitRecoverySkip = nullptr,
+                      const juce::KnownPluginList* registry = nullptr)
     {
         restoreError.clear();
         bool allSlotsRestored = true;
@@ -1913,7 +1914,9 @@ public:
                 continue;
             }
 
+            const bool portable = (bool)slot.getProperty("portableSlot", false);
             auto desc = PluginDescriptionPersistenceCore::fromValueTree(descTree);
+            if (portable) desc = PluginDescriptionPersistenceCore::resolvePortableClass(desc, registry);
 
             PluginExecutionMode executionMode = PluginExecutionMode::InProcess;
             juce::String modeError;
@@ -2030,6 +2033,13 @@ public:
                     restoreError = "Plugin slot " + juce::String(index)
                         + " ('" + desc.name + "') could not be loaded"
                         + (errorMsg.isNotEmpty() ? ": " + errorMsg : juce::String());
+                if (portable && index >= 0)
+                {
+                    const int deferredIndex = (int)slots_.size();
+                    slots_.push_back(nullptr);
+                    bypassCores_.push_back(nullptr);
+                    deferredRecoverySlots_.emplace(deferredIndex, slot.createCopy());
+                }
                 // Plugin loading failed during project restore — log the
                 // error so it can be diagnosed instead of silently skipped.
                 PluginScanAuditLogCore::appendLine(

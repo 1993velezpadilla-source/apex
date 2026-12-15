@@ -2,11 +2,19 @@ name: APEX Apple project app
 on:
   workflow_dispatch:
   push:
+    branches: [main, feature/android-port-project-documents, feature/apple-project-transfer-validation]
     paths:
       - 'Apple/**'
       - '.github/workflows/apex-apple-project-app.yml'
+      - 'My DAW/DAW_Core/Source/Main.cpp'
+      - 'My DAW/DAW_Core/Source/MainComponent.*'
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioImportFormatsCore.cpp'
+      - 'My DAW/DAW_Core/Dependencies/AudioImportCodecs/**'
       - 'My DAW/DAW_Core/Source/ProjectCore/ProjectDocumentIO.h'
       - 'My DAW/DAW_Core/Source/ProjectCore/PortableProjectCore.h'
+concurrency:
+  group: apex-apple-project-app-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -16,7 +24,7 @@ jobs:
       matrix:
         sdk: [macosx, iphonesimulator]
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,7 +33,7 @@ jobs:
         shell: bash
         run: |
           git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
-          args=()
+          args=(-DCMAKE_OSX_ARCHITECTURES="$(uname -m)")
           if [[ "${{ matrix.sdk }}" == iphonesimulator ]]; then
             args+=(-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0)
           fi

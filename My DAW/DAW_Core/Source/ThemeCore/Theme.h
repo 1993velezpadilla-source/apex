@@ -112,7 +112,15 @@ public:
         juce::Font regular;
         juce::Font bold;
         juce::Font mono;
+        // Windows RPC headers may define small as char before this declaration.
+       #if JUCE_WINDOWS
+        #pragma push_macro("small")
+        #undef small
+       #endif
         juce::Font small;
+       #if JUCE_WINDOWS
+        #pragma pop_macro("small")
+       #endif
         juce::Font large;
     } fonts;
     

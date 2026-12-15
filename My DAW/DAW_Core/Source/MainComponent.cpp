@@ -1184,21 +1184,12 @@ MainComponent::MainComponent()
     };
     quitSafetyDialog_->callbacks.onSaveAndQuit = [this]
     {
-        // Match pro DAWs: Save triggers Save-As if needed, and only quits
-        // after the save operation succeeds.
-        auto& pm = appCore_.getProjectManager();
-
-        if (pm.getProjectFile() != juce::File()
-            && saveProjectToFile(pm.getProjectFile()))
+        saveCurrentProject([this]
         {
             quitSafetyDialogOpen_ = false;
             if (quitSafetyDialog_) quitSafetyDialog_->setVisible(false);
             juce::JUCEApplication::getInstance()->quit();
-            return;
-        }
-
-        // No file yet -> open Save As UI and keep DAW running.
-        DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ProjectSaveAs);
+        });
     };
     addChildComponent(quitSafetyDialog_.get());
 
@@ -5295,87 +5286,8 @@ MainComponent::MainComponent()
             });
     });
 
-    regProjectSave_ = am.scoped(DAW::ActionID::ProjectSave, [this]
-    {
-        auto& pm = appCore_.getProjectManager();
-        if (pm.getProjectFile() != juce::File())
-        {
-            if (projectDocumentURL_ && projectDocumentLocalFile_ == pm.getProjectFile())
-                saveProjectToDocument(*projectDocumentURL_);
-            else
-            {
-               #if JUCE_ANDROID || JUCE_IOS
-                const auto privateProjects = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                    .getChildFile("APEX/Projects");
-                // A reopened private working copy has no live provider grant.
-                // Choose a public destination instead of silently saving only here.
-                if (pm.getProjectFile().isAChildOf(privateProjects))
-                {
-                    DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ProjectSaveAs);
-                    return;
-                }
-               #endif
-                saveProjectToFile(pm.getProjectFile());
-            }
-            return;
-        }
-        // No file yet - fall through to Save As
-        DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ProjectSaveAs);
-    });
-
-    regProjectSaveAs_ = am.scoped(DAW::ActionID::ProjectSaveAs, [this]
-    {
-        auto currentFile = appCore_.getProjectManager().getProjectFile();
-        juce::Component::SafePointer<MainComponent> safeThis(this);
-        auto suggested = currentFile == juce::File()
-            ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Untitled.dawproj")
-            : currentFile;
-       #if JUCE_IOS
-        // Files exports the starting file before delivering the chosen URL.
-        // Stage actual current project bytes, including on the first Save As.
-        auto staging = std::make_shared<juce::TemporaryFile>();
-        suggested = staging->getFile().getChildFile(suggested.getFileName());
-        auto& manager = appCore_.getProjectManager();
-        juce::ValueTree state;
-        juce::String error;
-        if (!manager.isProjectStateUsable() || !manager.buildAutosaveValueTree(state, error)
-            || !augmentProjectStateForSave(state, error) || staging->getFile().createDirectory().failed())
-        {
-            DAW::UI::ApexMessageDialog::show(*this, "Project Not Saved", error.isEmpty() ? "Could not prepare the project for Files." : error);
-            return;
-        }
-        DAW::ProjectMediaRelinkCore::capture(state, currentFile == juce::File() ? suggested.getParentDirectory() : currentFile.getParentDirectory());
-        auto xml = state.createXml();
-        if (!xml || !xml->writeTo(suggested) || !juce::XmlDocument::parse(suggested))
-        {
-            DAW::UI::ApexMessageDialog::show(*this, "Project Not Saved", "Could not prepare a complete project for Files.");
-            return;
-        }
-       #endif
-        auto chooser = std::make_shared<juce::FileChooser>("Save Project As", suggested, "*.dawproj");
-        chooser->launchAsync(juce::FileBrowserComponent::saveMode
-                             | juce::FileBrowserComponent::canSelectFiles
-                             | juce::FileBrowserComponent::warnAboutOverwriting,
-            [safeThis, chooser
-            #if JUCE_IOS
-             , staging
-            #endif
-            ](const juce::FileChooser& fc)
-            {
-                if (auto* self = safeThis.getComponent())
-                {
-                    auto url = fc.getURLResult();
-                    if (url.isEmpty()) return;
-                   #if JUCE_ANDROID || JUCE_IOS
-                    self->saveProjectToDocument(url);
-                   #else
-                    auto file = url.getLocalFile();
-                    if (file.getFileExtension().isEmpty()) file = file.withFileExtension(".dawproj");
-                    self->saveProjectToFile(file);
-                   #endif
-                }
-            });
-    });
+    regProjectSave_ = am.scoped(DAW::ActionID::ProjectSave, [this] { saveCurrentProject(); });
+    regProjectSaveAs_ = am.scoped(DAW::ActionID::ProjectSaveAs, [this] { chooseProjectSaveLocation(); });
 
     regImportFiles_ = am.scoped(DAW::ActionID::ImportFiles, [this]
     {
@@ -5817,6 +5729,82 @@ bool MainComponent::augmentProjectStateForSave(juce::ValueTree& state,
     return true;
 }
 
+void MainComponent::saveCurrentProject(std::function<void()> afterSave)
+{
+    const auto file = appCore_.getProjectManager().getProjectFile();
+    if (projectDocumentURL_ && projectDocumentLocalFile_ == file)
+    {
+        if (saveProjectToDocument(*projectDocumentURL_) && afterSave) afterSave();
+        return;
+    }
+   #if JUCE_ANDROID || JUCE_IOS
+    const auto privateProjects = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("APEX/Projects");
+    const bool needsDestination = file == juce::File() || file.isAChildOf(privateProjects);
+   #else
+    const bool needsDestination = file == juce::File();
+   #endif
+    if (needsDestination)
+        chooseProjectSaveLocation(std::move(afterSave));
+    else if (saveProjectToFile(file) && afterSave)
+        afterSave();
+}
+
+void MainComponent::chooseProjectSaveLocation(std::function<void()> afterSave)
+{
+    auto currentFile = appCore_.getProjectManager().getProjectFile();
+    juce::Component::SafePointer<MainComponent> safeThis(this);
+    auto suggested = currentFile == juce::File()
+        ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Untitled.dawproj")
+        : currentFile;
+   #if JUCE_IOS
+    // Files exports the starting file before delivering the chosen URL.
+    // Stage actual current project bytes, including on the first Save As.
+    auto staging = std::make_shared<juce::TemporaryFile>();
+    suggested = staging->getFile().getChildFile(suggested.getFileName());
+    auto& manager = appCore_.getProjectManager();
+    juce::ValueTree state;
+    juce::String error;
+    if (!manager.isProjectStateUsable() || !manager.buildAutosaveValueTree(state, error)
+        || !augmentProjectStateForSave(state, error) || staging->getFile().createDirectory().failed())
+    {
+        DAW::UI::ApexMessageDialog::show(*this, "Project Not Saved", error.isEmpty() ? "Could not prepare the project for Files." : error);
+        return;
+    }
+    DAW::ProjectMediaRelinkCore::capture(state, currentFile == juce::File() ? suggested.getParentDirectory() : currentFile.getParentDirectory());
+    auto xml = state.createXml();
+    if (!xml || !xml->writeTo(suggested) || !juce::XmlDocument::parse(suggested))
+    {
+        DAW::UI::ApexMessageDialog::show(*this, "Project Not Saved", "Could not prepare a complete project for Files.");
+        return;
+    }
+   #endif
+    auto chooser = std::make_shared<juce::FileChooser>("Save Project As", suggested, "*.dawproj");
+    chooser->launchAsync(juce::FileBrowserComponent::saveMode
+                         | juce::FileBrowserComponent::canSelectFiles
+                         | juce::FileBrowserComponent::warnAboutOverwriting,
+        [safeThis, chooser, afterSave
+        #if JUCE_IOS
+         , staging
+        #endif
+        ](const juce::FileChooser& fc)
+        {
+            if (auto* self = safeThis.getComponent())
+            {
+                auto url = fc.getURLResult();
+                if (url.isEmpty()) return;
+               #if JUCE_ANDROID || JUCE_IOS
+                const bool saved = self->saveProjectToDocument(url);
+               #else
+                auto file = url.getLocalFile();
+                if (file.getFileExtension().isEmpty()) file = file.withFileExtension(".dawproj");
+                const bool saved = self->saveProjectToFile(file);
+               #endif
+                if (saved && afterSave) afterSave();
+            }
+        });
+}
+
 bool MainComponent::saveProjectToFile(const juce::File& file)
 {
     auto& pm = appCore_.getProjectManager();
@@ -5902,6 +5890,12 @@ void MainComponent::openProjectDocument(const juce::URL& url)
                 if (DAW::PortableProjectCore::unpack(file, folder.getSiblingFile(folder.getFileName()+"-unpacked"), extracted, error))
                     file = extracted;
                 else file = juce::File();
+               #if JUCE_ANDROID || JUCE_IOS
+                // The verified working project is in the sibling extraction
+                // directory. Release the temporary copy of the provider ZIP.
+                in.reset();
+                folder.deleteRecursively();
+               #endif
             }
             else if (file.getSize() == 0)
             { error = "The selected project is empty (0 bytes). Try Recover Previous Session or an autosave."; file = juce::File(); }
@@ -8104,9 +8098,8 @@ void MainComponent::dockMixer()
 
 void MainComponent::initializeSafeStartupAudio()
 {
-   #if ! JUCE_ANDROID
-    // The Windows ASIO/SEH device wrapper is deliberately not compiled on
-    // Android. JUCE's AudioDeviceManager supplies Android/USB routing.
+   #if JUCE_WINDOWS
+    // JUCE registers native Core Audio and Android device types itself.
     DAW::installSafeAudioDeviceTypes(getOwnedDeviceManager());
    #endif
     selectSafeStartupAudioDeviceType();

@@ -369,7 +369,8 @@ public:
     bool restoreProjectState(const juce::ValueTree& state,
                              juce::AudioPluginFormatManager& formatManager,
                              const std::function<bool(const ClipID&)>& clipExists,
-                             juce::String& diagnostic)
+                             juce::String& diagnostic,
+                             const juce::KnownPluginList* registry = nullptr)
     {
         jassert(juce::MessageManager::existsAndIsCurrentThread());
         diagnostic.clear();
@@ -411,6 +412,8 @@ public:
                 }
                 seenIds.add(saved.instanceId);
                 saved.description = PluginDescriptionPersistenceCore::fromValueTree(descNode);
+                if ((bool)slot.getProperty("portableSlot", false))
+                    saved.description = PluginDescriptionPersistenceCore::resolvePortableClass(saved.description, registry);
                 if (saved.description.pluginFormatName.isEmpty()
                     || saved.description.fileOrIdentifier.isEmpty())
                 {

@@ -964,7 +964,7 @@ bool ProjectManager::restoreFromState(const juce::ValueTree& state)
                     {
                         return clips != nullptr && clips->getClip(clipId) != nullptr;
                     },
-                    clipFxDiagnostic))
+                    clipFxDiagnostic, &subs_.appCore->getPluginScanner().getKnownPlugins()))
                 recordFailure("ClipRegionPlugins", clipFxDiagnostic);
             else if (clipFxDiagnostic.isNotEmpty())
             {

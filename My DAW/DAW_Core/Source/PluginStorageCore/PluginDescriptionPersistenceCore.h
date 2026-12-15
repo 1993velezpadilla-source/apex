@@ -34,6 +34,29 @@ public:
         return tree;
     }
 
+    // A VST3 component's canonical class ID travels across operating systems;
+    // the source installation path does not. Prefer an exact path, otherwise
+    // require one unambiguous match in the destination's scanned registry.
+    static juce::PluginDescription resolvePortableClass(
+        const juce::PluginDescription& saved, const juce::KnownPluginList* registry)
+    {
+        if (registry == nullptr || saved.pluginFormatName != "VST3" || saved.uniqueId == 0
+            || saved.name.isEmpty() || saved.manufacturerName.isEmpty()) return saved;
+        const auto installed = registry->getTypes();
+        const juce::PluginDescription* match = nullptr;
+        int matches = 0;
+        for (const auto& candidate : installed)
+        {
+            if (candidate.pluginFormatName != saved.pluginFormatName || candidate.uniqueId != saved.uniqueId
+                || !candidate.manufacturerName.equalsIgnoreCase(saved.manufacturerName)
+                || !candidate.name.equalsIgnoreCase(saved.name)) continue;
+            if (candidate.fileOrIdentifier == saved.fileOrIdentifier) return candidate;
+            match = &candidate;
+            ++matches;
+        }
+        return matches == 1 ? *match : saved;
+    }
+
     static juce::PluginDescription fromValueTree(const juce::ValueTree& tree)
     {
         juce::PluginDescription desc;
