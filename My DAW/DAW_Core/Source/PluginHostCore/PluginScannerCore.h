@@ -54,6 +54,8 @@ public:
         seedNativeDeEsserEntry();
         seedEssentialFXEntries();
         cache_.cacheFromDescription(APEX::AutoKey::description());
+        for(const auto& design:APEX::Restoration::designs)
+            cache_.cacheFromDescription(APEX::Restoration::description(design));
         browserFeed_.rebuildFromCache(cache_, knownPlugins_);
 
         PluginScanAuditLogCore::appendStartupTrace(
@@ -298,6 +300,8 @@ private:
         seedNativeDeEsserEntry();
         seedEssentialFXEntries();
         cache_.cacheFromDescription(APEX::AutoKey::description());
+        for(const auto& design:APEX::Restoration::designs)
+            cache_.cacheFromDescription(APEX::Restoration::description(design));
 
         coordinator_.startScan(
             [progressCb](const PluginScanHostCoordinatorCore::ScanProgress& p)

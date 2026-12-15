@@ -118,6 +118,7 @@ template<Kind K> void run(const juce::File& folder) {
     p.releaseResources();
     std::cout<<profile(K).name<<": native factory, presets, state, DSP, bypass, seven touch layouts PASS\n";
 }
+void testRestoration(const juce::File&);
 int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
     try {
@@ -125,6 +126,7 @@ int main(int argc,char** argv) {
         require(folder.createDirectory().wasOk(),"cannot create frame folder");
         checks += testEssentialNativeCatalog();
         testAutoKeyAndSpace(folder);
+        testRestoration(folder);
         run<Kind::Wide>(folder);run<Kind::Flanger>(folder);run<Kind::DeClick>(folder);run<Kind::Chorus>(folder);
         std::cout<<"PASS "<<checks<<" JUCE processor/editor assertions; frames="<<folder.getFullPathName()<<'\n';
     }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}

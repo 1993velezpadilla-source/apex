@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'My DAW/DAW_Core/Source/EssentialFX/**'
+      - 'My DAW/DAW_Core/Source/RestorationCore/**'
       - 'My DAW/DAW_Core/Source/PluginHostCore/ApexNativePluginFormat.h'
       - 'My DAW/DAW_Core/Source/PluginHostCore/PluginScannerCore.h'
       - 'My DAW/DAW_Core/Tests/Source/ParametricEQ/ParametricEQFormatHostTests.cpp'
@@ -14,6 +15,7 @@ on:
   pull_request:
     paths:
       - 'My DAW/DAW_Core/Source/EssentialFX/**'
+      - 'My DAW/DAW_Core/Source/RestorationCore/**'
       - 'My DAW/DAW_Core/Source/PluginHostCore/ApexNativePluginFormat.h'
       - 'My DAW/DAW_Core/Source/PluginHostCore/PluginScannerCore.h'
       - 'My DAW/DAW_Core/Tests/Source/ParametricEQ/ParametricEQFormatHostTests.cpp'

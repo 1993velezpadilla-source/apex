@@ -1,0 +1,134 @@
+#pragma once
+#include <cstring>
+#include "../ThirdParty/signalsmith-linear/fft.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <vector>
+
+namespace APEX::Restoration {
+enum class Mode { Peak, Noise, Room };
+
+// Rebuild short, flat-topped crests using the slopes on their two intact shoulders.
+// Edits land in a lookahead ring before any affected sample leaves the processor.
+class PeakRepair {
+public:
+    void prepare(double rate) {
+        delay = std::max(8, int(std::ceil(rate * .004)));
+        clean.resize(delay + 5); original.resize(clean.size()); reset();
+    }
+    void reset() {
+        std::fill(clean.begin(),clean.end(),0.f); std::fill(original.begin(),original.end(),0.f);
+        position=0; flatLength=0; pending=0;
+    }
+    int latency() const { return delay; }
+    void tick(float x,float& dry,float& wet) {
+        if(pending) { repair(x,pending); pending=0; }
+        const float previous=original[back(1)];
+        if(std::abs(previous)>=.015f && std::abs(x-previous)<.000003f*std::abs(previous))
+            flatLength=std::min(flatLength+1,delay);
+        else {
+            if(flatLength>=2 && flatLength+4<delay) pending=flatLength+1;
+            flatLength=0;
+        }
+        original[position]=clean[position]=x;
+        dry=original[back(delay)]; wet=clean[back(delay)];
+        if(++position==int(clean.size())) position=0;
+    }
+private:
+    int back(int n) const { const int i=position-n; return i<0?i+int(clean.size()):i; }
+    void repair(float after,int count) {
+        const float next=original[back(1)];
+        const float peak=original[back(2)], sign=std::copysign(1.f,peak);
+        const float before=original[back(count+2)];
+        const float incoming=(before-original[back(count+3)])*sign;
+        const float outgoing=(next-after)*sign;
+        if(outgoing<=0 || incoming<=0 || (peak-before)*sign<=0 || (peak-next)*sign<=0) return;
+        const float span=float(count+1);
+        const float ceiling=std::abs(peak)*2.5f;
+        for(int j=1;j<=count;++j) {
+            const float u=float(j)/span,v=1-u;
+            const float level=(1-u*u*(3-2*u))*before*sign + u*u*(3-2*u)*next*sign
+                             + span*u*v*(v*incoming+u*outgoing);
+            clean[back(count+2-j)]=sign*std::clamp(level,std::abs(peak),ceiling);
+        }
+    }
+    int delay=0,position=0,flatLength=0,pending=0;
+    std::vector<float> original,clean;
+};
+
+// Linked stereo, four-overlap sine-window analysis/synthesis. FFT workspaces
+// and rings are allocated during construction, never by the audio callback.
+class SpectralRepair {
+public:
+    static constexpr int size=512,hop=size/4,bins=size/2;
+    explicit SpectralRepair(Mode m):mode(m),fft(size) {}
+    void prepare(double rate) {
+        for(int i=0;i<size;++i) window[i]=std::sin(3.141592653589793*(i+.5)/size);
+        tailDecay=std::exp(float(-hop/(rate*.105)));
+        learn=1-std::exp(float(-hop/(rate*.12)));
+        slowLearn=1-std::exp(float(-hop/(rate*4.0)));
+        reset();
+    }
+    void reset() {
+        input={}; overlap={}; noise={}; tail={}; smooth.fill(1);
+        pos=0;
+    }
+    void tick(const float* x,float* dry,float* wet,int channels,float detail) {
+        for(int c=0;c<channels;++c) {
+            dry[c]=input[c][pos]; wet[c]=overlap[c][pos];
+            overlap[c][pos]=0; input[c][pos]=x[c];
+        }
+        pos=(pos+1)%size;
+        if(pos%hop==0) analyze(channels,detail);
+    }
+private:
+    void analyze(int channels,float detail) {
+        std::array<float,bins> power{};
+        for(int c=0;c<channels;++c) {
+            for(int i=0;i<size;++i) time[i]=input[c][(pos+i)%size]*window[i];
+            fft.fft(time.data(),spec[c].data());
+            for(int k=0;k<bins;++k) power[k]+=std::norm(spec[c][k])/channels;
+        }
+        // Broadband flatness steers adaptation away from pitched foreground.
+        double sum=0,logSum=0;
+        for(int k=2;k<bins;++k) {sum+=power[k];logSum+=std::log(power[k]+1.e-12f);}
+        const float flatness=float(std::exp(logSum/(bins-2))/(sum/(bins-2)+1.e-12));
+        for(int k=0;k<bins;++k) {
+            const float p=power[k];
+            float gain=1;
+            if(mode==Mode::Noise) {
+                const bool noiseLike=flatness>.23f;
+                const float speed=noiseLike?learn:slowLearn*.10f;
+                if(p<noise[k]) noise[k]+=(p-noise[k])*learn;
+                else noise[k]+=(p-noise[k])*speed;
+                // Protect isolated harmonics even during a noisy onset.
+                const float reference=(k>2 && k+2<bins)?(power[k-2]+power[k+2])*.5f:p;
+                const float estimate=std::min(noise[k],reference*(1.4f+detail));
+                gain=std::sqrt(std::clamp(1-(1.8f+detail*2)*estimate/(p+1.e-12f),.024f,1.f));
+            } else {
+                // Estimate late diffuse energy from each band's preceding peak.
+                // Sustained bins and fresh onsets pass at unity.
+                const float previous=tail[k];
+                tail[k]=std::max(p,previous*tailDecay);
+                const float ratio=p/(previous+1.e-12f);
+                gain=.12f+.88f*std::clamp(ratio/(.36f+.34f*detail),0.f,1.f);
+            }
+            smooth[k]+=(gain-smooth[k])*(gain>smooth[k]?.73f:.32f);
+        }
+        for(int c=0;c<channels;++c) {
+            for(int k=0;k<bins;++k) spec[c][k]*=smooth[k];
+            fft.ifft(spec[c].data(),time.data());
+            for(int i=0;i<size;++i) overlap[c][(pos+i)%size]+=time[i]*window[i]*(.5f/size);
+        }
+    }
+    Mode mode;
+    signalsmith::linear::SimpleRealFFT<float> fft;
+    std::array<std::array<float,size>,2> input{},overlap{};
+    std::array<std::array<std::complex<float>,bins>,2> spec{};
+    std::array<float,size> window{},time{};
+    std::array<float,bins> noise{},tail{},smooth{};
+    int pos=0;
+    float tailDecay=0,learn=0,slowLearn=0;
+};
+}
