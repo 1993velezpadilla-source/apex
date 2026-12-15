@@ -12,10 +12,15 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${core}/DAW_Core
 add_subdirectory("${JUCE_ROOT}" JUCE)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 add_subdirectory("${core}/Dependencies/AudioImportCodecs" codecs)
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/ProjectDocuments.plist" documents)
+set(apple_documents "${CMAKE_CURRENT_SOURCE_DIR}/ProjectDocuments.plist")
 juce_add_gui_app(APEX PRODUCT_NAME APEX COMPANY_NAME Xziel BUNDLE_ID com.xziel.apex
     MICROPHONE_PERMISSION_ENABLED TRUE MICROPHONE_PERMISSION_TEXT "APEX uses the microphone to record audio tracks."
-    TARGETED_DEVICE_FAMILY "1,2" FILE_SHARING_ENABLED TRUE PLIST_TO_MERGE "${documents}")
+    TARGETED_DEVICE_FAMILY "1,2" FILE_SHARING_ENABLED TRUE)
+# Merge after JUCE creates the SDK-specific template, before Xcode's plist processing and signing.
+get_target_property(bundle_plist APEX MACOSX_BUNDLE_INFO_PLIST)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${apple_documents}" "${CMAKE_CURRENT_SOURCE_DIR}/project_bundle.py")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/project_bundle.py"
+    merge "${bundle_plist}" "${apple_documents}" COMMAND_ERROR_IS_FATAL ANY)
 juce_generate_juce_header(APEX)
 target_sources(APEX PRIVATE ${sources})
 target_compile_features(APEX PRIVATE cxx_std_17)
