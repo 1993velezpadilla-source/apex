@@ -138,6 +138,7 @@ jobs:
           fi
           generator=$(find /tmp/apex-juce-host -name Projucer -type f | head -1)
           probe='My DAW/DAW_Core/Tests/ProjectMobile'
+          cp "$probe/AndroidTransfer.jucer.in" "$probe/AndroidTransfer.jucer"
           xvfb-run -a "$generator" --resave "$probe/AndroidTransfer.jucer"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "ndk;26.3.11579264"
           mkdir -p ~/.android
