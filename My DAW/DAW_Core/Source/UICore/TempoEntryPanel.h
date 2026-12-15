@@ -60,7 +60,7 @@ public:
         g.drawText("Tempo", 12, 4, 80, 29, juce::Justification::centredLeft);
         g.setFont(12.f);
         g.setColour(juce::Colour(0xffc1bdc9));
-        g.drawText("20–999 BPM", 90, 4, getWidth()-102, 29, juce::Justification::centredRight);
+        g.drawText("20 - 999 BPM", 90, 4, getWidth()-102, 29, juce::Justification::centredRight);
     }
 
     void tapAt(double now)
