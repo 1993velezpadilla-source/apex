@@ -2623,6 +2623,7 @@ MainComponent::MainComponent()
                                                   DAW::TrackID selectedTrackId,
                                                   DAW::SamplePosition insertPosition)
     {
+        const juce::Component::SafePointer<MainComponent> safe(this);
         const auto sampleRate = appCore_.getCurrentSampleRate() > 0.0
             ? appCore_.getCurrentSampleRate() : 44100.0;
         DAW::CommandManager::getInstance().execute(
@@ -2635,7 +2636,7 @@ MainComponent::MainComponent()
                 insertPosition,
                 sampleRate,
                 std::move(preparedAudio),
-                [safe = juce::Component::SafePointer<MainComponent>(this)](const DAW::Clip& clip, const DAW::Track& track,
+                [safe](const DAW::Clip& clip, const DAW::Track& track,
                         const DAW::AudioFileManager::PreparedAudio& prepared) {
                     if (!safe || track.getQuickRoleId() != "instrumental_beat") return;
                     const auto id = clip.getID();
