@@ -87,5 +87,11 @@ void testAutoKeyAndSpace(const juce::File& folder) {
     reverb.floatAt(10).setValueNotifyingHost(.5f);
     juce::MessageManager::getInstance()->runDispatchLoopUntil(1500);
     saveFrame(*echoes,folder,"BubblegumDelay");saveFrame(*tail,folder,"Reverie");
+    for(const auto size:{juce::Point<int>{360,680},{740,340}}) {
+        for(auto* effect:{echoes.get(),tail.get()}) {
+            effect->setSize(size.x,size.y);
+            saveFrame(*effect,folder,juce::String(effect==echoes.get()?"BubblegumDelay-":"Reverie-")+juce::String(size.x));
+        }
+    }
     std::cout<<"Auto Key stereo detection, explicit send, recall and automated stereo response plots PASS\n";
 }

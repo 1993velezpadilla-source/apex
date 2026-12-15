@@ -1,15 +1,14 @@
 #pragma once
-// Original APEX Bubblegum GUI: dark glass + magenta/teal; no Waves assets.
 #include <JuceHeader.h>
 #include "../AnalysisCore/ApexResponsePreview.h"
 #include "ApexBubblegumDelayProcessor.h"
-#include "../PluginHostCore/ApexSpaceLookAndFeel.h"
+#include "../PluginHostCore/ApexInstrumentEffectLook.h"
 #include <array>
 #include <cmath>
 
 namespace APEX::Delay
 {
-using DelayLookAndFeel = APEX::SpaceUI::LookAndFeel;
+using DelayLookAndFeel = APEX::SpaceUI::InstrumentEffectLook;
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -85,31 +84,30 @@ public:
     void paint(juce::Graphics& g) override
     {
         using namespace APEX::SpaceUI;
-        header(g,{0,0,getWidth(),48},"Bubblegum Delay");
-        surface(g,visual_);
+        skin_.heading(g,{0,0,getWidth(),48},"Bubblegum Delay");
+        skin_.screen(g,visual_);
         const auto ms=processor_.getEffectiveDelayMsForDisplay();
         auto a=visual_.reduced(12,5);
         auto left=a.removeFromLeft(std::min(170,a.getWidth()*2/3));
-        if(visual_.getHeight()>=58)text(g,"ECHO TIME",left.removeFromTop(14),9,muted());
+        if(visual_.getHeight()>=58)text(g,"ECHO TIME",left.removeFromTop(14),9,skin_.paper.withAlpha(.78f));
         text(g,juce::String(ms,1)+" ms",left.removeFromTop(30),visual_.getHeight()<58?19.f:25.f);
         if(left.getHeight()>=14)
         {
             const auto source=processor_.getParameterAt(SyncMode).getUnits();
             const double bpm=source==2?processor_.getParameterAt(ManualBpm).getUnits()
                                       :processor_.getHostTempoForDisplay();
-            text(g,source==0?juce::String("Free time"):juce::String(bpm,1)+" BPM",left.withHeight(14),10,muted());
+            text(g,source==0?juce::String("Free time"):juce::String(bpm,1)+" BPM",left.withHeight(14),10,skin_.paper.withAlpha(.78f));
         }
         if (a.getHeight() >= 40) {
             auto caption = a.removeFromTop(14);
-            text(g,"STEREO ECHO RESPONSE",caption,9,muted());
+            text(g,"STEREO ECHO RESPONSE",caption,9,skin_.paper.withAlpha(.78f));
         }
         if (response.seconds > 0 && a.getHeight() >= 36)
-            text(g,juce::String(response.seconds,1)+" s",a.removeFromBottom(12),9,muted(),juce::Justification::centredRight);
-        Analysis::ResponsePreview::draw(g,a.toFloat(),response);
-        surface(g,bank_);
+            text(g,juce::String(response.seconds,1)+" s",a.removeFromBottom(12),9,skin_.paper.withAlpha(.78f),juce::Justification::centredRight);
+        Analysis::ResponsePreview::draw(g,a.toFloat(),response,skin_.trace,skin_.paper);
         static constexpr const char* labels[]{"TIME","FEEDBACK","MOD DEPTH","MOD RATE",
             "HIGH PASS","LOW PASS","MIX","OUTPUT","BPM"};
-        for(int i=0;i<9;++i)dialLabel(g,knobs_[i],labels[i]);
+        for(int i=0;i<9;++i)skin_.caption(g,knobs_[i],labels[i]);
     }
     void resized() override
     {
@@ -205,7 +203,7 @@ private:
             if(needGesture) p.endChangeGesture();
             showValue(target);
         };
-        APEX::SpaceUI::styleDial(s);
+        skin_.prepareDial(s);
         s.setDoubleClickReturnValue(true,p.getUnits());
         addAndMakeVisible(s);
     }
@@ -349,7 +347,7 @@ private:
         }
     }
     Processor& processor_;
-    DelayLookAndFeel skin_;
+    DelayLookAndFeel skin_{APEX::SpaceUI::delayFinish};
     std::array<juce::Slider,9> knobs_;
     std::array<bool,9> dragging_ {};
     std::array<int,9> dragTarget_ {};

@@ -7,11 +7,11 @@
 #include <algorithm>
 #include <cmath>
 #include "ApexReverieProcessor.h"
-#include "../PluginHostCore/ApexSpaceLookAndFeel.h"
+#include "../PluginHostCore/ApexInstrumentEffectLook.h"
 
 namespace APEX::Reverie
 {
-using ReverieLookAndFeel = APEX::SpaceUI::LookAndFeel;
+using ReverieLookAndFeel = APEX::SpaceUI::InstrumentEffectLook;
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -111,7 +111,7 @@ public:
                 if(entry)p.endChangeGesture();
                 repaint(visual_);
             };
-            APEX::SpaceUI::styleDial(knob);
+            look_.prepareDial(knob);
             knob.setDoubleClickReturnValue(true,knob.getValue());
             addAndMakeVisible(knob);
             auto& label=labels_[static_cast<size_t>(i)];
@@ -135,19 +135,18 @@ public:
     void paint(juce::Graphics& g) override
     {
         using namespace APEX::SpaceUI;
-        header(g,{0,0,getWidth(),getHeight()<360?40:48},"Reverie");
-        text(g,"SPACE",mode_.getBounds().withHeight(16).translated(0,-17),10,muted());
-        text(g,"COLOR",era_.getBounds().withHeight(16).translated(0,-17),10,muted());
-        surface(g,visual_);
+        look_.heading(g,{0,0,getWidth(),getHeight()<360?40:48},"Reverie");
+        text(g,"SPACE",mode_.getBounds().withHeight(16).translated(0,-17),10,look_.ink);
+        text(g,"COLOR",era_.getBounds().withHeight(16).translated(0,-17),10,look_.ink);
+        look_.screen(g,visual_);
         auto plot=visual_.reduced(12,5);
         if(plot.getHeight()>44) {
             auto legend=plot.removeFromTop(16);
             auto duration=legend.removeFromRight(75);
-            text(g,"STEREO TAIL RESPONSE",legend,10,muted());
-            if(response.seconds>0) text(g,juce::String(response.seconds,1)+" s",duration,10,muted(),juce::Justification::centredRight);
+            text(g,"STEREO TAIL RESPONSE",legend,10,look_.paper.withAlpha(.78f));
+            if(response.seconds>0) text(g,juce::String(response.seconds,1)+" s",duration,10,look_.paper.withAlpha(.78f),juce::Justification::centredRight);
         }
-        Analysis::ResponsePreview::draw(g,plot.toFloat(),response);
-        surface(g,bank_);
+        Analysis::ResponsePreview::draw(g,plot.toFloat(),response,look_.trace,look_.paper);
     }
     void resized() override
     {
@@ -173,7 +172,7 @@ public:
             auto& label=labels_[i];
             label.setBounds(knobs_[i].getBounds().withHeight(16).translated(0,-17));
             label.setFont(juce::FontOptions(10.f));
-            label.setColour(juce::Label::textColourId,APEX::SpaceUI::muted());
+            label.setColour(juce::Label::textColourId,look_.ink);
         }
     }
 
@@ -219,7 +218,7 @@ private:
     std::array<float,Processor::kParameterCount> lastValues{};
     bool requested=false;
     Processor& processor_;
-    ReverieLookAndFeel look_;
+    ReverieLookAndFeel look_{APEX::SpaceUI::roomFinish};
     APEX::SpaceUI::Choice mode_,era_;
     juce::ToggleButton bypass_;
     std::array<juce::Slider,10> knobs_{};

@@ -54,15 +54,16 @@ public:
             }
         }
     }
-    static void draw(juce::Graphics& g,juce::Rectangle<float> a,const Frame& f) {
+    static void draw(juce::Graphics& g,juce::Rectangle<float> a,const Frame& f,
+                     juce::Colour leftInk,juce::Colour rightInk) {
         if(a.getWidth()<8 || a.getHeight()<5) return;
         const float middle=a.getCentreY();
-        g.setColour(juce::Colour(0xff44394e));
+        g.setColour(rightInk.withAlpha(.15f));
         g.drawHorizontalLine(int(middle),a.getX(),a.getRight());
         for(int i=1;i<4;++i)
             g.drawVerticalLine(int(a.getX()+i*a.getWidth()/4),a.getY(),a.getBottom());
         for(int ch=0;ch<2;++ch) {
-            const auto colour=juce::Colour(ch==0?0xffef67b5:0xff91bcff);
+            const auto colour=ch==0?leftInk:rightInk;
             const auto& peaks=ch==0?f.left:f.right;
             juce::Path path;
             for(int i=0;i<points;++i) {
