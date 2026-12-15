@@ -1,6 +1,32 @@
 // Built as Objective-C++ only in the iPhone/iPad application target.
 #import <UIKit/UIKit.h>
 
+// The system may freeze the app after returning from its background callback.
+// Keep a finite UIKit execution grant through autosave publication and indexing.
+static std::shared_ptr<void> beginAutosaveBackgroundTask()
+{
+    struct Grant
+    {
+        UIBackgroundTaskIdentifier id = UIBackgroundTaskInvalid;
+        void end()
+        {
+            if (id != UIBackgroundTaskInvalid)
+            {
+                const auto completed = id;
+                id = UIBackgroundTaskInvalid;
+                [[UIApplication sharedApplication] endBackgroundTask:completed];
+            }
+        }
+        ~Grant() { end(); }
+    };
+    auto grant = std::make_shared<Grant>();
+    std::weak_ptr<Grant> weak(grant);
+    grant->id = [[UIApplication sharedApplication] beginBackgroundTaskWithName:@"APEX Autosave"
+        expirationHandler:^{ if (auto active = weak.lock()) active->end(); }];
+    return grant;
+}
+
+
 @interface ApexFilesDelegate : UIResponder <UIApplicationDelegate>
 {
     NSObject<UIApplicationDelegate>* juceDelegate;

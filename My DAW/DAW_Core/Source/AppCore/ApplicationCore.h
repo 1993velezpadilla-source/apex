@@ -165,8 +165,7 @@ public:
     /** Mark project dirty for autosave (call from any subsystem event on message thread). */
     void markProjectDirty(const juce::String& reason)
     {
-        if (autosaveManager_) autosaveManager_->markDirty(reason);
-        if (projectManager_)  projectManager_->markDirty();
+        if (projectManager_) projectManager_->markDirty(reason);
     }
 
     /** Call after a successful manual Save to clear userDirty and status. */
@@ -184,6 +183,13 @@ public:
         native plugin, THEN show the existing autosave recovery dialog. */
     void checkAndShowRecoveryPromptIfNeeded(juce::Component* parent);
     void showAutosaveRecoveryPromptIfNeeded();
+    std::function<void(const juce::File&, bool)> openRecoveryDocument;
+    void adoptRecoveredProject(const juce::File& file)
+    {
+        isRecoveredProject_ = true;
+        if (recoverySession_) recoverySession_->updateCurrentProject({}, file, true);
+        markProjectDirty("recovered_project");
+    }
 
     /** Rebuild and publish the FolderBus mute/solo snapshot. Call after any mute/solo/topology change. */
     void rebuildFolderBusSnapshot()

@@ -72,7 +72,13 @@ public:
     {
         if (lyrics_ != lyrics) { lyrics_ = lyrics; markDirty(); }
     }
-    void         markDirty()                   { dirty_ = true; }
+    void markDirty(const juce::String& reason = "project_edit")
+    {
+        dirty_ = true;
+        if (onProjectEdited) onProjectEdited(reason);
+    }
+    std::function<void(const juce::String&)> onProjectEdited;
+    void markInitialDocumentClean() noexcept { dirty_ = false; }
 
     /** Optional message-thread-only augmentation for one manual-save snapshot.
      *  The callback runs after the complete state is built and before XML is

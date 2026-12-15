@@ -398,6 +398,10 @@ void ApplicationCore::initialize()
 
     // ── Autosave manager — wire to project manager ────────────────────────────
     autosaveManager_->prepare(*projectManager_, recoverySession_.get());
+    projectManager_->onProjectEdited = [this](const juce::String& reason)
+    {
+        if (autosaveManager_) autosaveManager_->markDirty(reason);
+    };
     appendStartupTrace("initialize.autosave.ready");
 
     // Wire query lambdas so autosave gates poll live state without callbacks
@@ -594,7 +598,8 @@ void ApplicationCore::shutdown()
                 "publication authority was revoked");
         }
     }
-    if (recoverySession_) recoverySession_->markCleanShutdown();
+    if (recoverySession_ && !(autosaveManager_ && autosaveManager_->shouldKeepRecoveryOnShutdown()))
+        recoverySession_->markCleanShutdown();
 
     if (trackManager_)
     {
@@ -1332,18 +1337,17 @@ void ApplicationCore::showAutosaveRecoveryPromptIfNeeded()
 
     // Capture references for callbacks
     auto* pm   = projectManager_.get();
-    auto* asMgr = autosaveManager_.get();
     auto* rec  = crashRecovery_.get();
 
     recoveryDialogWindow_ = CrashRecoveryDialogComponent::showAsync(
         info,
         /* onRecoverAutosave */
-        [this, pm, asMgr](const juce::File& autosaveFile)
+        [this, pm](const juce::File& autosaveFile)
         {
+            if (openRecoveryDocument) { openRecoveryDocument(autosaveFile, true); return; }
             if (pm && pm->loadFromFile(autosaveFile))
             {
-                isRecoveredProject_ = true;
-                if (asMgr) asMgr->markDirty("recovered_project");
+                adoptRecoveredProject(autosaveFile);
                 juce::Logger::writeToLog("[Autosave] Recovered from autosave: "
                                          + autosaveFile.getFullPathName());
             }
@@ -1354,8 +1358,9 @@ void ApplicationCore::showAutosaveRecoveryPromptIfNeeded()
             }
         },
         /* onOpenOriginal */
-        [pm](const juce::File& origFile)
+        [this, pm](const juce::File& origFile)
         {
+            if (openRecoveryDocument) { openRecoveryDocument(origFile, false); return; }
             if (pm && origFile.existsAsFile())
                 if (!pm->loadFromFile(origFile))
                     juce::Logger::writeToLog("[Autosave] Failed to open original project: "
@@ -1427,8 +1432,7 @@ void ApplicationCore::trackAdded(Track* track)
 
     if (trackManager_ == nullptr || !trackManager_->isTopologyMutationActive())
     {
-        if (autosaveManager_) autosaveManager_->markDirty("track_added");
-        if (projectManager_)  projectManager_->markDirty();
+        markProjectDirty("track_added");
     }
 }
 
@@ -1479,8 +1483,7 @@ void ApplicationCore::trackRemoved(const TrackID& trackID)
 
     if (trackManager_ == nullptr || !trackManager_->isTopologyMutationActive())
     {
-        if (autosaveManager_) autosaveManager_->markDirty("track_removed");
-        if (projectManager_)  projectManager_->markDirty();
+        markProjectDirty("track_removed");
     }
 }
 
@@ -1522,8 +1525,7 @@ void ApplicationCore::transportStateChanged()
         {
             autosaveManager_->onRecordingStarted();
             // Also mark dirty so the post-record autosave will fire
-            autosaveManager_->markDirty("recording_started");
-            if (projectManager_) projectManager_->markDirty();
+            markProjectDirty("recording_started");
         }
     }
 
@@ -1582,8 +1584,7 @@ void ApplicationCore::trackPropertyChanged(Track* track)
         return;
 
     // Mark project dirty (track rename, recolor, mute, solo, arm, etc.)
-    if (autosaveManager_) autosaveManager_->markDirty("track_property");
-    if (projectManager_)  projectManager_->markDirty();
+    markProjectDirty("track_property");
 }
 
 void ApplicationCore::prepareToPlay(double sampleRate, int samplesPerBlock)

@@ -63,6 +63,27 @@ jobs:
           name: APEX-Apple-${{ matrix.sdk }}
           path: APEX-*.zip
           if-no-files-found: error
+  mobile-autosave:
+    needs: apple-app
+    if: always() && !cancelled()
+    runs-on: macos-15
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iPhone, iPad]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: APEX-Apple-iphonesimulator
+      - name: Exercise edit, background and relaunch
+        run: |
+          ditto -x -k APEX-iphonesimulator.zip app
+          bundle=$(find app -name '*.app' -print -quit)
+          codesign --force --deep --sign - "$bundle"
+          python3 Apple/test_mobile_autosave.py "$bundle" "${{ matrix.family }}"
+
   mac-audio:
     runs-on: macos-15
     needs: fixtures

@@ -66,6 +66,7 @@ bool AutosaveManagerCore::shutdown()
         publicationAuthority_->revoke();
     writing_.store(false);
 
+    clearSuspensionRequest();
     lastShutdownDrained_ = ioPool_.removeAllJobs(true, shutdownWaitTimeoutMs_);
     if (!lastShutdownDrained_)
     {
@@ -79,6 +80,7 @@ bool AutosaveManagerCore::shutdown()
 void AutosaveManagerCore::setEnabled(bool on)
 {
     enabled_ = on;
+    if (!on) clearSuspensionRequest();
     if (prepared_)
     {
         if (on)  startTimer(intervalSeconds_ * 1000);
@@ -129,9 +131,10 @@ void AutosaveManagerCore::markCleanManualSave()
     // A completed manual save supersedes any older in-flight autosave.
     ++sessionEpoch_;
     userDirty_.store(false);
-    // autosaveDirty_ is intentionally NOT cleared here — the next timer tick
-    // will be a no-op since the manual save already wrote the project.
     autosaveDirty_.store(false);
+    clearSuspensionRequest();
+    if (sessionCore_ && pm_)
+        sessionCore_->updateCurrentProject(pm_->getCurrentProjectFile(), {}, false);
 }
 
 void AutosaveManagerCore::onProjectLoaded()
@@ -141,6 +144,9 @@ void AutosaveManagerCore::onProjectLoaded()
     // A new/restored project is a different recovery session, even if it has
     // the same path or the user has created another unsaved "Untitled" project.
     ++sessionEpoch_;
+    clearSuspensionRequest();
+    if (sessionCore_ && pm_)
+        sessionCore_->updateCurrentProject(pm_->getCurrentProjectFile(), {}, pm_->getCurrentProjectFile() == juce::File());
     dirtyRevision_ = 0;
     userDirty_.store(false);
     autosaveDirty_.store(false);
@@ -160,14 +166,50 @@ void AutosaveManagerCore::onRecordingFinalized()
 {
     recording_.store(false);
     // Trigger immediately if we were dirty
-    if (autosaveDirty_.load())
+    if (enabled_ && autosaveDirty_.load())
         triggerAutosaveNow("recording_finalized");
 }
 
 void AutosaveManagerCore::onExportStarted()      { exporting_.store(true);  }
-void AutosaveManagerCore::onExportFinished()     { exporting_.store(false); }
+void AutosaveManagerCore::onExportFinished()     { exporting_.store(false); trySuspensionCheckpoint(); }
 void AutosaveManagerCore::onPluginScanStarted()  { scanning_.store(true);   }
-void AutosaveManagerCore::onPluginScanFinished() { scanning_.store(false);  }
+void AutosaveManagerCore::onPluginScanFinished() { scanning_.store(false); trySuspensionCheckpoint(); }
+
+void AutosaveManagerCore::applicationSuspended(std::shared_ptr<void> grant)
+{
+    suspended_ = true;
+    if (!prepared_ || !enabled_ || !isAutosaveDirty()) return;
+    executionGrant_ = std::move(grant);
+    suspensionRequest_ = true;
+    trySuspensionCheckpoint();
+}
+
+void AutosaveManagerCore::applicationResumed()
+{
+    suspended_ = false;
+    executionGrant_.reset();
+    trySuspensionCheckpoint();
+}
+
+void AutosaveManagerCore::clearSuspensionRequest()
+{
+    suspensionRequest_ = false;
+    executionGrant_.reset();
+}
+
+void AutosaveManagerCore::trySuspensionCheckpoint()
+{
+    if (!suspensionRequest_) return;
+    if (!enabled_ || !isAutosaveDirty())
+    {
+        clearSuspensionRequest();
+        return;
+    }
+
+    juce::String reason;
+    if (canAutosaveNow(reason))
+        performAutosaveAsync();
+}
 
 void AutosaveManagerCore::triggerAutosaveNow(const juce::String& reason)
 {
@@ -270,6 +312,7 @@ void AutosaveManagerCore::performAutosaveAsync()
         juce::Logger::writeToLog("[Autosave] Snapshot rejected — " + reason);
         if (diagRecordingFinalizedAutosave_.exchange(false))
             logAlways("[APEX-DIAG-CRASH] autosave(recording_finalized) EXIT ok=0");
+        clearSuspensionRequest();
         if (onAutosaveFailed)
             onAutosaveFailed(reason);
         return;
@@ -286,6 +329,15 @@ void AutosaveManagerCore::performAutosaveAsync()
     if (projectName.isEmpty()) projectName = "Untitled";
 
     juce::File autosaveDir;
+   #if JUCE_ANDROID || JUCE_IOS
+    // A Files/document-provider URL may have only a temporary write grant.
+    // Keep recovery in the app container, separate from named documents.
+    const auto group = projectFile != juce::File()
+        ? juce::String::toHexString(projectFile.getFullPathName().hashCode64())
+        : (sessionCore_ ? sessionCore_->getSessionId() : juce::String("Untitled"));
+    autosaveDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                      .getChildFile("APEX/Autosaves").getChildFile(group);
+   #else
     if (projectFile != juce::File() && projectFile.getParentDirectory().isDirectory())
     {
         autosaveDir = projectFile.getParentDirectory().getChildFile(".apex_autosaves");
@@ -298,6 +350,7 @@ void AutosaveManagerCore::performAutosaveAsync()
                           .getChildFile("UnsavedProjectAutosaves");
     }
 
+   #endif
     writing_.store(true);
 
     juce::WeakReference<AutosaveManagerCore> weakThis(this);
@@ -324,6 +377,7 @@ void AutosaveManagerCore::performAutosaveAsync()
             if (self->sessionEpoch_ != snapshotEpoch)
             {
                 self->diagRecordingFinalizedAutosave_.store(false);
+                self->trySuspensionCheckpoint();
                 return;
             }
 
@@ -358,6 +412,10 @@ void AutosaveManagerCore::performAutosaveAsync()
                 if (self->onAutosaveFailed) self->onAutosaveFailed(reason);
             }
 
+            if (success)
+                self->trySuspensionCheckpoint();
+            else
+                self->clearSuspensionRequest();
             if (self->diagRecordingFinalizedAutosave_.exchange(false))
                 logAlways("[APEX-DIAG-CRASH] autosave(recording_finalized) EXIT ok=" + juce::String(success ? 1 : 0));
         });

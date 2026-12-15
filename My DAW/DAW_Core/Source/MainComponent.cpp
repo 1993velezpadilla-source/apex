@@ -1098,6 +1098,17 @@ MainComponent::MainComponent()
     DAW::StartupProgressCore::reach(30);
 
     // ?? Wire autosave status callbacks into UI ????????????????????????????????
+    appCore_.openRecoveryDocument = [this](const juce::File& file, bool recovered)
+    {
+        juce::Component::SafePointer<MainComponent> safe(this);
+        openProjectFileWithOverlay(file, "Session Recovery", [safe, recovered, file](bool loaded)
+        {
+            if (!safe || !loaded || !recovered) return;
+            safe->appCore_.adoptRecoveredProject(file);
+            safe->recoveryBannerVisible_ = true;
+            safe->repaint();
+        });
+    };
     appCore_.getAutosaveManager().onAutosaveSucceeded = [this](const juce::String& timeStr)
     {
         // Message thread - safe to update UI state
@@ -1178,6 +1189,7 @@ MainComponent::MainComponent()
     };
     quitSafetyDialog_->callbacks.onQuitWithoutSaving = [this]
     {
+        appCore_.getAutosaveManager().onProjectLoaded(); // explicitly discard pending recovery
         quitSafetyDialogOpen_ = false;
         if (quitSafetyDialog_) quitSafetyDialog_->setVisible(false);
         juce::JUCEApplication::getInstance()->quit();
@@ -5709,6 +5721,16 @@ MainComponent::MainComponent()
         }
     });
 
+    // The factory tracks form the initial document; user mutations start here.
+    appCore_.getProjectManager().markInitialDocumentClean();
+    appCore_.getAutosaveManager().onProjectLoaded();
+   #if JUCE_IOS && TARGET_OS_SIMULATOR
+    if (juce::SystemStats::getEnvironmentVariable("APEX_AUTOSAVE_TEST_EDIT", {}) == "1")
+    {
+        appCore_.getTrackManager().createTrack("Autosave simulator take");
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("apex-autosave-edit-ready").create();
+    }
+   #endif
     appendMainStartupTrace("ctor.complete");
     DAW::StartupProgressCore::reach(82);
 }
@@ -5723,7 +5745,7 @@ void MainComponent::projectSaved()
     appCore_.notifyManualSave();
 
     // Clear recovery banner on first successful manual save
-    if (recoveryBannerVisible_)
+    if (appCore_.isRecoveredProject() || recoveryBannerVisible_)
     {
         recoveryBannerVisible_ = false;
         appCore_.clearRecoveredFlag();
@@ -5756,6 +5778,11 @@ bool MainComponent::augmentProjectStateForSave(juce::ValueTree& state,
 
 void MainComponent::saveCurrentProject(std::function<void()> afterSave)
 {
+    if (appCore_.isRecoveredProject())
+    {
+        chooseProjectSaveLocation(std::move(afterSave));
+        return;
+    }
     const auto file = appCore_.getProjectManager().getProjectFile();
     if (projectDocumentURL_ && projectDocumentLocalFile_ == file)
     {
@@ -6246,6 +6273,8 @@ void MainComponent::resetCurrentProjectToRawMix()
 
 void MainComponent::projectLoaded()
 {
+    appCore_.clearRecoveredFlag();
+    recoveryBannerVisible_ = false;
     if (songwriter_) songwriter_->load(appCore_.getProjectManager());
     // A playlist panel may refer to clips/tracks from the previous session.
     if (arrangement_) arrangement_->setInlinePlaylistPanel(nullptr, {});
@@ -8830,6 +8859,7 @@ MainComponent::~MainComponent()
     appCore_.getRoutingGraph().removeListener(this);
     appCore_.getTrackManager().removeListener(this);
     appCore_.getTransport().removeListener(this);
+    appCore_.openRecoveryDocument = {};
     appCore_.getAutosaveManager().onAutosaveSucceeded = {};
     appCore_.getAutosaveManager().onAutosaveFailed = {};
     appCore_.setBeforeClipFxProjectReset({});

@@ -877,6 +877,10 @@ private:
 }
 
 //==============================================================================
+#if JUCE_IOS && defined(APEX_IOS_FILES_DELEGATE)
+static std::shared_ptr<void> beginAutosaveBackgroundTask();
+#endif
+
 class DAW_CoreApplication  : public juce::JUCEApplication,
                               private juce::Timer
 {
@@ -1805,6 +1809,26 @@ public:
                     productionManager);
             });
         }
+    }
+
+    void suspended() override
+    {
+        if (mainWindow)
+            if (auto* main = mainWindow->getMainComponent())
+            {
+               #if JUCE_IOS && defined(APEX_IOS_FILES_DELEGATE)
+                main->getAppCore().getAutosaveManager().applicationSuspended(beginAutosaveBackgroundTask());
+               #else
+                main->getAppCore().getAutosaveManager().applicationSuspended();
+               #endif
+            }
+    }
+
+    void resumed() override
+    {
+        if (mainWindow)
+            if (auto* main = mainWindow->getMainComponent())
+                main->getAppCore().getAutosaveManager().applicationResumed();
     }
 
     void shutdown() override

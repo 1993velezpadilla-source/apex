@@ -204,6 +204,28 @@ def main():
                 return root.get("savedAt") and len(root.findall("./Clips/AudioClip")) == 6
             wait(saved, 25, "real Save through the Android document provider")
             exercise(package, "ColdSession", evidence)
+            original = adb("exec-out", "cat", "/sdcard/Download/ColdSession", binary=True)
+            # Add a track through the production command, then leave for Settings.
+            adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_T")
+            adb("shell", "am", "start", "-a", "android.settings.SETTINGS")
+            lock = adb("shell", "find", "/data/user/0/" + package, "-name", "session.lock").splitlines()[0]
+            def checkpoint():
+                project = ET.fromstring(adb("exec-out", "cat", lock, binary=True)).find("SESSION/PROJECT")
+                saved = project.get("latestAutosave") if project is not None else ""
+                if not saved:
+                    return False
+                xml = ET.fromstring(adb("exec-out", "cat", saved, binary=True))
+                return len(xml.findall("./Tracks/Track")) == 11 and len(xml.findall("./Clips/AudioClip")) == 6
+            wait(checkpoint, 20, "the unsaved 11th track and six clips in the background checkpoint")
+            assert original == adb("exec-out", "cat", "/sdcard/Download/ColdSession", binary=True)
+            adb("shell", "am", "force-stop", package)
+            adb("shell", "wm", "user-rotation", "lock", "0")
+            adb("logcat", "-c")
+            adb("shell", "monkey", "-p", package, "1")
+            wait(lambda: tap_node(nodes(), "Recover Autosave"), 90, "Recover Autosave after process death")
+            wait(lambda: "restore=ready tracks=11 clips=6 decoded=6" in projectlog(),
+                 240, "the recovered edit and all six decoded audio clips")
+            print("PASS Android: background autosave, unchanged named document, force-stop and full audio recovery")
     finally:
         try:
             adb("shell", "uiautomator", "dump", "/data/local/tmp/apex-final.xml")

@@ -39,6 +39,8 @@ void RecoverySessionCore::updateCurrentProject(const juce::File& projectFile,
                                                 const juce::File& latestAutosave,
                                                 bool wasUnsavedProject)
 {
+    if (currentProjectFile_ == projectFile && latestAutosaveFile_ == latestAutosave
+        && wasUnsavedProject_ == wasUnsavedProject) return;
     currentProjectFile_  = projectFile;
     latestAutosaveFile_  = latestAutosave;
     wasUnsavedProject_   = wasUnsavedProject;
