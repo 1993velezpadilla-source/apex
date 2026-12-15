@@ -1,0 +1,20 @@
+name: Read transfer build diagnostics
+on:
+  push:
+    branches: [feature/apple-project-transfer-validation]
+    paths: ['.github/workflows/apex-transfer-build-diagnostics.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  read-build-errors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Identify compiler or assertion failures in full Windows validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/152277311722/logs" > "$RUNNER_TEMP/windows.log"
+          grep -iE '(fatal error|error C[0-9]{4}|error LNK|##\[error\]|FAILED!!|test failure|unhandled exception|error MSB)' "$RUNNER_TEMP/windows.log" | cut -c1-1000 | tail -40 || true
+          tail -45 "$RUNNER_TEMP/windows.log" | cut -c1-500
