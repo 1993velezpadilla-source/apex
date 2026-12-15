@@ -134,9 +134,23 @@ def exercise(package, name, evidence):
     screenshot(evidence/(name+"-portrait.png"))
     adb("shell", "wm", "user-rotation", "lock", "1")
     def landscape():
-        w, h = screenshot(evidence/(name+"-landscape.png"))
-        return w > h
-    wait(landscape, 12, "landscape rotation")
+        # WindowManager can rotate the display one frame before JUCE relayout.
+        # In that frame the right half remains pure black. Sample the app area
+        # away from Android's bars to confirm the landscape surface was painted.
+        frame = adb("exec-out", "screencap", binary=True)
+        w, h, _ = struct.unpack_from("<III", frame)
+        if w <= h:
+            return False
+        offset = len(frame) - 4*w*h
+        if offset not in (12, 16):
+            raise RuntimeError("Unexpected raw screencap format")
+        samples = [offset + 4*(y*w+x) for x in range(3*w//4, 9*w//10, 24)
+                   for y in range(h//4, 3*h//4, 24)]
+        return sum(any(frame[i:i+3]) for i in samples) > 0.9*len(samples)
+    rotated_at = time.monotonic()
+    wait(landscape, 12, "APEX repainting the full landscape surface")
+    print(f"{name}: full landscape repaint observed in {time.monotonic()-rotated_at:.2f}s", flush=True)
+    screenshot(evidence/(name+"-landscape.png"))
     wait(lambda: "restore=ready tracks=10 clips=6 decoded=6" in projectlog(),
          480, "all six decoded audio sources and the live project")
     screenshot(evidence/(name+"-ready.png"))
