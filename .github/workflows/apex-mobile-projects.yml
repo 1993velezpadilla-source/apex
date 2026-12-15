@@ -1,0 +1,56 @@
+name: APEX Mobile Projects and Portable Sessions
+on:
+  push:
+    paths:
+      - 'My DAW/DAW_Core/Source/ProjectCore/**'
+      - 'My DAW/DAW_Core/Source/AutomationSequence/**'
+      - 'My DAW/DAW_Core/Source/UICore/ApexMessageDialog.h'
+      - 'My DAW/DAW_Core/Source/UICore/CrashRecoveryDialogComponent*'
+      - 'My DAW/DAW_Core/Tests/ProjectMobile/**'
+      - '.github/workflows/apex-mobile-projects.yml'
+  pull_request:
+    paths:
+      - 'My DAW/DAW_Core/Source/ProjectCore/**'
+      - 'My DAW/DAW_Core/Source/AutomationSequence/**'
+      - 'My DAW/DAW_Core/Source/UICore/ApexMessageDialog.h'
+      - 'My DAW/DAW_Core/Source/UICore/CrashRecoveryDialogComponent*'
+      - 'My DAW/DAW_Core/Tests/ProjectMobile/**'
+      - '.github/workflows/apex-mobile-projects.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: apex-mobile-projects-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  project-ui:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-latest]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux GUI dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxrender-dev libxcomposite-dev xvfb
+      - name: Fetch pinned JUCE
+        run: git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+      - name: Configure production archive and GUI probe
+        shell: bash
+        run: cmake -S 'My DAW/DAW_Core/Tests/ProjectMobile' -B project-mobile-build -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE" -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build project-mobile-build --config Release --parallel 2
+      - name: Run Linux project transfer and GUI regressions
+        if: runner.os == 'Linux'
+        run: xvfb-run -a project-mobile-build/ApexProjectMobile_artefacts/Release/ApexProjectMobile project-mobile-frames
+      - name: Run Windows project transfer and GUI regressions
+        if: runner.os == 'Windows'
+        run: project-mobile-build/ApexProjectMobile_artefacts/Release/ApexProjectMobile.exe project-mobile-frames
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Apex-Project-Mobile-${{ runner.os }}
+          path: project-mobile-frames/*.png
+          if-no-files-found: warn

@@ -133,6 +133,7 @@ public:
    #if JUCE_ANDROID && defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
     void enableAndroidGpuPresentation();
    #endif
+    void openProjectURL(const juce::URL& url) { openProjectDocument(url); }
     MainComponent();
     ~MainComponent() override;
 
@@ -480,6 +481,13 @@ private:
     void beginContinuousTopologyGesture(const juce::String& description);
     void commitContinuousTopologyGesture(const juce::String& description);
     bool saveProjectToFile(const juce::File& file);
+    bool saveProjectToDocument(const juce::URL& url);
+    void openProjectDocument(const juce::URL& url);
+    void exportPortableProject();
+    juce::ThreadPool projectDocumentWorkers_ { 1 };
+    bool projectDocumentBusy_ = false;
+    std::unique_ptr<juce::URL> projectDocumentURL_;
+    juce::File projectDocumentLocalFile_;
     bool augmentProjectStateForSave(juce::ValueTree& state, juce::String& error);
     void refreshBubblegumFeedback();
     void refreshPreFaderStates();

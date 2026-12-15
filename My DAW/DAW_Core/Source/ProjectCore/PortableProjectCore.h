@@ -1,0 +1,193 @@
+#pragma once
+#include <JuceHeader.h>
+#include <map>
+#include <set>
+#include "FilePublicationCore.h"
+#include "ProjectDocumentIO.h"
+#include "StoredZipWriter.h"
+
+namespace DAW
+{
+// .apexzip: a ZIP envelope containing project.dawproj, a versioned manifest,
+// and unmodified media. Plugin identities/state stay in the existing project XML.
+// All work here is non-realtime, on a document worker after GUI state capture.
+struct PortableProjectCore final
+{
+    static constexpr juce::int64 maxExpandedBytes = 2ll * 1024 * 1024 * 1024 - 16 * 1024 * 1024;
+    static constexpr int maxEntries = 20000;
+
+    static juce::String checksum(const juce::File& file)
+    {
+        auto in=file.createInputStream();
+        if (!in) return {};
+        juce::uint64 hash=14695981039346656037ull;
+        std::array<unsigned char,65536> buffer;
+        juce::int64 total=0;
+        for (;;)
+        {
+            const int n=in->read(buffer.data(),(int)buffer.size());
+            if (n<0) return {};
+            if (n==0) break;
+            for (int i=0;i<n;++i) hash=(hash^buffer[(size_t)i])*1099511628211ull;
+            total+=n;
+        }
+        return total==file.getSize() ? juce::String::toHexString((juce::int64)hash) : juce::String();
+    }
+
+    static bool safeName(const juce::String& path)
+    {
+        if (path.isEmpty() || path.startsWithChar('/') || path.containsChar('\\') || path.containsChar(':')) return false;
+        for (const auto& part : juce::StringArray::fromTokens(path, "/", ""))
+            if (part.isEmpty() || part == "." || part == "..") return false;
+        return true;
+    }
+
+    static bool pack(juce::ValueTree state, const juce::File& destination, juce::String& error)
+    {
+        state = state.createCopy();
+        if (!state.hasType("DAWProject")) { error = "Invalid project snapshot."; return false; }
+        if (!destination.getParentDirectory().createDirectory().wasOk())
+        { error = "Could not create export folder."; return false; }
+        juce::ValueTree manifest("APEXPackage");
+        manifest.setProperty("version", 1, nullptr);
+        std::map<juce::String, juce::String> assets;
+        juce::int64 total = 0;
+        std::function<bool(juce::ValueTree)> collect = [&](juce::ValueTree node)
+        {
+            // Includes inactive playlist takes and Vocal Tune source references.
+            if (node.hasProperty("sourceFile"))
+            {
+                const auto path = node.getProperty("sourceFile").toString();
+                if (path.isNotEmpty())
+                {
+                    auto it = assets.find(path);
+                    if (it == assets.end())
+                    {
+                        if (!juce::File::isAbsolutePath(path)) { error = "Unresolved media: " + path; return false; }
+                        juce::File file(path);
+                        if (!file.existsAsFile() || file.getSize() <= 0) { error = "Missing or empty media: " + path; return false; }
+                        total += file.getSize();
+                        if (total > maxExpandedBytes || assets.size() >= maxEntries - 2)
+                        { error = "Project exceeds the portable package size limit."; return false; }
+                        const auto entry = "Media/" + juce::String((int) assets.size()) + "/" + file.getFileName();
+                        it = assets.emplace(path, entry).first;
+                        juce::ValueTree asset("Asset");
+                        asset.setProperty("path", entry, nullptr);
+                        asset.setProperty("size", file.getSize(), nullptr);
+                        const auto hash=checksum(file);
+                        if (hash.isEmpty()) { error="Could not read media: "+path; return false; }
+                        asset.setProperty("checksum",hash,nullptr);
+                        manifest.addChild(asset, -1, nullptr);
+                    }
+                    node.setProperty("sourceFile", it->second, nullptr);
+                }
+            }
+            for (auto child : node) if (!collect(child)) return false;
+            return true;
+        };
+        if (!collect(state)) return false;
+        auto relink = state.getChildWithName("MediaRelink");
+        if (relink.isValid()) state.removeChild(relink, nullptr);
+        auto xml = state.createXml();
+        auto meta = manifest.createXml();
+        const auto projectText=xml->toString();
+        const auto manifestText = meta->toString();
+        juce::TemporaryFile temp(destination);
+        bool written = false;
+        {
+            juce::FileOutputStream out(temp.getFile());
+            StoredZipWriter zip(out);
+            written=out.openedOk();
+            for (const auto& asset:assets)
+                if (written) written=zip.addFile(juce::File(asset.first),asset.second);
+            written=written && zip.addText(projectText,"project.dawproj")
+                && zip.addText(manifestText,"manifest.xml") && zip.finish();
+            out.flush();
+            written = written && out.getStatus().wasOk();
+        }
+        if (!written) { error = "Could not write the portable project."; return false; }
+        // Round-trip the candidate before publication; the temporary workspace
+        // also proves that every media reference can be resolved independently.
+        auto checkFolder = destination.getParentDirectory().getChildFile(".apex-check-" + juce::Uuid().toString());
+        juce::File checked;
+        const bool valid = unpack(temp.getFile(), checkFolder, checked, error);
+        checkFolder.deleteRecursively();
+        return valid && publishFileTransactionally(temp.getFile(), destination, error);
+    }
+
+    static bool unpack(const juce::File& archive, const juce::File& folder,
+                       juce::File& project, juce::String& error)
+    {
+        juce::ZipFile zip(archive);
+        if (zip.getNumEntries() < 2 || zip.getNumEntries() > maxEntries)
+        { error = "Invalid Apex portable project."; return false; }
+        std::set<juce::String> names;
+        juce::int64 total = 0;
+        for (int i = 0; i < zip.getNumEntries(); ++i)
+        {
+            const auto* entry = zip.getEntry(i);
+            if (!entry || !safeName(entry->filename) || entry->isSymbolicLink
+                || !names.insert(entry->filename.toLowerCase()).second || entry->uncompressedSize < 0
+                || entry->uncompressedSize > maxExpandedBytes - total)
+            { error = "The package contains an unsafe or oversized entry."; return false; }
+            total += entry->uncompressedSize;
+        }
+        if (zip.getIndexOfFileName("project.dawproj") < 0 || zip.getIndexOfFileName("manifest.xml") < 0
+            || folder.exists() || !folder.createDirectory().wasOk())
+        { error = "Package is missing its project/manifest, or extraction folder is unavailable."; return false; }
+        auto fail = [&](const juce::String& message) { error = message; folder.deleteRecursively(); return false; };
+        for (int i = 0; i < zip.getNumEntries(); ++i)
+        {
+            const auto* entry = zip.getEntry(i);
+            auto in = std::unique_ptr<juce::InputStream>(zip.createStreamForEntry(i));
+            auto target = folder.getChildFile(entry->filename);
+            if (!in || !target.getParentDirectory().createDirectory().wasOk()) return fail("Could not read a package entry.");
+            bool ok=false;
+            {
+                juce::FileOutputStream out(target);
+                // Bound decompression by the declared size, and reject extra bytes.
+                ok=out.openedOk() && out.writeFromInputStream(*in, entry->uncompressedSize) == entry->uncompressedSize
+                    && in->isExhausted();
+                out.flush();
+                ok=ok && out.getStatus().wasOk();
+            }
+            in.reset();
+            if (!ok) return fail("Package entry is truncated or could not be extracted.");
+        }
+        auto meta = juce::XmlDocument::parse(folder.getChildFile("manifest.xml"));
+        auto xml = juce::XmlDocument::parse(folder.getChildFile("project.dawproj"));
+        if (!meta || !meta->hasTagName("APEXPackage") || meta->getIntAttribute("version") != 1
+            || !xml || !xml->hasTagName("DAWProject")) return fail("Unsupported or invalid package manifest/project.");
+        auto manifest = juce::ValueTree::fromXml(*meta);
+        std::set<juce::String> media;
+        for (auto asset : manifest)
+        {
+            const auto path = asset.getProperty("path").toString();
+            if (!safeName(path) || !path.startsWith("Media/") || !media.insert(path).second
+                || folder.getChildFile(path).getSize() != (juce::int64) asset.getProperty("size")
+                || !folder.getChildFile(path).existsAsFile()
+                || asset.getProperty("checksum").toString().isEmpty()
+                || checksum(folder.getChildFile(path)) != asset.getProperty("checksum").toString()) return fail("Package media does not match its manifest.");
+        }
+        auto state = juce::ValueTree::fromXml(*xml);
+        std::function<bool(juce::ValueTree)> resolve = [&](juce::ValueTree node)
+        {
+            if (node.hasProperty("sourceFile"))
+            {
+                const auto path = node.getProperty("sourceFile").toString();
+                if (path.isNotEmpty())
+                {
+                    if (media.count(path) == 0) return false;
+                    node.setProperty("sourceFile", folder.getChildFile(path).getFullPathName(), nullptr);
+                }
+            }
+            for (auto child : node) if (!resolve(child)) return false;
+            return true;
+        };
+        if (!resolve(state)) return fail("Package contains a media reference outside its manifest.");
+        project = folder.getChildFile(archive.getFileNameWithoutExtension() + ".dawproj");
+        if (!state.createXml()->writeTo(project)) return fail("Could not prepare extracted project.");
+        return true;
+    }
+};
+}

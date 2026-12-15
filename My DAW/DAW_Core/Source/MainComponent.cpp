@@ -28,6 +28,9 @@
 #include "RecordingCore/RecordingInputValidityCore.h"
 #include "UICore/QuickSendPopup.h"
 #include "UICore/MobilePanelGeometry.h"
+#include "ProjectCore/ProjectDocumentIO.h"
+#include "ProjectCore/PortableProjectCore.h"
+#include "UICore/ApexMessageDialog.h"
 #include <set>
 #include <algorithm>
 #include <cstdlib>
@@ -1339,6 +1342,7 @@ MainComponent::MainComponent()
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ImportFiles);
     });
+    menuBar_->setMenuAction("File", "Export to Other Platforms...", [this] { exportPortableProject(); });
     menuBar_->setMenuAction("File", "Export Audio / Stems...", [this]
     {
         showExportAudioDialog();
@@ -2052,13 +2056,16 @@ MainComponent::MainComponent()
             }
         );
 
+       #if JUCE_ANDROID || JUCE_IOS
+        dlgComp->setSize(juce::jmax(240, getWidth() - 16), juce::jmax(240, getHeight() - 64));
+       #endif
         juce::DialogWindow::LaunchOptions opts;
         opts.content.setOwned(dlgComp);
         opts.dialogTitle            = "";
         opts.dialogBackgroundColour = juce::Colour(0xFF18121A);
         opts.useNativeTitleBar      = false;
         opts.resizable              = false;
-        opts.componentToCentreAround = trackList_.get();
+        opts.componentToCentreAround = this;
         createSequenceWindow_ = opts.launchAsync();
     };
     trackList_->hasAutomationData = [this](const DAW::TrackID& id)
@@ -4531,15 +4538,19 @@ MainComponent::MainComponent()
         auto chooser = std::make_shared<juce::FileChooser>(
             "Open Project",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-            "*.dawproj");
+           #if JUCE_ANDROID
+            "*"
+           #else
+            "*.dawproj;*.apexzip;*.zip"
+           #endif
+            );
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [safeThis, chooser](const juce::FileChooser& fc)
             {
                 if (auto* self = safeThis.getComponent())
                 {
-                    auto file = fc.getResult();
-                    if (file.existsAsFile())
-                        self->openProjectFileWithOverlay(file, "Open");
+                    const auto url = fc.getURLResult();
+                    if (!url.isEmpty()) self->openProjectDocument(url);
                 }
             });
     };
@@ -5266,15 +5277,19 @@ MainComponent::MainComponent()
         auto chooser = std::make_shared<juce::FileChooser>(
             "Open Project",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-            "*.dawproj");
+           #if JUCE_ANDROID
+            "*"
+           #else
+            "*.dawproj;*.apexzip;*.zip"
+           #endif
+            );
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [safeThis, chooser](const juce::FileChooser& fc)
             {
                 if (auto* self = safeThis.getComponent())
                 {
-                    auto file = fc.getResult();
-                    if (file.existsAsFile())
-                        self->openProjectFileWithOverlay(file, "Open");
+                    const auto url = fc.getURLResult();
+                    if (!url.isEmpty()) self->openProjectDocument(url);
     appendMainStartupTrace("ctor.complete");
                 }
             });
@@ -5285,7 +5300,10 @@ MainComponent::MainComponent()
         auto& pm = appCore_.getProjectManager();
         if (pm.getProjectFile() != juce::File())
         {
-            saveProjectToFile(pm.getProjectFile());
+            if (projectDocumentURL_ && projectDocumentLocalFile_ == pm.getProjectFile())
+                saveProjectToDocument(*projectDocumentURL_);
+            else
+                saveProjectToFile(pm.getProjectFile());
             return;
         }
         // No file yet - fall through to Save As
@@ -5299,7 +5317,7 @@ MainComponent::MainComponent()
         auto chooser = std::make_shared<juce::FileChooser>(
             "Save Project As",
             currentFile == juce::File()
-                ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Untitled.dawproj")
                 : currentFile,
             "*.dawproj");
         chooser->launchAsync(juce::FileBrowserComponent::saveMode
@@ -5309,12 +5327,15 @@ MainComponent::MainComponent()
             {
                 if (auto* self = safeThis.getComponent())
                 {
-                    auto file = fc.getResult();
-                    if (file == juce::File())
-                        return;
-                    if (file.getFileExtension().isEmpty())
-                        file = file.withFileExtension(".dawproj");
+                    auto url = fc.getURLResult();
+                    if (url.isEmpty()) return;
+                   #if JUCE_ANDROID || JUCE_IOS
+                    self->saveProjectToDocument(url);
+                   #else
+                    auto file = url.getLocalFile();
+                    if (file.getFileExtension().isEmpty()) file = file.withFileExtension(".dawproj");
                     self->saveProjectToFile(file);
+                   #endif
                 }
             });
     });
@@ -5339,7 +5360,7 @@ MainComponent::MainComponent()
                 {
                     auto selectedTrackId = self->appCore_.getState().selectedTrackID.getValue().toString();
                     const auto insertPos = self->appCore_.getTransport().getPosition();
-                   #if JUCE_ANDROID
+                   #if JUCE_ANDROID || JUCE_IOS
                     auto urls = fc.getURLResults();
                     if (urls.isEmpty())
                         return;
@@ -5776,6 +5797,172 @@ bool MainComponent::saveProjectToFile(const juce::File& file)
     return saved;
 }
 
+
+bool MainComponent::saveProjectToDocument(const juce::URL& url)
+{
+    auto& pm = appCore_.getProjectManager();
+    // Same private project path for repeated saves; autosave/recovery always
+    // have a local, reopenable document even when a provider is unavailable.
+    auto local = projectDocumentURL_ && projectDocumentLocalFile_ == pm.getProjectFile()
+        && projectDocumentURL_->toString(false) == url.toString(false)
+        ? projectDocumentLocalFile_ : juce::File();
+    if (local == juce::File())
+    {
+        auto name = DAW::ProjectDocumentIO::name(url);
+        if (name.isEmpty()) name = "Untitled.dawproj";
+        auto folder = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("APEX/Projects").getChildFile(juce::Uuid().toString());
+        if (!folder.createDirectory().wasOk()) return false;
+        local = folder.getChildFile(name).withFileExtension(".dawproj");
+    }
+    const bool saved = pm.saveToFile(local,
+        [this](juce::ValueTree& state, juce::String& error) { return augmentProjectStateForSave(state, error); },
+        [url, local](const juce::File& candidate, juce::String& error)
+        {
+            if (DAW::ProjectDocumentIO::publish(candidate, url, error)) return true;
+            const auto unsent = local.getSiblingFile(local.getFileNameWithoutExtension() + ".unsent.dawproj");
+            if (candidate.copyFileTo(unsent)) error += " Recovery copy: " + unsent.getFullPathName();
+            return false;
+        });
+    if (saved)
+    {
+        projectDocumentURL_ = std::make_unique<juce::URL>(url);
+        projectDocumentLocalFile_ = local;
+    }
+    else
+        DAW::UI::ApexMessageDialog::show(*this, "Project Not Saved", pm.getLastSaveError());
+    return saved;
+}
+
+void MainComponent::openProjectDocument(const juce::URL& url)
+{
+    if (projectDocumentBusy_) return;
+    projectDocumentBusy_ = true;
+    const auto name = DAW::ProjectDocumentIO::name(url);
+    if (loadingOverlay_) loadingOverlay_->showWithProjectName(name);
+    juce::Component::SafePointer<MainComponent> safe(this);
+    projectDocumentWorkers_.addJob([safe, url, name]
+    {
+        juce::File file;
+        juce::String error;
+        auto folder = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("APEX/Projects").getChildFile(juce::Uuid().toString());
+       #if JUCE_ANDROID || JUCE_IOS
+        file = folder.getChildFile(name.isEmpty() ? "Imported.dawproj" : name);
+        if (!DAW::ProjectDocumentIO::importDocument(url, file, error)) file = {};
+       #else
+        file = url.getLocalFile();
+       #endif
+        bool package = false;
+        if (file.existsAsFile())
+        {
+            auto in = file.createInputStream();
+            package = in && in->readByte() == 'P' && in->readByte() == 'K';
+            if (package)
+            {
+                juce::File extracted;
+                if (DAW::PortableProjectCore::unpack(file, folder.getSiblingFile(folder.getFileName()+"-unpacked"), extracted, error))
+                    file = extracted;
+                else file = {};
+            }
+            else if (file.getSize() == 0)
+            { error = "The selected project is empty (0 bytes). Try Recover Previous Session or an autosave."; file = {}; }
+        }
+        else if (error.isEmpty()) error = "The selected project could not be read.";
+        juce::MessageManager::callAsync([safe, url, file, error, package]
+        {
+            if (!safe) return;
+            if (!file.existsAsFile())
+            {
+                safe->projectDocumentBusy_ = false;
+            }
+            if (!file.existsAsFile())
+            {
+                if (safe->loadingOverlay_) safe->loadingOverlay_->dismiss();
+                DAW::UI::ApexMessageDialog::show(*safe, "APEX - Project Not Loaded", error);
+                return;
+            }
+            safe->openProjectFileWithOverlay(file, "Open", [safe, url, file, package](bool loaded)
+            {
+                if (!safe) return;
+                safe->projectDocumentBusy_ = false;
+                if (!loaded) return;
+                safe->projectDocumentURL_.reset();
+               #if JUCE_ANDROID || JUCE_IOS
+                // A transferred archive opens as a new editable local project;
+                // saving must not overwrite the archive with plain XML.
+                if (!package)
+                {
+                    safe->projectDocumentURL_ = std::make_unique<juce::URL>(url);
+                    safe->projectDocumentLocalFile_ = file;
+                }
+               #endif
+            });
+        });
+    });
+}
+
+void MainComponent::exportPortableProject()
+{
+    if (projectDocumentBusy_) return;
+    auto chooser = std::make_shared<juce::FileChooser>("Export to Other Platforms",
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+            .getChildFile(appCore_.getProjectManager().getProjectName() + ".apexzip"), "*.apexzip");
+    juce::Component::SafePointer<MainComponent> safe(this);
+    chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+        | juce::FileBrowserComponent::warnAboutOverwriting, [safe, chooser](const juce::FileChooser& fc)
+    {
+        if (!safe) return;
+        auto url = fc.getURLResult();
+        if (url.isEmpty() || safe->projectDocumentBusy_) return;
+       #if !(JUCE_ANDROID || JUCE_IOS)
+        if (url.getLocalFile().getFileExtension().isEmpty()) url = juce::URL(url.getLocalFile().withFileExtension(".apexzip"));
+       #endif
+        // Capture plugins/model on the control thread; compression and media
+        // I/O use a worker and never touch the live graph.
+        juce::ValueTree snapshot;
+        juce::String error;
+        auto& pm = safe->appCore_.getProjectManager();
+        if (!pm.isProjectStateUsable() || !pm.buildAutosaveValueTree(snapshot, error)
+            || !safe->augmentProjectStateForSave(snapshot, error))
+        {
+            DAW::UI::ApexMessageDialog::show(*safe, "Export Failed", error.isEmpty() ? "Project state is unavailable." : error);
+            return;
+        }
+        safe->projectDocumentBusy_ = true;
+        if (safe->loadingOverlay_) safe->loadingOverlay_->showWithProjectName("Packing project and audio");
+        safe->projectDocumentWorkers_.addJob([safe, snapshot = snapshot.createCopy(), url]
+        {
+            juce::String failure;
+            auto work = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getChildFile("apex-package-" + juce::Uuid().toString());
+            auto file = work.getChildFile("Project.apexzip");
+            bool ok = DAW::PortableProjectCore::pack(snapshot, file, failure);
+            if (ok)
+            {
+               #if JUCE_ANDROID || JUCE_IOS
+                ok = DAW::ProjectDocumentIO::publish(file, url, failure);
+               #else
+                const auto destination = url.getLocalFile();
+                juce::TemporaryFile candidate(destination);
+                ok = file.copyFileTo(candidate.getFile())
+                    && DAW::publishFileTransactionally(candidate.getFile(), destination, failure);
+               #endif
+            }
+            work.deleteRecursively();
+            juce::MessageManager::callAsync([safe, ok, failure]
+            {
+                if (!safe) return;
+                safe->projectDocumentBusy_ = false;
+                if (safe->loadingOverlay_) safe->loadingOverlay_->dismiss();
+                DAW::UI::ApexMessageDialog::show(*safe, ok ? "Project Exported" : "Export Failed",
+                    ok ? "Open the .apexzip file in Apex on the other device. Audio, tracks, automation and plugin settings are included. External plugins must be available on that device."
+                       : failure);
+            });
+        });
+    });
+}
+
 void MainComponent::openProjectFileWithOverlay(const juce::File& file,
                                                const juce::String& failureContext,
                                                std::function<void(bool)> onComplete)
@@ -5826,12 +6013,8 @@ void MainComponent::openProjectFileWithOverlay(const juce::File& file,
                         owner->startupPanel_->setVisible(true);
                         owner->startupPanel_->toFront(false);
                     }
-                    juce::AlertWindow::showMessageBoxAsync(
-                        juce::MessageBoxIconType::WarningIcon,
-                        "APEX — Project Not Loaded",
-                        loadError.isNotEmpty() ? loadError
-                                              : juce::String("Could not restore the project. "
-                                                             "Your current project was not opened."));
+                    DAW::UI::ApexMessageDialog::show(*owner, "APEX - Project Not Loaded",
+                        loadError.isNotEmpty() ? loadError : juce::String("Could not restore the project."));
                 }
             }
 
@@ -8509,6 +8692,7 @@ void MainComponent::enableAndroidGpuPresentation()
 
 MainComponent::~MainComponent()
 {
+    projectDocumentWorkers_.removeAllJobs(true, -1);
     removeMouseListener(&mixerWidthGesture_);
     if (trackList_) trackList_->onRowsRebuilt = {};
     if (mixerPanel_) mixerPanel_->onStripsRebuilt = {};
@@ -9572,6 +9756,10 @@ void MainComponent::paint(juce::Graphics& g)
 
 void MainComponent::resized()
 {
+   #if JUCE_ANDROID || JUCE_IOS
+    if (createSequenceWindow_)
+        createSequenceWindow_->setBounds(getScreenBounds().reduced(8));
+   #endif
     if (songwriter_ && songwriter_->isVisible())
     {
         const auto safe = getLocalBounds().reduced(8).withTrimmedTop(52).withTrimmedBottom(64);

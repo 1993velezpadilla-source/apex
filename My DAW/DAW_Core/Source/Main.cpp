@@ -1082,6 +1082,23 @@ public:
         apexAndroidBootLog ("02 creating fast first-paint Android window");
        #endif
         mainWindow.reset (new MainWindow (getApplicationName()));
+       #if JUCE_WINDOWS
+        const auto executable = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+        juce::WindowsRegistry::setValue("HKEY_CURRENT_USER\\Software\\Classes\\.apexzip\\", "Apex.ProjectPackage");
+        juce::WindowsRegistry::setValue("HKEY_CURRENT_USER\\Software\\Classes\\Apex.ProjectPackage\\", "APEX Portable Project");
+        juce::WindowsRegistry::setValue("HKEY_CURRENT_USER\\Software\\Classes\\Apex.ProjectPackage\\shell\\open\\command\\",
+            "\"" + executable.getFullPathName() + "\" \"%1\"");
+       #endif
+       #if !JUCE_ANDROID
+        for (const auto& arg : processArguments)
+            if (!arg.startsWithChar('-') && juce::File::isAbsolutePath(arg))
+            {
+                const juce::File project(arg);
+                if (project.existsAsFile() && project.hasFileExtension("dawproj;apexzip"))
+                    juce::MessageManager::callAsync([this, project]
+                    { if (mainWindow && mainWindow->getMainComponent()) mainWindow->getMainComponent()->openProjectURL(juce::URL(project)); });
+            }
+       #endif
        #if JUCE_ANDROID
         apexAndroidBootLog ("03 first-paint window created");
         // A full Windows-grade MainComponent may do expensive startup work.

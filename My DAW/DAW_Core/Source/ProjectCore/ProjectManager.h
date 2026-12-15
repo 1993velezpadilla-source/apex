@@ -122,7 +122,8 @@ public:
      *  file remains intact and the candidate is never authoritative.
      */
     bool saveToFile(const juce::File& file,
-                    const SaveStateAugmenter& augmentState)
+                    const SaveStateAugmenter& augmentState,
+                    const std::function<bool(const juce::File&, juce::String&)>& publishDocument = {})
     {
         lastSaveError_.clear();
         if (!projectStateUsable_)
@@ -198,6 +199,9 @@ public:
             if (!createBackup(file, backupError))
                 juce::Logger::writeToLog("[PROJECT] optional backup failed: " + backupError);
         }
+
+        if (publishDocument && !publishDocument(temporary.getFile(), lastSaveError_))
+            return false;
 
         if (!DAW::publishFileTransactionally(temporary.getFile(), file, lastSaveError_))
         {

@@ -1,0 +1,135 @@
+#pragma once
+#include <JuceHeader.h>
+#include <array>
+#include "FilePublicationCore.h"
+
+namespace DAW
+{
+// The URL is retained by value: iOS security bookmarks live inside it.
+// Android document-provider URLs must never be converted to filesystem paths.
+struct ProjectDocumentIO final
+{
+    static std::unique_ptr<juce::InputStream> read(const juce::URL& url)
+    {
+       #if JUCE_ANDROID
+        if (url.getScheme() == "content")
+            return juce::AndroidDocument::fromDocument(url).createInputStream();
+       #endif
+        return url.createInputStream(juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress));
+    }
+
+    static juce::String name(const juce::URL& url)
+    {
+       #if JUCE_ANDROID
+        if (url.getScheme() == "content")
+            return juce::File::createLegalFileName(juce::AndroidDocument::fromDocument(url).getInfo().getName());
+       #endif
+        return juce::File::createLegalFileName(url.getFileName());
+    }
+
+    static bool copy(juce::InputStream& in, juce::OutputStream& out)
+    {
+        const auto length = in.getTotalLength();
+        juce::int64 total = 0;
+        std::array<char, 65536> buffer;
+        for (;;)
+        {
+            const int count = in.read(buffer.data(), (int) buffer.size());
+            if (count < 0) return false;
+            if (count == 0) break;
+            if (!out.write(buffer.data(), (size_t) count)) return false;
+            total += count;
+        }
+        out.flush();
+        return total > 0 && (length <= 0 || total == length);
+    }
+
+    static bool equal(juce::InputStream& a, juce::InputStream& b)
+    {
+        std::array<char, 65536> x, y;
+        for (;;)
+        {
+            const int n = a.read(x.data(), (int) x.size());
+            if (n < 0) return false;
+            int got = 0;
+            while (got < n)
+            {
+                const int count = b.read(y.data() + got, n - got);
+                if (count <= 0) return false;
+                got += count;
+            }
+            if (!std::equal(x.begin(), x.begin() + n, y.begin())) return false;
+            if (n == 0) return b.read(y.data(), 1) == 0;
+        }
+    }
+
+    static bool importDocument(const juce::URL& url, const juce::File& target, juce::String& error)
+    {
+        auto in = read(url);
+        if (!in) { error = "The selected document could not be opened."; return false; }
+        if (!target.getParentDirectory().createDirectory().wasOk())
+        { error = "Could not create the project folder."; return false; }
+        juce::TemporaryFile temp(target);
+        bool ok = false;
+        {
+            juce::FileOutputStream out(temp.getFile());
+            ok = out.openedOk() && copy(*in, out) && out.getStatus().wasOk();
+        }
+        if (!ok) { error = "The selected document is empty or could not be read completely."; return false; }
+        return publishFileTransactionally(temp.getFile(), target, error);
+    }
+
+    static bool publish(const juce::File& source, const juce::URL& url, juce::String& error)
+    {
+        // Providers do not offer atomic rename. Preserve a private rollback copy
+        // before touching an existing document; verify the bytes by reopening it.
+        juce::TemporaryFile backup(".apex-document-backup");
+        bool hadPrevious = false;
+        if (auto previous = read(url))
+        {
+            if (previous->getTotalLength() != 0)
+            {
+                juce::FileOutputStream saved(backup.getFile());
+                if (!saved.openedOk() || !copy(*previous, saved) || saved.getStatus().failed())
+                { error = "Could not preserve the previous document. Save was cancelled."; return false; }
+                hadPrevious = true;
+            }
+        }
+        if (writeAndVerify(source, url)) return true;
+        const bool restored = !hadPrevious || writeAndVerify(backup.getFile(), url);
+        error = restored ? "The document could not be saved completely. The local project copy is retained."
+                         : "The provider rejected save and rollback. The local project copy is retained.";
+        if (!restored)
+        {
+            // Retain rollback data outside TemporaryFile's cleanup path.
+            auto recovery = source.getSiblingFile(source.getFileName() + ".provider-backup");
+            backup.getFile().copyFileTo(recovery);
+            error += " Previous document backup: " + recovery.getFullPathName();
+        }
+        return false;
+    }
+
+private:
+    static bool writeAndVerify(const juce::File& source, const juce::URL& url)
+    {
+        auto in = source.createInputStream();
+        if (!in || source.getSize() <= 0) return false;
+        std::unique_ptr<juce::OutputStream> out;
+       #if JUCE_ANDROID
+        if (url.getScheme() == "content")
+            out = juce::AndroidDocument::fromDocument(url).createOutputStream();
+        else
+       #endif
+            out = url.createOutputStream();
+        if (!out) return false;
+        // FileOutputStream opens at EOF. iOS bookmark wrappers derive from it.
+        if (auto* local = dynamic_cast<juce::FileOutputStream*>(out.get()))
+            if (!local->setPosition(0) || local->truncate().failed()) return false;
+        if (!copy(*in, *out)) return false;
+        out.reset(); // Close the provider descriptor before reopening.
+        in = source.createInputStream();
+        auto check = read(url);
+        return in && check && equal(*in, *check);
+    }
+};
+}

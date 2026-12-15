@@ -1,0 +1,119 @@
+#include "../../Source/ProjectCore/PortableProjectCore.h"
+#include "../../Source/UICore/ApexMessageDialog.h"
+#include "../../Source/UICore/CrashRecoveryDialogComponent.h"
+#include "../../Source/AutomationSequence/AutomationSequenceDialogComponent.h"
+#include <iostream>
+#include <stdexcept>
+
+static int checks=0;
+static void require(bool good,const char* message) { ++checks; if (!good) throw std::runtime_error(message); }
+static void frame(juce::Component& c,const juce::File& folder,const juce::String& name)
+{
+    juce::MemoryOutputStream png;
+    require(juce::PNGImageFormat().writeImageToStream(c.createComponentSnapshot(c.getLocalBounds()),png)
+        && folder.getChildFile(name+".png").replaceWithData(png.getData(),png.getDataSize()),"frame write failed");
+}
+static void archive(const juce::File& root)
+{
+    const auto original=root.getChildFile("original"); original.createDirectory();
+    const auto a=original.getChildFile("a.wav"), b=original.getChildFile("b.wav");
+    require(a.replaceWithText("real-source-a-123")&&b.replaceWithText("real-source-b-456"),"fixture write failed");
+    juce::ValueTree state("DAWProject");state.setProperty("version",10,nullptr);
+    juce::ValueTree clips("Clips"),clip("AudioClip");
+    clip.setProperty("id","clip1",nullptr);clip.setProperty("sourceFile",a.getFullPathName(),nullptr);
+    clip.setProperty("startPosition",(juce::int64)48000,nullptr);
+    juce::ValueTree tune("ApexTuneClipState");tune.setProperty("sourceFile",a.getFullPathName(),nullptr);
+    tune.setProperty("rootNote",6,nullptr);clip.addChild(tune,-1,nullptr);clips.addChild(clip,-1,nullptr);state.addChild(clips,-1,nullptr);
+    juce::ValueTree playlists("Playlists"),take("AudioClip");take.setProperty("sourceFile",b.getFullPathName(),nullptr);
+    playlists.addChild(take,-1,nullptr);state.addChild(playlists,-1,nullptr);
+    juce::ValueTree plugin("PluginChains");plugin.setProperty("data","opaque-plugin-state-ABCD==",nullptr);state.addChild(plugin,-1,nullptr);
+    const auto originalXML=state.toXmlString();
+    auto package=root.getChildFile("Song.apexzip");juce::String error;
+    require(DAW::PortableProjectCore::pack(state,package,error),error.toRawUTF8());
+    require(state.toXmlString()==originalXML,"packing mutated live snapshot");
+    juce::ZipFile zip(package);require(zip.getNumEntries()==4,"duplicate media was not deduplicated");
+    original.deleteRecursively();
+    juce::File project;
+    require(DAW::PortableProjectCore::unpack(package,root.getChildFile("device2"),project,error),error.toRawUTF8());
+    auto xml=juce::XmlDocument::parse(project);require(xml!=nullptr,"extracted project not readable");
+    auto restored=juce::ValueTree::fromXml(*xml);
+    auto restoredClip=restored.getChildWithName("Clips").getChild(0);
+    require(juce::File(restoredClip.getProperty("sourceFile").toString()).loadFileAsString()=="real-source-a-123","media failed after original removed");
+    require(restoredClip.getProperty("startPosition")==clip.getProperty("startPosition"),"clip timing lost");
+    require(restoredClip.getChild(0).getProperty("sourceFile")==restoredClip.getProperty("sourceFile"),"tune source not relocated");
+    require(restored.getChildWithName("PluginChains").toXmlString()==plugin.toXmlString(),"opaque plugin state changed");
+    require(juce::File(restored.getChildWithName("Playlists").getChild(0).getProperty("sourceFile").toString()).existsAsFile(),"inactive playlist take missing");
+    const auto prior=package.loadFileAsString();
+    require(!DAW::PortableProjectCore::pack(state,package,error),"missing sources incorrectly exported");
+    require(package.loadFileAsString()==prior,"failed export replaced prior package");
+
+    DAW::FilePublicationCore::injectFailureForTesting(DAW::PublicationFaultPoint::BeforeReplace);
+    require(!DAW::PortableProjectCore::pack(restored,package,error),"publication fault ignored");
+    DAW::FilePublicationCore::clearFailureForTesting();
+    require(package.loadFileAsString()==prior,"publication fault destroyed prior package");
+    juce::ZipFile::Builder corrupt;
+    for (int i=0;i<zip.getNumEntries();++i)
+    {
+        const auto* entry=zip.getEntry(i);
+        if (entry->filename.startsWith("Media/"))
+        {
+            const juce::String replacement="changed-source!!";
+            corrupt.addEntry(new juce::MemoryInputStream(replacement.toRawUTF8(),replacement.getNumBytesAsUTF8(),true),0,entry->filename,juce::Time());
+        }
+        else corrupt.addEntry(zip.createStreamForEntry(i),0,entry->filename,juce::Time());
+    }
+    auto corruptFile=root.getChildFile("corrupt.apexzip");
+    {juce::FileOutputStream out(corruptFile);require(corrupt.writeToStream(out,nullptr),"corrupt fixture write failed");}
+    require(!DAW::PortableProjectCore::unpack(corruptFile,root.getChildFile("corrupt-unpack"),project,error),"modified media accepted");
+    require(!root.getChildFile("corrupt-unpack").exists(),"failed extraction was not cleaned up");
+
+    for (const auto& name : {"../escape","/absolute","Media/../../escape","C:/outside","Media\\outside"})
+        require(!DAW::PortableProjectCore::safeName(name),"unsafe entry accepted");
+    juce::ZipFile::Builder bad;
+    const juce::String evil="bad";
+    bad.addEntry(new juce::MemoryInputStream(evil.toRawUTF8(),3,true),0,"../escape",juce::Time());
+    bad.addEntry(new juce::MemoryInputStream(evil.toRawUTF8(),3,true),0,"project.dawproj",juce::Time());
+    const auto badFile=root.getChildFile("bad.zip");
+    {juce::FileOutputStream out(badFile);require(bad.writeToStream(out,nullptr),"bad fixture failed");}
+    require(!DAW::PortableProjectCore::unpack(badFile,root.getChildFile("unsafe"),project,error),"zip traversal accepted");
+    require(!root.getChildFile("escape").exists(),"zip escaped extraction folder");
+    auto copy=root.getChildFile("provider-copy.apexzip");
+    require(DAW::ProjectDocumentIO::importDocument(juce::URL(package),copy,error),"document copy failed");
+    auto first=package.createInputStream(),second=copy.createInputStream();
+    require(first&&second&&DAW::ProjectDocumentIO::equal(*first,*second),"provider copy bytes changed");
+    require(DAW::ProjectDocumentIO::publish(package,juce::URL(copy),error),error.toRawUTF8());
+    auto shortFile=root.getChildFile("short.xml");shortFile.replaceWithText("<DAWProject/>");
+    require(DAW::ProjectDocumentIO::publish(shortFile,juce::URL(copy),error),error.toRawUTF8());
+    require(copy.loadFileAsString()=="<DAWProject/>","shorter save retained old tail bytes");
+    auto empty=root.getChildFile("empty.dawproj");empty.create();
+    require(!DAW::ProjectDocumentIO::importDocument(juce::URL(empty),root.getChildFile("empty-copy"),error),"empty project imported");
+}
+static void ui(const juce::File& frames)
+{
+    for (auto size : {juce::Point<int>(360,680),{393,735},{740,340},{880,660}})
+    {
+        const auto suffix=juce::String(size.x)+"x"+juce::String(size.y);
+        DAW::UI::ApexMessageDialog confirm("Clear Current Automation","Delete automation for the current target only?","Delete","Cancel",{});
+        confirm.setSize(size.x,size.y);
+        for(auto* c:confirm.getChildren())require(confirm.getLocalBounds().contains(c->getBounds()),"confirmation child offscreen");
+        frame(confirm,frames,"automation-"+suffix);
+        DAW::RecoveryInfo info;info.wasUnsavedProject=true;info.autosaveTime=juce::Time::getCurrentTime();
+        DAW::CrashRecoveryDialogComponent recovery(info);recovery.setSize(size.x-24,juce::jmin(430,size.y-60));
+        frame(recovery,frames,"recovery-"+suffix);
+        APEX::AutomationSeq::AutomationSequenceDialogComponent sequence({}, {}, {}, {});
+        sequence.setSize(size.x-16,size.y-64);
+        frame(sequence,frames,"sequence-"+suffix);
+        // Rotation uses the same instance and preserves controls/parameters.
+        sequence.setSize(740,340);sequence.setSize(size.x-16,size.y-64);
+        for(auto* c:sequence.getChildren())
+            if(c->isVisible())require(c->getWidth()>0 && c->getHeight()>0 && sequence.getLocalBounds().contains(c->getBounds()),"sequence control offscreen or collapsed");
+    }
+}
+int main(int argc,char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto root=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("apex-mobile-test-"+juce::Uuid().toString());root.createDirectory();
+    const auto frames=argc>1?juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]):root.getChildFile("frames");frames.createDirectory();
+    try {archive(root);ui(frames);std::cout<<"PASS "<<checks<<" checks\n";root.deleteRecursively();return 0;}
+    catch(const std::exception& e){std::cerr<<"FAIL after "<<checks<<": "<<e.what()<<"\n";return 1;}
+}

@@ -858,7 +858,13 @@ public:
 
             Track* targetTrack = nullptr;
             const int trackIdx = baseTrackIdx + destinationOffset;
-            if (trackIdx < trackManager_.getNumTracks())
+            // A batch creates one new track per source; existing music is never
+            // reused merely because a track happens to occupy the next row.
+            if (files_.size() == 1 && selectedTrackId_.isNotEmpty()
+                && trackIdx < trackManager_.getNumTracks()
+                && trackManager_.getTrack(trackIdx)->getID() == selectedTrackId_
+                && !trackManager_.getTrack(trackIdx)->isMaster()
+                && trackManager_.getTrack(trackIdx)->getRole() != TrackRole::FolderBus)
             {
                 targetTrack = trackManager_.getTrack(trackIdx);
             }

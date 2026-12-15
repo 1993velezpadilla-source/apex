@@ -1171,6 +1171,37 @@ public:
             expectEquals(destination.loadFileAsString(), oldContent);
         }
 
+
+        beginTest("document publication failure preserves canonical project and dirty state");
+        {
+            testProjectState="PROVIDER_NEW";
+            ScopedPersistenceDirectory files("provider_save_failure");
+            const auto destination=files.directory.getChildFile("project.dawproj");
+            const juce::String previous="<DAWProject state=\"PROVIDER_OLD\"/>";
+            expect(destination.replaceWithText(previous));
+            DAW::ProjectManager manager;
+            manager.markDirty();
+            int calls=0;
+            expect(!manager.saveToFile(destination, {}, [&](const juce::File& candidate,juce::String& error)
+            {
+                ++calls;
+                expect(juce::XmlDocument::parse(candidate)!=nullptr,"provider must receive a closed, parseable candidate");
+                expectEquals(destination.loadFileAsString(),previous,"canonical file changed before provider accepted");
+                error="provider rejected write";
+                return false;
+            }));
+            expectEquals(calls,1);
+            expect(manager.isDirty());
+            expect(manager.getProjectFile()==juce::File());
+            expectEquals(destination.loadFileAsString(),previous);
+            expectEquals(manager.getLastSaveError(),juce::String("provider rejected write"));
+            expect(manager.saveToFile(destination, {}, [&](const juce::File& candidate,juce::String&)
+            { ++calls;return juce::XmlDocument::parse(candidate)!=nullptr; }));
+            expectEquals(calls,2);
+            expect(!manager.isDirty());
+            expect(manager.getProjectFile()==destination);
+        }
+
         beginTest("MainComponent delegates augmentation before transactional publication");
         {
             const auto cwd = juce::File::getCurrentWorkingDirectory();

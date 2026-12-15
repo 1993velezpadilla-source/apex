@@ -1,4 +1,5 @@
 #pragma once
+#include "ApexMessageDialog.h"
 #include <JuceHeader.h>
 #include <cmath>
 #include <climits>
@@ -1952,15 +1953,9 @@ private:
         clearCurrentItem.action = [safeThis, activeParamId]
         {
             if (!safeThis) return;
-            auto options = juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::WarningIcon)
-                .withTitle("Clear Current Automation")
-                .withMessage("Delete automation for the current target only?")
-                .withButton("Delete")
-                .withButton("Cancel")
-                .withAssociatedComponent(safeThis.getComponent());
-
-            juce::AlertWindow::showAsync(options, [safeThis, activeParamId](int result)
+            DAW::UI::ApexMessageDialog::show(*safeThis, "Clear Current Automation",
+                "Delete automation for the current target only?", "Delete", "Cancel",
+                [safeThis, activeParamId](int result)
             {
                 if (safeThis && result == 1 && safeThis->onAutomationTargetClearRequested)
                     safeThis->onAutomationTargetClearRequested(safeThis->track_.getID(), activeParamId);
