@@ -134,7 +134,10 @@ void AutosaveManagerCore::markCleanManualSave()
     autosaveDirty_.store(false);
     clearSuspensionRequest();
     if (sessionCore_ && pm_)
+    {
         sessionCore_->updateCurrentProject(pm_->getCurrentProjectFile(), {}, false);
+        sessionCore_->dismissPreviousRecovery();
+    }
 }
 
 void AutosaveManagerCore::onProjectLoaded()
@@ -326,6 +329,9 @@ void AutosaveManagerCore::performAutosaveAsync()
     // Determine target directory
     auto projectFile = pm_->getCurrentProjectFile();
     auto projectName = pm_->getProjectName();
+    if (projectName.endsWithIgnoreCase(".autosave.latest"))
+        projectName = projectName.upToLastOccurrenceOf(".autosave.latest", false, true);
+    projectName = juce::File::createLegalFileName(projectName);
     if (projectName.isEmpty()) projectName = "Untitled";
 
     juce::File autosaveDir;

@@ -28,8 +28,15 @@ void RecoverySessionCore::startSession(const juce::String& appVersion)
     if (lockFile.existsAsFile())
     {
         auto prev = lockFile.getSiblingFile("session.lock.previous");
-        prev.deleteFile();
-        lockFile.moveFileTo(prev);
+        // A relaunch can be killed before the recovery dialog is answered.
+        // Keep the older usable checkpoint until this session has one of its own.
+        auto xml = juce::XmlDocument::parse(lockFile);
+        auto* session = xml ? xml->getChildByName("SESSION") : nullptr;
+        auto* project = session ? session->getChildByName("PROJECT") : nullptr;
+        const auto candidate = project ? project->getStringAttribute("latestAutosave") : juce::String();
+        if (session && (session->getBoolAttribute("cleanShutdown")
+                        || (candidate.isNotEmpty() && juce::File(candidate).existsAsFile())))
+            lockFile.replaceFileIn(prev);
     }
 
     writeLockFile();

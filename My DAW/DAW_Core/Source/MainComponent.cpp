@@ -5809,6 +5809,12 @@ void MainComponent::chooseProjectSaveLocation(std::function<void()> afterSave)
     auto suggested = currentFile == juce::File()
         ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Untitled.dawproj")
         : currentFile;
+    if (appCore_.isRecoveredProject())
+    {
+        const auto name = currentFile.getFileName().upToLastOccurrenceOf(".autosave.latest.apex", false, true);
+        suggested = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+            .getChildFile((name.isEmpty() ? juce::String("Project") : name) + " (Recovered).dawproj");
+    }
    #if JUCE_IOS
     // Files exports the starting file before delivering the chosen URL.
     // Stage actual current project bytes, including on the first Save As.

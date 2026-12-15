@@ -334,6 +334,34 @@ public:
     {
         juce::ScopedJuceInitialiser_GUI gui;
 
+        beginTest("suspend checkpoints an edit and respects the recording gate");
+        {
+            testProjectState = "edited-before-suspend";
+            ScopedPersistenceDirectory files("manager_suspend");
+            const auto original = files.directory.getChildFile("original.dawproj");
+            DAW::ProjectManager project;
+            DAW::AutosaveManagerCore autosave;
+            expect(prepareManagerForIntegrationTest(project, autosave, original));
+            auto originalBytes = original.loadFileAsString();
+            autosave.setEnabled(true);
+            autosave.applicationSuspended();
+            expect(!autosave.isAutosaveInProgress());
+            autosave.applicationResumed();
+            autosave.onRecordingStarted();
+            autosave.markDirty("recording");
+            const auto observation = std::make_shared<ManagerAutosaveObservation>();
+            installManagerObservation(autosave, observation);
+            auto grant = std::make_shared<int>(1);
+            std::weak_ptr<int> witness = grant;
+            autosave.applicationSuspended(std::move(grant));
+            expect(!autosave.isAutosaveInProgress() && !witness.expired());
+            autosave.onRecordingFinalized();
+            expect(pumpMessageLoopUntil(observation->completed, 5000));
+            expect(witness.expired() && autosave.isUserDirty() && !autosave.isAutosaveDirty());
+            expect(autosave.getLatestAutosaveFile().existsAsFile());
+            expectEquals(original.loadFileAsString(), originalBytes);
+        }
+
         beginTest("real manager path publishes a complete autosave");
         {
             testProjectState = "manager-success";
