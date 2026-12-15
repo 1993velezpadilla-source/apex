@@ -10,6 +10,10 @@ on:
       - 'My DAW/DAW_Core/Source/MainComponent.*'
       - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioImportFormatsCore.cpp'
       - 'My DAW/DAW_Core/Dependencies/AudioImportCodecs/**'
+      - 'My DAW/DAW_Core/Source/ProjectCore/AutosaveManagerCore.*'
+      - 'My DAW/DAW_Core/Source/ProjectCore/RecoverySessionCore.*'
+      - 'My DAW/DAW_Core/Source/ProjectCore/ProjectManagerCore.*'
+      - 'My DAW/DAW_Core/Source/AppCore/ApplicationCore.*'
       - 'My DAW/DAW_Core/Source/ProjectCore/ProjectDocumentIO.h'
       - 'My DAW/DAW_Core/Source/ProjectCore/PortableProjectCore.h'
 concurrency:
@@ -35,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sdk: [macosx, iphonesimulator]
+        sdk: [iphonesimulator, macosx]
     runs-on: macos-15
     timeout-minutes: 120
     steps:
@@ -63,26 +67,14 @@ jobs:
           name: APEX-Apple-${{ matrix.sdk }}
           path: APEX-*.zip
           if-no-files-found: error
-  mobile-autosave:
-    needs: apple-app
-    if: always() && !cancelled()
-    runs-on: macos-15
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        family: [iPhone, iPad]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: APEX-Apple-iphonesimulator
-      - name: Exercise edit, background and relaunch
+      - name: Exercise background autosave and relaunch on iPhone and iPad
+        if: matrix.sdk == 'iphonesimulator'
+        shell: bash
         run: |
-          ditto -x -k APEX-iphonesimulator.zip app
-          bundle=$(find app -name '*.app' -print -quit)
+          bundle=$(python3 Apple/project_bundle.py locate apple-build iphonesimulator Apple/ProjectDocuments.plist)
           codesign --force --deep --sign - "$bundle"
-          python3 Apple/test_mobile_autosave.py "$bundle" "${{ matrix.family }}"
+          python3 Apple/test_mobile_autosave.py "$bundle" iPhone
+          python3 Apple/test_mobile_autosave.py "$bundle" iPad
 
   mac-audio:
     runs-on: macos-15
