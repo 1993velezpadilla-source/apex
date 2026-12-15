@@ -55,6 +55,30 @@ public final class ApexImmersiveActivity extends com.rmsl.juce.JuceActivity {
             applyApexImmersiveMode();
     }
 
+    // Called on the APEX conversion worker. Both extraction and encoding run in this app.
+    public String generateLinkMp3(String url, String directory) {
+        try {
+            com.yausername.youtubedl_android.YoutubeDL extractor =
+                com.yausername.youtubedl_android.YoutubeDL.getInstance();
+            extractor.init(getApplicationContext());
+            com.yausername.ffmpeg.FFmpeg.getInstance().init(getApplicationContext());
+            com.yausername.youtubedl_android.YoutubeDLRequest request =
+                new com.yausername.youtubedl_android.YoutubeDLRequest(url);
+            request.addOption("--no-playlist");
+            request.addOption("--socket-timeout", "25");
+            request.addOption("--retries", "2");
+            request.addOption("-x");
+            request.addOption("--audio-format", "mp3");
+            request.addOption("--audio-quality", "2");
+            request.addOption("-o", directory + "/APEX Audio.%(ext)s");
+            extractor.execute(request);
+            return "";
+        } catch (Exception failure) {
+            android.util.Log.w("APEX", "Link audio conversion failed", failure);
+            return "Could not read audio from this link. Check the connection and whether the media is publicly playable.";
+        }
+    }
+
     private void applyApexImmersiveMode() {
         final View decor = getWindow().getDecorView();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -129,6 +153,10 @@ def main() -> int:
         raise RuntimeError(f"Expected exactly one launcher Activity, found {len(launcher)}")
     activity = launcher[0]
     app = root.find("application")
+    app.set(f"{{{ANDROID_NS}}}extractNativeLibs", "true")
+    if not any(node.get(f"{{{ANDROID_NS}}}name") == "android.permission.INTERNET"
+               for node in root.findall("uses-permission")):
+        ET.SubElement(root, "uses-permission", {f"{{{ANDROID_NS}}}name": "android.permission.INTERNET"})
     app.set(f"{{{ANDROID_NS}}}icon", "@mipmap/apex_launcher")
     app.set(f"{{{ANDROID_NS}}}roundIcon", "@mipmap/apex_launcher")
     # JUCE 8/modern Android Gradle Plugin may omit the manifest's package

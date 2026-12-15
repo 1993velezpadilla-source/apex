@@ -337,6 +337,9 @@ public:
         bubblegumTabBtn_->onClick = [this]() { setCurrentTab(Tab::Bubblegum); };
         workflowTabBtn_->onClick = [this]() { setCurrentTab(Tab::Workflow); };
         shortcutsTabBtn_->onClick = [this]() { setCurrentTab(Tab::Shortcuts); };
+        linkTabBtn_ = std::make_unique<SettingsTabButton>("Link to MP3", SettingsTabButton::Icon::Workflow);
+        addAndMakeVisible(linkTabBtn_.get());
+        linkTabBtn_->onClick = [this] { if (onOpenLinkAudio) onOpenLinkAudio(); };
         aboutTabBtn_->onClick = [this]() { setCurrentTab(Tab::About); };
 
         addAndMakeVisible(generalTabBtn_.get());
@@ -745,7 +748,7 @@ public:
         tabFrame.removeFromTop(6);
         auto bottomTabs = tabFrame.removeFromTop(34);
         const int topW = (topTabs.getWidth() - gap * 2) / 3;
-        const int bottomW = (bottomTabs.getWidth() - gap) / 2;
+        const int bottomW = (bottomTabs.getWidth() - gap * 2) / 3;
 
         generalTabBtn_->setBounds(topTabs.removeFromLeft(topW));
         topTabs.removeFromLeft(gap);
@@ -755,7 +758,9 @@ public:
 
         shortcutsTabBtn_->setBounds(bottomTabs.removeFromLeft(bottomW));
         bottomTabs.removeFromLeft(gap);
-        aboutTabBtn_->setBounds(bottomTabs);
+        aboutTabBtn_->setBounds(bottomTabs.removeFromLeft(bottomW));
+        bottomTabs.removeFromLeft(gap);
+        linkTabBtn_->setBounds(bottomTabs);
 
         auto contentArea = shell.reduced(2, 8);
         contentViewport_.setBounds(contentArea);
@@ -944,6 +949,7 @@ public:
     std::function<void()> onOpenShortcutHelp;
 
     /** Callback fired after Apply button applies a profile (grab focus). */
+    std::function<void()> onOpenLinkAudio;
     std::function<void()> onProfileApplied;
 
     void mouseMove(const juce::MouseEvent&) override { repaint(); }
@@ -1387,7 +1393,7 @@ private:
     std::unique_ptr<juce::TextEditor> searchEditor_;
     juce::String searchQuery_;
     Tab currentTab_ = Tab::General;
-    std::unique_ptr<SettingsTabButton> generalTabBtn_, bubblegumTabBtn_, workflowTabBtn_, shortcutsTabBtn_, aboutTabBtn_;
+    std::unique_ptr<SettingsTabButton> generalTabBtn_, bubblegumTabBtn_, workflowTabBtn_, shortcutsTabBtn_, aboutTabBtn_, linkTabBtn_;
     std::array<bool, (size_t) SectionId::Count> collapsedSections_ {};
 
     // Gamepad

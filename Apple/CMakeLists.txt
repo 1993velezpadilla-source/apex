@@ -32,11 +32,15 @@ target_compile_definitions(APEX PRIVATE DONT_SET_USING_JUCE_NAMESPACE=1 JUCE_WEB
     JUCE_ASIO=0 JUCE_STRICT_REFCOUNTEDPOINTER=1 APEX_ENABLE_PLUGIN_SANDBOX=0
     APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1 APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC=1 APEX_PDC_V2_PRODUCTION_CANDIDATE=1)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    include(LinkAudio.cmake)
     get_filename_component(entry "${core}/Source/Main.cpp" ABSOLUTE)
     set_source_files_properties("${entry}" PROPERTIES LANGUAGE OBJCXX)
     target_compile_definitions(APEX PRIVATE JUCE_PLUGINHOST_VST3=0 APEX_IOS_FILES_DELEGATE=1)
 else()
     target_compile_definitions(APEX PRIVATE JUCE_PLUGINHOST_VST3=1)
+    add_custom_command(TARGET APEX POST_BUILD
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/link_audio/package_tools.py"
+            mac "$<TARGET_BUNDLE_DIR:APEX>/Contents/Resources/LinkTools" VERBATIM)
 endif()
 target_link_libraries(APEX PRIVATE ApexImportOpus juce::juce_audio_utils juce::juce_gui_extra juce::juce_recommended_config_flags)
 

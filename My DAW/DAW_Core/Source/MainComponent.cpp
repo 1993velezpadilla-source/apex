@@ -1,5 +1,6 @@
 #include "PluginHostCore/AndroidPluginFullscreen.h"
 #include "MainComponent.h"
+#include "LinkAudio/Converter.h"
 #include "StartupProgressCore.h"
 #include "KeyBindingCore/GlobalTransportSpaceHook.h"
 #include "AutomationSequence/AutomationSequenceDialogComponent.h"
@@ -1359,6 +1360,13 @@ MainComponent::MainComponent()
     });
 
     // Settings menu wiring
+    linkAudio_.converter = DAW::LinkAudio::convert;
+    addChildComponent(linkAudio_);
+    linkAudio_.onAdd = [this](juce::URL url) { chooseLinkTrack(url); };
+    menuBar_->setMenuAction("Settings", "Link to MP3", [this] {
+        linkAudio_.setVisible(true);
+        linkAudio_.toFront(true);
+    });
     menuBar_->setMenuAction("Settings", "Audio Device...", [this]
     {
         showAudioDevicePanel();
@@ -2603,6 +2611,9 @@ MainComponent::MainComponent()
             trackList_->setScrollOffset(y);
     };
     arrangement_->onLaneLayoutChanged = syncTrackHeaders;
+    addChildComponent(instrumentalAnalysis_);
+    instrumentalAnalysis_.sendKey = [this](int key) { return appCore_.sendAutoKey(key); };
+    instrumentalAnalysis_.applyTempo = [this](double bpm) { appCore_.applyDetectedTempo(bpm); };
     arrangement_->onPreparedAudioImport = [this](juce::Array<juce::File> files,
                                                   std::vector<DAW::AudioFileManager::PreparedAudio> preparedAudio,
                                                   DAW::TrackID selectedTrackId,
@@ -2619,7 +2630,15 @@ MainComponent::MainComponent()
                 std::move(selectedTrackId),
                 insertPosition,
                 sampleRate,
-                std::move(preparedAudio)));
+                std::move(preparedAudio),
+                [safe = juce::Component::SafePointer<MainComponent>(this)](const DAW::Clip& clip, const DAW::Track& track,
+                        const DAW::AudioFileManager::PreparedAudio& prepared) {
+                    if (!safe || track.getQuickRoleId() != "instrumental_beat") return;
+                    const auto id = clip.getID();
+                    safe->linkAudio_.setVisible(false);
+                    safe->instrumentalAnalysis_.analyze(prepared, clip.getName(), safe->analysisWorkers_,
+                        [safe,id] { return safe && safe->appCore_.getClipManager().getClip(id) != nullptr; });
+                }));
         resized();
         if (bubblegumPanel_ && bubblegumPanel_->isVisible())
             bubblegumPanel_->refresh();
@@ -4936,6 +4955,11 @@ MainComponent::MainComponent()
     // Settings panel (floating, hidden by default)
     settingsPanel_ = std::make_unique<DAW::SettingsPanel>();
     appendMainStartupTrace("ctor.settings-panel.created");
+    settingsPanel_->onOpenLinkAudio = [this] {
+        settingsPanel_->setVisible(false);
+        linkAudio_.setVisible(true);
+        linkAudio_.toFront(true);
+    };
     settingsPanel_->setGamepadManager(&appCore_.getGamepadManager());
     settingsPanel_->setInteractionManager(&appCore_.getInteractionManager());
     settingsPanel_->getGamepadToggle()->onClick = [this](bool enabled)
@@ -7844,6 +7868,72 @@ void MainComponent::trackAdded(DAW::Track*)
     cableOverlay_.repaint();
 }
 
+void MainComponent::importLinkOnTrack(const juce::URL& url, const DAW::TrackID& id)
+{
+    if (!arrangement_ || !appCore_.getTrackManager().getTrack(id)) return;
+    const auto position = appCore_.getTransport().getPosition();
+   #if JUCE_ANDROID || JUCE_IOS
+    const bool queued = arrangement_->queueAndroidAudioURLs({url}, id, position);
+   #else
+    const bool queued = arrangement_->queueAudioFilesForImport({url.getLocalFile()}, id, position);
+   #endif
+    if (queued) linkAudio_.setVisible(false);
+    else DAW::UI::ApexMessageDialog::show(*this, "Import audio", "Another import is running. Try again when it finishes.");
+}
+
+void MainComponent::chooseLinkTrack(juce::URL url)
+{
+    using Sheet = DAW::UI::ApexSelectionSheet;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    Sheet::show(linkAudio_, "Add to project", {{1,"Available tracks",{}},{2,"Create new track",{}}},
+        [safe,url](int choice) {
+            if (!safe) return;
+            std::vector<Sheet::Choice> items;
+            if (choice == 1) {
+                juce::StringArray ids;
+                auto& tracks = safe->appCore_.getTrackManager();
+                for (int i=0; i<tracks.getNumTracks(); ++i) {
+                    auto* track = tracks.getTrack(i);
+                    if (!track || track->isMaster() || track->getRole()!=DAW::TrackRole::Audio) continue;
+                    ids.add(track->getID());
+                    items.push_back({ids.size(),track->getName(),{}});
+                }
+                if (items.empty()) {
+                    DAW::UI::ApexMessageDialog::show(*safe,"Available tracks","Create an audio track to import this MP3.");
+                    return;
+                }
+                Sheet::show(safe->linkAudio_,"Available tracks",std::move(items),[safe,url,ids](int i) {
+                    if (safe && i>0 && i<=ids.size()) safe->importLinkOnTrack(url,ids[i-1]);
+                });
+            } else if (choice == 2) {
+                items={{1,"Instrumental",{}},{2,"Beat",{}}};
+                const auto& roles=DAW::QuickWorkflowRoleCatalog::trackRoles();
+                for (size_t i=1;i<roles.size();++i) items.push_back({int(i)+2,roles[i].displayName,{}});
+                Sheet::show(safe->linkAudio_,"Create new track",std::move(items),[safe,url](int i) {
+                    const auto& catalog=DAW::QuickWorkflowRoleCatalog::trackRoles();
+                    if (!safe || i<1 || i>int(catalog.size())+1) return;
+                    const auto* role=&catalog[i<=2?0:size_t(i-2)];
+                    const juce::String name=i==1?"Instrumental":i==2?"Beat":role->displayName;
+                    DAW::UI::ApexMessageDialog::show(*safe,"Create new track","Create "+name+" and import this MP3?",
+                        "Create","Cancel",[safe,url,role,name](int answer) {
+                            if (!safe || answer!=1 || !safe->quickWorkflow_) return;
+                            auto& manager=safe->appCore_.getProjectManager();
+                            const auto before=manager.buildState();
+                            auto result=safe->quickWorkflow_->apply(DAW::QuickWorkflowTab::QuickTrack,{{role,1,name}});
+                            if (!result.ok() || result.created.empty()) {
+                                DAW::UI::ApexMessageDialog::show(*safe,"Create new track",result.error);
+                                return;
+                            }
+                            DAW::CommandManager::getInstance().execute(std::make_unique<ProjectTopologyStateCommand>(
+                                manager,before,manager.buildState(),"Create import track",true));
+                            safe->appCore_.markProjectDirty("link_audio_track");
+                            safe->importLinkOnTrack(url,result.created.front().trackId);
+                        });
+                });
+            }
+        });
+}
+
 void MainComponent::openQuickWorkflow(DAW::QuickWorkflowTab tab,
                                       const juce::Rectangle<int>& anchorOverride,
                                       const DAW::TrackID& sourceId)
@@ -9903,6 +9993,9 @@ void MainComponent::paint(juce::Graphics& g)
 
 void MainComponent::resized()
 {
+    const auto cardArea = getLocalBounds().reduced(8);
+    linkAudio_.setBounds(cardArea.withSizeKeepingCentre(juce::jmin(480,cardArea.getWidth()),juce::jmin(240,cardArea.getHeight())));
+    instrumentalAnalysis_.setBounds(cardArea.withSizeKeepingCentre(juce::jmin(440,cardArea.getWidth()),juce::jmin(160,cardArea.getHeight())));
    #if JUCE_ANDROID || JUCE_IOS
     if (createSequenceWindow_)
         createSequenceWindow_->setBounds(getScreenBounds().reduced(8));

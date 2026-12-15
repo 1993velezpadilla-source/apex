@@ -325,8 +325,16 @@ namespace
 }
 
 ApplicationCore::ApplicationCore()
-    : pluginScanner_([this](int tonality) { return sendAutoKey(tonality); })
+    : pluginScanner_([this](int tonality) { return sendAutoKey(tonality); },
+                     [this](double bpm) { applyDetectedTempo(bpm); })
 {
+}
+
+void ApplicationCore::applyDetectedTempo(double bpm)
+{
+    if (!transport_ || !std::isfinite(bpm) || bpm < 20 || bpm > 999) return;
+    transport_->setTempo(bpm);
+    markProjectDirty("detected_tempo");
 }
 
 int ApplicationCore::sendAutoKey(int tonality)

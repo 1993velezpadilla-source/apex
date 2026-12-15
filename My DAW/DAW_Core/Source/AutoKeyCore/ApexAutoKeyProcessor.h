@@ -2,6 +2,7 @@
 #include "../AnalysisCore/ApexSpectrumAnalyzerCore.h"
 #include "../PluginHostCore/ApexSpaceLookAndFeel.h"
 #include "AutoKeyPanel.h"
+#include "BeatEstimate.h"
 
 namespace APEX::AutoKey {
 inline constexpr auto identifier = "APEX::AutoKey";
@@ -21,21 +22,24 @@ inline bool matches(const juce::PluginDescription& d) {
     return d.uniqueId == 0x41584b59 && d.fileOrIdentifier == identifier
         && d.pluginFormatName.equalsIgnoreCase("APEX Native");
 }
+using ApplyTempo = std::function<void(double)>;
 using Send = std::function<int(int)>;
 class Processor final : public juce::AudioPluginInstance {
 public:
-    explicit Processor(Send target = {}) : AudioPluginInstance(BusesProperties()
+    explicit Processor(Send target = {}, ApplyTempo tempo = {}) : AudioPluginInstance(BusesProperties()
         .withInput("Input",juce::AudioChannelSet::stereo(),true)
-        .withOutput("Output",juce::AudioChannelSet::stereo(),true)), send(std::move(target)) {}
+        .withOutput("Output",juce::AudioChannelSet::stereo(),true)), send(std::move(target)), applyTempo(std::move(tempo)) {}
     const juce::String getName() const override { return "APEX Auto Key"; }
     void fillInPluginDescription(juce::PluginDescription& d) const override { d = description(); }
     bool isBusesLayoutSupported(const BusesLayout& b) const override {
         auto in = b.getMainInputChannelSet();
         return (in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo()) && in == b.getMainOutputChannelSet();
     }
-    void prepareToPlay(double rate,int) override { analyzer.prepare(rate); }
+    void prepareToPlay(double rate,int) override { analyzer.prepare(rate); analysisRate.store(rate); }
     void releaseResources() override {}
     void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) override {
+        if (captureTempo.load(std::memory_order_relaxed) && b.getNumChannels() > 0)
+            tempoAudio.push(b.getReadPointer(0), b.getReadPointer(b.getNumChannels()-1), b.getNumSamples());
         analyzer.pushPre(b,b.getNumChannels(),b.getNumSamples());
     }
     double getTailLengthSeconds() const override { return 0; }
@@ -51,17 +55,23 @@ public:
     void getStateInformation(juce::MemoryBlock& dest) override {
         juce::XmlElement xml("ApexAutoKey");
         xml.setAttribute("tonality",key.load());
+        xml.setAttribute("bpm", bpm.load());
         copyXmlToBinary(xml,dest);
     }
     void setStateInformation(const void* data,int size) override {
         if (auto xml = getXmlFromBinary(data,size); xml && xml->hasTagName("ApexAutoKey")) {
             const int k = xml->getIntAttribute("tonality",-1);
             key.store(k>=0 && k<24 ? k : -1);
+            const auto v=xml->getDoubleAttribute("bpm"); bpm.store(v>=20 && v<=999 ? v : 0);
         }
     }
     Analysis::SpectrumAnalyzerCore analyzer{"APEX Auto Key"};
     std::atomic<int> key{-1};
+    Analysis::SpectrumFifo tempoAudio;
+    std::atomic<bool> captureTempo{false};
+    std::atomic<double> bpm{0}, analysisRate{44100};
     const Send send;
+    const ApplyTempo applyTempo;
 };
 
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
@@ -80,14 +90,28 @@ public:
                 repaint();
             }
         };
-        addAndMakeVisible(listen); addAndMakeVisible(apply);
+        tempo.setButtonText("Apply BPM");
+        tempo.onClick = [this] {
+            if (p.applyTempo && p.bpm.load()>0) {
+                p.applyTempo(p.bpm.load());
+                status="Project tempo updated"; repaint();
+            }
+        };
+        tempo.setEnabled(p.applyTempo && p.bpm.load()>0);
+        addAndMakeVisible(listen); addAndMakeVisible(apply); addAndMakeVisible(tempo);
         setResizable(true,false);
         setResizeLimits(300,255,1800,1200);
         setSize(584,386);
-        if (p.key.load() < 0) startListening();
+        apply.setEnabled(bool(p.send) && p.key.load() >= 0);
+        if (p.key.load() < 0 && p.bpm.load() == 0) startListening();
+        else if (p.bpm.load() == 0) {
+            p.tempoAudio.reset(); p.captureTempo.store(true); startTimerHz(24);
+        } else if (p.key.load() < 0) {
+            p.analyzer.setTapMode(Analysis::SpectrumTapMode::Pre); startTimerHz(24);
+        }
         else apply.setEnabled(bool(p.send));
     }
-    ~Editor() override { stopTimer(); p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed); }
+    ~Editor() override { p.captureTempo.store(false); stopTimer(); p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed); }
     void resized() override {
         const bool compact=getHeight()<300;
         const int margin=getWidth()<390?12:18;
@@ -95,7 +119,8 @@ public:
         header=r.removeFromTop(compact?28:36);
         r.removeFromTop(compact?3:8);
         auto actions=r.removeFromBottom(compact?44:48);
-        listen.setBounds(actions.removeFromLeft(actions.getWidth()*40/100));
+        listen.setBounds(actions.removeFromLeft(actions.getWidth()*30/100));
+        actions.removeFromLeft(3); tempo.setBounds(actions.removeFromRight(actions.getWidth()*40/100));
         actions.removeFromLeft(8);apply.setBounds(actions);
         message=r.removeFromBottom(compact?19:28);
         keyboard=r.removeFromBottom(juce::jlimit(43,92,r.getHeight()/3));
@@ -112,7 +137,9 @@ public:
         auto brand=head.removeFromRight(59);
         label(g,"APEX",brand,18,Colour(0xffedb3ce),juce::Font::bold|juce::Font::italic,.025f,
               juce::Justification::centredRight);
-        Branding::EvoEyeStamp::paint(g,head.removeFromRight(48).reduced(3,4));
+        const auto bpm=p.bpm.load();
+        label(g, bpm>0 ? juce::String(bpm,0)+" BPM" : juce::String("-- BPM"),
+              head.removeFromRight(85),16,Colour(0xffffcfdd),juce::Font::bold,0,juce::Justification::centredRight);
         screw(g,{header.getX()+3.f,float(header.getCentreY())});
         screw(g,{header.getRight()-3.f,float(header.getCentreY())});
 
@@ -165,6 +192,9 @@ private:
     void startListening() {
         stopTimer();
         p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed);
+        p.captureTempo.store(false); p.tempoAudio.reset();
+        beat={}; checkedBins=0; tempoDrops=p.tempoAudio.dropCount();
+        p.bpm.store(0); tempo.setEnabled(false); p.captureTempo.store(true);
         estimate={}; candidate=-1; stable=0; lastFrame=-1;
         p.key.store(-1); apply.setEnabled(false);
         status="Play a section with chords or melody";
@@ -172,7 +202,21 @@ private:
         startTimerHz(24); repaint();
     }
     void timerCallback() override {
-        {
+        if (p.bpm.load()==0) {
+            const int drops=p.tempoAudio.dropCount();
+            if (drops!=tempoDrops) { beat={}; checkedBins=0; tempoDrops=drops; }
+            const int n=p.tempoAudio.drainNewest(left.data(),right.data(),int(left.size()));
+            beat.push(left.data(),right.data(),n,p.analysisRate.load());
+            if (beat.bins()-checkedBins>=100) {
+                checkedBins=beat.bins();
+                const auto value=beat.result();
+                if (value>0) {
+                    p.bpm.store(value); p.captureTempo.store(false);
+                    tempo.setEnabled(bool(p.applyTempo)); repaint();
+                }
+            }
+        }
+        if (p.key.load()<0) {
             auto frame = p.analyzer.acquireSnapshot();
             if (!frame.isValid() || frame.index()==lastFrame) return;
             lastFrame=frame.index();
@@ -183,13 +227,17 @@ private:
             if (candidate>=0 && ++stable>=24) p.key.store(candidate);
         }
         if (p.key.load()>=0) {
-            stopTimer(); p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed);
+            if (p.bpm.load()>0) stopTimer();
+            p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed);
             status="Detected key and scale"; apply.setEnabled(bool(p.send));
             repaint();
         } else repaint(panel);
     }
     Processor& p;
-    Panel::Button listen{false},apply{true};
+    Panel::Button listen{false},apply{true},tempo{true};
+    BeatEstimate beat;
+    std::array<float,Analysis::SpectrumFifo::kCapacity> left{},right{};
+    int checkedBins=0,tempoDrops=0;
     juce::Rectangle<int> header,panel,keyboard,message;
     juce::String status{"Detected key and scale"};
     KeyEstimate estimate;

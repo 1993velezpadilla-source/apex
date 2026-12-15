@@ -58,6 +58,11 @@ public:
         const float size=juce::jlimit(12.f,16.f,r.getWidth()*.093f);
         auto font=juce::Font(juce::FontOptions(size,juce::Font::bold));
         const float width=juce::GlyphArrangement::getStringWidth(font,getButtonText());
+        if (width+26 > r.getWidth()) {
+            g.setColour(ink); g.setFont(font);
+            g.drawFittedText(getButtonText(),r.toNearestInt().reduced(3,0),juce::Justification::centred,2);
+            return;
+        }
         const float left=r.getCentreX()-(width+22)*.5f, cy=r.getCentreY();
         juce::Path icon;
         if(send) {

@@ -83,6 +83,8 @@ public:
     // Subsystem access (read-only getters)
     ApplicationState& getState() { return appState_; }
     const ApplicationState& getState() const { return appState_; }
+    void applyDetectedTempo(double bpm);
+    int sendAutoKey(int tonality);
     TransportController& getTransport() { return *transport_; }
     const TransportController& getTransport() const { return *transport_; }
     TrackManager& getTrackManager() { return *trackManager_; }
@@ -556,7 +558,7 @@ private:
     ClickStateModel clickState_;
     ClickEngineCore clickEngine_;
     juce::AudioBuffer<float> preservedHardwareInput_;
-    int sendAutoKey(int tonality);
+
     PluginScannerCore pluginScanner_;
     PluginPlayheadInfoCore pluginPlayheadInfoCore_;
     ClipRegionPluginCore clipRegionPluginCore_;

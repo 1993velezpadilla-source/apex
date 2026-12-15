@@ -357,12 +357,10 @@ namespace ArrangementEditor
 
     juce::Rectangle<int> ClipRenderCore::moveGripRect() const
     {
-        // Keep the move grip below the fade strip so a fade endpoint can
-        // cross the entire clip without ever becoming a move gesture.
-        // Short clips retain their full fade and trim targets.
-        if (!m_selected || !m_model || m_model->locked || getWidth() < 112
-            || getHeight() < fadeBandRect().getBottom() + 30) return {};
-        return { getWidth() / 2 - 24, fadeBandRect().getBottom() + 3, 48, 24 };
+        const int left = headerLayout().nameX;
+        const int right = getWidth() - 24; // leave the clip menu accessible
+        if (!m_selected || !m_model || m_model->locked || right - left < 36) return {};
+        return { right - 36, 0, 36, clipHeaderHeight() };
     }
 
     juce::Rectangle<int> ClipRenderCore::volumeButtonRect() const
@@ -1466,7 +1464,8 @@ namespace ArrangementEditor
         const int  bx  = b.getX();
         const int  bw  = b.getWidth();
         const int  textX = bx + headerLayout().nameX;
-        const int  textW = bw - (textX - bx) - 5;
+        const auto move = moveGripRect();
+        const int textW = move.isEmpty() ? bw - (textX - bx) - 5 : move.getX() - textX - 2;
 
         if (textW <= 0)
             return;
@@ -1565,6 +1564,7 @@ namespace ArrangementEditor
         const bool pianoRollVisible = DAW::BeatMakingFeaturePolicy::kPianoRollEnabled
             && getWidth() >= 40;
         int x = bx + getWidth() - (pianoRollVisible ? 28 : 4);
+        if (const auto grip = moveGripRect(); !grip.isEmpty()) x = grip.getX() - 2;
         const int badgeRight = x;
         const int minBadgeX = headerLayout().nameX;
         const int badgeY = 1;
@@ -1668,7 +1668,7 @@ namespace ArrangementEditor
     {
         auto b = getLocalBounds().toFloat();
         g.setColour(fromU32(Col::accent));
-        g.drawRoundedRectangle(b.reduced(1.f), 3.f, 2.f);
+        g.drawRoundedRectangle(b.reduced(.8f), 3.f, 1.6f);
     }
 
     void ClipRenderCore::drawHoverGlow(juce::Graphics& g)
@@ -1694,37 +1694,22 @@ namespace ArrangementEditor
 
         const juce::Colour handleCol = juce::Colours::white;
 
-        // Fade-in wedge (top-left). On a long clip, do not construct paths
-        // for handles outside the visible damage strip.
-        if (g.clipRegionIntersects(fadeInHandleRect().expanded(2)))
+        for (auto zone : { Zone::FadeIn, Zone::FadeOut })
         {
-            auto r = fadeInHandleRect().toFloat();
-            const float a = highlight(Zone::FadeIn);
-            juce::Path p;
-            p.startNewSubPath(r.getX(),     r.getBottom());
-            p.lineTo         (r.getRight(), r.getY());
-            p.lineTo         (r.getX(),     r.getY());
-            p.closeSubPath();
-            g.setColour(juce::Colours::black.withAlpha(0.45f * a + 0.15f));
-            g.strokePath(p, juce::PathStrokeType(1.5f));
-            g.setColour(handleCol.withAlpha(juce::jmax(0.5f, a)));
-            g.fillPath(p);
-        }
-
-        // Fade-out wedge (top-right) — mirror of the fade-in handle.
-        if (g.clipRegionIntersects(fadeOutHandleRect().expanded(2)))
-        {
-            auto r = fadeOutHandleRect().toFloat();
-            const float a = highlight(Zone::FadeOut);
-            juce::Path p;
-            p.startNewSubPath(r.getRight(), r.getBottom());
-            p.lineTo         (r.getX(),     r.getY());
-            p.lineTo         (r.getRight(), r.getY());
-            p.closeSubPath();
-            g.setColour(juce::Colours::black.withAlpha(0.45f * a + 0.15f));
-            g.strokePath(p, juce::PathStrokeType(1.5f));
-            g.setColour(handleCol.withAlpha(juce::jmax(0.5f, a)));
-            g.fillPath(p);
+            const bool incoming = zone == Zone::FadeIn;
+            const auto handle = incoming ? fadeInHandleRect() : fadeOutHandleRect();
+            if (!g.clipRegionIntersects(handle)) continue;
+            const auto r = handle.toFloat().reduced(1.f, 0.f);
+            const float left = r.getX() + 1, right = r.getRight() - 1;
+            const float top = r.getY() + 3, bottom = juce::jmin(r.getBottom(), top + 8);
+            juce::Path ramp;
+            ramp.startNewSubPath(incoming ? left : right, bottom);
+            ramp.quadraticTo(incoming ? left : right, top, incoming ? right : left, top);
+            g.setColour(juce::Colours::black.withAlpha(.64f));
+            g.strokePath(ramp, juce::PathStrokeType(3.2f));
+            g.setColour(handleCol.withAlpha(.65f + .35f * highlight(zone)));
+            g.strokePath(ramp, juce::PathStrokeType(1.6f));
+            g.fillEllipse((incoming ? right : left) - 1.8f, top - 1.8f, 3.6f, 3.6f);
         }
 
         if (m_selected && !m_model->locked)
@@ -1735,10 +1720,10 @@ namespace ArrangementEditor
                 if (edge.isEmpty() || !g.clipRegionIntersects(edge.toNearestInt())) continue;
                 const auto colour = juce::Colour(Col::accent);
                 g.setColour(colour.withAlpha(0.55f + highlight(zone) * 0.4f));
-                g.fillRoundedRectangle(edge.reduced(1.f, 0.f), 4.f);
-                const auto grip = edge.withSizeKeepingCentre(3.f, juce::jmin(24.f, edge.getHeight() - 6.f));
-                g.setColour(juce::Colour(0xff210b19));
-                if (!grip.isEmpty()) g.fillRoundedRectangle(grip, 1.5f);
+                const float width = juce::jmin(3.0f, edge.getWidth());
+                const float x = zone == Zone::ResizeLeft ? edge.getX() : edge.getRight() - width;
+                const float h = juce::jmin(23.f, edge.getHeight());
+                g.fillRoundedRectangle(x, edge.getCentreY() - h * .5f, width, h, width * .5f);
             }
             const auto move = moveGripRect().toFloat().reduced(3.f);
             if (!move.isEmpty())
@@ -1747,9 +1732,8 @@ namespace ArrangementEditor
                 g.fillRoundedRectangle(move, 6.f);
                 g.setColour(juce::Colour(0xffe6effa));
                 const auto centre = move.getCentre();
-                for (float x : { -7.f, 0.f, 7.f })
-                    for (float y : { -3.f, 3.f })
-                        g.fillEllipse(centre.x + x - 1.3f, centre.y + y - 1.3f, 2.6f, 2.6f);
+                for (float x : { -5.f, 0.f, 5.f })
+                    g.fillEllipse(centre.x + x - 1.3f, centre.y - 1.3f, 2.6f, 2.6f);
             }
         }
 

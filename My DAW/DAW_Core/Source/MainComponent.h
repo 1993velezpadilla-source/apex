@@ -4,6 +4,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "AppCore/ApplicationCore.h"
+#include "AutoKeyCore/InstrumentalAnalysisPanel.h"
+#include "LinkAudio/LinkAudioPanel.h"
 #include "UICore/DAWMenuBar.h"
 #include "UICore/SongwriterNotepad.h"
 #include "UICore/TransportBar.h"
@@ -215,6 +217,11 @@ private:
     std::unique_ptr<DAW::QuickSendPopup>   quickSendPopup_;  // (removed from UI — see MainComponent.cpp)
     // APEX Quick Workflow — one shared Track / Route / Send presentation shell
     // over the canonical TrackManager, RoutingGraph, and color state.
+    juce::ThreadPool analysisWorkers_{1};
+    APEX::AutoKey::InstrumentalAnalysisPanel instrumentalAnalysis_;
+    DAW::LinkAudioPanel linkAudio_;
+    void chooseLinkTrack(juce::URL);
+    void importLinkOnTrack(const juce::URL&, const DAW::TrackID&);
     std::unique_ptr<DAW::QuickWorkflowCore> quickWorkflow_;
     void openQuickWorkflow(DAW::QuickWorkflowTab tab = DAW::QuickWorkflowTab::QuickTrack,
                            const juce::Rectangle<int>& anchorOverride = {},

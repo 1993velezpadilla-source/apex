@@ -75,6 +75,31 @@ def main() -> int:
         # A newly signed QA build must install alongside the session with the unsent recording.
         after = after.replace('applicationId "com.xziel.apex.fulltest"',
                               f'applicationId "com.xziel.apex.projects.r{run_id}a{attempt}"')
+    if "io.github.junkfood02.youtubedl-android:library" not in after:
+        after += """
+android {
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging true
+            keepDebugSymbols += ['**/lib*.zip.so']
+            pickFirsts += ['**/libc++_shared.so']
+        }
+    }
+}
+dependencies {
+    implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
+    implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
+}
+"""
+    properties = APP_GRADLE.parent.parent / "gradle.properties"
+    previous = properties.read_text() if properties.exists() else ""
+    if "android.useAndroidX=true" not in previous:
+        properties.write_text(previous + "\nandroid.useAndroidX=true\n")
+    import subprocess
+    import sys
+    root = Path(__file__).resolve().parents[2]
+    subprocess.run([sys.executable, str(root / "tools/link_audio/package_tools.py"), "android",
+                    str(APP_GRADLE.parent / "src/main/res/raw")], check=True)
     APP_GRADLE.write_text(after, encoding="utf-8")
     assert pin_ndk_version(after) == after, "NDK pin must be idempotent"
     print(f"[APEX-ANDROID] Pinned generated app NDK to {NDK_VERSION}")
