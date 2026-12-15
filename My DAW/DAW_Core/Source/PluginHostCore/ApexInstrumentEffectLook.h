@@ -11,6 +11,10 @@ inline constexpr InstrumentFinish bloomFinish {0xffe4eddf,0xff3b6945,0xffa7d498}
 inline constexpr InstrumentFinish delayFinish {0xfff5e1e3,0xff97405b,0xfff2a3b5};
 inline constexpr InstrumentFinish roomFinish  {0xffe1e9f0,0xff345e85,0xffa4c8ed};
 
+inline constexpr InstrumentFinish preampFinish {0xfff4e7d8,0xff88482a,0xffefaf79};
+inline constexpr InstrumentFinish sibilanceFinish {0xffe0eee8,0xff226555,0xff97dec6};
+inline constexpr InstrumentFinish gateFinish {0xffe1e9f1,0xff325f88,0xffa6d3ee};
+
 class InstrumentEffectLook final : public APEX::UI::InstrumentSkin {
 public:
     explicit InstrumentEffectLook(InstrumentFinish f)

@@ -1,7 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../GateCore/ApexPrecisionGateProcessor.h"
-#include "../PluginHostCore/ApexSpaceLookAndFeel.h"
+#include "../PluginHostCore/ApexInstrumentEffectLook.h"
 #include "../UICore/ApexPresentationClock.h"
 #include <array>
 
@@ -12,7 +12,7 @@ namespace APEX::Gate {
 class History final : public juce::Component,
                       private DAW::ApexPresentationClock::TickReceiver {
 public:
-    explicit History(Processor& p):processor_(p) {
+    explicit History(Processor& p,const SpaceUI::InstrumentEffectLook& look):processor_(p),skin(look) {
         setViewportIgnoreDragFlag(true);
         levels_.fill(-80.0f);
         DAW::ApexPresentationClock::instance().addReceiver(this);
@@ -54,22 +54,23 @@ public:
     bool isPresentationActive() const noexcept {return active_;}
     void paint(juce::Graphics& g) override {
         using namespace APEX::SpaceUI;
-        surface(g,getLocalBounds());
+        skin.screen(g,getLocalBounds());
         const auto plot=plotBounds();
+        const juce::Colour thresholdInk(0xffffca8a);
         if(plot.getWidth()<1 || plot.getHeight()<1)return;
         auto title=getLocalBounds().reduced(12,9);
         auto heading=title.removeFromTop(15);
         auto stateArea=heading.removeFromRight(60);
-        text(g,"SIDECHAIN DETECTOR",heading,10,muted());
+        text(g,"SIDECHAIN DETECTOR",heading,10,skin.paper.withAlpha(.8f));
         const auto state=!running_?"IDLE":open_?"OPEN":"CLOSED";
-        text(g,state,stateArea,11,!running_?muted():open_?juce::Colour(0xff58e7c4):accent(),juce::Justification::centredRight);
+        text(g,state,stateArea,11,!running_?skin.paper.withAlpha(.8f):open_?juce::Colour(0xff58e7c4):skin.trace,juce::Justification::centredRight);
         auto readouts=title.removeFromTop(24);
-        text(g,juce::String(detector_,1)+" dB",readouts.removeFromLeft(readouts.getWidth()/2),12,juce::Colour(0xff62dddc));
-        text(g,"GR "+juce::String(reduction_,1)+" dB",readouts,12,violet(),juce::Justification::centredRight);
+        text(g,juce::String(detector_,1)+" dB",readouts.removeFromLeft(readouts.getWidth()/2),12,skin.trace);
+        text(g,"GR "+juce::String(reduction_,1)+" dB",readouts,12,skin.paper,juce::Justification::centredRight);
         for(int db=0;db>=-80;db-=getHeight()<150?40:20){
             const float y=yForDb((float)db);
-            g.setColour(juce::Colour(0xff30283e));g.drawLine(plot.getX(),y,plot.getRight(),y,.6f);
-            text(g,juce::String(db),{8,juce::roundToInt(y)-7,26,14},9,muted());
+            g.setColour(skin.paper.withAlpha(.16f));g.drawLine(plot.getX(),y,plot.getRight(),y,.6f);
+            text(g,juce::String(db),{8,juce::roundToInt(y)-7,26,14},9,skin.paper.withAlpha(.8f));
         }
         g.saveState();g.reduceClipRegion(plot.toNearestInt());
         juce::Path line,fill;
@@ -82,15 +83,15 @@ public:
         }
         line.lineTo(plot.getRight(),yForDb(detector_));
         fill.lineTo(plot.getRight(),yForDb(detector_));fill.lineTo(plot.getRight(),plot.getBottom());fill.closeSubPath();
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0x384ee0d5),plot.getTopLeft(),juce::Colour(0x024ee0d5),plot.getBottomLeft(),false));
-        g.fillPath(fill);g.setColour(juce::Colour(0xff62dddc));g.strokePath(line,juce::PathStrokeType(1.7f));
+        g.setGradientFill(juce::ColourGradient(skin.trace.withAlpha(.22f),plot.getTopLeft(),skin.trace.withAlpha(.015f),plot.getBottomLeft(),false));
+        g.fillPath(fill);g.setColour(skin.trace);g.strokePath(line,juce::PathStrokeType(1.7f));
         const float y=thresholdY();
-        g.setColour(accent().withAlpha(.85f));g.drawLine(plot.getX(),y,plot.getRight(),y,1.4f);
+        g.setColour(thresholdInk);g.drawLine(plot.getX(),y,plot.getRight(),y,1.4f);
         g.restoreState();
         text(g,"THR "+juce::String(processor_.getParameterState().getRawParameterValue("threshold")->load(),1)+" dB",
             {juce::roundToInt(plot.getRight())-114,juce::roundToInt(juce::jlimit(plot.getY()+2,plot.getBottom()-17,thresholdY()-18)),110,16},
-            10,juce::Colour(0xffffa7d1),juce::Justification::centredRight);
-        text(g,"6.4 s",{juce::roundToInt(plot.getX()),getHeight()-22,70,16},9,muted());
+            10,thresholdInk,juce::Justification::centredRight);
+        text(g,"6.4 s",{juce::roundToInt(plot.getX()),getHeight()-22,70,16},9,skin.paper.withAlpha(.8f));
     }
     void mouseDown(const juce::MouseEvent& e) override {
         if(!plotBounds().expanded(0,12).contains(e.position) || std::abs(e.position.y-thresholdY())>18)return;
@@ -111,6 +112,7 @@ private:
     static constexpr int kHistorySize=160;
     static constexpr float kHistoryStep=.04f;
     Processor& processor_;
+    const SpaceUI::InstrumentEffectLook& skin;
     std::array<float,kHistorySize> levels_{};
     int next_=0;uint32_t lastSequence_=0;
     float elapsed_=0,detector_=-80,reduction_=0,idleSeconds_=1,origin_=0,startDb_=0;
@@ -119,14 +121,14 @@ private:
 
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
 public:
-    explicit Editor(Processor& p):juce::AudioProcessorEditor(&p),processor_(p),history_(p) {
+    explicit Editor(Processor& p):juce::AudioProcessorEditor(&p),processor_(p),history_(p,skin_) {
         setOpaque(true);setLookAndFeel(&skin_);
         addAndMakeVisible(content_);
         content_.addAndMakeVisible(history_);
         for(int i=0;i<9;++i){
             auto& knob=knobs_[(size_t)i];
             knob.setName(labels_[i]);knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-            APEX::SpaceUI::styleDial(knob);knob.setViewportIgnoreDragFlag(true);
+            skin_.prepareDial(knob);knob.setViewportIgnoreDragFlag(true);
             knob.setTextBoxStyle(juce::Slider::TextBoxBelow,false,100,24);
             content_.addAndMakeVisible(knob);
             attachments_[(size_t)i]=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.getParameterState(),ids_[i],knob);
@@ -170,7 +172,7 @@ public:
     History& getHistory() noexcept {return history_;}
     juce::Component& getContent() noexcept {return content_;}
     const juce::String getPresetCaption() const {return preset_.getButtonText();}
-    void paint(juce::Graphics& g) override {g.fillAll(juce::Colour(0xff0b0a12));}
+    void paint(juce::Graphics& g) override {g.fillAll(skin_.paper);}
     void resized() override {
         const int w=getWidth(),h=getHeight();
         content_.setBounds(getLocalBounds());
@@ -230,8 +232,8 @@ private:
         explicit Content(Editor& editor):editor_(editor){}
         void paint(juce::Graphics& g) override {
             using namespace APEX::SpaceUI;
-            header(g,{0,0,getWidth(),editor_.headerHeight_},"Precision G");
-            for(int i=0;i<9;++i)dialLabel(g,editor_.knobs_[(size_t)i],labels_[i]);
+            editor_.skin_.heading(g,{0,0,getWidth(),editor_.headerHeight_},"Precision G");
+            for(int i=0;i<9;++i)editor_.skin_.caption(g,editor_.knobs_[(size_t)i],labels_[i]);
         }
     private:Editor& editor_;
     };
@@ -245,7 +247,7 @@ private:
     inline static constexpr const char* ids_[9]={"threshold","range","ratio","attack","hold","release","hysteresis","hp","lp"};
     inline static constexpr const char* labels_[9]={"THRESHOLD","RANGE","RATIO","ATTACK","HOLD","RELEASE","HYSTERESIS","DETECTOR HP","DETECTOR LP"};
     Processor& processor_;
-    APEX::SpaceUI::LookAndFeel skin_;
+    SpaceUI::InstrumentEffectLook skin_{SpaceUI::gateFinish};
     Content content_{*this};
     History history_;
     std::array<juce::Slider,9> knobs_;

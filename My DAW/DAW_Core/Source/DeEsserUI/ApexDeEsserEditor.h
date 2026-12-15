@@ -1,45 +1,17 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../DeEsserCore/ApexDeEsserProcessor.h"
-#include "../PluginHostCore/ApexSpaceLookAndFeel.h"
+#include "../PluginHostCore/ApexInstrumentEffectLook.h"
 #include "../UICore/ApexPresentationClock.h"
 #include <array>
 
 namespace APEX::DeEsser
 {
-// Larger responsive dials share the APEX materials without changing other editors.
-class DialSkin final : public juce::LookAndFeel_V4
-{
-public:
-    void drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h,
-                          float position, float start, float end, juce::Slider& slider) override
-    {
-        const float radius = juce::jlimit(10.f, 66.f, juce::jmin(w, h) * .36f);
-        const float cx = x + w * .5f, cy = y + h * .5f;
-        const auto body = juce::Rectangle<float>(radius * 2, radius * 2).withCentre({cx, cy});
-        const auto colour = slider.getName() == "THRESHOLD" ? APEX::SpaceUI::accent() : APEX::SpaceUI::violet();
-        g.setColour(juce::Colour(0x88000000)); g.fillEllipse(body.translated(0, 4).expanded(3));
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff493753), body.getTopLeft(),
-                                             juce::Colour(0xff15101e), body.getBottomRight(), false));
-        g.fillEllipse(body);
-        g.setColour(juce::Colour(0xff685475)); g.drawEllipse(body.reduced(3), .8f);
-        auto arc = [&](float finish, juce::Colour c, float width) {
-            juce::Path p; p.addCentredArc(cx, cy, radius + 3, radius + 3, 0, start, finish, true);
-            g.setColour(c); g.strokePath(p, juce::PathStrokeType(width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        };
-        const float angle = start + (end - start) * position;
-        arc(end, juce::Colour(0xff3c2c49), 3);
-        arc(angle, colour.withAlpha(.12f), 7); arc(angle, colour, 2.5f);
-        g.setColour(juce::Colour(0xfff1eaf8));
-        g.drawLine(cx + std::sin(angle) * radius * .62f, cy - std::cos(angle) * radius * .62f,
-                   cx + std::sin(angle) * radius * .85f, cy - std::cos(angle) * radius * .85f, 2);
-    }
-};
-
 // The plot is measured high-band attenuation, not a fabricated spectrum.
 class ReductionView final : public juce::Component
 {
 public:
+    explicit ReductionView(const SpaceUI::InstrumentEffectLook& look) : skin(look) {}
     void advance(float measuredDb, bool receiving, double delta)
     {
         const float dt = float(juce::jlimit(.001, .1, delta));
@@ -60,30 +32,30 @@ public:
     void paint(juce::Graphics& g) override
     {
         using namespace APEX::SpaceUI;
-        surface(g, getLocalBounds());
+        skin.screen(g, getLocalBounds());
         const bool shortView = getHeight() < 190;
         const int inset = getWidth() < 350 ? 14 : 20;
         auto content = getLocalBounds().reduced(inset, 12);
         auto title = content.removeFromTop(18);
-        text(g, "SIBILANCE REDUCTION", title, 10, muted());
+        text(g, "SIBILANCE REDUCTION", title, 10, skin.paper.withAlpha(.8f));
         auto value = content.removeFromTop(shortView ? 42 : 62);
         text(g, juce::String(reduction < .05f ? 0 : -reduction, 1),
              value.removeFromLeft(juce::jmin(shortView ? 96 : 130, value.getWidth() - 30)),
-             shortView ? 34.f : 48.f, reduction > .1f ? accent() : violet());
-        text(g, "dB", value, 14, muted());
+             shortView ? 34.f : 48.f, reduction > .1f ? skin.trace : skin.paper);
+        text(g, "dB", value, 14, skin.paper.withAlpha(.8f));
         const juce::String status = !active ? "WAITING FOR AUDIO"
             : reduction > .1f ? "TAMING THE S" : "BELOW THRESHOLD";
         text(g, status, content.removeFromTop(18), 10,
-             reduction > .1f ? accent() : muted());
+             reduction > .1f ? skin.trace : skin.paper.withAlpha(.8f));
         auto plot = content.withTrimmedTop(shortView ? 8 : 16).withTrimmedBottom(18).toFloat();
         if (plot.getHeight() < 15) return;
         const auto y = [&](float db) { return plot.getY() + juce::jlimit(0.f, 18.f, db) / 18.f * plot.getHeight(); };
         const auto right = plot.getRight() - 24;
         for (int db : {0, 6, 12, 18})
         {
-            g.setColour(juce::Colour(0xff30263d));
+            g.setColour(skin.paper.withAlpha(.15f));
             g.drawHorizontalLine(juce::roundToInt(y(float(db))), plot.getX(), right);
-            text(g, juce::String(db), {juce::roundToInt(right + 5), juce::roundToInt(y(float(db))) - 7, 22, 14}, 9, muted());
+            text(g, juce::String(db), {juce::roundToInt(right + 5), juce::roundToInt(y(float(db))) - 7, 22, 14}, 9, skin.paper.withAlpha(.8f));
         }
         juce::Path line;
         for (size_t i = 0; i < history.size(); ++i)
@@ -94,15 +66,16 @@ public:
         }
         auto fill = line;
         fill.lineTo(right, plot.getY()); fill.lineTo(plot.getX(), plot.getY()); fill.closeSubPath();
-        g.setGradientFill(juce::ColourGradient(accent().withAlpha(.26f), plot.getTopLeft(),
-                                             violet().withAlpha(.03f), plot.getBottomLeft(), false));
+        g.setGradientFill(juce::ColourGradient(skin.trace.withAlpha(.26f), plot.getTopLeft(),
+                                             skin.paper.withAlpha(.03f), plot.getBottomLeft(), false));
         g.fillPath(fill);
-        g.setColour(accent().withAlpha(.10f)); g.strokePath(line, juce::PathStrokeType(6));
-        g.setColour(accent()); g.strokePath(line, juce::PathStrokeType(1.8f));
-        text(g, "8 seconds", {inset, getHeight() - 24, 100, 16}, 9, muted());
-        text(g, "NOW", {getWidth() - inset - 58, getHeight() - 24, 58, 16}, 9, muted(), juce::Justification::centredRight);
+        g.setColour(skin.trace.withAlpha(.10f)); g.strokePath(line, juce::PathStrokeType(6));
+        g.setColour(skin.trace); g.strokePath(line, juce::PathStrokeType(1.8f));
+        text(g, "8 seconds", {inset, getHeight() - 24, 100, 16}, 9, skin.paper.withAlpha(.8f));
+        text(g, "NOW", {getWidth() - inset - 58, getHeight() - 24, 58, 16}, 9, skin.paper.withAlpha(.8f), juce::Justification::centredRight);
     }
 private:
+    const SpaceUI::InstrumentEffectLook& skin;
     std::array<float, 240> history{};
     size_t write = 0;
     float reduction = 0, accumulator = 0;
@@ -122,8 +95,7 @@ public:
             auto& knob = knobs[size_t(i)];
             knob.setName(labels[i]);
             knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-            APEX::SpaceUI::styleDial(knob);
-            knob.setLookAndFeel(&dialSkin);
+            skin.prepareDial(knob);
             knob.setViewportIgnoreDragFlag(true);
             addAndMakeVisible(knob);
             attachments[size_t(i)] = std::make_unique<Attachment>(p.parameters(), Processor::ids[i], knob);
@@ -159,7 +131,6 @@ public:
     ~Editor() override
     {
         DAW::ApexPresentationClock::instance().removeReceiver(this);
-        for (auto& knob : knobs) knob.setLookAndFeel(nullptr);
         setLookAndFeel(nullptr);
     }
     void choosePreset(int index)
@@ -173,17 +144,17 @@ public:
     void paint(juce::Graphics& g) override
     {
         using namespace APEX::SpaceUI;
-        header(g, {0, 0, getWidth(), headerHeight}, "De-Esser");
+        skin.heading(g, {0, 0, getWidth(), headerHeight}, "De-Esser");
         for (int i = 0; i < 3; ++i)
         {
             auto bounds = knobs[size_t(i)].getBounds();
             text(g, labels[i], bounds.withY(bounds.getY() - 21).withHeight(18), 11,
-                 i == 1 ? accent() : muted(), juce::Justification::centred);
+                 i == 1 ? skin.accent : skin.ink, juce::Justification::centred);
             text(g, hints[i], {bounds.getX(), bounds.getBottom() + 2, bounds.getWidth(), 16}, 9,
-                 muted(), juce::Justification::centred);
+                 skin.ink.withAlpha(.82f), juce::Justification::centred);
         }
         text(g, "Lower Threshold until the S feels natural.",
-             {8, getHeight() - 28, getWidth() - 16, 20}, 11, muted(), juce::Justification::centred);
+             {8, getHeight() - 28, getWidth() - 16, 20}, 11, skin.ink.withAlpha(.82f), juce::Justification::centred);
     }
     void resized() override
     {
@@ -263,9 +234,8 @@ private:
         "Original settings", "Light control, up to 3 dB", "Everyday lead vocals, up to 6 dB",
         "Pronounced S sounds, up to 10 dB", "Upper sibilance, up to 4 dB"};
     Processor& processor;
-    APEX::SpaceUI::LookAndFeel skin;
-    DialSkin dialSkin;
-    ReductionView reduction;
+    SpaceUI::InstrumentEffectLook skin{SpaceUI::sibilanceFinish};
+    ReductionView reduction{skin};
     std::array<juce::Slider, 3> knobs;
     std::array<std::unique_ptr<Attachment>, 3> attachments;
     juce::TextButton preset;
