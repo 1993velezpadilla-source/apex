@@ -549,6 +549,7 @@ private:
     ClickStateModel clickState_;
     ClickEngineCore clickEngine_;
     juce::AudioBuffer<float> preservedHardwareInput_;
+    int sendAutoKey(int tonality);
     PluginScannerCore pluginScanner_;
     PluginPlayheadInfoCore pluginPlayheadInfoCore_;
     ClipRegionPluginCore clipRegionPluginCore_;

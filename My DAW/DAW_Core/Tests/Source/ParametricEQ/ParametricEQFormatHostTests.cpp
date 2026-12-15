@@ -99,9 +99,9 @@ private:
 
         juce::OwnedArray<juce::PluginDescription> descriptions;
         format->findAllTypesForFile (descriptions, Processor::kFileOrIdentifier);
-        expectEquals (descriptions.size(), 15,
-                      "eleven existing processors and four essential effects visible; C4 hidden");
-        if (descriptions.size() == 15)
+        expectEquals (descriptions.size(), 16,
+                      "eleven existing processors with four essential effects and Auto Key visible; C4 hidden");
+        if (descriptions.size() == 16)
         {
             expectEquals (descriptions[0]->fileOrIdentifier,
                           juce::String ("APEX::G10"));

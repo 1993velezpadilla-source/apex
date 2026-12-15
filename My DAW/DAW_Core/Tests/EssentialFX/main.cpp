@@ -5,6 +5,7 @@
 using namespace APEX::EssentialFX;
 static int checks=0;
 int testEssentialNativeCatalog();
+void testAutoKeyAndSpace(const juce::File&);
 static void require(bool good,const char* message) {++checks;if(!good)throw std::runtime_error(message);}
 template<Kind K> void run(const juce::File& folder) {
     Processor<K> p;juce::PluginDescription description;p.fillInPluginDescription(description);
@@ -103,6 +104,7 @@ int main(int argc,char** argv) {
         const auto folder=argc>1?juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]):juce::File::getCurrentWorkingDirectory().getChildFile("essential-fx-frames");
         require(folder.createDirectory().wasOk(),"cannot create frame folder");
         checks += testEssentialNativeCatalog();
+        testAutoKeyAndSpace(folder);
         run<Kind::Wide>(folder);run<Kind::Flanger>(folder);run<Kind::DeClick>(folder);run<Kind::Chorus>(folder);
         std::cout<<"PASS "<<checks<<" JUCE processor/editor assertions; frames="<<folder.getFullPathName()<<'\n';
     }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}

@@ -14,7 +14,7 @@ int testEssentialNativeCatalog()
     require(manager.getNumFormats()==1&&format->getName()=="APEX Native","native format registered more than once");
     juce::OwnedArray<juce::PluginDescription> catalog;
     format->findAllTypesForFile(catalog,{});
-    require(catalog.size()==15,"native catalog must expose fifteen effects");
+    require(catalog.size()==16,"native catalog must expose sixteen effects");
     const char* legacy[]={"APEX::G10","APEX::ParametricEQ","APEX::Opto2A","APEX::PrecisionC3",
         "APEX::BubblegumLimiter","APEX::PrecisionG","APEX::BubblegumDelay","APEX::ReverieReverb",
         "APEX::LiveTuneV3","APEX::Preamp","APEX::DeEsser"};

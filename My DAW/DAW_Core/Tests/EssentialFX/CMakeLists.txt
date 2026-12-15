@@ -3,7 +3,7 @@ project(ApexEssentialFXTests VERSION 1.0.0 LANGUAGES C CXX)
 add_subdirectory("${JUCE_ROOT}" JUCE)
 juce_add_console_app(ApexEssentialFXProbe PRODUCT_NAME "ApexEssentialFXProbe")
 juce_generate_juce_header(ApexEssentialFXProbe)
-target_sources(ApexEssentialFXProbe PRIVATE main.cpp NativeCatalog.cpp
+target_sources(ApexEssentialFXProbe PRIVATE main.cpp NativeCatalog.cpp AutoKeyAndSpace.cpp
     ../../Source/G10Core/G10Processor.cpp
     ../../Source/G10UI/G10Editor.cpp
     ../../Source/G10UI/G10EyeHandleComponent.cpp

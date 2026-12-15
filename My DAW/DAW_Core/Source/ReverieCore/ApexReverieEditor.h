@@ -2,6 +2,7 @@
 // APEX Reverie: original APEX/Bubblegum JUCE GUI, never copied artwork.
 // Every rotary knob has an always-visible value and host automation gestures.
 #include <JuceHeader.h>
+#include "../AnalysisCore/ApexResponsePreview.h"
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -138,28 +139,14 @@ public:
         text(g,"SPACE",mode_.getBounds().withHeight(16).translated(0,-17),10,muted());
         text(g,"COLOR",era_.getBounds().withHeight(16).translated(0,-17),10,muted());
         surface(g,visual_);
-        if(visual_.getHeight()>60)text(g,"REVERB ENVELOPE",visual_.reduced(12).withHeight(16),9,muted());
-        auto plot=visual_.reduced(14,6).withTrimmedTop(visual_.getHeight()>60?18:0).toFloat();
-        if(plot.getHeight()>8)
-        {
-            const float pre=std::min(.24f,processor_.floatAt(2).get()/1000.f);
-            const float decay=processor_.floatAt(3).get();
-            juce::Path p;
-            for(int i=0;i<=160;++i)
-            {
-                const float t=i/160.f;
-                const float amp=t<pre?0.f:std::exp(-(t-pre)*6.f/std::sqrt(decay));
-                const float yy=plot.getBottom()-amp*plot.getHeight();
-                if(!i)p.startNewSubPath(plot.getX(),yy);else p.lineTo(plot.getX()+t*plot.getWidth(),yy);
-            }
-            g.setColour(violet());g.strokePath(p,juce::PathStrokeType(1.8f));
-            p.lineTo(plot.getBottomRight());p.lineTo(plot.getBottomLeft());p.closeSubPath();
-            g.setGradientFill(juce::ColourGradient(violet().withAlpha(.22f),plot.getTopLeft(),
-                violet().withAlpha(.015f),plot.getBottomLeft(),false));g.fillPath(p);
-            if(visual_.getHeight()>72)
-                text(g,juce::String(decay,2)+" s",visual_.reduced(14).removeFromRight(80).withHeight(20),
-                     14,juce::Colour(0xfff1eaf8),juce::Justification::centredRight);
+        auto plot=visual_.reduced(12,5);
+        if(plot.getHeight()>44) {
+            auto legend=plot.removeFromTop(16);
+            auto duration=legend.removeFromRight(75);
+            text(g,"STEREO TAIL RESPONSE",legend,10,muted());
+            if(response.seconds>0) text(g,juce::String(response.seconds,1)+" s",duration,10,muted(),juce::Justification::centredRight);
         }
+        Analysis::ResponsePreview::draw(g,plot.toFloat(),response);
         surface(g,bank_);
     }
     void resized() override
@@ -210,8 +197,27 @@ private:
             era_.setSelectedId(nextEra,juce::dontSendNotification);
         bypass_.setToggleState(processor_.bypassParameter().get(),
                                juce::dontSendNotification);
-        if(changed)repaint(visual_);
+        std::array<float,Processor::kParameterCount> values{};
+        for(int i=0;i<Processor::kParameterCount;++i) values[i]=processor_.getParameters()[i]->getValue();
+        if (!requested || values!=lastValues) {
+            lastValues=values; requested=true;
+            const auto settings=processor_.settings();
+            const double seconds=settings.decaySeconds<=3 ? 3.5 : settings.decaySeconds<=8 ? 9. : 19.;
+            preview.request([settings,seconds](auto& frame,const auto& cancel) {
+                Engine engine;
+                engine.prepare(Analysis::ResponsePreview::rate);
+                engine.setSettings(settings); engine.reset();
+                Analysis::ResponsePreview::measure(frame,seconds,[&](float* left,float* right,int count) {
+                    for(int i=0;i<count;++i) engine.process(left[i],right[i]);
+                },cancel);
+            });
+        }
+        if(preview.take(response) || changed) repaint(visual_);
     }
+    Analysis::ResponsePreview preview;
+    Analysis::ResponsePreview::Frame response;
+    std::array<float,Processor::kParameterCount> lastValues{};
+    bool requested=false;
     Processor& processor_;
     ReverieLookAndFeel look_;
     APEX::SpaceUI::Choice mode_,era_;

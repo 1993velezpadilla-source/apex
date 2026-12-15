@@ -137,6 +137,19 @@ public:
         }
     }
 
+    Settings settings() const noexcept
+    {
+        Settings s;
+        s.mode=mode_->getIndex(); s.era=era_->getIndex();
+        s.predelayMs=predelay_->get(); s.decaySeconds=decay_->get();
+        s.size=size_->get()*0.01f; s.dampingHz=damping_->get();
+        s.lowCutHz=lowCut_->get(); s.highCutHz=highCut_->get();
+        s.modulation=modulation_->get()*0.01f;
+        s.width=width_->get()*0.01f; s.mix=mix_->get()*0.01f;
+        s.ducking=duck_->get()*0.01f; s.bypass=bypass_->get();
+        return s;
+    }
+
 private:
     juce::AudioParameterFloat* number(const char* id,const char* name,
                                      float min,float max,float initial)
@@ -153,18 +166,7 @@ private:
             juce::ParameterID(id,1),name,names,initial);
         auto* result=p.get(); addHostedParameter(std::move(p)); return result;
     }
-    Settings settings() const noexcept
-    {
-        Settings s;
-        s.mode=mode_->getIndex(); s.era=era_->getIndex();
-        s.predelayMs=predelay_->get(); s.decaySeconds=decay_->get();
-        s.size=size_->get()*0.01f; s.dampingHz=damping_->get();
-        s.lowCutHz=lowCut_->get(); s.highCutHz=highCut_->get();
-        s.modulation=modulation_->get()*0.01f;
-        s.width=width_->get()*0.01f; s.mix=mix_->get()*0.01f;
-        s.ducking=duck_->get()*0.01f; s.bypass=bypass_->get();
-        return s;
-    }
+
     Engine engine_{};
     juce::AudioParameterChoice *mode_=nullptr,*era_=nullptr;
     juce::AudioParameterFloat *predelay_=nullptr,*decay_=nullptr,*size_=nullptr;

@@ -36,6 +36,17 @@ struct Delay {
         const auto b = (a + data.size() - 1) % data.size();
         return data[a] + frac * (data[b] - data[a]);
     }
+    // Four-point interpolation preserves more upper harmonics during slow sweeps.
+    float readModulated(float samples) const noexcept {
+        if (samples < 2) return read(samples);
+        const float delay = std::min(samples, float(data.size()-3));
+        const auto whole = size_t(delay);
+        const float u = delay-float(whole);
+        const auto i = (write+data.size()-whole)%data.size();
+        const float a=data[(i+1)%data.size()], b=data[i];
+        const float c=data[(i+data.size()-1)%data.size()], d=data[(i+data.size()-2)%data.size()];
+        return b + .5f*u*((c-a) + u*((2*a-5*b+4*c-d) + u*(3*(b-c)+d-a)));
+    }
     void push(float x) noexcept { data[write] = x; if (++write == data.size()) write = 0; }
 };
 
@@ -55,6 +66,9 @@ public:
             const float y = delayed - .63f * decorrelated;
             d.push(decorrelated + .63f * y); decorrelated = y;
         }
+        // The three allpasses feed an immediate (-.63)^3 copy into Side.
+        // Cancel that direct component so a centred transient starts centred.
+        decorrelated += (.63f*.63f*.63f) * ((left + right)*.5f);
         // Remove bass from the *added* side signal. Original L/R are untouched.
         const float a = float(std::exp(-2 * pi * std::min(double(lowHz), rate * .45) / rate));
         for (size_t i = 0; i < hpIn.size(); ++i) {
@@ -87,7 +101,7 @@ public:
                 const double offset = chorus ? v / 3.0 + c * spreadOrFeedback / 400.0 : c * .25;
                 const float lfo = float(std::sin(2 * pi * (phase + offset)));
                 const float ms = std::max(.05f, delayMs + excursion * lfo);
-                wet[c] += line.read(ms * float(rate / 1000)) / float(voices);
+                wet[c] += line.readModulated(ms * float(rate / 1000)) / float(voices);
             }
             line.push(dry[c] + (chorus ? 0 : spreadOrFeedback * .01f * wet[c]));
         }
@@ -114,7 +128,7 @@ class DeClick {
     };
 public:
     void prepare(double sr) {
-        rate = sr; lookahead = int(std::ceil(sr * .001)) + 4;
+        rate = sr; warmup = std::max(32, int(std::ceil(sr / 1500))); slopeAlpha = float(1.0-std::pow(.975,48000.0/sr)); lookahead = int(std::ceil(sr * .001)) + 4;
         for (auto& c : channels) c.raw.assign(size_t(lookahead * 2 + 32), 0);
         reset();
     }
@@ -144,7 +158,7 @@ private:
         const float edge = original - c.previous - slope;
         // Establish a local slope floor first. Without preceding context an
         // ordinary noisy recording onset can look like an isolated impulse.
-        if (t >= 32 && c.repairPosition == 0 && std::abs(edge) > baseline * ratio) {
+        if (t >= warmup && c.repairPosition == 0 && std::abs(edge) > baseline * ratio) {
             const int maximum = std::clamp(int(std::ceil(widthMs * rate / 1000)), 1, lookahead - 4);
             for (int n = 1; n <= maximum; ++n) {
                 const float r = c.at(t+n), last = c.at(t+n-1);
@@ -173,13 +187,14 @@ private:
                   + (-2*u3+3*u2)*c.end + (u3-u2)*span*c.endSlope;
             if (++c.repairPosition > c.repairLength) c.repairPosition = 0;
         }
-        c.slopeEnvelope += .025f * (std::abs(clean - c.previous) - c.slopeEnvelope);
+        c.slopeEnvelope += slopeAlpha * (std::abs(clean - c.previous) - c.slopeEnvelope);
         c.previous2 = c.previous; c.previous = clean;
         sample = original + strength * .01f * (clean - original);
         return original;
     }
     double rate = 48000;
-    int lookahead = 52;
+    float slopeAlpha = .025f;
+    int warmup = 32, lookahead = 52;
     uint64_t repaired = 0;
     std::array<Channel, 2> channels;
 };

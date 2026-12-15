@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "../../AutoKey/SessionProbe.h"
 
 // ── Production subsystems under test ────────────────────────────────────────
 #include "../../../Source/AudioEngineCore/AudioEngine.h"
@@ -884,6 +885,12 @@ public:
             }
             expectEquals (chain.totalLatencySamples(), 256,
                           "isolation never mutates the plugin raw latency report");
+        }
+
+        beginTest ("Auto Key sends F-sharp minor to seven track inserts and seven clip inserts");
+        {
+            const auto result = runAutoKeySessionProbe();
+            expect(result.wasOk(), result.getErrorMessage());
         }
 
         beginTest ("failure-2b.plugin-isolation.clip-region-normal-vs-global-bypass");

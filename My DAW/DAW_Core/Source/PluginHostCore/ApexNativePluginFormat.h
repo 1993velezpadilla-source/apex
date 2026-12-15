@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../AutoKeyCore/ApexAutoKeyProcessor.h"
 #include "../EssentialFX/ApexEssentialProcessors.h"
 
 #include "../G10Core/G10NativePluginFormat.h"
@@ -40,6 +41,7 @@ namespace DAW {
 class ApexNativePluginFormat final : public juce::AudioPluginFormat
 {
 public:
+    explicit ApexNativePluginFormat(APEX::AutoKey::Send send = {}) : sendAutoKey_(std::move(send)) {}
     static constexpr const char* kFormatName = "APEX Native";
 
     static juce::PluginDescription createTuneLiveDescription (
@@ -114,6 +116,7 @@ public:
         for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
                           APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
             results.add(new juce::PluginDescription(APEX::EssentialFX::descriptionFor(kind)));
+        results.add(new juce::PluginDescription(APEX::AutoKey::description()));
     }
 
     /** The manager matches on getName() AND this predicate; accept every
@@ -123,7 +126,7 @@ public:
         for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
                           APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
             if (fileOrIdentifier == APEX::EssentialFX::profile(kind).identifier) return true;
-        return fileOrIdentifier.isEmpty()
+        return fileOrIdentifier == APEX::AutoKey::identifier || fileOrIdentifier.isEmpty()
             || fileOrIdentifier == APEX::G10::G10NativePluginFormat::createG10Description().fileOrIdentifier
             || fileOrIdentifier == APEX::C4::C4NativePluginFormat::createC4Description().fileOrIdentifier
             || fileOrIdentifier == APEX::ParametricEQ::Processor::kFileOrIdentifier
@@ -146,6 +149,7 @@ public:
                           APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
             if (fileOrIdentifier == APEX::EssentialFX::profile(kind).identifier)
                 return APEX::EssentialFX::profile(kind).name;
+        if (fileOrIdentifier == APEX::AutoKey::identifier) return APEX::AutoKey::description().name;
         if (fileOrIdentifier == APEX::G10::G10NativePluginFormat::createG10Description().fileOrIdentifier)
             return APEX::G10::G10NativePluginFormat::createG10Description().name;
         if (fileOrIdentifier == APEX::C4::C4NativePluginFormat::createC4Description().fileOrIdentifier)
@@ -187,7 +191,7 @@ public:
         for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
                           APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
             if (APEX::EssentialFX::isDescription(desc, kind)) return true;
-        return APEX::G10::G10NativePluginFormat::isG10Description (desc)
+        return APEX::AutoKey::matches(desc) || APEX::G10::G10NativePluginFormat::isG10Description (desc)
             || APEX::C4::C4NativePluginFormat::isC4Description (desc)
             || APEX::ParametricEQ::NativePluginFormat::isDescription (desc)
             || (desc.uniqueId == APEX::Compressor::OptoProcessor::kUniqueId
@@ -230,6 +234,8 @@ public:
     }
 
 protected:
+    const APEX::AutoKey::Send sendAutoKey_;
+
     void createPluginInstance (const juce::PluginDescription& description,
                                double initialSampleRate,
                                int initialBufferSize,
@@ -276,6 +282,8 @@ protected:
                 && description.pluginFormatName.equalsIgnoreCase(kFormatName)
                 && description.fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier)
                 instance = std::make_unique<APEX::Reverie::Processor>();
+            else if (APEX::AutoKey::matches(description))
+                instance = std::make_unique<APEX::AutoKey::Processor>(sendAutoKey_);
             else if (isEvo6Description(description) || isTuneLiveDescription(description))
                 instance = std::make_unique<apex::v3::native::Processor>();
             else

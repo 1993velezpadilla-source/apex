@@ -1,6 +1,7 @@
 #include "../AudioEngineCore/AudioImportFormatsCore.h"
 #include "PlaylistCallbackSafetyCore.h"
 #include "ApplicationCore.h"
+#include "../AutoKeyCore/AutoKeySession.h"
 #include "../TransportCore/LoopPlaybackBlock.h"
 #include "../UICore/CrashRecoveryDialogComponent.h"
 #include "../PluginHostCore/AndroidPluginFullscreen.h"
@@ -324,7 +325,16 @@ namespace
 }
 
 ApplicationCore::ApplicationCore()
+    : pluginScanner_([this](int tonality) { return sendAutoKey(tonality); })
 {
+}
+
+int ApplicationCore::sendAutoKey(int tonality)
+{
+    if (!trackManager_) return 0;
+    const int receivers = sendAutoKeyToSession(tonality, *trackManager_, pluginChains_, clipRegionPluginCore_);
+    if (receivers > 0) markProjectDirty("live_tune_auto_key");
+    return receivers;
 }
 
 ApplicationCore::~ApplicationCore()

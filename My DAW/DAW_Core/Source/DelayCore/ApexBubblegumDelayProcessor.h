@@ -219,14 +219,6 @@ public:
             if(std::isfinite(n)) parameters_[i]->setValue(n);
         }
     }
-private:
-    void add(int index,const char* id,const char* name,float lo,float hi,
-             float initial,int steps=0,const char* unit="")
-    {
-        auto p=std::make_unique<BubblegumDelayParameter>(id,name,lo,hi,initial,steps,unit);
-        parameters_[index]=p.get();
-        addHostedParameter(std::move(p));
-    }
     Settings readSettings() const noexcept
     {
         const auto v=[this](int index){return parameters_[index]->getUnits();};
@@ -250,6 +242,16 @@ private:
         s.bypass=v(Bypass)>0.5f;
         return s;
     }
+
+private:
+    void add(int index,const char* id,const char* name,float lo,float hi,
+             float initial,int steps=0,const char* unit="")
+    {
+        auto p=std::make_unique<BubblegumDelayParameter>(id,name,lo,hi,initial,steps,unit);
+        parameters_[index]=p.get();
+        addHostedParameter(std::move(p));
+    }
+
     inline static constexpr std::array<const char*,ParameterCount> ids_ {{
         "delay.time","delay.sync","delay.note","delay.bpm","delay.feedback",
         "delay.mix","delay.output","delay.hp","delay.lp","delay.depth",

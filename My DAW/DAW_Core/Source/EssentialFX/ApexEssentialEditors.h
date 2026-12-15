@@ -59,6 +59,10 @@ public:
         const float wantedIn=idle<.2f?m.input:0,wantedOut=idle<.2f?m.output:0;
         const auto follow=[dt](float current,float wanted){return current+(wanted-current)*(1-std::exp(-dt/(wanted>current?.018f:.22f)));};
         input=follow(input,wantedIn);output=follow(output,wantedOut);
+        side=follow(side,idle<.2f?m.side:0.f);
+        corr=follow(corr,idle<.2f?m.correlation:1.f);
+        if constexpr (K==Kind::Flanger || K==Kind::Chorus)
+            if (idle<.2f) phase=std::fmod(phase+dt*dials[0].getValue(),1.);
         historyIn[historyWrite]=wantedIn;historyOut[historyWrite]=wantedOut;
         repairs[historyWrite]=m.repairs>lastRepairs?float(m.repairs-lastRepairs):0;
         lastRepairs=m.repairs;historyWrite=(historyWrite+1)%historyIn.size();
@@ -105,7 +109,13 @@ public:
     void paint(juce::Graphics& g) override {
         using namespace APEX::SpaceUI;
         g.fillAll(juce::Colour(0xff0b0a12));header(g,{0,0,getWidth(),headerHeight},profile(K).title);
-        for(int i=0;i<profile(K).controls;++i)dialLabel(g,dials[size_t(i)],profile(K).control[size_t(i)].name);
+        for(int i=0;i<profile(K).controls;++i) {
+            auto face=dials[size_t(i)].getBounds().expanded(0,8).translated(0,-8);
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff221c2d),face.getTopLeft().toFloat(),
+                juce::Colour(0xff12101b),face.getBottomRight().toFloat(),false));
+            g.fillRoundedRectangle(face.toFloat(),8);
+            dialLabel(g,dials[size_t(i)],profile(K).control[size_t(i)].name);
+        }
         if(plot.isEmpty())return;
         surface(g,plot);
         auto a=plot.reduced(14,10);
@@ -122,7 +132,7 @@ public:
             g.restoreState();
         }
         juce::String note;
-        if constexpr(K==Kind::Wide)note="MONO SUM PRESERVED";
+        if constexpr(K==Kind::Wide)note="SIDE "+db(side)+"    /    CORRELATION "+juce::String(corr,2);
         else if constexpr(K==Kind::DeClick)note=juce::String(lastRepairs)+" repairs  /  "+juce::String(processor.getLatencySamples())+" samples lookahead";
         else if constexpr(K==Kind::Chorus)note="3 VOICES  /  MODULATION PREVIEW";
         else note="BIPOLAR FEEDBACK  /  SWEEP PREVIEW";
@@ -158,51 +168,76 @@ private:
     void onPresentationTick(double delta) override { advance(delta); }
     void paintWide(juce::Graphics& g,juce::Rectangle<float> a) {
         using namespace APEX::SpaceUI;
-        const float width=float(dials[0].getValue()/200),cx=a.getCentreX(),cy=a.getCentreY();
-        for(int i=0;i<35;++i) {
-            const float u=(i-17)/17.f,spread=.1f+width*.84f;
-            g.setColour((i%2?accent():violet()).withAlpha(.18f+.5f*(1-std::abs(u))));
-            const float x=cx+u*a.getWidth()*.48f*spread;
-            const float size=a.getHeight()*(.18f+.28f*std::abs(u));
-            g.drawLine(x-7,cy+size,x+7,cy-size,1.5f);
+        const auto centre=a.getCentre();
+        const float rx=a.getWidth()*.44f, ry=a.getHeight()*.42f;
+        g.setColour(juce::Colour(0xff44394e));
+        g.drawLine(centre.x-rx,centre.y,centre.x+rx,centre.y);
+        g.drawLine(centre.x,centre.y-ry,centre.x,centre.y+ry);
+        // Mid/side energy ellipse. Negative correlation tips energy towards Side.
+        const float midAxis=ry*std::sqrt(std::clamp((1+corr)*.5f,0.f,1.f));
+        const float sideAxis=rx*std::sqrt(std::clamp((1-corr)*.5f,0.f,1.f));
+        for(int ring=3;ring>=1;--ring) {
+            const float scale=ring/3.f;
+            juce::Rectangle<float> ellipse(2*std::max(1.f,sideAxis*scale),2*std::max(1.f,midAxis*scale));
+            ellipse=ellipse.withCentre(centre);
+            g.setColour(violet().withAlpha(.09f)); g.fillEllipse(ellipse);
+            g.setColour(accent().withAlpha(.35f)); g.drawEllipse(ellipse,1.2f);
         }
-        auto badge=juce::Rectangle<int>(int(cx)-47,int(cy)-18,94,36);
-        g.setColour(juce::Colour(0xee110e1d));g.fillRoundedRectangle(badge.toFloat(),12);
-        text(g,juce::String(dials[0].getValue(),0)+"%",badge,24,juce::Colours::white,juce::Justification::centred);
-
+        text(g,juce::String(dials[0].getValue(),0)+"% width",a.toNearestInt().withHeight(18),12,juce::Colours::white);
     }
     void paintModulation(juce::Graphics& g,juce::Rectangle<float> a) {
         using namespace APEX::SpaceUI;
-        g.setColour(juce::Colour(0xff30243d));g.drawHorizontalLine(int(a.getCentreY()),a.getX(),a.getRight());
-        const int voices=K==Kind::Chorus?3:2;
-        for(int v=0;v<voices;++v) {
+        const bool chorus=K==Kind::Chorus;
+        const int voices=chorus?3:1;
+        const double delay=dials[2].getValue(),depth=dials[1].getValue(),mix=dials[4].getValue()*.01;
+        const double excursion=chorus ? depth*.06 : depth*.0095*delay;
+        // Zoom around the base delay so a 2 ms chorus excursion is legible.
+        const double halfRange=chorus ? 7.0 : std::max(.35,delay);
+        const double bottomMs=std::max(0.,delay-halfRange), topMs=delay+halfRange;
+        const double visibleSeconds=std::clamp(1.5/dials[0].getValue(),.5,4.);
+        for(int i=1;i<4;++i) {
+            g.setColour(juce::Colour(0xff342a40));
+            g.drawHorizontalLine(int(a.getY()+a.getHeight()*i/4),a.getX(),a.getRight());
+        }
+        for(int channel=0;channel<2;++channel) for(int v=0;v<voices;++v) {
             juce::Path path;
-            for(int i=0;i<=160;++i) {
-                const float u=i/160.f;
-                const float cycle=1+float(dials[0].getValue())*.35f;
-                const float wave=std::sin(float(2*pi)*(u*cycle+v/float(voices)));
-                const float x=a.getX()+u*a.getWidth();
-                const float y=a.getCentreY()+wave*a.getHeight()*.38f*float(dials[1].getValue()/100);
+            const double offset=chorus ? v/3.+channel*dials[3].getValue()/400. : channel*.25;
+            for(int i=0;i<=144;++i) {
+                const float u=i/144.f;
+                const double t=phase+u*visibleSeconds*dials[0].getValue();
+                const double ms=std::max(.05,delay+excursion*std::sin(2*pi*(t+offset)));
+                const float x=a.getX()+u*a.getWidth(), y=a.getBottom()-float((ms-bottomMs)/(topMs-bottomMs))*a.getHeight();
                 if(i==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
             }
-            const auto colour=v==0?accent():v==1?violet():juce::Colour(0xff70e7dc);
-            g.setColour(colour.withAlpha(.07f));g.strokePath(path,juce::PathStrokeType(9));
-            g.setColour(colour.withAlpha(.8f));g.strokePath(path,juce::PathStrokeType(1.7f));
+            const auto colour=channel==0?accent():juce::Colour(0xff79d8ef);
+            g.setColour(colour.withAlpha(.07f));g.strokePath(path,juce::PathStrokeType(7));
+            const float thickness=chorus?1.4f:1.2f+float(std::abs(dials[3].getValue())*.018);
+            g.setColour(colour.withAlpha(float(.2+.75*mix)));g.strokePath(path,juce::PathStrokeType(thickness));
         }
+        auto legend=a.toNearestInt().withHeight(15);
+        text(g,juce::String(topMs,1)+" ms",legend,10,muted());
+        text(g,juce::String(visibleSeconds,1)+" s",legend,10,muted(),juce::Justification::centredRight);
     }
     void paintRepair(juce::Graphics& g,juce::Rectangle<float> a) {
         using namespace APEX::SpaceUI;
+        g.setColour(juce::Colour(0xff382c44));
+        for(int i=1;i<4;++i)g.drawHorizontalLine(int(a.getY()+i*a.getHeight()/4),a.getX(),a.getRight());
         for(int which=0;which<2;++which) {
             juce::Path path;
             for(size_t i=0;i<historyIn.size();++i) {
                 const auto index=(historyWrite+i)%historyIn.size();
                 const float amplitude=which==0?historyIn[index]:historyOut[index];
                 const float x=a.getX()+float(i)*a.getWidth()/float(historyIn.size()-1);
-                const float y=a.getBottom()-std::clamp(amplitude,0.f,1.f)*a.getHeight()*.86f;
+                const float y=a.getBottom()-std::clamp((juce::Decibels::gainToDecibels(amplitude,-60.f)+60.f)/66.f,0.f,1.f)*a.getHeight()*.86f;
                 if(i==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
                 if(which==0&&repairs[index]>0) {
                     g.setColour(accent().withAlpha(.35f));g.drawLine(x,a.getY(),x,a.getBottom(),1);
                 }
+            }
+            if(which==1) {
+                auto fill=path; fill.lineTo(a.getBottomRight());fill.lineTo(a.getBottomLeft());fill.closeSubPath();
+                g.setGradientFill(juce::ColourGradient(juce::Colour(0x6070e7dc),a.getTopLeft(),
+                    juce::Colour(0x0970e7dc),a.getBottomLeft(),false));g.fillPath(fill);
             }
             g.setColour(which==0?accent().withAlpha(.65f):juce::Colour(0xff70e7dc));g.strokePath(path,juce::PathStrokeType(which==0?1:2));
         }
@@ -214,6 +249,7 @@ private:
     juce::TextButton previous,preset,next;juce::ToggleButton bypass,option;
     std::unique_ptr<AP::ButtonAttachment> bypassAttachment,optionAttachment;
     juce::Rectangle<int> plot;int headerHeight=48;bool clockRegistered=false,clockActive=false;
+    double phase=0; float side=0,corr=1;
     float input=0,output=0,idle=1;uint32_t lastSequence=0;uint64_t lastRepairs=0;
     std::array<float,96> historyIn{},historyOut{},repairs{};size_t historyWrite=0;
 };

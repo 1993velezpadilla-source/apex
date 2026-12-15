@@ -252,6 +252,15 @@ public:
         return { true, {}, raw->instance.get(), false };
     }
 
+    // Visit the session-owned entries on the message thread, including bypassed clips.
+    template<typename Visitor>
+    void visitLoadedProcessors(Visitor&& visit) const
+    {
+        for (const auto& group : entriesByClip_)
+            for (const auto& entry : group.second)
+                if (entry && entry->instance) visit(entry->instance.get());
+    }
+
     Entry* findEntryById(const ClipID& clipId, const juce::String& instanceId)
     {
         auto it = entriesByClip_.find(clipId);
