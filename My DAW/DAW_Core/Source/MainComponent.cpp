@@ -5303,7 +5303,20 @@ MainComponent::MainComponent()
             if (projectDocumentURL_ && projectDocumentLocalFile_ == pm.getProjectFile())
                 saveProjectToDocument(*projectDocumentURL_);
             else
+            {
+               #if JUCE_ANDROID || JUCE_IOS
+                const auto privateProjects = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                    .getChildFile("APEX/Projects");
+                // A reopened private working copy has no live provider grant.
+                // Choose a public destination instead of silently saving only here.
+                if (pm.getProjectFile().isAChildOf(privateProjects))
+                {
+                    DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ProjectSaveAs);
+                    return;
+                }
+               #endif
                 saveProjectToFile(pm.getProjectFile());
+            }
             return;
         }
         // No file yet - fall through to Save As

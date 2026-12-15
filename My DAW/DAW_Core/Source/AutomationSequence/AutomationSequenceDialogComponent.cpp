@@ -611,6 +611,7 @@ void AutomationSequenceDialogComponent::resized() {
         if (c.getParentComponent() != parent) parent->addAndMakeVisible(c);
     };
     reparent(*catBrowser_);
+    barView_->setViewportIgnoreDragFlag(true);
     for (auto* c : { static_cast<juce::Component*>(barTabs_.get()), static_cast<juce::Component*>(barView_.get()) })
     {
         auto* parent = compactLandscape ? &mobileControls_ : this;
@@ -618,7 +619,7 @@ void AutomationSequenceDialogComponent::resized() {
     }
     for (auto* k : { &knobTimeMul_, &knobSwing_, &knobAttack_, &knobDecay_,
                      &knobSustain_, &knobGate_, &knobChaos_, &knobRepeat_ })
-    { reparent(*k->slider); reparent(*k->label); }
+    { reparent(*k->slider); reparent(*k->label); k->slider->setViewportIgnoreDragFlag(true); }
     if (stacked)
     {
         auto a = getLocalBounds().reduced(8).withTrimmedTop(28);
