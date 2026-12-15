@@ -61,13 +61,22 @@ private:
         count.setVisible(isNew); label.setVisible(isNew); viewport.setVisible(!isNew);
         int num=0;
         for (auto* box:boxes) {
-            box->setEnabled(selected.getToggleState()); if (box->getToggleState()) ++num;
+            const bool showAll=all.getToggleState();
+            if (showAll && !showingAll && box->getToggleState()) remembered.add(box->getComponentID());
+            if (showAll) box->setToggleState(true,juce::dontSendNotification);
+            else if (showingAll) box->setToggleState(remembered.contains(box->getComponentID()),juce::dontSendNotification);
+            box->setEnabled(selected.getToggleState());
+            if (box->getToggleState()) ++num;
         }
+        showingAll=all.getToggleState();
+        if (!showingAll) remembered.clear();
         if (isNew) num=count.getText().getIntValue();
         else if (all.getToggleState()) num=boxes.size();
         confirm.setEnabled(num>0);
         confirm.setButtonText((isNew?"Create and tune ":"Apply Live Tune to ")+juce::String(num)+(num==1?" track":" tracks"));
     }
+    bool showingAll=false;
+    juce::StringArray remembered;
     juce::TextButton selected{"Choose"}, all{"All tracks"}, create{"Create new"}, confirm;
     juce::Label label;
     juce::TextEditor count;

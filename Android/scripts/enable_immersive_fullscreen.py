@@ -77,8 +77,15 @@ public final class ApexImmersiveActivity extends com.rmsl.juce.JuceActivity {
                 "before_dl:%(.{title,duration,filesize,filesize_approx,acodec})j", directory+"/media.json"));
             final java.io.File progress = new java.io.File(directory,"download.pct");
             final int[] lastPct = {-1};
-            extractor.execute(request, null, false, (pct, eta, line) -> {
-                int value = pct.intValue();
+            request.addOption("--progress-template", "download:APEXDL %(progress._percent_str)s");
+            request.addOption("--cache-dir", new java.io.File(getCacheDir(),"apex-media-cache").getAbsolutePath());
+            extractor.execute(request, null, true, (pct, eta, line) -> {
+                if (!line.startsWith("APEXDL ")) return kotlin.Unit.INSTANCE;
+                String percent = line.substring(7).trim();
+                if (!percent.endsWith("%")) return kotlin.Unit.INSTANCE;
+                int value;
+                try { value = (int) Float.parseFloat(percent.substring(0,percent.length()-1).trim()); }
+                catch (NumberFormatException ignored) { return kotlin.Unit.INSTANCE; }
                 if (value > lastPct[0]) {
                     lastPct[0] = value;
                     try (java.io.FileWriter out = new java.io.FileWriter(progress)) {

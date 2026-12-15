@@ -39,11 +39,19 @@ public:
         // A repeating three-note major or minor chord can carry reliable tonal
         // evidence in sparse beats. Other three-note collections remain ambiguous.
         if (tones==3) {
-            bool triad=false;
-            for (int root=0;root<12;++root)
-                if (energy[root]>.4*mean && energy[(root+7)%12]>.4*mean
-                    && (energy[(root+3)%12]>.4*mean || energy[(root+4)%12]>.4*mean)) triad=true;
-            if (!triad) return -1;
+            int triad=-1;
+            for (int root=0;root<12;++root) {
+                const auto fifth=energy[(root+7)%12];
+                const auto minor=energy[(root+3)%12], major=energy[(root+4)%12];
+                const auto third=std::max(major,minor);
+                if (energy[root]<=.4*mean || fifth<=.4*mean || third<=.4*mean) continue;
+                triad=root+(minor>major?12:0);
+                // For an isolated, balanced triad the general key profiles can tie
+                // with a relative key. Require strong support for all three notes.
+                if (energy[root]+third+fifth>.94*frames && std::min({energy[root],third,fifth})>.15*frames)
+                    return triad;
+            }
+            if (triad<0) return -1;
         }
         constexpr double profiles[2][12] = {
             {6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88},
