@@ -33,9 +33,9 @@ def wait(check, seconds, description):
 
 
 def nodes():
-    adb("shell", "uiautomator", "dump", "/sdcard/apex-cold-window.xml")
+    adb("shell", "uiautomator", "dump", "/data/local/tmp/apex-cold-window.xml")
     try:
-        return list(ET.fromstring(adb("shell", "cat", "/sdcard/apex-cold-window.xml")).iter("node"))
+        return list(ET.fromstring(adb("shell", "cat", "/data/local/tmp/apex-cold-window.xml")).iter("node"))
     except ET.ParseError:
         return []
 
@@ -94,10 +94,9 @@ def choose(name, evidence):
     # Some emulator images only expose the custom canvas. Its middle action
     # is Open Project on the portrait startup panel.
     def open_picker():
-        focus = adb("shell", "dumpsys", "window", "windows")
-        if re.search(r"mCurrentFocus=.*documentsui", focus, re.I):
-            return True
         row = nodes()
+        if any("documentsui" in node.get("package", "").lower() for node in row):
+            return True
         if tap_node(row, "Discard Recovery") or tap_node(row, "Open Project"):
             return False
         w, h = screenshot(evidence/"startup.png")
@@ -152,13 +151,27 @@ def main():
     badging = subprocess.check_output([aapt, "dump", "badging", args.apk], text=True)
     package = re.search(r"package: name='([^']+)'", badging)[1]
     adb("install", "-g", str(args.apk))
+    adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    adb("shell", "wm", "dismiss-keyguard")
     adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
     adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
     try:
         with tempfile.TemporaryDirectory() as temporary:
             make_inputs(Path(temporary), package)
-            for name in ("ColdSession", "ColdTransfer.apexzip"):
-                exercise(package, name, evidence)
+            exercise(package, "ColdSession", evidence)
+            # Save through APEX's normal shortcut into the selected content URI.
+            # Check for serialized state absent from the input before stopping it.
+            adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_S")
+            def saved():
+                source = adb("exec-out", "cat", "/sdcard/Download/ColdSession", binary=True)
+                try:
+                    root = ET.fromstring(source)
+                except ET.ParseError:
+                    return False
+                return root.get("savedAt") and len(root.findall("./Clips/AudioClip")) == 6
+            wait(saved, 25, "real Save through the Android document provider")
+            exercise(package, "ColdSession", evidence)
+            exercise(package, "ColdTransfer.apexzip", evidence)
     finally:
         (evidence/"logcat.txt").write_text(adb("logcat", "-d"))
         (evidence/"last-anr.txt").write_text(adb("shell", "dumpsys", "activity", "lastanr"))
