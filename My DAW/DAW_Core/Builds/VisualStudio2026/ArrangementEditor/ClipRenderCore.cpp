@@ -433,8 +433,7 @@ namespace ArrangementEditor
         }
 
         // Below the green line: edges do trim / stretch.
-        if (direct && m_selected && fadeBand.getBottom() <= pos.y
-            && std::abs(pos.y - getHeight() / 2) <= 30)
+        if (direct && m_selected && pos.y >= fadeBand.getBottom())
         {
             const int reach = juce::jmin(36, getWidth() / 3);
             if (pos.x < reach) return Zone::ResizeLeft;

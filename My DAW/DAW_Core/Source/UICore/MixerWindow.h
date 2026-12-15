@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "ApexSelectionSheet.h"
+#include "ApexPhoneToolsVisuals.h"
 #include <JuceHeader.h>
 #include "../ThemeCore/Theme.h"
 #include "../FloatingWindowCore/FloatingWindowBase.h"
@@ -153,7 +154,9 @@ std::function<void()> onBubblegumClicked;
     void bindMultipleSelect(juce::Value& enabled, std::function<void()> toggle)
     {
         multiSelect_.getToggleStateValue().referTo(enabled);
-        multiSelect_.onClick = std::move(toggle);
+        multiSelect_.onClick = [this, toggle = std::move(toggle)] {
+            if (multiSelect_.allowCommand() && toggle) toggle();
+        };
     }
 
     MixerWindow() : FloatingWindowBase("MIXER")
@@ -163,7 +166,6 @@ std::function<void()> onBubblegumClicked;
         setLookAndFeel(&glassStyle_);
         setMinimumSize(kMinW, kMixerMinH);
         setHideTrafficLights(true);
-        multiSelect_.setTooltip("Multiple Select: tap channel strips to add or remove them");
         addAndMakeVisible(multiSelect_);
         setSize(800, 340);
 
@@ -359,7 +361,7 @@ protected:
 
 private:
     GlassMixerLookAndFeel glassStyle_;
-    juce::TextButton multiSelect_ { "Multi" };
+    phoneui::MultipleSelectButton multiSelect_;
     bool phonePresentation_ = false;
     mobile::PhoneChromeTapState pendingPhoneToolbarTap_;
     int phoneLeftChromeButtonAt(juce::Point<float> p) const noexcept

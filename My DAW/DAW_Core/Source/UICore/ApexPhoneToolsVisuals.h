@@ -10,13 +10,14 @@ namespace DAW::phoneui
 enum class Glyph { Select, Split, Razor, Eraser, Draw, Glue, Mute, Stretch, Zoom,
     Scrub, Snap, Lock, Eye, SelectAll, Duplicate, Delete, ZoomIn, ZoomOut, Start,
     Loop, Return, Automation, Meter, Metronome, CountIn, Volume, Arm, Playlist,
-    Fx, Mixer, Sends, Tools, Close, Normalize, Pin };
+    Fx, Mixer, Sends, Tools, Close, Normalize, Pin, MultiSelect };
 
 inline Glyph glyphFor(const juce::String& label)
 {
     const auto s = label.toLowerCase();
     if (s == "pin" || s == "pinned") return Glyph::Pin;
     if (s.startsWith("normalize")) return Glyph::Normalize;
+    if (s.startsWith("multiple select")) return Glyph::MultiSelect;
     if (s.startsWith("select all")) return Glyph::SelectAll;
     if (s.startsWith("select")) return Glyph::Select;
     if (s.startsWith("split") || s.startsWith("cut")) return Glyph::Split;
@@ -70,6 +71,25 @@ inline void drawGlyph(juce::Graphics& g, Glyph glyph, juce::Rectangle<float> bou
     const auto speaker = [&] { chain({{3,9},{7,9},{11,5},{11,19},{7,15},{3,15},{3,9}}); };
     switch(glyph)
     {
+        case Glyph::MultiSelect:
+        {
+            // Two dashed outlines, with the nearer tile occluding the back one.
+            juce::Path outlines, strokes;
+            outlines.startNewSubPath(6.6f, 16.6f);
+            outlines.lineTo(4.f, 16.6f);
+            outlines.quadraticTo(1.8f, 16.6f, 1.8f, 14.4f);
+            outlines.lineTo(1.8f, 4.f);
+            outlines.quadraticTo(1.8f, 1.8f, 4.f, 1.8f);
+            outlines.lineTo(14.4f, 1.8f);
+            outlines.quadraticTo(16.6f, 1.8f, 16.6f, 4.f);
+            outlines.lineTo(16.6f, 6.6f);
+            outlines.addRoundedRectangle(7.f, 7.f, 15.f, 15.f, 2.5f);
+            const float dash[] = { 4.3f, 1.65f };
+            juce::PathStrokeType(1.8f, juce::PathStrokeType::curved)
+                .createDashedStroke(strokes, outlines, dash, 2);
+            g.fillPath(strokes);
+            return;
+        }
         case Glyph::Select: chain({{5,3},{19,12},{12,13},{9,20},{5,3}}); break;
         case Glyph::Split: circle(6,18,3); circle(18,18,3); chain({{8,16},{19,3}}); chain({{16,16},{5,3}}); break;
         case Glyph::Razor: chain({{3,15},{15,3},{21,9},{9,21},{3,15}}); line(8,12,12,16); line(12,8,16,12); break;
@@ -117,6 +137,7 @@ inline juce::String toolHint(const juce::String& label)
     const auto name = label.toLowerCase();
     switch (glyphFor(label))
     {
+        case Glyph::MultiSelect: return "Tap clips or tracks to add or remove them. Tap the button again to edit the group.";
         case Glyph::Select: return "Tap to select a clip. Drag a selected clip to move it; swipe or pinch to navigate.";
         case Glyph::Split: return name.startsWith("split touch") ? "Switch finger input between aim-and-swipe and direct tap. Mouse and pen remain direct." : "Mouse: click to cut. Touch: aim the scissors, then swipe down, or use direct tap mode. Snap applies.";
         case Glyph::Eraser: return "Tap or click a clip to delete it. Undo restores the edit.";
@@ -153,7 +174,7 @@ inline juce::String toolHint(const juce::String& label)
     }
 }
 
-class ToolButton final : public juce::TextButton, private juce::Timer
+class ToolButton : public juce::TextButton, private juce::Timer
 {
 public:
     explicit ToolButton(const juce::String& name = {}) : juce::TextButton(name) {}
@@ -261,6 +282,58 @@ public:
             else g.drawFittedText(name, text.toNearestInt(), juce::Justification::centredLeft, 2, 0.78f);
         }
     }
+};
+
+class MultipleSelectButton final : public ToolButton
+{
+public:
+    MultipleSelectButton() : ToolButton("Multiple Select")
+    {
+        setTooltip(toolHint(getButtonText()));
+        setDescription(getTooltip());
+        onHint = [this](const juce::String& title, const juce::String& message)
+        {
+            auto* host = getTopLevelComponent();
+            if (!host || host == this) return;
+            if (!help_) help_ = std::make_unique<juce::BubbleMessageComponent>();
+            help_->setInterceptsMouseClicks(false, false);
+            help_->setAllowedPlacement(juce::BubbleComponent::above | juce::BubbleComponent::below);
+            host->addAndMakeVisible(*help_);
+            juce::AttributedString text;
+            const auto& colours = Theme::getInstance().apex.color;
+            text.append(title + "\n", juce::Font(juce::FontOptions(14.f, juce::Font::bold)), colours.magentaBright);
+            text.append(message, juce::Font(juce::FontOptions(13.f)), colours.textPrimary);
+            help_->setColour(juce::BubbleComponent::backgroundColourId, colours.panelB);
+            help_->setColour(juce::BubbleComponent::outlineColourId, colours.borderSoftA);
+            help_->showAt(this, text, 3400);
+            help_->setBounds(help_->getBounds().constrainedWithin(host->getLocalBounds()));
+        };
+    }
+
+    void paintButton(juce::Graphics& g, bool hover, bool down) override
+    {
+        const auto& colours = Theme::getInstance().apex.color;
+        const auto bounds = getLocalBounds().toFloat();
+        const float iconSize = juce::jmin(22.f, bounds.getWidth() - 4.f, bounds.getHeight() - 4.f);
+        const bool selected = getToggleState();
+        if (selected || down || hover)
+        {
+            const auto plate = bounds.withSizeKeepingCentre(juce::jmin(34.f, bounds.getWidth()),
+                                                             juce::jmin(32.f, bounds.getHeight())).reduced(1.f);
+            g.setColour(selected ? colours.magenta.withAlpha(.20f) : colours.panelB);
+            g.fillRoundedRectangle(plate, 7.f);
+            if (selected)
+            {
+                g.setColour(colours.magenta.withAlpha(.75f));
+                g.drawRoundedRectangle(plate.reduced(.5f), 7.f, 1.f);
+            }
+        }
+        drawGlyph(g, Glyph::MultiSelect, bounds.withSizeKeepingCentre(iconSize, iconSize),
+                  selected ? colours.magentaBright : colours.textPrimary);
+    }
+
+private:
+    std::unique_ptr<juce::BubbleMessageComponent> help_;
 };
 
 // Clip gain is bipolar around unity, not a percentage knob.
