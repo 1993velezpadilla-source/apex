@@ -63,6 +63,8 @@ namespace apex::automation
 
         ParameterID         getID()             const noexcept { return paramID; }
         const juce::String& getName()           const noexcept { return name; }
+        bool manualSwitchValue() const noexcept { return manualSwitch_.load(std::memory_order_relaxed); }
+        void setManualSwitchValue(bool value) noexcept { manualSwitch_.store(value, std::memory_order_relaxed); }
         const ParameterRange& getRange()        const noexcept { return paramRange; }
         ParameterScope      getScope()          const noexcept { return paramScope; }
         PluginInstanceID    getPluginInstance() const noexcept { return pluginInstanceID; }
@@ -320,6 +322,8 @@ namespace apex::automation
             // plugin values must never poison realtime parameter atomics.
             if (!std::isfinite (newNormalized)) return;
             newNormalized = std::clamp (newNormalized, 0.0f, 1.0f);
+            if (paramRange.useManualBeforeFirstPoint && src != ChangeSource::Automation)
+                setManualSwitchValue(newNormalized >= 0.5f);
             currentValueN.store (newNormalized, std::memory_order_release);
             lastSource.store (static_cast<std::uint8_t> (src),
                               std::memory_order_release);
@@ -369,6 +373,7 @@ namespace apex::automation
         const PluginInstanceID pluginInstanceID;
 
         // State (all atomic; readable from any thread)
+        std::atomic<bool>          manualSwitch_ { false };
         std::atomic<float>         currentValueN       { 0.0f };
         std::atomic<std::uint64_t> version             { 0 };
         // Changes only on actual value writes, unlike version which also

@@ -52,7 +52,7 @@ public:
 		g.setColour(juce::Colours::black.withAlpha(0.72f));
 		g.fillRect(b);
 
-		auto panel = b.reduced(0.0f).withSizeKeepingCentre(360.0f, 160.0f);
+		auto panel = panelBounds().toFloat();
 		g.setColour(juce::Colour(0xFF101018).withAlpha(0.95f));
 		g.fillRoundedRectangle(panel, 12.0f);
 		g.setColour(juce::Colours::white.withAlpha(0.12f));
@@ -61,8 +61,7 @@ public:
 
 	void resized() override
 	{
-		auto area = getLocalBounds();
-		auto panel = area.withSizeKeepingCentre(360, 160);
+		auto panel = panelBounds();
 
 		title_.setBounds(panel.removeFromTop(54).reduced(14, 14));
 		panel.removeFromTop(4);
@@ -78,6 +77,11 @@ public:
 	}
 
 private:
+	juce::Rectangle<int> panelBounds() const
+	{
+		auto area = getLocalBounds().reduced(8);
+		return area.withSizeKeepingCentre(juce::jmin(360, area.getWidth()), juce::jmin(160, area.getHeight()));
+	}
 	juce::Label title_;
 	juce::TextButton saveBtn_;
 	juce::TextButton cancelBtn_;

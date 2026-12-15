@@ -65,7 +65,13 @@ def main() -> int:
     if branch == "feature/android-port-vocal-tune-ruler-wheel" and run_id.isdecimal() and attempt.isdecimal():
         after = after.replace('applicationId "com.xziel.apex.fulltest"',
                               f'applicationId "com.xziel.apex.vocaltune.r{run_id}a{attempt}"')
-    if branch == "feature/android-port-project-documents" and run_id.isdecimal() and attempt.isdecimal():
+    if os.environ.get("APEX_STABLE_PREVIEW") == "1":
+        original = 'applicationId "com.xziel.apex.fulltest"'
+        stable = 'applicationId "com.xziel.apex.preview"'
+        if original not in after and stable not in after:
+            raise ValueError("Unexpected Android Preview application ID")
+        after = after.replace(original, stable)
+    elif branch == "feature/android-port-project-documents" and run_id.isdecimal() and attempt.isdecimal():
         # A newly signed QA build must install alongside the session with the unsent recording.
         after = after.replace('applicationId "com.xziel.apex.fulltest"',
                               f'applicationId "com.xziel.apex.projects.r{run_id}a{attempt}"')

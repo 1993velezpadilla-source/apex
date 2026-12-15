@@ -53,6 +53,11 @@ def main() -> int:
         name, app_id = "APEXMobilePortrait", "com.xziel.apex.mobileportrait"
     else:
         name, app_id = "APEXFullAndroid", "com.xziel.apex.fulltest"
+    stable_preview = os.environ.get("APEX_STABLE_PREVIEW") == "1"
+    if stable_preview:
+        if args.benchmark_x86 or app_id != "com.xziel.apex.fulltest":
+            raise ValueError("Stable preview requires the original ARM64 exporter")
+        name = "APEX Preview"
     root.set("name", name)
     root.set("bundleIdentifier", app_id)
     root.set("version", "0.1.0")
@@ -97,6 +102,13 @@ def main() -> int:
             "externalLibraries": "jnigraphics;mediandk",
         },
     )
+    if stable_preview:
+        run_number = int(os.environ["GITHUB_RUN_NUMBER"])
+        attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+        version_code = run_number * 100 + attempt
+        if not (run_number > 0 and 0 < attempt < 100 and version_code <= 2100000000):
+            raise ValueError("Invalid Android preview version code")
+        android.set("androidVersionCode", str(version_code))
     # Projucer's Android exporter emits headerPath relative to the generated
     # Builds/AndroidFull directory (and then prefixes ../ from app/).
     # Two parent segments are needed to reach DAW_Core/Source from Builds.

@@ -353,6 +353,8 @@ public:
     std::function<void(const TrackID&)> onMultiArmRequested;
     std::function<void(const TrackID&)> onMultiColorRequested;
 
+    std::function<juce::PopupMenu()> getMixerToolsMenu;
+
     bool isMasterRow() const { return track_.isMaster(); }
     void openMixerTrackMenu(juce::Component& anchor)
     {
@@ -1763,7 +1765,7 @@ private:
                 else InputTrimFloatingPanel::showForTrack(safeThis->track_, safeThis->getTopLevelComponent());
             });
 
-        if (compactPhoneRow_)
+        if (!track_.isMaster())
         {
             if (track_.getRole() == TrackRole::Audio)
                 menu.addItem("Input source...", true, false, [safeThis] { if (safeThis) safeThis->showInputSourceMenu(); });
@@ -1916,6 +1918,7 @@ private:
             menu.addItem(del);
         }
 
+        if (getMixerToolsMenu) menu.addSubMenu("Mixer", getMixerToolsMenu());
         ApexRadialContextMenu::show(std::move(menu), anchor != nullptr ? anchor : this,
             contextScreenPoint_.isOrigin() ? getScreenBounds().getCentre() : contextScreenPoint_);
     }

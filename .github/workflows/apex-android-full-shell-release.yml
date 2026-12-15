@@ -110,6 +110,8 @@ jobs:
 
   original-apex-release-preview:
     needs: native-audio-import
+    env:
+      APEX_STABLE_PREVIEW: ${{ github.ref_name == 'feature/android-port-project-documents' && '1' || '0' }}
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/mobile-portrait-premium-gui-20261130') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 95
@@ -342,6 +344,21 @@ jobs:
             fi
             cp "$apk" "$unsigned"
             "$tools/zipalign" -f -p 4 "$unsigned" "$aligned"
+            if [[ "$APEX_STABLE_PREVIEW" == 1 ]]; then
+              mkdir -p android-stable-input
+              input="android-stable-input/APEX-Preview-ARM64.unsigned"
+              test ! -e "$input"
+              layout="$("$tools/aapt" dump badging "$aligned")"
+              version=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
+              grep -Fq "package: name='com.xziel.apex.preview' versionCode='$version'" <<< "$layout"
+              grep -Fq "application-label:'APEX Preview'" <<< "$layout"
+              unzip -Z1 "$aligned" > android-stable-input.filelist
+              grep -Fxq 'lib/arm64-v8a/libjuce_jni.so' android-stable-input.filelist
+              grep -Fxq 'lib/arm64-v8a/libApexImportOpus.so' android-stable-input.filelist
+              mv "$aligned" "$input"
+              rm "$unsigned"
+              continue
+            fi
             # Preview only: Android install requires a signature. A disposable
             # DEBUG key signs the RELEASE-optimized binary for device QA, not
             # for store distribution or updates to an existing installation.
@@ -361,11 +378,25 @@ jobs:
           # publishes under app/build/outputs/apk/release_/release/, not
           # outputs/apk/release/. Do not hardcode Gradle's variant directory.
           test "$found" -gt 0 || { echo "Release build produced NO APK"; exit 1; }
+          if [[ "$APEX_STABLE_PREVIEW" == 1 ]]; then
+            echo "APEX Preview prepared for signing with its permanent certificate." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           echo "### Release-optimized APEX Android preview (QA only)" >> "$GITHUB_STEP_SUMMARY"
           echo "Produced $found signed ARM64 preview APK(s); real device UX and audio still need QA." >> "$GITHUB_STEP_SUMMARY"
           echo "Release compiler optimizations, signed with temporary debug key. Not a store release." >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Upload aligned ARM64 package for permanent signing
+        if: env.APEX_STABLE_PREVIEW == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Preview-ARM64-Signing-Input
+          path: android-stable-input/*.unsigned
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload release-optimized ORIGINAL APEX ARM64 preview APK
+        if: env.APEX_STABLE_PREVIEW != '1'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ (github.head_ref == 'feature/mobile-portrait-premium-gui-20261130' || github.ref_name == 'feature/mobile-portrait-premium-gui-20261130') && 'APEX-Mobile-Premium-GUI-ARM64' || (github.ref_name == 'feature/mobile-portrait-tunelive-20261123' && 'APEX-Mobile-TuneLive-ARM64' || (github.ref_name == 'feature/mobile-portrait-frame-cache' && 'APEX-Frame-Cache-ARM64' || (github.ref_name == 'feature/mobile-portrait-zoom-rewrite' && 'APEX-Zoom-Rewrite-ARM64' || 'APEX-Android-Original-Release-Optimized-ARM64-PREVIEW'))) }}
@@ -408,8 +439,10 @@ jobs:
             android-full-shell-diagnostics/ 2>/dev/null || true
           cp "My DAW/DAW_Core/DAW_Core_AndroidFull.jucer" \
             android-full-shell-diagnostics/ 2>/dev/null || true
+          diagnostics_pattern='*.apk'
+          if [[ "$APEX_STABLE_PREVIEW" == 1 ]]; then diagnostics_pattern=AndroidManifest.xml; fi
           find "My DAW/DAW_Core/Builds/AndroidFull" \
-            -type f \( -name '*.apk' -o -name AndroidManifest.xml \) \
+            -type f \( -name "$diagnostics_pattern" -o -name AndroidManifest.xml \) \
             -exec cp -v '{}' android-full-shell-diagnostics/ \; 2>/dev/null || true
       - name: Upload full-shell compatibility report
         if: always()

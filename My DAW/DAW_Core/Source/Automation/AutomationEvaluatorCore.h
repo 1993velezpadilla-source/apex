@@ -93,8 +93,9 @@ namespace apex::automation
                     {
                         return t < bp.timePPQ;
                     });
-                v = (upper == snap->begin()
-                         ? snap->front() : *(upper - 1)).normalizedValue;
+                v = upper == snap->begin() && p.getRange().useManualBeforeFirstPoint
+                    ? (p.manualSwitchValue() ? 1.0f : 0.0f)
+                    : (upper == snap->begin() ? snap->front() : *(upper - 1)).normalizedValue;
             }
             else
                 v = AutomationLane::evaluateAt (*snap, playheadPPQ);

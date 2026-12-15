@@ -120,9 +120,13 @@ public:
     
     // State
     bool isMuted() const { return muted_.load(std::memory_order_relaxed); }
+    bool manualMute() const noexcept { return manualMute_.load(std::memory_order_relaxed); }
+    void applyMutePlayback(bool value);
     void setMuted(bool shouldBeMuted);
     
     bool isSoloed() const { return soloed_.load(std::memory_order_relaxed); }
+    bool manualSolo() const noexcept { return manualSolo_.load(std::memory_order_relaxed); }
+    void applySoloPlayback(bool value);
     void setSoloed(bool shouldBeSoloed);
 
     // Ø polarity invert is independent of native parameter automation.
@@ -381,7 +385,9 @@ private:
     uint64_t playlistVisibilityRevision_=0;
     TrackID id_;
     juce::String name_;
+    std::atomic<bool> manualMute_{false};
     std::atomic<bool> muted_{false};
+    std::atomic<bool> manualSolo_{false};
     std::atomic<bool> soloed_{false};
     std::atomic<bool> polarityInverted_{false};
     TrackPolarityCore::TransitionState polarityTransition_;

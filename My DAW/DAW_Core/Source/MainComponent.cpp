@@ -1296,6 +1296,13 @@ MainComponent::MainComponent()
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleHistory);
     });
+   #if !JUCE_IOS
+    menuBar_->setMenuAction("File", "Exit APEX", [this]
+    {
+        if (requestQuitFromWindowClose())
+            juce::JUCEApplication::getInstance()->quit();
+    });
+   #endif
     menuBar_->setMenuAction("File", "Notes", [this]
     {
         if (!songwriter_)
@@ -3391,8 +3398,26 @@ MainComponent::MainComponent()
         { return mixerWidthGesture_.suppressControl(e); };
     mixerPanel_->sizeChannels(1.f);
     addMouseListener(&mixerWidthGesture_, true);
-    mixerPanel_->onStripsRebuilt = [this] { if (inlineMixOpen_) bindArrangerMixStrips(); };
-    trackList_->onRowsRebuilt = [this] { if (inlineMixOpen_) bindArrangerMixStrips(); };
+    auto bindTrackMenus = [this]
+    {
+        for (auto* strip : mixerPanel_->getStrips())
+            strip->onOpenTrackMenu = [this](const DAW::TrackID& id, juce::Component& anchor)
+            { return trackList_->openMixerTrackMenu(id, anchor); };
+        for (auto* row : trackList_->getTrackRows())
+        {
+            const auto id = row->getTrackID();
+            row->getMixerToolsMenu = [this, id]
+            {
+                for (auto* strip : mixerPanel_->getStrips())
+                    if (strip->getTrack().getID() == id) return strip->mixerToolsMenu();
+                return juce::PopupMenu{};
+            };
+        }
+        if (inlineMixOpen_) bindArrangerMixStrips();
+    };
+    mixerPanel_->onStripsRebuilt = bindTrackMenus;
+    trackList_->onRowsRebuilt = bindTrackMenus;
+    bindTrackMenus();
     mixerWindow_->setContent(&mixerViewport_);
     mixerWindow_->setVisible(!usesPhoneMixerPresentation());
     addChildComponent(mixerWindow_.get());
@@ -7600,10 +7625,6 @@ void MainComponent::bindArrangerMixStrips()
         if (!inlineMixOpen_ || found == strips.end()) { row->setInlineMixer(nullptr); continue; }
         auto* strip = found->second;
         strips.erase(found);
-        strip->onOpenTrackMenu = [this](const DAW::TrackID& id, juce::Component& anchor)
-        {
-            return trackList_->openMixerTrackMenu(id, anchor);
-        };
         strip->onScrollArranger = [this](int dy)
         {
             if (trackList_->onReorderAutoScroll) trackList_->onReorderAutoScroll(dy);
@@ -9875,6 +9896,9 @@ void MainComponent::resized()
     if (loadingOverlay_)
         loadingOverlay_->setBounds(getLocalBounds());
 
+    if (quitSafetyDialog_)
+        quitSafetyDialog_->setBounds(getLocalBounds());
+
     // Desktop and iPad keep their original layout. Phone transport stays at
     // the bottom for thumb reach and leaves the Arrangement dominant.
     const bool phoneLayout = usesPhoneMixerPresentation();
@@ -10174,8 +10198,6 @@ void MainComponent::resized()
     if (settingsPanel_ && settingsPanel_->isVisible())
         settingsPanel_->setBounds(getLocalBounds().reduced(120, 70));
 
-    if (quitSafetyDialog_)
-        quitSafetyDialog_->setBounds(getLocalBounds());
 
     cableOverlay_.setBounds(getLocalBounds());
     offscreenEndpoint_.setBounds(getLocalBounds());

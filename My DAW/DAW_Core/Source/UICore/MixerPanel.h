@@ -218,7 +218,8 @@ if (&p == volumeParameter_)
         if (&p == muteParameter_)
         {
             const bool muted = clampedNorm >= 0.5f;
-            track_.setMuted (muted);
+            if (source == apex::automation::ChangeSource::Automation) track_.applyMutePlayback(muted);
+            else track_.setMuted(muted);
             muteBtn_.active = muted;
             muteBtn_.repaint();
             return;
@@ -227,7 +228,8 @@ if (&p == volumeParameter_)
         if (&p == soloParameter_)
         {
             const bool soloed = clampedNorm >= 0.5f;
-            track_.setSoloed (soloed);
+            if (source == apex::automation::ChangeSource::Automation) track_.applySoloPlayback(soloed);
+            else track_.setSoloed(soloed);
             soloBtn_.active = soloed;
             soloBtn_.repaint();
             return;
@@ -477,7 +479,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         for (auto* child : getChildren())
             child->setBounds({});
         panKnob_.externalLabel = enabled;
-        panKnob_.setViewportIgnoreDragFlag(enabled);
+        panKnob_.setViewportIgnoreDragFlag(true);
         meter_.setHorizontal(enabled);
         clipIndicator_.compact = enabled;
         quickMenu_.setVisible(enabled);
@@ -549,6 +551,8 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     void trackPropertyChanged(Track*) override
     {
         label_.setText(track_.getName(), juce::dontSendNotification);
+        if (muteParameter_) muteParameter_->setManualSwitchValue(track_.manualMute());
+        if (soloParameter_) soloParameter_->setManualSwitchValue(track_.manualSolo());
         muteBtn_.active = track_.isMuted();
         soloBtn_.active = track_.isSoloed();
         polarityBtn_.active = track_.isPolarityInverted();
@@ -1056,7 +1060,8 @@ muteBtn_.setBounds(nextButtonBounds());
         {
             stripContextScreenPoint_ = e.getScreenPosition();
             notifySelectionForInteraction(e.mods);
-            showStripContextMenu();
+            if (!onOpenTrackMenu || !onOpenTrackMenu(track_.getID(), *this))
+                showStripContextMenu();
             return;
         }
         if (e.mods.isRightButtonDown()) return;
@@ -1122,7 +1127,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         }
     }
 
-    void showQuickMixMenu()
+    juce::PopupMenu mixerToolsMenu()
     {
         juce::Component::SafePointer<MixerStrip> safe(this);
         auto action = [safe](auto fn)
@@ -1179,12 +1184,13 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
             menu.addItem("Track Lens", action([](MixerStrip& s) { s.onTrackLensRequested(s.track_.getID()); }));
         if (BeatMakingFeaturePolicy::kPianoRollEnabled && onPianoRollRequested)
             menu.addItem("Piano Roll", action([](MixerStrip& s) { s.onPianoRollRequested(); }));
-        menu.addItem("Track Options", action([](MixerStrip& s)
-        {
-            if (s.onOpenTrackMenu && s.onOpenTrackMenu(s.track_.getID(), s.quickMenu_)) return;
-            s.showStripContextMenu();
-        }));
-        ApexRadialContextMenu::show(std::move(menu), &quickMenu_, stripContextScreenPoint_);
+        return menu;
+    }
+
+    void showQuickMixMenu()
+    {
+        if (onOpenTrackMenu && onOpenTrackMenu(track_.getID(), quickMenu_)) return;
+        showStripContextMenu();
     }
 
     void showStripContextMenu()
@@ -1261,6 +1267,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
             menu.addItem(del);
         }
 
+        menu.addSubMenu("Mixer", mixerToolsMenu());
         ApexRadialContextMenu::show(std::move(menu), this,
             stripContextScreenPoint_.isOrigin() ? getScreenBounds().getCentre()
                                                 : stripContextScreenPoint_);
@@ -1723,9 +1730,10 @@ private:
     {
         bool externalLabel = false;
         float value = 0.0f;  // -1..+1
-        int   dragStartY_ = 0;
+        int activePointer_ = -1;
+        bool horizontal_ = false;
         float dragStartVal_ = 0.0f;
-        bool panGesture_ = false, navigating_ = false;
+        bool panGesture_ = false;
         std::function<void(float,float)> onChanged;
         std::function<void()> onGestureBegin;
         std::function<void()> onGestureEnd;
@@ -1788,20 +1796,18 @@ private:
             g.setColour(a.color.textPrimary.withAlpha(0.14f));
             g.drawEllipse(outer.reduced(2.5f), 0.8f);
 
+            const float angle = value * juce::MathConstants<float>::pi * 0.75f;
             // Thin luminous pan arc (cyan = signal precision)
             {
-                const float panA = value * juce::MathConstants<float>::pi * 0.75f;
                 juce::Path arc;
                 arc.addCentredArc(c.x, c.y, r - 1.2f, r - 1.2f, 0.0f,
-                                  juce::MathConstants<float>::halfPi,
-                                  juce::MathConstants<float>::halfPi + panA, true);
+                                  0.0f, angle, true);
                 g.setColour(a.color.cyan.withAlpha(0.75f));
                 g.strokePath(arc, juce::PathStrokeType(1.2f, juce::PathStrokeType::curved,
                                                        juce::PathStrokeType::rounded));
             }
 
             // Pointer with cyan tip
-            float angle = value * juce::MathConstants<float>::pi * 0.75f;
             {
                 float pr = juce::jmax(2.0f, r - 4.5f);
                 float lx = c.x + pr * std::sin(angle);
@@ -1826,29 +1832,29 @@ private:
 
         void mouseDown(const juce::MouseEvent& e) override
         {
-            dragStartY_   = e.getScreenPosition().y;
+            if (activePointer_ >= 0) return;
+            activePointer_ = e.source.getIndex();
             dragStartVal_ = value;
-            navigating_ = false;
+            horizontal_ = false;
             panGesture_ = !e.source.isTouch();
             if (panGesture_ && onGestureBegin) onGestureBegin();
         }
 
         void mouseDrag(const juce::MouseEvent& e) override
         {
+            if (activePointer_ != e.source.getIndex()) return;
             if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->blockedByPinch(e)) return;
-            if (e.source.isTouch() && !panGesture_)
+            const int dx = e.getDistanceFromDragStartX();
+            const int dy = -e.getDistanceFromDragStartY();
+            if (!panGesture_)
             {
-                if (e.getDistanceFromDragStart() < 6) return;
-                if (e.getLengthOfMousePress() < 240 ||
-                    std::abs(e.getDistanceFromDragStartX()) > std::abs(e.getDistanceFromDragStartY()))
-                    navigating_ = true;
-                if (navigating_) return;
+                if (juce::jmax(std::abs(dx), std::abs(dy)) < 3) return;
+                horizontal_ = std::abs(dx) >= std::abs(dy);
                 panGesture_ = true;
                 if (onGestureBegin) onGestureBegin();
             }
-            int dy = dragStartY_ - e.getScreenPosition().y;
-            float newVal = juce::jlimit(-1.0f, 1.0f,
-                dragStartVal_ + (float)dy / 80.f);
+            const float newVal = juce::jlimit(-1.0f, 1.0f,
+                dragStartVal_ + static_cast<float>(horizontal_ ? dx : dy) / 80.0f);
             float old = value;
             value = newVal;
             if (onChanged) onChanged(old, value);
@@ -1865,8 +1871,10 @@ private:
             repaint();
         }
 
-        void mouseUp(const juce::MouseEvent&) override
+        void mouseUp(const juce::MouseEvent& e) override
         {
+            if (e.source.getIndex() != activePointer_) return;
+            activePointer_ = -1;
             if (panGesture_ && onGestureEnd) onGestureEnd();
             panGesture_ = false;
         }
@@ -1904,10 +1912,11 @@ private:
             range.isStepped = true;
             range.numSteps = 2;
 
+            range.useManualBeforeFirstPoint = true;
             muteParameter_ = sys.createNativeParameter (id, "Mute: " + track_.getName(), range);
             if (muteParameter_ != nullptr)
             {
-                muteParameter_->setValueProgrammatic (track_.isMuted() ? 1.0f : 0.0f);
+                muteParameter_->setValueProgrammatic (track_.manualMute() ? 1.0f : 0.0f);
                 muteParameter_->addListener (this);
             }
         }
@@ -1922,10 +1931,11 @@ private:
             range.isStepped = true;
             range.numSteps = 2;
 
+            range.useManualBeforeFirstPoint = true;
             soloParameter_ = sys.createNativeParameter (id, "Solo: " + track_.getName(), range);
             if (soloParameter_ != nullptr)
             {
-                soloParameter_->setValueProgrammatic (track_.isSoloed() ? 1.0f : 0.0f);
+                soloParameter_->setValueProgrammatic (track_.manualSolo() ? 1.0f : 0.0f);
                 soloParameter_->addListener (this);
             }
         }
@@ -3162,6 +3172,7 @@ inputBtn_.onClick = [this]
                 track_.setPan(newV);
             if (onPanChanged) onPanChanged(oldV, newV);
         };
+        panKnob_.setViewportIgnoreDragFlag(true);
         addAndMakeVisible(panKnob_);
 
         // TrackLens toggle (tiny button to the right of pan)
