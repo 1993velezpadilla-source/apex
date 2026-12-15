@@ -24,6 +24,10 @@ def android(app, incoming, returned):
     with incoming.open("rb") as stream:
         subprocess.run(["adb", "shell", "-T", "run-as", BUNDLE, "tee", "incoming.apexzip"],
                        stdin=stream, stdout=subprocess.DEVNULL, check=True)
+    run("adb", "shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    run("adb", "shell", "wm", "dismiss-keyguard")
+    # Fresh emulators can cover the picker with the first-use fullscreen tutorial.
+    run("adb", "shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
     run("adb", "shell", "monkey", "-p", BUNDLE, "1")
     for _ in range(60):
         result = subprocess.run(["adb", "shell", "run-as", BUNDLE, "cat", "result.txt"],
@@ -46,11 +50,17 @@ def android(app, incoming, returned):
             continue
         for node in tree.iter("node"):
             if ("documentsui" in node.get("package", "").lower() and node.get("enabled") == "true"
-                    and node.get("text", "").lower() == "save"):
+                    and (node.get("text", "").casefold() == "save"
+                         or node.get("resource-id", "").endswith(":id/action_menu_select"))):
                 x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
                 run("adb", "shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
                 break
         time.sleep(1)
+    if "tree" in locals():
+        labels = [(n.get("package"), n.get("resource-id"), n.get("text"))
+                  for n in tree.iter("node") if n.get("text") or n.get("clickable") == "true"]
+        print("Visible controls on the test emulator:", labels)
+    subprocess.run(["adb", "logcat", "-d", "-s", "AndroidRuntime:E", "ActivityTaskManager:I"], check=False)
     raise RuntimeError("DocumentsUI transfer timed out")
 
 
