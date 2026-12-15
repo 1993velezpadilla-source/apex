@@ -315,7 +315,7 @@ namespace ArrangementEditor
         int fadePx = juce::jlimit(0, juce::jmax(0, getWidth() - 1),
                                    (int)std::lround(m_model->fadeInLength * pps));
         const int x = juce::jmax(0, fadePx - kHandleSize);
-        return { x, clipHeaderHeight(), kHandleSize, kHandleSize };
+        return { x, clipHeaderHeight(), juce::jmin(kHandleSize, getWidth()), fadeBandRect().getHeight() };
     }
 
     juce::Rectangle<int> ClipRenderCore::fadeOutHandleRect() const
@@ -326,14 +326,14 @@ namespace ArrangementEditor
                                    (int)std::lround(m_model->fadeOutLength * pps));
         const int x = juce::jlimit(0, juce::jmax(0, getWidth() - kHandleSize),
                                     getWidth() - fadePx);
-        return { x, clipHeaderHeight(), kHandleSize, kHandleSize };
+        return { x, clipHeaderHeight(), juce::jmin(kHandleSize, getWidth()), fadeBandRect().getHeight() };
     }
 
     // The full fade band (header bottom â†’ green divider line). Hit-testing in
     // this band is reserved exclusively for fades.
     juce::Rectangle<int> ClipRenderCore::fadeBandRect() const
     {
-        return { 0, clipHeaderHeight(), getWidth(), kHandleSize };
+        return { 0, clipHeaderHeight(), getWidth(), juce::jmin(m_selected ? 26 : kHandleSize, juce::jmax(0, getHeight() - clipHeaderHeight())) };
     }
 
     juce::Rectangle<int> ClipRenderCore::leftEdgeRect() const
@@ -342,16 +342,26 @@ namespace ArrangementEditor
         // the band directly under the header is reserved exclusively for the
         // fade in/out handles. This stops the edge zone from stealing grabs
         // meant for the fade triangles.
-        const int top = clipHeaderHeight() + kHandleSize;
-        return { 0, top, kEdgeWidth,
+        const int top = fadeBandRect().getBottom();
+        return { 0, top, m_selected ? juce::jmin(22, getWidth() / 4) : kEdgeWidth,
                  juce::jmax(0, getHeight() - top) };
     }
 
     juce::Rectangle<int> ClipRenderCore::rightEdgeRect() const
     {
-        const int top = clipHeaderHeight() + kHandleSize;
-        return { getWidth() - kEdgeWidth, top, kEdgeWidth,
+        const int top = fadeBandRect().getBottom();
+        const int width = m_selected ? juce::jmin(22, getWidth() / 4) : kEdgeWidth;
+        return { getWidth() - width, top, width,
                  juce::jmax(0, getHeight() - top) };
+    }
+
+    juce::Rectangle<int> ClipRenderCore::moveGripRect() const
+    {
+        // Keep the move grip below the M/S/V header and between the fade zones.
+        // Short clips retain their full fade and trim targets.
+        if (!m_selected || !m_model || m_model->locked || getWidth() < 112
+            || getHeight() < clipHeaderHeight() + 50) return {};
+        return { getWidth() / 2 - 24, clipHeaderHeight(), 48, fadeBandRect().getHeight() };
     }
 
     juce::Rectangle<int> ClipRenderCore::volumeButtonRect() const
@@ -382,11 +392,10 @@ namespace ArrangementEditor
         // The fade band (header bottom â†’ green divider line) is reserved
         // exclusively for fade in/out. The left half grows fade-in, the right
         // half grows fade-out. Edges never steal grabs from this band.
+        if (moveGripRect().contains(pos)) return Zone::None;
         const auto fadeBand = fadeBandRect();
-        const int grip = juce::jmin(direct ? 18 : 10, getWidth() / 4);
-        const bool atEdge = pos.x < grip || pos.x >= getWidth() - grip;
-        if (fadeBand.contains(pos) || (direct && atEdge && pos.y >= fadeBand.getY()
-            && pos.y < juce::jmin(getHeight() / 2, fadeBand.getBottom() + 5)))
+        const int grip = juce::jmin(m_selected ? 22 : direct ? 18 : 10, getWidth() / 4);
+        if (fadeBand.contains(pos))
         {
             return (pos.x < getWidth() / 2) ? Zone::FadeIn : Zone::FadeOut;
         }
@@ -422,6 +431,8 @@ namespace ArrangementEditor
         m_hovered = true;
         m_hoveredZone = hitTestZone(e.getPosition(), e.source.isTouch());
         updateCursorForZone(m_hoveredZone);
+        if (moveGripRect().contains(e.getPosition()))
+            setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::DraggingHandCursor));
         repaint();
     }
 
@@ -566,7 +577,8 @@ namespace ArrangementEditor
 
         // Preset curve toggle: the pitch/stretch/mode badges in the name bar
         // act as the button. Consume the click so it does not start a drag.
-        if (onPresetCurveToggle && !presetBadgeHitArea_.isEmpty()
+        if (!moveGripRect().contains(e.getPosition())
+            && onPresetCurveToggle && !presetBadgeHitArea_.isEmpty()
             && presetBadgeHitArea_.contains(e.getPosition()))
         {
             onPresetCurveToggle();
@@ -630,22 +642,16 @@ namespace ArrangementEditor
             return;
         }
 
-        // TOUCHSCREEN FINGERS ONLY: once selected, a second short tap opens
-        // the radial/classic menu. Mouse left clicks (even double-clicks) and
-        // pen clicks must NEVER enter this path; mouse double-click instead
-        // opens Clip Properties, and mouse right-click opens the context menu.
-        // A held/moved touch can still pan or edit without opening a menu.
-        if (z == Zone::None
-            && e.source.getType() == juce::MouseInputSource::InputSourceType::touch
-            && !e.mods.isRightButtonDown())
+        // A second stationary body press opens the clip menu for every input.
+        // The explicit move grip is reserved for dragging.
+        if (z == Zone::None && !moveGripRect().contains(e.getPosition())
+            && e.mods.isLeftButtonDown() && !e.mods.isAnyModifierKeyDown())
         {
             if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
             {
                 m_touchMenuPending = view->getToolState().getActiveTool() == EditorTool::Select;
                 m_touchMenuGestureEpoch = view->getTouchGestureEpoch();
                 m_touchMenuDownScreen = e.getScreenPosition();
-                // Short tap only. No long-hold ring or countdown.
-                // Mouse and pen retain their normal clip editing behavior.
             }
         }
 
@@ -1032,9 +1038,8 @@ namespace ArrangementEditor
         const auto* touchView = findParentComponentOfClass<ArrangementViewCore>();
         const bool requestTouchMenu = m_touchMenuPending
             && touchView != nullptr && touchView->getTouchGestureEpoch() == m_touchMenuGestureEpoch
-            && DAW::ApexPointerPolicy::isDirect(e)
-            && TouchNavigationMath::selectedSecondTapReady(
-                e.source.getType() == juce::MouseInputSource::InputSourceType::touch,
+            && !e.mods.isPopupMenu()
+            && TouchNavigationMath::selectedClipTapReady(
                 true, e.getLengthOfMousePress(),
                 m_touchMenuDownScreen.x, m_touchMenuDownScreen.y,
                 e.getScreenPosition().x, e.getScreenPosition().y)
@@ -1104,15 +1109,9 @@ namespace ArrangementEditor
 
     void ClipRenderCore::mouseDoubleClick(const juce::MouseEvent& e)
     {
-        // JUCE may synthesize mouseDoubleClick during touch interaction.
-        // Only actual mouse/pen double-clicks open Clip Properties. Finger
-        // second-tap opens the context menu; mouse right-click is contextual.
-        if (!TouchNavigationMath::mouseDoubleClickMayOpenProperties(
-                e.source.getType() == juce::MouseInputSource::InputSourceType::touch,
-                e.mods.isRightButtonDown()))
-            return;
-        if (auto* parent = getParentComponent())
-            parent->mouseDoubleClick(e.getEventRelativeTo(parent));
+        // Selected-body presses open the menu on release. Header controls
+        // and edit grips keep their own gestures on rapid repeated presses.
+        juce::ignoreUnused(e);
     }
 
     // -----------------------------------------------------------------------
@@ -1718,21 +1717,30 @@ namespace ArrangementEditor
             g.fillPath(p);
         }
 
-        // Edge resize hints â€” always show a faint vertical grip bar so the
-        // user can find the trim edge, and brighten it on hover/active.
-        const float leftAlpha  = highlight(Zone::ResizeLeft);
-        const float rightAlpha = highlight(Zone::ResizeRight);
-        if (g.clipRegionIntersects(leftEdgeRect()))
+        if (m_selected && !m_model->locked)
         {
-            auto r = leftEdgeRect().toFloat();
-            g.setColour(handleCol.withAlpha(leftAlpha * 0.5f + 0.12f));
-            g.fillRect(r.withWidth(juce::jmin(3.0f, r.getWidth())));
-        }
-        if (g.clipRegionIntersects(rightEdgeRect()))
-        {
-            auto r = rightEdgeRect().toFloat();
-            g.setColour(handleCol.withAlpha(rightAlpha * 0.5f + 0.12f));
-            g.fillRect(r.removeFromRight(juce::jmin(3.0f, r.getWidth())));
+            for (auto zone : { Zone::ResizeLeft, Zone::ResizeRight })
+            {
+                const auto edge = (zone == Zone::ResizeLeft ? leftEdgeRect() : rightEdgeRect()).toFloat();
+                if (edge.isEmpty() || !g.clipRegionIntersects(edge.toNearestInt())) continue;
+                const auto colour = juce::Colour(Col::accent);
+                g.setColour(colour.withAlpha(0.55f + highlight(zone) * 0.4f));
+                g.fillRoundedRectangle(edge.reduced(1.f, 0.f), 4.f);
+                const auto grip = edge.withSizeKeepingCentre(3.f, juce::jmin(24.f, edge.getHeight() - 6.f));
+                g.setColour(juce::Colour(0xff210b19));
+                if (!grip.isEmpty()) g.fillRoundedRectangle(grip, 1.5f);
+            }
+            const auto move = moveGripRect().toFloat().reduced(3.f);
+            if (!move.isEmpty())
+            {
+                g.setColour(juce::Colour(0xff171e2d));
+                g.fillRoundedRectangle(move, 6.f);
+                g.setColour(juce::Colour(0xffe6effa));
+                const auto centre = move.getCentre();
+                for (float x : { -7.f, 0.f, 7.f })
+                    for (float y : { -3.f, 3.f })
+                        g.fillEllipse(centre.x + x - 1.3f, centre.y + y - 1.3f, 2.6f, 2.6f);
+            }
         }
 
         // Curve handles removed â€” fades are straight ramps now.

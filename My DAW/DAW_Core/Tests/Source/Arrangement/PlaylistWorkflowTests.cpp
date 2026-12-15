@@ -18,6 +18,65 @@
 
 namespace
 {
+class SelectedClipGripTests final : public juce::UnitTest
+{
+public:
+    SelectedClipGripTests() : juce::UnitTest("clip.selected.grips", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        beginTest("Selected edge grips never capture fades or the central move grip");
+        for (auto size : { juce::Point<int>{120, 90}, {320, 120}, {900, 180} })
+        {
+            TimelineZoomController zoom;
+            ArrangementClipModel model;
+            model.id = juce::Uuid();
+            model.length = 3.0;
+            model.sourceEndSample = 132300;
+            ClipRenderCore clip(model, zoom, {}, false);
+            clip.setSize(size.x, size.y);
+            clip.setSelected(true);
+            int begins = 0, commits = 0;
+            clip.onEditBegin = [&] { ++begins; };
+            clip.onEditCommit = [&] { ++commits; };
+            auto event = [&](juce::Point<int> at) {
+                const auto now = juce::Time::getCurrentTime();
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),
+                    at.toFloat(), juce::ModifierKeys::leftButtonModifier,
+                    1, 0, 0, 0, 0, &clip, &clip, now, at.toFloat(), now, 1, false);
+            };
+            const int header = DAW::mobile::clipHeaderLayout(size.x, size.y,
+               #if JUCE_ANDROID || JUCE_IOS
+                true,
+               #else
+                false,
+               #endif
+                ArrangementClipLodPolicy::drawSecondaryDetails(size.x, size.y)).height;
+            // Fade band and trim band meet exactly, with no overlapping pixels.
+            for (bool left : {true, false})
+            {
+                const int x = left ? 5 : size.x - 6;
+                clip.mouseDown(event({x, header + 10}));
+                expect(clip.getActiveGroupEditKind() == (left ? ClipGroupEditCore::Kind::FadeIn : ClipGroupEditCore::Kind::FadeOut));
+                clip.mouseUp(event({x, header + 10}));
+                clip.mouseDown(event({x, header + 29}));
+                expect(clip.getActiveGroupEditKind() == (left ? ClipGroupEditCore::Kind::TrimLeft : ClipGroupEditCore::Kind::TrimRight));
+                clip.mouseUp(event({x, header + 29}));
+            }
+            expectEquals(begins, 4);
+            expectEquals(commits, 4);
+            clip.mouseDown(event({size.x / 2, header + 12}));
+            expect(!clip.isEditGestureActive());
+            clip.mouseUp(event({size.x / 2, header + 12}));
+            expectEquals(begins, 4);
+            expectEquals(commits, 4);
+            expectWithinAbsoluteError(clip.getClip()->length, 3.0, 0.000001);
+            expectWithinAbsoluteError(clip.getClip()->fadeInLength, 0.0f, 0.000001f);
+        }
+    }
+};
+static SelectedClipGripTests selectedClipGripTests;
+
 class PlaylistRecordCoverageTests final : public juce::UnitTest
 {
 public:

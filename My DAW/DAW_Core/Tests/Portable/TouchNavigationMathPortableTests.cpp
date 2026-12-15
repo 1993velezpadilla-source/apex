@@ -325,6 +325,10 @@ int main()
     // Only a physical TOUCH finger gets second-tap context action. A mouse
     // first+second click must not open the radial/classic menu; an explicit
     // mouse right-click still does so in ArrangementViewCore::mouseUp.
+    assert(TouchNavigationMath::selectedClipTapReady(true, 80, 100, 100, 100, 100));
+    assert(!TouchNavigationMath::selectedClipTapReady(false, 80, 100, 100, 100, 100));
+    assert(!TouchNavigationMath::selectedClipTapReady(true, 281, 100, 100, 100, 100));
+    assert(!TouchNavigationMath::selectedClipTapReady(true, 80, 100, 100, 120, 100));
     assert(TouchNavigationMath::selectedSecondTapReady(true, true, 80, 100, 100, 100, 100));
     assert(TouchNavigationMath::selectedSecondTapReady(true, true, 280, 100, 100, 104, 104));
     assert(!TouchNavigationMath::selectedSecondTapReady(false, true, 80, 100, 100, 100, 100)); // mouse / pen

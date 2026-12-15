@@ -254,6 +254,7 @@ namespace ArrangementEditor
         juce::Rectangle<int> fadeInHandleRect()  const;
         juce::Rectangle<int> fadeOutHandleRect() const;
         juce::Rectangle<int> fadeBandRect()      const;
+        juce::Rectangle<int> moveGripRect()      const;
         juce::Rectangle<int> leftEdgeRect()      const;
         juce::Rectangle<int> rightEdgeRect()     const;
         juce::Rectangle<int> volumeButtonRect()  const;
