@@ -5852,9 +5852,10 @@ void MainComponent::openProjectDocument(const juce::URL& url)
     if (projectDocumentBusy_) return;
     projectDocumentBusy_ = true;
     const auto name = DAW::ProjectDocumentIO::name(url);
-    if (loadingOverlay_) loadingOverlay_->showWithProjectName(name);
+    const auto documentGeneration = loadingOverlay_ ? loadingOverlay_->showWithProjectName(name)
+        : DAW::ProjectLoadingOverlay::Generation{};
     juce::Component::SafePointer<MainComponent> safe(this);
-    projectDocumentWorkers_.addJob([safe, url, name]
+    projectDocumentWorkers_.addJob([safe, url, name, documentGeneration]
     {
         juce::File file;
         juce::String error;
@@ -5862,7 +5863,7 @@ void MainComponent::openProjectDocument(const juce::URL& url)
             .getChildFile("APEX/Projects").getChildFile(juce::Uuid().toString());
        #if JUCE_ANDROID || JUCE_IOS
         file = folder.getChildFile(name.isEmpty() ? "Imported.dawproj" : name);
-        if (!DAW::ProjectDocumentIO::importDocument(url, file, error)) file = {};
+        if (!DAW::ProjectDocumentIO::importDocument(url, file, error)) file = juce::File();
        #else
         file = url.getLocalFile();
        #endif
@@ -5876,13 +5877,13 @@ void MainComponent::openProjectDocument(const juce::URL& url)
                 juce::File extracted;
                 if (DAW::PortableProjectCore::unpack(file, folder.getSiblingFile(folder.getFileName()+"-unpacked"), extracted, error))
                     file = extracted;
-                else file = {};
+                else file = juce::File();
             }
             else if (file.getSize() == 0)
-            { error = "The selected project is empty (0 bytes). Try Recover Previous Session or an autosave."; file = {}; }
+            { error = "The selected project is empty (0 bytes). Try Recover Previous Session or an autosave."; file = juce::File(); }
         }
         else if (error.isEmpty()) error = "The selected project could not be read.";
-        juce::MessageManager::callAsync([safe, url, file, error, package]
+        juce::MessageManager::callAsync([safe, url, file, error, package, documentGeneration]
         {
             if (!safe) return;
             if (!file.existsAsFile())
@@ -5891,8 +5892,10 @@ void MainComponent::openProjectDocument(const juce::URL& url)
             }
             if (!file.existsAsFile())
             {
-                if (safe->loadingOverlay_) safe->loadingOverlay_->dismiss();
-                DAW::UI::ApexMessageDialog::show(*safe, "APEX - Project Not Loaded", error);
+                auto report=[safe,error]
+                { if (safe) DAW::UI::ApexMessageDialog::show(*safe, "APEX - Project Not Loaded", error); };
+                if (safe->loadingOverlay_) safe->loadingOverlay_->dismissAfterMinimumVisible(documentGeneration,report);
+                else report();
                 return;
             }
             safe->openProjectFileWithOverlay(file, "Open", [safe, url, file, package](bool loaded)
@@ -5943,8 +5946,9 @@ void MainComponent::exportPortableProject()
             return;
         }
         safe->projectDocumentBusy_ = true;
-        if (safe->loadingOverlay_) safe->loadingOverlay_->showWithProjectName("Packing project and audio");
-        safe->projectDocumentWorkers_.addJob([safe, snapshot = snapshot.createCopy(), url]
+        const auto documentGeneration = safe->loadingOverlay_ ? safe->loadingOverlay_->showWithProjectName("Packing project and audio")
+            : DAW::ProjectLoadingOverlay::Generation{};
+        safe->projectDocumentWorkers_.addJob([safe, snapshot = snapshot.createCopy(), url, documentGeneration]
         {
             juce::String failure;
             auto work = juce::File::getSpecialLocation(juce::File::tempDirectory)
@@ -5963,14 +5967,18 @@ void MainComponent::exportPortableProject()
                #endif
             }
             work.deleteRecursively();
-            juce::MessageManager::callAsync([safe, ok, failure]
+            juce::MessageManager::callAsync([safe, ok, failure, documentGeneration]
             {
                 if (!safe) return;
                 safe->projectDocumentBusy_ = false;
-                if (safe->loadingOverlay_) safe->loadingOverlay_->dismiss();
-                DAW::UI::ApexMessageDialog::show(*safe, ok ? "Project Exported" : "Export Failed",
-                    ok ? "Open the .apexzip file in Apex on the other device. Audio, tracks, automation and plugin settings are included. External plugins must be available on that device."
-                       : failure);
+                auto report=[safe,ok,failure]
+                {
+                    if (safe) DAW::UI::ApexMessageDialog::show(*safe, ok ? "Project Exported" : "Export Failed",
+                        ok ? "Open the .apexzip file in Apex on the other device. Audio, tracks, automation and plugin settings are included. External plugins must be available on that device."
+                           : failure);
+                };
+                if (safe->loadingOverlay_) safe->loadingOverlay_->dismissAfterMinimumVisible(documentGeneration,report);
+                else report();
             });
         });
     });

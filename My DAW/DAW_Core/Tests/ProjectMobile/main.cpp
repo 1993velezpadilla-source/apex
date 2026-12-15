@@ -43,14 +43,16 @@ static void archive(const juce::File& root)
     require(restoredClip.getChild(0).getProperty("sourceFile")==restoredClip.getProperty("sourceFile"),"tune source not relocated");
     require(restored.getChildWithName("PluginChains").toXmlString()==plugin.toXmlString(),"opaque plugin state changed");
     require(juce::File(restored.getChildWithName("Playlists").getChild(0).getProperty("sourceFile").toString()).existsAsFile(),"inactive playlist take missing");
-    const auto prior=package.loadFileAsString();
+    juce::MemoryBlock prior;
+    require(package.loadFileAsData(prior),"could not capture original package bytes");
+    auto unchanged=[&] { juce::MemoryBlock current;return package.loadFileAsData(current) && current==prior; };
     require(!DAW::PortableProjectCore::pack(state,package,error),"missing sources incorrectly exported");
-    require(package.loadFileAsString()==prior,"failed export replaced prior package");
+    require(unchanged(),"failed export replaced prior package");
 
     DAW::FilePublicationCore::injectFailureForTesting(DAW::PublicationFaultPoint::BeforeReplace);
     require(!DAW::PortableProjectCore::pack(restored,package,error),"publication fault ignored");
     DAW::FilePublicationCore::clearFailureForTesting();
-    require(package.loadFileAsString()==prior,"publication fault destroyed prior package");
+    require(unchanged(),"publication fault destroyed prior package");
     juce::ZipFile::Builder corrupt;
     for (int i=0;i<zip.getNumEntries();++i)
     {
