@@ -5863,12 +5863,12 @@ void MainComponent::openProjectDocument(const juce::URL& url)
 {
     if (projectDocumentBusy_) return;
     projectDocumentBusy_ = true;
-    const auto name = DAW::ProjectDocumentIO::name(url);
-    const auto documentGeneration = loadingOverlay_ ? loadingOverlay_->showWithProjectName(name)
+    const auto documentGeneration = loadingOverlay_ ? loadingOverlay_->showWithProjectName({})
         : DAW::ProjectLoadingOverlay::Generation{};
     juce::Component::SafePointer<MainComponent> safe(this);
-    projectDocumentWorkers_.addJob([safe, url, name, documentGeneration]
+    projectDocumentWorkers_.addJob([safe, url, documentGeneration]
     {
+        const auto name = DAW::ProjectDocumentIO::name(url);
         juce::File file;
         juce::String error;
         auto folder = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
@@ -5901,21 +5901,19 @@ void MainComponent::openProjectDocument(const juce::URL& url)
             { error = "The selected project is empty (0 bytes). Try Recover Previous Session or an autosave."; file = juce::File(); }
         }
         else if (error.isEmpty()) error = "The selected project could not be read.";
-        juce::MessageManager::callAsync([safe, url, file, error, package, documentGeneration]
+        juce::MessageManager::callAsync([safe, url, file, error, package, name, documentGeneration]
         {
             if (!safe) return;
             if (!file.existsAsFile())
             {
                 safe->projectDocumentBusy_ = false;
-            }
-            if (!file.existsAsFile())
-            {
                 auto report=[safe,error]
                 { if (safe) DAW::UI::ApexMessageDialog::show(*safe, "APEX - Project Not Loaded", error); };
                 if (safe->loadingOverlay_) safe->loadingOverlay_->dismissAfterMinimumVisible(documentGeneration,report);
                 else report();
                 return;
             }
+            if (safe->loadingOverlay_) safe->loadingOverlay_->setProjectName(name);
             safe->openProjectFileWithOverlay(file, "Open", [safe, url, file, package](bool loaded)
             {
                 if (!safe) return;
@@ -5931,7 +5929,7 @@ void MainComponent::openProjectDocument(const juce::URL& url)
                     safe->projectDocumentLocalFile_ = file;
                 }
                #endif
-            });
+            }, documentGeneration);
         });
     });
 }
@@ -6020,68 +6018,106 @@ void MainComponent::exportPortableProject()
 
 void MainComponent::openProjectFileWithOverlay(const juce::File& file,
                                                const juce::String& failureContext,
-                                               std::function<void(bool)> onComplete)
+                                               std::function<void(bool)> onComplete,
+                                               DAW::ProjectLoadingOverlay::Generation existingGeneration)
 {
     jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
-    if (!file.existsAsFile())
-        return;
 
     startupPanelMayBeShown_ = false;
     if (startupPanel_)
         startupPanel_->setVisible(false);
 
-    const auto generation = loadingOverlay_
+    const auto generation = existingGeneration != 0 ? existingGeneration : loadingOverlay_
         ? loadingOverlay_->showWithProjectName(file.getFileNameWithoutExtension())
         : DAW::ProjectLoadingOverlay::Generation{};
+    if (loadingOverlay_)
+        loadingOverlay_->setProgress("Reading project", file.getFileName(), 0.02, true);
 
     juce::Component::SafePointer<MainComponent> safeThis(this);
-    juce::MessageManager::callAsync([safeThis, file, generation, failureContext, onComplete]
+    projectDocumentWorkers_.addJob([safeThis, file, generation, failureContext, onComplete]
     {
-        auto* self = safeThis.getComponent();
-        if (self == nullptr)
-            return;
-
-        const bool loaded = self->appCore_.getProjectManager().loadFromFile(file);
-        const auto loadError = self->appCore_.getProjectManager().getLastLoadError();
-        if (!loaded)
-            juce::Logger::writeToLog("[PROJECT] " + failureContext + " failed: " + loadError);
-        // Do not advertise 100% until restoreFromState, audio decode, plugin
-        // rehydration and projectLoaded() listeners have actually completed.
-        if (self->loadingOverlay_ && generation != 0)
-            self->loadingOverlay_->markLoadResult(loaded, loadError);
-
-        auto completeVisibility = [safeThis, loaded, loadError, onComplete]
+        auto prepared = std::make_shared<DAW::ProjectManager::PreparedFile>();
+        try
         {
-            if (auto* owner = safeThis.getComponent())
-            {
-                if (loaded)
+            *prepared = DAW::ProjectManager::readProjectFile(file);
+            if (prepared->error.isEmpty())
+                DAW::ProjectManager::prepareProjectMedia(*prepared, [safeThis, generation](int done, int total)
                 {
-                    owner->startupPanelMayBeShown_ = false;
-                    if (owner->startupPanel_)
-                        owner->startupPanel_->dismiss();
-                }
-                else
-                {
-                    owner->startupPanelMayBeShown_ = true;
-                    if (owner->startupPanel_)
+                   #if JUCE_ANDROID
+                    if (done == 0)
+                        __android_log_print(ANDROID_LOG_INFO, "APEX_PROJECT_OPEN", "preparing sources=%d", total);
+                   #endif
+                    juce::MessageManager::callAsync([safeThis, generation, done, total]
                     {
-                        owner->startupPanel_->setVisible(true);
-                        owner->startupPanel_->toFront(false);
-                    }
-                    DAW::UI::ApexMessageDialog::show(*owner, "APEX - Project Not Loaded",
-                        loadError.isNotEmpty() ? loadError : juce::String("Could not restore the project."));
-                }
+                        if (auto* owner = safeThis.getComponent())
+                            if (auto* overlay = owner->loadingOverlay_.get(); overlay && overlay->isCurrent(generation))
+                                overlay->setProgress("Preparing project audio", juce::String(done + 1) + " / " + juce::String(total),
+                                                     0.06 + 0.54 * done / total, true);
+                    });
+                });
+        }
+        catch (const std::exception& e) { prepared->error = "Could not prepare project: " + juce::String(e.what()); }
+        catch (...) { prepared->error = "Could not prepare project."; }
+        juce::MessageManager::callAsync([safeThis, file, generation, failureContext, onComplete, prepared]
+        {
+            auto* self = safeThis.getComponent();
+            if (self == nullptr)
+                return;
+            if (self->loadingOverlay_ && !self->loadingOverlay_->isCurrent(generation))
+            {
+                if (onComplete) onComplete(false);
+                return;
             }
 
-            if (onComplete)
-                onComplete(loaded);
-        };
+            const bool loaded = self->appCore_.getProjectManager().applyProjectFile(file, *prepared, true);
+            const auto loadError = self->appCore_.getProjectManager().getLastLoadError();
+           #if JUCE_ANDROID
+            const auto decoded = std::count_if(prepared->audio.begin(), prepared->audio.end(),
+                [](const auto& entry) { return entry.second.result.success; });
+            __android_log_print(ANDROID_LOG_INFO, "APEX_PROJECT_OPEN", "restore=%s tracks=%d clips=%d decoded=%d",
+                loaded ? "ready" : "failed", self->appCore_.getTrackManager().getNumTracks(),
+                (int) self->appCore_.getClipManager().getAllClips().size(), (int) decoded);
+           #endif
+            if (!loaded)
+                juce::Logger::writeToLog("[PROJECT] " + failureContext + " failed: " + loadError);
+            // Do not advertise 100% until restoreFromState, audio decode, plugin
+            // rehydration and projectLoaded() listeners have actually completed.
+            if (self->loadingOverlay_ && generation != 0)
+                self->loadingOverlay_->markLoadResult(loaded, loadError);
 
-        if (self->loadingOverlay_ && generation != 0)
-            self->loadingOverlay_->dismissAfterMinimumVisible(generation,
-                                                               std::move(completeVisibility));
-        else
-            completeVisibility();
+            auto completeVisibility = [safeThis, loaded, loadError, onComplete]
+            {
+                if (auto* owner = safeThis.getComponent())
+                {
+                    if (loaded)
+                    {
+                        owner->startupPanelMayBeShown_ = false;
+                        if (owner->startupPanel_)
+                            owner->startupPanel_->dismiss();
+                    }
+                    else
+                    {
+                        owner->startupPanelMayBeShown_ = true;
+                        if (owner->startupPanel_)
+                        {
+                            owner->startupPanel_->setVisible(true);
+                            owner->startupPanel_->toFront(false);
+                        }
+                        DAW::UI::ApexMessageDialog::show(*owner, "APEX - Project Not Loaded",
+                            loadError.isNotEmpty() ? loadError : juce::String("Could not restore the project."));
+                    }
+                }
+
+                if (onComplete)
+                    onComplete(loaded);
+            };
+
+            if (self->loadingOverlay_ && generation != 0)
+                self->loadingOverlay_->dismissAfterMinimumVisible(generation,
+                                                                   std::move(completeVisibility));
+            else
+                completeVisibility();
+        });
     });
 }
 

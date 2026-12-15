@@ -263,34 +263,71 @@ juce::ValueTree ProjectManager::buildState() const
 
 bool ProjectManager::loadFromFile(const juce::File& file)
 {
-    jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
-    lastLoadError_.clear();
-    lastLoadWarning_.clear();
     reportLoadProgress("Reading project", 0.02, file.getFileName(), 0, 1);
+    return applyProjectFile(file, readProjectFile(file), false);
+}
 
+ProjectManager::PreparedFile ProjectManager::readProjectFile(const juce::File& file)
+{
+    PreparedFile prepared;
     auto xml = juce::XmlDocument::parse(file);
     if (!xml)
     {
-        lastLoadError_ = "Project XML could not be parsed";
-        return false;
+        prepared.error = "Project XML could not be parsed";
+        return prepared;
     }
 
     auto state = juce::ValueTree::fromXml(*xml);
-    reportLoadProgress("Validating project", 0.06, file.getFileName(), 1, 1);
     if (!state.isValid() || !state.hasType("DAWProject"))
     {
-        lastLoadError_ = "Project root is missing or invalid";
-        return false;
+        prepared.error = "Project root is missing or invalid";
+        return prepared;
     }
 
     const int storedVersion = (int)state.getProperty("version", 0);
     if (storedVersion > kCurrentProjectVersion)
     {
-        lastLoadError_ = "Project version " + juce::String(storedVersion)
+        prepared.error = "Project version " + juce::String(storedVersion)
             + " is newer than supported version " + juce::String(kCurrentProjectVersion);
-        return false;
+        return prepared;
     }
 
+    prepared.relinkedMedia = ProjectMediaRelinkCore::relink(state, file.getParentDirectory());
+    prepared.state = std::move(state);
+    return prepared;
+}
+
+void ProjectManager::prepareProjectMedia(PreparedFile& file, const std::function<void(int, int)>& progress)
+{
+    AudioFileManager decoder;
+    const auto clips = file.state.getChildWithName("Clips");
+    for (const auto& clip : clips)
+    {
+        const auto path = clip.getProperty("sourceFile").toString();
+        if (clip.hasType("AudioClip") && juce::File::isAbsolutePath(path))
+        {
+            const juce::File source(path);
+            if (source.existsAsFile())
+                file.audio.try_emplace(AudioFileManager::sourceIdentityKey(source));
+        }
+    }
+    int done = 0;
+    for (auto& item : file.audio)
+    {
+        if (progress) progress(done, (int) file.audio.size());
+        item.second = decoder.prepareAudioFile(juce::File(juce::String(item.first)), true);
+        ++done;
+    }
+}
+
+bool ProjectManager::applyProjectFile(const juce::File& file, const PreparedFile& prepared, bool mediaPrepared)
+{
+    jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
+    lastLoadError_ = prepared.error;
+    lastLoadWarning_.clear();
+    if (lastLoadError_.isNotEmpty()) return false;
+    const auto& state = prepared.state;
+    reportLoadProgress("Applying project", 0.07, file.getFileName(), 1, 1);
     lastLoadedCollapsedFolderIds_.clear();
     if (auto collapsed = state.getChildWithName("CollapsedFolders"); collapsed.isValid())
         for (int i = 0; i < collapsed.getNumChildren(); ++i)
@@ -299,11 +336,10 @@ bool ProjectManager::loadFromFile(const juce::File& file)
             if (id.isNotEmpty()) lastLoadedCollapsedFolderIds_.push_back(id);
         }
 
-    int relinkedMedia=0;
+    const auto relinkedMedia = prepared.relinkedMedia;
     try
     {
-        relinkedMedia=ProjectMediaRelinkCore::relink(state,file.getParentDirectory());
-        if (!restoreFromState(state))
+        if (!restoreFromState(state, mediaPrepared ? &prepared.audio : nullptr))
             return false;
     }
     catch (const std::exception& e)
@@ -537,7 +573,7 @@ bool ProjectManager::resetToRawMix(juce::File& backupFile, juce::String& error)
     return true;
 }
 
-bool ProjectManager::restoreFromState(const juce::ValueTree& state)
+bool ProjectManager::restoreFromState(const juce::ValueTree& state, const AudioFileManager::PreparedSources* preparedAudio)
 {
     jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
     lastLoadError_.clear();
@@ -1149,7 +1185,7 @@ bool ProjectManager::restoreFromState(const juce::ValueTree& state)
                 const double local = total > 0 ? (double) completed / (double) total : 1.0;
                 reportLoadProgress("Loading project audio", 0.82 + local * 0.15,
                                    fileName, completed, total, total > 0);
-            },&mediaIssues);
+            }, &mediaIssues, preparedAudio);
             if(!mediaIssues.isEmpty())
             {
                 if(lastLoadWarning_.isNotEmpty()) lastLoadWarning_+="; ";

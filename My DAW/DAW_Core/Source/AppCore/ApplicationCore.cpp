@@ -2330,7 +2330,8 @@ void ApplicationCore::logOfflinePluginChains(double sampleRate, int samplesPerBl
 }
 
 void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::String&)> progress,
-                                       juce::StringArray* mediaIssues)
+                                       juce::StringArray* mediaIssues,
+                                       const AudioFileManager::PreparedSources* preparedAudio)
 {
     audioFileManager_.clearAll();
     if(mediaIssues) mediaIssues->clear();
@@ -2355,9 +2356,9 @@ void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::
         if (auto* ac = dynamic_cast<AudioClip*>(clip))
         {
             const auto source = ac->getSourceFile();
-            if (source.existsAsFile())
+            const auto key = AudioFileManager::sourceIdentityKey(source);
+            if (preparedAudio ? preparedAudio->count(key) != 0 : source.existsAsFile())
             {
-                const auto key = AudioFileManager::sourceIdentityKey(source);
                 auto [it, inserted] = sourceIndices.emplace(key, uniqueSources.size());
                 if (inserted)
                     uniqueSources.push_back(source);
@@ -2373,7 +2374,12 @@ void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::
     // already owns the realtime suspension gate. Publication remains on the
     // message thread after every immutable worker result is complete.
     std::vector<AudioFileManager::PreparedAudio> prepared(uniqueSources.size());
-    if (uniqueSources.size() == 1)
+    if (preparedAudio != nullptr)
+    {
+        for (size_t i = 0; i < uniqueSources.size(); ++i)
+            prepared[i] = preparedAudio->at(AudioFileManager::sourceIdentityKey(uniqueSources[i]));
+    }
+    else if (uniqueSources.size() == 1)
     {
         prepared[0] = audioFileManager_.prepareAudioFile(uniqueSources[0], true);
     }

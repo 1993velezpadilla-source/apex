@@ -8,6 +8,7 @@
 #include "../MixerScaleCore/FaderRangeCore.h"
 #include "../StateCore/ApplicationState.h"
 #include "FilePublicationCore.h"
+#include "../AudioEngineCore/AudioFileManager.h"
 #include "ProjectUpgradeReport.h"
 #include "ProjectMediaRelinkCore.h"
 
@@ -218,6 +219,19 @@ public:
         return true;
     }
 
+    struct PreparedFile
+    {
+        juce::ValueTree state;
+        AudioFileManager::PreparedSources audio;
+        int relinkedMedia = 0;
+        juce::String error;
+    };
+
+    // No live model access. Call from the document worker for interactive opens.
+    static PreparedFile readProjectFile(const juce::File& file);
+    static void prepareProjectMedia(PreparedFile& file, const std::function<void(int, int)>& progress);
+    bool applyProjectFile(const juce::File& file, const PreparedFile& prepared, bool mediaPrepared);
+
     /** Load project state from the specified file. */
     bool loadFromFile(const juce::File& file);
 
@@ -237,7 +251,7 @@ public:
     bool buildState(juce::ValueTree& state, juce::String& error) const;
 
     /** Restore all subsystems from a ValueTree snapshot. */
-    bool restoreFromState(const juce::ValueTree& state);
+    bool restoreFromState(const juce::ValueTree& state, const AudioFileManager::PreparedSources* preparedAudio = nullptr);
 
     bool isProjectStateUsable() const noexcept { return projectStateUsable_; }
     juce::String getLastLoadError() const { return lastLoadError_; }

@@ -372,7 +372,8 @@ private:
     void registerActions();
     void resetCurrentProjectToRawMix();
     void openProjectFileWithOverlay(const juce::File& file, const juce::String& failureContext,
-                                    std::function<void(bool)> onComplete = {});
+                                    std::function<void(bool)> onComplete = {},
+                                    DAW::ProjectLoadingOverlay::Generation existingGeneration = 0);
 
     /** Opens an old project, runs the full repair chain, saves it back with a
      *  timestamped backup and shows exactly what was upgraded. */

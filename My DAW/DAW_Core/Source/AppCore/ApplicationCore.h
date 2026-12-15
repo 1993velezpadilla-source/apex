@@ -437,7 +437,8 @@ public:
 
     /** Reload audio buffers for all AudioClips from their source files. */
     void reloadAudioFiles(std::function<void(int, int, const juce::String&)> progress = {},
-                          juce::StringArray* mediaIssues = nullptr);
+                          juce::StringArray* mediaIssues = nullptr,
+                          const AudioFileManager::PreparedSources* preparedAudio = nullptr);
 
     // ── Plugin chain serialization (called by ProjectManager during save/load) ──────
 
