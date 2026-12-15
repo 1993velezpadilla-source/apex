@@ -379,7 +379,7 @@ namespace ArrangementEditor
         if (!m_selected || !m_model || m_model->locked || getWidth()<24 || getHeight()<24) return {};
         const float width=5.5f;
         const float roomBelowFade=float(getHeight()-2*(clipHeaderHeight()+12));
-        const float height=juce::jlimit(6.f,24.f,roomBelowFade);
+        const float height=juce::jlimit(6.f,28.f,roomBelowFade);
         return {left ? 0.75f : getWidth()-width-0.75f,(getHeight()-height)*0.5f,width,height};
     }
 
@@ -433,6 +433,13 @@ namespace ArrangementEditor
         }
 
         // Below the green line: edges do trim / stretch.
+        if (direct && m_selected && fadeBand.getBottom() <= pos.y
+            && std::abs(pos.y - getHeight() / 2) <= 30)
+        {
+            const int reach = juce::jmin(36, getWidth() / 3);
+            if (pos.x < reach) return Zone::ResizeLeft;
+            if (pos.x >= getWidth() - reach) return Zone::ResizeRight;
+        }
         if (direct && pos.y >= fadeBandRect().getBottom())
         {
             if (pos.x < grip) return Zone::ResizeLeft;
@@ -565,7 +572,7 @@ namespace ArrangementEditor
             const bool header = z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn;
             if (!header && tool != EditorTool::Select && tool != EditorTool::Stretch)
             {
-                if (DAW::ApexPointerPolicy::isDirect(e))
+                if (tool == EditorTool::MultiSelect || DAW::ApexPointerPolicy::isDirect(e))
                 {
                     if (tool == EditorTool::Split && m_model->locked) return;
                     if (tool == EditorTool::Split && DAW::ApexPointerPolicy::shouldKineticPan(e)
@@ -1627,12 +1634,12 @@ namespace ArrangementEditor
             juce::Rectangle<float> tile(x,y,size,size);
             g.setColour(juce::Colour(0xff26303b));
             g.fillRoundedRectangle(tile,2.f);
-            // Three meter bars ascend for fade-in and descend for fade-out.
-            const float unit=size/12.f;
-            g.setColour(handleCol.withAlpha(.70f+.29f*highlight(zone)));
-            for (int i=0;i<3;++i) {
-                const float h=(incoming ? 3.f+2.f*i : 7.f-2.f*i)*unit;
-                g.fillRoundedRectangle(x+(2.f+3.f*i)*unit,y+9.5f*unit-h,1.9f*unit,h,.6f*unit);
+            g.setColour(handleCol.withAlpha(.78f+.21f*highlight(zone)));
+            const float dot = size * .25f;
+            for (const float t : { .32f, .68f })
+            {
+                const float cy = y + size * (incoming ? 1.f - t : t);
+                g.fillEllipse(x + t * size - dot * .5f, cy - dot * .5f, dot, dot);
             }
         }
 
@@ -1644,7 +1651,7 @@ namespace ArrangementEditor
                 if (marker.isEmpty() || !g.clipRegionIntersects(marker.getSmallestIntegerContainer())) continue;
                 g.setColour(juce::Colour(0xff101b26));
                 g.fillRoundedRectangle(marker,2.6f);
-                g.setColour(juce::Colour(0xff69ead8).withAlpha(.79f+.20f*highlight(zone)));
+                g.setColour(juce::Colour(0xffffda4d).withAlpha(.94f+.06f*highlight(zone)));
                 g.fillRoundedRectangle(marker.reduced(.7f),2.f);
             }
             const auto dots=moveDotsRect();

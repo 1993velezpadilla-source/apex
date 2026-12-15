@@ -25,6 +25,33 @@ public:
     void runTest() override
     {
         using namespace ArrangementEditor;
+        beginTest("Multiple Select publishes the whole group and keeps it when switching tools");
+        {
+            ArrangementViewCore editor;
+            ArrangementClipModel a, b;
+            a.id = juce::Uuid();
+            b.id = juce::Uuid();
+            a.length = b.length = 1.0;
+            b.startTime = 2.0;
+            editor.addOrUpdateEngineClipModel(a, "first");
+            editor.addOrUpdateEngineClipModel(b, "second");
+            std::vector<juce::String> reported;
+            editor.onClipGroupSelected = [&](const auto& ids) { reported = ids; };
+            editor.onEngineClipSelectionCleared = [&] { reported.clear(); };
+            editor.getToolState().toggleMultipleSelect();
+            expect(editor.getToolState().getActiveTool() == EditorTool::MultiSelect);
+            editor.toggleTappedClip(a.id);
+            editor.toggleTappedClip(b.id);
+            expect(reported == std::vector<juce::String>({"second", "first"}));
+            editor.getToolState().toggleMultipleSelect();
+            expect(editor.getToolState().getActiveTool() == EditorTool::Select);
+            expectEquals(editor.getSelection().getSelectionCount(), 2);
+            editor.getToolState().toggleMultipleSelect();
+            editor.toggleTappedClip(a.id);
+            expect(reported == std::vector<juce::String>({"second"}));
+            editor.toggleTappedClip(b.id);
+            expect(reported.empty());
+        }
         beginTest("Selected edge grips never capture fades or the central move grip");
         for (auto size : { juce::Point<int>{120, 90}, {320, 120}, {900, 180} })
         {
@@ -91,7 +118,7 @@ public:
             for (bool left : {true,false}) {
                 const int x=left ? 3 : size.x-4;
                 const auto ink=image.getPixelAt(x,size.y/2);
-                expect(ink.getGreen()>ink.getRed() && ink.getBlue()>ink.getRed());
+                expect(ink.getRed()>ink.getBlue()+80 && ink.getGreen()>ink.getBlue()+60);
                 clip.mouseDown(event({x,size.y/2}));
                 expect(clip.getActiveGroupEditKind()==(left ? ClipGroupEditCore::Kind::TrimLeft : ClipGroupEditCore::Kind::TrimRight));
                 clip.mouseUp(event({x,size.y/2}));

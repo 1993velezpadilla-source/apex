@@ -130,12 +130,20 @@ public:
             const auto samples = (SamplePosition)std::llround(timeSeconds * juce::jmax(1.0, core_->m_engineSampleRate));
             transport_.setPosition(samples);
         };
+        core_->onClipGroupSelected = [this](const std::vector<juce::String>& ids)
+        {
+            if (onBoxSelectionCommitted) onBoxSelectionCommitted(ids, false);
+        };
         core_->onEngineClipSelected = [this](Clip& clip)
         {
             state_.selectedClipID.setValue(clip.getID());
             state_.selectedTrackID.setValue(clip.getTrackID());
             if (onBoxSelectionCommitted)
-                onBoxSelectionCommitted({ clip.getID() }, false);
+            {
+                auto ids = core_->selectedEngineClipIds(clip.getID());
+                if (ids.empty()) ids.push_back(clip.getID());
+                onBoxSelectionCommitted(ids, false);
+            }
         };
         core_->onEngineClipSelectionCleared = [this]()
         {
@@ -295,6 +303,7 @@ trackManager_.addListener(this);
         transport_.removeListener(this);
         if (core_ != nullptr)
         {
+            core_->onClipGroupSelected = nullptr;
             core_->onEngineClipSelected = nullptr;
             core_->onEngineClipSelectionCleared = nullptr;
             core_->onEngineClipDoubleClicked = nullptr;

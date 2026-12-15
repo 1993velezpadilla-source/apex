@@ -447,6 +447,8 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     // Callbacks wired by MixerPanel
     std::function<void()>      onClicked;
     std::function<void(const TrackID&, const juce::ModifierKeys&)> onSelectedWithModifiers;
+    std::function<bool()> multipleSelectActive;
+    std::function<void()> toggleMultipleSelect;
     std::function<bool(const TrackID&)> onQueryIsMultiSelected;
     std::function<void(bool)>  onMuteToggled;
     std::function<void()>      onExclusiveMuteRequested;
@@ -1022,7 +1024,7 @@ muteBtn_.setBounds(nextButtonBounds());
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (blockedByPinch(e)) return;
+        if (blockedByPinch(e)) { groupTap_.invalidate(); return; }
         // Keep a fader gesture owned by the finger that grabbed its handle.
         if (draggingFader_ && activeFaderPointerIndex_ >= 0
             && e.source.getIndex() != activeFaderPointerIndex_)
@@ -1081,12 +1083,18 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         // Notify panel that this strip was clicked (for selection).  A plain
         // click on an existing multi-selected strip is intentionally ignored
         // here so a drag can begin without collapsing the canonical set.
-        notifySelectionForInteraction(e.mods);
         const bool isTouch = e.source.isTouch();
         const auto cap = getFaderThumbBounds();
         const auto target = isTouch && !cap.isEmpty()
             ? cap.withSizeKeepingCentre(juce::jmax(48.f, cap.getWidth()), juce::jmax(48.f, cap.getHeight()))
             : cap;
+        if (!target.contains(e.position) && multipleSelectActive && multipleSelectActive())
+        {
+            groupTap_.begin(1, e.source.getIndex());
+            groupTapLast_ = e.getScreenPosition();
+            return;
+        }
+        notifySelectionForInteraction(e.mods);
         if (target.contains(e.position))
         {
             dragStartPosition_ = e.getScreenPosition();
@@ -1144,6 +1152,8 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         };
 
         juce::PopupMenu menu;
+        menu.addItem("Multiple Select", bool(toggleMultipleSelect), multipleSelectActive && multipleSelectActive(),
+                     action([](MixerStrip& s) { if (s.toggleMultipleSelect) s.toggleMultipleSelect(); }));
         if (!track_.isMaster())
         {
             menu.addItem("Record Arm", bool(onArmToggled), track_.isArmed(), action([](MixerStrip& s)
@@ -1280,7 +1290,20 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (blockedByPinch(e)) return;
+        if (blockedByPinch(e)) { groupTap_.invalidate(); return; }
+        if (groupTap_.activeCount > 0)
+        {
+            groupTap_.move(e.source.getIndex(), e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
+            const auto now = e.getScreenPosition();
+            if (!groupTap_.eligible && !groupTap_.blocked && e.source.isTouch())
+            {
+                if (quickMix_ && onScrollArranger) onScrollArranger(groupTapLast_.y - now.y);
+                else if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+                    vp->setViewPosition(vp->getViewPositionX() + groupTapLast_.x - now.x, vp->getViewPositionY());
+            }
+            groupTapLast_ = now;
+            return;
+        }
         if ((touchBodyReorderPending_ || touchBodyScrollActive_)
             && touchBodyPointerIndex_ != e.source.getIndex())
             return;
@@ -1391,7 +1414,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         if (e.mods.isRightButtonDown())
             return;
 
-        if (blockedByPinch(e)) return;
+        if (blockedByPinch(e) || (multipleSelectActive && multipleSelectActive())) return;
         notifySelectionForInteraction(e.mods);
 
         if (!e.source.isTouch() && getFaderThumbBounds().contains(e.position))
@@ -1442,6 +1465,14 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if (groupTap_.activeCount > 0)
+        {
+            const bool tap = groupTap_.release(e.source.getIndex(), getLocalBounds().contains(e.getPosition()) ? 1 : 0,
+                                               e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
+            if (tap && !blockedByPinch(e) && multipleSelectActive && multipleSelectActive())
+                notifySelectionForInteraction(e.mods.withFlags(juce::ModifierKeys::ctrlModifier));
+            return;
+        }
         if (draggingFader_ && activeFaderPointerIndex_ != e.source.getIndex())
             return;
         if ((touchBodyReorderPending_ || touchBodyScrollActive_)
@@ -2190,6 +2221,8 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     int   depth_           = 0;
     juce::Point<int> dragStartPosition_;
     juce::Point<int> stripContextScreenPoint_;
+    mobile::PhoneTransportTapState groupTap_;
+    juce::Point<int> groupTapLast_;
     int sendTapPointer_ = -1;
     bool faderAxisLocked_ = false;
     float dragStartVolumeDb_ = 0.f;
@@ -4199,6 +4232,8 @@ public:
     // Callbacks wired by MainComponent
     std::function<void(const TrackID&)>                      onTrackSelected;
     std::function<void(const TrackID&, const juce::ModifierKeys&)> onTrackSelectedWithModifiers;
+    std::function<bool()> multipleSelectActive;
+    std::function<void()> toggleMultipleSelect;
     std::function<bool(const TrackID&)>                       onGetIsMultiSelected;
     std::function<void(const TrackID&)>                      onTrackLensRequested;
     std::function<void(const TrackID&)>                      onOpenTrackPianoRoll;
@@ -5478,6 +5513,8 @@ private:
                 else if (onTrackSelected)
                     onTrackSelected(id);
             };
+            strip->multipleSelectActive = [this] { return multipleSelectActive && multipleSelectActive(); };
+            strip->toggleMultipleSelect = [this] { if (toggleMultipleSelect) toggleMultipleSelect(); };
             strip->onQueryIsMultiSelected = [this](const TrackID& id) -> bool
             {
                 return onGetIsMultiSelected ? onGetIsMultiSelected(id) : false;

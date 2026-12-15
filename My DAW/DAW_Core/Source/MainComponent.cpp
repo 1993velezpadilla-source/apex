@@ -1542,6 +1542,11 @@ MainComponent::MainComponent()
         handleTrackSelection(id, {});
     };
 
+    trackList_->multipleSelectActive = [this]
+    {
+        return arrangement_ && arrangement_->getCore()
+            && arrangement_->getCore()->getToolState().getActiveTool() == ArrangementEditor::EditorTool::MultiSelect;
+    };
     trackList_->onTrackSelectedWithModifiers = [this](const DAW::TrackID& id, const juce::ModifierKeys& mods)
     {
         handleTrackSelection(id, mods);
@@ -3635,6 +3640,15 @@ MainComponent::MainComponent()
     {
         handleTrackSelection(id, {});
     };
+    mixerPanel_->multipleSelectActive = trackList_->multipleSelectActive;
+    mixerPanel_->toggleMultipleSelect = [this]
+    {
+        if (arrangement_ && arrangement_->getCore())
+            arrangement_->getCore()->getToolState().toggleMultipleSelect();
+    };
+    if (arrangement_ && arrangement_->getCore())
+        mixerWindow_->bindMultipleSelect(arrangement_->getCore()->getToolState().multipleSelectEnabled,
+                                         mixerPanel_->toggleMultipleSelect);
     mixerPanel_->onTrackSelectedWithModifiers = [this](const DAW::TrackID& id,
                                                         const juce::ModifierKeys& mods)
     {
@@ -4435,6 +4449,11 @@ MainComponent::MainComponent()
     };
 
     // Mobile Tools selects the real editor modes; Blade is not a one-shot split.
+    transportBar_->onToggleMultipleSelect = [this]
+    {
+        if (arrangement_ && arrangement_->getCore())
+            arrangement_->getCore()->getToolState().toggleMultipleSelect();
+    };
     transportBar_->phoneActiveTool = [this]() -> juce::String
     {
         if (!arrangement_ || !arrangement_->getCore()) return "Select";
@@ -4448,7 +4467,7 @@ MainComponent::MainComponent()
         using Tool = ArrangementEditor::EditorTool;
         juce::Component::SafePointer<Core> core(arrangement_->getCore());
         const auto active = core->getToolState().getActiveTool();
-        for (const auto tool : {Tool::Select, Tool::Split, Tool::Eraser,
+        for (const auto tool : {Tool::Select, Tool::MultiSelect, Tool::Split, Tool::Eraser,
                                 Tool::Draw, Tool::Glue, Tool::Mute, Tool::Stretch, Tool::Zoom, Tool::TimeScrub})
         {
             if (tool == Tool::Glue)
@@ -4460,7 +4479,11 @@ MainComponent::MainComponent()
             if (tool == Tool::Draw) label = "Draw automation";
             if (tool == Tool::TimeScrub) label = "Time Scrub (seek)";
             if (active == tool) label += " (Active)";
-            entries.push_back({label, [core, tool] { if (core) core->getToolState().setActiveTool(tool); }});
+            entries.push_back({label, [core, tool] {
+                if (!core) return;
+                if (tool == Tool::MultiSelect) core->getToolState().toggleMultipleSelect();
+                else core->getToolState().setActiveTool(tool);
+            }});
         }
         entries.push_back({core->getToolState().useTouchBladeSwipe() ? "Split touch: Swipe" : "Split touch: Tap",
             [core] { if (core) { auto& state=core->getToolState(); state.setTouchBladeSwipe(!state.useTouchBladeSwipe()); } }, true});

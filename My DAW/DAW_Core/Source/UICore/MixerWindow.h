@@ -150,6 +150,12 @@ std::function<void()> onBubblegumClicked;
         return result;
     }
 
+    void bindMultipleSelect(juce::Value& enabled, std::function<void()> toggle)
+    {
+        multiSelect_.getToggleStateValue().referTo(enabled);
+        multiSelect_.onClick = std::move(toggle);
+    }
+
     MixerWindow() : FloatingWindowBase("MIXER")
     {
         setUseOpaqueBackdrop(true);
@@ -157,6 +163,8 @@ std::function<void()> onBubblegumClicked;
         setLookAndFeel(&glassStyle_);
         setMinimumSize(kMinW, kMixerMinH);
         setHideTrafficLights(true);
+        multiSelect_.setTooltip("Multiple Select: tap channel strips to add or remove them");
+        addAndMakeVisible(multiSelect_);
         setSize(800, 340);
 
         // ── APEX mixer identity ─────────────────────────────────────────────
@@ -244,6 +252,11 @@ protected:
 
     void layoutContent() override
     {
+        const int left = phonePresentation_ ? phoneGrip + 72 : 76;
+        const int width = juce::jmin(52, getWidth() / 2 - 30 - left);
+        multiSelect_.setVisible(!isEmbedded() && width >= 38);
+        if (multiSelect_.isVisible())
+            multiSelect_.setBounds(left, (phonePresentation_ ? phoneGrip : 0) + 2, width, kTitleH - 4);
         if (content_) content_->setVisible(!isMinimized());
         if (content_ && !isMinimized())
         {
@@ -346,6 +359,7 @@ protected:
 
 private:
     GlassMixerLookAndFeel glassStyle_;
+    juce::TextButton multiSelect_ { "Multi" };
     bool phonePresentation_ = false;
     mobile::PhoneChromeTapState pendingPhoneToolbarTap_;
     int phoneLeftChromeButtonAt(juce::Point<float> p) const noexcept

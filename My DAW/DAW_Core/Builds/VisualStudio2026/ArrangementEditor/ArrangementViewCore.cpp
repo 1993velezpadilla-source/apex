@@ -3488,8 +3488,11 @@ namespace ArrangementEditor
         {
             // Ctrl adds/removes; plain click is ALWAYS an exclusive selection.
             // Renderer consumes first tap for touch-safe anti-accidental edit.
-            if (mods.isCtrlDown())
-                m_selection.toggleClip(clipUuid);
+            if (mods.isCtrlDown() || mods.isCommandDown())
+            {
+                toggleTappedClip(clipUuid);
+                return;
+            }
             else
                 m_selection.setSelection({clipUuid});
             for (auto& r : m_clipRenderers)
@@ -3778,6 +3781,7 @@ namespace ArrangementEditor
     {
         switch (m_toolState.getActiveTool())
         {
+        case EditorTool::MultiSelect:
         case EditorTool::Select:
             setMouseCursor(DAW::CursorThemeCore::getDefaultArrow());
             break;
@@ -3937,6 +3941,9 @@ namespace ArrangementEditor
 
         switch (m_toolState.getActiveTool())
         {
+        case EditorTool::MultiSelect:
+            if (auto* clip = findClipAt(e.getPosition())) toggleTappedClip(clip->id);
+            break;
         case EditorTool::Select:
             handleSelectTool(e);
             break;
@@ -4165,7 +4172,10 @@ namespace ArrangementEditor
         if (m_pendingExclusiveOnRelease.has_value())
         {
             if (!didMoveClips && !e.mods.isRightButtonDown())
+            {
                 m_selection.setSelection({*m_pendingExclusiveOnRelease});
+                if (onClipGroupSelected) onClipGroupSelected(selectedEngineClipIds());
+            }
             m_pendingExclusiveOnRelease.reset();
         }
 
@@ -4456,6 +4466,32 @@ namespace ArrangementEditor
     // Tool handlers
     // -----------------------------------------------------------------------
 
+    std::vector<juce::String> ArrangementViewCore::selectedEngineClipIds(const juce::String& preferred) const
+    {
+        std::vector<juce::String> result;
+        for (const auto& id : m_selection.getSelectedIds())
+        {
+            const auto found = m_uuidToEngineId.find(id);
+            if (found != m_uuidToEngineId.end()) result.push_back(found->second);
+        }
+        auto primary = std::find(result.begin(), result.end(), preferred);
+        if (primary != result.end()) std::iter_swap(result.begin(), primary);
+        return result;
+    }
+
+    void ArrangementViewCore::toggleTappedClip(const juce::Uuid& id)
+    {
+        m_pendingExclusiveOnRelease.reset();
+        m_selection.toggleClip(id);
+        const auto mapped = m_uuidToEngineId.find(id);
+        const auto ids = selectedEngineClipIds(mapped == m_uuidToEngineId.end() ? juce::String{} : mapped->second);
+        if (!ids.empty())
+        {
+            if (onClipGroupSelected) onClipGroupSelected(ids);
+        }
+        else if (onEngineClipSelectionCleared) onEngineClipSelectionCleared();
+    }
+
     void ArrangementViewCore::handleSelectTool(const juce::MouseEvent& e)
     {
         auto* clip = findClipAt(e.getPosition());
@@ -4494,11 +4530,10 @@ namespace ArrangementEditor
                 if (!m_selection.isSelected(clip->id))
                     m_selection.selectClip(clip->id);
             }
-            else if (e.mods.isCtrlDown())
+            else if (e.mods.isCtrlDown() || e.mods.isCommandDown())
             {
                 // Ctrl toggles individual selection; it does not initiate a move.
-                m_pendingExclusiveOnRelease.reset();
-                m_selection.toggleClip(clip->id);
+                toggleTappedClip(clip->id);
                 return;
             }
             else if (m_selection.isSelected(clip->id) && m_selection.getSelectionCount() > 1)

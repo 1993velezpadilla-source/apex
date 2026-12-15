@@ -247,6 +247,7 @@ public:
         if (phoneToolsOverlay_) phoneToolsOverlay_->setVisible(false);
     }
     std::function<std::vector<PhoneToolEntry>()> phoneEditingTools;
+    std::function<void()> onToggleMultipleSelect;
     std::function<juce::String()> phoneActiveTool;
     std::function<std::vector<PhoneToolEntry>()> phoneTransportTools;
 
@@ -295,6 +296,7 @@ public:
             parent.addAndMakeVisible(phoneHeader_);
         if (tempo_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(tempo_);
         if (projectKey_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(projectKey_);
+        if (multiSelect_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(multiSelect_);
         if (phoneTools_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(phoneTools_);
         if (phoneToolsOverlay_ && (phoneHeader_.getBounds() != bounds || phoneToolsParentBounds_ != parent.getLocalBounds())) phoneToolsOverlay_->setVisible(false);
         phoneHeader_.setBounds(bounds);
@@ -419,6 +421,11 @@ public:
         addChildComponent(position_);
         addChildComponent(undoBtn_);
         addChildComponent(redoBtn_);
+        multiSelect_.setTooltip("Multiple Select: tap clips or tracks to add or remove them");
+        multiSelect_.onClick = [this] {
+            if (onToggleMultipleSelect) onToggleMultipleSelect();
+            multiSelect_.setToggleState(phoneActiveTool && phoneActiveTool() == "Multiple Select", juce::dontSendNotification);
+        };
         phoneTools_.setButtonText("Tools");
         phoneTools_.compactHeader = true;
         phoneTools_.onClick = [this]{ openPhoneTools(); };
@@ -827,6 +834,7 @@ public:
         if (premiumPhone_)
         {
             updatePhoneHistoryState();
+            multiSelect_.setToggleState(phoneActiveTool && phoneActiveTool() == "Multiple Select", juce::dontSendNotification);
             if (phoneActiveTool) phoneTools_.setActiveToolLabel(landscapePhone_ ? "Transport" : phoneActiveTool());
             if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible() && ++phoneToolsRefreshTick_ >= 12)
             { phoneToolsRefreshTick_ = 0; phoneToolsOverlay_->refreshLabels(); }
@@ -1233,6 +1241,9 @@ private:
     {
         auto b = phoneHeader_.getLocalBounds().reduced(3, 0);
         phoneTools_.setBounds(b.removeFromRight(juce::jmin(52, b.getWidth())));
+        const bool showMulti = phoneHeader_.getWidth() >= 315;
+        multiSelect_.setVisible(showMulti);
+        if (showMulti) multiSelect_.setBounds(b.removeFromRight(43).reduced(1, 2));
         const int clockW = juce::jmin(112, juce::jmax(0, b.getWidth() / 2));
         headerClockBounds_ = b.removeFromLeft(clockW);
         tempo_.setBounds(b.removeFromLeft(b.getWidth() / 2));
@@ -1491,6 +1502,7 @@ private:
     SamplePosition dragEnd_ = 0;
     ClickStateModel* clickState_ = nullptr;
     PhoneHeader phoneHeader_;
+    juce::TextButton multiSelect_ { "Multi" };
     phoneui::ToolButton phoneTools_;
     std::unique_ptr<PhoneToolsOverlay> phoneToolsOverlay_;
     bool phoneToolsPinned_ = false, phoneZoomButtonsVisible_ = false;

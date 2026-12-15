@@ -345,6 +345,7 @@ public:
     std::function<bool(int)> onPhoneRowScroll;
 
     // Multi-selection context callbacks (set by TrackList)
+    std::function<bool()> multipleSelectActive;
     std::function<bool(const TrackID&)> onGetIsMultiSelected;
     std::function<void(const TrackID&)> onMultiRenameRequested;
     std::function<void(const TrackID&)> onMultiDeleteRequested;
@@ -1253,6 +1254,11 @@ public:
                 onFolderToggled(track_.getID(), folderExpanded_);
             return;
         }
+        if (colorStripBounds_.contains(e.position) && multipleSelectActive && multipleSelectActive())
+        {
+            beginGroupRowTap(e);
+            return;
+        }
         if (colorStripBounds_.contains(e.position))
         {
             if (onColorChanged)
@@ -1314,6 +1320,11 @@ public:
         }
         else
         {
+            if (multipleSelectActive && multipleSelectActive())
+            {
+                beginGroupRowTap(e);
+                return;
+            }
             // Master is selectable but NOT reorderable
             if (!track_.isMaster())
             {
@@ -1405,7 +1416,7 @@ public:
             takeTouchLastScreen_=now;
             return;
         }
-        if (phoneRowTracking_ && (foldedNumber_ >= 0 || ApexPointerPolicy::isDirect(e)))
+        if (phoneRowTracking_)
         {
             phoneRowTap_.move(e.source.getIndex(), e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
             const auto now = e.getScreenPosition();
@@ -1472,9 +1483,11 @@ public:
                 handleTrackPress(e);
             return;
         }
-        if (phoneRowTracking_ && (foldedNumber_ >= 0 || ApexPointerPolicy::isDirect(e)))
+        if (phoneRowTracking_)
         {
-            const int control = phoneControlAt(e.position);
+            int control = phoneControlAt(e.position);
+            if (phoneRowTap_.pressed == 6 && control == 0 && getLocalBounds().contains(e.getPosition()))
+                control = 6;
             const bool activate = phoneRowTap_.release(e.source.getIndex(), control,
                 e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
             phoneRowTracking_ = phoneRowTap_.activeCount > 0 || phoneRowTap_.overflowCount > 0;
@@ -2238,6 +2251,13 @@ public:
         if (armBounds_.contains(p)) return 4;
         return 0;
     }
+    void beginGroupRowTap(const juce::MouseEvent& e)
+    {
+        phoneRowLastScreen_ = e.getScreenPosition();
+        phoneRowTracking_ = true;
+        phoneRowTap_.begin(6, e.source.getIndex());
+    }
+
     void activatePhoneControl(int control, const juce::ModifierKeys& mods)
     {
         switch (control)
@@ -2253,7 +2273,14 @@ public:
             case 3:
                 if (onToggleSolo) onToggleSolo(track_.getID()); else track_.setSoloed(!track_.isSoloed());
                 break;
-            case 5: notifySelectionForInteraction(mods); break;
+            case 6:
+                if (multipleSelectActive && multipleSelectActive())
+                    notifySelectionForInteraction(mods.withFlags(juce::ModifierKeys::ctrlModifier));
+                break;
+            case 5:
+                notifySelectionForInteraction(multipleSelectActive && multipleSelectActive()
+                    ? mods.withFlags(juce::ModifierKeys::ctrlModifier) : mods);
+                break;
             case 4:
                 if (onToggleArm) onToggleArm(track_.getID()); else track_.setArmed(!track_.isArmed());
                 break;
@@ -3458,6 +3485,7 @@ public:
     std::function<bool(const TrackID&)>    onIsFolderBus;
 
     // Multi-selection bulk callbacks (wired from MainComponent)
+    std::function<bool()> multipleSelectActive;
     std::function<bool(const TrackID&)>  onGetIsMultiSelectedCallback;
     std::function<void(const TrackID&)>  onMultiRenameCallback;
     std::function<void(const TrackID&)>  onMultiDeleteCallback;
@@ -3974,6 +4002,7 @@ private:
             {
                 updatePresentationDemand();
             };
+            masterRow->multipleSelectActive = [this] { return multipleSelectActive && multipleSelectActive(); };
             masterRow->onGetIsMultiSelected = [this](const TrackID& id) -> bool
             {
                 return onGetIsMultiSelectedCallback
@@ -4182,6 +4211,7 @@ private:
                     if (onSetColorRequested)
                         onSetColorRequested(r->getTrackID(), c);
                 };
+                row->multipleSelectActive = [this] { return multipleSelectActive && multipleSelectActive(); };
                 row->onGetIsMultiSelected = [this](const TrackID& id) -> bool
                 {
                     if (!onGetIsMultiSelectedCallback) return false;

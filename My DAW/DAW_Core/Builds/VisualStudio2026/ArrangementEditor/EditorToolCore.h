@@ -21,13 +21,15 @@ namespace ArrangementEditor
         Mute,         // click clip = toggle mute
         Stretch,      // drag edge of clip = time-stretch (default is trim)
         Zoom,         // drag to zoom into region
-        TimeScrub     // drag timeline = scrub playhead
+        TimeScrub,    // drag timeline = scrub playhead
+        MultiSelect
     };
 
     inline std::string toolName(EditorTool t)
     {
         switch (t)
         {
+        case EditorTool::MultiSelect: return "Multiple Select";
         case EditorTool::Select:    return "Select";
         case EditorTool::Split:     return "Split";
         case EditorTool::RazorEdit: return "Razor Edit";
@@ -82,6 +84,13 @@ namespace ArrangementEditor
         bool useTouchBladeSwipe() const noexcept { return touchBladeSwipe_; }
         void setTouchBladeSwipe(bool enabled) noexcept { touchBladeSwipe_ = enabled; }
 
+        juce::Value multipleSelectEnabled { false };
+
+        void toggleMultipleSelect()
+        {
+            setActiveTool(m_active == EditorTool::MultiSelect ? EditorTool::Select : EditorTool::MultiSelect);
+        }
+
         void setActiveTool(EditorTool t)
         {
             if (m_active == t)
@@ -91,6 +100,7 @@ namespace ArrangementEditor
             }
 
             m_active = t;
+            multipleSelectEnabled = (t == EditorTool::MultiSelect);
 
             DBG("[ToolState] Active tool changed to: " << toolName(t));
 

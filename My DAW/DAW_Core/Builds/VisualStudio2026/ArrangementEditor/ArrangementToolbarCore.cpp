@@ -59,6 +59,7 @@ namespace ArrangementEditor
 
         const struct { EditorTool tool; juce::String label; juce::String icon; } tools[] = {
             { EditorTool::Select,    "Select",    juce::CharPointer_UTF8("\xe2\x86\x92") },
+            { EditorTool::MultiSelect, "Multi",     "+" },
             { EditorTool::Split,     "Blade",     juce::CharPointer_UTF8("\xe2\x9c\x82") },
             { EditorTool::Eraser,    "Eraser",    juce::CharPointer_UTF8("") }, // custom classic eraser
             { EditorTool::Draw,      "Draw",      juce::CharPointer_UTF8("\xe2\x9c\x8e") },
@@ -391,8 +392,9 @@ namespace ArrangementEditor
                     return; // one-shot command, never changes the selection tool
                 }
                 DBG("[Toolbar] Button clicked: " << toolName(btn.tool));
-                m_toolState.setActiveTool(btn.tool);
-                if (onToolChanged) onToolChanged(btn.tool);
+                if (btn.tool == EditorTool::MultiSelect) m_toolState.toggleMultipleSelect();
+                else m_toolState.setActiveTool(btn.tool);
+                if (onToolChanged) onToolChanged(m_toolState.getActiveTool());
                 repaint();
                 return;
             }
