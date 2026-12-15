@@ -84,7 +84,7 @@ namespace ArrangementEditor
         bool useTouchBladeSwipe() const noexcept { return touchBladeSwipe_; }
         void setTouchBladeSwipe(bool enabled) noexcept { touchBladeSwipe_ = enabled; }
 
-        juce::Value multipleSelectEnabled { false };
+        juce::Value multipleSelectEnabled { juce::var(false) };
 
         void toggleMultipleSelect()
         {
