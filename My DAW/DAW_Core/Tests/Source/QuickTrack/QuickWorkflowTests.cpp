@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../../../Source/QuickTrackCore/QuickWorkflowPopup.h"
+#include "../../../Source/AutoKeyCore/LiveTuneTracksPanel.h"
 #include "../../../Source/RoutingCore/MasterRouteStateCore.h"
 #include "../../../Source/RoutingCore/RoutingGraph.h"
 #include "../../../Source/TrackCore/Track.h"
@@ -248,6 +249,57 @@ public:
             expectEquals(h.tracks.getNumTracks(), 3, "global create consumes all queued rows");
             expectEquals(intro->getCount(), 0);
             expectEquals(adlibs->getCount(), 0);
+        }
+
+        beginTest("AutoKeyCommitsMarkedTracksAndQueuedQuickTrackRolesTogether");
+        {
+            using Panel=APEX::AutoKey::LiveTuneTracksPanel;
+            Harness h;
+            juce::StringArray delivered;
+            Panel::Requests requests;
+            Panel panel({{"lead","Lead"},{"double","Double"}},h.workflow,
+                [&](const juce::StringArray& ids,const Panel::Requests& batch) {
+                    delivered=ids;
+                    requests=batch;
+                    return true;
+                });
+            panel.setSize(340,420);
+            auto findButton=[](auto& self,juce::Component& root,const juce::String& name)->juce::Button* {
+                if (auto* button=dynamic_cast<juce::Button*>(&root))
+                    if (button->getButtonText()==name) return button;
+                for (auto* child:root.getChildren())
+                    if (auto* found=self(self,*child,name)) return found;
+                return nullptr;
+            };
+            auto click=[&](const char* name) {
+                auto* button=findButton(findButton,panel,name);
+                expect(button && button->isEnabled(),name);
+                if (button) pressButton(*button);
+            };
+            click("Lead");
+            click("Create new");
+            DAW::QuickWorkflowRoleList* list=nullptr;
+            for (auto* child:panel.getChildren())
+                if (auto* viewport=dynamic_cast<juce::Viewport*>(child))
+                    list=dynamic_cast<DAW::QuickWorkflowRoleList*>(viewport->getViewedComponent());
+            expect(list != nullptr);
+            if (!list) return;
+            auto* intro=list->getCardForRoleId("intro");
+            expect(intro != nullptr);
+            if (!intro) return;
+            pressButton(intro->getPlusButton());
+            click("Choose");
+            click("Create new");
+            click("Create 1  /  Tune 2");
+            expect(delivered==juce::StringArray{"lead"} && requests.size()==1);
+            if (requests.size()==1) {
+                expect(requests.front().role==role("intro"));
+                expectEquals(requests.front().count,1);
+            }
+            click("All tracks");
+            click("Create new");
+            click("Create 1  /  Tune 3");
+            expect(delivered.size()==2 && delivered.contains("double"));
         }
 
         beginTest("QuickTrackVariantQueuesSurviveCollapseAndIndividualCreate");

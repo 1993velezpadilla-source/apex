@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "ApexContextMenuStyle.h"
+#include "ApexSelectionSheet.h"
 #include "ApexRadialGeometry.h"
 #include "ApexPhoneToolsVisuals.h"
 #include <functional>
@@ -47,7 +48,7 @@ public:
                 .withTargetScreenArea({globalScreenPos.x, globalScreenPos.y, 1, 1});
             if (target != nullptr)
                 options = options.withTargetComponent(target);
-            menu.showMenuAsync(options, std::move(completion));
+            UI::showApexMenu(menu,options,std::move(completion));
             return;
         }
 

@@ -6,6 +6,7 @@
   ==============================================================================
 */
 
+#include "UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "MainComponent.h"
 
@@ -2325,7 +2326,7 @@ public:
             else
                 menu.addItem(1, "Enter Full Screen  (F11)");
 
-            menu.showMenuAsync(juce::PopupMenu::Options(),
+            ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
                 [this](int result) {
                     if (result == 1)
                         toggleExclusiveFullScreen();
