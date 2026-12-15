@@ -1,0 +1,35 @@
+name: Validate APEX for physical iPhone and iPad
+on:
+  push:
+    branches: [feature/apple-project-transfer-validation]
+    paths: ['.github/workflows/apex-apple-device-check.yml']
+permissions:
+  contents: read
+jobs:
+  device:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b1217b569cc59e49a5d362f01230de9b3a6f23f0
+          submodules: recursive
+      - name: Compile the universal iOS device target
+        run: |
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+          cmake -S Apple -B build-device -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
+          cmake --build build-device --config Release --target APEX --parallel 3 -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/device.log" 2>&1 || { tail -90 "$RUNNER_TEMP/device.log"; exit 1; }
+          app=$(python3 Apple/project_bundle.py locate build-device iphoneos Apple/ProjectDocuments.plist)
+          python3 - "$app/Info.plist" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as f:
+              info = plistlib.load(f)
+          assert set(info['UIDeviceFamily']) == {1, 2}
+          assert info['CFBundleSupportedPlatforms'] == ['iPhoneOS']
+          PY
+          ditto -c -k --keepParent "$app" APEX-iPhone-iPad-device-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APEX-iPhone-iPad-device-unsigned
+          path: APEX-iPhone-iPad-device-unsigned.zip
+          if-no-files-found: error
