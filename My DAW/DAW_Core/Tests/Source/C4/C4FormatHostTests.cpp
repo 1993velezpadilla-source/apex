@@ -202,9 +202,9 @@ private:
             juce::OwnedArray<juce::PluginDescription> found;
             formats.findFormatByName ("APEX Native")->findAllTypesForFile (
                 found, "APEX::C4");
-            expectEquals (found.size(), 15,
-                          "eleven existing native identities followed by Halo, Flux, De-click and Bloom");
-            if (found.size() == 15)
+            expectEquals (found.size(), 19,
+                          "eleven existing native identities followed by Halo, Flux, De-click, Bloom and Auto Key");
+            if (found.size() == 19)
             {
                 expectEquals (found[0]->fileOrIdentifier, juce::String ("APEX::G10"));
                 expectEquals (found[1]->fileOrIdentifier, juce::String (

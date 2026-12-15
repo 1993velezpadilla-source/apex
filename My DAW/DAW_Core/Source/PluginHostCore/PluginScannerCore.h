@@ -30,8 +30,8 @@ namespace DAW {
 class PluginScannerCore
 {
 public:
-    PluginScannerCore()
-        : coordinator_(paths_, formats_, cache_, failureStore_, browserFeed_, knownPlugins_)
+    explicit PluginScannerCore(APEX::AutoKey::Send send = {})
+        : formats_(std::move(send)), coordinator_(paths_, formats_, cache_, failureStore_, browserFeed_, knownPlugins_)
     {
         auto cacheFile = PluginCacheCore::getDefaultFile();
         auto failureFile = PluginScanFailureStoreCore::getDefaultFile();
@@ -53,6 +53,9 @@ public:
         seedNativePreampEntry();
         seedNativeDeEsserEntry();
         seedEssentialFXEntries();
+        cache_.cacheFromDescription(APEX::AutoKey::description());
+        for(const auto& design:APEX::Restoration::designs)
+            cache_.cacheFromDescription(APEX::Restoration::description(design));
         browserFeed_.rebuildFromCache(cache_, knownPlugins_);
 
         PluginScanAuditLogCore::appendStartupTrace(
@@ -296,6 +299,9 @@ private:
         seedNativePreampEntry();
         seedNativeDeEsserEntry();
         seedEssentialFXEntries();
+        cache_.cacheFromDescription(APEX::AutoKey::description());
+        for(const auto& design:APEX::Restoration::designs)
+            cache_.cacheFromDescription(APEX::Restoration::description(design));
 
         coordinator_.startScan(
             [progressCb](const PluginScanHostCoordinatorCore::ScanProgress& p)

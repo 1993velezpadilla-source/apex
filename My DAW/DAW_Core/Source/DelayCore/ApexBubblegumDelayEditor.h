@@ -1,6 +1,7 @@
 #pragma once
 // Original APEX Bubblegum GUI: dark glass + magenta/teal; no Waves assets.
 #include <JuceHeader.h>
+#include "../AnalysisCore/ApexResponsePreview.h"
 #include "ApexBubblegumDelayProcessor.h"
 #include "../PluginHostCore/ApexSpaceLookAndFeel.h"
 #include <array>
@@ -98,16 +99,13 @@ public:
                                       :processor_.getHostTempoForDisplay();
             text(g,source==0?juce::String("Free time"):juce::String(bpm,1)+" BPM",left.withHeight(14),10,muted());
         }
-        // Parameter illustration. It carries no live audio or artificial motion.
-        const float feedback=std::min(.98f,processor_.getParameterAt(Feedback).getUnits()/100.f);
-        const float base=visual_.getBottom()-10.f;
-        for(int i=0;i<10;++i)
-        {
-            const float x=a.getX()+a.getWidth()*(i+.4f)/10.f;
-            const float height=std::max(2.f,(visual_.getHeight()-26)*std::pow(feedback,float(i)));
-            g.setColour((i%2?accent():violet()).withAlpha(1.f-i*.065f));
-            g.fillRoundedRectangle(x,base-height,3.f,height,1.5f);
+        if (a.getHeight() >= 40) {
+            auto caption = a.removeFromTop(14);
+            text(g,"STEREO ECHO RESPONSE",caption,9,muted());
         }
+        if (response.seconds > 0 && a.getHeight() >= 36)
+            text(g,juce::String(response.seconds,1)+" s",a.removeFromBottom(12),9,muted(),juce::Justification::centredRight);
+        Analysis::ResponsePreview::draw(g,a.toFloat(),response);
         surface(g,bank_);
         static constexpr const char* labels[]{"TIME","FEEDBACK","MOD DEPTH","MOD RATE",
             "HIGH PASS","LOW PASS","MIX","OUTPUT","BPM"};
@@ -326,16 +324,24 @@ private:
     }
     void timerCallback() override
     {
-        const auto ms=processor_.getEffectiveDelayMsForDisplay();
-        const auto feedback=processor_.getParameterAt(Feedback).getUnits();
-        const auto source=processor_.getParameterAt(SyncMode).getUnits();
-        const auto bpm=source==2?processor_.getParameterAt(ManualBpm).getUnits():processor_.getHostTempoForDisplay();
         syncFromParameters();
-        if(ms!=lastDisplayMs_ || feedback!=lastDisplayFeedback_ || bpm!=lastDisplayBpm_ || source!=lastDisplaySource_)
-        {
-            lastDisplayMs_=ms;lastDisplayFeedback_=feedback;lastDisplayBpm_=bpm;lastDisplaySource_=source;
+        const double bpm=processor_.getHostTempoForDisplay();
+        std::array<float,ParameterCount> values{};
+        for(int i=0;i<ParameterCount;++i) values[i]=processor_.getParameterAt(i).getValue();
+        if(values!=lastValues || bpm!=lastBpm) {
+            lastValues=values; lastBpm=bpm;
+            const auto settings=processor_.readSettings();
+            const double ms=processor_.getEffectiveDelayMsForDisplay();
+            const double seconds=ms<=750 ? 3. : ms<=3000 ? 12. : ms<=8000 ? 32. : 64.;
+            preview.request([settings,bpm,seconds](auto& frame,const auto& cancel) {
+                Engine engine;
+                engine.prepare(Analysis::ResponsePreview::rate);
+                engine.setHostTempo(bpm); engine.setSettings(settings); engine.reset();
+                Analysis::ResponsePreview::measure(frame,seconds,[&](float* l,float* r,int n){ engine.process(l,r,n); },cancel);
+            });
             repaint(visual_);
         }
+        if(preview.take(response)) repaint(visual_);
         if(juce::Time::getMillisecondCounterHiRes()>hideReadoutAfter_)
         {
             readout_.setText({},juce::dontSendNotification);
@@ -354,7 +360,10 @@ private:
     juce::TextButton tap_;
     juce::Label readout_;
     juce::Rectangle<int> visual_,bank_;
-    double lastDisplayMs_=-1,lastDisplayFeedback_=-1,lastDisplayBpm_=-1,lastDisplaySource_=-1;
+    Analysis::ResponsePreview preview;
+    Analysis::ResponsePreview::Frame response;
+    std::array<float,ParameterCount> lastValues{};
+    double lastBpm=-1;
     bool updating_=false;
     double lastTap_=0,hideReadoutAfter_=0;
 };

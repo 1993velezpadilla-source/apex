@@ -65,6 +65,20 @@ public:
     const juce::String getProgramName(int) override{return {};}
     void changeProgramName(int,const juce::String&) override{}
     // UI telemetry only. Exposed to the isolated native acceptance harness.
+    void applyAutoKey(int tonality) {
+        jassert(tonality >= 0 && tonality < 24);
+        const auto setChoice = [this](const char* id, float units) {
+            auto* param = state.getParameter(id);
+            const float value = param->convertTo0to1(units);
+            if (value == param->getValue()) return;
+            param->beginChangeGesture();
+            param->setValueNotifyingHost(value);
+            param->endChangeGesture();
+        };
+        setChoice("key", float(tonality % 12));
+        setChoice("scale", tonality < 12 ? 1.f : 2.f);
+        setChoice("noteMask", 0.f);
+    }
     VoiceVisualSignal& visualSignal() noexcept{return visual;}
     bool hasEditor() const override{return true;}
     juce::AudioProcessorEditor* createEditor() override{return new ResearchEditor(*this,state,visual);}

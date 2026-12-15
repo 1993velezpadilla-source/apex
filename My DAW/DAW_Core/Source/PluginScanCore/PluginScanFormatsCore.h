@@ -7,7 +7,7 @@ namespace DAW {
 class PluginScanFormatsCore
 {
 public:
-    PluginScanFormatsCore()
+    explicit PluginScanFormatsCore(APEX::AutoKey::Send send = {})
     {
 #if JUCE_PLUGINHOST_VST3
         formatManager_.addFormat(new juce::VST3PluginFormat());
@@ -25,7 +25,7 @@ public:
         // instantiate through the manager. ONE unified family format is
         // registered; it contains both G10 and C4 (see ApexNativePluginFormat).
         formatManager_.addFormat(
-            std::make_unique<DAW::ApexNativePluginFormat>());
+            std::make_unique<DAW::ApexNativePluginFormat>(std::move(send)));
     }
 
     juce::AudioPluginFormatManager& getManager() { return formatManager_; }

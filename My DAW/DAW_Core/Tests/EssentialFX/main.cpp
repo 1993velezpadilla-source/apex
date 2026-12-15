@@ -5,6 +5,7 @@
 using namespace APEX::EssentialFX;
 static int checks=0;
 int testEssentialNativeCatalog();
+void testAutoKeyAndSpace(const juce::File&);
 static void require(bool good,const char* message) {++checks;if(!good)throw std::runtime_error(message);}
 template<Kind K> void run(const juce::File& folder) {
     Processor<K> p;juce::PluginDescription description;p.fillInPluginDescription(description);
@@ -80,6 +81,26 @@ template<Kind K> void run(const juce::File& folder) {
         require(juce::PNGImageFormat().writeImageToStream(image,png)
             && folder.getChildFile(name).replaceWithData(png.getData(),png.getDataSize()),"could not replace real GUI frame");
     }
+   #if !JUCE_ANDROID && !JUCE_IOS
+    // Drag a desktop host across the layout breakpoint in both directions.
+    for (auto width : {839,840,980,839}) {
+        editor.setSize(width,480);
+        const auto first=editor.control(0)->getBounds();
+        if (width>=840) {
+            require(editor.plotBounds().getRight()<=first.getX(),"desktop controls overlap analyzer");
+            require(editor.presetBounds().getBottom()<=editor.plotBounds().getY(),"preset covers analyzer");
+        } else {
+            require(editor.plotBounds().getBottom()<=first.getY(),"compact control layout did not return");
+        }
+        for(int i=0;i<editor.getNumChildComponents();++i) {
+            const auto bounds=editor.getChildComponent(i)->getBounds();
+            require(editor.getLocalBounds().contains(bounds),"control outside resized host");
+            require(bounds.getHeight()>=44 && bounds.getWidth()>=44,"resized touch target too small");
+            for(int j=i+1;j<editor.getNumChildComponents();++j)
+                require(!bounds.intersects(editor.getChildComponent(j)->getBounds()),"resized controls overlap");
+        }
+    }
+   #endif
     // Changing host block size must not reset lookahead or delay histories.
     for(int size:{0,1,17,64,127,512,2048}) {
         juce::AudioBuffer<float> variable(2,size);
@@ -97,12 +118,15 @@ template<Kind K> void run(const juce::File& folder) {
     p.releaseResources();
     std::cout<<profile(K).name<<": native factory, presets, state, DSP, bypass, seven touch layouts PASS\n";
 }
+void testRestoration(const juce::File&);
 int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
     try {
         const auto folder=argc>1?juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]):juce::File::getCurrentWorkingDirectory().getChildFile("essential-fx-frames");
         require(folder.createDirectory().wasOk(),"cannot create frame folder");
         checks += testEssentialNativeCatalog();
+        testAutoKeyAndSpace(folder);
+        testRestoration(folder);
         run<Kind::Wide>(folder);run<Kind::Flanger>(folder);run<Kind::DeClick>(folder);run<Kind::Chorus>(folder);
         std::cout<<"PASS "<<checks<<" JUCE processor/editor assertions; frames="<<folder.getFullPathName()<<'\n';
     }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}

@@ -1,0 +1,199 @@
+#pragma once
+#include "../AnalysisCore/ApexSpectrumAnalyzerCore.h"
+#include "../PluginHostCore/ApexSpaceLookAndFeel.h"
+#include "AutoKeyPanel.h"
+
+namespace APEX::AutoKey {
+inline constexpr auto identifier = "APEX::AutoKey";
+inline juce::PluginDescription description() {
+    juce::PluginDescription d;
+    d.name = d.descriptiveName = "APEX Auto Key";
+    d.pluginFormatName = "APEX Native";
+    d.manufacturerName = "APEX";
+    d.fileOrIdentifier = identifier;
+    d.uniqueId = d.deprecatedUid = 0x41584b59;
+    d.category = "Analysis";
+    d.version = "1.0";
+    d.numInputChannels = d.numOutputChannels = 2;
+    return d;
+}
+inline bool matches(const juce::PluginDescription& d) {
+    return d.uniqueId == 0x41584b59 && d.fileOrIdentifier == identifier
+        && d.pluginFormatName.equalsIgnoreCase("APEX Native");
+}
+using Send = std::function<int(int)>;
+class Processor final : public juce::AudioPluginInstance {
+public:
+    explicit Processor(Send target = {}) : AudioPluginInstance(BusesProperties()
+        .withInput("Input",juce::AudioChannelSet::stereo(),true)
+        .withOutput("Output",juce::AudioChannelSet::stereo(),true)), send(std::move(target)) {}
+    const juce::String getName() const override { return "APEX Auto Key"; }
+    void fillInPluginDescription(juce::PluginDescription& d) const override { d = description(); }
+    bool isBusesLayoutSupported(const BusesLayout& b) const override {
+        auto in = b.getMainInputChannelSet();
+        return (in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo()) && in == b.getMainOutputChannelSet();
+    }
+    void prepareToPlay(double rate,int) override { analyzer.prepare(rate); }
+    void releaseResources() override {}
+    void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) override {
+        analyzer.pushPre(b,b.getNumChannels(),b.getNumSamples());
+    }
+    double getTailLengthSeconds() const override { return 0; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int,const juce::String&) override {}
+    bool hasEditor() const override { return true; }
+    juce::AudioProcessorEditor* createEditor() override;
+    void getStateInformation(juce::MemoryBlock& dest) override {
+        juce::XmlElement xml("ApexAutoKey");
+        xml.setAttribute("tonality",key.load());
+        copyXmlToBinary(xml,dest);
+    }
+    void setStateInformation(const void* data,int size) override {
+        if (auto xml = getXmlFromBinary(data,size); xml && xml->hasTagName("ApexAutoKey")) {
+            const int k = xml->getIntAttribute("tonality",-1);
+            key.store(k>=0 && k<24 ? k : -1);
+        }
+    }
+    Analysis::SpectrumAnalyzerCore analyzer{"APEX Auto Key"};
+    std::atomic<int> key{-1};
+    const Send send;
+};
+
+class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
+public:
+    explicit Editor(Processor& processor) : AudioProcessorEditor(&processor), p(processor) {
+
+        setOpaque(true);
+        listen.setButtonText("Listen again");
+        apply.setButtonText("Send to Live Tune");
+        listen.onClick = [this]{ startListening(); };
+        apply.onClick = [this]{
+            const int key = p.key.load();
+            if (p.send && key >= 0) {
+                const int count = p.send(key);
+                status = juce::String(count) + (count == 1 ? " Live Tune instance updated" : " Live Tune instances updated");
+                repaint();
+            }
+        };
+        addAndMakeVisible(listen); addAndMakeVisible(apply);
+        setResizable(true,false);
+        setResizeLimits(300,255,1800,1200);
+        setSize(584,386);
+        if (p.key.load() < 0) startListening();
+        else apply.setEnabled(bool(p.send));
+    }
+    ~Editor() override { stopTimer(); p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed); }
+    void resized() override {
+        const bool compact=getHeight()<300;
+        const int margin=getWidth()<390?12:18;
+        auto r=getLocalBounds().reduced(margin,compact?7:12);
+        header=r.removeFromTop(compact?28:36);
+        r.removeFromTop(compact?3:8);
+        auto actions=r.removeFromBottom(compact?44:48);
+        listen.setBounds(actions.removeFromLeft(actions.getWidth()*40/100));
+        actions.removeFromLeft(8);apply.setBounds(actions);
+        message=r.removeFromBottom(compact?19:28);
+        keyboard=r.removeFromBottom(juce::jlimit(43,92,r.getHeight()/3));
+        r.removeFromBottom(compact?5:8);
+        panel=r;
+    }
+    void paint(juce::Graphics& g) override {
+        using namespace Panel;
+        const auto shell=getLocalBounds().toFloat();
+        brushedMetal(g,shell);
+        auto head=header.toFloat().reduced(14,0);
+        label(g,"Auto Key",head,juce::jmin(30.f,head.getHeight()*.82f),Colour(0xfff6f2ec),
+              juce::Font::bold,-.035f);
+        auto brand=head.removeFromRight(59);
+        label(g,"APEX",brand,18,Colour(0xffedb3ce),juce::Font::bold|juce::Font::italic,.025f,
+              juce::Justification::centredRight);
+        Branding::EvoEyeStamp::paint(g,head.removeFromRight(48).reduced(3,4));
+        screw(g,{header.getX()+3.f,float(header.getCentreY())});
+        screw(g,{header.getRight()-3.f,float(header.getCentreY())});
+
+        auto glass=panel.toFloat().reduced(1);
+        g.setColour(Colour(0xff555059));g.fillRoundedRectangle(glass.translated(0,1.4f),8);
+        g.setColour(Colour(0xff131116));g.fillRoundedRectangle(glass,8);
+        glass.reduce(2,2);
+        juce::ColourGradient screen(Colour(0xff34242e),glass.getTopLeft(),
+                                    Colour(0xff151218),glass.getBottomRight(),false);
+        screen.addColour(.6,Colour(0xff221b24));
+        g.setGradientFill(screen);g.fillRoundedRectangle(glass,7);
+        auto a=glass.reduced(juce::jlimit(9.f,23.f,glass.getWidth()*.04f),
+                             juce::jlimit(7.f,17.f,glass.getHeight()*.085f));
+        const int key=p.key.load();
+        const bool locked=key>=0;
+        const bool stacked=a.getWidth()<365 && a.getHeight()>134;
+        auto meter=stacked?a.removeFromBottom(std::min(70.f,a.getHeight()*.34f))
+                          :a.removeFromRight(a.getWidth()*(glass.getWidth()<350?.33f:.39f));
+        if(stacked) a.removeFromBottom(7);
+        else { meter.removeFromLeft(7); a.removeFromRight(8); }
+        pitches(g,meter,estimate,key);
+        const auto rose=Colour(0xffd8a9bd);
+        label(g,locked?"DETECTED KEY":"LISTENING",a.removeFromTop(16),10,rose,juce::Font::bold,.15f);
+        if(locked) {
+            const auto root=noteName(key%12);
+            const auto flat=noteName(key%12,true);
+            const auto mode=key<12?"major":"minor";
+            auto caption=a.removeFromBottom(std::min(22.f,a.getHeight()*.26f));
+            if(flat!=root) label(g,"Also "+flat+" "+mode,caption,juce::jmin(14.f,caption.getHeight()),
+                                 Colour(0xffcfbfc8));
+            auto pitchFont=juce::Font(juce::FontOptions(juce::jmin(94.f,a.getHeight()*.99f,
+                                                a.getWidth()*.55f),juce::Font::bold)).withExtraKerningFactor(-.045f);
+            const float pitchWidth=juce::GlyphArrangement::getStringWidth(pitchFont,root)+4;
+            g.setColour(Colour(0xffffe4c8));g.setFont(pitchFont);
+            g.drawText(root,a.removeFromLeft(pitchWidth),juce::Justification::centredLeft,false);
+            a.removeFromLeft(4);
+            label(g,mode,a,juce::jmin(32.f,a.getHeight()*.48f,a.getWidth()*.37f),Colour(0xffecc1d4));
+        } else {
+            label(g,"Listening",a,juce::jmin(48.f,a.getWidth()*.21f),Colour(0xffffe4c8),juce::Font::bold,-.03f);
+        }
+        keybed(g,keyboard.toFloat(),key);
+        auto msg=message.toFloat().reduced(3,0);
+        const auto light=locked?Colour(0xff9de4c0):Colour(0xffeab789);
+        auto lamp=msg.removeFromLeft(14);
+        g.setColour(light.withAlpha(.14f));g.fillEllipse(Rect(10,10).withCentre(lamp.getCentre()));
+        g.setColour(light);g.fillEllipse(Rect(5,5).withCentre(lamp.getCentre()));
+        msg.removeFromLeft(3);label(g,status,msg,juce::jmin(13.f,msg.getHeight()*.63f),Colour(0xffe4dde0));
+    }
+private:
+    void startListening() {
+        stopTimer();
+        p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed);
+        estimate={}; candidate=-1; stable=0; lastFrame=-1;
+        p.key.store(-1); apply.setEnabled(false);
+        status="Play a section with chords or melody";
+        p.analyzer.setTapMode(Analysis::SpectrumTapMode::Pre);
+        startTimerHz(24); repaint();
+    }
+    void timerCallback() override {
+        {
+            auto frame = p.analyzer.acquireSnapshot();
+            if (!frame.isValid() || frame.index()==lastFrame) return;
+            lastFrame=frame.index();
+            if (frame.discontinuous()) { estimate={}; candidate=-1; stable=0; }
+            estimate.addSpectrum(frame.preDb(),Analysis::SpectrumAnalyzerCore::kSpectrumBins,frame.binHz());
+            const int result=estimate.result();
+            if (result!=candidate) { candidate=result; stable=0; }
+            if (candidate>=0 && ++stable>=24) p.key.store(candidate);
+        }
+        if (p.key.load()>=0) {
+            stopTimer(); p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed);
+            status="Detected key and scale"; apply.setEnabled(bool(p.send));
+            repaint();
+        } else repaint(panel);
+    }
+    Processor& p;
+    Panel::Button listen{false},apply{true};
+    juce::Rectangle<int> header,panel,keyboard,message;
+    juce::String status{"Detected key and scale"};
+    KeyEstimate estimate;
+    int candidate=-1,stable=0,lastFrame=-1;
+};
+inline juce::AudioProcessorEditor* Processor::createEditor() { return new Editor(*this); }
+}
