@@ -66,10 +66,13 @@ public:
             expectEquals(begins, 4);
             expectEquals(commits, 4);
             clip.mouseDown(event({size.x / 2, header + 12}));
-            expect(!clip.isEditGestureActive());
+            expect(clip.getActiveGroupEditKind() == ClipGroupEditCore::Kind::FadeOut);
             clip.mouseUp(event({size.x / 2, header + 12}));
-            expectEquals(begins, 4);
-            expectEquals(commits, 4);
+            clip.mouseDown(event({size.x / 2, header + 41}));
+            expect(!clip.isEditGestureActive());
+            clip.mouseUp(event({size.x / 2, header + 41}));
+            expectEquals(begins, 5);
+            expectEquals(commits, 5);
             expectWithinAbsoluteError(clip.getClip()->length, 3.0, 0.000001);
             expectWithinAbsoluteError(clip.getClip()->fadeInLength, 0.0f, 0.000001f);
         }

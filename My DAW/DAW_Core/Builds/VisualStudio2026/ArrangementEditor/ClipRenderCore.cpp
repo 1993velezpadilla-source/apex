@@ -357,11 +357,12 @@ namespace ArrangementEditor
 
     juce::Rectangle<int> ClipRenderCore::moveGripRect() const
     {
-        // Keep the move grip below the M/S/V header and between the fade zones.
+        // Keep the move grip below the fade strip so a fade endpoint can
+        // cross the entire clip without ever becoming a move gesture.
         // Short clips retain their full fade and trim targets.
         if (!m_selected || !m_model || m_model->locked || getWidth() < 112
-            || getHeight() < clipHeaderHeight() + 50) return {};
-        return { getWidth() / 2 - 24, clipHeaderHeight(), 48, fadeBandRect().getHeight() };
+            || getHeight() < fadeBandRect().getBottom() + 30) return {};
+        return { getWidth() / 2 - 24, fadeBandRect().getBottom() + 3, 48, 24 };
     }
 
     juce::Rectangle<int> ClipRenderCore::volumeButtonRect() const
