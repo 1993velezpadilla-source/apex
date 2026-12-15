@@ -32,7 +32,6 @@ jobs:
           path: fixtures/
           if-no-files-found: error
   apple-app:
-    needs: fixtures
     strategy:
       fail-fast: false
       matrix:
@@ -64,14 +63,22 @@ jobs:
           name: APEX-Apple-${{ matrix.sdk }}
           path: APEX-*.zip
           if-no-files-found: error
+  mac-audio:
+    runs-on: macos-15
+    needs: fixtures
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: actions/download-artifact@v4
-        if: matrix.sdk == 'macosx'
         with:
           name: Apple-audio-fixtures
           path: fixtures
-      - name: Decode transferred audio using the Apple readers
-        if: matrix.sdk == 'macosx'
+      - name: Verify native audio imports and sample-accurate seeking
         run: |
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+          cmake -S Apple -B apple-build -G Xcode -DCMAKE_OSX_SYSROOT=macosx -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
           cmake --build apple-build --config Release --target ApexAppleAudioProbe --parallel 3
           probe=$(find apple-build -type f -name ApexAppleAudioProbe | head -1)
           "$probe" "$GITHUB_WORKSPACE/fixtures"
