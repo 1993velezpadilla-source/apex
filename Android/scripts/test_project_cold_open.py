@@ -160,6 +160,14 @@ def main():
     adb("wait-for-device")
     if adb("shell", "id", "-u") != "0":
         raise RuntimeError("API test image must support app-private media fixtures")
+    # The disposable Pixel image can display a Launcher ANR above DocumentsUI
+    # during cold boot. The home screen is outside this test. APEX and the
+    # system picker retain normal input dispatching and ANR reporting.
+    packages = adb("shell", "pm", "list", "packages").splitlines()
+    for launcher in ("com.google.android.apps.nexuslauncher", "com.android.launcher3"):
+        if "package:" + launcher in packages:
+            adb("shell", "am", "force-stop", launcher)
+            adb("shell", "pm", "disable-user", "--user", "0", launcher)
     adb("install", "-g", str(args.apk))
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
     adb("shell", "wm", "dismiss-keyguard")
@@ -183,6 +191,11 @@ def main():
             wait(saved, 25, "real Save through the Android document provider")
             exercise(package, "ColdSession", evidence)
     finally:
+        try:
+            adb("shell", "uiautomator", "dump", "/data/local/tmp/apex-final.xml")
+            (evidence/"window.xml").write_text(adb("shell", "cat", "/data/local/tmp/apex-final.xml"))
+        except subprocess.SubprocessError:
+            pass
         (evidence/"logcat.txt").write_text(adb("logcat", "-d"))
         (evidence/"last-anr.txt").write_text(adb("shell", "dumpsys", "activity", "lastanr"))
         screenshot(evidence/"final.png")
