@@ -58,8 +58,12 @@ def make_inputs(folder, package):
     ET.SubElement(ET.SubElement(tracks, "MasterTrack"), "Track", id="MASTER", name="Master")
     clips = ET.SubElement(state, "Clips")
     manifest = ET.Element("APEXPackage", version="1")
-    external = f"/sdcard/Android/data/{package}/files/cold-media"
-    adb("shell", "mkdir", "-p", external)
+    # Match files created by APEX imports. Files pushed under Android/data
+    # by the shell may be hidden from a scoped-storage application.
+    app_home = f"/data/user/0/{package}"
+    media = app_home + "/files/APEX/ImportedAudio/cold-media"
+    uid = adb("shell", "stat", "-c", "%u", app_home)
+    adb("shell", "mkdir", "-p", media)
     with zipfile.ZipFile(folder/"ColdTransfer.apexzip", "w") as archive:
         for i in range(6):
             name = f"tone-{i}." + ("mp3" if i < 2 else "m4a")
@@ -67,10 +71,10 @@ def make_inputs(folder, package):
             subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
                             f"sine=frequency={180+i*40}:sample_rate=48000:duration=128",
                             "-ac", "1", "-b:a", "64k", str(file)], check=True)
-            adb("push", str(file), external+"/"+name)
+            adb("push", str(file), media+"/"+name)
             path = f"Media/{i}/{name}"
             ET.SubElement(clips, "AudioClip", id=f"CLP_{i+1}", trackID=f"TRK_{i+1}",
-                          name=name, sourceFile=external+"/"+name, type="0",
+                          name=name, sourceFile=media+"/"+name, type="0",
                           startPosition="0", length=str(128*48000))
             checksum = 14695981039346656037
             for b in file.read_bytes():
@@ -83,6 +87,8 @@ def make_inputs(folder, package):
             clip.set("sourceFile", f"Media/{i}/{clip.get('name')}")
         archive.writestr("project.dawproj", ET.tostring(state))
         archive.writestr("manifest.xml", ET.tostring(manifest))
+    adb("shell", "chown", "-R", f"{uid}:{uid}", app_home+"/files/APEX")
+    adb("shell", "restorecon", "-RF", app_home+"/files/APEX")
     for name in ("ColdSession", "ColdTransfer.apexzip"):
         adb("push", str(folder/name), "/sdcard/Download/"+name)
         adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
@@ -150,6 +156,10 @@ def main():
     aapt = Path(os.environ["ANDROID_HOME"])/"build-tools/35.0.0/aapt"
     badging = subprocess.check_output([aapt, "dump", "badging", args.apk], text=True)
     package = re.search(r"package: name='([^']+)'", badging)[1]
+    adb("root")
+    adb("wait-for-device")
+    if adb("shell", "id", "-u") != "0":
+        raise RuntimeError("API test image must support app-private media fixtures")
     adb("install", "-g", str(args.apk))
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
     adb("shell", "wm", "dismiss-keyguard")
@@ -158,6 +168,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory() as temporary:
             make_inputs(Path(temporary), package)
+            exercise(package, "ColdTransfer.apexzip", evidence)
             exercise(package, "ColdSession", evidence)
             # Save through APEX's normal shortcut into the selected content URI.
             # Check for serialized state absent from the input before stopping it.
@@ -171,7 +182,6 @@ def main():
                 return root.get("savedAt") and len(root.findall("./Clips/AudioClip")) == 6
             wait(saved, 25, "real Save through the Android document provider")
             exercise(package, "ColdSession", evidence)
-            exercise(package, "ColdTransfer.apexzip", evidence)
     finally:
         (evidence/"logcat.txt").write_text(adb("logcat", "-d"))
         (evidence/"last-anr.txt").write_text(adb("shell", "dumpsys", "activity", "lastanr"))
