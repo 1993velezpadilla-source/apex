@@ -75,6 +75,19 @@ public:
             expectEquals(commits, 5);
             expectWithinAbsoluteError(clip.getClip()->length, 3.0, 0.000001);
             expectWithinAbsoluteError(clip.getClip()->fadeInLength, 0.0f, 0.000001f);
+            // Both trim marks are drawn and respond at the actual clip midpoint.
+            const auto image=clip.createComponentSnapshot(clip.getLocalBounds());
+            for (bool left : {true,false}) {
+                const int x=left ? 3 : size.x-4;
+                const auto ink=image.getPixelAt(x,size.y/2);
+                expect(ink.getGreen()>ink.getRed() && ink.getBlue()>ink.getRed());
+                clip.mouseDown(event({x,size.y/2}));
+                expect(clip.getActiveGroupEditKind()==(left ? ClipGroupEditCore::Kind::TrimLeft : ClipGroupEditCore::Kind::TrimRight));
+                clip.mouseUp(event({x,size.y/2}));
+            }
+            clip.mouseDown(event({size.x/2,header+5}));
+            expect(!clip.isEditGestureActive(),"Move dots do not start a trim or fade");
+            clip.mouseUp(event({size.x/2,header+5}));
             // Each endpoint remains editable after it crosses the clip midpoint.
             auto crossed = *clip.getClip();
             crossed.fadeInLength = float(size.x * 0.75 / zoom.getPixelsPerSecond());

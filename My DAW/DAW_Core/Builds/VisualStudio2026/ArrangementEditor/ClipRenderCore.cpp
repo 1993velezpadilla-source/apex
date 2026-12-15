@@ -357,10 +357,34 @@ namespace ArrangementEditor
 
     juce::Rectangle<int> ClipRenderCore::moveGripRect() const
     {
-        const int left = headerLayout().nameX;
-        const int right = getWidth() - 24; // leave the clip menu accessible
-        if (!m_selected || !m_model || m_model->locked || right - left < 36) return {};
-        return { right - 36, 0, 36, clipHeaderHeight() };
+        if (!m_selected || !m_model || m_model->locked) return {};
+        const auto header=getLocalBounds().withHeight(clipHeaderHeight());
+        const int right=m_pianoRollBtn && m_pianoRollBtn->isVisible()
+                          ? m_pianoRollBtn->getX() : header.getRight();
+        return header.withLeft(headerLayout().nameX).withRight(right);
+    }
+
+    juce::Rectangle<int> ClipRenderCore::moveDotsRect() const
+    {
+        if (moveGripRect().isEmpty() || getWidth()<68 || getHeight()-clipHeaderHeight()<14) return {};
+        return juce::Rectangle<int>(26,10).withCentre({getWidth()/2,clipHeaderHeight()+5});
+    }
+
+    bool ClipRenderCore::isMoveHandle(juce::Point<int> pos) const
+    {
+        if (moveGripRect().contains(pos)) return !presetBadgeHitArea_.contains(pos);
+        return moveDotsRect().contains(pos)
+            && !fadeInHandleRect().expanded(8,0).contains(pos)
+            && !fadeOutHandleRect().expanded(8,0).contains(pos);
+    }
+
+    juce::Rectangle<float> ClipRenderCore::trimMarkerRect(bool left) const
+    {
+        if (!m_selected || !m_model || m_model->locked || getWidth()<24 || getHeight()<24) return {};
+        const float width=5.5f;
+        const float roomBelowFade=float(getHeight()-2*(clipHeaderHeight()+12));
+        const float height=juce::jlimit(6.f,24.f,roomBelowFade);
+        return {left ? 0.75f : getWidth()-width-0.75f,(getHeight()-height)*0.5f,width,height};
     }
 
     juce::Rectangle<int> ClipRenderCore::volumeButtonRect() const
@@ -391,7 +415,11 @@ namespace ArrangementEditor
         // The fade band (header bottom â†’ green divider line) is reserved
         // exclusively for fade in/out. The left half grows fade-in, the right
         // half grows fade-out. Edges never steal grabs from this band.
-        if (moveGripRect().contains(pos)) return Zone::None;
+        if (isMoveHandle(pos)) return Zone::None;
+        // In short lanes the geometric centre can overlap the fade band.
+        // Only the painted trim grip takes priority there. Header buttons above already won.
+        if (trimMarkerRect(true).contains(pos.toFloat())) return Zone::ResizeLeft;
+        if (trimMarkerRect(false).contains(pos.toFloat())) return Zone::ResizeRight;
         const auto fadeBand = fadeBandRect();
         const int grip = juce::jmin(m_selected ? 22 : direct ? 18 : 10, getWidth() / 4);
         if (fadeBand.contains(pos))
@@ -439,7 +467,7 @@ namespace ArrangementEditor
         m_hovered = true;
         m_hoveredZone = hitTestZone(e.getPosition(), e.source.isTouch());
         updateCursorForZone(m_hoveredZone);
-        if (moveGripRect().contains(e.getPosition()))
+        if (isMoveHandle(e.getPosition()))
             setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::DraggingHandCursor));
         repaint();
     }
@@ -455,10 +483,13 @@ namespace ArrangementEditor
     void ClipRenderCore::mouseMove(const juce::MouseEvent& e)
     {
         const Zone z = hitTestZone(e.getPosition(), e.source.isTouch());
+        if (z == Zone::None)
+            setMouseCursor(DAW::CursorThemeCore::getStandard(isMoveHandle(e.getPosition())
+                ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor));
         if (z != m_hoveredZone)
         {
             m_hoveredZone = z;
-            updateCursorForZone(z);
+            if (z != Zone::None) updateCursorForZone(z);
             repaint();
         }
     }
@@ -585,8 +616,7 @@ namespace ArrangementEditor
 
         // Preset curve toggle: the pitch/stretch/mode badges in the name bar
         // act as the button. Consume the click so it does not start a drag.
-        if (!moveGripRect().contains(e.getPosition())
-            && onPresetCurveToggle && !presetBadgeHitArea_.isEmpty()
+        if (z == Zone::None && onPresetCurveToggle && !presetBadgeHitArea_.isEmpty()
             && presetBadgeHitArea_.contains(e.getPosition()))
         {
             onPresetCurveToggle();
@@ -652,7 +682,7 @@ namespace ArrangementEditor
 
         // A second stationary body press opens the clip menu for every input.
         // The explicit move grip is reserved for dragging.
-        if (z == Zone::None && !moveGripRect().contains(e.getPosition())
+        if (z == Zone::None && !isMoveHandle(e.getPosition())
             && e.mods.isLeftButtonDown() && !e.mods.isAnyModifierKeyDown())
         {
             if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
@@ -1464,8 +1494,7 @@ namespace ArrangementEditor
         const int  bx  = b.getX();
         const int  bw  = b.getWidth();
         const int  textX = bx + headerLayout().nameX;
-        const auto move = moveGripRect();
-        const int textW = move.isEmpty() ? bw - (textX - bx) - 5 : move.getX() - textX - 2;
+        const int textW = bw - (textX - bx) - 5;
 
         if (textW <= 0)
             return;
@@ -1552,19 +1581,18 @@ namespace ArrangementEditor
         if (mode > 0)
         {
             static const char* const kModeLabels[] =
-                { "", "STR", "PCH", "VOC", "PRC", "TEX", "HQ" };
+                { "", "Stretch", "Pitch", "Vocal", "Perc", "Texture", "HQ" };
             if (mode < 7)
                 snprintf(modeBuf, sizeof(modeBuf), "%s", kModeLabels[mode]);
         }
 
-        g.setFont(juce::Font("Segoe UI", 7.5f, juce::Font::bold));
+        g.setFont(juce::Font(juce::FontOptions(10.0f,juce::Font::bold)));
         const int bx = getLocalBounds().getX();
         // Reserve room for the Piano Roll only in a future beat-making
         // release. For audio-first APEX, badges use the freed header space.
         const bool pianoRollVisible = DAW::BeatMakingFeaturePolicy::kPianoRollEnabled
             && getWidth() >= 40;
         int x = bx + getWidth() - (pianoRollVisible ? 28 : 4);
-        if (const auto grip = moveGripRect(); !grip.isEmpty()) x = grip.getX() - 2;
         const int badgeRight = x;
         const int minBadgeX = headerLayout().nameX;
         const int badgeY = 1;
@@ -1574,7 +1602,7 @@ namespace ArrangementEditor
         {
             if (txt[0] == '\0') return;
             const juce::String s(txt);
-            const int tw = g.getCurrentFont().getStringWidth(s) + 6;
+            const int tw = juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(),s) + 10;
             if (x - tw < minBadgeX) return;
             x -= tw;
             // pill background
@@ -1583,13 +1611,12 @@ namespace ArrangementEditor
                                    (float)tw, (float)badgeH, 2.f);
             // label
             g.setColour(juce::Colours::white);
-            g.drawText(s, x, badgeY, tw, badgeH,
-                       juce::Justification::centred);
+            g.drawFittedText(s, x+2, badgeY, tw-4, badgeH, juce::Justification::centred,1);
             x -= 3;
         };
 
         // Right-to-left: mode, stretch, pitch
-        drawBadge(modeBuf,    fromU32(0xFF5588BB));
+        drawBadge(modeBuf,    fromU32(0xFF314356));
         drawBadge(stretchBuf, fromU32(Col::accent));
         drawBadge(pitchBuf,   fromU32(Col::accent).brighter(0.3f));
 
@@ -1699,41 +1726,43 @@ namespace ArrangementEditor
             const bool incoming = zone == Zone::FadeIn;
             const auto handle = incoming ? fadeInHandleRect() : fadeOutHandleRect();
             if (!g.clipRegionIntersects(handle)) continue;
-            const auto r = handle.toFloat().reduced(1.f, 0.f);
-            const float left = r.getX() + 1, right = r.getRight() - 1;
-            const float top = r.getY() + 3, bottom = juce::jmin(r.getBottom(), top + 8);
-            juce::Path ramp;
-            ramp.startNewSubPath(incoming ? left : right, bottom);
-            ramp.quadraticTo(incoming ? left : right, top, incoming ? right : left, top);
-            g.setColour(juce::Colours::black.withAlpha(.64f));
-            g.strokePath(ramp, juce::PathStrokeType(3.2f));
-            g.setColour(handleCol.withAlpha(.65f + .35f * highlight(zone)));
-            g.strokePath(ramp, juce::PathStrokeType(1.6f));
-            g.fillEllipse((incoming ? right : left) - 1.8f, top - 1.8f, 3.6f, 3.6f);
+            const auto r=handle.toFloat();
+            const float size=juce::jmin(11.f,r.getHeight()-1.f,r.getWidth()-1.f);
+            if (size<4.f) continue;
+            const float x=r.getCentreX()-size*.5f, y=r.getY()+1.f;
+            juce::Rectangle<float> tile(x,y,size,size);
+            g.setColour(juce::Colour(0xff26303b));
+            g.fillRoundedRectangle(tile,2.f);
+            // Three meter bars ascend for fade-in and descend for fade-out.
+            const float unit=size/12.f;
+            g.setColour(handleCol.withAlpha(.70f+.29f*highlight(zone)));
+            for (int i=0;i<3;++i) {
+                const float h=(incoming ? 3.f+2.f*i : 7.f-2.f*i)*unit;
+                g.fillRoundedRectangle(x+(2.f+3.f*i)*unit,y+9.5f*unit-h,1.9f*unit,h,.6f*unit);
+            }
         }
 
         if (m_selected && !m_model->locked)
         {
             for (auto zone : { Zone::ResizeLeft, Zone::ResizeRight })
             {
-                const auto edge = (zone == Zone::ResizeLeft ? leftEdgeRect() : rightEdgeRect()).toFloat();
-                if (edge.isEmpty() || !g.clipRegionIntersects(edge.toNearestInt())) continue;
-                const auto colour = juce::Colour(Col::accent);
-                g.setColour(colour.withAlpha(0.55f + highlight(zone) * 0.4f));
-                const float width = juce::jmin(3.0f, edge.getWidth());
-                const float x = zone == Zone::ResizeLeft ? edge.getX() : edge.getRight() - width;
-                const float h = juce::jmin(23.f, edge.getHeight());
-                g.fillRoundedRectangle(x, edge.getCentreY() - h * .5f, width, h, width * .5f);
+                const auto marker=trimMarkerRect(zone==Zone::ResizeLeft);
+                if (marker.isEmpty() || !g.clipRegionIntersects(marker.getSmallestIntegerContainer())) continue;
+                g.setColour(juce::Colour(0xff101b26));
+                g.fillRoundedRectangle(marker,2.6f);
+                g.setColour(juce::Colour(0xff69ead8).withAlpha(.79f+.20f*highlight(zone)));
+                g.fillRoundedRectangle(marker.reduced(.7f),2.f);
             }
-            const auto move = moveGripRect().toFloat().reduced(3.f);
-            if (!move.isEmpty())
+            const auto dots=moveDotsRect();
+            if (!dots.isEmpty() && isMoveHandle(dots.getCentre()) && g.clipRegionIntersects(dots))
             {
-                g.setColour(juce::Colour(0xff171e2d));
-                g.fillRoundedRectangle(move, 6.f);
-                g.setColour(juce::Colour(0xffe6effa));
-                const auto centre = move.getCentre();
-                for (float x : { -5.f, 0.f, 5.f })
-                    g.fillEllipse(centre.x + x - 1.3f, centre.y - 1.3f, 2.6f, 2.6f);
+                const auto centre=dots.getCentre().toFloat();
+                for (float dx : { -4.f,0.f,4.f }) {
+                    g.setColour(juce::Colour(0xff151b25));
+                    g.fillEllipse(centre.x+dx-1.7f,centre.y-1.7f,3.4f,3.4f);
+                    g.setColour(juce::Colour(0xffd8d6e3));
+                    g.fillEllipse(centre.x+dx-1.f,centre.y-1.f,2.f,2.f);
+                }
             }
         }
 
