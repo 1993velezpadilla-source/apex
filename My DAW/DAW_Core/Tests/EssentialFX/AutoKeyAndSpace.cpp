@@ -17,9 +17,9 @@ void saveFrame(juce::Component& editor,const juce::File& folder,const juce::Stri
 void testAutoKeyAndSpace(const juce::File& folder) {
     using namespace APEX;
     int sent=-1;
-    AutoKey::Processor key([&](int result){sent=result;return 14;});
-    key.prepareToPlay(48000,1024);
-    std::unique_ptr<juce::AudioProcessorEditor> editor(key.createEditor());
+    auto key=std::make_unique<AutoKey::Processor>([&](int result){sent=result;return 14;});
+    key->prepareToPlay(48000,1024);
+    std::unique_ptr<juce::AudioProcessorEditor> editor(key->createEditor());
     auto* apply=dynamic_cast<juce::Button*>(editor->getChildComponent(1));
     if (!apply || apply->isEnabled()) throw std::runtime_error("Unconfirmed key can be sent");
     juce::MidiBuffer midi;
@@ -27,7 +27,7 @@ void testAutoKeyAndSpace(const juce::File& folder) {
     // F# minor, B minor, C# minor, F# minor. Opposite stereo polarity
     // makes an accidental mono sum silent.
     constexpr int chords[][4]={{54,66,69,73},{59,71,74,78},{61,73,76,80},{54,66,69,73}};
-    for(int block=0;block<550 && key.key.load()<0;++block) {
+    for(int block=0;block<550 && key->key.load()<0;++block) {
         const auto& chord=chords[(block/25)%4];
         for(int n=0;n<1024;++n) {
             const double t=(block*1024+n)/48000.;
@@ -37,23 +37,23 @@ void testAutoKeyAndSpace(const juce::File& folder) {
             audio.setSample(0,n,x); audio.setSample(1,n,-x);
         }
         juce::AudioBuffer<float> original(audio);
-        key.processBlock(audio,midi);
+        key->processBlock(audio,midi);
         for(int ch=0;ch<2;++ch)
             if(std::memcmp(original.getReadPointer(ch),audio.getReadPointer(ch),1024*sizeof(float))!=0)
                 throw std::runtime_error("Auto Key changed the audio");
         juce::MessageManager::getInstance()->runDispatchLoopUntil(22);
     }
-    if(key.key.load()!=18 || sent!=-1 || !apply->isEnabled())
+    if(key->key.load()!=18 || sent!=-1 || !apply->isEnabled())
         throw std::runtime_error("Live stereo F-sharp minor detection failed");
     apply->triggerClick();
     juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
     if(sent!=18) throw std::runtime_error("Explicit button did not send detected key");
     saveFrame(*editor,folder,"AutoKey");
     juce::MemoryBlock state;
-    key.getStateInformation(state);
-    AutoKey::Processor recalled;
-    recalled.setStateInformation(state.getData(),int(state.getSize()));
-    if(recalled.key.load()!=18) throw std::runtime_error("Auto Key result did not recall");
+    key->getStateInformation(state);
+    auto recalled=std::make_unique<AutoKey::Processor>();
+    recalled->setStateInformation(state.getData(),int(state.getSize()));
+    if(recalled->key.load()!=18) throw std::runtime_error("Auto Key result did not recall");
 
     Delay::Processor delay;
     Reverie::Processor reverb;
