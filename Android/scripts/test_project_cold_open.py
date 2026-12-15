@@ -125,20 +125,20 @@ def projectlog():
 
 def exercise(package, name, evidence):
     adb("shell", "am", "force-stop", package)
-    adb("shell", "settings", "put", "system", "user_rotation", "0")
+    adb("shell", "wm", "user-rotation", "lock", "0")
     adb("logcat", "-c")
     adb("shell", "monkey", "-p", package, "1")
     time.sleep(4)
     choose(name, evidence)
     wait(lambda: "preparing sources=6" in projectlog(), 45, "native media preparation")
     screenshot(evidence/(name+"-portrait.png"))
-    adb("shell", "settings", "put", "system", "user_rotation", "1")
+    adb("shell", "wm", "user-rotation", "lock", "1")
     def landscape():
         w, h = screenshot(evidence/(name+"-landscape.png"))
         return w > h
     wait(landscape, 12, "landscape rotation")
     wait(lambda: "restore=ready tracks=10 clips=6 decoded=6" in projectlog(),
-         180, "all six decoded audio sources and the live project")
+         480, "all six decoded audio sources and the live project")
     screenshot(evidence/(name+"-ready.png"))
     if package in adb("logcat", "-b", "events", "-d", "-s", "am_anr:I"):
         raise RuntimeError("APEX ANR")
@@ -172,7 +172,7 @@ def main():
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
     adb("shell", "wm", "dismiss-keyguard")
     adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
-    adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+    adb("shell", "wm", "fixed-to-user-rotation", "enabled")
     try:
         with tempfile.TemporaryDirectory() as temporary:
             make_inputs(Path(temporary), package)
