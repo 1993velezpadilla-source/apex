@@ -17,7 +17,9 @@ for arch in "$@"; do
     target="$arch-apple-ios15.0"
     if [[ "$sdk" == iphonesimulator ]]; then target="$target-simulator"; fi
     if [[ ! -f libmp3lame/.libs/libmp3lame.a ]]; then
-        CC="$cc" CFLAGS="-target $target -isysroot $sysroot -O2" \
+        # LAME's legacy Autoconf grep can miss the SDK's module-provided standard headers.
+        # Both iOS SDKs provide the ANSI C library; keep preprocessing on the same target.
+        ac_cv_header_stdc=yes CC="$cc" CPPFLAGS="-target $target -isysroot $sysroot" CFLAGS="-target $target -isysroot $sysroot -O2" \
             "$src/configure" --host="$gnu_arch-apple-darwin" --disable-shared \
             --enable-static --disable-decoder --disable-frontend --disable-gtktest --disable-nasm
         make -C libmp3lame -j4
