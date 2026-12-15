@@ -144,6 +144,11 @@ def main() -> int:
                        "com.xziel.apex.zoomrewrite", "com.xziel.apex.framecache",
                        "com.xziel.apex.tunelivepreview"):
         raise RuntimeError("Unexpected APEX Android package: " + package)
+    # Preview application IDs can differ from their Java namespace. Bind JUCE's
+    # share provider to the installed package so the legacy app can coexist.
+    for provider in root.findall("./application/provider"):
+        if provider.get(f"{{{ANDROID_NS}}}name") == "com.rmsl.juce.JuceSharingContentProvider":
+            provider.set(f"{{{ANDROID_NS}}}authorities", "${applicationId}.sharingcontentprovider")
     android_activity = package + "." + ACTIVITY_SIMPLE_NAME
     old = activity.get(f"{{{ANDROID_NS}}}name", "")
     if old not in ("com.rmsl.juce.JuceActivity", android_activity,
