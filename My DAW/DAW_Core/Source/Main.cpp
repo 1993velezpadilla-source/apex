@@ -1082,6 +1082,14 @@ public:
         apexAndroidBootLog ("02 creating fast first-paint Android window");
        #endif
         mainWindow.reset (new MainWindow (getApplicationName()));
+       #if JUCE_MAC || JUCE_IOS
+        if (!pendingAppleProject_.isEmpty())
+        {
+            const auto document = pendingAppleProject_;
+            pendingAppleProject_ = juce::URL();
+            openAppleProject(document);
+        }
+       #endif
        #if JUCE_WINDOWS
         const auto executable = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
         juce::WindowsRegistry::setValue("HKEY_CURRENT_USER\\Software\\Classes\\.apexzip\\", "Apex.ProjectPackage");
@@ -1840,11 +1848,33 @@ public:
         quit();
     }
 
-    void anotherInstanceStarted (const juce::String& commandLine) override
+   #if JUCE_MAC || JUCE_IOS
+    void openAppleProject(const juce::URL& url)
     {
-        // When another instance of the app is launched while this one is running,
-        // this method is invoked, and the commandLine parameter tells you what
-        // the other instance's command-line arguments were.
+        if (mainWindow && mainWindow->getMainComponent())
+            mainWindow->getMainComponent()->openProjectURL(url);
+        else
+            pendingAppleProject_ = url;
+    }
+   #endif
+
+    void anotherInstanceStarted(const juce::String& commandLine) override
+    {
+       #if JUCE_MAC
+        const auto files = juce::StringArray::fromTokens(commandLine, " ", "\"");
+        if (!files.isEmpty())
+        {
+            const auto path = files[0].unquoted();
+            if (juce::File::isAbsolutePath(path))
+            {
+                const juce::File file(path);
+                if (file.hasFileExtension("apexzip;dawproj") && file.existsAsFile())
+                    openAppleProject(juce::URL(file));
+            }
+        }
+       #else
+        juce::ignoreUnused(commandLine);
+       #endif
     }
 
     //==============================================================================
@@ -2401,6 +2431,9 @@ private:
     double startupBootBeginMs_ = 0.0;
     juce::uint32 splashWaitStartedAt_ = 0;
     bool splashSlowStartupLogged_ = false;
+   #if JUCE_MAC || JUCE_IOS
+    juce::URL pendingAppleProject_;
+   #endif
     std::unique_ptr<MainWindow> mainWindow;
     DAWSplashScreen* splashScreen_ = nullptr;
     std::unique_ptr<DAW::MessageBoxSuppressorCore> msgBoxSuppressor_;
@@ -2456,7 +2489,12 @@ private:
 
 //==============================================================================
 // This macro generates the main() routine that launches the app.
-START_JUCE_APPLICATION (DAW_CoreApplication)
+#if JUCE_IOS && defined(APEX_IOS_FILES_DELEGATE)
+ #include "../../../Apple/FilesDelegate.h"
+ START_JUCE_APPLICATION_WITH_CUSTOM_DELEGATE(DAW_CoreApplication, ApexFilesDelegate)
+#else
+ START_JUCE_APPLICATION (DAW_CoreApplication)
+#endif
 
 #if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
 extern "C" JNIEXPORT jstring JNICALL

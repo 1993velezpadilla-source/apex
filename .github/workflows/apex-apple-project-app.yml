@@ -1,0 +1,46 @@
+name: APEX Apple project app
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Apple/**'
+      - '.github/workflows/apex-apple-project-app.yml'
+      - 'My DAW/DAW_Core/Source/ProjectCore/ProjectDocumentIO.h'
+      - 'My DAW/DAW_Core/Source/ProjectCore/PortableProjectCore.h'
+permissions:
+  contents: read
+jobs:
+  apple-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [macosx, iphonesimulator]
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Configure original DAW sources for the Apple SDK
+        shell: bash
+        run: |
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+          args=()
+          if [[ "${{ matrix.sdk }}" == iphonesimulator ]]; then
+            args+=(-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0)
+          fi
+          cmake -S Apple -B apple-build -G Xcode -DCMAKE_OSX_SYSROOT="${{ matrix.sdk }}" -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE" "${args[@]}"
+      - name: Build application and inspect its registered document types
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build apple-build --config Release --target APEX --parallel 3 -- -sdk "${{ matrix.sdk }}" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/apple-build.log" 2>&1 || { grep -C 4 -E 'error:|Undefined symbols|FAILED' "$RUNNER_TEMP/apple-build.log" | tail -160; exit 1; }
+          app=$(find apple-build -type d -name APEX.app | head -1)
+          plist=$(find "$app" -maxdepth 2 -name Info.plist | head -1)
+          plutil -extract UTExportedTypeDeclarations xml1 -o - "$plist" | grep apexzip
+          ditto -c -k --keepParent "$app" APEX-${{ matrix.sdk }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Apple-${{ matrix.sdk }}
+          path: APEX-*.zip
+          if-no-files-found: error

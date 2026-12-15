@@ -65,6 +65,10 @@ def main() -> int:
     if branch == "feature/android-port-vocal-tune-ruler-wheel" and run_id.isdecimal() and attempt.isdecimal():
         after = after.replace('applicationId "com.xziel.apex.fulltest"',
                               f'applicationId "com.xziel.apex.vocaltune.r{run_id}a{attempt}"')
+    if branch == "feature/android-port-project-documents" and run_id.isdecimal() and attempt.isdecimal():
+        # A newly signed QA build must install alongside the session with the unsent recording.
+        after = after.replace('applicationId "com.xziel.apex.fulltest"',
+                              f'applicationId "com.xziel.apex.projects.r{run_id}a{attempt}"')
     APP_GRADLE.write_text(after, encoding="utf-8")
     assert pin_ndk_version(after) == after, "NDK pin must be idempotent"
     print(f"[APEX-ANDROID] Pinned generated app NDK to {NDK_VERSION}")
