@@ -337,7 +337,7 @@ public:
         bubblegumTabBtn_->onClick = [this]() { setCurrentTab(Tab::Bubblegum); };
         workflowTabBtn_->onClick = [this]() { setCurrentTab(Tab::Workflow); };
         shortcutsTabBtn_->onClick = [this]() { setCurrentTab(Tab::Shortcuts); };
-        linkTabBtn_ = std::make_unique<SettingsTabButton>("Link to MP3", SettingsTabButton::Icon::Workflow);
+        linkTabBtn_ = std::make_unique<SettingsTabButton>("Link Converter", SettingsTabButton::Icon::Workflow);
         addAndMakeVisible(linkTabBtn_.get());
         linkTabBtn_->onClick = [this] { if (onOpenLinkAudio) onOpenLinkAudio(); };
         aboutTabBtn_->onClick = [this]() { setCurrentTab(Tab::About); };

@@ -56,7 +56,7 @@ public final class ApexImmersiveActivity extends com.rmsl.juce.JuceActivity {
     }
 
     // Called on the APEX conversion worker. Both extraction and encoding run in this app.
-    public String generateLinkMp3(String url, String directory) {
+    public String generateLinkAudio(String url, String directory, String[] encoderArguments) {
         try {
             com.yausername.youtubedl_android.YoutubeDL extractor =
                 com.yausername.youtubedl_android.YoutubeDL.getInstance();
@@ -67,11 +67,25 @@ public final class ApexImmersiveActivity extends com.rmsl.juce.JuceActivity {
             request.addOption("--no-playlist");
             request.addOption("--socket-timeout", "25");
             request.addOption("--retries", "2");
-            request.addOption("-x");
-            request.addOption("--audio-format", "mp3");
-            request.addOption("--audio-quality", "2");
-            request.addOption("-o", directory + "/APEX Audio.%(ext)s");
+            request.addOption("-f", "bestaudio/best");
+            request.addOption("-o", directory + "/source.media");
             extractor.execute(request);
+
+            java.util.ArrayList<String> command = new java.util.ArrayList<>();
+            command.add(new java.io.File(getApplicationInfo().nativeLibraryDir, "libffmpeg.so").getAbsolutePath());
+            java.util.Collections.addAll(command, encoderArguments);
+            ProcessBuilder encoder = new ProcessBuilder(command);
+            java.io.File packages = new java.io.File(getNoBackupFilesDir(), "youtubedl-android/packages");
+            encoder.environment().put("LD_LIBRARY_PATH", new java.io.File(packages, "ffmpeg/usr/lib").getAbsolutePath()
+                    + ":" + new java.io.File(packages, "python/usr/lib").getAbsolutePath());
+            encoder.redirectErrorStream(true);
+            encoder.redirectOutput(new java.io.File("/dev/null"));
+            Process process = encoder.start();
+            if (!process.waitFor(30, java.util.concurrent.TimeUnit.MINUTES)) {
+                process.destroyForcibly();
+                return "Encoding timed out.";
+            }
+            if (process.exitValue() != 0) return "Could not encode the selected audio format.";
             return "";
         } catch (Exception failure) {
             android.util.Log.w("APEX", "Link audio conversion failed", failure);

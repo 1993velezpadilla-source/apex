@@ -1,12 +1,18 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../ProjectCore/ProjectDocumentIO.h"
+#include "../UICore/ApexSelectionSheet.h"
+#include "OutputFormat.h"
 
 namespace DAW {
 class LinkAudioPanel final : public juce::Component {
 public:
     LinkAudioPanel() : progress(progressValue) {
         addAndMakeVisible(input);
+        addAndMakeVisible(formatChoice);
+        formatChoice.setName("Output format");
+        for (const auto& item:LinkAudio::formats) formatChoice.addItem(item.label,int(item.format)+1);
+        formatChoice.setSelectedId(1,juce::dontSendNotification);
         input.setTextToShowWhenEmpty("Paste a media link",juce::Colours::grey);
         for (auto* b:{&generate,&download,&add,&close}) addAndMakeVisible(b);
         addAndMakeVisible(status); addChildComponent(progress);
@@ -16,19 +22,22 @@ public:
         download.onClick=[this]{ save(); };
         add.onClick=[this]{ if(onAdd && !saved.isEmpty()) onAdd(saved); };
         input.onTextChange=[this]{ source.reset();saved={};status.setText({},juce::dontSendNotification);refresh(false); };
+        formatChoice.onChange=input.onTextChange;
         refresh(false);
     }
-    std::function<juce::String(const juce::String&, const juce::File&)> converter;
+    std::function<juce::String(const juce::String&, const juce::File&, LinkAudio::Format)> converter;
     std::function<void(juce::URL)> onAdd;
     void paint(juce::Graphics& g) override {
         g.setColour(juce::Colour(0xff191820));g.fillRoundedRectangle(getLocalBounds().toFloat(),10.f);
         g.setColour(juce::Colour(0xffeda7cc));g.setFont(20);
-        g.drawText("Link to MP3",16,6,getWidth()-65,34,juce::Justification::centredLeft);
+        g.drawText("Link Converter",16,6,getWidth()-65,34,juce::Justification::centredLeft);
     }
     void resized() override {
         auto r=getLocalBounds().reduced(12);
         close.setBounds(r.removeFromTop(28).removeFromRight(42));
         r.removeFromTop(10);input.setBounds(r.removeFromTop(38));
+        r.removeFromTop(4);
+        formatChoice.setBounds(r.removeFromTop(38));
         auto buttons=r.removeFromBottom(42);
         const auto width=buttons.getWidth()/3;
         generate.setBounds(buttons.removeFromLeft(width).reduced(1,0));
@@ -37,12 +46,14 @@ public:
     }
 private:
     struct Workspace {
-        juce::File folder=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("apex-mp3-"+juce::Uuid().toString());
-        juce::File file() const {return folder.getChildFile("APEX Audio.mp3");}
+        juce::File folder=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("apex-link-audio-"+juce::Uuid().toString());
+        explicit Workspace(LinkAudio::Format selected):format(selected) {}
+        LinkAudio::Format format;
+        juce::File file() const {return LinkAudio::outputFile(folder,format);}
         ~Workspace(){folder.deleteRecursively();}
     };
     void refresh(bool busy) {
-        input.setEnabled(!busy);
+        input.setEnabled(!busy);formatChoice.setEnabled(!busy);
         generate.setEnabled(!busy && input.getText().trim().isNotEmpty());
         download.setEnabled(!busy && source!=nullptr); add.setEnabled(!busy && !saved.isEmpty());
         progress.setVisible(busy);
@@ -57,14 +68,14 @@ private:
         saved={};source.reset();refresh(true);
         status.setText("Downloading and converting on this device…",juce::dontSendNotification);
         SafePointer<LinkAudioPanel> safe(this);
-        auto task=std::make_shared<Workspace>();
+        auto task=std::make_shared<Workspace>(LinkAudio::Format(formatChoice.getSelectedId()-1));
         workers.addJob([safe,task,link,convert=converter] {
-            auto error=convert(link,task->folder);
-            if (error.isEmpty() && task->file().getSize()<=0) error="The media did not produce an MP3.";
+            auto error=convert(link,task->folder,task->format);
+            if (error.isEmpty() && task->file().getSize()<=0) error="The media did not produce an audio file.";
             juce::MessageManager::callAsync([safe,task,error] {
                 if (!safe) return;
                 if (error.isEmpty()) safe->source=task;
-                safe->status.setText(error.isEmpty()?"MP3 ready to save.":error,juce::dontSendNotification);
+                safe->status.setText(error.isEmpty()?juce::String(LinkAudio::info(task->format).label)+" ready to save.":error,juce::dontSendNotification);
                 safe->refresh(false);
             });
         });
@@ -77,7 +88,7 @@ private:
        #else
         const auto initial=juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile(task->file().getFileName());
        #endif
-        auto chooser=std::make_shared<juce::FileChooser>("Save MP3",initial,"*.mp3");
+        auto chooser=std::make_shared<juce::FileChooser>("Save audio file",initial,"*"+task->file().getFileExtension());
         SafePointer<LinkAudioPanel> safe(this);
         refresh(true);
         chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles
@@ -85,7 +96,7 @@ private:
             if (!safe) return;
             auto destination=dialog.getURLResult();
             if (destination.isEmpty()) {safe->refresh(false);return;}
-            safe->status.setText("Saving MP3…",juce::dontSendNotification);
+            safe->status.setText("Saving audio…",juce::dontSendNotification);
             safe->workers.addJob([safe,task,destination] {
                 juce::String error;
                #if JUCE_IOS
@@ -97,12 +108,13 @@ private:
                 juce::MessageManager::callAsync([safe,destination,error,ok]{
                     if (!safe) return;
                     if(ok) safe->saved=destination;
-                    safe->status.setText(ok?"MP3 saved.":error,juce::dontSendNotification);
+                    safe->status.setText(ok?"Audio file saved.":error,juce::dontSendNotification);
                     safe->refresh(false);
                 });
             });
         });
     }
+    UI::ApexChoiceBox formatChoice;
     juce::TextEditor input;juce::Label status;
     juce::TextButton generate{"Generate"},download{"Download"},add{"Add to project"},close{"X"};
     double progressValue=-1;juce::ProgressBar progress;

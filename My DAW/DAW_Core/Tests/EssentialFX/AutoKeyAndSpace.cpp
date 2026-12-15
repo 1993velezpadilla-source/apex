@@ -16,8 +16,9 @@ void saveFrame(juce::Component& editor,const juce::File& folder,const juce::Stri
 
 void testAutoKeyAndSpace(const juce::File& folder) {
     using namespace APEX;
-    int sent=-1;
-    auto key=std::make_unique<AutoKey::Processor>([&](int result){sent=result;return 14;});
+    int sent=-1, projectKey=-1;
+    auto key=std::make_unique<AutoKey::Processor>([&](int result){sent=result;return 14;},
+        [](double){},[&](int result){projectKey=result;});
     key->prepareToPlay(48000,1024);
     std::unique_ptr<juce::AudioProcessorEditor> editor(key->createEditor());
     auto* apply=dynamic_cast<juce::Button*>(editor->getChildComponent(1));
@@ -48,6 +49,12 @@ void testAutoKeyAndSpace(const juce::File& folder) {
     apply->triggerClick();
     juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
     if(sent!=18) throw std::runtime_error("Explicit button did not send detected key");
+    auto* project=dynamic_cast<juce::Button*>(editor->getChildComponent(3));
+    if (!project || !project->isEnabled() || projectKey!=-1)
+        throw std::runtime_error("Project key was applied before confirmation or is unavailable");
+    project->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
+    if (projectKey!=18) throw std::runtime_error("Apply project key lost the minor scale");
     saveFrame(*editor,folder,"AutoKey");
     for (const auto size : {juce::Point<int>{360,480}, {300,255}, {740,310}}) {
         editor->setSize(size.x,size.y);

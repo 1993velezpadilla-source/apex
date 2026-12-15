@@ -42,7 +42,7 @@ namespace DAW {
 class ApexNativePluginFormat final : public juce::AudioPluginFormat
 {
 public:
-    explicit ApexNativePluginFormat(APEX::AutoKey::Send send = {}, APEX::AutoKey::ApplyTempo tempo = {}) : sendAutoKey_(std::move(send)), applyAutoTempo_(std::move(tempo)) {}
+    explicit ApexNativePluginFormat(APEX::AutoKey::Send send = {}, APEX::AutoKey::ApplyTempo tempo = {}, APEX::AutoKey::ApplyKey key = {}) : sendAutoKey_(std::move(send)), applyAutoTempo_(std::move(tempo)), applyProjectKey_(std::move(key)) {}
     static constexpr const char* kFormatName = "APEX Native";
 
     static juce::PluginDescription createTuneLiveDescription (
@@ -240,6 +240,7 @@ public:
 protected:
     const APEX::AutoKey::Send sendAutoKey_;
     const APEX::AutoKey::ApplyTempo applyAutoTempo_;
+    const APEX::AutoKey::ApplyKey applyProjectKey_;
 
     void createPluginInstance (const juce::PluginDescription& description,
                                double initialSampleRate,
@@ -289,7 +290,7 @@ protected:
                 && description.fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier)
                 instance = std::make_unique<APEX::Reverie::Processor>();
             else if (APEX::AutoKey::matches(description))
-                instance = std::make_unique<APEX::AutoKey::Processor>(sendAutoKey_, applyAutoTempo_);
+                instance = std::make_unique<APEX::AutoKey::Processor>(sendAutoKey_, applyAutoTempo_, applyProjectKey_);
             else if (isEvo6Description(description) || isTuneLiveDescription(description))
                 instance = std::make_unique<apex::v3::native::Processor>();
             else

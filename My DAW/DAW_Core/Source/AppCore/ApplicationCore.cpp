@@ -1,6 +1,7 @@
 #include "../AudioEngineCore/AudioImportFormatsCore.h"
 #include "PlaylistCallbackSafetyCore.h"
 #include "ApplicationCore.h"
+#include "../StateCore/ProjectKeyName.h"
 #include "../AutoKeyCore/AutoKeySession.h"
 #include "../TransportCore/LoopPlaybackBlock.h"
 #include "../UICore/CrashRecoveryDialogComponent.h"
@@ -326,8 +327,17 @@ namespace
 
 ApplicationCore::ApplicationCore()
     : pluginScanner_([this](int tonality) { return sendAutoKey(tonality); },
-                     [this](double bpm) { applyDetectedTempo(bpm); })
+                     [this](double bpm) { applyDetectedTempo(bpm); },
+                     [this](int key) { applyDetectedKey(key); })
 {
+}
+
+void ApplicationCore::applyDetectedKey(int index)
+{
+    auto key = projectKeyName(index);
+    if (key.isEmpty() || getState().projectKey.getValue().toString() == key) return;
+    getState().projectKey.setValue(key);
+    markProjectDirty("detected_key");
 }
 
 void ApplicationCore::applyDetectedTempo(double bpm)

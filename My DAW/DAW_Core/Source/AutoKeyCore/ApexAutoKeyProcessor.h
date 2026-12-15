@@ -22,13 +22,14 @@ inline bool matches(const juce::PluginDescription& d) {
     return d.uniqueId == 0x41584b59 && d.fileOrIdentifier == identifier
         && d.pluginFormatName.equalsIgnoreCase("APEX Native");
 }
+using ApplyKey = std::function<void(int)>;
 using ApplyTempo = std::function<void(double)>;
 using Send = std::function<int(int)>;
 class Processor final : public juce::AudioPluginInstance {
 public:
-    explicit Processor(Send target = {}, ApplyTempo tempo = {}) : AudioPluginInstance(BusesProperties()
+    explicit Processor(Send target = {}, ApplyTempo tempo = {}, ApplyKey project = {}) : AudioPluginInstance(BusesProperties()
         .withInput("Input",juce::AudioChannelSet::stereo(),true)
-        .withOutput("Output",juce::AudioChannelSet::stereo(),true)), send(std::move(target)), applyTempo(std::move(tempo)) {}
+        .withOutput("Output",juce::AudioChannelSet::stereo(),true)), send(std::move(target)), applyTempo(std::move(tempo)), applyKey(std::move(project)) {}
     const juce::String getName() const override { return "APEX Auto Key"; }
     void fillInPluginDescription(juce::PluginDescription& d) const override { d = description(); }
     bool isBusesLayoutSupported(const BusesLayout& b) const override {
@@ -72,6 +73,7 @@ public:
     std::atomic<double> bpm{0}, analysisRate{44100};
     const Send send;
     const ApplyTempo applyTempo;
+    const ApplyKey applyKey;
 };
 
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
@@ -98,7 +100,14 @@ public:
             }
         };
         tempo.setEnabled(p.applyTempo && p.bpm.load()>0);
-        addAndMakeVisible(listen); addAndMakeVisible(apply); addAndMakeVisible(tempo);
+        projectKey.setButtonText("Apply project key");
+        projectKey.setEnabled(p.applyKey && p.key.load()>=0);
+        projectKey.onClick = [this] {
+            const int key=p.key.load();
+            if (!p.applyKey || key<0) return;
+            p.applyKey(key); status="Project key updated"; repaint();
+        };
+        addAndMakeVisible(listen); addAndMakeVisible(apply); addAndMakeVisible(tempo); addAndMakeVisible(projectKey);
         setResizable(true,false);
         setResizeLimits(300,255,1800,1200);
         setSize(584,386);
@@ -109,7 +118,6 @@ public:
         } else if (p.key.load() < 0) {
             p.analyzer.setTapMode(Analysis::SpectrumTapMode::Pre); startTimerHz(24);
         }
-        else apply.setEnabled(bool(p.send));
     }
     ~Editor() override { p.captureTempo.store(false); stopTimer(); p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed); }
     void resized() override {
@@ -118,10 +126,13 @@ public:
         auto r=getLocalBounds().reduced(margin,compact?7:12);
         header=r.removeFromTop(compact?28:36);
         r.removeFromTop(compact?3:8);
-        auto actions=r.removeFromBottom(compact?44:48);
-        listen.setBounds(actions.removeFromLeft(actions.getWidth()*30/100));
-        actions.removeFromLeft(3); tempo.setBounds(actions.removeFromRight(actions.getWidth()*40/100));
-        actions.removeFromLeft(8);apply.setBounds(actions);
+        const bool twoRows=getWidth()<480;
+        auto actions=r.removeFromBottom(twoRows?90:(compact?44:48));
+        auto first=twoRows?actions.removeFromTop(44):actions.removeFromLeft(actions.getWidth()/2);
+        auto second=actions;
+        if (twoRows) second.removeFromTop(2);
+        listen.setBounds(first.removeFromLeft(first.getWidth()/2).reduced(2,0)); apply.setBounds(first.reduced(2,0));
+        projectKey.setBounds(second.removeFromLeft(second.getWidth()/2).reduced(2,0)); tempo.setBounds(second.reduced(2,0));
         message=r.removeFromBottom(compact?19:28);
         keyboard=r.removeFromBottom(juce::jlimit(43,92,r.getHeight()/3));
         r.removeFromBottom(compact?5:8);
@@ -196,7 +207,7 @@ private:
         beat={}; checkedBins=0; tempoDrops=p.tempoAudio.dropCount();
         p.bpm.store(0); tempo.setEnabled(false); p.captureTempo.store(true);
         estimate={}; candidate=-1; stable=0; lastFrame=-1;
-        p.key.store(-1); apply.setEnabled(false);
+        p.key.store(-1); apply.setEnabled(false); projectKey.setEnabled(false);
         status="Play a section with chords or melody";
         p.analyzer.setTapMode(Analysis::SpectrumTapMode::Pre);
         startTimerHz(24); repaint();
@@ -228,13 +239,15 @@ private:
         }
         if (p.key.load()>=0) {
             if (p.bpm.load()>0) stopTimer();
-            p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed);
-            status="Detected key and scale"; apply.setEnabled(bool(p.send));
+            if (p.analyzer.getTapMode()!=Analysis::SpectrumTapMode::Closed)
+                p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed);
+            if (!apply.isEnabled() && !projectKey.isEnabled()) status="Detected key and scale";
+             apply.setEnabled(bool(p.send)); projectKey.setEnabled(bool(p.applyKey));
             repaint();
         } else repaint(panel);
     }
     Processor& p;
-    Panel::Button listen{false},apply{true},tempo{true};
+    Panel::Button listen{false},apply{true},tempo{true},projectKey{true};
     BeatEstimate beat;
     std::array<float,Analysis::SpectrumFifo::kCapacity> left{},right{};
     int checkedBins=0,tempoDrops=0;

@@ -83,6 +83,7 @@ public:
     // Subsystem access (read-only getters)
     ApplicationState& getState() { return appState_; }
     const ApplicationState& getState() const { return appState_; }
+    void applyDetectedKey(int index);
     void applyDetectedTempo(double bpm);
     int sendAutoKey(int tonality);
     TransportController& getTransport() { return *transport_; }

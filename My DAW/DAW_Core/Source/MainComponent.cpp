@@ -1363,7 +1363,7 @@ MainComponent::MainComponent()
     linkAudio_.converter = DAW::LinkAudio::convert;
     addChildComponent(linkAudio_);
     linkAudio_.onAdd = [this](juce::URL url) { chooseLinkTrack(url); };
-    menuBar_->setMenuAction("Settings", "Link to MP3", [this] {
+    menuBar_->setMenuAction("Settings", "Link Converter", [this] {
         linkAudio_.setVisible(true);
         linkAudio_.toFront(true);
     });
@@ -1485,6 +1485,9 @@ MainComponent::MainComponent()
     transportBar_->sampleRateProvider = [this]() { return appCore_.getCurrentSampleRate(); };
 
     // Project Key: persist through ApplicationState (serialized with the project).
+    appCore_.getState().onProjectKeyChanged = [safe = juce::Component::SafePointer<MainComponent>(this)](juce::String text) {
+        if (safe && safe->transportBar_) safe->transportBar_->setProjectKeyText(text);
+    };
     transportBar_->onProjectKeyChanged = [this](const juce::String& newKey)
     {
         appCore_.getState().projectKey.setValue(newKey);
@@ -2613,6 +2616,7 @@ MainComponent::MainComponent()
     arrangement_->onLaneLayoutChanged = syncTrackHeaders;
     addChildComponent(instrumentalAnalysis_);
     instrumentalAnalysis_.sendKey = [this](int key) { return appCore_.sendAutoKey(key); };
+    instrumentalAnalysis_.applyKey = [this](int key) { appCore_.applyDetectedKey(key); };
     instrumentalAnalysis_.applyTempo = [this](double bpm) { appCore_.applyDetectedTempo(bpm); };
     arrangement_->onPreparedAudioImport = [this](juce::Array<juce::File> files,
                                                   std::vector<DAW::AudioFileManager::PreparedAudio> preparedAudio,
@@ -7899,7 +7903,7 @@ void MainComponent::chooseLinkTrack(juce::URL url)
                     items.push_back({ids.size(),track->getName(),{}});
                 }
                 if (items.empty()) {
-                    DAW::UI::ApexMessageDialog::show(*safe,"Available tracks","Create an audio track to import this MP3.");
+                    DAW::UI::ApexMessageDialog::show(*safe,"Available tracks","Create an audio track to import this audio file.");
                     return;
                 }
                 Sheet::show(safe->linkAudio_,"Available tracks",std::move(items),[safe,url,ids](int i) {
@@ -7914,7 +7918,7 @@ void MainComponent::chooseLinkTrack(juce::URL url)
                     if (!safe || i<1 || i>int(catalog.size())+1) return;
                     const auto* role=&catalog[i<=2?0:size_t(i-2)];
                     const juce::String name=i==1?"Instrumental":i==2?"Beat":role->displayName;
-                    DAW::UI::ApexMessageDialog::show(*safe,"Create new track","Create "+name+" and import this MP3?",
+                    DAW::UI::ApexMessageDialog::show(*safe,"Create new track","Create "+name+" and import this audio file?",
                         "Create","Cancel",[safe,url,role,name](int answer) {
                             if (!safe || answer!=1 || !safe->quickWorkflow_) return;
                             auto& manager=safe->appCore_.getProjectManager();

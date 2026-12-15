@@ -1429,6 +1429,33 @@ public:
         // ══════════════════════════════════════════════════════════════════
         // LIFECYCLE GOOD: fresh 1024 prepare, then play.
         // ══════════════════════════════════════════════════════════════════
+        beginTest ("project tempo preserves imported audio samples and clip state");
+        {
+            // Compare at the same sample position with identical source files, routing and transport.
+            auto renderAtTempo = [this](double bpm, std::vector<float>& output)
+            {
+                auto h=std::make_unique<Harness>();
+                expect(h->setup(*this));
+                h->engine.prepare(Harness::kSr,1024);
+                const auto before=h->clipA->getState().createCopy();
+                h->transport.setTempo(bpm);
+                h->engine.setCurrentTempo(bpm);
+                expect(h->clipA->getState().isEquivalentTo(before));
+                h->transport.setPosition(0);
+                h->transport.play();
+                for (int block=0;block<10;++block) {
+                    std::vector<float> rendered;
+                    h->renderOne(1024,rendered);
+                    output.insert(output.end(),rendered.begin(),rendered.end());
+                }
+            };
+            std::vector<float> original, detected;
+            renderAtTempo(120.0,original);
+            renderAtTempo(98.0,detected);
+            expect(!original.empty() && rmsOf(original)>0.01f);
+            expect(original==detected,"Changing project BPM changed the rendered instrumental.");
+        }
+
         beginTest ("good.fresh-1024");
         {
             Harness h;

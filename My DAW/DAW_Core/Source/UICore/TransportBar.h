@@ -1,4 +1,5 @@
 #pragma once
+#include "../StateCore/ProjectKeyName.h"
 #include <JuceHeader.h>
 #include "../ThemeCore/Theme.h"
 #include "../ControlsCore/ModernControls.h"
@@ -142,12 +143,8 @@ public:
         keyBox_.setJustificationType(juce::Justification::centred);
         keyBox_.setTextWhenNothingSelected("Key");
 
-        const juce::StringArray roots{ "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
-        int itemId = 1;
-        for (auto& r : roots)
-            keyBox_.addItem(r + " Maj", itemId++);
-        for (auto& r : roots)
-            keyBox_.addItem(r + " Min", itemId++);
+        for (int index=0; index<24; ++index)
+            keyBox_.addItem(projectKeyName(index), index+1);
 
         keyBox_.onChange = [this]()
         {

@@ -68,7 +68,7 @@ public:
                              {"---"},
                              {"Keybinding Profile", nullptr},
                              {"---"},
-                             {"Link to MP3", nullptr},
+                             {"Link Converter", nullptr},
                              {"Preferences...", nullptr},
                              {"Tools: Show Zoom In / Out", nullptr},
                              {"Tools: Hide Zoom In / Out", nullptr},
@@ -470,7 +470,7 @@ private:
             if (page == "Settings" && item.label == "Project Settings")
                 action = [safe] { if (safe) safe->showPhoneMenu("Project Settings"); };
             if (!action || (!project && (page == "Settings"
-                    ? item.label != "Audio Device..." && item.label != "Link to MP3" && item.label != "Project Settings"
+                    ? item.label != "Audio Device..." && item.label != "Link Converter" && item.label != "Project Settings"
                     : item.label != "Reset Project...")))
                 continue;
 

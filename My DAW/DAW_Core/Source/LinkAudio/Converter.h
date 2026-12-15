@@ -1,5 +1,5 @@
 #pragma once
-#include <JuceHeader.h>
+#include "OutputFormat.h"
 
 #if JUCE_ANDROID
 #include <jni.h>
@@ -8,23 +8,24 @@
 
 namespace DAW::LinkAudio {
 #if JUCE_IOS
-juce::String convertOnAppleMobile(const juce::String&, const juce::File&);
+juce::String convertOnAppleMobile(const juce::String&, const juce::File&, Format);
 #endif
-inline juce::String convert(const juce::String& link,const juce::File& folder) {
+inline juce::String convert(const juce::String& link,const juce::File& folder,Format format) {
     if (const auto result = folder.createDirectory(); result.failed()) return result.getErrorMessage();
    #if JUCE_ANDROID
     auto* env=juce::getEnv();
     const auto activity=juce::getMainActivity();
     if (!activity) return "Android activity unavailable.";
     const juce::LocalRef<jclass> cls(env->GetObjectClass(activity.get()));
-    const auto method=env->GetMethodID(cls.get(),"generateLinkMp3","(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+    const auto method=env->GetMethodID(cls.get(),"generateLinkAudio","(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;)Ljava/lang/String;");
     if (!method) {env->ExceptionClear(); return "The installed build is missing the media converter.";}
     const juce::LocalRef<jstring> result(static_cast<jstring>(env->CallObjectMethod(activity.get(),method,
-        juce::javaString(link).get(),juce::javaString(folder.getFullPathName()).get())));
+        juce::javaString(link).get(),juce::javaString(folder.getFullPathName()).get(),
+        juce::juceStringArrayToJava(encoderArguments(folder,format)).get())));
     if (env->ExceptionCheck()) {env->ExceptionClear();return "Android could not start the converter.";}
     return juce::juceString(env,result.get());
    #elif JUCE_IOS
-    return convertOnAppleMobile(link,folder);
+    return convertOnAppleMobile(link,folder,format);
    #else
     const auto binary=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
    #if JUCE_MAC
@@ -52,9 +53,9 @@ inline juce::String convert(const juce::String& link,const juce::File& folder) {
     if (juce::File::isAbsolutePath(deno)) extract.addArray({"--js-runtimes","deno:"+deno});
     extract.addArray({"--",link});
     if (!run(extract)) return "Could not download audio. Check the link and connection.";
-    if (!run({program("ffmpeg"),"-nostdin","-loglevel","error","-i",source,"-vn","-map","0:a:0",
-            "-codec:a","libmp3lame","-q:a","2",folder.getChildFile("APEX Audio.mp3").getFullPathName()}))
-        return "Could not encode the downloaded audio as MP3.";
+    auto arguments=encoderArguments(folder,format);
+    arguments.insert(0,program("ffmpeg"));
+    if (!run(arguments)) return "Could not encode the audio as "+juce::String(info(format).label)+".";
     return {};
    #endif
 }

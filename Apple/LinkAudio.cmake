@@ -14,6 +14,19 @@ if(NOT EXISTS "${link_root}/lame-3.100/configure")
     link_asset(lame.tar.gz "https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz"
         ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e)
 endif()
+if(NOT EXISTS "${link_root}/libopusenc-0.2.1/include/opusenc.h")
+    link_asset(opusenc.tar.gz "https://downloads.xiph.org/releases/opus/libopusenc-0.2.1.tar.gz"
+        8298db61a8d3d63e41c1a80705baa8ce9ff3f50452ea7ec1c19a564fe106cbb9)
+endif()
+set(ope "${link_root}/libopusenc-0.2.1")
+add_library(ApexLinkOpus STATIC
+    "${ope}/src/ogg_packer.c" "${ope}/src/opus_header.c" "${ope}/src/opusenc.c"
+    "${ope}/src/picture.c" "${ope}/src/resample.c" "${ope}/src/unicode_support.c")
+target_include_directories(ApexLinkOpus PUBLIC "${ope}/include")
+target_compile_definitions(ApexLinkOpus PRIVATE OUTSIDE_SPEEX FLOATING_POINT RANDOM_PREFIX=libopusenc
+    PACKAGE_NAME="libopusenc" PACKAGE_VERSION="0.2.1")
+target_link_libraries(ApexLinkOpus PUBLIC opus)
+target_link_libraries(APEX PRIVATE ApexLinkOpus "-framework AudioToolbox")
 set(packages "${link_root}/LinkPackages")
 if(NOT EXISTS "${packages}/yt_dlp/version.py" OR NOT EXISTS "${packages}/certifi/cacert.pem")
     execute_process(COMMAND "${Python3_EXECUTABLE}" -m pip install --no-deps --no-compile
