@@ -1,0 +1,42 @@
+name: Inspect portable-project Windows test results
+on:
+  push:
+    branches: [feature/apple-project-transfer-validation]
+    paths: ['.github/workflows/apex-transfer-build-diagnostics.yml']
+permissions:
+  actions: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49477837761
+          name: apex-test-evidence-Release-765dfa7e07de1e01cab075dcd96805106d4a8006
+          path: evidence
+      - run: |
+          find evidence -type f | head -50
+          python3 - <<'PY'
+          import json,pathlib
+          for f in pathlib.Path('evidence').rglob('*.json'):
+              try: obj=json.loads(f.read_text(encoding='utf-8-sig'))
+              except (UnicodeDecodeError,ValueError): continue
+              if not isinstance(obj,dict): continue
+              print(f.name,list(obj)[:18])
+              def walk(v):
+                  if isinstance(v,dict):
+                      status=str(v.get("status","")).lower()
+                      misses=v.get("failures",v.get("failureCount",0))
+                      if status in ("fail","failed","error") or (isinstance(misses,int) and misses) or (isinstance(misses,list) and misses):
+                          print(str({k:w for k,w in v.items() if not isinstance(w,(dict,list))})[:900])
+                          if isinstance(misses,list): print(str(misses)[:1500])
+                      for w in v.values(): walk(w)
+                  elif isinstance(v,list):
+                      for w in v: walk(w)
+              walk(obj)
+          PY
+          gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/152313729557/logs" > "$RUNNER_TEMP/full.log"
+          grep -Ei 'FAILED!!|##\[error\]|failed assertion|failed:|FAILURE:|crash dump|timed out' "$RUNNER_TEMP/full.log" | cut -c1-500 | tail -30 || true
+        env:
+          GH_TOKEN: ${{ github.token }}
