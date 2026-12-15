@@ -81,6 +81,26 @@ template<Kind K> void run(const juce::File& folder) {
         require(juce::PNGImageFormat().writeImageToStream(image,png)
             && folder.getChildFile(name).replaceWithData(png.getData(),png.getDataSize()),"could not replace real GUI frame");
     }
+   #if !JUCE_ANDROID && !JUCE_IOS
+    // Drag a desktop host across the layout breakpoint in both directions.
+    for (auto width : {839,840,980,839}) {
+        editor.setSize(width,480);
+        const auto first=editor.control(0)->getBounds();
+        if (width>=840) {
+            require(editor.plotBounds().getRight()<=first.getX(),"desktop controls overlap analyzer");
+            require(editor.presetBounds().getBottom()<=editor.plotBounds().getY(),"preset covers analyzer");
+        } else {
+            require(editor.plotBounds().getBottom()<=first.getY(),"compact control layout did not return");
+        }
+        for(int i=0;i<editor.getNumChildComponents();++i) {
+            const auto bounds=editor.getChildComponent(i)->getBounds();
+            require(editor.getLocalBounds().contains(bounds),"control outside resized host");
+            require(bounds.getHeight()>=44 && bounds.getWidth()>=44,"resized touch target too small");
+            for(int j=i+1;j<editor.getNumChildComponents();++j)
+                require(!bounds.intersects(editor.getChildComponent(j)->getBounds()),"resized controls overlap");
+        }
+    }
+   #endif
     // Changing host block size must not reset lookahead or delay histories.
     for(int size:{0,1,17,64,127,512,2048}) {
         juce::AudioBuffer<float> variable(2,size);

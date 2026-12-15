@@ -70,6 +70,11 @@ public:
     }
     void resized() override {
         const int w=getWidth(),h=getHeight(),margin=10;
+        if (usesDesktopLayout()) {
+            layoutDesktop();
+            repaint();
+            return;
+        }
         const bool portrait=w<600,shortView=!portrait&&h<470;
         headerHeight=h<470?36:48;
         previous.setBounds(margin,headerHeight+4,44,44);next.setBounds(w-margin-44,headerHeight+4,44,44);
@@ -108,6 +113,10 @@ public:
     }
     void paint(juce::Graphics& g) override {
         using namespace APEX::SpaceUI;
+        if (usesDesktopLayout()) {
+            paintDesktop(g);
+            return;
+        }
         g.fillAll(juce::Colour(0xff0b0a12));header(g,{0,0,getWidth(),headerHeight},profile(K).title);
         for(int i=0;i<profile(K).controls;++i) {
             auto face=dials[size_t(i)].getBounds().expanded(0,8).translated(0,-8);
@@ -140,6 +149,124 @@ public:
         if(!profile(K).optionId)text(g,idle>.2f?"READY":"SIGNAL ACTIVE",{12,getHeight()-49,getWidth()-144,32},10,idle>.2f?muted():juce::Colour(0xff70e7dc));
     }
 private:
+    bool usesDesktopLayout() const noexcept {
+       #if JUCE_ANDROID || JUCE_IOS
+        return false;
+       #else
+        return getWidth() >= 840 && getHeight() >= 480;
+       #endif
+    }
+
+    void layoutDesktop() {
+        auto body=getLocalBounds().reduced(18,14);
+        auto toolbar=body.removeFromTop(48);
+        bypass.setBounds(toolbar.removeFromRight(96));
+        toolbar.removeFromRight(12);
+        next.setBounds(toolbar.removeFromRight(44));
+        preset.setBounds(toolbar.removeFromRight(juce::jlimit(168,240,getWidth()/5)));
+        previous.setBounds(toolbar.removeFromRight(44));
+        body.removeFromTop(16);
+        deck=body.removeFromRight(juce::jlimit(280,440,body.getWidth()/3));
+        body.removeFromRight(12);
+        plot=body;
+        auto grid=deck.reduced(12,12);
+        const int count=profile(K).controls;
+        if (profile(K).optionId && count==4) {
+            option.setBounds(grid.removeFromBottom(46).reduced(6,0));
+        }
+        const int rows=(count+1)/2;
+        for (int i=0;i<rows*2;++i) {
+            const int row=i/2,col=i%2;
+            const int cellTop=grid.getY()+grid.getHeight()*row/rows;
+            juce::Rectangle<int> cell(grid.getX()+grid.getWidth()*col/2,cellTop,
+                grid.getWidth()*(col+1)/2-grid.getWidth()*col/2,
+                grid.getY()+grid.getHeight()*(row+1)/rows-cellTop);
+            if (i==count) {
+                option.setBounds(cell.withSizeKeepingCentre(std::min(130,cell.getWidth()-8),48));
+                continue;
+            }
+            auto slot=cell.withSizeKeepingCentre(cell.getWidth()-12,std::min(132,cell.getHeight()-8));
+            slot.removeFromTop(23);
+            auto& dial=dials[size_t(i)];
+            dial.setBounds(slot);
+            dial.setTextBoxStyle(juce::Slider::TextBoxBelow,false,std::min(112,slot.getWidth()),24);
+        }
+    }
+
+    static void levelBar(juce::Graphics& g,juce::Rectangle<int> row,const char* name,
+                         float value,juce::Colour ink) {
+        using namespace APEX::SpaceUI;
+        text(g,name,row.removeFromLeft(38),12,muted());
+        text(g,db(value),row.removeFromRight(77),14,juce::Colours::white,juce::Justification::centredRight);
+        auto bar=row.withSizeKeepingCentre(row.getWidth(),6).toFloat();
+        g.setColour(juce::Colour(0xff312d39));g.fillRoundedRectangle(bar,3);
+        const float fraction=juce::jlimit(0.f,1.f,(juce::Decibels::gainToDecibels(value,-60.f)+60.f)/60.f);
+        g.setColour(value>1?accent():ink);g.fillRoundedRectangle(bar.withWidth(bar.getWidth()*fraction),3);
+    }
+
+    void paintDesktop(juce::Graphics& g) {
+        using namespace APEX::SpaceUI;
+        const auto cream=juce::Colour(0xfff4ecec);
+        const auto mint=juce::Colour(0xff70e7dc);
+        const auto frame=getLocalBounds().toFloat();
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff29252e),frame.getTopLeft(),
+                                               juce::Colour(0xff14131a),frame.getBottomRight(),false));
+        g.fillRect(frame);
+        auto title=getLocalBounds().withHeight(76).reduced(22,0);
+        text(g,"APEX",title.removeFromLeft(66),19,juce::Colour(0xffed91be));
+        text(g,juce::String(profile(K).name).fromFirstOccurrenceOf(" ",false,false),title,28,cream);
+        g.setColour(juce::Colour(0xff433c48));g.drawHorizontalLine(69,18,float(getWidth()-18));
+
+        surface(g,deck);
+        for (int i=0;i<profile(K).controls;++i) {
+            const auto& dial=dials[size_t(i)];
+            auto caption=dial.getBounds().withHeight(24).translated(0,-24);
+            text(g,profile(K).control[size_t(i)].name,caption,14,cream,juce::Justification::centred);
+        }
+
+        surface(g,plot);
+        auto inner=plot.reduced(20,16);
+        auto head=inner.removeFromTop(36);
+        const char* heading=K==Kind::Wide?"Stereo field":K==Kind::DeClick?"Impulse repair":
+                            K==Kind::Chorus?"Voice modulation":"Delay sweep";
+        text(g,heading,head,23,cream);
+        juce::String legend;
+        if constexpr(K==Kind::Wide) legend=juce::String(corr,2)+"  correlation";
+        else if constexpr(K==Kind::DeClick) legend=juce::String(lastRepairs)+"  repairs";
+        else legend=juce::String(dials[0].getValue(),2)+" Hz";
+        text(g,legend,head,16,cream,juce::Justification::centredRight);
+        inner.removeFromTop(8);
+        auto levels=inner.removeFromBottom(44);
+        levelBar(g,levels.removeFromTop(22),"IN",input,mint);
+        levelBar(g,levels,"OUT",output,violet());
+        auto annotation=inner.removeFromBottom(34);
+        juce::String detail;
+        if constexpr(K==Kind::Wide) detail="Side  "+db(side);
+        else if constexpr(K==Kind::DeClick) detail=juce::String(processor.getLatencySamples())+" samples lookahead";
+        else detail=K==Kind::Chorus?"3 voices":"Stereo sweep";
+        text(g,detail,annotation,13,muted());
+        if constexpr(K!=Kind::Wide) {
+            const bool repair=K==Kind::DeClick;
+            auto legendBox=annotation.removeFromRight(repair?155:120);
+            for(int channel=0;channel<2;++channel) {
+                g.setColour(channel==0?accent():mint);
+                auto swatch=legendBox.removeFromLeft(16);
+                g.fillRect(swatch.withSizeKeepingCentre(13,2));
+                text(g,repair?(channel==0?"Input":"Output"):(channel==0?"Left":"Right"),
+                     legendBox.removeFromLeft(repair?60:44),13,muted());
+            }
+        }
+        auto graph=inner.toFloat();
+        g.setColour(juce::Colour(0xff110f18));g.fillRoundedRectangle(graph,5);
+        g.setColour(juce::Colour(0xff3c3244));g.drawRoundedRectangle(graph,5,1);
+        graph.reduce(12,12);
+        g.saveState();g.reduceClipRegion(graph.toNearestInt());
+        if constexpr(K==Kind::Wide) paintWide(g,graph);
+        else if constexpr(K==Kind::DeClick) paintRepair(g,graph);
+        else paintModulation(g,graph);
+        g.restoreState();
+    }
+
     static juce::String db(float v) {return v>1e-5f?juce::String(juce::Decibels::gainToDecibels(v),1)+" dB":"-inf dB";}
     static juce::String tooltip(int i) {
         if constexpr(K==Kind::DeClick) {
@@ -248,7 +375,7 @@ private:
     std::array<std::unique_ptr<AP::SliderAttachment>,6> attachments;
     juce::TextButton previous,preset,next;juce::ToggleButton bypass,option;
     std::unique_ptr<AP::ButtonAttachment> bypassAttachment,optionAttachment;
-    juce::Rectangle<int> plot;int headerHeight=48;bool clockRegistered=false,clockActive=false;
+    juce::Rectangle<int> plot,deck;int headerHeight=48;bool clockRegistered=false,clockActive=false;
     double phase=0; float side=0,corr=1;
     float input=0,output=0,idle=1;uint32_t lastSequence=0;uint64_t lastRepairs=0;
     std::array<float,96> historyIn{},historyOut{},repairs{};size_t historyWrite=0;
