@@ -849,6 +849,11 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
 
     void paintOverChildren(juce::Graphics& g) override
     {
+        if (selectionVisual_.isSelected() && !quickSendModeActive_)
+        {
+            g.setColour(Theme::getInstance().apex.color.magentaBright);
+            g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(2.f), quickMix_ ? 8.f : 4.f, 2.5f);
+        }
         // Master strip uses different fader visuals; suppress the regular
         // fader scale overlay (numeric ticks beside the rail) for master.
         if (quickMix_ || track_.isMaster()) return;
@@ -1494,7 +1499,8 @@ private:
         const auto card = getLocalBounds().toFloat().reduced(2);
         const auto pink = juce::Colour(0xffff168d);
         const auto accent = track_.isMaster() ? pink : track_.getColor();
-        g.setColour(juce::Colour(0xff101019));
+        g.setColour(selectionVisual_.isSelected() && !quickSendModeActive_
+            ? juce::Colour(0xff361629) : juce::Colour(0xff101019));
         g.fillRoundedRectangle(card, 8);
         g.setColour(track_.isMaster() || selectionVisual_.isSelected() ? pink : juce::Colour(0xff484654));
         g.drawRoundedRectangle(card, 8, 1);

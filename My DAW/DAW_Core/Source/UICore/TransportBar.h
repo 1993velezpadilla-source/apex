@@ -7,6 +7,7 @@
 #include "../ActionCore/ActionManager.h"
 #include "../ActionCore/ActionID.h"
 #include "ClickToolbarStrip.h"
+#include "TempoEntryPanel.h"
 #include "MobileTransportPortrait.h"
 #include "ApexPhoneToolsVisuals.h"
 #include "MobilePanelGeometry.h"
@@ -18,7 +19,7 @@ namespace DAW {
 
 // ─── TempoDisplay ──────────────────────────────────────────────────────────
 // LED-style BPM readout — drag vertically or scroll wheel to change,
-// tap repeatedly for tap-tempo
+// double click or double tap for exact entry and tap tempo
 class TempoDisplay : public juce::Component
 {
 public:
@@ -38,7 +39,7 @@ public:
             auto value = b.removeFromTop(b.getHeight()*0.62f);
             g.setFont(juce::Font(juce::FontOptions(16.f, juce::Font::bold)));
             g.setColour(a.color.textPrimary);
-            g.drawFittedText(juce::String(transport_.getTempo(),1), value.toNearestInt(),juce::Justification::centred,1,0.8f);
+            g.drawFittedText(TempoEntryPanel::formatBpm(transport_.getTempo()), value.toNearestInt(),juce::Justification::centred,1,0.8f);
             g.setColour(a.color.textSecondary);
             g.setFont(juce::Font(juce::FontOptions(10.f)));
             g.drawText("BPM",b,juce::Justification::centred);
@@ -59,7 +60,7 @@ public:
             labelArea = b.removeFromRight(36.f);
         }
 
-        auto tempStr = juce::String(transport_.getTempo(), 1);
+        auto tempStr = TempoEntryPanel::formatBpm(transport_.getTempo());
         g.setFont(juce::Font(juce::Font::getDefaultMonospacedFontName(), 18.f, juce::Font::bold));
         g.setColour(a.color.cyan.withAlpha(0.18f));
         g.drawText(tempStr, valArea.translated(0, 1), juce::Justification::centredRight);
@@ -84,27 +85,37 @@ public:
     void mouseDown(const juce::MouseEvent&) override
     {
         dragStartTempo_ = transport_.getTempo();
-        juce::int64 now = juce::Time::currentTimeMillis();
-        if (tapCount_ > 0 && (now - lastTapMs_) > 2000) tapCount_ = 0;
-        if (tapCount_ > 0)
-            transport_.setTempo(60000.0 / double(now - lastTapMs_));
-        lastTapMs_ = now;
-        ++tapCount_;
-        repaint();
+    }
+
+    void mouseDoubleClick(const juce::MouseEvent&) override
+    {
+        if (popup_ != nullptr) return;
+        juce::Component::SafePointer<TempoDisplay> owner(this);
+        auto panel = std::make_unique<TempoEntryPanel>(transport_.getTempo(), [owner](double bpm) {
+            if (owner != nullptr)
+            {
+                owner->transport_.setTempo(bpm);
+                owner->repaint();
+            }
+        });
+        auto* parent = getTopLevelComponent();
+        auto& popup = juce::CallOutBox::launchAsynchronously(std::move(panel),
+            parent->getLocalArea(this, getLocalBounds()), parent);
+        popup.setDismissalMouseClicksAreAlwaysConsumed(true);
+        popup_ = &popup;
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        transport_.setTempo(dragStartTempo_
-            - e.getDistanceFromDragStartY() * 0.3);
+        if (popup_ != nullptr || !e.mouseWasDraggedSinceMouseDown()) return;
+        transport_.setTempo(dragStartTempo_ - e.getDistanceFromDragStartY() * 0.3);
         repaint();
     }
 
 private:
     TransportController& transport_;
-    double       dragStartTempo_ = 120.0;
-    int          tapCount_  = 0;
-    juce::int64  lastTapMs_ = 0;
+    juce::Component::SafePointer<juce::CallOutBox> popup_;
+    double dragStartTempo_ = 120.0;
     bool         showLabel_ = true;
     bool         compactPhone_ = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TempoDisplay)

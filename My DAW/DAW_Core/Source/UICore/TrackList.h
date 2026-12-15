@@ -495,7 +495,7 @@ public:
             g.setFont(juce::Font(juce::FontOptions(13.f, juce::Font::bold)));
             g.drawText(track_.isMaster() ? juce::String("M") : juce::String(foldedNumber_), lane,
                        juce::Justification::centred);
-            if (selected_) { g.setColour(c.magenta); g.drawRect(lane, 1); }
+            if (selected_ && !quickSendModeActive_) { g.setColour(c.magenta); g.drawRect(lane, 3); }
             return;
         }
         // Real mixer/track controls cannot extend over virtual take rows.
@@ -551,7 +551,12 @@ public:
         }
 
         // Selection depth + one-shot sweep (no looping animation).
-        selectionVisual_.paintInto(g, getLocalBounds().toFloat());
+        selectionVisual_.paintInto(g, bounds);
+        if (selected_ && !quickSendModeActive_)
+        {
+            g.setColour(a.color.magenta.withAlpha(0.16f));
+            g.fillRect(bounds);
+        }
 
         // Master-selected seal — same palette as a regular selected track
         // (near-black body + magenta), so the master matches the rest of the
@@ -804,6 +809,11 @@ public:
             g.setColour(master ? a.color.magenta.withAlpha(0.38f)
                                : a.color.borderSoftA.withAlpha(0.55f));
             g.drawRect(r, master ? 1.5f : 1.0f);
+            if (selected_ && !quickSendModeActive_)
+            {
+                g.setColour(a.color.magentaBright);
+                g.drawRect(getLocalBounds().toFloat().withHeight((float)primaryHeight), 2.5f);
+            }
         }
         g.restoreState();
         if (playlistExtraHeight_ > 0 && !master)
@@ -2494,6 +2504,7 @@ public:
     void drawMonitorButton(juce::Graphics& g, const juce::Rectangle<float>& bounds,
                            bool isOn, bool hovered)
     {
+        if (bounds.isEmpty()) return;
         auto& t = Theme::getInstance();
         auto& a = t.apex;
         auto color = a.color.cyan;

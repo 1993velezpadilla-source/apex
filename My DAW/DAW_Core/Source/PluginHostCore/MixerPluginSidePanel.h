@@ -86,7 +86,7 @@ class MixerPluginSidePanel : public juce::Component,
 public:
     static constexpr int kPreferredWidth  = 240;
     static constexpr int kSlotHeight      = 36;
-    static constexpr int kHeaderH         = 40;
+    static constexpr int kHeaderH         = 48;
     static constexpr int kControlsH       = 30;
     static constexpr int kAddBtnH         = 32;
     static constexpr int kMaxVisibleSlots = 5;
@@ -311,7 +311,7 @@ public:
         auto headerArea = getLocalBounds().removeFromTop(kHeaderH);
 
         // Compact action group: [detach][close] — right side
-        headerArea.removeFromRight(90); // push left so buttons sit inside the curved panel
+        headerArea.removeFromRight(juce::jlimit(12, 90, getWidth() - 235)); // push left so buttons sit inside the curved panel
         auto actionArea = headerArea.removeFromRight(phonePresentation_ ? 76 : 34);
 
         // Close button — 16 px hit area, compact X icon
@@ -404,8 +404,8 @@ public:
             g.setColour(a.color.violet.withAlpha(0.45f));
             g.fillRect(primaryArea.getX(), primaryArea.getBottom() - 1, 26, 1);
 
-            g.setFont(juce::Font(9.f));
-            g.setColour(a.color.textSecondary.withAlpha(0.85f));
+            g.setFont(juce::Font(juce::FontOptions(17.f, juce::Font::bold)));
+            g.setColour(a.color.textPrimary);
             juce::String trackName = track_->getName();
             auto tnArea = titleArea;
             g.drawText(trackName, tnArea, juce::Justification::centredLeft, true);

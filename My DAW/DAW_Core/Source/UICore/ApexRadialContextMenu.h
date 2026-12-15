@@ -183,14 +183,16 @@ public:
             g.setColour((active ? accent : c.borderSoftB).withAlpha(enabled ? 0.95f : 0.45f));
             g.strokePath(sector,juce::PathStrokeType(active ? 1.8f : 1.f));
 
-            const float mid = (a0 + a1) / 2.0f;
-            const auto pos = point((inner + outer) * 0.53f, mid);
-            const float box = juce::jlimit(42.f,104.f,radius_*0.62f);
+            const bool useIcon = radius_ >= 105.f && slots >= 3;
+            const auto box = ApexRadialGeometry::labelBox(i, slots, outer, useIcon);
+            const juce::Rectangle<int> textBounds(centre_.x + box.x, centre_.y + box.y, box.width, box.height);
+            const auto pos = juce::Point<float>((float)textBounds.getCentreX(), (float)textBounds.getY());
+            juce::Graphics::ScopedSaveState wedgeState(g);
+            g.reduceClipRegion(sector);
             juce::String label = more ? "More" : item->text;
             if (!more && item->subMenu != nullptr) label << " >";
             if (!more && item->isTicked) label = juce::String::charToString((juce::juce_wchar)0x2713) + " " + label;
             const auto ink = (active ? accent : c.textPrimary).withAlpha(enabled ? 0.96f : 0.35f);
-            const bool useIcon = radius_ >= 105.f && slots >= 3;
             if (useIcon)
             {
                 const auto labelLower = label.toLowerCase();
@@ -219,8 +221,7 @@ public:
             }
             g.setColour(ink);
             g.setFont(juce::Font(juce::FontOptions(juce::jlimit(10.f,13.f,radius_*0.085f))));
-            g.drawFittedText(label,{int(pos.x-box*0.5f),int(pos.y+(useIcon ? 0.f : -20.f)),
-                int(box),useIcon ? 31 : 40},juce::Justification::centred,2,0.75f);
+            g.drawFittedText(label, textBounds, juce::Justification::centred, 2, 0.84f);
         }
 
         g.setColour(c.deepestA.withAlpha(appear));
