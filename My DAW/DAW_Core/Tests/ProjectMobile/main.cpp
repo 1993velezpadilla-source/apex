@@ -96,6 +96,9 @@ static void archive(const juce::File& root)
 
     for (const auto& name : {"../escape","/absolute","Media/../../escape","C:/outside","Media\\outside"})
         require(!DAW::PortableProjectCore::safeName(name),"unsafe entry accepted");
+    require(DAW::PortableProjectCore::localEntryName("Media/0/CON.wav") == "Media/0/Audio.wav", "reserved Windows filename not relocated");
+    require(DAW::PortableProjectCore::localEntryName("Media/1/Lead?.wav") == "Media/1/Audio.wav", "mobile filename not relocated");
+    require(DAW::PortableProjectCore::localEntryName("Media/2/Lead (2).wav") == "Media/2/Lead (2).wav", "portable filename changed");
     juce::ZipFile::Builder bad;
     const juce::String evil="bad";
     bad.addEntry(new juce::MemoryInputStream(evil.toRawUTF8(),3,true),0,"../escape",juce::Time());

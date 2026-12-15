@@ -34,12 +34,44 @@ struct PortableProjectCore final
         return total==file.getSize() ? juce::String::toHexString((juce::int64)hash) : juce::String();
     }
 
+    static bool portableComponent(const juce::String& value)
+    {
+        if (value.isEmpty() || value == "." || value == ".." || value.endsWithChar('.')
+            || value.endsWithChar(' ') || value.containsAnyOf("<>:\"/\\|?*")) return false;
+        for (auto p = value.getCharPointer(); !p.isEmpty(); ++p)
+            if (*p < 32) return false;
+        const auto stem = value.upToFirstOccurrenceOf(".", false, false).trimEnd().toUpperCase();
+        if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL"
+            || stem == "CONIN$" || stem == "CONOUT$") return false;
+        return !(stem.length() == 4 && (stem.startsWith("COM") || stem.startsWith("LPT"))
+                 && juce::String::fromUTF8("123456789\xc2\xb9\xc2\xb2\xc2\xb3").containsChar(stem[3]));
+    }
+
+    static juce::String portableMediaName(const juce::String& original)
+    {
+        if (portableComponent(original) && original.getNumBytesAsUTF8() <= 120) return original;
+        const auto suffix = original.containsChar('.') ? original.fromLastOccurrenceOf(".", false, false) : juce::String();
+        const auto extension = suffix.retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789").substring(0, 12);
+        return extension.isEmpty() ? juce::String("Audio") : "Audio." + extension;
+    }
+
     static bool safeName(const juce::String& path)
     {
-        if (path.isEmpty() || path.startsWithChar('/') || path.containsChar('\\') || path.containsChar(':')) return false;
+        if (path.isEmpty() || path.startsWithChar('~') || path.startsWithChar('/') || path.containsChar('\\') || path.containsChar(':')) return false;
         for (const auto& part : juce::StringArray::fromTokens(path, "/", ""))
             if (part.isEmpty() || part == "." || part == "..") return false;
         return true;
+    }
+
+    // Map legacy packages made on a filesystem allowing Windows device names
+    // or punctuation. Keep manifest keys intact and relocate only disk names.
+    static juce::String localEntryName(const juce::String& path)
+    {
+        if (path == "manifest.xml" || path == "project.dawproj") return path;
+        if (!safeName(path)) return {};
+        const auto parts = juce::StringArray::fromTokens(path, "/", "");
+        if (parts.size() != 3 || parts[0] != "Media" || !parts[1].containsOnly("0123456789")) return {};
+        return "Media/" + parts[1] + "/" + portableMediaName(parts[2]);
     }
 
     static bool pack(juce::ValueTree state, const juce::File& destination, juce::String& error)
@@ -69,7 +101,7 @@ struct PortableProjectCore final
                         total += file.getSize();
                         if (total > maxExpandedBytes || assets.size() >= maxEntries - 2)
                         { error = "Project exceeds the portable package size limit."; return false; }
-                        const auto entry = "Media/" + juce::String((int) assets.size()) + "/" + file.getFileName();
+                        const auto entry = "Media/" + juce::String((int) assets.size()) + "/" + portableMediaName(file.getFileName());
                         it = assets.emplace(path, entry).first;
                         juce::ValueTree asset("Asset");
                         asset.setProperty("path", entry, nullptr);
@@ -127,7 +159,8 @@ struct PortableProjectCore final
         {
             const auto* entry = zip.getEntry(i);
             if (!entry || !safeName(entry->filename) || entry->isSymbolicLink
-                || !names.insert(entry->filename.toLowerCase()).second || entry->uncompressedSize < 0
+                || localEntryName(entry->filename).isEmpty()
+                || !names.insert(localEntryName(entry->filename).toLowerCase()).second || entry->uncompressedSize < 0
                 || entry->uncompressedSize > maxExpandedBytes - total)
             { error = "The package contains an unsafe or oversized entry."; return false; }
             total += entry->uncompressedSize;
@@ -140,7 +173,7 @@ struct PortableProjectCore final
         {
             const auto* entry = zip.getEntry(i);
             auto in = std::unique_ptr<juce::InputStream>(zip.createStreamForEntry(i));
-            auto target = folder.getChildFile(entry->filename);
+            auto target = folder.getChildFile(localEntryName(entry->filename));
             if (!in || !target.getParentDirectory().createDirectory().wasOk()) return fail("Could not read a package entry.");
             bool ok=false;
             {
@@ -163,11 +196,11 @@ struct PortableProjectCore final
         for (auto asset : manifest)
         {
             const auto path = asset.getProperty("path").toString();
-            if (!safeName(path) || !path.startsWith("Media/") || !media.insert(path).second
-                || folder.getChildFile(path).getSize() != (juce::int64) asset.getProperty("size")
-                || !folder.getChildFile(path).existsAsFile()
+            if (localEntryName(path).isEmpty() || !path.startsWith("Media/") || !media.insert(path).second
+                || folder.getChildFile(localEntryName(path)).getSize() != (juce::int64) asset.getProperty("size")
+                || !folder.getChildFile(localEntryName(path)).existsAsFile()
                 || asset.getProperty("checksum").toString().isEmpty()
-                || checksum(folder.getChildFile(path)) != asset.getProperty("checksum").toString()) return fail("Package media does not match its manifest.");
+                || checksum(folder.getChildFile(localEntryName(path))) != asset.getProperty("checksum").toString()) return fail("Package media does not match its manifest.");
         }
         auto state = juce::ValueTree::fromXml(*xml);
         std::function<bool(juce::ValueTree)> resolve = [&](juce::ValueTree node)
@@ -178,7 +211,7 @@ struct PortableProjectCore final
                 if (path.isNotEmpty())
                 {
                     if (media.count(path) == 0) return false;
-                    node.setProperty("sourceFile", folder.getChildFile(path).getFullPathName(), nullptr);
+                    node.setProperty("sourceFile", folder.getChildFile(localEntryName(path)).getFullPathName(), nullptr);
                 }
             }
             for (auto child : node) if (!resolve(child)) return false;

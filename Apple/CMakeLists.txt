@@ -17,7 +17,7 @@ juce_add_gui_app(APEX PRODUCT_NAME APEX COMPANY_NAME Xziel BUNDLE_ID com.xziel.a
 juce_generate_juce_header(APEX)
 target_sources(APEX PRIVATE ${sources})
 target_compile_features(APEX PRIVATE cxx_std_17)
-target_include_directories(APEX PRIVATE "${core}/Source/ThirdParty" "${core}/Source/ThirdParty/signalsmith-stretch"
+target_include_directories(APEX PRIVATE "${core}/Source" "${core}/Source/ThirdParty" "${core}/Source/ThirdParty/signalsmith-stretch"
     "${core}/Source/ThirdParty/signalsmith-linear"
     "${JUCE_ROOT}/modules/juce_audio_processors_headless/format_types/VST3_SDK")
 target_compile_definitions(APEX PRIVATE DONT_SET_USING_JUCE_NAMESPACE=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0

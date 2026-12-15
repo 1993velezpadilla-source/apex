@@ -115,7 +115,10 @@ struct ProjectDocumentIO final
             { error = "Could not preserve the previous document. Save was cancelled."; return false; }
             hadPrevious = saved.getPosition() > 0;
         }
-        else if (url.getScheme() == "content" || url.getLocalFile().existsAsFile())
+        else
+       #if !(JUCE_ANDROID || JUCE_IOS)
+        if (url.getLocalFile().existsAsFile())
+       #endif
         {
             error = "The provider did not allow a backup of the selected document. Save was cancelled.";
             return false;
@@ -147,9 +150,11 @@ private:
             if (!doc) return false;
             out = doc.createOutputStream();
         }
-        else
+        else if (url.isLocalFile())
+            out = url.getLocalFile().createOutputStream();
+       #else
+        out = url.createOutputStream();
        #endif
-            out = url.createOutputStream();
         if (!out) return false;
         // FileOutputStream opens at EOF. iOS bookmark wrappers derive from it.
         if (auto* local = dynamic_cast<juce::FileOutputStream*>(out.get()))
