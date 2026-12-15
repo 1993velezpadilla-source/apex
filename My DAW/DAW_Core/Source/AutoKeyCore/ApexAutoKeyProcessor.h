@@ -1,7 +1,7 @@
 #pragma once
 #include "../AnalysisCore/ApexSpectrumAnalyzerCore.h"
 #include "../PluginHostCore/ApexSpaceLookAndFeel.h"
-#include "KeyEstimate.h"
+#include "AutoKeyPanel.h"
 
 namespace APEX::AutoKey {
 inline constexpr auto identifier = "APEX::AutoKey";
@@ -67,7 +67,7 @@ public:
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
 public:
     explicit Editor(Processor& processor) : AudioProcessorEditor(&processor), p(processor) {
-        setLookAndFeel(&skin);
+
         setOpaque(true);
         listen.setButtonText("Listen again");
         apply.setButtonText("Send to Live Tune");
@@ -83,48 +83,83 @@ public:
         addAndMakeVisible(listen); addAndMakeVisible(apply);
         setResizable(true,false);
         setResizeLimits(300,255,1800,1200);
-        setSize(490,345);
+        setSize(584,386);
         if (p.key.load() < 0) startListening();
         else apply.setEnabled(bool(p.send));
     }
-    ~Editor() override { stopTimer(); p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed); setLookAndFeel(nullptr); }
+    ~Editor() override { stopTimer(); p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed); }
     void resized() override {
-        auto r = getLocalBounds().reduced(14);
-        auto buttons = r.removeFromBottom(46);
-        listen.setBounds(buttons.removeFromLeft(buttons.getWidth()*2/5).reduced(2,0));
-        apply.setBounds(buttons.reduced(2,0));
-        r.removeFromBottom(8); r.removeFromTop(40);
-        panel = r;
+        const bool compact=getHeight()<300;
+        const int margin=getWidth()<390?12:18;
+        auto r=getLocalBounds().reduced(margin,compact?7:12);
+        header=r.removeFromTop(compact?28:36);
+        r.removeFromTop(compact?3:8);
+        auto actions=r.removeFromBottom(compact?44:48);
+        listen.setBounds(actions.removeFromLeft(actions.getWidth()*40/100));
+        actions.removeFromLeft(8);apply.setBounds(actions);
+        message=r.removeFromBottom(compact?19:28);
+        keyboard=r.removeFromBottom(juce::jlimit(43,92,r.getHeight()/3));
+        r.removeFromBottom(compact?5:8);
+        panel=r;
     }
     void paint(juce::Graphics& g) override {
-        using namespace SpaceUI;
-        header(g,{0,0,getWidth(),48},"Auto Key");
-        surface(g,panel);
-        auto a=panel.reduced(12,6);
-        text(g,status,a.removeFromBottom(22),12,muted(),juce::Justification::centred);
+        using namespace Panel;
+        const auto shell=getLocalBounds().toFloat();
+        brushedMetal(g,shell);
+        auto head=header.toFloat().reduced(14,0);
+        label(g,"Auto Key",head,juce::jmin(30.f,head.getHeight()*.82f),Colour(0xfff6f2ec),
+              juce::Font::bold,-.035f);
+        auto brand=head.removeFromRight(59);
+        label(g,"APEX",brand,18,Colour(0xffedb3ce),juce::Font::bold|juce::Font::italic,.025f,
+              juce::Justification::centredRight);
+        Branding::EvoEyeStamp::paint(g,head.removeFromRight(48).reduced(3,4));
+        screw(g,{header.getX()+3.f,float(header.getCentreY())});
+        screw(g,{header.getRight()-3.f,float(header.getCentreY())});
+
+        auto glass=panel.toFloat().reduced(1);
+        g.setColour(Colour(0xff555059));g.fillRoundedRectangle(glass.translated(0,1.4f),8);
+        g.setColour(Colour(0xff131116));g.fillRoundedRectangle(glass,8);
+        glass.reduce(2,2);
+        juce::ColourGradient screen(Colour(0xff34242e),glass.getTopLeft(),
+                                    Colour(0xff151218),glass.getBottomRight(),false);
+        screen.addColour(.6,Colour(0xff221b24));
+        g.setGradientFill(screen);g.fillRoundedRectangle(glass,7);
+        auto a=glass.reduced(juce::jlimit(9.f,23.f,glass.getWidth()*.04f),
+                             juce::jlimit(7.f,17.f,glass.getHeight()*.085f));
         const int key=p.key.load();
-        static constexpr const char* notes[]{"C","C# / Db","D","D# / Eb","E","F","F# / Gb","G","G# / Ab","A","A# / Bb","B"};
-        const float diameter=float(std::min(a.getWidth(),a.getHeight()));
-        const auto centre=a.toFloat().getCentre();
-        const float radius=diameter*.44f;
-        const double peak=*std::max_element(estimate.energy.begin(),estimate.energy.end());
-        for (int i=0;i<12;++i) {
-            const float start=juce::MathConstants<float>::twoPi*(i-.45f)/12.f;
-            const float stop=juce::MathConstants<float>::twoPi*(i+.45f)/12.f;
-            const bool tonic=key>=0 && key%12==i;
-            const float strength=peak>0 ? float(estimate.energy[size_t(i)]/peak) : 0.f;
-            const float outer=radius+strength*diameter*.045f;
-            juce::Path arc;
-            arc.addCentredArc(centre.x,centre.y,outer,outer,0,start,stop,true);
-            g.setColour((tonic?accent():violet()).withAlpha(tonic?1.f:.26f+.70f*strength));
-            g.strokePath(arc,juce::PathStrokeType(tonic?5.f:3.f));
+        const bool locked=key>=0;
+        const bool stacked=a.getWidth()<365 && a.getHeight()>134;
+        auto meter=stacked?a.removeFromBottom(std::min(70.f,a.getHeight()*.34f))
+                          :a.removeFromRight(a.getWidth()*(glass.getWidth()<350?.33f:.39f));
+        if(stacked) a.removeFromBottom(7);
+        else { meter.removeFromLeft(7); a.removeFromRight(8); }
+        pitches(g,meter,estimate,key);
+        const auto rose=Colour(0xffd8a9bd);
+        label(g,locked?"DETECTED KEY":"LISTENING",a.removeFromTop(16),10,rose,juce::Font::bold,.15f);
+        if(locked) {
+            const auto root=noteName(key%12);
+            const auto flat=noteName(key%12,true);
+            const auto mode=key<12?"major":"minor";
+            auto caption=a.removeFromBottom(std::min(22.f,a.getHeight()*.26f));
+            if(flat!=root) label(g,"Also "+flat+" "+mode,caption,juce::jmin(14.f,caption.getHeight()),
+                                 Colour(0xffcfbfc8));
+            auto pitchFont=juce::Font(juce::FontOptions(juce::jmin(94.f,a.getHeight()*.99f,
+                                                a.getWidth()*.55f),juce::Font::bold)).withExtraKerningFactor(-.045f);
+            const float pitchWidth=juce::GlyphArrangement::getStringWidth(pitchFont,root)+4;
+            g.setColour(Colour(0xffffe4c8));g.setFont(pitchFont);
+            g.drawText(root,a.removeFromLeft(pitchWidth),juce::Justification::centredLeft,false);
+            a.removeFromLeft(4);
+            label(g,mode,a,juce::jmin(32.f,a.getHeight()*.48f,a.getWidth()*.37f),Colour(0xffecc1d4));
+        } else {
+            label(g,"Listening",a,juce::jmin(48.f,a.getWidth()*.21f),Colour(0xffffe4c8),juce::Font::bold,-.03f);
         }
-        auto central=a.withSizeKeepingCentre(int(radius*1.76f),int(radius));
-        auto title=central.removeFromTop(central.getHeight()*2/3);
-        text(g,key<0 ? "Listen" : notes[key%12],title,std::min(36.f,radius*.45f),
-             juce::Colours::white,juce::Justification::centred);
-        text(g,key<0 ? "ANALYZING" : key<12 ? "MAJOR" : "MINOR",central,
-             std::min(13.f,radius*.18f),violet(),juce::Justification::centred);
+        keybed(g,keyboard.toFloat(),key);
+        auto msg=message.toFloat().reduced(3,0);
+        const auto light=locked?Colour(0xff9de4c0):Colour(0xffeab789);
+        auto lamp=msg.removeFromLeft(14);
+        g.setColour(light.withAlpha(.14f));g.fillEllipse(Rect(10,10).withCentre(lamp.getCentre()));
+        g.setColour(light);g.fillEllipse(Rect(5,5).withCentre(lamp.getCentre()));
+        msg.removeFromLeft(3);label(g,status,msg,juce::jmin(13.f,msg.getHeight()*.63f),Colour(0xffe4dde0));
     }
 private:
     void startListening() {
@@ -150,13 +185,12 @@ private:
         if (p.key.load()>=0) {
             stopTimer(); p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed);
             status="Detected key and scale"; apply.setEnabled(bool(p.send));
-        }
-        repaint(panel);
+            repaint();
+        } else repaint(panel);
     }
     Processor& p;
-    SpaceUI::LookAndFeel skin;
-    juce::TextButton listen,apply;
-    juce::Rectangle<int> panel;
+    Panel::Button listen{false},apply{true};
+    juce::Rectangle<int> header,panel,keyboard,message;
     juce::String status{"Detected key and scale"};
     KeyEstimate estimate;
     int candidate=-1,stable=0,lastFrame=-1;

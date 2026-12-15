@@ -49,6 +49,14 @@ void testAutoKeyAndSpace(const juce::File& folder) {
     juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
     if(sent!=18) throw std::runtime_error("Explicit button did not send detected key");
     saveFrame(*editor,folder,"AutoKey");
+    for (const auto size : {juce::Point<int>{360,480}, {300,255}, {740,310}}) {
+        editor->setSize(size.x,size.y);
+        const auto listen=editor->getChildComponent(0)->getBounds();
+        if(listen.intersects(apply->getBounds()) || listen.getHeight()<44 || apply->getHeight()<44
+           || !editor->getLocalBounds().contains(apply->getBounds()))
+            throw std::runtime_error("Auto Key touch actions overlap or clip");
+        saveFrame(*editor,folder,"AutoKey-"+juce::String(size.x)+"x"+juce::String(size.y));
+    }
     juce::MemoryBlock state;
     key->getStateInformation(state);
     auto recalled=std::make_unique<AutoKey::Processor>();
