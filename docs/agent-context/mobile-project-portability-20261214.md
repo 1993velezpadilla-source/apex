@@ -95,3 +95,32 @@ The focused workflow runs on Windows/Linux. The branch also triggers the existin
 full Windows and Android build workflows. A successful focused Linux run does not
 certify Android SAF providers, iPad Files bookmarks, Windows file association UI or
 the final full application builds; report those results separately.
+
+## Follow-up after the empty Android document report
+
+The pinned AndroidInputStreamWrapper returned -1 for both a normal Java
+InputStream EOF and a pending JNI exception. ProjectDocumentIO intentionally
+rejects negative reads. The backup therefore failed even for a newly created,
+readable zero-byte document. In the pinned Android patch only clean Java EOF
+becomes zero; exceptions still fail the copy. A JVM regression run using the
+actual pinned read method and ProjectDocumentIO failed empty backup, existing
+backup and readback before the change, passed all three after it, and rejected a
+closed FileInputStream in both versions.
+
+On iOS, the native save picker copies its starting file. Save As stages complete
+XML and package export stages a validated archive before presenting Files.
+Save and Save and Quit use the same document owner; cancel or failed publication
+keeps the session open. On the Apple application targets the APEX document UTIs
+are registered for Files/Finder. Apple builds link the pinned Opus decoder
+statically. QA Android packages on this branch have separate install IDs because
+the preview signing keys are disposable.
+
+Portable insert slots can match a scanned destination VST3 by canonical class
+ID, format, manufacturer and name. Unavailable inserts keep their complete slot
+record and position when editing on the other device. Plugin binaries and a
+vendor's external sample library remain installation dependencies.
+
+The ProjectMobile workflow exchanges actual archives between desktop runners,
+an Android DocumentsUI emulator and iPhone/iPad simulator test applications.
+Its iOS sandbox document test does not certify iCloud or third-party providers.
+The Apple application workflow builds the real DAW translation units separately.

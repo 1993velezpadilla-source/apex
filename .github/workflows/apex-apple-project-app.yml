@@ -2,11 +2,19 @@ name: APEX Apple project app
 on:
   workflow_dispatch:
   push:
+    branches: [main, feature/android-port-project-documents, feature/apple-project-transfer-validation]
     paths:
       - 'Apple/**'
       - '.github/workflows/apex-apple-project-app.yml'
+      - 'My DAW/DAW_Core/Source/Main.cpp'
+      - 'My DAW/DAW_Core/Source/MainComponent.*'
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioImportFormatsCore.cpp'
+      - 'My DAW/DAW_Core/Dependencies/AudioImportCodecs/**'
       - 'My DAW/DAW_Core/Source/ProjectCore/ProjectDocumentIO.h'
       - 'My DAW/DAW_Core/Source/ProjectCore/PortableProjectCore.h'
+concurrency:
+  group: apex-apple-project-app-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

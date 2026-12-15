@@ -480,6 +480,8 @@ private:
     bool deleteTracksAsOneTopologyTransaction(const std::vector<DAW::TrackID>& requestedIds);
     void beginContinuousTopologyGesture(const juce::String& description);
     void commitContinuousTopologyGesture(const juce::String& description);
+    void saveCurrentProject(std::function<void()> afterSave = {});
+    void chooseProjectSaveLocation(std::function<void()> afterSave = {});
     bool saveProjectToFile(const juce::File& file);
     bool saveProjectToDocument(const juce::URL& url);
     void openProjectDocument(const juce::URL& url);
