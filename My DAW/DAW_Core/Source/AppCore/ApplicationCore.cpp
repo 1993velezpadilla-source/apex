@@ -2591,7 +2591,8 @@ bool ApplicationCore::restorePluginChainsState(const juce::ValueTree& chains,
             if (! chain->restoreState(pluginChainTree,
                                       pluginScanner_.getFormatManager(),
                                       chainError,
-                                      recoverySkip.valid ? &recoverySkip : nullptr))
+                                      recoverySkip.valid ? &recoverySkip : nullptr,
+                                      &pluginScanner_.getKnownPlugins()))
             {
                 appendRestoreDiagnostic(
                     "Track '" + trackId + "' plugin restore had rejected slot(s)"

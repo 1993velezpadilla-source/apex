@@ -205,6 +205,9 @@ struct PortableProjectCore final
         auto state = juce::ValueTree::fromXml(*xml);
         std::function<bool(juce::ValueTree)> resolve = [&](juce::ValueTree node)
         {
+            if ((node.hasType("Slot") && node.getParent().hasType("PluginChain"))
+                || (node.hasType("ClipFxSlot") && node.getParent().hasType("ClipFxClip")))
+                node.setProperty("portableSlot", true, nullptr);
             if (node.hasProperty("sourceFile"))
             {
                 const auto path = node.getProperty("sourceFile").toString();
