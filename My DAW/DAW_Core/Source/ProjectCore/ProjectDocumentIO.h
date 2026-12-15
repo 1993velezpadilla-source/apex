@@ -83,28 +83,37 @@ struct ProjectDocumentIO final
     {
         // Providers do not offer atomic rename. Preserve a private rollback copy
         // before touching an existing document; verify the bytes by reopening it.
-        juce::TemporaryFile backup(".apex-document-backup");
+        const auto backupFolder = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("APEX/DocumentBackups");
+        if (!backupFolder.createDirectory().wasOk())
+        { error = "Could not create a document backup. Save was cancelled."; return false; }
+        struct Backup
+        {
+            juce::File file;
+            bool retain = false;
+            ~Backup() { if (!retain) file.deleteFile(); }
+        } backup { backupFolder.getChildFile(juce::Uuid().toString() + ".provider-backup") };
         bool hadPrevious = false;
         if (auto previous = read(url))
         {
             if (previous->getTotalLength() != 0)
             {
-                juce::FileOutputStream saved(backup.getFile());
+                juce::FileOutputStream saved(backup.file);
                 if (!saved.openedOk() || !copy(*previous, saved) || saved.getStatus().failed())
                 { error = "Could not preserve the previous document. Save was cancelled."; return false; }
                 hadPrevious = true;
             }
         }
         if (writeAndVerify(source, url)) return true;
-        const bool restored = !hadPrevious || writeAndVerify(backup.getFile(), url);
+        const bool restored = !hadPrevious || writeAndVerify(backup.file, url);
         error = restored ? "The document could not be saved completely. The local project copy is retained."
                          : "The provider rejected save and rollback. The local project copy is retained.";
         if (!restored)
         {
-            // Retain rollback data outside TemporaryFile's cleanup path.
-            auto recovery = source.getSiblingFile(source.getFileName() + ".provider-backup");
-            backup.getFile().copyFileTo(recovery);
-            error += " Previous document backup: " + recovery.getFullPathName();
+            // Keep the pre-write copy independently of the export worker's
+            // temporary workspace, which is removed after completion.
+            backup.retain = true;
+            error += " Previous document backup: " + backup.file.getFullPathName();
         }
         return false;
     }
