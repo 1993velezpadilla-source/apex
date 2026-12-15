@@ -4,7 +4,8 @@
 JUCE 8.0.12 uses ContentResolver.openOutputStream(Uri), whose implicit `w`
 mode may retain trailing bytes on some providers. File-backed AndroidDocument
 streams already truncate. Match those semantics for content:// streams too.
-Windows and Apple SDKs are not modified.
+Android also reports Java EOF (-1) through a JUCE InputStream. Translate clean
+EOF to JUCE EOF (0), keeping JNI read exceptions distinguishable as errors.
 """
 from pathlib import Path
 import sys
@@ -25,11 +26,30 @@ CALL_AFTER = '''        if (kind == StreamKind::input)
                                                        uri.get(), javaString ("wt").get()));'''
 
 
+EOF_BEFORE = """        if (jniCheckHasExceptionOccurredAndClear() || result == -1)
+        {
+            exhausted = true;
+            return -1;
+        }"""
+EOF_AFTER = """        if (jniCheckHasExceptionOccurredAndClear())
+        {
+            exhausted = true;
+            return -1;
+        }
+
+        if (result == -1)
+        {
+            exhausted = true;
+            return 0; // Java EOF is -1; JUCE InputStream consumers expect zero.
+        }"""
+EDITS = ((SIGNATURE_BEFORE, SIGNATURE_AFTER), (CALL_BEFORE, CALL_AFTER), (EOF_BEFORE, EOF_AFTER))
+
+
 def patch(source: str) -> str:
-    for before, after in ((SIGNATURE_BEFORE, SIGNATURE_AFTER), (CALL_BEFORE, CALL_AFTER)):
-        if source.count(after) == 1:
+    for before, after in EDITS:
+        if source.count(after) == 1 and before not in source:
             continue
-        if source.count(before) != 1:
+        if source.count(before) != 1 or after in source:
             raise ValueError("Unexpected JUCE document stream implementation; refusing an ambiguous patch")
         source = source.replace(before, after)
     return source
@@ -41,7 +61,7 @@ def main() -> None:
     updated = patch(source)
     if source != updated:
         path.write_text(updated, encoding="utf-8")
-    print("Android content URI writes: explicit wt mode verified")
+    print("Android content URI writes: explicit wt mode verified; clean Java EOF normalized")
 
 
 if __name__ == "__main__":

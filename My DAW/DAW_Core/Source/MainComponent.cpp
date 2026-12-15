@@ -4538,7 +4538,7 @@ MainComponent::MainComponent()
         auto chooser = std::make_shared<juce::FileChooser>(
             "Open Project",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-           #if JUCE_ANDROID
+           #if JUCE_ANDROID || JUCE_IOS
             "*"
            #else
             "*.dawproj;*.apexzip;*.zip"
@@ -5277,7 +5277,7 @@ MainComponent::MainComponent()
         auto chooser = std::make_shared<juce::FileChooser>(
             "Open Project",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-           #if JUCE_ANDROID
+           #if JUCE_ANDROID || JUCE_IOS
             "*"
            #else
             "*.dawproj;*.apexzip;*.zip"
@@ -5327,16 +5327,40 @@ MainComponent::MainComponent()
     {
         auto currentFile = appCore_.getProjectManager().getProjectFile();
         juce::Component::SafePointer<MainComponent> safeThis(this);
-        auto chooser = std::make_shared<juce::FileChooser>(
-            "Save Project As",
-            currentFile == juce::File()
-                ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Untitled.dawproj")
-                : currentFile,
-            "*.dawproj");
+        auto suggested = currentFile == juce::File()
+            ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Untitled.dawproj")
+            : currentFile;
+       #if JUCE_IOS
+        // Files exports the starting file before delivering the chosen URL.
+        // Stage actual current project bytes, including on the first Save As.
+        auto staging = std::make_shared<juce::TemporaryFile>();
+        suggested = staging->getFile().getChildFile(suggested.getFileName());
+        auto& manager = appCore_.getProjectManager();
+        juce::ValueTree state;
+        juce::String error;
+        if (!manager.isProjectStateUsable() || !manager.buildAutosaveValueTree(state, error)
+            || !augmentProjectStateForSave(state, error) || staging->getFile().createDirectory().failed())
+        {
+            DAW::UI::ApexMessageDialog::show(*this, "Project Not Saved", error.isEmpty() ? "Could not prepare the project for Files." : error);
+            return;
+        }
+        DAW::ProjectMediaRelinkCore::capture(state, currentFile == juce::File() ? suggested.getParentDirectory() : currentFile.getParentDirectory());
+        auto xml = state.createXml();
+        if (!xml || !xml->writeTo(suggested) || !juce::XmlDocument::parse(suggested))
+        {
+            DAW::UI::ApexMessageDialog::show(*this, "Project Not Saved", "Could not prepare a complete project for Files.");
+            return;
+        }
+       #endif
+        auto chooser = std::make_shared<juce::FileChooser>("Save Project As", suggested, "*.dawproj");
         chooser->launchAsync(juce::FileBrowserComponent::saveMode
                              | juce::FileBrowserComponent::canSelectFiles
                              | juce::FileBrowserComponent::warnAboutOverwriting,
-            [safeThis, chooser](const juce::FileChooser& fc)
+            [safeThis, chooser
+            #if JUCE_IOS
+             , staging
+            #endif
+            ](const juce::FileChooser& fc)
             {
                 if (auto* self = safeThis.getComponent())
                 {
@@ -5921,65 +5945,81 @@ void MainComponent::openProjectDocument(const juce::URL& url)
 void MainComponent::exportPortableProject()
 {
     if (projectDocumentBusy_) return;
-    auto chooser = std::make_shared<juce::FileChooser>("Export to Other Platforms",
-        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
-            .getChildFile(appCore_.getProjectManager().getProjectName() + ".apexzip"), "*.apexzip");
-    juce::Component::SafePointer<MainComponent> safe(this);
-    chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
-        | juce::FileBrowserComponent::warnAboutOverwriting, [safe, chooser](const juce::FileChooser& fc)
+    auto& pm = appCore_.getProjectManager();
+    juce::ValueTree snapshot;
+    juce::String error;
+    if (!pm.isProjectStateUsable() || !pm.buildAutosaveValueTree(snapshot, error)
+        || !augmentProjectStateForSave(snapshot, error))
     {
-        if (!safe) return;
-        auto url = fc.getURLResult();
-        if (url.isEmpty() || safe->projectDocumentBusy_) return;
-       #if !(JUCE_ANDROID || JUCE_IOS)
-        if (url.getLocalFile().getFileExtension().isEmpty()) url = juce::URL(url.getLocalFile().withFileExtension(".apexzip"));
-       #endif
-        // Capture plugins/model on the control thread; compression and media
-        // I/O use a worker and never touch the live graph.
-        juce::ValueTree snapshot;
-        juce::String error;
-        auto& pm = safe->appCore_.getProjectManager();
-        if (!pm.isProjectStateUsable() || !pm.buildAutosaveValueTree(snapshot, error)
-            || !safe->augmentProjectStateForSave(snapshot, error))
+        DAW::UI::ApexMessageDialog::show(*this, "Export Failed", error.isEmpty() ? "Project state is unavailable." : error);
+        return;
+    }
+    auto staging = std::make_shared<juce::TemporaryFile>();
+    const auto name = juce::File::createLegalFileName(pm.getProjectName());
+    const auto package = staging->getFile().getChildFile((name.isEmpty() ? juce::String("Untitled") : name) + ".apexzip");
+    projectDocumentBusy_ = true;
+    const auto generation = loadingOverlay_ ? loadingOverlay_->showWithProjectName("Packing project and audio")
+        : DAW::ProjectLoadingOverlay::Generation{};
+    juce::Component::SafePointer<MainComponent> safe(this);
+    projectDocumentWorkers_.addJob([safe, snapshot = snapshot.createCopy(), staging, package, generation]
+    {
+        juce::String failure;
+        const bool packed = DAW::PortableProjectCore::pack(snapshot, package, failure);
+        juce::MessageManager::callAsync([safe, staging, package, packed, failure, generation]
         {
-            DAW::UI::ApexMessageDialog::show(*safe, "Export Failed", error.isEmpty() ? "Project state is unavailable." : error);
-            return;
-        }
-        safe->projectDocumentBusy_ = true;
-        const auto documentGeneration = safe->loadingOverlay_ ? safe->loadingOverlay_->showWithProjectName("Packing project and audio")
-            : DAW::ProjectLoadingOverlay::Generation{};
-        safe->projectDocumentWorkers_.addJob([safe, snapshot = snapshot.createCopy(), url, documentGeneration]
-        {
-            juce::String failure;
-            auto work = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                .getChildFile("apex-package-" + juce::Uuid().toString());
-            auto file = work.getChildFile("Project.apexzip");
-            bool ok = DAW::PortableProjectCore::pack(snapshot, file, failure);
-            if (ok)
-            {
-               #if JUCE_ANDROID || JUCE_IOS
-                ok = DAW::ProjectDocumentIO::publish(file, url, failure);
-               #else
-                const auto destination = url.getLocalFile();
-                juce::TemporaryFile candidate(destination);
-                ok = file.copyFileTo(candidate.getFile())
-                    && DAW::publishFileTransactionally(candidate.getFile(), destination, failure);
-               #endif
-            }
-            work.deleteRecursively();
-            juce::MessageManager::callAsync([safe, ok, failure, documentGeneration]
+            if (!safe) return;
+            auto choose = [safe, staging, package, packed, failure]
             {
                 if (!safe) return;
-                safe->projectDocumentBusy_ = false;
-                auto report=[safe,ok,failure]
+                if (!packed)
                 {
-                    if (safe) DAW::UI::ApexMessageDialog::show(*safe, ok ? "Project Exported" : "Export Failed",
-                        ok ? "Open the .apexzip file in Apex on the other device. Audio, tracks, automation and plugin settings are included. External plugins must be available on that device."
-                           : failure);
-                };
-                if (safe->loadingOverlay_) safe->loadingOverlay_->dismissAfterMinimumVisible(documentGeneration,report);
-                else report();
-            });
+                    safe->projectDocumentBusy_ = false;
+                    DAW::UI::ApexMessageDialog::show(*safe, "Export Failed", failure);
+                    return;
+                }
+               #if JUCE_IOS
+                // UIDocumentPicker copies these verified bytes to Files itself.
+                const auto initial = package;
+               #else
+                const auto initial = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(package.getFileName());
+               #endif
+                auto chooser = std::make_shared<juce::FileChooser>("Export to Other Platforms", initial, "*.apexzip");
+                chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                    | juce::FileBrowserComponent::warnAboutOverwriting, [safe, chooser, staging, package](const juce::FileChooser& fc)
+                {
+                    if (!safe) return;
+                    const auto url = fc.getURLResult();
+                    if (url.isEmpty()) { safe->projectDocumentBusy_ = false; return; }
+                    safe->projectDocumentWorkers_.addJob([safe, staging, package, url]
+                    {
+                        juce::String message;
+                       #if JUCE_IOS
+                        auto original = package.createInputStream();
+                        auto result = DAW::ProjectDocumentIO::read(url);
+                        const bool saved = original && result && DAW::ProjectDocumentIO::equal(*original, *result);
+                        if (!saved) message = "Files did not return a complete copy of the exported package.";
+                       #elif JUCE_ANDROID
+                        const bool saved = DAW::ProjectDocumentIO::publish(package, url, message);
+                       #else
+                        auto destination = url.getLocalFile();
+                        if (destination.getFileExtension().isEmpty()) destination = destination.withFileExtension(".apexzip");
+                        juce::TemporaryFile candidate(destination);
+                        const bool saved = package.copyFileTo(candidate.getFile())
+                            && DAW::publishFileTransactionally(candidate.getFile(), destination, message);
+                        if (!saved && message.isEmpty()) message = "Could not write the package to the selected folder.";
+                       #endif
+                        juce::MessageManager::callAsync([safe, saved, message]
+                        {
+                            if (!safe) return;
+                            safe->projectDocumentBusy_ = false;
+                            DAW::UI::ApexMessageDialog::show(*safe, saved ? "Project Exported" : "Export Failed",
+                                saved ? "Open the .apexzip file in Apex on the other device. Audio, tracks, automation and plugin settings are included. External plugins must be available on that device." : message);
+                        });
+                    });
+                });
+            };
+            if (safe->loadingOverlay_) safe->loadingOverlay_->dismissAfterMinimumVisible(generation, choose);
+            else choose();
         });
     });
 }

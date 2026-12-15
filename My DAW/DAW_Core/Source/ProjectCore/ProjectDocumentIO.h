@@ -13,16 +13,25 @@ struct ProjectDocumentIO final
     {
        #if JUCE_ANDROID
         if (url.getScheme() == "content")
-            return juce::AndroidDocument::fromDocument(url).createInputStream();
+        {
+            const auto doc = juce::AndroidDocument::fromDocument(url);
+            return doc ? doc.createInputStream() : nullptr;
+        }
        #endif
-        return url.createInputStream(juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress));
+        auto input = url.createInputStream(juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress));
+        if (const auto* file = dynamic_cast<const juce::FileInputStream*>(input.get()))
+            if (!file->openedOk()) return nullptr;
+        return input;
     }
 
     static juce::String name(const juce::URL& url)
     {
        #if JUCE_ANDROID
         if (url.getScheme() == "content")
-            return juce::File::createLegalFileName(juce::AndroidDocument::fromDocument(url).getInfo().getName());
+        {
+            const auto doc = juce::AndroidDocument::fromDocument(url);
+            return doc ? juce::File::createLegalFileName(doc.getInfo().getName()) : juce::String();
+        }
        #endif
         return juce::File::createLegalFileName(url.getFileName());
     }
@@ -106,7 +115,7 @@ struct ProjectDocumentIO final
             { error = "Could not preserve the previous document. Save was cancelled."; return false; }
             hadPrevious = saved.getPosition() > 0;
         }
-        else if (url.getScheme() == "content")
+        else if (url.getScheme() == "content" || url.getLocalFile().existsAsFile())
         {
             error = "The provider did not allow a backup of the selected document. Save was cancelled.";
             return false;
@@ -133,7 +142,11 @@ private:
         std::unique_ptr<juce::OutputStream> out;
        #if JUCE_ANDROID
         if (url.getScheme() == "content")
-            out = juce::AndroidDocument::fromDocument(url).createOutputStream();
+        {
+            const auto doc = juce::AndroidDocument::fromDocument(url);
+            if (!doc) return false;
+            out = doc.createOutputStream();
+        }
         else
        #endif
             out = url.createOutputStream();

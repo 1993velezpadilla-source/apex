@@ -9,7 +9,7 @@ script = Path(__file__).resolve().parents[1] / "enable_document_truncation.py"
 spec = importlib.util.spec_from_file_location("document_truncation", script)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-source = module.SIGNATURE_BEFORE + "\n" + module.CALL_BEFORE
+source = "\n".join(before for before, _ in module.EDITS)
 
 
 class DocumentTruncationTest(unittest.TestCase):
@@ -17,9 +17,11 @@ class DocumentTruncationTest(unittest.TestCase):
         updated = module.patch(source)
         self.assertEqual(updated.count(module.SIGNATURE_AFTER), 1)
         self.assertEqual(updated.count(module.CALL_AFTER), 1)
-        # The edit leaves all other file, input, provider and JNI logic intact.
-        restored = updated.replace(module.SIGNATURE_AFTER, module.SIGNATURE_BEFORE).replace(module.CALL_AFTER, module.CALL_BEFORE)
-        original = source.replace(module.SIGNATURE_AFTER, module.SIGNATURE_BEFORE).replace(module.CALL_AFTER, module.CALL_BEFORE)
+        original, restored = source, updated
+        for before, after in module.EDITS:
+            self.assertEqual(updated.count(after), 1)
+            restored = restored.replace(after, before)
+            original = original.replace(after, before)
         self.assertEqual(restored, original)
 
     def test_idempotent(self):
