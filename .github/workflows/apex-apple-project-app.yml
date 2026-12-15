@@ -5,6 +5,7 @@ on:
     branches: [main, feature/android-port-project-documents, feature/apple-project-transfer-validation]
     paths:
       - 'Apple/**'
+      - 'My DAW/DAW_Core/Assets/Brand/Apex.png'
       - '.github/workflows/apex-apple-project-app.yml'
       - 'My DAW/DAW_Core/Source/Main.cpp'
       - 'My DAW/DAW_Core/Source/MainComponent.*'

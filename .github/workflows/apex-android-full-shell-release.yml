@@ -43,6 +43,7 @@ on:
       - "My DAW/DAW_Core/Source/**"
       - "My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/**"
       - "My DAW/DAW_Core/DAW_Core.jucer"
+      - "My DAW/DAW_Core/Assets/Brand/android/**"
 
 concurrency:
   group: apex-android-optimized-release-${{ github.ref }}
@@ -354,6 +355,8 @@ jobs:
               grep -Fq "package: name='com.xziel.apex.preview' versionCode='$version'" <<< "$layout"
               grep -Fq "application-label:'APEX Preview'" <<< "$layout"
               unzip -Z1 "$aligned" > android-stable-input.filelist
+              grep -Eq '^res/mipmap-anydpi-v26/apex_launcher.xml$' android-stable-input.filelist
+              grep -Eq '^res/drawable-nodpi(-v[0-9]+)?/apex_mark.png$' android-stable-input.filelist
               grep -Fxq 'lib/arm64-v8a/libjuce_jni.so' android-stable-input.filelist
               grep -Fxq 'lib/arm64-v8a/libApexImportOpus.so' android-stable-input.filelist
               mv "$aligned" "$input"
