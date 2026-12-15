@@ -1,6 +1,7 @@
 #include "PluginHostCore/AndroidPluginFullscreen.h"
 #include "MainComponent.h"
 #include "LinkAudio/Converter.h"
+#include "AutoKeyCore/LiveTuneTracksPanel.h"
 #include "StartupProgressCore.h"
 #include "KeyBindingCore/GlobalTransportSpaceHook.h"
 #include "AutomationSequence/AutomationSequenceDialogComponent.h"
@@ -2615,6 +2616,8 @@ MainComponent::MainComponent()
     };
     arrangement_->onLaneLayoutChanged = syncTrackHeaders;
     addChildComponent(instrumentalAnalysis_);
+    appCore_.onAutoKeyTracks = [this](juce::Component& anchor,int key) { openLiveTuneTracks(anchor,key); };
+    instrumentalAnalysis_.setupTracks = appCore_.onAutoKeyTracks;
     instrumentalAnalysis_.sendKey = [this](int key) { return appCore_.sendAutoKey(key); };
     instrumentalAnalysis_.applyKey = [this](int key) { appCore_.applyDetectedKey(key); };
     instrumentalAnalysis_.applyTempo = [this](double bpm) { appCore_.applyDetectedTempo(bpm); };
@@ -7873,6 +7876,61 @@ void MainComponent::trackAdded(DAW::Track*)
     cableOverlay_.repaint();
 }
 
+void MainComponent::openLiveTuneTracks(juce::Component& anchor,int key)
+{
+    if (key<0 || key>=24) return;
+    using Panel=APEX::AutoKey::LiveTuneTracksPanel;
+    std::vector<Panel::Row> rows;
+    auto& tracks=appCore_.getTrackManager();
+    for (int i=0;i<tracks.getNumTracks();++i) {
+        auto* t=tracks.getTrack(i);
+        if (t && !t->isMaster() && t->getRole()==DAW::TrackRole::Audio)
+            rows.push_back({t->getID(),t->getName()});
+    }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    auto panel=std::make_unique<Panel>(rows,[safe,key](juce::StringArray ids,int count) {
+        if (!safe) return;
+        auto& app=safe->appCore_;
+        auto& manager=app.getProjectManager();
+        const auto before=manager.buildState();
+        auto& tracks=app.getTrackManager();
+        juce::String error;
+        int completed=0;
+        for (const auto& id:ids) {
+            if (app.tuneTrack(id,key,error)) ++completed;
+            else if (error.isEmpty()) error="A selected track is no longer available.";
+        }
+        int suffix=1;
+        juce::StringArray names;
+        if (count>0)
+            for (int i=0;i<tracks.getNumTracks();++i)
+                if (auto* t=tracks.getTrack(i)) names.add(t->getName());
+        for (int i=0;i<count;++i) {
+            juce::String name;
+            do { name="Vocal "+juce::String(suffix++); } while (names.contains(name,true));
+            auto* t=tracks.createTrack(name);
+            if (!t) {error="Could not create another track.";break;}
+            if (!app.tuneTrack(t->getID(),key,error)) {
+                const auto id=t->getID(); tracks.deleteTrack(id);break;
+            }
+            ++completed;
+        }
+        if (completed>0) {
+            DAW::CommandManager::getInstance().execute(std::make_unique<ProjectTopologyStateCommand>(
+                manager,before,manager.buildState(),"Set up Live Tune tracks",true));
+            app.markProjectDirty("live_tune_tracks");
+        }
+        DAW::UI::ApexMessageDialog::show(*safe,"Live Tune",juce::String(completed)
+            +(completed==1?" track tuned to ":" tracks tuned to ")+DAW::projectKeyName(key)
+            +(error.isEmpty()?juce::String{}:"\n"+error));
+    });
+    auto* root=anchor.getTopLevelComponent();
+    if (!root) return;
+    panel->setSize(juce::jlimit(160,370,root->getWidth()-32),juce::jlimit(145,360,root->getHeight()-60));
+    auto& popup=juce::CallOutBox::launchAsynchronously(std::move(panel),root->getLocalArea(&anchor,anchor.getLocalBounds()),root);
+    popup.setDismissalMouseClicksAreAlwaysConsumed(true);
+}
+
 void MainComponent::importLinkOnTrack(const juce::URL& url, const DAW::TrackID& id)
 {
     if (!arrangement_ || !appCore_.getTrackManager().getTrack(id)) return;
@@ -8933,6 +8991,7 @@ void MainComponent::enableAndroidGpuPresentation()
 
 MainComponent::~MainComponent()
 {
+    appCore_.onAutoKeyTracks = {};
     projectDocumentWorkers_.removeAllJobs(true, -1);
     removeMouseListener(&mixerWidthGesture_);
     if (trackList_) trackList_->onRowsRebuilt = {};
@@ -10000,7 +10059,7 @@ void MainComponent::resized()
 {
     const auto cardArea = getLocalBounds().reduced(8);
     linkAudio_.setBounds(cardArea.withSizeKeepingCentre(juce::jmin(480,cardArea.getWidth()),juce::jmin(240,cardArea.getHeight())));
-    instrumentalAnalysis_.setBounds(cardArea.withSizeKeepingCentre(juce::jmin(440,cardArea.getWidth()),juce::jmin(160,cardArea.getHeight())));
+    instrumentalAnalysis_.setBounds(cardArea.withSizeKeepingCentre(juce::jmin(440,cardArea.getWidth()),juce::jmin(210,cardArea.getHeight())));
    #if JUCE_ANDROID || JUCE_IOS
     if (createSequenceWindow_)
         createSequenceWindow_->setBounds(getScreenBounds().reduced(8));

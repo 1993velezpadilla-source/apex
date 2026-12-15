@@ -34,7 +34,17 @@ public:
     int result() const {
         if (frames < 96) return -1;
         const double mean = frames / 12.;
-        if (std::count_if(energy.begin(), energy.end(), [mean](double x){return x > .4*mean;}) < 4) return -1;
+        const auto tones=std::count_if(energy.begin(),energy.end(),[mean](double x){return x>.4*mean;});
+        if (tones<3) return -1;
+        // A repeating three-note major or minor chord can carry reliable tonal
+        // evidence in sparse beats. Other three-note collections remain ambiguous.
+        if (tones==3) {
+            bool triad=false;
+            for (int root=0;root<12;++root)
+                if (energy[root]>.4*mean && energy[(root+7)%12]>.4*mean
+                    && (energy[(root+3)%12]>.4*mean || energy[(root+4)%12]>.4*mean)) triad=true;
+            if (!triad) return -1;
+        }
         constexpr double profiles[2][12] = {
             {6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88},
             {6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17}};

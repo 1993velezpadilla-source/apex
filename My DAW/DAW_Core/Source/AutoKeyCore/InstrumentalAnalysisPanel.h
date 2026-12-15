@@ -8,9 +8,12 @@ class InstrumentalAnalysisPanel final : public juce::Component {
 public:
     InstrumentalAnalysisPanel() {
         addAndMakeVisible(result);
-        for (auto* b : {&key,&globalKey,&tempo,&close}) addAndMakeVisible(b);
+        for (auto* b : {&key,&globalKey,&tempo,&close,&tracks}) addAndMakeVisible(b);
         result.setJustificationType(juce::Justification::centred);
         result.setFont(juce::Font(juce::FontOptions(20.f,juce::Font::bold)));
+        tracks.onClick=[this] {
+            if (current && current() && detected.key>=0 && setupTracks) setupTracks(tracks,detected.key);
+        };
         close.onClick=[this]{setVisible(false);};
         key.onClick=[this]{ if (!current || !current()) {setVisible(false);return;} if (sendKey && detected.key>=0) {
             const int n=sendKey(detected.key); key.setButtonText("Sent to "+juce::String(n)+" Live Tune");
@@ -27,7 +30,7 @@ public:
                  juce::ThreadPool& pool, std::function<bool()> stillCurrent) {
         current=stillCurrent;
         const int token=++generation;
-        detected={}; globalKey.setEnabled(false); globalKey.setButtonText("Apply project key"); key.setEnabled(false); tempo.setEnabled(false);
+        detected={}; tracks.setEnabled(false); globalKey.setEnabled(false); globalKey.setButtonText("Apply project key"); key.setEnabled(false); tempo.setEnabled(false);
         key.setButtonText("Send to Live Tune"); tempo.setButtonText("Apply BPM to project");
         result.setText("Analyzing "+name,juce::dontSendNotification);
         setVisible(true); toFront(true);
@@ -37,7 +40,7 @@ public:
             juce::MessageManager::callAsync([safe,token,found,stillCurrent] {
                 if (!safe || safe->generation!=token) return;
                 if (!stillCurrent()) {safe->setVisible(false);return;}
-                safe->detected=found;
+                safe->detected=found; safe->tracks.setEnabled(found.key>=0 && bool(safe->setupTracks));
                 auto text=found.key<0 ? juce::String("Key uncertain")
                     : Panel::noteName(found.key%12)+(found.key<12?" major":" minor");
                 text+="   /   "; text+=found.bpm>0 ? juce::String(found.bpm,0)+" BPM" : juce::String("BPM uncertain");
@@ -54,17 +57,19 @@ public:
     void resized() override {
         auto r=getLocalBounds().reduced(12);close.setBounds(r.removeFromTop(28).removeFromRight(42));
         auto buttons=r.removeFromBottom(44);
+        tracks.setBounds(r.removeFromBottom(38).reduced(1,1));
         const auto width=buttons.getWidth()/3;
         key.setBounds(buttons.removeFromLeft(width).reduced(1,0));
         globalKey.setBounds(buttons.removeFromLeft(width).reduced(1,0));
         tempo.setBounds(buttons.reduced(2,0));result.setBounds(r);
     }
+    std::function<void(juce::Component&,int)> setupTracks;
     std::function<int(int)> sendKey;
     std::function<void(int)> applyKey;
     std::function<void(double)> applyTempo;
 private:
     std::function<bool()> current;
     int generation=0; FileEstimate detected; juce::Label result;
-    juce::TextButton key{"Live Tune"},globalKey{"Apply project key"},tempo{"Apply BPM to project"},close{"X"};
+    juce::TextButton tracks{"Set up Live Tune on tracks..."},key{"Live Tune"},globalKey{"Apply project key"},tempo{"Apply BPM to project"},close{"X"};
 };
 }

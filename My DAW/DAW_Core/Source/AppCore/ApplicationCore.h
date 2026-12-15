@@ -86,6 +86,8 @@ public:
     void applyDetectedKey(int index);
     void applyDetectedTempo(double bpm);
     int sendAutoKey(int tonality);
+    std::function<void(juce::Component&,int)> onAutoKeyTracks;
+    bool tuneTrack(const TrackID&, int tonality, juce::String& error);
     TransportController& getTransport() { return *transport_; }
     const TransportController& getTransport() const { return *transport_; }
     TrackManager& getTrackManager() { return *trackManager_; }

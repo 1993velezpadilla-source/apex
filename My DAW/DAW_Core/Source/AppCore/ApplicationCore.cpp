@@ -328,7 +328,8 @@ namespace
 ApplicationCore::ApplicationCore()
     : pluginScanner_([this](int tonality) { return sendAutoKey(tonality); },
                      [this](double bpm) { applyDetectedTempo(bpm); },
-                     [this](int key) { applyDetectedKey(key); })
+                     [this](int key) { applyDetectedKey(key); },
+                     [this](juce::Component& anchor,int key) { if(onAutoKeyTracks) onAutoKeyTracks(anchor,key); })
 {
 }
 
@@ -345,6 +346,30 @@ void ApplicationCore::applyDetectedTempo(double bpm)
     if (!transport_ || !std::isfinite(bpm) || bpm < 20 || bpm > 999) return;
     transport_->setTempo(bpm);
     markProjectDirty("detected_tempo");
+}
+
+bool ApplicationCore::tuneTrack(const TrackID& id, int key, juce::String& error)
+{
+    auto* track=trackManager_ ? trackManager_->getTrack(id) : nullptr;
+    if (!track || track->getRole()!=TrackRole::Audio || track->isMaster() || key<0 || key>=24)
+        return false;
+    auto* chain=getPluginChain(id);
+    using LiveTune = apex::v3::native::Processor;
+    bool found=false;
+    for (int i=0;i<chain->getNumSlots();++i)
+        if (auto* slot=chain->getSlot(i))
+            if (auto* tune=dynamic_cast<LiveTune*>(slot->getProcessor())) {
+                tune->applyAutoKey(key); found=true;
+            }
+    if (found) return true;
+    juce::PluginDescription desc;
+    LiveTune::describe(desc);
+    const int i=chain->appendPlugin(desc,pluginScanner_.getFormatManager(),error);
+    if (i<0) return false;
+    auto* tune=dynamic_cast<LiveTune*>(chain->getSlot(i)->getProcessor());
+    if (!tune) { chain->removePlugin(i); error="Could not initialize Live Tune."; return false; }
+    tune->applyAutoKey(key);
+    return true;
 }
 
 int ApplicationCore::sendAutoKey(int tonality)

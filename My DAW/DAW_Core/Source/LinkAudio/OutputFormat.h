@@ -29,8 +29,8 @@ inline juce::File outputFile(const juce::File& folder,Format format) {
 }
 inline juce::StringArray encoderArguments(const juce::File& folder, Format format) {
     const auto& spec=info(format);
-    juce::StringArray args{"-nostdin","-loglevel","error","-i",folder.getChildFile("source.media").getFullPathName(),
-                           "-map","0:a:0","-vn","-codec:a",spec.encoder};
+    juce::StringArray args{"-nostdin","-hide_banner","-loglevel","info","-i",folder.getChildFile("source.media").getFullPathName(),
+                           "-progress",folder.getChildFile("encode.progress").getFullPathName(),"-nostats","-map","0:a:0","-vn","-codec:a",spec.encoder};
     if (*spec.option) args.addArray({spec.option,spec.value});
     args.add(outputFile(folder,format).getFullPathName());
     return args;

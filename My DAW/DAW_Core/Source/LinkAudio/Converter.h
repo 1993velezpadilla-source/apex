@@ -1,5 +1,6 @@
 #pragma once
-#include "OutputFormat.h"
+#include "ConversionProgress.h"
+#include <thread>
 
 #if JUCE_ANDROID
 #include <jni.h>
@@ -40,22 +41,53 @@ inline juce::String convert(const juce::String& link,const juce::File& folder,Fo
         auto bundled=tools.getChildFile(name);
         return bundled.existsAsFile()?bundled.getFullPathName():name;
     };
-    const auto run=[](const juce::StringArray& args) {
+    const auto run=[](const juce::StringArray& args,auto onLine) {
         juce::ChildProcess process;
-        if (!process.start(args,0)) return false;
-        if (!process.waitForProcessToFinish(30*60*1000)) {process.kill();return false;}
-        return process.getExitCode()==0;
+        if (!process.start(args,juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr)) return false;
+        std::thread drain([&] {
+            char bytes[2048]; std::string pending;
+            for (int n; (n=process.readProcessOutput(bytes,sizeof(bytes)))>0;) {
+                pending.append(bytes,size_t(n));
+                size_t end;
+                while ((end=pending.find('\n'))!=std::string::npos) {
+                    onLine(juce::String::fromUTF8(pending.data(),int(end)).trim());
+                    pending.erase(0,end+1);
+                }
+                if (pending.size()>65536) pending.clear();
+            }
+        });
+        const bool finished=process.waitForProcessToFinish(30*60*1000);
+        if (!finished) process.kill();
+        drain.join();
+        return finished && process.getExitCode()==0;
     };
     const auto source=folder.getChildFile("source.media").getFullPathName();
     juce::StringArray extract {program("yt-dlp"),"--ignore-config","--no-playlist","--socket-timeout","25",
-        "--retries","2","--no-progress","-f","bestaudio/best","-o",source};
+        "--retries","2","-N","4","--no-simulate","--print-to-file",metadataTemplate,
+        folder.getChildFile("media.json").getFullPathName(),"-f","bestaudio/best","-o",source};
     const auto deno=program("deno");
     if (juce::File::isAbsolutePath(deno)) extract.addArray({"--js-runtimes","deno:"+deno});
     extract.addArray({"--",link});
-    if (!run(extract)) return "Could not download audio. Check the link and connection.";
+    extract.insert(1,"--newline");
+    extract.insert(1,"download:APEXDL %(progress._percent_str)s");
+    extract.insert(1,"--progress-template");
+    extract.insert(1,"--progress");
+    if (!run(extract,[&](const juce::String& line) {
+            if (line.startsWith("APEXDL ") && line.endsWithChar('%'))
+                folder.getChildFile("download.pct").replaceWithText(line.substring(7).trim());
+        })) return "Could not download audio. Check the link and connection.";
     auto arguments=encoderArguments(folder,format);
+    auto codec=readMetadata(folder).getProperty("acodec","").toString();
+    if ((format==Format::mp3 && codec=="mp3") || ((format==Format::m4a || format==Format::aac) && (codec=="aac" || codec.startsWith("mp4a.40.")))
+        || (format==Format::opus && codec=="opus") || (format==Format::ogg && codec=="vorbis") || (format==Format::flac && codec=="flac")) {
+        const int encoder=arguments.indexOf("-codec:a")+1;
+        arguments.set(encoder,"copy");
+        if (*info(format).option) arguments.removeRange(encoder+1,2);
+    }
     arguments.insert(0,program("ffmpeg"));
-    if (!run(arguments)) return "Could not encode the audio as "+juce::String(info(format).label)+".";
+    if (!run(arguments,[&](const juce::String& line) {
+            if (line.startsWith("Duration:")) folder.getChildFile("encode.log").replaceWithText(line);
+        })) return "Could not encode the audio as "+juce::String(info(format).label)+".";
     return {};
    #endif
 }

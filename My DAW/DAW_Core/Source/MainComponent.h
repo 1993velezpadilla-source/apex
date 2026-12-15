@@ -221,6 +221,7 @@ private:
     APEX::AutoKey::InstrumentalAnalysisPanel instrumentalAnalysis_;
     DAW::LinkAudioPanel linkAudio_;
     void chooseLinkTrack(juce::URL);
+    void openLiveTuneTracks(juce::Component&, int key);
     void importLinkOnTrack(const juce::URL&, const DAW::TrackID&);
     std::unique_ptr<DAW::QuickWorkflowCore> quickWorkflow_;
     void openQuickWorkflow(DAW::QuickWorkflowTab tab = DAW::QuickWorkflowTab::QuickTrack,

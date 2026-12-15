@@ -2,22 +2,16 @@
 #include "KeyEstimate.h"
 #include "BeatEstimate.h"
 #include <JuceHeader.h>
-#include "../ThirdParty/signalsmith-linear/fft.h"
+#include "../AnalysisCore/ApexSpectrumAnalyzerCore.h"
 
 namespace APEX::AutoKey {
 struct FileEstimate { int key=-1; double bpm=0; };
 inline FileEstimate analyzeInstrumental(const juce::AudioBuffer<float>& pcm, double rate) {
     if (rate < 1000 || pcm.getNumChannels()==0) return {};
-    constexpr int size=4096, hop=2048;
-    signalsmith::linear::RealFFT<float> fft(size);
-    std::array<float,size> window{}, time{};
-    std::array<std::complex<float>,size/2> bins{};
-    std::array<float,size/2> spectrum{};
-    for (int i=0;i<size;++i)
-        window[i]=.5f-.5f*std::cos(juce::MathConstants<float>::twoPi*i/(size-1));
-    KeyEstimate key;
-    // Sample three passages so quiet intros and breakdowns do not dominate.
-    const int length=pcm.getNumSamples(), span=std::min(length/3, int(rate*24));
+    using Spectrum = APEX::Analysis::SpectrumAnalyzerCore;
+    constexpr int size = Spectrum::kFftSize, hop = size / 4;
+    auto analyzer = std::make_unique<Spectrum>();
+    const int length = pcm.getNumSamples(), span = std::min(length/3, int(rate*24));
     const float* left=pcm.getReadPointer(0);
     const float* right=pcm.getReadPointer(pcm.getNumChannels()-1);
     std::array<double,3> votes{};
@@ -26,19 +20,43 @@ inline FileEstimate analyzeInstrumental(const juce::AudioBuffer<float>& pcm, dou
         BeatEstimate beat;
         beat.push(left+start,right+start,span,rate);
         votes[k]=beat.result();
-        for (int p=start;p+size<=start+span;p+=hop) {
-            for (int i=0;i<size;++i) time[i]=window[i]*left[p+i];
-            fft.fft(time.data(),bins.data());
-            for (int i=0;i<size/2;++i) spectrum[i]=std::abs(bins[i]);
-            if (left!=right) {
-                for (int i=0;i<size;++i) time[i]=window[i]*right[p+i];
-                fft.fft(time.data(),bins.data());
-            }
-            for (int i=0;i<size/2;++i)
-                spectrum[i]=juce::Decibels::gainToDecibels((spectrum[i]+std::abs(bins[i]))/(2*size),-100.f);
-            key.addSpectrum(spectrum.data(),size/2,float(rate/size));
-        }
     }
+    // Listen in time order just like the editor. Vote on stable listening windows
+    // so an intro, breakdown or key change does not cancel the rest of the song.
+    KeyEstimate overall, passage;
+    std::array<int,24> support{};
+    int previous = -1, stability = 0;
+    const int maxFrames = 24 * 120;
+    // Cover long songs in contiguous excerpts, keeping the analyzer cadence intact.
+    const int section = std::min(length / 6, std::max(size, (maxFrames / 6) * hop));
+    auto listen = [&](int start, int end) {
+        passage = {}; previous = -1; stability = 0;
+        for (int pos=start;pos+size<=end;pos+=hop) {
+            const auto* db=analyzer->analyzeFileWindow(left+pos,right+pos,pos==start);
+            const float binHz=static_cast<float>(rate/size);
+            KeyEstimate frame;
+            frame.addSpectrum(db,Spectrum::kSpectrumBins,binHz);
+            overall.frames+=frame.frames; passage.frames+=frame.frames;
+            for (size_t i=0;i<frame.energy.size();++i) {
+                overall.energy[i]+=frame.energy[i];
+                passage.energy[i]+=frame.energy[i];
+            }
+            int k=passage.result();
+            if (k!=previous) { previous=k; stability=0; }
+            if (k>=0 && ++stability==24) {
+                ++support[size_t(k)]; passage={}; previous=-1; stability=0;
+            }
+        }
+    };
+    if (length<=maxFrames*hop) listen(0,length);
+    else for (int i=0;i<6;++i) {
+        const int start=int(int64_t(length-section)*i/5);
+        listen(start,start+section);
+    }
+    int key=overall.result();
+    const int winner=int(std::max_element(support.begin(),support.end())-support.begin());
+    const int wins=support[size_t(winner)];
+    if (key<0 && wins>0 && std::count(support.begin(),support.end(),wins)==1) key=winner;
     double bpm=0; int best=0;
     for (double v:votes) if (v>0) {
         int support=0;
@@ -48,6 +66,6 @@ inline FileEstimate analyzeInstrumental(const juce::AudioBuffer<float>& pcm, dou
     if (bpm==0 && length < rate*18) {
         BeatEstimate beat;beat.push(left,right,length,rate);bpm=beat.result();
     }
-    return {key.result(),bpm};
+    return {key,bpm};
 }
 }

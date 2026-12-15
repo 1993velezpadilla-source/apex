@@ -24,12 +24,13 @@ inline bool matches(const juce::PluginDescription& d) {
 }
 using ApplyKey = std::function<void(int)>;
 using ApplyTempo = std::function<void(double)>;
+using TrackSetup = std::function<void(juce::Component&, int)>;
 using Send = std::function<int(int)>;
 class Processor final : public juce::AudioPluginInstance {
 public:
-    explicit Processor(Send target = {}, ApplyTempo tempo = {}, ApplyKey project = {}) : AudioPluginInstance(BusesProperties()
+    explicit Processor(Send target = {}, ApplyTempo tempo = {}, ApplyKey project = {}, TrackSetup tracks = {}) : AudioPluginInstance(BusesProperties()
         .withInput("Input",juce::AudioChannelSet::stereo(),true)
-        .withOutput("Output",juce::AudioChannelSet::stereo(),true)), send(std::move(target)), applyTempo(std::move(tempo)), applyKey(std::move(project)) {}
+        .withOutput("Output",juce::AudioChannelSet::stereo(),true)), send(std::move(target)), applyTempo(std::move(tempo)), applyKey(std::move(project)), setupTracks(std::move(tracks)) {}
     const juce::String getName() const override { return "APEX Auto Key"; }
     void fillInPluginDescription(juce::PluginDescription& d) const override { d = description(); }
     bool isBusesLayoutSupported(const BusesLayout& b) const override {
@@ -74,6 +75,7 @@ public:
     const Send send;
     const ApplyTempo applyTempo;
     const ApplyKey applyKey;
+    const TrackSetup setupTracks;
 };
 
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
@@ -81,6 +83,9 @@ public:
     explicit Editor(Processor& processor) : AudioProcessorEditor(&processor), p(processor) {
 
         setOpaque(true);
+        tracks.setButtonText("Tune tracks...");
+        tracks.onClick=[this] { if (p.setupTracks && p.key.load()>=0) p.setupTracks(tracks,p.key.load()); };
+        tracks.setEnabled(p.key.load()>=0); if (p.setupTracks) addAndMakeVisible(tracks);
         listen.setButtonText("Listen again");
         apply.setButtonText("Send to Live Tune");
         listen.onClick = [this]{ startListening(); };
@@ -133,7 +138,8 @@ public:
         if (twoRows) second.removeFromTop(2);
         listen.setBounds(first.removeFromLeft(first.getWidth()/2).reduced(2,0)); apply.setBounds(first.reduced(2,0));
         projectKey.setBounds(second.removeFromLeft(second.getWidth()/2).reduced(2,0)); tempo.setBounds(second.reduced(2,0));
-        message=r.removeFromBottom(compact?19:28);
+        message=r.removeFromBottom(tracks.isVisible()?44:(compact?19:28));
+        if (tracks.isVisible()) tracks.setBounds(message.removeFromRight(100));
         keyboard=r.removeFromBottom(juce::jlimit(43,92,r.getHeight()/3));
         r.removeFromBottom(compact?5:8);
         panel=r;
@@ -207,7 +213,7 @@ private:
         beat={}; checkedBins=0; tempoDrops=p.tempoAudio.dropCount();
         p.bpm.store(0); tempo.setEnabled(false); p.captureTempo.store(true);
         estimate={}; candidate=-1; stable=0; lastFrame=-1;
-        p.key.store(-1); apply.setEnabled(false); projectKey.setEnabled(false);
+        p.key.store(-1); tracks.setEnabled(false); apply.setEnabled(false); projectKey.setEnabled(false);
         status="Play a section with chords or melody";
         p.analyzer.setTapMode(Analysis::SpectrumTapMode::Pre);
         startTimerHz(24); repaint();
@@ -242,11 +248,12 @@ private:
             if (p.analyzer.getTapMode()!=Analysis::SpectrumTapMode::Closed)
                 p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed);
             if (!apply.isEnabled() && !projectKey.isEnabled()) status="Detected key and scale";
-             apply.setEnabled(bool(p.send)); projectKey.setEnabled(bool(p.applyKey));
+             tracks.setEnabled(bool(p.setupTracks)); apply.setEnabled(bool(p.send)); projectKey.setEnabled(bool(p.applyKey));
             repaint();
         } else repaint(panel);
     }
     Processor& p;
+    juce::TextButton tracks;
     Panel::Button listen{false},apply{true},tempo{true},projectKey{true};
     BeatEstimate beat;
     std::array<float,Analysis::SpectrumFifo::kCapacity> left{},right{};

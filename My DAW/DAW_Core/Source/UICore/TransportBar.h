@@ -21,11 +21,13 @@ namespace DAW {
 // ─── TempoDisplay ──────────────────────────────────────────────────────────
 // LED-style BPM readout — drag vertically or scroll wheel to change,
 // double click or double tap for exact entry and tap tempo
-class TempoDisplay : public juce::Component
+class TempoDisplay : public juce::Component, private TransportController::Listener
 {
 public:
     explicit TempoDisplay(TransportController& transport)
-        : transport_(transport) { setSize(140, 44); }
+        : transport_(transport) { transport_.addListener(this); setSize(140, 44); }
+    ~TempoDisplay() override { transport_.removeListener(this); }
+    void tempoChanged(double) override { repaint(); }
 
     void setShowLabel(bool shouldShow) { showLabel_ = shouldShow; repaint(); }
     void setCompactPhoneStyle(bool compact) { if (compactPhone_ != compact) { compactPhone_ = compact; repaint(); } }

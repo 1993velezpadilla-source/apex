@@ -69,17 +69,51 @@ public final class ApexImmersiveActivity extends com.rmsl.juce.JuceActivity {
             request.addOption("--retries", "2");
             request.addOption("-f", "bestaudio/best");
             request.addOption("-o", directory + "/source.media");
-            extractor.execute(request);
+            request.addOption("-N", "4");
+            request.addOption("--newline");
+            request.addOption("--progress");
+            request.addOption("--no-simulate");
+            request.addCommands(java.util.Arrays.asList("--print-to-file",
+                "before_dl:%(.{title,duration,filesize,filesize_approx,acodec})j", directory+"/media.json"));
+            final java.io.File progress = new java.io.File(directory,"download.pct");
+            final int[] lastPct = {-1};
+            extractor.execute(request, null, false, (pct, eta, line) -> {
+                int value = pct.intValue();
+                if (value > lastPct[0]) {
+                    lastPct[0] = value;
+                    try (java.io.FileWriter out = new java.io.FileWriter(progress)) {
+                        out.write(Integer.toString(value));
+                    } catch (java.io.IOException ignored) { }
+                }
+                return kotlin.Unit.INSTANCE;
+            });
 
             java.util.ArrayList<String> command = new java.util.ArrayList<>();
             command.add(new java.io.File(getApplicationInfo().nativeLibraryDir, "libffmpeg.so").getAbsolutePath());
             java.util.Collections.addAll(command, encoderArguments);
+            int codecIndex=command.indexOf("-codec:a")+1;
+            if (codecIndex>0) {
+                java.io.File metadata=new java.io.File(directory,"media.json");
+                if (metadata.isFile()) {
+                    String json=new String(java.nio.file.Files.readAllBytes(metadata.toPath()),java.nio.charset.StandardCharsets.UTF_8);
+                    String codec=new org.json.JSONObject(json).optString("acodec");
+                    String requested=command.get(codecIndex);
+                    if ((requested.equals("libmp3lame") && codec.equals("mp3"))
+                            || (requested.equals("libopus") && codec.equals("opus"))
+                            || (requested.equals("libvorbis") && codec.equals("vorbis"))
+                            || (requested.equals("aac") && (codec.equals("aac") || codec.startsWith("mp4a.40.")))
+                            || (requested.equals("flac") && codec.equals("flac"))) {
+                        command.set(codecIndex,"copy");
+                        if (command.size()>codecIndex+3) {command.remove(codecIndex+1);command.remove(codecIndex+1);}
+                    }
+                }
+            }
             ProcessBuilder encoder = new ProcessBuilder(command);
             java.io.File packages = new java.io.File(getNoBackupFilesDir(), "youtubedl-android/packages");
             encoder.environment().put("LD_LIBRARY_PATH", new java.io.File(packages, "ffmpeg/usr/lib").getAbsolutePath()
                     + ":" + new java.io.File(packages, "python/usr/lib").getAbsolutePath());
             encoder.redirectErrorStream(true);
-            encoder.redirectOutput(new java.io.File("/dev/null"));
+            encoder.redirectOutput(new java.io.File(directory,"encode.log"));
             Process process = encoder.start();
             if (!process.waitFor(30, java.util.concurrent.TimeUnit.MINUTES)) {
                 process.destroyForcibly();

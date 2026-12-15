@@ -2,10 +2,10 @@
 #include <JuceHeader.h>
 #include "../ProjectCore/ProjectDocumentIO.h"
 #include "../UICore/ApexSelectionSheet.h"
-#include "OutputFormat.h"
+#include "ConversionProgress.h"
 
 namespace DAW {
-class LinkAudioPanel final : public juce::Component {
+class LinkAudioPanel final : public juce::Component, private juce::Timer {
 public:
     LinkAudioPanel() : progress(progressValue) {
         addAndMakeVisible(input);
@@ -15,13 +15,13 @@ public:
         formatChoice.setSelectedId(1,juce::dontSendNotification);
         input.setTextToShowWhenEmpty("Paste a media link",juce::Colours::grey);
         for (auto* b:{&generate,&download,&add,&close}) addAndMakeVisible(b);
-        addAndMakeVisible(status); addChildComponent(progress);
+        addAndMakeVisible(status); addChildComponent(progress); progress.setPercentageDisplay(false);
         status.setJustificationType(juce::Justification::centredLeft);
         close.onClick=[this]{ setVisible(false); };
         generate.onClick=[this]{ begin(); };
         download.onClick=[this]{ save(); };
         add.onClick=[this]{ if(onAdd && !saved.isEmpty()) onAdd(saved); };
-        input.onTextChange=[this]{ source.reset();saved={};status.setText({},juce::dontSendNotification);refresh(false); };
+        input.onTextChange=[this]{ source.reset();active.reset();progressValue=0;saved={};status.setText({},juce::dontSendNotification);refresh(false); };
         formatChoice.onChange=input.onTextChange;
         refresh(false);
     }
@@ -49,14 +49,24 @@ private:
         juce::File folder=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("apex-link-audio-"+juce::Uuid().toString());
         explicit Workspace(LinkAudio::Format selected):format(selected) {}
         LinkAudio::Format format;
-        juce::File file() const {return LinkAudio::outputFile(folder,format);}
+        juce::File named;
+        juce::File file() const {return named.existsAsFile()?named:LinkAudio::outputFile(folder,format);}
+        bool nameOutput() {
+            auto original=LinkAudio::outputFile(folder,format);
+            if (!original.existsAsFile() || original.getSize()<=0) return false;
+            auto title=LinkAudio::readMetadata(folder).getProperty("title","").toString();
+            auto target=folder.getChildFile("export").getChildFile(LinkAudio::suggestedName(title,format));
+            if (target.getParentDirectory().createDirectory().failed() || !original.moveFileTo(target)) return false;
+            named=target;
+            return true;
+        }
         ~Workspace(){folder.deleteRecursively();}
     };
     void refresh(bool busy) {
         input.setEnabled(!busy);formatChoice.setEnabled(!busy);
         generate.setEnabled(!busy && input.getText().trim().isNotEmpty());
         download.setEnabled(!busy && source!=nullptr); add.setEnabled(!busy && !saved.isEmpty());
-        progress.setVisible(busy);
+        progress.setVisible(busy || source!=nullptr);
     }
     void begin() {
         const auto link=input.getText().trim();
@@ -66,15 +76,17 @@ private:
         }
         if (!converter) return;
         saved={};source.reset();refresh(true);
-        status.setText("Downloading and converting on this device…",juce::dontSendNotification);
+        status.setText("Reading media link",juce::dontSendNotification);
         SafePointer<LinkAudioPanel> safe(this);
         auto task=std::make_shared<Workspace>(LinkAudio::Format(formatChoice.getSelectedId()-1));
+        active=task; telemetry={}; progressValue=0; startTimerHz(5);
         workers.addJob([safe,task,link,convert=converter] {
             auto error=convert(link,task->folder,task->format);
-            if (error.isEmpty() && task->file().getSize()<=0) error="The media did not produce an audio file.";
+            if (error.isEmpty() && !task->nameOutput()) error="The media did not produce an audio file.";
             juce::MessageManager::callAsync([safe,task,error] {
                 if (!safe) return;
-                if (error.isEmpty()) safe->source=task;
+                safe->stopTimer(); safe->active.reset();
+                if (error.isEmpty()) {safe->source=task;safe->progressValue=1.0;}
                 safe->status.setText(error.isEmpty()?juce::String(LinkAudio::info(task->format).label)+" ready to save.":error,juce::dontSendNotification);
                 safe->refresh(false);
             });
@@ -96,7 +108,7 @@ private:
             if (!safe) return;
             auto destination=dialog.getURLResult();
             if (destination.isEmpty()) {safe->refresh(false);return;}
-            safe->status.setText("Saving audio…",juce::dontSendNotification);
+            safe->status.setText("Saving audio...",juce::dontSendNotification);
             safe->workers.addJob([safe,task,destination] {
                 juce::String error;
                #if JUCE_IOS
@@ -117,7 +129,15 @@ private:
     UI::ApexChoiceBox formatChoice;
     juce::TextEditor input;juce::Label status;
     juce::TextButton generate{"Generate"},download{"Download"},add{"Add to project"},close{"X"};
-    double progressValue=-1;juce::ProgressBar progress;
+    void timerCallback() override {
+        if (!active) return;
+        telemetry.update(active->folder);
+        progressValue=telemetry.value;
+        status.setText(telemetry.status+"  "+juce::String(int(100*progressValue))+"%",juce::dontSendNotification);
+    }
+    LinkAudio::ConversionProgress telemetry;
+    std::shared_ptr<Workspace> active;
+    double progressValue=0;juce::ProgressBar progress;
     juce::URL saved;
     std::shared_ptr<Workspace> source;
     juce::ThreadPool workers{1};

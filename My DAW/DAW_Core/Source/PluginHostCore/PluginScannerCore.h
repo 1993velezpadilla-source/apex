@@ -30,8 +30,8 @@ namespace DAW {
 class PluginScannerCore
 {
 public:
-    explicit PluginScannerCore(APEX::AutoKey::Send send = {}, APEX::AutoKey::ApplyTempo tempo = {}, APEX::AutoKey::ApplyKey key = {})
-        : formats_(std::move(send),std::move(tempo),std::move(key)), coordinator_(paths_, formats_, cache_, failureStore_, browserFeed_, knownPlugins_)
+    explicit PluginScannerCore(APEX::AutoKey::Send send = {}, APEX::AutoKey::ApplyTempo tempo = {}, APEX::AutoKey::ApplyKey key = {}, APEX::AutoKey::TrackSetup tracks = {})
+        : formats_(std::move(send),std::move(tempo),std::move(key),std::move(tracks)), coordinator_(paths_, formats_, cache_, failureStore_, browserFeed_, knownPlugins_)
     {
         auto cacheFile = PluginCacheCore::getDefaultFile();
         auto failureFile = PluginScanFailureStoreCore::getDefaultFile();

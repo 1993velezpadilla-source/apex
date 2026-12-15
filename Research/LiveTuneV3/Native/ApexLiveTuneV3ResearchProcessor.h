@@ -29,8 +29,9 @@ public:
         noteMask=state.getRawParameterValue("noteMask");
     }
     const juce::String getName() const override {return "APEX Live Tune V3 (Research)";}
-    void fillInPluginDescription(juce::PluginDescription& d) const override {
-        d.name=d.descriptiveName=getName();
+    void fillInPluginDescription(juce::PluginDescription& d) const override { describe(d); }
+    static void describe(juce::PluginDescription& d) {
+        d.name=d.descriptiveName="APEX Live Tune V3 (Research)";
         d.fileOrIdentifier=identifier;d.pluginFormatName="APEX Native";
         d.manufacturerName="APEX";d.category="Pitch Shift";d.version="0.3.0-research";
         d.uniqueId=d.deprecatedUid=uniqueId;d.isInstrument=false;

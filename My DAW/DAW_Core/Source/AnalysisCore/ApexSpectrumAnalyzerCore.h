@@ -279,6 +279,16 @@ public:
             worker_.startThread (juce::Thread::Priority::low);
     }
 
+    // Synchronous input for an isolated file-analysis instance. It owns the same
+    // FFT, calibration, stereo power and smoothing as a live pre-FX snapshot.
+    const float* analyzeFileWindow(const float* left, const float* right, bool reset) noexcept
+    {
+        jassert(getTapMode() == SpectrumTapMode::Closed);
+        if (reset) preSmoothingInitialised_ = false;
+        computeSpectrum(left, right, kFftSize, candidatePreDb_.data(), preSmoothed_, preSmoothingInitialised_);
+        return candidatePreDb_.data();
+    }
+
     SpectrumTapMode getTapMode() const noexcept
     {
         return static_cast<SpectrumTapMode> (
