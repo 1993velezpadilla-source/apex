@@ -1,0 +1,169 @@
+"""Open full six-source projects via Android DocumentsUI after process death."""
+import argparse
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+
+
+def adb(*args, binary=False):
+    data = subprocess.check_output(["adb", *args], timeout=45)
+    return data if binary else data.decode(errors="replace").strip()
+
+
+def screenshot(path):
+    data = adb("exec-out", "screencap", "-p", binary=True)
+    path.write_bytes(data)
+    return struct.unpack(">II", data[16:24])
+
+
+def wait(check, seconds, description):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        result = check()
+        if result:
+            return result
+        time.sleep(0.25)
+    raise RuntimeError("Timed out waiting for " + description)
+
+
+def nodes():
+    adb("shell", "uiautomator", "dump", "/sdcard/apex-cold-window.xml")
+    try:
+        return list(ET.fromstring(adb("shell", "cat", "/sdcard/apex-cold-window.xml")).iter("node"))
+    except ET.ParseError:
+        return []
+
+
+def tap_node(rows, label):
+    for node in rows:
+        fields = [node.get(key, "").casefold() for key in ("text", "content-desc", "resource-id")]
+        if label.casefold() in fields:
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+            adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+            return True
+    return False
+
+
+def make_inputs(folder, package):
+    state = ET.Element("DAWProject", version="10", name="Cold session", projectSampleRate="48000")
+    tracks = ET.SubElement(state, "Tracks")
+    for i in range(10):
+        ET.SubElement(tracks, "Track", id=f"TRK_{i+1}", name=f"Track {i+1}")
+    ET.SubElement(ET.SubElement(tracks, "MasterTrack"), "Track", id="MASTER", name="Master")
+    clips = ET.SubElement(state, "Clips")
+    manifest = ET.Element("APEXPackage", version="1")
+    external = f"/sdcard/Android/data/{package}/files/cold-media"
+    adb("shell", "mkdir", "-p", external)
+    with zipfile.ZipFile(folder/"ColdTransfer.apexzip", "w") as archive:
+        for i in range(6):
+            name = f"tone-{i}." + ("mp3" if i < 2 else "m4a")
+            file = folder/name
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                            f"sine=frequency={180+i*40}:sample_rate=48000:duration=128",
+                            "-ac", "1", "-b:a", "64k", str(file)], check=True)
+            adb("push", str(file), external+"/"+name)
+            path = f"Media/{i}/{name}"
+            ET.SubElement(clips, "AudioClip", id=f"CLP_{i+1}", trackID=f"TRK_{i+1}",
+                          name=name, sourceFile=external+"/"+name, type="0",
+                          startPosition="0", length=str(128*48000))
+            checksum = 14695981039346656037
+            for b in file.read_bytes():
+                checksum = ((checksum ^ b) * 1099511628211) & 0xffffffffffffffff
+            ET.SubElement(manifest, "Asset", path=path, size=str(file.stat().st_size),
+                          checksum=f"{checksum:x}")
+            archive.write(file, path)
+        ET.ElementTree(state).write(folder/"ColdSession", encoding="utf-8")
+        for i, clip in enumerate(clips):
+            clip.set("sourceFile", f"Media/{i}/{clip.get('name')}")
+        archive.writestr("project.dawproj", ET.tostring(state))
+        archive.writestr("manifest.xml", ET.tostring(manifest))
+    for name in ("ColdSession", "ColdTransfer.apexzip"):
+        adb("push", str(folder/name), "/sdcard/Download/"+name)
+        adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+            "-d", "file:///sdcard/Download/"+name)
+
+
+def choose(name, evidence):
+    # Android accessibility exposes the transparent JUCE Open Project button.
+    # Some emulator images only expose the custom canvas. Its middle action
+    # is Open Project on the portrait startup panel.
+    def open_picker():
+        focus = adb("shell", "dumpsys", "window", "windows")
+        if re.search(r"mCurrentFocus=.*documentsui", focus, re.I):
+            return True
+        row = nodes()
+        if tap_node(row, "Discard Recovery") or tap_node(row, "Open Project"):
+            return False
+        w, h = screenshot(evidence/"startup.png")
+        adb("shell", "input", "tap", str(w//2), str(int(h*.54)))
+        return False
+    wait(open_picker, 65, "real document picker")
+    def navigate():
+        row = nodes()
+        if tap_node(row, name):
+            return True
+        if not tap_node(row, "Downloads"):
+            tap_node(row, "Show roots") or tap_node(row, "Show navigation drawer")
+        return False
+    wait(navigate, 55, name)
+
+
+def projectlog():
+    return adb("logcat", "-d", "-s", "APEX_PROJECT_OPEN:I")
+
+
+def exercise(package, name, evidence):
+    adb("shell", "am", "force-stop", package)
+    adb("shell", "settings", "put", "system", "user_rotation", "0")
+    adb("logcat", "-c")
+    adb("shell", "monkey", "-p", package, "1")
+    time.sleep(4)
+    choose(name, evidence)
+    wait(lambda: "preparing sources=6" in projectlog(), 45, "native media preparation")
+    screenshot(evidence/(name+"-portrait.png"))
+    adb("shell", "settings", "put", "system", "user_rotation", "1")
+    def landscape():
+        w, h = screenshot(evidence/(name+"-landscape.png"))
+        return w > h
+    wait(landscape, 12, "landscape rotation")
+    wait(lambda: "restore=ready tracks=10 clips=6 decoded=6" in projectlog(),
+         180, "all six decoded audio sources and the live project")
+    screenshot(evidence/(name+"-ready.png"))
+    if package in adb("logcat", "-b", "events", "-d", "-s", "am_anr:I"):
+        raise RuntimeError("APEX ANR")
+    print(projectlog(), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--apk", type=Path, required=True)
+    args = parser.parse_args()
+    if adb("shell", "getprop", "ro.kernel.qemu") != "1" and adb("shell", "getprop", "ro.boot.qemu") != "1":
+        raise RuntimeError("This check requires an emulator.")
+    evidence = Path("android-ui-runtime-evidence")
+    evidence.mkdir(exist_ok=True)
+    aapt = Path(os.environ["ANDROID_HOME"])/"build-tools/35.0.0/aapt"
+    badging = subprocess.check_output([aapt, "dump", "badging", args.apk], text=True)
+    package = re.search(r"package: name='([^']+)'", badging)[1]
+    adb("install", "-g", str(args.apk))
+    adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
+    adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+    try:
+        with tempfile.TemporaryDirectory() as temporary:
+            make_inputs(Path(temporary), package)
+            for name in ("ColdSession", "ColdTransfer.apexzip"):
+                exercise(package, name, evidence)
+    finally:
+        (evidence/"logcat.txt").write_text(adb("logcat", "-d"))
+        (evidence/"last-anr.txt").write_text(adb("shell", "dumpsys", "activity", "lastanr"))
+        screenshot(evidence/"final.png")
+
+
+if __name__ == "__main__":
+    main()
