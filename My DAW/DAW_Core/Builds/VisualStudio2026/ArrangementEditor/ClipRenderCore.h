@@ -122,9 +122,6 @@ namespace ArrangementEditor
     // tap on a selected region exposes the same actions as right-click.
     std::function<void(juce::Point<int>, juce::Point<int>)> onTouchContextMenu;
     std::function<void()> onPianoRollClick;
-    // Clicking the pitch/stretch/mode badges toggles the preset curve
-    // (clip pitch/stretch automation lane rows) visibility.
-    std::function<void()> onPresetCurveToggle;
     // Global Free View flag, set by the arrangement view on toggle. Every
     // renderer checks it live on press/drag, so no creation path can miss the
     // wiring and leave a clip editable while the mode is on.
@@ -218,10 +215,6 @@ namespace ArrangementEditor
         std::uint64_t m_touchMenuGestureEpoch = 0; // multi-touch invalidates pending tap
         juce::Point<int> m_touchMenuDownScreen;
         Zone m_hoveredZone  = Zone::None; // under cursor (drives cursor + paint)
-
-        // Drawn pitch/stretch/mode badge area (local coords), refreshed by
-        // drawPitchRateBadges(). Clicking it toggles the preset curve.
-        juce::Rectangle<int> presetBadgeHitArea_;
 
         // Drag state for handle interaction
         double  m_lastEditDeltaSeconds = 0.0;
@@ -324,7 +317,6 @@ namespace ArrangementEditor
         void drawMuteOverlay(juce::Graphics& g);
         void drawLockIcon(juce::Graphics& g);
         void drawClipName(juce::Graphics& g);
-        void drawPitchRateBadges(juce::Graphics& g);
         void drawTimePitchStatus(juce::Graphics& g);
         void drawSelectionHighlight(juce::Graphics& g);
         void drawHoverGlow(juce::Graphics& g);

@@ -3472,14 +3472,6 @@ namespace ArrangementEditor
             }
         };
 
-        rendererPtr->onPresetCurveToggle = [this, clipUuid]()
-        {
-            // The pitch/stretch/mode badges on the clip header double as the
-            // preset-curve visibility toggle.
-            if (auto* clip = m_clipState.findClip(clipUuid))
-                togglePresetCurveVisibility(clip);
-        };
-
         rendererPtr->onTouchContextMenu = [this, clipUuid](juce::Point<int> screenPos,
                                                             juce::Point<int> localPos)
         {

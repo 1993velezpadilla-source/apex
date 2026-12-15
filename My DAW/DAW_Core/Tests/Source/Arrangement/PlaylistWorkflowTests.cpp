@@ -77,6 +77,17 @@ public:
             expectWithinAbsoluteError(clip.getClip()->fadeInLength, 0.0f, 0.000001f);
             // Both trim marks are drawn and respond at the actual clip midpoint.
             const auto image=clip.createComponentSnapshot(clip.getLocalBounds());
+            auto shifted=*clip.getClip();
+            shifted.timePitch.pitchSemitones=12;
+            shifted.timePitch.stretchRatio=1.25;
+            clip.updateClipData(shifted);
+            auto shiftedImage=clip.createComponentSnapshot(clip.getLocalBounds());
+            bool cleanHeader=true;
+            for (int y=1;y<header;++y)
+                for (int x=1;x<size.x-1;++x)
+                    cleanHeader &= image.getPixelAt(x,y)==shiftedImage.getPixelAt(x,y);
+            expect(cleanHeader,"Pitch changes in properties leave the header free of badges");
+            clip.updateClipData(model);
             for (bool left : {true,false}) {
                 const int x=left ? 3 : size.x-4;
                 const auto ink=image.getPixelAt(x,size.y/2);

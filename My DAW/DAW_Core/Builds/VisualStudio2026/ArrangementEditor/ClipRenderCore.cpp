@@ -209,10 +209,6 @@ namespace ArrangementEditor
         if (headerVisible && ArrangementClipLodPolicy::drawClipName(getWidth(), getHeight()))
             drawClipName(g);
 
-        // Layer 9: Pitch/rate badges (at the right edge of the clip)
-        if (headerVisible && ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
-            drawPitchRateBadges(g);
-
         // Layer 9b: status badges live near the clip's bottom-left.
         // The offline HQ "Rendering..." banner alone spans the full width,
         // so keep its visual during a center-of-clip horizontal pan.
@@ -372,7 +368,7 @@ namespace ArrangementEditor
 
     bool ClipRenderCore::isMoveHandle(juce::Point<int> pos) const
     {
-        if (moveGripRect().contains(pos)) return !presetBadgeHitArea_.contains(pos);
+        if (moveGripRect().contains(pos)) return true;
         return moveDotsRect().contains(pos)
             && !fadeInHandleRect().expanded(8,0).contains(pos)
             && !fadeOutHandleRect().expanded(8,0).contains(pos);
@@ -612,16 +608,6 @@ namespace ArrangementEditor
                 view->mouseDown(e.getEventRelativeTo(view));
                 return;
             }
-        }
-
-        // Preset curve toggle: the pitch/stretch/mode badges in the name bar
-        // act as the button. Consume the click so it does not start a drag.
-        if (z == Zone::None && onPresetCurveToggle && !presetBadgeHitArea_.isEmpty()
-            && presetBadgeHitArea_.contains(e.getPosition()))
-        {
-            onPresetCurveToggle();
-            m_activeZone = Zone::VolumeBtn; // marks the gesture as consumed
-            return;
         }
 
         if (DAW::ApexPointerPolicy::isDirect(e) && (z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn))
@@ -1533,98 +1519,6 @@ namespace ArrangementEditor
         g.setFont(font);
         g.drawText(name, textX, 1, labelWidth, clipHeaderHeight() - 2,
                    juce::Justification::centredLeft, true);
-    }
-
-    void ClipRenderCore::drawPitchRateBadges(juce::Graphics& g)
-    {
-        if (!ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
-            return;
-
-        // Badges live inside the name bar at the right edge. The broad
-        // 300px guard covers even multiple long pitch/stretch labels; do
-        // not set up typefaces for an offscreen edge of a long clip.
-        const auto rightEdge = juce::jmax(0, getWidth() - 300);
-        if (!g.clipRegionIntersects({ rightEdge, 0, getWidth() - rightEdge, clipHeaderHeight() }))
-            return;
-
-        const auto& tp   = m_model->timePitch;
-        const int   mode = static_cast<int>(tp.mode);
-
-        // Collect badge strings
-        char pitchBuf[20]  = "";
-        char stretchBuf[20]= "";
-        char modeBuf[20]   = "";
-
-        // Pitch badge: show if any pitch shift
-        const double totalSt = tp.pitchSemitones + tp.fineTuneCents / 100.0;
-        if (std::abs(totalSt) > 0.05)
-            snprintf(pitchBuf, sizeof(pitchBuf), "%+.0fst", tp.pitchSemitones);
-
-        // Stretch badge
-        if (mode == 0) // Resample
-        {
-            // Show rate as multiplier if pitch is set (duration changes)
-            if (std::abs(totalSt) > 0.05)
-            {
-                const double rate = std::pow(2.0, totalSt / 12.0);
-                snprintf(stretchBuf, sizeof(stretchBuf), "%.2fx", rate);
-            }
-        }
-        else
-        {
-            if (std::abs(tp.stretchRatio - 1.0) > 0.01)
-                snprintf(stretchBuf, sizeof(stretchBuf), "%.0f%%",
-                         tp.stretchRatio * 100.0);
-        }
-
-        // Mode badge (only show if not default Resample)
-        if (mode > 0)
-        {
-            static const char* const kModeLabels[] =
-                { "", "Stretch", "Pitch", "Vocal", "Perc", "Texture", "HQ" };
-            if (mode < 7)
-                snprintf(modeBuf, sizeof(modeBuf), "%s", kModeLabels[mode]);
-        }
-
-        g.setFont(juce::Font(juce::FontOptions(10.0f,juce::Font::bold)));
-        const int bx = getLocalBounds().getX();
-        // Reserve room for the Piano Roll only in a future beat-making
-        // release. For audio-first APEX, badges use the freed header space.
-        const bool pianoRollVisible = DAW::BeatMakingFeaturePolicy::kPianoRollEnabled
-            && getWidth() >= 40;
-        int x = bx + getWidth() - (pianoRollVisible ? 28 : 4);
-        const int badgeRight = x;
-        const int minBadgeX = headerLayout().nameX;
-        const int badgeY = 1;
-        const int badgeH = clipHeaderHeight() - 2;
-
-        auto drawBadge = [&](const char* txt, juce::Colour col)
-        {
-            if (txt[0] == '\0') return;
-            const juce::String s(txt);
-            const int tw = juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(),s) + 10;
-            if (x - tw < minBadgeX) return;
-            x -= tw;
-            // pill background
-            g.setColour(col.withAlpha(0.82f));
-            g.fillRoundedRectangle((float)x, (float)badgeY,
-                                   (float)tw, (float)badgeH, 2.f);
-            // label
-            g.setColour(juce::Colours::white);
-            g.drawFittedText(s, x+2, badgeY, tw-4, badgeH, juce::Justification::centred,1);
-            x -= 3;
-        };
-
-        // Right-to-left: mode, stretch, pitch
-        drawBadge(modeBuf,    fromU32(0xFF314356));
-        drawBadge(stretchBuf, fromU32(Col::accent));
-        drawBadge(pitchBuf,   fromU32(Col::accent).brighter(0.3f));
-
-        // The badges double as the preset-curve visibility toggle. Remember
-        // the drawn area (local coords) so mouseDown can hit-test it.
-        presetBadgeHitArea_ = (x < badgeRight)
-            ? juce::Rectangle<int>(x, badgeY, badgeRight - x, badgeH)
-            : juce::Rectangle<int>();
     }
 
     void ClipRenderCore::drawTimePitchStatus(juce::Graphics& g)
