@@ -1105,7 +1105,7 @@ private:
                     Bitmap bitmap(movieFrame.getWidth(), movieFrame.getHeight(), pixels.lineStride,
                                   PixelFormat32bppARGB, pixels.data);
                     g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-                    g.DrawImage(&bitmap, RectF(206.25f, 150.0f, 787.5f, 450.0f));
+                    g.DrawImage(&bitmap, RectF(0.0f, 37.5f, 1200.0f, 675.0f));
                 }
                 else drawFrame(g, static_cast<float>((now - start) / 1000.0));
             }

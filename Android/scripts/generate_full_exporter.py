@@ -97,6 +97,7 @@ def main() -> int:
         {
             "targetFolder": "Builds/AndroidFull",
             "androidMinimumSDK": "26",
+            "androidAdditionalResourceFolders": "Assets/Brand/android",
             "microphonePermissionNeeded": "1",
             "androidEnableContentSharing": "1",
             "externalLibraries": "jnigraphics;mediandk",

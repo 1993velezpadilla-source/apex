@@ -14,6 +14,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 add_subdirectory("${core}/Dependencies/AudioImportCodecs" codecs)
 set(apple_documents "${CMAKE_CURRENT_SOURCE_DIR}/ProjectDocuments.plist")
 juce_add_gui_app(APEX PRODUCT_NAME APEX COMPANY_NAME Xziel BUNDLE_ID com.xziel.apex
+    ICON_BIG "${core}/Assets/Brand/Apex.png"
     MICROPHONE_PERMISSION_ENABLED TRUE MICROPHONE_PERMISSION_TEXT "APEX uses the microphone to record audio tracks."
     TARGETED_DEVICE_FAMILY "1,2" FILE_SHARING_ENABLED TRUE)
 # Merge after JUCE creates the SDK-specific template, before Xcode's plist processing and signing.

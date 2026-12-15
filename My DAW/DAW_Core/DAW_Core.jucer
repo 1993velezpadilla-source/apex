@@ -4,6 +4,7 @@
               addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1"
               defines="JUCE_ASIO=1 JUCE_PLUGINHOST_VST3=1 APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1 APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC=1 APEX_PDC_V2_PRODUCTION_CANDIDATE=1">
   <MAINGROUP id="jbD8r4" name="DAW_Core">
+    <FILE id="ApIcn1" name="Apex.png" compile="0" resource="0" file="Assets/Brand/Apex.png"/>
     <GROUP id="{76F8C13A-9DB7-C0DF-C6DB-61E091DFB695}" name="Source">
       <GROUP id="{A1A1A1A1-0000-0000-0000-000000000001}" name="AppCore">
         <FILE id="AC_H001" name="ApplicationCore.h" compile="0" resource="0"
@@ -1126,7 +1127,7 @@
   </MODULES>
   <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>
   <EXPORTFORMATS>
-    <VS2026 targetFolder="Builds/VisualStudio2026">
+    <VS2026 bigIcon="ApIcn1" targetFolder="Builds/VisualStudio2026">
       <MODULEPATHS>
         <MODULEPATH id="juce_audio_basics" path="../Sdk setups/juce-8.0.12-windows/JUCE/modules"/>
         <MODULEPATH id="juce_audio_devices" path="../Sdk setups/juce-8.0.12-windows/JUCE/modules"/>

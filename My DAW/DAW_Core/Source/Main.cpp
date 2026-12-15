@@ -1086,14 +1086,6 @@ public:
         apexAndroidBootLog ("02 creating fast first-paint Android window");
        #endif
         mainWindow.reset (new MainWindow (getApplicationName()));
-       #if JUCE_MAC || JUCE_IOS
-        if (!pendingAppleProject_.isEmpty())
-        {
-            const auto document = pendingAppleProject_;
-            pendingAppleProject_ = juce::URL();
-            openAppleProject(document);
-        }
-       #endif
        #if JUCE_WINDOWS
         const auto executable = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
         juce::WindowsRegistry::setValue("HKEY_CURRENT_USER\\Software\\Classes\\.apexzip\\", "Apex.ProjectPackage");
@@ -1112,22 +1104,31 @@ public:
                 const juce::File project(arg);
                 if (project.existsAsFile() && project.hasFileExtension("dawproj;apexzip"))
                     juce::MessageManager::callAsync([this, project]
-                    { if (mainWindow && mainWindow->getMainComponent()) mainWindow->getMainComponent()->openProjectURL(juce::URL(project)); });
+                    {
+                       #if JUCE_MAC || JUCE_IOS
+                        openAppleProject(juce::URL(project));
+                       #else
+                        if (mainWindow && mainWindow->getMainComponent())
+                            mainWindow->getMainComponent()->openProjectURL(juce::URL(project));
+                       #endif
+                     });
             }
         }
        #endif
-       #if JUCE_ANDROID
-        apexAndroidBootLog ("03 first-paint window created");
-        // A full Windows-grade MainComponent may do expensive startup work.
-        // Returning from initialise() lets the Android activity render the
-        // boot surface BEFORE touching that real original DAW component.
+       #if JUCE_ANDROID || JUCE_IOS || JUCE_MAC
         juce::Timer::callAfterDelay (DAW::BootMedia::durationMs + 100, [this]
         {
             if (mainWindow == nullptr)
                 return;
-            apexAndroidBootLog ("04 constructing ORIGINAL APEX MainComponent");
-            mainWindow->mountOriginalDawOnAndroid();
-            apexAndroidBootLog ("05 original APEX MainComponent mounted");
+            mainWindow->mountDawAfterBoot();
+           #if JUCE_MAC || JUCE_IOS
+            if (!pendingAppleProject_.isEmpty())
+            {
+                const auto document = pendingAppleProject_;
+                pendingAppleProject_ = juce::URL();
+                openAppleProject(document);
+            }
+           #endif
         });
        #endif
         juce::Logger::writeToLog(
@@ -1906,12 +1907,6 @@ public:
         This class implements the desktop window that contains an instance of
         our MainComponent class.
     */
-   #if JUCE_ANDROID
-    // First visible JUCE frame, not a mock DAW or a replacement GUI.
-    // It is replaced by the original MainComponent on the message thread.
-    using AndroidFirstPaint = DAW::BootEyeView;
-   #endif
-
     class MainWindow    : public juce::DocumentWindow
     {
     public:
@@ -1929,11 +1924,11 @@ public:
             // safely, once — never during normal operation.
             setUsingNativeTitleBar (false);
             setTitleBarHeight (0);
-           #if JUCE_ANDROID
-            // Do NOT block Activity launch constructing the desktop shell.
+           #if JUCE_ANDROID || JUCE_IOS || JUCE_MAC
+            // Paint the movie before constructing the DAW.
             // Paint a real, branded JUCE surface before beginning its startup.
             // The activity/peer owns phone dimensions, never a child component.
-            setContentOwned (new AndroidFirstPaint(), false);
+            setContentOwned (new DAW::BootEyeView(), false);
            #else
             setContentOwned (new MainComponent(), true);
            #endif
@@ -2023,9 +2018,8 @@ public:
             return dynamic_cast<MainComponent*>(getContentComponent());
         }
 
-       #if JUCE_ANDROID
-        // Must run on the JUCE message thread, AFTER the first activity frame.
-        void mountOriginalDawOnAndroid()
+       #if JUCE_ANDROID || JUCE_IOS || JUCE_MAC
+        void mountDawAfterBoot()
         {
             jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
             if (getMainComponent() != nullptr)
@@ -2038,7 +2032,7 @@ public:
             // to that preference overwrites Android's real landscape
             // viewport. This caused the startup panel to be centred in an
             // off-screen 1280x800 canvas and clipped on the Pixel Fold.
-            if (auto* boot = dynamic_cast<AndroidFirstPaint*>(getContentComponent()))
+            if (auto* boot = dynamic_cast<DAW::BootEyeView*>(getContentComponent()))
                 boot->releaseAudio();
             auto* daw = new MainComponent();
             setContentOwned (daw, false);
@@ -2098,10 +2092,12 @@ public:
             // content bounds. Do not override it with a desktop-sized guess:
             // Android can rotate while MainComponent is being constructed.
             repaint();
+           #if JUCE_ANDROID
             __android_log_print(ANDROID_LOG_INFO, "APEX_ANDROID_BOOT",
                 "mounted window=%dx%d content=%dx%d origin=%d,%d",
                 getWidth(), getHeight(), daw->getWidth(), daw->getHeight(),
                 daw->getX(), daw->getY());
+           #endif
         }
        #endif
 

@@ -128,6 +128,9 @@ def main() -> int:
     if len(launcher) != 1:
         raise RuntimeError(f"Expected exactly one launcher Activity, found {len(launcher)}")
     activity = launcher[0]
+    app = root.find("application")
+    app.set(f"{{{ANDROID_NS}}}icon", "@mipmap/apex_launcher")
+    app.set(f"{{{ANDROID_NS}}}roundIcon", "@mipmap/apex_launcher")
     # JUCE 8/modern Android Gradle Plugin may omit the manifest's package
     # attribute entirely. Read the generated .jucer bundleIdentifier instead;
     # never guess a package or silently accept a mismatch.
