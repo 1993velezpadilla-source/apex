@@ -398,6 +398,15 @@ namespace ArrangementEditor
         const int grip = juce::jmin(m_selected ? 22 : direct ? 18 : 10, getWidth() / 4);
         if (fadeBand.contains(pos))
         {
+            const int padding = direct ? 8 : 3;
+            const auto in = fadeInHandleRect().expanded(padding, 0);
+            const auto out = fadeOutHandleRect().expanded(padding, 0);
+            const bool hitsIn = in.contains(pos), hitsOut = out.contains(pos);
+            if (hitsIn && hitsOut)
+                return std::abs(pos.x - in.getCentreX()) <= std::abs(pos.x - out.getCentreX())
+                    ? Zone::FadeIn : Zone::FadeOut;
+            if (hitsIn) return Zone::FadeIn;
+            if (hitsOut) return Zone::FadeOut;
             return (pos.x < getWidth() / 2) ? Zone::FadeIn : Zone::FadeOut;
         }
 

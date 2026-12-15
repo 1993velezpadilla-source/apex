@@ -75,6 +75,21 @@ public:
             expectEquals(commits, 5);
             expectWithinAbsoluteError(clip.getClip()->length, 3.0, 0.000001);
             expectWithinAbsoluteError(clip.getClip()->fadeInLength, 0.0f, 0.000001f);
+            // Each endpoint remains editable after it crosses the clip midpoint.
+            auto crossed = *clip.getClip();
+            crossed.fadeInLength = float(size.x * 0.75 / zoom.getPixelsPerSecond());
+            clip.updateClipData(crossed);
+            const int inX = int(std::lround(crossed.fadeInLength * zoom.getPixelsPerSecond())) - 7;
+            clip.mouseDown(event({inX, header + 10}));
+            expect(clip.getActiveGroupEditKind() == ClipGroupEditCore::Kind::FadeIn);
+            clip.mouseUp(event({inX, header + 10}));
+            crossed.fadeInLength = 0.f;
+            crossed.fadeOutLength = float(size.x * 0.75 / zoom.getPixelsPerSecond());
+            clip.updateClipData(crossed);
+            const int outX = size.x - int(std::lround(crossed.fadeOutLength * zoom.getPixelsPerSecond())) + 7;
+            clip.mouseDown(event({outX, header + 10}));
+            expect(clip.getActiveGroupEditKind() == ClipGroupEditCore::Kind::FadeOut);
+            clip.mouseUp(event({outX, header + 10}));
         }
     }
 };
