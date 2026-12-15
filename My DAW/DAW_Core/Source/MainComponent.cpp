@@ -8098,9 +8098,8 @@ void MainComponent::dockMixer()
 
 void MainComponent::initializeSafeStartupAudio()
 {
-   #if ! JUCE_ANDROID
-    // The Windows ASIO/SEH device wrapper is deliberately not compiled on
-    // Android. JUCE's AudioDeviceManager supplies Android/USB routing.
+   #if JUCE_WINDOWS
+    // JUCE registers native Core Audio and Android device types itself.
     DAW::installSafeAudioDeviceTypes(getOwnedDeviceManager());
    #endif
     selectSafeStartupAudioDeviceType();
